@@ -99,6 +99,7 @@ pub struct Facade {
     port: u16,
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
+    downloads: Arc<Downloads>,
 }
 
 impl Facade {
@@ -120,13 +121,15 @@ impl Facade {
                 reap(&reaper_inner);
             }
         })?;
-        let mut threads = vec![server, reaper];
         if !inner.cfg.background.is_empty() && !inner.cfg.registry.is_empty() {
             let s = stop.clone();
             let bg_inner = inner.clone();
-            threads.push(std::thread::Builder::new().name("background downloads".into()).spawn(move || background(&bg_inner, &s))?);
+            // Not joined at shutdown: it may be waiting on the network; pausing stops it at its
+            // next chunk and the process exit does the rest, the partial file kept.
+            std::thread::Builder::new().name("background downloads".into()).spawn(move || background(&bg_inner, &s))?;
         }
-        Ok(Facade { port, stop, threads })
+        let downloads = inner.cfg.downloads.clone();
+        Ok(Facade { port, stop, threads: vec![server, reaper], downloads })
     }
 
     pub fn port(&self) -> u16 {
@@ -141,6 +144,9 @@ impl Facade {
         if self.stop.swap(true, Ordering::SeqCst) {
             return;
         }
+        // The running background download stops at its next chunk; its partial file stays for
+        // the next start, which resumes it with Range.
+        self.downloads.set_paused(true);
         let _ = std::net::TcpStream::connect(("127.0.0.1", self.port));
         for t in self.threads.drain(..) {
             let _ = t.join();
@@ -886,6 +892,7 @@ fn downloads_status(inner: &Inner) -> Response {
                     let mut v = json!({"name": e.name, "label": e.role.label(), "role": e.role.as_str(), "done_bytes": r.size, "total_bytes": r.size,
                         "percent": 100.0, "speed_bps": 0, "eta_s": null, "error": null});
                     v["state"] = json!(if loaded.contains(&e.router_id()) { "loaded" } else { "downloaded" });
+                    v["ready_at"] = json!(p.as_ref().and_then(|p| p.ready_at));
                     v
                 }
                 (None, Some(p)) => p.to_json(&e.name, e.role.label(), e.role.as_str()),

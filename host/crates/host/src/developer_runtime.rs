@@ -710,6 +710,27 @@ pub fn entry_command(runtime: &str) -> Option<&'static str> {
     }
 }
 
+/// The line a project card adds when its model (`model`) was still downloading in the embedded
+/// engine while the job ran, so a stand-in (Medium if on disk, else Light) answered for it.
+/// `downloads` is the engine's `GET /earendel/downloads`; `job_started` is seconds since the epoch.
+pub fn stand_in_notice(model: &str, downloads: &Value, job_started: f64) -> String {
+    let Some(models) = downloads.get("models").and_then(Value::as_array) else { return String::new() };
+    let Some(row) = models.iter().find(|m| m["name"] == model) else { return String::new() };
+    let stand_in = ["medium", "light"]
+        .iter()
+        .filter(|r| row["role"] != **r)
+        .find_map(|r| models.iter().find(|m| m["role"] == *r && m["usable"] == json!(true)));
+    let (Some(stand_in), Some(label)) = (stand_in, row["label"].as_str()) else { return String::new() };
+    let other = stand_in["label"].as_str().unwrap_or("");
+    if row["usable"] != json!(true) {
+        return format!("\n\n_{label} si stava ancora scaricando: questo progetto l'ha fatto {other}._");
+    }
+    match row["ready_at"].as_f64() {
+        Some(at) if at > job_started => format!("\n\n_{label} ha finito di scaricarsi durante il lavoro: la prima parte l'ha fatta {other}._"),
+        _ => String::new(),
+    }
+}
+
 /// `delivery_text(contract, verification, concerns, desktop_name, example, project_dir, acceptance)`: a delivery
 /// written for a person (S4, 2026-10-28): whether it was verified, what it is, and how to use it
 /// where it already is, in Earendel's project folder: the Terminal command, with the output of a run

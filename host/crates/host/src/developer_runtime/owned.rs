@@ -80,6 +80,20 @@ impl<'e> Rt<'e> {
         Ok(if py::dhas(obj, key) { py::ditem(obj, key)? } else { default })
     }
 
+    /// [`super::stand_in_notice`] for this job: asks the embedded engine (no answer with
+    /// Ollama; never during check.sh, `EARENDEL_AGENT_OFF=1`, so tests reach no live engine).
+    fn stand_in_line(&self, turn: &Value, body: &Value) -> R<String> {
+        if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
+            return Ok(String::new());
+        }
+        use crate::task_loop::services::HeavyStatus;
+        let Some(downloads) = crate::task_loop::services::NativeHeavy.downloads() else { return Ok(String::new()) };
+        let model = py::str_of(&py::dget(body, "model")?);
+        let started = py::number(&self.dict_get_default(turn, "started_at", pycompat::json::float(monotonic()))?).unwrap_or_else(|_| monotonic());
+        let epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+        Ok(super::stand_in_notice(&model, &downloads, epoch - (monotonic() - started)))
+    }
+
     pub(super) fn deadline_of(&self, turn: &Value) -> R<()> {
         if self.contains_key(turn, "deadline")? {
             return Ok(());
@@ -355,6 +369,7 @@ impl<'e> Rt<'e> {
         let text = self.delivery_text(&contract, verification, &concerns, desktop_name.as_deref(), &example, project_dir.as_deref(), &acceptance)?;
         let mut text = super::with_summary(&text, &self.get(&result_ref, "finish_summary")?);
         text.push_str(&self.migration_notice(turn)?);
+        text.push_str(&self.stand_in_line(turn, body)?);
         let brief = self.attr_or_none(&job, "brief")?;
         let live = self.get(turn, "developer_live")?;
         if py::truthy(&brief) && !live.is_null() {

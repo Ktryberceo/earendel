@@ -648,3 +648,23 @@ fn the_delivery_says_what_arc_changed() {
     assert_eq!(super::with_summary(text, &Value::Null), text);
     assert!(super::with_summary("Fatto.", &json!("x".repeat(700))).ends_with("…"));
 }
+
+#[test]
+fn the_project_card_says_when_a_stand_in_did_the_work() {
+    let rows = |heavy_usable: bool, ready_at: Option<f64>| {
+        json!({"models": [
+            {"name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "usable": true},
+            {"name": "qwen3.8:27b", "label": "Arc Medium", "role": "medium", "usable": false},
+            {"name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "usable": heavy_usable, "ready_at": ready_at}]})
+    };
+    let heavy = "qwen3.6:35b-coding";
+    assert_eq!(super::stand_in_notice(heavy, &rows(false, None), 1000.0), "\n\n_Arc Heavy si stava ancora scaricando: questo progetto l'ha fatto Arc Light._");
+    assert_eq!(
+        super::stand_in_notice(heavy, &rows(true, Some(1500.0)), 1000.0),
+        "\n\n_Arc Heavy ha finito di scaricarsi durante il lavoro: la prima parte l'ha fatta Arc Light._"
+    );
+    assert_eq!(super::stand_in_notice(heavy, &rows(true, Some(900.0)), 1000.0), "", "ready before the job: Heavy did it all");
+    assert_eq!(super::stand_in_notice(heavy, &rows(true, None), 1000.0), "");
+    assert_eq!(super::stand_in_notice("qwen3.5:9b", &rows(false, None), 1000.0), "", "Light itself answered");
+    assert_eq!(super::stand_in_notice(heavy, &json!(null), 1000.0), "", "Ollama: no downloads");
+}

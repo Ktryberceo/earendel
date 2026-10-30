@@ -43,13 +43,15 @@ pub struct Progress {
     pub speed_bps: f64,
     pub eta_s: Option<f64>,
     pub error: Option<String>,
+    /// When it finished downloading in this run (seconds since the epoch).
+    pub ready_at: Option<f64>,
     layers: BTreeMap<String, (u64, u64)>,
     samples: VecDeque<(Instant, u64)>,
 }
 
 impl Progress {
     fn new(state: State) -> Progress {
-        Progress { state, done: 0, total: 0, speed_bps: 0.0, eta_s: None, error: None, layers: BTreeMap::new(), samples: VecDeque::new() }
+        Progress { state, done: 0, total: 0, speed_bps: 0.0, eta_s: None, error: None, ready_at: None, layers: BTreeMap::new(), samples: VecDeque::new() }
     }
 
     pub fn percent(&self) -> Option<f64> {
@@ -69,6 +71,7 @@ impl Progress {
             "speed_bps": self.speed_bps.round(),
             "eta_s": self.eta_s.map(f64::round),
             "error": self.error,
+            "ready_at": self.ready_at,
         })
     }
 }
@@ -101,6 +104,9 @@ impl Downloads {
             p.state = state;
             if state != State::Failed {
                 p.error = None;
+            }
+            if state == State::Downloaded {
+                p.ready_at = Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64());
             }
             if state != State::Downloading {
                 p.speed_bps = 0.0;
@@ -165,5 +171,34 @@ impl Downloads {
     /// The model being downloaded now, if any.
     pub fn active(&self) -> Option<String> {
         self.map.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(_, p)| p.state == State::Downloading).map(|(n, _)| n.clone())
+    }
+}
+
+/// The engine follows the app (`EARENDEL_ENGINE_FOLLOW=Earendel`): it stops when the app has been
+/// gone for `limit` checks in a row (Quit, a crash or Force Quit), so nothing keeps using memory,
+/// network or GPU after the person closed Earendel. One miss is tolerated (a restart).
+pub struct AppWatch {
+    misses: u32,
+    limit: u32,
+}
+
+impl AppWatch {
+    pub fn new(limit: u32) -> AppWatch {
+        AppWatch { misses: 0, limit: limit.max(1) }
+    }
+
+    /// `alive`: the app was seen at this check. True: stop now.
+    pub fn observe(&mut self, alive: bool) -> bool {
+        self.misses = if alive { 0 } else { self.misses + 1 };
+        self.misses >= self.limit
+    }
+}
+
+/// A process named exactly `name` runs (`pgrep -x`); an error counts as running (never stop on
+/// a failed check).
+pub fn app_running(name: &str) -> bool {
+    match std::process::Command::new("/usr/bin/pgrep").args(["-x", name]).stdout(std::process::Stdio::null()).status() {
+        Ok(s) => s.code() != Some(1),
+        Err(_) => true,
     }
 }

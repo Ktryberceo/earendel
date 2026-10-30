@@ -220,8 +220,22 @@ fn serve() -> i32 {
         libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
         libc::signal(libc::SIGHUP, on_signal as *const () as libc::sighandler_t);
     }
+    // Started by the app (mac-setup sets EARENDEL_ENGINE_FOLLOW=Earendel): stop when it is gone.
+    let follow = std::env::var("EARENDEL_ENGINE_FOLLOW").ok().filter(|n| !n.is_empty());
+    let mut watch = earendel_engine::downloads::AppWatch::new(2);
+    let mut since_check = Duration::ZERO;
     while !STOP.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(200));
+        since_check += Duration::from_millis(200);
+        if let Some(app) = &follow {
+            if since_check >= Duration::from_secs(5) {
+                since_check = Duration::ZERO;
+                if watch.observe(earendel_engine::downloads::app_running(app)) {
+                    log(&format!("{app} is no longer running"));
+                    break;
+                }
+            }
+        }
     }
     log("stopping");
     facade.stop();

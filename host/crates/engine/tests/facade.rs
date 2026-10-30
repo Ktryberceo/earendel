@@ -622,3 +622,11 @@ fn background_downloads_can_be_paused_and_resumed() {
     assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["paused"], false);
     assert!(!d.paused());
 }
+
+#[test]
+fn stopping_the_engine_pauses_the_running_download_so_its_partial_file_stays() {
+    let (_port, _seen, facade, d) = world_pending();
+    assert!(!d.paused());
+    facade.stop();
+    assert!(d.paused(), "the background download stops at its next chunk, keeping its bytes");
+}
