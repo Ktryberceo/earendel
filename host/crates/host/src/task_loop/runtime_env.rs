@@ -658,6 +658,7 @@ impl NativeEnv {
     /// `await job.run()`: the result and the dict it is (the runtime pops `history` from it).
     fn run_job(&self, job: &Arc<NativeJob>, scope: Option<f64>) -> R<Value> {
         job.job.open_journal(&job.workspace.rust);
+        begin_board(job);
         let job2 = job.clone();
         let env = self.clone();
         self.await_job(
@@ -668,6 +669,7 @@ impl NativeEnv {
                         if let Some(journal) = j.journal() {
                             earendel_job::journal::finish_job(&journal, &ran, h.workspace);
                         }
+                        end_board(j, &ran);
                         let mut result = ran?;
                         if earendel_job::jobs_py::has(&result, "history") {
                             result["history"] = Value::Array(j.history());
@@ -1482,12 +1484,47 @@ impl DeveloperRuntime for NativeRuntime {
         Some(crate::resident_model::io::val_to_value(&cleaned))
     }
 
+    fn board(&self, turn: &TurnRef) -> Option<Arc<earendel_job::agent_board::Board>> {
+        Some(self.env.get()?.job_of(turn)?.job.board())
+    }
+
     fn job_view(&self, turn: &TurnRef) -> Option<Value> {
         let env = self.env.get()?;
         let job = env.job_of(turn)?;
         let st = job.job.st();
         Some(json!({"brief": st.tl.brief, "plan": st.tl.plan, "acceptance_contract": st.tl.acceptance_contract, "checker_verdict": st.tl.checker_verdict}))
     }
+}
+
+/// The Agenti panel lists the job from its start (earendel_job::agent_board): its project folder
+/// ties it to the account, the journal's id names it.
+fn begin_board(job: &Arc<NativeJob>) {
+    use earendel_job::jobs_host::Workspace as _;
+    let board = job.job.board();
+    let root = job.workspace.rust.root().ok().flatten().map(std::path::PathBuf::from);
+    let journal = job.job.journal();
+    let (model, request) = {
+        let st = job.job.st();
+        (earendel_job::jobs_py::str_of(&st.model), earendel_job::jobs_py::str_of(earendel_job::jobs_py::get(&st.contract, "request")))
+    };
+    board.begin(root.as_deref(), None, journal.as_ref().map(|j| j.job_id()), &model, &request);
+    earendel_job::agent_board::remember(&board);
+}
+
+/// The job's row ends with the job: delivered, failed, or stopped by the person.
+fn end_board(job: &Job, ran: &earendel_job::jobs_host::JR<Value>) {
+    use earendel_job::agent_board::Status;
+    let (status, summary) = match ran {
+        Ok(v) if earendel_job::jobs_py::truthy(earendel_job::jobs_py::get(v, "ok")) => (Status::Done, "Consegnato".to_string()),
+        Ok(v) => match earendel_job::jobs_py::get(v, "reason").as_str().unwrap_or("") {
+            "cancelled" => (Status::Stopped, "Fermato dalla persona".to_string()),
+            "needs_clarification" => (Status::Done, "Arc ha una domanda per te".to_string()),
+            reason => (Status::Failed, reason.to_string()),
+        },
+        Err(error) if error.is_cancelled() => (Status::Stopped, "Fermato dalla persona".to_string()),
+        Err(error) => (Status::Failed, error.type_name()),
+    };
+    job.board().end(status, &summary);
 }
 
 /// `Trace` and `Turn` re-exported for the tests of this module.
