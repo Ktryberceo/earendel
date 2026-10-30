@@ -178,6 +178,35 @@ fn preset_sets_the_kv_cache_type_per_model() {
 }
 
 #[test]
+fn preset_gives_every_qwen_vl_projector_at_least_1024_image_tokens() {
+    // llama.cpp b11960 (tools/mtmd/clip.cpp) warns that Qwen-VL projectors need at least 1024
+    // image tokens; below that small text in a picture comes out invented.
+    let dir = scratch("preset-image-tokens");
+    let ollama = FakeOllama::new(&dir.join("ollama"));
+    let vision = ollama.model_v2("qwen3-vl", "8b", b"V", Some(b"VP"), json!({}));
+    let heavy = ollama.model_v2("qwen3.6", "35b-coding", b"H", Some(b"HP"), json!({}));
+    let text_only = ollama.model_v2("qwen3.5", "9b", b"L", None, json!({}));
+    let store = Store::new(dir.join("own"), Some(dir.join("ollama")));
+    let resolved: Vec<_> = [
+        entry("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &vision.manifest),
+        entry("qwen3.6:35b-coding", Role::Heavy, "qwen3.6", "x", &heavy.manifest),
+        entry("qwen3.5:9b", Role::Light, "qwen3.5", "9b", &text_only.manifest),
+    ]
+    .iter()
+    .map(|e| store.resolve(e).unwrap())
+    .collect();
+    let ini = preset_ini(&resolved);
+    let section = |name: &str| {
+        let rest = &ini[ini.find(&format!("[{name}]")).unwrap() + 1..];
+        rest[..rest.find("\n[").unwrap_or(rest.len())].to_string()
+    };
+    for name in ["qwen3-vl-8b", "qwen3.6-35b-coding"] {
+        assert!(section(name).contains("\nimage-min-tokens = 1024\n"), "{name}:\n{ini}");
+    }
+    assert!(!section("qwen3.5-9b").contains("image-min-tokens"), "no projector, no image setting:\n{ini}");
+}
+
+#[test]
 fn models_folder_is_earendels_own_unless_configured() {
     use earendel_engine::settings::Settings;
     let dir = scratch("store-paths");
