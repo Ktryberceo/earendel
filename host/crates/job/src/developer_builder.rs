@@ -109,6 +109,27 @@ impl Part {
         (!self.allows(path)).then(|| refusal("outside_part", vec![("path", s(path)), ("files", json!(self.files))]))
     }
 
+    /// A smaller part for a second builder when the first ran out of thinking budget (live test
+    /// 2026-10-30, b2): the part's Python sources without its tests, or its first file alone, checked
+    /// by compiling them; the files left go back to Arc. None when the part is a single file or not
+    /// Python, the only sources the host compiles as a check.
+    pub fn smaller(&self) -> Option<(Part, Vec<String>)> {
+        if self.files.len() < 2 {
+            return None;
+        }
+        let test = |f: &String| f.to_lowercase().contains("test");
+        let mut keep: Vec<String> = self.files.iter().filter(|f| !test(f)).cloned().collect();
+        if keep.is_empty() || keep.len() == self.files.len() {
+            keep = vec![self.files[0].clone()];
+        }
+        if !keep.iter().all(|f| f.ends_with(".py")) {
+            return None;
+        }
+        let left: Vec<String> = self.files.iter().filter(|f| !keep.contains(f)).cloned().collect();
+        let path = if keep.len() == 1 { keep[0].clone() } else { String::new() };
+        Some((Part { files: keep, check: json!({"profile": "python_check", "path": path}) }, left))
+    }
+
     /// The tool call that runs the check, and its arguments.
     pub(crate) fn call(&self) -> (&'static str, Value) {
         match self.check.get("command") {
@@ -230,8 +251,38 @@ fn excerpt(result: &Value) -> String {
     chars[chars.len().saturating_sub(CHECK_EXCERPT)..].iter().collect()
 }
 
-/// Build one part: copy, work, check, merge. The result is what Arc reads.
+/// Build one part: copy, work, check, merge. The result is what Arc reads. A builder that ran out of
+/// thinking budget is followed by one more on [`Part::smaller`], so the part is not left for Arc to
+/// write in a hurry (live test 2026-10-30, b2: the codice fiscale validator Arc then wrote refused
+/// valid codes).
 pub async fn build(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64) -> JR<Value> {
+    let first = build_once(job, h, task.clone(), part.clone(), turn, false).await?;
+    if first.get("reason").and_then(Value::as_str) != Some(BUDGET_REASON) {
+        return Ok(first);
+    }
+    let Some((smaller, left)) = part.smaller() else { return Ok(first) };
+    let retry = format!(
+        "{task}\n\nA first builder ran out of thinking budget on this part. Build only {} now, short and plain; {} will be written later.",
+        smaller.files.join(", "),
+        left.join(", ")
+    );
+    let mut second = build_once(job, h, retry, smaller.clone(), turn, true).await?;
+    py::set(&mut second, "retried_smaller", json!(true));
+    py::set(&mut second, "left_to_arc", json!(left));
+    let detail = if second.get("ok") == Some(&json!(true)) {
+        format!("The first builder ran out of thinking budget; a second one built only {} and it is merged. Write {} yourself.",
+                smaller.files.join(", "), left.join(", "))
+    } else {
+        format!("The first builder ran out of thinking budget, and a second one on {} did not finish it either. Write the part yourself.", smaller.files.join(", "))
+    };
+    py::set(&mut second, "detail", s(&detail));
+    Ok(second)
+}
+
+/// Why a builder stopped when it ran out of thinking budget.
+pub const BUDGET_REASON: &str = "subagent_thinking_budget";
+
+async fn build_once(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64, retry: bool) -> JR<Value> {
     let Some(root) = h.workspace.root()? else { return Ok(refusal("builder_unavailable", vec![])) };
     let model = py::str_of(&job.st().model);
     let agent = job.board().open("build", &task, &model);
@@ -262,6 +313,7 @@ pub async fn build(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64)
             Some("part_check_failed") => "Verifica della parte non superata: non unito".to_string(),
             Some("merge_conflict") => "In conflitto con il progetto: non unito".to_string(),
             Some(crate::agent_board::STOPPED_REASON) => "Fermato dalla persona".to_string(),
+            Some(BUDGET_REASON) => "Ragionamento troppo lungo: non unito".to_string(),
             Some(other) => other.to_string(),
             None => String::new(),
         },
@@ -284,6 +336,9 @@ pub async fn build(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64)
     }
     if !check_ok.is_null() {
         py::set(&mut row, "check_ok", check_ok);
+    }
+    if retry {
+        py::set(&mut row, "retry", json!(true));
     }
     job.history_push(row);
     py::set(&mut result, "kind", s("build"));

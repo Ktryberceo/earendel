@@ -1209,3 +1209,19 @@ design (2026-10-25 bench pairs); only its summary and questions are in the perso
 `developer_brief::readable_by_person(request)` (the brief's language equals the request's); the stack
 shows the brief's requirements and goal only then, so on an Italian request the rows wait for the
 contract's Italian `sees` lines. Any new place that shows a brief field to the person must ask the same.
+
+## 2026-10-30 — A wrong program can pass delivery when the checker never runs it
+
+Live builder test b2 (Heavy, three tools): Arc wrote a codice fiscale validator with invented tables
+(it refuses RSSMRA85T10A562S, whose control letter is S) and tests built on the same tables, so all
+31 tests passed. The independent checker never ran it: the contract, written from the request alone,
+named `python3 main.py cf …`, Arc built three separate scripts, every check ended on "can't open file"
+and was read as `input_ignored`; the contract's own "valid" code had a wrong letter too (L is right).
+After two blocks the finish went through "con riserve" on a reason nobody could connect to the bug,
+and Arc's summary said all tests pass. Fixes (ai/checker-honesty): a missing script is
+`missing_command` (blocking; Arc reads the command and the files it has); the contract gets the brief's
+planned programs; check digits of codice fiscale, IBAN and ISBN-13 in the contract are the host's
+(`check_digits.rs`); a builder out of thinking budget is retried once on its sources alone; a delivery
+nobody saw run says so first and drops Arc's sentences that call it verified. Lesson: a model cannot
+compute check digits, and "tests pass" means nothing when the same model wrote code and tests from the
+same wrong belief; only a run against a truth the model did not write counts.

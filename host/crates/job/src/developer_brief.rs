@@ -647,6 +647,23 @@ pub fn target_notes(brief: &Value) -> Vec<String> {
     notes
 }
 
+/// The programs the brief's parts plan: their source files at the project's top level, tests aside
+/// (`fiscal_code_validator.py`, not `tests/test_fiscal_code.py`). The acceptance contract runs these.
+pub fn planned_programs(brief: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for part in brief.get("parts").and_then(Value::as_array).into_iter().flatten() {
+        for file in part.get("files").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+            let lower = file.to_lowercase();
+            let source = crate::developer_acceptance::SOURCE_SUFFIXES.iter().any(|x| lower.ends_with(x));
+            let test = lower.starts_with("test_") || lower.contains("_test.") || lower.contains(".test.");
+            if source && !file.contains('/') && !test && !out.iter().any(|f| f == file) {
+                out.push(file.to_string());
+            }
+        }
+    }
+    out
+}
+
 /// The chat line: "Ecco cosa preparo: …" with the goal and the numbered requirements.
 pub fn understood(brief: &Value, limit: i128) -> Result<String, PyFail> {
     let mut lines;
@@ -957,6 +974,17 @@ mod tests {
         assert!(validate(&base()).unwrap().get("parts").is_none(), "an older brief without parts stays valid");
         assert!(brief_schema()["required"].as_array().unwrap().contains(&json!("parts")));
         assert!(BRIEF_INSTRUCTION.contains("- parts: when the work splits into pieces that do not depend on each other"));
+    }
+
+    #[test]
+    fn the_planned_programs_are_the_parts_top_level_sources() {
+        // Live test 2026-10-30, b2: the parts the brief found.
+        let brief = json!({"parts": [
+            {"goal": "A", "files": ["fiscal_code_validator.py", "tests/test_fiscal_code.py"], "check": ""},
+            {"goal": "B", "files": ["temp_converter.py", "tests/test_temp_converter.py", "test_extra.py"], "check": ""},
+            {"goal": "C", "files": ["palindrome_finder.py", "README.md", "lib/helper.py"], "check": ""}]});
+        assert_eq!(planned_programs(&brief), vec!["fiscal_code_validator.py", "temp_converter.py", "palindrome_finder.py"]);
+        assert!(planned_programs(&json!({})).is_empty() && planned_programs(&Value::Null).is_empty());
     }
 
 }

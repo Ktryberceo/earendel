@@ -379,7 +379,7 @@ impl<'e> Rt<'e> {
         let project_dir = self.project_folder(workspace)?;
         let acceptance = self.get(&result_ref, "acceptance")?;
         let text = self.delivery_text(&contract, verification, &concerns, desktop_name.as_deref(), &example, project_dir.as_deref(), &acceptance)?;
-        let mut text = super::with_summary(&text, &self.get(&result_ref, "finish_summary")?);
+        let mut text = super::with_summary_checked(&text, &self.get(&result_ref, "finish_summary")?, &acceptance);
         let request = py::str_of(&py::dget(&contract, "request")?);
         text = super::with_helpers(&text, &request, &rows);
         text.push_str(&self.migration_notice(turn)?);

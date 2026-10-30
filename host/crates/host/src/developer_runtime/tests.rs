@@ -695,6 +695,23 @@ fn the_delivery_says_what_arc_changed() {
     assert!(super::with_summary("Fatto.", &json!("x".repeat(700))).ends_with("…"));
 }
 
+/// Live test 2026-10-30, b2: the checker never ran the tools (its command named a main.py nobody
+/// wrote), a codice fiscale validator refused valid codes, and the delivery still carried Arc's word.
+#[test]
+fn a_delivery_nobody_saw_run_says_so_and_claims_nothing() {
+    let missing = json!({"state": "reserved", "reason": "missing_command", "detail": "manca main.py; nel progetto ci sono: fiscal_code_validator.py, temp_converter.py"});
+    let head = super::delivery_text(&json!({"runtime": "python", "needs_launch": false}), &json!("controlli sui sorgenti e test superati"),
+        &Value::Null, None, &Value::Null, Some(DIR), &missing).unwrap();
+    assert!(head.starts_with("Consegnato con riserve: non l\u{2019}ho visto funzionare, perché il comando con cui lo useresti non c\u{2019}è nel progetto (manca main.py; nel progetto ci sono: fiscal_code_validator.py, temp_converter.py)."), "{head}");
+    assert!(head.contains("non bastano a dirlo verificato"), "{head}");
+    let summary = json!("Creati tre strumenti con i loro test. Il validatore è verificato con le tabelle ufficiali. Tutti i 31 test passano.");
+    let text = super::with_summary_checked("Consegnato con riserve.\n\nSe vuoi una copia, usa Scarica.", &summary, &missing);
+    assert_eq!(text, "Consegnato con riserve.\n\nCosa ho fatto: Creati tre strumenti con i loro test. Tutti i 31 test passano.\n\nSe vuoi una copia, usa Scarica.");
+    // Seen working: Arc's account stays whole.
+    let seen = super::with_summary_checked("Progetto verificato.", &summary, &passed());
+    assert!(seen.contains("verificato con le tabelle ufficiali"), "{seen}");
+}
+
 #[test]
 fn the_delivery_repeats_a_target_no_code_can_guarantee() {
     let text = "Progetto verificato.\n\nSe vuoi una copia, usa Scarica.";

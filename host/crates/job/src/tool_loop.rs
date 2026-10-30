@@ -2982,6 +2982,9 @@ impl Job {
             .collect();
         let request = py::str_of(py::idx(&contract, "request")?);
         let messages = checker::contract_messages_on(&request, &py::str_of(py::idx(&contract, "runtime")?), &files, h.today.as_deref());
+        // The program files the brief plans, so the contract runs what Arc will write (live test
+        // 2026-10-30, b2: three separate tools planned, a contract on a main.py nobody wrote).
+        let messages = checker::with_planned(messages, &crate::developer_brief::planned_programs(&self.st().tl.brief));
         let generator = CheckerGenerator {
             job: self, h, messages, schema: checker::contract_schema(), name: "CONTRACT_SCHEMA",
             limit: checker::CONTRACT_LIMIT_S, callable: h.contract_generate,
@@ -2993,9 +2996,12 @@ impl Job {
             Ok((value, metrics)) => {
                 // Only texts the request states are compared literally (live test final5, request 10).
                 let (valid, not_stated) = checker::stated_shows(&checker::validate_contract(&value), &request);
+                // Check digits are the host's arithmetic, never the model's (live test 2026-10-30, b2).
+                let (valid, digits) = if valid.is_null() { (valid, Vec::new()) } else { crate::check_digits::fixed_contract(&valid) };
                 self.tl(|t| t.acceptance_contract = valid.clone());
                 self.history_push(dict(vec![("phase", s("contract")), ("ok", json!(!valid.is_null())),
-                                            ("contract", valid), ("shows_not_stated", json!(not_stated)), ("metrics", metrics)]));
+                                            ("contract", valid), ("shows_not_stated", json!(not_stated)),
+                                            ("check_digits_fixed", json!(digits.len())), ("metrics", metrics)]));
             }
             Err(error) if error.is("ValueError") || error.is("OSError") => {
                 if error.message() == "developer_deadline" {

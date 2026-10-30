@@ -1544,7 +1544,12 @@ impl Callable for Parts {
                 let mut parts = self.parts.lock().unwrap();
                 parts.iter_mut().find(|(k, _)| *k == key).and_then(|(_, q)| q.pop_front())
             };
-            Ok(py::tuple(vec![reply.unwrap_or_else(|| turn(vec![call("report", json!({"result": "done"}))])), json!({"eval_count": 1})]))
+            let reply = reply.unwrap_or_else(|| turn(vec![call("report", json!({"result": "done"}))]));
+            // `{"error": "thinking_budget"}`: the model's call fails as the engine's does.
+            if let Some(error) = reply.get("error").and_then(Value::as_str) {
+                return Err(JobError::raise("ValueError", error));
+            }
+            Ok(py::tuple(vec![reply, json!({"eval_count": 1})]))
         })
     }
     fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
@@ -1804,6 +1809,45 @@ fn a_part_that_keeps_failing_its_check_is_given_up_after_the_retries() {
     let rows = delegate_rows(&job);
     assert_eq!((rows[0]["reason"].clone(), rows[0]["check_ok"].clone()), (json!("part_check_failed"), json!(false)));
     assert!(chat.parts.lock().unwrap()[0].1.is_empty(), "the builder reported once more per retry");
+}
+
+/// Live test 2026-10-30, b2: the codice fiscale builder ran out of thinking budget and Arc wrote the
+/// part itself, wrongly. A builder stopped on its budget is tried once more on a smaller part: the
+/// part's source without its tests, checked by compiling it; the tests are left to Arc.
+#[test]
+fn a_builder_out_of_thinking_budget_is_retried_once_on_a_smaller_part() {
+    let ws = builder_ws(&[]);
+    let chat = Parts::new(
+        vec![turn(vec![build_call("Write fiscal.py with valid(code).", &["fiscal.py", "tests/test_fiscal.py"])])],
+        vec![("Write fiscal.py", vec![
+            json!({"error": "thinking_budget"}),
+            turn(vec![call("write_file", json!({"path": "fiscal.py", "content": "def valid(code):\n    return len(code) == 16\n"}))]),
+            turn(vec![call("report", json!({"result": "fiscal.py: valid(code)."}))]),
+        ])],
+    );
+    let job = builder_job(1);
+    run_builders(&ws, &chat, &job, 3);
+    let rows = delegate_rows(&job);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0]["reason"], json!("subagent_thinking_budget"), "{rows:?}");
+    assert_eq!((rows[1]["ok"].clone(), rows[1]["files"].clone(), rows[1]["merged"].clone(), rows[1]["retry"].clone()),
+               (json!(true), json!(["fiscal.py"]), json!(["fiscal.py"]), json!(true)), "{rows:?}");
+    assert!(ws.files.lock().unwrap().contains_key("fiscal.py"));
+    assert!(chat.parts.lock().unwrap()[0].1.is_empty(), "the second builder used the rest of the script");
+}
+
+/// The smaller part: sources without tests, compiled as the check; nothing smaller than one file.
+#[test]
+fn the_smaller_part_keeps_the_source_and_leaves_the_tests() {
+    use crate::developer_builder::Part;
+    let part = Part { files: vec!["fiscal.py".into(), "tests/test_fiscal.py".into()], check: json!({"profile": "python_test", "path": "tests"}) };
+    let (smaller, left) = part.smaller().unwrap();
+    assert_eq!((smaller.files.clone(), smaller.check.clone(), left), (vec!["fiscal.py".to_string()], json!({"profile": "python_check", "path": "fiscal.py"}), vec!["tests/test_fiscal.py".to_string()]));
+    let two = Part { files: vec!["a.py".into(), "b.py".into()], check: json!({"command": "python3 a.py"}) };
+    assert_eq!((two.smaller().unwrap().0.files, two.smaller().unwrap().0.check), (vec!["a.py".to_string()], json!({"profile": "python_check", "path": "a.py"})));
+    let js = Part { files: vec!["app.js".into(), "app.test.js".into()], check: json!({"command": "node app.test.js"}) };
+    assert!(js.smaller().is_none(), "the host compiles only Python sources as a smaller part's check");
+    assert!(Part { files: vec!["one.py".into()], check: json!({"profile": "python_test", "path": "tests"}) }.smaller().is_none());
 }
 
 /// When the brief found independent pieces, Arc's opening lists them as ready build calls.

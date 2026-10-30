@@ -61,9 +61,10 @@ pub fn vision_schema() -> &'static Value {
 }
 
 /// The delivery's reasons, written by the host (Italian, like every chat text), in priority order.
-pub const REASONS: [(&str, &str); 13] = [
+pub const REASONS: [(&str, &str); 14] = [
     ("no_contract", "non ho potuto preparare le prove per usarlo come lo useresti tu, quindi nessuno l’ha visto funzionare"),
     ("not_runnable", "non c’è niente da eseguire che io possa provare come lo useresti"),
+    ("missing_command", "il comando con cui lo useresti non c’è nel progetto"),
     ("not_executed", "non sono riuscito a eseguire il programma come lo useresti"),
     ("stale", "il codice è cambiato dopo l’ultima prova, quindi la versione consegnata non è stata provata"),
     ("program_failed", "il programma si è fermato o non ha risposto in una delle prove"),
@@ -76,8 +77,8 @@ pub const REASONS: [(&str, &str); 13] = [
     ("not_matched", "in una delle prove il risultato non corrisponde a quello che la richiesta fa aspettare"),
     ("not_judged", "non ho potuto confrontare il risultato di ogni prova con quello che ti aspetti"),
 ];
-pub const BLOCKING: [&str; 8] =
-    ["program_failed", "no_output", "input_ignored", "not_coherent", "traceback", "not_repeatable", "missing_text", "not_matched"];
+pub const BLOCKING: [&str; 9] =
+    ["missing_command", "program_failed", "no_output", "input_ignored", "not_coherent", "traceback", "not_repeatable", "missing_text", "not_matched"];
 
 fn reason_text(code: &str) -> Option<&'static str> {
     REASONS.iter().find(|(k, _)| *k == code).map(|(_, v)| *v)
@@ -112,6 +113,53 @@ pub fn contract_messages_on(request: &str, runtime: &str, files: &[(String, Stri
         messages[1]["content"] = s(&content);
     }
     messages
+}
+
+/// The messages with the program files the brief plans (`<planned_files>`), when there are any.
+pub fn with_planned(mut messages: Value, planned: &[String]) -> Value {
+    if planned.is_empty() {
+        return messages;
+    }
+    let content = format!("{}\n<planned_files>{}</planned_files>", py::str_of(&messages[1]["content"]), planned.join(", "));
+    messages[1]["content"] = s(&content);
+    messages
+}
+
+/// The reasons for which nobody saw the program work: no contract, no run, no such command.
+pub const NEVER_RAN: [&str; 3] = ["no_contract", "not_executed", "missing_command"];
+
+/// Whether the checker never managed to run the delivered program the way the person would.
+pub fn never_ran(acceptance: &Value) -> bool {
+    if get(acceptance, "state").as_str() == Some("observed_pass") {
+        return false;
+    }
+    let code = get(acceptance, "reason").as_str().filter(|c| !c.is_empty()).unwrap_or("no_contract");
+    NEVER_RAN.contains(&code)
+}
+
+/// Arc's account without the sentences that call the program verified or working, for a delivery
+/// nobody saw run (live test 2026-10-30, b2: a validator that refused valid codes, summed up by Arc
+/// as all tests passing). What it built and which tests pass stays.
+pub fn without_verified_claims(summary: &str) -> String {
+    const CLAIMS: [&str; 8] = ["verificat", "verified", "funziona correttamente", "funzionano correttamente", "tutto funziona",
+                                "funzionante", "works correctly", "pronto all"];
+    let mut kept = String::new();
+    let mut sentence = String::new();
+    for c in summary.chars() {
+        sentence.push(c);
+        if matches!(c, '.' | '!' | '\n') {
+            let lowered = sentence.to_lowercase();
+            if !CLAIMS.iter().any(|w| lowered.contains(w)) {
+                kept.push_str(&sentence);
+            }
+            sentence.clear();
+        }
+    }
+    let lowered = sentence.to_lowercase();
+    if !CLAIMS.iter().any(|w| lowered.contains(w)) {
+        kept.push_str(&sentence);
+    }
+    kept.trim().to_string()
 }
 
 /// The contract with only the `shows` texts the request itself states (spacing, quotes and case
@@ -496,6 +544,15 @@ pub fn verdict(contract: &Value, observations: &[Value], judged: &Map<String, Va
         return reserved(out, "not_runnable", String::new());
     }
     let rows: Vec<&Value> = observations.iter().filter(|r| get(r, "origin").as_str() == Some("check")).collect();
+    let missing: Vec<&&Value> = rows.iter().filter(|r| py::truthy(get(r, "missing"))).collect();
+    if let Some(first) = missing.first() {
+        let mut out = reserved(out, "missing_command", py::str_or_empty(get(first, "why")));
+        let listed: Vec<Value> = missing.iter().take(6)
+            .map(|r| json!(["missing_command", format!("prova {}: {}", index_of(r) + 1, py::str_or_empty(get(r, "command")))]))
+            .collect();
+        py::set(&mut out, "problems", Value::Array(listed));
+        return out;
+    }
     if rows.is_empty() || rows.iter().any(|r| !ran(r)) {
         let detail = rows.iter().find(|r| !ran(r)).map(|r| py::str_or_empty(get(r, "why"))).unwrap_or_default();
         return reserved(out, "not_executed", detail);
@@ -624,6 +681,45 @@ pub fn delivered_command(contract: &Value, sources: &[String]) -> Value {
     words[1] = s(&chosen);
     py::set(&mut fixed, "command", Value::Array(words));
     fixed
+}
+
+/// The script a check runs: the command's own (`python3 main.py`), or, for the interpreter alone,
+/// the first argument (`python3` + `temp_converter.py 100 F`). None for a compiled program.
+pub fn script_of(contract: &Value, given: &Value) -> Option<String> {
+    let command = strs(get(contract, "command"));
+    if !command.first().is_some_and(|c| crate::developer_acceptance::INTERPRETERS.contains(&c.as_str())) {
+        return None;
+    }
+    let script = match command.get(1) {
+        Some(script) => script.clone(),
+        None => strs(get(given, "args")).into_iter().next()?,
+    };
+    let lower = script.to_lowercase();
+    crate::developer_acceptance::SOURCE_SUFFIXES.iter().any(|x| lower.ends_with(x)).then_some(script)
+}
+
+/// A check that cannot run because its script is not in the project (live test 2026-10-30, b2: the
+/// contract ran `python3 main.py cf …`, Arc wrote three separate tools, every run ended on "can't open
+/// file" and was read as a program that ignores its input). None when the script is there, or the
+/// project's files are unknown.
+fn missing_script(contract: &Value, given: &Value, sources: &[String]) -> Option<Value> {
+    let script = script_of(contract, given)?;
+    if sources.is_empty() || sources.iter().any(|f| *f == script) {
+        return None;
+    }
+    let mut command = strs(get(contract, "command"));
+    command.extend(strs(get(given, "args")));
+    let top: Vec<&str> = sources.iter().filter(|f| !f.contains('/') && !f.starts_with('.')).map(String::as_str).take(12).collect();
+    Some(dict(vec![
+        ("given", given.clone()),
+        ("key", s(&input_key(given))),
+        ("ran", json!(false)),
+        ("timed_out", json!(false)),
+        ("observed", s("")),
+        ("missing", s(&script)),
+        ("command", s(&command.join(" "))),
+        ("why", s(&format!("manca {script}; nel progetto ci sono: {}", top.join(", ")))),
+    ]))
 }
 
 fn source_paths(workspace: &dyn Workspace) -> Vec<String> {
@@ -952,7 +1048,8 @@ pub async fn check(
 ) -> JR<Value> {
     let mut observations: Vec<Value> = Vec::new();
     let runnable = !contract.is_null() && get(contract, "kind").as_str() != Some("none");
-    let resolved = if runnable { delivered_command(contract, &source_paths(workspace)) } else { contract.clone() };
+    let sources = if runnable { source_paths(workspace) } else { Vec::new() };
+    let resolved = if runnable { delivered_command(contract, &sources) } else { contract.clone() };
     let contract = &resolved;
     if runnable {
         for (index, check) in py::list(get(contract, "checks")).iter().enumerate() {
@@ -960,6 +1057,10 @@ pub async fn check(
             let args = strs(get(&given, "args"));
             if let Some((name, _)) = attachments.iter().find(|(n, _)| args.contains(n)) {
                 py::set(&mut given, "attachment", s(name));
+            }
+            if let Some(missing) = missing_script(contract, &given, &sources) {
+                observations.push(tagged("check", index, None, missing));
+                continue;
             }
             let row = run_one(workspace, contract, &given, attachments, cancel).await?;
             observations.push(tagged("check", index, None, row));
@@ -1032,7 +1133,7 @@ pub async fn check(
         .take(12)
         .map(|row| {
             let mut out = Map::new();
-            for key in ["origin", "index", "how", "ran", "timed_out", "exit_code", "observed", "why"] {
+            for key in ["origin", "index", "how", "ran", "timed_out", "exit_code", "observed", "why", "missing", "command"] {
                 if py::has(row, key) {
                     let v = get(row, key);
                     out.insert(key.into(), if key == "observed" { s(text::head(&py::str_of(v), 300)) } else { v.clone() });
@@ -1067,6 +1168,21 @@ pub fn headline(verification: &str, concerns: &Value, acceptance: &Value) -> JR<
     if !py::truthy(concerns) && passed {
         return Ok(format!("Progetto verificato: {verification}."));
     }
+    // Nobody saw it run: said first and plainly, so Arc's own account below is read as such (live
+    // test 2026-10-30, b2: a validator that refused valid codes went out "con riserve" on a reason
+    // nobody could connect to it).
+    if never_ran(acceptance) {
+        let mut line = format!(
+            "Consegnato con riserve: non l\u{2019}ho visto funzionare, perché {}. Sono passati solo i controlli scelti da Arc ({verification}), e non bastano a dirlo verificato.",
+            text::rstrip_chars(&reservation(acceptance), ".")
+        );
+        if let Some(concerns) = concerns.as_str().filter(|c| !c.trim().is_empty()) {
+            let words = text::split_ws(&concerns.replace("Not delivered. Verified problems:", "")).join(" ");
+            line.push_str(&format!(" Inoltre la revisione del codice segnala ancora: {}.", text::rstrip_chars(text::head(&words, 600), ".")));
+        }
+        line.push_str(" Provalo e, se qualcosa non va, scrivimelo qui: continuo dallo stesso progetto.");
+        return Ok(line);
+    }
     let mut parts = Vec::new();
     if !passed {
         parts.push(reservation(acceptance));
@@ -1099,7 +1215,11 @@ pub fn feedback(result: &Value) -> Value {
         ("reason", get(result, "reason").clone()),
         ("problems", Value::Array(lines)),
         ("observed", Value::Array(observed)),
-        ("note", s("An independent checker ran the program the way the user will, on inputs it chose from the request, and compared what it saw with what the user expects. Fix the program so its output follows its input; do not special-case these inputs.")),
+        ("note", s(if get(result, "reason").as_str() == Some("missing_command") {
+            "An independent checker runs the program the way the user will, with the commands the user was shown (listed in problems). The program file they name is not in the project, so nothing could be run. Make those commands work as written: write that file, or an entry point with that name that runs the tools you wrote."
+        } else {
+            "An independent checker ran the program the way the user will, on inputs it chose from the request, and compared what it saw with what the user expects. Fix the program so its output follows its input; do not special-case these inputs."
+        })),
     ])
 }
 
@@ -1596,5 +1716,111 @@ mod tests {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let verdict = rt.block_on(check(&ws, &counter_contract(), &[], None, None, &Value::Null, &s("state"))).unwrap();
         assert_eq!(verdict["reason"], json!("not_executed"), "{verdict}");
+    }
+
+    // Live test 2026-10-30, b2: three separate tools; the contract ran a main.py nobody wrote, and a
+    // codice fiscale validator that refused valid codes went out.
+    const TOOLS: [(&str, &str); 4] = [("fiscal_code_validator.py", "x"), ("temp_converter.py", "x"), ("palindrome_finder.py", "x"),
+                                      ("tests/test_fiscal_code.py", "x")];
+
+    fn tools_fake(program: FolderProgram) -> FolderFake {
+        FolderFake { sources: TOOLS.to_vec(), program, files: Mutex::new(Map::new()), runs: Mutex::new(Vec::new()) }
+    }
+
+    fn check_on(ws: &FolderFake, contract: &Value) -> Value {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(check(ws, contract, &[], None, None, &Value::Null, &s("state"))).unwrap()
+    }
+
+    /// The validator as the request means it: the control letter the host computes.
+    fn right_validator(argv: &[String], _: &str, _: &Map<String, Value>) -> (String, i64, Option<(String, String)>) {
+        validator(argv, |first| crate::check_digits::codice_fiscale_char(first))
+    }
+    /// The delivered one: invented tables, a different letter for every code.
+    fn wrong_validator(argv: &[String], _: &str, _: &Map<String, Value>) -> (String, i64, Option<(String, String)>) {
+        validator(argv, |first| crate::check_digits::codice_fiscale_char(first).map(|c| if c == 'Z' { 'A' } else { (c as u8 + 1) as char }))
+    }
+    fn validator(argv: &[String], letter: fn(&str) -> Option<char>) -> (String, i64, Option<(String, String)>) {
+        if argv.get(1).map(String::as_str) != Some("fiscal_code_validator.py") {
+            return (format!("can't open file '{}'\n", argv.get(1).cloned().unwrap_or_default()), 2, None);
+        }
+        let code = argv.get(2).cloned().unwrap_or_default().to_uppercase();
+        let right = code.len() == 16 && code.is_ascii() && letter(&code[..15]) == code.chars().last();
+        ((if right { "Codice accettato\n" } else { "Codice rifiutato\n" }).to_string(), if right { 0 } else { 1 }, None)
+    }
+
+    fn fiscal_contract(command: Value, script: Option<&str>, valid: &str) -> Value {
+        let args = |code: &str| -> Value {
+            let mut args: Vec<Value> = script.map(|s| vec![json!(s)]).unwrap_or_else(|| vec![json!("cf")]);
+            args.push(json!(code));
+            Value::Array(args)
+        };
+        validate_contract(&json!({"kind": "cli", "command": command, "output": "", "checks": [
+            {"given": {"args": args(valid), "stdin": "", "files": [], "keys": ""}, "sees": "Il codice fiscale è valido.", "shows": ["accettato"]},
+            {"given": {"args": args("RSSMRA80M01H501A"), "stdin": "", "files": [], "keys": ""}, "sees": "Il codice fiscale non è valido.", "shows": ["rifiutato"]}]}))
+    }
+
+    #[test]
+    fn a_contract_command_the_project_does_not_have_goes_back_to_arc_as_missing() {
+        let ws = tools_fake(right_validator);
+        let verdict = check_on(&ws, &fiscal_contract(json!(["python3", "main.py"]), None, "RSSMRA80M01H501L"));
+        assert_eq!((verdict["state"].clone(), verdict["reason"].clone()), (json!("reserved"), json!("missing_command")), "{verdict}");
+        assert!(ws.runs.lock().unwrap().is_empty(), "nothing is run on a file that is not there");
+        assert!(blocking("missing_command") && never_ran(&verdict));
+        let detail = py::str_of(&verdict["detail"]);
+        assert!(detail.contains("main.py") && detail.contains("fiscal_code_validator.py") && !detail.contains("tests/"), "{detail}");
+        let refusal = feedback(&verdict);
+        assert!(py::str_of(&refusal["note"]).contains("not in the project"), "{refusal}");
+        assert!(py::str_of(&refusal["problems"]).contains("python3 main.py cf RSSMRA80M01H501L"), "{refusal}");
+        assert!(reservation(&verdict).starts_with("il comando con cui lo useresti non c\u{2019}è nel progetto (manca main.py"), "{}", reservation(&verdict));
+        // Never read as a program that ignores its input, as it was when every run said "can't open file".
+        assert_ne!(verdict["reason"], json!("input_ignored"));
+    }
+
+    #[test]
+    fn a_contract_on_the_planned_programs_runs_each_tool_by_its_file() {
+        let planned = vec!["fiscal_code_validator.py".to_string(), "temp_converter.py".to_string()];
+        let messages = with_planned(contract_messages("tre strumenti separati", "python", &[]), &planned);
+        assert!(py::str_of(&messages[1]["content"]).ends_with("\n<planned_files>fiscal_code_validator.py, temp_converter.py</planned_files>"), "{messages}");
+        assert_eq!(with_planned(contract_messages("x", "python", &[]), &[]), contract_messages("x", "python", &[]));
+        assert!(CONTRACT_INSTRUCTION.contains("<planned_files>") && CONTRACT_INSTRUCTION.contains("Never compute a check digit"));
+        let contract = fiscal_contract(json!(["python3"]), Some("fiscal_code_validator.py"), "RSSMRA80M01H501L");
+        assert_eq!(script_of(&contract, &contract["checks"][0]["given"]).as_deref(), Some("fiscal_code_validator.py"));
+        let verdict = check_on(&tools_fake(right_validator), &contract);
+        assert_eq!(verdict["state"], json!("observed_pass"), "{verdict}");
+    }
+
+    #[test]
+    fn a_validator_that_refuses_valid_codes_is_caught_once_the_check_digit_is_right() {
+        // The contract model's own "valid" code, RSSMRA80M01H501Z, has the wrong letter (L is right):
+        // as written, it would fail the right validator and pass none.
+        let invented = fiscal_contract(json!(["python3"]), Some("fiscal_code_validator.py"), "RSSMRA80M01H501Z");
+        assert_eq!(check_on(&tools_fake(right_validator), &invented)["state"], json!("reserved"));
+        let (fixed, changes) = crate::check_digits::fixed_contract(&invented);
+        assert_eq!(changes, vec![("RSSMRA80M01H501Z".to_string(), "RSSMRA80M01H501L".to_string())]);
+        assert_eq!(check_on(&tools_fake(right_validator), &fixed)["state"], json!("observed_pass"));
+        let verdict = check_on(&tools_fake(wrong_validator), &fixed);
+        assert_eq!(verdict["state"], json!("reserved"), "{verdict}");
+        assert!(blocking(py::str_of(&verdict["reason"]).as_str()) && !never_ran(&verdict), "{verdict}");
+    }
+
+    #[test]
+    fn a_delivery_nobody_saw_run_says_so_plainly() {
+        let missing = json!({"state": "reserved", "reason": "missing_command", "detail": "manca main.py; nel progetto ci sono: a.py, b.py"});
+        let line = headline("controlli sui sorgenti e test superati", &Value::Null, &missing).unwrap();
+        assert_eq!(line, "Consegnato con riserve: non l\u{2019}ho visto funzionare, perché il comando con cui lo useresti non c\u{2019}è nel progetto \
+                          (manca main.py; nel progetto ci sono: a.py, b.py). Sono passati solo i controlli scelti da Arc (controlli sui sorgenti e test \
+                          superati), e non bastano a dirlo verificato. Provalo e, se qualcosa non va, scrivimelo qui: continuo dallo stesso progetto.");
+        for reason in ["not_executed", "no_contract"] {
+            let line = headline("x", &Value::Null, &json!({"state": "reserved", "reason": reason})).unwrap();
+            assert!(line.contains("non l\u{2019}ho visto funzionare"), "{line}");
+        }
+        assert!(headline("x", &Value::Null, &Value::Null).unwrap().contains("non l\u{2019}ho visto funzionare"));
+        // A program that ran and missed is reserved on what it did, as before.
+        let ran = json!({"state": "reserved", "reason": "not_matched", "detail": "prova 1: Codice rifiutato"});
+        assert!(!never_ran(&ran) && !headline("x", &Value::Null, &ran).unwrap().contains("visto funzionare"));
+        assert_eq!(without_verified_claims("Creati tre strumenti. Il validatore è verificato con le tabelle ufficiali. Tutti i 31 test passano."),
+                   "Creati tre strumenti. Tutti i 31 test passano.");
+        assert_eq!(without_verified_claims("Fatto: legge il file e funziona correttamente"), "");
     }
 }
