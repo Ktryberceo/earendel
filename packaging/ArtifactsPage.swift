@@ -385,6 +385,9 @@ final class ArtifactRowView: NSView {
 /// page: scripts off, every load blocked, no navigation; it never runs the project.
 final class ArtifactPreviewView: NSView, WKNavigationDelegate {
     var onClose: (() -> Void)?
+    /// The page running for real, with its console, in a window of its own (DeveloperWindow.swift).
+    var onLive: ((ArtifactRow) -> Void)?
+    private(set) var live: NSButton!
     private(set) var shown: ArtifactRow?
     let title = label("", size: 14, weight: .semibold)
     let facts = label("", size: 12, color: ArtifactsPalette.quiet)
@@ -395,12 +398,16 @@ final class ArtifactPreviewView: NSView, WKNavigationDelegate {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
         let close = iconButton("xmark", "Chiudi l’anteprima", target: self, action: #selector(close(_:)))
+        live = iconButton("play.rectangle", "Anteprima dal vivo, con la console", target: self, action: #selector(runLive(_:)))
+        live.isHidden = true
         body.translatesAutoresizingMaskIntoConstraints = false
-        [title, facts, close, body].forEach(addSubview)
+        [title, facts, live, close, body].forEach(addSubview)
         NSLayoutConstraint.activate([
             title.topAnchor.constraint(equalTo: topAnchor, constant: 14),
             title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: close.leadingAnchor, constant: -8),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: live.leadingAnchor, constant: -8),
+            live.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            live.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -4),
             close.centerYAnchor.constraint(equalTo: title.centerYAnchor),
             close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             facts.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 2),
@@ -431,6 +438,10 @@ final class ArtifactPreviewView: NSView, WKNavigationDelegate {
 
     @objc private func close(_ sender: Any?) { onClose?() }
 
+    @objc private func runLive(_ sender: Any?) {
+        if let row = shown { onLive?(row) }
+    }
+
     private func place(_ view: NSView) {
         body.subviews.forEach { $0.removeFromSuperview() }
         view.translatesAutoresizingMaskIntoConstraints = false
@@ -453,11 +464,13 @@ final class ArtifactPreviewView: NSView, WKNavigationDelegate {
 
     func clear() {
         shown = nil
+        live.isHidden = true
         body.subviews.forEach { $0.removeFromSuperview() }
     }
 
     private func begin(_ row: ArtifactRow) {
         shown = row
+        live.isHidden = row.preview != "html"
         title.stringValue = row.name
         facts.stringValue = "\(artifactKindTitle(row.kind)) · \(artifactSize(row.size)) · \(row.relative)"
     }
@@ -514,6 +527,8 @@ final class ArtifactPreviewView: NSView, WKNavigationDelegate {
 
 final class ArtifactsPageView: NSView {
     var onOpenChat: ((String) -> Void)?
+    /// A web page Arc delivered, run for real (EarendelWindow opens it).
+    var onLive: ((ArtifactRow) -> Void)?
     let client: WorkspaceClient
     let search = SidebarSearchField(placeholder: "Cerca negli artefatti…")
     let preview = ArtifactPreviewView(frame: .zero)
@@ -586,6 +601,7 @@ final class ArtifactsPageView: NSView {
         empty.translatesAutoresizingMaskIntoConstraints = false
         preview.isHidden = true
         preview.onClose = { [weak self] in self?.closePreview() }
+        preview.onLive = { [weak self] row in self?.onLive?(row) }
         [heading, intro, chipRow, search, scroll, empty, preview, status].forEach(addSubview)
         previewWidth = preview.widthAnchor.constraint(equalToConstant: 0)
         let content = safeAreaLayoutGuide

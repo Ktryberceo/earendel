@@ -16,6 +16,11 @@
     registered in Open WebUI with a local key; it lists nothing until a service is connected), a job
     through `connector_read`, offered only when a service is connected (the bench's tools are unchanged).
   - Not yet: `sandbox-exec` for the stdio server, the pinned download of `github-mcp-server`.
+- Web previews show the page's console: the project preview and a new live preview of a web page Arc
+  delivered (Artefatti → Anteprima dal vivo). The host serves a snapshot of the page's project on a
+  private 127.0.0.1 port (`check_web`'s server); the page runs with its scripts, every load outside that
+  origin is blocked, nothing is stored, and log, warnings, errors, uncaught exceptions and rejected
+  promises appear under it.
 - Earendel is Rust: the app no longer ships the frozen Python host (42 of its 54 .py files are gone)
   and `EARENDEL_HOST=python` selects nothing.
   - The setup runs through `earendel-setup setup-runner`. The resident model is

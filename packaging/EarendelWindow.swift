@@ -255,6 +255,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private let pages = WorkspacePages()
     private let rightColumn = RightColumnView(frame: .zero)
     private var artifactsPage: ArtifactsPageView?
+    private var livePreview: LivePreviewWindow?
     private var workspaceLayout: WorkspaceLayout?
     private var rightWidth: NSLayoutConstraint?
     private var workspaceTimer: Timer?
@@ -1266,6 +1267,7 @@ extension ChatWindow: NSMenuItemValidation {
         sidebar.onOpen = { [weak self] chat in self?.navigate(to: "/c/" + chat) }
         sidebar.onNew = { [weak self] in self?.navigate(to: "/") }
         artifactsPage?.onOpenChat = { [weak self] chat in self?.navigate(to: "/c/" + chat) }
+        artifactsPage?.onLive = { [weak self] row in self?.openLivePreview(row) }
         capabilities.token = { [weak self] in self?.client.token ?? "" }
         connectors.token = { [weak self] in self?.client.token ?? "" }
         pages.register(.artifacts) { [weak self] in self?.artifactsPage }
@@ -1440,6 +1442,31 @@ extension ChatWindow: NSMenuItemValidation {
         popover.contentViewController = content
         popover.show(relativeTo: NSRect(x: 8, y: 0, width: 160, height: 24), of: statusBar, preferredEdge: .maxY)
         statusPopover = popover
+    }
+
+    /// A web page Arc delivered, running from a snapshot the host serves on a private port, with its
+    /// console under it (LivePreviewWindow, DeveloperWindow.swift). One at a time; closing it stops
+    /// the host's server.
+    private func openLivePreview(_ row: ArtifactRow) {
+        // The host replaces its server for the new page: the old window closes without stopping it.
+        livePreview?.onClose = nil
+        livePreview?.panel.close()
+        livePreview = nil
+        client.request("POST", "/earendel/artifacts/\(row.id)/live") { [weak self] code, value in
+            guard let self else { return }
+            guard code == 200, let link = value?["url"] as? String, let url = URL(string: link),
+                  url.scheme == "http", url.host == "127.0.0.1", url.port != nil, url.port != 47321 else {
+                self.artifactsPage?.status.stringValue = "Anteprima dal vivo non disponibile per \(row.name)."
+                return
+            }
+            let window = LivePreviewWindow(url: url, title: row.name)
+            window.onClose = { [weak self] in
+                self?.client.request("POST", "/earendel/artifacts/live/stop") { _, _ in }
+                self?.livePreview = nil
+            }
+            self.livePreview = window
+            window.show()
+        }
     }
 
     /// Client-side navigation: Open WebUI's router takes a click on a same-origin link.

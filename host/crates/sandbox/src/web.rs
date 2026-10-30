@@ -92,8 +92,9 @@ struct Log {
     missing: Vec<String>,
 }
 
-/// The snapshot server: one thread, one request per connection, GET and HEAD only.
-struct Server {
+/// The snapshot server: one thread, one request per connection, GET and HEAD only. Also the
+/// app's live preview of a delivered web page (earendel-host `artifacts`), with the same rules.
+pub struct Server {
     port: u16,
     stop: Arc<AtomicBool>,
     log: Arc<Mutex<Log>>,
@@ -101,7 +102,8 @@ struct Server {
 }
 
 impl Server {
-    fn start(files: HashMap<String, Vec<u8>>) -> std::io::Result<Server> {
+    /// Serves `files` (relative path → bytes) on a new private 127.0.0.1 port.
+    pub fn start(files: HashMap<String, Vec<u8>>) -> std::io::Result<Server> {
         // socket2 without SO_REUSEADDR (std sets it, LEARNINGS 2026-10-25): nothing else may share
         // the port, and only the loopback address is bound.
         let socket = Socket::new(Domain::IPV4, Type::STREAM, None)?;
@@ -122,6 +124,15 @@ impl Server {
             }
         });
         Ok(Server { port, stop, log, thread: Some(thread) })
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// Stops serving and closes the port.
+    pub fn stop(self) {
+        let _ = self.finish();
     }
 
     fn finish(mut self) -> Log {

@@ -74,7 +74,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         }
     }
 
-    private let panel = WindowChrome.panel(NSRect(x: 0, y: 0, width: 1020, height: 840), style: [.titled, .closable, .resizable])
+    private let panel = WindowChrome.panel(NSRect(x: 0, y: 0, width: 1020, height: 980), style: [.titled, .closable, .resizable])
     private let projectsMenu = NSPopUpButton(frame: .zero, pullsDown: false)
     private let importButton = NSButton(title: "Importa cartella…", target: nil, action: nil)
     private let refreshButton = NSButton(title: "Aggiorna", target: nil, action: nil)
@@ -91,6 +91,8 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private let dataDetails = NSTextField(wrappingLabelWithString: "Nessuna copia SQLite selezionata.")
     private let activity = NSProgressIndicator()
     private let preview: WKWebView
+    /// What the previewed page writes to its console, under the preview.
+    private let previewConsole: WebConsoleView
     private var projects: [Project] = []
     private var token = ""
     private var windowID = ""
@@ -118,11 +120,14 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController = WKUserContentController()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        let console = WebConsoleView(frame: .zero)
+        console.attach(to: configuration.userContentController)
+        previewConsole = console
         preview = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         panel.title = "Progetti · Earendel"
         panel.isReleasedWhenClosed = false
-        panel.minSize = NSSize(width: 760, height: 780)
+        panel.minSize = NSSize(width: 760, height: 930)
         panel.delegate = self
         preview.navigationDelegate = self
         preview.uiDelegate = self
@@ -142,7 +147,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         analysisRow.orientation = .horizontal; analysisRow.spacing = 10
         let dataRow = NSStackView(views: [importDataButton, inspectDataButton, rollbackDataButton])
         dataRow.orientation = .horizontal; dataRow.spacing = 10
-        let stack = NSStackView(views: [introduction, projectRow, projectDetails, analysisRow, dataRow, dataDetails, actionRow, status, preview])
+        let stack = NSStackView(views: [introduction, projectRow, projectDetails, analysisRow, dataRow, dataDetails, actionRow, status, preview, previewConsole])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
         panel.contentView!.addSubview(stack)
@@ -159,6 +164,8 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             status.widthAnchor.constraint(equalTo: stack.widthAnchor),
             preview.widthAnchor.constraint(equalTo: stack.widthAnchor),
             preview.heightAnchor.constraint(greaterThanOrEqualToConstant: 300),
+            previewConsole.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            previewConsole.heightAnchor.constraint(equalToConstant: 140),
             projectsMenu.widthAnchor.constraint(greaterThanOrEqualToConstant: 320)
         ])
         projectsMenu.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -529,6 +536,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 self.previewActive = true
                 self.apiConnected = value["api_connected"] as? Bool ?? false
                 if !self.stopRequested {
+                    self.previewConsole.reset()
                     self.previewOrigin = url
                     self.preview.load(URLRequest(url: url))
                     self.status.stringValue = "Caricamento dell’anteprima di \(project.name)…"
@@ -714,4 +722,229 @@ func earendelNativeAccessKey() -> String? {
     let key = value.hasSuffix("\n") ? String(value.dropLast()) : value
     guard key.range(of: "^[a-fA-F0-9]{64}$", options: .regularExpression) != nil else { return nil }
     return key
+}
+
+// MARK: - The page's console (previews of web frontends)
+
+/// What a previewed page writes to its console, its uncaught errors and its failed loads, posted to
+/// the app. The same hook as `check_web` (scripts/developer-support/web_check.swift), with every
+/// console level, so the person sees what the job's checker saw. Installed before any page script.
+let webConsoleHook = """
+(() => {
+  const post = (level, text) => { try { window.webkit.messageHandlers.earendelConsole.postMessage({level, text: String(text).slice(0, 2000)}); } catch (_) {} };
+  const show = (v) => { try { return typeof v === 'string' ? v : (v instanceof Error ? (v.name + ': ' + v.message) : JSON.stringify(v)); } catch (_) { return String(v); } };
+  for (const level of ['log', 'info', 'warn', 'error', 'debug']) {
+    const original = console[level].bind(console);
+    console[level] = (...args) => { post(level, args.map(show).join(' ')); original(...args); };
+  }
+  window.addEventListener('error', (e) => {
+    if (e.target && e.target !== window && (e.target.src || e.target.href)) { post('error', 'non caricato: ' + (e.target.src || e.target.href)); return; }
+    post('error', (e.message || 'errore') + (e.lineno ? ' (riga ' + e.lineno + ')' : ''));
+  }, true);
+  window.addEventListener('unhandledrejection', (e) => post('error', 'promessa rifiutata: ' + show(e.reason)));
+})();
+"""
+
+/// One console line as the person reads it.
+struct WebConsoleEntry: Equatable {
+    let level: String
+    let text: String
+
+    /// Only the levels the hook sends; anything else is a plain log line.
+    init(level: String, text: String) {
+        self.level = ["log", "info", "warn", "error", "debug"].contains(level) ? level : "log"
+        self.text = String(text.prefix(2000))
+    }
+
+    var prefix: String {
+        switch level {
+        case "error": return "errore"
+        case "warn": return "avviso"
+        case "info": return "info"
+        case "debug": return "debug"
+        default: return "log"
+        }
+    }
+}
+
+/// The message handler kept apart from the view: WKUserContentController holds its handlers strongly.
+private final class WebConsoleRelay: NSObject, WKScriptMessageHandler {
+    weak var console: WebConsoleView?
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any] else { return }
+        console?.append(WebConsoleEntry(level: body["level"] as? String ?? "log", text: body["text"] as? String ?? ""))
+    }
+}
+
+/// The console pane under a preview: newest line last, errors and warnings marked, a bounded log.
+final class WebConsoleView: NSView {
+    static let limit = 500
+    private(set) var entries: [WebConsoleEntry] = []
+    let heading = NSTextField(labelWithString: "Console")
+    let counts = NSTextField(labelWithString: "")
+    let clear = NSButton(title: "Pulisci", target: nil, action: nil)
+    let text: NSTextView
+    private let scroll: NSScrollView
+    private let relay = WebConsoleRelay()
+
+    override init(frame: NSRect) {
+        scroll = NSTextView.scrollableTextView()
+        text = scroll.documentView as! NSTextView
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        relay.console = self
+        heading.font = .systemFont(ofSize: 11, weight: .semibold)
+        heading.textColor = EarendelPalette.accent
+        counts.font = .systemFont(ofSize: 11)
+        counts.textColor = .secondaryLabelColor
+        clear.bezelStyle = .inline
+        clear.controlSize = .small
+        clear.target = self
+        clear.action = #selector(clearAll(_:))
+        text.isEditable = false
+        text.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        text.textContainerInset = NSSize(width: 6, height: 4)
+        text.setAccessibilityLabel("Console della pagina")
+        scroll.borderType = .bezelBorder
+        [heading, counts, clear, scroll].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        NSLayoutConstraint.activate([
+            heading.topAnchor.constraint(equalTo: topAnchor),
+            heading.leadingAnchor.constraint(equalTo: leadingAnchor),
+            counts.firstBaselineAnchor.constraint(equalTo: heading.firstBaselineAnchor),
+            counts.leadingAnchor.constraint(equalTo: heading.trailingAnchor, constant: 8),
+            clear.centerYAnchor.constraint(equalTo: heading.centerYAnchor),
+            clear.trailingAnchor.constraint(equalTo: trailingAnchor),
+            clear.leadingAnchor.constraint(greaterThanOrEqualTo: counts.trailingAnchor, constant: 8),
+            scroll.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 4),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        render()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    /// Installs the hook and the handler in a preview's configuration (before its first load).
+    func attach(to controller: WKUserContentController) {
+        controller.addUserScript(WKUserScript(source: webConsoleHook, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        controller.add(relay, name: "earendelConsole")
+    }
+
+    func append(_ entry: WebConsoleEntry) {
+        entries.append(entry)
+        if entries.count > Self.limit { entries.removeFirst(entries.count - Self.limit) }
+        render()
+    }
+
+    func reset() {
+        entries.removeAll()
+        render()
+    }
+
+    @objc private func clearAll(_ sender: Any?) { reset() }
+
+    private func render() {
+        let errors = entries.filter { $0.level == "error" }.count
+        let warnings = entries.filter { $0.level == "warn" }.count
+        counts.stringValue = entries.isEmpty ? "nessun messaggio" : "\(errors) errori · \(warnings) avvisi · \(entries.count) righe"
+        let output = NSMutableAttributedString()
+        let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        for entry in entries {
+            let color: NSColor = entry.level == "error" ? .systemRed : entry.level == "warn" ? .systemOrange : .labelColor
+            output.append(NSAttributedString(string: "[\(entry.prefix)] \(entry.text)\n", attributes: [.font: font, .foregroundColor: color]))
+        }
+        text.textStorage?.setAttributedString(output)
+        text.scrollToEndOfDocument(nil)
+        setAccessibilityLabel("Console: \(counts.stringValue)")
+    }
+}
+
+/// A live preview of a web page Arc delivered: the host serves a snapshot of the project's files on
+/// a private 127.0.0.1 port, the page runs with its scripts, every load outside that origin is
+/// blocked (as in `check_web`), nothing is stored, and the console shows under the page.
+final class LivePreviewWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
+    let panel = WindowChrome.panel(NSRect(x: 0, y: 0, width: 1000, height: 760), style: [.titled, .closable, .resizable, .miniaturizable])
+    let page: WKWebView
+    let console = WebConsoleView(frame: .zero)
+    let origin: String
+    var onClose: (() -> Void)?
+
+    init(url: URL, title: String) {
+        origin = "\(url.scheme ?? "http")://\(url.host ?? "127.0.0.1"):\(url.port ?? 80)"
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController = WKUserContentController()
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        console.attach(to: configuration.userContentController)
+        page = WKWebView(frame: .zero, configuration: configuration)
+        super.init()
+        panel.title = "Anteprima dal vivo · \(title)"
+        panel.isReleasedWhenClosed = false
+        panel.minSize = NSSize(width: 640, height: 480)
+        panel.delegate = self
+        page.navigationDelegate = self
+        page.uiDelegate = self
+        page.setAccessibilityLabel("Anteprima dal vivo di \(title)")
+        let content = panel.contentView!
+        [page, console].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; content.addSubview($0) }
+        NSLayoutConstraint.activate([
+            page.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor, constant: 8),
+            page.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            page.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            console.topAnchor.constraint(equalTo: page.bottomAnchor, constant: 8),
+            console.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
+            console.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
+            console.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12),
+            console.heightAnchor.constraint(equalToConstant: 170),
+        ])
+        // Only the snapshot's origin loads: the rules go in before the page does.
+        let escaped = NSRegularExpression.escapedPattern(for: origin + "/").replacingOccurrences(of: "\\", with: "\\\\")
+        let rules = """
+        [{"trigger": {"url-filter": ".*"}, "action": {"type": "block"}},
+         {"trigger": {"url-filter": "^\(escaped)"}, "action": {"type": "ignore-previous-rules"}},
+         {"trigger": {"url-filter": "^data:"}, "action": {"type": "ignore-previous-rules"}},
+         {"trigger": {"url-filter": "^blob:"}, "action": {"type": "ignore-previous-rules"}},
+         {"trigger": {"url-filter": "^about:"}, "action": {"type": "ignore-previous-rules"}}]
+        """
+        WKContentRuleListStore.default()?.compileContentRuleList(forIdentifier: "earendel-live-preview", encodedContentRuleList: rules) { [weak self] list, _ in
+            guard let self else { return }
+            guard let list else {
+                self.console.append(WebConsoleEntry(level: "error", text: "Anteprima non avviata: le regole che bloccano la rete non sono pronte."))
+                return
+            }
+            self.page.configuration.userContentController.add(list)
+            self.page.load(URLRequest(url: url))
+        }
+        panel.center()
+    }
+
+    func show() {
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    /// The page's own origin only: a link elsewhere never starts, a new window never opens.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url else { return decisionHandler(.cancel) }
+        let same = url.absoluteString.hasPrefix(origin + "/") || url.absoluteString == "about:blank"
+        if !same { console.append(WebConsoleEntry(level: "warn", text: "bloccato: \(url.absoluteString)")) }
+        decisionHandler(same ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        console.append(WebConsoleEntry(level: "warn", text: "finestra bloccata: \(navigationAction.request.url?.absoluteString ?? "")"))
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        console.append(WebConsoleEntry(level: "info", text: "alert: \(message)"))
+        completionHandler()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        page.stopLoading()
+        page.configuration.userContentController.removeAllScriptMessageHandlers()
+        onClose?()
+    }
 }
