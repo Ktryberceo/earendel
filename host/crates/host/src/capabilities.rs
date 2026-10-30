@@ -6,7 +6,7 @@
 //! Each [`ENTRIES`] row names the tools it stands for as the chat and the developer job register
 //! them (`chat_agent::payload`, `developer_tools`, `developer_subagent`); a test fails when a
 //! registered tool is missing here. Rows with no tool name are features that are not function
-//! calls (the chat's attachments and dictation, write diagnostics, skill learning).
+//! calls (the chat's attachments and dictation, write diagnostics, skill learning, `/learn`).
 //!
 //! The state is measured, never assumed: toolchains are looked up where the sandbox looks for
 //! them, the vision model in Ollama's list, dictation as `chat_server::whisper_model` decides it.
@@ -95,6 +95,7 @@ pub const ENTRIES: &[Entry] = &[
     Entry { feature_in_chat: true, check: Check::Dictation, ..entry("dictation", Group::Media, "Dettatura", "Trascrive la voce in testo sul Mac, senza rete.") },
     Entry { job: &["read_skill"], ..entry("read_skill", Group::Memory, "Consultare le guide", "Legge le guide di Earendel per il linguaggio o il tipo di progetto.") },
     Entry { check: Check::SkillLearning, ..entry("skill_learning", Group::Memory, "Imparare dai lavori riusciti", "Scrive una guida nuova solo da un lavoro che Earendel ha verificato.") },
+    Entry { feature_in_chat: true, check: Check::SkillLearning, ..entry("learn_source", Group::Memory, "Imparare da un manuale", "Con /learn e una cartella o un file del Mac scrive la bozza di una guida; /guide le mostra, /dimentica ne cancella una.") },
     Entry { job: &["finish"], ..entry("finish", Group::Memory, "Chiudere e ricordare", "Chiude il lavoro con un riepilogo e una nota per la memoria del progetto.") },
     Entry { chat: &["reply"], ..entry("reply", Group::Agents, "Rispondere", "Risponde in conversazione o fa una domanda quando la richiesta non è chiara.") },
     Entry { job: &["update_plan"], ..entry("update_plan", Group::Agents, "Piano dei passi", "Tiene aggiornata la lista dei passi del lavoro.") },
@@ -521,6 +522,17 @@ mod tests {
         p.env = Box::new(|name| (name == "EARENDEL_SKILL_LEARNING").then(|| "0".to_string()));
         let payload = payload(&p);
         assert_eq!((find(&payload, "skill_learning")["state"].as_str(), find(&payload, "skill_learning")["switch"].as_bool()), (Some("off"), Some(false)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn learning_from_a_manual_works_in_chat_and_follows_the_learning_setting() {
+        let dir = scratch("learn-source");
+        let p = probe(&dir);
+        let row = find(&payload(&p), "learn_source");
+        assert_eq!((row["where"].as_str(), row["state"].as_str(), row["switch"].as_bool()), (Some("chat"), Some("active"), Some(false)));
+        set_switch(&p, "skill_learning", false).unwrap();
+        assert_eq!(find(&payload(&p), "learn_source")["state"], "off", "one setting for both");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

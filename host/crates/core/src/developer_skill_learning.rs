@@ -60,6 +60,8 @@ pub const ARCHIVE_UNUSED_DAYS: i64 = 30;
 /// next to this module in the app, written by build-mac-app.sh
 pub const BENCH_SHINGLES: &str = "bench_shingles.json";
 
+pub mod sources;
+
 pub const WRITER_INSTRUCTION: &str = include_str!("developer_skill_learning/writer_instruction.txt");
 const WRITER_SCHEMA_JSON: &str = include_str!("developer_skill_learning/writer_schema.json");
 
@@ -1065,15 +1067,35 @@ fn write_one(ctx: &Ctx, host: &mut dyn Host, model: &Value, item: &Py, hand_writ
     let mut read: Vec<(Py, Py)> = Vec::new();
     for (name, path) in promoted(ctx)? {
         if contains(item.getitem("skills_read")?, &Py::Str(name.clone()))? {
-            read.push((Py::Str(name), Py::Str(read_text(&path)?)));
+            // A skill from a source reaches the writer as the reference Arc reads, not as rules.
+            read.push((Py::Str(name), Py::Str(sources::as_reference(&path, read_text(&path)?))));
         }
     }
     let read = Py::Dict(read);
-    let messages = writer_messages(item.getitem("digest")?, &read, &index)?;
+    // A source the person named (`/learn`) has its own instruction; the rest is the same.
+    let messages = if sources::is_source(item)? {
+        sources::source_writer_messages(item.getitem("digest")?, &index)?
+    } else {
+        writer_messages(item.getitem("digest")?, &read, &index)?
+    };
     let draft = Py::from_value(&host.generate(model, messages).map_err(Failure::Raised)?)?;
     let request = Py::List(set_of(item.getitem("request_hashes")?)?);
     let mut bench = bench_from(ctx);
-    Ok(validate(ctx, &draft, &request, &read, &hand, None, &mut bench)?)
+    let (skill, reason) = validate(ctx, &draft, &request, &read, &hand, None, &mut bench)?;
+    // A patch would carry a source skill's text into a draft without its source or approval.
+    if let Some(found) = skill.as_ref().filter(|s| s.action == "patch") {
+        let target = promoted(ctx)?.into_iter().find(|(n, _)| *n == found.name).map(|(_, p)| p);
+        if target.is_some_and(|p| sources::is_reference(&p)) {
+            return Ok((None, "patch_of_source_skill"));
+        }
+    }
+    // A source is a document the person chose, not a run the host verified: no commands from it.
+    if let Some(found) = skill.as_ref().filter(|_| sources::is_source(item).unwrap_or(false)) {
+        if [&found.body, &found.description, &found.why, &found.name].iter().any(|t| sources::directive(t)) {
+            return Ok((None, "source_directive"));
+        }
+    }
+    Ok((skill, reason))
 }
 
 /// Draft skills for queued verified jobs, oldest first, one writer call at a time. Returns the records.
@@ -1170,7 +1192,7 @@ pub fn drain(ctx: &Ctx, host: &mut dyn Host, wait_s: f64, poll_s: f64, hand_writ
             record.insert("action".into(), json!(skill.action));
             let candidates = folder(ctx, "candidates")?;
             write(&candidates.join(format!("{}.md", skill.name)), &skill_text(&skill.description, &skill.body))?;
-            let meta = Py::Dict(vec![
+            let mut meta = vec![
                 (Py::s("created"), Py::Str(ctx.today.clone())),
                 (Py::s("action"), Py::Str(skill.action.clone())),
                 (Py::s("why"), Py::Str(skill.why.clone())),
@@ -1178,7 +1200,11 @@ pub fn drain(ctx: &Ctx, host: &mut dyn Host, wait_s: f64, poll_s: f64, hand_writ
                 (Py::s("job"), item.get("job", Py::None)?),
                 (Py::s("skills_read"), item.getitem("skills_read")?.clone()),
                 (Py::s("status"), Py::s("candidate")),
-            ]);
+            ];
+            if sources::is_source(&item)? {
+                meta.push((Py::s("source"), item.get("source", Py::None)?));
+            }
+            let meta = Py::Dict(meta);
             let candidates = folder(ctx, "candidates")?;
             write(&candidates.join(format!("{}.json", skill.name)), &crate::skill_usage::pyval::dumps(&meta, Some(1))?)?;
         }
@@ -1290,6 +1316,17 @@ pub fn promote(ctx: &Ctx, name: &Py, passes_with: &Py, passes_without: &Py, runs
         (Py::s("runs"), runs.clone()),
     ]);
     meta.setitem("bench", bench)?;
+    // A skill from a source needs the person's approval too (sources::approve).
+    // The approval is of this text: a draft rewritten after it is not approved.
+    let approved_text = match meta.get("approved_sha256", Py::None)? {
+        Py::Str(digest) => digest == text::sha256_hex(read_text(&source)?.as_bytes()),
+        _ => false,
+    };
+    if matches!(meta.get("source", Py::None)?, Py::Str(_)) && !(matches!(meta.get("approved", Py::None)?, Py::Str(_)) && approved_text) {
+        meta.setitem("status", Py::s("awaiting_approval"))?;
+        write(&meta_path, &crate::skill_usage::pyval::dumps(&meta, Some(1))?)?;
+        return Ok(false);
+    }
     if less(passes_with, passes_without)? {
         meta.setitem("status", Py::s("rejected_by_bench"))?;
         write(&meta_path, &crate::skill_usage::pyval::dumps(&meta, Some(1))?)?;

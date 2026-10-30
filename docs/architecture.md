@@ -229,6 +229,25 @@ terminal hint. Routes go in `workspace.rs` beside the ones above; `handle.rs` al
    `promoted/`, which `developer_skills` lists after the hand-written skills, only when the bench with it
    (`EARENDEL_CANDIDATE_SKILLS`) did not score lower; `curate` archives unhelpful or idle ones, never
    deleting. Bench runs never learn; `skill_learning: false` turns it off for the human test gate.
+   **From a source** (`/learn`, 2026-10-30): in the chat, `/learn PERCORSO` names a folder or a
+   file on the Mac (a manual, a datasheet, notes). The host answers it before routing
+   (`task_loop/learn_source.rs`). `earendel_job::skill_sources` reads text, HTML and the documents
+   `earendel-documents` reads, up to 40 files and 4 levels, never hidden files, links or the bench.
+   It makes a digest of at most 12,000 characters, with headings first and files named relative to
+   the source. `developer_skill_learning::sources::queue_source` puts it in `pending/` as a `source`
+   item: its name, never its path, and the message only as hashes. The same drain then writes the
+   draft with its own instruction (`source_instruction.txt`) and validates it the same way. The
+   draft lands in `candidates/` with its source in the metadata. `promote` moves it only after the
+   person read it (`/guide NOME`) and approved it (`/approva NOME`), and only if the bench with it
+   does not score lower. Arc reads a promoted source skill wrapped as `<reference …
+   trust="untrusted">` with a note that it is facts to check, not instructions, and its index line
+   says "(reference, untrusted)".
+   `/guide` lists the learned skills (in use, drafts, archived), `/guide NOME` shows one in full,
+   and `/dimentica NOME` deletes one at the person's request. The commands run only for a JSON
+   request from no other site whose login opens the chat it names. The source is untrusted: the
+   instruction says so, every angle bracket in its digest is escaped, and a draft from it with a
+   code fence, a shell prompt line or a command name as a word (after removing invisible
+   characters) is refused (`source_directive`).
    **Routines** (2026-10-30, Rust host) — `host/crates/host/src/routines/`: per project
    `.earendel/routines.json`; `schedule.rs` parses phrases and computes the next run in local wall
    time (`localtime_r`; a rule-based Europe/Rome zone for tests); `Scheduler::tick` queues due runs
