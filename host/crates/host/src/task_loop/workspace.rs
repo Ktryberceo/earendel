@@ -309,10 +309,15 @@ fn working_chats(host: &Host) -> Vec<String> {
 
 /// The requirement rows from the acceptance contract ("Lo considero riuscito se", one per check)
 /// ticked by the checker's last verdict, or the brief's requirements without ticks when there is
-/// no contract. `state`: `pending`, `ok`, `failed`, or `none` (nothing will check it).
-pub fn requirements(brief: &Value, contract: &Value, verdict: &Value) -> Vec<Value> {
+/// no contract and the person can read them: the brief guides the model in English, so on an
+/// Italian request nothing shows until the contract (final7). `state`: `pending`, `ok`, `failed`,
+/// or `none` (nothing will check it).
+pub fn requirements(brief: &Value, contract: &Value, verdict: &Value, request: &Value) -> Vec<Value> {
     let checks = get(contract, "checks").as_array().cloned().unwrap_or_default();
     if checks.is_empty() {
+        if !earendel_job::developer_brief::readable_by_person(request) {
+            return Vec::new();
+        }
         return get(brief, "requirements")
             .as_array()
             .into_iter()
@@ -359,7 +364,12 @@ pub fn stack_payload(job: Option<&Value>, live: &Value) -> Value {
     let empty = json!({});
     let job = job.unwrap_or(&empty);
     let brief = get(job, "brief");
-    let goal = [get(brief, "summary"), get(brief, "goal")].into_iter().find_map(|v| v.as_str().filter(|s| !s.trim().is_empty())).unwrap_or("");
+    // The brief's goal is the model's (English on an Italian request); its summary is the person's.
+    let readable = earendel_job::developer_brief::readable_by_person(get(job, "request"));
+    let goal = [get(brief, "summary"), if readable { get(brief, "goal") } else { &Value::Null }]
+        .into_iter()
+        .find_map(|v| v.as_str().filter(|s| !s.trim().is_empty()))
+        .unwrap_or("");
     let plan: Vec<Value> = get(job, "plan")
         .as_array()
         .into_iter()
@@ -377,7 +387,7 @@ pub fn stack_payload(job: Option<&Value>, live: &Value) -> Value {
     json!({
         "active": true,
         "goal": goal,
-        "requirements": requirements(brief, get(job, "acceptance_contract"), get(job, "checker_verdict")),
+        "requirements": requirements(brief, get(job, "acceptance_contract"), get(job, "checker_verdict"), get(job, "request")),
         "plan": plan,
         "step": step,
         "detail": line,
@@ -727,19 +737,37 @@ mod tests {
     fn requirements_tick_from_the_checker_verdict() {
         let contract = json!({"checks": [{"sees": "Il totale è 457,15"}, {"sees": "Casa è la categoria più alta"}]});
         let brief = json!({"goal": "Totale spese", "requirements": ["Legge il CSV"]});
-        let pending = requirements(&brief, &contract, &Value::Null);
+        let pending = requirements(&brief, &contract, &Value::Null, &Value::Null);
         assert_eq!(pending.iter().map(|r| r["state"].as_str().unwrap()).collect::<Vec<_>>(), ["pending", "pending"]);
-        let passed = requirements(&brief, &contract, &json!({"state": "observed_pass"}));
+        let passed = requirements(&brief, &contract, &json!({"state": "observed_pass"}), &Value::Null);
         assert!(passed.iter().all(|r| r["state"] == json!("ok")));
         let one = json!({"state": "reserved", "problems": [["missing_text", "prova 2: manca «Casa»"]]});
-        let rows = requirements(&brief, &contract, &one);
+        let rows = requirements(&brief, &contract, &one, &Value::Null);
         assert_eq!((rows[0]["state"].clone(), rows[1]["state"].clone()), (json!("ok"), json!("failed")));
         let sanity = json!({"state": "reserved", "problems": [["same_output", "stesso risultato per input diversi"]]});
-        assert!(requirements(&brief, &contract, &sanity).iter().all(|r| r["state"] == json!("failed")));
+        assert!(requirements(&brief, &contract, &sanity, &Value::Null).iter().all(|r| r["state"] == json!("failed")));
         let unchecked = json!({"state": "reserved", "reason": "not_executed"});
-        assert!(requirements(&brief, &contract, &unchecked).iter().all(|r| r["state"] == json!("pending")));
-        let no_contract = requirements(&brief, &Value::Null, &Value::Null);
+        assert!(requirements(&brief, &contract, &unchecked, &Value::Null).iter().all(|r| r["state"] == json!("pending")));
+        let english = json!("I want a script that reads the CSV file and sums each expense for the month");
+        let no_contract = requirements(&brief, &Value::Null, &Value::Null, &english);
         assert_eq!(no_contract, vec![json!({"n": 1, "text": "Legge il CSV", "state": "none"})]);
+    }
+
+    /// final7: on an Italian request the panel listed the brief's English requirements ("The script
+    /// must accept…") until the Italian acceptance contract arrived. The brief guides the model in
+    /// English; only its summary is the person's.
+    #[test]
+    fn an_italian_request_never_shows_the_english_brief() {
+        let request = json!("vorrei uno script python che esamina una cartella di file: trova quelli duplicati e scrive tutto in rapporto.csv");
+        let brief = json!({"goal": "A Python script that finds duplicate files", "summary": "",
+            "requirements": ["The script must accept a folder path as an argument."]});
+        assert!(requirements(&brief, &Value::Null, &Value::Null, &request).is_empty());
+        let job = json!({"request": request, "brief": brief, "plan": [], "acceptance_contract": Value::Null, "checker_verdict": Value::Null});
+        let got = stack_payload(Some(&job), &json!({"phase": "progetto", "elapsed_ms": 1000}));
+        assert_eq!((got["goal"].clone(), got["requirements"].clone()), (json!(""), json!([])));
+        let contract = json!({"checks": [{"sees": "rapporto.csv elenca i due file uguali"}]});
+        let rows = requirements(&brief, &contract, &Value::Null, &request);
+        assert_eq!(rows, vec![json!({"n": 1, "text": "rapporto.csv elenca i due file uguali", "state": "pending"})]);
     }
 
     #[test]

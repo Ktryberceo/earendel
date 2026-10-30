@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- On an Italian request the status stack's Requisiti no longer lists the brief's English requirements
+  ("The script must accept…") before the Italian acceptance contract arrives; the goal falls back to the
+  brief's English goal only when the person can read it (final7, screenshot 21).
 - The time shown for a new session's first message sits where the host's status line appears, under
   Arc's name, in the same type, and gives way to it in place; it was left of Arc's logo (final7).
 - A request that asks for helpers no longer becomes a requirement of the program (brief rule); `delegate`

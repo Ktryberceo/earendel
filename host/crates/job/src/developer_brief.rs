@@ -89,6 +89,23 @@ pub fn request_language(text: &Value) -> Option<&'static str> {
     }
 }
 
+/// The language the brief's working fields (goal, requirements, interfaces…) are written in:
+/// `written` (`EARENDEL_BRIEF_LANGUAGE`), English when unset.
+fn brief_language(written: Option<&str>) -> &str {
+    written.filter(|w| !w.is_empty()).unwrap_or("English")
+}
+
+/// Whether the person can read the brief's working fields: only when the brief is written in the
+/// request's language. Otherwise only its summary and questions are theirs (`brief_messages_with`).
+pub fn readable_by_person(request: &Value) -> bool {
+    let written = std::env::var("EARENDEL_BRIEF_LANGUAGE").ok();
+    readable_by_person_with(request, written.as_deref())
+}
+
+pub fn readable_by_person_with(request: &Value, written: Option<&str>) -> bool {
+    request_language(request) == Some(brief_language(written))
+}
+
 /// `brief_messages(request, runtime, files)`, reading `EARENDEL_BRIEF_LANGUAGE` from the
 /// environment, which lets the bench compare another language than English.
 pub fn brief_messages(request: &Value, runtime: &Value, files: &Value) -> Result<Value, PyFail> {
@@ -109,7 +126,7 @@ pub fn brief_messages_with(request: &Value, runtime: &Value, files: &Value, writ
     // 2 of 3 comparable bench pairs where the Italian brief passed none, and did not invent a rule the
     // Italian one did (2026-10-25). What the person reads (summary, questions) stays in their language.
     // EARENDEL_BRIEF_LANGUAGE lets the bench compare another language.
-    let written = written.filter(|w| !w.is_empty()).unwrap_or("English");
+    let written = brief_language(written);
     match language {
         Some(language) if written == language => {
             environment += &format!(" The person writes in {language}: write every field of the brief in {language}.");
@@ -844,6 +861,16 @@ mod tests {
         assert!(content.contains("the summary and the open questions (question and default) in Italian"));
         let messages = brief_messages_with(&text, &json!("python"), &Value::Null, Some("Italian")).unwrap();
         assert!(messages[1]["content"].as_str().unwrap().contains("write every field of the brief in Italian"));
+    }
+
+    #[test]
+    fn the_person_reads_the_brief_only_in_their_own_language() {
+        let italian = json!("vorrei uno script che trova i file duplicati in una cartella e scrive il rapporto");
+        let english = json!("I want a script that finds the duplicate files in a folder and writes the report");
+        assert!(!readable_by_person_with(&italian, None));
+        assert!(readable_by_person_with(&english, None));
+        assert!(readable_by_person_with(&italian, Some("Italian")));
+        assert!(!readable_by_person_with(&json!("csv"), None), "no clear language: not shown");
     }
 
     #[test]

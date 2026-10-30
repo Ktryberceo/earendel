@@ -1497,7 +1497,8 @@ impl DeveloperRuntime for NativeRuntime {
         let env = self.env.get()?;
         let job = env.job_of(turn)?;
         let st = job.job.st();
-        Some(json!({"brief": st.tl.brief, "plan": st.tl.plan, "acceptance_contract": st.tl.acceptance_contract, "checker_verdict": st.tl.checker_verdict}))
+        let request = earendel_job::jobs_py::get(&st.contract, "request").clone();
+        Some(json!({"request": request, "brief": st.tl.brief, "plan": st.tl.plan, "acceptance_contract": st.tl.acceptance_contract, "checker_verdict": st.tl.checker_verdict}))
     }
 }
 
