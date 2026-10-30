@@ -8,6 +8,7 @@ pub mod chat_server;
 pub mod cloud_gate;
 pub mod chat_agent;
 pub mod chat_commands;
+pub mod connectors;
 pub mod chat_context;
 pub mod developer_api;
 pub mod developer_preview;

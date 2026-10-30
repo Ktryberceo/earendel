@@ -22,6 +22,34 @@
   Each chat then chooses "Sul Mac" or a cloud model from the status bar's chip, which shows today's spending and "Dati in uscita dal Mac" while a request is out. Every cloud answer starts by saying it left the Mac. When the cloud is off, has no key, is over budget or fails before answering, Arc answers on the Mac and says why. Projects stay on the Mac.
   
   Each call writes one line to `cloud-egress.jsonl` (bytes, tokens, cost, request id; never content or key). Written and tested against fake providers, not yet compiled or run.
+- Connectors: Earendel is an MCP client of GitHub, Linear, Jira e Confluence, Sentry and Notion
+  (docs/design/connectors.md), with a Connettori page in the sidebar.
+  - The Rust host talks to each vendor's official MCP server directly: GitHub's local server over stdio
+    (personal access token, filtered environment), the others over Streamable HTTP with OAuth 2.1
+    (protected-resource and server metadata, dynamic registration, PKCE S256, `resource`, refresh at the
+    issuer only).
+  - Off by default. Credentials only in the Keychain (`it.formray.earendel.connector`); settings hold
+    no secret; one `egress` line per call (service, tool, bytes, duration), never content or token.
+  - Read-only tools run at once. Any other tool is a write: a job never runs one, and the chat's first
+    write to a service waits for the person's Consenti on the page.
+  - The chat reaches them through one MCP server on the task module (`/earendel/mcp/connectors`,
+    registered in Open WebUI with a local key; it lists nothing until a service is connected), a job
+    through `connector_read`, offered only when a service is connected (the bench's tools are unchanged).
+  - GitHub's server is installed from the page: github-mcp-server v2.0.3 (MIT) from its official
+    release, archive SHA-256 pinned in `connectors/install.rs`, only the program and its licence kept,
+    with a receipt.
+  - A local server runs under `sandbox-exec` (deny by default; its own folder only) and reaches the
+    network only through a host proxy that tunnels `CONNECT` to its service's hosts (api.github.com,
+    uploads.github.com) and refuses private addresses.
+  - A write needs the person's yes for that exact call (service, tool, arguments, shown on the card),
+    once; "Modifiche permesse senza chiedere" stays a separate switch. OAuth endpoints must be https.
+  - Every call is a line of the status stack ("Linear · get_issue · riuscito"): the chat's, through
+    the chat id Open WebUI sends, and the job's. After a job reads from a service it has no web tools.
+- Web previews show the page's console: the project preview and a new live preview of a web page Arc
+  delivered (Artefatti → Anteprima dal vivo). The host serves a snapshot of the page's project on a
+  private 127.0.0.1 port (`check_web`'s server); the page runs with its scripts, every load outside that
+  origin is blocked, nothing is stored, and log, warnings, errors, uncaught exceptions and rejected
+  promises appear under it. The snapshot server answers only its own Host and under a secret path.
 - Earendel is Rust: the app no longer ships the frozen Python host (42 of its 54 .py files are gone)
   and `EARENDEL_HOST=python` selects nothing.
   - The setup runs through `earendel-setup setup-runner`. The resident model is

@@ -207,6 +207,7 @@ fn on<'b>(h: &'b Host<'b>, workspace: &'b dyn Workspace) -> Host<'b> {
         transport: h.transport,
         web: h.web,
         today: h.today.clone(),
+        connectors: h.connectors,
     }
 }
 

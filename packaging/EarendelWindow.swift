@@ -254,10 +254,12 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private let sidebar = SessionsSidebarView(frame: .zero)
     private let statusBar = StatusBarView(frame: .zero)
     private let capabilities = CapabilitiesPresenter()
+    private let connectors = ConnectorsPresenter()
     /// Artefatti, Capacità and Routine take the chat's place one at a time (WorkspacePages.swift).
     private let pages = WorkspacePages()
     private let rightColumn = RightColumnView(frame: .zero)
     private var artifactsPage: ArtifactsPageView?
+    private var livePreview: LivePreviewWindow?
     private var workspaceLayout: WorkspaceLayout?
     private var rightWidth: NSLayoutConstraint?
     private var workspaceTimer: Timer?
@@ -1283,19 +1285,23 @@ extension ChatWindow: NSMenuItemValidation {
         sidebar.onOpen = { [weak self] chat in self?.navigate(to: "/c/" + chat) }
         sidebar.onNew = { [weak self] in self?.navigate(to: "/") }
         artifactsPage?.onOpenChat = { [weak self] chat in self?.navigate(to: "/c/" + chat) }
+        artifactsPage?.onLive = { [weak self] row in self?.openLivePreview(row) }
         capabilities.token = { [weak self] in self?.client.token ?? "" }
+        connectors.token = { [weak self] in self?.client.token ?? "" }
         pages.register(.artifacts) { [weak self] in self?.artifactsPage }
         pages.register(.capabilities) { [weak self] in self?.capabilities.view }
         pages.register(.routines) { [weak self] in self?.routines.view }
         pages.register(.memory) { [weak self] in self?.memory.view }
         pages.register(.terminal) { [weak self] in self?.terminal.view }
         memory.token = { [weak self] in self?.client.token ?? "" }
+        pages.register(.connectors) { [weak self] in self?.connectors.view }
         pages.connect(sidebar, show: [
             .artifacts: { [weak self] in self?.artifactsPage?.isHidden = false; self?.artifactsPage?.reload() },
             .capabilities: { [weak self] in if let self, let chat = self.webView { self.capabilities.show(over: chat) } },
             .routines: { [weak self] in self?.showRoutines() },
             .memory: { [weak self] in if let self, let chat = self.webView { self.memory.show(over: chat) } },
             .terminal: { [weak self] in if let self, let chat = self.webView { self.terminal.show(over: chat, token: self.client.token) } },
+            .connectors: { [weak self] in if let self, let chat = self.webView { self.connectors.show(over: chat) } },
         ], agents: { [weak self] in self.map { $0.agentsPanel.show(token: $0.client.token) } })
         sidebar.onSettings = { [weak self] in self?.showSettings(nil) }
         avatarObserver = NotificationCenter.default.addObserver(forName: AvatarPrefs.changed, object: nil, queue: .main) { [weak self] _ in
@@ -1554,11 +1560,37 @@ extension ChatWindow: NSMenuItemValidation {
         statusPopover = popover
     }
 
+    /// A web page Arc delivered, running from a snapshot the host serves on a private port, with its
+    /// console under it (LivePreviewWindow, DeveloperWindow.swift). One at a time; closing it stops
+    /// the host's server.
+    private func openLivePreview(_ row: ArtifactRow) {
+        // The host replaces its server for the new page: the old window closes without stopping it.
+        livePreview?.onClose = nil
+        livePreview?.panel.close()
+        livePreview = nil
+        client.request("POST", "/earendel/artifacts/\(row.id)/live") { [weak self] code, value in
+            guard let self else { return }
+            guard code == 200, let link = value?["url"] as? String, let url = URL(string: link),
+                  url.scheme == "http", url.host == "127.0.0.1", url.port != nil, url.port != 47321 else {
+                self.artifactsPage?.status.stringValue = "Anteprima dal vivo non disponibile per \(row.name)."
+                return
+            }
+            let window = LivePreviewWindow(url: url, title: row.name)
+            window.onClose = { [weak self] in
+                self?.client.request("POST", "/earendel/artifacts/live/stop") { _, _ in }
+                self?.livePreview = nil
+            }
+            self.livePreview = window
+            window.show()
+        }
+    }
+
     /// Client-side navigation: Open WebUI's router takes a click on a same-origin link.
     private func navigate(to path: String) {
         capabilities.hide()
         memory.hide()
         terminal.hide()
+        connectors.hide()
         pages.reveal(nil)
         let source = "(function(p){var a=document.createElement('a');a.href=p;a.style.display='none';" +
             "(document.querySelector('body > div')||document.body).appendChild(a);a.click();a.remove();})('\(path)')"

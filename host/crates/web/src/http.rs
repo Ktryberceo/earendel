@@ -42,6 +42,8 @@ pub struct Response {
     pub body: Vec<u8>,
     /// The body was longer than the limit and was cut.
     pub cut: bool,
+    /// Every header, names in lower case (MCP's `mcp-session-id`, OAuth's `www-authenticate`).
+    pub headers: Vec<(String, String)>,
 }
 
 /// Why a request produced no response. `Network` and `Timeout` are what a missing connection
@@ -203,12 +205,17 @@ pub fn send(request: &Request, timeout: Duration, max_body: usize, public_only: 
     let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_string);
     let content_type = header("content-type").unwrap_or_default();
     let location = header("location");
+    let headers: Vec<(String, String)> = response
+        .headers()
+        .iter()
+        .filter_map(|(name, value)| Some((name.as_str().to_ascii_lowercase(), value.to_str().ok()?.to_string())))
+        .collect();
     let mut body = Vec::new();
     let mut reader = response.body_mut().as_reader().take(max_body as u64 + 1);
     reader.read_to_end(&mut body).map_err(body_error)?;
     let cut = body.len() > max_body;
     body.truncate(max_body);
-    Ok(Response { status, content_type, location, body, cut })
+    Ok(Response { status, content_type, location, body, cut, headers })
 }
 
 /// Whether an address belongs to this Mac, its local network or a cloud metadata service:

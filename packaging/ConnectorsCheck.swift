@@ -1,0 +1,163 @@
+import Cocoa
+
+/// Checks of the Connettori page (ConnectorsPage.swift) and its sidebar row
+/// (tests/test_connectors_page.py compiles and runs it). Laid out in a window that is never shown.
+/// Argument: a directory for connectors-light.png and connectors-dark.png.
+@main
+enum ConnectorsCheck {
+    static func expect(_ condition: Bool, _ message: String) {
+        if !condition {
+            FileHandle.standardError.write(Data("FAIL: \(message)\n".utf8))
+            exit(1)
+        }
+    }
+
+    static func descendants(_ view: NSView) -> [NSView] { view.subviews + view.subviews.flatMap(descendants) }
+
+    /// Hidden itself or inside a hidden view.
+    static func shown(_ view: NSView) -> Bool {
+        var current: NSView? = view
+        while let v = current {
+            if v.isHidden { return false }
+            current = v.superview
+        }
+        return true
+    }
+
+    /// The shape `GET /earendel/connectors` answers (host/crates/host/src/connectors.rs, `row`).
+    static let sample = """
+    {"connectors": [
+      {"id": "github", "title": "GitHub", "description": "Issue, pull request e codice dei tuoi repository.", "auth": "token",
+       "token_help": "https://github.com/settings/personal-access-tokens", "enabled": true, "state": "needs_auth", "reason": null,
+       "writes_confirmed": false, "tools_read": 0, "tools_write": 0, "installable": true, "install_version": "2.0.3"},
+      {"id": "linear", "title": "Linear", "description": "Issue, progetti e cicli del tuo spazio Linear.", "auth": "oauth",
+       "token_help": null, "enabled": true, "state": "connected", "reason": null, "writes_confirmed": false, "tools_read": 12, "tools_write": 9},
+      {"id": "atlassian", "title": "Jira e Confluence", "description": "Ticket Jira e pagine Confluence del tuo sito Atlassian.", "auth": "oauth",
+       "token_help": null, "enabled": true, "state": "needs_auth", "reason": null, "writes_confirmed": false, "tools_read": 0, "tools_write": 0},
+      {"id": "sentry", "title": "Sentry", "description": "Errori e problemi registrati dai tuoi programmi.", "auth": "oauth",
+       "token_help": null, "enabled": true, "state": "unavailable", "reason": "Sentry non accetta più l'accesso: collegalo di nuovo.",
+       "writes_confirmed": false, "tools_read": 0, "tools_write": 0},
+      {"id": "notion", "title": "Notion", "description": "Pagine e database del tuo spazio Notion.", "auth": "oauth",
+       "token_help": null, "enabled": false, "state": "off", "reason": null, "writes_confirmed": false, "tools_read": 0, "tools_write": 0}
+    ], "pending": [{"id": "p1", "connector": "linear", "connector_title": "Linear", "tool": "create_issue", "arguments": "{\\"title\\":\\"Bug\\"}", "at": 1.0}]}
+    """
+
+    static func main() {
+        _ = NSApplication.shared
+        let value = try! JSONSerialization.jsonObject(with: Data(sample.utf8)) as! [String: Any]
+        let listing = ConnectorsListing(value)!
+        expect(listing.connectors.count == 5 && listing.pending.count == 1, "payload parsed")
+        expect(ConnectorsListing(["connectors": []])?.pending == [], "no pending without the key")
+        expect(listing.connectors[1].toolsText == "12 strumenti di lettura, 9 di modifica", listing.connectors[1].toolsText ?? "nil")
+        expect(listing.connectors[0].toolsText == nil, "no tool line before connecting")
+
+        let page = ConnectorsView()
+        var actions: [(String, ConnectorAction)] = []
+        page.onAction = { row, action in actions.append((row.id, action)) }
+        var answers: [(String, Bool)] = []
+        page.onAnswer = { pending, allow in answers.append((pending.id, allow)) }
+        var closed = 0
+        page.onClose = { closed += 1 }
+        let root = NSView()
+        root.addSubview(page)
+        NSLayoutConstraint.activate([
+            page.topAnchor.constraint(equalTo: root.topAnchor), page.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            page.leadingAnchor.constraint(equalTo: root.leadingAnchor), page.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+        ])
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 1300),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        WindowChrome.apply(window)
+        window.contentView = root
+        page.show(listing)
+        root.layoutSubtreeIfNeeded()
+
+        let ambiguous = descendants(page).filter { $0.hasAmbiguousLayout && !NSStringFromClass(type(of: $0)).hasPrefix("_") }
+        expect(ambiguous.isEmpty, "ambiguous layout: \(ambiguous.map { type(of: $0) })")
+        expect(page.rows.count == 5 && page.pendingViews.count == 1, "one row per service, one per waiting write")
+        let texts = descendants(page).compactMap { ($0 as? NSTextField)?.stringValue }
+        expect(texts.contains("IN ATTESA DELLA TUA CONFERMA") && texts.contains("SERVIZI"), "sections: \(texts)")
+        expect(texts.contains("Arc vuole usare «create_issue» su Linear. Modifica dati sul servizio.\nDati: {\"title\":\"Bug\"}"), "the write and its data are named: \(texts)")
+        let row = { (id: String) in page.rows.first { $0.row.id == id }! }
+
+        let github = row("github")
+        expect(shown(github.tokenField) && shown(github.saveToken) && shown(github.help), "a token service waiting for its token shows the field")
+        expect(!shown(github.connect) && !shown(github.disconnect) && !shown(github.writes), "no browser button for a token service")
+        expect(shown(github.install) && github.install.title == "Installa il server ufficiale (v2.0.3)", "the pinned server can be installed")
+        expect(!shown(row("linear").install), "nothing to install for a hosted service")
+        github.install.performClick(nil)
+        expect(actions.count == 1 && actions[0].1 == .install && !github.install.isEnabled, "Installa asks once")
+        actions.removeAll()
+        github.tokenField.stringValue = "  ghp_example  "
+        github.saveToken.performClick(nil)
+        expect(actions.count == 1 && actions[0].0 == "github" && actions[0].1 == .token("ghp_example"), "the token goes to the host once: \(actions)")
+        expect(github.tokenField.stringValue.isEmpty, "the field forgets the token")
+
+        let linear = row("linear")
+        expect(linear.state.stringValue == "Collegato" && shown(linear.tools) && shown(linear.writes) && shown(linear.disconnect), "a connected service")
+        expect(!shown(linear.tokenField) && !shown(linear.connect), "nothing to connect")
+        expect(linear.writes.state == .off, "writes ask by default")
+
+        let jira = row("atlassian")
+        expect(shown(jira.connect) && jira.connect.title == "Collega" && !shown(jira.tokenField), "an OAuth service opens the browser")
+        jira.connect.performClick(nil)
+        expect(actions.last.map { $0.0 == "atlassian" && $0.1 == .authorize } == true && !jira.connect.isEnabled, "Collega asks once")
+
+        let sentry = row("sentry")
+        expect(sentry.state.stringValue == "Non disponibile" && shown(sentry.reason) && sentry.connect.title == "Collega di nuovo", "a revoked service")
+
+        let notion = row("notion")
+        expect(notion.toggle.state == .off && !shown(notion.connect) && !shown(notion.tokenField) && notion.state.stringValue == "Spento", "off")
+        notion.toggle.state = .on
+        notion.toggle.sendAction(notion.toggle.action, to: notion.toggle.target)
+        expect(actions.last.map { $0.0 == "notion" && $0.1 == .enable(true) } == true && !notion.toggle.isEnabled, "switching posts once")
+        var on = notion.row
+        on.enabled = true
+        on.state = "needs_auth"
+        page.update(on)
+        expect(shown(notion.connect) && notion.toggle.isEnabled && notion.state.stringValue == "Da collegare", "the host's answer is shown")
+
+        page.pendingViews[0].allow.performClick(nil)
+        expect(answers.count == 1 && answers[0] == ("p1", true) && !page.pendingViews[0].refuse.isEnabled, "Consenti answers once")
+
+        for view in page.rows {
+            expect(view.accessibilityLabel()?.contains(view.row.stateText) == true, "VoiceOver hears the state of \(view.row.id)")
+            expect(view.frame.height >= 60 && view.detail.frame.width > 200, "row fits: \(view.row.id) \(view.frame)")
+        }
+        page.close.performClick(nil)
+        expect(closed == 1, "Torna alla conversazione")
+
+        // The sidebar row: a button that opens the page, the last of the places.
+        let sidebar = SessionsSidebarView(frame: .zero)
+        var opened = 0
+        sidebar.onConnectors = { opened += 1 }
+        let side = NSView()
+        side.addSubview(sidebar)
+        NSLayoutConstraint.activate([
+            sidebar.topAnchor.constraint(equalTo: side.topAnchor), sidebar.bottomAnchor.constraint(equalTo: side.bottomAnchor),
+            sidebar.leadingAnchor.constraint(equalTo: side.leadingAnchor), sidebar.widthAnchor.constraint(equalToConstant: 260),
+        ])
+        let sideWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 260, height: 480), styleMask: [.titled], backing: .buffered, defer: false)
+        sideWindow.contentView = side
+        side.layoutSubtreeIfNeeded()
+        let place = sidebar.connectorsRow
+        let frames = [sidebar.routinesRow, place, sidebar.search].map { $0.convert($0.bounds, to: sidebar) }
+        expect(frames[0].minY >= frames[1].maxY && frames[1].minY >= frames[2].maxY, "under Routine, above the search: \(frames)")
+        expect(place.frame.height == 36 && place.frame.width == sidebar.newRow.frame.width, "same row size")
+        expect(place.accessibilityRole() == .button && place.accessibilityLabel() == "Connettori" && place.keycaps.isEmpty, "a button without shortcut")
+        expect(place.accessibilityPerformPress() && opened == 1, "press opens the page")
+
+        if CommandLine.arguments.count > 1 {
+            let directory = URL(fileURLWithPath: CommandLine.arguments[1])
+            page.show(listing)
+            for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                window.appearance = NSAppearance(named: appearance)
+                root.layoutSubtreeIfNeeded()
+                root.displayIfNeeded()
+                let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds)!
+                root.cacheDisplay(in: root.bounds, to: rep)
+                try! rep.representation(using: .png, properties: [:])!.write(to: directory.appendingPathComponent("connectors-\(name).png"))
+            }
+        }
+        print("PASS")
+    }
+}

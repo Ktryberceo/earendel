@@ -1209,3 +1209,25 @@ design (2026-10-25 bench pairs); only its summary and questions are in the perso
 `developer_brief::readable_by_person(request)` (the brief's language equals the request's); the stack
 shows the brief's requirements and goal only then, so on an Italian request the rows wait for the
 contract's Italian `sees` lines. Any new place that shows a brief field to the person must ask the same.
+
+## 2026-10-30 — sandbox-exec cannot limit a program to one remote host
+
+SBPL network rules name only `*` or `localhost` as the remote host (`(remote tcp "localhost:443")`),
+so "GitHub's MCP server may reach api.github.com only" cannot be written in the profile. The connector
+sandbox (`connectors/sandbox.rs`) therefore allows only `localhost:<proxy>` and the host runs a
+CONNECT-only proxy that tunnels to the service's own hosts and refuses private addresses; the server
+finds it through `HTTPS_PROXY` (Go's default transport reads it; not yet verified live with
+github-mcp-server), and TLS stays end to end. Any other local
+server that must reach one service should use the same pair rather than `(remote tcp "*:443")`.
+
+
+## 2026-10-30 — Confirmation-card escaping: known edge cases left for later
+
+`connectors::visible` shows only printable ASCII, base letters and digits (no combining marks,
+assigned only) and printable Latin-1 as written; three review rounds tightened it (4700f104,
+81872d21, 03970bc7). Frozen before final9 by the coordinator. Still shown as written, for later:
+- confusable letters from other scripts (Cyrillic «а» for Latin «a», Greek «ο»): readable, but a
+  name can imitate another; a mixed-script marker on the card would show it;
+- fullwidth and mathematical letters and digits (U+FF21, U+1D400…): letters, drawn differently;
+- very long single tokens within the 4000-character limit: shown whole, but a person may not read
+  them all.

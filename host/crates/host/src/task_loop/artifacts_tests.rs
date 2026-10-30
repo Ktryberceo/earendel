@@ -332,3 +332,45 @@ fn a_recorded_delivery_still_never_names_a_link_or_a_host_folder() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+
+/// One GET to the live preview's server under its secret prefix, the whole answer as text;
+/// `None` when nothing listens.
+fn live_get(url: &str, path: &str) -> Option<String> {
+    use std::io::{Read, Write};
+    let rest = url.strip_prefix("http://127.0.0.1:")?;
+    let (port, rest) = rest.split_once('/')?;
+    let prefix = rest.split('/').next()?;
+    let mut stream = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).ok()?;
+    stream.write_all(format!("GET /{prefix}{path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes()).ok()?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).ok()?;
+    Some(answer)
+}
+
+#[test]
+fn a_live_preview_serves_a_snapshot_of_the_pages_project_and_stops() {
+    let dir = scratch("artifacts-live").canonicalize().unwrap();
+    let account = fixture(&dir);
+    let rows = list(&account);
+    let page = by_name(&rows, "index.html")["id"].as_str().unwrap().to_string();
+    let note = by_name(&rows, "note.md")["id"].as_str().unwrap().to_string();
+    assert_eq!(start_live(&account, &note), Err("not_a_page"));
+    assert_eq!(start_live(&account, "0123456789abcdef0123456789abcdef"), Err("not_found"));
+    let (relative, files) = live_files(&account, &page).unwrap();
+    assert_eq!(relative, "index.html");
+    assert!(files.contains_key("note.md") && files.contains_key("build/grafico.png"), "{:?}", files.keys());
+    assert!(files.contains_key("main.py"), "a top-level script is served (a page's app.js): {:?}", files.keys());
+    assert!(!files.keys().any(|k| k.contains("hosts") || k.starts_with('.') || k.contains("web-check")), "{:?}", files.keys());
+
+    let url = start_live(&account, &page).unwrap();
+    assert!(url.starts_with("http://127.0.0.1:") && url.ends_with("/index.html"), "{url}");
+    let served = live_get(&url, "/index.html").unwrap();
+    assert!(served.starts_with("HTTP/1.1 200") && served.contains("<h1>Ciao</h1>"), "{served}");
+    assert!(live_get(&url, "/hosts.txt").unwrap().starts_with("HTTP/1.1 404"), "a link is never served");
+    assert!(live_get(&url, "/../main.py").unwrap().starts_with("HTTP/1.1 404"));
+    // The next page replaces it; stopping closes the port.
+    let again = start_live(&account, &page).unwrap();
+    assert!(live_get(&url, "/index.html").is_none() || url == again, "the old server stopped");
+    stop_live(false);
+    assert!(live_get(&again, "/index.html").is_none(), "stopped");
+}

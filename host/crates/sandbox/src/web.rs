@@ -92,16 +92,30 @@ struct Log {
     missing: Vec<String>,
 }
 
-/// The snapshot server: one thread, one request per connection, GET and HEAD only.
-struct Server {
+/// The snapshot server: one thread, one request per connection, GET and HEAD only. Also the
+/// app's live preview of a delivered web page (earendel-host `artifacts`), with the same rules.
+pub struct Server {
     port: u16,
+    /// A secret first path segment (live previews); empty for `check_web`.
+    prefix: String,
     stop: Arc<AtomicBool>,
     log: Arc<Mutex<Log>>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Server {
-    fn start(files: HashMap<String, Vec<u8>>) -> std::io::Result<Server> {
+    /// Serves `files` (relative path → bytes) on a new private 127.0.0.1 port.
+    pub fn start(files: HashMap<String, Vec<u8>>) -> std::io::Result<Server> {
+        Server::start_with(files, String::new())
+    }
+
+    /// As [`Server::start`], every path under a random first segment ([`Server::prefix`]): another
+    /// local program that finds the port still cannot guess a file's address.
+    pub fn start_private(files: HashMap<String, Vec<u8>>) -> std::io::Result<Server> {
+        Server::start_with(files, uuid4_hex())
+    }
+
+    fn start_with(files: HashMap<String, Vec<u8>>, prefix: String) -> std::io::Result<Server> {
         // socket2 without SO_REUSEADDR (std sets it, LEARNINGS 2026-10-25): nothing else may share
         // the port, and only the loopback address is bound.
         let socket = Socket::new(Domain::IPV4, Type::STREAM, None)?;
@@ -111,17 +125,30 @@ impl Server {
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
         let (stop, log) = (Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Log::default())));
-        let (stopped, record) = (stop.clone(), log.clone());
+        let (stopped, record, own) = (stop.clone(), log.clone(), prefix.clone());
         let thread = std::thread::spawn(move || {
             let names: Vec<String> = files.keys().cloned().collect();
             while !stopped.load(Ordering::SeqCst) {
                 match listener.accept() {
-                    Ok((stream, _)) => answer(stream, &files, &names, &record),
+                    Ok((stream, _)) => answer(stream, &files, &names, &record, port, &own),
                     Err(_) => std::thread::sleep(Duration::from_millis(5)),
                 }
             }
         });
-        Ok(Server { port, stop, log, thread: Some(thread) })
+        Ok(Server { port, prefix, stop, log, thread: Some(thread) })
+    }
+
+    pub fn prefix(&self) -> &str {
+        &self.prefix
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// Stops serving and closes the port.
+    pub fn stop(self) {
+        let _ = self.finish();
     }
 
     fn finish(mut self) -> Log {
@@ -133,7 +160,23 @@ impl Server {
     }
 }
 
-fn answer(mut stream: TcpStream, files: &HashMap<String, Vec<u8>>, names: &[String], log: &Mutex<Log>) {
+/// The request's Host is exactly this server's address: a page on another name that resolves to
+/// 127.0.0.1 (DNS rebinding) is never answered.
+fn host_ok(head: &str, port: u16) -> bool {
+    let expected = format!("127.0.0.1:{port}");
+    head.lines().skip(1).filter_map(|line| line.split_once(':')).any(|(name, value)| name.trim().eq_ignore_ascii_case("host") && value.trim() == expected)
+}
+
+/// The target without the server's secret first segment; `None` when it does not start with it.
+fn unprefixed<'a>(target: &'a str, prefix: &str) -> Option<&'a str> {
+    if prefix.is_empty() {
+        return Some(target);
+    }
+    let rest = target.strip_prefix('/')?.strip_prefix(prefix)?;
+    rest.starts_with('/').then_some(rest)
+}
+
+fn answer(mut stream: TcpStream, files: &HashMap<String, Vec<u8>>, names: &[String], log: &Mutex<Log>, port: u16, prefix: &str) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
@@ -145,12 +188,16 @@ fn answer(mut stream: TcpStream, files: &HashMap<String, Vec<u8>>, names: &[Stri
             Ok(count) => head.extend_from_slice(&buffer[..count]),
         }
     }
-    let line = String::from_utf8_lossy(&head).lines().next().unwrap_or("").to_owned();
+    let text = String::from_utf8_lossy(&head).into_owned();
+    let line = text.lines().next().unwrap_or("").to_owned();
     let mut parts = line.split(' ');
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    let inside = unprefixed(target, prefix);
     let (status, kind, body): (&str, &str, &[u8]) = if method != "GET" && method != "HEAD" {
         ("405 Method Not Allowed", "text/plain; charset=utf-8", b"")
-    } else if let Some(path) = resolve(target, names) {
+    } else if !host_ok(&text, port) {
+        ("403 Forbidden", "text/plain; charset=utf-8", b"")
+    } else if let Some(path) = inside.and_then(|target| resolve(target, names)) {
         let mut log = log.lock().unwrap_or_else(|e| e.into_inner());
         if log.served.len() < 40 && !log.served.contains(&format!("/{path}")) {
             log.served.push(format!("/{path}"));
@@ -291,5 +338,44 @@ impl Workspace {
         answer.insert("served".into(), json!(log.served));
         let shot = std::fs::read(&shot_path).ok().filter(|png| png.starts_with(b"\x89PNG"));
         Ok((Value::Object(answer), shot))
+    }
+}
+
+#[cfg(test)]
+mod server_tests {
+    use super::*;
+
+    fn get(port: u16, target: &str, host: &str) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.write_all(format!("GET {target} HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes()).unwrap();
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer);
+        answer
+    }
+
+    #[test]
+    fn only_this_servers_own_host_and_secret_prefix_are_answered() {
+        let files: HashMap<String, Vec<u8>> = [("index.html".to_string(), b"<h1>ok</h1>".to_vec())].into_iter().collect();
+        let server = Server::start_private(files).unwrap();
+        let (port, prefix) = (server.port(), server.prefix().to_string());
+        assert_eq!(prefix.len(), 32);
+        let own = format!("127.0.0.1:{port}");
+        assert!(get(port, &format!("/{prefix}/index.html"), &own).starts_with("HTTP/1.1 200"));
+        assert!(get(port, &format!("/{prefix}/index.html"), &format!("rebound.example:{port}")).starts_with("HTTP/1.1 403"), "DNS rebinding");
+        assert!(get(port, "/index.html", &own).starts_with("HTTP/1.1 404"), "the prefix is required");
+        assert!(get(port, &format!("/{prefix}index.html"), &own).starts_with("HTTP/1.1 404"));
+        server.stop();
+        assert!(TcpStream::connect(("127.0.0.1", port)).is_err(), "stopped");
+    }
+
+    #[test]
+    fn the_host_header_must_match_exactly() {
+        assert!(host_ok("GET / HTTP/1.1\r\nHost: 127.0.0.1:4000\r\n", 4000));
+        assert!(host_ok("GET / HTTP/1.1\r\nhost:127.0.0.1:4000\r\n", 4000));
+        assert!(!host_ok("GET / HTTP/1.1\r\nHost: localhost:4000\r\n", 4000));
+        assert!(!host_ok("GET / HTTP/1.1\r\n\r\n", 4000));
+        assert_eq!(unprefixed("/abc/x.js", "abc"), Some("/x.js"));
+        assert_eq!(unprefixed("/abcx.js", "abc"), None);
+        assert_eq!(unprefixed("/x.js", ""), Some("/x.js"));
     }
 }

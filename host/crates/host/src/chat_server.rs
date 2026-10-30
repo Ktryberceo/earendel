@@ -42,6 +42,9 @@ pub struct Config {
     pub search: Search,
     /// The speech-to-text model bundled beside the chat (`Resources/whisper/faster-whisper-base`).
     pub whisper: Option<PathBuf>,
+    /// `TOOL_SERVER_CONNECTIONS`: the host's connectors endpoint (`connectors::open_webui_connection`),
+    /// `None` when the connectors are off (`EARENDEL_CONNECTORS=off`) or their key could not be made.
+    pub connectors: Option<String>,
 }
 
 /// The pinned faster-whisper model `scripts/prepare_whisper_model.py` puts beside the bundled
@@ -128,6 +131,10 @@ impl Config {
                 chosen => chosen,
             },
             whisper: whisper_model(&whisper_bundle),
+            connectors: (var("EARENDEL_CONNECTORS").as_deref() != Some("off"))
+                .then(crate::connectors::local_key)
+                .flatten()
+                .map(|key| crate::connectors::open_webui_connection(crate::connectors::task_port(), key)),
         };
         Some(config.check().map(|()| config))
     }
@@ -207,6 +214,11 @@ impl Config {
         }
         // Memoria (personal_memory.rs): the chat's filter adds its saved profile to the system message.
         set(crate::personal_memory::ENV, &crate::personal_memory::dir().display().to_string());
+        // The connectors the person turns on in the app reach the chat through one MCP server on the
+        // task module; it lists nothing until a service is connected (connectors.rs).
+        if let Some(connections) = &self.connectors {
+            set("TOOL_SERVER_CONNECTIONS", connections);
+        }
         // Open WebUI's default is 256 tool calls per answer (S4 row 43: a chat looped until stopped).
         set("CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS", "6");
         match &self.search {

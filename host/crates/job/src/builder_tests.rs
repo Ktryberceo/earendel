@@ -123,6 +123,7 @@ fn host<'a>(ws: &'a dyn Workspace, cancel: &'a Flag, chat: &'a dyn Callable) -> 
         transport: &NoTransport,
         web: None,
         today: None,
+        connectors: None,
     }
 }
 

@@ -316,6 +316,7 @@ fn host<'a>(ws: &'a MemWs, cancel: &'a Flag, chat: Option<&'a dyn Callable>, rev
         transport: &NoTransport,
         web: None,
         today: None,
+        connectors: None,
     }
 }
 

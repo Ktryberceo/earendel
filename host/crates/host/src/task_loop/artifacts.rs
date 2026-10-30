@@ -8,6 +8,10 @@
 //! - `GET /earendel/artifacts` → `{"artifacts": [row]}`, row from [`list`] plus `chat_title`
 //! - `GET /earendel/artifacts/{id}/content` → the file's bytes, for the page's preview
 //! - `POST /earendel/artifacts/{id}/desktop` → a copy on the Desktop, never over another file
+//! - `POST /earendel/artifacts/{id}/live` → `{"url"}`: a web page's project served from a snapshot
+//!   on a private 127.0.0.1 port (`check_web`'s server), for the app's live preview with console;
+//!   one at a time, replaced by the next, stopped by `POST /earendel/artifacts/live/stop` or after
+//!   [`LIVE_TTL`]
 //!
 //! Only the native app reaches them (`capabilities::refusal`): a local Host, no browser Origin or
 //! Sec-Fetch-Site, and a Bearer login; a cookie is never accepted. Project files are model-written:
@@ -43,6 +47,9 @@ const MAX_ROWS: usize = 2000;
 const TEXT_PREVIEW_BYTES: u64 = 1024 * 1024;
 const CONTENT_BYTES: u64 = 32 * 1024 * 1024;
 const COPY_BYTES: u64 = 1024 * 1024 * 1024;
+/// A live preview serves at most this much of its project, and stops after this long.
+const LIVE_BYTES: u64 = 64 * 1024 * 1024;
+pub const LIVE_TTL: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 /// Folders that hold caches or host state, never something a person asked for.
 const SKIPPED: &[&str] = &["target", "node_modules", "__pycache__", "venv", "build/web-check", "build/checker-in", "build/checker-run"];
@@ -405,6 +412,66 @@ pub fn content(account: &Path, id: &str) -> Result<(Vec<u8>, &'static str), &'st
     Ok((bytes, content_type(&name)))
 }
 
+/// What a live preview serves: the page's path and every delivered file of its project, read now
+/// (a snapshot) without following links. An app bundle is not served; a script at the project's
+/// top (listed as a program) is, since a page loads its `app.js` from there.
+pub fn live_files(account: &Path, id: &str) -> Result<(String, std::collections::HashMap<String, Vec<u8>>), &'static str> {
+    let rows = list(account);
+    let page = rows.iter().find(|row| row["id"] == json!(id)).ok_or("not_found")?;
+    if page["kind"] != json!("web") {
+        return Err("not_a_page");
+    }
+    let mut files = std::collections::HashMap::new();
+    let mut total = 0u64;
+    for row in rows.iter().filter(|row| row["project"] == page["project"] && !row["relative"].as_str().unwrap_or("").ends_with(".app")) {
+        let Some((folder, name)) = locate(account, row) else { continue };
+        let Some((file, _)) = open_file(&folder, &name) else { continue };
+        let Some(bytes) = read_limited(file, CONTENT_BYTES) else { return Err("too_large") };
+        total += bytes.len() as u64;
+        if total > LIVE_BYTES {
+            return Err("too_large");
+        }
+        if let Some(relative) = row["relative"].as_str() {
+            files.insert(relative.to_string(), bytes);
+        }
+    }
+    let relative = page["relative"].as_str().ok_or("not_found")?.to_string();
+    if !files.contains_key(&relative) {
+        return Err("not_found");
+    }
+    Ok((relative, files))
+}
+
+/// The one live preview: its server and when it started.
+fn live_slot() -> &'static std::sync::Mutex<Option<(earendel_sandbox::web::Server, std::time::Instant)>> {
+    static SLOT: std::sync::OnceLock<std::sync::Mutex<Option<(earendel_sandbox::web::Server, std::time::Instant)>>> = std::sync::OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// Stops the live preview, if any; and one older than [`LIVE_TTL`] on any call.
+pub fn stop_live(expired_only: bool) {
+    let mut slot = live_slot().lock().unwrap_or_else(|e| e.into_inner());
+    let stale = slot.as_ref().is_some_and(|(_, started)| started.elapsed() >= LIVE_TTL);
+    if !expired_only || stale {
+        if let Some((server, _)) = slot.take() {
+            server.stop();
+        }
+    }
+}
+
+/// Serves a page's project and gives its address; the previous live preview stops first.
+pub fn start_live(account: &Path, id: &str) -> Result<String, &'static str> {
+    let (page, files) = live_files(account, id)?;
+    stop_live(false);
+    // A secret first segment and a Host check (earendel_sandbox::web): another program on this Mac,
+    // or a page that rebinds a name to 127.0.0.1, cannot read the project.
+    let server = earendel_sandbox::web::Server::start_private(files).map_err(|_| "server_failed")?;
+    let encoded: Vec<String> = page.split('/').map(|part| url::form_urlencoded::byte_serialize(part.as_bytes()).collect::<String>().replace('+', "%20")).collect();
+    let address = format!("http://127.0.0.1:{}/{}/{}", server.port(), server.prefix(), encoded.join("/"));
+    *live_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some((server, std::time::Instant::now()));
+    Ok(address)
+}
+
 /// `Demo.app`, `Demo 2.app`, … the first name free in `desktop`.
 fn free_name(desktop: &OwnedFd, name: &str) -> Option<String> {
     let (stem, ext) = match name.rsplit_once('.') {
@@ -541,6 +608,11 @@ pub async fn handle_in(host: &Arc<Host>, projects: &Path, desktop: &Path, method
         return writer.write(&answer(200, json!({"artifacts": rows}))).await;
     }
     let rest = route.strip_prefix("/earendel/artifacts/").unwrap_or("");
+    stop_live(true);
+    if method == "POST" && rest == "live/stop" {
+        blocking(|| stop_live(false)).await?;
+        return writer.write(&answer(200, json!({"stopped": true}))).await;
+    }
     let (id, action) = rest.split_once('/').unwrap_or((rest, ""));
     if !id_ok(id) {
         return writer.write(&answer(404, json!({"reason": "not_found"}))).await;
@@ -550,6 +622,13 @@ pub async fn handle_in(host: &Arc<Host>, projects: &Path, desktop: &Path, method
         return writer.write(&match blocking(move || content(&account, &id)).await? {
             Ok((bytes, kind)) => download(&bytes, kind),
             Err(reason) => answer(if reason == "not_found" { 404 } else { 415 }, json!({"reason": reason})),
+        })
+        .await;
+    }
+    if method == "POST" && action == "live" {
+        return writer.write(&match blocking(move || start_live(&account, &id)).await? {
+            Ok(url) => answer(200, json!({"url": url})),
+            Err(reason) => answer(if reason == "not_found" { 404 } else { 409 }, json!({"reason": reason})),
         })
         .await;
     }

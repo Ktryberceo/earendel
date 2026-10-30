@@ -1,6 +1,6 @@
 import Cocoa
 
-/// The pages that take the chat's place (Artefatti, Capacità, Routine, Memoria, Terminale), one at a time. The sidebar's
+/// The pages that take the chat's place (Artefatti, Capacità, Routine, Memoria, Terminale, Connettori), one at a time. The sidebar's
 /// rows go through [`connect`]; going back to a conversation goes through `reveal(nil)`.
 ///
 /// Live on final6 (2026-10-30): each page showed itself and none hid the others. Capacità is placed
@@ -8,7 +8,7 @@ import Cocoa
 /// the Capacità row lit up. Agenti is a panel of its own and leaves the pages as they are.
 final class WorkspacePages {
     enum Page: CaseIterable {
-        case artifacts, capabilities, routines, memory, terminal
+        case artifacts, capabilities, routines, memory, terminal, connectors
     }
 
     /// Each page's view, read when needed (Artefatti exists only once the chat does).
@@ -38,6 +38,7 @@ final class WorkspacePages {
         sidebar.onRoutines = { open(.routines) }
         sidebar.onMemory = { open(.memory) }
         sidebar.onTerminal = { open(.terminal) }
+        sidebar.onConnectors = { open(.connectors) }
         sidebar.onAgents = agents
     }
 }

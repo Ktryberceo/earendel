@@ -470,6 +470,7 @@ final class SessionsSidebarView: NSView {
     var onMemory: (() -> Void)?
     var onTerminal: (() -> Void)?
     var onSettings: (() -> Void)?
+    var onConnectors: (() -> Void)?
     var mode: ViewMode = .simple { didSet { if mode != oldValue { rebuild() } } }
     private(set) var rows: [SessionRow] = []
     private var available = true
@@ -489,6 +490,8 @@ final class SessionsSidebarView: NSView {
     let settingsRow = SidebarActionRow(symbol: "gearshape", title: "Impostazioni", keys: ["⌘", ","])
     var avatars = AvatarPrefs() { didSet { showAvatars() } }
     private var avatarObserver: NSObjectProtocol?
+    /// The services Arc reads from (ConnectorsPage.swift).
+    let connectorsRow = SidebarActionRow(symbol: "link", title: "Connettori", keys: [])
     let search = SidebarSearchField(placeholder: "Cerca…")
 
     override init(frame: NSRect) {
@@ -516,6 +519,8 @@ final class SessionsSidebarView: NSView {
         terminalRow.action = #selector(openTerminal(_:))
         settingsRow.target = self
         settingsRow.action = #selector(openSettings(_:))
+        connectorsRow.target = self
+        connectorsRow.action = #selector(openConnectors(_:))
         search.onChange = { [weak self] _ in self?.rebuild() }
         list.orientation = .vertical
         list.alignment = .leading
@@ -534,7 +539,7 @@ final class SessionsSidebarView: NSView {
         separator.boxType = .separator
         // The action rows in one column, 2 pt apart: the primary action first, then the places. A new
         // place is one more arranged view here.
-        let actions = NSStackView(views: [newRow, agentsRow, artifactsRow, capabilitiesRow, routinesRow, memoryRow, terminalRow])
+        let actions = NSStackView(views: [newRow, agentsRow, artifactsRow, capabilitiesRow, routinesRow, memoryRow, terminalRow, connectorsRow])
         actions.orientation = .vertical
         actions.alignment = .width
         actions.distribution = .fill
@@ -648,6 +653,10 @@ final class SessionsSidebarView: NSView {
 
     @objc private func openSettings(_ sender: Any?) {
         onSettings?()
+    }
+
+    @objc private func openConnectors(_ sender: Any?) {
+        onConnectors?()
     }
 
     private func rebuild() {

@@ -411,6 +411,32 @@ pub fn stack_payload(job: Option<&Value>, live: &Value) -> Value {
     })
 }
 
+/// One status-stack line per connector call of the running turn: the chat's own calls, then the
+/// job's (`connector_calls`, whose service is a connector id `title` names). The newest eight.
+pub fn connector_lines(job_calls: &[Value], chat_calls: &[Value], title: impl Fn(&str) -> String) -> Vec<Value> {
+    let chat = chat_calls.iter().map(|c| (get(c, "service").as_str().unwrap_or("").to_string(), c));
+    let job = job_calls.iter().map(|c| (title(get(c, "service").as_str().unwrap_or("")), c));
+    let lines: Vec<Value> = chat
+        .chain(job)
+        .map(|(service, call)| {
+            let state = match get(call, "state").as_str() {
+                Some("ok") => "ok",
+                Some("pending") => "pending",
+                _ => "failed",
+            };
+            let outcome = match state {
+                "ok" => "riuscito",
+                "pending" => "in attesa della tua conferma",
+                _ => "non riuscito",
+            };
+            let action = get(call, "action").as_str().unwrap_or("");
+            json!({"text": format!("{service} · {action} · {outcome}"), "state": state})
+        })
+        .collect();
+    let skip = lines.len().saturating_sub(8);
+    lines.into_iter().skip(skip).collect()
+}
+
 // ---------------------------------------------------------------------------------------------
 // Agenti panel
 
@@ -573,7 +599,17 @@ pub async fn handle_in(host: &Arc<Host>, projects: &Path, method: &str, route: &
         let job = host.services.runtime.job_view(&turn);
         let data = lock(&turn.data).clone();
         let live = progress_of(&data, now, host.services.runtime.progress(&turn, now));
-        return writer.write(&reply(200, stack_payload(job.as_ref(), &live))).await;
+        let mut payload = stack_payload(job.as_ref(), &live);
+        // The turn's connector calls (connectors.rs): the chat's, by this chat's id, and the job's.
+        let service = crate::connectors::shared();
+        let turn_time = std::time::Duration::from_millis(get(&live, "elapsed_ms").as_f64().unwrap_or(0.0).max(0.0) as u64 + 2000);
+        let job_calls = job.as_ref().and_then(|j| j.get("connector_calls")).and_then(Value::as_array).cloned().unwrap_or_default();
+        let title = |id: &str| service.connector(id).map(|c| c.title.clone()).unwrap_or_else(|| id.to_string());
+        let lines = connector_lines(&job_calls, &service.activity_within(chat_id, turn_time), title);
+        if !lines.is_empty() {
+            payload["connectors"] = json!(lines);
+        }
+        return writer.write(&reply(200, payload)).await;
     }
     writer.write(&reply(404, json!({}))).await
 }
@@ -790,6 +826,25 @@ mod tests {
     /// final7: on an Italian request the panel listed the brief's English requirements ("The script
     /// must accept…") until the Italian acceptance contract arrived. The brief guides the model in
     /// English; only its summary is the person's.
+    #[test]
+    fn each_connector_call_is_one_line_with_service_action_and_result() {
+        let chat = vec![
+            json!({"service": "Linear", "action": "get_issue", "state": "ok"}),
+            json!({"service": "Linear", "action": "create_issue", "state": "pending"}),
+        ];
+        let job = vec![json!({"service": "sentry", "action": "search_issues", "state": "failed"})];
+        let lines = connector_lines(&job, &chat, |id| if id == "sentry" { "Sentry".into() } else { id.into() });
+        assert_eq!(lines, vec![
+            json!({"text": "Linear · get_issue · riuscito", "state": "ok"}),
+            json!({"text": "Linear · create_issue · in attesa della tua conferma", "state": "pending"}),
+            json!({"text": "Sentry · search_issues · non riuscito", "state": "failed"}),
+        ]);
+        let many: Vec<Value> = (0..12).map(|i| json!({"service": "S", "action": format!("a{i}"), "state": "ok"})).collect();
+        let kept = connector_lines(&[], &many, |id| id.into());
+        assert_eq!(kept.len(), 8);
+        assert_eq!(kept[0]["text"], json!("S · a4 · riuscito"), "the newest eight");
+    }
+
     #[test]
     fn an_italian_request_never_shows_the_english_brief() {
         let request = json!("vorrei uno script python che esamina una cartella di file: trova quelli duplicati e scrive tutto in rapporto.csv");

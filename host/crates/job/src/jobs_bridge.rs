@@ -775,6 +775,7 @@ impl Parts {
             transport: &self.transport,
             web: None,
             today: None,
+            connectors: None,
         }
     }
 }
