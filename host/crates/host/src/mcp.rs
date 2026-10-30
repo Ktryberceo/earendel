@@ -317,6 +317,13 @@ pub type JobOutcome = Result<Value, (String, String)>;
 /// `runner(request, language, project, model, progress)`.
 pub trait Runner: Send + Sync {
     fn run(&self, request: &str, language: &str, project: &Path, model: &str, progress: Progress) -> JobOutcome;
+
+    /// `run`, stopped when `stop` is set (the job's own cancellation event, as the app's stop
+    /// sets it). A runner that cannot be stopped runs to its end.
+    fn run_until(&self, request: &str, language: &str, project: &Path, model: &str, progress: Progress, stop: earendel_sandbox::exec::Event) -> JobOutcome {
+        let _ = stop;
+        self.run(request, language, project, model, progress)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -739,6 +746,16 @@ impl JobRunner {
 
 impl Runner for JobRunner {
     fn run(&self, request: &str, language: &str, project: &Path, model: &str, progress: Progress) -> JobOutcome {
+        self.job(request, language, project, model, progress, None)
+    }
+
+    fn run_until(&self, request: &str, language: &str, project: &Path, model: &str, progress: Progress, stop: earendel_sandbox::exec::Event) -> JobOutcome {
+        self.job(request, language, project, model, progress, Some(stop))
+    }
+}
+
+impl JobRunner {
+    fn job(&self, request: &str, language: &str, project: &Path, model: &str, progress: Progress, stop: Option<earendel_sandbox::exec::Event>) -> JobOutcome {
         use earendel_job::job_runner::{self as jr, Outcome};
         let task = json!({"language": language, "graphical": false, "desktop": false});
         // developer_request(body) with the route source 'mcp': the contract does not keep the
@@ -770,6 +787,7 @@ impl Runner for JobRunner {
             max_turns: earendel_job::developer_tools::MAX_TURNS,
             trace: None,
             board_log: None,
+            stop,
         };
         let out = jr::Out::to(Box::new(NotifySink { buffer: Vec::new(), progress }));
         match earendel_job::bridge::block_on(jr::run(&spec, &out)) {

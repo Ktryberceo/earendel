@@ -178,6 +178,7 @@ AI Assistant › Agents › Add custom agent, with command
 Limits:
 
 - One job at a time on this Mac.
-- `session/cancel` stops the turn and proposes nothing, but a job that is already running finishes
-  its own run first.
+- The editor's Stop (`session/cancel`) stops the job itself. It sets the job's cancellation event,
+  the one the app's Stop sets, which ends the job's tool loop and the processes it runs. The turn
+  ends `cancelled` with nothing proposed.
 - `loadSession`, images and audio are not offered.

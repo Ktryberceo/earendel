@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use earendel_sandbox::exec::Event;
 
 pub const PROTOCOL_VERSION: u64 = 1;
 pub const SCHEMA_PIN: &str = "agent-client-protocol-schema 1.12.0";
@@ -244,6 +245,8 @@ pub fn prompt_text(blocks: &[Value]) -> String {
 struct Session {
     cwd: PathBuf,
     cancelled: Arc<AtomicBool>,
+    /// The running job's cancellation event (a new one per prompt).
+    stop: Event,
     busy: bool,
 }
 
@@ -293,8 +296,11 @@ impl Agent {
             (None, Some(_)) => self.peer.answered(&message),
             (Some("session/cancel"), None) => {
                 let session = params.get("sessionId").and_then(Value::as_str).unwrap_or("");
+                // The editor's Stop stops the job itself: its cancellation event is set, as the app's
+                // stop sets it for its own jobs, and the turn ends `cancelled` with nothing proposed.
                 if let Some(s) = lock(&self.sessions).get(session) {
                     s.cancelled.store(true, Ordering::SeqCst);
+                    s.stop.set();
                 }
             }
             (Some(_), None) => {} // other notifications
@@ -315,7 +321,7 @@ impl Agent {
                 match cwd.filter(|c| c.is_absolute() && c.is_dir()) {
                     Some(cwd) => {
                         let session = format!("sess_{}", crate::resident_model::io::uuid4_hex());
-                        lock(&self.sessions).insert(session.clone(), Session { cwd, cancelled: Arc::new(AtomicBool::new(false)), busy: false });
+                        lock(&self.sessions).insert(session.clone(), Session { cwd, cancelled: Arc::new(AtomicBool::new(false)), stop: Event::new(), busy: false });
                         self.peer.respond(&id, json!({"sessionId": session}));
                     }
                     None => self.peer.error(&id, -32602, "cwd must be an absolute path of an existing folder"),
@@ -339,7 +345,7 @@ impl Agent {
 
     /// One prompt turn → its stop reason (`end_turn`, `cancelled`, `refusal`).
     fn prompt(&self, session: &str, blocks: &[Value]) -> Result<&'static str, (i64, String)> {
-        let (cwd, cancelled) = {
+        let (cwd, cancelled, stop) = {
             let mut sessions = lock(&self.sessions);
             let s = sessions.get_mut(session).ok_or((-32602, "unknown sessionId".to_string()))?;
             if s.busy {
@@ -347,16 +353,17 @@ impl Agent {
             }
             s.busy = true;
             s.cancelled.store(false, Ordering::SeqCst);
-            (s.cwd.clone(), s.cancelled.clone())
+            s.stop = Event::new();
+            (s.cwd.clone(), s.cancelled.clone(), s.stop.clone())
         };
-        let result = self.turn(session, &cwd, &cancelled, blocks);
+        let result = self.turn(session, &cwd, &cancelled, &stop, blocks);
         if let Some(s) = lock(&self.sessions).get_mut(session) {
             s.busy = false;
         }
         result
     }
 
-    fn turn(&self, session: &str, cwd: &Path, cancelled: &AtomicBool, blocks: &[Value]) -> Result<&'static str, (i64, String)> {
+    fn turn(&self, session: &str, cwd: &Path, cancelled: &AtomicBool, stop: &Event, blocks: &[Value]) -> Result<&'static str, (i64, String)> {
         let request = prompt_text(blocks);
         if request.is_empty() {
             return Err((-32602, "the prompt has no text".into()));
@@ -365,12 +372,12 @@ impl Agent {
             self.peer.update(session, text_update("Arc sta già lavorando a un altro progetto su questo Mac: un lavoro alla volta. Riprova quando ha finito."));
             return Ok("refusal");
         }
-        let outcome = self.job(session, cwd, cancelled, &request);
+        let outcome = self.job(session, cwd, cancelled, stop, &request);
         self.job_running.store(false, Ordering::SeqCst);
         outcome
     }
 
-    fn job(&self, session: &str, cwd: &Path, cancelled: &AtomicBool, request: &str) -> Result<&'static str, (i64, String)> {
+    fn job(&self, session: &str, cwd: &Path, cancelled: &AtomicBool, stop: &Event, request: &str) -> Result<&'static str, (i64, String)> {
         let internal = |e: std::io::Error| (-32603, format!("staging failed: {e}"));
         let before = snapshot(cwd);
         let folder = cwd.file_name().map(|n| crate::mcp::slug(&n.to_string_lossy())).unwrap_or_else(|| "project".into());
@@ -398,14 +405,17 @@ impl Agent {
                                              "content": [{"type": "content", "content": {"type": "text", "text": shown}}]}));
             })
         };
-        let result = self.runner.run(request, language_of(&before), &staging, &self.model, progress);
+        if cancelled.load(Ordering::SeqCst) {
+            return Ok("cancelled");
+        }
+        let result = self.runner.run_until(request, language_of(&before), &staging, &self.model, progress, stop.clone());
         let (ok, reason) = match &result {
             Ok(v) => (v.get("ok").and_then(Value::as_bool).unwrap_or(false), v.get("reason").and_then(Value::as_str).unwrap_or("").to_string()),
             Err((kind, message)) => (false, format!("{kind}: {message}")),
         };
         self.peer.update(session, json!({"sessionUpdate": "tool_call_update", "toolCallId": "earendel-job", "status": if ok { "completed" } else { "failed" }}));
         if cancelled.load(Ordering::SeqCst) {
-            self.peer.update(session, text_update("Interrotto: nessuna modifica proposta."));
+            self.peer.update(session, text_update("Fermato: Arc ha interrotto il lavoro e non propone modifiche."));
             return Ok("cancelled");
         }
         if !ok {
@@ -584,6 +594,28 @@ mod tests {
         }
     }
 
+    /// A long job that ends only when its cancellation event is set (as the app's stop sets it).
+    struct Endless {
+        stopped: Arc<AtomicBool>,
+    }
+    impl Runner for Endless {
+        fn run(&self, _: &str, _: &str, _: &Path, _: &str, _: Progress) -> JobOutcome {
+            panic!("the agent must run the job with its stop event")
+        }
+        fn run_until(&self, _: &str, _: &str, project: &Path, _: &str, progress: Progress, stop: Event) -> JobOutcome {
+            progress("costruisco".into());
+            std::fs::write(project.join("main.py"), "print('half done')\n").unwrap();
+            for _ in 0..1000 {
+                if stop.is_set() {
+                    self.stopped.store(true, Ordering::SeqCst);
+                    return Err(("CancelledError".into(), String::new()));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Ok(json!({"ok": true}))
+        }
+    }
+
     /// An editor: answers permission requests with `choice` and records writes and updates.
     struct Editor {
         stream: UnixStream,
@@ -628,6 +660,10 @@ mod tests {
     }
 
     fn setup(ok: bool, choice: &'static str) -> (Editor, PathBuf, PathBuf) {
+        setup_with(Arc::new(Job { ok }), choice)
+    }
+
+    fn setup_with(job: Arc<dyn Runner>, choice: &'static str) -> (Editor, PathBuf, PathBuf) {
         let base = std::env::temp_dir().join(format!("earendel-acp-{}", crate::resident_model::io::uuid4_hex()));
         let (cwd, root) = (base.join("work"), base.join("staging"));
         std::fs::create_dir_all(cwd.join(".git")).unwrap();
@@ -637,7 +673,7 @@ mod tests {
         std::fs::write(cwd.join("target/big.bin"), [0u8, 159, 146, 150]).unwrap();
         let (agent_side, editor_side) = UnixStream::pair().unwrap();
         let peer = Arc::new(Peer::new(Box::new(agent_side.try_clone().unwrap())));
-        let agent = Arc::new(Agent::new(Arc::new(Job { ok }), "m", root.clone(), peer));
+        let agent = Arc::new(Agent::new(job, "m", root.clone(), peer));
         std::thread::spawn(move || serve(agent, &mut BufReader::new(agent_side)));
         let reader = BufReader::new(editor_side.try_clone().unwrap());
         (Editor { stream: editor_side, reader, writes: Vec::new(), updates: Vec::new(), choice }, cwd, base)
@@ -709,6 +745,32 @@ mod tests {
         assert_eq!(prompt(&mut editor, &session, 3)["result"]["stopReason"], json!("end_turn"));
         assert_eq!(std::fs::read_to_string(cwd.join("main.py")).unwrap(), "print(sum([1, 2]))\n");
         assert!(cwd.join("test_main.py").is_file());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn the_editors_stop_stops_the_running_job_and_proposes_nothing() {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let (mut editor, cwd, base) = setup_with(Arc::new(Endless { stopped: stopped.clone() }), "allow_once");
+        let session = open(&mut editor, &cwd, true);
+        editor.send(json!({"jsonrpc": "2.0", "id": 3, "method": "session/prompt", "params": {"sessionId": session,
+                           "prompt": [{"type": "text", "text": "aggiungi il totale"}]}}));
+        // Wait until the job reports progress, then press Stop.
+        loop {
+            let mut line = String::new();
+            assert!(editor.reader.read_line(&mut line).unwrap() > 0);
+            let m: Value = serde_json::from_str(&line).unwrap();
+            let update = &m["params"]["update"];
+            if update["sessionUpdate"] == json!("tool_call_update") && update["toolCallId"] == json!("earendel-job") {
+                break;
+            }
+        }
+        editor.send(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}}));
+        let done = editor.until(3);
+        assert_eq!(done["result"]["stopReason"], json!("cancelled"));
+        assert!(stopped.load(Ordering::SeqCst), "the job saw its cancellation event, not only the end of the turn");
+        assert!(editor.writes.is_empty(), "nothing proposed after a stop");
+        assert_eq!(std::fs::read_to_string(cwd.join("main.py")).unwrap(), "print(1)\n");
         std::fs::remove_dir_all(base).unwrap();
     }
 
