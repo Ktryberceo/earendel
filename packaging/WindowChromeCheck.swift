@@ -93,7 +93,7 @@ enum WindowChromeCheck {
         let right = RightColumnView(frame: .zero)
         let status = StatusBarView(frame: .zero)
         let layout = layoutWorkspace(root: root, sidebar: sidebar, chat: chat, right: right, status: status)
-        layout.sidebarWidth.constant = 240
+        layout.sidebarWidth.constant = 260
         layout.rightWidth.constant = 300
         let workWindow = window(root)
         chrome(workWindow, root, "work")

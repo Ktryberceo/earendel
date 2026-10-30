@@ -1,0 +1,155 @@
+import Cocoa
+
+/// Checks of the work window's sidebar (SidebarControls.swift, SessionsSidebarView): the
+/// "Nuova conversazione" row, the search field, section headers and the selected row
+/// (tests/test_sidebar.py compiles and runs it). Laid out in a window that is never shown; with a
+/// directory argument it also writes sidebar-light.png and sidebar-dark.png there.
+@main
+enum SidebarCheck {
+    static func expect(_ condition: Bool, _ message: String) {
+        if !condition {
+            FileHandle.standardError.write(Data("FAIL: \(message)\n".utf8))
+            exit(1)
+        }
+    }
+
+    static func descendants(_ view: NSView) -> [NSView] { view.subviews + view.subviews.flatMap(descendants) }
+
+    static func frame(_ view: NSView, in root: NSView) -> NSRect { view.convert(view.bounds, to: root) }
+
+    static func luminance(_ color: NSColor) -> Double {
+        let c = color.usingColorSpace(.sRGB)!
+        func channel(_ v: CGFloat) -> Double { let v = Double(v); return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * channel(c.redComponent) + 0.7152 * channel(c.greenComponent) + 0.0722 * channel(c.blueComponent)
+    }
+
+    static func contrast(_ a: NSColor, _ b: NSColor) -> Double {
+        let (x, y) = (luminance(a), luminance(b))
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+
+    /// The colour `top` makes when drawn over the opaque `base`.
+    static func over(_ top: NSColor, _ base: NSColor) -> NSColor {
+        let t = top.usingColorSpace(.sRGB)!, b = base.usingColorSpace(.sRGB)!
+        let a = t.alphaComponent
+        return NSColor(srgbRed: t.redComponent * a + b.redComponent * (1 - a), green: t.greenComponent * a + b.greenComponent * (1 - a),
+                       blue: t.blueComponent * a + b.blueComponent * (1 - a), alpha: 1)
+    }
+
+    static func row(_ id: String, _ title: String, ago: Double, pinned: Bool = false) -> SessionRow {
+        SessionRow(["chat_id": id, "title": title, "updated_at": Date().timeIntervalSince1970 - ago, "pinned": pinned, "state": "idle"])!
+    }
+
+    static func main() {
+        _ = NSApplication.shared
+        let sidebar = SessionsSidebarView(frame: .zero)
+        var newChats = 0
+        sidebar.onNew = { newChats += 1 }
+        let root = NSView()
+        root.addSubview(sidebar)
+        NSLayoutConstraint.activate([
+            sidebar.topAnchor.constraint(equalTo: root.topAnchor), sidebar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor), sidebar.widthAnchor.constraint(equalToConstant: 260)  // the app's width (EarendelWindow),
+        ])
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 260, height: 560),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        WindowChrome.apply(window)
+        window.contentView = root
+        sidebar.show(rows: [row("a", "Ciao Arc", ago: 3600), row("b", "Piano del giardino", ago: 7200, pinned: true),
+                            row("c", "Script di backup", ago: 90_000), row("d", "Lettera al Comune", ago: 400_000)])
+        sidebar.select("a")
+        root.layoutSubtreeIfNeeded()
+
+        let ambiguous = descendants(sidebar).filter { $0.hasAmbiguousLayout && !NSStringFromClass(type(of: $0)).hasPrefix("_") }
+        expect(ambiguous.isEmpty, "ambiguous layout: \(ambiguous.map { type(of: $0) })")
+
+        // Nuova conversazione: a 36 pt row, a 20 pt icon box, ⌘ and N as separate keycaps.
+        let new = sidebar.newRow
+        expect(new.frame.height == 36, "new row height: \(new.frame.height)")
+        let box = new.icon.alignmentRect(forFrame: new.icon.frame).size
+        expect(box == NSSize(width: 20, height: 20), "icon box: \(box)")
+        expect(new.title.intrinsicContentSize.width <= new.title.frame.width, "title not truncated: \(new.title.frame.width)")
+        expect(new.keycaps.map(\.key) == ["⌘", "N"], "keycaps: \(new.keycaps.map(\.key))")
+        expect(new.keycaps.allSatisfy { $0.frame.width >= 19 && $0.frame.height == 19 }, "keycap size")
+        let titleFrame = frame(new.title, in: new), capsStart = new.keycaps.map { frame($0, in: new).minX }.min()!
+        // A label's frame carries 2 pt of padding past its glyphs: 6 between frames is 8 to the text.
+        expect(titleFrame.maxX + 6 <= capsStart, "title clear of the keycaps: \(titleFrame.maxX) \(capsStart)")
+        expect(new.accessibilityRole() == .button && new.accessibilityLabel() == "Nuova conversazione"
+               && new.toolTip == "Nuova conversazione (⌘N)", "VoiceOver and help")
+        expect(new.accessibilityPerformPress() && newChats == 1, "press opens a new conversation")
+        new.showHover(true)
+        expect(new.hovered, "hover look")
+        new.showHover(false)
+        new.showPressed(true)
+        expect(new.pressed, "pressed look")
+        new.showPressed(false)
+
+        // Search: as tall as a regular control, the icon apart from the text, AA placeholder.
+        let search = sidebar.search
+        expect(search.frame.height == 32, "search height: \(search.frame.height)")
+        expect(frame(search, in: sidebar).minY < frame(new, in: sidebar).minY - 6 || frame(search, in: sidebar).maxY < frame(new, in: sidebar).minY,
+               "search sits below the new row")
+        let gap = frame(search.text, in: search).minX - search.icon.alignmentRect(forFrame: search.icon.frame).maxX
+        expect(gap >= 8, "magnifier to text: \(gap)")
+        expect(search.text.placeholderAttributedString?.string == "Cerca…", "placeholder")
+        expect(search.text.font?.pointSize == 14, "search text size")
+        for (name, appearance, backgrounds) in [
+            ("light", NSAppearance(named: .aqua)!, [0xffffff, 0xf5f5f7, 0xececee, 0xdcdcde]),
+            ("dark", NSAppearance(named: .darkAqua)!, [0x171717, 0x1c1c1e, 0x262626, 0x323234]),
+        ] {
+            let quiet = SidebarPalette.quiet.resolved(for: appearance)
+            for value in backgrounds {
+                let ground = over(SidebarPalette.field.resolved(for: appearance), EarendelPalette.rgb(value))
+                let ratio = contrast(quiet, ground)
+                expect(ratio >= 4.5, "\(name) placeholder on #\(String(value, radix: 16)): \(ratio)")
+                let selected = over(SidebarPalette.selection.resolved(for: appearance), EarendelPalette.rgb(value))
+                expect(contrast(NSColor.labelColor.resolved(for: appearance), selected) >= 4.5, "\(name) title on the selected row")
+            }
+        }
+        expect(window.makeFirstResponder(search.text) && search.focused, "focus ring shows")
+        search.stringValue = "giardino"
+        search.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        expect(!search.clear.isHidden, "clear button while there is text")
+        let filtered = descendants(sidebar).compactMap { ($0 as? NSTextField)?.stringValue }
+        expect(filtered.contains("Piano del giardino") && !filtered.contains("Ciao Arc"), "search filters: \(filtered)")
+        search.clearSearch(nil)
+        expect(search.stringValue.isEmpty && search.clear.isHidden, "cleared")
+        window.makeFirstResponder(nil)
+        search.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification))
+        expect(!search.focused, "focus ring goes")
+        root.layoutSubtreeIfNeeded()
+
+        // Section headers: label, then a rule to the edge; the selected row has the petrol wash.
+        let rules = descendants(sidebar).compactMap { $0 as? SectionRule }
+        for rule in rules {
+            let header = rule.superview!, label = header.subviews.compactMap { $0 as? NSTextField }.first!
+            expect(header.bounds.contains(label.frame) && label.frame.height >= 13, "the label fits its header: \(label.frame) in \(header.bounds)")
+            expect(abs(rule.frame.midY - label.frame.midY) < 1.5, "the rule is level with the label: \(rule.frame) \(label.frame)")
+        }
+        expect(rules.count == sessionSections(sidebar.rows, now: Date()).count && rules.count >= 3, "one rule per section: \(rules.count)")
+        expect(rules.allSatisfy { $0.frame.width > 60 && $0.frame.height == 1 }, "rules span: \(rules.map(\.frame))")
+        let rows = descendants(sidebar).filter { NSStringFromClass(type(of: $0)).hasSuffix("SessionRowView") }
+        expect(rows.count == 4 && rows.allSatisfy { $0.frame.height >= 32 }, "rows are taller: \(rows.map(\.frame.height))")
+
+        // Nothing overlaps in the top block.
+        let top = [frame(new, in: sidebar), frame(search, in: sidebar)]
+        expect(!top[0].intersects(top[1]), "new row and search overlap")
+
+        if CommandLine.arguments.count > 1 {
+            let directory = URL(fileURLWithPath: CommandLine.arguments[1])
+            for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                window.appearance = NSAppearance(named: appearance)
+                // The material draws only behind a shown window: a flat stand-in for the render.
+                root.wantsLayer = true
+                root.layer?.backgroundColor = (name == "light" ? EarendelPalette.rgb(0xe8e6e4) : EarendelPalette.rgb(0x26282a)).cgColor
+                if name == "dark" { new.showHover(true) }
+                root.layoutSubtreeIfNeeded()
+                root.displayIfNeeded()
+                let rep = root.bitmapImageRepForCachingDisplay(in: root.bounds)!
+                root.cacheDisplay(in: root.bounds, to: rep)
+                try! rep.representation(using: .png, properties: [:])!.write(to: directory.appendingPathComponent("sidebar-\(name).png"))
+            }
+        }
+        print("PASS")
+    }
+}

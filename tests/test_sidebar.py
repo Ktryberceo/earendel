@@ -1,0 +1,52 @@
+"""The work window's sidebar (packaging/SidebarControls.swift, SessionsSidebarView in
+WorkspaceViews.swift): the "Nuova conversazione" row with its shortcut as keycaps, a search field as
+tall as a regular control with an AA placeholder and a petrol focus ring, section labels followed by
+a rule, a soft selected row. SidebarCheck.swift lays it out in a window that is never shown; set
+EARENDEL_SIDEBAR_RENDER to a directory to also get sidebar-light.png and sidebar-dark.png. No app
+launch, no model, no network."""
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGING = ROOT / 'packaging'
+TARGET = ['-target', 'arm64-apple-macosx13.0']
+
+
+@unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')
+class Sidebar(unittest.TestCase):
+    def test_the_sidebar_rows_search_and_sections(self):
+        sources = [str(PACKAGING / name) for name in
+                   ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift',
+                    'WorkspaceViews.swift', 'SidebarCheck.swift')]
+        render = os.environ.get('EARENDEL_SIDEBAR_RENDER')
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'sidebar-check'
+            built = subprocess.run(['swiftc', '-parse-as-library', *TARGET, '-o', str(binary), *sources,
+                                    '-framework', 'Cocoa', '-framework', 'WebKit'],
+                                   capture_output=True, text=True, timeout=600)
+            self.assertEqual(built.returncode, 0, built.stderr[-4000:])
+            ran = subprocess.run([str(binary), *([render] if render else [])], capture_output=True, text=True, timeout=60)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout.strip(), 'PASS')
+
+
+class SidebarWiring(unittest.TestCase):
+    def test_the_build_and_the_window_use_the_new_sidebar(self):
+        sources = re.findall(r'^\s+(packaging/\w+\.swift) \\$', (ROOT / 'scripts/build-mac-app.sh').read_text(), re.M)
+        self.assertLess(sources.index('packaging/SidebarControls.swift'), sources.index('packaging/WorkspaceViews.swift'))
+        self.assertNotIn('packaging/SidebarCheck.swift', sources)  # its own @main
+        views = (PACKAGING / 'WorkspaceViews.swift').read_text()
+        self.assertIn('SidebarActionRow(symbol:', views)
+        self.assertIn('SidebarSearchField(placeholder: "Cerca…")', views)
+        self.assertNotIn('NSSearchField()', views)
+        # Wide enough for "Nuova conversazione" beside its keycaps (SidebarCheck checks the fit at 260).
+        self.assertIn('sessionsShown ? 260 : 0', (PACKAGING / 'EarendelWindow.swift').read_text())
+
+
+if __name__ == '__main__':
+    unittest.main()
