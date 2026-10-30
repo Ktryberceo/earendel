@@ -9,6 +9,19 @@
   `open-webui.log` follows the same rule when it passes 10 MB, instead of keeping a single `.1`. These
   logs are never written through a link.
 
+### Answers can no longer run away
+
+- Every answer from the built-in engine is bounded. When the caller sets no length (the chat does
+  not), an answer stops at 16,384 tokens, of which at most 12,288 are thinking, or after 15 minutes,
+  and ends with "Risposta interrotta: troppo lunga.". Arc's jobs keep the bounds they set themselves
+  (at most 32,768).
+- When the chat's Stop is pressed, or any caller goes away, the engine stops generating at once and
+  frees the model, streamed or not (before, a whole-answer request kept generating: 78,000 tokens over
+  38 minutes on 2026-10-30). The same holds for the OpenAI-style path.
+- When a model's own server stops (its port closed while the engine still listed it as loaded), the
+  next request reloads it and is answered, instead of every request failing until Earendel restarts.
+  At most three reloads per model in ten minutes; then the error says to restart Earendel.
+
 - Subagents on by default for the Rust host's developer jobs: Arc is offered `delegate`; Capacità →
   "Sotto-agenti" turns it off (`"delegate": false` in developer-settings.json). Web search stays on.
   The bench and the Python host keep it off.

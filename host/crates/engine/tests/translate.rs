@@ -67,7 +67,8 @@ fn think_false_and_json_format_and_unlimited_predict() {
     assert_eq!(out["response_format"], json!({"type": "json_object"}));
     assert_eq!(out["stream"], false);
     assert!(out.get("stream_options").is_none());
-    assert!(out.get("max_tokens").is_none(), "num_predict -1 is unlimited");
+    // Ollama's -1 meant unlimited; since task 28804 (2026-10-30) every answer is bounded.
+    assert_eq!(out["max_tokens"].as_i64(), Some(earendel_engine::translate::DEFAULT_OUTPUT_TOKENS), "num_predict -1 gets the default bound");
     assert_eq!(out["stop"], json!(["</x>"]));
     assert_eq!(out["seed"].as_i64(), Some(7));
 }
@@ -215,5 +216,9 @@ fn a_thinking_budget_in_the_options_reaches_llama_server() {
     assert_eq!(out["thinking_budget_tokens"].as_i64(), Some(128));
     assert_eq!(out["reasoning_budget_message"], "Ora rispondo.");
     let plain = chat_request(&json!({"model": "m", "messages": [{"role": "user", "content": "hi"}], "think": true}), &Map::new(), "m").unwrap();
-    assert!(plain.get("thinking_budget_tokens").is_none(), "no cap unless asked");
+    // Without a bound of its own a thinking request gets the default thinking budget (task 28804);
+    // a caller that bounds its output keeps its own thinking.
+    assert_eq!(plain["thinking_budget_tokens"].as_i64(), Some(earendel_engine::translate::DEFAULT_THINKING_TOKENS));
+    let bounded = chat_request(&json!({"model": "m", "messages": [{"role": "user", "content": "hi"}], "think": true, "options": {"num_predict": 900}}), &Map::new(), "m").unwrap();
+    assert!(bounded.get("thinking_budget_tokens").is_none(), "no budget imposed on a caller's own bound");
 }
