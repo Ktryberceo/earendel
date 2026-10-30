@@ -15,6 +15,7 @@ pub mod developer_sessions;
 pub mod developer_settings;
 pub mod heavy_model;
 pub mod literal_input;
+pub mod log_rotation;
 pub mod mcp;
 pub mod model_roles;
 pub mod rea_adapter;

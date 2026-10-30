@@ -397,6 +397,7 @@ dependencies = [
 name = "earendel-engine"
 version = "0.1.0"
 dependencies = [
+ "earendel-host",
  "earendel-setup",
  "libc",
  "serde_json",

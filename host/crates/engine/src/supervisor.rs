@@ -4,7 +4,6 @@
 //! engine that was killed is stopped before a new one starts, but only when its pid and start
 //! time both match the pidfile, so an unrelated process that reused the pid is never touched.
 
-use std::fs::OpenOptions;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -128,7 +127,7 @@ fn spawn(spec: &ProcessSpec) -> std::io::Result<Child> {
     if let Some(dir) = spec.log.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let log = OpenOptions::new().create(true).append(true).open(&spec.log)?;
+    let log = earendel_host::log_rotation::open_append(&spec.log)?;
     let mut cmd = Command::new(&spec.program);
     cmd.args(&spec.args).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
     for (k, v) in &spec.env {
@@ -234,7 +233,7 @@ fn run(spec: ProcessSpec, shared: Arc<Shared>) {
         terminate(&mut child, spec.stop_timeout);
         let _ = std::fs::remove_file(&spec.pidfile);
         let reason = exit.unwrap_or_else(|| "stopped".into());
-        let _ = std::fs::OpenOptions::new().append(true).open(&spec.log).and_then(|mut f| {
+        let _ = earendel_host::log_rotation::open_append(&spec.log).and_then(|mut f| {
             use std::io::Write;
             writeln!(f, "[earendel-engine] llama-server {reason}; restarting")
         });
@@ -256,6 +255,8 @@ fn run(spec: ProcessSpec, shared: Arc<Shared>) {
 
 impl Supervisor {
     pub fn start(spec: ProcessSpec) -> Supervisor {
+        // Once per engine start, not per crash restart: a crash stays next to what led to it.
+        earendel_host::log_rotation::rotate(&spec.log, earendel_host::log_rotation::KEEP, earendel_host::log_rotation::BUDGET);
         let shared = Arc::new(Shared {
             status: Mutex::new(Status { state: State::Starting, pid: None, restarts: 0, last_exit: None }),
             changed: Condvar::new(),

@@ -26,7 +26,8 @@ use std::time::{Duration, Instant};
 pub const LAUNCHER: &str = "serve.py";
 /// Keys copied from Earendel's `.env` (the Docker service read the whole file; Postgres is gone).
 pub const ENV_KEYS: [&str; 4] = ["WEBUI_SECRET_KEY", "WEBUI_ADMIN_EMAIL", "WEBUI_ADMIN_PASSWORD", "WEBUI_ADMIN_NAME"];
-/// The log is moved to `open-webui.log.1` at a start when it is larger than this.
+/// At a start the log becomes `open-webui.log.1` (older runs up to `.5`, see `log_rotation`) when
+/// it is larger than this.
 pub const LOG_LIMIT: u64 = 10 * 1024 * 1024;
 
 /// What the host needs to run the chat.
@@ -405,7 +406,7 @@ fn port_in_use(port: u16) -> bool {
 }
 
 fn note(log: &Path, text: &str) {
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
+    if let Ok(mut file) = crate::log_rotation::open_append(log) {
         let _ = writeln!(file, "[earendel-host] {text}");
     }
 }
@@ -436,9 +437,7 @@ fn clear_leftover(spec: &Spec) {
 }
 
 fn rotate(log: &Path) {
-    if std::fs::metadata(log).map(|m| m.len() > LOG_LIMIT).unwrap_or(false) {
-        let _ = std::fs::rename(log, log.with_extension("log.1"));
-    }
+    crate::log_rotation::rotate_if_larger(log, LOG_LIMIT, crate::log_rotation::KEEP, crate::log_rotation::BUDGET);
 }
 
 impl Supervisor {
@@ -509,7 +508,7 @@ impl Supervisor {
             }
             self.lock().foreign = None;
             rotate(&spec.log);
-            let log = std::fs::OpenOptions::new().create(true).append(true).open(&spec.log);
+            let log = crate::log_rotation::open_append(&spec.log);
             let spawned = log.and_then(|out| {
                 let err = out.try_clone()?;
                 let mut command = Command::new(&spec.program);
