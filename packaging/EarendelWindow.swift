@@ -116,6 +116,8 @@ private func installMenus() {
     appMenu.addItem(withTitle: "Verifica Earendel…", action: #selector(ChatWindow.verifyEarendel(_:)), keyEquivalent: "").target = ChatWindow.current
     appMenu.addItem(withTitle: italian ? "Progetti locali…" : "Local projects…",
                    action: #selector(ChatWindow.openProjects(_:)), keyEquivalent: "").target = ChatWindow.current
+    appMenu.addItem(withTitle: italian ? "App collegate…" : "Connected apps…",
+                   action: #selector(ChatWindow.openConnectedApps(_:)), keyEquivalent: "").target = ChatWindow.current
     let engineItem = NSMenuItem(title: italian ? "Usa il motore di sviluppo precedente" : "Use the previous development engine",
                                 action: #selector(ChatWindow.toggleDeveloperEngine(_:)), keyEquivalent: "")
     engineItem.target = ChatWindow.current
@@ -274,6 +276,14 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     /// The Routine page and the runner that opens due runs (RoutinesView.swift).
     private let routines = RoutinesController()
     private let routineRunner = RoutineRunner()
+
+    /// Impostazioni › App collegate: approved MCP apps and ACP editors, revoke, pending requests.
+    @objc func openConnectedApps(_ sender: Any?) {
+        Task {
+            let session = await localSession()
+            await MainActor.run { ConnectedAppsWindow.show(token: session?.token ?? "") }
+        }
+    }
 
     @objc func openProjects(_ sender: Any?) {
         guard setupProcess?.isRunning != true, heavyProcess?.isRunning != true else { return }

@@ -13,16 +13,24 @@ The binary is inside the app: `/Applications/Earendel.app/Contents/Resources/ear
 
 ## Approval: one token per client
 
-The first time a client asks Arc for something, Earendel creates a token for it, under the
-name the client gives (`clientInfo.name`). The token works only after the person approves it in
-the app, in Impostazioni › App collegate. Until then every Arc tool answers with what to approve.
+The first time a client asks Arc for something, Earendel creates a token for it. The token works
+only after the person approves it: the app asks at once, showing the client's name and a
+six-character code. Until then every Arc tool answers with what to approve.
 
-- A stdio client keeps its token in
-  `~/Library/Application Support/Earendel/external-clients/<name>.token` (mode 0600).
+- **The name.** A stdio server started with `mcp --name NAME` pairs under NAME. Without it, it
+  uses the name the client gives in `initialize` (`clientInfo.name`). Use `--name`, as in the
+  snippets below: the client's own name is not always the one you expect.
+- **Where the token is kept.** Each name has one token, saved in
+  `~/Library/Application Support/Earendel/external-clients/<name>.token` (mode 0600). `mcp pair
+  --name NAME` and `mcp --name NAME` read and write the same file. A client paired by hand is
+  therefore found by the stdio server, with no second request.
+- **Managing clients.** The menu Earendel › App collegate… lists the approved clients, with when
+  they were connected and last used, and **Revoca** for each. It also lists requests still waiting,
+  with their code and Consenti or Non consentire.
 - The app keeps only the token's SHA-256, in `external-clients.json`.
 - The app's login, which the client acts as, stays in memory. After a restart, the app binds it
   again when it is opened.
-- Revoking a client in the app stops its next request.
+- Revoking a client stops its next request. That client's next start asks for a new permission.
 - A client token reaches only the chat, documents, sessions, artifacts, routines (list and run),
   agents and stop. It never reaches capabilities, verification or project controls, and it can
   never approve itself.
@@ -55,7 +63,7 @@ Revision 2026-07-28 drops `initialize`; its clients fall back to these.
   "mcpServers": {
     "earendel": {
       "command": "/Applications/Earendel.app/Contents/Resources/earendel-host",
-      "args": ["mcp"]
+      "args": ["mcp", "--name", "Claude Desktop"]
     }
   }
 }
@@ -64,7 +72,7 @@ Revision 2026-07-28 drops `initialize`; its clients fall back to these.
 ### Claude Code
 
 ```bash
-claude mcp add earendel -- /Applications/Earendel.app/Contents/Resources/earendel-host mcp
+claude mcp add earendel -- /Applications/Earendel.app/Contents/Resources/earendel-host mcp --name "Claude Code"
 ```
 
 ### Cursor
@@ -76,7 +84,7 @@ claude mcp add earendel -- /Applications/Earendel.app/Contents/Resources/earende
   "mcpServers": {
     "earendel": {
       "command": "/Applications/Earendel.app/Contents/Resources/earendel-host",
-      "args": ["mcp"]
+      "args": ["mcp", "--name", "Cursor"]
     }
   }
 }
@@ -92,7 +100,10 @@ Or over HTTP. Start the server and pair the client, then approve "Cursor" in the
 /Applications/Earendel.app/Contents/Resources/earendel-host mcp pair --name Cursor
 ```
 
-`pair` prints the token and waits for the approval. Then configure:
+`pair` saves the token for "Cursor" and prints it on standard output. On standard error it prints the
+pairing code and both configurations, stdio and HTTP, ready to paste. It then waits for the
+approval. The stdio configuration needs no token: `mcp --name Cursor` reads the saved one. The
+HTTP configuration carries the token in its header:
 
 ```json
 {
@@ -113,7 +124,7 @@ Or over HTTP. Start the server and pair the client, then approve "Cursor" in the
 mcp_servers:
   earendel:
     command: /Applications/Earendel.app/Contents/Resources/earendel-host
-    args: ["mcp"]
+    args: ["mcp", "--name", "Hermes"]
     timeout: 120
 ```
 

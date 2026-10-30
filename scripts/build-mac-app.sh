@@ -78,6 +78,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/ChatPolicy.swift \
   packaging/ArcActivity.swift \
   packaging/ConnectedApps.swift \
+  packaging/ConnectedAppsWindow.swift \
   packaging/WindowChrome.swift \
   packaging/Palette.swift \
   packaging/SetupModel.swift \

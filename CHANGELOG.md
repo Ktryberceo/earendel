@@ -15,6 +15,11 @@
   - Every external client gets its own token. The app asks the person the first time (Consenti /
     Non consentire). The host keeps only the token's hash; a gateway lets the token reach only the
     chat, documents, sessions, artifacts, routines, agents and stop.
+  - `mcp pair --name NAME` and `mcp --name NAME` share one saved token per name. A client paired by
+    hand is found by the stdio server, with no second request. `pair` prints the stdio and HTTP
+    configurations ready to paste.
+  - Earendel › App collegate… lists the approved clients (connected on, last used) with Revoca,
+    and the requests still waiting with their code, Consenti and Non consentire.
 - Earendel is Rust: the app no longer ships the frozen Python host (42 of its 54 .py files are gone)
   and `EARENDEL_HOST=python` selects nothing.
   - The setup runs through `earendel-setup setup-runner`. The resident model is
