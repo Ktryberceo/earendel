@@ -510,7 +510,7 @@ final class SessionsSidebarView: NSView {
             ring.centerYAnchor.constraint(equalTo: label.centerYAnchor).isActive = true
             add(header)
             if section.rows.isEmpty, section.title == "FISSATE" {
-                add(hint(search.stringValue.isEmpty ? "Tieni premuto ⇧ e fai clic su una conversazione per fissarla." : "Nessuna conversazione fissata trovata."))
+                add(hint(search.stringValue.isEmpty ? "Tieni premuto ⇧ e fai clic su una sessione per fissarla." : "Nessuna sessione fissata trovata."))
             }
             for row in section.rows {
                 let view = SessionRowView(row: row, mode: mode, now: now)
@@ -522,9 +522,9 @@ final class SessionsSidebarView: NSView {
             }
         }
         if rows.isEmpty {
-            add(hint("Nessuna conversazione. Scrivi un messaggio per iniziare."))
+            add(hint("Nessuna sessione. Scrivi un messaggio per iniziare."))
         } else if sections.count == 1 && sections[0].rows.isEmpty {
-            add(hint("Nessuna conversazione trovata."))
+            add(hint("Nessuna sessione trovata."))
         }
     }
 

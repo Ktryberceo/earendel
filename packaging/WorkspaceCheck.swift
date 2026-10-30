@@ -23,7 +23,7 @@ enum WorkspaceCheck {
             row("d", "Vecchia", 40 * 86_400), row("e", "Fissata", 90 * 86_400, pinned: true), row("f", "  ", 120),
         ]
         expect(SessionRow(["title": "x"]) == nil, "a row needs a chat id")
-        expect(rows[5].title == "Conversazione senza titolo", "an empty title reads as untitled")
+        expect(rows[5].title == "Sessione senza titolo", "an empty title reads as untitled")
         let sections = sessionSections(rows, now: now, calendar: calendar)
         expect(sections.map(\.title) == ["FISSATE", "OGGI", "IERI", "ULTIMI 7 GIORNI", "PRECEDENTI"], "sections: \(sections.map(\.title))")
         expect(sections[0].rows.map(\.chatID) == ["e"], "pinned first, and only there")

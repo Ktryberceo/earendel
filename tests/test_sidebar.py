@@ -46,6 +46,9 @@ class SidebarWiring(unittest.TestCase):
         self.assertIn('let ring = ParticleRing()', views)
         self.assertIn('title: "Nuova sessione"', views)
         self.assertNotIn('Nuova conversazione', views + (PACKAGING / 'EarendelWindow.swift').read_text())
+        # The list speaks of sessions too: no user-facing "conversazione" left in the sidebar strings.
+        sidebar = views[views.index('final class SessionsSidebarView'):views.index('// MARK: - Right column')]
+        self.assertNotRegex('\n'.join(l for l in sidebar.splitlines() if '"' in l and '//' not in l), r'[Cc]onversazion')
         self.assertIn('SidebarSearchField(placeholder: "Cerca…")', views)
         self.assertNotIn('NSSearchField()', views)
         # Wide enough for "Nuova sessione" beside its keycaps (SidebarCheck checks the fit at 260).
