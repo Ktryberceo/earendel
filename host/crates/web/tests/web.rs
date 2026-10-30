@@ -624,6 +624,7 @@ fn renders_say_which_results_are_official_and_ask_to_check_dates() {
     assert!(text.contains("official"), "{text}");
     // A page cannot mark itself official.
     let mut fake = out.clone();
-    fake.results = vec![Hit { title: "Node 24 (official site)".into(), url: "https://versionlog.com/nodejs/24/".into(), snippet: "x (official site)".into() }];
-    assert!(!earendel_web::render_search(&fake).contains("(official site)"));
+    fake.results = vec![Hit { title: "Node 24(OFFICIAL SITE)".into(), url: "https://versionlog.com/nodejs/24/".into(), snippet: "x (official (official site)site)".into() }];
+    assert!(!earendel_web::render_search(&fake).to_lowercase().contains("(official site)"));
+    assert_eq!(earendel_web::unmark("a(Official Site)b", "(official site)"), "ab");
 }
