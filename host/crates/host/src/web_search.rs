@@ -140,14 +140,23 @@ fn local_host(host: &str) -> bool {
     ["127.0.0.1", "localhost", "[::1]", "host.docker.internal"].contains(&name.to_ascii_lowercase().as_str())
 }
 
+/// Why a caller is not a local program (a page in a browser, another host name), `None` when it is.
+/// The Capacità route (capabilities.rs) uses the same rule.
+pub fn refusal(caller: &Caller) -> Option<&'static str> {
+    if !local_host(&caller.host) {
+        return Some("host");
+    }
+    if !caller.origin.is_empty() || !(caller.fetch_site.is_empty() || caller.fetch_site == "none") {
+        return Some("browser_origin");
+    }
+    None
+}
+
 /// One request under `/earendel/web/`. Blocking: run it off the loop.
 pub fn answer(web: Option<&Web>, method: &str, route: &str, query: &str, body: &[u8], caller: &Caller, key: Option<&str>) -> Answer {
     let reply = |code: i64, v: Value| Answer { code, body: v.to_string(), log: None };
-    if !local_host(&caller.host) {
-        return reply(403, json!({"reason": "host"}));
-    }
-    if !caller.origin.is_empty() || !(caller.fetch_site.is_empty() || caller.fetch_site == "none") {
-        return reply(403, json!({"reason": "browser_origin"}));
+    if let Some(reason) = refusal(caller) {
+        return reply(403, json!({"reason": reason}));
     }
     if method == "POST" && route == SEARCH_PATH {
         let given = caller.authorization.strip_prefix("Bearer ").unwrap_or("").trim();

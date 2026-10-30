@@ -249,6 +249,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private let client = WorkspaceClient()
     private let sidebar = SessionsSidebarView(frame: .zero)
     private let statusBar = StatusBarView(frame: .zero)
+    private let capabilities = CapabilitiesPresenter()
     private let rightColumn = RightColumnView(frame: .zero)
     private var artifactsPage: ArtifactsPageView?
     private var workspaceLayout: WorkspaceLayout?
@@ -1257,6 +1258,8 @@ extension ChatWindow: NSMenuItemValidation {
         sidebar.onAgents = { [weak self] in self.map { $0.agentsPanel.show(token: $0.client.token) } }
         sidebar.onArtifacts = { [weak self] in self?.artifactsPage?.isHidden = false; self?.artifactsPage?.reload() }
         artifactsPage?.onOpenChat = { [weak self] chat in self?.navigate(to: "/c/" + chat) }
+        capabilities.token = { [weak self] in self?.client.token ?? "" }
+        sidebar.onCapabilities = { [weak self] in if let self, let chat = self.webView { self.capabilities.show(over: chat) } }
         sidebar.onPin = { [weak self] chat in
             self?.client.request("POST", "/api/v1/chats/\(chat)/pin") { _, _ in self?.refreshSessions() }
         }
@@ -1423,6 +1426,7 @@ extension ChatWindow: NSMenuItemValidation {
 
     /// Client-side navigation: Open WebUI's router takes a click on a same-origin link.
     private func navigate(to path: String) {
+        capabilities.hide()
         artifactsPage?.isHidden = true
         let source = "(function(p){var a=document.createElement('a');a.href=p;a.style.display='none';" +
             "(document.querySelector('body > div')||document.body).appendChild(a);a.click();a.remove();})('\(path)')"

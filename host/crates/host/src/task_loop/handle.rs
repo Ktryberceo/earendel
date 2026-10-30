@@ -421,6 +421,30 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         writer.write(&reply_json(answer.code, &answer.body)).await?;
         return Ok(());
     }
+    if route == "/earendel/capabilities" || route.starts_with("/earendel/capabilities/") {
+        // The native app's Capacità page (capabilities.rs): the signed-in person only.
+        let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
+        let caller = crate::web_search::Caller {
+            host: header(&headers, "host").to_string(),
+            origin: header(&headers, "origin").to_string(),
+            fetch_site: header(&headers, "sec-fetch-site").to_string(),
+            authorization: header(&headers, "authorization").to_string(),
+        };
+        if let Some(reason) = crate::capabilities::refusal(&caller) {
+            writer.write(&reply_json(403, &text(&json!({"reason": reason})))).await?;
+            return Ok(());
+        }
+        if !authenticated(host, &headers).await? {
+            writer.write(&reply_json(403, "{}")).await?;
+            return Ok(());
+        }
+        let (method, route) = (method.to_string(), route.to_string());
+        let (code, value) = tokio::task::spawn_blocking(move || crate::capabilities::answer(&crate::capabilities::this_mac(), &method, &route, &body))
+            .await
+            .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+        writer.write(&reply_json(code, &text(&value))).await?;
+        return Ok(());
+    }
     if method == "GET" && route == "/earendel/models/heavy" {
         if !authenticated(host, &headers).await? {
             writer.write(&reply_json(403, "{}")).await?;

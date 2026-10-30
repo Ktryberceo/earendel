@@ -11,6 +11,16 @@
 - Native "Agenti" panel (`packaging/AgentsPanel.swift`) from the sidebar and from the status
   stack; logo colours, AA contrast, empty state "Nessun agente al lavoro".
 
+### Capacità page in the native app
+
+- A new sidebar row, "Capacità", opens a page that lists Arc's tools in six groups (files, code,
+  web, vision and media, memory and skills, agents). Each row says where the tool works, whether
+  it needs the internet and its state on this Mac, with the reason when it is unavailable (for
+  example a missing toolchain, or dictation still being verified). The installed models are listed
+  with their context window.
+- The host serves it from `GET /earendel/capabilities`, built next to the real tool registry. The
+  only switch is skill learning, which already had a setting. Web search stays on and has no switch.
+
 ### Live test fixes: progress, one journal per job, Stop always available
 
 - A project chat's line ("Progetto: … · Tempo trascorso …") now refreshes every second from the

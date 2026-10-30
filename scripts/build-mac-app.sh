@@ -130,6 +130,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/Workspace.swift \
   packaging/Downloads.swift \
   packaging/SidebarControls.swift \
+  packaging/CapabilitiesPage.swift \
   packaging/WorkspaceViews.swift \
   packaging/AgentsPanel.swift \
   packaging/ArtifactsPage.swift \
