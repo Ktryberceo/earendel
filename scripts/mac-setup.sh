@@ -59,10 +59,12 @@ if [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 14 ]; then
   exit 1
 fi
 
-if ! python3 -B -c 'import asyncio, ssl; import sys; assert sys.version_info >= (3, 10)' >/dev/null 2>&1; then
+# The chat and Arc's programs need this interpreter; the host is told which one and its version.
+if ! PYTHON_VERSION="$(python3 -B -c 'import asyncio, platform, ssl, sys; assert sys.version_info >= (3, 10); print(platform.python_version())' 2>/dev/null)"; then
   failure "Manca Python 3. La chat su questo Mac ne ha bisogno."
   exit 1
 fi
+PYTHON_BIN="$(command -v python3)"
 
 note "Ciao."
 note "Preparo Earendel su questo Mac. La prima volta può volerci un po'."
@@ -130,6 +132,7 @@ stack_ready() {
 # The task module on the chat port is the Rust host, Resources/earendel-host. The Python host
 # (task_loop.py) left the bundle on 2026-10-30; a listener of an older release is still replaced.
 HOST_BIN="${SCRIPT_DIR}/earendel-host"
+SETUP_BIN="${SCRIPT_DIR}/earendel-setup"
 task_host() {
   if [ ! -x "$HOST_BIN" ]; then
     failure "Manca earendel-host nel pacchetto."
@@ -165,6 +168,10 @@ chat_mode() {
 
 ensure_task_loop() {
   task_host >/dev/null || return 1
+  if [ ! -x "$SETUP_BIN" ]; then
+    failure "Manca earendel-setup nel pacchetto. Scarica di nuovo Earendel."
+    return 1
+  fi
   local expected live
   if ! expected="$(EARENDEL_SCRIPTS_DIR="$SCRIPT_DIR" "$HOST_BIN" revision)"; then
     failure "Il pacchetto di Earendel è incompleto. Scarica di nuovo Earendel."
@@ -198,18 +205,10 @@ ensure_task_loop() {
   printf '%s\n' "$CHAT_MODE" > "${support}/chat-mode"
   # A detached start in a session of its own; the host reads its plug-in sources from
   # SCRIPT_DIR and runs Arc's programs with this interpreter (EARENDEL_PYTHON).
-  python3 - "$HOST_BIN" "$support" "$SCRIPT_DIR" <<'RUSTLAUNCH'
-import os, pathlib, platform, subprocess, sys
-binary, support, scripts = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3]
-# EARENDEL_HOST_FOLLOW: the host (and the native chat it runs) stops once the app is gone.
-env = dict(os.environ, EARENDEL_CHAT_UPSTREAM="http://127.0.0.1:47322", EARENDEL_SCRIPTS_DIR=scripts,
-           EARENDEL_PYTHON=sys.executable, EARENDEL_PYTHON_VERSION=platform.python_version(),
-           EARENDEL_HOST_FOLLOW="Earendel")
-with (support / 'task-loop.log').open('ab') as log:
-    child = subprocess.Popen([binary], stdin=subprocess.DEVNULL,
-        stdout=log, stderr=log, env=env, start_new_session=True)
-(support / 'task-loop.pid').write_text(str(child.pid) + '\n')
-RUSTLAUNCH
+  # EARENDEL_HOST_FOLLOW: the host (and the native chat it runs) stops once the app is gone.
+  EARENDEL_CHAT_UPSTREAM="http://127.0.0.1:47322" EARENDEL_SCRIPTS_DIR="$SCRIPT_DIR" \
+    EARENDEL_PYTHON="$PYTHON_BIN" EARENDEL_PYTHON_VERSION="$PYTHON_VERSION" EARENDEL_HOST_FOLLOW=Earendel \
+    "$SETUP_BIN" mac-setup spawn-detached "${support}/task-loop.log" "${support}/task-loop.pid" "$HOST_BIN"
   local i=0
   while [ "$i" -lt 40 ]; do
     if module_is_up; then return 0; fi
@@ -321,13 +320,8 @@ ensure_engine() {
   mkdir -p "$support"
   # EARENDEL_ENGINE_FOLLOW: the engine stops (downloads paused, partial files kept) once the app
   # has been gone for two checks, so Quit leaves nothing using memory, network or GPU.
-  EARENDEL_ENGINE_FOLLOW=Earendel EARENDEL_MODEL_SLOTS="$EARENDEL_MODEL_SLOTS" python3 - "${SCRIPT_DIR}/earendel-engine" "$support" <<'ENGINELAUNCH'
-import pathlib, subprocess, sys
-binary, support = sys.argv[1], pathlib.Path(sys.argv[2])
-with (support / 'engine.log').open('ab') as log:
-    subprocess.Popen([binary, 'serve'], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                     start_new_session=True)
-ENGINELAUNCH
+  EARENDEL_ENGINE_FOLLOW=Earendel EARENDEL_MODEL_SLOTS="$EARENDEL_MODEL_SLOTS" \
+    "${SCRIPT_DIR}/earendel-setup" mac-setup spawn-detached "${support}/engine.log" - "${SCRIPT_DIR}/earendel-engine" serve
   local i=0
   while [ "$i" -lt 30 ]; do
     if engine_is_up; then
@@ -625,7 +619,7 @@ install_support_scripts() {
     mkdir -p "${dest}/skills/rea-static"
     cp "$source" "${dest}/skills/rea-static/SKILL.md"
   fi
-  for name in backup.sh backup-common.sh backup-state.py backup-extract.py restore.sh context_budget.py calculator.py reasoning.py file_contract.py frontend_prototype.py rea_intent.py developer_intent.py write_file_tool.py see_image_filter.py; do
+  for name in backup.sh backup-common.sh restore.sh context_budget.py calculator.py reasoning.py file_contract.py frontend_prototype.py rea_intent.py developer_intent.py write_file_tool.py see_image_filter.py; do
     source=""
     if [ -f "${SCRIPT_DIR}/${name}" ]; then
       source="${SCRIPT_DIR}/${name}"

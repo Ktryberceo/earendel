@@ -44,6 +44,7 @@ pub fn cli(args: &[String]) -> i32 {
         Some("backup-extract") => backup::extract_cli(rest),
         Some("backup-state") => backup::state_cli(rest),
         Some("check-backup") => backup::check_cli(rest),
+        Some("backup-stage") => backup::stage_cli(rest),
         Some("mac-setup") => mac_setup::cli(rest),
         Some("redact") => setup_diagnostics::redact_cli(),
         _ => {
@@ -69,5 +70,8 @@ const USAGE: &str = "subcommands (each replaces the script named after it, same 
                                        scripts/backup-state.py
   check-backup --manifest M --chats C --restored R [--live L]
                                        scripts/check-backup.py
+  backup-stage manifest WORK VERSION | contents DIR | format MANIFEST | compare MANIFEST LIVE
+                                       the inline Python of backup.sh, restore.sh, check-backup.sh
   mac-setup stack-ready|revision-matches REV|spawn-resident HOST LOG|retire-monitors
+  mac-setup spawn-detached LOG PIDFILE|- PROGRAM [ARGS]
                                        the python3 heredocs of scripts/mac-setup.sh";

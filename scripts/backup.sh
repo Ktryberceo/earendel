@@ -51,10 +51,7 @@ if ! command -v gpg >/dev/null 2>&1; then
   echo "GnuPG is not installed, so the archive cannot be written." >&2
   exit 1
 fi
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "Python 3 is not installed, so the archive cannot be written." >&2
-  exit 1
-fi
+SETUP="$(earendel_setup)"
 
 earendel_require_stack
 earendel_ensure_key
@@ -90,7 +87,7 @@ SELECT json_build_object(
 );
 SQL
 
-python3 "${EARENDEL_ROOT}/scripts/backup-state.py" \
+"$SETUP" backup-state \
   --output "${WORK}/state.json" \
   --files-root "$FILES_ROOT"
 
@@ -111,40 +108,8 @@ if [[ ! -s "${WORK}/qdrant.tar" ]]; then
   exit 1
 fi
 
-python3 - "${WORK}" "$(earendel_version)" <<'PY'
-import hashlib
-import json
-import pathlib
-import sys
-from datetime import datetime, timezone
-
-work = pathlib.Path(sys.argv[1])
-version = sys.argv[2]
-state = json.loads((work / "state.json").read_text())
-names = ("postgres.dump", "chats.json", "open-webui.tar", "qdrant.tar")
-payloads = {}
-lines = []
-for name in names:
-    digest = hashlib.sha256((work / name).read_bytes()).hexdigest()
-    payloads[name] = digest
-    lines.append(f"{digest}  {name}")
-(work / "checksums.sha256").write_text("\n".join(lines) + "\n")
-manifest = {
-    "format": 1,
-    "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-    "earendel": version,
-    "includes": ["postgres.dump", "chats.json", "open-webui", "qdrant"],
-    "leaves_in_place": ["ollama models", ".env"],
-    "users": state["users"],
-    "chats": state["chats"],
-    "messages": state["messages"],
-    "files": state["files"],
-    "qdrant": state["qdrant"],
-    "payloads": payloads,
-}
-(work / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-(work / "state.json").unlink()
-PY
+# checksums.sha256 and manifest.json; state.json is consumed.
+"$SETUP" backup-stage manifest "${WORK}" "$(earendel_version)"
 
 bring_back
 echo "Chat is open again." >&2

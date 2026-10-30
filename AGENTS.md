@@ -5,8 +5,7 @@ models through Ollama on the founder's Mac. Its host (task module, developer job
 acceptance, review) is the Rust binary `earendel-host` built from `host/`. Earendel is Rust: since
 2026-10-30 there is no Python rollback host. The frozen Python host in `scripts/` is history, not
 shipped and not run; the only Python in the app is the chat's (Open WebUI and the plug-in sources
-pinned into it) and the Docker stack's backup scripts
-([docs/rust-migration/python-inventory.md](docs/rust-migration/python-inventory.md)). Not in Rust,
+pinned into it) ([docs/rust-migration/python-inventory.md](docs/rust-migration/python-inventory.md)). Not in Rust,
 so not available: the Docker backend (off by default before). Subagents (`delegate`, builder parts)
 run in the Rust host. The switch runbook ([docs/releases/rust-switch-runbook.md](docs/releases/rust-switch-runbook.md))
 is history.

@@ -29,6 +29,7 @@ cleanup() {
 trap cleanup EXIT
 
 earendel_require_stack
+SETUP="$(earendel_setup)"
 
 docker rm -f earendel-backup-pg earendel-backup-qd >/dev/null 2>&1 || true
 docker volume rm earendel-backup-pg earendel-backup-qd >/dev/null 2>&1 || true
@@ -42,7 +43,7 @@ if [[ ! -f "$archive" ]]; then
   exit 1
 fi
 
-python3 "${EARENDEL_ROOT}/scripts/backup-state.py" \
+"$SETUP" backup-state \
   --output "${WORK}/live.json" \
   --files-root "$(earendel_files_root)"
 
@@ -52,24 +53,10 @@ if ! (cd "${WORK}/stage" && shasum -a 256 -c checksums.sha256 >/dev/null); then
   exit 1
 fi
 
-python3 - "${WORK}/stage" <<'PY'
-import pathlib, sys
-stage = pathlib.Path(sys.argv[1])
-allowed = {
-    "manifest.json",
-    "checksums.sha256",
-    "postgres.dump",
-    "chats.json",
-    "open-webui.tar",
-    "qdrant.tar",
-}
-found = {path.name for path in stage.iterdir()}
-if found != allowed:
-    raise SystemExit("archive contents are not an Earendel backup")
-PY
-python3 "${EARENDEL_ROOT}/scripts/backup-extract.py" check "${WORK}/stage/open-webui.tar"
-python3 "${EARENDEL_ROOT}/scripts/backup-extract.py" check "${WORK}/stage/qdrant.tar"
-python3 "${EARENDEL_ROOT}/scripts/backup-extract.py" extract "${WORK}/stage/open-webui.tar" "${WORK}/files"
+"$SETUP" backup-stage contents "${WORK}/stage"
+"$SETUP" backup-extract check "${WORK}/stage/open-webui.tar"
+"$SETUP" backup-extract check "${WORK}/stage/qdrant.tar"
+"$SETUP" backup-extract extract "${WORK}/stage/open-webui.tar" "${WORK}/files"
 
 pg_image="$(docker inspect -f '{{.Config.Image}}' earendel-postgres)"
 qd_image="$(docker inspect -f '{{.Config.Image}}' earendel-qdrant)"
@@ -127,13 +114,13 @@ if [[ "$ready" -ne 1 ]]; then
   exit 1
 fi
 
-python3 "${EARENDEL_ROOT}/scripts/backup-state.py" \
+"$SETUP" backup-state \
   --output "${WORK}/restored.json" \
   --postgres-container earendel-backup-pg \
   --qdrant-host earendel-backup-qd \
   --network earendel-backup-check \
   --files-root "${WORK}/files"
-python3 "${EARENDEL_ROOT}/scripts/check-backup.py" \
+"$SETUP" check-backup \
   --manifest "${WORK}/stage/manifest.json" \
   --chats "${WORK}/stage/chats.json" \
   --restored "${WORK}/restored.json" \
