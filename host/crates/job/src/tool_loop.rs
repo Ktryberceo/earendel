@@ -1030,8 +1030,12 @@ impl Job {
             parts.push(today.clone());
         }
         if self.a().delegate {
-            // Builder subagents (2026-10-30, founder): a general rule, never a task's content.
+            // Builder subagents (2026-10-30, founder): a general rule, never a task's content; and the
+            // pieces the brief found in this request, when there are two or more.
             parts.push(TEAMWORK.to_string());
+            if let Some(note) = crate::developer_builder::parts_note(&self.st().tl.brief) {
+                parts.push(note);
+            }
         }
         let helper = self.st().tl.data_helper.clone();
         if helper.as_str() == Some("leggi_dati.js") {

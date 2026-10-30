@@ -276,6 +276,10 @@ pub(crate) struct Subagent<'a> {
     agent: crate::agent_board::Agent,
     /// A builder's part: the files it may change and its check, shown in its opening.
     part: Option<crate::developer_builder::Part>,
+    /// The part's check as the host last ran it when the builder reported (its tool result).
+    pub(crate) checked: Option<Value>,
+    /// Reports the host sent back because the part's check failed.
+    check_retries: usize,
 }
 
 /// What Arc receives when the person stopped the subagent from the Agenti panel.
@@ -286,7 +290,7 @@ fn stopped(job: &Job, h: &Host<'_>) -> Value {
 
 impl<'a> Subagent<'a> {
     pub(crate) fn new(job: &'a Job, h: &'a Host<'a>, task: String, kind: &str, parent_turn: i64, agent: crate::agent_board::Agent) -> Subagent<'a> {
-        Subagent { job, h, task, kind: kind.to_string(), parent_turn, turns: 0, agent, part: None }
+        Subagent { job, h, task, kind: kind.to_string(), parent_turn, turns: 0, agent, part: None, checked: None, check_retries: 0 }
     }
 
     pub(crate) fn with_part(mut self, part: crate::developer_builder::Part) -> Subagent<'a> {
@@ -346,6 +350,14 @@ impl<'a> Subagent<'a> {
             parts.push(format!("<commands>installed: {}</commands>", if installed.is_empty() { "none" } else { &installed }));
         }
         Ok(vec![dict(vec![("role", s("system")), ("content", s(&system))]), dict(vec![("role", s("user")), ("content", s(&parts.join("\n")))])])
+    }
+
+    /// The part's check, run by the host in the builder's copy, as the builder's own step.
+    async fn run_part_check(&self, part: &crate::developer_builder::Part) -> JR<Value> {
+        let (name, arguments) = part.call();
+        self.agent.step(name, &arguments, self.job.journal().map(|j| j.last_seq() + 1));
+        let (result, _) = self.job.call_tool(self.h, name, &arguments, self.parent_turn).await?;
+        Ok(result.unwrap_or(Value::Null))
     }
 
     pub(crate) async fn work(&mut self) -> JR<Value> {
@@ -418,6 +430,25 @@ impl<'a> Subagent<'a> {
             if let Some(reported) = reported {
                 let arguments = get(&reported["function"], "arguments");
                 let arguments = if py::truthy(arguments) { arguments.clone() } else { json!({}) };
+                // A builder's report counts only once its part's check passes: the host runs it in the
+                // copy, and a failure goes back to the builder (live test 2026-10-30: every part failed
+                // a check its builder never saw, and Arc rewrote the parts itself).
+                if let Some(part) = self.part.clone() {
+                    let checked = self.run_part_check(&part).await?;
+                    let passed = checked.get("ok") == Some(&json!(true));
+                    if !passed && budget.is_none() && self.check_retries < crate::developer_builder::CHECK_RETRIES {
+                        self.check_retries += 1;
+                        let content = get(&reply, "content");
+                        messages.push(dict(vec![
+                            ("role", s("assistant")),
+                            ("content", if py::truthy(content) { content.clone() } else { s("") }),
+                            ("tool_calls", Value::Array(vec![reported.clone()])),
+                        ]));
+                        messages.push(dict(vec![("role", s("tool")), ("tool_name", s("report")), ("content", s(&py::dumps_utf8(&crate::developer_builder::check_feedback(&part, &checked))?))]));
+                        continue;
+                    }
+                    self.checked = Some(checked);
+                }
                 return Ok(answer(&arguments, budget));
             }
             if calls.is_empty() {

@@ -250,6 +250,30 @@ pub fn validate(value: &Value) -> Result<Value, PyFail> {
         }
     }
     brief.insert("targets".into(), Value::Array(targets));
+    // Independent pieces of the work (builder subagents, 2026-10-30): kept only when each has a goal
+    // and files, and only when there are two or more.
+    let mut parts = Vec::new();
+    if let Value::Array(items) = get("parts") {
+        for part in items.iter().take(4) {
+            if !pyobj::is_dict(part) {
+                continue;
+            }
+            let field = |key: &str| pyv::get_or_null(part, key).cloned().unwrap_or(Value::Null);
+            let goal = clean(&field("goal"), 300);
+            let files: Vec<Value> = match field("files") {
+                Value::Array(files) => files.iter().take(10).map(|f| clean(f, 120)).filter(truthy).collect(),
+                _ => Vec::new(),
+            };
+            if !truthy(&goal) || files.is_empty() {
+                continue;
+            }
+            let check = clean(&field("check"), 200);
+            parts.push(json!({"goal": goal, "files": files, "check": if truthy(&check) { check } else { json!("") }}));
+        }
+    }
+    if parts.len() >= 2 {
+        brief.insert("parts".into(), Value::Array(parts));
+    }
     if !truthy(&brief["goal"]) || !truthy(&brief["requirements"]) {
         return Err(invalid());
     }
@@ -914,6 +938,25 @@ mod tests {
     fn how_the_work_is_done_is_not_a_requirement_of_the_program() {
         assert!(BRIEF_INSTRUCTION.contains("How the person wants the work done"));
         assert!(BRIEF_INSTRUCTION.contains("never turn it into a requirement, a constraint or an acceptance check"));
+    }
+
+
+    /// Independent pieces (builder subagents): kept from two up, each with a goal and files.
+    #[test]
+    fn the_brief_keeps_two_or_more_independent_parts() {
+        let base = || json!({"goal": "G", "requirements": ["R"], "interfaces": [], "constraints": [], "acceptance": [],
+                             "open_questions": [], "targets": []});
+        let mut two = base();
+        two["parts"] = json!([{"goal": "A", "files": ["a.py", " "], "check": "python_test"}, {"goal": "B", "files": ["b.py"], "check": ""},
+                              {"goal": "", "files": ["c.py"], "check": ""}, {"goal": "D", "files": [], "check": ""}]);
+        let kept = validate(&two).unwrap();
+        assert_eq!(kept["parts"], json!([{"goal": "A", "files": ["a.py"], "check": "python_test"}, {"goal": "B", "files": ["b.py"], "check": ""}]));
+        let mut one = base();
+        one["parts"] = json!([{"goal": "A", "files": ["a.py"], "check": ""}]);
+        assert!(validate(&one).unwrap().get("parts").is_none(), "one piece is no split");
+        assert!(validate(&base()).unwrap().get("parts").is_none(), "an older brief without parts stays valid");
+        assert!(brief_schema()["required"].as_array().unwrap().contains(&json!("parts")));
+        assert!(BRIEF_INSTRUCTION.contains("- parts: when the work splits into pieces that do not depend on each other"));
     }
 
 }

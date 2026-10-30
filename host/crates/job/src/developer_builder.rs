@@ -32,6 +32,8 @@ pub const BUILD_CONTEXT_BYTES: usize = 160 * 1024;
 pub const BUILD_WALL_S: f64 = 1800.0;
 pub const PARTS_DIR: &str = ".earendel/parts";
 pub const MAX_PART_FILES: usize = 20;
+/// Times a failed part check goes back to its builder before the part is given up.
+pub const CHECK_RETRIES: usize = 2;
 const CHECK_EXCERPT: usize = 1500;
 
 /// One part as Arc defined it.
@@ -70,8 +72,11 @@ impl Part {
             Value::Object(m) if m.get("profile").and_then(Value::as_str).is_some_and(|p| !p.is_empty()) => {
                 json!({"profile": m["profile"], "path": m.get("path").cloned().unwrap_or(json!(""))})
             }
-            Value::Object(m) if m.get("command").and_then(Value::as_str).is_some_and(|c| !c.trim().is_empty()) => json!({"command": m["command"]}),
-            Value::String(command) if !command.trim().is_empty() => json!({"command": command}),
+            Value::Object(m) if m.get("command").and_then(Value::as_str).is_some_and(|c| !c.trim().is_empty()) => {
+                let command = m["command"].as_str().unwrap_or("");
+                sandbox_check(command).unwrap_or_else(|| json!({"command": command}))
+            }
+            Value::String(command) if !command.trim().is_empty() => sandbox_check(command).unwrap_or_else(|| json!({"command": command})),
             _ => {
                 return Err(refusal(
                     "part_check_required",
@@ -105,12 +110,66 @@ impl Part {
     }
 
     /// The tool call that runs the check, and its arguments.
-    fn call(&self) -> (&'static str, Value) {
+    pub(crate) fn call(&self) -> (&'static str, Value) {
         match self.check.get("command") {
             Some(command) => ("run_command", json!({"command": command})),
             None => ("run_check", json!({"profile": self.check["profile"], "path": self.check["path"]})),
         }
     }
+}
+
+/// A Python test command as the sandbox runs tests: `python3 -m unittest tests.test_x`,
+/// `python3 -m unittest discover -s tests` or `python3 -m pytest tests/test_x.py` become the
+/// `python_test` profile on that tests folder (live test 2026-10-30: `-m unittest tests.test_x` failed in
+/// every part's copy, while the profile runs the same tests). `None` for any other command, and for
+/// tests outside a folder (the profile reads a folder).
+pub fn sandbox_check(command: &str) -> Option<Value> {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    let runner = words.iter().position(|w| *w == "unittest" || *w == "pytest")?;
+    let python = words.first().is_some_and(|w| w.starts_with("python"));
+    let module = runner >= 1 && words[runner - 1] == "-m";
+    if !(python && module) {
+        return None;
+    }
+    if words.iter().any(|w| ["&&", "||", ";", "|", ">"].contains(w)) {
+        return None;
+    }
+    let rest = &words[runner + 1..];
+    let folder = if let Some(at) = rest.iter().position(|w| *w == "-s" || *w == "--start-directory") {
+        rest.get(at + 1).map(|f| f.trim_end_matches('/').to_string())
+    } else {
+        match rest.iter().find(|w| !w.starts_with('-') && **w != "discover") {
+            None => Some("tests".to_string()),
+            Some(target) if target.contains('/') => Some(target.rsplit_once('/').map(|(dir, _)| dir.to_string()).unwrap_or_default()),
+            Some(target) if !target.ends_with(".py") && target.contains('.') => target.split('.').next().map(str::to_string),
+            Some(target) if !target.ends_with(".py") => Some(target.to_string()),
+            Some(_) => None,
+        }
+    }?;
+    let clean = !folder.is_empty() && !folder.starts_with('/') && folder.split('/').all(|c| !c.is_empty() && c != ".." && c != ".");
+    clean.then(|| json!({"profile": "python_test", "path": folder}))
+}
+
+/// The host's proposal when the brief found two or more independent parts (live test 2026-10-30: three
+/// separate tools, no helper words, no delegation): each part as a ready build call, all in one turn.
+pub fn parts_note(brief: &Value) -> Option<String> {
+    let parts = brief.get("parts")?.as_array()?;
+    if parts.len() < 2 {
+        return None;
+    }
+    let lines: Vec<String> = parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let files: Vec<&str> = p["files"].as_array().map(|f| f.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+            let check = p["check"].as_str().filter(|c| !c.is_empty()).unwrap_or("its tests");
+            format!("{}. {} (files: {}; check: {})", i + 1, p["goal"].as_str().unwrap_or(""), files.join(", "), check)
+        })
+        .collect();
+    Some(format!(
+        "<parts note=\"From the brief: pieces of this request that do not depend on each other.\">\n{}\nBuild them at the same time: in your next turn call delegate with kind build once per piece (task, files, check), then integrate the pieces, run the checks and finish. If you see that they do depend on each other, build them yourself.\n</parts>",
+        lines.join("\n")
+    ))
 }
 
 /// `files` of a workspace: path to content.
@@ -149,6 +208,19 @@ fn on<'b>(h: &'b Host<'b>, workspace: &'b dyn Workspace) -> Host<'b> {
         web: h.web,
         today: h.today.clone(),
     }
+}
+
+/// What a builder reads when its report came back because the part's check failed.
+pub fn check_feedback(part: &Part, checked: &Value) -> Value {
+    refusal(
+        "part_check_failed",
+        vec![
+            ("check", part.check.clone()),
+            ("exit_code", get(checked, "exit_code").clone()),
+            ("output", s(&excerpt(checked))),
+            ("detail", s("The host ran your part's check in your copy and it failed, so nothing was merged. Fix your part's files until this check passes, then call report again.")),
+        ],
+    )
 }
 
 fn excerpt(result: &Value) -> String {
@@ -243,11 +315,16 @@ async fn build_in_copy(
     if report.get("ok") != Some(&json!(true)) {
         return Ok((report, turns));
     }
-    // The part's own check, in the copy, before anything reaches the project.
+    // The part's own check, in the copy, before anything reaches the project: as the subagent ran it
+    // when the builder reported (and sent a failure back to it), or now for a report given as text.
     let (name, arguments) = part.call();
-    agent.step(name, &arguments, job.journal().map(|j| j.last_seq() + 1));
-    let (checked, _) = job.call_tool(&child, name, &arguments, turn).await?;
-    let checked = checked.unwrap_or(Value::Null);
+    let checked = match run.checked.take() {
+        Some(checked) => checked,
+        None => {
+            agent.step(name, &arguments, job.journal().map(|j| j.last_seq() + 1));
+            job.call_tool(&child, name, &arguments, turn).await?.0.unwrap_or(Value::Null)
+        }
+    };
     let check_ok = checked.get("ok") == Some(&json!(true));
     let check = json!({"call": name, "arguments": arguments, "ok": check_ok, "exit_code": get(&checked, "exit_code")});
     let now = snapshot(copy.as_ref())?;
@@ -340,4 +417,36 @@ async fn join_all<'a, T: 'a>(futures: Vec<Pin<Box<dyn Future<Output = T> + 'a>>>
 /// A workspace that cannot open a copy (the bridge's Python one) refuses the part.
 fn unavailable(error: &JobError) -> Value {
     refusal("builder_unavailable", vec![("detail", s(text::head(error.message(), 300)))])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn python_test_commands_run_as_the_sandbox_runs_tests() {
+        let profile = |p: &str| Some(json!({"profile": "python_test", "path": p}));
+        assert_eq!(sandbox_check("python3 -m unittest tests.test_date"), profile("tests"));
+        assert_eq!(sandbox_check("python3 -m unittest tests/test_date.py -v"), profile("tests"));
+        assert_eq!(sandbox_check("python3 -m unittest discover -s tests"), profile("tests"));
+        assert_eq!(sandbox_check("python3 -m unittest discover"), profile("tests"));
+        assert_eq!(sandbox_check("python -m unittest"), profile("tests"));
+        assert_eq!(sandbox_check("python3 -m pytest checks/unit/test_x.py"), profile("checks/unit"));
+        assert_eq!(sandbox_check("python3 -m unittest test_date.py"), None, "a test file at the root: the profile reads a folder");
+        assert_eq!(sandbox_check("python3 main.py sample.txt"), None);
+        assert_eq!(sandbox_check("cd tests && python3 -m unittest"), None);
+        assert_eq!(sandbox_check("python3 -m unittest ../outside.test"), None);
+        assert_eq!(Part::of(&json!({"files": ["a.py"], "check": {"command": "python3 -m unittest tests.test_a"}})).unwrap().check, json!({"profile": "python_test", "path": "tests"}));
+        assert_eq!(Part::of(&json!({"files": ["a.py"], "check": "python3 a.py"})).unwrap().check, json!({"command": "python3 a.py"}));
+    }
+
+    #[test]
+    fn the_parts_note_needs_two_pieces() {
+        let one = json!({"parts": [{"goal": "A", "files": ["a.py"], "check": ""}]});
+        assert_eq!(parts_note(&one), None);
+        assert_eq!(parts_note(&json!({})), None);
+        let two = json!({"parts": [{"goal": "A", "files": ["a.py"], "check": ""}, {"goal": "B", "files": ["b.py", "tests/test_b.py"], "check": "python_test"}]});
+        let note = parts_note(&two).unwrap();
+        assert!(note.contains("1. A (files: a.py; check: its tests)") && note.contains("2. B (files: b.py, tests/test_b.py; check: python_test)"), "{note}");
+    }
 }

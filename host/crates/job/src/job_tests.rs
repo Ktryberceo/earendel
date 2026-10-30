@@ -37,6 +37,8 @@ struct MemWs {
     web: Mutex<Option<Value>>,
     /// Builder copies (open_fresh): this workspace's name and the writes of every copy, in order.
     name: String,
+    /// A check passes only when some file holds this text (a builder fixing its part); None: fixed results.
+    pass_when: Mutex<Option<String>>,
     log: Arc<Mutex<Vec<String>>>,
 }
 
@@ -117,6 +119,14 @@ impl Workspace for MemWs {
     fn run<'a>(&'a self, profile: Value, path: Value, _cancel: Value, _timeout: Value) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
             self.runs.lock().unwrap().push((py::str_of(&profile), py::str_of(&path)));
+            if let Some(needed) = self.pass_when.lock().unwrap().clone() {
+                let fixed = self.files.lock().unwrap().values().any(|t| t.contains(&needed));
+                return Ok(if fixed {
+                    json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": "..\n----------------------------------------------------------------------\nRan 2 tests in 0.001s\n\nOK\n"})
+                } else {
+                    json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "F\nAssertionError: 0 != 3\n\nRan 2 tests in 0.001s\n\nFAILED (failures=1)\n"})
+                });
+            }
             let fixed = self.results.lock().unwrap().get(&py::str_of(&profile)).cloned();
             Ok(fixed.unwrap_or_else(|| json!({"ok": true, "exit_code": 0, "stdout": PASSING, "stderr": ""})))
         })
@@ -205,6 +215,7 @@ impl Workspace for MemWs {
             let copy = MemWs { name: "copy".into(), log: self.log.clone(), ..MemWs::default() };
             *copy.results.lock().unwrap() = self.results.lock().unwrap().clone();
             *copy.prerequisites.lock().unwrap() = self.prerequisites.lock().unwrap().clone();
+            *copy.pass_when.lock().unwrap() = self.pass_when.lock().unwrap().clone();
             Ok(Box::new(copy) as Box<dyn Workspace + 'a>)
         })
     }
@@ -1753,4 +1764,64 @@ fn the_teamwork_rule_is_in_the_opening_only_when_arc_may_delegate() {
         let opening = chat.seen.lock().unwrap()[0].to_string();
         assert_eq!(opening.contains("<teamwork>"), on);
     }
+}
+
+/// A builder's report whose part check fails goes back to the builder with the check's output; it
+/// fixes the part, reports again, and only then is the part merged. Arc never reads the failure.
+#[test]
+fn a_failed_part_check_goes_back_to_the_builder_which_fixes_its_part() {
+    let ws = builder_ws(&[]);
+    *ws.pass_when.lock().unwrap() = Some("len(lines)".into());
+    let chat = Parts::new(
+        vec![turn(vec![build_call("Write counter.py with count(lines).", &["counter.py"])])],
+        vec![("Write counter.py", vec![
+            turn(vec![call("write_file", json!({"path": "counter.py", "content": "def count(lines):\n    return 0\n"}))]),
+            turn(vec![call("report", json!({"result": "counter.py written."}))]),
+            turn(vec![call("write_file", json!({"path": "counter.py", "content": "def count(lines):\n    return len(lines)\n"}))]),
+            turn(vec![call("report", json!({"result": "counter.py fixed."}))]),
+        ])],
+    );
+    let job = builder_job(1);
+    run_builders(&ws, &chat, &job, 3);
+    assert_eq!(ws.files.lock().unwrap().get("counter.py").map(String::as_str), Some("def count(lines):\n    return len(lines)\n"));
+    let rows = delegate_rows(&job);
+    assert_eq!((rows[0]["ok"].clone(), rows[0]["merged"].clone(), rows[0]["check_ok"].clone()), (json!(true), json!(["counter.py"]), json!(true)), "{rows:?}");
+    assert!(chat.parts.lock().unwrap()[0].1.is_empty(), "the builder made both reports");
+}
+
+/// A part that still fails after the retries comes back to Arc as part_check_failed, never merged.
+#[test]
+fn a_part_that_keeps_failing_its_check_is_given_up_after_the_retries() {
+    let ws = builder_ws(&[]);
+    *ws.pass_when.lock().unwrap() = Some("never written".into());
+    let report = || turn(vec![call("report", json!({"result": "done"}))]);
+    let mut script = vec![turn(vec![call("write_file", json!({"path": "counter.py", "content": "X = 0\n"}))])];
+    script.extend((0..=crate::developer_builder::CHECK_RETRIES).map(|_| report()));
+    let chat = Parts::new(vec![turn(vec![build_call("Write counter.py.", &["counter.py"])])], vec![("Write counter.py", script)]);
+    let job = builder_job(1);
+    run_builders(&ws, &chat, &job, 3);
+    assert!(!ws.files.lock().unwrap().contains_key("counter.py"));
+    let rows = delegate_rows(&job);
+    assert_eq!((rows[0]["reason"].clone(), rows[0]["check_ok"].clone()), (json!("part_check_failed"), json!(false)));
+    assert!(chat.parts.lock().unwrap()[0].1.is_empty(), "the builder reported once more per retry");
+}
+
+/// When the brief found independent pieces, Arc's opening lists them as ready build calls.
+#[test]
+fn the_pieces_the_brief_found_are_proposed_to_arc() {
+    let ws = builder_ws(&[]);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![turn(vec![])]);
+    let reviewer = Script::new(vec![]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let job = builder_job(3);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.st().tl.brief = json!({"goal": "Tre strumenti", "requirements": ["a", "b"], "interfaces": [], "constraints": [], "acceptance": [],
+        "open_questions": [], "targets": [], "parts": [
+            {"goal": "Celsius e Fahrenheit", "files": ["temperature.py", "tests/test_temperature.py"], "check": "python_test on tests"},
+            {"goal": "Palindromi", "files": ["palindrome.py", "tests/test_palindrome.py"], "check": ""}]});
+    job.init_tool_loop(1);
+    let _ = block(job.run_tool_loop(&h));
+    let opening = chat.seen.lock().unwrap()[0].to_string();
+    assert!(opening.contains("<parts") && opening.contains("temperature.py, tests/test_temperature.py") && opening.contains("2. Palindromi"), "{opening}");
 }
