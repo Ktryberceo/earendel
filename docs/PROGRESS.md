@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-30 — Integrazione 0.3.1 in un'unica build (Claude, sessione laterale)
+
+- `ai/031-integration` (764b0dda): motore integrato fino a 076f2a52, notifica e Mac sveglio con le correzioni di sicurezza (b53cfb8d), journal J1, finestra di lavoro, documenti, diagnostica, ricette, check_web, toolchain offline, subagenti in Rust (4e70442e), schermata di avvio, contesto della chat (f79c7a13), runtime offline (df326e83), correzioni rc1 (5a1ebcc1).
+- Conflitti risolti tenendo entrambi i comportamenti; corretti tre difetti nati dall'unione (campo `chat_db` in un test, sorgenti Swift del controllo di tipo, testi del tool solo-Rust in texts_diff).
+- Test mirati verdi sui crate e i file toccati (job 143, host 241, verify, Python 200, differenziali checker, chat_context, texts, delivery: 0 differenze). check.sh completo non ripetuto sul commit finale, per scelta del founder.
+- App firmata in `output/dist-031-final` (2,6 GB): motore integrato e chat nativa di default; Docker e Ollama.app solo se scelti esplicitamente.
+- Prossimo: prova dal vivo nell'app; chat_agent_diff ha 105/1980 differenze note (rescue dei comandi solo in Rust, già in a16b040e).
+
 ## 2026-10-29 sera — Prova dal vivo senza Docker né Ollama (Claude, kind-pike)
 
 - Build dist-e1 (a16b040e: chat nativa, motore llama.cpp, ricerca web, correzioni rc1), Heavy.

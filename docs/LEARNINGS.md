@@ -888,6 +888,14 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Process
 
+- **2026-10-30 — A Rust-only tool change breaks the tool-text differential only after a merge.**
+  Integrating 0.3.1, `jobs/texts_diff.py` reported 3 differences (TOOLS, NO_SHELL_TOOLS,
+  TOOL_ARGUMENTS): document-reading added `page` to `read_file` and web-verify added `check_web`,
+  both in Rust only (the Python host is frozen), and neither branch's check.sh had run the
+  differentials. The expected texts now add each Rust-only extension explicitly, byte for byte and
+  in Rust's order (dict order is part of the bytes). A feature that changes what the model reads in
+  Rust must extend texts_diff in the same commit. Same night: a Swift type-check test with its own
+  fixed file list broke when the window gained files; it now reads the list from build-mac-app.sh.
 - **2026-10-29 — "Container running" is not "container serving".** Live test of the chat without
   Docker: Docker Desktop restarted `earendel-open-webui` (restart: unless-stopped) while the native
   chat held 127.0.0.1:47322; Docker started it without the published port. `mac-setup.sh`
