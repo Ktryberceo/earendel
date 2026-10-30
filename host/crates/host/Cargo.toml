@@ -38,6 +38,8 @@ socket2.workspace = true
 # rustls-platform-verifier) and the PKCE challenge (sha2, the workspace pin).
 security-framework = "=3.7.0"
 sha2.workspace = true
+# connectors: a confirmation card never shows a combining mark as written.
+unicode-normalization.workspace = true
 
 # task_loop::pins duplicates three readings of earendel_setup::pin_chat_models (that crate depends
 # on this one); the parity test compares them (a dev-dependency cycle is allowed).

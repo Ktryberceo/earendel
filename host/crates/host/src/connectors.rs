@@ -745,7 +745,7 @@ impl Service {
 }
 
 /// Text a person reads to decide. An allowlist: printable ASCII, letters and digits of any script,
-/// and the printable Latin-1 signs appear as written; everything else (controls, format and
+/// (never a combining mark) and the printable Latin-1 signs appear as written; everything else (controls, format and
 /// bidirectional characters, combining marks, variation selectors, tags, private and unassigned
 /// code points, the Hangul fillers that look like letters but draw nothing) appears as `\u{…}`.
 pub fn visible(text: &str) -> String {
@@ -757,7 +757,13 @@ fn shown_as_written(c: char) -> bool {
     if matches!(c, '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}') {
         return false;
     }
-    matches!(c, ' '..='~') || (matches!(c, '\u{a1}'..='\u{ff}') && c != '\u{ad}') || c.is_alphanumeric()
+    if matches!(c, ' '..='~') || (matches!(c, '\u{a1}'..='\u{ff}') && c != '\u{ad}') {
+        return true;
+    }
+    // A base letter or digit only: `is_alphanumeric` also admits combining marks with the Alphabetic
+    // property (U+0345, Arabic and Hebrew points, Thai vowel signs), which draw onto their neighbour.
+    use unicode_normalization::char::{is_combining_mark, is_public_assigned};
+    c.is_alphanumeric() && !is_combining_mark(c) && is_public_assigned(c)
 }
 
 /// The identity of a call's arguments (their JSON text, keys in the order given).
