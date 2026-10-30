@@ -518,5 +518,9 @@ fn a_fetched_page_reaches_the_chat_cut_to_the_page_tool_size() {
     let db = chat_db(&cfg.data.join("webui.db"));
     db.execute("INSERT INTO config (key, value, updated_at) VALUES ('web.fetch.max_content_length', 'null', 1)", []).unwrap();
     assert_eq!(cfg.pin_saved_settings(), Ok(true));
-    assert_eq!(saved(&db, "web.fetch.max_content_length"), Some(limit));
+    // Stored as Open WebUI stores a number (web.search.result_count is an integer in the live database).
+    let stored: (i64, String) = db
+        .query_row("SELECT value, typeof(value) FROM config WHERE key = 'web.fetch.max_content_length'", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap();
+    assert_eq!(stored, (earendel_web::DEFAULT_PAGE_CHARS as i64, "integer".to_string()));
 }
