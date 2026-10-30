@@ -260,6 +260,33 @@ Design: `docs/design/journal-and-workspace-ui.md` §2 (branch `ai/journal-ui-des
   twice goes back two jobs. Only source files are restored; `build/` outputs are rebuilt by the
   next check or preview.
 
+## The Agenti panel: a job's subagents, live, with a stop each (Rust host)
+
+Code: `host/crates/job/src/agent_board.rs` (the tree), `developer_subagent.rs` (the stop),
+`host/crates/host/src/task_loop/workspace.rs` (routes); app `packaging/AgentsPanel.swift`. Tests:
+`agent_board.rs`, `job_tests.rs` (`a_subagent_stopped_*`, fake model, no real one), `workspace.rs`
+(`the_agents_routes_*`), `tests/test_agents_panel.py` (AgentsPanelCheck.swift).
+
+- **Board.** Every job has one. The tool loop reports each call (`step`, with the journal's `seq`
+  when there is a journal) to the working subagent's row, or to the job's own; `delegate` opens a
+  row (`queued`, then `working` at its first model call) and closes it `done` / `failed` /
+  `stopped` with a summary. The native host registers a board when the job runs (`run_job`; its
+  project folder ties it to the account) and keeps the last 12, so finished agents stay listed.
+- **Stop of one subagent.** Wakes the subagent's wait on the model (the call is dropped) or ends it
+  before its next model or tool call; an experiment's sources are restored as before. Arc receives
+  `{"ok": false, "reason": "stopped_by_person", "detail": "fermato dalla persona", "kind", "turns"}`
+  and goes on with its job. Nobody stopping: subagents behave exactly as before.
+- `GET /earendel/agents` → `{active, jobs: [tree], empty_text}`; a tree is the job row with
+  `agents: [row]`; a row is `{id, role, role_text, goal, model, model_text, status (queued|working|done|failed|stopped),
+  status_text, elapsed_ms, last_step: {tool, target, text, seq}, summary, stoppable}` (the job row
+  also `chat_id`). Only the signed-in account's jobs (bearer token, as `/earendel/sessions`).
+- `POST /earendel/agents/{id}/stop` → 200 `{stopped: true}`; 409 `already_ended`; 404 for an id
+  that is not the account's. A job's own id stops the whole job through the chat Stop's
+  `stop_owned`, for the account whose turn it is (409 `not_running` without a live turn).
+- **App.** Sidebar row "Agenti" under "Nuova conversazione"; the status stack's "Agenti" link
+  (`/earendel/open-agents`, intercepted by the window). Polls once a second while open; the Python
+  host (rollback) answers 404 and the panel says the state is not available.
+
 ## Measurement
 
 - `tests/developer_evaluation.py --case <ID> --model <tag> --output <dir>` runs one request

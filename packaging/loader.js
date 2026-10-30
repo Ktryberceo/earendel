@@ -387,6 +387,8 @@
       "#earendel-stack li{display:flex;gap:8px;align-items:flex-start;padding:2px 0}",
       "#earendel-stack li svg{flex:none;margin-top:3px}",
       "#earendel-stack .now{display:flex;gap:8px;align-items:baseline}",
+      "#earendel-stack .agents{margin-left:auto;color:var(--accent);font-weight:500;text-decoration:none;white-space:nowrap}",
+      "#earendel-stack .agents:hover,#earendel-stack .agents:focus-visible{text-decoration:underline}",
       "#earendel-stack .detail{color:var(--muted);font-size:13px}",
     ].join("\n");
     var parent = document.head || document.documentElement;
@@ -475,6 +477,12 @@
       section.appendChild(list);
       root.appendChild(section);
     }
+    // The native Agenti panel (EarendelWindow intercepts this path; nothing loads). Folded, the
+    // stack stays one line.
+    var agents = element("a", "agents", "Agenti");
+    agents.href = "/earendel/open-agents";
+    agents.title = "Arc e i suoi aiuti, con Ferma per ognuno";
+    now.appendChild(agents);
     root.appendChild(now);
     if (advanced()) {
       var parts = [];

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Agenti panel: Arc's subagents, live, each with Ferma
+
+- `GET /earendel/agents` and `POST /earendel/agents/{id}/stop` on the Rust host: the running job
+  and its subagents (role, goal, model, state, time, last journal step, outcome); finished ones of
+  the session stay listed. Stopping a subagent ends only it: Arc reads "fermato dalla persona" and
+  goes on.
+- Native "Agenti" panel (`packaging/AgentsPanel.swift`) from the sidebar and from the status
+  stack; logo colours, AA contrast, empty state "Nessun agente al lavoro".
+
 ### Live test fixes: progress, one journal per job, Stop always available
 
 - A project chat's line ("Progetto: … · Tempo trascorso …") now refreshes every second from the
