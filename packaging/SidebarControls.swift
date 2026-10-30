@@ -87,15 +87,20 @@ final class SidebarActionRow: NSControl {
     private(set) var hovered = false { didSet { needsDisplay = true } }
     private(set) var pressed = false { didSet { needsDisplay = true } }
 
-    init(symbol: String, title text: String, keys: [String]) {
+    /// The primary action (Nuova sessione) has an accent icon and a medium title; the places
+    /// below it (Agenti, Artefatti, Capacità…) are quieter: a muted icon, a regular title.
+    let prominent: Bool
+
+    init(symbol: String, title text: String, keys: [String], prominent: Bool = false) {
+        self.prominent = prominent
         icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
         title = NSTextField(labelWithString: text)
         keycaps = keys.map(KeycapView.init)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         icon.symbolConfiguration = .init(pointSize: 16, weight: .regular)
-        icon.contentTintColor = EarendelPalette.accent
-        title.font = .systemFont(ofSize: 14, weight: .medium)
+        icon.contentTintColor = prominent ? EarendelPalette.accent : SidebarPalette.quiet
+        title.font = .systemFont(ofSize: 14, weight: prominent ? .medium : .regular)
         title.textColor = .labelColor
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)

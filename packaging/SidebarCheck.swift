@@ -84,6 +84,25 @@ enum SidebarCheck {
         expect(new.pressed, "pressed look")
         new.showPressed(false)
 
+        // The places under it: same size, same icon box, 2 pt apart, quieter than the primary action.
+        let places = [sidebar.agentsRow, sidebar.artifactsRow, sidebar.capabilitiesRow]
+        let column = [new] + places
+        expect(new.prominent && places.allSatisfy { !$0.prominent }, "one primary action")
+        expect(column.allSatisfy { $0.frame.height == 36 && $0.frame.width == new.frame.width }, "same row size")
+        expect(column.allSatisfy { $0.icon.alignmentRect(forFrame: $0.icon.frame).size == NSSize(width: 20, height: 20)
+                                   && $0.icon.symbolConfiguration == new.icon.symbolConfiguration }, "same icon box and symbol size")
+        expect(column.allSatisfy { frame($0.title, in: $0).minX == frame(new.title, in: new).minX }, "titles on one line")
+        let gaps = zip(column, column.dropFirst()).map { frame($0, in: sidebar).minY - frame($1, in: sidebar).maxY }
+        expect(gaps.allSatisfy { $0 == 2 }, "rows 2 pt apart: \(gaps)")
+        expect(frame(places.last!, in: sidebar).minY - frame(sidebar.search, in: sidebar).maxY == 8, "8 pt before the search")
+        expect(places.allSatisfy { $0.title.font?.fontDescriptor.symbolicTraits.contains(.bold) == false && $0.keycaps.isEmpty }, "places: regular, no keycaps")
+        for (name, appearance) in [("light", NSAppearance(named: .aqua)!), ("dark", NSAppearance(named: .darkAqua)!)] {
+            let icon = SidebarPalette.quiet.resolved(for: appearance)
+            for value in name == "light" ? [0xffffff, 0xececee, 0xdcdcde] : [0x171717, 0x262626, 0x323234] {
+                expect(contrast(icon, EarendelPalette.rgb(value)) >= 4.5, "\(name) place icons on #\(String(value, radix: 16))")
+            }
+        }
+
         // Search: as tall as a regular control, the icon apart from the text, AA placeholder.
         let search = sidebar.search
         expect(search.frame.height == 32, "search height: \(search.frame.height)")

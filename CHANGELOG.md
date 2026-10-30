@@ -38,6 +38,9 @@
 
 ### Sidebar
 
+- Nuova sessione, Agenti, Artefatti and Capacità form one column of 36 pt rows, 2 pt apart and 8 pt above the search.
+  Nuova sessione is the primary action (accent icon, medium title, ⌘N keycaps); the places below it have a muted
+  icon and a regular title, with the same 20 pt icon box and title line.
 - The app's colours now come from the final logo (`assets/brand/final/brand.json`): Night #081321, Ice #C7E6F3,
   Paper #F2F5F7. The accent (icons, section labels, focus ring) is #1f5f7a in light, Ice's hue at 30 % lightness,
   and Ice in dark; the selected conversation has an Ice wash; filled buttons are Night in light and Ice in dark.
