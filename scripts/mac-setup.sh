@@ -379,7 +379,9 @@ ensure_engine() {
   note "Avvio il motore integrato."
   local support="${HOME}/Library/Application Support/Earendel"
   mkdir -p "$support"
-  EARENDEL_MODEL_SLOTS="$EARENDEL_MODEL_SLOTS" python3 - "${SCRIPT_DIR}/earendel-engine" "$support" <<'ENGINELAUNCH'
+  # EARENDEL_ENGINE_FOLLOW: the engine stops (downloads paused, partial files kept) once the app
+  # has been gone for two checks, so Quit leaves nothing using memory, network or GPU.
+  EARENDEL_ENGINE_FOLLOW=Earendel EARENDEL_MODEL_SLOTS="$EARENDEL_MODEL_SLOTS" python3 - "${SCRIPT_DIR}/earendel-engine" "$support" <<'ENGINELAUNCH'
 import pathlib, subprocess, sys
 binary, support = sys.argv[1], pathlib.Path(sys.argv[2])
 with (support / 'engine.log').open('ab') as log:

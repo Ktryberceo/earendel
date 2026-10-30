@@ -131,6 +131,13 @@ While a model downloads:
 - `/api/embed` answers 503 with the reason. Attached documents do not need it: Open WebUI runs
   with `RAG_FULL_CONTEXT` and `BYPASS_EMBEDDING_AND_RETRIEVAL`, so documents go in as full text.
 
+The app's Quit stops the engine: mac-setup starts it with `EARENDEL_ENGINE_FOLLOW=Earendel`, and
+it shuts down once the app has been gone for two checks 5 s apart. That covers Quit, a crash and
+Force Quit. The running download pauses at its next chunk, keeps its partial file and resumes at
+the next start. A project card done while its model was still downloading ends with
+"_Arc Heavy si stava ancora scaricando: questo progetto l'ha fatto Arc Light._", or "…la prima
+parte l'ha fatta Arc Light." when Heavy arrived during the job.
+
 `GET /earendel/downloads` on the engine gives every model's `state` (missing, queued,
 downloading, failed, downloaded, loaded), `usable`, `done_bytes`, `total_bytes`, `percent`,
 `speed_bps`, `eta_s` and `error`, plus `active`. The host's `GET /earendel/status` passes it on as

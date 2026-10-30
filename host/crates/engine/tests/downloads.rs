@@ -42,3 +42,25 @@ fn one_download_per_model_at_a_time() {
     assert!(d.lock_for("qwen3.6:35b-coding").try_lock().is_ok());
     drop(held);
 }
+
+#[test]
+fn a_model_downloaded_in_this_run_says_when_it_became_ready() {
+    let d = Downloads::new();
+    d.set_state("qwen3.6:35b-coding", State::Downloading);
+    assert_eq!(d.get("qwen3.6:35b-coding").unwrap().ready_at, None);
+    d.set_state("qwen3.6:35b-coding", State::Downloaded);
+    let at = d.get("qwen3.6:35b-coding").unwrap().ready_at.unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    assert!((now - at).abs() < 5.0, "{at} vs {now}");
+}
+
+#[test]
+fn the_engine_stops_two_checks_after_the_app_is_gone() {
+    use earendel_engine::downloads::AppWatch;
+    let mut w = AppWatch::new(2);
+    assert!(!w.observe(true));
+    assert!(!w.observe(false), "one miss is not enough (the app may be restarting)");
+    assert!(!w.observe(true), "back: the count starts again");
+    assert!(!w.observe(false));
+    assert!(w.observe(false));
+}
