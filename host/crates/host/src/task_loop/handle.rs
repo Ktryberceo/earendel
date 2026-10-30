@@ -4,7 +4,7 @@ use super::completion::handle_completion;
 use super::http::{forward_response, read_body, read_head, reply_json, tunnel};
 use super::services::{ControlIo, Reader, Sink, Writer};
 use super::state::{lock, turn_busy, Host};
-use super::turns::{cancel_turns, stop_provider, stop_window};
+use super::turns::{cancel_turns, stop_provider, stop_window_of};
 use super::view::{self, auth_from, dumps, header, header_map, is_upgrade, request_target, step_line, Headers};
 use super::{monotonic, web, Fail, Res, HEALTH_TIMEOUT, MODULE_PATH, MODULE_VERSION, WINDOW_HEADER};
 use crate::literal_input;
@@ -319,6 +319,37 @@ async fn authenticated(host: &Host, headers: &Headers) -> Res<bool> {
     Ok(ex.status == 200)
 }
 
+/// The Open WebUI user id of this login; `None` when the login is not valid.
+async fn caller(host: &Host, auth: &Headers) -> Res<Option<String>> {
+    let ex = host.exchange("GET", "/api/v1/auths/", auth, None, 3.0).await?;
+    if ex.status != 200 {
+        return Ok(None);
+    }
+    let value = view::loads_bytes(&ex.payload).unwrap_or(Value::Null);
+    Ok(value.get("id").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string))
+}
+
+/// Whether every running turn of `window` belongs to `user`: a window's work is stopped only by
+/// the account that started it.
+async fn window_belongs_to(host: &Host, window: &str, user: &str) -> Res<bool> {
+    let mut known: Vec<(Value, bool)> = Vec::new();
+    for turn in host.active_values().into_iter().filter(|t| t.get("window_id") == json!(window)) {
+        let auth = turn.get("auth");
+        let mine = match known.iter().find(|(a, _)| *a == auth) {
+            Some((_, mine)) => *mine,
+            None => {
+                let mine = caller(host, &turn.auth()).await?.as_deref() == Some(user);
+                known.push((auth, mine));
+                mine
+            }
+        };
+        if !mine {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// One request on one connection (always closed afterwards).
 pub async fn handle(host: &Arc<Host>, reader: &Reader, writer: &Writer) {
     if let Err(error) = route(host, reader, writer).await {
@@ -393,13 +424,22 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
     if route.starts_with("/earendel/verification") {
         // Native controls use the authenticated local account; no CORS mutation.
         let auth = auth_from(&headers);
-        if !authenticated(host, &headers).await? {
-            writer.write(&reply_json(403, &text(&json!({"reason": "authentication_required"})))).await?;
-        } else {
+        if let Some(user) = caller(host, &auth).await? {
             let runner = &host.services.verification;
             let window = header(&headers, WINDOW_HEADER).to_string();
+            // A run and its report belong to the account that started it; others only learn
+            // that the runner is busy, and cannot stop it.
+            let owner = lock(&host.last).verification_user.clone();
+            let mine = owner.as_deref() == Some(user.as_str()) || (owner.is_none() && !runner.busy());
             if method == "GET" && route == "/earendel/verification" {
-                writer.write(&reply_json(200, &text(&runner.status()))).await?;
+                let status = if mine {
+                    runner.status()
+                } else if runner.busy() {
+                    json!({"state": "busy"})
+                } else {
+                    json!({"state": "idle"})
+                };
+                writer.write(&reply_json(200, &text(&status))).await?;
             } else if method == "POST" && route == "/earendel/verification/start" && window_ok(&window) {
                 let body = read_body(reader, &headers, rest).await?;
                 let body = if body.is_empty() { b"{}".to_vec() } else { body };
@@ -410,9 +450,12 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
                     Err(e) => return Err(e),
                 };
                 let (code, result) = runner.start(host, &auth, &window, &profile).await;
+                if code == 202 {
+                    lock(&host.last).verification_user = Some(user.clone());
+                }
                 writer.write(&reply_json(code, &text(&result))).await?;
             } else if method == "POST" && (route == "/earendel/verification/stop" || route == "/earendel/verification/activity") {
-                let permitted = route.ends_with("/activity") || json!(window) == runner.owner() || !runner.busy();
+                let permitted = !runner.busy() || (mine && (route.ends_with("/activity") || json!(window) == runner.owner()));
                 if permitted {
                     let ok = runner.try_stop(if route.ends_with("/activity") { "user_activity" } else { "stop" }).await?;
                     writer.write(&reply_json(if ok { 200 } else { 503 }, &text(&json!({"stopped": ok})))).await?;
@@ -422,19 +465,29 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             } else {
                 writer.write(&reply_json(404, "{}")).await?;
             }
+        } else {
+            writer.write(&reply_json(403, &text(&json!({"reason": "authentication_required"})))).await?;
         }
         return Ok(());
     }
     if method == "POST" && route == "/earendel/stop" {
+        // Keyed by the window, but only for the account that owns that window's work.
         let window_id = header(&headers, WINDOW_HEADER).to_string();
+        let user = if window_ok(&window_id) { caller(host, &auth_from(&headers)).await? } else { None };
         if !window_ok(&window_id) {
             writer.write(&reply_json(403, &text(&json!({"detail": "Missing window identity"})))).await?;
+        } else if user.is_none() {
+            writer.write(&reply_json(403, &text(&json!({"reason": "authentication_required"})))).await?;
+        } else if !window_belongs_to(host, &window_id, user.as_deref().unwrap_or_default()).await? {
+            writer.write(&reply_json(403, &text(&json!({"reason": "other_account"})))).await?;
         } else {
+            let user = user.unwrap_or_default();
             let runner = &host.services.verification;
-            if runner.busy() && runner.owner() == json!(window_id) {
+            let owner = lock(&host.last).verification_user.clone();
+            if runner.busy() && runner.owner() == json!(window_id) && owner.as_deref() == Some(user.as_str()) {
                 runner.try_stop("window_closed").await?;
             }
-            let result = stop_window(host, &window_id).await?;
+            let result = stop_window_of(host, &window_id, Some(&user)).await?;
             let ok = truthy(get(&result, "stopped"));
             writer.write(&reply_json(if ok { 200 } else { 502 }, &text(&result))).await?;
         }

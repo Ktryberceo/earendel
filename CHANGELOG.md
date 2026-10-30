@@ -194,6 +194,12 @@
 - `delegate` (Arc hands one focused question to a helper with a fresh, short context) now runs on
   the Rust host too. It stays off by default, as in Python; `bench/run.py --delegate` turns it on
   for measurements on either host.
+- Security (Rust host): a second Open WebUI account can no longer read or stop another account's
+  work. `GET /earendel/verification` shows a run's status and report only to the account that
+  started it (others see `{"state": "busy"}`). `POST /earendel/verification/activity` and `/stop`
+  are refused for other accounts while a run is in progress. `POST /earendel/stop` now needs the
+  local login and stops a window only for the account whose turns and previews run in it. The app
+  sends the login with its quit request. The Python rollback host keeps the old behaviour.
 
 ### Fixes found while merging 0.3.1
 

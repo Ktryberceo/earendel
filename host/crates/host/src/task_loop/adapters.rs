@@ -355,8 +355,12 @@ impl Sessions for NativeSessions {
         self.controller().0.prepare().map_err(|e| Fail::new(super::kind_static(e.kind()), e.message.clone()))
     }
     fn stop_window(&self, window: &str) -> Res<()> {
+        self.stop_window_of(window, None)
+    }
+    fn stop_window_of(&self, window: &str, user: Option<&str>) -> Res<()> {
         let (sessions, resources) = self.controller();
-        sessions.stop_window(resources, &json!(window), None).map(|_| ()).map_err(|e| Fail::new(super::kind_static(e.kind()), e.message.clone()))
+        let user = user.map(|u| json!(u));
+        sessions.stop_window(resources, &json!(window), user.as_ref()).map(|_| ()).map_err(|e| Fail::new(super::kind_static(e.kind()), e.message.clone()))
     }
     fn stop_all(&self) -> Res<()> {
         let (sessions, resources) = self.controller();

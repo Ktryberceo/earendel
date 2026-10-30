@@ -37,6 +37,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/stop")!)
         request.httpMethod = "POST"
         request.setValue(windowSessionID, forHTTPHeaderField: "X-Earendel-Window")
+        // The host stops a window's work only for the account that owns it.
+        request.setValue("Bearer " + chat.localToken, forHTTPHeaderField: "Authorization")
         // Allow the bounded preview/API startup and process cleanup to finish
         // before the native application replies to the quit request.
         request.timeoutInterval = 40
@@ -231,6 +233,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var heavyProgress: NSProgressIndicator?
     private var heavyAction: NSButton?
     private var heavyToken = ""
+    /// The local account's token, once the chat has opened; empty before.
+    var localToken: String { heavyToken }
     private var heavyTimer: Timer?
     private var heavyRefreshing = false
     private var heavySnapshot: [String: Any] = [:]

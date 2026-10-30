@@ -507,7 +507,7 @@ def cancel_at(point, kind='txt', recover=True):
         reached, release = side.fake.block(point)
         answer = send(side, body(mid, cid, text))
         held = reached.wait(60)
-        stop = hd.request(side.port, hd.post('/earendel/stop', b'', f'x-earendel-window: {hd.WINDOW}\r\n'.encode()))
+        stop = hd.request(side.port, hd.post('/earendel/stop', b'', hd.AUTH + f'x-earendel-window: {hd.WINDOW}\r\n'.encode()))
         time.sleep(0.5)
         release.set()
         hd.wait_idle(side, 60)

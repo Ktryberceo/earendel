@@ -413,6 +413,8 @@ pub struct Last {
     /// Finished developer jobs, oldest first, for the native app's notification (`GET /earendel/jobs`).
     pub jobs: Vec<FinishedJob>,
     pub job_seq: u64,
+    /// The Open WebUI user who started the verification run: only that account sees or stops it.
+    pub verification_user: Option<String>,
 }
 
 /// A developer job as it ended: what the native app needs to say the outcome and open the chat.

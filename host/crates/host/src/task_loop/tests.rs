@@ -740,7 +740,8 @@ fn test_http_profile_body_and_invalid_profile() {
     let dir = scratch("verify");
     let mut services = quiet_services();
     services.verification = Box::new(Starting(seen.clone()));
-    let (host, _calls) = host_with(&dir, services, Box::new(|_| ok(200, b"{}")));
+    // Open WebUI names the logged-in user; the verification routes act for that account.
+    let (host, _calls) = host_with(&dir, services, Box::new(|c| if c.path == "/api/v1/auths/" { ok(200, br#"{"id": "user-1"}"#) } else { ok(200, b"{}") }));
     for (body, expected) in [(json!({"profile": "extended"}), json!("extended")), (json!({}), json!("quick")), (json!([]), json!("invalid"))] {
         let payload = super::view::dumps(&body);
         let mut request = format!(
@@ -1056,4 +1057,131 @@ fn test_jobs_endpoint_lists_only_chats_the_caller_can_open() {
     // One visibility question per chat, not per job.
     let asked = lock(&calls).iter().filter(|c| c.path == "/api/v1/chats/c1" && c.headers.get("authorization") == Some(&json!("Bearer alice"))).count();
     assert_eq!(asked, 1);
+}
+
+// Native controls: a second Open WebUI account must not read or stop another account's work ----
+
+const WINDOW_A: &str = "0f0e0d0c-0b0a-4908-8706-050403020100";
+const WINDOW_B: &str = "1f1e1d1c-1b1a-4918-8716-151413121110";
+
+/// A verification run in progress, started from WINDOW_A; records every stop it is asked for.
+struct Running(Arc<Mutex<Vec<String>>>);
+
+impl Verification for Running {
+    fn unsafe_backend(&self) -> bool {
+        false
+    }
+    fn backend_stop<'a>(&'a self) -> LocalFuture<'a, bool> {
+        Box::pin(async { true })
+    }
+    fn busy(&self) -> bool {
+        true
+    }
+    fn stop<'a>(&'a self, reason: &'a str) -> LocalFuture<'a, bool> {
+        lock(&self.0).push(reason.to_string());
+        Box::pin(async { true })
+    }
+    fn wait_task<'a>(&'a self, _seconds: f64) -> LocalFuture<'a, bool> {
+        Box::pin(async { true })
+    }
+    fn owner(&self) -> Value {
+        json!(WINDOW_A)
+    }
+    fn status(&self) -> Value {
+        json!({"state": "running", "report": {"chat_id": "verification-chat"}})
+    }
+    fn start<'a>(&'a self, _host: &'a Arc<Host>, _auth: &'a Headers, _window: &'a str, _profile: &'a Value) -> LocalFuture<'a, (i64, Value)> {
+        Box::pin(async { (202, json!({"state": "running"})) })
+    }
+}
+
+/// Open WebUI with two accounts: `Bearer alice` is user `alice`, `Bearer bob` is user `bob`.
+fn two_accounts(call: &Call) -> Res<Exchanged> {
+    let who = call.headers.get("authorization").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    match (call.path.as_str(), who.as_str()) {
+        ("/api/v1/auths/", "Bearer alice") => ok(200, br#"{"id": "alice"}"#),
+        ("/api/v1/auths/", "Bearer bob") => ok(200, br#"{"id": "bob"}"#),
+        ("/api/v1/auths/", _) => ok(401, b"{}"),
+        (path, _) if path.ends_with("/stop") => ok(200, br#"{"status": true}"#),
+        _ => ok(200, b"{}"),
+    }
+}
+
+fn native(host: &Arc<Host>, method: &str, route: &str, token: Option<&str>, window: &str) -> String {
+    let login = token.map(|t| format!("Authorization: Bearer {t}\r\n")).unwrap_or_default();
+    let request = format!("{method} {route} HTTP/1.1\r\n{login}X-Earendel-Window: {window}\r\nContent-Length: 0\r\n\r\n").into_bytes();
+    let answer = run(host, async {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let h = host.clone();
+        tokio::task::spawn_local(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            super::handle::connection(h, stream).await;
+        });
+        let mut client = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        client.write_all(&request).await.unwrap();
+        let mut out = Vec::new();
+        client.read_to_end(&mut out).await.unwrap();
+        out
+    });
+    String::from_utf8_lossy(&answer).into_owned()
+}
+
+fn verification_host(stops: &Arc<Mutex<Vec<String>>>) -> Arc<Host> {
+    let mut services = quiet_services();
+    services.verification = Box::new(Running(stops.clone()));
+    let (host, _calls) = host_with(&scratch("verify-owner"), services, Box::new(two_accounts));
+    let started = native(&host, "POST", "/earendel/verification/start", Some("alice"), WINDOW_A);
+    assert!(started.starts_with("HTTP/1.1 202"), "{started}");
+    host
+}
+
+#[test]
+fn test_verification_status_is_shown_only_to_the_account_that_started_it() {
+    let host = verification_host(&Arc::new(Mutex::new(Vec::new())));
+    let alice = native(&host, "GET", "/earendel/verification", Some("alice"), WINDOW_A);
+    assert!(alice.contains("verification-chat"), "{alice}");
+    let bob = native(&host, "GET", "/earendel/verification", Some("bob"), WINDOW_B);
+    assert!(bob.starts_with("HTTP/1.1 200"), "{bob}");
+    assert!(bob.ends_with(r#"{"state": "busy"}"#), "{bob}");
+}
+
+#[test]
+fn test_only_the_account_that_started_a_verification_can_stop_or_interrupt_it() {
+    let stops = Arc::new(Mutex::new(Vec::new()));
+    let host = verification_host(&stops);
+    for route in ["/earendel/verification/activity", "/earendel/verification/stop"] {
+        let bob = native(&host, "POST", route, Some("bob"), WINDOW_B);
+        assert!(bob.starts_with("HTTP/1.1 403"), "{route}: {bob}");
+        let bob_with_alices_window = native(&host, "POST", route, Some("bob"), WINDOW_A);
+        assert!(bob_with_alices_window.starts_with("HTTP/1.1 403"), "{route}: {bob_with_alices_window}");
+    }
+    assert!(lock(&stops).is_empty(), "{:?}", lock(&stops));
+    let alice = native(&host, "POST", "/earendel/verification/activity", Some("alice"), WINDOW_A);
+    assert!(alice.starts_with("HTTP/1.1 200"), "{alice}");
+    assert_eq!(*lock(&stops), vec!["user_activity".to_string()]);
+}
+
+#[test]
+fn test_window_stop_needs_the_login_of_the_account_that_owns_the_window() {
+    let stops = Arc::new(Mutex::new(Vec::new()));
+    let host = verification_host(&stops);
+    let turn = Turn::new(
+        json!({"cancelled": false, "pending_forward": false, "chat_id": "c-alice", "message_id": "m-alice",
+               "auth": {"authorization": "Bearer alice"}, "kind": "chat", "phase": "attesa", "outcome": "", "notice": "",
+               "started_at": monotonic(), "window_id": WINDOW_A}),
+        true,
+    );
+    host.active_set("m-alice", turn.clone());
+    let anonymous = native(&host, "POST", "/earendel/stop", None, WINDOW_A);
+    assert!(anonymous.starts_with("HTTP/1.1 403"), "{anonymous}");
+    let bob = native(&host, "POST", "/earendel/stop", Some("bob"), WINDOW_A);
+    assert!(bob.starts_with("HTTP/1.1 403"), "{bob}");
+    assert!(!turn.truthy("cancelled"), "another account stopped alice's turn");
+    assert!(lock(&stops).is_empty(), "another account stopped alice's verification: {:?}", lock(&stops));
+    let alice = native(&host, "POST", "/earendel/stop", Some("alice"), WINDOW_A);
+    assert!(alice.starts_with("HTTP/1.1 200"), "{alice}");
+    assert!(turn.truthy("cancelled"));
+    assert_eq!(*lock(&stops), vec!["window_closed".to_string()]);
 }
