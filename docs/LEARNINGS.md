@@ -5,6 +5,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-10-30 — Heavy holds three 256K slots in 32 GB; parallel generation is 1.7x faster.** Measured
+  with the app's llama-server (b11960), q8_0 KV, MTP, 262144 per slot, app closed: RSS 25.0 / 28.8 / 32.2 GB
+  for 1 / 2 / 3 slots (3.6 GB per extra slot: the hybrid model keeps a KV cache only in its attention layers),
+  no swap growth. Generation 69.9 tok/s alone, 49.2 aggregate with two at once, 58.4 with three. Medium
+  (dense) gains little: 12.7 alone, 7.9 aggregate for two. The engine gives Heavy as many slots as fit under
+  55 % of RAM (catalog::slots_for_memory: 3 on 64 GB). A first run was invalid: another app's Heavy was
+  resident and every request failed with Metal "Insufficient Memory"; read llama-server's log before
+  believing a 500. Evidence: scratchpad slots-measure/results.jsonl, summarised in the coordinator's notes.
+
 - **2026-10-30 — 256K everywhere was undone at every start by one stale default.** In the native chat
   `chat_context` wrote the models' `num_ctx` on its SQLite path from `CHAT_NUM_CTX`, whose default was
   still 32768, while pin-chat-models had set 262144: each app start put 32768 back. A different

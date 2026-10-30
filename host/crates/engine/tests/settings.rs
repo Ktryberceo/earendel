@@ -81,3 +81,17 @@ fn slots_come_from_the_override_and_stay_between_one_and_four() {
     assert_eq!(slots_from("heavy=9", Role::Heavy), None);
     assert_eq!(slots_from("heavy=x", Role::Heavy), None);
 }
+
+#[test]
+fn heavy_gets_the_slots_its_measured_memory_allows_and_others_one() {
+    use earendel_engine::catalog::{slots_for_memory, Role};
+    let gb = |n: u64| n * 1_000_000_000;
+    assert_eq!(slots_for_memory(Role::Heavy, 68_719_476_736), 3, "the 64 GB M2 Max: 32.2 GB of 37.8");
+    assert_eq!(slots_for_memory(Role::Heavy, gb(56)), 2);
+    assert_eq!(slots_for_memory(Role::Heavy, gb(48)), 1);
+    assert_eq!(slots_for_memory(Role::Heavy, gb(128)), 3, "never more than three");
+    assert_eq!(slots_for_memory(Role::Heavy, 0), 1);
+    for role in [Role::Light, Role::Medium, Role::Vision] {
+        assert_eq!(slots_for_memory(role, gb(128)), 1);
+    }
+}

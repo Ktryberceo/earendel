@@ -23,6 +23,21 @@ pub fn slots_from(spec: &str, role: Role) -> Option<u32> {
     spec.split(',').filter_map(|pair| pair.split_once('=')).find(|(r, _)| r.trim() == role.as_str()).and_then(|(_, n)| n.trim().parse().ok()).filter(|n| (1..=4).contains(n))
 }
 
+/// Slots a model gets from the Mac's memory (measured 2026-10-30 on the M2 Max 64 GB, llama-server
+/// b11960, q8_0 KV, 262144 per slot, docs/LEARNINGS.md): Heavy 25.0 GB with one slot and 3.6 GB more
+/// per slot (its hybrid layers keep a KV cache only in attention), 69.9 tok/s alone, 58.4 aggregate
+/// with three at once. The model with all its slots stays under 55 % of the memory, leaving room for
+/// another model and the system; at most three. Other models keep one slot (Medium gained little:
+/// 7.9 tok/s aggregate for two at once against 12.7 alone).
+pub fn slots_for_memory(role: Role, memory_bytes: u64) -> u32 {
+    let (base_gb, per_slot_gb) = match role {
+        Role::Heavy => (25.0, 3.6),
+        _ => return 1,
+    };
+    let budget_gb = memory_bytes as f64 / 1e9 * 0.55;
+    (1..=3).rev().find(|n| base_gb + per_slot_gb * f64::from(n - 1) <= budget_gb).unwrap_or(1)
+}
+
 impl Role {
     pub fn as_str(self) -> &'static str {
         match self {
