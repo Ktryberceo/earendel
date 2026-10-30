@@ -210,7 +210,7 @@ pub fn web_tools() -> &'static Value {
         serde_json::json!([
             {"type": "function", "function": {
                 "name": "web_search",
-                "description": "Search the web (documentation, versions, error messages, datasheets, news). Returns results with their URLs. Snippets can be incomplete: read a page before relying on it, and name the URLs you used in your summary.",
+                "description": "Search the web (documentation, versions, error messages, datasheets, news). Returns results with their URLs. Snippets can be incomplete: read a page before relying on it, and name the URLs you used in your summary. Results on the project's official site come first and are marked: prefer them, and check dates and versions against them.",
                 "parameters": {"type": "object", "properties": {
                     "query": {"type": "string", "description": "What to search for, in a few words."}
                 }, "required": ["query"]}}},

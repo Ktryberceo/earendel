@@ -11,6 +11,7 @@ tested against the markup those services actually send:
 | `captcha_page.html` | `https://www.mojeek.com/search?q=…`: a real captcha page served with status 200 |
 | `article_httpbin.html` | `https://httpbin.org/html` (Moby-Dick excerpt, public domain) |
 | `page_rust_blog.html` | `https://blog.rust-lang.org/` (MIT/Apache-2.0 content) |
+| `ddg_html_node24_lts.html` | `GET https://html.duckduckgo.com/html/?q=node 24 LTS release date`, recorded 2026-10-30 |
 
 Not recorded, because they need an API key Earendel does not hold: `brave.json` and `tavily.json`
 follow the response shape in the providers' public API documentation (Brave Web Search API

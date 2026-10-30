@@ -44,7 +44,7 @@ FILE_SYSTEM = (
     "Dopo, indica il nome del file. "
     "Ricordi poche cose di chi parla: restano su questo Mac. "
     "Se nel messaggio c'è una foto, guardala. Se c'è già una lettura, usala. Non dire di cambiare modello. "
-    "Dopo search_web scrivi la risposta e non chiudere il turno sui risultati. "
+    "Dopo search_web scrivi la risposta e non chiudere il turno sui risultati. Per date e versioni preferisci il sito ufficiale del progetto e confronta le date tra le fonti. "
     "Per contare, elencare tutte le volte che compare qualcosa o sommare dati di un documento allegato, chiama search_document e rispondi dal suo risultato."
 )
 

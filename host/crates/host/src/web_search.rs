@@ -90,8 +90,20 @@ fn same(a: &str, b: &str) -> bool {
 }
 
 /// Open WebUI's external engine answer.
+/// The project's own site is marked in its snippet (earendel_web::official), first in the list.
+/// How the chat sees an official result.
+pub const OFFICIAL_MARK: &str = "[Sito ufficiale del progetto]";
+
 pub fn external_json(out: &SearchOutcome) -> Value {
-    Value::Array(out.results.iter().map(|h| json!({"link": h.url, "title": h.title, "snippet": h.snippet})).collect())
+    Value::Array(
+        out.results
+            .iter()
+            .map(|h| {
+                let snippet = if earendel_web::official(&out.query, &h.url) { format!("{OFFICIAL_MARK} {}", h.snippet) } else { h.snippet.clone() };
+                json!({"link": h.url, "title": h.title, "snippet": snippet})
+            })
+            .collect(),
+    )
 }
 
 /// The search in SearXNG's shape, plus Earendel's own fields.
@@ -221,6 +233,20 @@ pub fn answer(web: Option<&Web>, method: &str, route: &str, query: &str, body: &
 mod tests {
     use super::*;
     use earendel_web::providers::{Hit, Kind, Provider};
+
+    /// Live 2026-10-30: the chat trusted versionlog.com over nodejs.org for Node 24's LTS date.
+    #[test]
+    fn the_chat_sees_which_result_is_the_project_s_own_site() {
+        let hit = |url: &str| Hit { title: "t".into(), url: url.into(), snippet: "s".into() };
+        let out = SearchOutcome {
+            status: Status::Ok, query: "node 24 LTS release date".into(), provider: Some("duckduckgo".into()),
+            results: vec![hit("https://nodejs.org/en/about/previous-releases"), hit("https://versionlog.com/nodejs/24/")],
+            cached: false, stale: false, fetched_at: None, attempts: vec![], message: String::new(), elapsed_ms: 1,
+        };
+        let json = external_json(&out);
+        assert_eq!(json[0]["snippet"], format!("{OFFICIAL_MARK} s"));
+        assert_eq!(json[1]["snippet"], "s");
+    }
 
     #[test]
     fn results_keep_searxng_shape_and_name_the_provider() {

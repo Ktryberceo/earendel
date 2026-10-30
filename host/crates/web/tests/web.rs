@@ -2,7 +2,7 @@
 
 mod support;
 
-use earendel_web::providers::{self, Fail, Kind, Provider};
+use earendel_web::providers::{self, Fail, Hit, Kind, Provider};
 use earendel_web::{config, render_page, render_search, Config, PageStatus, Status, Web};
 use serde_json::json;
 use std::time::Duration;
@@ -290,7 +290,9 @@ fn without_network_cached_results_are_given_with_their_date() {
     let out = Web::new(cfg).search("serde_json latest version", 5);
     assert_eq!(out.status, Status::Ok);
     assert!(out.cached && out.stale);
-    assert_eq!(out.results[0].url, "https://github.com/serde-rs/json/releases");
+    // serde.rs, the project's own site, comes first (official_first); the cached order is kept after it.
+    assert_eq!(out.results[0].url, "https://serde.rs/");
+    assert!(out.results.iter().any(|h| h.url == "https://github.com/serde-rs/json/releases"));
     assert!(render_search(&out).contains("offline"));
 }
 
@@ -568,4 +570,54 @@ fn an_uncached_page_without_network_says_so() {
     let page = web(vec![]).page(&format!("{}/never-seen", closed_base()), 0, 500);
     assert_eq!(page.status, PageStatus::Offline);
     assert!(page.message.contains("No internet connection"), "{}", page.message);
+}
+
+// Live 2026-10-30 (final6): asked when Node 24 became LTS, the chat had nodejs.org first, then opened
+// versionlog.com and gave the 24.0.0 release date (6/5/2025) instead of the LTS date (28/10/2025).
+// A result on the site of the project the query names is marked official and comes first.
+
+#[test]
+fn the_project_s_own_site_is_official_and_comes_first() {
+    let query = "node 24 LTS release date";
+    let hits = providers::parse(Kind::DuckDuckGo, 200, &fixture("ddg_html_node24_lts.html")).unwrap();
+    let official: Vec<&str> = hits.iter().filter(|h| earendel_web::official(query, &h.url)).map(|h| h.url.as_str()).collect();
+    assert!(official.contains(&"https://nodejs.org/en/blog/release/v24.11.0"), "{official:?}");
+    assert!(official.iter().all(|u| u.starts_with("https://nodejs.org/")), "{official:?}");
+    for other in ["https://versionlog.com/nodejs/24/", "https://endoflife.date/nodejs", "https://github.com/nodejs/Release/issues/1089"] {
+        assert!(hits.iter().any(|h| h.url == other) && !earendel_web::official(query, other), "{other}");
+    }
+    // The engine's order varies: with versionlog first, the official pages still come first, the rest keeps its order.
+    let mut reversed: Vec<Hit> = hits.iter().rev().cloned().collect();
+    let rest_before: Vec<String> = reversed.iter().filter(|h| !earendel_web::official(query, &h.url)).map(|h| h.url.clone()).collect();
+    earendel_web::official_first(query, &mut reversed);
+    let n = official.len();
+    assert!(reversed[..n].iter().all(|h| earendel_web::official(query, &h.url)), "{:?}", reversed.iter().map(|h| &h.url).collect::<Vec<_>>());
+    assert_eq!(reversed[n..].iter().map(|h| h.url.clone()).collect::<Vec<_>>(), rest_before);
+}
+
+#[test]
+fn official_means_the_named_project_s_domain_not_any_word() {
+    use earendel_web::official;
+    assert!(official("ultima versione stabile di Python", "https://www.python.org/downloads/"));
+    assert!(official("python release date", "https://docs.python.org/3/whatsnew/3.15.html"));
+    assert!(official("rust 1.90 changelog", "https://blog.rust-lang.org/2026/10/30/Rust-1.90.0/"));
+    assert!(official("Kubernetes 1.34 release", "https://kubernetes.io/releases/"));
+    assert!(!official("ultima versione stabile di Python", "https://versionlog.com/python/"));
+    assert!(!official("node 24 LTS release date", "https://www.reddit.com/r/node/"));
+    assert!(!official("release date", "https://release.example.com/"), "a generic word is not a project");
+    assert!(!official("node 24", "not a url"));
+}
+
+#[test]
+fn renders_say_which_results_are_official_and_ask_to_check_dates() {
+    let hits = providers::parse(Kind::DuckDuckGo, 200, &fixture("ddg_html_node24_lts.html")).unwrap();
+    let out = earendel_web::SearchOutcome {
+        status: earendel_web::Status::Ok, query: "node 24 LTS release date".into(), provider: Some("duckduckgo".into()),
+        results: hits.into_iter().take(4).collect(), cached: false, stale: false, fetched_at: None,
+        attempts: vec![], message: String::new(), elapsed_ms: 10,
+    };
+    let text = earendel_web::render_search(&out);
+    assert!(text.contains("https://nodejs.org/en/blog/release/v24.11.0 (official site)"), "{text}");
+    assert!(!text.contains("versionlog.com/nodejs/24/ (official site)"));
+    assert!(text.contains("official"), "{text}");
 }

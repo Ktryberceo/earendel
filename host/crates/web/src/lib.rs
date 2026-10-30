@@ -204,7 +204,14 @@ impl Web {
         &self.cfg
     }
 
+    /// A search, with the results on the site of the project the query names first ([`official_first`]).
     pub fn search(&self, query: &str, limit: usize) -> SearchOutcome {
+        let mut out = self.search_in_order(query, limit);
+        official_first(&out.query, &mut out.results);
+        out
+    }
+
+    fn search_in_order(&self, query: &str, limit: usize) -> SearchOutcome {
         let started = Instant::now();
         let query = providers::clean(query);
         let limit = limit.clamp(1, MAX_RESULTS);
@@ -518,6 +525,43 @@ fn fill(out: &mut PageOutcome, page: &CachedPage, from: usize, max_chars: usize)
 }
 
 /// The search as the model reads it: provider, then numbered results with their URLs.
+/// Suffixes a project's domain adds to its name: nodejs.org, golang.org, rust-lang.org.
+const PROJECT_SUFFIXES: [&str; 5] = ["", "js", "lang", "-lang", "project"];
+
+/// Whether `url` is on the site of a project the query names: the domain's name (the label before
+/// the top-level domain) is a word of the query, or that word plus a usual suffix ("node" →
+/// nodejs.org). Words shorter than four letters count only when they are the whole name.
+pub fn official(query: &str, url: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else { return false };
+    let Some(host) = parsed.host_str() else { return false };
+    let labels: Vec<&str> = host.split('.').collect();
+    if labels.len() < 2 {
+        return false;
+    }
+    let name = labels[labels.len() - 2].to_lowercase();
+    let words: Vec<String> = query
+        .split(|c: char| !(c.is_alphanumeric() || c == '-'))
+        .map(|w| w.trim_matches('-').to_lowercase())
+        .filter(|w| w.chars().count() >= 2 && w.chars().any(char::is_alphabetic))
+        .collect();
+    words.iter().any(|w| {
+        PROJECT_SUFFIXES.iter().any(|suffix| {
+            let candidate = format!("{w}{suffix}");
+            candidate == name && (w.chars().count() >= 4 || suffix.is_empty() || candidate.chars().count() >= 4)
+        })
+    }) && !GENERIC_NAMES.contains(&name.as_str())
+}
+
+/// Domain names that are ordinary words, not projects (a query word matching them proves nothing).
+const GENERIC_NAMES: [&str; 12] = ["release", "news", "blog", "docs", "download", "version", "date", "wiki", "forum", "help", "support", "example"];
+
+/// Moves the official results ([`official`]) to the front, keeping both groups in their order.
+pub fn official_first(query: &str, results: &mut Vec<Hit>) {
+    let (mut first, rest): (Vec<Hit>, Vec<Hit>) = results.drain(..).partition(|h| official(query, &h.url));
+    first.extend(rest);
+    *results = first;
+}
+
 pub fn render_search(out: &SearchOutcome) -> String {
     let mut text = format!("Web search: {:?}\n", out.query);
     match out.status {
@@ -531,12 +575,13 @@ pub fn render_search(out: &SearchOutcome) -> String {
                 text.push_str(&format!("Answered by {provider} in {:.1} s.\n", out.elapsed_ms as f64 / 1000.0));
             }
             for (i, hit) in out.results.iter().enumerate() {
-                text.push_str(&format!("\n{}. {}\n   {}\n", i + 1, hit.title, hit.url));
+                let mark = if official(&out.query, &hit.url) { " (official site)" } else { "" };
+                text.push_str(&format!("\n{}. {}\n   {}{mark}\n", i + 1, hit.title, hit.url));
                 if !hit.snippet.is_empty() {
                     text.push_str(&format!("   {}\n", hit.snippet));
                 }
             }
-            text.push_str("\nSnippets can be incomplete: read a page before relying on it. Cite the URL of every source you use.");
+            text.push_str("\nSnippets can be incomplete: read a page before relying on it. Prefer the official site; check dates and versions against it. Cite the URL of every source you use.");
         }
         _ => text.push_str(&out.message),
     }
