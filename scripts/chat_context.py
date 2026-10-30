@@ -28,7 +28,8 @@ MODEL_NUM_CTX = {model: MINIMUM_NUM_CTX for model in CHAT_MODELS}
 
 
 def chat_num_ctx_for(model_id):
-    return MODEL_NUM_CTX.get(model_id, CHAT_NUM_CTX)
+    # A model outside the table gets the minimum too: 256K for every service, fallbacks included.
+    return MODEL_NUM_CTX.get(model_id, MINIMUM_NUM_CTX)
 
 SUMMARY_PROMPT = """### Task:
 Condense the older part of this conversation so the assistant can continue.
@@ -69,11 +70,10 @@ def apply_chat_context() -> None:
         "chat.context_compaction.prompt_template": SUMMARY_PROMPT,
         "chat.context_compaction.model": "",
         "models.default_params": {
-            "num_ctx": CHAT_NUM_CTX,
+            "num_ctx": MINIMUM_NUM_CTX,
             "compact_token_threshold": COMPACT_AT,
         },
     }
-    params = {"num_ctx": CHAT_NUM_CTX, "compact_token_threshold": COMPACT_AT}
     database = os.environ.get("EARENDEL_CHAT_DB", "")
     if database:
         # The chat without Docker: Open WebUI's SQLite file (docs/chat-without-docker.md).
@@ -92,7 +92,7 @@ def apply_chat_context() -> None:
                 db.execute(
                     "UPDATE model SET params = json_patch(CASE WHEN json_valid(params) THEN params ELSE '{}' END, ?) "
                     "WHERE id = ?",
-                    (json.dumps(params), model_id),
+                    (json.dumps({"num_ctx": chat_num_ctx_for(model_id), "compact_token_threshold": COMPACT_AT}), model_id),
                 )
         return
     statements = []

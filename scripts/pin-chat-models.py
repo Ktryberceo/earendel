@@ -9,7 +9,7 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chat_context import CHAT_NUM_CTX, COMPACT_AT, MODEL_NUM_CTX
+from chat_context import CHAT_NUM_CTX, COMPACT_AT, MINIMUM_NUM_CTX, MODEL_NUM_CTX
 
 CHAT_URL = os.environ.get("CHAT_URL", "http://127.0.0.1:47321").rstrip("/")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
@@ -161,7 +161,7 @@ def model_body(model_id, active, with_files):
         # property of Arc Light, Medium, or Heavy, and it is not "off" for
         # every attached file.
         params = {
-            "num_ctx": MODEL_NUM_CTX.get(model_id, CHAT_NUM_CTX),
+            "num_ctx": MODEL_NUM_CTX.get(model_id, MINIMUM_NUM_CTX),
             "keep_alive": -1,
             "compact_token_threshold": COMPACT_AT,
             "function_calling": "native",
@@ -541,7 +541,7 @@ def main():
             "DEFAULT_PINNED_MODELS": ",".join(available),
             "MODEL_ORDER_LIST": available,
             "DEFAULT_MODEL_METADATA": {},
-            "DEFAULT_MODEL_PARAMS": {"num_ctx": CHAT_NUM_CTX, "compact_token_threshold": COMPACT_AT},
+            "DEFAULT_MODEL_PARAMS": {"num_ctx": MINIMUM_NUM_CTX, "compact_token_threshold": COMPACT_AT},
         },
         token,
     )

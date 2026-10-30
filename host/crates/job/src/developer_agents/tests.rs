@@ -47,9 +47,9 @@ fn commands_take_no_shell_and_pin_local_endpoints() {
     assert_eq!(config["provider"]["ollama"]["options"]["headerTimeout"], 1800000);
     assert_eq!(config["provider"]["ollama"]["models"]["m:tag"]["limit"]["context"], AGENT_CONTEXT_TOKENS);
     let (_, env) = agent_command("goose", b"/g", &json!("m"), b"p", &dir, &dir, "11434").unwrap();
-    assert_eq!(env.iter().find(|(k, _)| k == b"GOOSE_CONTEXT_LIMIT").unwrap().1, b"32768");
+    assert_eq!(env.iter().find(|(k, _)| k == b"GOOSE_CONTEXT_LIMIT").unwrap().1, b"262144");
     let (argv, _) = agent_command("codex", b"/c", &json!("m"), b"p", &dir, &dir, "11434").unwrap();
-    assert!(argv.contains(&b"model_context_window=32768".to_vec()));
+    assert!(argv.contains(&b"model_context_window=262144".to_vec()));
     assert!(Path::new(OsStr::from_bytes(&[&dir[..], b"/codex"].concat())).is_dir());
     let error = agent_command("aider", b"/bin/sh", &json!("m"), b"p", &dir, &dir, "11434").unwrap_err();
     assert!(error.is("ValueError") && error.message() == "unknown_agent");
@@ -70,8 +70,9 @@ fn profile_confines_network_writes_and_reads() {
 #[test]
 fn limits_are_the_python_constants() {
     assert_eq!(PROXY_BODY_BYTES, 8 * 1024 * 1024);
-    assert_eq!(PROXY_PROMPT_BYTES, 131072);
-    assert_eq!(AGENT_CONTEXT_TOKENS, 32768);
+    // 256K for every service (founder decision 2026-10-29): the agents run on the local models.
+    assert_eq!(PROXY_PROMPT_BYTES, 1048576);
+    assert_eq!(AGENT_CONTEXT_TOKENS, 262144);
     assert_eq!((MAX_PASSES, CHECK_RESERVE_S, OUTPUT_TAIL_BYTES), (3, 300.0, 16384));
 }
 
@@ -154,7 +155,7 @@ fn only_inference_for_the_pinned_model_is_forwarded() {
     assert_eq!(response, expected.as_bytes());
     let (response, _) = exchange(&proxy, &upstream, &post("/api/pull", "{\"model\": \"pinned\"}"));
     assert!(response.starts_with(b"HTTP/1.1 403 Refused"));
-    let oversized = format!("{{\"model\": \"pinned\", \"x\": \"{}\"}}", "x".repeat(131072));
+    let oversized = format!("{{\"model\": \"pinned\", \"x\": \"{}\"}}", "x".repeat(PROXY_PROMPT_BYTES as usize));
     let (response, received) = exchange(&proxy, &upstream, &post("/v1/chat/completions", &oversized));
     assert!(response.starts_with(b"HTTP/1.1 413 Refused"));
     assert!(received.is_empty());

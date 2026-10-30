@@ -24,7 +24,7 @@ MODEL_NUM_CTX = {"qwen3.5:9b": 262144, "qwen3.8:27b": 262144, "qwen3.6:35b-codin
 
 
 def prompt_budget(model=None):
-    context = MODEL_NUM_CTX.get(model, CHAT_NUM_CTX)
+    context = MODEL_NUM_CTX.get(model, 262144)  # any other model (vision) too: 256K is the minimum
     return context - min(4096, context // 4) - 1024
 
 
@@ -350,8 +350,8 @@ def _check():
     assert "Ora scelgo il caffè." in fitted[0]["content"]
     assert original[0]["content"].count("nota senza cifre") == 2000
     assert fitted[-1] == original[-1]
-    assert prompt_budget("qwen3.6:35b-coding") == (257024 if CHAT_NUM_CTX == 32768 else PROMPT_BUDGET)
-    assert prompt_budget("qwen3.5:9b") == PROMPT_BUDGET
+    assert prompt_budget("qwen3.6:35b-coding") == 257024
+    assert prompt_budget("qwen3.5:9b") == prompt_budget("qwen3-vl:8b") == 257024
     attached = {"files": [{"type": "file", "id": "a", "name": "cassetta.pdf"}], "messages": [{"role": "user", "content": "Qual è il codice riportato nel documento?", "files": [{"type": "file", "id": "a"}]}]}
     assert mark_full_file_context(attached) is True
     answer_documents_directly(attached)

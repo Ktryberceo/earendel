@@ -298,7 +298,8 @@ class ContextSwitch(unittest.TestCase):
             env = {**__import__('os').environ, 'EARENDEL_ACTOR_NUM_CTX': value}
             seen[value] = subprocess.run([sys.executable, '-c', script], cwd=scripts, env=env,
                                          capture_output=True, text=True).stdout.split()
-        self.assertEqual(seen[''], ['65536', str(144 * 1024)])
+        # Default 262144, the minimum for every service (founder decision 2026-10-29): the view is 576 KiB.
+        self.assertEqual(seen[''], ['262144', str(576 * 1024)])
         self.assertEqual(seen['131072'], ['131072', str(288 * 1024)])
         self.assertEqual(seen['100000'], seen[''])
         self.assertEqual(seen['x'], seen[''])

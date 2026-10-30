@@ -124,7 +124,7 @@ PROXY_BODY_BYTES = 8 * 1024 * 1024
 # 83k-token prompts to a 32k server and the MLX runner panicked (developer-review-v2.md).
 # Each agent is told the limit so it compacts first; the proxy refuses inference bodies
 # beyond about 4 bytes per token, a coarse bound that still stops such prompts.
-AGENT_CONTEXT_TOKENS = 32768
+AGENT_CONTEXT_TOKENS = 262144  # the agents run on Earendel's local models: 256K, as every service
 PROXY_PROMPT_BYTES = AGENT_CONTEXT_TOKENS * 4
 
 

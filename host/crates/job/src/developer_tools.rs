@@ -23,10 +23,10 @@ pub const TURN_OUTPUT_TOKENS: i64 = 8192;
 pub const ACTOR_THINK: bool = true;
 pub const ACTOR_OUTPUT_TOKENS: i64 = 16384;
 /// The default actor context; `actor_num_ctx()` is what the job uses.
-pub const ACTOR_NUM_CTX: i64 = 65536;
+pub const ACTOR_NUM_CTX: i64 = 262144;
 
 /// EARENDEL_ACTOR_NUM_CTX (bench A/B, session C 2026-10-26: 25 of 26 Heavy runs filled the 144 KiB view):
-/// a power of two from 32768 to 262144, else the default 65536.
+/// a power of two from 32768 to 262144, else the default 262144 (256K is the minimum for every service).
 pub fn context_tokens(value: Option<&str>) -> i64 {
     match value.and_then(crate::developer_agents::proxy::py_int) {
         Some(tokens) if (32768..=262144).contains(&tokens) && tokens & (tokens - 1) == 0 => tokens as i64,
@@ -770,15 +770,16 @@ mod environment_gap_tests {
 
     #[test]
     fn the_actor_context_accepts_only_powers_of_two_in_range() {
-        // test_environment_gaps.ContextSwitch: '', '131072', '100000', 'x'.
-        assert_eq!(context_tokens(None), 65536);
-        assert_eq!(context_tokens(Some("")), 65536);
+        // test_environment_gaps.ContextSwitch: '', '131072', '100000', 'x'. Anything else is 262144,
+        // the minimum for every service (founder decision 2026-10-29).
+        assert_eq!(context_tokens(None), 262144);
+        assert_eq!(context_tokens(Some("")), 262144);
         assert_eq!(context_tokens(Some("131072")), 131072);
         assert_eq!(context_tokens(Some(" 262_144\n")), 262144);
-        assert_eq!(context_tokens(Some("100000")), 65536);
-        assert_eq!(context_tokens(Some("x")), 65536);
-        assert_eq!(context_tokens(Some("16384")), 65536);
-        assert_eq!(context_tokens(Some("524288")), 65536);
+        assert_eq!(context_tokens(Some("100000")), 262144);
+        assert_eq!(context_tokens(Some("x")), 262144);
+        assert_eq!(context_tokens(Some("16384")), 262144);
+        assert_eq!(context_tokens(Some("524288")), 262144);
         assert_eq!(context_tokens(Some("+32768")), 32768);
     }
 

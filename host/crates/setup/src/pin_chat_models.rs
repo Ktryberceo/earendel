@@ -423,7 +423,7 @@ impl Pins<'_> {
             // property of Arc Light, Medium, or Heavy, and it is not "off" for
             // every attached file.
             params = dict(vec![
-                ("num_ctx", Val::Int(model_id.as_str().map_or(self.profile.chat_num_ctx, |id| self.profile.num_ctx_for(id)).into())),
+                ("num_ctx", Val::Int(model_id.as_str().map_or(chat_context::MINIMUM_NUM_CTX, |id| self.profile.num_ctx_for(id)).into())),
                 ("keep_alive", Val::int(-1)),
                 ("compact_token_threshold", Val::Int(self.profile.compact_at.into())),
                 ("function_calling", s("native")),
@@ -653,7 +653,7 @@ impl Pins<'_> {
                 (
                     "DEFAULT_MODEL_PARAMS",
                     dict(vec![
-                        ("num_ctx", Val::Int(self.profile.chat_num_ctx.into())),
+                        ("num_ctx", Val::Int(chat_context::MINIMUM_NUM_CTX.into())),
                         ("compact_token_threshold", Val::Int(self.profile.compact_at.into())),
                     ]),
                 ),
@@ -962,7 +962,7 @@ mod tests {
         assert_eq!(value("memories.review_interval_turns"), "5");
         assert_eq!(value("chat.context_compaction.enable"), "false");
         let defaults: serde_json::Value = serde_json::from_str(&value("models.default_params")).unwrap();
-        assert_eq!(defaults["num_ctx"], 32768);
+        assert_eq!(defaults["num_ctx"], 262144);
         let settings = |id: &str| -> serde_json::Value {
             serde_json::from_str(&db.query_row("SELECT settings FROM \"user\" WHERE id = ?1", [id], |r| r.get::<_, String>(0)).unwrap()).unwrap()
         };

@@ -1131,7 +1131,7 @@ mod tests {
             // Python counts json.dumps(tool_calls or []) for every frame: "[]" is 2 bytes.
             assert_eq!(metrics["outputbytes"], json!(3 + 2 + "[{\"function\": {\"name\": \"list_files\", \"arguments\": {}}}]".len() + 2));
             let (request, _) = server.await.unwrap();
-            let body = "{\"model\": \"m\", \"messages\": [{\"role\": \"user\", \"content\": \"caffè\"}], \"tools\": [], \"stream\": true, \"think\": false, \"options\": {\"num_ctx\": 65536, \"num_predict\": 8192, \"temperature\": 0}, \"keep_alive\": \"30m\"}";
+            let body = "{\"model\": \"m\", \"messages\": [{\"role\": \"user\", \"content\": \"caffè\"}], \"tools\": [], \"stream\": true, \"think\": false, \"options\": {\"num_ctx\": 262144, \"num_predict\": 8192, \"temperature\": 0}, \"keep_alive\": \"30m\"}";
             let head = format!("POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
             assert_eq!(String::from_utf8(request).unwrap(), head + body);
         });

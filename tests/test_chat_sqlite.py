@@ -121,12 +121,15 @@ class SqliteContextTests(unittest.TestCase):
             self.assertIs(config['chat.context_compaction.enable'], False)
             self.assertEqual(config['chat.context_compaction.retention_percentage'], 40)
             self.assertEqual(config['chat.context_compaction.prompt_template'], chat_context.SUMMARY_PROMPT)
-            self.assertEqual(config['models.default_params']['num_ctx'], chat_context.CHAT_NUM_CTX)
+            # 256K for every model, the default for any other included (founder decision 2026-10-29).
+            # The SQLite path used to write CHAT_NUM_CTX (32768) over pin-chat-models' 262144 at every start.
+            self.assertEqual(config['models.default_params']['num_ctx'], 262144)
             with sqlite3.connect(db) as conn:
                 params = {i: json.loads(p) if p else None for i, p in conn.execute('SELECT id, params FROM model')}
-            self.assertEqual(params['qwen3.5:9b'], {'system': 'x', 'num_ctx': chat_context.CHAT_NUM_CTX,
+            self.assertEqual(params['qwen3.5:9b'], {'system': 'x', 'num_ctx': 262144,
                                                     'compact_token_threshold': chat_context.COMPACT_AT})
-            self.assertEqual(params['qwen3.8:27b']['num_ctx'], chat_context.CHAT_NUM_CTX)
+            self.assertEqual(params['qwen3.8:27b']['num_ctx'], 262144)
+            self.assertEqual(chat_context.chat_num_ctx_for('qwen3-vl:8b'), 262144)
             self.assertEqual(params['other'], {'num_ctx': 1})
 
 

@@ -42,12 +42,12 @@ ACTOR_THINK = True
 ACTOR_OUTPUT_TOKENS = 16384
 def _context_tokens(value):
     """EARENDEL_ACTOR_NUM_CTX (bench A/B, session C 2026-10-26: 25 of 26 Heavy runs filled the 144 KiB view):
-    a power of two from 32768 to 262144, else the default 65536."""
+    a power of two from 32768 to 262144, else the default 262144 (256K is the minimum for every service)."""
     try:
         tokens = int(value)
     except (TypeError, ValueError):
-        return 65536
-    return tokens if 32768 <= tokens <= 262144 and tokens & (tokens - 1) == 0 else 65536
+        return 262144
+    return tokens if 32768 <= tokens <= 262144 and tokens & (tokens - 1) == 0 else 262144
 
 
 ACTOR_NUM_CTX = _context_tokens(os.environ.get('EARENDEL_ACTOR_NUM_CTX'))

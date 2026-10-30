@@ -92,7 +92,8 @@ impl Profile {
 
     /// `chat_num_ctx_for(model_id)`.
     pub fn num_ctx_for(&self, model_id: &str) -> i128 {
-        self.model_num_ctx.iter().find(|(m, _)| m == model_id).map(|(_, n)| *n).unwrap_or(self.chat_num_ctx)
+        // A model outside the table gets the minimum too: 256K for every service, fallbacks included.
+        self.model_num_ctx.iter().find(|(m, _)| m == model_id).map(|(_, n)| *n).unwrap_or(MINIMUM_NUM_CTX)
     }
 }
 
@@ -136,7 +137,7 @@ pub fn statements(profile: &Profile, models: &[&str], summary_prompt: &str) -> V
         (
             "models.default_params",
             pycompat::json::obj(vec![
-                ("num_ctx", json!(profile.chat_num_ctx as i64)),
+                ("num_ctx", json!(MINIMUM_NUM_CTX as i64)),
                 ("compact_token_threshold", json!(profile.compact_at as i64)),
             ]),
         ),
@@ -197,7 +198,7 @@ pub fn apply_chat_context_sqlite(profile: &Profile, models: &[&str], summary_pro
         ("chat.context_compaction.retention_percentage", json!(40)),
         ("chat.context_compaction.prompt_template", json!(summary_prompt)),
         ("chat.context_compaction.model", json!("")),
-        ("models.default_params", json!({"num_ctx": profile.chat_num_ctx as i64, "compact_token_threshold": profile.compact_at as i64})),
+        ("models.default_params", json!({"num_ctx": MINIMUM_NUM_CTX as i64, "compact_token_threshold": profile.compact_at as i64})),
     ];
     let outcome = (|| -> rusqlite::Result<()> {
         let mut db = rusqlite::Connection::open(database)?;
@@ -291,6 +292,8 @@ mod tests {
             }
         }
         assert!(HEAVY_CHAT.1 >= MINIMUM && MINIMUM_NUM_CTX >= MINIMUM);
+        // Fallbacks included: a model outside the table (vision) and Open WebUI's default params.
+        assert_eq!(Profile::new(32768).unwrap().num_ctx_for("qwen3-vl:8b"), MINIMUM);
         let projects = earendel_job::developer_tools::model_num_ctx();
         for model in CHAT_MODELS {
             let n = projects.iter().find(|(m, _)| m == model).map(|(_, n)| i128::from(*n)).unwrap_or(0);
