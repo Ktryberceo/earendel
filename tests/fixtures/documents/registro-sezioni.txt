@@ -1,0 +1,181 @@
+Registro delle verifiche periodiche: una sezione per ogni controllo, in ordine di data.
+
+Sezione 1 — Verifica caldaia del 01/01/2026
+Esito: conforme. Tecnico incaricato: squadra 2.
+
+Sezione 2 — Verifica autoclave del 02/01/2026
+Esito: conforme. Tecnico incaricato: squadra 3.
+
+Sezione 3 — Verifica cancello del 03/01/2026
+Esito: conforme. Tecnico incaricato: squadra 4.
+
+Sezione 4 — Verifica citofono del 04/01/2026
+Esito: conforme. Tecnico incaricato: squadra 1.
+
+Sezione 5 — Verifica antincendio del 05/01/2026
+Esito: conforme. Tecnico incaricato: squadra 2.
+
+Sezione 6 — Verifica ascensore del 06/01/2026
+Esito: conforme. Tecnico incaricato: squadra 3.
+
+Sezione 7 — Verifica caldaia del 07/01/2026
+Esito: da ripetere. Tecnico incaricato: squadra 4.
+
+Sezione 8 — Verifica autoclave del 08/01/2026
+Esito: conforme. Tecnico incaricato: squadra 1.
+
+Sezione 9 — Verifica cancello del 09/01/2026
+Esito: conforme. Tecnico incaricato: squadra 2.
+
+Sezione 10 — Verifica citofono del 10/01/2026
+Esito: conforme. Tecnico incaricato: squadra 3.
+
+Sezione 11 — Verifica antincendio del 11/01/2026
+Esito: conforme. Tecnico incaricato: squadra 4.
+
+Sezione 12 — Verifica ascensore del 12/01/2026
+Esito: conforme. Tecnico incaricato: squadra 1.
+
+Sezione 13 — Verifica caldaia del 13/01/2026
+Esito: conforme. Tecnico incaricato: squadra 2.
+
+Sezione 14 — Verifica autoclave del 14/01/2026
+Esito: da ripetere. Tecnico incaricato: squadra 3.
+
+Sezione 15 — Verifica cancello del 15/01/2026
+Esito: conforme. Tecnico incaricato: squadra 4.
+
+Sezione 16 — Verifica citofono del 16/01/2026
+Esito: conforme. Tecnico incaricato: squadra 1.
+
+Sezione 17 — Verifica antincendio del 17/01/2026
+Esito: conforme. Tecnico incaricato: squadra 2.
+
+Sezione 18 — Verifica ascensore del 18/01/2026
+Esito: conforme. Tecnico incaricato: squadra 3.
+
+Sezione 19 — Verifica caldaia del 19/01/2026
+Esito: conforme. Tecnico incaricato: squadra 4.
+
+Sezione 20 — Verifica autoclave del 20/01/2026
+Esito: conforme. Tecnico incaricato: squadra 1.
+
+Sezione 21 — Verifica cancello del 21/01/2026
+Esito: da ripetere. Tecnico incaricato: squadra 2.
+
+Sezione 22 — Verifica citofono del 22/01/2026
+Esito: conforme. Tecnico incaricato: squadra 3.
+
+Sezione 23 — Verifica antincendio del 23/01/2026
+Esito: conforme. Tecnico incaricato: squadra 4.
+
+Sezione 24 — Verifica ascensore del 24/01/2026
+Esito: conforme. Tecnico incaricato: squadra 1.
+
+Sezione 25 — Verifica caldaia del 25/01/2026
+Esito: conforme. Tecnico incaricato: squadra 2.
+
+Sezione 26 — Verifica autoclave del 26/01/2026
+Esito: conforme. Tecnico incaricato: squadra 3.
+
+Sezione 27 — Verifica cancello del 27/01/2026
+Esito: conforme. Tecnico incaricato: squadra 4.
+
+Sezione 28 — Verifica citofono del 28/01/2026
+Esito: da ripetere. Tecnico incaricato: squadra 1.
+
+Sezione 29 — Verifica antincendio del 01/02/2026
+Esito: conforme. Tecnico incaricato: squadra 2.
+
+Sezione 30 — Verifica ascensore del 02/02/2026
+Esito: conforme. Tecnico incaricato: squadra 3.
+
+Sezione 31 — Verifica caldaia del 03/02/2026
+Esito: conforme. Tecnico incaricato: squadra 4.
+
+Sezione 32 — Verifica autoclave del 04/02/2026
+Esito: conforme. Tecnico incaricato: squadra 1.
+
+Sezione 33 — Verifica cancello del 05/02/2026
+Esito: conforme. Tecnico incaricato: squadra 2.
+
+Sezione 34 — Verifica citofono del 06/02/2026
+Esito: conforme. Tecnico incaricato: squadra 3.
+
+Sezione 35 — Verifica antincendio del 07/02/2026
+Esito: da ripetere. Tecnico incaricato: squadra 4.
+
+Sezione 36 — Verifica ascensore del 08/02/2026
+Esito: conforme. Tecnico incaricato: squadra 1.
+
+Sezione 37 — Verifica caldaia del 09/02/2026
+Esito: conforme. Tecnico incaricato: squadra 2.
+
+Sezione 38 — Verifica autoclave del 10/02/2026
+Esito: conforme. Tecnico incaricato: squadra 3.
+
+Sezione 39 — Verifica cancello del 11/02/2026
+Esito: conforme. Tecnico incaricato: squadra 4.
+
+Sezione 40 — Verifica citofono del 12/02/2026
+Esito: conforme. Tecnico incaricato: squadra 1.
+
+Sezione 41 — Verifica antincendio del 13/02/2026
+Esito: conforme. Tecnico incaricato: squadra 2.
+
+Sezione 42 — Verifica ascensore del 14/02/2026
+Esito: da ripetere. Tecnico incaricato: squadra 3.
+
+Sezione 43 — Verifica caldaia del 15/02/2026
+Esito: conforme. Tecnico incaricato: squadra 4.
+
+Sezione 44 — Verifica autoclave del 16/02/2026
+Esito: conforme. Tecnico incaricato: squadra 1.
+
+Sezione 45 — Verifica cancello del 17/02/2026
+Esito: conforme. Tecnico incaricato: squadra 2.
+
+Sezione 46 — Verifica citofono del 18/02/2026
+Esito: conforme. Tecnico incaricato: squadra 3.
+
+Sezione 47 — Verifica antincendio del 19/02/2026
+Esito: conforme. Tecnico incaricato: squadra 4.
+
+Sezione 48 — Verifica ascensore del 20/02/2026
+Esito: conforme. Tecnico incaricato: squadra 1.
+
+Sezione 49 — Verifica caldaia del 21/02/2026
+Esito: da ripetere. Tecnico incaricato: squadra 2.
+
+Sezione 50 — Verifica autoclave del 22/02/2026
+Esito: conforme. Tecnico incaricato: squadra 3.
+
+Sezione 51 — Verifica cancello del 23/02/2026
+Esito: conforme. Tecnico incaricato: squadra 4.
+
+Sezione 52 — Verifica citofono del 24/02/2026
+Esito: conforme. Tecnico incaricato: squadra 1.
+
+Sezione 53 — Verifica antincendio del 25/02/2026
+Esito: conforme. Tecnico incaricato: squadra 2.
+
+Sezione 54 — Verifica ascensore del 26/02/2026
+Esito: conforme. Tecnico incaricato: squadra 3.
+
+Sezione 55 — Verifica caldaia del 27/02/2026
+Esito: conforme. Tecnico incaricato: squadra 4.
+
+Sezione 56 — Verifica autoclave del 28/02/2026
+Esito: da ripetere. Tecnico incaricato: squadra 1.
+
+Sezione 57 — Verifica cancello del 01/03/2026
+Esito: conforme. Tecnico incaricato: squadra 2.
+
+Sezione 58 — Verifica citofono del 02/03/2026
+Esito: conforme. Tecnico incaricato: squadra 3.
+
+Sezione 59 — Verifica antincendio del 03/03/2026
+Esito: conforme. Tecnico incaricato: squadra 4.
+
+Sezione 60 — Verifica ascensore del 04/03/2026
+Esito: conforme. Tecnico incaricato: squadra 1.
