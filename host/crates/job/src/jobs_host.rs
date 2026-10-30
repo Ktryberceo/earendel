@@ -196,6 +196,12 @@ pub trait Workspace {
     /// `run_command(argv, [cancel_event=...,] timeout=..., [stdin=...])`: the keywords present
     /// as the caller passes them.
     fn run_command<'a>(&'a self, argv: Value, cancel: Option<Value>, timeout: Value, stdin: Option<Value>) -> Fut<'a, JR<Value>>;
+    /// `run_command` in the working folder `cwd` (a folder under build/): the acceptance checker
+    /// runs a program that writes its output file next to itself. A workspace that cannot answers
+    /// `cwd_unavailable` without running anything.
+    fn run_command_in<'a>(&'a self, _argv: Value, _cancel: Option<Value>, _timeout: Value, _stdin: Option<Value>, _cwd: String) -> Fut<'a, JR<Value>> {
+        Box::pin(async { Ok(serde_json::json!({"ok": false, "reason": "cwd_unavailable", "exit_code": null, "stdout": "", "stderr": ""})) })
+    }
     fn run_shell<'a>(&'a self, line: Value, cancel: Value, timeout: Value, stdin: Value) -> Fut<'a, JR<Value>>;
     fn observe_app<'a>(&'a self, seconds: Value, keys: Value, cancel: Value, screen: Value, screen_after: Value) -> Fut<'a, JR<Value>>;
     /// `check_web(path, steps, cancel)`: open the project's page in the host's browser and run

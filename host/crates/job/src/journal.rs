@@ -589,6 +589,10 @@ impl Workspace for Journaled<'_> {
         let what = obj(vec![("argv", argv.clone())]);
         self.recorded(what, ".", self.inner.run_command(argv, cancel, timeout, stdin))
     }
+    fn run_command_in<'a>(&'a self, argv: Value, cancel: Option<Value>, timeout: Value, stdin: Option<Value>, cwd: String) -> Fut<'a, JR<Value>> {
+        let what = obj(vec![("argv", argv.clone())]);
+        self.recorded(what, ".", self.inner.run_command_in(argv, cancel, timeout, stdin, cwd))
+    }
     fn run_shell<'a>(&'a self, line: Value, cancel: Value, timeout: Value, stdin: Value) -> Fut<'a, JR<Value>> {
         let what = obj(vec![("line", line.clone())]);
         self.recorded(what, ".", self.inner.run_shell(line, cancel, timeout, stdin))

@@ -886,6 +886,11 @@ Not yet achieved: a meaningful neural network within the 12-round limit on Mediu
   whose output is not written in the request, or is empty, is dropped (live test on final5: a made-up
   «Mancano 0 giorni…» and, after a correction, an empty output blocked a correct `scadenza.py` up to
   six times and ended "con riserve"). The reservation the person reads is now plain Italian.
+- The checker reads the output file the request names, also for a terminal program, and runs such a
+  program in a folder of its own under build/ with a copy of its sources and inputs, so it can write
+  the file next to itself (request 10: riepilogo.csv compared on stdout, exit 1 from the read-only
+  project folder). Expected texts the request does not state are dropped and the check is judged on
+  its sentence; the contract model gets today's date for inputs that depend on it.
 
 - Artifacts page in the native app (sidebar row "Artefatti"): programs, files, images, documents and
   web pages from jobs the host delivered (`verified_build` receipts, never chat text), with kind,

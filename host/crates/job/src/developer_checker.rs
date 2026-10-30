@@ -102,6 +102,39 @@ pub fn contract_messages(request: &str, runtime: &str, files: &[(String, String)
     ])
 }
 
+/// [`contract_messages`] with today's date, so inputs that depend on it mean what the request
+/// means (live test final5: «Manca 1 giorno» tested on 2025-12-26, a date already past).
+pub fn contract_messages_on(request: &str, runtime: &str, files: &[(String, String)], today: &str) -> Value {
+    let mut messages = contract_messages(request, runtime, files);
+    if !today.is_empty() {
+        let content = format!("{}\n<today>{today}</today>", py::str_of(&messages[1]["content"]));
+        messages[1]["content"] = s(&content);
+    }
+    messages
+}
+
+/// The contract with only the `shows` texts the request itself states (spacing, quotes and case
+/// aside), and how many were dropped. A text the contract model worked out on its own was wrong
+/// often enough to cost whole jobs (live test final5, request 10: «file_utf8.txt,2,2» for a file
+/// of three words); without it the check is judged on its sentence, `sees`.
+pub fn stated_shows(contract: &Value, request: &str) -> (Value, usize) {
+    if contract.is_null() {
+        return (Value::Null, 0);
+    }
+    let said = crate::developer_acceptance::squashed(request).to_lowercase();
+    let mut out = contract.clone();
+    let mut dropped = 0;
+    if let Some(checks) = out.get_mut("checks").and_then(Value::as_array_mut) {
+        for check in checks {
+            let shows: Vec<Value> = py::list(get(check, "shows")).to_vec();
+            let kept: Vec<Value> = shows.iter().filter(|t| said.contains(&crate::developer_acceptance::squashed(&py::str_of(t)).to_lowercase())).cloned().collect();
+            dropped += shows.len() - kept.len();
+            check["shows"] = Value::Array(kept);
+        }
+    }
+    (out, dropped)
+}
+
 /// A file name, or one folder and a file in it (`foto/mare.jpg`: a program that works on a folder,
 /// rc1 trial row 37).
 fn safe_name(name: &str) -> bool {
@@ -614,8 +647,12 @@ fn row_with(base: &Value, pairs: Vec<(&str, Value)>) -> Value {
     row
 }
 
-fn read_output(workspace: &dyn Workspace, output: &str) -> Option<Vec<u8>> {
+fn read_output(workspace: &dyn Workspace, output: &str, in_folder: bool) -> Option<Vec<u8>> {
     let name = output.rsplit('/').next().unwrap_or(output);
+    if in_folder {
+        return workspace.read_output_bytes(&format!("{RUN_DIR}/{output}"), MAX_IMAGE_BYTES).ok().flatten()
+            .or_else(|| workspace.read_output_bytes(&format!("{RUN_DIR}/{name}"), MAX_IMAGE_BYTES).ok().flatten());
+    }
     let mut paths = vec![format!("build/{name}")];
     let second = if output.starts_with("build/") { output.to_string() } else { format!("build/{output}") };
     if !paths.contains(&second) {
@@ -635,10 +672,15 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
     let mut written: Vec<String> = Vec::new();
     let base = dict(vec![("given", given.clone()), ("key", s(&input_key(given))), ("ran", json!(false)),
                          ("timed_out", json!(false)), ("observed", s(""))]);
+    // A program that writes a named output file runs in a folder of its own under build/, with a
+    // copy of its sources and its inputs, as a person runs it in theirs (live test final5, request
+    // 10: run from the project folder, where only build/ is writable, it could not write riepilogo.csv).
+    let copied = if runs_in_folder(contract) { copy_sources(workspace) } else { None };
+    let here = if copied.is_some() { RUN_DIR } else { CHECK_DIR };
     let result = async {
         for item in py::list(get(given, "files")) {
             let name = py::str_of(get(item, "name"));
-            workspace.write_output(&format!("{CHECK_DIR}/{name}"), &py::bytes_value(py::str_of(get(item, "text")).as_bytes()))?;
+            workspace.write_output(&format!("{here}/{name}"), &py::bytes_value(py::str_of(get(item, "text")).as_bytes()))?;
             written.push(name);
         }
         let attachment = get(given, "attachment").as_str().unwrap_or("").to_string();
@@ -648,17 +690,18 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
                     Some(t) => t.as_bytes().to_vec(),
                     None => data.clone(),
                 };
-                workspace.write_output(&format!("{CHECK_DIR}/{name}"), &py::bytes_value(&payload))?;
+                workspace.write_output(&format!("{here}/{name}"), &py::bytes_value(&payload))?;
                 written.push(name.clone());
                 if !args.contains(name) {
                     args.push(name.clone());
                 }
             }
         }
-        let args = in_check_dir(&args, &written);
+        let args = if copied.is_some() { args.clone() } else { in_check_dir(&args, &written) };
         let output = py::str_or_empty(get(contract, "output"));
         if !output.is_empty() {
-            let _ = workspace.remove_output(&format!("build/{}", output.rsplit('/').next().unwrap_or(&output)));
+            let folder = if copied.is_some() { RUN_DIR } else { "build" };
+            let _ = workspace.remove_output(&format!("{folder}/{}", output.rsplit('/').next().unwrap_or(&output)));
         }
         if get(contract, "kind").as_str() == Some("window") {
             let result = workspace.observe_app(json!(OBSERVE_SECONDS), get(given, "keys").clone(), cancel.clone(), s(""), s("")).await?;
@@ -684,7 +727,11 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
         }
         let argv = argv_for(contract, &args)?;
         let stdin_value = if stdin.is_empty() { Value::Null } else { py::bytes_value(stdin.as_bytes()) };
-        let result = workspace.run_command(Value::Array(argv.clone()), Some(cancel.clone()), json!(RUN_LIMIT_S), Some(stdin_value)).await?;
+        let result = if copied.is_some() {
+            workspace.run_command_in(Value::Array(argv.clone()), Some(cancel.clone()), json!(RUN_LIMIT_S), Some(stdin_value), RUN_DIR.to_string()).await?
+        } else {
+            workspace.run_command(Value::Array(argv.clone()), Some(cancel.clone()), json!(RUN_LIMIT_S), Some(stdin_value)).await?
+        };
         if get(&result, "exit_code").is_null() && !py::truthy(get(&result, "timed_out")) {
             let why = if py::truthy(get(&result, "reason")) { get(&result, "reason").clone() } else { s("not_run") };
             return Ok(row_with(&base, vec![("why", why), ("argv", Value::Array(argv))]));
@@ -702,8 +749,12 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
             ("text", s(&printed)),
         ]);
         let kind = get(contract, "kind").as_str().unwrap_or("");
-        if (kind == "file" || kind == "image") && !output.is_empty() {
-            let Some(data) = read_output(workspace, &output) else {
+        // The file the request names is what the person reads, whatever the program also prints.
+        if matches!(kind, "file" | "image" | "cli") && !output.is_empty() {
+            let Some(data) = read_output(workspace, &output, copied.is_some()) else {
+                if kind == "cli" {
+                    return Ok(row);
+                }
                 return Ok(row_with(&row, vec![("observed", s("")), ("text", s(&printed)), ("why", s("output_missing"))]));
             };
             let lower = output.to_lowercase();
@@ -719,7 +770,10 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
         Ok(row)
     }
     .await;
-    clean_check_dir(workspace, &written, cancel).await;
+    match &copied {
+        Some(sources) => clean_run_dir(workspace, sources, cancel).await,
+        None => clean_check_dir(workspace, &written, cancel).await,
+    }
     result
 }
 
@@ -734,6 +788,41 @@ fn in_check_dir(args: &[String], written: &[String]) -> Vec<String> {
 }
 
 const LISTING: &str = "import json, os\nr = 'build/checker-in'\nprint(json.dumps(sorted(os.path.relpath(os.path.join(d, f), r) for d, _, fs in os.walk(r) for f in fs)))";
+
+/// Where a program that writes a named output file runs (see [`run_one`]).
+pub const RUN_DIR: &str = "build/checker-run";
+
+/// A check whose contract names the file the program writes.
+fn runs_in_folder(contract: &Value) -> bool {
+    matches!(get(contract, "kind").as_str(), Some("cli" | "file" | "image")) && !py::str_or_empty(get(contract, "output")).is_empty()
+}
+
+/// The project's sources copied into [`RUN_DIR`]; None when there is nothing to copy.
+fn copy_sources(workspace: &dyn Workspace) -> Option<Vec<String>> {
+    let mut copied = Vec::new();
+    for path in source_paths(workspace) {
+        if path.starts_with("build/") || path.split('/').any(|p| p.starts_with('.')) {
+            continue;
+        }
+        let Ok(text) = workspace.read_file(&s(&path)) else { continue };
+        if workspace.write_output(&format!("{RUN_DIR}/{path}"), &py::bytes_value(py::str_of(&text).as_bytes())).is_ok() {
+            copied.push(path);
+        }
+    }
+    (!copied.is_empty()).then_some(copied)
+}
+
+/// Everything in [`RUN_DIR`] after a run (the sources, the inputs, what the program wrote) is removed.
+async fn clean_run_dir(workspace: &dyn Workspace, sources: &[String], cancel: &Value) {
+    let listing = LISTING.replace("build/checker-in", RUN_DIR);
+    let listed = workspace.run_command(json!(["python3", "-c", listing]), Some(cancel.clone()), json!(RUN_LIMIT_S), None).await.ok()
+        .filter(|r| get(r, "exit_code") == &json!(0))
+        .and_then(|r| serde_json::from_str::<Vec<String>>(py::str_or_empty(get(&r, "stdout")).trim()).ok())
+        .unwrap_or_default();
+    for name in sources.iter().chain(listed.iter()) {
+        let _ = workspace.remove_output(&format!("{RUN_DIR}/{name}"));
+    }
+}
 
 /// The files now in [`CHECK_DIR`], relative to it; None when they cannot be listed.
 async fn check_dir_names(workspace: &dyn Workspace, cancel: &Value) -> Option<Vec<String>> {
@@ -1137,6 +1226,160 @@ mod tests {
         fn recover_migration_promotion(&self, _: &Value) -> JR<Value> { nope("recover_migration_promotion") }
         fn stage_migration<'a>(&'a self, _: Value, _: Value, _: Value, _: Value, _: Value) -> Fut<'a, JR<Value>> { Box::pin(async { nope("stage_migration") }) }
         fn open_fresh<'a>(&'a self, _: &'a std::path::Path) -> Fut<'a, JR<Box<dyn Workspace + 'a>>> { Box::pin(async { nope("open_fresh") }) }
+    }
+
+    /// Live test on final5, request 10 (progetto-7421799cfbee, contatore_file.py): the request
+    /// asks for riepilogo.csv; the contract named it, but a `cli` check compared stdout, and the
+    /// program, run from the project folder where only build/ is writable, could not write it.
+    const COUNTS: &str = "fammi uno script python che prende una cartella di file .txt e per ognuno conta righe e parole, \
+        poi salva tutto in riepilogo.csv. alcuni file sono in latin-1 e altri in utf-8: fai studiare a parte a un aiutante \
+        come leggerli tutti senza errori, poi scrivi lo script";
+
+    type FolderProgram = fn(&[String], &str, &Map<String, Value>) -> (String, i64, Option<(String, String)>);
+
+    /// A workspace whose runs know their working folder: the program writes its output there.
+    struct FolderFake {
+        sources: Vec<(&'static str, &'static str)>,
+        program: FolderProgram,
+        files: Mutex<Map<String, Value>>,
+        runs: Mutex<Vec<String>>,
+    }
+
+    impl Workspace for FolderFake {
+        fn has(&self, _: &str) -> bool { true }
+        fn root(&self) -> JR<Option<String>> { Ok(Some("/fake".into())) }
+        fn list_files(&self) -> JR<Value> { Ok(Value::Array(self.sources.iter().map(|(p, _)| json!({"path": p})).collect())) }
+        fn read_file(&self, path: &Value) -> JR<Value> {
+            self.sources.iter().find(|(p, _)| Some(*p) == path.as_str()).map(|(_, t)| s(t)).ok_or_else(|| JobError::raise("WorkspaceError", "missing"))
+        }
+        fn write_file(&self, _: &Value, _: &Value) -> JR<()> { nope("write_file") }
+        fn rollback_file(&self, _: &Value) -> JR<()> { nope("rollback_file") }
+        fn delete_file(&self, _: &Value) -> JR<Value> { nope("delete_file") }
+        fn read_output(&self, _: &Value, _: usize) -> JR<Value> { nope("read_output") }
+        fn read_output_bytes(&self, path: &str, _: usize) -> JR<Option<Vec<u8>>> {
+            Ok(self.files.lock().unwrap().get(path).and_then(py::bytes_of))
+        }
+        fn parts(&self, _: &Value) -> JR<()> { Ok(()) }
+        fn lock(&self) -> JR<()> { Ok(()) }
+        fn unlock(&self) -> JR<()> { Ok(()) }
+        fn running(&self) -> JR<bool> { Ok(false) }
+        fn prerequisites(&self) -> JR<Value> { nope("prerequisites") }
+        fn commands(&self) -> JR<Value> { nope("commands") }
+        fn check_identity(&self, _: &Value, _: &Value) -> JR<Value> { nope("check_identity") }
+        fn run<'a>(&'a self, _: Value, _: Value, _: Value, _: Value) -> Fut<'a, JR<Value>> { Box::pin(async { nope("run") }) }
+        fn run_command<'a>(&'a self, argv: Value, cancel: Option<Value>, timeout: Value, stdin: Option<Value>) -> Fut<'a, JR<Value>> {
+            self.run_command_in(argv, cancel, timeout, stdin, String::new())
+        }
+        fn run_command_in<'a>(&'a self, argv: Value, _: Option<Value>, _: Value, stdin: Option<Value>, cwd: String) -> Fut<'a, JR<Value>> {
+            Box::pin(async move {
+                let argv = strs(&argv);
+                if argv.get(1).map(String::as_str) == Some("-c") {
+                    let mut names: Vec<String> = self.files.lock().unwrap().keys().filter_map(|k| k.strip_prefix("build/").map(|r| r.to_string())).collect();
+                    names.sort();
+                    let rooted: Vec<String> = names.iter().filter_map(|n| n.split_once('/').map(|(_, rest)| rest.to_string())).collect();
+                    return Ok(json!({"ok": true, "exit_code": 0, "stdout": serde_json::to_string(&rooted).unwrap(), "stderr": ""}));
+                }
+                self.runs.lock().unwrap().push(cwd.clone());
+                let text = stdin.as_ref().and_then(py::bytes_of).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
+                // What the program sees in its working folder, relative to it.
+                let here: Map<String, Value> = self.files.lock().unwrap().iter()
+                    .filter_map(|(k, v)| if cwd.is_empty() { Some((k.clone(), v.clone())) } else { k.strip_prefix(&format!("{cwd}/")).map(|r| (r.to_string(), v.clone())) })
+                    .collect();
+                let (out, mut code, written) = (self.program)(&argv, &text, &here);
+                if let Some((name, content)) = written {
+                    // The sandbox lets a run write only under build/.
+                    if cwd.starts_with("build/") {
+                        self.files.lock().unwrap().insert(format!("{cwd}/{name}"), py::bytes_value(content.as_bytes()));
+                    } else {
+                        code = 1;
+                    }
+                }
+                Ok(json!({"ok": code == 0, "exit_code": code, "stdout": out, "stderr": "", "timed_out": false}))
+            })
+        }
+        fn run_shell<'a>(&'a self, _: Value, _: Value, _: Value, _: Value) -> Fut<'a, JR<Value>> { Box::pin(async { nope("run_shell") }) }
+        fn observe_app<'a>(&'a self, _: Value, _: Value, _: Value, _: Value, _: Value) -> Fut<'a, JR<Value>> { Box::pin(async { nope("observe_app") }) }
+        fn remove_output(&self, path: &str) -> JR<()> { self.files.lock().unwrap().remove(path); Ok(()) }
+        fn write_output(&self, path: &str, data: &Value) -> JR<()> { self.files.lock().unwrap().insert(path.into(), data.clone()); Ok(()) }
+        fn remove_stray_outputs(&self) -> JR<Value> { nope("remove_stray_outputs") }
+        fn install_package(&self, _: &Value, _: &Value) -> JR<Value> { nope("install_package") }
+        fn package_app(&self) -> JR<()> { nope("package_app") }
+        fn export_zip(&self) -> JR<Value> { nope("export_zip") }
+        fn read_memory(&self) -> JR<Value> { nope("read_memory") }
+        fn write_memory(&self, _: &str) -> JR<()> { nope("write_memory") }
+        fn data_inspect(&self, _: &Value) -> JR<Value> { nope("data_inspect") }
+        fn discard_migration(&self, _: &Value) -> JR<()> { nope("discard_migration") }
+        fn promote_migration(&self, _: &Value, _: Value) -> JR<Value> { nope("promote_migration") }
+        fn recover_migration_promotion(&self, _: &Value) -> JR<Value> { nope("recover_migration_promotion") }
+        fn stage_migration<'a>(&'a self, _: Value, _: Value, _: Value, _: Value, _: Value) -> Fut<'a, JR<Value>> { Box::pin(async { nope("stage_migration") }) }
+        fn open_fresh<'a>(&'a self, _: &'a std::path::Path) -> Fut<'a, JR<Box<dyn Workspace + 'a>>> { Box::pin(async { nope("open_fresh") }) }
+    }
+
+    /// contatore_file.py as delivered: a summary on stdout, the counts in riepilogo.csv next to it.
+    fn csv_counter(argv: &[String], _: &str, here: &Map<String, Value>) -> (String, i64, Option<(String, String)>) {
+        let Some(folder) = argv.get(2) else { return ("uso: contatore_file.py CARTELLA\n".into(), 1, None) };
+        let mut names: Vec<&String> = here.keys().filter(|k| k.starts_with(&format!("{folder}/")) && k.ends_with(".txt")).collect();
+        if names.is_empty() || !argv[1].ends_with(".py") || !here.contains_key(&argv[1]) {
+            return (format!("Errore: '{folder}' non è una cartella valida.\n"), 1, None);
+        }
+        names.sort();
+        let mut summary = format!("Elaborazione della cartella: {folder}\n");
+        let mut csv = "filename,lines,words\n".to_string();
+        for name in names {
+            let body = String::from_utf8_lossy(&py::bytes_of(&here[name]).unwrap_or_default()).to_string();
+            let (lines, words) = (body.lines().count(), body.split_whitespace().count());
+            let short = name.rsplit('/').next().unwrap();
+            summary += &format!("  {short}: {lines} righe, {words} parole\n");
+            csv += &format!("{short},{lines},{words}\n");
+        }
+        (summary, 0, Some(("riepilogo.csv".into(), csv)))
+    }
+
+    fn counts_contract(shows: Value) -> Value {
+        validate_contract(&json!({"kind": "cli", "command": ["python3", "main.py"], "output": "riepilogo.csv", "checks": [
+            {"given": {"args": ["test_folder"], "stdin": "", "keys": "", "files": [
+                {"name": "test_folder/file_utf8.txt", "text": "Ciao mondo\nBenvenuto"},
+                {"name": "test_folder/file_latin1.txt", "text": "Café\nRésumé"}]},
+             "sees": "Lo script genera un file CSV con il conteggio delle righe e delle parole per ciascun file.", "shows": shows}]}))
+    }
+
+    #[test]
+    fn a_named_output_file_is_read_from_where_the_program_writes_it() {
+        let ws = FolderFake { sources: vec![("contatore_file.py", "print(1)\n")], program: csv_counter, files: Mutex::new(Map::new()), runs: Mutex::new(Vec::new()) };
+        let contract = counts_contract(json!(["file_utf8.txt,2,3", "file_latin1.txt,2,2"]));
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let verdict = rt.block_on(check(&ws, &contract, &[], None, None, &Value::Null, &s("state"))).unwrap();
+        assert_eq!(get(&verdict, "state"), &json!("observed_pass"), "{verdict}");
+        // The program ran in a folder of its own under build/, with its sources and inputs, and the row
+        // compared is the file's, not the summary on stdout.
+        // The check and its perturbation; the probes (a missing folder, a second run) read no output file.
+        assert_eq!(ws.runs.lock().unwrap()[..2], [RUN_DIR, RUN_DIR], "{:?}", ws.runs.lock().unwrap());
+        assert!(py::str_of(&get(&verdict, "observed")[0]["observed"]).contains("file_utf8.txt,2,3"), "{verdict}");
+        assert!(ws.files.lock().unwrap().keys().all(|k| !k.starts_with(RUN_DIR)), "the run folder is left clean: {:?}", ws.files.lock().unwrap().keys());
+    }
+
+    #[test]
+    fn an_expected_text_the_request_does_not_state_is_left_to_the_sentence() {
+        // The contract's «file_utf8.txt,2,2» was its own arithmetic, and wrong ("Ciao mondo\nBenvenuto"
+        // has 3 words): 25 of 37 minutes went into chasing it. Texts the request states stay literal.
+        let (stated, dropped) = stated_shows(&counts_contract(json!(["file_utf8.txt,2,2", "riepilogo.csv"])), COUNTS);
+        assert_eq!((get(&get(&stated, "checks")[0], "shows").clone(), dropped), (json!(["riepilogo.csv"]), 1));
+        let days = "mi dice quanti giorni mancano a una data, tipo scadenza.py 2026-12-25\n\nRichiesta successiva dell’utente:\n\
+                    se manca un giorno solo scrive “Mancano 1 giorni”: in quel caso deve scrivere “Manca 1 giorno”";
+        let contract = validate_contract(&json!({"kind": "cli", "command": ["python3", "scadenza.py"], "output": "", "checks": [
+            {"given": {"args": ["2026-10-31"], "stdin": "", "files": [], "keys": ""}, "sees": "un giorno", "shows": ["manca 1 GIORNO", "Mancano 0 giorni"]}]}));
+        let (stated, dropped) = stated_shows(&contract, days);
+        assert_eq!((get(&get(&stated, "checks")[0], "shows").clone(), dropped), (json!(["manca 1 GIORNO"]), 1));
+        assert!(stated_shows(&Value::Null, days).0.is_null());
+    }
+
+    #[test]
+    fn the_contract_knows_today_for_inputs_that_depend_on_the_date() {
+        // On the correction the contract tested «Manca 1 giorno» on 2025-12-26, a date already past.
+        let messages = contract_messages_on("quanti giorni mancano a una data", "python", &[], "2026-10-30");
+        assert!(py::str_of(&messages[1]["content"]).ends_with("<today>2026-10-30</today>"), "{messages}");
+        assert!(py::str_of(&messages[0]["content"]).contains("<today>"), "the instruction says how to use it");
+        assert_eq!(contract_messages_on("x", "python", &[], "")[1], contract_messages("x", "python", &[])[1]);
     }
 
     fn sum_contract() -> Value {

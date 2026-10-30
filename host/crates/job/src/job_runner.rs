@@ -507,6 +507,14 @@ impl Workspace for RustWs {
         let limit = Some(earendel_sandbox::MAX_ARCHIVE_BYTES as i128);
         self.blocking(move |ws| ws.run_command(&argv, event.as_ref(), timeout, "", limit, &input).map(|r| r.to_json()))
     }
+    fn run_command_in<'a>(&'a self, argv: Value, cancel: Option<Value>, timeout: Value, stdin: Option<Value>, cwd: String) -> Fut<'a, JR<Value>> {
+        let event = cancel.as_ref().and_then(|c| self.event(c));
+        let argv = argv_arg(&argv);
+        let timeout = number(&timeout);
+        let input = stdin.as_ref().map(input_arg).unwrap_or(Input::None);
+        let limit = Some(earendel_sandbox::MAX_ARCHIVE_BYTES as i128);
+        self.blocking(move |ws| ws.run_command(&argv, event.as_ref(), timeout, &cwd, limit, &input).map(|r| r.to_json()))
+    }
     fn run_shell<'a>(&'a self, line: Value, cancel: Value, timeout: Value, stdin: Value) -> Fut<'a, JR<Value>> {
         let event = self.event(&cancel);
         let script = line.as_str().map(str::to_string);
@@ -684,6 +692,13 @@ impl Workspace for Traced<'_> {
         Box::pin(async move {
             let key = argv.clone();
             let outcome = self.inner.run_command(argv, cancel, timeout, stdin).await;
+            self.rec("run_command", key, outcome)
+        })
+    }
+    fn run_command_in<'a>(&'a self, argv: Value, cancel: Option<Value>, timeout: Value, stdin: Option<Value>, cwd: String) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            let key = argv.clone();
+            let outcome = self.inner.run_command_in(argv, cancel, timeout, stdin, cwd).await;
             self.rec("run_command", key, outcome)
         })
     }

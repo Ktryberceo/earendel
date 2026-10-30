@@ -538,7 +538,7 @@ pub fn validate_spec(value: &Value) -> Result<Value, PyFail> {
 }
 
 /// Text as compared for "the request states it": typographic quotes as plain ones, spaces collapsed.
-fn squashed(value: &str) -> String {
+pub(crate) fn squashed(value: &str) -> String {
     let plain: String = value
         .chars()
         .map(|c| match c {

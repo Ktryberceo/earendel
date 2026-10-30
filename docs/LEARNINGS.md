@@ -1093,9 +1093,13 @@ request gives no output, and on the correction kept the example with an empty ou
 compared them literally: 4 and 6 blocks, about 14 minutes, a correct program delivered "con riserve"
 with the host's English failure line in the person's chat. Fix (`developer_acceptance::stated_examples`):
 an example counts only when every line of its output is written in the request (quotes and spacing
-aside); an empty output never counts; the oracle then stays unvalidated, information only. Separate
-cause, not fixed here: request 10's checker expected the CSV row «file_utf8.txt,2,2» (the right
-content of riepilogo.csv) on stdout, where the program printed a summary and exited 1; and the
-correction's checker contract tested «Manca 1 giorno» on 2025-12-26, a past date. Both are
-contract inputs or channels, not invented literals.
+aside); an empty output never counts; the oracle then stays unvalidated, information only. The checker
+had three more causes, now fixed (`developer_checker`): request 10 (`contatore_file.py`) named
+riepilogo.csv but a `cli` check compared stdout; run from the project folder, where only build/ is
+writable, the program exited 1 without writing it; and the contract's «file_utf8.txt,2,2» was its own
+wrong arithmetic ("Ciao mondo\nBenvenuto" has 3 words). 25 of 37 minutes went into chasing BOMs and
+encodings. Now a program with a named output runs in build/checker-run with its sources and inputs,
+the file is what is compared, and `shows` texts the request does not state are dropped (the check is
+judged on its sentence). The correction's contract tested «Manca 1 giorno» on 2025-12-26, a past
+date: the contract model now gets `<today>`.
 
