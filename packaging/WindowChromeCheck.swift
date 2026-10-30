@@ -126,10 +126,18 @@ enum WindowChromeCheck {
                "collapsed: the chat uses the full width: \(inWindow(chat)) was \(chatExpanded)")
         expect(!toggle.isHidden && toggle.toolTip == "Mostra barra laterale (⌃⌘S)", "collapsed: the toggle offers to show it")
         chrome(workWindow, root, "work, sidebar collapsed")
+        // No band at the top: the chat's colour continues under the title bar, over the chat's width.
+        let strips = root.subviews.compactMap { $0 as? ChatTitleStrip }
+        expect(strips.count == 1, "one strip above the chat")
+        let strip = inWindow(strips[0]), page = inWindow(chat)
+        expect(strip.minX == page.minX && strip.width == page.width && abs(strip.minY - page.maxY) < 0.5
+               && abs(strip.maxY - root.bounds.maxY) < 0.5, "collapsed: the strip fills the bar above the chat: \(strip) over \(page)")
         expect(!trafficLights(workWindow).contains { $0.intersects(inWindow(chat)) }, "collapsed: the chat page is clear of the traffic lights")
         layout.showSidebar(true, sidebar, animated: false)
         root.layoutSubtreeIfNeeded()
         expect(inWindow(chat) == chatExpanded && !sidebar.isHidden && inWindow(sidebar).width == 260, "expanded again: \(inWindow(sidebar))")
+        let stripExpanded = inWindow(strips[0])
+        expect(stripExpanded.minX == chatExpanded.minX && stripExpanded.width == chatExpanded.width, "expanded: the strip follows the chat")
         let safeTop = workWindow.contentLayoutRect.maxY
         expect(abs(inWindow(chat).maxY - safeTop) < 0.5, "work: the chat page starts below the bar: \(inWindow(chat))")
         expect(abs(inWindow(sidebar).maxY - root.bounds.maxY) < 0.5 && abs(inWindow(right).maxY - root.bounds.maxY) < 0.5,

@@ -638,6 +638,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
         let view = WKWebView(frame: root.bounds, configuration: configuration)
+        // Behind and around the page (overscroll, before the first paint): the page's own colour.
+        view.underPageBackgroundColor = EarendelPalette.page
         view.translatesAutoresizingMaskIntoConstraints = false
         view.navigationDelegate = self
         view.uiDelegate = self

@@ -233,7 +233,7 @@ final class ChatStandIn: NSView {
     required init?(coder: NSCoder) { nil }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.textBackgroundColor.setFill()
+        EarendelPalette.page.setFill()  // chat.css forces the page to this colour
         bounds.fill()
     }
 }

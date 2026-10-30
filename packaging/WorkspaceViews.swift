@@ -689,6 +689,22 @@ struct WorkspaceLayout {
     }
 }
 
+/// The chat page's colour across the title bar, above the chat column.
+final class ChatTitleStrip: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        EarendelPalette.page.setFill()
+        bounds.fill()
+    }
+}
+
 func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView, status: NSView) -> WorkspaceLayout {
     // The column keeps its 260 pt inside a clipping strip whose width animates: it slides out to
     // the left instead of squeezing its rows.
@@ -723,6 +739,16 @@ func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView,
         status.leadingAnchor.constraint(equalTo: root.leadingAnchor),
         status.trailingAnchor.constraint(equalTo: root.trailingAnchor),
         status.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+    ])
+    // Under the title bar the chat's own colour continues, so the top of the window shows no band
+    // of window background (live test on final5); the drag strip lies above it.
+    let strip = ChatTitleStrip()
+    root.addSubview(strip)
+    NSLayoutConstraint.activate([
+        strip.topAnchor.constraint(equalTo: root.topAnchor),
+        strip.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+        strip.leadingAnchor.constraint(equalTo: chat.leadingAnchor),
+        strip.trailingAnchor.constraint(equalTo: chat.trailingAnchor),
     ])
     WindowChrome.addDragArea(to: root)
     // Above the drag strip, so a click on it reaches the button; the bar's height, 28 pt wide.

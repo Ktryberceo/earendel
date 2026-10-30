@@ -347,6 +347,241 @@
   else document.addEventListener("DOMContentLoaded", ensure);
 })();
 
+// Italian for the chat. Open WebUI 0.11.4's it-IT file leaves these strings empty, so the page
+// showed them in English ("Attach Notes" in the + menu, live test on final5). They come from the
+// chat page's own component (composer, + menu, header, message actions); exact matches only, and
+// {{name}} stands for a value. Text, title, aria-label and placeholder are translated in place.
+(function () {
+  var IT = {
+    "Access prohibited": "Accesso negato",
+    "Add Terminal": "Aggiungi terminale",
+    "Add to favorites": "Aggiungi ai preferiti",
+    "Add your Open Terminal URL and API key in Settings → Integrations.": "Aggiungi l’indirizzo e la chiave di Open Terminal in Impostazioni → Integrazioni.",
+    "Are you sure you want to delete this?": "Vuoi davvero eliminarlo?",
+    "Ask for approval": "Chiedi conferma",
+    "Attach Notes": "Allega note",
+    "Auth required": "Accesso richiesto",
+    "Available Skills": "Competenze disponibili",
+    "Change folder icon": "Cambia icona della cartella",
+    "Chat ID": "ID della sessione",
+    "Chat Variables": "Variabili della sessione",
+    "Chat Variables have conflicting model definitions": "Le variabili della sessione hanno definizioni di modello in conflitto",
+    "Chat actions": "Azioni della sessione",
+    "Chat archived.": "Sessione archiviata.",
+    "Chat deleted.": "Sessione eliminata.",
+    "Chat forked": "Sessione duplicata",
+    "Chat history": "Cronologia",
+    "Chat is too short to compact": "La sessione è troppo breve per essere compattata",
+    "Chat moved successfully": "Sessione spostata",
+    "Clear search": "Cancella la ricerca",
+    "Click to connect": "Fai clic per collegare",
+    "Close Sidebar": "Chiudi la barra laterale",
+    "Close chat controls": "Chiudi i controlli della sessione",
+    "Close embed": "Chiudi l’anteprima",
+    "Close terminal": "Chiudi il terminale",
+    "Compacting context": "Compatto il contesto",
+    "Compacting context...": "Compatto il contesto…",
+    "Confirm Prompt from Embed": "Conferma il messaggio dall’anteprima",
+    "Content matches": "Corrispondenze nel contenuto",
+    "Context compacted": "Contesto compattato",
+    "Context compaction failed": "Compattazione del contesto non riuscita",
+    "Context compaction is disabled": "La compattazione del contesto è disattivata",
+    "Context usage": "Uso del contesto",
+    "Conversation saved successfully": "Sessione salvata",
+    "Copy Path": "Copia il percorso",
+    "Date Modified": "Data di modifica",
+    "Delete all contents inside this folder": "Elimina tutto il contenuto della cartella",
+    "Delete {{name}}": "Elimina {{name}}",
+    "Deleted {{ok}} of {{total}} items": "Eliminati {{ok}} elementi su {{total}}",
+    "Diff settings": "Impostazioni del confronto",
+    "Disable Code Interpreter": "Disattiva l’interprete di codice",
+    "Disconnect OAuth": "Scollega OAuth",
+    "Download failed": "Download non riuscito",
+    "Drop files here": "Trascina qui i file",
+    "Drop to upload": "Rilascia per caricare",
+    "Empty message": "Messaggio vuoto",
+    "End call": "Termina la chiamata",
+    "Error previewing file: {{error}}": "Errore nell’anteprima del file: {{error}}",
+    "Expand input": "Espandi il campo",
+    "Extracted text lines": "Righe di testo estratte",
+    "Extracting text and comparing…": "Estraggo il testo e confronto…",
+    "Failed to archive chat.": "Impossibile archiviare la sessione.",
+    "Failed to create chat": "Impossibile creare la sessione",
+    "Failed to disconnect": "Impossibile scollegare",
+    "Failed to extract content from the file.": "Impossibile estrarre il contenuto del file.",
+    "Failed to extract content from the file: {{error}}": "Impossibile estrarre il contenuto del file: {{error}}",
+    "Failed to fork chat": "Impossibile duplicare la sessione",
+    "Failed to load folder": "Impossibile caricare la cartella",
+    "Failed to move chat": "Impossibile spostare la sessione",
+    "Failed to save chat variables": "Impossibile salvare le variabili della sessione",
+    "Failed to search files": "Ricerca nei file non riuscita",
+    "File browser": "File",
+    "File differences": "Differenze tra i file",
+    "File name": "Nome del file",
+    "Filename matches": "Corrispondenze nel nome",
+    "Folder options": "Opzioni della cartella",
+    "Forking chat...": "Duplico la sessione…",
+    "Full access": "Accesso completo",
+    "Generate message pair": "Genera una coppia di messaggi",
+    "Get information on {{name}} in the UI": "Mostra le informazioni su {{name}}",
+    "Hide Hidden Files": "Nascondi i file nascosti",
+    "Hide whitespace": "Nascondi gli spazi",
+    "License Error": "Errore di licenza",
+    "Model not found": "Modello non trovato",
+    "More Options": "Altre opzioni",
+    "Moved {{name}}": "{{name}} spostato",
+    "New File": "Nuovo file",
+    "New chat": "Nuova chat",
+    "Next page": "Pagina successiva",
+    "Next version": "Versione successiva",
+    "No Terminal connection configured.": "Nessun terminale collegato.",
+    "No chat history": "Nessuna cronologia",
+    "No chat to compact": "Nessuna sessione da compattare",
+    "No chat to fork": "Nessuna sessione da duplicare",
+    "No conversation to save": "Nessuna sessione da salvare",
+    "No files in this knowledge base.": "Nessun file in questa raccolta.",
+    "No files yet. Upload files or run Python code to create them.": "Ancora nessun file. Caricane uno o esegui del codice Python per crearne.",
+    "No matches": "Nessuna corrispondenza",
+    "No notes found": "Nessuna nota trovata",
+    "No servers detected": "Nessun server trovato",
+    "No skills found": "Nessuna competenza trovata",
+    "No text differences": "Nessuna differenza nel testo",
+    "Nothing to compact": "Niente da compattare",
+    "OAuth session disconnected": "Sessione OAuth scollegata",
+    "Open Folder": "Apri la cartella",
+    "Open Sidebar": "Apri la barra laterale",
+    "Open in new tab": "Apri in una nuova scheda",
+    "Open terminal": "Apri il terminale",
+    "Parent message not found": "Messaggio precedente non trovato",
+    "Path copied": "Percorso copiato",
+    "Please connect all required integrations before sending a message": "Collega le integrazioni richieste prima di inviare un messaggio",
+    "Preparing download...": "Preparo il download…",
+    "Previous page": "Pagina precedente",
+    "Previous version": "Versione precedente",
+    "Pyodide file browser": "File di Pyodide",
+    "Queued messages": "Messaggi in coda",
+    "Read only": "Sola lettura",
+    "Read-only": "Sola lettura",
+    "Remove file": "Rimuovi il file",
+    "Remove from favorites": "Rimuovi dai preferiti",
+    "Renamed to {{name}}": "Rinominato in {{name}}",
+    "Run tools without asking for approval.": "Usa gli strumenti senza chiedere conferma.",
+    "Save Chat": "Salva la sessione",
+    "Screen Share": "Condivisione schermo",
+    "Scroll to Top": "Torna all’inizio",
+    "Scroll to bottom": "Vai alla fine",
+    "Search Notes": "Cerca nelle note",
+    "Search files and contents": "Cerca nei file e nel contenuto",
+    "Search skills": "Cerca competenze",
+    "Select All": "Seleziona tutto",
+    "Select {{name}}": "Seleziona {{name}}",
+    "Selected models define incompatible Chat Variables.": "I modelli scelti definiscono variabili della sessione incompatibili.",
+    "Send now": "Invia ora",
+    "Show Files": "Mostra i file",
+    "Show Hidden Files": "Mostra i file nascosti",
+    "Start the chat to use this terminal.": "Inizia la sessione per usare questo terminale.",
+    "Stop before each tool call until you allow or deny it.": "Fermati prima di ogni strumento finché non lo consenti o lo neghi.",
+    "Stop camera": "Ferma la fotocamera",
+    "Submit answers": "Invia le risposte",
+    "Suggested prompts": "Messaggi suggeriti",
+    "Switch camera": "Cambia fotocamera",
+    "This folder is empty": "Questa cartella è vuota",
+    "Tool Permissions": "Permessi degli strumenti",
+    "Trial License": "Licenza di prova",
+    "Type your answer": "Scrivi la tua risposta",
+    "Upload Folder": "Carica una cartella",
+    "Upload failed": "Caricamento non riuscito",
+    "Uploading...": "Caricamento…",
+    "Use Web Search?": "Usare la ricerca sul web?",
+    "Wait for the current response to finish before compacting.": "Aspetta la fine della risposta prima di compattare.",
+    "Wait for the current response to finish before forking.": "Aspetta la fine della risposta prima di duplicare.",
+    "Waiting for upload": "In attesa del caricamento",
+    "Waiting for upload...": "In attesa del caricamento…",
+    "You do not have permission to upload web content.": "Non hai il permesso di caricare contenuti dal web.",
+    "Your query will be sent to the configured web search provider.": "La ricerca verrà inviata al servizio di ricerca web configurato.",
+    "model profile": "profilo del modello",
+    "out of": "su",
+    "tasks completed": "attività completate",
+    "{{COUNT}} Available Skills": "{{COUNT}} competenze disponibili"
+  };
+  var exact = {};
+  var patterns = [];
+  Object.keys(IT).forEach(function (key) {
+    if (key.indexOf("{{") < 0) { exact[key] = IT[key]; return; }
+    var names = [];
+    var source = key.split(/\{\{(\w+)\}\}/).map(function (part, index) {
+      if (index % 2) { names.push(part); return "(.+?)"; }
+      return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }).join("");
+    patterns.push({ re: new RegExp("^" + source + "$"), names: names, out: IT[key] });
+  });
+
+  function italian() {
+    try { return /^it/i.test(localStorage.getItem("locale") || document.documentElement.lang || ""); } catch (e) { return false; }
+  }
+
+  function say(value) {
+    if (typeof value !== "string") return null;
+    var trimmed = value.trim();
+    if (!trimmed) return null;
+    var done = exact[trimmed];
+    if (done === undefined) {
+      for (var i = 0; i < patterns.length && done === undefined; i++) {
+        var match = patterns[i].re.exec(trimmed);
+        if (!match) continue;
+        done = patterns[i].out;
+        patterns[i].names.forEach(function (name, at) { done = done.split("{{" + name + "}}").join(match[at + 1]); });
+      }
+    }
+    return done === undefined ? null : value.replace(trimmed, done);
+  }
+
+  var ATTRIBUTES = ["title", "aria-label", "placeholder"];
+  function translate(node) {
+    if (!node) return;
+    if (node.nodeType === 3) {
+      var text = say(node.nodeValue);
+      if (text !== null) node.nodeValue = text;
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    ATTRIBUTES.forEach(function (name) {
+      var value = node.getAttribute(name);
+      var next = value === null ? null : say(value);
+      if (next !== null) node.setAttribute(name, next);
+    });
+    for (var child = node.firstChild; child; child = child.nextSibling) translate(child);
+  }
+
+  function start() {
+    if (!italian() || !document.body) return;
+    translate(document.body);
+    new MutationObserver(function (changes) {
+      changes.forEach(function (change) {
+        if (change.type === "characterData" || change.type === "attributes") translate(change.target);
+        else change.addedNodes.forEach(translate);
+      });
+    }).observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRIBUTES });
+  }
+
+  window.__earendelItalian = { say: say, translate: translate, keys: Object.keys(IT) };
+  if (document.readyState !== "loading") start();
+  else document.addEventListener("DOMContentLoaded", start);
+})();
+
+// Chat header (chat.css makes it solid): a hairline once the messages scroll under it.
+(function () {
+  function update() {
+    var nav = document.querySelector ? document.querySelector("nav.sticky.top-0.z-30") : null;
+    if (!nav) return;
+    var list = document.getElementById("messages-container");
+    nav.classList.toggle("earendel-scrolled", !!list && list.scrollTop > 0);
+  }
+  window.__earendelHeader = update;
+  document.addEventListener("scroll", update, true);
+  setInterval(update, 1000);
+})();
+
 // Status stack above the composer (design docs/design/journal-and-workspace-ui.md §3.3): only while
 // this chat's turn runs, docked in the page flow (never floating), with the goal, the requirements
 // ticked by the host's checks, and the current step. The host computes it all

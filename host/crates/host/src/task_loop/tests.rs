@@ -1210,3 +1210,27 @@ fn test_running_lists_only_this_windows_jobs_of_this_account() {
     let anonymous = native(&host, "GET", "/earendel/running", None, WINDOW_A);
     assert!(anonymous.starts_with("HTTP/1.1 403"), "{anonymous}");
 }
+
+#[test]
+fn the_elapsed_time_counts_from_the_send_not_from_the_route() {
+    // Live test on final5: "Tempo trascorso" restarted at 0:00 once the route was chosen, because the
+    // turn took a fresh clock after routing. The turn now keeps the time the message reached the host.
+    let (host, _calls, _dir) = fixture(|_| ok(200, b"{}"));
+    let sent = monotonic() - 12.0;
+    host.sent_set("routed", sent);
+    let (_, turn) = begin_turn(&host, "routed", "chat", None);
+    assert_eq!(turn.unwrap().get("started_at").as_f64(), Some(sent));
+    assert_eq!(host.sent_take("routed"), None, "taken once");
+    let line = super::handle::status_line(&super::handle::progress_of(&json!({"phase": "attesa", "started_at": sent}), sent + 12.0, None));
+    assert!(line.contains("Tempo trascorso 0:12"), "{line}");
+    // A message that was never routed starts its clock now.
+    let before = monotonic();
+    let (_, plain) = begin_turn(&host, "plain", "chat", None);
+    assert!(plain.unwrap().get("started_at").as_f64().unwrap() >= before);
+    // Bounded memory.
+    for n in 0..100 {
+        host.sent_set(&format!("m{n}"), 1.0);
+    }
+    assert_eq!(host.sent_take("m0"), None);
+    assert_eq!(host.sent_take("m99"), Some(1.0));
+}

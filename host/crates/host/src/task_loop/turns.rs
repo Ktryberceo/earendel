@@ -24,7 +24,9 @@ pub fn begin_turn(host: &Host, message_id: &str, chat_id: &str, headers: Option<
     }
     let empty = Headers::new();
     let headers = headers.unwrap_or(&empty);
-    let turn = Turn::new(begin_data(message_id, chat_id, auth_from(headers), &window_of(headers), monotonic()), true);
+    // A routed message keeps the time it was sent: "Tempo trascorso" counts from the send.
+    let started = host.sent_take(message_id).unwrap_or_else(monotonic);
+    let turn = Turn::new(begin_data(message_id, chat_id, auth_from(headers), &window_of(headers), started), true);
     host.active_set(message_id, turn.clone());
     (true, Some(turn))
 }

@@ -15,6 +15,11 @@ enum EarendelPalette {
     static let accent = dynamic(light: 0x1f5f7a, dark: 0xc7e6f3)
     /// Filled buttons, as the logo: Night on light surfaces, Ice on dark ones.
     static let fill = dynamic(light: 0x081321, dark: 0xc7e6f3)
+    /// The chat page's background (chat.css --earendel-page), for what the window draws around it:
+    /// the strip under the title bar and the web view's own background.
+    static let page = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? rgb(0x171717) : rgb(0xffffff)
+    }
 
     static func rgb(_ value: Int) -> NSColor {
         NSColor(srgbRed: CGFloat((value >> 16) & 0xff) / 255, green: CGFloat((value >> 8) & 0xff) / 255,
