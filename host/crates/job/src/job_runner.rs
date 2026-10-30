@@ -116,6 +116,8 @@ pub struct Spec {
     pub shell: bool,
     /// `bench/run.py --delegate`: Arc may hand focused questions to subagents (off by default).
     pub delegate: bool,
+    /// Builder parts that may work at once (developer_builder.rs; the app takes the engine's slots).
+    pub parallel: usize,
     /// `earendel-migrate` (default: next to this binary).
     pub migrate: Option<PathBuf>,
     /// `EARENDEL_BRIEF_LANGUAGE` is read by the brief itself, from the environment.
@@ -147,6 +149,7 @@ impl Spec {
             acceptance: flag("acceptance"),
             shell: flag("shell"),
             delegate: v.get("delegate").map(py::truthy).unwrap_or(false),
+            parallel: v["parallel"].as_u64().map(|n| n.clamp(1, 4) as usize).unwrap_or(1),
             migrate: v["migrate"].as_str().map(PathBuf::from),
             max_turns: v["max_turns"].as_i64().unwrap_or(crate::developer_tools::MAX_TURNS),
             trace: v["trace"].as_str().map(PathBuf::from),
@@ -1124,6 +1127,7 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
     let (cfg, tools_cfg) = configs(&spec.scripts_dir);
     let review_name = class.review_v2_model();
     let job = Job::new(class.kind.clone(), class.attrs.clone(), cfg.clone(), contract.clone(), s(&spec.model), Value::Null);
+    job.st().tl.parallel = spec.parallel;
     job.st().tl.cfg = tools_cfg;
     out.send(&json!({"event": "log", "text": format!("job class {}, runtime {}, review model {}", class.name, runtime, review_name.clone().unwrap_or_else(|| spec.model.clone()))}));
 
