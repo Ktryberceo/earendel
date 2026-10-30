@@ -57,6 +57,11 @@ pub fn agent_timeout_s() -> f64 {
 /// Text longer than this without a tool call is an answer: stop and let the chat path write it.
 pub const ANSWER_CHARS: usize = 160;
 pub const OUTPUT_TOKENS: u64 = 600;
+/// Reasoning tokens before the first action (the engine closes the reasoning with ROUTER_CLOSE).
+/// Light reasoned to the output cap and was retried without it: 12-15 s to route a CSV (live
+/// final7). Provisional until bench/routing is measured with it (evaluate.py --router-budget).
+pub const ROUTER_THINKING: u64 = 384;
+pub const ROUTER_CLOSE: &str = "Now I call one tool.";
 /// Light is fast enough to reason first and gains most from it (tuning 28→32 of 33);
 /// Heavy's reasoning outruns the output cap and Medium is too slow for it.
 pub const THINK_MODELS: [&str; 1] = ["qwen3.5:9b"];
@@ -331,13 +336,19 @@ pub fn first_action_with(
         }
         other => return other,
     };
-    first_action_once(messages, model, project_mode, left, stream, &json!(false))
+    let mut action = first_action_once(messages, model, project_mode, left, stream, &json!(false))?;
+    if let Value::Object(map) = &mut action {
+        map.insert("think_retried".into(), json!(true));
+    }
+    Ok(action)
 }
 
-/// Whether the router thinks before this turn's first action. A follow-up in a chat without a
-/// project does not: on a long document it was 9.4 s of 17.5 s to the first word (live final6),
-/// and on bench/routing/followups-f1 (Light, 32 x 2) thinking changed the choice only for a
-/// correction of a delivered project, which keeps thinking here.
+/// Whether the router thinks before this turn's first action. A chat with a project always does:
+/// on bench/routing/followups-f1 (Light, 32 x 2) thinking changed the choice only for a correction
+/// of a delivered project. Otherwise it does not on a follow-up (on a long document it was 9.4 s of
+/// 17.5 s to the first word, live final6), nor when every attachment is small text the chat reads
+/// whole: a command that only reads it is never run, and routing a 241-byte CSV took 12-15 s
+/// (live final7).
 pub fn router_thinks(model: &Value, body: &Value, history: Option<&Value>, routes: &Routes) -> Result<bool, Raise> {
     if !think_for(model) {
         return Ok(false);
@@ -348,11 +359,8 @@ pub fn router_thinks(model: &Value, body: &Value, history: Option<&Value>, route
         None => body_messages(body)?,
     };
     let follow_up = earlier.iter().any(|m| get(m, "role").as_str() == Some("assistant"));
-    if !follow_up {
-        return Ok(true);
-    }
     let project = !project_note(body, &current, history, routes)?.is_empty() || !crate::chat_commands::delivered_note(body)?.is_empty();
-    Ok(project)
+    Ok(project || (!follow_up && !whole_text_in_chat(body)))
 }
 
 /// The request body of one attempt (`payload` in `_first_action`).
@@ -370,9 +378,12 @@ pub fn payload(messages: &Value, model: &Value, project_mode: bool, think: &Valu
     all.extend(messages.iter().cloned());
     // Ollama emits a tool call only once it is complete: the cap must leave room
     // for the arguments (200 tokens cut long calls off, bench/routing 2026-10-18).
-    Ok(json!({"model": model, "stream": true, "think": think,
-              "options": {"temperature": 0, "num_predict": OUTPUT_TOKENS},
-              "tools": tools, "messages": all}))
+    let mut options = json!({"temperature": 0, "num_predict": OUTPUT_TOKENS});
+    if think == &json!(true) {
+        options["thinking_budget_tokens"] = json!(ROUTER_THINKING);
+        options["reasoning_budget_message"] = json!(ROUTER_CLOSE);
+    }
+    Ok(json!({"model": model, "stream": true, "think": think, "options": options, "tools": tools, "messages": all}))
 }
 
 fn stream_error(error: StreamError) -> AgentError {

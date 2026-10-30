@@ -64,7 +64,8 @@ fn chat_agent_prompt_and_tools_are_pinned() {
     assert_eq!(dumps(&reply_tool()), "960e92a247784c01f104a3b3c4aa1e812d2591be0de36fd730d15d271ade1574");
     assert_eq!(OUTPUT_TOKENS, 600);
     let body = payload(&json!([{"role": "user", "content": "ciao è"}]), &json!("qwen3.5:9b"), false, &json!(true)).unwrap();
-    assert_eq!(dumps(&body), "c12c372b39e4836a41bdad54b5e2b55e15e635a40d4b717f2eca37d8d546b0ad");
+    // With ROUTER_THINKING = 384 and ROUTER_CLOSE (hash from CPython json.dumps of the same body).
+    assert_eq!(dumps(&body), "d306a6f94386f4e23e2fd9409e963a11a21154963a8a0f8eb42c19d45301ec2c");
     assert_eq!(body["options"]["num_predict"], json!(600));
 }
 
@@ -343,4 +344,59 @@ fn inputs_that_copy_an_attachment_do_not_keep_a_reading_command() {
     typed.insert("inputs".into(), json!([{"name": "numeri.txt", "text": "1\n2"}]));
     read_small_text_in_chat(&mut typed, &body);
     assert_eq!(typed["route"], json!("command"));
+}
+
+/// Live final7 (2026-10-30): routing a 241-byte CSV took 12-15 s, though the chat reads it whole and
+/// a command that only reads it is never run (read_small_text_in_chat). The router's thinking then
+/// decides only between a program, a file made from it and a chat answer: a new chat whose
+/// attachments are all small text routes without it. Larger or non-text files keep thinking.
+#[test]
+fn a_new_chat_on_small_text_files_routes_without_thinking() {
+    let light = json!("qwen3.5:9b");
+    let routes = Routes::new();
+    let csv = "data;negozio;importo\n03/10/2026;Esselunga;87,45\n";
+    let small = json!({"files": [{"type": "file", "id": "f1", "name": "scontrini.csv"}],
+                       "messages": [{"role": "user", "content": "fammi i totali per negozio"}],
+                       TEXT_KEY: {"f1": {"name": "scontrini.csv", "text": csv}}});
+    assert!(!router_thinks(&light, &small, None, &routes).unwrap(), "small text files: no thinking");
+    let mut big = small.clone();
+    big[TEXT_KEY]["f1"]["text"] = json!("1;2\n".repeat(2000));
+    assert!(router_thinks(&light, &big, None, &routes).unwrap(), "a larger file keeps thinking");
+    let pdf = json!({"files": [{"type": "file", "id": "p1", "name": "contratto.pdf"}],
+                     "messages": [{"role": "user", "content": "quanto dura questo contratto?"}]});
+    assert!(router_thinks(&light, &pdf, None, &routes).unwrap(), "a file the chat does not read whole keeps thinking");
+    let mut mixed = small.clone();
+    mixed["files"].as_array_mut().unwrap().push(json!({"type": "file", "id": "p1", "name": "contratto.pdf"}));
+    assert!(router_thinks(&light, &mixed, None, &routes).unwrap(), "one other file keeps thinking");
+    // A chat whose project was delivered keeps thinking, attachments or not (f22).
+    let mut delivered = small.clone();
+    delivered[DELIVERED_KEY] = json!({"files": ["totali.py"]});
+    assert!(router_thinks(&light, &delivered, None, &routes).unwrap());
+}
+
+/// Reasoning cut at the output cap and retried without it cost the whole cap first; the action says
+/// so, and the route keeps it, so a slow routing can be read from the route instead of guessed.
+#[test]
+fn a_retry_without_thinking_is_marked_on_the_action() {
+    let cut = vec![json!({"message": {"thinking": "x"}}), json!({"message": {"content": ""}, "done": true, "done_reason": "length"})];
+    let mut stream = Script::new(vec![cut, call("reply", json!({"kind": "answer"}))]);
+    let action = first_action(&json!([]), &json!("qwen3.5:9b"), false, 90.0, &mut stream).unwrap();
+    assert_eq!(action["think_retried"], json!(true));
+    let mut stream = Script::new(vec![call("reply", json!({"kind": "answer"}))]);
+    let action = first_action(&json!([]), &json!("qwen3.5:9b"), false, 90.0, &mut stream).unwrap();
+    assert!(action.get("think_retried").is_none());
+}
+
+/// Light's reasoning ran to the 600-token output cap before a first action and was then retried
+/// without it (12-15 s to route a CSV, live final7). Thinking gets its own smaller budget, which
+/// leaves room for the tool call's arguments (200 tokens cut long calls off, 2026-10-18).
+#[test]
+fn router_thinking_has_a_budget_that_leaves_room_for_the_call() {
+    let thinking = payload(&json!([]), &json!("qwen3.5:9b"), false, &json!(true)).unwrap();
+    assert_eq!(thinking["options"]["thinking_budget_tokens"], json!(ROUTER_THINKING));
+    assert_eq!(thinking["options"]["reasoning_budget_message"], json!(ROUTER_CLOSE));
+    assert!(ROUTER_THINKING > 0 && ROUTER_THINKING + 200 <= OUTPUT_TOKENS, "{ROUTER_THINKING}");
+    let plain = payload(&json!([]), &json!("qwen3.5:9b"), false, &json!(false)).unwrap();
+    assert!(plain["options"].get("thinking_budget_tokens").is_none());
+    assert!(plain["options"].get("reasoning_budget_message").is_none());
 }
