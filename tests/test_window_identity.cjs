@@ -9,7 +9,9 @@ const functionBody = swift.slice(swift.indexOf('private func startupScript('));
 const source = functionBody.split('let source = """')[1].split('    """')[0]
   .replaceAll('\\(windowSessionID)', '11111111-2222-3333-4444-555555555555')
   .replaceAll('\\(tokenLine)', '')
-  .replaceAll('\\(preferredLocale())', 'it-IT');
+  .replaceAll('\\(preferredLocale())', 'it-IT')
+  // A Swift string literal writes a backslash as \\: the page receives one.
+  .replaceAll('\\\\', '\\');
 function fixture(origin = 'http://127.0.0.1:47321') {
   const requests = [];
   const location = new URL(origin + '/c/owned');
@@ -18,7 +20,9 @@ function fixture(origin = 'http://127.0.0.1:47321') {
   }
   const window = { fetch: async (input, init) => { requests.push(new BrowserRequest(input, init)); return {ok:true}; } };
   vm.runInNewContext(source, {window, location, URL, Request: BrowserRequest, Headers,
-    document: {addEventListener() {}}, Date, localStorage: {getItem: () => 'it-IT', setItem() {}}});
+    document: {addEventListener() {}}, Date, localStorage: {getItem: () => 'it-IT', setItem() {}},
+    // The Stop button's poll (every 2 s) is not what these tests check: timers never fire here.
+    setInterval() { return 0; }, setTimeout() { return 0; }});
   return {window, requests, Request: BrowserRequest};
 }
 
