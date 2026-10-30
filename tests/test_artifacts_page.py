@@ -43,7 +43,9 @@ class ArtifactsWiring(unittest.TestCase):
         self.assertIn('SidebarActionRow(symbol: "square.stack.3d.up", title: "Artefatti", keys: [])', views)
         window = (PACKAGING / 'EarendelWindow.swift').read_text()
         self.assertIn('attachArtifactsPage(root: root, over: view, client: client)', window)
-        self.assertIn('sidebar.onArtifacts', window)
+        # The row goes through WorkspacePages (one page at a time; test_workspace_pages.py drives it).
+        self.assertIn('.artifacts: { [weak self] in self?.artifactsPage?.isHidden = false', window)
+        self.assertIn('sidebar.onArtifacts = ', (PACKAGING / 'WorkspacePages.swift').read_text())
         page = (PACKAGING / 'ArtifactsPage.swift').read_text()
         # Data from the host only; the preview of a web page never runs it.
         self.assertIn('"/earendel/artifacts"', page)

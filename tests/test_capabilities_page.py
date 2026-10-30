@@ -42,7 +42,8 @@ class CapabilitiesWiring(unittest.TestCase):
         views = (PACKAGING / 'WorkspaceViews.swift').read_text()
         self.assertIn('SidebarActionRow(symbol: "square.grid.2x2", title: "Capacità", keys: [])', views)
         window = (PACKAGING / 'EarendelWindow.swift').read_text()
-        self.assertIn('sidebar.onCapabilities', window)
+        self.assertIn('.capabilities: { [weak self] in if let self, let chat = self.webView { self.capabilities.show(over: chat) } }', window)
+        self.assertIn('sidebar.onCapabilities = ', (PACKAGING / 'WorkspacePages.swift').read_text())
         # Opening any conversation leaves the page.
         self.assertRegex(window, r'private func navigate\(to path: String\) \{\n\s+capabilities\.hide\(\)')
         page = (PACKAGING / 'CapabilitiesPage.swift').read_text()

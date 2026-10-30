@@ -250,6 +250,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private let sidebar = SessionsSidebarView(frame: .zero)
     private let statusBar = StatusBarView(frame: .zero)
     private let capabilities = CapabilitiesPresenter()
+    /// Artefatti, Capacità and Routine take the chat's place one at a time (WorkspacePages.swift).
+    private let pages = WorkspacePages()
     private let rightColumn = RightColumnView(frame: .zero)
     private var artifactsPage: ArtifactsPageView?
     private var workspaceLayout: WorkspaceLayout?
@@ -1261,11 +1263,16 @@ extension ChatWindow: NSMenuItemValidation {
     fileprivate func startWorkspace(_ view: WKWebView) {
         sidebar.onOpen = { [weak self] chat in self?.navigate(to: "/c/" + chat) }
         sidebar.onNew = { [weak self] in self?.navigate(to: "/") }
-        sidebar.onAgents = { [weak self] in self.map { $0.agentsPanel.show(token: $0.client.token) } }
-        sidebar.onArtifacts = { [weak self] in self?.artifactsPage?.isHidden = false; self?.artifactsPage?.reload() }
         artifactsPage?.onOpenChat = { [weak self] chat in self?.navigate(to: "/c/" + chat) }
         capabilities.token = { [weak self] in self?.client.token ?? "" }
-        sidebar.onCapabilities = { [weak self] in if let self, let chat = self.webView { self.capabilities.show(over: chat) } }
+        pages.register(.artifacts) { [weak self] in self?.artifactsPage }
+        pages.register(.capabilities) { [weak self] in self?.capabilities.view }
+        pages.register(.routines) { [weak self] in self?.routines.view }
+        pages.connect(sidebar, show: [
+            .artifacts: { [weak self] in self?.artifactsPage?.isHidden = false; self?.artifactsPage?.reload() },
+            .capabilities: { [weak self] in if let self, let chat = self.webView { self.capabilities.show(over: chat) } },
+            .routines: { [weak self] in self?.showRoutines() },
+        ], agents: { [weak self] in self.map { $0.agentsPanel.show(token: $0.client.token) } })
         sidebar.onPin = { [weak self] chat in
             self?.client.request("POST", "/api/v1/chats/\(chat)/pin") { _, _ in self?.refreshSessions() }
         }
@@ -1433,8 +1440,7 @@ extension ChatWindow: NSMenuItemValidation {
     /// Client-side navigation: Open WebUI's router takes a click on a same-origin link.
     private func navigate(to path: String) {
         capabilities.hide()
-        artifactsPage?.isHidden = true
-        routines.view.isHidden = true
+        pages.reveal(nil)
         let source = "(function(p){var a=document.createElement('a');a.href=p;a.style.display='none';" +
             "(document.querySelector('body > div')||document.body).appendChild(a);a.click();a.remove();})('\(path)')"
         webView?.evaluateJavaScript(source)
@@ -1862,7 +1868,6 @@ extension ChatWindow {
     fileprivate func startRoutines(token: String) {
         routines.client.token = token
         routines.loadProjects = { done in loadRoutineProjects(token: token, done: done) }
-        sidebar.onRoutines = { [weak self] in self?.showRoutines() }
         routineRunner.makeWebView = { [weak self] in self?.makeRoutineWebView(token: token) }
         routineRunner.onStarted = { [weak self] in
             self?.refreshSessions()
@@ -1875,15 +1880,7 @@ extension ChatWindow {
     fileprivate func showRoutines() {
         guard let chat = webView else { return }
         let page = routines.view
-        if page.superview == nil {
-            root.addSubview(page)
-            NSLayoutConstraint.activate([
-                page.topAnchor.constraint(equalTo: root.topAnchor),
-                page.bottomAnchor.constraint(equalTo: chat.bottomAnchor),
-                page.leadingAnchor.constraint(equalTo: chat.leadingAnchor),
-                page.trailingAnchor.constraint(equalTo: chat.trailingAnchor),
-            ])
-        }
+        attachRoutinesPage(page, root: root, over: chat)
         page.isHidden = false
         routines.reload()
     }
