@@ -9,13 +9,16 @@
 //! - `GET /earendel/artifacts/{id}/content` → the file's bytes, for the page's preview
 //! - `POST /earendel/artifacts/{id}/desktop` → a copy on the Desktop, never over another file
 //!
-//! All need the local account's bearer token, as `/earendel/sessions` does. The Python host has
-//! none of these routes: the app shows the page as unavailable when they answer 404.
+//! Only the native app reaches them (`capabilities::refusal`): a local Host, no browser Origin or
+//! Sec-Fetch-Site, and a Bearer login; a cookie is never accepted. Project files are model-written:
+//! served on the chat's origin with the chat's cookie, a page's scripts would run as the signed-in
+//! person, so a content reply is also a sandboxed download (CSP sandbox, nosniff, attachment).
+//! The Python host has none of these routes: the app shows the page as unavailable on 404.
 
-use super::http::{reply, reply_json};
+use super::http::reply_json;
 use super::services::{projects_dir, Writer};
 use super::state::Host;
-use super::view::{self, auth_from, dumps, Headers};
+use super::view::{self, dumps, Headers};
 use super::{Fail, Res};
 use earendel_core::py::get;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
@@ -457,6 +460,19 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
     tokio::task::spawn_blocking(f).await.map_err(|e| Fail::new("RuntimeError", e.to_string()))
 }
 
+/// A content reply: never a page of the chat's origin, even if a browser is sent to it.
+fn download(body: &[u8], content_type: &str) -> Vec<u8> {
+    let mut out = format!(
+        "HTTP/1.1 200\r\nContent-Type: {content_type}\r\nContent-Security-Policy: sandbox; default-src 'none'\r\n\
+         X-Content-Type-Options: nosniff\r\nContent-Disposition: attachment\r\nCache-Control: no-store\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    )
+    .into_bytes();
+    out.extend_from_slice(body);
+    out
+}
+
 pub async fn handle(host: &Arc<Host>, method: &str, route: &str, headers: &Headers, writer: &Writer) -> Res<()> {
     let desktop = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Desktop");
     handle_in(host, &projects_dir(), &desktop, method, route, headers, writer).await
@@ -464,7 +480,18 @@ pub async fn handle(host: &Arc<Host>, method: &str, route: &str, headers: &Heade
 
 /// `handle` with the Projects and Desktop folders given (tests pass scratch ones).
 pub async fn handle_in(host: &Arc<Host>, projects: &Path, desktop: &Path, method: &str, route: &str, headers: &Headers, writer: &Writer) -> Res<()> {
-    let auth = auth_from(headers);
+    let header = |name: &str| headers.get(name).and_then(Value::as_str).unwrap_or("").to_string();
+    let caller = crate::web_search::Caller {
+        host: header("host"),
+        origin: header("origin"),
+        fetch_site: header("sec-fetch-site"),
+        authorization: header("authorization"),
+    };
+    if let Some(reason) = crate::capabilities::refusal(&caller) {
+        return writer.write(&reply_json(403, &text(&json!({"reason": reason})))).await;
+    }
+    // The Bearer login alone: the chat's cookie never signs a request here.
+    let auth: Headers = [("authorization".to_string(), json!(caller.authorization))].into_iter().collect();
     let Some(account) = super::workspace::account(host, &auth, projects).await? else {
         return writer.write(&reply_json(403, &text(&json!({"reason": "authentication_required"})))).await;
     };
@@ -488,7 +515,7 @@ pub async fn handle_in(host: &Arc<Host>, projects: &Path, desktop: &Path, method
     let id = id.to_string();
     if method == "GET" && action == "content" {
         return writer.write(&match blocking(move || content(&account, &id)).await? {
-            Ok((bytes, kind)) => reply(200, &bytes, kind),
+            Ok((bytes, kind)) => download(&bytes, kind),
             Err(reason) => answer(if reason == "not_found" { 404 } else { 415 }, json!({"reason": reason})),
         })
         .await;
