@@ -5,6 +5,21 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-10-30 — 256K everywhere was undone at every start by one stale default.** In the native chat
+  `chat_context` wrote the models' `num_ctx` on its SQLite path from `CHAT_NUM_CTX`, whose default was
+  still 32768, while pin-chat-models had set 262144: each app start put 32768 back. A different
+  `num_ctx` makes the engine load Heavy again (entry of 2026-10-29 below), and a reload also loses the
+  slot's prefix cache (entry above), so the cost shows as slow first words, not as an error. Fix: every
+  default and fallback is `MINIMUM_NUM_CTX` (262144), in Python and Rust together, pinned by tests; the
+  plan/review byte budget is derived from the window (`CONTEXT_BYTES = 262144 - 4096 - 1024`). Suites
+  whose fixtures exercise overflow keep a 27648 mechanics budget, patched per module, and
+  `tests/test_context_budget_256k.py` pins the production value. Lesson: when a limit is raised, grep
+  every default, fallback and accepted-value list for the old number, not only the main constant.
+- **2026-10-30 — The default runtime needs neither Docker nor the Ollama app.** Checked in the
+  final4 bundle (c98d9d7e): no binary names Ollama.app; Docker appears only on the
+  `EARENDEL_CHAT=docker` paths; the Ollama engine only if `model-engine.json` selects it, and setup
+  never installs either. Default path: native chat plus the embedded llama.cpp engine.
+
 - **2026-10-30 — A second question in a chat with a long document started over.** Three links, all
   read in code (Open WebUI 0.11.4, llama.cpp b11960, the Heavy GGUF's own template):
   (a) the frontend sends the chat's files again (`Chat.svelte` `sendMessageSocket`), the full text

@@ -247,6 +247,15 @@
 
 ### Fixes found while merging 0.3.1
 
+- The native chat keeps every model at 262144 tokens. Each start used to write 32768 back into the
+  chat's models (the SQLite path wrote the profile's old default), undoing what pin-chat-models had set.
+- 256K is the minimum for every service, fallbacks included: structured calls, the review, vision,
+  the resident model, the setup profile (`EARENDEL_NUM_CTX=262144`), in both hosts.
+- The plan and review prompt budget follows the 262144 context (257,024 bytes instead of 27,648): a
+  project more than three times the old budget reaches the reviewer whole.
+- The engine, the host, its chat and the resident-model monitor stop with the app (about 10 s after
+  Quit). Heavy is the chat default whenever it is listed.
+
 - The turn counter shows past round 12 and names its real limit ("tentativo 13 di 80"): progress
   metadata capped round and limit at 12 in both hosts.
 - The Rust host delivers again after the in-chat progress change: its live view did not answer the

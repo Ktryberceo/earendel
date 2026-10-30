@@ -3,6 +3,15 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-30 — 0.3.1 su main: 256K ovunque, build final4 (Claude, sessione laterale)
+
+- `ai/031-integration` fino a c98d9d7e, poi su `main` con fast-forward (approvato da Giuseppe prima della prova dal vivo).
+- Bug trovato: a ogni avvio la chat nativa riscriveva 32768 nei modelli (percorso SQLite); ora 262144, Python e Rust allineati.
+- 256K minimo per ogni servizio, fallback compresi; budget di piano e revisione 257.024 byte (prima 27.648), test `test_context_budget_256k`.
+- Motore, host, chat e monitor del modello residente si fermano con l'app (~10 s dopo Esci); Heavy predefinito in chat.
+- Test mirati verdi sui file cambiati; build firmata `output/dist-031-final4` (non notarizzata), nessun riferimento a Ollama.app, Docker solo con `EARENDEL_CHAT=docker`.
+- Prossimo: prova dal vivo delle 10 richieste su final4, **ancora da fare**.
+
 ## 2026-10-30 — Integrazione 0.3.1 in un'unica build (Claude, sessione laterale)
 
 - `ai/031-integration` (764b0dda): motore integrato fino a 076f2a52, notifica e Mac sveglio con le correzioni di sicurezza (b53cfb8d), journal J1, finestra di lavoro, documenti, diagnostica, ricette, check_web, toolchain offline, subagenti in Rust (4e70442e), schermata di avvio, contesto della chat (f79c7a13), runtime offline (df326e83), correzioni rc1 (5a1ebcc1).

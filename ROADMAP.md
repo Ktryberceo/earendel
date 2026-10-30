@@ -102,6 +102,12 @@ off by default: subagents (`developer_subagent`) and the Docker backend. Next: t
 after review (rust/progress-inline, rust/diff-timeouts, acceptance checks, cwd independence), then
 the disk and order of Fase 3 in [docs/PIANO-2026-10-27.md](docs/PIANO-2026-10-27.md).
 
+**0.3.1 on `main` 2026-10-30** (`ai/031-integration` c98d9d7e, fast-forward approved by the founder):
+every finished 0.3.1 branch, native chat and embedded engine by default (no Docker, no Ollama app),
+256K context for every service, plan/review budget 257,024 bytes. Signed build
+`output/dist-031-final4` (not notarized). **Next, still pending:** the live test of the 10 unseen
+requests in the native app on final4; then notarize and write the release notes.
+
 Research update 2026-10-29: [deep Hermes review](docs/research/hermes-agent/deep-review-2026-10-29.md)
 adds controlled crash/DB/tool-loop/context probes and a separate Python/Rust gap analysis, with
 [reusable evidence](docs/research/hermes-agent/deep-2026-10-29/README.md). Research only: no product,
