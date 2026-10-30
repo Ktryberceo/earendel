@@ -25,7 +25,61 @@ IN_FLIGHT = {}
 WRITE_GUARD = threading.Lock()
 
 
+SEARCH_LINES = 60
+# Open WebUI's own reader of the chat's files (it checks the person may read each one); tests replace it.
+ACCESSIBLE_FILES = None
+
+
+def search_text(content, text, also=None, ignore_case=True, limit=SEARCH_LINES):
+    """Exact occurrences of `text` in `content`, line by line; with `also`, only lines containing it too."""
+    fold = (lambda value: value.casefold()) if ignore_case else (lambda value: value)
+    needle, extra = fold(text), fold(also) if also else None
+    occurrences, lines = 0, []
+    found = 0
+    for number, line in enumerate(content.split('\n'), 1):
+        folded = fold(line)
+        if needle not in folded or (extra and extra not in folded):
+            continue
+        found += 1
+        occurrences += folded.count(needle)
+        if len(lines) < limit:
+            lines.append({'line': number, 'text': line[:400]})
+    return {'text': text, 'also': also, 'occurrences': occurrences, 'lines_found': found,
+            'lines': lines, 'truncated': found > len(lines)}
+
+
 class Tools:
+    async def search_document(
+        self,
+        text: str,
+        also: str | None = None,
+        ignore_case: bool = True,
+        __files__=None,
+        __user__=None,
+    ) -> str:
+        """
+        Cerca un testo esatto nei documenti allegati alla chat e conta le occorrenze, con le righe trovate. Usalo sempre per contare, elencare tutte le volte che compare qualcosa o sommare dati di un documento allegato: rispondi dal risultato, non contare a occhio.
+        :param text: Il testo da cercare, per esempio il nome di una ditta o di una persona
+        :param also: Facoltativo: un secondo testo che deve stare sulla stessa riga, per esempio un anno come 2016
+        :param ignore_case: Se ignorare maiuscole e minuscole (di solito sì)
+        """
+        if not isinstance(text, str) or not text.strip():
+            return json.dumps({'error': 'Serve il testo da cercare.'})
+        accessible = ACCESSIBLE_FILES
+        if accessible is None:
+            from open_webui.tools.builtin import _get_accessible_chat_files as accessible
+        files = await accessible(__files__, __user__)
+        results = []
+        for item, file in files:
+            content = (file.data or {}).get('content') or ''
+            if content:
+                found = await asyncio.to_thread(search_text, content, text, also, ignore_case)
+                results.append({'name': item.get('name') or file.filename, **found})
+        if not results:
+            return json.dumps({'error': 'Nessun documento allegato da leggere in questa chat.'}, ensure_ascii=False)
+        return json.dumps({'files': results, 'occurrences': sum(r['occurrences'] for r in results),
+                           'lines_found': sum(r['lines_found'] for r in results)}, ensure_ascii=False)
+
     async def write_file(
         self,
         path: str | None = None,
