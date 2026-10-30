@@ -74,6 +74,9 @@ const working = {active: true, goal: 'Sommo le spese del CSV.', step: 'Scrivere 
     assert.ok(shown.includes(words), words);
   }
   assert.ok(!shown.includes('Verifiche'), 'Simple mode: no detail line');
+  const agents = find(box, n => n.className === 'agents');
+  assert.ok(agents && agents.textContent === 'Agenti', 'the stack links the Agenti panel while a job runs');
+  assert.equal(agents.href, '/earendel/open-agents', 'the window opens the native panel for this path');
   const items = [];
   (function walk(n) { if (n.tagName === 'LI') items.push(n); n.children.forEach(walk); })(box);
   assert.deepEqual(items.map(i => i.attributes['aria-label']),

@@ -190,6 +190,8 @@ pub struct State {
     pub journal: Option<std::sync::Arc<crate::journal::Journal>>,
     /// What `job_start` will record, until the job runs and opens its journal.
     pub journal_fields: Option<Value>,
+    /// The live tree the Agenti panel draws (agent_board.rs).
+    pub board: std::sync::Arc<crate::agent_board::Board>,
 }
 
 pub struct Job {
@@ -274,6 +276,11 @@ impl Job {
         self.st().journal.clone()
     }
 
+    /// The job's live tree for the Agenti panel (agent_board.rs).
+    pub fn board(&self) -> std::sync::Arc<crate::agent_board::Board> {
+        self.st().board.clone()
+    }
+
     pub fn history(&self) -> Vec<Value> {
         self.st().history.clone()
     }
@@ -316,6 +323,7 @@ impl Job {
             review_v2_refused: None,
             journal: None,
             journal_fields: None,
+            board: std::sync::Arc::default(),
         };
         Job { kind, attrs: Mutex::new(attrs), cfg: Mutex::new(cfg), state: Mutex::new(state) }
     }

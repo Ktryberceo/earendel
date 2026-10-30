@@ -264,6 +264,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     private let verificationWindow = VerificationWindow()
     private let developerWindow = DeveloperWindow()
+    private let agentsPanel = AgentsPanel()
     let arcActivity = ArcActivityWatcher()
 
     @objc func openProjects(_ sender: Any?) {
@@ -756,6 +757,12 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             decisionHandler(.cancel, preferences)
             return
         }
+        // The status stack's "Agenti" link (loader.js) opens the native panel.
+        if webView === self.webView, url?.host == "127.0.0.1", url?.port == 47321, url?.path == "/earendel/open-agents" {
+            agentsPanel.show(token: client.token)
+            decisionHandler(.cancel, preferences)
+            return
+        }
         if webView === fileWebView {
             let decision = chatNavigationDecision(
                 scheme: url?.scheme,
@@ -1245,6 +1252,7 @@ extension ChatWindow: NSMenuItemValidation {
     fileprivate func startWorkspace(_ view: WKWebView) {
         sidebar.onOpen = { [weak self] chat in self?.navigate(to: "/c/" + chat) }
         sidebar.onNew = { [weak self] in self?.navigate(to: "/") }
+        sidebar.onAgents = { [weak self] in self.map { $0.agentsPanel.show(token: $0.client.token) } }
         sidebar.onPin = { [weak self] chat in
             self?.client.request("POST", "/api/v1/chats/\(chat)/pin") { _, _ in self?.refreshSessions() }
         }

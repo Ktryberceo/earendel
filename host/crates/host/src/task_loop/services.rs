@@ -88,6 +88,11 @@ pub trait DeveloperRuntime: Send + Sync {
         let _ = turn;
         None
     }
+    /// The running job's live tree for the Agenti panel (`workspace` agents routes).
+    fn board(&self, turn: &TurnRef) -> Option<Arc<earendel_job::agent_board::Board>> {
+        let _ = turn;
+        None
+    }
 }
 
 /// `portable_verification.Runner` as task_loop calls it (`verification_runner()`).

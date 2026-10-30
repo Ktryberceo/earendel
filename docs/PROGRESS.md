@@ -3,6 +3,13 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-30 — Pannello Agenti (Claude, sessione laterale, ai/agents-panel)
+
+- Host Rust: board per job (`agent_board.rs`), `GET /earendel/agents`, `POST /earendel/agents/{id}/stop`; lo stop di un subagente lascia lavorare Arc, che legge "fermato dalla persona".
+- App: pannello "Agenti" (`AgentsPanel.swift`) dalla barra laterale e dallo status stack; render chiaro/scuro di vuoto, due subagenti al lavoro, uno fermato.
+- Test mirati verdi: crate job 152 (stop durante la chiamata al modello finto, stop in coda), route host, AgentsPanelCheck, sidebar, stack. Nessun modello, nessuna build dell'app.
+- Prossimo: prova dal vivo con `delegate` acceso (subagenti spenti di default) su final6.
+
 ## 2026-10-30 — 0.3.1 su main: 256K ovunque, build final4 (Claude, sessione laterale)
 
 - `ai/031-integration` fino a c98d9d7e, poi su `main` con fast-forward (approvato da Giuseppe prima della prova dal vivo).

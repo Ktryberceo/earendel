@@ -126,6 +126,9 @@ pub async fn delegate(job: &Job, h: &Host<'_>, arguments: &Value, turn: i64) -> 
     if delegations > DELEGATIONS_PER_JOB {
         return Ok(refusal("delegation_limit", vec![("limit", json!(DELEGATIONS_PER_JOB))]));
     }
+    // The Agenti panel lists the subagent from here (agent_board.rs); the person may stop it.
+    let model = py::str_of(&job.st().model);
+    let agent = job.board().open(&kind, &task, &model);
     job.live(h, "step", &format!("Delego ({kind}): {}", text::head(&task, 120)));
     let before = if kind == "experiment" {
         let mut files = Vec::new();
@@ -138,8 +141,12 @@ pub async fn delegate(job: &Job, h: &Host<'_>, arguments: &Value, turn: i64) -> 
     } else {
         None
     };
-    let mut run = Subagent { job, h, task, kind: kind.clone(), parent_turn: turn, turns: 0 };
+    let mut run = Subagent { job, h, task, kind: kind.clone(), parent_turn: turn, turns: 0, agent: agent.clone() };
     let outcome = run.work().await;
+    match &outcome {
+        Ok(value) => agent.close(Ok(value)),
+        Err(error) => agent.close(Err(error.message())),
+    }
     // finally: the sources are restored even when the subagent raised.
     let restored = match &before {
         Some(before) => Some(restore(job, h, before)),
@@ -255,6 +262,13 @@ struct Subagent<'a> {
     kind: String,
     parent_turn: i64,
     turns: i64,
+    agent: crate::agent_board::Agent,
+}
+
+/// What Arc receives when the person stopped the subagent from the Agenti panel.
+fn stopped(job: &Job, h: &Host<'_>) -> Value {
+    job.live(h, "step", "  aiuto fermato dalla persona");
+    refusal(crate::agent_board::STOPPED_REASON, vec![("detail", s(crate::agent_board::STOPPED_DETAIL))])
 }
 
 impl Subagent<'_> {
@@ -313,6 +327,9 @@ impl Subagent<'_> {
         let started = monotonic();
         let mut budget: Option<&str> = None;
         loop {
+            if self.agent.stop_asked() {
+                return Ok(stopped(job, h));
+            }
             if budget.is_none() {
                 if self.turns >= MAX_TURNS {
                     budget = Some("turns");
@@ -335,7 +352,14 @@ impl Subagent<'_> {
             let tools = if forced { json!([report().clone()]) } else { self.tools() };
             let generator = SubagentGenerator { job, h, tools, think };
             self.turns += 1;
-            let reply = match job.generation(h, &generator, Value::Array(messages.clone())).await.and_then(py::unpack2) {
+            self.agent.working();
+            // A stop from the panel drops the model call at once.
+            let generated = tokio::select! {
+                biased;
+                _ = self.agent.stopped() => return Ok(stopped(job, h)),
+                generated = job.generation(h, &generator, Value::Array(messages.clone())) => generated,
+            };
+            let reply = match generated.and_then(py::unpack2) {
                 Ok((reply, _)) => reply,
                 Err(error) if error.is("TimeoutError") => {
                     if error.message() == "developer_deadline" {
@@ -389,6 +413,9 @@ impl Subagent<'_> {
             }
             messages.push(assistant);
             for (index, item) in calls.iter().enumerate() {
+                if self.agent.stop_asked() {
+                    return Ok(stopped(job, h));
+                }
                 // (item.get('function') or {}).get('name', '')
                 let function = get(item, "function");
                 let tool_name = if py::truthy(function) && py::has(function, "name") { function["name"].clone() } else { s("") };

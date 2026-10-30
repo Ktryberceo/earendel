@@ -109,7 +109,7 @@ class SetupScreenWiring(unittest.TestCase):
         self.assertEqual(offenders, [], 'make windows with WindowChrome.window or WindowChrome.panel')
         made_here = [path.name for path in PACKAGING.glob('*.swift') if 'WindowChrome.window(' in path.read_text()
                      or 'WindowChrome.panel(' in path.read_text()]
-        self.assertEqual(sorted(made_here), ['DeveloperWindow.swift', 'EarendelWindow.swift', 'SetupPreview.swift',
+        self.assertEqual(sorted(made_here), ['AgentsPanel.swift', 'DeveloperWindow.swift', 'EarendelWindow.swift', 'SetupPreview.swift',
                                              'VerificationWindow.swift'])
 
     def test_earendel_colours_replace_the_system_blue(self):

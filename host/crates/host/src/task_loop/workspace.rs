@@ -11,6 +11,11 @@
 //! - `GET /earendel/sessions/{chat_id}/stack` → [`stack_payload`] while that chat works, else
 //!   `{"active": false}`
 //!
+//! - `GET /earendel/agents` → [`agents_payload`]: the account's running job and its subagents,
+//!   and the session's finished ones (`earendel_job::agent_board`)
+//! - `POST /earendel/agents/{id}/stop` → stops one subagent (Arc goes on) or, for a job's own
+//!   id, the job as the chat's Stop does
+//!
 //! All need the local account's bearer token, as `/earendel/projects*` do. The Python host
 //! (rollback) has none of these routes: the app hides the panels' data when they answer 404.
 
@@ -30,6 +35,7 @@ pub const SESSIONS: &str = "/earendel/sessions";
 /// `POST`: pause or resume the embedded engine's background model downloads.
 pub const DOWNLOADS_PAUSE: &str = "/earendel/downloads/pause";
 pub const DOWNLOADS_RESUME: &str = "/earendel/downloads/resume";
+pub const AGENTS: &str = "/earendel/agents";
 
 /// Receipts read per listing, newest first (an account had 58 after a month of daily use).
 const RECEIPTS_READ: usize = 400;
@@ -38,6 +44,7 @@ const SEEN_FILE: &str = ".earendel-sessions.json";
 
 pub fn is_workspace_route(route: &str) -> bool {
     route == STATUS || route == SESSIONS || route.starts_with("/earendel/sessions/") || route == DOWNLOADS_PAUSE || route == DOWNLOADS_RESUME
+        || route == AGENTS || route.starts_with("/earendel/agents/")
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -380,6 +387,29 @@ pub fn stack_payload(job: Option<&Value>, live: &Value) -> Value {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Agenti panel
+
+/// The trees the panel draws, newest job first: each row with the model's name a person reads.
+pub fn agents_payload(trees: Vec<Value>) -> Value {
+    let named = |row: &mut Value| {
+        let model = row["model"].as_str().unwrap_or("").to_string();
+        row["model_text"] = json!(model_role(&model).0);
+    };
+    let trees: Vec<Value> = trees
+        .into_iter()
+        .map(|mut tree| {
+            named(&mut tree);
+            if let Some(rows) = tree["agents"].as_array_mut() {
+                rows.iter_mut().for_each(named);
+            }
+            tree
+        })
+        .collect();
+    let active = trees.iter().any(|t| t["status"] == json!("working"));
+    json!({"active": active, "jobs": trees, "empty_text": "Nessun agente al lavoro"})
+}
+
+// ---------------------------------------------------------------------------------------------
 // Routes
 
 fn text(value: &Value) -> String {
@@ -467,6 +497,9 @@ pub async fn handle_in(host: &Arc<Host>, projects: &Path, method: &str, route: &
         let heavy = if downloads.is_some() { json!({}) } else { heavy };
         return writer.write(&reply(200, with_downloads(status_payload(resident.as_deref(), &heavy, &turns), downloads.as_ref()))).await;
     }
+    if route == AGENTS || route.starts_with("/earendel/agents/") {
+        return agents_route(host, &account, &auth, method, route, writer).await;
+    }
     if method == "POST" && (route == DOWNLOADS_PAUSE || route == DOWNLOADS_RESUME) {
         let h = host.clone();
         let pause = route == DOWNLOADS_PAUSE;
@@ -514,6 +547,54 @@ pub async fn handle_in(host: &Arc<Host>, projects: &Path, method: &str, route: &
         return writer.write(&reply(200, stack_payload(job.as_ref(), &live))).await;
     }
     writer.write(&reply(404, json!({}))).await
+}
+
+/// The account's boards; a running one names its chat and, once briefed, its goal.
+async fn agents_route(host: &Arc<Host>, account: &Path, auth: &Headers, method: &str, route: &str, writer: &Writer) -> Res<()> {
+    use earendel_job::agent_board::{boards_under, Stop};
+    let reply = |code: i64, value: Value| reply_json(code, &text(&value));
+    let boards = boards_under(account);
+    let turn_of = |board: &Arc<earendel_job::agent_board::Board>| {
+        host.active_values().into_iter().find(|t| host.services.runtime.board(t).is_some_and(|b| Arc::ptr_eq(&b, board)))
+    };
+    if method == "GET" && route == AGENTS {
+        let now = earendel_job::jobs_host::monotonic();
+        let trees = boards
+            .iter()
+            .map(|board| {
+                let mut tree = board.snapshot(now);
+                if let Some(turn) = turn_of(board) {
+                    tree["chat_id"] = get(&lock(&turn.data), "chat_id").clone();
+                    let view = host.services.runtime.job_view(&turn).unwrap_or(Value::Null);
+                    let brief = get(&view, "brief");
+                    let goal = [get(brief, "summary"), get(brief, "goal")].into_iter().find_map(|v| v.as_str().filter(|s| !s.trim().is_empty())).map(str::to_string);
+                    if let Some(goal) = goal {
+                        tree["goal"] = json!(goal);
+                    }
+                }
+                tree
+            })
+            .collect();
+        return writer.write(&reply(200, agents_payload(trees))).await;
+    }
+    let id = route.strip_prefix("/earendel/agents/").and_then(|r| r.strip_suffix("/stop")).unwrap_or("");
+    if method != "POST" || !chat_id_ok(id) {
+        return writer.write(&reply(404, json!({}))).await;
+    }
+    if let Some(board) = boards.iter().find(|b| b.has_agent(id)) {
+        return writer.write(&match board.stop(id) {
+            Stop::Asked => reply(200, json!({"stopped": true})),
+            _ => reply(409, json!({"reason": "already_ended"})),
+        })
+        .await;
+    }
+    let Some(board) = boards.iter().find(|b| b.job_id() == id) else { return writer.write(&reply(404, json!({}))).await };
+    // The whole job: only the account whose turn it is, through the chat Stop's own path.
+    let caller = auth.get("authorization").filter(|v| truthy(v)).cloned();
+    let turn = turn_of(board).filter(|t| caller.is_some() && get(get(&lock(&t.data), "auth"), "authorization") == caller.as_ref().unwrap());
+    let Some(turn) = turn.filter(|_| board.running()) else { return writer.write(&reply(409, json!({"reason": "not_running"}))).await };
+    let stopped = host.services.runtime.stop_owned(host, &turn).await?;
+    writer.write(&reply(if stopped { 200 } else { 502 }, json!({"stopped": stopped}))).await
 }
 
 #[cfg(test)]
@@ -740,6 +821,63 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The Agenti panel: only the signed-in account's jobs, a stop per subagent, and the words
+    /// the app draws (no subagent model, no real job: boards as the native host registers them).
+    #[test]
+    fn the_agents_routes_list_the_accounts_trees_and_stop_one_subagent() {
+        use super::super::testing::{host_with, ok, quiet_services, scratch};
+        use earendel_job::agent_board::{remember, Board, Status};
+        let dir = scratch("agents-routes");
+        let (host, _calls) = host_with(&dir, quiet_services(), Box::new(|call| match call.path.as_str() {
+            "/api/v1/auths/" => ok(200, br#"{"id": "user-1"}"#),
+            _ => ok(404, b"{}"),
+        }));
+        let projects = dir.join("Projects");
+        let account = projects.join(&pycompat::text::sha256_hex(b"user-1")[..24]);
+        let other = projects.join(&pycompat::text::sha256_hex(b"user-2")[..24]);
+        let mine = Arc::new(Board::default());
+        mine.begin(Some(&account.join("progetto-1")), None, None, "qwen3.6:35b-coding", "Somma le spese del CSV");
+        let done = mine.open("explore", "Trova dove si legge il CSV", "qwen3.6:35b-coding");
+        done.working();
+        done.close(Ok(&json!({"ok": true, "result": "In main.py, riga 3."})));
+        let busy = mine.open("diagnose", "Perché il test fallisce?", "qwen3.6:35b-coding");
+        busy.working();
+        let theirs = Arc::new(Board::default());
+        theirs.begin(Some(&other.join("progetto-9")), None, None, "qwen3.5:9b", "Altro account");
+        let foreign = theirs.open("explore", "Non mio", "qwen3.5:9b");
+        remember(&mine);
+        remember(&theirs);
+
+        let (code, body) = ask(&host, &projects, "GET", AGENTS);
+        assert_eq!(code, 200);
+        assert_eq!(body["jobs"].as_array().unwrap().len(), 1, "another account's job is not listed");
+        let job = &body["jobs"][0];
+        assert_eq!((job["role_text"].clone(), job["model_text"].clone(), job["status"].clone()), (json!("Arc"), json!("Heavy"), json!("working")));
+        let rows: Vec<(&str, &str, &str)> = job["agents"].as_array().unwrap().iter()
+            .map(|r| (r["role_text"].as_str().unwrap(), r["status"].as_str().unwrap(), r["status_text"].as_str().unwrap())).collect();
+        assert_eq!(rows, [("Esplorazione", "done", "Fatto"), ("Diagnosi", "working", "Al lavoro")]);
+        assert_eq!(job["agents"][0]["summary"], "In main.py, riga 3.");
+        assert_eq!(body["active"], json!(true));
+        assert_eq!(body["empty_text"], json!("Nessun agente al lavoro"));
+
+        let stop = |id: &str| ask(&host, &projects, "POST", &format!("{AGENTS}/{id}/stop"));
+        assert_eq!(stop(&busy.id), (200, json!({"stopped": true})));
+        assert!(busy.stop_asked() && !foreign.stop_asked());
+        assert_eq!(stop(&busy.id).0, 409, "asked once");
+        assert_eq!(stop(&done.id), (409, json!({"reason": "already_ended"})));
+        assert_eq!(stop(&foreign.id).0, 404, "another account's subagent cannot be stopped");
+        assert_eq!(stop("../x").0, 404);
+        assert_eq!(stop(&mine.job_id()), (409, json!({"reason": "not_running"})), "no live turn holds this job");
+        assert_eq!(ask(&host, &projects, "GET", &format!("{AGENTS}/{}/stop", busy.id)).0, 404);
+
+        busy.close(Ok(&json!({"ok": false, "reason": "stopped_by_person"})));
+        mine.end(Status::Done, "Consegnato");
+        let (_, body) = ask(&host, &projects, "GET", AGENTS);
+        assert_eq!(body["active"], json!(false));
+        assert_eq!(body["jobs"][0]["agents"][1]["status_text"], "Fermato", "finished agents stay listed with their outcome");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn only_plain_chat_ids_reach_a_path() {
         assert!(chat_id_ok("66a59064-19a7-4411-b572-e989310189ed"));
@@ -750,5 +888,6 @@ mod tests {
         assert!(is_workspace_route("/earendel/sessions/abc/stack"));
         assert!(!is_workspace_route("/earendel/statusx"));
         assert!(is_workspace_route("/earendel/downloads/pause") && is_workspace_route("/earendel/downloads/resume"));
+        assert!(is_workspace_route("/earendel/agents") && is_workspace_route("/earendel/agents/a1-2/stop"));
     }
 }
