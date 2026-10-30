@@ -10,7 +10,8 @@
   - The diagnostics and verification exports are `earendel-host diagnostics export` and
     `earendel-host verification export`.
   - The host's revision is its own bytes plus the chat's plug-in sources (`earendel-host revision`).
-  - Subagents and the Docker backend, Python-only and off by default, are no longer available.
+  - The Docker backend, Python-only and off by default, is no longer available (subagents run in
+    Rust: `developer_subagent.rs`).
   - What Python is left, and why: docs/rust-migration/python-inventory.md.
 - search_document no longer hides the end of a long result: it always returns the first and the last
   line found, says in words which lines it showed out of how many and how to ask for the rest, takes

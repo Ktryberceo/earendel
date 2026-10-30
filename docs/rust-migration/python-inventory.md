@@ -19,7 +19,8 @@ person's projects.
 | rea_contract.py, rea_adapter.py, rea_job.py | a | the revision hash (`rea_job.rs` embeds the repository copies at compile time) | removed |
 | prepare-rea-tools.py | a | nothing | removed |
 | developer_brief, _data, _workspace, _jobs, _context, _python_diagnostics, _review, _review_v2, _tools, _settings, _runtime, _projects, _preview, _sessions, _api (.py) | a | only the revision hash | removed (Rust ports in `host/crates`) |
-| developer_subagent.py, developer_docker.py | a | nothing (Python-only features, off by default) | removed; subagents and the Docker backend are not available |
+| developer_subagent.py | a | nothing (subagents run in Rust, `host/crates/job/src/developer_subagent.rs`) | removed |
+| developer_docker.py | a | nothing (Python-only backend, off by default) | removed; the Docker backend is not available |
 | developer_acceptance, _checker, _variants, _memory, _skills, _skill_learning (.py), skill_usage.py | a | nothing at run time (`developer_skill_learning.py` still writes `bench_shingles.json` at build time) | removed from the bundle |
 | installer_io.py | a | nothing (the installers it served were removed earlier) | removed |
 | resident_model.py | b | mac-setup.sh `ensure_resident` (`python3 resident_model.py hold`); `turns.rs` noted the chat model only when the file existed | ported: `earendel-host resident hold`, started by `earendel-setup mac-setup spawn-resident`; the note no longer depends on the file |
