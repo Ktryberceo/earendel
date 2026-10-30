@@ -397,6 +397,9 @@ final class SessionsSidebarView: NSView {
     var onArtifacts: (() -> Void)?
     var onCapabilities: (() -> Void)?
     var onRoutines: (() -> Void)?
+    var onMemory: (() -> Void)?
+    var onTerminal: (() -> Void)?
+    var onSettings: (() -> Void)?
     var mode: ViewMode = .simple { didSet { if mode != oldValue { rebuild() } } }
     private(set) var rows: [SessionRow] = []
     private var available = true
@@ -408,6 +411,14 @@ final class SessionsSidebarView: NSView {
     let artifactsRow = SidebarActionRow(symbol: "square.stack.3d.up", title: "Artefatti", keys: [])
     let capabilitiesRow = SidebarActionRow(symbol: "square.grid.2x2", title: "Capacità", keys: [])
     let routinesRow = SidebarActionRow(symbol: "clock.arrow.circlepath", title: "Routine", keys: [])
+    /// The personal profile Arc keeps (MemoryPage.swift).
+    let memoryRow = SidebarActionRow(symbol: "brain.head.profile", title: "Memoria", keys: [])
+    /// The commands Arc runs and its background work (TerminalPage.swift).
+    let terminalRow = SidebarActionRow(symbol: "terminal", title: "Terminale", keys: [])
+    /// At the bottom: the person's avatar and Impostazioni (SettingsWindow.swift).
+    let settingsRow = SidebarActionRow(symbol: "gearshape", title: "Impostazioni", keys: ["⌘", ","])
+    var avatars = AvatarPrefs() { didSet { showAvatars() } }
+    private var avatarObserver: NSObjectProtocol?
     let search = SidebarSearchField(placeholder: "Cerca…")
 
     override init(frame: NSRect) {
@@ -429,6 +440,12 @@ final class SessionsSidebarView: NSView {
         capabilitiesRow.action = #selector(openCapabilities(_:))
         routinesRow.target = self
         routinesRow.action = #selector(openRoutines(_:))
+        memoryRow.target = self
+        memoryRow.action = #selector(openMemory(_:))
+        terminalRow.target = self
+        terminalRow.action = #selector(openTerminal(_:))
+        settingsRow.target = self
+        settingsRow.action = #selector(openSettings(_:))
         search.onChange = { [weak self] _ in self?.rebuild() }
         list.orientation = .vertical
         list.alignment = .leading
@@ -447,13 +464,15 @@ final class SessionsSidebarView: NSView {
         separator.boxType = .separator
         // The action rows in one column, 2 pt apart: the primary action first, then the places. A new
         // place is one more arranged view here.
-        let actions = NSStackView(views: [newRow, agentsRow, artifactsRow, capabilitiesRow, routinesRow])
+        let actions = NSStackView(views: [newRow, agentsRow, artifactsRow, capabilitiesRow, routinesRow, memoryRow, terminalRow])
         actions.orientation = .vertical
         actions.alignment = .width
         actions.distribution = .fill
         actions.spacing = 2
         actions.setHuggingPriority(.defaultHigh - 1, for: .vertical)
-        [actions, search, scroll, separator].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        let footerRule = NSBox()
+        footerRule.boxType = .separator
+        [actions, search, scroll, footerRule, settingsRow, separator].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         NSLayoutConstraint.activate([
             background.topAnchor.constraint(equalTo: topAnchor),
             background.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -468,7 +487,13 @@ final class SessionsSidebarView: NSView {
             scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 8),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.bottomAnchor.constraint(equalTo: footerRule.topAnchor),
+            footerRule.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            footerRule.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            settingsRow.topAnchor.constraint(equalTo: footerRule.bottomAnchor, constant: 6),
+            settingsRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            settingsRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            settingsRow.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
             document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             document.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
             document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
@@ -481,10 +506,31 @@ final class SessionsSidebarView: NSView {
             separator.trailingAnchor.constraint(equalTo: trailingAnchor),
             separator.widthAnchor.constraint(equalToConstant: 1),
         ])
+        showAvatars()
+        avatarObserver = NotificationCenter.default.addObserver(forName: AvatarPrefs.changed, object: nil, queue: .main) { [weak self] _ in
+            self?.showAvatars()
+        }
         rebuild()
     }
 
     required init?(coder: NSCoder) { nil }
+
+    deinit {
+        if let avatarObserver { NotificationCenter.default.removeObserver(avatarObserver) }
+    }
+
+    /// Arc's avatar on Agenti (its job and helpers), the person's on Impostazioni.
+    func showAvatars() {
+        for (row, image) in [(agentsRow, AvatarArt.arc(avatars.arc, side: 20)), (settingsRow, AvatarArt.person(avatars, side: 20))] {
+            row.icon.symbolConfiguration = nil
+            row.icon.contentTintColor = nil
+            row.icon.image = image
+        }
+        agentsRow.icon.setAccessibilityLabel("Avatar di Arc")
+        settingsRow.icon.setAccessibilityLabel("Il tuo avatar")
+        let name = avatars.name
+        settingsRow.toolTip = name.isEmpty ? "Impostazioni (⌘,)" : "\(name) · Impostazioni (⌘,)"
+    }
 
     func show(rows: [SessionRow]?) {
         let next = rows ?? []
@@ -520,6 +566,18 @@ final class SessionsSidebarView: NSView {
 
     @objc private func openRoutines(_ sender: Any?) {
         onRoutines?()
+    }
+
+    @objc private func openMemory(_ sender: Any?) {
+        onMemory?()
+    }
+
+    @objc private func openTerminal(_ sender: Any?) {
+        onTerminal?()
+    }
+
+    @objc private func openSettings(_ sender: Any?) {
+        onSettings?()
     }
 
     private func rebuild() {

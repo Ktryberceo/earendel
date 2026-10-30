@@ -64,7 +64,7 @@ class SetupScreenSwift(unittest.TestCase):
         # the bar area drags the window (packaging/WindowChromeCheck.swift).
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupControls.swift', 'SetupView.swift',
-                    'Workspace.swift', 'Downloads.swift', 'SidebarControls.swift', 'WorkspaceViews.swift', 'DeveloperWindow.swift', 'VerificationWindow.swift',
+                    'Workspace.swift', 'Downloads.swift', 'SidebarControls.swift', 'Avatars.swift', 'WorkspaceViews.swift', 'DeveloperWindow.swift', 'VerificationWindow.swift',
                     'WindowChromeCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'window-chrome-check'
@@ -109,8 +109,8 @@ class SetupScreenWiring(unittest.TestCase):
         self.assertEqual(offenders, [], 'make windows with WindowChrome.window or WindowChrome.panel')
         made_here = [path.name for path in PACKAGING.glob('*.swift') if 'WindowChrome.window(' in path.read_text()
                      or 'WindowChrome.panel(' in path.read_text()]
-        self.assertEqual(sorted(made_here), ['AgentsPanel.swift', 'DeveloperWindow.swift', 'EarendelWindow.swift', 'SetupPreview.swift',
-                                             'VerificationWindow.swift'])
+        self.assertEqual(sorted(made_here), ['AgentsPanel.swift', 'DeveloperWindow.swift', 'EarendelWindow.swift', 'SettingsWindow.swift',
+                                             'SetupPreview.swift', 'VerificationWindow.swift'])
 
     def test_earendel_colours_replace_the_system_blue(self):
         # The final logo's colours (assets/brand/final/brand.json) in the native views and on the

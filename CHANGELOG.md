@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Avatars: one for the person (initials or an image) and one for Arc (the Earendel circle, the
+  default, or particles), in the logo palette, chosen in Impostazioni (⌘,). Arc's shows beside its
+  answers and on Agenti, the person's on the sidebar's Impostazioni row and as their Open WebUI
+  profile image.
+- Memoria: a sidebar page that shows and edits the personal profile Arc keeps (`/earendel/profile`).
+- @ references in the composer: "@" and a few letters list the chat's project files; picking one
+  writes "@path" into the message as text, without attaching the file.
+- Terminale: a sidebar page with the commands Arc runs, read live from the jobs' journals, with
+  their exit and output, and the work in the background from `/earendel/agents`, each with Ferma.
 - Earendel is Rust: the app no longer ships the frozen Python host (42 of its 54 .py files are gone)
   and `EARENDEL_HOST=python` selects nothing.
   - The setup runs through `earendel-setup setup-runner`. The resident model is

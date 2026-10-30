@@ -21,7 +21,7 @@ class CapabilitiesPage(unittest.TestCase):
     def test_the_page_draws_what_the_host_sends(self):
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift',
-                    'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'CapabilitiesCheck.swift')]
+                    'Avatars.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'CapabilitiesCheck.swift')]
         render = os.environ.get('EARENDEL_CAPABILITIES_RENDER')
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'capabilities-check'
