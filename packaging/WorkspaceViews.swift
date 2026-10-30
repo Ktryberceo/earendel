@@ -36,7 +36,7 @@ final class WorkspaceClient {
 private func smallCaps(_ text: String, color: NSColor = .secondaryLabelColor) -> NSTextField {
     let label = NSTextField(labelWithString: "")
     label.attributedStringValue = NSAttributedString(string: text, attributes: [
-        .font: NSFont.systemFont(ofSize: 10, weight: .semibold),
+        .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
         .kern: 1.2,
         .foregroundColor: color,
     ])
@@ -91,7 +91,7 @@ func dotStyle(for state: String) -> (color: NSColor, hollow: Bool, pulsing: Bool
     case "working": return (.systemGreen, false, true)
     case "needs_input": return (.systemOrange, false, false)
     case "failed": return (.systemRed, false, false)
-    case "unread": return (.controlAccentColor, false, false)
+    case "unread": return (EarendelPalette.accent, false, false)
     case "done": return (.tertiaryLabelColor, false, false)
     default: return (.tertiaryLabelColor, true, false)
     }
@@ -100,9 +100,19 @@ func dotStyle(for state: String) -> (color: NSColor, hollow: Bool, pulsing: Bool
 // MARK: - Status bar
 
 /// "Arc pronto · Heavy" on the left with the resident model's dot; load or download text and,
-/// in Advanced, the shown chat's elapsed time on the right (design §3.6).
+/// in Advanced, the shown chat's elapsed time on the right (design §3.6). While models still
+/// download in the background (EAR-132), a chip on the right names the current one with its
+/// percentage, speed and time left, opens the full list, and offers Pausa/Riprendi.
 final class StatusBarView: NSView {
     var onDetails: (() -> Void)?
+    var onDownloads: (() -> Void)?
+    /// true pauses, false resumes.
+    var onPauseDownloads: ((Bool) -> Void)?
+    /// False once the host answers 404 to pause (Ollama, no engine): the button stays hidden.
+    var pauseAvailable = true { didSet { renderDownloads() } }
+    let downloadsChip = NSButton(title: "", target: nil, action: nil)
+    let downloadsPause = NSButton(title: "", target: nil, action: nil)
+    private(set) var downloads: DownloadsStatus?
     private let dot = DotView(size: 8)
     private let line = NSTextField(labelWithString: "")
     private let folder = NSImageView()
@@ -114,7 +124,7 @@ final class StatusBarView: NSView {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
         for label in [line, project, right] {
-            label.font = .systemFont(ofSize: 11)
+            label.font = .systemFont(ofSize: 12)
             label.textColor = .secondaryLabelColor
             label.lineBreakMode = .byTruncatingTail
             label.translatesAutoresizingMaskIntoConstraints = false
@@ -132,7 +142,30 @@ final class StatusBarView: NSView {
         let separator = NSBox()
         separator.boxType = .separator
         separator.translatesAutoresizingMaskIntoConstraints = false
-        [separator, dot, line, health, folder, project, right].forEach(addSubview)
+        downloadsChip.isBordered = false
+        downloadsChip.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)
+        downloadsChip.imagePosition = .imageLeading
+        downloadsChip.symbolConfiguration = .init(pointSize: 11, weight: .regular)
+        downloadsChip.contentTintColor = EarendelPalette.petrol
+        downloadsChip.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        downloadsChip.lineBreakMode = .byTruncatingTail
+        downloadsChip.target = self
+        downloadsChip.action = #selector(showDownloads(_:))
+        downloadsChip.toolTip = "Modelli in download: mostra l’elenco"
+        downloadsChip.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        downloadsPause.isBordered = false
+        downloadsPause.imagePosition = .imageOnly
+        downloadsPause.symbolConfiguration = .init(pointSize: 11, weight: .regular)
+        downloadsPause.contentTintColor = .secondaryLabelColor
+        downloadsPause.target = self
+        downloadsPause.action = #selector(pauseDownloads(_:))
+        let trailing = NSStackView(views: [downloadsChip, downloadsPause, right])
+        trailing.orientation = .horizontal
+        trailing.spacing = 8
+        trailing.setCustomSpacing(14, after: downloadsPause)
+        trailing.detachesHiddenViews = true
+        trailing.translatesAutoresizingMaskIntoConstraints = false
+        [separator, dot, line, health, folder, project, trailing].forEach(addSubview)
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 24),
             separator.topAnchor.constraint(equalTo: topAnchor),
@@ -150,9 +183,9 @@ final class StatusBarView: NSView {
             folder.centerYAnchor.constraint(equalTo: centerYAnchor),
             project.leadingAnchor.constraint(equalTo: folder.trailingAnchor, constant: 4),
             project.centerYAnchor.constraint(equalTo: centerYAnchor),
-            right.leadingAnchor.constraint(greaterThanOrEqualTo: project.trailingAnchor, constant: 16),
-            right.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            right.centerYAnchor.constraint(equalTo: centerYAnchor),
+            trailing.leadingAnchor.constraint(greaterThanOrEqualTo: project.trailingAnchor, constant: 16),
+            trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            trailing.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         update(status: nil, mode: .simple, chat: nil, project: nil)
     }
@@ -161,7 +194,9 @@ final class StatusBarView: NSView {
 
     func update(status: [String: Any]?, mode: ViewMode, chat: String?, project name: String?) {
         self.status = status
-        guard let status else {
+        downloads = DownloadsStatus(status: status)
+        renderDownloads()
+        guard var status else {
             dot.color = .tertiaryLabelColor
             dot.hollow = true
             line.stringValue = "Stato di Arc non disponibile"
@@ -171,12 +206,45 @@ final class StatusBarView: NSView {
         }
         let tone = status["tone"] as? String ?? ""
         dot.hollow = tone == "idle"
-        dot.color = ["ready": .systemGreen, "loading": .controlAccentColor, "down": .systemRed][tone] ?? .tertiaryLabelColor
+        dot.color = ["ready": .systemGreen, "loading": EarendelPalette.petrol, "down": .systemRed][tone] ?? .tertiaryLabelColor
         dot.pulsing = tone == "loading"
         line.stringValue = status["line"] as? String ?? ""
         line.textColor = tone == "down" ? .systemRed : .secondaryLabelColor
+        // The chip already says what downloads; the host's activity text would repeat it.
+        if downloads?.visible == true, (status["activity"] as? String)?.hasPrefix("Scarico ") == true {
+            status["activity"] = nil
+        }
         right.stringValue = statusRightText(status: status, mode: mode, chat: chat)
         showProject(name)
+    }
+
+    private func renderDownloads() {
+        guard let downloads, downloads.visible else {
+            downloadsChip.isHidden = true
+            downloadsPause.isHidden = true
+            return
+        }
+        downloadsChip.isHidden = false
+        downloadsChip.title = downloads.chipText
+        downloadsChip.setAccessibilityLabel("Download dei modelli: " + downloads.chipText)
+        let failed = downloads.current?.state == "failed"
+        downloadsChip.contentTintColor = failed ? .systemOrange : downloads.paused ? .secondaryLabelColor : EarendelPalette.petrol
+        downloadsChip.image = NSImage(systemSymbolName: failed ? "exclamationmark.arrow.circlepath"
+                                      : downloads.paused ? "pause.circle" : "arrow.down.circle", accessibilityDescription: nil)
+        downloadsPause.isHidden = !pauseAvailable || !(downloads.canPause || downloads.canResume)
+        let title = downloads.canResume ? "Riprendi i download" : "Metti in pausa i download"
+        downloadsPause.image = NSImage(systemSymbolName: downloads.canResume ? "play.fill" : "pause.fill", accessibilityDescription: title)
+        downloadsPause.toolTip = title
+        downloadsPause.setAccessibilityLabel(title)
+    }
+
+    @objc private func showDownloads(_ sender: Any?) {
+        onDownloads?()
+    }
+
+    @objc private func pauseDownloads(_ sender: Any?) {
+        guard let downloads else { return }
+        onPauseDownloads?(!downloads.canResume)
     }
 
     private func showProject(_ name: String?) {
@@ -230,12 +298,12 @@ private final class SessionRowView: NSView {
         dot.hollow = style.hollow
         dot.pulsing = style.pulsing
         let title = NSTextField(labelWithString: row.title)
-        title.font = .systemFont(ofSize: 13, weight: row.state == "unread" ? .semibold : .regular)
+        title.font = .systemFont(ofSize: 14, weight: row.state == "unread" ? .semibold : .regular)
         title.textColor = .labelColor
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let age = NSTextField(labelWithString: relativeAge(row.updatedAt, now: now))
-        age.font = .systemFont(ofSize: 11)
+        age.font = .systemFont(ofSize: 12)
         age.textColor = .tertiaryLabelColor
         age.setContentCompressionResistancePriority(.required, for: .horizontal)
         [dot, title, age].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
@@ -250,7 +318,7 @@ private final class SessionRowView: NSView {
         ]
         if mode == .advanced, let project = row.project {
             let label = NSTextField(labelWithString: project)
-            label.font = .systemFont(ofSize: 11)
+            label.font = .systemFont(ofSize: 12)
             label.textColor = .tertiaryLabelColor
             label.lineBreakMode = .byTruncatingTail
             label.translatesAutoresizingMaskIntoConstraints = false
@@ -314,11 +382,11 @@ final class SessionsSidebarView: NSView, NSSearchFieldDelegate {
                            target: self, action: #selector(newChat(_:)))
         new.isBordered = false
         new.imagePosition = .imageLeading
-        new.font = .systemFont(ofSize: 13)
+        new.font = .systemFont(ofSize: 14)
         new.contentTintColor = .labelColor
         new.toolTip = "Nuova conversazione (⌘N)"
         let keys = NSTextField(labelWithString: "⌘N")
-        keys.font = .systemFont(ofSize: 10, weight: .medium)
+        keys.font = .systemFont(ofSize: 11, weight: .medium)
         keys.textColor = .tertiaryLabelColor
         search.placeholderString = "Cerca…"
         search.delegate = self
@@ -411,11 +479,11 @@ final class SessionsSidebarView: NSView, NSSearchFieldDelegate {
             header.edgeInsets = NSEdgeInsets(top: index == 0 ? 6 : 14, left: 12, bottom: 4, right: 12)
             let mark = NSView()
             mark.wantsLayer = true
-            mark.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
+            mark.layer?.backgroundColor = EarendelPalette.accent.cgColor
             mark.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([mark.widthAnchor.constraint(equalToConstant: 5), mark.heightAnchor.constraint(equalToConstant: 5)])
             header.addArrangedSubview(mark)
-            header.addArrangedSubview(smallCaps(section.title, color: .controlAccentColor))
+            header.addArrangedSubview(smallCaps(section.title, color: EarendelPalette.accent))
             add(header)
             if section.rows.isEmpty, section.title == "FISSATE" {
                 add(hint(search.stringValue.isEmpty ? "Tieni premuto ⇧ e fai clic su una conversazione per fissarla." : "Nessuna conversazione fissata trovata."))
@@ -444,7 +512,7 @@ final class SessionsSidebarView: NSView, NSSearchFieldDelegate {
 
     private func hint(_ text: String) -> NSView {
         let label = NSTextField(wrappingLabelWithString: text)
-        label.font = .systemFont(ofSize: 11)
+        label.font = .systemFont(ofSize: 12)
         label.textColor = .tertiaryLabelColor
         let box = NSStackView(views: [label])
         box.edgeInsets = NSEdgeInsets(top: 2, left: 24, bottom: 4, right: 12)
@@ -470,12 +538,12 @@ final class RightColumnView: NSView {
         tabs.action = #selector(switchTab(_:))
         tabs.segmentStyle = .automatic
         tabs.controlSize = .small
-        body.font = .systemFont(ofSize: 12)
+        body.font = .systemFont(ofSize: 13)
         body.textColor = .secondaryLabelColor
         body.alignment = .center
         let terminalTitle = smallCaps("TERMINALE")
         let terminalBody = NSTextField(wrappingLabelWithString: "Qui vedrai i comandi lanciati da Arc in questo lavoro, con il loro esito. Solo da guardare.")
-        terminalBody.font = .systemFont(ofSize: 11)
+        terminalBody.font = .systemFont(ofSize: 12)
         terminalBody.textColor = .tertiaryLabelColor
         let edge = NSBox()
         edge.boxType = .separator

@@ -30,11 +30,24 @@ final class SetupView: NSView {
     private let disclosure = NSButton(title: "Dettagli tecnici", target: nil, action: nil)
     private let logView = NSTextView()
     private let logScroll = NSScrollView()
-    let skyChoice = NSSegmentedControl(labels: SetupSky.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
-    let pause = NSButton(title: "Pausa sfondo", target: nil, action: nil)
-    let reduce = NSButton(checkboxWithTitle: "Movimento ridotto", target: nil, action: nil)
+    let skyChoice = SkyPicker(skies: SetupSky.allCases)
+    let pause = SetupQuietButton(symbol: "pause.fill", title: "Pausa sfondo", iconOnly: true, toggle: false)
+    let reduce = SetupQuietButton(symbol: "figure.walk.motion", title: "Movimento ridotto", iconOnly: false, toggle: true)
     let motionStatus = NSTextField(labelWithString: "")
     private(set) var dragArea: TitlebarDragArea!
+    // The column's blocks, top to bottom; the layout check reads their frames.
+    let symbol = NSImageView()
+    let wordmark = NSTextField(labelWithString: "earendel")
+    private(set) var tagline: NSTextField!
+    private(set) var stepsList: NSStackView!
+    private(set) var download: NSStackView!
+    private(set) var bottomBar: NSStackView!
+    var stepRows: [NSView] { rows }
+    /// The column scrolls inside the area below the title bar when the window is too short for
+    /// it, so its blocks never overlap at any window size or text size.
+    let scroll = NSScrollView()
+    private let page = SetupPage()
+    private var topPadding: NSLayoutConstraint!
     private var lines: [String] = []
     private var reportURL: URL?
     private var failed = false
@@ -48,28 +61,28 @@ final class SetupView: NSView {
         backdrop.translatesAutoresizingMaskIntoConstraints = false
         addSubview(backdrop)
 
-        artName.font = .systemFont(ofSize: 10, weight: .regular); artName.textColor = NSColor(white: 0.83, alpha: 1)
-        artMood.font = .systemFont(ofSize: 10); artMood.textColor = NSColor(srgbRed: 0xa7 / 255.0, green: 0xb9 / 255.0, blue: 0xca / 255.0, alpha: 1)
+        artName.font = .systemFont(ofSize: 11, weight: .regular); artName.textColor = NSColor(white: 0.83, alpha: 1)
+        artMood.font = .systemFont(ofSize: 11); artMood.textColor = NSColor(srgbRed: 0xa7 / 255.0, green: 0xb9 / 255.0, blue: 0xca / 255.0, alpha: 1)
         for label in [artName, artMood] { label.alignment = .right }
         let art = stack([artName, artMood], spacing: 3, alignment: .trailing)
-        renderer.font = .systemFont(ofSize: 9); renderer.textColor = Self.soft
+        renderer.font = .systemFont(ofSize: 10); renderer.textColor = Self.soft
 
-        let symbol = NSImageView()
         if let resource = Bundle.main.resourceURL {
             symbol.image = NSImage(contentsOf: resource.appendingPathComponent("SetupSymbol.png"))
         }
         symbol.imageScaling = .scaleProportionallyUpOrDown
         fix(symbol, width: 44, height: 44)
-        let wordmark = NSTextField(labelWithString: "earendel")
         wordmark.attributedStringValue = NSAttributedString(string: "earendel", attributes: [
-            .font: NSFont.systemFont(ofSize: 31, weight: .medium), .kern: -1.3, .foregroundColor: NSColor(white: 0.96, alpha: 1)])
-        let tagline = label("Il tuo spazio AI, su questo Mac.", size: 14,
+            .font: NSFont.systemFont(ofSize: 32, weight: .medium), .kern: -1.3, .foregroundColor: NSColor(white: 0.96, alpha: 1)])
+        tagline = label("Il tuo spazio AI, su questo Mac.", size: 14,
                             color: NSColor(srgbRed: 0xb7 / 255.0, green: 0xc8 / 255.0, blue: 0xd7 / 255.0, alpha: 1))
         let brand = stack([symbol, wordmark], spacing: 13, horizontal: true)
         let identity = stack([brand, tagline], spacing: 14)
 
         let steps = NSStackView()
+        stepsList = steps
         steps.orientation = .vertical; steps.alignment = .leading; steps.spacing = 29
+        steps.distribution = .fill
         for step in state.steps {
             let row = SetupStepRow(title: step.title)
             rows.append(row); steps.addArrangedSubview(row)
@@ -79,13 +92,13 @@ final class SetupView: NSView {
         steps.setAccessibilityLabel("Fasi di preparazione")
         fix(steps, width: 190)
 
-        eyebrow.font = .systemFont(ofSize: 11, weight: .semibold); eyebrow.textColor = Self.ice
-        headline.font = .systemFont(ofSize: 32, weight: .semibold)
+        eyebrow.font = .systemFont(ofSize: 12, weight: .semibold); eyebrow.textColor = Self.ice
+        headline.font = .systemFont(ofSize: 33, weight: .semibold)
         headline.setAccessibilityRole(.staticText)
-        amount.font = .monospacedDigitSystemFont(ofSize: 16, weight: .regular)
+        amount.font = .monospacedDigitSystemFont(ofSize: 17, weight: .regular)
         amount.textColor = NSColor(srgbRed: 0xd7 / 255.0, green: 0xe0 / 255.0, blue: 0xe8 / 255.0, alpha: 1)
-        percentLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular); percentLabel.textColor = Self.ice
-        paceLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        percentLabel.font = .monospacedDigitSystemFont(ofSize: 14, weight: .regular); percentLabel.textColor = Self.ice
+        paceLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         paceLabel.textColor = NSColor(srgbRed: 0xba / 255.0, green: 0xc8 / 255.0, blue: 0xd8 / 255.0, alpha: 1)
         paceLabel.alignment = .right
         let meterTop = NSStackView(views: [percentLabel, NSView(), paceLabel])
@@ -94,17 +107,18 @@ final class SetupView: NSView {
         progressArea.addArrangedSubview(meterTop); progressArea.addArrangedSubview(meter)
         meterTop.widthAnchor.constraint(equalTo: progressArea.widthAnchor).isActive = true
         meter.widthAnchor.constraint(equalTo: progressArea.widthAnchor).isActive = true
-        time.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular); time.textColor = Self.muted
-        hint.font = .systemFont(ofSize: 12); hint.textColor = Self.muted
-        hint.widthAnchor.constraint(lessThanOrEqualToConstant: 520).isActive = true
-        quiet(retry); retry.target = self; retry.action = #selector(retryPressed); retry.keyEquivalent = "\r"
+        time.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular); time.textColor = Self.muted
+        hint.font = .systemFont(ofSize: 13); hint.textColor = Self.muted
+        quiet(retry); retry.target = self; retry.action = #selector(retryPressed); retry.keyEquivalent = "\r"; retry.bezelColor = EarendelPalette.rgb(0x9a5530)
         quiet(report); report.target = self; report.action = #selector(showReport)
         let buttons = stack([retry, report], spacing: 10, horizontal: true)
+        for button in [retry, report] { button.setContentHuggingPriority(.defaultHigh, for: .horizontal) }
         disclosure.target = self; disclosure.action = #selector(toggleDetails)
-        disclosure.bezelStyle = .inline; disclosure.font = .systemFont(ofSize: 12)
-        disclosure.contentTintColor = NSColor(srgbRed: 0xc0 / 255.0, green: 0xd2 / 255.0, blue: 0xe1 / 255.0, alpha: 1)
+        // The snapshot's summary: plain text in #c0d2e1 (AA on the sky), not a greyed inline bezel.
+        disclosure.isBordered = false; disclosure.font = .systemFont(ofSize: 13)
+        showDisclosure("Dettagli tecnici")
         logView.isEditable = false; logView.isSelectable = true
-        logView.font = .monospacedSystemFont(ofSize: 10, weight: .regular)
+        logView.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         logView.backgroundColor = NSColor(srgbRed: 4 / 255.0, green: 10 / 255.0, blue: 20 / 255.0, alpha: 0.8)
         logView.textColor = NSColor(srgbRed: 0xc0 / 255.0, green: 0xd2 / 255.0, blue: 0xe1 / 255.0, alpha: 1)
         logView.textContainerInset = NSSize(width: 12, height: 12)
@@ -112,7 +126,7 @@ final class SetupView: NSView {
         logScroll.drawsBackground = false
         logScroll.heightAnchor.constraint(equalToConstant: 140).isActive = true
 
-        let download = stack([eyebrow, headline, amount, progressArea, time, hint, buttons, disclosure, logScroll], spacing: 0)
+        download = stack([eyebrow, headline, amount, progressArea, time, hint, buttons, disclosure, logScroll], spacing: 0)
         download.setCustomSpacing(22, after: eyebrow)
         download.setCustomSpacing(20, after: headline)
         download.setCustomSpacing(25, after: amount)
@@ -125,30 +139,48 @@ final class SetupView: NSView {
             view.widthAnchor.constraint(equalTo: download.widthAnchor).isActive = true
         }
         let main = stack([steps, download], spacing: 45, horizontal: true, alignment: .top)
+        // The snapshot's .hint: max-width 520, otherwise the column's width.
+        hint.widthAnchor.constraint(lessThanOrEqualToConstant: 520).isActive = true
+        let hintWidth = hint.widthAnchor.constraint(equalTo: download.widthAnchor)
+        hintWidth.priority = NSLayoutConstraint.Priority(490)  // below the window's own size (500)
+        hintWidth.isActive = true
+        disclosure.setContentHuggingPriority(.required, for: .horizontal)
+        // The snapshot's grid: 190 pt of steps, 45 pt gap, the download takes the rest.
+        download.widthAnchor.constraint(equalTo: main.widthAnchor, constant: -(190 + 45)).isActive = true
 
-        // Bottom: Sfondo [Nebulosa | Polvere stellare] … [Pausa sfondo] [ ] Movimento ridotto
+        // Bottom: Sfondo (cloud Nebulosa · sparkles Polvere stellare) … (pause) (Movimento ridotto),
+        // then one caption line: lock Diagnostica locale … motion status.
         let legend = label("Sfondo", size: 11, color: Self.soft)
-        skyChoice.segmentStyle = .rounded
-        skyChoice.controlSize = .regular
-        skyChoice.font = .systemFont(ofSize: 11)
         skyChoice.target = self; skyChoice.action = #selector(skyChanged)
         skyChoice.setAccessibilityLabel("Sfondo")
         skyChoice.toolTip = "Sfondo decorativo: non cambia il download"
-        quiet(pause); pause.target = self; pause.action = #selector(pausePressed)
-        pause.imagePosition = .imageLeading
-        reduce.font = .systemFont(ofSize: 11)
+        pause.target = self; pause.action = #selector(pausePressed)
         reduce.target = self; reduce.action = #selector(reduceChanged)
-        reduce.contentTintColor = Self.ice
+        reduce.toolTip = "Ferma il movimento dello sfondo"
         let choice = stack([legend, skyChoice], spacing: 12, horizontal: true)
-        let motionControls = stack([pause, reduce], spacing: 9, horizontal: true)
-        let controls = NSStackView(views: [choice, NSView(), motionControls])
+        let motionControls = stack([pause, reduce], spacing: 8, horizontal: true)
+        let controls = NSStackView()
         controls.orientation = .horizontal
-        let privacy = label("Diagnostica locale · nessun invio automatico", size: 11, color: Self.soft)
+        controls.addView(choice, in: .leading)
+        controls.addView(motionControls, in: .trailing)
+        let lock = NSImageView(image: NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil) ?? NSImage())
+        lock.symbolConfiguration = .init(pointSize: 9, weight: .regular)
+        lock.contentTintColor = Self.soft.withAlphaComponent(0.75)
+        let privacy = label("Diagnostica locale · nessun invio automatico", size: 10, color: Self.soft.withAlphaComponent(0.85))
         motionStatus.font = .systemFont(ofSize: 11)
-        motionStatus.textColor = NSColor(srgbRed: 0xbd / 255.0, green: 0xda / 255.0, blue: 0xdf / 255.0, alpha: 1)
+        motionStatus.textColor = Self.soft.withAlphaComponent(0.6)
+        motionStatus.alignment = .right
         motionStatus.setAccessibilityRole(.staticText)
-        let bottom = stack([controls, privacy, motionStatus], spacing: 18)
-        bottom.setCustomSpacing(9, after: privacy)
+        let captions = NSStackView()
+        captions.orientation = .horizontal
+        captions.addView(stack([lock, privacy], spacing: 6, horizontal: true), in: .leading)
+        captions.addView(motionStatus, in: .trailing)
+        for row in [choice, motionControls, controls, captions] { row.setHuggingPriority(.defaultHigh, for: .horizontal) }
+        controls.setHuggingPriority(.defaultLow, for: .horizontal)
+        captions.setHuggingPriority(.defaultLow, for: .horizontal)
+        let bottom = stack([controls, captions], spacing: 16)
+        bottomBar = bottom
+        captions.widthAnchor.constraint(equalTo: bottom.widthAnchor).isActive = true
         controls.widthAnchor.constraint(equalTo: bottom.widthAnchor).isActive = true
 
         let content = stack([identity, main, bottom], spacing: 0)
@@ -156,23 +188,52 @@ final class SetupView: NSView {
         content.setCustomSpacing(52, after: main)
         main.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
         bottom.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
-        for view in [art, renderer, content] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(view)
+        // Each block is exactly as tall as its content: the steps never spread out or slide under
+        // the brand, and a short window scrolls instead of squeezing the column.
+        for view in [identity, main, download!, bottom, content] {
+            view.setHuggingPriority(.defaultLow, for: .horizontal)
         }
-        let width = content.widthAnchor.constraint(equalTo: widthAnchor, constant: -96)
-        width.priority = .defaultHigh
-        let top = content.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 72)
-        top.priority = .defaultHigh
+        content.translatesAutoresizingMaskIntoConstraints = false
+        page.translatesAutoresizingMaskIntoConstraints = false
+        page.addSubview(content)
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.contentView.drawsBackground = false
+        scroll.documentView = page
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
+        // The captions scroll with the column, so the column never slides under them.
+        for view in [art, renderer] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            page.addSubview(view)
+        }
+        // The snapshot's .content: max-width 1140, side padding 48, top padding clamp(58px, 9.5vh, 120px), bottom 35.
+        let width = content.widthAnchor.constraint(equalTo: page.widthAnchor, constant: -96)
+        width.priority = NSLayoutConstraint.Priority(490)  // never resizes the window (its size holds at 500)
+        topPadding = content.topAnchor.constraint(equalTo: page.topAnchor, constant: 58)
+        let clip = scroll.contentView
+        // As tall as the window, taller only when the column needs it (then it scrolls).
+        let fitsWindow = page.heightAnchor.constraint(equalTo: clip.heightAnchor)
+        fitsWindow.priority = .defaultLow
         NSLayoutConstraint.activate([
             backdrop.leadingAnchor.constraint(equalTo: leadingAnchor), backdrop.trailingAnchor.constraint(equalTo: trailingAnchor),
             backdrop.topAnchor.constraint(equalTo: topAnchor), backdrop.bottomAnchor.constraint(equalTo: bottomAnchor),
-            art.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -35), art.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 30),
-            renderer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -28), renderer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
-            content.centerXAnchor.constraint(equalTo: centerXAnchor), width,
+            scroll.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor), scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor), scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            page.leadingAnchor.constraint(equalTo: clip.leadingAnchor), page.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
+            page.topAnchor.constraint(equalTo: clip.topAnchor),
+            page.heightAnchor.constraint(greaterThanOrEqualTo: clip.heightAnchor),
+            fitsWindow,
+            art.trailingAnchor.constraint(equalTo: page.trailingAnchor, constant: -35), art.topAnchor.constraint(equalTo: page.topAnchor, constant: 30),
+            renderer.trailingAnchor.constraint(equalTo: page.trailingAnchor, constant: -28), renderer.bottomAnchor.constraint(equalTo: page.bottomAnchor, constant: -12),
+            content.centerXAnchor.constraint(equalTo: page.centerXAnchor), width,
             content.widthAnchor.constraint(lessThanOrEqualToConstant: 1140),
-            top, content.topAnchor.constraint(greaterThanOrEqualTo: safeAreaLayoutGuide.topAnchor, constant: 40),
-            content.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -35),
+            content.widthAnchor.constraint(lessThanOrEqualTo: page.widthAnchor, constant: -96),
+            topPadding,
+            content.bottomAnchor.constraint(lessThanOrEqualTo: page.bottomAnchor, constant: -35),
+            renderer.topAnchor.constraint(greaterThanOrEqualTo: content.bottomAnchor, constant: 8),
         ])
         // The sky runs under the transparent title bar; text starts below it (WindowChrome).
         dragArea = WindowChrome.addDragArea(to: self)
@@ -184,6 +245,13 @@ final class SetupView: NSView {
         reset()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layout() {
+        // clamp(58px, 9.5vh, 120px), the snapshot's top padding.
+        let padding = min(120, max(58, (bounds.height * 0.095).rounded()))
+        if topPadding.constant != padding { topPadding.constant = padding }
+        super.layout()
+    }
 
     // MARK: Setup events (the same calls the window made on the earlier screen)
 
@@ -255,7 +323,7 @@ final class SetupView: NSView {
             : state.ready ? "PRONTO" : "PREPARAZIONE · \(min((state.current ?? 0) + 1, state.steps.count)) DI \(state.steps.count)"
         eyebrow.textColor = failed ? NSColor(srgbRed: 0xf1 / 255.0, green: 0xd2 / 255.0, blue: 0xbf / 255.0, alpha: 1) : Self.ice
         headline.attributedStringValue = NSAttributedString(string: state.heading, attributes: [
-            .font: NSFont.systemFont(ofSize: 32, weight: .semibold), .kern: -1.1,
+            .font: NSFont.systemFont(ofSize: 33, weight: .semibold), .kern: -1.1,
             .foregroundColor: failed ? NSColor(srgbRed: 0xf1 / 255.0, green: 0xd2 / 255.0, blue: 0xbf / 255.0, alpha: 1) : NSColor(white: 0.96, alpha: 1)])
         for (index, (row, step)) in zip(rows, state.steps).enumerated() {
             row.show(step, position: index + 1, of: state.steps.count)
@@ -284,7 +352,7 @@ final class SetupView: NSView {
 
     private func renderSky() {
         artName.attributedStringValue = NSAttributedString(string: backdrop.sky.caption, attributes: [
-            .font: NSFont.systemFont(ofSize: 10), .kern: 1.2, .foregroundColor: artName.textColor ?? .white])
+            .font: NSFont.systemFont(ofSize: 11), .kern: 1.2, .foregroundColor: artName.textColor ?? .white])
         artMood.stringValue = backdrop.sky.mood
     }
 
@@ -293,11 +361,13 @@ final class SetupView: NSView {
         pause.title = motion.pauseTitle
         pause.image = NSImage(systemSymbolName: motion.paused ? "play.fill" : "pause.fill", accessibilityDescription: nil)
         pause.isEnabled = motion.pauseEnabled
-        pause.setAccessibilityLabel(motion.pauseTitle)
+        skyChoice.animatesSelection = !motion.reduced
         reduce.state = motion.reduced ? .on : .off
         reduce.isEnabled = !motion.systemReduced
         motionStatus.stringValue = motion.status
-        renderer.stringValue = motion.renderer ? "Rendering locale · nessun asset remoto" : "Sfondo statico di riserva"
+        // The fallback is already said by the motion status; the corner note speaks only when the sky renders.
+        renderer.stringValue = motion.renderer ? "Rendering locale · nessun asset remoto" : ""
+        renderer.isHidden = !motion.renderer
     }
 
     @objc private func skyChanged() {
@@ -312,9 +382,16 @@ final class SetupView: NSView {
     @objc private func showReport() {
         if let url = reportURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     }
+    static let disclosureInk = NSColor(srgbRed: 0xc0 / 255.0, green: 0xd2 / 255.0, blue: 0xe1 / 255.0, alpha: 1)
+    private func showDisclosure(_ text: String) {
+        disclosure.attributedTitle = NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: 13), .foregroundColor: Self.disclosureInk,
+            .underlineStyle: NSUnderlineStyle.single.rawValue])
+        disclosure.setAccessibilityLabel(text)
+    }
     @objc private func toggleDetails() {
         logScroll.isHidden.toggle()
-        disclosure.title = logScroll.isHidden ? "Dettagli tecnici" : "Nascondi dettagli"
+        showDisclosure(logScroll.isHidden ? "Dettagli tecnici" : "Nascondi dettagli")
     }
 
     // MARK: Small helpers
@@ -330,6 +407,8 @@ final class SetupView: NSView {
         stack.orientation = horizontal ? .horizontal : .vertical
         stack.alignment = alignment ?? (horizontal ? .centerY : .leading)
         stack.spacing = spacing
+        // Exact spacing: the default gravity areas only set a minimum, so a column could spread out.
+        if !horizontal { stack.distribution = .fill }
         return stack
     }
     private func fix(_ view: NSView, width: CGFloat, height: CGFloat? = nil) {
@@ -338,8 +417,13 @@ final class SetupView: NSView {
     }
     private func quiet(_ button: NSButton) {
         button.bezelStyle = .rounded
-        button.font = .systemFont(ofSize: 11)
+        button.font = .systemFont(ofSize: 12)
     }
+}
+
+/// The scrolling page: flipped, so a column shorter than the window sits at the top.
+private final class SetupPage: NSView {
+    override var isFlipped: Bool { true }
 }
 
 /// One step: the approved 15 pt mark (filled with a tick when done, a ring when current, hollow
@@ -351,7 +435,7 @@ private final class SetupStepRow: NSView {
     init(title text: String) {
         super.init(frame: .zero)
         title.stringValue = text
-        title.font = .systemFont(ofSize: 14, weight: .medium)
+        title.font = .systemFont(ofSize: 15, weight: .medium)
         title.lineBreakMode = .byTruncatingTail
         for view in [mark, title] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -403,7 +487,7 @@ private final class SetupStepMark: NSView {
                 : NSColor(srgbRed: 0xf1 / 255.0, green: 0xd2 / 255.0, blue: 0xbf / 255.0, alpha: 1)
             fill.setFill(); ring.fill()
             let glyph = state == .done ? "✓" : "!"
-            let text = NSAttributedString(string: glyph, attributes: [.font: NSFont.systemFont(ofSize: 10, weight: .bold), .foregroundColor: ink])
+            let text = NSAttributedString(string: glyph, attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .bold), .foregroundColor: ink])
             let size = text.size()
             text.draw(at: NSPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2))
         }

@@ -120,12 +120,15 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/ChatPolicy.swift \
   packaging/ArcActivity.swift \
   packaging/WindowChrome.swift \
+  packaging/Palette.swift \
   packaging/SetupModel.swift \
   packaging/SetupBackdrop.swift \
+  packaging/SetupControls.swift \
   packaging/SetupView.swift \
   packaging/VerificationWindow.swift \
   packaging/DeveloperWindow.swift \
   packaging/Workspace.swift \
+  packaging/Downloads.swift \
   packaging/WorkspaceViews.swift \
   packaging/EarendelWindow.swift \
   -framework Cocoa -framework WebKit -framework UserNotifications -framework Metal -framework MetalKit

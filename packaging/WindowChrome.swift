@@ -6,6 +6,23 @@ import Cocoa
 /// Content that must stay readable is anchored to `safeAreaLayoutGuide`, which starts below the
 /// title bar; only backgrounds go above it.
 enum WindowChrome {
+    /// Every Earendel window is made here (tests/test_setup_screen.py fails on an `NSWindow(` or
+    /// `NSPanel(` anywhere else), so none can appear with the grey title bar.
+    static func window(_ rect: NSRect, style: NSWindow.StyleMask) -> NSWindow {
+        let window = NSWindow(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
+        apply(window)
+        return window
+    }
+
+    /// A panel whose content view stays its own: controls anchored to the content view's
+    /// `safeAreaLayoutGuide` (or placed by frame from the bottom) stay below the bar.
+    static func panel(_ rect: NSRect, style: NSWindow.StyleMask) -> NSPanel {
+        let panel = NSPanel(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
+        apply(panel)
+        if let content = panel.contentView { addDragArea(to: content) }
+        return panel
+    }
+
     static func apply(_ window: NSWindow) {
         window.styleMask.insert(.fullSizeContentView)
         window.titlebarAppearsTransparent = true

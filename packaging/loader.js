@@ -64,7 +64,7 @@
       "padding:4px 10px",
       "border:1px solid currentColor",
       "border-radius:999px",
-      "font:600 13px/1 system-ui,sans-serif",
+      "font:600 14px/1 system-ui,sans-serif",
       "text-decoration:none",
       "white-space:nowrap",
       "cursor:pointer",
@@ -161,18 +161,18 @@
       bar.style.cssText = "display:flex;align-items:center;gap:12px;padding:12px 14px;border-bottom:1px solid rgba(255,255,255,.08)";
       var title = document.createElement("div");
       title.id = "earendel-file-name";
-      title.style.cssText = "flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 14px/1.3 system-ui,sans-serif";
+      title.style.cssText = "flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 15px/1.3 system-ui,sans-serif";
       var close = document.createElement("button");
       close.type = "button";
       close.textContent = "Chiudi";
-      close.style.cssText = "border:1px solid currentColor;background:transparent;color:inherit;border-radius:999px;padding:6px 12px;cursor:pointer;font:600 13px system-ui,sans-serif";
+      close.style.cssText = "border:1px solid currentColor;background:transparent;color:inherit;border-radius:999px;padding:6px 12px;cursor:pointer;font:600 14px system-ui,sans-serif";
       close.addEventListener("click", function () {
         previewRequest += 1;
         pane.remove();
       });
       var body = document.createElement("div");
       body.id = "earendel-file-body";
-      body.style.cssText = "flex:1;overflow:auto;padding:16px 18px;white-space:pre-wrap;font:15px/1.5 ui-monospace,monospace";
+      body.style.cssText = "flex:1;overflow:auto;padding:16px 18px;white-space:pre-wrap;font:16px/1.5 ui-monospace,monospace";
       bar.appendChild(title);
       bar.appendChild(close);
       pane.appendChild(bar);
@@ -299,7 +299,7 @@
   function build() {
     row = document.createElement("div");
     row.id = "earendel-project-row";
-    row.style.cssText = "display:flex;align-items:center;gap:8px;padding:6px 10px 0;font:500 12px/1.3 system-ui,sans-serif";
+    row.style.cssText = "display:flex;align-items:center;gap:8px;padding:6px 10px 0;font:500 13px/1.3 system-ui,sans-serif";
     button = document.createElement("button");
     button.type = "button";
     button.id = "earendel-project-toggle";
@@ -320,13 +320,13 @@
     button.setAttribute("aria-pressed", active ? "true" : "false");
     button.title = active ? "Disattiva: Arc torna a scegliere il percorso" : "Attiva: i messaggi avviano il lavoro sul progetto";
     button.style.cssText = [
-      "border:1px solid " + (active ? "#0a84ff" : "currentColor"),
-      "background:" + (active ? "#0a84ff" : "transparent"),
+      "border:1px solid " + (active ? "#9a5530" : "currentColor"),
+      "background:" + (active ? "#9a5530" : "transparent"),
       "color:" + (active ? "#fff" : "inherit"),
       "border-radius:999px",
       "padding:3px 10px",
       "cursor:pointer",
-      "font:600 12px/1.2 system-ui,sans-serif",
+      "font:600 13px/1.2 system-ui,sans-serif",
       "opacity:" + (active ? "1" : ".8"),
     ].join(";");
     hint.textContent = active
@@ -375,19 +375,19 @@
     css.id = "earendel-stack-style";
     css.textContent = [
       "[id^='message-'] button[aria-expanded='true'] + div{max-height:min(45vh,32rem);overflow-y:auto;overscroll-behavior:contain}",
-      "#earendel-stack{--fg:#1d1d1f;--muted:rgba(60,60,67,.62);--line:rgba(0,0,0,.09);--surface:rgba(246,246,248,.92);--ok:#248a3d;--bad:#d70015;--accent:#0a7aff;",
-      "margin:0 6px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--fg);font:13px/1.4 system-ui,sans-serif;overflow:hidden}",
-      "html.dark #earendel-stack{--fg:#f2f2f7;--muted:rgba(235,235,245,.6);--line:rgba(255,255,255,.1);--surface:rgba(28,28,30,.92);--ok:#30d158;--bad:#ff453a;--accent:#0a84ff}",
+      "#earendel-stack{--fg:#1d1d1f;--muted:rgba(60,60,67,.62);--line:rgba(0,0,0,.09);--surface:rgba(246,246,248,.92);--ok:#248a3d;--bad:#d70015;--accent:#9a5530;",
+      "margin:0 6px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--fg);font:14px/1.4 system-ui,sans-serif;overflow:hidden}",
+      "html.dark #earendel-stack{--fg:#f2f2f7;--muted:rgba(235,235,245,.6);--line:rgba(255,255,255,.1);--surface:rgba(28,28,30,.92);--ok:#30d158;--bad:#ff453a;--accent:#dba480}",
       "#earendel-stack .ridge{display:block;width:100%;height:12px;border:0;padding:0;background:transparent;cursor:pointer}",
       "#earendel-stack .ridge::after{content:'';display:block;width:36px;height:3px;margin:4px auto 0;border-radius:2px;background:var(--line)}",
       "#earendel-stack .section{padding:2px 14px 8px}",
-      "#earendel-stack .label{font:600 10px/1.6 system-ui,sans-serif;letter-spacing:.12em;color:var(--muted)}",
+      "#earendel-stack .label{font:600 11px/1.6 system-ui,sans-serif;letter-spacing:.12em;color:var(--muted)}",
       "#earendel-stack .goal{font-weight:500}",
       "#earendel-stack ul{list-style:none;margin:2px 0 0;padding:0;max-height:24vh;overflow-y:auto}",
       "#earendel-stack li{display:flex;gap:8px;align-items:flex-start;padding:2px 0}",
       "#earendel-stack li svg{flex:none;margin-top:3px}",
       "#earendel-stack .now{display:flex;gap:8px;align-items:baseline}",
-      "#earendel-stack .detail{color:var(--muted);font-size:12px}",
+      "#earendel-stack .detail{color:var(--muted);font-size:13px}",
     ].join("\n");
     var parent = document.head || document.documentElement;
     if (parent) parent.appendChild(css);

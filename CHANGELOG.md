@@ -16,9 +16,27 @@
   the chat's stop route, with the window and the login the host checks. New
   `GET /earendel/running` (login and window required): the chats where this window and account have a
   job running.
+### Progressive start (EAR-132)
+
+- The work window opens as soon as Arc Light is ready; the other models download in the background (embedded engine).
+  The status bar shows a chip with the model downloading, its percentage, speed and time left (or paused, queued,
+  retrying with the engine's reason), opens the list of every model, and offers Pausa/Riprendi through the host's
+  `POST /earendel/downloads/pause|resume` (hidden when the host answers 404, as with Ollama). A notification says when a
+  model becomes usable. Data: `GET /earendel/status` → `downloads`; logic in `packaging/Downloads.swift`.
 
 ### First-start screen (design EAR-131-UX01)
 
+- Every window and panel (work window, Arc Heavy, Progetti, Verifica) is made by `WindowChrome`, with the transparent title
+  bar; a test fails on a window made any other way.
+- The bottom bar follows the snapshot: the Sfondo picker is a translucent pill with an icon and a colour dot per sky and a
+  sliding selection (immediate with reduced motion), a radio group for VoiceOver and the arrow keys; pause is an icon
+  with a tooltip; Movimento ridotto is a toggle with an icon; the diagnostics line is a caption with a lock.
+- Earendel's palette replaces the system blue: copper (#9a5530 light, #dba480 dark) and petrol (#1d6670, #7fc4cd), AA on
+  every background, in the native views, the chat page (chat.css) and loader.js. Every font is one point larger.
+- Fixed: the logo and the tagline could be drawn over the first steps. The steps column had an ambiguous height and
+  the stacks only set minimum spacing, and a window shorter than the column broke required constraints. The column now
+  has exact spacing (14 / 60 / 29 / 52 pt, top padding clamp(58, 9.5 % of the height, 120)), its width never resizes
+  the window, and a short window scrolls the column below the title bar instead of squeezing it.
 - The window has no visible title bar. The sky runs to the top edge behind the traffic lights, which stay visible and
   usable, and the top area drags the window. Text and controls start below the bar. The work window does the same: the
   sidebar and the right column run to the top, and the chat page and the file preview start below the bar.
