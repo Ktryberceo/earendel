@@ -37,6 +37,9 @@ enum SetupViewCheck {
         expect(view.skyChoice.selectedSegment == 1 && view.backdrop.sky == .polvere, "the choice is remembered")
         expect(!view.backdrop.motion.renderer && view.motionStatus.stringValue.hasPrefix("Sfondo statico di riserva"),
                "without a renderer the sky is static and says so")
+        let fallbackLines = view.descendants.compactMap { $0 as? NSTextField }
+            .filter { !$0.isHiddenOrHasHiddenAncestor && $0.stringValue.contains("Sfondo statico di riserva") }
+        expect(fallbackLines.count == 1, "the fallback is said once: \(fallbackLines.map(\.stringValue))")
 
         // Motion logic on a screen whose sky could move (renderer present, never drawn here).
         view.backdrop.simulateRenderer(true)
@@ -150,6 +153,19 @@ enum SetupViewCheck {
                 && ($0.arrangedSubviews[1] as? NSTextField)?.stringValue.hasPrefix("Diagnostica locale") == true
         }
         expect(caption != nil, "the diagnostics caption has its lock")
+        // Dettagli tecnici: AA (4.5:1) on the darkest and the lightest part of the sky behind it.
+        func luminance(_ c: NSColor) -> CGFloat {
+            let c = c.usingColorSpace(.sRGB)!
+            func f(_ v: CGFloat) -> CGFloat { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+            return 0.2126 * f(c.redComponent) + 0.7152 * f(c.greenComponent) + 0.0722 * f(c.blueComponent)
+        }
+        let details = fresh.descendants.compactMap { $0 as? NSButton }.first { $0.title == "Dettagli tecnici" }!
+        let ink = details.attributedTitle.attribute(.foregroundColor, at: 0, effectiveRange: nil) as! NSColor
+        for sky in [NSColor(srgbRed: 0x0a / 255.0, green: 0x14 / 255.0, blue: 0x24 / 255.0, alpha: 1),
+                    NSColor(srgbRed: 0x25 / 255.0, green: 0x37 / 255.0, blue: 0x4b / 255.0, alpha: 1)] {
+            expect((luminance(ink) + 0.05) / (luminance(sky) + 0.05) >= 4.5, "Dettagli tecnici is AA")
+        }
+        expect(!details.isBordered, "Dettagli tecnici is plain text, not a greyed bezel")
 
         // The shader compiles with the system's Metal compiler (no drawing).
         if let device = MTLCreateSystemDefaultDevice() {

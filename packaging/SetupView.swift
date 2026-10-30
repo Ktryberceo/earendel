@@ -114,8 +114,9 @@ final class SetupView: NSView {
         let buttons = stack([retry, report], spacing: 10, horizontal: true)
         for button in [retry, report] { button.setContentHuggingPriority(.defaultHigh, for: .horizontal) }
         disclosure.target = self; disclosure.action = #selector(toggleDetails)
-        disclosure.bezelStyle = .inline; disclosure.font = .systemFont(ofSize: 13)
-        disclosure.contentTintColor = NSColor(srgbRed: 0xc0 / 255.0, green: 0xd2 / 255.0, blue: 0xe1 / 255.0, alpha: 1)
+        // The snapshot's summary: plain text in #c0d2e1 (AA on the sky), not a greyed inline bezel.
+        disclosure.isBordered = false; disclosure.font = .systemFont(ofSize: 13)
+        showDisclosure("Dettagli tecnici")
         logView.isEditable = false; logView.isSelectable = true
         logView.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         logView.backgroundColor = NSColor(srgbRed: 4 / 255.0, green: 10 / 255.0, blue: 20 / 255.0, alpha: 0.8)
@@ -364,7 +365,9 @@ final class SetupView: NSView {
         reduce.state = motion.reduced ? .on : .off
         reduce.isEnabled = !motion.systemReduced
         motionStatus.stringValue = motion.status
-        renderer.stringValue = motion.renderer ? "Rendering locale · nessun asset remoto" : "Sfondo statico di riserva"
+        // The fallback is already said by the motion status; the corner note speaks only when the sky renders.
+        renderer.stringValue = motion.renderer ? "Rendering locale · nessun asset remoto" : ""
+        renderer.isHidden = !motion.renderer
     }
 
     @objc private func skyChanged() {
@@ -379,9 +382,16 @@ final class SetupView: NSView {
     @objc private func showReport() {
         if let url = reportURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     }
+    static let disclosureInk = NSColor(srgbRed: 0xc0 / 255.0, green: 0xd2 / 255.0, blue: 0xe1 / 255.0, alpha: 1)
+    private func showDisclosure(_ text: String) {
+        disclosure.attributedTitle = NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: 13), .foregroundColor: Self.disclosureInk,
+            .underlineStyle: NSUnderlineStyle.single.rawValue])
+        disclosure.setAccessibilityLabel(text)
+    }
     @objc private func toggleDetails() {
         logScroll.isHidden.toggle()
-        disclosure.title = logScroll.isHidden ? "Dettagli tecnici" : "Nascondi dettagli"
+        showDisclosure(logScroll.isHidden ? "Dettagli tecnici" : "Nascondi dettagli")
     }
 
     // MARK: Small helpers
