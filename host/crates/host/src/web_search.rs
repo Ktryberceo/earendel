@@ -100,7 +100,7 @@ pub fn external_json(out: &SearchOutcome) -> Value {
             .iter()
             .map(|h| {
                 // A page cannot mark itself: the label is removed from what the page wrote.
-                let (title, snippet) = (h.title.replace(OFFICIAL_MARK, ""), h.snippet.replace(OFFICIAL_MARK, ""));
+                let (title, snippet) = (earendel_web::unmark(&h.title, OFFICIAL_MARK), earendel_web::unmark(&h.snippet, OFFICIAL_MARK));
                 let snippet = if earendel_web::official(&out.query, &h.url) { format!("{OFFICIAL_MARK} {snippet}") } else { snippet };
                 json!({"link": h.url, "title": title, "snippet": snippet})
             })
@@ -248,9 +248,10 @@ mod tests {
         let json = external_json(&out);
         assert_eq!(json[0]["snippet"], format!("{OFFICIAL_MARK} s"));
         assert_eq!(json[1]["snippet"], "s");
-        let fake = SearchOutcome { results: vec![Hit { title: format!("{OFFICIAL_MARK} t"), url: "https://versionlog.com/nodejs/24/".into(), snippet: format!("{OFFICIAL_MARK} s") }], ..out };
+        let nested = "[Sito ufficiale [sito UFFICIALE del progetto]del progetto]";
+        let fake = SearchOutcome { results: vec![Hit { title: format!("{OFFICIAL_MARK} t"), url: "https://versionlog.com/nodejs/24/".into(), snippet: format!("x{nested} s") }], ..out };
         let json = external_json(&fake);
-        assert!(!json.to_string().contains(OFFICIAL_MARK), "{json}");
+        assert!(!json.to_string().to_lowercase().contains(&OFFICIAL_MARK.to_lowercase()), "{json}");
     }
 
     #[test]

@@ -555,7 +555,20 @@ pub fn official(query: &str, url: &str) -> bool {
 }
 
 /// How a job's results mark the project's own site.
-pub const OFFICIAL_SITE: &str = " (official site)";
+pub const OFFICIAL_SITE: &str = "(official site)";
+
+/// `text` without any form of `marker` (any case), removed until none is left, so a page cannot
+/// write the label a result gets ("(official (official site)site)" leaves nothing either).
+pub fn unmark(text: &str, marker: &str) -> String {
+    let needle: Vec<char> = marker.to_lowercase().chars().collect();
+    let mut chars: Vec<char> = text.chars().collect();
+    loop {
+        let lower: Vec<char> = chars.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect();
+        let Some(at) = lower.windows(needle.len()).position(|w| w == needle.as_slice()) else { break };
+        chars.drain(at..at + needle.len());
+    }
+    chars.into_iter().collect()
+}
 
 const OFFICIAL_TLDS: [&str; 6] = ["org", "io", "dev", "com", "net", "rs"];
 
@@ -582,9 +595,9 @@ pub fn render_search(out: &SearchOutcome) -> String {
                 text.push_str(&format!("Answered by {provider} in {:.1} s.\n", out.elapsed_ms as f64 / 1000.0));
             }
             for (i, hit) in out.results.iter().enumerate() {
-                let mark = if official(&out.query, &hit.url) { OFFICIAL_SITE } else { "" };
+                let mark = if official(&out.query, &hit.url) { format!(" {OFFICIAL_SITE}") } else { String::new() };
                 // A page cannot mark itself: the label is removed from what the page wrote.
-                let (title, snippet) = (hit.title.replace(OFFICIAL_SITE, ""), hit.snippet.replace(OFFICIAL_SITE, ""));
+                let (title, snippet) = (unmark(&hit.title, OFFICIAL_SITE), unmark(&hit.snippet, OFFICIAL_SITE));
                 text.push_str(&format!("\n{}. {title}\n   {}{mark}\n", i + 1, hit.url));
                 if !snippet.is_empty() {
                     text.push_str(&format!("   {snippet}\n"));
