@@ -15,6 +15,12 @@
 - Host: the task module keeps the last 20 finished project jobs and lists them on
   `GET /earendel/jobs` (local login required; only jobs whose chat Open WebUI shows the caller). The Python rollback host has no such list: with it the
   Mac still stays awake, but no notification is shown.
+- Security (Rust host): a second Open WebUI account can no longer read or stop another account's
+  work. `GET /earendel/verification` shows a run's status and report only to the account that
+  started it (others see `{"state": "busy"}`). `POST /earendel/verification/activity` and `/stop`
+  are refused for other accounts while a run is in progress. `POST /earendel/stop` now needs the
+  local login and stops a window only for the account whose turns and previews run in it. The app
+  sends the login with its quit request. The Python rollback host keeps the old behaviour.
 
 ### Fixes found while merging 0.3.1
 

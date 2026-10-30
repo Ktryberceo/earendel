@@ -236,7 +236,7 @@ def developer_stop(side):
     except (ValueError, IndexError, KeyError):
         shape = health.decode('latin-1')
     other = request(side.port, post('/api/tasks/chat/' + cid + '/stop', b'{}', AUTH + b'x-earendel-window: 00000000-0000-4000-8000-000000000000\r\n'))
-    stop = request(side.port, post('/earendel/stop', b'', f'x-earendel-window: {WINDOW}\r\n'.encode()))
+    stop = request(side.port, post('/earendel/stop', b'', AUTH + f'x-earendel-window: {WINDOW}\r\n'.encode()))
     wait_idle(side, 120)
     return [answer, json.dumps(shape), other, stop, json.dumps(side.fake.chats.get(cid), sort_keys=True)]
 
@@ -509,7 +509,7 @@ def cancel_window(side):
     headers = AUTH + f'x-earendel-window: {WINDOW}\r\n'.encode()
     answer = request(side.port, post('/api/chat/completions', chat_body(mid, cid, 'Raccontami una storia lunga.'), headers))
     time.sleep(1.0)
-    stop = request(side.port, post('/earendel/stop', b'', f'x-earendel-window: {WINDOW}\r\n'.encode()))
+    stop = request(side.port, post('/earendel/stop', b'', AUTH + f'x-earendel-window: {WINDOW}\r\n'.encode()))
     wait_idle(side)
     return [answer, stop, json.dumps(side.fake.chats.get(cid), sort_keys=True)]
 
@@ -638,7 +638,7 @@ SCENARIOS = {
     'verification-stop-idle': raw(post('/earendel/verification/stop', b'', AUTH)),
     'verification-unknown': raw(get('/earendel/verification/what', AUTH)),
     'stop-without-window': raw(post('/earendel/stop', b'')),
-    'stop-window-idle': raw(post('/earendel/stop', b'', f'x-earendel-window: {WINDOW}\r\n'.encode())),
+    'stop-window-idle': raw(post('/earendel/stop', b'', AUTH + f'x-earendel-window: {WINDOW}\r\n'.encode())),
     'projects-unauthenticated': plain('/earendel/projects'),
     'projects-unknown-route': plain('/earendel/projects/nothing'),
     'projects-list': projects_list,

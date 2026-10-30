@@ -208,6 +208,11 @@ fn cancel_turn(host: &Host, turn: &TurnRef) {
 
 /// Cancel this window, including a completion still waiting for its task IDs.
 pub async fn stop_window(host: &Arc<Host>, window_id: &str) -> Res<Value> {
+    stop_window_of(host, window_id, None).await
+}
+
+/// `stop_window`, with the window's previews limited to those of `user` when given.
+pub async fn stop_window_of(host: &Arc<Host>, window_id: &str, user: Option<&str>) -> Res<Value> {
     let turns: Vec<TurnRef> = host.active_values().into_iter().filter(|t| t.get("window_id") == json!(window_id)).collect();
     for turn in &turns {
         cancel_turn(host, turn);
@@ -221,7 +226,8 @@ pub async fn stop_window(host: &Arc<Host>, window_id: &str) -> Res<Value> {
     {
         let host = host.clone();
         let window = window_id.to_string();
-        tokio::task::spawn_blocking(move || host.services.sessions.stop_window(&window)).await.map_err(|e| Fail::new("RuntimeError", e.to_string()))??;
+        let user = user.map(str::to_string);
+        tokio::task::spawn_blocking(move || host.services.sessions.stop_window_of(&window, user.as_deref())).await.map_err(|e| Fail::new("RuntimeError", e.to_string()))??;
     }
     let finish = |(turn, waiting): (TurnRef, bool)| {
         let host = host.clone();

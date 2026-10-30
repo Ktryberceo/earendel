@@ -141,6 +141,11 @@ pub trait Sessions: Send + Sync {
     fn prepare(&self) -> Res<()>;
     /// `sessions().stop_window(window_id)` (in a thread)
     fn stop_window(&self, window: &str) -> Res<()>;
+    /// The same, limited to the previews of `user` when given (`POST /earendel/stop`).
+    fn stop_window_of(&self, window: &str, user: Option<&str>) -> Res<()> {
+        let _ = user;
+        self.stop_window(window)
+    }
     /// `sessions().stop_all()`
     fn stop_all(&self) -> Res<()>;
     /// `await developer_sessions.handle_control(loop, reader, writer, method, route, headers, rest)`

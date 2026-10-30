@@ -243,7 +243,7 @@ def analysis(question, model='qwen3.5:9b', project=None, tools=True, ollama='val
                         break
                 time.sleep(0.05)
             time.sleep(stop_after)
-            observed.append(request(side.port, post('/earendel/stop', b'', f'x-earendel-window: {WINDOW}\r\n'.encode())))
+            observed.append(request(side.port, post('/earendel/stop', b'', AUTH + f'x-earendel-window: {WINDOW}\r\n'.encode())))
         hd.wait_idle(side, settle)
         if again:
             observed.append(request(side.port, post('/api/chat/completions', body, headers)))

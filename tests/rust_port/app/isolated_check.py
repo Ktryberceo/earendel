@@ -153,7 +153,7 @@ def main():
         check('health: projects list (one)', status == 200 and 'demo' in json.dumps(before), f'{status} {json.dumps(before)[:300]}')
         status, heavy = host.call(get('/earendel/models/heavy'))
         check('health: /earendel/models/heavy', status in (200, 401, 403, 503), f'{status} {str(heavy)[:160]}')
-        status, stopped = host.call(post('/earendel/stop', {}, f'x-earendel-window: {WINDOW}\r\n'.encode()))
+        status, stopped = host.call(post('/earendel/stop', {}, AUTH + f'x-earendel-window: {WINDOW}\r\n'.encode()))
         check('health: /earendel/stop', status == 200, f'{status} {stopped}')
         key = (home / 'Library/Application Support/Earendel/native-project-access').read_bytes()
     finally:

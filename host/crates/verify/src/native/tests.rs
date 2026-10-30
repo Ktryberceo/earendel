@@ -352,7 +352,8 @@ fn a_raising_stop_answers_502_as_python() {
     service.runner.set_backend(Arc::new(Raising));
     let mut services = testing::quiet_services();
     services.verification = Box::new(service);
-    let (host, _calls) = testing::host_with(&dir, services, Box::new(|_| testing::ok(200, b"{}")));
+    // Open WebUI names the logged-in user; the verification routes act for that account.
+    let (host, _calls) = testing::host_with(&dir, services, Box::new(|c| if c.path == "/api/v1/auths/" { testing::ok(200, br#"{"id": "user-1"}"#) } else { testing::ok(200, b"{}") }));
     host.services.verification.attach(&host);
     let detail = "{\"detail\": \"Il modulo non ha raggiunto la chat.\"}";
     let stop = b"POST /earendel/verification/stop HTTP/1.1\r\nAuthorization: Bearer fixture\r\nX-Earendel-Window: 0f0e0d0c-0b0a-4908-8706-050403020100\r\nContent-Length: 0\r\n\r\n".to_vec();
