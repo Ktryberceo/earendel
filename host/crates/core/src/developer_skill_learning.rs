@@ -1083,7 +1083,7 @@ fn write_one(ctx: &Ctx, host: &mut dyn Host, model: &Value, item: &Py, hand_writ
     let (skill, reason) = validate(ctx, &draft, &request, &read, &hand, None, &mut bench)?;
     // A source is a document the person chose, not a run the host verified: no commands from it.
     if let Some(found) = skill.as_ref().filter(|_| sources::is_source(item).unwrap_or(false)) {
-        if sources::directive(&found.body) || sources::directive(&found.description) {
+        if [&found.body, &found.description, &found.why, &found.name].iter().any(|t| sources::directive(t)) {
             return Ok((None, "source_directive"));
         }
     }
@@ -1308,6 +1308,12 @@ pub fn promote(ctx: &Ctx, name: &Py, passes_with: &Py, passes_without: &Py, runs
         (Py::s("runs"), runs.clone()),
     ]);
     meta.setitem("bench", bench)?;
+    // A skill from a source needs the person's approval too (sources::approve).
+    if matches!(meta.get("source", Py::None)?, Py::Str(_)) && !matches!(meta.get("approved", Py::None)?, Py::Str(_)) {
+        meta.setitem("status", Py::s("awaiting_approval"))?;
+        write(&meta_path, &crate::skill_usage::pyval::dumps(&meta, Some(1))?)?;
+        return Ok(false);
+    }
     if less(passes_with, passes_without)? {
         meta.setitem("status", Py::s("rejected_by_bench"))?;
         write(&meta_path, &crate::skill_usage::pyval::dumps(&meta, Some(1))?)?;

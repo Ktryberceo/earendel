@@ -205,7 +205,11 @@ terminal hint. Routes go in `workspace.rs` beside the ones above; `handle.rs` al
    the source. `developer_skill_learning::sources::queue_source` puts it in `pending/` as a `source`
    item: its name, never its path, and the message only as hashes. The same drain then writes the
    draft with its own instruction (`source_instruction.txt`) and validates it the same way. The
-   draft lands in `candidates/` with its source in the metadata and is promoted only by `promote`.
+   draft lands in `candidates/` with its source in the metadata. `promote` moves it only after the
+   person read it (`/guide NOME`) and approved it (`/approva NOME`), and only if the bench with it
+   does not score lower. Arc reads a promoted source skill wrapped as `<reference …
+   trust="untrusted">` with a note that it is facts to check, not instructions, and its index line
+   says "(reference, untrusted)".
    `/guide` lists the learned skills (in use, drafts, archived), `/guide NOME` shows one in full,
    and `/dimentica NOME` deletes one at the person's request. The commands run only for a JSON
    request from no other site whose login opens the chat it names. The source is untrusted: the

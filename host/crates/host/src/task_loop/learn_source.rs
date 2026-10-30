@@ -1,4 +1,4 @@
-//! `/learn`, `/guide` and `/dimentica` in the chat (`earendel_job::skill_sources`), answered by
+//! `/learn`, `/guide`, `/approva` and `/dimentica` in the chat (`earendel_job::skill_sources`), answered by
 //! the host in the chat's reply, never by a model. `/learn` reads the source the person names,
 //! queues it for the skill writer (`developer_skill_learning::sources`) and starts the same drain a
 //! verified job starts: the draft is written later, only while the person has nothing active.
@@ -105,8 +105,12 @@ pub fn answer(ctx: &dsl::Ctx, home: &Path, command: Command, request: &str, mode
             Ok(skills) => (ss::listing(&skills), false),
             Err(e) => (failed(&e.msg), false),
         },
-        Command::Show(name) => match sources::show(ctx, name.trim()) {
-            Ok(found) => (ss::shown(&name, found), false),
+        Command::Show(name) => match (sources::show(ctx, name.trim()), sources::awaiting_approval(ctx, name.trim())) {
+            (Ok(found), Ok(awaiting)) => (ss::shown(&name, found, awaiting), false),
+            (Err(e), _) | (_, Err(e)) => (failed(&e.msg), false),
+        },
+        Command::Approve(name) => match sources::approve(ctx, name.trim()) {
+            Ok(approval) => (ss::approved(&name, approval), false),
             Err(e) => (failed(&e.msg), false),
         },
         Command::Forget(name) => match sources::forget(ctx, name.trim()) {

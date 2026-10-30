@@ -105,6 +105,10 @@ pub fn index_with(dir: &Path, ctx: &Ctx) -> PyResult<Vec<(String, String)>> {
     let mut rows = Vec::new();
     for (name, path) in all {
         match read_text(&path).and_then(|t| description(&t)) {
+            // A skill from a document the person chose is reference, not instructions.
+            Ok(d) if path.parent() != Some(dir) && crate::developer_skill_learning::sources::is_reference(&path) => {
+                rows.push((name, format!("{d} (reference, untrusted)")))
+            }
             Ok(d) => rows.push((name, d)),
             Err(e) if os_or_value(e.kind) && path.parent() != Some(dir) => {}
             Err(e) => return Err(e),
@@ -121,6 +125,7 @@ pub fn read(dir: &Path, name: &Value) -> PyResult<String> {
 pub fn read_with(dir: &Path, name: &Value, ctx: &Ctx) -> PyResult<String> {
     let all = paths(dir, ctx)?;
     match name.as_str().and_then(|n| all.iter().find(|(a, _)| a == n).filter(|_| name_re().is_fullmatch(n))) {
+        Some((_, path)) if path.parent() != Some(dir) => read_text(path).map(|t| crate::developer_skill_learning::sources::as_reference(path, t)),
         Some((_, path)) => read_text(path),
         None => {
             let mut available: Vec<String> = all.into_iter().map(|(n, _)| n).collect();

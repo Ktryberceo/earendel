@@ -579,7 +579,7 @@ fn dget(v: &Value, key: &str) -> Res<Value> {
 /// The whole completion path once the verification runner let it through.
 pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, headers: &Headers, raw: Vec<u8>, trace: &TraceRef) -> Res<()> {
     if super::learn_source::handle(host, writer, headers, &raw, trace).await? {
-        return Ok(()); // /learn, /guide, /dimentica: the host answers (skill_sources)
+        return Ok(()); // /learn, /guide, /approva, /dimentica: the host answers (skill_sources)
     }
     let raw = route_entry(host, &raw, headers, Some(trace)).await?;
     let (message_id, chat_id, initial) = ids_of(&raw);
