@@ -214,6 +214,30 @@ def cap_follow_up_thinking(body):
     return True
 
 
+# Every chat turn that thinks has a ceiling: unbounded, a date question thought 6,024 tokens and
+# expired at 120 s, and a web answer reasoned 2,209 tokens (40 s) before its first word (final7,
+# 2026-10-30). Measured on Heavy, 24 chat questions with Open WebUI's tools: reasoning median 837
+# tokens, p90 1,423, max 2,058 on answered turns; one turn looped ("Wait, I'll just write…") for
+# 7,000 tokens after deciding its answer at ~800. 1,536 covers p90 and stops a loop in ~28 s.
+CHAT_THINKING = 1536
+CHAT_CLOSE = "Ora rispondo."
+
+
+def cap_chat_thinking(body):
+    """A chat turn that thinks stops thinking at CHAT_THINKING tokens, then answers.
+
+    A tighter cap already set (a follow-up on a read document) stays.
+    """
+    options = body.get("options")
+    if body.get("think") is not True or not isinstance(options, dict) or not CHAT_THINKING:
+        return False
+    if "thinking_budget_tokens" in options:
+        return False
+    options["thinking_budget_tokens"] = CHAT_THINKING
+    options["reasoning_budget_message"] = CHAT_CLOSE
+    return True
+
+
 def answer_documents_directly(body):
     """Thinking follows the request. A file stays full context either way.
 
@@ -351,6 +375,7 @@ class Filter:
         arc_system(body)
         decision = apply_request(body)
         cap_follow_up_thinking(body)
+        cap_chat_thinking(body)
         messages = body['messages']
         # Do not prefill the response: provider deltas would append to it (55 -> 5555).
         extra = sum(estimate_text(body.get(k)) for k in ("tools", "functions", "response_format"))

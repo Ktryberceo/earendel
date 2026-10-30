@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-30 — CSV senza errori nudi, budget di ragionamento in chat (Claude, sessione laterale, ai/fix-chat-live3)
+
+- CSV: gli `inputs` che copiano l'allegato non bloccano più la lettura in chat; un comando che fallisce riprova su una copia semplice della tabella, poi risponde il modello dal testo del file.
+- Ragionamento: Heavy può andare in loop dopo aver deciso la risposta (riprodotto: 7.000 token). Misurati 24 turni: mediana 837, p90 1.423. Tetto chat 1.536 token.
+- Web 59,8 s: 40,7 s erano ragionamento dopo la ricerca (2.209 token), ora limitato dal tetto.
+- I turni falliti o scaduti salvano il ragionamento in RuntimeDiagnostics/failed-reasoning.
+- Prossimo: verificare dal vivo su final8 primo token e assenza di scadenze.
+
 ## 2026-10-30 — Router dei follow-up e fonti web ufficiali (Claude, sessione laterale, ai/fix-chat-live2)
 
 - Web: il sito ufficiale del progetto nominato va in testa ai risultati ed è marcato; chat e job lo preferiscono per date e versioni (caso Node 24 LTS). Test su pagina DuckDuckGo registrata.

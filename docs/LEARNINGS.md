@@ -188,6 +188,22 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   (`chat_agent::router_thinks`); on the same rows that gives 96.9 %. Skipping the router on
   follow-ups was ruled out: the chat cannot start a project, and f18-f23 ask for one mid-chat.
 
+- **2026-10-30 — Heavy can loop in its reasoning after deciding the answer; chat turns need a thinking budget.**
+  - Live final7: "oggi che data abbiamo?" thought 6,024 tokens and expired at 120 s; a web answer reasoned
+    2,209 tokens (40 s) before its first word. Chat turns had no budget: every request thinks
+    (reasoning.choose) and the engine's default is 12,288.
+  - Reproduced on Heavy with the chat's real system message and Open WebUI's builtin tools (24 questions
+    from bench/routing): reasoning median 837 tokens, p90 1,423, max 2,058 on answered turns. One simple
+    question ("Correggi gli errori…") decided its answer at ~800 tokens, then repeated "Wait, I'll just
+    write / Okay, let's just write" to 7,000. The date question was right 6/6 (100–500 tokens): the loop is
+    intermittent, not about the date.
+  - context_budget.CHAT_THINKING = 1536 caps every chat turn that thinks (follow-ups on a read document
+    keep 128). Failed or expired turns now keep their reasoning in RuntimeDiagnostics/failed-reasoning.
+- **2026-10-30 — A chat command's `inputs` can name the attachment it reads.** Light recreated
+  scontrini-ottobre.csv from its three preview lines; such inputs are never written, but they disabled the
+  rescue to the chat. Commands that fail on ";" or decimal-comma tables now rerun on a plain copy, then
+  fall back to an answer from the files.
+
 ## Harness and agent loop
 
 - **2026-10-30 — Subagents offered but never used: the brief made "use helpers" a program
