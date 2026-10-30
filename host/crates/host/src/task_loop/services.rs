@@ -82,7 +82,7 @@ pub trait DeveloperRuntime: Send + Sync {
         let _ = (turn, now);
         None
     }
-    /// The running job's `brief`, `plan`, `acceptance_contract` and `checker_verdict`, for the
+    /// The running job's `request`, `brief`, `plan`, `acceptance_contract` and `checker_verdict`, for the
     /// status stack (`workspace::stack_payload`); `None` without a native job.
     fn job_view(&self, turn: &TurnRef) -> Option<Value> {
         let _ = turn;

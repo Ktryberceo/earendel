@@ -1177,3 +1177,12 @@ the file is what is compared, and `shows` texts the request does not state are d
 judged on its sentence). The correction's contract tested «Manca 1 giorno» on 2025-12-26, a past
 date: the contract model now gets `<today>`.
 
+## 2026-10-30 — The brief is the model's, not the person's: only its summary may be shown
+
+final7, screenshot 21: on an Italian request the status stack's Requisiti first listed "The script must
+accept a folder path…", then switched to Italian. Cause: `workspace::requirements` fell back to the
+brief's requirements until the acceptance contract existed, and the brief is written in English by
+design (2026-10-25 bench pairs); only its summary and questions are in the person's language. Fix:
+`developer_brief::readable_by_person(request)` (the brief's language equals the request's); the stack
+shows the brief's requirements and goal only then, so on an Italian request the rows wait for the
+contract's Italian `sees` lines. Any new place that shows a brief field to the person must ask the same.
