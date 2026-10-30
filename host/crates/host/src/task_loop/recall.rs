@@ -170,6 +170,38 @@ pub fn strip_ascii(data: &[u8]) -> &[u8] {
 }
 
 /// Settle the turn with `decided`; replace the saved text when it must not stay.
+/// The reasoning of failed or expired turns kept: the newest this many files.
+pub const FAILED_REASONING_FILES: usize = 30;
+
+/// Writes a failed turn's reasoning to `<dir>/<epoch ms>-<message id>.txt` (0600) and keeps the
+/// newest [`FAILED_REASONING_FILES`]. Live final7: a date question thought 6,024 tokens and timed
+/// out, and its reasoning was gone with the reply, so the cause could not be read.
+pub fn keep_failed_reasoning(dir: &std::path::Path, message_id: &str, outcome: &str, reasoning: &str) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::create_dir_all(dir)?;
+    let safe: String = message_id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(64).collect();
+    let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let path = dir.join(format!("{millis}-{safe}.txt"));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
+    file.write_all(format!("outcome: {outcome}\nreasoning characters: {}\n\n{reasoning}\n", reasoning.chars().count()).as_bytes())?;
+    let mut kept: Vec<std::path::PathBuf> = std::fs::read_dir(dir)?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "txt"))
+        .collect();
+    kept.sort();
+    while kept.len() > FAILED_REASONING_FILES {
+        let _ = std::fs::remove_file(kept.remove(0));
+    }
+    Ok(path)
+}
+
+/// Where [`keep_failed_reasoning`] writes on this Mac.
+pub fn failed_reasoning_dir() -> std::path::PathBuf {
+    crate::runtime_diagnostics::default_directory().join("failed-reasoning")
+}
+
 pub async fn apply_decision(host: &Arc<Host>, turn: &TurnRef, headers: &Headers, chat_id: &str, message_id: &str, message: Option<&Value>, decided: &Value) -> Res<bool> {
     let mut prose = String::new();
     if let Some(m) = message.filter(|m| truthy(m)) {
@@ -179,6 +211,15 @@ pub async fn apply_decision(host: &Arc<Host>, turn: &TurnRef, headers: &Headers,
     let mut outcome = if truthy(get(decided, "outcome")) { view::py_str(get(decided, "outcome")) } else { String::new() };
     let calculation = turn.get("kind").as_str() == Some("calculation");
     let mut replace = calculation || truthy(get(decided, "replaced")) || matches!(outcome.as_str(), "scaduta" | "fallita" | "annullata");
+    if matches!(outcome.as_str(), "scaduta" | "fallita") {
+        let reasoning = message.map(view::reasoning_text).unwrap_or_default();
+        if !reasoning.is_empty() {
+            match keep_failed_reasoning(&failed_reasoning_dir(), message_id, &outcome, &reasoning) {
+                Ok(path) => eprintln!("[earendel-host] {outcome} turn: reasoning kept in {}", path.display()),
+                Err(e) => eprintln!("[earendel-host] {outcome} turn: reasoning not kept ({e})"),
+            }
+        }
+    }
     let accepted = !calculation && outcome == "risposta" && truthy(get(decided, "accept")) && prose == text;
     if accepted {
         replace = true;

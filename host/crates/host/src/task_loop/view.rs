@@ -278,6 +278,48 @@ pub fn tool_state(message: &Value) -> Res<(Vec<Value>, Vec<Value>, Vec<Value>)> 
     Ok((ran, pending, verified))
 }
 
+/// The reasoning a saved reply holds: Open WebUI's `reasoning` output items and the
+/// `<details type="reasoning">` blocks of its content, joined. Kept for a failed turn's log.
+pub fn reasoning_text(message: &Value) -> String {
+    fn strings(value: &Value, out: &mut Vec<String>) {
+        match value {
+            Value::String(s) if !s.trim().is_empty() => out.push(s.clone()),
+            Value::Array(items) => items.iter().for_each(|v| strings(v, out)),
+            Value::Object(map) => {
+                for (key, v) in map {
+                    if key != "type" && key != "id" && key != "status" {
+                        strings(v, out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut parts = Vec::new();
+    if let Ok(output) = items(get(message, "output")) {
+        for item in output.iter().filter(|i| get(i, "type").as_str() == Some("reasoning")) {
+            strings(item, &mut parts);
+        }
+    }
+    if let Some(content) = get(message, "content").as_str() {
+        let mut rest = content;
+        while let Some(start) = rest.find("<details type=\"reasoning\"") {
+            let after = &rest[start..];
+            let Some(open_end) = after.find('>') else { break };
+            let body = &after[open_end + 1..];
+            let end = body.find("</details>").unwrap_or(body.len());
+            let block = &body[..end];
+            let block = match (block.find("<summary>"), block.find("</summary>")) {
+                (Some(a), Some(b)) if b > a => format!("{}{}", &block[..a], &block[b + "</summary>".len()..]),
+                _ => block.to_string(),
+            };
+            parts.push(block.trim().to_string());
+            rest = &body[end..];
+        }
+    }
+    parts.join("\n\n")
+}
+
 pub fn thought_only(message: &Value, prose: &str) -> Res<bool> {
     if !prose.is_empty() {
         return Ok(false);
