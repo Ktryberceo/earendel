@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Spreadsheets with ";" and decimal commas are summed right in chat
+
+- A CSV that separates fields with ";" and writes amounts as "79,50" was read as comma-separated, so
+  every amount was split in two and a sum came out wrong (456,10 € instead of 458,75 €). The chat now
+  detects the separator (";", ",", tab, "|"), keeps decimal commas and thousands dots as written, and
+  `search_document` answers from the file's own rows with their cells by column. Files attached
+  before this fix are read correctly too.
+
 ### Engine and chat logs keep earlier runs
 
 - `llama-server.log` keeps up to five earlier runs (`.1` to `.5`, about 50 MB in all, the previous run

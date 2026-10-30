@@ -173,6 +173,13 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-30 — Open WebUI reads every CSV as comma-separated.** Its `CSVLoaderWithSummary` uses
+  `csv.DictReader` with the default dialect: a ";" file with decimal commas is stored as "…;79" plus
+  "None: 50", and anything reading the stored text (search_document, retrieval) sums broken numbers
+  (final6 retest: 456,10 € for 458,75 €). serve.py now replaces that loader (scripts/earendel_tabular.py,
+  shipped in site-packages), and search_document reads a table from the uploaded file itself, so files
+  stored before the fix also answer right. Read a tool's input as stored before trusting its output.
+
 - **2026-10-30 — The engine log was appended, not overwritten; the gap was elsewhere.** Asked to stop
   `llama-server.log` being overwritten at a restart, the file on disk (born 01:57, 5,971 lines, 64 child
   starts, per-request `n_tokens` lines) showed the supervisor appends. What did lose runs: `open-webui.log`
