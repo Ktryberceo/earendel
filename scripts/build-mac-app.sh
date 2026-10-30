@@ -77,6 +77,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   -o "${APP}/Contents/MacOS/Earendel" \
   packaging/ChatPolicy.swift \
   packaging/ArcActivity.swift \
+  packaging/ConnectedApps.swift \
   packaging/WindowChrome.swift \
   packaging/Palette.swift \
   packaging/SetupModel.swift \

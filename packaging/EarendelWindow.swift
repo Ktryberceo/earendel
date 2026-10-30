@@ -270,6 +270,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private let developerWindow = DeveloperWindow()
     private let agentsPanel = AgentsPanel()
     let arcActivity = ArcActivityWatcher()
+    let clientApprovals = ClientApprovals()
     /// The Routine page and the runner that opens due runs (RoutinesView.swift).
     private let routines = RoutinesController()
     private let routineRunner = RoutineRunner()
@@ -662,6 +663,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         // on a previous application revision. Keep cookies and chat storage.
         view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
         arcActivity.start(token: session?.token ?? "")
+        clientApprovals.start(token: session?.token ?? "")
         startRoutines(token: session?.token ?? "")
     }
 
@@ -1126,6 +1128,63 @@ enum ArcWorkSettings {
     static func register() { UserDefaults.standard.register(defaults: [notifyKey: true, awakeKey: true]) }
     static var notify: Bool { UserDefaults.standard.bool(forKey: notifyKey) }
     static var awake: Bool { UserDefaults.standard.bool(forKey: awakeKey) }
+}
+
+/// Asks the person, the first time, whether an external client (an MCP app, an ACP editor) may
+/// use Arc (`GET /earendel/clients`, external/clients.rs), and approves or removes it. The poll also
+/// keeps the app's login bound for approved clients after the host restarts. Logic in ConnectedApps.swift.
+final class ClientApprovals {
+    private var timer: Timer?
+    private var token = ""
+    private var asking = false
+    private var answered = Set<String>()
+
+    func start(token: String) {
+        self.token = token
+        guard timer == nil, !token.isEmpty else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.poll() }
+        poll()
+    }
+
+    private func poll() {
+        guard !asking, !token.isEmpty else { return }
+        send("GET", "/earendel/clients", body: nil) { [weak self] data in
+            guard let self, !self.asking, let first = pendingClients(data, answered: self.answered)?.first else { return }
+            self.ask(first)
+        }
+    }
+
+    private func ask(_ client: PendingClient) {
+        asking = true
+        let prompt = clientPrompt(client)
+        let alert = NSAlert()
+        alert.messageText = prompt.title
+        alert.informativeText = prompt.detail
+        alert.addButton(withTitle: "Consenti")
+        alert.addButton(withTitle: "Non consentire")
+        NSApp.activate(ignoringOtherApps: true)
+        let allow = alert.runModal() == .alertFirstButtonReturn
+        answered.insert(client.id)
+        send("POST", allow ? "/earendel/clients/approve" : "/earendel/clients/revoke", body: ["client_id": client.id]) { [weak self] _ in
+            self?.asking = false
+        }
+    }
+
+    private func send(_ method: String, _ path: String, body: [String: Any]?, completion: @escaping (Data?) -> Void) {
+        guard let url = URL(string: "http://127.0.0.1:47321" + path) else { return completion(nil) }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 6  // the module checks the login with the chat first
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        URLSession.shared.dataTask(with: request) { data, response, _ in
+            let ok = (response as? HTTPURLResponse)?.statusCode == 200
+            DispatchQueue.main.async { completion(ok ? data : nil) }
+        }.resume()
+    }
 }
 
 /// Keeps the Mac awake while Arc works and posts a notification with the outcome when a developer
