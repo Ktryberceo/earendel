@@ -2927,7 +2927,8 @@ impl Job {
             .into_iter()
             .map(|(path, lines)| (path.rsplit('/').next().unwrap_or(&path).to_string(), lines))
             .collect();
-        let messages = checker::contract_messages(&py::str_of(py::idx(&contract, "request")?), &py::str_of(py::idx(&contract, "runtime")?), &files);
+        let request = py::str_of(py::idx(&contract, "request")?);
+        let messages = checker::contract_messages_on(&request, &py::str_of(py::idx(&contract, "runtime")?), &files, &today());
         let generator = CheckerGenerator {
             job: self, h, messages, schema: checker::contract_schema(), name: "CONTRACT_SCHEMA",
             limit: checker::CONTRACT_LIMIT_S, callable: h.contract_generate,
@@ -2937,10 +2938,11 @@ impl Job {
         self.spent("contract", started);
         match outcome {
             Ok((value, metrics)) => {
-                let valid = checker::validate_contract(&value);
+                // Only texts the request states are compared literally (live test final5, request 10).
+                let (valid, not_stated) = checker::stated_shows(&checker::validate_contract(&value), &request);
                 self.tl(|t| t.acceptance_contract = valid.clone());
                 self.history_push(dict(vec![("phase", s("contract")), ("ok", json!(!valid.is_null())),
-                                            ("contract", valid), ("metrics", metrics)]));
+                                            ("contract", valid), ("shows_not_stated", json!(not_stated)), ("metrics", metrics)]));
             }
             Err(error) if error.is("ValueError") || error.is("OSError") => {
                 if error.message() == "developer_deadline" {
