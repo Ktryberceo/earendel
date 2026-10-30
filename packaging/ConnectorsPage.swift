@@ -188,14 +188,19 @@ final class ConnectorRowView: NSView {
             card.leadingAnchor.constraint(equalTo: leadingAnchor), card.trailingAnchor.constraint(equalTo: trailingAnchor),
             card.topAnchor.constraint(equalTo: topAnchor), card.bottomAnchor.constraint(equalTo: bottomAnchor),
             text.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
-            text.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
-            text.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
-            side.leadingAnchor.constraint(greaterThanOrEqualTo: text.trailingAnchor, constant: 16),
+            // 14 pt above and below: a switched-off service (two lines) still has the switch's room.
+            text.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
+            text.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
+            side.leadingAnchor.constraint(equalTo: text.trailingAnchor, constant: 16),
             side.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
             side.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
             side.widthAnchor.constraint(equalToConstant: 110),
-            detail.widthAnchor.constraint(lessThanOrEqualToConstant: 520),
-            reason.widthAnchor.constraint(lessThanOrEqualToConstant: 520),
+            // Every line of the text column spans it: a wrapping label has no width of its own.
+            detail.widthAnchor.constraint(equalTo: text.widthAnchor),
+            reason.widthAnchor.constraint(equalTo: text.widthAnchor),
+            tools.widthAnchor.constraint(equalTo: text.widthAnchor),
+            tokenRow.widthAnchor.constraint(equalTo: text.widthAnchor),
+            actions.widthAnchor.constraint(equalTo: text.widthAnchor),
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -294,6 +299,11 @@ final class ConnectorPendingView: NSView {
         refuse.bezelStyle = .rounded
         refuse.target = self
         refuse.action = #selector(answer(_:))
+        // The buttons keep their own width; the text takes the rest of the card.
+        for button in [allow, refuse] {
+            button.setContentHuggingPriority(.required, for: .horizontal)
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        }
         let card = ConnectorCard()
         [text, allow, refuse].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; card.addSubview($0) }
         card.translatesAutoresizingMaskIntoConstraints = false
@@ -308,7 +318,7 @@ final class ConnectorPendingView: NSView {
             refuse.centerYAnchor.constraint(equalTo: card.centerYAnchor),
             allow.trailingAnchor.constraint(equalTo: refuse.leadingAnchor, constant: -8),
             allow.centerYAnchor.constraint(equalTo: card.centerYAnchor),
-            allow.leadingAnchor.constraint(greaterThanOrEqualTo: text.trailingAnchor, constant: 16),
+            allow.leadingAnchor.constraint(equalTo: text.trailingAnchor, constant: 16),
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.group)

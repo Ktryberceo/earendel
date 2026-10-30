@@ -3,7 +3,9 @@ import WebKit
 
 /// Checks of the previews' console (WebConsoleView in DeveloperWindow.swift; tests/test_web_console.py
 /// compiles and runs it): a page in a WKWebView that is never shown logs at every level, throws and
-/// rejects a promise, and the console lists each line with its level. No network: the page is a string.
+/// rejects a promise, and the console lists each line with its level. No network: the page is a string,
+/// given an http origin as the previews have (with none, WebKit reports an uncaught error only as
+/// "Script error.").
 @main
 enum WebConsoleCheck {
     static func expect(_ condition: Bool, _ message: String) {
@@ -32,7 +34,7 @@ enum WebConsoleCheck {
         setTimeout(() => { throw new Error('sei'); }, 0);
         setTimeout(() => console.debug('fine'), 50);
         </script>
-        """, baseURL: nil)
+        """, baseURL: URL(string: "http://127.0.0.1:9/"))
         let deadline = Date().addingTimeInterval(20)
         while Date() < deadline && !console.entries.contains(where: { $0.text == "fine" }) {
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
