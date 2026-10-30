@@ -1185,3 +1185,28 @@ fn test_window_stop_needs_the_login_of_the_account_that_owns_the_window() {
     assert!(turn.truthy("cancelled"));
     assert_eq!(*lock(&stops), vec!["window_closed".to_string()]);
 }
+
+/// 2026-10-30 live test: the chat's own Stop button goes away once the host takes the job over.
+/// The window asks which of its chats still has a job running, to keep its own Stop visible.
+#[test]
+fn test_running_lists_only_this_windows_jobs_of_this_account() {
+    let (host, _calls) = host_with(&scratch("running"), quiet_services(), Box::new(two_accounts));
+    let job = |chat: &str, who: &str, window: &str| {
+        Turn::new(
+            json!({"chat_id": chat, "message_id": format!("m-{chat}"), "auth": {"authorization": format!("Bearer {who}")},
+                   "window_id": window, "developer_contract": {"runtime": "python"}, "phase": "strumento", "started_at": monotonic()}),
+            true,
+        )
+    };
+    host.active_set("m-a1", job("a1", "alice", WINDOW_A));
+    host.active_set("m-a2", job("a2", "alice", WINDOW_B));
+    host.active_set("m-b1", job("b1", "bob", WINDOW_A));
+    let chat = Turn::new(json!({"chat_id": "a3", "message_id": "m-a3", "auth": {"authorization": "Bearer alice"}, "window_id": WINDOW_A, "phase": "attesa"}), true);
+    host.active_set("m-a3", chat);
+    let alice = native(&host, "GET", "/earendel/running", Some("alice"), WINDOW_A);
+    assert!(alice.starts_with("HTTP/1.1 200") && alice.ends_with(r#"{"chats": ["a1"]}"#), "{alice}");
+    let bob = native(&host, "GET", "/earendel/running", Some("bob"), WINDOW_B);
+    assert!(bob.ends_with(r#"{"chats": []}"#), "{bob}");
+    let anonymous = native(&host, "GET", "/earendel/running", None, WINDOW_A);
+    assert!(anonymous.starts_with("HTTP/1.1 403"), "{anonymous}");
+}

@@ -444,3 +444,28 @@ fn fsync_cost() {
     costs.sort_by(|a, b| a.partial_cmp(b).unwrap());
     println!("fsynced append ms: median {:.3}, p95 {:.3}, max {:.3}", costs[100], costs[190], costs[199]);
 }
+
+/// 2026-10-30 live test: one request left two journals 30 ms apart (same request_sha256), because
+/// the host builds the job twice — once to validate the request, once to run it — and the journal
+/// opened at construction. It now opens when the job runs, once.
+#[test]
+fn a_job_built_twice_and_run_once_writes_one_journal() {
+    let t = Temp::new("built-twice");
+    let root = t.0.as_path();
+    write(root, "main.py", "print('ciao')\n");
+    let ws = RustWs::open(root, &config(), None, earendel_sandbox::exec::Event::new()).unwrap();
+    let contract = json!({"request": "Fai un gioco.", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
+    let fields = json!({"model": "m", "request": contract["request"], "route": "developer"});
+    let build = || {
+        let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), contract.clone(), s("m"), Value::Null);
+        job.defer_journal(fields.clone());
+        job
+    };
+    let _validated = build();
+    let run = build();
+    run.open_journal(&ws);
+    run.open_journal(&ws);
+    let journals: Vec<_> = std::fs::read_dir(root.join(journal::DIR)).unwrap().filter_map(Result::ok).filter(|e| e.path().extension().is_some_and(|x| x == "jsonl")).collect();
+    assert_eq!(journals.len(), 1, "{journals:?}");
+    assert!(run.journal().is_some());
+}

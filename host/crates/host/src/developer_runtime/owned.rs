@@ -113,6 +113,12 @@ impl<'e> Rt<'e> {
         let job = std::cell::RefCell::new(Value::Null);
         let cell = self.env.new_dict()?;
         let outcome = self.run_owned_body(lp, body, turn, workspace, record, identity, &job, &cell);
+        // The live view refreshes from the job's start; whatever ended the body, it stops before the
+        // terminal message so a late refresh never covers it.
+        let live = self.get(turn, "developer_live")?;
+        if !live.is_null() {
+            let _ = self.sync(&live, Some("close"), vec![]);
+        }
         let job = job.into_inner();
         let handled: R<()> = match outcome {
             Ok(Ended::Done) => Ok(()),
@@ -216,6 +222,12 @@ impl<'e> Rt<'e> {
             self.set_attr(&job, "live_sink", self.attr(&view, "sink")?)?;
         }
         self.set(turn, "developer_job", job.clone())?;
+        let live = self.get(turn, "developer_live")?;
+        if !live.is_null() {
+            // The phase and clocks refresh every second from now on, not only once the model's
+            // first round sinks text: a preparation call can take minutes (live test 2026-10-30).
+            self.sync(&live, Some("schedule"), vec![])?;
+        }
         let observer = self.env.closure("_observe_progress", kw(vec![("turn", turn.clone())]), false)?;
         self.set_attr(&job, "progress_observer", observer)?;
         self.publication_remaining(turn)?;

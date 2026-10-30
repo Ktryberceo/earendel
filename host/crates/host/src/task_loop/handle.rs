@@ -329,6 +329,31 @@ async fn caller(host: &Host, auth: &Headers) -> Res<Option<String>> {
     Ok(value.get("id").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string))
 }
 
+/// The chats of `window` where a project job of `user` is running, in the order they started.
+async fn running_chats(host: &Host, window: &str, user: &str) -> Res<Vec<String>> {
+    let mut known: Vec<(Value, bool)> = Vec::new();
+    let mut chats: Vec<String> = Vec::new();
+    for turn in host.active_values().into_iter().filter(|t| t.get("window_id") == json!(window) && t.truthy("developer_contract")) {
+        let chat = turn.str("chat_id");
+        if chat.is_empty() || chats.contains(&chat) {
+            continue;
+        }
+        let auth = turn.get("auth");
+        let mine = match known.iter().find(|(a, _)| *a == auth) {
+            Some((_, mine)) => *mine,
+            None => {
+                let mine = caller(host, &turn.auth()).await?.as_deref() == Some(user);
+                known.push((auth, mine));
+                mine
+            }
+        };
+        if mine {
+            chats.push(chat);
+        }
+    }
+    Ok(chats)
+}
+
 /// Whether every running turn of `window` belongs to `user`: a window's work is stopped only by
 /// the account that started it.
 async fn window_belongs_to(host: &Host, window: &str, user: &str) -> Res<bool> {
@@ -420,6 +445,19 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
     }
     if super::workspace::is_workspace_route(&route) {
         return super::workspace::handle(host, &method, &route, &headers, writer).await;
+    }
+    if method == "GET" && route == "/earendel/running" {
+        // The window's own Stop: the chats where this window and account have a project job running.
+        let window = header(&headers, WINDOW_HEADER).to_string();
+        let user = if window_ok(&window) { caller(host, &auth_from(&headers)).await? } else { None };
+        match user {
+            None => writer.write(&reply_json(403, &text(&json!({"reason": "authentication_required"})))).await?,
+            Some(user) => {
+                let chats = running_chats(host, &window, &user).await?;
+                writer.write(&reply_json(200, &text(&json!({"chats": chats})))).await?;
+            }
+        }
+        return Ok(());
     }
     if route.starts_with("/earendel/verification") {
         // Native controls use the authenticated local account; no CORS mutation.

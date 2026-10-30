@@ -188,6 +188,8 @@ pub struct State {
     pub review_v2_refused: Option<BTreeMap<String, i64>>,
     /// The action journal (Rust host only; None in the bridge and the differentials).
     pub journal: Option<std::sync::Arc<crate::journal::Journal>>,
+    /// What `job_start` will record, until the job runs and opens its journal.
+    pub journal_fields: Option<Value>,
 }
 
 pub struct Job {
@@ -251,6 +253,23 @@ impl Job {
         self.st().journal = Some(journal);
     }
 
+    /// Journal this job when it runs, with `fields` for `job_start`. The host builds a job once to
+    /// validate a request and again to run it; only the run may leave a journal.
+    pub fn defer_journal(&self, fields: Value) {
+        self.st().journal_fields = Some(fields);
+    }
+
+    /// Open the deferred journal on `ws`, once (`journal::begin`).
+    pub fn open_journal(&self, ws: &dyn crate::jobs_host::Workspace) {
+        let Some(fields) = self.st().journal_fields.take() else { return };
+        if self.st().journal.is_some() {
+            return;
+        }
+        if let Some(journal) = crate::journal::begin(ws, fields) {
+            self.attach_journal(journal);
+        }
+    }
+
     pub fn journal(&self) -> Option<std::sync::Arc<crate::journal::Journal>> {
         self.st().journal.clone()
     }
@@ -296,6 +315,7 @@ impl Job {
             tl: crate::tool_loop::ToolState::default(),
             review_v2_refused: None,
             journal: None,
+            journal_fields: None,
         };
         Job { kind, attrs: Mutex::new(attrs), cfg: Mutex::new(cfg), state: Mutex::new(state) }
     }

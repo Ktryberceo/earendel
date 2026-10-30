@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Live test fixes: progress, one journal per job, Stop always available
+
+- A project chat's line ("Progetto: … · Tempo trascorso …") now refreshes every second from the
+  moment the job exists. Before, it stayed at "preparo gli strumenti · 0:00" while the job prepared
+  (2.5 minutes in the 2026-10-30 live test), because the live view started refreshing only with the
+  model's first round. Whatever ends the job, the live view stops before the final message.
+- One request writes one journal. The host builds a project job twice (once to validate the request,
+  once to run it), and both used to open a journal: two `job_start` 30 ms apart with the same
+  `request_sha256`. Only one job ran. The journal now opens when the job runs.
+- The window keeps its own "Arresta il lavoro di Arc" button visible for as long as the open chat has
+  a project job running (the chat's Stop goes away once the host takes the job over). It stops through
+  the chat's stop route, with the window and the login the host checks. New
+  `GET /earendel/running` (login and window required): the chats where this window and account have a
+  job running.
+
 ### First-start screen (design EAR-131-UX01)
 
 - The window has no visible title bar. The sky runs to the top edge behind the traffic lights, which stay visible and
