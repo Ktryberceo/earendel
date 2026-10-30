@@ -140,7 +140,7 @@ fn preset_serves_every_role_at_its_context_with_mtp_for_heavy() {
     let e = section("qwen3-embedding-4b");
     assert!(e.contains("embeddings = true"));
     assert!(!e.contains("jinja"));
-    let args = router_args(&RouterConfig { port: 47399, preset: dir.join("p.ini"), models_max: 2, memory_margin_mib: 2048 });
+    let args = router_args(&RouterConfig { port: 47399, preset: dir.join("p.ini"), models_max: 2, memory_margin_mib: 2048, slot_save_path: Some(dir.join("slots")) });
     let joined = args.join(" ");
     assert!(joined.contains("--host 127.0.0.1 --port 47399"));
     assert!(joined.contains("--models-max 2"));
@@ -148,6 +148,7 @@ fn preset_serves_every_role_at_its_context_with_mtp_for_heavy() {
     assert!(joined.contains("--offline"));
     assert!(joined.contains("--no-webui"));
     assert!(!joined.contains("--model "), "router mode starts without a model");
+    assert!(joined.contains(&format!("--slot-save-path {}/", dir.join("slots").display())), "chats' slots are saved: {joined}");
 }
 
 #[test]

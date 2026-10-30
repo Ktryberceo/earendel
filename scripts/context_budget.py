@@ -135,6 +135,31 @@ def mark_full_file_context(body):
     return marked
 
 
+# Measured on the real engine (2026-10-30, Heavy, 74K-token document cached): unbounded thinking put a
+# follow-up's first word at 27-78 s; 128 tokens gave 8 s with the same answers (tests/test_follow_up_thinking.py).
+FOLLOW_UP_THINKING = 128
+FOLLOW_UP_CLOSE = "Ora rispondo."
+
+
+def cap_follow_up_thinking(body):
+    """A follow-up on a document the model already read thinks briefly, then answers.
+
+    Only with an attached file, an earlier answer in this chat and thinking on.
+    The first question on a document keeps its full thinking.
+    """
+    messages = body.get("messages") or []
+    options = body.get("options")
+    if body.get("think") is not True or not isinstance(options, dict):
+        return False
+    if not any(item for group in file_groups(body) for item in group):
+        return False
+    if not any(isinstance(m, dict) and m.get("role") == "assistant" for m in messages):
+        return False
+    options["thinking_budget_tokens"] = FOLLOW_UP_THINKING
+    options["reasoning_budget_message"] = FOLLOW_UP_CLOSE
+    return True
+
+
 def answer_documents_directly(body):
     """Thinking follows the request. A file stays full context either way.
 
@@ -270,6 +295,7 @@ class Filter:
             __metadata__['earendel_file_contract'] = contract
         mark_full_file_context(body)
         decision = apply_request(body)
+        cap_follow_up_thinking(body)
         messages = body['messages']
         # Do not prefill the response: provider deltas would append to it (55 -> 5555).
         extra = sum(estimate_text(body.get(k)) for k in ("tools", "functions", "response_format"))

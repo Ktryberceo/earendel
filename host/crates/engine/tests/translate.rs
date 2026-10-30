@@ -204,3 +204,16 @@ fn embeddings_both_shapes() {
     let legacy = embed_response(&up, "e", true);
     assert_eq!(legacy, json!({"embedding": [0.1, 0.2]}));
 }
+
+/// The chat's filter caps the thinking of a follow-up on an already-read document: the cap reaches
+/// llama-server (`thinking_budget_tokens`, then the message that closes the thinking).
+#[test]
+fn a_thinking_budget_in_the_options_reaches_llama_server() {
+    let body = json!({"model": "m", "messages": [{"role": "user", "content": "hi"}], "think": true,
+                      "options": {"thinking_budget_tokens": 128, "reasoning_budget_message": "Ora rispondo."}});
+    let out = chat_request(&body, &Map::new(), "m").unwrap();
+    assert_eq!(out["thinking_budget_tokens"].as_i64(), Some(128));
+    assert_eq!(out["reasoning_budget_message"], "Ora rispondo.");
+    let plain = chat_request(&json!({"model": "m", "messages": [{"role": "user", "content": "hi"}], "think": true}), &Map::new(), "m").unwrap();
+    assert!(plain.get("thinking_budget_tokens").is_none(), "no cap unless asked");
+}

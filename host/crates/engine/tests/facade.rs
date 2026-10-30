@@ -14,14 +14,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 type Seen = Arc<Mutex<Vec<(String, String, Value)>>>;
+/// Where the fake router writes saved slots (llama-server's `--slot-save-path`), once known.
+type SlotDir = Arc<Mutex<Option<std::path::PathBuf>>>;
 
 /// A llama-server router stand-in: `/models` (loaded ones change with `/models/load|unload`),
 /// `/v1/chat/completions` (SSE, chunked, like cpp-httplib) and `/v1/embeddings`.
-fn fake_router(loaded: Vec<&'static str>) -> (u16, Seen) {
+fn fake_router(loaded: Vec<&'static str>) -> (u16, Seen, SlotDir) {
     fake_router_on(TcpListener::bind("127.0.0.1:0").unwrap(), loaded)
 }
 
-fn fake_router_on(listener: TcpListener, loaded: Vec<&'static str>) -> (u16, Seen) {
+fn fake_router_on(listener: TcpListener, loaded: Vec<&'static str>) -> (u16, Seen, SlotDir) {
+    let slot_dir: SlotDir = Arc::new(Mutex::new(None));
+    let slots = slot_dir.clone();
     let loaded: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(loaded.into_iter().map(String::from).collect()));
     let port = listener.local_addr().unwrap().port();
     let seen: Seen = Arc::new(Mutex::new(vec![]));
@@ -31,13 +35,14 @@ fn fake_router_on(listener: TcpListener, loaded: Vec<&'static str>) -> (u16, See
             let Ok(stream) = stream else { continue };
             let log = log.clone();
             let loaded = loaded.clone();
-            std::thread::spawn(move || serve_one(stream, &log, &loaded));
+            let slots = slots.clone();
+            std::thread::spawn(move || serve_one(stream, &log, &loaded, &slots));
         }
     });
-    (port, seen)
+    (port, seen, slot_dir)
 }
 
-fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>) {
+fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slots: &SlotDir) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
@@ -79,6 +84,18 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>) {
         ("POST", "/models/unload") => {
             loaded.lock().unwrap().retain(|m| m != body["model"].as_str().unwrap());
             json_reply(&mut stream, "200 OK", json!({"success": true}))
+        }
+        ("POST", "/slots/0") => {
+            let file = body["filename"].as_str().unwrap().to_string();
+            let dir = slots.lock().unwrap().clone().unwrap();
+            if path.contains("action=save") {
+                std::fs::write(dir.join(&file), b"slot").unwrap();
+                json_reply(&mut stream, "200 OK", json!({"id_slot": 0, "filename": file, "n_saved": 11}))
+            } else if dir.join(&file).is_file() {
+                json_reply(&mut stream, "200 OK", json!({"id_slot": 0, "filename": file, "n_restored": 11}))
+            } else {
+                json_reply(&mut stream, "400 Bad Request", json!({"error": {"code": 400, "message": "failed to restore slot"}}))
+            }
         }
         ("POST", "/v1/embeddings") => json_reply(&mut stream, "200 OK", json!({"data": [{"index": 0, "embedding": [0.5, 0.25]}], "usage": {"prompt_tokens": 2}})),
         ("POST", "/v1/chat/completions") if body["model"] == "missing-upstream" => {
@@ -171,11 +188,12 @@ fn world_with(loaded: Vec<&'static str>, tweak: impl FnOnce(&mut FacadeConfig)) 
         // Pinned but absent: never listed.
         Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &"cd".repeat(32)),
     ]);
-    let (router, seen) = fake_router(loaded);
+    let (router, seen, slot_dir) = fake_router(loaded);
     let mut cfg = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router);
     cfg.listen_port = 0;
     cfg.reaper_interval = Duration::from_millis(100);
     tweak(&mut cfg);
+    *slot_dir.lock().unwrap() = cfg.slots.as_ref().map(|c| c.dir().to_path_buf());
     let facade = Facade::start(cfg).unwrap();
     World { port: facade.port(), seen, _facade: facade }
 }
@@ -388,7 +406,7 @@ fn requests_wait_for_a_router_that_is_still_starting() {
     drop(probe);
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(1500));
-        let (_, _seen) = fake_router_on(TcpListener::bind(("127.0.0.1", late)).unwrap(), vec!["qwen3.5-9b"]);
+        let (_, _seen, _) = fake_router_on(TcpListener::bind(("127.0.0.1", late)).unwrap(), vec!["qwen3.5-9b"]);
         std::thread::sleep(Duration::from_secs(30));
     });
     let w = world_with(vec![], |c| {
@@ -422,7 +440,7 @@ fn an_attached_image_reaches_the_vision_model_with_its_projector() {
     let store = Store::new(dir.join("own"), Some(dir.join("ollama")));
     let resolved = store.resolve(&catalog.entries[0]).unwrap();
     assert_eq!(resolved.projector.as_deref(), vision.projector_path.as_deref(), "the preset gets mmproj");
-    let (router, seen) = fake_router(vec!["qwen3-vl-8b"]);
+    let (router, seen, _) = fake_router(vec!["qwen3-vl-8b"]);
     let mut cfg = FacadeConfig::new(catalog, store, router);
     cfg.listen_port = 0;
     let facade = Facade::start(cfg).unwrap();
@@ -435,4 +453,50 @@ fn an_attached_image_reaches_the_vision_model_with_its_projector() {
     assert_eq!(chat["model"], "qwen3-vl-8b");
     let parts = chat["messages"][0]["content"].as_array().unwrap();
     assert!(parts.iter().any(|p| p["image_url"]["url"] == format!("data:image/png;base64,{png}")), "{parts:?}");
+}
+
+/// A chat with a long document: its slot is saved after every answer, restored when the model
+/// served another chat in between, and restored again by a new engine (after a restart).
+#[test]
+fn a_chats_slot_is_saved_after_each_answer_and_restored_for_its_next_question() {
+    use earendel_engine::slots::{prefix_key, SlotCache};
+    let dir = scratch("slots");
+    let with_slots = |cfg: &mut FacadeConfig| cfg.slots = Some(Arc::new(SlotCache::new(dir.clone(), 1 << 30, 0)));
+    let chat = |w: &World, doc: &str, turns: &[&str]| {
+        let mut messages = vec![json!({"role": "system", "content": format!("Arc.\n<context>{doc}</context>")})];
+        for (i, q) in turns.iter().enumerate() {
+            messages.push(json!({"role": "user", "content": q}));
+            if i + 1 < turns.len() {
+                messages.push(json!({"role": "assistant", "content": "risposta", "thinking": "ragionamento"}));
+            }
+        }
+        let before = w.seen.lock().unwrap().len();
+        let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "messages": messages, "think": true})));
+        assert_eq!(status, 200);
+        w.seen.lock().unwrap()[before..].iter().map(|(_, p, b)| (p.clone(), b["filename"].as_str().unwrap_or("").to_string())).collect::<Vec<_>>()
+    };
+    let file_of = |doc: &str, first: &str| {
+        let request = json!({"messages": [{"role": "system", "content": format!("Arc.\n<context>{doc}</context>")}, {"role": "user", "content": first}]});
+        SlotCache::file_name("qwen3.6-35b-coding", &prefix_key("qwen3.6-35b-coding", &request).unwrap())
+    };
+    let (a, b) = (file_of("registro", "Chi amministra?"), file_of("contratto", "Quanto dura?"));
+    assert_ne!(a, b);
+    let save = |f: &str| ("/slots/0?action=save&model=qwen3.6-35b-coding".to_string(), f.to_string());
+    let restore = |f: &str| ("/slots/0?action=restore&model=qwen3.6-35b-coding".to_string(), f.to_string());
+    let completion = ("/v1/chat/completions".to_string(), String::new());
+
+    let w = world_with(vec!["qwen3.6-35b-coding"], with_slots);
+    // First question: nothing to restore, the slot is saved after the answer.
+    assert_eq!(chat(&w, "registro", &["Chi amministra?"]), vec![completion.clone(), save(&a)]);
+    assert!(dir.join(&a).is_file());
+    // Same chat: the slot already holds it, nothing is restored; saved again.
+    assert_eq!(chat(&w, "registro", &["Chi amministra?", "E il tetto?"]), vec![completion.clone(), save(&a)]);
+    // Another chat on the same model, then back: the first chat's slot comes back before its question.
+    assert_eq!(chat(&w, "contratto", &["Quanto dura?"]), vec![completion.clone(), save(&b)]);
+    assert_eq!(chat(&w, "registro", &["Chi amministra?", "E il tetto?", "Quanto costava?"]), vec![restore(&a), completion.clone(), save(&a)]);
+    drop(w);
+
+    // A new engine (restart): the saved slot is restored before the chat's next question.
+    let w = world_with(vec!["qwen3.6-35b-coding"], with_slots);
+    assert_eq!(chat(&w, "registro", &["Chi amministra?", "E il tetto?"]), vec![restore(&a), completion, save(&a)]);
 }

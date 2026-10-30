@@ -17,6 +17,8 @@ pub struct RouterConfig {
     pub preset: PathBuf,
     pub models_max: u32,
     pub memory_margin_mib: u32,
+    /// Where chats' slots are saved (`slots`); `None` turns saving off.
+    pub slot_save_path: Option<PathBuf>,
 }
 
 /// A path as an INI value: llama.cpp's preset grammar ends a value at whitespace followed by `;`
@@ -74,5 +76,9 @@ pub fn router_args(c: &RouterConfig) -> Vec<String> {
     a.extend(["--models-max".into(), c.models_max.to_string()]);
     a.extend(["--models-memory-margin".into(), c.memory_margin_mib.to_string()]);
     a.extend(["--no-webui".into(), "--offline".into()]);
+    if let Some(dir) = &c.slot_save_path {
+        // llama-server joins this and the file name without a separator.
+        a.extend(["--slot-save-path".into(), format!("{}/", dir.display())]);
+    }
     a
 }
