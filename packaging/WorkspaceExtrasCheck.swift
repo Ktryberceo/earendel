@@ -61,22 +61,9 @@ enum WorkspaceExtrasCheck {
         expect(account.lastPathComponent == "c6c289e49e9c05b214586038", "account folder \(account.lastPathComponent)")
         expect(WorkspaceLocal.accountFolder(userID: "", root: temp) == nil, "no user, no folder")
 
-        // A chat's project: its newest receipt names it; other chats and bad slugs give nothing.
+        // The journals live in the account's project folders (the composer's file list comes from
+        // the host's /earendel/chat-files instead: test_composer_references.cjs).
         let project = account.appendingPathComponent("progetto-1")
-        write(#"{"chat_id": "c1", "state": "delivered", "workspace_slug": "progetto-1"}"#, account.appendingPathComponent(".earendel-jobs/1.json"))
-        write(#"{"chat_id": "c2", "state": "delivered", "workspace_slug": "../fuori"}"#, account.appendingPathComponent(".earendel-jobs/2.json"))
-        write("print(1)\n", project.appendingPathComponent("main.py"))
-        write("# Note\n", project.appendingPathComponent("docs/LEGGIMI.md"))
-        write("x", project.appendingPathComponent(".earendel/journal/blobs/abc"))
-        write("x", project.appendingPathComponent("node_modules/pkg/index.js"))
-        write("x", project.appendingPathComponent(".env"))
-        try? FileManager.default.createSymbolicLink(at: project.appendingPathComponent("link.txt"), withDestinationURL: URL(fileURLWithPath: "/etc/hosts"))
-        expect(WorkspaceLocal.project(ofChat: "c1", account: account)?.lastPathComponent == "progetto-1", "chat c1's project")
-        expect(WorkspaceLocal.project(ofChat: "c2", account: account) == nil, "a slug leaving the folder is refused")
-        expect(WorkspaceLocal.project(ofChat: "c9", account: account) == nil, "a chat without a job has no project")
-        let files = WorkspaceLocal.files(in: project)
-        expect(files == ["docs/LEGGIMI.md", "main.py"], "project files without records, dependencies, hidden files and links: \(files)")
-        expect(WorkspaceLocal.files(in: project, limit: 1).count == 1, "the file list is bounded")
 
         // The journal: a finished command with its output, then one still running; a torn last line.
         let journal = project.appendingPathComponent(".earendel/journal/20261030T101500123Z-1a2b3c4d.jsonl")

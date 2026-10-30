@@ -1,13 +1,13 @@
 import CryptoKit
 import Foundation
 
-/// What the app reads straight from the account's folder, without a host route: the project of a
-/// chat (for the composer's @ references) and the commands Arc ran (the Terminale page). The host
-/// writes these files; the app only reads them, and never follows a link out of the folder.
+/// What the app reads straight from the account's folder, without a host route: the commands Arc
+/// ran (the Terminale page). The host writes these files; the app only reads them, and never
+/// follows a link out of the folder. The composer's @ references ask the host instead
+/// (`/earendel/chat-files`), so the list and the turn agree on the project.
 ///
 /// Layout (host/crates/host/src/task_loop/workspace.rs and host/crates/job/src/journal.rs):
-/// `Projects/<sha256(user id)[:24]>/` holds `.earendel-jobs/<n>.json` receipts
-/// (`chat_id`, `state`, `workspace_slug`) and one folder per project, whose
+/// `Projects/<sha256(user id)[:24]>/` holds one folder per project, whose
 /// `.earendel/journal/<job_id>.jsonl` is the job's journal and `<job_id>/streams/<n>.log` the
 /// output of its n-th command.
 enum WorkspaceLocal {
@@ -24,48 +24,6 @@ enum WorkspaceLocal {
         guard !userID.isEmpty else { return nil }
         let digest = SHA256.hash(data: Data(userID.utf8)).map { String(format: "%02x", $0) }.joined()
         return root.appendingPathComponent(String(digest.prefix(24)), isDirectory: true)
-    }
-
-    /// The project folder of a chat: its newest receipt's `workspace_slug`, if that folder exists.
-    static func project(ofChat chat: String, account: URL) -> URL? {
-        let records = account.appendingPathComponent(".earendel-jobs", isDirectory: true)
-        let receipts = regularFiles(in: records).filter { $0.url.pathExtension == "json" && $0.size <= 1_048_576 }
-        for receipt in receipts.sorted(by: { $0.modified > $1.modified }).prefix(400) {
-            guard let data = try? Data(contentsOf: receipt.url),
-                  let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  value["chat_id"] as? String == chat else { continue }
-            guard let slug = value["workspace_slug"] as? String, safeName(slug) else { return nil }
-            let folder = account.appendingPathComponent(slug, isDirectory: true)
-            return isPlainDirectory(folder) ? folder : nil
-        }
-        return nil
-    }
-
-    /// Folders never offered as references: Earendel's own records, version control, dependencies
-    /// and build output.
-    static let skippedFolders: Set<String> = [".earendel", ".git", "node_modules", "target", "__pycache__", ".venv", "venv", "dist", "build"]
-
-    /// The project's files, as relative paths, sorted, at most `limit`. Hidden entries and links are
-    /// left out.
-    static func files(in project: URL, limit: Int = 2000) -> [String] {
-        var found: [String] = []
-        var queue: [(URL, String)] = [(project, "")]
-        while !queue.isEmpty, found.count < limit {
-            let (folder, prefix) = queue.removeFirst()
-            let entries = (try? FileManager.default.contentsOfDirectory(
-                at: folder, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles])) ?? []
-            for entry in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-                let name = entry.lastPathComponent
-                let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-                if values?.isSymbolicLink == true || name.hasPrefix(".") { continue }
-                if values?.isDirectory == true {
-                    if !skippedFolders.contains(name) { queue.append((entry, prefix + name + "/")) }
-                } else if found.count < limit {
-                    found.append(prefix + name)
-                }
-            }
-        }
-        return found.sorted()
     }
 
     /// The account's newest job journals, newest first.
@@ -94,9 +52,6 @@ enum WorkspaceLocal {
         return values?.isDirectory == true && values?.isSymbolicLink != true
     }
 
-    private static func safeName(_ name: String) -> Bool {
-        !name.isEmpty && name.count <= 128 && !name.hasPrefix(".") && !name.contains("/") && !name.contains("\\")
-    }
 }
 
 /// One command of a job, from its journal: finished (`command` record) or still running (a process

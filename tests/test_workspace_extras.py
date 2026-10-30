@@ -75,7 +75,10 @@ class Wiring(unittest.TestCase):
         self.assertIn('window.__earendelAvatars', self.window)
         self.assertIn('window.__earendelProjectFiles', self.window)
         self.assertIn('/api/v1/auths/update/profile"', self.window)
-        self.assertIn('WorkspaceLocal.project(ofChat:', self.window)
+        # The list comes from the host (ai/at-references), so it names the project the turn reads.
+        self.assertIn('"/earendel/chat-files?chat=" + query', self.window)
+        local = (PACKAGING / 'WorkspaceLocal.swift').read_text()
+        self.assertNotIn('.earendel-jobs', local.split('///', 1)[0] + ''.join(l for l in local.splitlines(True) if '//' not in l))
 
     def test_the_pages_read_what_exists(self):
         terminal = (PACKAGING / 'TerminalPage.swift').read_text()

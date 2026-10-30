@@ -281,11 +281,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     /// Impostazioni: the two avatars (SettingsWindow.swift).
     private lazy var settings = SettingsWindowController()
     private var avatarObserver: NSObjectProtocol?
-    /// The account's folder under Projects, from the Open WebUI user id (WorkspaceLocal.swift).
-    private var accountFolder: URL?
-    private var accountPending = false
     private var profileSave: DispatchWorkItem?
-    private let localDisk = DispatchQueue(label: "earendel.workspace-local", qos: .utility)
 
     @objc func showSettings(_ sender: Any?) {
         settings.show()
@@ -1385,36 +1381,23 @@ extension ChatWindow: NSMenuItemValidation {
         }
     }
 
-    /// The shown chat's project files for the composer's @ references (loader.js), read from the
-    /// account's folder; none for a chat without a project.
+    /// The shown chat's project files for the composer's @ references (loader.js), from the host
+    /// (`GET /earendel/chat-files`, ai/at-references): the same project the turn will read the
+    /// references from. None for a chat without a delivered project.
     fileprivate func pushProjectFiles() {
         guard let view = webView else { return }
-        guard let chat = shownChat else {
+        guard let chat = shownChat, !client.token.isEmpty else {
             view.evaluateJavaScript("window.__earendelProjectFiles=null;")
             return
         }
-        guard let account = accountFolder else { return loadAccount() }
-        localDisk.async { [weak self] in
-            let project = WorkspaceLocal.project(ofChat: chat, account: account)
-            let files = project.map { WorkspaceLocal.files(in: $0) } ?? []
-            let payload: [String: Any] = ["chat": chat, "project": project?.lastPathComponent ?? "", "files": files]
+        let query = chat.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? chat
+        client.request("GET", "/earendel/chat-files?chat=" + query) { [weak self] code, value in
+            guard let self, self.shownChat == chat else { return }
+            let files = code == 200 ? (value?["files"] as? [String] ?? []) : []
+            let project = value?["project"] as? String ?? ""
+            let payload: [String: Any] = ["chat": chat, "project": project, "files": files]
             guard let data = try? JSONSerialization.data(withJSONObject: payload), let json = String(data: data, encoding: .utf8) else { return }
-            DispatchQueue.main.async {
-                guard let self, self.shownChat == chat else { return }
-                self.webView?.evaluateJavaScript("window.__earendelProjectFiles=\(json);")
-            }
-        }
-    }
-
-    private func loadAccount() {
-        guard !accountPending, !client.token.isEmpty else { return }
-        accountPending = true
-        client.request("GET", "/api/v1/auths/") { [weak self] code, value in
-            guard let self else { return }
-            self.accountPending = false
-            guard code == 200, let id = value?["id"] as? String else { return }
-            self.accountFolder = WorkspaceLocal.accountFolder(userID: id)
-            self.pushProjectFiles()
+            self.webView?.evaluateJavaScript("window.__earendelProjectFiles=\(json);")
         }
     }
 

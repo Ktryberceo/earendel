@@ -9,8 +9,9 @@
 - Memoria: a sidebar page with what Arc knows about the person (`/earendel/memory`, ai/personal-memory):
   the entries, editable and removable, the proposals to confirm, a field to add one, the characters
   used of 1,500, and the switch for models outside this Mac.
-- @ references in the composer: "@" and a few letters list the chat's project files; picking one
-  writes "@path" into the message as text, without attaching the file.
+- @ references in the composer: "@" and a few letters list the chat's project files (from the host,
+  `/earendel/chat-files`, the same project the turn reads them from); picking one writes "@path"
+  into the message as text, without attaching the file.
 - Terminale: a sidebar page with the commands Arc runs, read live from the jobs' journals, with
   their exit and output, and the work in the background from `/earendel/agents`, each with Ferma.
 - Earendel is Rust: the app no longer ships the frozen Python host (42 of its 54 .py files are gone)
