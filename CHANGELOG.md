@@ -829,6 +829,13 @@ Not yet achieved: a meaningful neural network within the 12-round limit on Mediu
 
 ## [Unreleased]
 
+- Artifacts page in the native app (sidebar row "Artefatti"): programs, files, images, documents and
+  web pages from jobs the host delivered (`verified_build` receipts, never chat text), with kind,
+  size, date, project and link back to the chat, the host's verification label, tabs by kind,
+  search, open, reveal in Finder, copy to the Desktop and a preview (image, text, PDF, still HTML).
+  Host: `GET /earendel/artifacts`, `GET /earendel/artifacts/{id}/content`,
+  `POST /earendel/artifacts/{id}/desktop`, all through `O_NOFOLLOW` descriptors.
+
 - 0.2.0 candidate (2026-10-20): the developer loop reasons with the model card's sampling, plans, reads skills, breaks repeat loops, runs its program with input, starts servers on leased test ports, watches window apps (`observe_app`, known screen) before delivery; reviewer v2 no longer rejects untraced requirements. See docs/releases/release-0.2.0.md.
 
 - Historical scoping (2026-09-29): froze the EAR-101 literal TXT contract and acceptance card without runtime/release authorization. Its later implementation/delivery is recorded under 0.1.21 above.

@@ -393,12 +393,14 @@ final class SessionsSidebarView: NSView {
     var onOpen: ((String) -> Void)?
     var onPin: ((String) -> Void)?
     var onNew: (() -> Void)?
+    var onArtifacts: (() -> Void)?
     var mode: ViewMode = .simple { didSet { if mode != oldValue { rebuild() } } }
     private(set) var rows: [SessionRow] = []
     private var available = true
     private var selectedChat: String?
     private let list = NSStackView()
     let newRow = SidebarActionRow(symbol: "square.and.pencil", title: "Nuova conversazione", keys: ["⌘", "N"])
+    let artifactsRow = SidebarActionRow(symbol: "square.stack.3d.up", title: "Artefatti", keys: [])
     let search = SidebarSearchField(placeholder: "Cerca…")
 
     override init(frame: NSRect) {
@@ -412,6 +414,8 @@ final class SessionsSidebarView: NSView {
 
         newRow.target = self
         newRow.action = #selector(newChat(_:))
+        artifactsRow.target = self
+        artifactsRow.action = #selector(showArtifacts(_:))
         search.onChange = { [weak self] _ in self?.rebuild() }
         list.orientation = .vertical
         list.alignment = .leading
@@ -428,7 +432,7 @@ final class SessionsSidebarView: NSView {
         scroll.documentView = document
         let separator = NSBox()
         separator.boxType = .separator
-        [newRow, search, scroll, separator].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        [newRow, artifactsRow, search, scroll, separator].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         NSLayoutConstraint.activate([
             background.topAnchor.constraint(equalTo: topAnchor),
             background.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -437,7 +441,10 @@ final class SessionsSidebarView: NSView {
             newRow.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 8),
             newRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             newRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            search.topAnchor.constraint(equalTo: newRow.bottomAnchor, constant: 8),
+            artifactsRow.topAnchor.constraint(equalTo: newRow.bottomAnchor, constant: 2),
+            artifactsRow.leadingAnchor.constraint(equalTo: newRow.leadingAnchor),
+            artifactsRow.trailingAnchor.constraint(equalTo: newRow.trailingAnchor),
+            search.topAnchor.constraint(equalTo: artifactsRow.bottomAnchor, constant: 8),
             search.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             search.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 8),
@@ -479,6 +486,10 @@ final class SessionsSidebarView: NSView {
 
     @objc private func newChat(_ sender: Any?) {
         onNew?()
+    }
+
+    @objc private func showArtifacts(_ sender: Any?) {
+        onArtifacts?()
     }
 
     private func rebuild() {

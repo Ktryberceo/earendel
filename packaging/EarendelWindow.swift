@@ -250,6 +250,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private let sidebar = SessionsSidebarView(frame: .zero)
     private let statusBar = StatusBarView(frame: .zero)
     private let rightColumn = RightColumnView(frame: .zero)
+    private var artifactsPage: ArtifactsPageView?
     private var workspaceLayout: WorkspaceLayout?
     private var rightWidth: NSLayoutConstraint?
     private var workspaceTimer: Timer?
@@ -637,6 +638,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         view.uiDelegate = self
         view.allowsBackForwardNavigationGestures = false
         let layout = layoutWorkspace(root: root, sidebar: sidebar, chat: view, right: rightColumn, status: statusBar)
+        artifactsPage = attachArtifactsPage(root: root, over: view, client: client)
         chatAtEdge = layout.chatAtEdge
         workspaceLayout = layout
         layout.toggle.target = self
@@ -1245,6 +1247,8 @@ extension ChatWindow: NSMenuItemValidation {
     fileprivate func startWorkspace(_ view: WKWebView) {
         sidebar.onOpen = { [weak self] chat in self?.navigate(to: "/c/" + chat) }
         sidebar.onNew = { [weak self] in self?.navigate(to: "/") }
+        sidebar.onArtifacts = { [weak self] in self?.artifactsPage?.isHidden = false; self?.artifactsPage?.reload() }
+        artifactsPage?.onOpenChat = { [weak self] chat in self?.navigate(to: "/c/" + chat) }
         sidebar.onPin = { [weak self] chat in
             self?.client.request("POST", "/api/v1/chats/\(chat)/pin") { _, _ in self?.refreshSessions() }
         }
@@ -1411,6 +1415,7 @@ extension ChatWindow: NSMenuItemValidation {
 
     /// Client-side navigation: Open WebUI's router takes a click on a same-origin link.
     private func navigate(to path: String) {
+        artifactsPage?.isHidden = true
         let source = "(function(p){var a=document.createElement('a');a.href=p;a.style.display='none';" +
             "(document.querySelector('body > div')||document.body).appendChild(a);a.click();a.remove();})('\(path)')"
         webView?.evaluateJavaScript(source)
