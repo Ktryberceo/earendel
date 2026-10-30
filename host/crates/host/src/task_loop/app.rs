@@ -148,6 +148,8 @@ pub fn main_with(args: &[String], extras: Option<Extras>) -> i32 {
     let port = std::env::var("EARENDEL_TEST_TASK_LOOP_PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(LISTEN.1);
     // The chat without Docker (EARENDEL_OPENWEBUI_DIR): this host runs Open WebUI and stops it.
     let _chat = crate::chat_server::start_from_env();
+    // Started by the app (EARENDEL_HOST_FOLLOW): Quit stops the host and, through it, the chat.
+    crate::app_watch::follow_from_env();
     let local = tokio::task::LocalSet::new();
     match local.block_on(&runtime, super::handle::serve(host, (LISTEN.0, port))) {
         Ok(()) => 0,

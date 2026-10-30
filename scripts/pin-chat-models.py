@@ -537,7 +537,9 @@ def main():
         "POST",
         f"{CHAT_URL}/api/v1/configs/models",
         {
-            "DEFAULT_MODELS": available[0],
+            # Heavy answers the chat whenever it is listed (the embedded engine answers with a
+            # stand-in and a note while it downloads); Light only while Heavy is absent.
+            "DEFAULT_MODELS": CHAT_MODELS[2] if CHAT_MODELS[2] in available else available[0],
             "DEFAULT_PINNED_MODELS": ",".join(available),
             "MODEL_ORDER_LIST": available,
             "DEFAULT_MODEL_METADATA": {},

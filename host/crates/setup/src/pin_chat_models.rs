@@ -646,7 +646,9 @@ impl Pins<'_> {
         self.post(
             "/api/v1/configs/models",
             &dict(vec![
-                ("DEFAULT_MODELS", s(available[0])),
+                // Heavy answers the chat whenever it is listed (a stand-in answers while it
+                // downloads); Light only while Heavy is absent.
+                ("DEFAULT_MODELS", s(if available.contains(&CHAT_MODELS[2]) { CHAT_MODELS[2] } else { available[0] })),
                 ("DEFAULT_PINNED_MODELS", s(&available.join(","))),
                 ("MODEL_ORDER_LIST", order),
                 ("DEFAULT_MODEL_METADATA", Val::Dict(vec![])),
@@ -900,6 +902,47 @@ mod tests {
             .map(|b| b["id"].as_str().unwrap_or("").to_string())
             .collect();
         assert_eq!(active, vec!["qwen3.5:9b"]);
+    }
+
+    /// Heavy is the chat's default whenever the engine lists it: installed, or still downloading
+    /// in the embedded engine (it answers with Light and a note until Heavy is on disk, then with
+    /// Heavy, without another setup run). Light is the default only while Heavy is absent.
+    #[test]
+    fn heavy_is_the_default_whenever_it_is_listed() {
+        use crate::testing::{respond, FakeServer};
+        for (tags, default) in [
+            (&b"{\"models\": [{\"name\": \"qwen3.5:9b\"}, {\"name\": \"qwen3.6:35b-coding\"}]}"[..], "qwen3.6:35b-coding"),
+            (&b"{\"models\": [{\"name\": \"qwen3.5:9b\"}, {\"name\": \"qwen3.6:35b-coding\", \"details\": {\"format\": \"pending\"}}]}"[..], "qwen3.6:35b-coding"),
+            (&b"{\"models\": [{\"name\": \"qwen3.5:9b\"}, {\"name\": \"qwen3.8:27b\"}]}"[..], "qwen3.5:9b"),
+        ] {
+            let tags = tags.to_vec();
+            let server = FakeServer::start(move |seen, stream| {
+                let body: Vec<u8> = match seen.path.as_str() {
+                    "/api/v1/auths/signin" => b"{\"token\": \"test\"}".to_vec(),
+                    "/api/tags" => tags.clone(),
+                    "/api/v1/models/all" => b"[]".to_vec(),
+                    "/api/v1/models/create" => b"{\"is_active\": true}".to_vec(),
+                    _ => b"{\"data\": [], \"RAG_FULL_CONTEXT\": true, \"BYPASS_EMBEDDING_AND_RETRIEVAL\": true}".to_vec(),
+                };
+                respond(stream, 200, &body);
+            });
+            let docker = OkDocker;
+            let pins = Pins {
+                chat_url: server.url.clone(),
+                ollama_url: server.url.clone(),
+                email: "test".into(),
+                password: "test".into(),
+                scripts: repo_scripts(),
+                profile: Profile::new(32768).unwrap(),
+                docker: &docker,
+                messages: RefCell::new(vec![]),
+                echo: false,
+                chat_db: None,
+            };
+            pins.main().unwrap();
+            let config = server.requests().iter().find(|r| r.path.ends_with("/configs/models")).unwrap().json();
+            assert_eq!(config["DEFAULT_MODELS"], default);
+        }
     }
 
     /// The chat without Docker: every row goes to Open WebUI's SQLite file (EARENDEL_CHAT_DB) and

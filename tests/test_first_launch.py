@@ -187,6 +187,32 @@ class FirstLaunchTests(unittest.TestCase):
         self.assertEqual(config['DEFAULT_PINNED_MODELS'], 'qwen3.5:9b')
         self.assertEqual([name for name, active in models if active], ['qwen3.5:9b'])
 
+    def test_heavy_is_the_default_whenever_it_is_listed(self):
+        # Installed, or listed by the embedded engine while it downloads (a stand-in answers with a
+        # note until Heavy is on disk): Heavy is the default; Light only while Heavy is absent.
+        for names, default in ((['qwen3.5:9b', 'qwen3.6:35b-coding'], 'qwen3.6:35b-coding'),
+                               (['qwen3.5:9b', 'qwen3.8:27b'], 'qwen3.5:9b')):
+            calls = []
+            def request(method, url, body=None, *args, **kwargs):
+                calls.append((url, body))
+                return (200, []) if url.endswith('/models/all') else (200, {'data': []})
+            from contextlib import ExitStack
+            with ExitStack() as stack:
+                for name in ('ensure_file_tool', 'ensure_vision_filter', 'ensure_budget_filter',
+                             'ensure_retrieval_config', 'enable_memory', 'retire_saved_model',
+                             'prefer_full_file_context', 'ensure_titles', 'ensure_suggestions'):
+                    stack.enter_context(patch.object(pin, name, return_value=True))
+                stack.enter_context(patch('chat_context.apply_chat_context'))
+                stack.enter_context(patch.object(pin, 'EMAIL', 'test'))
+                stack.enter_context(patch.object(pin, 'PASSWORD', 'test'))
+                stack.enter_context(patch.object(pin, 'sign_in', return_value='test'))
+                stack.enter_context(patch.object(pin, 'ollama_names', return_value=names))
+                stack.enter_context(patch.object(pin, 'request', side_effect=request))
+                stack.enter_context(patch.object(pin, 'ensure', return_value=None))
+                self.assertEqual(pin.main(), 0)
+            config = next(body for url, body in calls if url.endswith('/configs/models'))
+            self.assertEqual(config['DEFAULT_MODELS'], default)
+
     def test_small_context_rejects_unique_oversized_prompt(self):
         with patch.object(pin, 'CHAT_NUM_CTX', 8192):
             namespace = {}

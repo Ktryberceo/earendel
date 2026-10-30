@@ -240,8 +240,10 @@ raise SystemExit(0 if value.get("revision")==sys.argv[1] else 1)' "$expected"; t
     python3 - "${SCRIPT_DIR}/earendel-host" "$support" "$(dirname "$script")" <<'RUSTLAUNCH'
 import os, pathlib, platform, subprocess, sys
 binary, support, scripts = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3]
+# EARENDEL_HOST_FOLLOW: the host (and the native chat it runs) stops once the app is gone.
 env = dict(os.environ, EARENDEL_CHAT_UPSTREAM="http://127.0.0.1:47322", EARENDEL_SCRIPTS_DIR=scripts,
-           EARENDEL_PYTHON=sys.executable, EARENDEL_PYTHON_VERSION=platform.python_version())
+           EARENDEL_PYTHON=sys.executable, EARENDEL_PYTHON_VERSION=platform.python_version(),
+           EARENDEL_HOST_FOLLOW="Earendel")
 with (support / 'task-loop.log').open('ab') as log:
     child = subprocess.Popen([binary], stdin=subprocess.DEVNULL,
         stdout=log, stderr=log, env=env, start_new_session=True)
