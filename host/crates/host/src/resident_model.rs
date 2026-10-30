@@ -659,7 +659,8 @@ mod tests {
             chat_models: CHAT_MODELS.iter().map(|s| s.to_string()).collect(),
             default_model: CHAT_MODELS[0].into(),
             num_ctx: json!(32768),
-            model_num_ctx: vec![("qwen3.6:35b-coding".into(), 262144)],
+            // The app's table: 256K for every chat model (founder decision 2026-10-29).
+            model_num_ctx: crate::chat_context::Profile::models_for(32768),
             hold_seconds: 0.0,
         }
     }
@@ -735,7 +736,7 @@ mod tests {
 
     #[test]
     fn a_model_is_warmed_at_the_window_its_chat_asks_for() {
-        // Heavy chats at 262144 (chat_context::HEAVY_CHAT): warming it at 32768 would load it twice.
+        // Every chat model chats at 262144 (chat_context::Profile): warming at less would load it twice.
         struct Seen(std::cell::RefCell<Vec<Value>>);
         impl System for Seen {
             fn urlopen(&self, request: &HttpRequest) -> PyResult<Vec<u8>> {
@@ -749,7 +750,7 @@ mod tests {
         r.touch("qwen3.6:35b-coding").unwrap();
         r.warm("qwen3.5:9b").unwrap();
         let sent: Vec<Value> = sys.0.borrow().iter().map(|b| b["options"]["num_ctx"].clone()).collect();
-        assert_eq!(sent, vec![json!(262144), json!(262144), json!(32768)]);
+        assert_eq!(sent, vec![json!(262144), json!(262144), json!(262144)]);
     }
 
     #[test]
