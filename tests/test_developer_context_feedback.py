@@ -46,6 +46,25 @@ class Migration(unittest.TestCase):
                 db.execute('INSERT INTO contacts VALUES(10,?,?,?)', ('Z', 'z@example.com', value))
 '''
 
+# These tests exercise the plan context's overflow, compaction and fallbacks with fixtures sized
+# for the 27648-byte budget of the old 32768 window, so they run at that budget. The production
+# budget of the 262144 window (256K for every service, 2026-10-29) is pinned and exercised in
+# test_context_budget_256k.py.
+MECHANICS_BUDGET = 27648
+import developer_jobs as _budget_jobs  # noqa: E402
+_BUDGET_PATCHES = [patch.object(_budget_jobs, 'CONTEXT_BYTES', MECHANICS_BUDGET)]
+
+
+def setUpModule():
+    for budget_patch in _BUDGET_PATCHES:
+        budget_patch.start()
+
+
+def tearDownModule():
+    for budget_patch in reversed(_BUDGET_PATCHES):
+        budget_patch.stop()
+
+
 class ContextFeedbackTests(unittest.TestCase):
     def setUp(self):
         self.history = json.loads((EVIDENCE / 'terminal-history-1.json').read_text())['history']

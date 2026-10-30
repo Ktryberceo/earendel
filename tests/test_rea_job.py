@@ -264,6 +264,26 @@ def model_data(content):
     return display_parts(content)[0]
 
 
+# These tests exercise the plan context's overflow, compaction and fallbacks with fixtures sized
+# for the 27648-byte budget of the old 32768 window, so they run at that budget. The production
+# budget of the 262144 window (256K for every service, 2026-10-29) is pinned and exercised in
+# test_context_budget_256k.py.
+MECHANICS_BUDGET = 27648
+import developer_jobs as _budget_jobs  # noqa: E402
+import rea_job as _budget_rea  # noqa: E402
+_BUDGET_PATCHES = [patch.object(_budget_jobs, 'CONTEXT_BYTES', MECHANICS_BUDGET), patch.object(_budget_rea, 'CONTEXT_BYTES', MECHANICS_BUDGET)]
+
+
+def setUpModule():
+    for budget_patch in _BUDGET_PATCHES:
+        budget_patch.start()
+
+
+def tearDownModule():
+    for budget_patch in reversed(_BUDGET_PATCHES):
+        budget_patch.stop()
+
+
 class FakeAdapter:
     """Explicit synthetic boundary; runtime qualification uses the real adapter."""
     last = None

@@ -562,11 +562,13 @@ fn escaped_source(n: usize) -> String {
 /// framed fallback fits, keeping every source byte. Here the runtime selects the instruction.
 #[test]
 fn established_context_overflows_and_only_the_framed_fallback_fits() {
-    let source = escaped_source(20000);
+    // 20000 bytes against the old 27648-byte budget: the same share of today's budget, in two
+    // files because one file is at most 128 KiB.
+    let source = escaped_source(dj::CONTEXT_BYTES * 20000 / 27648 / 2);
     let cancel = Flag::default();
     let reviewer = Script::new(vec![]);
-    for (runtime, path, fits) in [("rust", "main.rs", false), ("node", "main.js", true), ("python", "main.py", true)] {
-        let ws = MemWs::with(&[(path, &source)]);
+    for (runtime, path, other, fits) in [("rust", "main.rs", "lib.rs", false), ("node", "main.js", "lib.js", true), ("python", "main.py", "lib.py", true)] {
+        let ws = MemWs::with(&[(path, &source), (other, &source)]);
         let h = host(&ws, &cancel, None, Some(&reviewer), None);
         let job = plan_job(contract(runtime));
         block(job.init(&h, Value::Null)).unwrap();
@@ -577,7 +579,7 @@ fn established_context_overflows_and_only_the_framed_fallback_fits() {
                 let content = messages[1]["content"].as_str().unwrap();
                 assert!(content.starts_with(earendel_core::developer_context::FRAME_PREFIX));
                 let decoded = earendel_core::developer_context::decode_context(&messages[1]["content"], &cfg().ws).unwrap();
-                assert_eq!(decoded["source"][path], json!(source));
+                assert_eq!((&decoded["source"][path], &decoded["source"][other]), (&json!(source), &json!(source)));
                 assert!(earendel_core::developer_context::context_size(&messages).unwrap() <= dj::CONTEXT_BYTES);
                 assert!(job.st().host_context_prerequisites.is_some());
             }
@@ -595,12 +597,14 @@ fn established_context_overflows_and_only_the_framed_fallback_fits() {
 /// prerequisites stay in provenance.
 #[test]
 fn last_fallback_is_independent_of_executable_path_lengths() {
-    let source = escaped_source(20000);
+    // 20000 bytes against the old 27648-byte budget: the same share of today's budget, in two
+    // files because one file is at most 128 KiB.
+    let source = escaped_source(dj::CONTEXT_BYTES * 20000 / 27648 / 2);
     let cancel = Flag::default();
     let reviewer = Script::new(vec![]);
     let mut contexts = Vec::new();
     for path_length in [10, 4000] {
-        let ws = MemWs::with(&[("main.js", &source)]);
+        let ws = MemWs::with(&[("main.js", &source), ("lib.js", &source)]);
         let tool = format!("/{}", "x".repeat(path_length));
         *ws.prerequisites.lock().unwrap() = json!({"tools": {"node": tool, "python3": null, "empty_host_tool": ""}});
         let h = host(&ws, &cancel, None, Some(&reviewer), None);

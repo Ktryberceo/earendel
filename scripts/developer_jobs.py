@@ -32,7 +32,9 @@ _STREAM_PROGRESS = ContextVar('developer_stream_progress', default=None)
 MAX_ROUNDS = 12
 GENERATION_LIMIT_S = 900
 MAX_PLAN_BYTES = 1024 * 1024
-CONTEXT_BYTES = 27648
+# The prompt budget of a 262144-token context (256K for every service, 2026-10-29): the reply
+# reserve and template room taken out, one byte per token. It was 27648 for the 32768 window.
+CONTEXT_BYTES = 262144 - 4096 - 1024
 MACOS_API_EXAMPLE_ID = 'earendel_macos.counter.v1'
 MACOS_API_EXAMPLE = '''mod earendel_macos;
 use earendel_macos::{Application, Canvas, Color, Key};

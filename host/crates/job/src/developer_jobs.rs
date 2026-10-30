@@ -24,7 +24,9 @@ pub const SOURCE_VERIFICATION_ACTION: &str = include_str!("jobs_texts/jobs_sourc
 pub const MAX_ROUNDS: i64 = 12;
 pub const GENERATION_LIMIT_S: i64 = 900;
 pub const MAX_PLAN_BYTES: usize = 1024 * 1024;
-pub const CONTEXT_BYTES: usize = 27648;
+/// The prompt budget of a 262144-token context (256K for every service, 2026-10-29): the reply
+/// reserve and template room taken out, one byte per token. It was 27648 for the 32768 window.
+pub const CONTEXT_BYTES: usize = 262144 - 4096 - 1024;
 pub const MACOS_API_EXAMPLE_ID: &str = "earendel_macos.counter.v1";
 pub const MACOS_API_EXAMPLE: &str = include_str!("jobs_texts/jobs_macos_api_example.txt");
 pub const PROFILES: [&str; 7] =
