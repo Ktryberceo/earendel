@@ -122,7 +122,7 @@ enum AgentsPanelCheck {
         view.show(nil)
         expect(view.emptyLabel.stringValue == "Stato degli agenti non disponibile", "no answer is not 'idle'")
 
-        // The sidebar entry, right under "Nuova conversazione" and above the search.
+        // The sidebar entry, right under "Nuova sessione" and above the search.
         let sidebar = SessionsSidebarView(frame: .zero)
         var opened = 0
         sidebar.onAgents = { opened += 1 }
@@ -132,7 +132,9 @@ enum AgentsPanelCheck {
         sidebar.layoutSubtreeIfNeeded()
         let row = sidebar.agentsRow
         expect(row.accessibilityLabel() == "Agenti" && row.frame.height == 36, "Agenti row")
-        expect(row.frame.maxY <= sidebar.newRow.frame.minY + 0.5 && sidebar.search.frame.maxY <= row.frame.minY, "under Nuova conversazione, above the search")
+        let inSidebar = { (view: NSView) in view.convert(view.bounds, to: sidebar) }
+        expect(inSidebar(row).maxY <= inSidebar(sidebar.newRow).minY + 0.5 && inSidebar(sidebar.search).maxY <= inSidebar(row).minY,
+               "under Nuova sessione, above the search")
         expect(row.accessibilityPerformPress() && opened == 1, "press opens the panel")
 
         if CommandLine.arguments.count > 1 {

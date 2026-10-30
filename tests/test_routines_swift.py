@@ -40,8 +40,8 @@ class RoutinesWiring(unittest.TestCase):
         self.assertNotIn('packaging/RoutinesCheck.swift', sources)  # its own @main
         views = (PACKAGING / 'WorkspaceViews.swift').read_text()
         self.assertIn('SidebarActionRow(symbol: "clock.arrow.circlepath", title: "Routine", keys: [])', views)
-        # The row sits under the other page rows, after Capacità (coordinator's order, 2026-10-30).
-        self.assertIn('routinesRow.topAnchor.constraint(equalTo: capabilitiesRow.bottomAnchor', views)
+        # The row sits in the sidebar's action column, after Capacità (coordinator's order, 2026-10-30).
+        self.assertIn('NSStackView(views: [newRow, agentsRow, artifactsRow, capabilitiesRow, routinesRow])', views)
         window = (PACKAGING / 'EarendelWindow.swift').read_text()
         self.assertIn('sidebar.onRoutines = ', window)
         self.assertIn('startRoutines(token: session?.token ?? "")', window)

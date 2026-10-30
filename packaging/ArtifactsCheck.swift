@@ -151,7 +151,7 @@ enum ArtifactsCheck {
         root.layoutSubtreeIfNeeded()
         let newFrame = sidebar.newRow.convert(sidebar.newRow.bounds, to: sidebar)
         let rowFrame = sidebar.artifactsRow.convert(sidebar.artifactsRow.bounds, to: sidebar)
-        expect(rowFrame.minY > newFrame.maxY - 1 || rowFrame.maxY < newFrame.minY + 1, "Artefatti sits under Nuova conversazione")
+        expect(rowFrame.minY > newFrame.maxY - 1 || rowFrame.maxY < newFrame.minY + 1, "Artefatti sits under Nuova sessione")
 
         expect(page.emptyState == "Ancora nessun artefatto", "empty before rows: \(page.emptyState)")
         page.show(rows: nil)

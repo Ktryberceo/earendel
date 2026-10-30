@@ -402,7 +402,7 @@ final class SessionsSidebarView: NSView {
     private var available = true
     private var selectedChat: String?
     private let list = NSStackView()
-    let newRow = SidebarActionRow(symbol: "square.and.pencil", title: "Nuova sessione", keys: ["⌘", "N"])
+    let newRow = SidebarActionRow(symbol: "square.and.pencil", title: "Nuova sessione", keys: ["⌘", "N"], prominent: true)
     /// Arc's job and its subagents (AgentsPanel.swift).
     let agentsRow = SidebarActionRow(symbol: "point.3.connected.trianglepath.dotted", title: "Agenti", keys: [])
     let artifactsRow = SidebarActionRow(symbol: "square.stack.3d.up", title: "Artefatti", keys: [])
@@ -445,28 +445,24 @@ final class SessionsSidebarView: NSView {
         scroll.documentView = document
         let separator = NSBox()
         separator.boxType = .separator
-        [newRow, agentsRow, artifactsRow, capabilitiesRow, routinesRow, search, scroll, separator].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        // The action rows in one column, 2 pt apart: the primary action first, then the places. A new
+        // place (Routine…) is one more arranged view here.
+        let actions = NSStackView(views: [newRow, agentsRow, artifactsRow, capabilitiesRow, routinesRow])
+        actions.orientation = .vertical
+        actions.alignment = .width
+        actions.distribution = .fill
+        actions.spacing = 2
+        actions.setHuggingPriority(.defaultHigh - 1, for: .vertical)
+        [actions, search, scroll, separator].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         NSLayoutConstraint.activate([
             background.topAnchor.constraint(equalTo: topAnchor),
             background.bottomAnchor.constraint(equalTo: bottomAnchor),
             background.leadingAnchor.constraint(equalTo: leadingAnchor),
             background.trailingAnchor.constraint(equalTo: trailingAnchor),
-            newRow.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 8),
-            newRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            newRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            agentsRow.topAnchor.constraint(equalTo: newRow.bottomAnchor),
-            agentsRow.leadingAnchor.constraint(equalTo: newRow.leadingAnchor),
-            agentsRow.trailingAnchor.constraint(equalTo: newRow.trailingAnchor),
-            artifactsRow.topAnchor.constraint(equalTo: agentsRow.bottomAnchor, constant: 2),
-            artifactsRow.leadingAnchor.constraint(equalTo: newRow.leadingAnchor),
-            artifactsRow.trailingAnchor.constraint(equalTo: newRow.trailingAnchor),
-            capabilitiesRow.topAnchor.constraint(equalTo: artifactsRow.bottomAnchor, constant: 2),
-            capabilitiesRow.leadingAnchor.constraint(equalTo: newRow.leadingAnchor),
-            capabilitiesRow.trailingAnchor.constraint(equalTo: newRow.trailingAnchor),
-            routinesRow.topAnchor.constraint(equalTo: capabilitiesRow.bottomAnchor, constant: 2),
-            routinesRow.leadingAnchor.constraint(equalTo: newRow.leadingAnchor),
-            routinesRow.trailingAnchor.constraint(equalTo: newRow.trailingAnchor),
-            search.topAnchor.constraint(equalTo: routinesRow.bottomAnchor, constant: 8),
+            actions.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 8),
+            actions.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            actions.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            search.topAnchor.constraint(equalTo: actions.bottomAnchor, constant: 8),
             search.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             search.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 8),
