@@ -556,13 +556,25 @@ fn nearest_route(priors: &[String], routes: &Routes) -> Option<Value> {
 /// chat on their exact text: the commands written for a `;` CSV with decimal commas failed on the
 /// separator (rc1 rows 33 and 42, again live on 2026-10-30), while the chat sees every number.
 pub fn read_small_text_in_chat(action: &mut Map<String, Value>, body: &Value) {
-    if action.get("route") != Some(&json!("command")) || action.contains_key("inputs") {
+    if action.get("route") != Some(&json!("command")) {
+        return;
+    }
+    // Inputs named after an attachment are never written (run_turn keeps the person's file): they do
+    // not make the command more than a reading of it (live final7, scontrini-ottobre.csv).
+    let attached: Vec<String> = crate::chat_commands::attachments(body)
+        .map(|files| files.iter().filter_map(|f| f["sandbox_name"].as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let new_inputs = command_inputs(action.get("inputs").unwrap_or(&Value::Null))
+        .iter()
+        .any(|item| !attached.iter().any(|name| Some(name.as_str()) == item["name"].as_str()));
+    if new_inputs {
         return;
     }
     let command = action.get("command").and_then(Value::as_str).unwrap_or("").to_string();
     if whole_text_in_chat(body) && !command.contains("out/") {
         action.insert("route".into(), json!("chat"));
         action.remove("command");
+        action.remove("inputs");
         action.insert("rescued".into(), json!("small_text"));
     }
 }

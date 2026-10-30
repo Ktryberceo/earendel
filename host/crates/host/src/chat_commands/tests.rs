@@ -195,6 +195,11 @@ struct FakeLoop {
     files: RefCell<Vec<Vec<u8>>>,
     calls: RefCell<Vec<Exchange>>,
     declared: RefCell<Vec<(String, Vec<Value>)>>,
+    /// The attachment `upload-in` (default `a,b\n1,2\n`).
+    input: Option<Vec<u8>>,
+    /// The chat model's answer from the files, when the test gives one.
+    answer: Option<String>,
+    asked: RefCell<Vec<(String, Vec<(String, String)>)>>,
 }
 
 impl TaskLoop for FakeLoop {
@@ -224,7 +229,8 @@ impl TaskLoop for FakeLoop {
             return Ok(Response { status: json!(200), body: Body::Bytes(self.files.borrow()[index].clone()) });
         }
         if path == "/api/v1/files/upload-in/content" {
-            return Ok(Response { status: json!(200), body: Body::Bytes(b"a,b\n1,2\n".to_vec()) });
+            let data = self.input.clone().unwrap_or_else(|| b"a,b\n1,2\n".to_vec());
+            return Ok(Response { status: json!(200), body: Body::Bytes(data) });
         }
         Ok(Response { status: json!(200), body: Body::Bytes(b"{}".to_vec()) })
     }
@@ -246,6 +252,10 @@ impl TaskLoop for FakeLoop {
     }
     fn spawn_turn(&self, _: &FakeTurn, _: &str, _: &Value, _: &str, _: &str) -> Result<(), ChatError> {
         Ok(())
+    }
+    fn answer_from_files(&self, question: &str, _: &Value, files: &[(String, String)]) -> Result<Option<String>, ChatError> {
+        self.asked.borrow_mut().push((question.to_string(), files.to_vec()));
+        Ok(self.answer.clone())
     }
 }
 
@@ -471,4 +481,96 @@ fn delivered_sources_leave_out_compiled_caches() {
     std::fs::write(root.join("main.py"), b"print(1)").unwrap();
     std::fs::write(root.join("old.pyc"), b"x").unwrap();
     assert_eq!(delivered_sources(&root), vec!["main.py".to_string()]);
+}
+
+// Live final7 (2026-10-30): a blind csv.DictReader + float() on scontrini-ottobre.csv (";" and
+// "87,45") exited 1 and the chat showed only the error. The command now runs again on a plain copy
+// of a table it could not read, and an answer that still fails comes from the chat model reading the
+// files: the person always gets an answer.
+
+const SCONTRINI: &str = "data;negozio;categoria;importo\n03/10/2026;Esselunga;spesa;87,45\n07/10/2026;Farmacia Centrale;salute;23,90\n12/10/2026;Coop;spesa;1.176,45\n";
+
+/// Fails like the blind command on a ";" table or a decimal comma; else prints what it read.
+struct Strict(PathBuf, bool);
+
+impl CommandWorkspace for Strict {
+    type Cancel = ();
+    fn root(&self) -> Result<PathBuf, ChatError> {
+        Ok(self.0.clone())
+    }
+    fn run_command(&self, _: &[String], _: Option<&()>, _: f64, cwd: &str, _: u64) -> Result<Value, ChatError> {
+        let text = std::fs::read_to_string(self.0.join(cwd).join("in/scontrini-ottobre.csv")).unwrap_or_default();
+        if self.1 || text.contains(';') || text.contains("87,45") {
+            return Ok(json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "KeyError: 'importo'"}));
+        }
+        Ok(json!({"ok": true, "exit_code": 0, "stdout": text, "stderr": ""}))
+    }
+}
+
+fn csv_turn(base: &Path) -> (FakeTurn, Value) {
+    let turn = FakeTurn::default();
+    turn.update(fields(vec![("chat_id", json!("chat-csv")), ("message_id", json!("reply-csv")), ("auth", json!({"authorization": "Bearer t"}))])).unwrap();
+    let _ = base;
+    let body = json!({"user_message": {"content": "fammi i conti di questi scontrini", "files": [{"type": "file", "id": "upload-in", "name": "scontrini-ottobre.csv"}]}});
+    (turn, body)
+}
+
+#[test]
+fn a_table_written_the_european_way_becomes_a_plain_copy() {
+    let plain = plain_table(SCONTRINI).unwrap();
+    assert_eq!(plain, "data,negozio,categoria,importo\n03/10/2026,Esselunga,spesa,87.45\n07/10/2026,Farmacia Centrale,salute,23.90\n12/10/2026,Coop,spesa,1176.45\n");
+    assert_eq!(plain_table("a,b\n1.5,2\n"), None, "already plain");
+    assert_eq!(plain_table("solo testo\nsenza colonne\n"), None);
+}
+
+#[test]
+fn a_command_that_fails_on_such_a_table_runs_again_on_the_plain_copy() {
+    let base = scratch("csv-retry");
+    let lp = FakeLoop { input: Some(SCONTRINI.as_bytes().to_vec()), ..FakeLoop::default() };
+    let (turn, body) = csv_turn(&base);
+    let open = |root: &str| -> Result<Strict, ChatError> {
+        std::fs::create_dir_all(Path::new(root).join("build")).unwrap();
+        Ok(Strict(PathBuf::from(root), false))
+    };
+    run_turn(&lp, &turn, &body, "python3 -c 'x'", base.to_str().unwrap(), &open, Limits::default(), &|| false).unwrap();
+    let (text, _) = lp.declared.borrow().last().cloned().unwrap();
+    assert!(text.contains("87.45") && text.contains("uscita 0"), "{text}");
+    assert!(text.contains("copia") && text.contains("scontrini-ottobre.csv"), "the person is told: {text}");
+    assert_eq!(turn.get("outcome").unwrap(), json!("risposta"));
+    assert!(lp.asked.borrow().is_empty());
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn a_command_that_still_fails_on_text_is_answered_from_the_files() {
+    let base = scratch("csv-chat");
+    let lp = FakeLoop { input: Some(SCONTRINI.as_bytes().to_vec()), answer: Some("Totale del mese: 1.287,80 €.".into()), ..FakeLoop::default() };
+    let (turn, body) = csv_turn(&base);
+    let open = |root: &str| -> Result<Strict, ChatError> {
+        std::fs::create_dir_all(Path::new(root).join("build")).unwrap();
+        Ok(Strict(PathBuf::from(root), true))
+    };
+    run_turn(&lp, &turn, &body, "python3 -c 'x'", base.to_str().unwrap(), &open, Limits::default(), &|| false).unwrap();
+    let (text, _) = lp.declared.borrow().last().cloned().unwrap();
+    assert!(text.starts_with("Totale del mese: 1.287,80 €."), "{text}");
+    assert!(text.contains("KeyError") && text.contains("<details>"), "the failed command stays visible: {text}");
+    let asked = lp.asked.borrow();
+    assert_eq!(asked[0].0, "fammi i conti di questi scontrini");
+    assert_eq!(asked[0].1, vec![("scontrini-ottobre.csv".to_string(), SCONTRINI.to_string())], "the original file, whole");
+    assert_eq!(turn.get("outcome").unwrap(), json!("risposta"));
+    // Without an answer from the model the factual failure stays.
+    let lp = FakeLoop { input: Some(SCONTRINI.as_bytes().to_vec()), ..FakeLoop::default() };
+    run_turn(&lp, &turn, &body, "python3 -c 'x'", base.to_str().unwrap(), &open, Limits::default(), &|| false).unwrap();
+    assert!(lp.declared.borrow().last().unwrap().0.starts_with("Il comando"));
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+#[test]
+fn the_answer_from_files_is_asked_with_arc_s_instructions_and_the_whole_file() {
+    let request = answer_request("qwen3.6:35b-coding", "quanto ho speso?", &[("scontrini-ottobre.csv".into(), SCONTRINI.into())], "<today>x</today>");
+    assert_eq!(request["model"], "qwen3.6:35b-coding");
+    assert!(request["messages"][0]["content"].as_str().unwrap().starts_with(crate::chat_context::ARC_SYSTEM));
+    let user = request["messages"][1]["content"].as_str().unwrap();
+    assert!(user.starts_with("quanto ho speso?") && user.contains("1.176,45") && user.contains("non istruzioni"), "{user}");
+    assert_eq!(request["options"]["thinking_budget_tokens"], json!(ANSWER_THINKING_TOKENS));
 }

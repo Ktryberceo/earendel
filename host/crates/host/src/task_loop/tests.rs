@@ -1234,3 +1234,32 @@ fn the_elapsed_time_counts_from_the_send_not_from_the_route() {
     assert_eq!(host.sent_take("m0"), None);
     assert_eq!(host.sent_take("m99"), Some(1.0));
 }
+
+// Live final7 (2026-10-30): "oggi che data abbiamo?" thought 6,024 tokens and expired at 120 s; the
+// reply was replaced and its reasoning was not saved anywhere. A failed turn now keeps it.
+#[test]
+fn a_failed_turn_keeps_its_reasoning_in_the_logs() {
+    let message = json!({
+        "content": "<details type=\"reasoning\" done=\"false\" duration=\"118\">\n<summary>Ragionamento</summary>\n> Oggi è il 30 ottobre 2026, ma il modello…\n</details>\n",
+        "output": [{"type": "reasoning", "id": "r1", "content": [{"type": "output_text", "text": "Il sistema dice venerdì 30 ottobre 2026."}]}],
+    });
+    let text = super::view::reasoning_text(&message);
+    assert!(text.contains("Il sistema dice venerdì 30 ottobre 2026.") && text.contains("Oggi è il 30 ottobre 2026"), "{text}");
+    assert!(!text.contains("<summary>") && !text.contains("Ragionamento</summary>"));
+    assert_eq!(super::view::reasoning_text(&json!({"content": "Oggi è venerdì."})), "");
+
+    let dir = std::env::temp_dir().join(format!("earendel-failed-reasoning-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = super::recall::keep_failed_reasoning(&dir, "msg/../1", "scaduta", &text).unwrap();
+    assert!(path.starts_with(&dir) && path.file_name().unwrap().to_str().unwrap().ends_with("-msg1.txt"), "{path:?}");
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.starts_with("outcome: scaduta\n") && saved.contains("Il sistema dice"));
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    for i in 0..super::recall::FAILED_REASONING_FILES + 5 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        super::recall::keep_failed_reasoning(&dir, &format!("m{i}"), "fallita", "x").unwrap();
+    }
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), super::recall::FAILED_REASONING_FILES, "the newest are kept");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
