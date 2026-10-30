@@ -700,3 +700,16 @@ fn the_project_card_says_when_a_stand_in_did_the_work() {
     assert_eq!(super::stand_in_notice("qwen3.5:9b", &rows(false, None), 1000.0), "", "Light itself answered");
     assert_eq!(super::stand_in_notice(heavy, &json!(null), 1000.0), "", "Ollama: no downloads");
 }
+
+/// The delivery's helpers line for a runner result (live measurement of 2026-10-30):
+/// `EARENDEL_HELPERS_IN=<file with {"request", "result"}> cargo test -p earendel-host --lib
+/// developer_runtime::tests::helpers_line_of_a_run -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn helpers_line_of_a_run() {
+    let path = std::env::var("EARENDEL_HELPERS_IN").expect("EARENDEL_HELPERS_IN");
+    let run: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let rows = run["result"]["history"].as_array().cloned().unwrap_or_default();
+    let text = super::with_summary("Progetto verificato.\n\nSe vuoi una copia, usa Scarica.", &run["result"]["finish_summary"]);
+    println!("DELIVERY>>>{}<<<", super::with_helpers(&text, run["request"].as_str().unwrap_or(""), &rows));
+}
