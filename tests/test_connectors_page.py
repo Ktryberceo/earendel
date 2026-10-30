@@ -21,7 +21,7 @@ class ConnectorsPage(unittest.TestCase):
     def test_the_page_draws_what_the_host_sends(self):
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift',
-                    'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'ConnectorsPage.swift', 'ConnectorsCheck.swift')]
+                    'Avatars.swift', 'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'ConnectorsPage.swift', 'ConnectorsCheck.swift')]
         render = os.environ.get('EARENDEL_CONNECTORS_RENDER')
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'connectors-check'
