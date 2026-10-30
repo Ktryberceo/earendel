@@ -883,7 +883,7 @@ mod tests {
         assert_eq!((job["role_text"].clone(), job["model_text"].clone(), job["status"].clone()), (json!("Arc"), json!("Heavy"), json!("working")));
         let rows: Vec<(&str, &str, &str)> = job["agents"].as_array().unwrap().iter()
             .map(|r| (r["role_text"].as_str().unwrap(), r["status"].as_str().unwrap(), r["status_text"].as_str().unwrap())).collect();
-        assert_eq!(rows, [("Esplorazione", "done", "Fatto"), ("Diagnosi", "working", "Al lavoro")]);
+        assert_eq!(rows, [("Esplorazione", "done", "Fatto"), ("Controllo", "working", "Al lavoro")]);
         assert_eq!(job["agents"][0]["summary"], "In main.py, riga 3.");
         assert_eq!(body["active"], json!(true));
         assert_eq!(body["empty_text"], json!("Nessun agente al lavoro"));

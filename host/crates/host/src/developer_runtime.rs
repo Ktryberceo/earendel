@@ -725,7 +725,7 @@ pub fn with_helpers(text: &str, request: &str, rows: &[Value]) -> String {
                     return built(r);
                 }
                 let (name, feminine) = match r.get("kind").and_then(Value::as_str) {
-                    Some("diagnose") => ("diagnosi", true),
+                    Some("diagnose") => ("controllo", false),
                     Some("experiment") => ("esperimento", false),
                     _ => ("esplorazione", true),
                 };

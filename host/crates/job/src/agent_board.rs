@@ -66,7 +66,8 @@ impl Status {
 pub fn role_text(kind: &str) -> &'static str {
     match kind {
         "explore" => "Esplorazione",
-        "diagnose" => "Diagnosi",
+        // Plain words (final7 retest): "Controllo", since "verifica" names a part's check.
+        "diagnose" => "Controllo",
         "experiment" => "Esperimento",
         "build" => "Costruzione",
         _ => "Aiuto",
