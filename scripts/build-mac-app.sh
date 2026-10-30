@@ -129,6 +129,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/DeveloperWindow.swift \
   packaging/Workspace.swift \
   packaging/Downloads.swift \
+  packaging/SidebarControls.swift \
   packaging/WorkspaceViews.swift \
   packaging/EarendelWindow.swift \
   -framework Cocoa -framework WebKit -framework UserNotifications -framework Metal -framework MetalKit

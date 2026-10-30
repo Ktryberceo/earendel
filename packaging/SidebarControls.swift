@@ -1,0 +1,272 @@
+import Cocoa
+
+/// The sidebar's own controls (work window, design §3.2): the "Nuova conversazione" row with its
+/// shortcut as keycaps, the search field and the colours they share. Rows are 36 pt like a
+/// regular macOS list row, icons sit in one 20 pt box, focus and selection are petrol.
+enum SidebarPalette {
+    /// The quiet fills: hover, pressed, the search field at rest.
+    static let hover = NSColor(name: nil) { $0.isDark ? NSColor(white: 1, alpha: 0.07) : NSColor(white: 0, alpha: 0.05) }
+    static let pressed = NSColor(name: nil) { $0.isDark ? NSColor(white: 1, alpha: 0.12) : NSColor(white: 0, alpha: 0.09) }
+    static let field = NSColor(name: nil) { $0.isDark ? NSColor(white: 1, alpha: 0.06) : NSColor(white: 1, alpha: 0.55) }
+    static let fieldEdge = NSColor(name: nil) { $0.isDark ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.10) }
+    /// Placeholder and icons: AA (≥ 4.5:1) on the sidebar in both appearances (SidebarCheck.swift).
+    static let quiet = EarendelPalette.dynamic(light: 0x5a5550, dark: 0xb8b2ac)
+    /// The selected conversation: a soft petrol wash.
+    static let selection = NSColor(name: nil) { appearance in
+        EarendelPalette.petrol.resolved(for: appearance).withAlphaComponent(appearance.isDark ? 0.22 : 0.13)
+    }
+    /// The rule after a section label.
+    static let rule = NSColor(name: nil) { $0.isDark ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.09) }
+    static let keycapFill = NSColor(name: nil) { $0.isDark ? NSColor(white: 1, alpha: 0.08) : NSColor(white: 1, alpha: 0.7) }
+}
+
+extension NSAppearance {
+    var isDark: Bool { bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
+}
+
+extension NSColor {
+    /// This dynamic colour as it draws under `appearance`.
+    func resolved(for appearance: NSAppearance) -> NSColor {
+        var color = self
+        appearance.performAsCurrentDrawingAppearance { color = self.usingColorSpace(.sRGB) ?? self }
+        return color
+    }
+}
+
+/// One key of a shortcut, as a small rounded box: "⌘", "N".
+final class KeycapView: NSView {
+    let key: String
+    private let label: NSTextField
+
+    init(_ key: String) {
+        self.key = key
+        label = NSTextField(labelWithString: key)
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        label.font = .systemFont(ofSize: 11, weight: .medium)
+        label.textColor = SidebarPalette.quiet
+        label.alignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 19),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: 19),
+            widthAnchor.constraint(greaterThanOrEqualTo: label.widthAnchor, constant: 8),
+            label.centerXAnchor.constraint(equalTo: centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        let snug = widthAnchor.constraint(equalTo: label.widthAnchor, constant: 8)
+        snug.priority = .defaultHigh
+        snug.isActive = true
+        setContentHuggingPriority(.required, for: .horizontal)
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.cornerRadius = 5
+            layer?.borderWidth = 1
+            layer?.backgroundColor = SidebarPalette.keycapFill.cgColor
+            layer?.borderColor = SidebarPalette.fieldEdge.cgColor
+        }
+    }
+}
+
+/// A primary sidebar action: icon, title and the shortcut as keycaps, with hover and pressed
+/// fills. A button for VoiceOver; the shortcut is in its help.
+final class SidebarActionRow: NSControl {
+    let icon: NSImageView
+    let title: NSTextField
+    let keycaps: [KeycapView]
+    private(set) var hovered = false { didSet { needsDisplay = true } }
+    private(set) var pressed = false { didSet { needsDisplay = true } }
+
+    init(symbol: String, title text: String, keys: [String]) {
+        icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
+        title = NSTextField(labelWithString: text)
+        keycaps = keys.map(KeycapView.init)
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        icon.symbolConfiguration = .init(pointSize: 16, weight: .regular)
+        icon.contentTintColor = EarendelPalette.accent
+        title.font = .systemFont(ofSize: 14, weight: .medium)
+        title.textColor = .labelColor
+        title.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let caps = NSStackView(views: keycaps)
+        caps.spacing = 3
+        caps.setHuggingPriority(.required, for: .horizontal)
+        [icon, title, caps].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 36),
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 20),
+            icon.heightAnchor.constraint(equalToConstant: 20),
+            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            title.centerYAnchor.constraint(equalTo: centerYAnchor),
+            caps.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: 8),
+            caps.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            caps.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        let shortcut = keys.joined()
+        toolTip = shortcut.isEmpty ? text : "\(text) (\(shortcut))"
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(text)
+        setAccessibilityHelp(shortcut.isEmpty ? nil : "Scorciatoia \(shortcut)")
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard hovered || pressed else { return }
+        (pressed ? SidebarPalette.pressed : SidebarPalette.hover).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+
+    override func mouseDown(with event: NSEvent) {
+        pressed = true
+        while let next = window?.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
+            let inside = bounds.contains(convert(next.locationInWindow, from: nil))
+            if next.type == .leftMouseUp {
+                pressed = false
+                if inside { performClick(nil) }
+                return
+            }
+            pressed = inside
+        }
+        pressed = false
+    }
+
+    /// Hover and pressed looks, for checks without a mouse.
+    func showHover(_ on: Bool) { hovered = on }
+    func showPressed(_ on: Bool) { pressed = on }
+
+    override func performClick(_ sender: Any?) {
+        sendAction(action, to: target)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        performClick(nil)
+        return true
+    }
+}
+
+/// The text field inside SidebarSearchField: tells its box when it takes focus.
+final class SidebarSearchText: NSTextField {
+    var onFocus: ((Bool) -> Void)?
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { onFocus?(true) }
+        return accepted
+    }
+}
+
+/// Search: a quiet 32 pt field with the magnifier set apart from the text, a clear button while
+/// there is text, and a petrol ring while it has focus. Escape clears it.
+final class SidebarSearchField: NSView, NSTextFieldDelegate {
+    let icon = NSImageView(image: NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil) ?? NSImage())
+    let text = SidebarSearchText(string: "")
+    let clear = NSButton()
+    var onChange: ((String) -> Void)?
+    private(set) var focused = false { didSet { needsDisplay = true } }
+
+    var stringValue: String {
+        get { text.stringValue }
+        set { text.stringValue = newValue; clear.isHidden = newValue.isEmpty }
+    }
+
+    init(placeholder: String) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        icon.symbolConfiguration = .init(pointSize: 13, weight: .medium)
+        icon.contentTintColor = SidebarPalette.quiet
+        text.isBordered = false
+        text.drawsBackground = false
+        text.focusRingType = .none
+        text.font = .systemFont(ofSize: 14)
+        text.textColor = .labelColor
+        text.cell?.isScrollable = true
+        text.cell?.wraps = false
+        text.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
+            .font: NSFont.systemFont(ofSize: 14), .foregroundColor: SidebarPalette.quiet,
+        ])
+        text.delegate = self
+        text.onFocus = { [weak self] in self?.focused = $0 }
+        text.setAccessibilityLabel(placeholder.trimmingCharacters(in: CharacterSet(charactersIn: "…")))
+        clear.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Cancella la ricerca")
+        clear.isBordered = false
+        clear.contentTintColor = SidebarPalette.quiet
+        clear.toolTip = "Cancella la ricerca"
+        clear.target = self
+        clear.action = #selector(clearSearch(_:))
+        clear.isHidden = true
+        icon.setAccessibilityElement(false)
+        [icon, text, clear].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 32),
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            icon.heightAnchor.constraint(equalToConstant: 16),
+            text.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 10),
+            text.centerYAnchor.constraint(equalTo: centerYAnchor),
+            text.trailingAnchor.constraint(equalTo: clear.leadingAnchor, constant: -4),
+            clear.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            clear.centerYAnchor.constraint(equalTo: centerYAnchor),
+            clear.widthAnchor.constraint(equalToConstant: 16),
+            clear.heightAnchor.constraint(equalToConstant: 16),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 8, yRadius: 8)
+        SidebarPalette.field.setFill()
+        shape.fill()
+        shape.lineWidth = focused ? 2 : 1
+        (focused ? EarendelPalette.petrol : SidebarPalette.fieldEdge).setStroke()
+        shape.stroke()
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(text)
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        clear.isHidden = text.stringValue.isEmpty
+        onChange?(text.stringValue)
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        focused = false
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard selector == #selector(NSResponder.cancelOperation(_:)), !text.stringValue.isEmpty else { return false }
+        clearSearch(nil)
+        return true
+    }
+
+    @objc func clearSearch(_ sender: Any?) {
+        stringValue = ""
+        onChange?("")
+    }
+}

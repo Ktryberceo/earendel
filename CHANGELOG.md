@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Sidebar
+
+- "Nuova conversazione" is a 36 pt row with a copper icon, the ⌘N shortcut as two keycaps, hover and pressed fills.
+  Search is a quiet 32 pt field with room between the magnifier and the text, an AA placeholder, a clear button,
+  Escape to clear and a petrol focus ring. Section labels are followed by a faint rule, conversation rows are
+  taller, the selected one has a soft petrol wash. The sidebar is 260 pt wide (was 240) so the row fits
+  (`packaging/SidebarControls.swift`, checked by `tests/test_sidebar.py`).
+
 ### Progressive start (EAR-132)
 
 - The work window opens as soon as Arc Light is ready; the other models download in the background (embedded engine).

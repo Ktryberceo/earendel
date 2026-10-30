@@ -14,7 +14,7 @@ enum EarendelPalette {
                 blue: CGFloat(value & 0xff) / 255, alpha: 1)
     }
 
-    private static func dynamic(light: Int, dark: Int) -> NSColor {
+    static func dynamic(light: Int, dark: Int) -> NSColor {
         NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? rgb(dark) : rgb(light)
         }

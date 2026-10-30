@@ -1269,7 +1269,7 @@ extension ChatWindow: NSMenuItemValidation {
         let mode = prefs.mode
         sidebar.mode = mode
         sidebar.isHidden = !sessionsShown
-        sidebarWidth?.constant = sessionsShown ? 240 : 0
+        sidebarWidth?.constant = sessionsShown ? 260 : 0
         let right = mode == .advanced && prefs.rightColumnOpen
         rightColumn.isHidden = !right
         rightWidth?.constant = right ? 320 : 0

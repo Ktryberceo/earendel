@@ -287,6 +287,7 @@ private final class SessionRowView: NSView {
     let row: SessionRow
     var onClick: ((SessionRow, Bool) -> Void)?
     var selected = false { didSet { needsDisplay = true } }
+    private var hovered = false { didSet { needsDisplay = true } }
 
     init(row: SessionRow, mode: ViewMode, now: Date) {
         self.row = row
@@ -308,12 +309,12 @@ private final class SessionRowView: NSView {
         age.setContentCompressionResistancePriority(.required, for: .horizontal)
         [dot, title, age].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         var constraints = [
-            dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 22),
             dot.centerYAnchor.constraint(equalTo: title.centerYAnchor),
-            title.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 8),
-            title.topAnchor.constraint(equalTo: topAnchor, constant: 5),
+            title.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 10),
+            title.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             age.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: 8),
-            age.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            age.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
             age.firstBaselineAnchor.constraint(equalTo: title.firstBaselineAnchor),
         ]
         if mode == .advanced, let project = row.project {
@@ -325,12 +326,12 @@ private final class SessionRowView: NSView {
             addSubview(label)
             constraints += [
                 label.leadingAnchor.constraint(equalTo: title.leadingAnchor),
-                label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
+                label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -20),
                 label.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 1),
-                label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5),
+                label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
             ]
         } else {
-            constraints.append(title.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5))
+            constraints.append(title.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8))
         }
         NSLayoutConstraint.activate(constraints)
         toolTip = [row.title, row.stateText].filter { !$0.isEmpty }.joined(separator: "\n")
@@ -341,11 +342,23 @@ private final class SessionRowView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    /// The fill's rectangle: the same 8 pt inset and radius as the sidebar's action row.
+    var fillRect: NSRect { bounds.insetBy(dx: 8, dy: 1) }
+
     override func draw(_ dirtyRect: NSRect) {
-        guard selected else { return }
-        NSColor.quaternaryLabelColor.setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 4, dy: 1), xRadius: 5, yRadius: 5).fill()
+        guard selected || hovered else { return }
+        (selected ? SidebarPalette.selection : SidebarPalette.hover).setFill()
+        NSBezierPath(roundedRect: fillRect, xRadius: 8, yRadius: 8).fill()
     }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
 
     override func mouseDown(with event: NSEvent) {
         onClick?(row, event.modifierFlags.contains(.shift))
@@ -357,8 +370,26 @@ private final class SessionRowView: NSView {
     }
 }
 
+/// The hairline after a sidebar section label.
+final class SectionRule: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 1).isActive = true
+        setContentHuggingPriority(.defaultLow, for: .horizontal)
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        SidebarPalette.rule.setFill()
+        bounds.fill()
+    }
+}
+
 /// Conversations with the host's state dot, pinned first, then by recency (design §3.2).
-final class SessionsSidebarView: NSView, NSSearchFieldDelegate {
+final class SessionsSidebarView: NSView {
     var onOpen: ((String) -> Void)?
     var onPin: ((String) -> Void)?
     var onNew: (() -> Void)?
@@ -367,7 +398,8 @@ final class SessionsSidebarView: NSView, NSSearchFieldDelegate {
     private var available = true
     private var selectedChat: String?
     private let list = NSStackView()
-    private let search = NSSearchField()
+    let newRow = SidebarActionRow(symbol: "square.and.pencil", title: "Nuova conversazione", keys: ["⌘", "N"])
+    let search = SidebarSearchField(placeholder: "Cerca…")
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -378,23 +410,13 @@ final class SessionsSidebarView: NSView, NSSearchFieldDelegate {
         background.translatesAutoresizingMaskIntoConstraints = false
         addSubview(background)
 
-        let new = NSButton(title: "Nuova conversazione", image: NSImage(systemSymbolName: "square.and.pencil", accessibilityDescription: nil) ?? NSImage(),
-                           target: self, action: #selector(newChat(_:)))
-        new.isBordered = false
-        new.imagePosition = .imageLeading
-        new.font = .systemFont(ofSize: 14)
-        new.contentTintColor = .labelColor
-        new.toolTip = "Nuova conversazione (⌘N)"
-        let keys = NSTextField(labelWithString: "⌘N")
-        keys.font = .systemFont(ofSize: 11, weight: .medium)
-        keys.textColor = .tertiaryLabelColor
-        search.placeholderString = "Cerca…"
-        search.delegate = self
-        search.controlSize = .small
-        search.focusRingType = .none
+        newRow.target = self
+        newRow.action = #selector(newChat(_:))
+        search.onChange = { [weak self] _ in self?.rebuild() }
         list.orientation = .vertical
         list.alignment = .leading
         list.spacing = 0
+        list.distribution = .fill
         list.translatesAutoresizingMaskIntoConstraints = false
         let document = FlippedView()
         document.translatesAutoresizingMaskIntoConstraints = false
@@ -406,19 +428,18 @@ final class SessionsSidebarView: NSView, NSSearchFieldDelegate {
         scroll.documentView = document
         let separator = NSBox()
         separator.boxType = .separator
-        [new, keys, search, scroll, separator].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        [newRow, search, scroll, separator].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         NSLayoutConstraint.activate([
             background.topAnchor.constraint(equalTo: topAnchor),
             background.bottomAnchor.constraint(equalTo: bottomAnchor),
             background.leadingAnchor.constraint(equalTo: leadingAnchor),
             background.trailingAnchor.constraint(equalTo: trailingAnchor),
-            new.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 12),
-            new.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            keys.centerYAnchor.constraint(equalTo: new.centerYAnchor),
-            keys.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            search.topAnchor.constraint(equalTo: new.bottomAnchor, constant: 10),
-            search.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            search.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            newRow.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 8),
+            newRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            newRow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            search.topAnchor.constraint(equalTo: newRow.bottomAnchor, constant: 8),
+            search.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            search.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 8),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -456,10 +477,6 @@ final class SessionsSidebarView: NSView, NSSearchFieldDelegate {
         }
     }
 
-    func controlTextDidChange(_ obj: Notification) {
-        rebuild()
-    }
-
     @objc private func newChat(_ sender: Any?) {
         onNew?()
     }
@@ -476,14 +493,24 @@ final class SessionsSidebarView: NSView, NSSearchFieldDelegate {
             let header = NSStackView()
             header.orientation = .horizontal
             header.spacing = 6
-            header.edgeInsets = NSEdgeInsets(top: index == 0 ? 6 : 14, left: 12, bottom: 4, right: 12)
+            header.edgeInsets = NSEdgeInsets(top: index == 0 ? 10 : 18, left: 18, bottom: 6, right: 18)
             let mark = NSView()
             mark.wantsLayer = true
             mark.layer?.backgroundColor = EarendelPalette.accent.cgColor
             mark.translatesAutoresizingMaskIntoConstraints = false
             NSLayoutConstraint.activate([mark.widthAnchor.constraint(equalToConstant: 5), mark.heightAnchor.constraint(equalToConstant: 5)])
             header.addArrangedSubview(mark)
-            header.addArrangedSubview(smallCaps(section.title, color: EarendelPalette.accent))
+            let label = smallCaps(section.title, color: EarendelPalette.accent)
+            label.setContentHuggingPriority(.required, for: .horizontal)
+            header.addArrangedSubview(label)
+            // A faint rule runs from the label to the edge.
+            header.distribution = .fill
+            header.alignment = .centerY
+            header.setHuggingPriority(.defaultHigh - 1, for: .vertical)
+            header.setCustomSpacing(8, after: label)
+            let rule = SectionRule()
+            header.addArrangedSubview(rule)
+            rule.centerYAnchor.constraint(equalTo: label.centerYAnchor).isActive = true
             add(header)
             if section.rows.isEmpty, section.title == "FISSATE" {
                 add(hint(search.stringValue.isEmpty ? "Tieni premuto ⇧ e fai clic su una conversazione per fissarla." : "Nessuna conversazione fissata trovata."))
@@ -515,7 +542,7 @@ final class SessionsSidebarView: NSView, NSSearchFieldDelegate {
         label.font = .systemFont(ofSize: 12)
         label.textColor = .tertiaryLabelColor
         let box = NSStackView(views: [label])
-        box.edgeInsets = NSEdgeInsets(top: 2, left: 24, bottom: 4, right: 12)
+        box.edgeInsets = NSEdgeInsets(top: 2, left: 29, bottom: 6, right: 18)
         return box
     }
 }
