@@ -126,6 +126,10 @@ pub struct Spec {
     pub max_turns: i64,
     /// Parity tooling: log every workspace call here ([`Traced`]).
     pub trace: Option<PathBuf>,
+    /// A stop from outside the job (an editor's Stop through `earendel-host acp`): the job's
+    /// cancellation event, which every workspace call and tool watches and the app's stop sets for
+    /// its own jobs. `None`: the job makes its own, as before.
+    pub stop: Option<Event>,
 }
 
 impl Spec {
@@ -156,6 +160,7 @@ impl Spec {
             migrate: v["migrate"].as_str().map(PathBuf::from),
             max_turns: v["max_turns"].as_i64().unwrap_or(crate::developer_tools::MAX_TURNS),
             trace: v["trace"].as_str().map(PathBuf::from),
+            stop: None,
         })
     }
 }
@@ -1112,7 +1117,7 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
     };
     let mut class = JobClass::select(&contract, &spec.loop_name, review.as_deref(), spec.brief, spec.acceptance, spec.shell);
     class.attrs.delegate = spec.delegate;
-    let cancel_event = Event::new();
+    let cancel_event = spec.stop.clone().unwrap_or_default();
     let config = HostConfig { python: spec.python.clone(), support_dir: Some(spec.scripts_dir.join("developer-support")) };
     let trace = match &spec.trace {
         Some(path) => match std::fs::OpenOptions::new().create(true).append(true).open(path) {

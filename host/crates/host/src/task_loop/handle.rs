@@ -441,6 +441,48 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
     let (method, path) = request_target(&head_text)?;
     let headers = header_map(&head_text);
     let route = web::path_of(&path)?;
+    if route == "/earendel/clients" || route.starts_with("/earendel/clients/") {
+        // External clients (MCP, ACP): their tokens, approved by the signed-in person.
+        use crate::external::{clients, epoch, registry};
+        let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
+        let origin = headers.get("origin").and_then(Value::as_str);
+        // Approving or revoking is the native app's alone: no page, not even one of this Mac
+        // (a project preview carries the chat's cookie), may do it.
+        let from_page = origin.is_some() || !header(&headers, "sec-fetch-site").is_empty();
+        // Pairing too: only a native client asks for a token, never a web page.
+        let managing = matches!(route.as_str(), "/earendel/clients/approve" | "/earendel/clients/revoke" | "/earendel/clients/request");
+        let (code, value) = if !crate::external::mcp_http::origin_ok(origin) || (managing && from_page) {
+            (403, json!({"reason": "origin"}))
+        } else if route == "/earendel/clients/self" {
+            match clients::client_token(header(&headers, "authorization")) {
+                Some(token) => clients::self_state(registry(), token, epoch()),
+                None => (401, json!({"state": "unknown"})),
+            }
+        } else {
+            let auth = auth_from(&headers);
+            let user = if route == "/earendel/clients/request" { None } else { caller(host, &auth).await? };
+            clients::answer(registry(), &method, &route, &body, user.as_deref().map(|u| (u, &auth)), epoch())
+        };
+        writer.write(&reply_json(code as i64, &text(&value))).await?;
+        return Ok(());
+    }
+    // A client token never reaches Open WebUI: the gateway swaps it for the app's login of the
+    // person who approved the client, on the routes clients may use, or refuses the request.
+    let headers = match crate::external::clients::client_token(header(&headers, "authorization")).map(str::to_string) {
+        None => headers,
+        // A tunnel forwards the raw head, token included: clients get no upgrades.
+        Some(_) if is_upgrade(&headers) => {
+            writer.write(&reply_json(403, &text(&json!({"reason": "route_not_allowed"})))).await?;
+            return Ok(());
+        }
+        Some(token) => match crate::external::clients::gate(crate::external::registry(), &token, &method, &route, &headers, crate::external::epoch()) {
+            crate::external::clients::Gate::Forward(forwarded) => forwarded,
+            crate::external::clients::Gate::Refuse(code, value) => {
+                writer.write(&reply_json(code as i64, &text(&value))).await?;
+                return Ok(());
+            }
+        },
+    };
     if route.starts_with("/earendel/projects") {
         drop(guard);
         let io = ControlIo { reader: shared.clone(), writer: writer.clone(), method, route, headers, rest };
@@ -606,8 +648,13 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         return Ok(());
     }
     if method == "GET" && route == "/earendel/jobs" {
-        // The native app's notification: only jobs whose chat Open WebUI shows this caller.
-        if !authenticated(host, &headers).await? {
+        // The native app's notification: only jobs whose chat Open WebUI shows this caller. Its
+        // poll also keeps the login of approved external clients bound after a host restart.
+        let user = caller(host, &auth_from(&headers)).await?;
+        if let Some(user) = &user {
+            crate::external::registry().refresh(user, auth_from(&headers));
+        }
+        if user.is_none() {
             writer.write(&reply_json(403, "{}")).await?;
         } else {
             let listed = visible_jobs(host, &auth_from(&headers)).await?;

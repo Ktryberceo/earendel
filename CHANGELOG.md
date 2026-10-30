@@ -50,6 +50,19 @@
   private 127.0.0.1 port (`check_web`'s server); the page runs with its scripts, every load outside that
   origin is blocked, nothing is stored, and log, warnings, errors, uncaught exceptions and rejected
   promises appear under it. The snapshot server answers only its own Host and under a secret path.
+- Earendel can be reached from other programs on this Mac (docs/external-clients.md). Not compiled
+  or run yet.
+  - `earendel-host mcp` became a full MCP server: chat with Arc (model choice), questions about a
+    document, projects (start, continue, correct, status), artifacts, routines, the agents' status
+    and stop. It speaks stdio or streamable HTTP on 127.0.0.1 (`--http`), and MCP revisions
+    2025-11-25, 2025-06-18 and 2025-03-26.
+  - `earendel-host acp` is an Agent Client Protocol agent (protocol version 1) for Zed and
+    JetBrains. Each prompt runs the developer job on a staging copy of the editor's folder. Only a
+    result Earendel accepted is proposed, file by file, as a diff with the editor's permission
+    request, and it is written through the editor.
+  - Every external client gets its own token. The app asks the person the first time (Consenti /
+    Non consentire). The host keeps only the token's hash; a gateway lets the token reach only the
+    chat, documents, sessions, artifacts, routines, agents and stop.
 - Earendel is Rust: the app no longer ships the frozen Python host (42 of its 54 .py files are gone)
   and `EARENDEL_HOST=python` selects nothing.
   - The setup runs through `earendel-setup setup-runner`. The resident model is

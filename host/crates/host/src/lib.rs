@@ -16,6 +16,7 @@ pub mod developer_projects;
 pub mod developer_runtime;
 pub mod developer_sessions;
 pub mod developer_settings;
+pub mod external;
 pub mod heavy_model;
 pub mod literal_input;
 pub mod log_rotation;

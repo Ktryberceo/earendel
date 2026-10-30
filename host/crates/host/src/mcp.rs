@@ -1,9 +1,16 @@
-//! Port of `scripts/earendel_mcp.py`: Earendel as an MCP tool, "build a verified program", for
-//! agents such as Hermes Agent, inside the signed host binary (`earendel-host mcp`).
+//! Earendel as an MCP server inside the signed host binary (`earendel-host mcp`), for agents
+//! and apps such as Claude Desktop, Claude Code, Cursor and Hermes Agent.
 //!
 //! ```text
-//! earendel-host mcp        # MCP over stdio (newline-delimited JSON-RPC 2.0)
+//! earendel-host mcp                          # MCP over stdio (newline-delimited JSON-RPC 2.0)
+//! earendel-host mcp --http 127.0.0.1:47330   # streamable HTTP, loopback only (external::mcp_http)
 //! ```
+//!
+//! Two kinds of tools. The build tools below run the developer job in this process. The Arc
+//! tools (`external::mcp_tools`: chat with the model choice, documents, projects, artifacts,
+//! routines, agents, stop) go through the running app with a per-client token the person
+//! approves in the app the first time the client connects (`external::clients`); until then they
+//! answer with what to approve. Snippets for each client: docs/external-clients.md.
 //!
 //! Two tools, because a verified build takes tens of minutes and MCP clients time out tool calls:
 //! `start_build` starts the same developer job the app and Arc Bench run (brief, tool loop,
@@ -37,6 +44,19 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 pub const PROTOCOL: &str = "2025-06-18";
+/// Protocol revisions this server speaks, newest first; `initialize` answers the client's own
+/// revision when it is one of these, else the newest. (2026-07-28 drops `initialize`; its
+/// clients fall back to these revisions, see docs/external-clients.md.)
+pub const SUPPORTED: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
+
+/// The revision `initialize` answers for the client's `protocolVersion`: its own when supported,
+/// [`PROTOCOL`] when it names none (as before), the newest for an unknown one.
+pub fn negotiate(requested: Option<&str>) -> &'static str {
+    match requested {
+        None => PROTOCOL,
+        Some(v) => SUPPORTED.iter().copied().find(|s| *s == v).unwrap_or(SUPPORTED[0]),
+    }
+}
 pub const LANGUAGES: [&str; 3] = ["python", "rust", "node"];
 pub const DEFAULT_MODEL: &str = "qwen3.6:35b-coding";
 pub const MAX_REQUEST: usize = 20_000;
@@ -297,6 +317,13 @@ pub type JobOutcome = Result<Value, (String, String)>;
 /// `runner(request, language, project, model, progress)`.
 pub trait Runner: Send + Sync {
     fn run(&self, request: &str, language: &str, project: &Path, model: &str, progress: Progress) -> JobOutcome;
+
+    /// `run`, stopped when `stop` is set (the job's own cancellation event, as the app's stop
+    /// sets it). A runner that cannot be stopped runs to its end.
+    fn run_until(&self, request: &str, language: &str, project: &Path, model: &str, progress: Progress, stop: earendel_sandbox::exec::Event) -> JobOutcome {
+        let _ = stop;
+        self.run(request, language, project, model, progress)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -475,9 +502,16 @@ fn run_build(runner: Arc<dyn Runner>, builds: Arc<Mutex<HashMap<String, Build>>>
 // ---------------------------------------------------------------------------------------------
 // Server
 
+/// Connects the Arc tools for a client name (stdio: the name from `initialize`).
+pub type Connect = Box<dyn Fn(&str) -> Result<crate::external::mcp_tools::ArcTools, String> + Send + Sync>;
+
 /// MCP JSON-RPC handler; `handle` returns the response, or None for notifications.
 pub struct Server {
     pub builds: Builds,
+    /// How to reach the app for the Arc tools (`None`: build tools only).
+    pub connect: Option<Connect>,
+    arc: Mutex<Option<Arc<crate::external::mcp_tools::ArcTools>>>,
+    client: Mutex<String>,
 }
 
 fn result(ident: &Value, result: Value) -> Value {
@@ -486,13 +520,37 @@ fn result(ident: &Value, result: Value) -> Value {
 
 impl Server {
     pub fn new(builds: Builds) -> Server {
-        Server { builds }
+        Server { builds, connect: None, arc: Mutex::new(None), client: Mutex::new("MCP client".into()) }
+    }
+
+    pub fn with_connect(mut self, connect: Connect) -> Server {
+        self.connect = Some(connect);
+        self
+    }
+
+    /// The Arc tools of this stdio session, connected on first use.
+    fn stdio_arc(&self) -> Result<Arc<crate::external::mcp_tools::ArcTools>, String> {
+        let mut arc = self.arc.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tools) = arc.as_ref() {
+            return Ok(tools.clone());
+        }
+        let connect = self.connect.as_ref().ok_or("Arc tools are not available in this server")?;
+        let name = self.client.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let tools = Arc::new(connect(&name)?);
+        *arc = Some(tools.clone());
+        Ok(tools)
     }
 
     /// `handle(message)`: never raises; a malformed request gets a JSON-RPC error and the server
     /// stays up (any other exception: -32603 with its type name).
     pub fn handle(&self, message: &Value) -> Option<Value> {
-        match self.handle_inner(message) {
+        self.handle_with(message, None)
+    }
+
+    /// `handle` with the Arc tools of one HTTP request (its client's token); stdio passes `None`
+    /// and connects them itself.
+    pub fn handle_with(&self, message: &Value, arc: Option<&crate::external::mcp_tools::ArcTools>) -> Option<Value> {
+        match self.handle_inner(message, arc) {
             Ok(response) => response,
             Err(fatal) => {
                 let ident = dict_get(message, "id").ok().filter(|v| valid_id(v)).cloned().unwrap_or(Value::Null);
@@ -501,7 +559,7 @@ impl Server {
         }
     }
 
-    fn handle_inner(&self, message: &Value) -> Result<Option<Value>, Fatal> {
+    fn handle_inner(&self, message: &Value, arc: Option<&crate::external::mcp_tools::ArcTools>) -> Result<Option<Value>, Fatal> {
         let method = dict_get(message, "method")?;
         let ident = dict_get(message, "id")?;
         if ident.is_null() {
@@ -510,10 +568,31 @@ impl Server {
         if !valid_id(ident) {
             return Ok(Some(error(&Value::Null, -32600, "id must be a string or an integer")));
         }
+        let arc_listed = arc.is_some() || self.connect.is_some();
         let response = match method.as_str() {
-            Some("initialize") => result(ident, json!({"protocolVersion": PROTOCOL, "capabilities": {"tools": {}}, "serverInfo": {"name": "earendel", "version": "0.1"}})),
+            Some("initialize") => {
+                let params = dict_get(message, "params").ok().cloned().unwrap_or(Value::Null);
+                if let Some(name) = params.pointer("/clientInfo/name").and_then(Value::as_str).and_then(crate::external::clients::clean_name) {
+                    *self.client.lock().unwrap_or_else(|e| e.into_inner()) = name;
+                }
+                if arc.is_none() && self.connect.is_some() {
+                    // Pair now, so the app asks the person while the client is starting; a refusal
+                    // or a closed app is told by the first Arc tool instead.
+                    let _ = self.stdio_arc();
+                }
+                let version = negotiate(params.get("protocolVersion").and_then(Value::as_str));
+                result(ident, json!({"protocolVersion": version, "capabilities": {"tools": {"listChanged": false}},
+                                     "serverInfo": {"name": "earendel", "title": "Earendel (Arc)", "version": env!("CARGO_PKG_VERSION")},
+                                     "instructions": "Arc is Earendel's local assistant on this Mac: it runs open-weight models offline. Use chat for questions, ask_document for files, project_start to have a program built and verified (follow with project_status)."}))
+            }
             Some("ping") => result(ident, json!({})),
-            Some("tools/list") => result(ident, json!({"tools": tools()})),
+            Some("tools/list") => {
+                let mut all = tools().as_array().cloned().unwrap_or_default();
+                if arc_listed {
+                    all.extend(crate::external::mcp_tools::tools().as_array().cloned().unwrap_or_default());
+                }
+                result(ident, json!({"tools": all}))
+            }
             Some("tools/call") => {
                 let params = dict_get(message, "params")?;
                 let shaped = as_dict(params).and_then(|map| {
@@ -525,7 +604,7 @@ impl Server {
                     }
                 });
                 match shaped {
-                    Some((name, arguments)) => result(ident, self.call(name, &arguments)?),
+                    Some((name, arguments)) => result(ident, self.call(name, &arguments, arc)?),
                     None => error(ident, -32602, r#"params must be {"name": string, "arguments": object}"#),
                 }
             }
@@ -534,7 +613,7 @@ impl Server {
         Ok(Some(response))
     }
 
-    fn call(&self, name: &Value, args: &Value) -> Result<Value, Fatal> {
+    fn call(&self, name: &Value, args: &Value, arc: Option<&crate::external::mcp_tools::ArcTools>) -> Result<Value, Fatal> {
         let outcome: Result<Value, CallErr> = (|| match name.as_str() {
             Some("start_build") => {
                 let strings = ["request", "language", "name"].iter().all(|key| as_dict(args).and_then(|m| m.get(*key)).is_none_or(|v| pyobj::py_str(v).is_some()));
@@ -555,6 +634,13 @@ impl Server {
                     return Err(CallErr::Tool(json!("build_id must be a string")));
                 }
                 self.builds.status(build_id)
+            }
+            Some(arc_tool) if crate::external::mcp_tools::names().iter().any(|n| n == arc_tool) && (arc.is_some() || self.connect.is_some()) => {
+                let outcome = match arc {
+                    Some(tools) => tools.call(arc_tool, args),
+                    None => self.stdio_arc().and_then(|tools| tools.call(arc_tool, args)),
+                };
+                outcome.map_err(|text| CallErr::Tool(json!(text)))
             }
             _ => {
                 let mut text = text_units("unknown tool: ");
@@ -660,6 +746,16 @@ impl JobRunner {
 
 impl Runner for JobRunner {
     fn run(&self, request: &str, language: &str, project: &Path, model: &str, progress: Progress) -> JobOutcome {
+        self.job(request, language, project, model, progress, None)
+    }
+
+    fn run_until(&self, request: &str, language: &str, project: &Path, model: &str, progress: Progress, stop: earendel_sandbox::exec::Event) -> JobOutcome {
+        self.job(request, language, project, model, progress, Some(stop))
+    }
+}
+
+impl JobRunner {
+    fn job(&self, request: &str, language: &str, project: &Path, model: &str, progress: Progress, stop: Option<earendel_sandbox::exec::Event>) -> JobOutcome {
         use earendel_job::job_runner::{self as jr, Outcome};
         let task = json!({"language": language, "graphical": false, "desktop": false});
         // developer_request(body) with the route source 'mcp': the contract does not keep the
@@ -691,6 +787,7 @@ impl Runner for JobRunner {
             max_turns: earendel_job::developer_tools::MAX_TURNS,
             trace: None,
             board_log: None,
+            stop,
         };
         let out = jr::Out::to(Box::new(NotifySink { buffer: Vec::new(), progress }));
         match earendel_job::bridge::block_on(jr::run(&spec, &out)) {
@@ -780,14 +877,20 @@ impl Runner for CommandRunner {
 // ---------------------------------------------------------------------------------------------
 // Process
 
-/// `earendel-host mcp [--root DIR]`. `--root` is `Builds(root=...)` (the folder the build folders
-/// go in, instead of `EARENDEL_PROJECTS_DIR/mcp`).
+/// `earendel-host mcp [--root DIR] [--http 127.0.0.1:PORT] [--builds-only]`. `--root` is the
+/// folder the build folders go in (instead of `EARENDEL_PROJECTS_DIR/mcp`); `--http` serves
+/// streamable HTTP on that loopback address instead of stdio; `--builds-only` leaves out the
+/// Arc tools (no pairing with the app).
 pub fn main_with(args: &[String]) -> i32 {
     let mut root = None;
+    let mut http = None;
+    let mut arc = true;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
             "--root" => root = rest.next().cloned(),
+            "--http" => http = rest.next().cloned(),
+            "--builds-only" => arc = false,
             other => {
                 eprintln!("earendel-host mcp: unknown argument {other}");
                 return 2;
@@ -808,7 +911,19 @@ pub fn main_with(args: &[String]) -> i32 {
         }
         Err(_) => Arc::new(JobRunner),
     };
-    let server = Server::new(Builds::new(runner, root.as_deref(), None));
+    let mut server = Server::new(Builds::new(runner, root.as_deref(), None));
+    if let Some(addr) = http {
+        return crate::external::mcp_http::main(server, &addr, arc);
+    }
+    // Under test isolation the server never pairs with a running app.
+    if arc && !rio::test_isolation() {
+        server = server.with_connect(Box::new(|client: &str| {
+            use crate::external::backend::{host_addr, token_for, HostApi};
+            let addr = host_addr()?;
+            let token = token_for(addr, &crate::external::support_dir(), client, "mcp")?;
+            Ok(crate::external::mcp_tools::ArcTools::new(Arc::new(HostApi { addr, token })))
+        }));
+    }
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     match server.serve(&mut stdin.lock(), &mut stdout.lock()) {
@@ -958,6 +1073,48 @@ mod tests {
         assert_eq!(lines[4], r#"{"jsonrpc": "2.0", "id": "\ud800", "error": {"code": -32601, "message": "unknown method"}}"#);
         assert_eq!(lines[5], r#"{"jsonrpc": "2.0", "id": 2, "result": {}}"#);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn initialize_negotiates_the_revision_and_names_the_client() {
+        let server = Server::new(Builds::new(Fake::new(Ok(json!({"ok": true})), false), Some("/tmp/x"), Some("m")));
+        let init = |v: &str| server.handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": v, "clientInfo": {"name": "Cursor"}}})).unwrap();
+        assert_eq!(init("2025-06-18")["result"]["protocolVersion"], json!("2025-06-18"));
+        assert_eq!(init("2024-11-05")["result"]["protocolVersion"], json!(SUPPORTED[0]));
+        let bare = server.handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})).unwrap();
+        assert_eq!(bare["result"]["protocolVersion"], json!(PROTOCOL), "no version named: the revision it always answered");
+        assert_eq!(*server.client.lock().unwrap(), "Cursor");
+        // Without a connection to the app, only the build tools are listed.
+        let listed = server.handle(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).unwrap();
+        assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn arc_tools_reach_the_app_through_the_connection_and_explain_pairing() {
+        use crate::external::backend::fake::{reply, rule, FakeHost};
+        let host = Arc::new(FakeHost::new(vec![
+            rule(|m, p, _| (m == "GET" && p == "/earendel/agents").then(|| reply(200, json!({"agents": [{"id": "a1"}]})))),
+            rule(|m, p, _| (m == "GET" && p == "/earendel/artifacts").then(|| reply(401, json!({"reason": "client_not_approved", "detail": "Approva questo collegamento in Earendel."})))),
+        ]));
+        let named = Arc::new(Mutex::new(String::new()));
+        let (h, n) = (host.clone(), named.clone());
+        let server = Server::new(Builds::new(Fake::new(Ok(json!({"ok": true})), false), Some("/tmp/x"), Some("m"))).with_connect(Box::new(move |client: &str| {
+            *n.lock().unwrap() = client.to_string();
+            Ok(crate::external::mcp_tools::ArcTools::new(h.clone()))
+        }));
+        server.handle(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "Claude Desktop"}}}));
+        let listed = server.handle(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).unwrap();
+        let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(&names[..2], ["start_build", "build_status"]);
+        assert!(names.contains(&"chat") && names.contains(&"stop"));
+        let call = |name: &str| server.handle(&json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": name, "arguments": {}}})).unwrap();
+        let agents = call("agents_status");
+        assert_eq!(agents["result"]["isError"], json!(false));
+        assert_eq!(agents["result"]["structuredContent"]["agents"][0]["id"], json!("a1"));
+        assert_eq!(*named.lock().unwrap(), "Claude Desktop", "the pairing uses the client's own name");
+        let refused = call("list_artifacts");
+        assert_eq!(refused["result"]["isError"], json!(true));
+        assert!(refused["result"]["content"][0]["text"].as_str().unwrap().contains("Approva questo collegamento"));
     }
 
     #[test]
