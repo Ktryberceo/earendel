@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### First-start screen (design EAR-131-UX01)
+
+- The setup window follows the design approved on 2026-10-16. It keeps the Earendel identity and shows five steps: Questo Mac,
+  Motore AI, Modelli, La tua chat and Ricerca web. The sky behind it is Nebulosa by default, with Polvere stellare as the
+  other choice. The sky is the prototype's shader ported to Metal and compiled at runtime. Switching skies crossfades
+  in 0.9 s and the choice is remembered. Pause and reduced motion (the system setting or the box on the screen) give a
+  static sky and an immediate switch. Without Metal the sky is a static gradient. Contract: docs/design/setup-screen.md.
+- A model download shows its name, MB done of the total, the percentage from the engine's measured bytes, and the
+  speed and time remaining measured from successive byte counts.
+- Errors show what happened with a Riprova button and, when saved, the diagnostic report. The background controls
+  never change progress or errors.
+- Setup checks web search with an empty query to the host, so nothing is sent to the network. Switched off or
+  unavailable is a warning; the chat still opens.
+
 ### The chat runs without Docker
 
 - Open WebUI 0.11.4 and its Python dependencies (241, pinned by hash) are inside the app;
