@@ -421,6 +421,20 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         writer.write(&reply_json(answer.code, &answer.body)).await?;
         return Ok(());
     }
+    if route == "/earendel/capabilities" || route.starts_with("/earendel/capabilities/") {
+        // The native app's Capacità page (capabilities.rs): the signed-in person only.
+        let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
+        if !authenticated(host, &headers).await? {
+            writer.write(&reply_json(403, "{}")).await?;
+            return Ok(());
+        }
+        let (method, route) = (method.to_string(), route.to_string());
+        let (code, value) = tokio::task::spawn_blocking(move || crate::capabilities::answer(&crate::capabilities::this_mac(), &method, &route, &body))
+            .await
+            .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+        writer.write(&reply_json(code, &text(&value))).await?;
+        return Ok(());
+    }
     if method == "GET" && route == "/earendel/models/heavy" {
         if !authenticated(host, &headers).await? {
             writer.write(&reply_json(403, "{}")).await?;

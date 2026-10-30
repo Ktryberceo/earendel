@@ -51,6 +51,20 @@ process, passes it to Open WebUI as `EXTERNAL_WEB_SEARCH_API_KEY`. All three end
 `Sec-Fetch-Site` other than `none`. `EARENDEL_WEB=off` turns the web off (the POST then answers `[]`).
 ## Workspace panels (native app)
 
+### Capacità page
+
+The sidebar row "Capacità" (under "Nuova conversazione") draws `packaging/CapabilitiesPage.swift`
+over the chat. Its data is `GET /earendel/capabilities` (signed-in caller, as the other panel
+routes): `{"groups": [{"title", "tools": [{"id", "title", "description", "where": chat|projects|both,
+"internet", "state": active|off|unavailable, "reason", "switch", "tools"}]}], "models": [{"name",
+"context"}] | null}`. The rows live in `host/crates/host/src/capabilities.rs`, next to the tool
+names the chat (`chat_agent::payload`) and the developer job (`developer_tools`,
+`developer_subagent`) register; a test fails when a registered tool is missing from the page. State
+is measured: programs where the sandbox looks for them, Ollama's model list, dictation as
+`chat_server::whisper_model` decides. `POST /earendel/capabilities/{id}` with `{"on": bool}`
+changes only rows with `"switch": true`, today `skill_learning` (developer-settings.json). Web
+search has no switch.
+
 Design: `docs/design/journal-and-workspace-ui.md` §3 (branch `ai/journal-ui-design`). The chat
 stays Open WebUI in a WKWebView; the app draws native panels around it
 (`packaging/WorkspaceViews.swift`, pure logic in `packaging/Workspace.swift`):

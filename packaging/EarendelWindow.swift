@@ -249,6 +249,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private let client = WorkspaceClient()
     private let sidebar = SessionsSidebarView(frame: .zero)
     private let statusBar = StatusBarView(frame: .zero)
+    private let capabilities = CapabilitiesPresenter()
     private let rightColumn = RightColumnView(frame: .zero)
     private var workspaceLayout: WorkspaceLayout?
     private var rightWidth: NSLayoutConstraint?
@@ -1245,6 +1246,8 @@ extension ChatWindow: NSMenuItemValidation {
     fileprivate func startWorkspace(_ view: WKWebView) {
         sidebar.onOpen = { [weak self] chat in self?.navigate(to: "/c/" + chat) }
         sidebar.onNew = { [weak self] in self?.navigate(to: "/") }
+        capabilities.token = { [weak self] in self?.client.token ?? "" }
+        sidebar.onCapabilities = { [weak self] in if let self, let chat = self.webView { self.capabilities.show(over: chat) } }
         sidebar.onPin = { [weak self] chat in
             self?.client.request("POST", "/api/v1/chats/\(chat)/pin") { _, _ in self?.refreshSessions() }
         }
@@ -1411,6 +1414,7 @@ extension ChatWindow: NSMenuItemValidation {
 
     /// Client-side navigation: Open WebUI's router takes a click on a same-origin link.
     private func navigate(to path: String) {
+        capabilities.hide()
         let source = "(function(p){var a=document.createElement('a');a.href=p;a.style.display='none';" +
             "(document.querySelector('body > div')||document.body).appendChild(a);a.click();a.remove();})('\(path)')"
         webView?.evaluateJavaScript(source)
