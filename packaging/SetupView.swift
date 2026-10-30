@@ -109,7 +109,7 @@ final class SetupView: NSView {
         meter.widthAnchor.constraint(equalTo: progressArea.widthAnchor).isActive = true
         time.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular); time.textColor = Self.muted
         hint.font = .systemFont(ofSize: 13); hint.textColor = Self.muted
-        quiet(retry); retry.target = self; retry.action = #selector(retryPressed); retry.keyEquivalent = "\r"; retry.bezelColor = EarendelPalette.rgb(0x9a5530)
+        quiet(retry); retry.target = self; retry.action = #selector(retryPressed); retry.keyEquivalent = "\r"; retry.bezelColor = EarendelPalette.ice
         quiet(report); report.target = self; report.action = #selector(showReport)
         let buttons = stack([retry, report], spacing: 10, horizontal: true)
         for button in [retry, report] { button.setContentHuggingPriority(.defaultHigh, for: .horizontal) }

@@ -113,8 +113,9 @@ class SetupScreenWiring(unittest.TestCase):
                                              'VerificationWindow.swift'])
 
     def test_earendel_colours_replace_the_system_blue(self):
-        # Copper and petrol (EAR-131-UX01) in the native views and on the chat page, never the
-        # system accent blue; every palette value passes WCAG AA on the app's backgrounds.
+        # The final logo's colours (assets/brand/final/brand.json) in the native views and on the
+        # chat page, never the system accent blue and no longer copper; every palette value passes
+        # WCAG AA on the app's backgrounds.
         offenders = []
         for path in sorted(PACKAGING.glob('*.swift')) + [PACKAGING / 'loader.js', PACKAGING / 'heavy-discovery.js']:
             if path.name.endswith('Check.swift'):
@@ -123,6 +124,12 @@ class SetupScreenWiring(unittest.TestCase):
                 if re.search(r'controlAccentColor|systemBlue|#0a84ff|#0a7aff', line, re.I):
                     offenders.append(f'{path.name}:{number}')
         self.assertEqual(offenders, [])
+        brand = json.loads((ROOT / 'assets/brand/final/brand.json').read_text())['palette']
+        palette = (PACKAGING / 'Palette.swift').read_text()
+        for name, value in brand.items():
+            self.assertIn(f'static let {name} = rgb(0x{value[1:].lower()})', palette)
+        chat = (PACKAGING / 'brand/chat.css').read_text() + (PACKAGING / 'loader.js').read_text()
+        self.assertNotRegex(chat, r'9a5530|dba480|1d6670|7fc4cd')
 
         def luminance(value):
             channels = [((value >> shift) & 0xff) / 255 for shift in (16, 8, 0)]

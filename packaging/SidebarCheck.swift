@@ -150,6 +150,61 @@ enum SidebarCheck {
                 try! rep.representation(using: .png, properties: [:])!.write(to: directory.appendingPathComponent("sidebar-\(name).png"))
             }
         }
+        // The work window with the column expanded and collapsed (the traffic lights are drawn by the
+        // window frame, outside this render; the toggle sits after them).
+        if CommandLine.arguments.count > 1 {
+            let directory = URL(fileURLWithPath: CommandLine.arguments[1])
+            let work = NSView()
+            let side = SessionsSidebarView(frame: .zero)
+            let chat = ChatStandIn()
+            let right = RightColumnView(frame: .zero)
+            right.isHidden = true  // closed, as applyLayout leaves it in the simple view
+            let layout = layoutWorkspace(root: work, sidebar: side, chat: chat, right: right, status: StatusBarView(frame: .zero))
+            let workWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 560),
+                                      styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+            workWindow.title = "Earendel"
+            WindowChrome.apply(workWindow)
+            workWindow.contentView = work
+            layout.alignToggle(in: workWindow)
+            side.show(rows: [row("a", "Ciao Arc", ago: 3600), row("b", "Piano del giardino", ago: 7200, pinned: true),
+                             row("c", "Script di backup", ago: 90_000)])
+            side.select("a")
+            for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+                workWindow.appearance = NSAppearance(named: appearance)
+                work.wantsLayer = true
+                work.layer?.backgroundColor = (name == "light" ? EarendelPalette.rgb(0xe8e6e4) : EarendelPalette.rgb(0x26282a)).cgColor
+                for shown in [true, false] {
+                    layout.showSidebar(shown, side, animated: false)
+                    work.layoutSubtreeIfNeeded()
+                    work.displayIfNeeded()
+                    let rep = work.bitmapImageRepForCachingDisplay(in: work.bounds)!
+                    work.cacheDisplay(in: work.bounds, to: rep)
+                    try! rep.representation(using: .png, properties: [:])!
+                        .write(to: directory.appendingPathComponent("work-\(name)-\(shown ? "expanded" : "collapsed").png"))
+                }
+            }
+        }
         print("PASS")
+    }
+}
+
+/// The chat page's place in the renders: the page colour and one line of text.
+final class ChatStandIn: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        let label = NSTextField(labelWithString: "Chat (pagina web)")
+        label.font = .systemFont(ofSize: 14)
+        label.textColor = .secondaryLabelColor
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([label.centerXAnchor.constraint(equalTo: centerXAnchor), label.centerYAnchor.constraint(equalTo: centerYAnchor)])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.textBackgroundColor.setFill()
+        bounds.fill()
     }
 }

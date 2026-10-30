@@ -4,6 +4,13 @@
 
 ### Sidebar
 
+- The app's colours now come from the final logo (`assets/brand/final/brand.json`): Night #081321, Ice #C7E6F3,
+  Paper #F2F5F7. The accent (icons, section labels, focus ring) is #1f5f7a in light, Ice's hue at 30 % lightness,
+  and Ice in dark; the selected conversation has an Ice wash; filled buttons are Night in light and Ice in dark.
+  Copper and petrol are gone from the native views, `loader.js` and `chat.css`.
+- The conversations column collapses the macOS way: the sidebar.left button beside the traffic lights, ⌃⌘S and
+  Vista > Nascondi/Mostra barra laterale. It slides out in 0.22 s (no animation with reduced motion), the chat
+  takes the full width, and the choice is remembered across launches.
 - "Nuova conversazione" is a 36 pt row with a copper icon, the ⌘N shortcut as two keycaps, hover and pressed fills.
   Search is a quiet 32 pt field with room between the magnifier and the text, an AA placeholder, a clear button,
   Escape to clear and a petrol focus ring. Section labels are followed by a faint rule, conversation rows are

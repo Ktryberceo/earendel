@@ -146,7 +146,7 @@ final class StatusBarView: NSView {
         downloadsChip.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)
         downloadsChip.imagePosition = .imageLeading
         downloadsChip.symbolConfiguration = .init(pointSize: 11, weight: .regular)
-        downloadsChip.contentTintColor = EarendelPalette.petrol
+        downloadsChip.contentTintColor = EarendelPalette.accent
         downloadsChip.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
         downloadsChip.lineBreakMode = .byTruncatingTail
         downloadsChip.target = self
@@ -206,7 +206,7 @@ final class StatusBarView: NSView {
         }
         let tone = status["tone"] as? String ?? ""
         dot.hollow = tone == "idle"
-        dot.color = ["ready": .systemGreen, "loading": EarendelPalette.petrol, "down": .systemRed][tone] ?? .tertiaryLabelColor
+        dot.color = ["ready": .systemGreen, "loading": EarendelPalette.accent, "down": .systemRed][tone] ?? .tertiaryLabelColor
         dot.pulsing = tone == "loading"
         line.stringValue = status["line"] as? String ?? ""
         line.textColor = tone == "down" ? .systemRed : .secondaryLabelColor
@@ -228,7 +228,7 @@ final class StatusBarView: NSView {
         downloadsChip.title = downloads.chipText
         downloadsChip.setAccessibilityLabel("Download dei modelli: " + downloads.chipText)
         let failed = downloads.current?.state == "failed"
-        downloadsChip.contentTintColor = failed ? .systemOrange : downloads.paused ? .secondaryLabelColor : EarendelPalette.petrol
+        downloadsChip.contentTintColor = failed ? .systemOrange : downloads.paused ? .secondaryLabelColor : EarendelPalette.accent
         downloadsChip.image = NSImage(systemSymbolName: failed ? "exclamationmark.arrow.circlepath"
                                       : downloads.paused ? "pause.circle" : "arrow.down.circle", accessibilityDescription: nil)
         downloadsPause.isHidden = !pauseAvailable || !(downloads.canPause || downloads.canResume)
@@ -617,19 +617,64 @@ struct WorkspaceLayout {
     let chatAtEdge: NSLayoutConstraint
     let sidebarWidth: NSLayoutConstraint
     let rightWidth: NSLayoutConstraint
+    /// sidebar.left in the title bar, beside the traffic lights (alignToggle places it).
+    let toggle: SidebarToggleButton
+    let toggleLeading: NSLayoutConstraint
+    static let sidebarWidth: CGFloat = 260
+
+    /// Puts the toggle 8 pt after the zoom button, once the window holds the root view.
+    func alignToggle(in window: NSWindow) {
+        guard let zoom = window.standardWindowButton(.zoomButton), let root = toggle.superview else { return }
+        toggleLeading.constant = zoom.convert(zoom.bounds, to: root).maxX + 8
+    }
+
+    /// Shows or hides the sessions column; the chat takes the freed width. Animated (0.22 s)
+    /// unless asked not to, for example with reduced motion.
+    func showSidebar(_ shown: Bool, _ sidebar: NSView, animated: Bool) {
+        toggle.shown = shown
+        let width = shown ? Self.sidebarWidth : 0
+        guard animated, sidebar.window != nil, sidebarWidth.constant != width else {
+            sidebarWidth.constant = width
+            sidebar.isHidden = !shown
+            return
+        }
+        sidebar.isHidden = false
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.22
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            context.allowsImplicitAnimation = true
+            sidebarWidth.animator().constant = width
+            sidebar.superview?.superview?.layoutSubtreeIfNeeded()
+        }, completionHandler: {
+            if self.sidebarWidth.constant == 0 { sidebar.isHidden = true }
+        })
+    }
 }
 
 func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView, status: NSView) -> WorkspaceLayout {
-    [sidebar, chat, right, status].forEach(root.addSubview)
+    // The column keeps its 260 pt inside a clipping strip whose width animates: it slides out to
+    // the left instead of squeezing its rows.
+    let clip = NSView()
+    clip.translatesAutoresizingMaskIntoConstraints = false
+    clip.wantsLayer = true
+    clip.layer?.masksToBounds = true
+    clip.addSubview(sidebar)
+    [clip, chat, right, status].forEach(root.addSubview)
+    let toggle = SidebarToggleButton()
     let layout = WorkspaceLayout(chatAtEdge: chat.trailingAnchor.constraint(equalTo: right.leadingAnchor),
-                                 sidebarWidth: sidebar.widthAnchor.constraint(equalToConstant: 0),
-                                 rightWidth: right.widthAnchor.constraint(equalToConstant: 0))
+                                 sidebarWidth: clip.widthAnchor.constraint(equalToConstant: 0),
+                                 rightWidth: right.widthAnchor.constraint(equalToConstant: 0),
+                                 toggle: toggle, toggleLeading: toggle.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 78))
     NSLayoutConstraint.activate([
-        sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-        sidebar.topAnchor.constraint(equalTo: root.topAnchor),
-        sidebar.bottomAnchor.constraint(equalTo: status.topAnchor),
+        clip.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+        clip.topAnchor.constraint(equalTo: root.topAnchor),
+        clip.bottomAnchor.constraint(equalTo: status.topAnchor),
         layout.sidebarWidth,
-        chat.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+        sidebar.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
+        sidebar.topAnchor.constraint(equalTo: clip.topAnchor),
+        sidebar.bottomAnchor.constraint(equalTo: clip.bottomAnchor),
+        sidebar.widthAnchor.constraint(equalToConstant: WorkspaceLayout.sidebarWidth),
+        chat.leadingAnchor.constraint(equalTo: clip.trailingAnchor),
         chat.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
         chat.bottomAnchor.constraint(equalTo: status.topAnchor),
         layout.chatAtEdge,
@@ -642,5 +687,13 @@ func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView,
         status.bottomAnchor.constraint(equalTo: root.bottomAnchor),
     ])
     WindowChrome.addDragArea(to: root)
+    // Above the drag strip, so a click on it reaches the button; the bar's height, 28 pt wide.
+    root.addSubview(toggle)
+    NSLayoutConstraint.activate([
+        layout.toggleLeading,
+        toggle.topAnchor.constraint(equalTo: root.topAnchor),
+        toggle.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+        toggle.widthAnchor.constraint(equalToConstant: 28),
+    ])
     return layout
 }
