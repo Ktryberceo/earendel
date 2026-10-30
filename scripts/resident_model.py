@@ -22,7 +22,9 @@ OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 CHAT_MODELS = ("qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-coding")
 DEFAULT_MODEL = CHAT_MODELS[0]
 NUM_CTX = MINIMUM_NUM_CTX  # a model outside the table: 256K like every service (2026-10-29)
-HOLD_SECONDS = 60
+# How often hold() checks that the app still runs: two misses release the models and end it, so
+# Quit leaves no monitor behind after ~10 s (as the host and the engine, EARENDEL_*_FOLLOW).
+HOLD_SECONDS = 5
 
 
 def support_dir():

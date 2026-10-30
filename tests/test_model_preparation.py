@@ -323,5 +323,21 @@ class PreparationTests(unittest.TestCase):
         self.assertFalse(prep.current(prep.LIGHT, {}))
 
 
+    def test_the_resident_monitor_exits_within_fifteen_seconds_of_quit(self):
+        # Live check 2026-10-30 (dist-031-final3): host, chat and engine had stopped 23 s after
+        # Quit, but "resident_model.py hold" (started by mac-setup) was still alive at 33 s: it
+        # checked the window every 60 s. It now checks every 5 s like the host and the engine.
+        sleeps = []
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(resident, 'support_dir', return_value=Path(tmp)), \
+                patch.object(resident.time, 'sleep', side_effect=sleeps.append), \
+                patch.object(resident, 'window_open', side_effect=[True, False, False]), \
+                patch.object(resident, 'loaded_names', return_value=[]), \
+                patch.object(resident, 'record'):
+            resident.hold()
+        self.assertEqual(sleeps, [5, 5, 5])
+        self.assertLessEqual(sum(sleeps[1:]), 15, 'two missed checks after Quit')
+
+
 if __name__ == '__main__':
     unittest.main()
