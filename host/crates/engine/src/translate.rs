@@ -91,6 +91,12 @@ fn sampling(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, V
             }
         }
     }
+    // A cap on the thinking, set by the chat's filter for follow-ups on an already-read document.
+    for key in ["thinking_budget_tokens", "reasoning_budget_message"] {
+        if let Some(v) = options.get(key).filter(|v| !v.is_null()) {
+            out.insert(key.into(), v.clone());
+        }
+    }
     let predict = options.get("num_predict").or_else(|| defaults.get("num_predict"));
     if let Some(n) = predict.and_then(Value::as_f64) {
         if n >= 0.0 {

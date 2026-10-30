@@ -18,7 +18,17 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   starts and near the prompt end for hybrid models), but only up to the first differing token; and
   Open WebUI's title/tag/follow-up tasks ran on Heavy's only slot (`TASK_MODEL` empty = the chat's
   model). Rendering the template (jinja2) for turn 1 + its answer and for turn 2: shared prefix
-  338/429 characters without `preserve_thinking`, 429/429 with it. Not yet measured in the app.
+  338/429 characters without `preserve_thinking`, 429/429 with it. Measured the same night on the
+  embedded engine (b11960, Heavy, registro-condominio.txt = 73,926 tokens, CPU load from other builds):
+  old form, 2nd question rereads 75,293 tokens (cache 20), first word at 309.7 s; new form 807 tokens
+  (cache 73,922), first token 12.4 s, but first word 77.7 s: ~750 thinking tokens at ~16 tok/s. The
+  idle slot also survived another chat in between via `cache-ram` (4 tokens processed, 73,922 cached).
+  Thinking options on two follow-ups (lookup, count): unbounded 27 s / no answer within 3000 tokens;
+  `thinking_budget_tokens` 128: 7.8-8.2 s; think off: 0.5 s. Lookup right in all three, the count
+  (truth 13) wrong in all (14): counting needs a tool, not more thinking. Chosen: 128-token budget for
+  follow-ups on an attached document (context_budget.cap_follow_up_thinking). rc1's Bassani/Coperture
+  Lariane answers came from registro-assemblee.txt, a different file; registro-condominio.txt says
+  Venturi (from 1 April 2024, 2,340 euro + VAT) and Edilcoperture Sala (48,600 euro).
 
 - **2026-10-29 — In the app, every chat message swaps Heavy and Light.** rc1 trial in the real window
   (S4 rows 26–44): the first word took 25–62 s even for one-line answers. `~/.ollama/logs/server.log`
