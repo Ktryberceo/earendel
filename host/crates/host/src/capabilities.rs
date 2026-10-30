@@ -240,6 +240,19 @@ pub fn set_switch(probe: &Probe, id: &str, on: bool) -> Result<Value, (i64, &'st
     Ok(tool(entry, probe))
 }
 
+/// Only the native app may read or change the page: a local Host, no browser origin, and a Bearer
+/// login in the Authorization header (a page cannot send one cross-site without a preflight, which
+/// carries an Origin). The login itself is checked against Open WebUI afterwards.
+pub fn refusal(caller: &crate::web_search::Caller) -> Option<&'static str> {
+    if let Some(reason) = crate::web_search::refusal(caller) {
+        return Some(reason);
+    }
+    match caller.authorization.strip_prefix("Bearer ") {
+        Some(token) if !token.trim().is_empty() => None,
+        _ => Some("bearer_required"),
+    }
+}
+
 /// The route: `(status, body)`.
 pub fn answer(probe: &Probe, method: &str, route: &str, body: &[u8]) -> (i64, Value) {
     match (method, route.strip_prefix("/earendel/capabilities").unwrap_or(route)) {
@@ -456,6 +469,20 @@ mod tests {
         assert_eq!(answer(&p, "DELETE", "/earendel/capabilities", b"").0, 404);
         assert_eq!(answer(&p, "POST", "/earendel/capabilities/", br#"{"on": false}"#).0, 404);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_the_native_app_may_call() {
+        use crate::web_search::Caller;
+        let app = || Caller { host: "127.0.0.1:47321".into(), authorization: "Bearer abc".into(), ..Caller::default() };
+        assert_eq!(refusal(&app()), None);
+        assert_eq!(refusal(&Caller { fetch_site: "none".into(), ..app() }), None);
+        assert_eq!(refusal(&Caller { origin: "https://evil.example".into(), ..app() }), Some("browser_origin"));
+        assert_eq!(refusal(&Caller { fetch_site: "cross-site".into(), ..app() }), Some("browser_origin"));
+        assert_eq!(refusal(&Caller { fetch_site: "same-origin".into(), ..app() }), Some("browser_origin"));
+        assert_eq!(refusal(&Caller { host: "evil.example".into(), ..app() }), Some("host"));
+        assert_eq!(refusal(&Caller { authorization: "".into(), ..app() }), Some("bearer_required"));
+        assert_eq!(refusal(&Caller { authorization: "Bearer  ".into(), ..app() }), Some("bearer_required"));
     }
 
     #[test]

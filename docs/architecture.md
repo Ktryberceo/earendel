@@ -54,8 +54,8 @@ process, passes it to Open WebUI as `EXTERNAL_WEB_SEARCH_API_KEY`. All three end
 ### Capacità page
 
 The sidebar row "Capacità" (under "Nuova conversazione") draws `packaging/CapabilitiesPage.swift`
-over the chat. Its data is `GET /earendel/capabilities` (signed-in caller, as the other panel
-routes): `{"groups": [{"title", "tools": [{"id", "title", "description", "where": chat|projects|both,
+over the chat. Its data is `GET /earendel/capabilities` (native app only: local Host, no `Origin`
+or cross-site `Sec-Fetch-Site`, a `Bearer` login that Open WebUI accepts): `{"groups": [{"title", "tools": [{"id", "title", "description", "where": chat|projects|both,
 "internet", "state": active|off|unavailable, "reason", "switch", "tools"}]}], "models": [{"name",
 "context"}] | null}`. The rows live in `host/crates/host/src/capabilities.rs`, next to the tool
 names the chat (`chat_agent::payload`) and the developer job (`developer_tools`,
