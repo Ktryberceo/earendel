@@ -48,8 +48,21 @@ pub fn spawn(host: Arc<Host>) -> tokio::task::JoinHandle<()> {
     })
 }
 
+/// Only the native app: a Bearer login, never a cookie, and no browser context (a page in any
+/// browser, the chat page included, sends Origin or Sec-Fetch-Site on these requests).
+fn from_the_app(headers: &Headers) -> bool {
+    let get = |name: &str| headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).and_then(|(_, v)| v.as_str());
+    get("authorization").is_some_and(|v| v.starts_with("Bearer ") && v.len() > 7)
+        && get("origin").is_none()
+        && get("sec-fetch-site").is_none_or(|v| v.is_empty() || v == "none")
+}
+
 async fn user_of(host: &Host, headers: &Headers) -> Res<Option<String>> {
-    let ex = host.exchange("GET", "/api/v1/auths/", &auth_from(headers), None, 3.0).await?;
+    if !from_the_app(headers) {
+        return Ok(None);
+    }
+    let login: Headers = auth_from(headers).into_iter().filter(|(k, _)| k == "authorization").collect();
+    let ex = host.exchange("GET", "/api/v1/auths/", &login, None, 3.0).await?;
     if ex.status != 200 {
         return Ok(None);
     }
@@ -148,6 +161,19 @@ mod tests {
             assert_eq!(code, 404);
             let (code, claim) = status(&answer_with(svc, &host, "POST", "/earendel/routines/claim", &good, b"").await.unwrap());
             assert_eq!((code, claim["run"].clone()), (200, Value::Null));
+            // A web page cannot drive routines with the person's cookie or from a browser context.
+            let mut cookie = Headers::new();
+            cookie.insert("cookie".into(), "token=good".into());
+            let (code, _) = status(&answer_with(svc, &host, "POST", "/earendel/routines/create", &cookie, create).await.unwrap());
+            assert_eq!(code, 403);
+            for (name, value) in [("origin", "https://example.com"), ("sec-fetch-site", "cross-site"), ("sec-fetch-site", "same-origin")] {
+                let mut browser = good.clone();
+                browser.insert(name.into(), value.into());
+                let (code, _) = status(&answer_with(svc, &host, "POST", "/earendel/routines/create", &browser, create).await.unwrap());
+                assert_eq!(code, 403, "{name}: {value}");
+            }
+            let (_, listed) = status(&answer_with(svc, &host, "GET", "/earendel/routines", &good, b"").await.unwrap());
+            assert_eq!(listed["routines"].as_array().map(Vec::len), Some(1), "nothing was created by the refused calls");
         });
         let _ = std::fs::remove_dir_all(&dir);
     }
