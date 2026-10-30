@@ -535,7 +535,9 @@ pub fn official(query: &str, url: &str) -> bool {
     let Ok(parsed) = url::Url::parse(url) else { return false };
     let Some(host) = parsed.host_str() else { return false };
     let labels: Vec<&str> = host.split('.').collect();
-    if labels.len() < 2 {
+    // Generic top-level domains only: there the label before it is the registered name (no
+    // country second levels like co.uk), and a name under an unusual TLD proves less.
+    if labels.len() < 2 || !OFFICIAL_TLDS.contains(&labels[labels.len() - 1].to_lowercase().as_str()) {
         return false;
     }
     let name = labels[labels.len() - 2].to_lowercase();
@@ -551,6 +553,11 @@ pub fn official(query: &str, url: &str) -> bool {
         })
     }) && !GENERIC_NAMES.contains(&name.as_str())
 }
+
+/// How a job's results mark the project's own site.
+pub const OFFICIAL_SITE: &str = " (official site)";
+
+const OFFICIAL_TLDS: [&str; 6] = ["org", "io", "dev", "com", "net", "rs"];
 
 /// Domain names that are ordinary words, not projects (a query word matching them proves nothing).
 const GENERIC_NAMES: [&str; 12] = ["release", "news", "blog", "docs", "download", "version", "date", "wiki", "forum", "help", "support", "example"];
@@ -575,10 +582,12 @@ pub fn render_search(out: &SearchOutcome) -> String {
                 text.push_str(&format!("Answered by {provider} in {:.1} s.\n", out.elapsed_ms as f64 / 1000.0));
             }
             for (i, hit) in out.results.iter().enumerate() {
-                let mark = if official(&out.query, &hit.url) { " (official site)" } else { "" };
-                text.push_str(&format!("\n{}. {}\n   {}{mark}\n", i + 1, hit.title, hit.url));
-                if !hit.snippet.is_empty() {
-                    text.push_str(&format!("   {}\n", hit.snippet));
+                let mark = if official(&out.query, &hit.url) { OFFICIAL_SITE } else { "" };
+                // A page cannot mark itself: the label is removed from what the page wrote.
+                let (title, snippet) = (hit.title.replace(OFFICIAL_SITE, ""), hit.snippet.replace(OFFICIAL_SITE, ""));
+                text.push_str(&format!("\n{}. {title}\n   {}{mark}\n", i + 1, hit.url));
+                if !snippet.is_empty() {
+                    text.push_str(&format!("   {snippet}\n"));
                 }
             }
             text.push_str("\nSnippets can be incomplete: read a page before relying on it. Prefer the official site; check dates and versions against it. Cite the URL of every source you use.");

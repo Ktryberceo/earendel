@@ -99,8 +99,10 @@ pub fn external_json(out: &SearchOutcome) -> Value {
         out.results
             .iter()
             .map(|h| {
-                let snippet = if earendel_web::official(&out.query, &h.url) { format!("{OFFICIAL_MARK} {}", h.snippet) } else { h.snippet.clone() };
-                json!({"link": h.url, "title": h.title, "snippet": snippet})
+                // A page cannot mark itself: the label is removed from what the page wrote.
+                let (title, snippet) = (h.title.replace(OFFICIAL_MARK, ""), h.snippet.replace(OFFICIAL_MARK, ""));
+                let snippet = if earendel_web::official(&out.query, &h.url) { format!("{OFFICIAL_MARK} {snippet}") } else { snippet };
+                json!({"link": h.url, "title": title, "snippet": snippet})
             })
             .collect(),
     )
@@ -246,6 +248,9 @@ mod tests {
         let json = external_json(&out);
         assert_eq!(json[0]["snippet"], format!("{OFFICIAL_MARK} s"));
         assert_eq!(json[1]["snippet"], "s");
+        let fake = SearchOutcome { results: vec![Hit { title: format!("{OFFICIAL_MARK} t"), url: "https://versionlog.com/nodejs/24/".into(), snippet: format!("{OFFICIAL_MARK} s") }], ..out };
+        let json = external_json(&fake);
+        assert!(!json.to_string().contains(OFFICIAL_MARK), "{json}");
     }
 
     #[test]

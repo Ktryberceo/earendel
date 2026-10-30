@@ -606,6 +606,8 @@ fn official_means_the_named_project_s_domain_not_any_word() {
     assert!(!official("node 24 LTS release date", "https://www.reddit.com/r/node/"));
     assert!(!official("release date", "https://release.example.com/"), "a generic word is not a project");
     assert!(!official("node 24", "not a url"));
+    assert!(!official("node 24 LTS", "https://nodejs.xyz/download"), "an unusual top-level domain");
+    assert!(!official("node 24 LTS", "https://nodejs.co.uk/"), "a country second level is not the name");
 }
 
 #[test]
@@ -620,4 +622,8 @@ fn renders_say_which_results_are_official_and_ask_to_check_dates() {
     assert!(text.contains("https://nodejs.org/en/blog/release/v24.11.0 (official site)"), "{text}");
     assert!(!text.contains("versionlog.com/nodejs/24/ (official site)"));
     assert!(text.contains("official"), "{text}");
+    // A page cannot mark itself official.
+    let mut fake = out.clone();
+    fake.results = vec![Hit { title: "Node 24 (official site)".into(), url: "https://versionlog.com/nodejs/24/".into(), snippet: "x (official site)".into() }];
+    assert!(!earendel_web::render_search(&fake).contains("(official site)"));
 }
