@@ -537,6 +537,100 @@ pub fn validate_spec(value: &Value) -> Result<Value, PyFail> {
     Ok(value.clone())
 }
 
+/// Text as compared for "the request states it": typographic quotes as plain ones, spaces collapsed.
+fn squashed(value: &str) -> String {
+    let plain: String = value
+        .chars()
+        .map(|c| match c {
+            '“' | '”' | '„' | '«' | '»' => '"',
+            '‘' | '’' => '\'',
+            other => other,
+        })
+        .collect();
+    plain.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The spec's examples whose expected output the request itself states, and the dropped ones.
+///
+/// The spec model reads only the request, yet it filled in outputs the request never gave (live
+/// test on final5, 2026-10-30: «Mancano 0 giorni alla data specificata.» for `scadenza.py
+/// 2026-12-25`, and on the correction the same example with an empty output). Compared literally,
+/// such a guess blocks a correct program and ends in "con riserve". An example counts only when
+/// every line of its output is written in the request; an empty output never counts. The oracle,
+/// which checks the rules rather than a literal text, is then unvalidated: information, not a block.
+pub fn stated_examples(spec: &Value, request: &Value) -> (Value, Vec<Value>) {
+    let Some(examples) = spec.get("examples").and_then(Value::as_array) else { return (spec.clone(), Vec::new()) };
+    let said = squashed(request.as_str().unwrap_or(""));
+    let (mut kept, mut dropped) = (Vec::new(), Vec::new());
+    for example in examples {
+        let expected = normalize(example.get("stdout").unwrap_or(&json!("")));
+        let lines: Vec<String> = expected.split('\n').map(squashed).filter(|l| !l.is_empty()).collect();
+        if !lines.is_empty() && lines.iter().all(|l| said.contains(l.as_str())) {
+            kept.push(example.clone());
+        } else {
+            dropped.push(example.clone());
+        }
+    }
+    let mut out = spec.clone();
+    out["examples"] = Value::Array(kept);
+    (out, dropped)
+}
+
+/// A value as `repr` wrote it ('…' or "…"), back to its text.
+fn unquoted(value: &str) -> String {
+    let inner = value.strip_prefix('\'').and_then(|v| v.strip_suffix('\''))
+        .or_else(|| value.strip_prefix('"').and_then(|v| v.strip_suffix('"')))
+        .unwrap_or(value);
+    inner.replace("\\n", " ").replace("\\'", "'").replace("\\\\", "\\")
+}
+
+/// One failure line of [`check`] as the person reads it: plain Italian, no host wording. `None`
+/// for a line in another form.
+pub fn person_text(line: &str) -> Option<String> {
+    let (stated, line) = match line.strip_prefix("the request's example ") {
+        Some(rest) => (true, rest),
+        None => (false, line),
+    };
+    let (shown, rest) = line.split_once(" printed ")?;
+    let (got, rest) = rest.split_once(" with exit code ")?;
+    let (code, rest) = rest.split_once("; ")?;
+    let rest = if stated { rest.strip_prefix("the request says ")? } else { rest.strip_prefix("an independent reading of the request expects ")? };
+    let (want, rest) = rest.split_once(" with exit code ")?;
+    let want_code = rest.split(';').next().unwrap_or("").trim();
+    let (args, input) = match shown.split_once(" with input ") {
+        Some((args, input)) => (args, Some(unquoted(input))),
+        None => (shown, None),
+    };
+    let args = if args == "`(no arguments)`" { "senza argomenti".to_string() } else { format!("con {args}") };
+    let input = input.map(|t| format!(" e il testo «{t}» in ingresso")).unwrap_or_default();
+    let (got, want) = (unquoted(got), unquoted(want));
+    let did = if got.is_empty() && code != "0" {
+        format!("il programma termina con un errore (codice {code})")
+    } else if got.is_empty() {
+        "il programma non scrive nulla".to_string()
+    } else if got == want && code != want_code {
+        format!("il programma termina con il codice {code} invece di {want_code}")
+    } else {
+        format!("il programma scrive «{got}»")
+    };
+    let wanted = if want.is_empty() { "che non scriva nulla".to_string() } else { format!("«{want}»") };
+    let whose = if stated { "la richiesta indica" } else { "una seconda lettura della richiesta si aspetta" };
+    Some(format!("{args}{input} {did}, mentre {whose} {wanted}"))
+}
+
+/// The reservation the delivery carries when acceptance failures were overridden.
+pub fn acceptance_concern(failures: &[Value]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for failure in failures {
+        let part = person_text(failure.as_str().unwrap_or("")).unwrap_or_else(|| "un’altra prova non ha dato il risultato atteso".to_string());
+        if !parts.contains(&part) {
+            parts.push(part);
+        }
+    }
+    let head = if failures.len() == 1 { "una prova eseguita sul programma non è passata" } else { "alcune prove eseguite sul programma non sono passate" };
+    text::head(&format!("{head}: {}", parts.join("; ")), 900).to_string()
+}
+
 pub fn spec_messages(request: &Value, runtime: &Value) -> Value {
     json!([
         {"role": "system", "content": SPEC_INSTRUCTION},
@@ -730,6 +824,66 @@ mod tests {
         assert_eq!(shown(&json!(["encode"]), &json!("00")).unwrap(), "`encode` with input '00'");
         assert_eq!(shown(&json!([]), &json!("")).unwrap(), "`(no arguments)`");
         assert_eq!(shown(&json!(["a"]), &json!("it's")).unwrap(), "`a` with input \"it's\"");
+    }
+
+    /// Live test on final5 (2026-10-30, journal b5635843 and 1e849f71, project scadenza.py).
+    const DAYS: &str = "mi scrivi un programmino in python da riga di comando che mi dice quanti giorni mancano a una data \
+        che gli passo, tipo scadenza.py 2026-12-25? se la data è già passata deve dirmelo";
+
+    fn example(args: Value, stdout: &str) -> Value {
+        json!({"args": args, "stdin": "", "stdout": stdout, "exit_code": 0})
+    }
+
+    #[test]
+    fn an_output_the_request_never_states_is_not_an_example() {
+        // A: the spec made up «Mancano 0 giorni alla data specificata.» for `2026-12-25`; the request
+        // states no output, so nothing may be compared literally (four blocks, "con riserve").
+        let spec = json!({"applicable": true, "command": ["python3", "scadenza.py"], "oracle": "",
+                          "examples": [example(json!(["2026-12-25"]), "Mancano 0 giorni alla data specificata.\n")]});
+        let (kept, dropped) = stated_examples(&spec, &json!(DAYS));
+        assert_eq!(kept["examples"], json!([]));
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(kept["command"], spec["command"], "the rest of the spec stays");
+        // An output the request does state stays, whatever its spacing, quotes or line ends.
+        let stated = "il programma somma.py, per esempio `python3 somma.py 3 4`, stampa “Totale:  7”\ne poi “fine”";
+        let spec = json!({"examples": [example(json!(["3", "4"]), "Totale: 7\nfine\n"), example(json!(["1", "1"]), "Totale: 2")]});
+        let (kept, dropped) = stated_examples(&spec, &json!(stated));
+        assert_eq!(kept["examples"], json!([example(json!(["3", "4"]), "Totale: 7\nfine\n")]));
+        assert_eq!(dropped.len(), 1, "one line of a multi-line output not in the request drops it");
+    }
+
+    #[test]
+    fn an_empty_expected_output_is_never_a_requirement() {
+        // B: on the correction the old example came back with stdout '' and failed six times (14 minutes).
+        let correction = format!("{DAYS}\n\nRichiesta successiva dell’utente:\nfunziona, grazie. però se manca un giorno solo scrive \
+            “Mancano 1 giorni”: in quel caso deve scrivere “Manca 1 giorno”");
+        let spec = json!({"examples": [example(json!(["2026-12-25"]), ""), example(json!(["2026-12-25"]), " \n\n")]});
+        let (kept, dropped) = stated_examples(&spec, &json!(correction));
+        assert_eq!((kept["examples"].clone(), dropped.len()), (json!([]), 2));
+        // The output the correction states counts.
+        let spec = json!({"examples": [example(json!(["2026-10-31"]), "Manca 1 giorno\n")]});
+        assert_eq!(stated_examples(&spec, &json!(correction)).0["examples"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn what_the_person_reads_about_a_failed_example_is_plain_italian() {
+        // C: the delivery quoted "the request's example … the host ran …" to the person.
+        let line = "the request's example `2026-12-25` printed 'Mancano 56 giorni alla data specificata.' with exit code 0; \
+                    the request says 'Mancano 0 giorni alla data specificata.' with exit code 0; the host ran `python3 scadenza.py 2026-12-25`";
+        assert_eq!(person_text(line).as_deref().unwrap(), "con `2026-12-25` il programma scrive «Mancano 56 giorni alla data specificata.», \
+            mentre la richiesta indica «Mancano 0 giorni alla data specificata.»");
+        let crashed = "the request's example `a b` with input 'x' printed '' with exit code 2; the request says 'ok' with exit code 0; \
+                       the host ran `build/app a b`; stderr ends: 'boom'";
+        assert_eq!(person_text(crashed).as_deref().unwrap(), "con `a b` e il testo «x» in ingresso il programma termina con un errore (codice 2), \
+            mentre la richiesta indica «ok»");
+        let oracle = "`5` printed '25' with exit code 0; an independent reading of the request expects '120' with exit code 0";
+        assert_eq!(person_text(oracle).as_deref().unwrap(), "con `5` il programma scrive «25», mentre una seconda lettura della richiesta si aspetta «120»");
+        let concern = acceptance_concern(&[json!(line), json!(oracle), json!("something else in English")]);
+        assert!(concern.starts_with("alcune prove eseguite sul programma non sono passate: con `2026-12-25`"), "{concern}");
+        assert!(acceptance_concern(&[json!(line)]).starts_with("una prova eseguita sul programma non è passata: con `2026-12-25`"));
+        for english in ["the request", "the host", "printed", "exit code", "stderr", "independent", "something else"] {
+            assert!(!concern.contains(english), "{english} in {concern}");
+        }
     }
 
     #[test]
