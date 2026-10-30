@@ -29,7 +29,9 @@ fn write(path: &Path, bytes: &[u8]) {
 fn fixture(dir: &Path) -> PathBuf {
     let account = account(dir);
     receipt(&account, "a1", json!({"chat_id": "c1", "state": "verified_build", "workspace_slug": "progetto-aaa",
-        "labelled_verified": true, "acceptance": {"state": "observed_pass", "reason": null, "checks": 2, "ran": 2}}));
+        "labelled_verified": true, "acceptance": {"state": "observed_pass", "reason": null, "checks": 2, "ran": 2},
+        "delivered": {"files": ["main.py", "index.html", "note.md", "src/lib.rs", "build/grafico.png", "build/report.pdf",
+                                "build/web-check/screenshot.png", "hosts.txt", "gone.txt"], "output": ""}}));
     receipt(&account, "b1", json!({"chat_id": "c2", "state": "verified_build", "workspace_slug": "progetto-bbb", "desktop_saved": true,
         "labelled_verified": false, "acceptance": {"state": "reserved", "reason": "no_contract", "checks": 0, "ran": 0}}));
     receipt(&account, "b1-evidence", json!({"chat_id": "c2", "state": "verified_build", "workspace_slug": "progetto-zzz"}));
@@ -269,3 +271,64 @@ fn only_the_native_app_reaches_the_routes_and_content_never_runs_as_a_page() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Job 10 of the final5 live test as it is on disk (progetto-7421799cfbee): the program, the model's
+/// own fixtures in build/test_files, the checker's folders; final6 listed the fixtures as artifacts.
+fn job_ten(account: &Path, delivered: Option<Value>) -> PathBuf {
+    let mut value = json!({"chat_id": "c10", "state": "verified_build", "workspace_slug": "progetto-7421799cfbee",
+                           "labelled_verified": false, "acceptance": {"state": "reserved", "reason": "missing_text", "checks": 1, "ran": 3}});
+    if let Some(delivered) = delivered {
+        value["delivered"] = delivered;
+    }
+    receipt(account, "j10", value);
+    let p = account.join("progetto-7421799cfbee");
+    write(&p.join("contatore_file.py"), b"import csv\n");
+    for name in ["test_utf8_2.txt", "test_latin1.txt", "test_utf8.txt"] {
+        write(&p.join("build/test_files").join(name), b"Ciao mondo\n");
+    }
+    std::fs::create_dir_all(p.join("build/checker-in/test_folder")).unwrap();
+    write(&p.join("build/checker-run/contatore_file.py"), b"import csv\n");
+    write(&p.join("build/checker-run/riepilogo.csv"), b"filename,lines,words\n");
+    write(&p.join("build/checker-run/test_folder/file_utf8.txt"), b"Ciao mondo\nBenvenuto");
+    write(&p.join("build/riepilogo.csv"), b"filename,lines,words\nfile_utf8.txt,2,3\n");
+    p
+}
+
+fn names_of(rows: &[Value]) -> Vec<String> {
+    let mut names: Vec<String> = rows.iter().filter_map(|r| r["relative"].as_str().map(str::to_string)).collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn only_what_a_job_delivered_is_an_artifact_never_its_fixtures_or_the_checkers_copies() {
+    let dir = scratch("artifacts-scope").canonicalize().unwrap();
+    // A receipt that records the delivery: the ZIP's files and the output the request names.
+    let owner = account(&dir);
+    let account = owner;
+    let project = job_ten(&account, Some(json!({"files": ["contatore_file.py"], "output": "riepilogo.csv"})));
+    assert_eq!(names_of(&list(&account)), ["build/riepilogo.csv", "contatore_file.py"]);
+    // Where the person's own run wrote it, the declared output is found there too.
+    write(&project.join("riepilogo.csv"), b"filename,lines,words\n");
+    assert_eq!(names_of(&list(&account)), ["build/riepilogo.csv", "contatore_file.py", "riepilogo.csv"]);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // A receipt from before the delivery was recorded (final5, as on disk): the sources and the
+    // built program only, nothing else under build/.
+    let dir = scratch("artifacts-scope-old").canonicalize().unwrap();
+    let old = self::account(&dir);
+    job_ten(&old, None);
+    assert_eq!(names_of(&list(&old)), ["contatore_file.py"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_recorded_delivery_still_never_names_a_link_or_a_host_folder() {
+    let dir = scratch("artifacts-scope-safe").canonicalize().unwrap();
+    let account = fixture(&dir);
+    let rows: Vec<Value> = list(&account).into_iter().filter(|r| r["project"] == json!("progetto-aaa")).collect();
+    // hosts.txt is a link, the screenshot is the host's browser check, gone.txt no longer exists.
+    assert_eq!(names_of(&rows), ["build/grafico.png", "build/report.pdf", "index.html", "main.py", "note.md", "src/lib.rs"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+

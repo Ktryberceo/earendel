@@ -912,6 +912,11 @@ Not yet achieved: a meaningful neural network within the 12-round limit on Mediu
 
 ## [Unreleased]
 
+- Artefatti lists only what a job delivered: the delivery's ZIP files and the output the request
+  names, recorded in the `verified_build` receipt (`delivered`). Older receipts show the sources and
+  the built program only; the model's scratch files and the checker's folders under build/ never
+  appear (final6: job 10's test fixtures were listed).
+
 - Acceptance by execution compares literally only outputs the request itself states: a spec example
   whose output is not written in the request, or is empty, is dropped (live test on final5: a made-up
   «Mancano 0 giorni…» and, after a correction, an empty output blocked a correct `scadenza.py` up to
