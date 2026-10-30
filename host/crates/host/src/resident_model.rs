@@ -95,7 +95,8 @@ impl Config {
             ollama_url: url.trim_end_matches('/').to_string(),
             chat_models: CHAT_MODELS.iter().map(|s| s.to_string()).collect(),
             default_model: CHAT_MODELS[0].to_string(),
-            num_ctx: json!(profile.chat_num_ctx),
+            // `NUM_CTX = MINIMUM_NUM_CTX`: a model outside the table gets 256K like every service.
+            num_ctx: json!(crate::chat_context::MINIMUM_NUM_CTX as i64),
             model_num_ctx: profile.model_num_ctx.clone(),
             hold_seconds: HOLD_SECONDS,
         })
@@ -658,7 +659,7 @@ mod tests {
             ollama_url: "http://127.0.0.1:1".into(),
             chat_models: CHAT_MODELS.iter().map(|s| s.to_string()).collect(),
             default_model: CHAT_MODELS[0].into(),
-            num_ctx: json!(32768),
+            num_ctx: json!(262144),
             // The app's table: 256K for every chat model (founder decision 2026-10-29).
             model_num_ctx: crate::chat_context::Profile::models_for(32768),
             hold_seconds: 0.0,

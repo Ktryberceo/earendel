@@ -89,7 +89,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent['format'], review_schema())
         self.assertEqual(sent['model'], MODEL)
         self.assertIs(sent['think'], False)
-        self.assertEqual(sent['options'], {'temperature': 0, 'num_ctx': 32768})
+        self.assertEqual(sent['options'], {'temperature': 0, 'num_ctx': 262144})
         self.assertIs(sent['stream'], True)
         self.assertGreater(metrics['outputbytes'], 0)
 
@@ -140,7 +140,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('edits', schema['anyOf'][1]['required'])
             self.assertEqual(schema['anyOf'][1]['properties']['edits']['minItems'], 1)
             self.assertEqual(request['messages'], repair_messages)
-            self.assertEqual(request['options'], {'temperature':0,'num_ctx':32768})
+            self.assertEqual(request['options'], {'temperature':0,'num_ctx':262144})
             self.assertEqual(request['model'], MODEL)
             self.assertIs(request['think'], False)
             job.feedback = [{'profile':'rust_build','path':'main.rs','ok':True}]
@@ -201,7 +201,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(head.startswith(b'POST /api/chat HTTP/1.1\r\n'))
                 self.assertEqual(request, {'model': MODEL, 'messages': [{'role': 'user', 'content': 'exact brief'}],
                     'format': PLAN_SCHEMA, 'stream': True, 'think': False,
-                    'options': {'temperature': 0, 'num_ctx': 32768}})
+                    'options': {'temperature': 0, 'num_ctx': 262144}})
                 self.assertEqual(metrics['outputbytes'], len(json.dumps(PLAN, ensure_ascii=False).encode()))
                 self.assertEqual(metrics['thinkingbytes'], len('private reasoning 🐍'.encode()))
                 self.assertEqual(metrics['thinking_sha256'], hashlib.sha256('private reasoning 🐍'.encode()).hexdigest())
@@ -218,7 +218,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         async with server_for(wire(body, 'chunked')) as (port, received, _, _):
             actual, _ = await generate_plan(MODEL, [], port=port)
         self.assertEqual(actual, plan)
-        self.assertEqual(received[0][1]['options'], {'temperature': 0, 'num_ctx': 32768})
+        self.assertEqual(received[0][1]['options'], {'temperature': 0, 'num_ctx': 262144})
         self.assertIs(received[0][1]['think'], False)
         self.assertEqual(received[0][1]['format'], PLAN_SCHEMA)
 
@@ -227,7 +227,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             plan, metrics = await generate_plan(MODEL, [], port=port, model_default_thinking=True)
         self.assertEqual(plan, PLAN)
         self.assertIsNone(received[0][1]['think'])
-        self.assertEqual(received[0][1]['options'], {'temperature': 0, 'num_ctx': 32768})
+        self.assertEqual(received[0][1]['options'], {'temperature': 0, 'num_ctx': 262144})
         self.assertEqual(metrics['thinkingbytes'], len('private reasoning 🐍'.encode()))
         self.assertNotIn('private reasoning', json.dumps(metrics))
         with self.assertRaisesRegex(ValueError, 'invalid_generation_settings'):

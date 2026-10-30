@@ -58,16 +58,18 @@ pub struct Profile {
 }
 
 impl Profile {
-    /// `int(os.environ.get("EARENDEL_NUM_CTX", "32768"))`, refused outside 8192 / 32768.
+    /// `int(os.environ.get("EARENDEL_NUM_CTX", "262144"))`, refused outside 8192 / 32768 / 262144.
+    /// 262144 by default and from setup on every Mac (256K for every service, 2026-10-29); the
+    /// smaller values, set by hand, only lower the compaction thresholds.
     pub fn from_env() -> PyResult<Profile> {
-        let raw = std::env::var("EARENDEL_NUM_CTX").unwrap_or_else(|_| "32768".into());
+        let raw = std::env::var("EARENDEL_NUM_CTX").unwrap_or_else(|_| "262144".into());
         let n = io::py_int(&raw)
             .ok_or_else(|| PyExc::new("ValueError", format!("invalid literal for int() with base 10: '{raw}'")))?;
         Profile::new(n)
     }
 
     pub fn new(chat_num_ctx: i128) -> PyResult<Profile> {
-        if chat_num_ctx != 8192 && chat_num_ctx != 32768 {
+        if ![8192, 32768, MINIMUM_NUM_CTX].contains(&chat_num_ctx) {
             return Err(PyExc::new("ValueError", "Unsupported Earendel context profile"));
         }
         // The chat no longer asks the model to summarize old turns. That pass took
@@ -267,7 +269,7 @@ pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String>
             Ok(io::reply(apply_chat_context(&profile, &models, prompt, &BridgedDocker(&over)).map(|_| Value::Null)))
         }
         "statements" => {
-            let profile = Profile::new(p["chat_num_ctx"].as_i64().unwrap_or(32768).into()).map_err(|e| e.message.clone())?;
+            let profile = Profile::new(p["chat_num_ctx"].as_i64().unwrap_or(262144).into()).map_err(|e| e.message.clone())?;
             Ok(json!(statements(&profile, &CHAT_MODELS, SUMMARY_PROMPT)))
         }
         _ => Err(format!("chat_context.{function} is not ported")),

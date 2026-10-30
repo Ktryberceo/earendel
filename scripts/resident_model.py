@@ -16,12 +16,12 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from chat_context import CHAT_NUM_CTX, MODEL_NUM_CTX
+from chat_context import CHAT_NUM_CTX, MINIMUM_NUM_CTX, MODEL_NUM_CTX
 
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 CHAT_MODELS = ("qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-coding")
 DEFAULT_MODEL = CHAT_MODELS[0]
-NUM_CTX = CHAT_NUM_CTX
+NUM_CTX = MINIMUM_NUM_CTX  # a model outside the table: 256K like every service (2026-10-29)
 HOLD_SECONDS = 60
 
 

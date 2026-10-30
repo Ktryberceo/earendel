@@ -83,7 +83,7 @@ fn native_sessions(scripts: &std::path::Path) -> NativeSessions {
 /// The diagnostics store of this process (`STORE`, `SESSION`, `identifiers()`).
 pub fn diagnostics(scripts: &std::path::Path) -> Arc<Diagnostics> {
     let directory = std::env::var_os("EARENDEL_DIAGNOSTICS_DIR").filter(|d| !d.is_empty()).map(PathBuf::from);
-    let context = crate::chat_context::Profile::from_env().map(|p| Val::Int(p.chat_num_ctx.into())).unwrap_or(Val::Int(32768.into()));
+    let context = crate::chat_context::Profile::from_env().map(|p| Val::Int(p.chat_num_ctx.into())).unwrap_or(Val::Int(262144.into()));
     Arc::new(Diagnostics {
         store: std::sync::Mutex::new(rd::Store::new(directory, Val::Int((rd::MAX_BYTES as i64).into()), rd::AGE)),
         session: io::uuid4_hex(),

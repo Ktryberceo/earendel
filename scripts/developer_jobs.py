@@ -798,7 +798,7 @@ async def generate_plan(model, messages, timeout=GENERATION_LIMIT_S, port=11434,
         if response_schema is not None or response_validator is not None:
             raise ValueError('invalid_response_profile')
         schema = review_schema(PLAN_SCHEMA) if response_profile == 'review' else plan_schema_for_messages(messages)
-    options = {'temperature': 0, 'num_ctx': 32768}
+    options = {'temperature': 0, 'num_ctx': 262144}
     if structured_presence_penalty is not None:
         options['presence_penalty'] = 0
     request = json.dumps({'model': model, 'messages': messages, 'format': schema,
@@ -1429,7 +1429,7 @@ This immutable prepared tool contains no game logic or application tests.'''}
     def review_identity(self, messages):
         """Exact critic input and fixed review settings, without actor/timing noise."""
         value = {'model': self.model, 'response_profile': 'review', 'think': False,
-                 'temperature': 0, 'num_ctx': 32768, 'schema': review_schema(PLAN_SCHEMA),
+                 'temperature': 0, 'num_ctx': 262144, 'schema': review_schema(PLAN_SCHEMA),
                  'messages': messages}
         return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
             separators=(',', ':')).encode()).hexdigest()

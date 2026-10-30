@@ -1010,7 +1010,7 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('omission is not absence', model_view['projection']['scope'])
         for post in requests:
             self.assertIs(post['think'], False)
-            self.assertEqual(post['options'], {'temperature': 0, 'num_ctx': 32768})
+            self.assertEqual(post['options'], {'temperature': 0, 'num_ctx': 262144})
         with zipfile.ZipFile(io.BytesIO(result['payload'])) as archive:
             manifest = json.loads(archive.read('manifest.json'))
             self.assertEqual(manifest['metadata']['model_semantic_projection'], semantic['provenance'])
@@ -1837,7 +1837,7 @@ class StructuredTransportTests(unittest.IsolatedAsyncioTestCase):
                              bindings.get(name, selection['citation_ids']))
             self.assertEqual(wire[name]['properties']['supporting_sources']['items']['properties']
                              ['citation_id']['enum'], selection['citation_ids'])
-        self.assertEqual(requests[0]['options'], {'temperature': 0, 'num_ctx': 32768})
+        self.assertEqual(requests[0]['options'], {'temperature': 0, 'num_ctx': 262144})
         self.assertFalse(requests[0]['think'])
         self.assertGreater(metrics['outputbytes'], 0)
 
@@ -2020,7 +2020,7 @@ class DiskSeedBindingTests(unittest.TestCase):
                 self.assertEqual(fields['primary_source']['properties']['citation_id']['enum'], [refs[0]['citation_id']])
                 self.assertEqual(fields['supporting_sources']['items']['properties']['citation_id']['enum'], [r['citation_id'] for r in refs])
                 self.assertEqual(fields['supporting_sources']['maxItems'], 3)
-                self.assertEqual(post['options'], {'temperature': 0, 'num_ctx': 32768})
+                self.assertEqual(post['options'], {'temperature': 0, 'num_ctx': 262144})
                 self.assertIs(post['think'], False)
             self.assertEqual(descriptor['status'], 'bound_source_identity')
         asyncio.run(exercise())

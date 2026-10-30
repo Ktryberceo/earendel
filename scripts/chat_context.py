@@ -10,8 +10,10 @@ import json
 import os
 import subprocess
 
-CHAT_NUM_CTX = int(os.environ.get("EARENDEL_NUM_CTX", "32768"))
-if CHAT_NUM_CTX not in (8192, 32768):
+# 262144 by default and from setup on every Mac (founder decision 2026-10-29: 256K for every service).
+# 8192 and 32768 are still accepted when set by hand: they now only lower the compaction thresholds.
+CHAT_NUM_CTX = int(os.environ.get("EARENDEL_NUM_CTX", "262144"))
+if CHAT_NUM_CTX not in (8192, 32768, 262144):
     raise ValueError("Unsupported Earendel context profile")
 # The chat no longer asks the model to summarize old turns. That pass took
 # about half a minute on a long synthetic history and the answer still had

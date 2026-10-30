@@ -68,11 +68,12 @@ note "Ciao."
 note "Preparo Earendel su questo Mac. La prima volta può volerci un po'."
 note "Lascia questa finestra aperta."
 memory_gb=$(( $(sysctl -n hw.memsize) / 1073741824 ))
+# 256K context on every Mac (founder decision 2026-10-29); with less memory, one model at a time.
 if [ "$memory_gb" -lt 32 ]; then
-  export EARENDEL_NUM_CTX=8192 EARENDEL_MODEL_SLOTS=1
-  note "Uso un contesto più breve e un modello alla volta per contenere la memoria."
+  export EARENDEL_NUM_CTX=262144 EARENDEL_MODEL_SLOTS=1
+  note "Uso un modello alla volta per contenere la memoria."
 else
-  export EARENDEL_NUM_CTX=32768 EARENDEL_MODEL_SLOTS=2
+  export EARENDEL_NUM_CTX=262144 EARENDEL_MODEL_SLOTS=2
 fi
 
 chat_is_up() {

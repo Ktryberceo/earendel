@@ -207,7 +207,7 @@ pub fn budget_source(scripts: &Path, chat_num_ctx: i128) -> PyResult<String> {
     let rea = read_text(&scripts.join("rea_intent.py"))?;
     let reasoning = read_text(&scripts.join("reasoning.py"))?;
     let budget = read_text(&scripts.join("context_budget.py"))?;
-    let budget = replace_once(&budget, "CHAT_NUM_CTX = 32768", &format!("CHAT_NUM_CTX = {chat_num_ctx}"));
+    let budget = replace_once(&budget, "CHAT_NUM_CTX = 262144", &format!("CHAT_NUM_CTX = {chat_num_ctx}"));
     let reasoning = replace_once(&reasoning, "from calculator import answer_matches, extract\n", "");
     let reasoning = replace_once(
         &reasoning,

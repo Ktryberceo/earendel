@@ -210,8 +210,8 @@ def describe(images: list[str], question: str) -> str:
         "model": VISION_MODEL,
         "stream": False,
         "keep_alive": "2m",
-        # The vision fallback only. The chat models keep their own 32768 window.
-        "options": {"num_ctx": 8192},
+        # 256K, the minimum for every service (founder decision 2026-10-29), the vision model too.
+        "options": {"num_ctx": 262144},
         "messages": [
             {
                 "role": "user",

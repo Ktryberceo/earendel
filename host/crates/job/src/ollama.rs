@@ -516,7 +516,7 @@ pub async fn generate_plan(
     };
     let mut options = Map::new();
     options.insert("temperature".into(), json!(0));
-    options.insert("num_ctx".into(), json!(32768));
+    options.insert("num_ctx".into(), json!(262144));
     if !penalty.is_null() {
         options.insert("presence_penalty".into(), json!(0));
     }

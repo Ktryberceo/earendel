@@ -7,9 +7,9 @@ set -eu
 PLIST_DIR="${HOME}/Library/LaunchAgents"
 PLIST="${PLIST_DIR}/com.formray.earendel.ollama-limits.plist"
 LABEL="com.formray.earendel.ollama-limits"
-context="${EARENDEL_NUM_CTX:-32768}"
+context="${EARENDEL_NUM_CTX:-262144}"
 slots="${EARENDEL_MODEL_SLOTS:-2}"
-case "$context:$slots" in 8192:1|32768:2) ;; *) echo "Invalid memory profile" >&2; exit 1 ;; esac
+case "$context:$slots" in 262144:1|262144:2|8192:1|32768:2) ;; *) echo "Invalid memory profile" >&2; exit 1 ;; esac
 
 mkdir -p "${PLIST_DIR}"
 cat >"${PLIST}" <<EOF

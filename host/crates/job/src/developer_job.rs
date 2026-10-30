@@ -704,7 +704,7 @@ impl Job {
             ("response_profile", s("review")),
             ("think", json!(false)),
             ("temperature", json!(0)),
-            ("num_ctx", json!(32768)),
+            ("num_ctx", json!(262144)),
             ("schema", schema),
             ("messages", messages.clone()),
         ]);

@@ -15,7 +15,7 @@ from file_contract import requested_file, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE, 
 from frontend_prototype import FRONTEND_ID, FRONTEND_INSTRUCTION
 from developer_intent import developer_request
 
-CHAT_NUM_CTX = 32768
+CHAT_NUM_CTX = 262144  # the profile; pin-chat-models writes the Mac's value here
 REPLY_RESERVE = min(4096, CHAT_NUM_CTX // 4)
 # Additional room for the model's chat template and provider-added metadata.
 PROMPT_BUDGET = CHAT_NUM_CTX - REPLY_RESERVE - 1024

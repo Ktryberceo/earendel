@@ -38,7 +38,9 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(messages, fitted)
 
     def test_unique_oversized_request_is_explicit_error(self):
-        messages = [{'role':'user','content': ''.join(f'Riga {i}: dato distinto.\n' for i in range(4000))}]
+        # Sized against the chat budget (4000 lines for the old 27648-token one; 256K since 2026-10-29).
+        lines = 4000 * budget.PROMPT_BUDGET // 27648
+        messages = [{'role':'user','content': ''.join(f'Riga {i}: dato distinto.\n' for i in range(lines))}]
         original = copy.deepcopy(messages)
         with self.assertRaisesRegex(ValueError, 'conservata'):
             budget.fit_messages(messages)
@@ -50,7 +52,7 @@ class ContextTests(unittest.TestCase):
 
     def test_unicode_and_system_are_budgeted(self):
         with self.assertRaises(ValueError):
-            budget.fit_messages([{'role':'system','content':'界' * 12000}, {'role':'user','content':'ciao'}])
+            budget.fit_messages([{'role':'system','content':'界' * (12000 * budget.PROMPT_BUDGET // 27648)}, {'role':'user','content':'ciao'}])
 
 
 class CancelTests(unittest.IsolatedAsyncioTestCase):

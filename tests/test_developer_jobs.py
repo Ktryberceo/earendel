@@ -456,7 +456,7 @@ class JobTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sent['format']['properties']['files']['minItems'], 1)
             self.assertEqual(sent['format']['properties']['edits']['maxItems'], 0)
             self.assertEqual(sent['messages'], messages)
-            self.assertEqual(sent['options'], {'temperature': 0, 'num_ctx': 32768})
+            self.assertEqual(sent['options'], {'temperature': 0, 'num_ctx': 262144})
             self.assertEqual(sent['model'], MODEL)
             self.assertIs(sent['think'], False)
             self.assertIs(sent['stream'], True)
@@ -1677,7 +1677,7 @@ class IncrementalPlans(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(request['messages'], messages)
                     self.assertEqual(request['model'], MODEL)
                     self.assertEqual(request['think'], False)
-                    self.assertEqual(request['options'], {'temperature': 0, 'num_ctx': 32768})
+                    self.assertEqual(request['options'], {'temperature': 0, 'num_ctx': 262144})
 
     def test_valid_plan_boundaries_and_explicit_container_instruction_remain_unchanged(self):
         cases = [self.plan(files=[{'path': str(i), 'content': ''} for i in range(32)]),

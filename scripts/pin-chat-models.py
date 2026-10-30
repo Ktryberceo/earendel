@@ -268,7 +268,7 @@ def budget_source():
     rea = Path(__file__).with_name('rea_intent.py').read_text(encoding='utf-8')
     reasoning = REASONING_PATH.read_text(encoding="utf-8")
     budget = BUDGET_PATH.read_text(encoding="utf-8")
-    budget = budget.replace("CHAT_NUM_CTX = 32768", f"CHAT_NUM_CTX = {CHAT_NUM_CTX}", 1)
+    budget = budget.replace("CHAT_NUM_CTX = 262144", f"CHAT_NUM_CTX = {CHAT_NUM_CTX}", 1)
     reasoning = reasoning.replace("from calculator import answer_matches, extract\n", "", 1)
     reasoning = reasoning.replace("from file_contract import requested_file, file_instruction, FILE_FAILURE, restrict_text_export\n", "", 1)
     reasoning = '\n'.join(line for line in reasoning.split('\n') if not line.startswith(('from developer_intent import ', 'from rea_intent import ')))

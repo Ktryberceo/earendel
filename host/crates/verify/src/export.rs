@@ -23,7 +23,7 @@ pub struct DefaultStore {
 impl DefaultStore {
     /// `here` is the folder holding the host sources (the bundle's Resources).
     pub fn new(here: PathBuf) -> DefaultStore {
-        let context = std::env::var("EARENDEL_NUM_CTX").ok().and_then(|v| io::py_int(&v)).unwrap_or(32768);
+        let context = std::env::var("EARENDEL_NUM_CTX").ok().and_then(|v| io::py_int(&v)).unwrap_or(262144);
         DefaultStore { build: Build { here, python_version: String::new(), context_tokens: Val::Int(context.into()) } }
     }
 }

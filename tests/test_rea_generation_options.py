@@ -120,7 +120,7 @@ class GenerationOptionsTests(unittest.IsolatedAsyncioTestCase):
         expected['options']['presence_penalty'] = 0
         self.assertEqual(neutral, expected)
         self.assertEqual(value[0], neutral_value[0])
-        self.assertEqual(default['options'], {'temperature': 0, 'num_ctx': 32768})
+        self.assertEqual(default['options'], {'temperature': 0, 'num_ctx': 262144})
         self.assertIs(default['think'], False)
         self.assertNotEqual(default_bytes, neutral_bytes)
         self.assertEqual(default_bytes, json.dumps(default, ensure_ascii=False).encode())
@@ -175,7 +175,7 @@ class GenerationOptionsTests(unittest.IsolatedAsyncioTestCase):
                         self.assertNotIn('generation_options', metric)
                         self.assertNotIn('generation_options_sha256', start)
                     else:
-                        self.assertEqual(request['options'], {'temperature': 0, 'num_ctx': 32768,
+                        self.assertEqual(request['options'], {'temperature': 0, 'num_ctx': 262144,
                                                              'presence_penalty': 0})
                         self.assertEqual(metric['generation_options'], {'presence_penalty': 0})
                         self.assertEqual(start['generation_options'], metric['generation_options'])
@@ -277,16 +277,18 @@ if __name__ == '__main__':
 
 # Captured on unchanged BUILD34 before adding thinking to production. These are
 # complete serializer-body and pending-identity goldens, not semantic answers.
+# The nine default request bodies; num_ctx 262144 since 2026-10-29 (256K for every service). With
+# 32768 back in place of 262144 they hash to the previous pins, so nothing else changed.
 DEFAULT9_BODY_SHA256_34 = (
-    'c74319c0255d2ce5e3bbccf4c9c17dd9ada75e4dd51042c67b1963dd2d44d1a4',
-    '0389dd88bad4260583eea8ecee41d64a9ee86b6431dba5e44adfabf59b91f945',
-    'aa2d5672b5ca3a799a6b9ced28eea5974c0bd09f9b220b76a2c66e197804b553',
-    'bcd38512de41af3856109a3c9a617f5bf2b9cda1b1d96e484b5eceacfafb8e65',
-    '31e05cc09384de8ae0e3a4c50b226bc084cdcad0bc40b30944e025269004edd5',
-    '62f56e2d95aa5f51e06c43f1199922b019073e37af92bbefa8e3c92c49ac886a',
-    'f3fd8e98e5f9b3280b7a14c7fd088618bcc2515586c32836682af5d65f4a7c82',
-    '7b9b723648eb0a8710f9eff8c3b8898e8a3ac0e2c305a69410f0e4effbeac41a',
-    'b66def0e821ec5bc72ad41ea4dfab4b5f501515548f4bac607705978d2a48952',
+    'd987e36b6342c33b95fce03b9dc9599e4e58396685a57c4fb8a447470b9c9422',
+    '36f3b7c17ed4d264cf89fbe4e6839229f921c954c7f2445e3b57c121cdb92027',
+    '8e6183468d108191d6b88b7ddd376ac5db4d93f27482725e8592f720877f9387',
+    '0a4a85c122b260f054a6781c118ae1437b26188a4fc4a8b248047dd99def2608',
+    '93ea7bbcbe9c40d154913cfdb4cfc4e831191fe7244b6bf8b0b728e1baf3a635',
+    '3ebc5b712a8a13b0079304da0a389860ac437626de6910036d5662544cab4e54',
+    'd6c4ee3ef1244a45ec0d7d7e9313d53b50279ee1a198a2453ad5ca126ff7ddec',
+    '6159fbda11551ae2e0bd18643ed6413f7690794531acaa9ce06a54c1da3dcbd7',
+    '19fff6bd4a409276bf3beff6db30d96ff735643e2da55b5d427552a30f9fb8b2',
 )
 DEFAULT9_STARTED_SHA256_34 = '30917b50c02a319cb822a292faafc0a6beb65262cd08f70781451bc153f07f02'
 
@@ -322,7 +324,7 @@ class ThinkingControlTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(request['think'], None if legacy else False)
             self.assertEqual(raw, json.dumps({'model': 'unit-model', 'messages': [], 'format': {},
                 'stream': True, 'think': None if legacy else False,
-                'options': {'temperature': 0, 'num_ctx': 32768}}, ensure_ascii=False).encode())
+                'options': {'temperature': 0, 'num_ctx': 262144}}, ensure_ascii=False).encode())
         for profile in ('implement', 'review'):
             (_, request), _ = await GenerationOptionsTests().capture(profile=profile)
             self.assertIs(request['think'], False)
@@ -593,7 +595,7 @@ class AggregateReviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result['ok'])
         self.assertEqual(len(memory.requests), 2)
         self.assertEqual([r['think'] for _, r in memory.requests], [False, True])
-        self.assertTrue(all(r['options'] == {'temperature': 0, 'num_ctx': 32768, 'presence_penalty': 0}
+        self.assertTrue(all(r['options'] == {'temperature': 0, 'num_ctx': 262144, 'presence_penalty': 0}
                             for _, r in memory.requests))
         aggregate = memory.requests[1][1]
         self.assertEqual(list(aggregate['format']['properties']), [*rea_job.EXPLANATION_REVIEW_ORDER, 'claims', 'limitations'])
