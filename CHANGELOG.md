@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### The chat knows today's date and keeps a long document cached after a tool call
+
+- Open WebUI sends the call after a tool result without the model's system prompt, so a turn with a tool
+  read a long document again. Arc's instructions now travel in each request, first in its system message,
+  with today's date; on Light the call after a tool now recomputes 34 tokens instead of 13,342.
+- The chat model is told the date (and can ask Open WebUI's time tool for the time); the app's project
+  jobs get the local date, time and time zone.
+- When every attachment is a small text file, the router is told that the chat reads it whole; it now
+  answers in chat instead of writing a command the host would not run.
+
 ### Agenti panel: Arc's subagents, live, each with Ferma
 
 - `GET /earendel/agents` and `POST /earendel/agents/{id}/stop` on the Rust host: the running job

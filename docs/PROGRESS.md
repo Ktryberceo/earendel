@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-30 — Chat dal vivo: data, CSV, follow-up lento (Claude, sessione laterale, ai/fix-chat-live)
+
+- Causa del follow-up lento: Open WebUI toglie il prompt di sistema del modello dalla chiamata dopo uno strumento; le due chiamate del turno divergevano al token 2003 e il motore teneva due cache. Ora le istruzioni di Arc e la data stanno nella richiesta (filtro di contesto).
+- Misura su Light, stesso documento: chiamata dopo lo strumento 13.342 → 34 token ricalcolati, 28,8 → 0,19 s al primo output.
+- Data: senza riga il modello dice 12/05/2024, con la riga «venerdì 30 ottobre 2026». I job dell'app hanno una riga `<today>` con data, ora e fuso.
+- CSV piccolo: con la nota «la risposta in chat legge il testo completo» il router sceglie reply 3/3 (prima run_command 3/3), ma il tempo resta ~12 s (ragionamento più lungo).
+- Prossimo: misura di Heavy e del primo token (<15 s) nel retest dal vivo di final6.
+
 ## 2026-10-30 — Pannello Agenti (Claude, sessione laterale, ai/agents-panel)
 
 - Host Rust: board per job (`agent_board.rs`), `GET /earendel/agents`, `POST /earendel/agents/{id}/stop`; lo stop di un subagente lascia lavorare Arc, che legge "fermato dalla persona".
