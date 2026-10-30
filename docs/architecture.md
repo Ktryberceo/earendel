@@ -66,13 +66,15 @@ changes only rows with `"switch": true`, today `skill_learning` (developer-setti
 search has no switch.
 
 Memoria (`host/crates/host/src/personal_memory.rs`) is a short profile of who the person is and how
-they work, in `~/Library/Application Support/Earendel/personal-memory.json` (0600). It is written only
+they work, one file per Open WebUI user in `~/Library/Application Support/Earendel/memory/<key>.json`
+(0600; the key is the one of the user's Projects folder, and only a login Open WebUI accepts reads or
+writes it). It is written only
 from the person's words: a chat message that names the memory ("salva in memoria che …") or the
 Memoria page adds a confirmed entry; a plain "ricorda che …" or a model's suggestion is only proposed
 (`pending`) until the person confirms it. Confirmed entries are capped at 1,500 characters (300 each).
 The chat's filter (`scripts/context_budget.py`, file named by `EARENDEL_PERSONAL_MEMORY`) adds the saved
-`prompt` to the system message after today's date; the app's jobs get a `<person>` line after their
-`<today>` line. Every model runs on this Mac; a model elsewhere gets it only with `cloud` on. Routes,
+`prompt` of the request's user to the system message after today's date, for a model on this Mac or
+with `cloud` on; the app's jobs get their owner's `<person>` line after their `<today>` line. Routes,
 with the Capacità rules: `GET /earendel/memory` → `{"entries": [{"id", "text", "source", "added_at"}],
 "pending": [...], "used", "limit", "entry_limit", "cloud"}`; `POST /earendel/memory/entries` `{"text"}`;
 `POST /earendel/memory/entries/{id}` `{"text"}` (edit); `DELETE /earendel/memory/entries/{id}`;

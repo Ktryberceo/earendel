@@ -7,11 +7,13 @@
 //! a model suggests, is only proposed (`pending`) and used once the person confirms it on the page.
 //! The whole profile is capped at [`MAX_CHARS`].
 //!
-//! The file (`personal-memory.json`, 0600, in the support folder) also holds `prompt`, the profile as
-//! the chat reads it: the chat's filter (scripts/context_budget.py) adds it to the system message,
-//! after today's date, through `EARENDEL_PERSONAL_MEMORY` (chat_server). Jobs get [`job_line`] next
-//! to their `<today>` line. Every model Earendel runs today is local; a model outside this Mac gets
-//! the profile only when the person turned `cloud` on ([`for_model`]).
+//! Each Open WebUI user has their own file, `memory/<key>.json` (0600) in the support folder, where
+//! the key is the one of their Projects folder ([`key`]): only a login Open WebUI accepted reads or
+//! writes it. The file also holds `prompt`, the profile as the chat reads it: the chat's filter
+//! (scripts/context_budget.py) adds it to the system message, after today's date, from the folder
+//! `EARENDEL_PERSONAL_MEMORY` names (chat_server), for local models or with `cloud` on. Jobs get
+//! [`job_line`] next to their `<today>` line. Every model Earendel runs today is local; a model
+//! outside this Mac gets the profile only when the person turned `cloud` on ([`for_model`]).
 //!
 //! Routes (the native app only, as the Capacità page: `capabilities::refusal` and a login):
 //! `GET /earendel/memory`; `POST /earendel/memory/entries` `{"text"}` adds a confirmed entry;
@@ -23,8 +25,8 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 pub const ROUTE: &str = "/earendel/memory";
-pub const FILE: &str = "personal-memory.json";
-/// The child environment variable that tells the chat's filter where the file is.
+pub const DIR: &str = "memory";
+/// The child environment variable that tells the chat's filter where the files are.
 pub const ENV: &str = "EARENDEL_PERSONAL_MEMORY";
 /// The confirmed profile, in characters (Hermes keeps USER.md near 1,400).
 pub const MAX_CHARS: usize = 1500;
@@ -57,12 +59,36 @@ pub struct Memory {
     pub next: u64,
 }
 
-/// The file in this Mac's support folder, or [`ENV`] when it is set (tests, the chat's child).
-pub fn path() -> PathBuf {
+/// The folder of the profiles in this Mac's support folder, or [`ENV`] when it is set (tests).
+pub fn dir() -> PathBuf {
     match std::env::var_os(ENV).filter(|v| !v.is_empty()) {
-        Some(file) => PathBuf::from(file),
-        None => PathBuf::from(earendel_sandbox::workspace::home()).join("Library/Application Support/Earendel").join(FILE),
+        Some(dir) => PathBuf::from(dir),
+        None => PathBuf::from(earendel_sandbox::workspace::home()).join("Library/Application Support/Earendel").join(DIR),
     }
+}
+
+/// A user's key: the first 24 hex digits of the SHA-256 of their Open WebUI id, as their Projects folder.
+pub fn key(user: &str) -> String {
+    pycompat::text::sha256_hex(user.as_bytes())[..24].to_string()
+}
+
+fn is_key(key: &str) -> bool {
+    key.len() == 24 && key.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The profile of the user with this key (`None` for anything that is not a key).
+pub fn path_for_key(dir: &Path, key: &str) -> Option<PathBuf> {
+    is_key(key).then(|| dir.join(format!("{key}.json")))
+}
+
+/// The profile of an Open WebUI user, in [`dir`].
+pub fn path_for_user(user: &str) -> PathBuf {
+    dir().join(format!("{}.json", key(user)))
+}
+
+/// The profile of a job's owner: its workspace is `Projects/<key>/<slug>`.
+pub fn path_for_workspace(dir: &Path, root: &Path) -> Option<PathBuf> {
+    path_for_key(dir, root.parent()?.file_name()?.to_str()?)
 }
 
 fn chars(text: &str) -> usize {
@@ -344,7 +370,21 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("earendel-memory-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        dir.join(FILE)
+        dir.join(format!("{}.json", key("user-1")))
+    }
+
+    #[test]
+    fn each_user_has_their_own_profile_named_like_their_projects() {
+        let dir = Path::new("/m");
+        assert_eq!(key("user-1").len(), 24);
+        assert_ne!(path_for_user("user-1"), path_for_user("user-2"));
+        assert_eq!(path_for_key(dir, &key("user-1")), Some(dir.join(format!("{}.json", key("user-1")))));
+        for bad in ["../x", "", "ABCDEF0123456789abcdef01", "0123456789abcdef0123456", "0123456789abcdef012345678"] {
+            assert_eq!(path_for_key(dir, bad), None, "{bad}");
+        }
+        let workspace = Path::new("/Users/p/Projects").join(key("user-1")).join("conta-parole");
+        assert_eq!(path_for_workspace(dir, &workspace), path_for_key(dir, &key("user-1")));
+        assert_eq!(path_for_workspace(dir, Path::new("/tmp/job")), None);
     }
 
     #[test]

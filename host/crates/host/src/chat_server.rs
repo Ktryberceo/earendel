@@ -206,7 +206,7 @@ impl Config {
             None => set("USER_PERMISSIONS_CHAT_STT", "false"),
         }
         // Memoria (personal_memory.rs): the chat's filter adds its saved profile to the system message.
-        set(crate::personal_memory::ENV, &crate::personal_memory::path().display().to_string());
+        set(crate::personal_memory::ENV, &crate::personal_memory::dir().display().to_string());
         // Open WebUI's default is 256 tool calls per answer (S4 row 43: a chat looped until stopped).
         set("CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS", "6");
         match &self.search {

@@ -651,7 +651,7 @@ impl NativeEnv {
             chat_turn_default: Some(&chat),
             transport: &transport,
             web: crate::web_search::shared(),
-            today: Some(today_and_person()),
+            today: Some(today_and_person(job)),
         };
         f(&job.job, &host).await
     }
@@ -1630,10 +1630,12 @@ mod live_tests {
     }
 }
 
-/// The app's job's context lines: today's date and time, then the person's Memoria profile (every job
-/// model runs on this Mac).
-fn today_and_person() -> String {
-    let person = crate::personal_memory::job_line_at(&crate::personal_memory::path(), true);
+/// The app's job's context lines: today's date and time, then its owner's Memoria profile (every job
+/// model runs on this Mac). The owner is the one of the job's Projects folder.
+fn today_and_person(job: &NativeJob) -> String {
+    let root = earendel_job::jobs_host::Workspace::root(&job.workspace.rust).ok().flatten();
+    let file = root.and_then(|r| crate::personal_memory::path_for_workspace(&crate::personal_memory::dir(), std::path::Path::new(&r)));
+    let person = file.map(|f| crate::personal_memory::job_line_at(&f, true)).unwrap_or_default();
     let today = earendel_job::developer_tools::today_line();
     if person.is_empty() { today } else { format!("{today}\n{person}") }
 }

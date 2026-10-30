@@ -181,6 +181,17 @@ pub async fn attachment_previews(host: &Host, body: &Value, headers: &Headers) -
     Ok((!found.is_empty()).then(|| (Value::Object(found), Value::Object(texts))))
 }
 
+/// The Open WebUI user of this request's login, `None` when Open WebUI does not accept it.
+async fn login_user(host: &Host, headers: &Headers) -> Res<Option<String>> {
+    let who = match host.exchange("GET", "/api/v1/auths/", &auth_from(headers), None, 3.0).await {
+        Ok(ex) if ex.status == 200 => loads_bytes(&ex.payload)?,
+        Ok(_) => return Ok(None),
+        Err(e) if e.is_any(&["OSError", "ValueError", "TimeoutError"]) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    Ok(get(&who, "id").as_str().filter(|u| !u.is_empty()).map(str::to_string))
+}
+
 /// The message names one existing project of this user by its id (rc1 trial row 38): the turn
 /// goes to that project as with the Progetto switch.
 pub async fn names_owned_project(host: &Host, body: &Value, headers: &Headers) -> Res<bool> {
@@ -283,10 +294,16 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         || frontend_prototype(&body).is_some_and(|v| truthy(&v))
         || fc::text_export(&body).is_some_and(|v| truthy(&v));
     if !auth_from(headers).is_empty() && !exact {
-        // "Salva in memoria che …" keeps the rest in Memoria before the chat answers, which reads it.
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-        if let Err(error) = crate::personal_memory::keep_explicit(&crate::personal_memory::path(), &earendel_core::developer_intent::current(&body), now) {
-            eprintln!("[earendel-host] memoria: {error}");
+        // "Salva in memoria che …" keeps the rest in this person's Memoria before the chat answers,
+        // which reads it: only for a login Open WebUI accepts, into that user's own profile.
+        let current = earendel_core::developer_intent::current(&body);
+        if crate::personal_memory::explicit_statement(&current).or_else(|| crate::personal_memory::proposed_statement(&current)).is_some() {
+            if let Some(user) = login_user(host, headers).await? {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+                if let Err(error) = crate::personal_memory::keep_explicit(&crate::personal_memory::path_for_user(&user), &current, now) {
+                    eprintln!("[earendel-host] memoria: {error}");
+                }
+            }
         }
         let key = host.routing_key(&message_id);
         // The clock starts when the message arrives, before the route is chosen (live test, final5).

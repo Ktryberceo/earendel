@@ -502,12 +502,12 @@ fn a_large_chat_log_keeps_several_previous_runs_and_never_follows_a_link() {
     assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
 }
 
-/// The chat's filter reads the Memoria profile from the file the host keeps (personal_memory.rs).
+/// The chat's filter reads the Memoria profiles from the folder the host keeps (personal_memory.rs).
 #[test]
-fn the_chat_is_told_where_the_memoria_profile_is() {
+fn the_chat_is_told_where_the_memoria_profiles_are() {
     let temp = Temp::new();
     let env = config(&temp.0, Search::Off).child_env(&[]);
-    let file = get(&env, crate::personal_memory::ENV).unwrap_or_default();
-    assert_eq!(file, crate::personal_memory::path().display().to_string());
-    assert!(file.ends_with(crate::personal_memory::FILE), "{file}");
+    let dir = get(&env, crate::personal_memory::ENV).unwrap_or_default();
+    assert_eq!(dir, crate::personal_memory::dir().display().to_string());
+    assert!(dir.ends_with(crate::personal_memory::DIR), "{dir}");
 }

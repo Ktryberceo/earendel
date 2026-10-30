@@ -7,6 +7,7 @@ of silently deleting the question, decisions, or history. Saved chats never
 change. UTF-8 bytes are a conservative text-token bound, not a tokenizer.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -170,22 +171,30 @@ def today_line(now=None, zone=None):
 PERSON_MAX_CHARS = 2000
 
 
-def person_line():
-    """The person's saved profile ("" without one): the host writes it into the file the chat's
-    environment names, already capped and made only of what the person confirmed."""
-    path = os.environ.get("EARENDEL_PERSONAL_MEMORY")
-    if not path:
+# The models Earendel runs on this Mac (and its vision model): anything else needs the cloud switch.
+LOCAL_MODELS = frozenset(MODEL_NUM_CTX) | {"qwen3-vl:8b"}
+
+
+def person_line(user=None, model=None):
+    """This user's saved profile ("" without one): the host writes it, already capped and made only of
+    what the person confirmed, into <folder>/<first 24 hex of sha256(user id)>.json in the folder the
+    chat's environment names. A model outside this Mac gets it only with the person's cloud switch."""
+    folder = os.environ.get("EARENDEL_PERSONAL_MEMORY")
+    if not folder or not isinstance(user, str) or not user:
         return ""
+    path = os.path.join(folder, hashlib.sha256(user.encode("utf-8")).hexdigest()[:24] + ".json")
     try:
         with open(path, encoding="utf-8") as handle:
             saved = json.load(handle)
     except (OSError, ValueError):
         return ""
-    prompt = saved.get("prompt") if isinstance(saved, dict) else None
+    if not isinstance(saved, dict) or not (model in LOCAL_MODELS or saved.get("cloud") is True):
+        return ""
+    prompt = saved.get("prompt")
     return prompt[:PERSON_MAX_CHARS] if isinstance(prompt, str) else ""
 
 
-def arc_system(body, now=None, zone=None):
+def arc_system(body, now=None, zone=None, user=None):
     """Arc's instructions and today's date, first in the request's own system message.
 
     Open WebUI sends the call after a tool result with bypass_system_prompt: a system prompt kept on
@@ -196,7 +205,7 @@ def arc_system(body, now=None, zone=None):
     messages = body.get("messages")
     if not isinstance(messages, list):
         return False
-    head = "\n".join(part for part in (ARC_SYSTEM, today_line(now, zone), person_line()) if part)
+    head = "\n".join(part for part in (ARC_SYSTEM, today_line(now, zone), person_line(user, body.get("model"))) if part)
     first = messages[0] if messages else None
     if isinstance(first, dict) and first.get("role") == "system":
         content = first.get("content")
@@ -391,7 +400,7 @@ class Filter:
         if isinstance(__metadata__, dict):
             __metadata__['earendel_file_contract'] = contract
         mark_full_file_context(body)
-        arc_system(body)
+        arc_system(body, user=(__user__ or {}).get("id") if isinstance(__user__, dict) else None)
         decision = apply_request(body)
         cap_follow_up_thinking(body)
         cap_chat_thinking(body)
