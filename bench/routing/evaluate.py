@@ -39,6 +39,19 @@ RUST_COMMANDS = ROOT / 'host/crates/host/src/chat_commands.rs'
 WHOLE_TEXT_NOTE = re.search(r'pub const WHOLE_TEXT_NOTE: &str = "(.*)";', RUST_COMMANDS.read_text()).group(1)
 TEXT_SUFFIXES = tuple(re.findall(r'"(\.\w+)"', re.search(r'const PREVIEW_SUFFIXES[^=]*= \[(.*)\];', RUST_COMMANDS.read_text()).group(1)))
 WHOLE_TEXT = False
+ROUTER_BUDGET = 0
+ROUTER_CLOSE = re.search(r'pub const ROUTER_CLOSE: &str = "(.*)";', (ROOT / 'host/crates/host/src/chat_agent.rs').read_text()).group(1)
+ATTEMPTS = []
+
+
+def stream(payload, timeout):
+    """The app's stream, with the Rust host's reasoning budget (--router-budget) on a thinking
+    request; each request's `think` is recorded, so a retry without thinking shows in the row."""
+    ATTEMPTS.append(payload['think'])
+    if ROUTER_BUDGET and payload['think'] is True:
+        payload = {**payload, 'options': {**payload['options'], 'thinking_budget_tokens': ROUTER_BUDGET,
+                                          'reasoning_budget_message': ROUTER_CLOSE}}
+    return chat_agent._stream(payload, timeout)
 
 
 def whole_text(item):
@@ -67,8 +80,8 @@ def decide(item, model, think):
     """`think`: 'model' as the app chooses (think_for), 'off' without thinking, 'host' off where the
     Rust host's router_thinks turns it off (a follow-up, or small text files read whole)."""
     if think == 'off' or (think == 'host' and (item.get('history') or whole_text(item))):
-        return chat_agent._first_action(messages(item), model, False, 300, chat_agent._stream, False)
-    return chat_agent.first_action(messages(item), model=model, timeout=300)
+        return chat_agent._first_action(messages(item), model, False, 300, stream, False)
+    return chat_agent.first_action(messages(item), model=model, timeout=300, stream=stream)
 
 
 def correct(expected, got):
@@ -100,9 +113,10 @@ def main():
     parser.add_argument('--output', default=str(Path(__file__).with_name('results')))
     parser.add_argument('--think', choices=['model', 'off', 'host'], default='model')
     parser.add_argument('--whole-text', action='store_true', help='text attachments carry the whole-text note')
+    parser.add_argument('--router-budget', type=int, default=0, help='reasoning tokens before the first action (0: none)')
     args = parser.parse_args()
-    global WHOLE_TEXT
-    WHOLE_TEXT = args.whole_text
+    global WHOLE_TEXT, ROUTER_BUDGET
+    WHOLE_TEXT, ROUTER_BUDGET = args.whole_text, args.router_budget
     data_bytes = Path(args.set).read_bytes()
     data = json.loads(data_bytes)
     chosen = [i for i in data['requests'] if not args.only or i['id'] in args.only.split(',')]
@@ -120,6 +134,7 @@ def main():
     for repeat in range(args.repeat):
         for item in chosen:
             started = time.monotonic()
+            ATTEMPTS.clear()
             try:
                 got, error = decide(item, args.model, args.think), ''
             except chat_agent.AgentUnavailable as failure:
@@ -129,7 +144,7 @@ def main():
             row = {'id': item['id'], 'category': item['category'], 'repeat': repeat, 'expected': item['expected'],
                    'got': got, 'outcome': outcome(got), 'error': error, 'seconds': seconds,
                    'correct': correct(item['expected'], got), 'flags': flags(item['expected'], got),
-                   'keyword': keyword,
+                   'keyword': keyword, 'attempts': list(ATTEMPTS),
                    'keyword_correct': correct(item['expected'], {'route': keyword, 'runtime': item['expected'].get('runtime')})}
             rows.append(row)
             print(f"{item['id']} {'ok ' if row['correct'] else 'BAD'} {seconds:6.2f}s {row['outcome']}/"
@@ -149,6 +164,7 @@ def main():
         'set_sha256': hashlib.sha256(data_bytes).hexdigest(),
         'prompt_sha256': hashlib.sha256((chat_agent.SYSTEM + json.dumps([chat_agent.START_PROJECT, chat_agent.CREATE_FILE, chat_agent.RUN_COMMAND, chat_agent.REPLY])).encode()).hexdigest(),
         'requests': len(chosen), 'repeats': args.repeat, 'think': args.think, 'whole_text': args.whole_text,
+        'router_budget': args.router_budget, 'think_retries': sum(r['attempts'] == [True, False] for r in rows),
         'first_action_accuracy': round(sum(r['correct'] for r in rows) / n, 4),
         'keyword_accuracy': round(sum(r['keyword_correct'] for r in rows) / n, 4),
         'flag_accuracy': round(sum(flag_rows) / len(flag_rows), 4) if flag_rows else None,
@@ -160,7 +176,7 @@ def main():
     }
     out = Path(args.output)
     out.mkdir(parents=True, exist_ok=True)
-    name = f"{summary['date']}-{Path(args.set).stem}-{args.model.replace(':', '_')}-{git}{'-subset' if args.only else ''}{'' if args.think == 'model' else '-think-' + args.think}{'-whole-text' if args.whole_text else ''}.json"
+    name = f"{summary['date']}-{Path(args.set).stem}-{args.model.replace(':', '_')}-{git}{'-subset' if args.only else ''}{'' if args.think == 'model' else '-think-' + args.think}{'-whole-text' if args.whole_text else ''}{f'-budget-{args.router_budget}' if args.router_budget else ''}.json"
     (out / name).write_text(json.dumps({'summary': summary, 'rows': rows}, ensure_ascii=False, indent=1) + '\n')
     print(json.dumps({k: v for k, v in summary.items() if k != 'failures'}, indent=1))
     for failure in summary['failures']:

@@ -64,7 +64,8 @@ fn chat_agent_prompt_and_tools_are_pinned() {
     assert_eq!(dumps(&reply_tool()), "960e92a247784c01f104a3b3c4aa1e812d2591be0de36fd730d15d271ade1574");
     assert_eq!(OUTPUT_TOKENS, 600);
     let body = payload(&json!([{"role": "user", "content": "ciao è"}]), &json!("qwen3.5:9b"), false, &json!(true)).unwrap();
-    assert_eq!(dumps(&body), "c12c372b39e4836a41bdad54b5e2b55e15e635a40d4b717f2eca37d8d546b0ad");
+    // With ROUTER_THINKING = 384 and ROUTER_CLOSE (hash from CPython json.dumps of the same body).
+    assert_eq!(dumps(&body), "d306a6f94386f4e23e2fd9409e963a11a21154963a8a0f8eb42c19d45301ec2c");
     assert_eq!(body["options"]["num_predict"], json!(600));
 }
 
@@ -384,4 +385,18 @@ fn a_retry_without_thinking_is_marked_on_the_action() {
     let mut stream = Script::new(vec![call("reply", json!({"kind": "answer"}))]);
     let action = first_action(&json!([]), &json!("qwen3.5:9b"), false, 90.0, &mut stream).unwrap();
     assert!(action.get("think_retried").is_none());
+}
+
+/// Light's reasoning ran to the 600-token output cap before a first action and was then retried
+/// without it (12-15 s to route a CSV, live final7). Thinking gets its own smaller budget, which
+/// leaves room for the tool call's arguments (200 tokens cut long calls off, 2026-10-18).
+#[test]
+fn router_thinking_has_a_budget_that_leaves_room_for_the_call() {
+    let thinking = payload(&json!([]), &json!("qwen3.5:9b"), false, &json!(true)).unwrap();
+    assert_eq!(thinking["options"]["thinking_budget_tokens"], json!(ROUTER_THINKING));
+    assert_eq!(thinking["options"]["reasoning_budget_message"], json!(ROUTER_CLOSE));
+    assert!(ROUTER_THINKING > 0 && ROUTER_THINKING + 200 <= OUTPUT_TOKENS, "{ROUTER_THINKING}");
+    let plain = payload(&json!([]), &json!("qwen3.5:9b"), false, &json!(false)).unwrap();
+    assert!(plain["options"].get("thinking_budget_tokens").is_none());
+    assert!(plain["options"].get("reasoning_budget_message").is_none());
 }
