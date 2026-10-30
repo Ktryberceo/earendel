@@ -721,6 +721,9 @@ pub fn with_helpers(text: &str, request: &str, rows: &[Value]) -> String {
         let parts: Vec<String> = ran
             .iter()
             .map(|r| {
+                if r.get("kind") == Some(&json!("build")) {
+                    return built(r);
+                }
                 let (name, feminine) = match r.get("kind").and_then(Value::as_str) {
                     Some("diagnose") => ("diagnosi", true),
                     Some("experiment") => ("esperimento", false),
@@ -737,13 +740,34 @@ pub fn with_helpers(text: &str, request: &str, rows: &[Value]) -> String {
                 format!("{name} ({outcome})")
             })
             .collect();
-        format!("Aiutanti: {}, uno alla volta: {}.", ran.len(), parts.join(", "))
+        let how = if overlapped(&ran) { "in parallelo" } else { "uno alla volta" };
+        format!("Aiutanti: {}, {how}: {}.", ran.len(), parts.join(", "))
     };
     let tail = "\n\nSe vuoi una copia, usa Scarica.";
     match text.strip_suffix(tail) {
         Some(head) => format!("{head}\n\n{line}{tail}"),
         None => format!("{text}\n\n{line}"),
     }
+}
+
+/// A builder part as the person reads it: what it built and what became of it.
+fn built(row: &Value) -> String {
+    let names = |key: &str| row.get(key).and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
+    let what = names("merged").filter(|n| !n.is_empty()).or_else(|| names("files")).unwrap_or_default();
+    let outcome = match (row.get("ok") == Some(&json!(true)), row.get("reason").and_then(Value::as_str)) {
+        (true, _) => "verifica superata, unita al progetto",
+        (false, Some("part_check_failed")) => "verifica non superata, non unita",
+        (false, Some("merge_conflict")) => "in conflitto con il progetto, non unita",
+        (false, Some(earendel_job::agent_board::STOPPED_REASON)) => "fermata da te",
+        _ => "non riuscita",
+    };
+    format!("costruzione di {what} ({outcome})")
+}
+
+/// Whether two parts worked at the same time (their recorded start and end overlap).
+fn overlapped(rows: &[&Value]) -> bool {
+    let spans: Vec<(f64, f64)> = rows.iter().filter_map(|r| Some((r.get("started_at")?.as_f64()?, r.get("ended_at")?.as_f64()?))).collect();
+    spans.iter().enumerate().any(|(i, a)| spans.iter().skip(i + 1).any(|b| a.0 < b.1 && b.0 < a.1))
 }
 
 /// The brief's notes on targets no code can guarantee, before the download line.

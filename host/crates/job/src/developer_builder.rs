@@ -75,7 +75,7 @@ impl Part {
             _ => {
                 return Err(refusal(
                     "part_check_required",
-                    vec![("detail", s("A build part names the check that proves it: {\"profile\": \"python_test\", \"path\": \"\"} or {\"command\": \"python3 -m unittest\"}."))],
+                    vec![("detail", s("A build part names the check that proves it: {\"profile\": \"python_test\", \"path\": \"tests\"} or {\"command\": \"python3 main.py sample.txt\"}."))],
                 ))
             }
         };
@@ -164,6 +164,7 @@ pub async fn build(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64)
     let model = py::str_of(&job.st().model);
     let agent = job.board().open("build", &task, &model);
     let copy_root = PathBuf::from(&root).join(PARTS_DIR).join(&agent.id);
+    let started_at = crate::journal::now_s();
     job.live(h, "step", &format!("Affido una parte ({}): {}", part.files.join(", "), text::head(&task, 100)));
     let outcome = build_in_copy(job, h, &task, &part, turn, &agent, &copy_root).await;
     // The copy is the host's own scratch: removed whatever happened (only under .earendel/parts).
@@ -200,6 +201,9 @@ pub async fn build(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64)
         ("turns", json!(turns)),
         ("ok", get(&result, "ok").clone()),
         ("files", json!(part.files)),
+        // When it worked, so the delivery can say whether parts worked at the same time.
+        ("started_at", json!(started_at)),
+        ("ended_at", json!(crate::journal::now_s())),
     ]);
     for key in ["reason", "budget_reached", "merged", "conflicts"] {
         if py::has(&result, key) {

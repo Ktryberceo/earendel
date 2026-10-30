@@ -75,7 +75,7 @@ def main():
     properties['task']['description'] = 'The goal and what the answer or the part must contain, standing alone.'
     properties['kind'] = {'type': 'string', 'enum': ['explore', 'diagnose', 'experiment', 'build'], 'description': 'explore (default), diagnose, experiment or build.'}
     properties['files'] = {'type': 'array', 'items': {'type': 'string'}, 'description': 'build only: the files the part may create or change (a folder ends with /).'}
-    properties['check'] = {'type': 'object', 'properties': {'profile': {'type': 'string'}, 'path': {'type': 'string'}, 'command': {'type': 'string'}}, 'description': 'build only: how the host checks the part before merging: {"profile": "python_test", "path": ""} or {"command": "python3 -m unittest tests/test_parser.py"}.'}
+    properties['check'] = {'type': 'object', 'properties': {'profile': {'type': 'string'}, 'path': {'type': 'string'}, 'command': {'type': 'string'}}, 'description': 'build only: how the host checks the part before merging: {"profile": "python_test", "path": "tests"} (the folder with the part\'s tests), {"profile": "rust_test", "path": ""}, or {"command": "python3 main.py sample.txt"}.'}
     expected['TOOL_PROFILES'] = list(tools.TOOL_PROFILES)
     import developer_workspace
     expected['COMMAND_TOOLS'] = list(developer_workspace.COMMAND_TOOLS)

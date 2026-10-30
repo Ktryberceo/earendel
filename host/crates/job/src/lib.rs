@@ -29,6 +29,8 @@ pub mod review_v2_job;
 pub mod tool_loop;
 pub mod write_diagnostics;
 #[cfg(test)]
+mod builder_tests;
+#[cfg(test)]
 mod job_tests;
 #[cfg(test)]
 mod journal_tests;

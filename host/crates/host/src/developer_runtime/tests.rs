@@ -664,6 +664,28 @@ fn the_delivery_says_which_helpers_really_worked() {
     assert_eq!(used, "Fatto.\n\nAiutanti: 3, uno alla volta: esplorazione (riuscita), diagnosi (fermata da te), esperimento (non riuscito).");
 }
 
+/// Builder parts (2026-10-30): what each built, its check, whether it was merged, and whether
+/// they worked at the same time, all from the job's rows.
+#[test]
+fn the_delivery_says_what_each_builder_built_and_whether_they_worked_together() {
+    let rows = [
+        json!({"phase": "delegate", "kind": "build", "ok": true, "files": ["parser.py"], "merged": ["parser.py", "tests/test_parser.py"], "check_ok": true, "started_at": 100.0, "ended_at": 160.0}),
+        json!({"phase": "delegate", "kind": "build", "ok": false, "reason": "part_check_failed", "files": ["report.py"], "check_ok": false, "started_at": 101.0, "ended_at": 150.0}),
+        json!({"phase": "delegate", "kind": "build", "ok": false, "reason": "merge_conflict", "files": ["main.py"], "conflicts": ["main.py"], "check_ok": true, "started_at": 102.0, "ended_at": 170.0}),
+    ];
+    assert_eq!(super::with_helpers("Fatto.", "uno strumento", &rows),
+        "Fatto.\n\nAiutanti: 3, in parallelo: costruzione di parser.py, tests/test_parser.py (verifica superata, unita al progetto), \
+         costruzione di report.py (verifica non superata, non unita), costruzione di main.py (in conflitto con il progetto, non unita).");
+    let serial = [
+        json!({"phase": "delegate", "kind": "build", "ok": true, "files": ["a.py"], "merged": ["a.py"], "check_ok": true, "started_at": 100.0, "ended_at": 110.0}),
+        json!({"phase": "delegate", "kind": "explore", "ok": true}),
+        json!({"phase": "delegate", "kind": "build", "ok": false, "reason": "stopped_by_person", "files": ["b.py"], "started_at": 120.0, "ended_at": 125.0}),
+    ];
+    assert_eq!(super::with_helpers("Fatto.", "uno strumento", &serial),
+        "Fatto.\n\nAiutanti: 3, uno alla volta: costruzione di a.py (verifica superata, unita al progetto), esplorazione (riuscita), \
+         costruzione di b.py (fermata da te).");
+}
+
 #[test]
 fn the_delivery_says_what_arc_changed() {
     let text = "Progetto verificato.\n\nSe vuoi una copia, usa Scarica.";
