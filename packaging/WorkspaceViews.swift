@@ -398,7 +398,7 @@ final class SessionsSidebarView: NSView {
     private var available = true
     private var selectedChat: String?
     private let list = NSStackView()
-    let newRow = SidebarActionRow(symbol: "square.and.pencil", title: "Nuova conversazione", keys: ["⌘", "N"])
+    let newRow = SidebarActionRow(symbol: "square.and.pencil", title: "Nuova sessione", keys: ["⌘", "N"])
     let search = SidebarSearchField(placeholder: "Cerca…")
 
     override init(frame: NSRect) {
@@ -494,12 +494,8 @@ final class SessionsSidebarView: NSView {
             header.orientation = .horizontal
             header.spacing = 6
             header.edgeInsets = NSEdgeInsets(top: index == 0 ? 10 : 18, left: 18, bottom: 6, right: 18)
-            let mark = NSView()
-            mark.wantsLayer = true
-            mark.layer?.backgroundColor = EarendelPalette.accent.cgColor
-            mark.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([mark.widthAnchor.constraint(equalToConstant: 5), mark.heightAnchor.constraint(equalToConstant: 5)])
-            header.addArrangedSubview(mark)
+            let ring = ParticleRing()
+            header.addArrangedSubview(ring)
             let label = smallCaps(section.title, color: EarendelPalette.accent)
             label.setContentHuggingPriority(.required, for: .horizontal)
             header.addArrangedSubview(label)
@@ -511,6 +507,7 @@ final class SessionsSidebarView: NSView {
             let rule = SectionRule()
             header.addArrangedSubview(rule)
             rule.centerYAnchor.constraint(equalTo: label.centerYAnchor).isActive = true
+            ring.centerYAnchor.constraint(equalTo: label.centerYAnchor).isActive = true
             add(header)
             if section.rows.isEmpty, section.title == "FISSATE" {
                 add(hint(search.stringValue.isEmpty ? "Tieni premuto ⇧ e fai clic su una conversazione per fissarla." : "Nessuna conversazione fissata trovata."))
@@ -542,7 +539,7 @@ final class SessionsSidebarView: NSView {
         label.font = .systemFont(ofSize: 12)
         label.textColor = .tertiaryLabelColor
         let box = NSStackView(views: [label])
-        box.edgeInsets = NSEdgeInsets(top: 2, left: 29, bottom: 6, right: 18)
+        box.edgeInsets = NSEdgeInsets(top: 2, left: 33, bottom: 6, right: 18)
         return box
     }
 }

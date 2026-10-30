@@ -26,9 +26,9 @@
 - The conversations column collapses the macOS way: the sidebar.left button beside the traffic lights, ⌃⌘S and
   Vista > Nascondi/Mostra barra laterale. It slides out in 0.22 s (no animation with reduced motion), the chat
   takes the full width, and the choice is remembered across launches.
-- "Nuova conversazione" is a 36 pt row with a copper icon, the ⌘N shortcut as two keycaps, hover and pressed fills.
+- "Nuova sessione" (was "Nuova conversazione", in the sidebar and the Vista menu) is a 36 pt row with an accent icon, the ⌘N shortcut as two keycaps, hover and pressed fills.
   Search is a quiet 32 pt field with room between the magnifier and the text, an AA placeholder, a clear button,
-  Escape to clear and a petrol focus ring. Section labels are followed by a faint rule, conversation rows are
+  Escape to clear and a petrol focus ring. Section labels start with a small static ring of particles and are followed by a faint rule, conversation rows are
   taller, the selected one has a soft petrol wash. The sidebar is 260 pt wide (was 240) so the row fits
   (`packaging/SidebarControls.swift`, checked by `tests/test_sidebar.py`).
 
