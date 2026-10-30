@@ -102,12 +102,13 @@ pub fn contract_messages(request: &str, runtime: &str, files: &[(String, String)
     ])
 }
 
-/// [`contract_messages`] with today's date, so inputs that depend on it mean what the request
-/// means (live test final5: «Manca 1 giorno» tested on 2025-12-26, a date already past).
-pub fn contract_messages_on(request: &str, runtime: &str, files: &[(String, String)], today: &str) -> Value {
+/// [`contract_messages`] with the job's `<today>` line (`developer_tools::today_line`, the same one
+/// every job turn gets), so inputs that depend on the date mean what the request means (live test
+/// final5: «Manca 1 giorno» tested on 2025-12-26, a date already past). None leaves them as they are.
+pub fn contract_messages_on(request: &str, runtime: &str, files: &[(String, String)], today: Option<&str>) -> Value {
     let mut messages = contract_messages(request, runtime, files);
-    if !today.is_empty() {
-        let content = format!("{}\n<today>{today}</today>", py::str_of(&messages[1]["content"]));
+    if let Some(today) = today.filter(|t| !t.is_empty()) {
+        let content = format!("{}\n{today}", py::str_of(&messages[1]["content"]));
         messages[1]["content"] = s(&content);
     }
     messages
@@ -1376,10 +1377,12 @@ mod tests {
     #[test]
     fn the_contract_knows_today_for_inputs_that_depend_on_the_date() {
         // On the correction the contract tested «Manca 1 giorno» on 2025-12-26, a date already past.
-        let messages = contract_messages_on("quanti giorni mancano a una data", "python", &[], "2026-10-30");
-        assert!(py::str_of(&messages[1]["content"]).ends_with("<today>2026-10-30</today>"), "{messages}");
+        let line = crate::developer_tools::today_text(2026, 10, 30, 5, 10, 17, "Europe/Rome");
+        let messages = contract_messages_on("quanti giorni mancano a una data", "python", &[], Some(&line));
+        assert!(py::str_of(&messages[1]["content"]).ends_with(&format!("\n{line}")), "{messages}");
+        assert!(line.starts_with("<today>") && line.contains("2026-10-30"), "{line}");
         assert!(py::str_of(&messages[0]["content"]).contains("<today>"), "the instruction says how to use it");
-        assert_eq!(contract_messages_on("x", "python", &[], "")[1], contract_messages("x", "python", &[])[1]);
+        assert_eq!(contract_messages_on("x", "python", &[], None)[1], contract_messages("x", "python", &[])[1]);
     }
 
     fn sum_contract() -> Value {
