@@ -37,6 +37,16 @@ Orbite is not an option. Its shader branch is not ported.
 - Rollback: `SetupBackdrop(rendering: false)` keeps only the static composition. Reverting the three Setup files brings back
   the previous screen. The window's API (`receive`, `apply`, `fail`, `reset`, `onRetry`) is unchanged.
 
+## Window without a visible title bar
+
+The grey title bar broke the design, so the window hides it (`WindowChrome.apply`: `.fullSizeContentView`,
+`titlebarAppearsTransparent`, `titleVisibility = .hidden`; the title stays set for the Window menu and VoiceOver).
+The sky fills the whole window. Text and controls are anchored to `safeAreaLayoutGuide`, so they start below the bar
+and never overlap the traffic lights. A `TitlebarDragArea` strip over the bar moves the window, and a double click
+follows the system setting (zoom or minimise). The work window uses the same chrome: the sidebar and the right column
+run to the top with their controls below the bar, and the chat page and the file preview start below it
+(`layoutWorkspace` in `WorkspaceViews.swift`). `WindowChromeCheck.swift` checks both windows.
+
 ## Download data
 
 The data comes from the stdout of `earendel-setup prepare-models` (embedded engine, commit 076f2a52), as `EARENDEL_MODEL {json}`

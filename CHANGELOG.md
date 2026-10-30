@@ -4,6 +4,9 @@
 
 ### First-start screen (design EAR-131-UX01)
 
+- The window has no visible title bar. The sky runs to the top edge behind the traffic lights, which stay visible and
+  usable, and the top area drags the window. Text and controls start below the bar. The work window does the same: the
+  sidebar and the right column run to the top, and the chat page and the file preview start below the bar.
 - The setup window follows the design approved on 2026-10-16. It keeps the Earendel identity and shows five steps: Questo Mac,
   Motore AI, Modelli, La tua chat and Ricerca web. The sky behind it is Nebulosa by default, with Polvere stellare as the
   other choice. The sky is the prototype's shader ported to Metal and compiled at runtime. Switching skies crossfades

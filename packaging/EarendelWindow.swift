@@ -343,6 +343,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         UNUserNotificationCenter.current().delegate = arcActivity
         window.appearance = windowAppearance(prefs.appearance)
         window.title = "Earendel"
+        WindowChrome.apply(window)
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 760, height: 650)
         window.setFrameAutosaveName("EarendelChat")
@@ -638,31 +639,10 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         view.navigationDelegate = self
         view.uiDelegate = self
         view.allowsBackForwardNavigationGestures = false
-        // Sessions | chat | right column, over the status bar (design §3.1).
-        [sidebar, view, rightColumn, statusBar].forEach(root.addSubview)
-        let atEdge = view.trailingAnchor.constraint(equalTo: rightColumn.leadingAnchor)
-        let sidebarWidth = sidebar.widthAnchor.constraint(equalToConstant: 0)
-        let rightWidth = rightColumn.widthAnchor.constraint(equalToConstant: 0)
-        NSLayoutConstraint.activate([
-            sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            sidebar.topAnchor.constraint(equalTo: root.topAnchor),
-            sidebar.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
-            sidebarWidth,
-            view.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
-            view.topAnchor.constraint(equalTo: root.topAnchor),
-            view.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
-            atEdge,
-            rightColumn.topAnchor.constraint(equalTo: root.topAnchor),
-            rightColumn.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
-            rightColumn.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            rightWidth,
-            statusBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            statusBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            statusBar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-        ])
-        chatAtEdge = atEdge
-        self.sidebarWidth = sidebarWidth
-        self.rightWidth = rightWidth
+        let layout = layoutWorkspace(root: root, sidebar: sidebar, chat: view, right: rightColumn, status: statusBar)
+        chatAtEdge = layout.chatAtEdge
+        self.sidebarWidth = layout.sidebarWidth
+        self.rightWidth = layout.rightWidth
         window.contentView = root
         webView = view
         startWorkspace(view)
@@ -742,7 +722,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         let beside = webView?.trailingAnchor.constraint(equalTo: panel.leadingAnchor)
         chatBesideFile = beside
         NSLayoutConstraint.activate([
-            panel.topAnchor.constraint(equalTo: root.topAnchor),
+            panel.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
             panel.bottomAnchor.constraint(equalTo: statusBar.topAnchor),
             panel.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             panel.widthAnchor.constraint(equalToConstant: 440),

@@ -34,6 +34,7 @@ final class SetupView: NSView {
     let pause = NSButton(title: "Pausa sfondo", target: nil, action: nil)
     let reduce = NSButton(checkboxWithTitle: "Movimento ridotto", target: nil, action: nil)
     let motionStatus = NSTextField(labelWithString: "")
+    private(set) var dragArea: TitlebarDragArea!
     private var lines: [String] = []
     private var reportURL: URL?
     private var failed = false
@@ -161,18 +162,20 @@ final class SetupView: NSView {
         }
         let width = content.widthAnchor.constraint(equalTo: widthAnchor, constant: -96)
         width.priority = .defaultHigh
-        let top = content.topAnchor.constraint(equalTo: topAnchor, constant: 72)
+        let top = content.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 72)
         top.priority = .defaultHigh
         NSLayoutConstraint.activate([
             backdrop.leadingAnchor.constraint(equalTo: leadingAnchor), backdrop.trailingAnchor.constraint(equalTo: trailingAnchor),
             backdrop.topAnchor.constraint(equalTo: topAnchor), backdrop.bottomAnchor.constraint(equalTo: bottomAnchor),
-            art.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -35), art.topAnchor.constraint(equalTo: topAnchor, constant: 30),
+            art.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -35), art.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 30),
             renderer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -28), renderer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
             content.centerXAnchor.constraint(equalTo: centerXAnchor), width,
             content.widthAnchor.constraint(lessThanOrEqualToConstant: 1140),
-            top, content.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: 40),
+            top, content.topAnchor.constraint(greaterThanOrEqualTo: safeAreaLayoutGuide.topAnchor, constant: 40),
             content.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -35),
         ])
+        // The sky runs under the transparent title bar; text starts below it (WindowChrome).
+        dragArea = WindowChrome.addDragArea(to: self)
 
         backdrop.onMotionChange = { [weak self] _ in self?.renderMotion() }
         skyChoice.selectedSegment = SetupSky.allCases.firstIndex(of: backdrop.sky) ?? 0

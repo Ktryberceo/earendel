@@ -344,7 +344,7 @@ final class SessionsSidebarView: NSView, NSSearchFieldDelegate {
             background.bottomAnchor.constraint(equalTo: bottomAnchor),
             background.leadingAnchor.constraint(equalTo: leadingAnchor),
             background.trailingAnchor.constraint(equalTo: trailingAnchor),
-            new.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            new.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 12),
             new.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             keys.centerYAnchor.constraint(equalTo: new.centerYAnchor),
             keys.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
@@ -487,7 +487,7 @@ final class RightColumnView: NSView {
             edge.bottomAnchor.constraint(equalTo: bottomAnchor),
             edge.leadingAnchor.constraint(equalTo: leadingAnchor),
             edge.widthAnchor.constraint(equalToConstant: 1),
-            tabs.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+            tabs.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 10),
             tabs.centerXAnchor.constraint(equalTo: centerXAnchor),
             body.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
             body.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
@@ -512,4 +512,40 @@ final class RightColumnView: NSView {
             ? "Qui vedrai i file del progetto di questa conversazione."
             : "Nessuna modifica nell’ultimo lavoro.\nQuando Arc cambia dei file, qui vedrai cosa è cambiato, riga per riga."
     }
+}
+
+/// The work window's columns: sessions | chat | right column, over the status bar (design §3.1).
+/// The window has no visible title bar (WindowChrome): the sidebar and the right column run to the
+/// top edge and keep their controls below the title bar; the chat page starts below it, so the
+/// web content never sits under the traffic lights.
+struct WorkspaceLayout {
+    let chatAtEdge: NSLayoutConstraint
+    let sidebarWidth: NSLayoutConstraint
+    let rightWidth: NSLayoutConstraint
+}
+
+func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView, status: NSView) -> WorkspaceLayout {
+    [sidebar, chat, right, status].forEach(root.addSubview)
+    let layout = WorkspaceLayout(chatAtEdge: chat.trailingAnchor.constraint(equalTo: right.leadingAnchor),
+                                 sidebarWidth: sidebar.widthAnchor.constraint(equalToConstant: 0),
+                                 rightWidth: right.widthAnchor.constraint(equalToConstant: 0))
+    NSLayoutConstraint.activate([
+        sidebar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+        sidebar.topAnchor.constraint(equalTo: root.topAnchor),
+        sidebar.bottomAnchor.constraint(equalTo: status.topAnchor),
+        layout.sidebarWidth,
+        chat.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+        chat.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+        chat.bottomAnchor.constraint(equalTo: status.topAnchor),
+        layout.chatAtEdge,
+        right.topAnchor.constraint(equalTo: root.topAnchor),
+        right.bottomAnchor.constraint(equalTo: status.topAnchor),
+        right.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+        layout.rightWidth,
+        status.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+        status.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+        status.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+    ])
+    WindowChrome.addDragArea(to: root)
+    return layout
 }

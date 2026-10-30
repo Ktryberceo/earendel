@@ -2,7 +2,7 @@
 (packaging/SetupCheck.swift) and the AppKit screen (packaging/SetupViewCheck.swift: default sky and
 its memory, pause, reduced motion, keyboard and VoiceOver, a background switch that leaves progress
 and errors alone) run; the app build includes them; mac-setup.sh reports the web search step from
-the host's answer to an empty query. No app launch, no model, no network, nothing drawn."""
+the host's answer to an empty query; the window has no visible title bar (WindowChromeCheck.swift). No app launch, no model, no network, nothing drawn."""
 import json
 import os
 import re
@@ -32,9 +32,25 @@ class SetupScreenSwift(unittest.TestCase):
 
     def test_the_screen_checks_pass(self):
         sources = [str(PACKAGING / name) for name in
-                   ('SetupModel.swift', 'SetupBackdrop.swift', 'SetupView.swift', 'SetupViewCheck.swift')]
+                   ('WindowChrome.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupView.swift', 'SetupViewCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'setup-view-check'
+            built = subprocess.run(['swiftc', '-parse-as-library', *TARGET, '-o', str(binary), *sources,
+                                    '-framework', 'Cocoa', '-framework', 'Metal', '-framework', 'MetalKit'],
+                                   capture_output=True, text=True, timeout=600)
+            self.assertEqual(built.returncode, 0, built.stderr[-4000:])
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout.strip(), 'PASS')
+
+    def test_the_window_has_no_visible_title_bar(self):
+        # Setup and work window: content under the traffic lights, text and controls below the bar,
+        # the bar area drags the window (packaging/WindowChromeCheck.swift).
+        sources = [str(PACKAGING / name) for name in
+                   ('WindowChrome.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupView.swift',
+                    'Workspace.swift', 'WorkspaceViews.swift', 'WindowChromeCheck.swift')]
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'window-chrome-check'
             built = subprocess.run(['swiftc', '-parse-as-library', *TARGET, '-o', str(binary), *sources,
                                     '-framework', 'Cocoa', '-framework', 'Metal', '-framework', 'MetalKit'],
                                    capture_output=True, text=True, timeout=600)
@@ -46,7 +62,8 @@ class SetupScreenSwift(unittest.TestCase):
     def test_the_preview_compiles(self):
         result = subprocess.run(['swiftc', '-typecheck', '-parse-as-library', *TARGET,
                                  *(str(PACKAGING / name) for name in
-                                   ('SetupModel.swift', 'SetupBackdrop.swift', 'SetupView.swift', 'SetupPreview.swift'))],
+                                   ('WindowChrome.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupView.swift',
+                                    'SetupPreview.swift'))],
                                 capture_output=True, text=True, timeout=300)
         self.assertEqual(result.returncode, 0, result.stderr[-4000:])
 
@@ -58,6 +75,14 @@ class SetupScreenWiring(unittest.TestCase):
         order = [sources.index(f'packaging/{name}.swift') for name in ('SetupModel', 'SetupBackdrop', 'SetupView')]
         self.assertEqual(order, sorted(order))
         self.assertIn('-framework Metal -framework MetalKit', script)
+        self.assertIn('packaging/WindowChrome.swift', sources)
+        self.assertNotIn('packaging/WindowChromeCheck.swift', sources)  # its own @main
+
+    def test_the_app_window_uses_the_chrome_and_the_workspace_layout(self):
+        window = (ROOT / 'packaging/EarendelWindow.swift').read_text()
+        self.assertIn('WindowChrome.apply(window)', window)
+        self.assertIn('layoutWorkspace(root: root,', window)
+        self.assertIn('panel.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor)', window)
 
     def test_the_screen_names_neither_docker_nor_ollama(self):
         text = ''.join((PACKAGING / name).read_text() for name in ('SetupView.swift', 'SetupModel.swift', 'SetupBackdrop.swift'))
