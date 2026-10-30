@@ -744,16 +744,20 @@ impl Service {
     }
 }
 
-/// Text a person reads to decide: control, format and bidirectional characters (which can hide or
-/// reorder what is shown) appear as `\u{…}`; everything else as written.
+/// Text a person reads to decide. An allowlist: printable ASCII, letters and digits of any script,
+/// and the printable Latin-1 signs appear as written; everything else (controls, format and
+/// bidirectional characters, combining marks, variation selectors, tags, private and unassigned
+/// code points, the Hangul fillers that look like letters but draw nothing) appears as `\u{…}`.
 pub fn visible(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            let hidden = c.is_control()
-                || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}' | '\u{00ad}' | '\u{061c}');
-            if hidden { format!("\\u{{{:04x}}}", c as u32) } else { c.to_string() }
-        })
-        .collect()
+    text.chars().map(|c| if shown_as_written(c) { c.to_string() } else { format!("\\u{{{:04x}}}", c as u32) }).collect()
+}
+
+fn shown_as_written(c: char) -> bool {
+    // Letters that draw nothing (Hangul fillers) are never trusted.
+    if matches!(c, '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}') {
+        return false;
+    }
+    matches!(c, ' '..='~') || (matches!(c, '\u{a1}'..='\u{ff}') && c != '\u{ad}') || c.is_alphanumeric()
 }
 
 /// The identity of a call's arguments (their JSON text, keys in the order given).

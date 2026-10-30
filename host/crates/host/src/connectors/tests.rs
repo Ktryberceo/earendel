@@ -332,6 +332,11 @@ fn a_write_is_shown_whole_with_hidden_characters_visible_or_not_offered() {
     let shown = service.listing()["pending"][0]["arguments"].as_str().unwrap().to_string();
     assert!(shown.contains("\\u{202e}") && shown.contains("\\u{200b}") && !shown.contains('\u{202e}'), "{shown}");
     assert_eq!(visible("a\nb"), "a\\u{000a}b");
+    assert_eq!(visible("Caffè «già» 3€"), "Caffè «già» 3\\u{20ac}", "letters and Latin-1 signs as written");
+    assert_eq!(visible("e\u{301}"), "e\\u{0301}", "a combining mark is shown, never merged");
+    for hidden in ['\u{e0041}', '\u{fe0f}', '\u{3164}', '\u{180e}', '\u{34f}', '\u{e000}', '\u{2028}', '\u{2029}', '\u{61c}'] {
+        assert!(visible(&hidden.to_string()).starts_with("\\u{"), "{:x}", hidden as u32);
+    }
 }
 
 #[test]
