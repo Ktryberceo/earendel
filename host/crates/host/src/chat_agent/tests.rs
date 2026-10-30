@@ -321,3 +321,26 @@ fn a_follow_up_in_a_chat_without_a_project_routes_without_thinking() {
     // The payload follows it.
     assert_eq!(payload(&json!([]), &light, false, &json!(false)).unwrap()["think"], json!(false));
 }
+
+/// Live final7 (2026-10-30, router capture): for scontrini-ottobre.csv (241 bytes, note "la risposta
+/// in chat legge il testo completo" present) Light chose run_command with a blind
+/// csv.DictReader + float() and `inputs` re-creating in/scontrini-ottobre.csv from the three preview
+/// lines. Inputs named after an attachment are never written (run_turn keeps the person's file), but
+/// they turned the rescue off: the command ran and failed with exit 1.
+#[test]
+fn inputs_that_copy_an_attachment_do_not_keep_a_reading_command() {
+    let csv = "data;negozio;categoria;importo\n03/10/2026;Esselunga;spesa;87,45\n07/10/2026;Farmacia Centrale;salute;23,90\n";
+    let body = json!({"files": [{"type": "file", "id": "f1", "name": "scontrini-ottobre.csv"}],
+                      "messages": [{"role": "user", "content": "fammi i conti di questi scontrini"}],
+                      TEXT_KEY: {"f1": {"name": "scontrini-ottobre.csv", "text": csv}}});
+    let captured = json!({"route": "command", "command": "python3 -c \"\nimport csv\n\ntotal = 0\nwith open('in/scontrini-ottobre.csv', 'r') as f:\n    reader = csv.DictReader(f)\n    for row in reader:\n        total += float(row['importo'])\nprint(total)\n\"",
+                          "inputs": [{"name": "scontrini-ottobre.csv", "text": "data;negozio;categoria;importo\n03/10/2026;Esselunga;spesa;87,45\n07/10/2026;Farmacia Centrale;salute;23,90"}]});
+    let mut action = captured.as_object().unwrap().clone();
+    read_small_text_in_chat(&mut action, &body);
+    assert_eq!((action["route"].clone(), action["rescued"].clone()), (json!("chat"), json!("small_text")), "{action:?}");
+    // Data the person typed, written as a new file, still keeps the command.
+    let mut typed = captured.as_object().unwrap().clone();
+    typed.insert("inputs".into(), json!([{"name": "numeri.txt", "text": "1\n2"}]));
+    read_small_text_in_chat(&mut typed, &body);
+    assert_eq!(typed["route"], json!("command"));
+}

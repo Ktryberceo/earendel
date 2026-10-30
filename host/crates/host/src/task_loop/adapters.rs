@@ -166,7 +166,26 @@ impl cc::TaskLoop for CommandLoop {
             lp.host.active_pop_if(&message_id, &turn.0);
         });
         Ok(())
+    }    fn answer_from_files(&self, question: &str, body: &Value, files: &[(String, String)]) -> Result<Option<String>, ChatError> {
+        use crate::resident_model::io::{self as rio, HttpRequest, Overrides};
+        let model = crate::chat_agent::chat_model(body).to_string();
+        let request = cc::answer_request(&model, question, files, &earendel_job::developer_tools::today_line());
+        let url = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+        let http = HttpRequest {
+            url: format!("{url}/api/chat"),
+            method: Some("POST".into()),
+            data: Some(request.to_string().into_bytes()),
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            timeout: Some(180.0),
+            as_request: true,
+            read_limit: None,
+        };
+        // A failure here leaves the factual reply about the command: never a second error.
+        let Ok(bytes) = rio::urlopen(&Overrides::none(), &http) else { return Ok(None) };
+        let answer = serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| v["message"]["content"].as_str().map(str::to_string));
+        Ok(answer)
     }
+
 }
 
 /// `chat_commands.dispatch` / `chat_commands.stop` on the native loop.
