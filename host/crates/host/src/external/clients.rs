@@ -18,31 +18,52 @@ pub const FILE_NAME: &str = "external-clients.json";
 pub const MAX_PENDING: usize = 20;
 pub const MAX_NAME: usize = 60;
 
-/// Routes a client token may reach (prefixes), and the methods allowed on each.
-pub const ALLOWED: [(&str, &[&str]); 9] = [
-    ("/api/chat/completions", &["POST"]),
-    ("/api/v1/chats/", &["GET", "POST"]),
-    ("/api/v1/files/", &["GET", "POST"]),
-    ("/earendel/sessions", &["GET"]),
-    ("/earendel/artifacts", &["GET"]),
-    ("/earendel/routines", &["GET"]),
-    ("/earendel/routines/run", &["POST"]),
-    ("/earendel/agents", &["GET", "POST"]),
-    ("/api/tasks/chat/", &["POST"]),
+/// The requests a client token may make: exactly the calls of `mcp_tools`, as (method, pattern),
+/// where `{id}` is one path segment of letters, digits, `-` or `_`.
+pub const ALLOWED: [(&str, &str); 13] = [
+    ("POST", "/api/chat/completions"),
+    ("POST", "/api/v1/chats/new"),
+    ("GET", "/api/v1/chats/{id}"),
+    ("POST", "/api/v1/chats/{id}"),
+    ("POST", "/api/v1/files/"),
+    ("GET", "/earendel/sessions"),
+    ("GET", "/earendel/sessions/{id}/stack"),
+    ("GET", "/earendel/artifacts"),
+    ("GET", "/earendel/artifacts/{id}/content"),
+    ("GET", "/earendel/routines"),
+    ("POST", "/earendel/routines/run"),
+    ("GET", "/earendel/agents"),
+    ("POST", "/earendel/agents/{id}/stop"),
 ];
+/// Stopping a chat's job (`/api/tasks/chat/{id}/stop`), kept apart for the count above.
+const STOP_CHAT: (&str, &str) = ("POST", "/api/tasks/chat/{id}/stop");
+
+fn segment_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn matches(pattern: &str, route: &str) -> bool {
+    let (p, r): (Vec<&str>, Vec<&str>) = (pattern.split('/').collect(), route.split('/').collect());
+    p.len() == r.len() && p.iter().zip(&r).all(|(a, b)| if *a == "{id}" { segment_ok(b) } else { a == b })
+}
 
 /// Whether a client token may make this request.
 pub fn allowed(method: &str, route: &str) -> bool {
-    ALLOWED.iter().any(|(prefix, methods)| {
-        let matches = if prefix.ends_with('/') { route.starts_with(prefix) } else { route == *prefix || route.starts_with(&format!("{prefix}/")) };
-        matches && methods.contains(&method)
-    })
+    ALLOWED.iter().chain(std::iter::once(&STOP_CHAT)).any(|(m, pattern)| *m == method && matches(pattern, route))
+}
+
+/// The short code shown in the app's prompt and by the client that asked (`mcp pair`), so the
+/// person can tell their own request from another one with the same name.
+pub fn pairing_code(token: &str) -> String {
+    sha256(token)[..6].to_ascii_uppercase()
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Client {
     pub id: String,
     pub name: String,
+    /// [`pairing_code`] of its token.
+    pub code: String,
     pub kind: String,
     pub created: f64,
     pub approved: Option<f64>,
@@ -54,7 +75,7 @@ pub struct Client {
 
 impl Client {
     fn to_json(&self, with_hash: bool) -> Value {
-        let mut v = json!({"id": self.id, "name": self.name, "kind": self.kind, "created": self.created,
+        let mut v = json!({"id": self.id, "name": self.name, "code": self.code, "kind": self.kind, "created": self.created,
                            "approved": self.approved, "user": self.user, "last_used": self.last_used});
         if with_hash {
             v["token_sha256"] = json!(self.token_sha256);
@@ -66,6 +87,7 @@ impl Client {
         Some(Client {
             id: v.get("id")?.as_str()?.to_string(),
             name: v.get("name")?.as_str()?.to_string(),
+            code: v.get("code").and_then(Value::as_str).unwrap_or("").to_string(),
             kind: v.get("kind").and_then(Value::as_str).unwrap_or("mcp").to_string(),
             created: v.get("created").and_then(Value::as_f64).unwrap_or(0.0),
             approved: v.get("approved").and_then(Value::as_f64),
@@ -154,7 +176,7 @@ impl Registry {
             let oldest = pending[0];
             clients.remove(oldest);
         }
-        clients.push(Client { id: id.clone(), name, kind: kind.into(), created: now, approved: None, user: None, last_used: None, token_sha256: sha256(&token) });
+        clients.push(Client { id: id.clone(), name, code: pairing_code(&token), kind: kind.into(), created: now, approved: None, user: None, last_used: None, token_sha256: sha256(&token) });
         self.save(&clients);
         Some((id, token))
     }
@@ -221,7 +243,17 @@ impl Registry {
     /// What the app shows: pending requests (to everyone signed in) and this account's clients.
     pub fn list(&self, user: &str) -> Value {
         let clients = lock(&self.clients);
-        let rows: Vec<Value> = clients.iter().filter(|c| c.user.as_deref().is_none_or(|u| u == user)).map(|c| c.to_json(false)).collect();
+        let rows: Vec<Value> = clients
+            .iter()
+            .filter(|c| c.user.as_deref().is_none_or(|u| u == user))
+            .map(|c| {
+                let mut row = c.to_json(false);
+                // A pending request named like a client already approved: the prompt warns.
+                let twin = c.approved.is_none() && clients.iter().any(|o| o.approved.is_some() && o.name.eq_ignore_ascii_case(&c.name));
+                row["same_name_approved"] = json!(twin);
+                row
+            })
+            .collect();
         json!({"clients": rows})
     }
 }
@@ -233,7 +265,7 @@ pub fn answer(reg: &Registry, method: &str, route: &str, body: &[u8], app: Optio
     let field = |k: &str| body.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     match (method, route) {
         ("POST", "/earendel/clients/request") => match reg.request(&field("name"), &field("kind"), now) {
-            Some((id, token)) => (201, json!({"client_id": id, "token": token, "state": "pending",
+            Some((id, token)) => (201, json!({"client_id": id, "code": pairing_code(&token), "token": token, "state": "pending",
                                               "approve": "Apri Earendel e approva questo collegamento in Impostazioni › App collegate."})),
             None => (400, json!({"reason": "name_required"})),
         },
@@ -336,7 +368,8 @@ mod tests {
             other => panic!("{other:?}"),
         }
         // Not every route: capabilities, verification and project controls stay app-only.
-        for (m, r) in [("POST", "/earendel/capabilities/web_search"), ("POST", "/earendel/verification/start"), ("POST", "/earendel/projects/import"), ("POST", "/earendel/routines/delete")] {
+        for (m, r) in [("POST", "/earendel/capabilities/web_search"), ("POST", "/earendel/verification/start"), ("POST", "/earendel/projects/import"), ("POST", "/earendel/routines/delete"),
+                       ("DELETE", "/api/v1/chats/c1"), ("POST", "/api/v1/chats/c1/share"), ("GET", "/api/v1/files/f1/content"), ("GET", "/api/v1/chats/../auths")] {
             assert!(matches!(gate(&reg, &token, m, r, &headers, 4.0), Gate::Refuse(403, _)), "{m} {r}");
         }
         // After a host restart the approval stays, the login must be bound again.
@@ -386,5 +419,8 @@ mod tests {
         assert_eq!(lock(&reg.clients).len(), MAX_PENDING);
         assert!(allowed("POST", "/earendel/routines/run") && !allowed("POST", "/earendel/routines/create"));
         assert!(allowed("POST", "/api/tasks/chat/c1/stop") && !allowed("GET", "/earendel/clients"));
+        assert!(allowed("GET", "/api/v1/chats/c-1") && !allowed("GET", "/api/v1/chats/") && !allowed("GET", "/api/v1/chats/a/b"));
+        assert!(allowed("POST", "/api/v1/files/") && !allowed("POST", "/api/v1/files/f1/process"));
+        assert_eq!(pairing_code("erc_x").len(), 6);
     }
 }

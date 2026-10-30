@@ -165,16 +165,26 @@ fn mime_of(name: &str) -> &'static str {
 }
 
 /// A local file a caller may hand to Arc: absolute, a regular file (not a link), at most 20 MB,
-/// and outside hidden folders (`~/.ssh`, `~/.gnupg`, …) and the Keychains.
+/// inside the person's home folder once every link is resolved, and outside `~/Library` and any
+/// hidden folder (`~/.ssh`, `~/.gnupg`, …).
 pub fn readable_document(path: &str) -> Result<(String, Vec<u8>), String> {
+    readable_document_in(path, &crate::resident_model::io::home())
+}
+
+pub fn readable_document_in(path: &str, home: &Path) -> Result<(String, Vec<u8>), String> {
     let p = Path::new(path);
     if !p.is_absolute() {
         return Err("path must be absolute".into());
     }
-    if p.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.')) || path.contains("/Library/Keychains") {
+    let meta = std::fs::symlink_metadata(p).map_err(|_| "file not found".to_string())?;
+    let real = std::fs::canonicalize(p).map_err(|_| "file not found".to_string())?;
+    let home = std::fs::canonicalize(home).map_err(|_| "home folder not found".to_string())?;
+    let Ok(inside) = real.strip_prefix(&home) else { return Err("only documents in your home folder".into()) };
+    let protected = inside.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+        || inside.components().next().is_some_and(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case("library"));
+    if protected {
         return Err("path is in a hidden or protected folder".into());
     }
-    let meta = std::fs::symlink_metadata(p).map_err(|_| "file not found".to_string())?;
     if !meta.file_type().is_file() {
         return Err("path must be a regular file".into());
     }
@@ -578,10 +588,17 @@ mod tests {
         std::fs::write(dir.join("a.txt"), "testo").unwrap();
         std::fs::write(dir.join(".ssh/id"), "secret").unwrap();
         std::os::unix::fs::symlink(dir.join("a.txt"), dir.join("link.txt")).unwrap();
-        assert_eq!(readable_document(&dir.join("a.txt").to_string_lossy()).unwrap().0, "a.txt");
-        assert!(readable_document(&dir.join(".ssh/id").to_string_lossy()).is_err());
-        assert!(readable_document(&dir.join("link.txt").to_string_lossy()).is_err());
-        assert!(readable_document(&dir.to_string_lossy()).is_err());
+        std::fs::create_dir_all(dir.join("Library/Keychains")).unwrap();
+        std::fs::write(dir.join("Library/Keychains/k"), "secret").unwrap();
+        std::os::unix::fs::symlink(dir.join(".ssh"), dir.join("plain")).unwrap();
+        let read = |p: &str| readable_document_in(&dir.join(p).to_string_lossy(), &dir);
+        assert_eq!(read("a.txt").unwrap().0, "a.txt");
+        assert!(read(".ssh/id").is_err());
+        assert!(read("link.txt").is_err(), "a link");
+        assert!(read("plain/id").is_err(), "a hidden folder reached through a link");
+        assert!(read("LIBRARY/Keychains/k").is_err() && read("Library/Keychains/k").is_err());
+        assert!(readable_document_in(&dir.to_string_lossy(), &dir).is_err(), "a folder");
+        assert!(readable_document_in("/etc/hosts", &dir).is_err(), "outside the home folder");
         assert!(readable_document("a.txt").is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }

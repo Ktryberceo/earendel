@@ -12,9 +12,11 @@ enum ConnectedAppsCheck {
 
     static func main() {
         let json = { (text: String) in Data(text.utf8) }
-        let listed = json(#"{"clients": [{"id": "a1", "name": "Cursor", "kind": "mcp", "approved": null}, {"id": "b2", "name": "Zed", "kind": "acp"}, {"id": "c3", "name": "Old", "approved": 1793000000.5}]}"#)
+        let listed = json(#"{"clients": [{"id": "a1", "name": "Cursor", "kind": "mcp", "approved": null, "code": "A1B2C3", "same_name_approved": true}, {"id": "b2", "name": "Zed", "kind": "acp"}, {"id": "c3", "name": "Old", "approved": 1793000000.5}]}"#)
         let waiting = pendingClients(listed, answered: [])
-        expect(waiting == [PendingClient(id: "a1", name: "Cursor", kind: "mcp"), PendingClient(id: "b2", name: "Zed", kind: "acp")], "pending only, in order")
+        expect(waiting == [PendingClient(id: "a1", name: "Cursor", kind: "mcp", code: "A1B2C3", sameNameApproved: true), PendingClient(id: "b2", name: "Zed", kind: "acp")], "pending only, in order")
+        let warned = clientPrompt(waiting![0]).detail
+        expect(warned.contains("A1B2C3") && warned.contains("già collegata"), "code and same-name warning shown")
         expect(pendingClients(listed, answered: ["a1"]) == [PendingClient(id: "b2", name: "Zed", kind: "acp")], "an answered client is not asked again")
         expect(pendingClients(json(#"{"reason": "authentication_required"}"#), answered: []) == nil, "no list")
         expect(pendingClients(nil, answered: []) == nil, "no reply")

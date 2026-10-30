@@ -177,8 +177,11 @@ pub fn pair(args: &[String]) -> i32 {
         }
     };
     let api = HostApi { addr, token: String::new() };
-    let token = match api.send("POST", "/earendel/clients/request", Body::Json(json!({"name": name, "kind": "mcp"})), Duration::from_secs(10)) {
-        Ok(r) => r.json().get("token").and_then(Value::as_str).map(str::to_string),
+    let (token, code) = match api.send("POST", "/earendel/clients/request", Body::Json(json!({"name": name, "kind": "mcp"})), Duration::from_secs(10)) {
+        Ok(r) => {
+            let v = r.json();
+            (v.get("token").and_then(Value::as_str).map(str::to_string), v.get("code").and_then(Value::as_str).unwrap_or("").to_string())
+        }
         Err(e) => {
             eprintln!("{e}");
             return 1;
@@ -189,7 +192,7 @@ pub fn pair(args: &[String]) -> i32 {
         return 1;
     };
     println!("{token}");
-    eprintln!("Approva \"{name}\" in Earendel › Impostazioni › App collegate; attendo…");
+    eprintln!("Approva \"{name}\" in Earendel quando lo chiede, se il codice è {code}; attendo…");
     let approvals = HostApprovals { addr };
     for _ in 0..300 {
         if approvals.approved(&token).unwrap_or(false) {

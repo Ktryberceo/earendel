@@ -402,7 +402,8 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         // Approving or revoking is the native app's alone: no page, not even one of this Mac
         // (a project preview carries the chat's cookie), may do it.
         let from_page = origin.is_some() || !header(&headers, "sec-fetch-site").is_empty();
-        let managing = route == "/earendel/clients/approve" || route == "/earendel/clients/revoke";
+        // Pairing too: only a native client asks for a token, never a web page.
+        let managing = matches!(route.as_str(), "/earendel/clients/approve" | "/earendel/clients/revoke" | "/earendel/clients/request");
         let (code, value) = if !crate::external::mcp_http::origin_ok(origin) || (managing && from_page) {
             (403, json!({"reason": "origin"}))
         } else if route == "/earendel/clients/self" {
