@@ -60,6 +60,8 @@ pub const ARCHIVE_UNUSED_DAYS: i64 = 30;
 /// next to this module in the app, written by build-mac-app.sh
 pub const BENCH_SHINGLES: &str = "bench_shingles.json";
 
+pub mod sources;
+
 pub const WRITER_INSTRUCTION: &str = include_str!("developer_skill_learning/writer_instruction.txt");
 const WRITER_SCHEMA_JSON: &str = include_str!("developer_skill_learning/writer_schema.json");
 
@@ -1069,7 +1071,12 @@ fn write_one(ctx: &Ctx, host: &mut dyn Host, model: &Value, item: &Py, hand_writ
         }
     }
     let read = Py::Dict(read);
-    let messages = writer_messages(item.getitem("digest")?, &read, &index)?;
+    // A source the person named (`/learn`) has its own instruction; the rest is the same.
+    let messages = if sources::is_source(item)? {
+        sources::source_writer_messages(item.getitem("digest")?, &index)?
+    } else {
+        writer_messages(item.getitem("digest")?, &read, &index)?
+    };
     let draft = Py::from_value(&host.generate(model, messages).map_err(Failure::Raised)?)?;
     let request = Py::List(set_of(item.getitem("request_hashes")?)?);
     let mut bench = bench_from(ctx);
@@ -1170,7 +1177,7 @@ pub fn drain(ctx: &Ctx, host: &mut dyn Host, wait_s: f64, poll_s: f64, hand_writ
             record.insert("action".into(), json!(skill.action));
             let candidates = folder(ctx, "candidates")?;
             write(&candidates.join(format!("{}.md", skill.name)), &skill_text(&skill.description, &skill.body))?;
-            let meta = Py::Dict(vec![
+            let mut meta = vec![
                 (Py::s("created"), Py::Str(ctx.today.clone())),
                 (Py::s("action"), Py::Str(skill.action.clone())),
                 (Py::s("why"), Py::Str(skill.why.clone())),
@@ -1178,7 +1185,11 @@ pub fn drain(ctx: &Ctx, host: &mut dyn Host, wait_s: f64, poll_s: f64, hand_writ
                 (Py::s("job"), item.get("job", Py::None)?),
                 (Py::s("skills_read"), item.getitem("skills_read")?.clone()),
                 (Py::s("status"), Py::s("candidate")),
-            ]);
+            ];
+            if sources::is_source(&item)? {
+                meta.push((Py::s("source"), item.get("source", Py::None)?));
+            }
+            let meta = Py::Dict(meta);
             let candidates = folder(ctx, "candidates")?;
             write(&candidates.join(format!("{}.json", skill.name)), &crate::skill_usage::pyval::dumps(&meta, Some(1))?)?;
         }

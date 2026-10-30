@@ -1,0 +1,183 @@
+//! `/learn`, `/guide` and `/dimentica` in the chat (`earendel_job::skill_sources`), answered by
+//! the host in the chat's reply, never by a model. `/learn` reads the source the person names,
+//! queues it for the skill writer (`developer_skill_learning::sources`) and starts the same drain a
+//! verified job starts: the draft is written later, only while the person has nothing active.
+
+use super::http::reply_json;
+use super::recall::{declare_message, Declare};
+use super::services::Writer;
+use super::state::{turn_busy, Host, TraceRef};
+use super::view::{dumps, ids_of, is_dict, Headers};
+use super::{Fail, Res};
+use earendel_core::developer_skill_learning::{self as dsl, sources};
+use earendel_core::py::get;
+use earendel_job::skill_sources::{self as ss, Command};
+use serde_json::{json, Value};
+use std::path::Path;
+use std::sync::Arc;
+
+fn content_text(content: &Value) -> Option<String> {
+    match content {
+        Value::String(s) => Some(s.clone()),
+        Value::Array(parts) => {
+            let texts: Vec<&str> = parts.iter().filter(|p| get(p, "type").as_str() == Some("text")).filter_map(|p| get(p, "text").as_str()).collect();
+            Some(texts.join("\n"))
+        }
+        _ => None,
+    }
+}
+
+/// The person's message in a completion request: `user_message.content` (the native client),
+/// else the last user message.
+pub fn user_text(body: &Value) -> String {
+    let direct = get(body, "user_message");
+    if is_dict(direct) {
+        if let Some(text) = content_text(get(direct, "content")) {
+            return text;
+        }
+    }
+    let last = get(body, "messages").as_array().and_then(|m| m.iter().rev().find(|m| get(m, "role").as_str() == Some("user")).cloned());
+    last.and_then(|m| content_text(get(&m, "content"))).unwrap_or_default()
+}
+
+fn failed(reason: &str) -> String {
+    format!("Non ci sono riuscito: {reason}.")
+}
+
+/// The host's answer to `command`, and whether a source was queued.
+pub fn answer(ctx: &dsl::Ctx, home: &Path, command: Command, request: &str, model: &Value) -> (String, bool) {
+    match command {
+        Command::Learn(typed) if typed.trim().is_empty() => (ss::USAGE.to_string(), false),
+        Command::Learn(typed) => {
+            match dsl::enabled(ctx) {
+                Ok(true) => {}
+                Ok(false) => return (ss::OFF.to_string(), false),
+                Err(e) => return (failed(&e.msg), false),
+            }
+            let source = match ss::gather(&ss::expand(&typed, home), sources::SOURCE_DIGEST_CHARS) {
+                Ok(source) => source,
+                Err(refusal) => return (ss::refused(&refusal, &typed), false),
+            };
+            match sources::queue_source(ctx, &source.label, &source.digest, request, model) {
+                Ok(Some(_)) => (ss::queued(&source), true),
+                Ok(None) => (ss::OFF.to_string(), false),
+                Err(e) => (failed(&e.msg), false),
+            }
+        }
+        Command::List => match sources::learned(ctx) {
+            Ok(skills) => (ss::listing(&skills), false),
+            Err(e) => (failed(&e.msg), false),
+        },
+        Command::Forget(name) => match sources::forget(ctx, name.trim()) {
+            Ok(removed) => (ss::forgotten(&name, &removed), false),
+            Err(e) => (failed(&e.msg), false),
+        },
+    }
+}
+
+/// The drain a verified job starts (`learning_drain` in runtime_env.rs): idle-gated, under
+/// ADMISSION, cancelled by the next request's `yield_learning`.
+fn start_drain(host: &Arc<Host>) {
+    use crate::developer_runtime::learn::native;
+    use earendel_core::developer_skill_learning::{IDLE_POLL_S, IDLE_WAIT_S};
+    let watched = host.clone();
+    let idle = Box::new(move || watched.admission.try_lock().is_ok() && !watched.active_values().iter().any(|t| turn_busy(Some(t))));
+    let port = earendel_job::job_runner::Endpoint::parse(&crate::chat_agent::ollama_url()).map(|e| e.port).unwrap_or(11434);
+    let setup = native::Setup { scripts: host.scripts.clone(), port, idle, lease: Some(host.admission.clone()), wait_s: IDLE_WAIT_S, poll_s: IDLE_POLL_S };
+    let _ = native::start_drain(setup);
+}
+
+/// Answer the request when its message is one of the three commands; `false` otherwise.
+pub async fn handle(host: &Arc<Host>, writer: &Writer, headers: &Headers, raw: &[u8], trace: &TraceRef) -> Res<bool> {
+    let (message_id, chat_id, body) = ids_of(raw);
+    let Some(body) = body else { return Ok(false) };
+    let request = user_text(&body);
+    let Some(command) = ss::command(&request) else { return Ok(false) };
+    let ctx = dsl::Ctx::from_env(&host.scripts, &crate::developer_runtime::learn::native::today());
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    let model = get(&body, "model").clone();
+    // Reading a folder of PDFs takes seconds: off the request thread.
+    let (text, queued) = tokio::task::spawn_blocking(move || answer(&ctx, &home, command, &request, &model))
+        .await
+        .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+    let published = declare_message(host, &chat_id, &message_id, headers, &text, Declare::default()).await?;
+    if queued {
+        start_drain(host);
+    }
+    trace.finish(if published { "succeeded" } else { "failed" });
+    if !published {
+        // No saved reply to write into: the answer goes back as the request's error text.
+        let detail = String::from_utf8(dumps(&json!({"detail": text}))).unwrap_or_default();
+        writer.write(&reply_json(400, &detail)).await?;
+        return Ok(true);
+    }
+    let status = String::from_utf8(dumps(&json!({"status": true, "chat_id": chat_id, "task_ids": []}))).unwrap_or_default();
+    writer.write(&reply_json(200, &status)).await?;
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("learn-source-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn ctx(dir: &Path) -> dsl::Ctx {
+        let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts");
+        dsl::Ctx {
+            learned_dir: Some(dir.join("learned").to_string_lossy().into_owned()),
+            home: dir.join("home"),
+            usage_default: dir.join("usage.json"),
+            settings: None,
+            module_dir: scripts.clone(),
+            skills_dir: scripts.join("developer-skills"),
+            today: "2026-10-30".into(),
+            ..dsl::Ctx::default()
+        }
+    }
+
+    #[test]
+    fn the_message_is_read_from_the_native_client_or_the_last_user_turn() {
+        assert_eq!(user_text(&json!({"user_message": {"content": "/guide"}, "messages": [{"role": "user", "content": "x"}]})), "/guide");
+        let parts = json!({"messages": [{"role": "user", "content": "prima"}, {"role": "assistant", "content": "a"},
+            {"role": "user", "content": [{"type": "text", "text": "/learn ~/m"}, {"type": "image_url", "image_url": {}}]}]});
+        assert_eq!(user_text(&parts), "/learn ~/m");
+        assert_eq!(user_text(&json!({})), "");
+    }
+
+    #[test]
+    fn learn_queues_list_shows_and_forget_deletes() {
+        let dir = tmp("answer");
+        let c = ctx(&dir);
+        let home = dir.join("home");
+        std::fs::create_dir_all(home.join("Documenti/manuale")).unwrap();
+        std::fs::write(home.join("Documenti/manuale/registri.md"), "# Registri\nCTRL a 0x10 abilita il sensore.").unwrap();
+        let (text, queued) = answer(&c, &home, Command::Learn("~/Documenti/manuale".into()), "/learn ~/Documenti/manuale", &json!("medium"));
+        assert!(queued, "{text}");
+        assert!(text.starts_with("Ho letto 1 file da «manuale»."), "{text}");
+        assert!(dir.join("learned/pending/source-manuale.json").is_file());
+        let (text, queued) = answer(&c, &home, Command::Learn("~/Documenti/altro".into()), "/learn ~/Documenti/altro", &json!("medium"));
+        assert_eq!((text.as_str(), queued), ("Non trovo «~/Documenti/altro» su questo Mac.", false));
+        assert_eq!(answer(&c, &home, Command::Learn(" ".into()), "/learn", &json!("m")).0, ss::USAGE);
+        assert!(answer(&c, &home, Command::List, "/guide", &json!("m")).0.starts_with("Nessuna guida imparata."));
+        assert!(answer(&c, &home, Command::Forget("sensor-registers".into()), "/dimentica sensor-registers", &json!("m")).0.starts_with("Non c'è"));
+        let mut off = ctx(&dir);
+        off.switch = "0".into();
+        assert_eq!(answer(&off, &home, Command::Learn("~/Documenti/manuale".into()), "/learn ~/Documenti/manuale", &json!("m")), (ss::OFF.to_string(), false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_commands_are_answered_before_routing() {
+        // Nothing reaches a model, a route or a job for these three messages.
+        let source = include_str!("completion.rs");
+        let start = source.find("pub async fn complete_traced").unwrap();
+        let first = source[start..].lines().nth(1).unwrap().trim();
+        assert_eq!(first, "if super::learn_source::handle(host, writer, headers, &raw, trace).await? {");
+    }
+}

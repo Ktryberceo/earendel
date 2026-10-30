@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Arc learns from a source: in the chat, `/learn` followed by a folder or a file on the Mac (a manual,
+  a datasheet, notes) reads its text and PDF, Word, PowerPoint, Excel and notebook files. Once
+  Earendel is free, Arc drafts a skill from them. The draft is checked like the ones learned from
+  jobs: no paths, none of the request's words, no bench text. Arc uses it only after the existing
+  bench promotion. `/guide` lists the learned skills and `/dimentica NOME` deletes one. Capacità
+  shows the new row "Imparare da un manuale", which follows the skill-learning switch.
 - Earendel is Rust: the app no longer ships the frozen Python host (42 of its 54 .py files are gone)
   and `EARENDEL_HOST=python` selects nothing.
   - The setup runs through `earendel-setup setup-runner`. The resident model is

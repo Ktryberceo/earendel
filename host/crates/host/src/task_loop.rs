@@ -35,6 +35,7 @@ pub mod check;
 pub mod completion;
 pub mod handle;
 pub mod http;
+pub mod learn_source;
 pub mod pins;
 pub mod recall;
 pub mod runtime_env;
