@@ -94,6 +94,16 @@ enum RoutinesCheck {
         }
         expect(RoutineText.failure("invalid_routine_name").hasPrefix("Scrivi un nome"), "failure wording")
 
+        // The unseen run page stays on the local chat.
+        for allowed in ["http://127.0.0.1:47321/", "http://127.0.0.1:47321/c/abc-1?x=1", "about:blank"] {
+            expect(routineNavigationAllowed(URL(string: allowed)), "allowed \(allowed)")
+        }
+        for refused in ["https://127.0.0.1:47321/", "http://127.0.0.1:47322/", "http://localhost:47321/", "http://example.com/",
+                        "http://u:p@127.0.0.1:47321/", "file:///etc/passwd", "data:text/html,x"] {
+            expect(!routineNavigationAllowed(URL(string: refused)), "refused \(refused)")
+        }
+        expect(!routineNavigationAllowed(nil), "no URL refused")
+
         // AA in both appearances: text on the page and on a card, and on filled buttons.
         for name in [NSAppearance.Name.aqua, .darkAqua] {
             let appearance = NSAppearance(named: name)!

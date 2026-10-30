@@ -56,6 +56,10 @@ class RoutinesWiring(unittest.TestCase):
         self.assertIn('URLQueryItem(name: "q", value: text)', page)
         self.assertIn('addUserScript(startupScript(session: LocalSession(token: token', window)
         self.assertIn('view.alphaValue = 0', window)
+        # It carries the login: only the local chat, no downloads, no new windows.
+        self.assertIn('view.navigationDelegate = self', page)
+        self.assertIn('routineNavigationAllowed(action.request.url)', page)
+        self.assertIn('windowFeatures: WKWindowFeatures) -> WKWebView? { nil }', page)
 
 
 if __name__ == '__main__':

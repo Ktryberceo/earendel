@@ -866,7 +866,15 @@ final class RoutinesController {
 /// Claims a run the host has admitted and opens it as a new chat in a web view the person does
 /// not see (same sign-in, same page scripts as the window), so the chat on screen is untouched.
 /// The text names the project: the host takes the project path, with its checks and labels.
-final class RoutineRunner: NSObject {
+/// The unseen run page carries the login: it may only show the local chat, never another site,
+/// a download or a new window.
+func routineNavigationAllowed(_ url: URL?) -> Bool {
+    guard let url else { return false }
+    if url.absoluteString == "about:blank" { return true }
+    return url.scheme == "http" && url.host == "127.0.0.1" && url.port == 47321 && url.user == nil && url.password == nil
+}
+
+final class RoutineRunner: NSObject, WKNavigationDelegate, WKUIDelegate {
     let client = RoutinesClient()
     /// A web view like the window's (its user scripts), added hidden to the window.
     var makeWebView: (() -> WKWebView?)?
@@ -906,6 +914,8 @@ final class RoutineRunner: NSObject {
             return
         }
         parts.queryItems = [URLQueryItem(name: "q", value: text)]
+        view.navigationDelegate = self
+        view.uiDelegate = self
         self.token = token
         web = view
         opened = Date()
@@ -954,6 +964,26 @@ final class RoutineRunner: NSObject {
         token = nil
         opened = nil
     }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(!action.shouldPerformDownload && routineNavigationAllowed(action.request.url) ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        decisionHandler(response.canShowMIMEType && routineNavigationAllowed(response.response.url) ? .allow : .cancel)
+    }
+
+    /// No popups, no new windows: the run page never opens anything else.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping () -> Void) { completionHandler() }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping (Bool) -> Void) { completionHandler(false) }
 
     /// The page's own send button, after the prompt is in the box (the `q` parameter fills it).
     static let sendScript = """
