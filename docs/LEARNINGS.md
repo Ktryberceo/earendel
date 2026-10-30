@@ -625,6 +625,13 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-10-30 — A target is a requirement only when code can meet it.** Live test: "impara a capire
+  cosa lancerò fino a vincere nel 99%" was briefed as "puntando a un tasso di successo del 99%";
+  against a player who plays at random no strategy wins more than about a third of the time. The
+  brief now has `targets` (asked, feasible, why, measure); a target no code can guarantee is said in
+  "Ecco cosa preparo" and again with the result, with the criterion the checks use instead. The
+  rule is generic (chance, the person's choices, data the program does not control).
+
 - **2026-10-30 — The router misses were missing capabilities, not wording.** Router capture of
   owui-native's live test (`EARENDEL_ROUTER_CAPTURE`, 9 calls, a16b040e): row 43 ("se gli passo
   5, 6, 10 e 7 che cosa stampa?") had no action that could run the delivered program on data typed in

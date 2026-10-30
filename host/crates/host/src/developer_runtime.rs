@@ -700,6 +700,19 @@ pub fn with_summary(text: &str, summary: &Value) -> String {
     }
 }
 
+/// The brief's notes on targets no code can guarantee, before the download line.
+pub fn with_target_notes(text: &str, notes: &[String]) -> String {
+    if notes.is_empty() {
+        return text.to_string();
+    }
+    let tail = "\n\nSe vuoi una copia, usa Scarica.";
+    let block = notes.join("\n");
+    match text.strip_suffix(tail) {
+        Some(head) => format!("{head}\n\n{block}{tail}"),
+        None => format!("{text}\n\n{block}"),
+    }
+}
+
 /// How the brief tells the person to run each runtime's program (`brief_environment_*.txt`).
 pub fn entry_command(runtime: &str) -> Option<&'static str> {
     match runtime {

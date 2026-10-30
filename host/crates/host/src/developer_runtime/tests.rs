@@ -648,3 +648,11 @@ fn the_delivery_says_what_arc_changed() {
     assert_eq!(super::with_summary(text, &Value::Null), text);
     assert!(super::with_summary("Fatto.", &json!("x".repeat(700))).ends_with("…"));
 }
+
+#[test]
+fn the_delivery_repeats_a_target_no_code_can_guarantee() {
+    let text = "Progetto verificato.\n\nSe vuoi una copia, usa Scarica.";
+    let notes = vec!["Obiettivo «vincere nel 99%»: non si può garantire.".to_string()];
+    assert_eq!(super::with_target_notes(text, &notes), "Progetto verificato.\n\nObiettivo «vincere nel 99%»: non si può garantire.\n\nSe vuoi una copia, usa Scarica.");
+    assert_eq!(super::with_target_notes(text, &[]), text);
+}

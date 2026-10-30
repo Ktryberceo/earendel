@@ -42,6 +42,13 @@ from, without losing anything the user asked for.
   that says what the program must really do, and add an acceptance check that a simpler
   shortcut would fail. For a program that learns: it fits its parameters on part of the data,
   measures the error on data it did not see, and compares it with a naive guess.
+- targets: every numeric target the request sets for the result (a success or win rate, an
+  accuracy, a speed, a size, a percentage). feasible is false when no code can guarantee it, because
+  it depends on chance, on what the user does or on data the program does not control; then why
+  says so in one sentence, and measure gives the criterion the checks will use instead: the
+  conditions under which the target can hold and the value expected otherwise. feasible is true,
+  with why empty, when the code alone can meet it. Keep the user's words in requirements as well.
+  An empty list when the request sets no such target.
 - summary: two or three sentences for the person: what will be built, in plain words. It is shown
   after "Ecco cosa preparo:", so do not start with "I understood" or repeat it. The environment says
   which language each field is written in.

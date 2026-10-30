@@ -49,8 +49,15 @@ BRIEF_SCHEMA = {
                            'changes_result': {'type': 'boolean'},
                            'default': {'type': 'string', 'maxLength': 300}},
             'required': ['question', 'changes_result', 'default']}},
+        # A numeric target no code can guarantee (live test 2026-10-30: "vincere nel 99%" against a person).
+        'targets': {'type': 'array', 'maxItems': 4, 'items': {
+            'type': 'object',
+            'properties': {'asked': {'type': 'string', 'maxLength': 300}, 'feasible': {'type': 'boolean'},
+                           'why': {'type': 'string', 'maxLength': 300}, 'measure': {'type': 'string', 'maxLength': 300}},
+            'required': ['asked', 'feasible', 'why', 'measure']}},
     },
-    'required': ['goal', 'summary', 'requirements', 'interfaces', 'constraints', 'acceptance', 'open_questions'],
+    'required': ['goal', 'summary', 'requirements', 'interfaces', 'constraints', 'acceptance', 'open_questions',
+                 'targets'],
 }
 
 BRIEF_INSTRUCTION = '''<role>
@@ -97,6 +104,13 @@ from, without losing anything the user asked for.
   that says what the program must really do, and add an acceptance check that a simpler
   shortcut would fail. For a program that learns: it fits its parameters on part of the data,
   measures the error on data it did not see, and compares it with a naive guess.
+- targets: every numeric target the request sets for the result (a success or win rate, an
+  accuracy, a speed, a size, a percentage). feasible is false when no code can guarantee it, because
+  it depends on chance, on what the user does or on data the program does not control; then why
+  says so in one sentence, and measure gives the criterion the checks will use instead: the
+  conditions under which the target can hold and the value expected otherwise. feasible is true,
+  with why empty, when the code alone can meet it. Keep the user's words in requirements as well.
+  An empty list when the request sets no such target.
 - summary: two or three sentences for the person: what will be built, in plain words. It is shown
   after "Ecco cosa preparo:", so do not start with "I understood" or repeat it. The environment says
   which language each field is written in.
@@ -182,9 +196,29 @@ def validate(value):
         {'question': text(q.get('question'), 300), 'changes_result': q.get('changes_result') is True,
          'default': text(q.get('default'), 300) or ''}
         for q in questions[:5] if isinstance(q, dict) and text(q.get('question'), 300)]
+    targets = value.get('targets')
+    brief['targets'] = [
+        {'asked': text(t.get('asked'), 300), 'feasible': t.get('feasible') is True,
+         'why': text(t.get('why'), 300) or '', 'measure': text(t.get('measure'), 300) or ''}
+        for t in (targets if isinstance(targets, list) else [])[:4] if isinstance(t, dict) and text(t.get('asked'), 300)]
     if not brief['goal'] or not brief['requirements']:
         raise ValueError('invalid_brief')
     return brief
+
+
+def target_notes(brief):
+    """One line per target the code cannot guarantee: what was asked, why, and what is checked instead."""
+    notes = []
+    for target in brief.get('targets') or []:
+        if target.get('feasible'):
+            continue
+        line = f"Obiettivo «{target['asked']}»: non si può garantire."
+        if target.get('why'):
+            line += f" {target['why']}"
+        if target.get('measure'):
+            line += f" Lo verifico così: {target['measure']}"
+        notes.append(line)
+    return notes
 
 
 # Programs that do not exist in the environment of each runtime (the brief wrote `cargo run` in runs 1, 1b, 2).
@@ -377,6 +411,7 @@ def understood(brief, limit=10):
         lines += [f'{i}. {item}' for i, item in enumerate(brief['requirements'][:limit], 1)]
         if len(brief['requirements']) > limit:
             lines.append(f'… e altri {len(brief["requirements"]) - limit} requisiti.')
+    lines += target_notes(brief)
     assumed = [q for q in brief.get('open_questions', []) if not q.get('changes_result') and q.get('default')]
     if assumed:
         lines.append('Dove non l’hai detto, scelgo: ' + '; '.join(q['default'] for q in assumed) + '.')
@@ -395,7 +430,9 @@ def questions_text(brief):
 def render_for_model(brief):
     """The brief as the developer and the reviewer read it, after the original request."""
     # Each default says which question it answers (run 2: defaults appeared alone, in another language).
-    return json.dumps({key: brief[key] for key in ('goal', 'requirements', 'interfaces', 'constraints', 'acceptance')}
-                      | {'assumed_defaults': [f'{q["question"]} -> {q["default"]}' for q in brief.get('open_questions', [])
-                                              if q.get('default')]},
-                      ensure_ascii=False, indent=1)
+    shown = ({key: brief[key] for key in ('goal', 'requirements', 'interfaces', 'constraints', 'acceptance')}
+             | {'assumed_defaults': [f'{q["question"]} -> {q["default"]}' for q in brief.get('open_questions', [])
+                                     if q.get('default')]})
+    if brief.get('targets'):
+        shown['targets'] = brief['targets']
+    return json.dumps(shown, ensure_ascii=False, indent=1)

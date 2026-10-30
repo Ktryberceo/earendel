@@ -281,3 +281,22 @@ class QuestionsAreAboutWhatNotHow(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TargetTests(unittest.TestCase):
+    def test_a_target_no_code_can_guarantee_is_said_with_its_measure(self):
+        # Live test 2026-10-30: "vincere nel 99%" against a person was briefed as a plain goal.
+        raw = {'goal': 'un gioco che impara le mosse', 'summary': 'Un gioco da terminale.',
+               'requirements': ['vincere nel 99% delle partite'], 'interfaces': [], 'constraints': [], 'acceptance': [],
+               'open_questions': [],
+               'targets': [{'asked': 'vincere nel 99%', 'feasible': False,
+                            'why': 'contro mosse casuali nessun programma supera circa un terzo di vittorie.',
+                            'measure': "oltre l'80% contro chi ripete una sequenza, circa il 33% contro mosse casuali."},
+                           {'asked': 'rispondere in meno di un secondo', 'feasible': True, 'why': '', 'measure': ''}]}
+        brief = brief_mod.validate(raw)
+        line = brief_mod.understood(brief)
+        self.assertIn('Obiettivo «vincere nel 99%»: non si può garantire.', line)
+        self.assertIn("Lo verifico così: oltre l'80%", line)
+        self.assertNotIn('meno di un secondo', line)
+        self.assertIn('"targets"', brief_mod.render_for_model(brief))
+        self.assertIn('targets', brief_mod.BRIEF_SCHEMA['required'])
