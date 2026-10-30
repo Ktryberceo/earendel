@@ -508,11 +508,13 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
     if method == "GET" && route == "/earendel/jobs" {
         // The native app's notification: only jobs whose chat Open WebUI shows this caller. Its
         // poll also keeps the login of approved external clients bound after a host restart.
-        let user = caller(host, &auth_from(&headers)).await?;
-        if let Some(user) = &user {
-            crate::external::registry().refresh(user, auth_from(&headers));
+        // A valid login lists, as before; only a login with a known user id rebinds clients.
+        let ex = host.exchange("GET", "/api/v1/auths/", &auth_from(&headers), None, 3.0).await?;
+        let user = view::loads_bytes(&ex.payload).ok().and_then(|v| v.get("id").and_then(Value::as_str).map(str::to_string));
+        if let Some(user) = user.filter(|id| ex.status == 200 && !id.is_empty()) {
+            crate::external::registry().refresh(&user, auth_from(&headers));
         }
-        if user.is_none() {
+        if ex.status != 200 {
             writer.write(&reply_json(403, "{}")).await?;
         } else {
             let listed = visible_jobs(host, &auth_from(&headers)).await?;
