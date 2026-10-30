@@ -189,3 +189,26 @@ fn no_network_and_bad_checksums_say_so_clearly() {
     let err = pull(&missing, &store, &closed, &mut |_| {}).unwrap_err();
     assert!(err.contains("non raggiungibile") && err.contains("connessione a internet"), "{err}");
 }
+
+#[test]
+fn a_paused_download_keeps_its_partial_file_and_resumes_from_it() {
+    use std::sync::atomic::AtomicBool;
+    let model = (0..3_000_000u32).map(|i| (i % 251) as u8).collect::<Vec<u8>>();
+    let p = publish(&model, b"proj");
+    let reg = registry(p.files.clone());
+    let dir = scratch("pull-pause");
+    let blobs = dir.join("own/blobs");
+    std::fs::create_dir_all(&blobs).unwrap();
+    let partial = blobs.join(format!("sha256-{}.partial", p.model_hex));
+    std::fs::write(&partial, &model[..50_000]).unwrap();
+    let store = Store::new(dir.join("own"), None);
+    let entry = Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &p.manifest);
+    let paused = AtomicBool::new(true);
+    let err = earendel_engine::pull::pull_until(&entry, &store, &reg.url, &mut |_| {}, &paused).unwrap_err();
+    assert!(err.contains("in pausa"), "{err}");
+    assert_eq!(std::fs::metadata(&partial).unwrap().len(), 50_000, "the bytes already downloaded are kept");
+    paused.store(false, std::sync::atomic::Ordering::SeqCst);
+    earendel_engine::pull::pull_until(&entry, &store, &reg.url, &mut |_| {}, &paused).unwrap();
+    assert!(reg.ranges.lock().unwrap().contains(&"bytes=50000-".to_string()));
+    assert_eq!(std::fs::read(store.resolve(&entry).unwrap().model).unwrap(), model);
+}

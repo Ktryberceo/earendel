@@ -7,7 +7,7 @@
 //! - `verify`: full SHA-256 check of every file the engine would use.
 //! - `version`: the bundled llama.cpp release.
 
-use earendel_engine::catalog::Catalog;
+use earendel_engine::catalog::{Catalog, Role};
 use earendel_engine::facade::{Facade, FacadeConfig};
 use earendel_engine::preset::{preset_ini, router_args, RouterConfig};
 use earendel_engine::settings::{self, Settings};
@@ -162,6 +162,12 @@ fn serve() -> i32 {
     cfg.keep_alive_default = keep_default;
     if !s.allow_pull {
         cfg.registry = String::new();
+    } else {
+        // Progressive start (EAR-132): startup waits only for Light; the rest downloads here in
+        // the background, Heavy first, and Heavy is loaded as soon as it is on disk.
+        let by_role = |r: Role| c.entries.iter().find(|e| e.role == r).map(|e| e.name.clone());
+        cfg.background = [Role::Light, Role::Heavy, Role::Embedding, Role::Vision, Role::Medium].into_iter().filter_map(by_role).collect();
+        cfg.warm_after_download = by_role(Role::Heavy).into_iter().collect();
     }
     let status_slot: Arc<Mutex<Option<Arc<Supervisor>>>> = Arc::new(Mutex::new(None));
     let slot = status_slot.clone();

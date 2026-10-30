@@ -35,7 +35,8 @@ pub fn label(model: &str) -> Option<&'static str> {
     })
 }
 
-/// What the embedded engine needs on disk at first start, in download order.
+/// The embedded engine's download order: startup waits for Light, the engine downloads the rest
+/// in the background in this order (`earendel-engine serve`).
 pub const EMBEDDED_ORDER: [&str; 5] = [LIGHT, HEAVY, "qwen3-embedding:4b", "qwen3-vl:8b", MEDIUM];
 
 /// Bytes done and expected for a whole model from `/api/pull`'s per-layer events (the embedded
@@ -308,9 +309,9 @@ pub trait Prepare {
     /// Light are loaded (Light last: every chat message is routed by it) at 262144 tokens and
     /// kept together by the engine (docs/research/embedded-engine.md).
     fn prepare_embedded(&self) -> PyResult<()> {
-        for model in EMBEDDED_ORDER {
-            self.pull(model)?;
-        }
+        // Progressive start (EAR-132): only Light before the window opens; the engine downloads
+        // the others in the background (EMBEDDED_ORDER) and loads Heavy when it is on disk.
+        self.pull(LIGHT)?;
         let models = self.installed()?;
         let present = |m: &str| current(m, &models);
         if !present(LIGHT) {
@@ -339,7 +340,12 @@ pub trait Prepare {
         if present(HEAVY) && !heavy_error && has(HEAVY) {
             self.report("ready", "Arc Heavy e Arc Light pronti.", "Entrambi sono caricati in memoria con contesto da 262144 token.", Val::int(100));
         } else {
-            self.report("ready", "Arc Light pronto.", if present(HEAVY) { "Arc Heavy non è pronto in questo avvio." } else { "Arc Heavy non è sul disco." }, Val::int(100));
+            let detail = if present(HEAVY) {
+                "Arc Heavy non è pronto in questo avvio: rispondo con Arc Light."
+            } else {
+                "Gli altri modelli si scaricano in background: Arc Heavy risponderà appena pronto, intanto rispondo con Arc Light."
+            };
+            self.report("ready", "Arc Light pronto.", detail, Val::int(100));
         }
         Ok(())
     }
@@ -423,7 +429,9 @@ pub trait Prepare {
             self.write_state("downloading", "", Val::Null)?;
         }
         let source = source(model).unwrap_or(model);
-        if models_get(&models, model).is_some() {
+        // The embedded engine lists a model still downloading as "pending": nothing to replace.
+        let pending = models_get(&models, model).is_some_and(|f| py_eq(f, &Val::Str("pending".into())));
+        if models_get(&models, model).is_some() && !pending {
             // Earendel-pinned name with incompatible MLX weights: replace, never keep both.
             self.report(
                 "downloading",

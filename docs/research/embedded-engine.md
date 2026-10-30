@@ -115,6 +115,27 @@ by default. `"ollama_models": true` (or a path, or `OLLAMA_MODELS`) reuses it re
 start downloads 55.6 GB (Light 6.55, Heavy 22.62, embedding 2.50, Vision 6.19, Medium 17.74);
 each model needs its size plus 5 GB free when its turn comes, so about 61 GB in all.
 
+**Progressive start (EAR-132, decided 2026-10-16, built 2026-10-30).** Startup downloads and loads
+only Light, then the window opens. `earendel-engine serve` downloads the rest in the background,
+in the order Heavy, embedding, Vision, Medium, with the same pinned manifests and checksums. A
+failed download is retried every minute. Heavy is loaded as soon as it is on disk.
+
+While a model downloads:
+- `/api/tags` lists it with `details.format = "pending"`, so the chat can choose Heavy and setup
+  still knows it is not there.
+- A chat or project request for a chat model still downloading is answered by Medium if it is
+  on disk, else Light. Non-JSON answers start with
+  "_Arc Heavy si sta ancora scaricando (45 %, circa 12 min): rispondo con Arc Light._". When
+  Heavy is on disk, the next request goes to it.
+- An image sent to Vision gets a plain answer that images are not available yet.
+- `/api/embed` answers 503 with the reason. Attached documents do not need it: Open WebUI runs
+  with `RAG_FULL_CONTEXT` and `BYPASS_EMBEDDING_AND_RETRIEVAL`, so documents go in as full text.
+
+`GET /earendel/downloads` on the engine gives every model's `state` (missing, queued,
+downloading, failed, downloaded, loaded), `usable`, `done_bytes`, `total_bytes`, `percent`,
+`speed_bps`, `eta_s` and `error`, plus `active`. The host's `GET /earendel/status` passes it on as
+`downloads` and says in `activity` what downloads and who answers meanwhile.
+
 Defaults with no `model-engine.json`: KV `q8_0` for the chat models, `--models-max 3`, and
 keep_alive forever (the router still evicts by count and measured memory). Downloads are on
 (`"allow_pull": false` turns them off). With the embedded engine, `earendel-setup prepare-models

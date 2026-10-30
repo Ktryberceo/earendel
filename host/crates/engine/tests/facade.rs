@@ -192,6 +192,8 @@ fn world_with(loaded: Vec<&'static str>, tweak: impl FnOnce(&mut FacadeConfig)) 
     let mut cfg = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router);
     cfg.listen_port = 0;
     cfg.reaper_interval = Duration::from_millis(100);
+    // Downloads off: a pinned model not on disk is unknown (world_pending covers downloads on).
+    cfg.registry = String::new();
     tweak(&mut cfg);
     *slot_dir.lock().unwrap() = cfg.slots.as_ref().map(|c| c.dir().to_path_buf());
     let facade = Facade::start(cfg).unwrap();
@@ -499,4 +501,124 @@ fn a_chats_slot_is_saved_after_each_answer_and_restored_for_its_next_question() 
     // A new engine (restart): the saved slot is restored before the chat's next question.
     let w = world_with(vec!["qwen3.6-35b-coding"], with_slots);
     assert_eq!(chat(&w, "registro", &["Chi amministra?", "E il tetto?"]), vec![restore(&a), completion, save(&a)]);
+}
+
+/// Light on disk; Heavy, vision and the embedding model still to download (downloads on, the
+/// background thread off so nothing reaches the network).
+fn world_pending() -> (u16, Seen, Facade, std::sync::Arc<earendel_engine::downloads::Downloads>) {
+    let dir = scratch("facade-pending");
+    let ollama = FakeOllama::new(&dir.join("ollama"));
+    let light = ollama.model_v2("qwen3.5", "9b", b"L", Some(b"LP"), json!({}));
+    let catalog = Catalog::new(vec![
+        Entry::new("qwen3.6:35b-coding", Role::Heavy, "qwen3.6", "35b-a3b-coding-mtp-q4_K_M", &"ab".repeat(32)),
+        Entry::new("qwen3.5:9b", Role::Light, "qwen3.5", "9b-q4_K_M", &light.manifest),
+        Entry::new("qwen3-embedding:4b", Role::Embedding, "qwen3-embedding", "4b", &"ef".repeat(32)),
+        Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &"cd".repeat(32)),
+    ]);
+    let (router, seen, _) = fake_router(vec!["qwen3.5-9b"]);
+    let mut cfg = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router);
+    cfg.listen_port = 0;
+    cfg.registry = "http://127.0.0.1:1".into();
+    let downloads = cfg.downloads.clone();
+    downloads.set_state("qwen3.6:35b-coding", earendel_engine::downloads::State::Downloading);
+    downloads.on_event_at("qwen3.6:35b-coding", &json!({"digest": "sha256:a", "total": 1000, "completed": 450}), std::time::Instant::now());
+    let facade = Facade::start(cfg).unwrap();
+    (facade.port(), seen, facade, downloads)
+}
+
+#[test]
+fn models_still_downloading_are_listed_as_pending() {
+    let (port, _seen, _f, _d) = world_pending();
+    let (_, body) = request(port, "GET", "/api/tags", None);
+    let tags: Value = serde_json::from_slice(&body).unwrap();
+    let by_name = |n: &str| tags["models"].as_array().unwrap().iter().find(|m| m["name"] == n).cloned();
+    assert_eq!(by_name("qwen3.5:9b").unwrap()["details"]["format"], "gguf");
+    // Listed so the chat accepts Heavy now; "pending" so setup still downloads it.
+    assert_eq!(by_name("qwen3.6:35b-coding").unwrap()["details"]["format"], "pending");
+    assert_eq!(by_name("qwen3-vl:8b").unwrap()["details"]["format"], "pending");
+}
+
+#[test]
+fn a_chat_for_heavy_while_it_downloads_is_answered_by_light_with_a_note() {
+    let (port, seen, _f, _d) = world_pending();
+    let (status, body) = request(port, "POST", "/api/chat",
+        Some(json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": "ciao"}], "keep_alive": -1})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let frames = lines(&body);
+    assert_eq!(frames[0]["model"], "qwen3.6:35b-coding");
+    let first = frames[0]["message"]["content"].as_str().unwrap();
+    assert!(first.contains("Arc Heavy si sta ancora scaricando (45 %") && first.contains("rispondo con Arc Light"), "{first}");
+    let text: String = frames.iter().filter_map(|f| f["message"]["content"].as_str()).collect();
+    assert!(text.ends_with("Hello"), "{text}");
+    let routed: Vec<Value> = seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b["model"].clone()).collect();
+    assert_eq!(routed, vec![json!("qwen3.5-9b")]);
+    // Not streamed: the note opens the content. With a JSON format: no note, the answer must parse.
+    let (_, body) = request(port, "POST", "/api/chat",
+        Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert!(v["message"]["content"].as_str().unwrap().starts_with("_Arc Heavy si sta ancora scaricando"), "{v}");
+    let (_, body) = request(port, "POST", "/api/chat",
+        Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "format": "json", "messages": [{"role": "user", "content": "ciao"}]})));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert!(!v["message"]["content"].as_str().unwrap().contains("scaricando"), "{v}");
+}
+
+#[test]
+fn preloading_heavy_while_it_downloads_keeps_light_ready() {
+    let (port, seen, _f, _d) = world_pending();
+    let (status, _) = request(port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    assert_eq!(status, 200);
+    let loads: Vec<Value> = seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/models/load").map(|(_, _, b)| b["model"].clone()).collect();
+    assert!(loads.iter().all(|m| m == "qwen3.5-9b"), "{loads:?}");
+}
+
+#[test]
+fn images_and_documents_say_clearly_that_their_model_is_still_downloading() {
+    let (port, seen, _f, _d) = world_pending();
+    let (status, body) = request(port, "POST", "/api/chat",
+        Some(json!({"model": "qwen3-vl:8b", "stream": false, "messages": [{"role": "user", "content": "cosa vedi?", "images": ["iVBORw0KGgo="]}]})));
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    let text = v["message"]["content"].as_str().unwrap();
+    assert!(text.contains("immagini") && text.contains("Immagini") && text.contains("in coda per il download"), "{text}");
+    assert!(seen.lock().unwrap().iter().all(|(_, p, _)| p != "/v1/chat/completions"), "no model answers in its place");
+    let (status, body) = request(port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": ["x"]})));
+    assert_eq!(status, 503);
+    assert!(String::from_utf8_lossy(&body).contains("Documenti"), "{}", String::from_utf8_lossy(&body));
+}
+
+#[test]
+fn download_status_lists_every_model_for_the_bar() {
+    let (port, _seen, _f, _d) = world_pending();
+    let (status, body) = request(port, "GET", "/earendel/downloads", None);
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    let m = |n: &str| v["models"].as_array().unwrap().iter().find(|x| x["name"] == n).cloned().unwrap();
+    assert_eq!(v["downloads_on"], true);
+    assert_eq!(v["active"], "qwen3.6:35b-coding");
+    assert_eq!(m("qwen3.6:35b-coding")["state"], "downloading");
+    assert_eq!(m("qwen3.6:35b-coding")["usable"], false);
+    assert_eq!(m("qwen3.6:35b-coding")["done_bytes"], 450);
+    assert_eq!(m("qwen3.5:9b")["state"], "loaded");
+    assert_eq!(m("qwen3.5:9b")["usable"], true);
+    assert_eq!(m("qwen3-vl:8b")["state"], "queued");
+    assert_eq!(m("qwen3-vl:8b")["label"], "Immagini");
+}
+
+#[test]
+fn background_downloads_can_be_paused_and_resumed() {
+    let (port, _seen, _f, d) = world_pending();
+    let (status, body) = request(port, "POST", "/earendel/downloads/pause", Some(json!({})));
+    assert_eq!(status, 200);
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["paused"], true);
+    assert!(d.paused());
+    let (_, body) = request(port, "GET", "/earendel/downloads", None);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["paused"], true);
+    assert!(v["updated_at"].as_f64().unwrap() > 1.7e9);
+    let heavy = v["models"].as_array().unwrap().iter().find(|m| m["name"] == "qwen3.6:35b-coding").cloned().unwrap();
+    assert_eq!(heavy["state"], "paused", "the model that was downloading shows paused");
+    let (_, body) = request(port, "POST", "/earendel/downloads/resume", Some(json!({})));
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["paused"], false);
+    assert!(!d.paused());
 }

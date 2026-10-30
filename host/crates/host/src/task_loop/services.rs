@@ -179,6 +179,14 @@ pub trait HeavyStatus: Send + Sync {
     fn resident(&self) -> Option<Vec<String>> {
         None
     }
+    /// The embedded engine's `GET /earendel/downloads`; `None` with Ollama or no answer.
+    fn downloads(&self) -> Option<Value> {
+        None
+    }
+    /// `POST /earendel/downloads/pause|resume` on the engine: `{"paused": bool}`, `None` without it.
+    fn pause_downloads(&self, _pause: bool) -> Option<Value> {
+        None
+    }
 }
 
 /// `chat_agent.route_request(body, project_mode, history)` (in a thread).
@@ -251,6 +259,32 @@ impl HeavyStatus for NativeHeavy {
     fn resident(&self) -> Option<Vec<String>> {
         let names = NativeHeavy::with(|h| h.resident.loaded_names()).ok()?;
         Some(names.iter().map(earendel_core::py::py_str).collect())
+    }
+    fn downloads(&self) -> Option<Value> {
+        NativeHeavy::with(|h| {
+            let request = crate::resident_model::io::HttpRequest::get(format!("{}/earendel/downloads", h.resident.cfg.ollama_url), 2.0);
+            let raw = h.resident.sys.urlopen(&request)?;
+            Ok(serde_json::from_slice::<Value>(&raw).ok())
+        })
+        .ok()
+        .flatten()
+    }
+    fn pause_downloads(&self, pause: bool) -> Option<Value> {
+        NativeHeavy::with(|h| {
+            let request = crate::resident_model::io::HttpRequest {
+                url: format!("{}/earendel/downloads/{}", h.resident.cfg.ollama_url, if pause { "pause" } else { "resume" }),
+                method: Some("POST".into()),
+                data: Some(b"{}".to_vec()),
+                headers: vec![("Content-Type".into(), "application/json".into())],
+                timeout: Some(5.0),
+                as_request: false,
+                read_limit: None,
+            };
+            let raw = h.resident.sys.urlopen(&request)?;
+            Ok(serde_json::from_slice::<Value>(&raw).ok())
+        })
+        .ok()
+        .flatten()
     }
 }
 

@@ -26,6 +26,21 @@ impl Role {
             Role::Embedding => "embedding",
         }
     }
+
+    /// The name a person reads (the setup window's labels).
+    pub fn label(self) -> &'static str {
+        match self {
+            Role::Light => "Arc Light",
+            Role::Medium => "Arc Medium",
+            Role::Heavy => "Arc Heavy",
+            Role::Vision => "Immagini",
+            Role::Embedding => "Documenti",
+        }
+    }
+
+    pub fn chat(self) -> bool {
+        matches!(self, Role::Light | Role::Medium | Role::Heavy)
+    }
 }
 
 /// Native context of the chat and vision GGUFs (`<arch>.context_length`); the brief serves all
