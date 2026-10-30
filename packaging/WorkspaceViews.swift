@@ -446,7 +446,7 @@ final class SessionsSidebarView: NSView {
         let separator = NSBox()
         separator.boxType = .separator
         // The action rows in one column, 2 pt apart: the primary action first, then the places. A new
-        // place (Routine…) is one more arranged view here.
+        // place is one more arranged view here.
         let actions = NSStackView(views: [newRow, agentsRow, artifactsRow, capabilitiesRow, routinesRow])
         actions.orientation = .vertical
         actions.alignment = .width
