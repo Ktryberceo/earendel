@@ -4,6 +4,7 @@
 //! Python's single asyncio loop becomes one tokio current-thread runtime per job, so the ordering
 //! assumptions of the Python code (module state mutated without locks) stay true.
 
+pub mod agent_board;
 pub mod bridge;
 pub mod developer_acceptance;
 pub mod developer_agents;

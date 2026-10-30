@@ -1256,3 +1256,150 @@ fn delegate_off_is_refused_as_an_unknown_tool() {
     assert!(!py::has(&refused, "expected"));
     assert!(!job.history().iter().any(|row| row["phase"] == "delegate"));
 }
+
+/// Scripted replies like `Script`, except that call number `hang` waits a minute: a model that
+/// is still thinking. Records whether that call was dropped.
+struct Hang {
+    script: Script,
+    hang: usize,
+    calls: Mutex<usize>,
+}
+
+impl Callable for Hang {
+    fn identity(&self) -> u64 {
+        self as *const Hang as u64
+    }
+    fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, scope: Scope) -> Fut<'a, JR<Value>> {
+        let n = {
+            let mut calls = self.calls.lock().unwrap();
+            *calls += 1;
+            *calls - 1
+        };
+        if n != self.hang {
+            return self.script.call(args, kwargs, scope);
+        }
+        Box::pin(async move {
+            let _guard = SetOnDrop(self.script.dropped.clone());
+            self.script.seen.lock().unwrap().push(args.get(1).cloned().unwrap_or(Value::Null));
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            Ok(py::tuple(vec![turn(vec![call("report", json!({"result": "late"}))]), json!({"eval_count": 1})]))
+        })
+    }
+    fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
+        Ok(Value::Null)
+    }
+}
+
+/// The Agenti panel stops one subagent while its model call runs: the call is dropped at once,
+/// Arc receives stopped_by_person ("fermato dalla persona") as the delegate result and goes on
+/// with its own job; the board shows the subagent stopped and the job still working.
+#[test]
+fn a_subagent_stopped_from_the_panel_ends_at_once_and_arc_goes_on() {
+    let ws = MemWs::with(&[("main.rs", "fn main() {}")]);
+    let cancel = Flag::default();
+    let chat = Hang {
+        script: Script::new(vec![
+            turn(vec![call("delegate", json!({"task": "Find where the counter is stored.", "kind": "explore"}))]),
+            turn(vec![call("read_file", json!({"path": "main.rs"}))]),
+        ]),
+        hang: 1,
+        calls: Mutex::new(0),
+    };
+    let reviewer = Script::new(vec![]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { delegate: true, ..ClassAttrs::default() }, cfg(),
+                       contract("rust"), s("fixture-model"), Value::Null);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    let board = job.board();
+    board.begin(Some(Path::new("/projects/acct/progetto-1")), Some("c1"), None, "fixture-model", "Implement a counter");
+    let stopper = {
+        let board = board.clone();
+        std::thread::spawn(move || {
+            for _ in 0..500 {
+                let tree = board.snapshot(monotonic());
+                if tree["agents"][0]["status"] == "working" {
+                    let id = tree["agents"][0]["id"].as_str().unwrap().to_string();
+                    return Some((board.stop(&id), tree));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            None
+        })
+    };
+    let started = monotonic();
+    let _ = block(job.run_tool_loop(&h));
+    let (asked, working) = stopper.join().unwrap().expect("the subagent was seen working");
+    assert_eq!(asked, crate::agent_board::Stop::Asked);
+    assert!(monotonic() - started < 20.0, "the hung model call did not hold the job");
+    assert!(chat.script.dropped.load(Ordering::SeqCst), "the subagent's model call was dropped");
+    assert_eq!((working["agents"][0]["role_text"].clone(), working["agents"][0]["model"].clone()), (json!("Esplorazione"), json!("fixture-model")));
+    assert_eq!(working["agents"][0]["goal"], "Find where the counter is stored.");
+
+    let seen = chat.script.seen.lock().unwrap();
+    let delegated = tool_results(&seen[2]).into_iter().filter(|r| py::has(r, "kind")).last().unwrap();
+    assert_eq!(delegated, json!({"ok": false, "reason": "stopped_by_person", "detail": "fermato dalla persona", "kind": "explore", "turns": 1}));
+    assert!(job.history().iter().any(|row| row["phase"] == "delegate" && row["reason"] == "stopped_by_person"));
+    let tree = board.snapshot(monotonic());
+    assert_eq!((tree["agents"][0]["status"].clone(), tree["agents"][0]["summary"].clone()), (json!("stopped"), json!("Fermato dalla persona")));
+    assert_eq!(tree["last_step"]["text"], "read_file \u{b7} main.rs", "Arc went on with its own calls");
+}
+
+/// The live sink of a person who presses Stop on a subagent as soon as the panel lists it.
+struct StopWhenListed {
+    board: Arc<crate::agent_board::Board>,
+    kind: &'static str,
+}
+
+impl Callable for StopWhenListed {
+    fn identity(&self) -> u64 {
+        self as *const StopWhenListed as u64
+    }
+    fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, _scope: Scope) -> Fut<'a, JR<Value>> {
+        Box::pin(async move { self.call_sync(args, kwargs) })
+    }
+    fn call_sync(&self, args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
+        let line = args.get(1).and_then(Value::as_str).unwrap_or("");
+        if line.starts_with(&format!("Delego ({})", self.kind)) {
+            let tree = self.board.snapshot(monotonic());
+            if let Some(row) = tree["agents"].as_array().and_then(|rows| rows.last()) {
+                assert_eq!(row["status"], "queued", "listed before its first model call");
+                self.board.stop(row["id"].as_str().unwrap());
+            }
+        }
+        Ok(Value::Null)
+    }
+}
+
+/// Two subagents in one job: the first reports and is listed done with its result, the second is
+/// stopped while queued and never talks to the model.
+#[test]
+fn a_subagent_stopped_while_queued_never_calls_the_model() {
+    let ws = MemWs::with(&[("main.rs", "fn main() {}")]);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("delegate", json!({"task": "List the files.", "kind": "explore"}))]),
+        turn(vec![call("report", json!({"result": "One file: main.rs."}))]),
+        turn(vec![call("delegate", json!({"task": "Run the build.", "kind": "diagnose"}))]),
+        turn(vec![]),
+    ]);
+    let reviewer = Script::new(vec![]);
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { delegate: true, ..ClassAttrs::default() }, cfg(),
+                       contract("rust"), s("fixture-model"), Value::Null);
+    let board = job.board();
+    let sink = StopWhenListed { board: board.clone(), kind: "diagnose" };
+    let mut h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    h.live_sink = Some(&sink);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let _ = block(job.run_tool_loop(&h));
+    let tree = board.snapshot(monotonic());
+    let rows: Vec<(String, String)> = tree["agents"].as_array().unwrap().iter()
+        .map(|r| (r["status"].as_str().unwrap().into(), r["summary"].as_str().unwrap().into())).collect();
+    assert_eq!(rows, vec![("done".into(), "One file: main.rs.".into()), ("stopped".into(), "Fermato dalla persona".into())]);
+    let seen = chat.seen.lock().unwrap();
+    let opened = |task: &str| seen.iter().any(|m| m.to_string().contains(&format!("<task>\\n{task}\\n</task>")));
+    assert!(opened("List the files."), "the first subagent talked to the model");
+    assert!(!opened("Run the build."), "the stopped one never did");
+    assert!(seen.iter().any(|m| m.to_string().contains("fermato dalla persona")), "Arc read the stop");
+}

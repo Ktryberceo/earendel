@@ -1314,6 +1314,9 @@ impl Job {
     }
 
     pub fn live(&self, h: &Host<'_>, kind: &str, t: &str) {
+        if kind == "step" {
+            self.board().note(t);
+        }
         if let Some(sink) = h.live_sink {
             let _ = sink.call_sync(vec![s(kind), s(t)], Map::new());
         }
@@ -1335,6 +1338,7 @@ impl Job {
     /// give new information, so it is not run; an edit that restores an earlier source is named.
     pub async fn guarded_call(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Value, Option<Value>)> {
         let Some(journal) = self.journal() else {
+            self.board().step(name, arguments, None);
             return self.guarded_call_unjournaled(h, name, arguments, turn).await;
         };
         // The action journal (journal.rs): the intent is durable before the tool runs; the files
@@ -1344,6 +1348,7 @@ impl Job {
         let before = manifest();
         let rows = self.st().history.len();
         let call = journal.intent(turn, name, arguments);
+        self.board().step(name, arguments, Some(journal.last_seq()));
         let outcome = self.guarded_call_unjournaled(h, name, arguments, turn).await;
         let after = manifest();
         let added: Vec<Value> = self.st().history.iter().skip(rows).cloned().collect();
