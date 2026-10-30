@@ -10,7 +10,8 @@
 //!   documents `earendel_documents` reads offline (PDF, Word, PowerPoint, Excel, notebooks). Hidden
 //!   files, links and Earendel's own bench (a `bench` folder with `tasks/` or `gate/`) are never read.
 //!   The digest names files relative to the source, never by their path on this Mac.
-//! - `/guide` (`/skills`): the learned skills, in use, drafts and archived.
+//! - `/guide` (`/skills`): the learned skills, in use, drafts and archived; `/guide NOME` shows one
+//!   in full, so the person can read a draft before the bench promotes it.
 //! - `/dimentica NOME` (`/forget`): deletes one learned skill.
 
 use earendel_core::developer_skill_learning::sources::{Learned, SHOWN};
@@ -30,7 +31,13 @@ pub enum Command {
     /// `/learn` with what followed it (empty: the person gave no path).
     Learn(String),
     List,
+    /// `/guide NOME`: one skill's full text.
+    Show(String),
     Forget(String),
+}
+
+fn skill_name(word: &str) -> bool {
+    !word.is_empty() && word.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 /// The command a chat message is, if it is one: the first word, alone on the message's start.
@@ -43,6 +50,7 @@ pub fn command(message: &str) -> Option<Command> {
     match word.to_lowercase().as_str() {
         "/learn" | "/impara" => Some(Command::Learn(rest.to_string())),
         "/guide" | "/skills" if rest.is_empty() => Some(Command::List),
+        "/guide" | "/skills" if skill_name(rest) => Some(Command::Show(rest.to_string())),
         "/forget" | "/dimentica" => Some(Command::Forget(rest.to_string())),
         _ => None,
     }
@@ -307,6 +315,16 @@ pub fn listing(skills: &[Learned]) -> String {
     lines.join("\n")
 }
 
+pub fn shown(name: &str, found: Option<(&str, String)>) -> String {
+    match found {
+        None => format!("Non c'è una guida imparata che si chiama «{}». Con /guide vedi i nomi.", name.trim()),
+        Some((status, text)) => {
+            let word = SHOWN.iter().find(|(folder, _)| *folder == status).map(|(_, word)| *word).unwrap_or(status);
+            format!("Guida «{}» ({word}):\n\n{}", name.trim(), text.trim())
+        }
+    }
+}
+
 pub fn forgotten(name: &str, removed: &[&str]) -> String {
     if removed.is_empty() {
         format!("Non c'è una guida imparata che si chiama «{}». Con /guide vedi i nomi.", name.trim())
@@ -335,6 +353,7 @@ mod tests {
         assert_eq!(command("/skills"), Some(Command::List));
         assert_eq!(command("/dimentica sensor-registers"), Some(Command::Forget("sensor-registers".into())));
         assert_eq!(command("/guide per il sensore"), None, "a sentence is a chat message");
+        assert_eq!(command("/guide sensor-registers"), Some(Command::Show("sensor-registers".into())));
         assert_eq!(command("impara dal manuale"), None);
         assert_eq!(command("/learnx a"), None);
         assert_eq!(command("puoi fare /learn ~/x?"), None);
@@ -431,6 +450,7 @@ mod tests {
         );
         assert!(forgotten("x", &[]).starts_with("Non c'è una guida imparata"));
         assert_eq!(forgotten("sensor-registers", &["promoted"]), "Ho cancellato la guida «sensor-registers».");
+        assert_eq!(shown("x", Some(("candidates", "description: d\n\nbody\n".into()))), "Guida «x» (bozza):\n\ndescription: d\n\nbody");
         assert_eq!(refused(&Refusal::Missing, " ~/x "), "Non trovo «~/x» su questo Mac.");
     }
 }

@@ -206,8 +206,11 @@ terminal hint. Routes go in `workspace.rs` beside the ones above; `handle.rs` al
    item: its name, never its path, and the message only as hashes. The same drain then writes the
    draft with its own instruction (`source_instruction.txt`) and validates it the same way. The
    draft lands in `candidates/` with its source in the metadata and is promoted only by `promote`.
-   `/guide` lists the learned skills (in use, drafts, archived) and `/dimentica NOME` deletes one
-   at the person's request.
+   `/guide` lists the learned skills (in use, drafts, archived), `/guide NOME` shows one in full,
+   and `/dimentica NOME` deletes one at the person's request. The commands run only for a JSON
+   request from no other site whose login opens the chat it names. The source is untrusted: the
+   instruction says so, its digest cannot close its `<source>` tag, and a draft from it with shell
+   commands or tool directives is refused (`source_directive`).
    **Routines** (2026-10-30, Rust host) — `host/crates/host/src/routines/`: per project
    `.earendel/routines.json`; `schedule.rs` parses phrases and computes the next run in local wall
    time (`localtime_r`; a rule-based Europe/Rome zone for tests); `Scheduler::tick` queues due runs

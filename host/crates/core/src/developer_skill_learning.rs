@@ -1080,7 +1080,14 @@ fn write_one(ctx: &Ctx, host: &mut dyn Host, model: &Value, item: &Py, hand_writ
     let draft = Py::from_value(&host.generate(model, messages).map_err(Failure::Raised)?)?;
     let request = Py::List(set_of(item.getitem("request_hashes")?)?);
     let mut bench = bench_from(ctx);
-    Ok(validate(ctx, &draft, &request, &read, &hand, None, &mut bench)?)
+    let (skill, reason) = validate(ctx, &draft, &request, &read, &hand, None, &mut bench)?;
+    // A source is a document the person chose, not a run the host verified: no commands from it.
+    if let Some(found) = skill.as_ref().filter(|_| sources::is_source(item).unwrap_or(false)) {
+        if sources::directive(&found.body) || sources::directive(&found.description) {
+            return Ok((None, "source_directive"));
+        }
+    }
+    Ok((skill, reason))
 }
 
 /// Draft skills for queued verified jobs, oldest first, one writer call at a time. Returns the records.

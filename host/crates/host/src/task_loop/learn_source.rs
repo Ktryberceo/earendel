@@ -2,12 +2,16 @@
 //! the host in the chat's reply, never by a model. `/learn` reads the source the person names,
 //! queues it for the skill writer (`developer_skill_learning::sources`) and starts the same drain a
 //! verified job starts: the draft is written later, only while the person has nothing active.
+//!
+//! Only the signed-in person, from the chat itself: the request must carry a JSON body, come from
+//! no other site (`Sec-Fetch-Site`, `Origin`), and its login must open the chat it names in Open
+//! WebUI. Anything else is refused before a file is read or a skill deleted.
 
 use super::http::reply_json;
 use super::recall::{declare_message, Declare};
 use super::services::Writer;
 use super::state::{turn_busy, Host, TraceRef};
-use super::view::{dumps, ids_of, is_dict, Headers};
+use super::view::{auth_from, dumps, header, ids_of, is_dict, Headers};
 use super::{Fail, Res};
 use earendel_core::developer_skill_learning::{self as dsl, sources};
 use earendel_core::py::get;
@@ -40,6 +44,39 @@ pub fn user_text(body: &Value) -> String {
     last.and_then(|m| content_text(get(&m, "content"))).unwrap_or_default()
 }
 
+fn local_origin(origin: &str) -> bool {
+    let rest = origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://")).unwrap_or("");
+    let host = if rest.starts_with('[') { rest.split(']').next().map(|h| format!("{h}]")).unwrap_or_default() } else { rest.split(':').next().unwrap_or("").to_string() };
+    ["127.0.0.1", "localhost", "[::1]"].contains(&host.to_ascii_lowercase().as_str())
+}
+
+/// Why this request may not run a command, before any login is asked: another site, or a body
+/// that is not JSON (a form a page could send without asking).
+pub fn refusal(headers: &Headers) -> Option<&'static str> {
+    let site = header(headers, "sec-fetch-site").to_ascii_lowercase();
+    if site == "cross-site" || site == "same-site" {
+        return Some("cross_site");
+    }
+    let origin = header(headers, "origin");
+    if !origin.is_empty() && !local_origin(origin) {
+        return Some("cross_site");
+    }
+    if !header(headers, "content-type").to_ascii_lowercase().starts_with("application/json") {
+        return Some("json_required");
+    }
+    None
+}
+
+/// The login opens the chat the request names: it is the person's own chat.
+async fn owns_chat(host: &Host, headers: &Headers, chat_id: &str) -> Res<bool> {
+    if chat_id.is_empty() {
+        return Ok(false);
+    }
+    let path = format!("/api/v1/chats/{}", super::web::quote(chat_id));
+    let ex = host.exchange("GET", &path, &auth_from(headers), None, super::CHAT_TIMEOUT).await?;
+    Ok(ex.status == 200)
+}
+
 fn failed(reason: &str) -> String {
     format!("Non ci sono riuscito: {reason}.")
 }
@@ -68,6 +105,10 @@ pub fn answer(ctx: &dsl::Ctx, home: &Path, command: Command, request: &str, mode
             Ok(skills) => (ss::listing(&skills), false),
             Err(e) => (failed(&e.msg), false),
         },
+        Command::Show(name) => match sources::show(ctx, name.trim()) {
+            Ok(found) => (ss::shown(&name, found), false),
+            Err(e) => (failed(&e.msg), false),
+        },
         Command::Forget(name) => match sources::forget(ctx, name.trim()) {
             Ok(removed) => (ss::forgotten(&name, &removed), false),
             Err(e) => (failed(&e.msg), false),
@@ -93,6 +134,16 @@ pub async fn handle(host: &Arc<Host>, writer: &Writer, headers: &Headers, raw: &
     let Some(body) = body else { return Ok(false) };
     let request = user_text(&body);
     let Some(command) = ss::command(&request) else { return Ok(false) };
+    let refused = match refusal(headers) {
+        Some(reason) => Some(reason),
+        None if !owns_chat(host, headers, &chat_id).await? => Some("authentication_required"),
+        None => None,
+    };
+    if let Some(reason) = refused {
+        trace.finish("failed");
+        writer.write(&reply_json(403, &String::from_utf8(dumps(&json!({"reason": reason}))).unwrap_or_default())).await?;
+        return Ok(true);
+    }
     let ctx = dsl::Ctx::from_env(&host.scripts, &crate::developer_runtime::learn::native::today());
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
     let model = get(&body, "model").clone();
@@ -170,6 +221,19 @@ mod tests {
         off.switch = "0".into();
         assert_eq!(answer(&off, &home, Command::Learn("~/Documenti/manuale".into()), "/learn ~/Documenti/manuale", &json!("m")), (ss::OFF.to_string(), false));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_json_request_from_this_mac_may_run_a_command() {
+        let h = |pairs: &[(&str, &str)]| -> Headers { pairs.iter().map(|(k, v)| (k.to_string(), json!(v))).collect() };
+        let json_type = ("content-type", "application/json");
+        assert_eq!(refusal(&h(&[json_type])), None, "the native app");
+        assert_eq!(refusal(&h(&[json_type, ("origin", "http://127.0.0.1:47321"), ("sec-fetch-site", "same-origin")])), None, "the chat's own page");
+        assert_eq!(refusal(&h(&[json_type, ("origin", "https://evil.example"), ("sec-fetch-site", "cross-site")])), Some("cross_site"));
+        assert_eq!(refusal(&h(&[json_type, ("origin", "https://evil.example")])), Some("cross_site"), "an old browser without Sec-Fetch-Site");
+        assert_eq!(refusal(&h(&[json_type, ("sec-fetch-site", "same-site")])), Some("cross_site"), "another port's page");
+        assert_eq!(refusal(&h(&[("content-type", "text/plain")])), Some("json_required"), "a form a page can send");
+        assert_eq!(refusal(&h(&[])), Some("json_required"));
     }
 
     #[test]
