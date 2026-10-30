@@ -175,6 +175,9 @@ pub fn attachment_note(body: &Value) -> Result<String, Raise> {
     // Naming run_command here made Light rewrite requested programs inside it (2026-10-24).
     let names: Vec<String> = files.iter().map(|f| format!("in/{}", f["sandbox_name"].as_str().unwrap_or(""))).collect();
     let mut note = format!("[File allegati: {}]", names.join(", "));
+    if crate::chat_agent::whole_text_in_chat(body) {
+        note.push_str(&format!("\n{WHOLE_TEXT_NOTE}"));
+    }
     // A command written from the name alone guessed the separator and the columns (rc1, 2026-10-29).
     let previews = get(body, crate::chat_agent::PREVIEW_KEY);
     for (file, name) in files.iter().zip(&names) {
@@ -187,6 +190,11 @@ pub fn attachment_note(body: &Value) -> Result<String, Raise> {
     }
     Ok(note)
 }
+
+/// Said when the chat answer reads the attachments whole ([`crate::chat_agent::whole_text_in_chat`]):
+/// a command that only reads them is never run then, and writing one cost the router 22.6 s (live
+/// 2026-10-30).
+pub const WHOLE_TEXT_NOTE: &str = "[La risposta in chat legge il testo completo di questi file.]";
 
 /// Lines of a text attachment shown to the chat agent, and their length.
 pub const PREVIEW_LINES: usize = 3;

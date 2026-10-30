@@ -141,7 +141,7 @@ def model_body(model_id, active, with_files):
             "web_search": True,
             "memory": True,
             "files": True,
-            "time": False,
+            "time": True,
             "user_input": False,
             "knowledge": False,
             "chats": False,
@@ -166,8 +166,8 @@ def model_body(model_id, active, with_files):
             "compact_token_threshold": COMPACT_AT,
             "function_calling": "native",
         }
-        if with_files:
-            params["system"] = FILE_SYSTEM
+        # Arc's instructions travel in the request (context_budget.arc_system): Open WebUI drops
+        # a model's system prompt from the call after a tool result.
     body = {
         "id": model_id,
         "name": VISIBLE_NAMES.get(model_id, model_id),
@@ -269,6 +269,7 @@ def budget_source():
     reasoning = REASONING_PATH.read_text(encoding="utf-8")
     budget = BUDGET_PATH.read_text(encoding="utf-8")
     budget = budget.replace("CHAT_NUM_CTX = 262144", f"CHAT_NUM_CTX = {CHAT_NUM_CTX}", 1)
+    budget = budget.replace('ARC_SYSTEM = ""', f"ARC_SYSTEM = {json.dumps(FILE_SYSTEM, ensure_ascii=False)}", 1)
     reasoning = reasoning.replace("from calculator import answer_matches, extract\n", "", 1)
     reasoning = reasoning.replace("from file_contract import requested_file, file_instruction, FILE_FAILURE, restrict_text_export\n", "", 1)
     reasoning = '\n'.join(line for line in reasoning.split('\n') if not line.startswith(('from developer_intent import ', 'from rea_intent import ')))

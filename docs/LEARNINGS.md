@@ -157,6 +157,20 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   `discman-qdrant-1` holds Discman's data — never prune it (founder: ask the Disctale/Discman
   owner first).
 
+- **2026-10-30 — Open WebUI drops the model's system prompt from the call after a tool result.**
+  - `middleware.py` sends that call with `bypass_system_prompt=True`, so a system prompt kept in the model's
+    params (Arc's "Sei Arc…", which stood before the document's RAG context) was missing from it. The two
+    calls of one turn diverged at token 2003 (slot files of the live run, detokenized with `/detokenize`), and
+    the engine kept them as two caches. Live: R8a read the 16K-token document again after the tool (25 s);
+    R8b restored the other chain on each call (979 + 1562 tokens recomputed, 19.7 s to the first word).
+  - Fix: the context filter puts Arc's instructions and the date first in the request's own system message;
+    the models carry no system prompt. Measured on Light, same document: the call after the tool recomputed
+    13,342 tokens (28.8 s to first output) before, 34 tokens (0.19 s) after; one slot file per chat instead of two.
+  - Anything that must reach every call of a turn goes in the request, never in the model's params.
+  - A date line kept in the system message must not carry the time: it would change the prefix every minute.
+    Without it the model said the year was 2024; with it, the right date. The time comes from Open WebUI's
+    time tool.
+
 ## Harness and agent loop
 
 - **2026-10-30 — The engine log was appended, not overwritten; the gap was elsewhere.** Asked to stop

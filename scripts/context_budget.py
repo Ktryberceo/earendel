@@ -8,7 +8,9 @@ change. UTF-8 bytes are a conservative text-token bound, not a tokenizer.
 """
 
 import json
+import os
 import re
+from datetime import datetime
 
 from reasoning import _text_of, apply_request, choose
 from file_contract import requested_file, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE, skill_input_error, skill_unavailable
@@ -133,6 +135,58 @@ def mark_full_file_context(body):
                 item["context"] = "full"
                 marked = True
     return marked
+
+
+# Arc's instructions; pin-chat-models writes FILE_SYSTEM here.
+ARC_SYSTEM = ""
+DAYS = ("lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica")
+MONTHS = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto",
+          "settembre", "ottobre", "novembre", "dicembre")
+
+
+def local_zone():
+    """The Mac's time zone name, from /etc/localtime; Europe/Rome when it cannot be read."""
+    try:
+        path = os.path.realpath("/etc/localtime")
+    except OSError:
+        path = ""
+    return path.split("/zoneinfo/", 1)[1] if "/zoneinfo/" in path else "Europe/Rome"
+
+
+def today_line(now=None, zone=None):
+    """Today's date for the model. No time: the line would change the prompt every minute."""
+    zone = zone or local_zone()
+    if now is None:
+        try:
+            from zoneinfo import ZoneInfo
+            now = datetime.now(ZoneInfo(zone))
+        except Exception:
+            now = datetime.now()
+    return (f"Oggi è {DAYS[now.weekday()]} {now.day} {MONTHS[now.month - 1]} {now.year}, "
+            f"fuso orario {zone}. Per l'ora esatta chiama get_current_timestamp.")
+
+
+def arc_system(body, now=None, zone=None):
+    """Arc's instructions and today's date, first in the request's own system message.
+
+    Open WebUI sends the call after a tool result with bypass_system_prompt: a system prompt kept on
+    the model was missing from it, so the two calls of one turn differed before the document and the
+    engine read the document again (live 2026-10-30, 16K tokens, 25 s). In the request they reach
+    both calls. The line changes once a day.
+    """
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        return False
+    head = "\n".join(part for part in (ARC_SYSTEM, today_line(now, zone)) if part)
+    first = messages[0] if messages else None
+    if isinstance(first, dict) and first.get("role") == "system":
+        content = first.get("content")
+        if not isinstance(content, str) or content.startswith(head):
+            return False
+        first["content"] = f"{head}\n\n{content}" if content else head
+    else:
+        messages.insert(0, {"role": "system", "content": head})
+    return True
 
 
 # Measured on the real engine (2026-10-30, Heavy, 74K-token document cached): unbounded thinking put a
@@ -294,6 +348,7 @@ class Filter:
         if isinstance(__metadata__, dict):
             __metadata__['earendel_file_contract'] = contract
         mark_full_file_context(body)
+        arc_system(body)
         decision = apply_request(body)
         cap_follow_up_thinking(body)
         messages = body['messages']

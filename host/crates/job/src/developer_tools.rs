@@ -225,6 +225,31 @@ pub fn web_tools() -> &'static Value {
     })
 }
 
+/// The person's local date and time for a job's first message, e.g. `<today>Now on the person's
+/// Mac: Friday 2026-10-30 10:17, time zone Europe/Rome.</today>`. `weekday` counts from Sunday = 0.
+pub fn today_text(year: i64, month: u32, day: u32, weekday: u32, hour: u32, minute: u32, zone: &str) -> String {
+    const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    let name = DAYS[(weekday % 7) as usize];
+    format!("<today>Now on the person's Mac: {name} {year}-{month:02}-{day:02} {hour:02}:{minute:02}, time zone {zone}.</today>")
+}
+
+/// [`today_text`] for this moment, in the Mac's time zone (`/etc/localtime`).
+pub fn today_line() -> String {
+    // SAFETY: time and localtime_r write only into the locals they are given.
+    let tm = unsafe {
+        let mut now: libc::time_t = 0;
+        libc::time(&mut now);
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut tm);
+        tm
+    };
+    let zone = std::fs::read_link("/etc/localtime")
+        .ok()
+        .and_then(|p| p.to_string_lossy().split_once("/zoneinfo/").map(|(_, z)| z.to_string()))
+        .unwrap_or_else(|| "Europe/Rome".to_string());
+    today_text(tm.tm_year as i64 + 1900, tm.tm_mon as u32 + 1, tm.tm_mday as u32, tm.tm_wday as u32, tm.tm_hour as u32, tm.tm_min as u32, &zone)
+}
+
 /// The tools a job offers: every one, `delegate` only when it is on.
 pub fn tool_names(delegate: bool) -> Value {
     Value::Array(TOOL_ARGUMENTS.iter().filter(|(n, _, _)| *n != "delegate" || delegate).map(|(n, _, _)| s(n)).collect())

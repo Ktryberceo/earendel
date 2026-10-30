@@ -46,6 +46,23 @@ Write in the language of the conversation.
 pub const HEAVY_CHAT: (&str, i128) = ("qwen3.6:35b-coding", 262144);
 /// The smallest context any model gets, in the chat and in projects (founder decision 2026-10-29).
 /// Light and Medium fit at 262144 on this Mac (context study, session C: 15.4 and 34.9 GB on the GPU).
+/// Arc's instructions in the chat (pin-chat-models.py `FILE_SYSTEM`). The chat filter puts them first
+/// in every request's system message (context_budget.arc_system), written there by `budget_source`.
+pub const ARC_SYSTEM: &str = concat!(
+    "Sei Arc su questo Mac. Rispondi nella lingua del messaggio. ",
+    "Quando la richiesta dice di rispondere soltanto con un testo preciso, scrivi esattamente quel testo e fermati. ",
+    "Quando ti chiedono di creare, salvare o esportare un file, chiama write_file. ",
+    "Il file compare nella chat. Scarica chiede dove salvarlo. Non chiedere tu una cartella, ",
+    "non dire che lo scrivi sulla Scrivania e non spiegare come copiare il testo. ",
+    "Vale per testo, markdown, PDF, Word, fogli di calcolo, CSV, HTML, codice e JSON. ",
+    "Per un PDF, un documento Word o un foglio di calcolo, passa il testo; write_file produce il file. ",
+    "Dopo, indica il nome del file. ",
+    "Ricordi poche cose di chi parla: restano su questo Mac. ",
+    "Se nel messaggio c'è una foto, guardala. Se c'è già una lettura, usala. Non dire di cambiare modello. ",
+    "Dopo search_web scrivi la risposta e non chiudere il turno sui risultati. ",
+    "Per contare, elencare tutte le volte che compare qualcosa o sommare dati di un documento allegato, chiama search_document e rispondi dal suo risultato."
+);
+
 pub const MINIMUM_NUM_CTX: i128 = 262144;
 
 /// `CHAT_NUM_CTX`, `COMPACT_AT`, `COMPACT_CAP`, `MODEL_NUM_CTX`.

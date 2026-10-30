@@ -1023,6 +1023,9 @@ impl Job {
         }
         let or_none = |v: Vec<String>| if v.is_empty() { "none".to_string() } else { v.join(", ") };
         parts.push(format!("<commands>installed: {}; not installed: {}</commands>", or_none(installed), or_none(missing)));
+        if let Some(today) = &h.today {
+            parts.push(today.clone());
+        }
         let helper = self.st().tl.data_helper.clone();
         if helper.as_str() == Some("leggi_dati.js") {
             parts.push("<helpers>leggi_dati.js is in the project, prepared by the host and tested on real exports: use it to read the person's files instead of writing your own parsing. loadTable(path)->[header,rows] detects the delimiter and the header; findColumn(header, word, ...) matches names by meaning (\"date\" also finds Data, Timestamp, Giorno; also groups amount, name, description, category, duration); parseDate(text)->Date|null (local time), parseTime(text)->{hour,minute,second}|null, parseDuration(text)->seconds|null (1:07:05, 33:42, 1h05, 45 = minutes; two parts like 7:30 are minutes:seconds unless you pass parseDuration(text, 'hours') for hours worked or opening times), parseNumber(text)->number|null (decimal commas, thousands, currency; null for a time or a date). Import it: const {loadTable, findColumn, parseDate, parseTime, parseDuration, parseNumber} = require('./leggi_dati');</helpers>".to_string());
@@ -2314,7 +2317,11 @@ impl Job {
         if !self.st().tl.acceptance_asked {
             self.tl(|t| t.acceptance_asked = true);
             let contract = self.contract();
-            let messages = acc::spec_messages(py::idx(&contract, "request")?, py::idx(&contract, "runtime")?);
+            let mut messages = acc::spec_messages(py::idx(&contract, "request")?, py::idx(&contract, "runtime")?);
+            // Examples of a program that reads the clock follow today's date (live 2026-10-30).
+            if let (Some(today), Some(user)) = (&h.today, messages.get_mut(1).and_then(|m| m.get_mut("content"))) {
+                *user = json!(format!("{}\n{today}", user.as_str().unwrap_or("")));
+            }
             let generator = SpecGenerator { job: self, h, messages };
             let outcome = async {
                 let (value, metrics) = py::unpack2(self.generation(h, &generator, json!([])).await?)?;

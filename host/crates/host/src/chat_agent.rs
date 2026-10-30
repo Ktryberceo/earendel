@@ -527,16 +527,19 @@ pub fn read_small_text_in_chat(action: &mut Map<String, Value>, body: &Value) {
         return;
     }
     let command = action.get("command").and_then(Value::as_str).unwrap_or("").to_string();
-    let texts = get(body, TEXT_KEY);
-    let Ok(files) = crate::chat_commands::attachments(body) else { return };
-    let total: Option<usize> = files.iter().map(|f| get(get(texts, f["id"].as_str().unwrap_or("")), "text").as_str().map(str::len)).sum();
-    if let Some(total) = total {
-        if !files.is_empty() && total <= READ_IN_CHAT_BYTES && !command.contains("out/") {
-            action.insert("route".into(), json!("chat"));
-            action.remove("command");
-            action.insert("rescued".into(), json!("small_text"));
-        }
+    if whole_text_in_chat(body) && !command.contains("out/") {
+        action.insert("route".into(), json!("chat"));
+        action.remove("command");
+        action.insert("rescued".into(), json!("small_text"));
     }
+}
+
+/// Every attachment is text the chat answer reads whole (at most READ_IN_CHAT_BYTES in all).
+pub fn whole_text_in_chat(body: &Value) -> bool {
+    let texts = get(body, TEXT_KEY);
+    let Ok(files) = crate::chat_commands::attachments(body) else { return false };
+    let total: Option<usize> = files.iter().map(|f| get(get(texts, f["id"].as_str().unwrap_or("")), "text").as_str().map(str::len)).sum();
+    !files.is_empty() && total.is_some_and(|t| t <= READ_IN_CHAT_BYTES)
 }
 
 /// The exact text of the small text attachments, added to the person's message for a chat answer.

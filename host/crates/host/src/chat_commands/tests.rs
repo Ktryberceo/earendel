@@ -414,6 +414,24 @@ fn a_text_attachment_shows_its_first_lines_to_the_command_writer() {
     assert_eq!(note.matches("Prime righe").count(), 1, "{note}");
 }
 
+/// Live 2026-10-30 (final5, spese-viaggio.csv, 4 lines): seeing three lines, the router wrote a
+/// whole Python script for run_command in 22.6 s; the host then answered in the chat anyway, because
+/// a read-only command on small text attachments always goes to the chat (read_small_text_in_chat).
+/// The note now says so whenever that rule applies, with the same limit.
+#[test]
+fn small_text_attachments_say_the_chat_reads_them_whole() {
+    let files = json!([{"type": "file", "id": "a", "name": "spese.csv"}]);
+    let small = json!({"files": files, crate::chat_agent::TEXT_KEY: {"a": {"name": "spese.csv", "text": "data;voce;importo\n02/09;Treno;79,90"}}});
+    assert!(attachment_note(&small).unwrap().contains(WHOLE_TEXT_NOTE), "{}", attachment_note(&small).unwrap());
+    let big = json!({"files": files, crate::chat_agent::TEXT_KEY: {"a": {"name": "spese.csv", "text": "x".repeat(crate::chat_agent::READ_IN_CHAT_BYTES + 1)}}});
+    assert!(!attachment_note(&big).unwrap().contains(WHOLE_TEXT_NOTE));
+    let unread = json!({"files": [{"type": "file", "id": "a", "name": "spese.csv"}, {"type": "file", "id": "b", "name": "foto.png"}],
+                        crate::chat_agent::TEXT_KEY: {"a": {"name": "spese.csv", "text": "a;b"}}});
+    assert!(!attachment_note(&unread).unwrap().contains(WHOLE_TEXT_NOTE), "an image is not read as text");
+    assert!(!attachment_note(&json!({"files": files})).unwrap().contains(WHOLE_TEXT_NOTE));
+    assert!(!WHOLE_TEXT_NOTE.to_lowercase().contains("csv") && !WHOLE_TEXT_NOTE.contains("run_command"));
+}
+
 #[test]
 fn only_readable_text_gets_a_preview() {
     let rows = b"data;km;minuti\n\n2026-10-20;5,2;31\n2026-10-21;7,8;46\n2026-10-23;4,0;22\n";
