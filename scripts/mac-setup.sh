@@ -122,52 +122,27 @@ ollama_is_up() {
 stack_ready() {
   local body
   body="$(curl -s --max-time 3 "${CHAT_URL}/earendel/task-loop" || true)"
-  printf '%s' "$body" | python3 -c 'import json,sys
-try:
-    data = json.loads(sys.stdin.read())
-except json.JSONDecodeError:
-    raise SystemExit(1)
-raise SystemExit(0 if isinstance(data, dict) and data.get("upstream") is True else 1)' || return 1
+  # Exit 0 only for a JSON object with "upstream": true (earendel-setup mac-setup stack-ready).
+  printf '%s' "$body" | "${SCRIPT_DIR}/earendel-setup" mac-setup stack-ready || return 1
   ollama_is_up
 }
 
-# Which task module serves the chat port. Branch rust/migration: the Rust host
-# (Resources/earendel-host) by default; EARENDEL_HOST=python brings back the Python module
-# (task_loop.py) unchanged, on the same data. Without the binary (repo runs) it is Python.
+# The task module on the chat port is the Rust host, Resources/earendel-host. The Python host
+# (task_loop.py) left the bundle on 2026-10-30; a listener of an older release is still replaced.
+HOST_BIN="${SCRIPT_DIR}/earendel-host"
 task_host() {
-  local choice="${EARENDEL_HOST:-}"
-  if [ -z "$choice" ]; then
-    if [ -x "${SCRIPT_DIR}/earendel-host" ]; then choice=rust; else choice=python; fi
+  if [ ! -x "$HOST_BIN" ]; then
+    failure "Manca earendel-host nel pacchetto."
+    return 1
   fi
-  case "$choice" in
-    python) ;;
-    rust)
-      if [ ! -x "${SCRIPT_DIR}/earendel-host" ]; then
-        failure "Manca earendel-host nel pacchetto."
-        return 1
-      fi ;;
-    *) failure "EARENDEL_HOST può valere python o rust."; return 1 ;;
-  esac
-  printf '%s\n' "$choice"
-}
-
-# The kind of the Earendel listener on the chat port: rust, python or nothing.
-listener_host() {
-  local pid command
-  for pid in $(lsof -nP -t -iTCP:"$TASK_PORT" -sTCP:LISTEN 2>/dev/null || true); do
-    command="$(ps -p "$pid" -o args= || true)"
-    case "$command" in
-      */earendel-host|*/earendel-host\ *) printf 'rust\n'; return 0 ;;
-      *task_loop.py*) printf 'python\n'; return 0 ;;
-    esac
-  done
+  printf 'rust\n'
 }
 
 # Where the chat (Open WebUI) runs. native: earendel-host runs the copy bundled in the app
 # (Resources/open-webui, host/crates/host/src/chat_server.rs), SQLite and Chroma in Application
-# Support, no Docker. docker: docker-compose.yml, only when asked for (EARENDEL_CHAT=docker), with the
-# Python host (rollback, it cannot run the chat) or from a checkout without the bundle. Docker is
-# never run to choose: an old earendel-open-webui container does not change the answer.
+# Support, no Docker. docker: docker-compose.yml, only when asked for (EARENDEL_CHAT=docker) or from
+# a checkout without the bundle. Docker is never run to choose: an old earendel-open-webui
+# container does not change the answer.
 CHAT_BUNDLE="${SCRIPT_DIR}/open-webui"
 SUPPORT="${HOME}/Library/Application Support/Earendel"
 chat_mode() {
@@ -176,8 +151,8 @@ chat_mode() {
     "") ;;
     *) failure "EARENDEL_CHAT può valere native o docker."; return 1 ;;
   esac
-  if [ -f "${CHAT_BUNDLE}/serve.py" ]; then
-    if [ "$(task_host 2>/dev/null)" = rust ]; then printf 'native\n'; else printf 'docker\n'; fi
+  if [ -f "${CHAT_BUNDLE}/serve.py" ] && [ -x "$HOST_BIN" ]; then
+    printf 'native\n'
     return 0
   fi
   if [ -f "${SCRIPT_DIR}/../docker-compose.yml" ]; then
@@ -189,30 +164,20 @@ chat_mode() {
 }
 
 ensure_task_loop() {
-  local host
-  host="$(task_host)" || return 1
-  local script="${SCRIPT_DIR}/task_loop.py"
-  if [ ! -f "$script" ]; then
-    script="${ROOT}/scripts/task_loop.py"
-  fi
-  if [ ! -f "$script" ]; then
-    failure "Manca il giro del compito."
+  task_host >/dev/null || return 1
+  local expected live
+  if ! expected="$(EARENDEL_SCRIPTS_DIR="$SCRIPT_DIR" "$HOST_BIN" revision)"; then
+    failure "Il pacchetto di Earendel è incompleto. Scarica di nuovo Earendel."
     return 1
   fi
-  local expected live
-  expected="$(python3 -c 'import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); print(hashlib.sha256(b"".join((p.parent / n).read_bytes() for n in ("heavy_model.py","task_loop.py","literal_input.py","reasoning.py","calculator.py","resident_model.py","file_contract.py","frontend_prototype.py","rea_intent.py","rea_contract.py","rea_adapter.py","rea_job.py","developer_intent.py","developer_brief.py","chat_agent.py","chat_commands.py","developer_data.py","developer_workspace.py","developer_jobs.py","developer_context.py","developer_python_diagnostics.py","developer_review.py","developer_review_v2.py","developer_tools.py","developer_settings.py","developer_runtime.py","developer_projects.py","developer_preview.py","developer_sessions.py","developer_api.py","developer-support/earendel_macos.rs","write_file_tool.py","context_budget.py","pin-chat-models.py","runtime_diagnostics.py","chat_context.py","portable_verification.py","verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json"))).hexdigest())' "$script")"
   live="$(curl -s --max-time 3 "${CHAT_URL}/earendel/task-loop" || true)"
-  if printf '%s' "$live" | python3 -c 'import json,sys
-try: value=json.load(sys.stdin)
-except ValueError: raise SystemExit(1)
-raise SystemExit(0 if value.get("revision")==sys.argv[1] else 1)' "$expected"; then
-    # Same sources: keep it, unless the other host serves them (the selection changed).
-    local other=rust
-    [ "$host" = rust ] && other=python
-    if [ "$(listener_host)" != "$other" ] && [ "$(cat "${SUPPORT}/chat-mode" 2>/dev/null)" = "$CHAT_MODE" ]; then
-      return 0
-    fi
-  fi
+  # Same host and sources (the revision is a sha256): keep it while the chat mode is the same.
+  case "$live" in
+    *"\"revision\":\"${expected}\""*|*"\"revision\": \"${expected}\""*)
+      if [ "$(cat "${SUPPORT}/chat-mode" 2>/dev/null)" = "$CHAT_MODE" ]; then
+        return 0
+      fi ;;
+  esac
   # Only replace the known Earendel listener; never kill an unrelated port user.
   local pid command
   for pid in $(lsof -nP -t -iTCP:"$TASK_PORT" -sTCP:LISTEN 2>/dev/null || true); do
@@ -227,18 +192,13 @@ raise SystemExit(0 if value.get("revision")==sys.argv[1] else 1)' "$expected"; t
   mkdir -p "$support"
   unset EARENDEL_OPENWEBUI_DIR EARENDEL_OPENWEBUI_DATA EARENDEL_OPENWEBUI_ENV_FILE
   if [ "$CHAT_MODE" = native ]; then
-    if [ "$host" != rust ]; then
-      failure "La chat senza Docker richiede earendel-host."
-      return 1
-    fi
     export EARENDEL_OPENWEBUI_DIR="$CHAT_BUNDLE" EARENDEL_OPENWEBUI_DATA="${support}/open-webui" \
       EARENDEL_OPENWEBUI_ENV_FILE="${ROOT}/.env"
   fi
   printf '%s\n' "$CHAT_MODE" > "${support}/chat-mode"
-  if [ "$host" = rust ]; then
-    # The same detached start as PYLAUNCH; the host reads the sources beside $script and
-    # runs Arc's programs with this interpreter (Python's sys.executable).
-    python3 - "${SCRIPT_DIR}/earendel-host" "$support" "$(dirname "$script")" <<'RUSTLAUNCH'
+  # A detached start in a session of its own; the host reads its plug-in sources from
+  # SCRIPT_DIR and runs Arc's programs with this interpreter (EARENDEL_PYTHON).
+  python3 - "$HOST_BIN" "$support" "$SCRIPT_DIR" <<'RUSTLAUNCH'
 import os, pathlib, platform, subprocess, sys
 binary, support, scripts = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3]
 # EARENDEL_HOST_FOLLOW: the host (and the native chat it runs) stops once the app is gone.
@@ -250,17 +210,6 @@ with (support / 'task-loop.log').open('ab') as log:
         stdout=log, stderr=log, env=env, start_new_session=True)
 (support / 'task-loop.pid').write_text(str(child.pid) + '\n')
 RUSTLAUNCH
-  else
-  python3 - "$script" "$support" <<'PYLAUNCH'
-import os, pathlib, subprocess, sys
-script, support = sys.argv[1], pathlib.Path(sys.argv[2])
-env = dict(os.environ, EARENDEL_CHAT_UPSTREAM="http://127.0.0.1:47322")
-with (support / 'task-loop.log').open('ab') as log:
-    child = subprocess.Popen([sys.executable, script], stdin=subprocess.DEVNULL,
-        stdout=log, stderr=log, env=env, start_new_session=True)
-(support / 'task-loop.pid').write_text(str(child.pid) + '\n')
-PYLAUNCH
-  fi
   local i=0
   while [ "$i" -lt 40 ]; do
     if module_is_up; then return 0; fi
@@ -275,26 +224,15 @@ ensure_resident() {
   if [ -z "${EARENDEL_WINDOW:-}" ]; then
     return 0
   fi
-  if pgrep -f "resident_model.py hold" >/dev/null 2>&1; then
+  if pgrep -f "earendel-host resident hold" >/dev/null 2>&1; then
     return 0
   fi
-  local script=""
-  if [ -f "${SCRIPT_DIR}/resident_model.py" ]; then
-    script="${SCRIPT_DIR}/resident_model.py"
-  elif [ -f "${ROOT}/scripts/resident_model.py" ]; then
-    script="${ROOT}/scripts/resident_model.py"
-  fi
-  if [ -z "$script" ]; then
+  if [ ! -x "$HOST_BIN" ] || [ ! -x "${SCRIPT_DIR}/earendel-setup" ]; then
     return 0
   fi
   local log="${HOME}/Library/Application Support/Earendel/resident-model.log"
   mkdir -p "$(dirname "$log")"
-  python3 - "$script" "$log" <<'PYRESIDENT'
-import subprocess, sys
-with open(sys.argv[2], 'ab') as log:
-    subprocess.Popen([sys.executable, sys.argv[1], 'hold'], stdin=subprocess.DEVNULL,
-                     stdout=log, stderr=log, start_new_session=True)
-PYRESIDENT
+  "${SCRIPT_DIR}/earendel-setup" mac-setup spawn-resident "$HOST_BIN" "$log"
 }
 
 open_chat() {
@@ -307,7 +245,6 @@ open_chat() {
 # The fourth step of the first-start screen. An empty query proves the host serves web search
 # without sending anything to the network: 400 empty_query means ready, 503 means switched off.
 check_web_search() {
-  [ "$(task_host 2>/dev/null)" = rust ] || return 0
   phase search "Preparo la ricerca web."
   local code
   code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 'http://127.0.0.1:47321/earendel/web/search?q=' || true)"
@@ -441,32 +378,20 @@ ensure_ollama() {
 
 # Arc Heavy from the menu: with the embedded engine nothing is downloaded (it is on disk or not).
 install_heavy() {
-  if [ "$(model_engine)" = embedded ] && [ -x "${SCRIPT_DIR}/earendel-setup" ]; then
-    "${SCRIPT_DIR}/earendel-setup" prepare-models heavy
-    return
-  fi
-  python3 -B "${SCRIPT_DIR}/prepare_models.py" heavy
+  "${SCRIPT_DIR}/earendel-setup" prepare-models heavy
 }
 
 prepare_models() {
-  if [ "$(model_engine)" = embedded ] && [ -x "${SCRIPT_DIR}/earendel-setup" ]; then
+  if [ "$(model_engine)" = embedded ]; then
     # The embedded engine: the Rust preparation downloads nothing and warms Heavy, then Light.
     phase models "Preparo Arc Heavy e Arc Light."
-    "${SCRIPT_DIR}/earendel-setup" prepare-models startup
-    return
+  else
+    phase models "Preparo Light e Medium."
+    # Retire the old timer before warming: older releases could reload a model while the user
+    # was chatting (Python resident monitors only).
+    "${SCRIPT_DIR}/earendel-setup" mac-setup retire-monitors
   fi
-  phase models "Preparo Light e Medium."
-  # Retire the old timer before warming: older releases could reload a model
-  # while the user was chatting. Match only Python resident monitors.
-  python3 -B - <<'PYMONITOR'
-import os, signal, subprocess
-for line in subprocess.check_output(['ps', '-axo', 'pid=,command='], text=True).splitlines():
-    pid, _, command = line.strip().partition(' ')
-    if command.rstrip().endswith('/resident_model.py hold') and 'python' in command.lower():
-        try: os.kill(int(pid), signal.SIGTERM)
-        except ProcessLookupError: pass
-PYMONITOR
-  python3 -B "${SCRIPT_DIR}/prepare_models.py" startup
+  "${SCRIPT_DIR}/earendel-setup" prepare-models startup
 }
 
 ensure_database() {
@@ -659,7 +584,7 @@ EOF
 
 pin_chat_models() {
   phase chat "Configuro la chat e verifico i collegamenti."
-  if [ ! -f "${ROOT}/.env" ] || [ ! -f "${SCRIPT_DIR}/pin-chat-models.py" ]; then
+  if [ ! -f "${ROOT}/.env" ] || [ ! -x "${SCRIPT_DIR}/earendel-setup" ]; then
     return 0
   fi
   load_login
@@ -671,7 +596,7 @@ pin_chat_models() {
     database="${SUPPORT}/open-webui/webui.db"
   fi
   if ! CHAT_URL="$CHAT_URL" EARENDEL_EMAIL="$email" EARENDEL_PASSWORD="$admin" EARENDEL_CHAT_DB="$database" \
-    python3 "${SCRIPT_DIR}/pin-chat-models.py"; then
+    "${SCRIPT_DIR}/earendel-setup" pin-chat-models; then
     failure "La configurazione della chat non è completa. Riapri Earendel per riprovare."
     return 1
   fi
@@ -700,7 +625,7 @@ install_support_scripts() {
     mkdir -p "${dest}/skills/rea-static"
     cp "$source" "${dest}/skills/rea-static/SKILL.md"
   fi
-  for name in backup.sh backup-common.sh backup-state.py backup-extract.py restore.sh task_loop.py literal_input.py resident_model.py heavy_model.py prepare_models.py chat_context.py context_budget.py calculator.py reasoning.py file_contract.py frontend_prototype.py rea_intent.py rea_contract.py rea_adapter.py rea_job.py developer_intent.py developer_brief.py chat_agent.py chat_commands.py developer_data.py developer_workspace.py developer_jobs.py developer_context.py developer_python_diagnostics.py developer_review.py developer_review_v2.py developer_tools.py developer_settings.py developer_runtime.py developer_projects.py developer_preview.py developer_sessions.py developer_api.py runtime_diagnostics.py portable_verification.py pin-chat-models.py write_file_tool.py see_image_filter.py; do
+  for name in backup.sh backup-common.sh backup-state.py backup-extract.py restore.sh context_budget.py calculator.py reasoning.py file_contract.py frontend_prototype.py rea_intent.py developer_intent.py write_file_tool.py see_image_filter.py; do
     source=""
     if [ -f "${SCRIPT_DIR}/${name}" ]; then
       source="${SCRIPT_DIR}/${name}"

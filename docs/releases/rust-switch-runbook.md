@@ -1,5 +1,10 @@
 # Rust switch runbook (Python host → Rust host)
 
+> **History (2026-10-30).** Earendel is Rust: the Python host is no longer shipped, and
+> `EARENDEL_HOST=python` selects nothing. The rollback steps below describe 0.3.0 and cannot be
+> applied to a current build. What Python is left in the app, and why:
+> [docs/rust-migration/python-inventory.md](../rust-migration/python-inventory.md).
+
 Status: rehearsed 2026-10-26 on branch `ai/rust-switch-rehearsal` (main `e01cbad9` + rust/migration
 `0a8d196c`). Nothing here has been applied to `main`. Use this file on switch day, top to bottom.
 

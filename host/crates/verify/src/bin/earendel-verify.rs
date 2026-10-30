@@ -14,7 +14,7 @@ fn resources() -> PathBuf {
     }
     let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
     let dir = exe.as_ref().and_then(|p| p.parent()).map(|d| d.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
-    if dir.join("runtime_diagnostics.py").exists() {
+    if dir.join("write_file_tool.py").exists() {
         return dir;
     }
     let bundle = dir.join("../Resources");

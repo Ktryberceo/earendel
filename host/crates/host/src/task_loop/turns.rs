@@ -285,14 +285,11 @@ pub fn cancel_turns(host: &Host, kind: &str, value: &str) -> Vec<String> {
     stopped
 }
 
-/// Remember the chat model the person uses (`resident_model.py note MODEL`).
+/// Remember the chat model the person uses (`earendel-host resident note MODEL`).
 pub fn pin_chat_model(host: &Host, raw: &[u8]) {
     let Ok(body) = loads_utf8(raw) else { return };
     let model = if is_dict(&body) { get(&body, "model").clone() } else { json!("") };
     let Some(model) = model.as_str().filter(|m| !m.is_empty()) else { return };
-    if !host.scripts.join("resident_model.py").is_file() {
-        return;
-    }
     if host.services.resident.note(model).is_err() {
         host.record(&step_line(0, "errore"));
     }

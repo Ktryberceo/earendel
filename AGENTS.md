@@ -1,11 +1,15 @@
 # Earendel — operating manual for any AI working on this project
 
 Earendel is a local, offline-first macOS workshop. Its assistant, **Arc**, runs open-weight
-models through Ollama on the founder's Mac. Since 0.3.0 its host (task module, developer job,
-tools, acceptance, review) is the Rust binary `earendel-host` built from `host/`; the Python host
-in `scripts/` is kept frozen as the rollback (`EARENDEL_HOST=python`).
-Not in Rust yet (Python only, off by default): subagents (`developer_subagent`) and the Docker
-backend. Switch procedure, rollback and evidence: [docs/releases/rust-switch-runbook.md](docs/releases/rust-switch-runbook.md).
+models through Ollama on the founder's Mac. Its host (task module, developer job, tools,
+acceptance, review) is the Rust binary `earendel-host` built from `host/`. Earendel is Rust: since
+2026-10-30 there is no Python rollback host. The frozen Python host in `scripts/` is history, not
+shipped and not run; the only Python in the app is the chat's (Open WebUI and the plug-in sources
+pinned into it) and the Docker stack's backup scripts
+([docs/rust-migration/python-inventory.md](docs/rust-migration/python-inventory.md)). Not in Rust,
+so not available: subagents (`developer_subagent`) and the Docker backend, both off by default
+before. The switch runbook ([docs/releases/rust-switch-runbook.md](docs/releases/rust-switch-runbook.md))
+is history.
 
 The one-year goal (by 2027-10) is a companion that completes software, systems/kernel,
 neural-network and hardware-interface tasks **offline**, with results verified by real builds, tests and simulators.
@@ -142,9 +146,9 @@ release builds; cleaning artifacts your own sessions created.
 | [docs/prompts/](docs/prompts/) | Session prompts: `continue.md` plus one per milestone |
 | [bench/](bench/) | Arc Bench: tasks, hidden verifiers, results |
 | `host/` | Rust host (cargo workspace): `earendel-host` serves 47321, `earendel-migrate` runs data migrations; tests via `cargo test --workspace` (in `check.sh`) |
-| `scripts/` | Setup, build/release scripts, and the **frozen** Python host (`task_loop.py` and its modules): rollback only, change only for security or rollback fixes, with a message to the Rust lead |
+| `scripts/` | Setup and build/release scripts, the chat's plug-in sources (`write_file_tool.py`, `context_budget.py` and what they import) and, as history only, the frozen Python host (`task_loop.py` and its modules): not shipped, not run, not a reference |
 | [docs/rust-migration/](docs/rust-migration/) | How the host was ported (history): state, syncs, test classes, the parity evidence of the switch |
-| [docs/releases/rust-switch-runbook.md](docs/releases/rust-switch-runbook.md) | Switch and rollback procedure |
+| [docs/releases/rust-switch-runbook.md](docs/releases/rust-switch-runbook.md) | History: the 0.3.0 switch procedure; the Python rollback it describes is gone |
 | `packaging/` | Native macOS app (Swift) and web loader |
 | `tests/` | Test suite (`scripts/check.sh` runs all of it); `tests/rust_port/` keeps the Rust test runner (`cargo_tests.py`) and, as history only, the Python-vs-Rust differentials and shims: not a gate, not run |
 | [docs/releases/](docs/releases/) | Release notes per version |
@@ -152,8 +156,8 @@ release builds; cleaning artifacts your own sessions created.
 
 ## 9. Runtime facts
 
-- Ollama is native at `127.0.0.1:11434`; task module `47321` (`earendel-host`, Rust; `open --env
-  EARENDEL_HOST=python Earendel.app` brings back `task_loop.py` for one launch); Open WebUI `47322` (Docker);
+- Ollama is native at `127.0.0.1:11434`; task module `47321` (`earendel-host`, Rust, the only host);
+  Open WebUI `47322` (run by the host from the bundle, or Docker with `EARENDEL_CHAT=docker`);
   Postgres, Qdrant and SearXNG run in Docker and hold real user data.
 - Models: Light `qwen3.5:9b` and Medium `qwen3.8:27b` as GGUF q4_K_M (MLX builds of these
   crash or stall on M1/M2, see LEARNINGS); Heavy `qwen3.6:35b-coding` as GGUF q4_K_M from the
@@ -166,5 +170,5 @@ release builds; cleaning artifacts your own sessions created.
   `cargo build --release --locked` (or takes it from `EARENDEL_HOST_BIN_DIR`) and signs
   `earendel-host` and `earendel-migrate` with hardened runtime.
 - Checks need Rust (`cargo`), Python ≥ 3.11 and Node ≥ 22; `check.sh` fails if `cargo` is missing.
-  Gates are the Rust tests, the targeted tests and live use of the app; the Python host is only the
-  rollback, never a reference to match (founder decision 2026-10-30).
+  Gates are the Rust tests, the targeted tests and live use of the app; the frozen Python host is
+  never a reference to match (founder decision 2026-10-30).

@@ -402,9 +402,10 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         guard let script = Bundle.main.url(forResource: "mac-setup", withExtension: "sh"),
               let resources = Bundle.main.resourceURL else { return 1 }
         let process = Process()
-        process.executableURL = resources.appendingPathComponent("python/bin/python3")
-        process.arguments = ["-I", "-B", resources.appendingPathComponent("setup-runner.py").path, script.path]
-            + (heavy ? ["--install-heavy"] : [])
+        // earendel-setup setup-runner (host/crates/setup/src/setup_runner.rs): no Python script runs
+        // the setup; the bundled interpreter stays on PATH for the chat and Arc's programs.
+        process.executableURL = resources.appendingPathComponent("earendel-setup")
+        process.arguments = ["setup-runner", script.path] + (heavy ? ["--install-heavy"] : [])
         if heavy { heavyProcess = process } else { setupProcess = process }
         var environment = ProcessInfo.processInfo.environment
         environment["EARENDEL_WINDOW"] = "1"
@@ -1849,12 +1850,8 @@ private func uniqueURL(in folder: URL, name: String) -> URL {
 private func exportRuntimeArchive(to destination: URL) -> Bool {
     guard let resources = Bundle.main.resourceURL else { return false }
     let process = Process()
-    process.executableURL = resources.appendingPathComponent("python/bin/python3")
-    process.arguments = ["-B", resources.appendingPathComponent("runtime_diagnostics.py").path,
-                         "export", "--destination", destination.path]
-    var environment = ProcessInfo.processInfo.environment
-    environment["PYTHONDONTWRITEBYTECODE"] = "1"
-    process.environment = environment
+    process.executableURL = resources.appendingPathComponent("earendel-host")
+    process.arguments = ["diagnostics", "export", "--destination", destination.path]
     process.standardOutput = FileHandle.nullDevice
     process.standardError = FileHandle.nullDevice
     do { try process.run() } catch { return false }

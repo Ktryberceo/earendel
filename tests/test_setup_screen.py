@@ -169,7 +169,7 @@ class SetupScreenWiring(unittest.TestCase):
         self.assertIn('case nebulosa, polvere', model)
         self.assertNotIn('orbite', model.lower().replace('(orbite, 1, is not an option)', ''))
 
-    def search_step(self, http_code, host='rust'):
+    def search_step(self, http_code):
         script = (ROOT / 'scripts/mac-setup.sh').read_text()
         function = re.search(r'^check_web_search\(\) \{\n.*?^\}\n', script, re.M | re.S).group(0)
         with tempfile.TemporaryDirectory() as directory:
@@ -178,7 +178,7 @@ class SetupScreenWiring(unittest.TestCase):
             fake.chmod(0o755)
             harness = ('note() { printf "%s\\n" "$1"; }\n'
                        'phase() { printf "EARENDEL_STAGE\\t%s\\t%s\\n" "$1" "$2"; }\n'
-                       f'task_host() {{ printf "%s\\n" {host}; }}\n' + function + 'check_web_search\n')
+                       + function + 'check_web_search\n')
             out = subprocess.run(['/bin/bash', '-c', harness], capture_output=True, text=True, timeout=30,
                                  env={**os.environ, 'PATH': f'{directory}:/usr/bin:/bin'})
         self.assertEqual(out.returncode, 0, out.stderr)
@@ -201,8 +201,11 @@ class SetupScreenWiring(unittest.TestCase):
         down = self.event(self.search_step('000'))
         self.assertEqual((down['phase'], down['message']), ('warning', 'Ricerca web non disponibile adesso.'))
 
-    def test_the_python_host_skips_the_step(self):
-        self.assertEqual(self.search_step(400, host='python'), [])
+    def test_the_step_does_not_ask_which_host_runs(self):
+        # The Python host left the bundle (2026-10-30): the step always runs.
+        script = (ROOT / 'scripts/mac-setup.sh').read_text()
+        function = re.search(r'^check_web_search\(\) \{\n.*?^\}\n', script, re.M | re.S).group(0)
+        self.assertNotIn('task_host', function)
 
 
 if __name__ == '__main__':

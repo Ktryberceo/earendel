@@ -2,6 +2,9 @@
 //! (`earendel-host check` for `python3 task_loop.py check`). See `earendel_host::task_loop::app`.
 //! `earendel-host mcp` is the MCP stdio server (`python3 earendel_mcp.py`, see `earendel_host::mcp`).
 //! `earendel-host journal inspect <file>` prints what a job journal says (`earendel_job::journal`).
+//! `earendel-host verification export --run-id ID --destination D` exports one verification run
+//! (`earendel_verify::export`, was `portable_verification.py export`); `revision`, `resident` and
+//! `diagnostics export` are in `earendel_host::task_loop::app::tool`.
 //!
 //! Built as a binary of `earendel-verify` (see host/Cargo.toml): the verification runner on the
 //! native loop (`earendel_verify::native`) replaces the host's idle one.
@@ -24,6 +27,10 @@ fn main() {
             }
         }
         return;
+    }
+    if args.get(1).map(String::as_str) == Some("verification") {
+        let scripts = earendel_host::task_loop::app::scripts_dir();
+        std::process::exit(earendel_verify::export::main(&args[2..], scripts));
     }
     let scripts = earendel_host::task_loop::app::scripts_dir();
     let mut extras = earendel_host::task_loop::app::Extras::native(&scripts);

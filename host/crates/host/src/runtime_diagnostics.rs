@@ -332,15 +332,7 @@ pub struct Build {
     pub context_tokens: Val,
 }
 
-const SOURCES: &[&str] = &[
-    "runtime_diagnostics.py", "task_loop.py", "literal_input.py", "reasoning.py", "file_contract.py", "frontend_prototype.py",
-    "rea_intent.py", "rea_contract.py", "rea_adapter.py", "rea_job.py", "developer_intent.py", "developer_brief.py", "chat_agent.py",
-    "chat_commands.py", "developer_data.py", "developer_workspace.py", "developer_jobs.py", "developer_context.py",
-    "developer_python_diagnostics.py", "developer_review.py", "developer_review_v2.py", "developer_tools.py",
-    "developer_settings.py", "developer_runtime.py", "developer_projects.py", "developer_preview.py", "developer_sessions.py",
-    "developer_api.py", "developer-support/earendel_macos.rs", "write_file_tool.py", "context_budget.py", "pin-chat-models.py",
-    "chat_context.py", "portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json",
-];
+const SOURCES: &[&str] = &crate::task_loop::REVISION_SOURCES;
 
 /// The `<string>` after `<key>{key}</key>` in an XML property list, entities decoded.
 fn plist_string(xml: &str, key: &str) -> Option<String> {

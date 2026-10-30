@@ -137,20 +137,17 @@ class DeveloperRoutingTests(unittest.TestCase):
         self.assertEqual(clean, {k: event[k] for k in ('operation', 'skill_id', 'skill_version', 'tool', 'tool_outcome')})
         self.assertEqual(diagnostics.clean({'operation': 'developer-secret', 'skill_id': 'developer.other'}), {})
 
-    def test_bundle_copy_validation_and_runtime_fingerprints_include_all_developer_modules(self):
-        names = ['developer_intent.py', 'developer_brief.py', 'chat_agent.py', 'chat_commands.py', 'developer_data.py', 'developer_workspace.py', 'developer_jobs.py', 'developer_context.py', 'developer_python_diagnostics.py', 'developer_review.py',
-                 'developer_review_v2.py', 'developer_tools.py', 'developer_settings.py', 'developer_runtime.py', 'developer_projects.py', 'developer_preview.py', 'developer_sessions.py', 'developer_api.py']
+    def test_the_frozen_python_host_is_not_shipped(self):
+        # 2026-10-30: Earendel is Rust; the developer modules stay in the repository as history.
+        names = ['developer_brief.py', 'chat_agent.py', 'chat_commands.py', 'developer_data.py', 'developer_workspace.py', 'developer_jobs.py', 'developer_context.py', 'developer_python_diagnostics.py', 'developer_review.py',
+                 'developer_review_v2.py', 'developer_tools.py', 'developer_settings.py', 'developer_runtime.py', 'developer_projects.py', 'developer_preview.py', 'developer_sessions.py', 'developer_api.py', 'task_loop.py']
         build = (ROOT / 'scripts/build-mac-app.sh').read_text()
         setup = (ROOT / 'scripts/mac-setup.sh').read_text()
-        runtime = (ROOT / 'scripts/runtime_diagnostics.py').read_text()
         for name in names:
-            self.assertIn('cp scripts/' + name + ' ', build)
-            self.assertIn('\n  ' + name + '\n', build)
-            self.assertIn(name, setup)
-            self.assertIn("'" + name + "'", runtime)
-        expected = re.search(r'for n in (\([^\n]+?\))\)\)\.hexdigest', setup)
-        self.assertIsNotNone(expected)
-        self.assertTrue(set(names).issubset(ast.literal_eval(expected.group(1))))
+            self.assertNotIn('cp scripts/' + name + ' ', build)
+            self.assertNotIn('\n  ' + name + '\n', build)
+        self.assertNotIn('EARENDEL_HOST=python', setup)
+        self.assertIn('"$HOST_BIN" revision', setup, 'the revision comes from the Rust host')
 
 
 if __name__ == '__main__':
