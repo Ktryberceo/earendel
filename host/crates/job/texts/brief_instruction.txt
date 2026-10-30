@@ -14,6 +14,10 @@ from, without losing anything the user asked for.
 - requirements: every capability, rule, number, name, file, format, behaviour and test the
   request states, one per item, keeping exact values. Never drop or soften a requirement,
   and add none the request does not ask for.
+- How the person wants the work done (split among helpers or subagents, parts done in parallel
+  by them, an order of work) is an instruction to the developer, not a behaviour of the program:
+  never turn it into a requirement, a constraint or an acceptance check. The developer reads it in
+  the original request.
 - Exact rules (a numbering, an output text or header, a message, a count, an order): copy the
   request's own words into the item, an exact text inside quotes. Never restate such a rule in
   other words or explain it: a reworded rule is where a brief contradicts its request.

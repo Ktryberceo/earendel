@@ -640,6 +640,30 @@ fn test_the_printed_folder_is_the_project_folder_where_build_app_is() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// final6 live test (2026-10-30): the person asked for the parts to be done "in parallelo a più
+/// aiutanti"; no subagent ran (0 delegate calls in the journal), yet the delivery read as if they
+/// had. The host now says how many helpers really worked, from the job's own record, and says
+/// "nessuno" when the request asked for helpers and none ran. Arc's own words are not trusted for it.
+#[test]
+fn the_delivery_says_which_helpers_really_worked() {
+    let text = "Progetto verificato.\n\nCosa ho fatto: Tre parti separate come richiesto, eseguite in parallelo.\n\nSe vuoi una copia, usa Scarica.";
+    let asked = "sono parti separate: falle fare in parallelo a più aiutanti";
+    let none = super::with_helpers(text, asked, &[json!({"phase": "check", "ok": true})]);
+    assert_eq!(none, "Progetto verificato.\n\nCosa ho fatto: Tre parti separate come richiesto, eseguite in parallelo.\n\n\
+        Aiutanti: nessuno. Ho scritto e verificato io ogni parte, una dopo l\u{2019}altra; in Earendel gli aiutanti \
+        cercano, controllano e provano, ma il codice lo scrivo io.\n\nSe vuoi una copia, usa Scarica.");
+    for request in ["usa dei sotto-agenti", "use subagents for this", "chiedi a un helper", "lavorate in più agenti"] {
+        assert!(super::with_helpers("Fatto.", request, &[]).contains("Aiutanti: nessuno."), "{request}");
+    }
+    assert_eq!(super::with_helpers(text, "uno strumento che conta le righe", &[]), text, "nobody asked, nothing ran: no line");
+    let rows = [json!({"phase": "delegate", "kind": "explore", "ok": true, "turns": 3}),
+                json!({"phase": "check", "ok": true}),
+                json!({"phase": "delegate", "kind": "diagnose", "ok": false, "reason": "stopped_by_person"}),
+                json!({"phase": "delegate", "kind": "experiment", "ok": false, "reason": "subagent_timeout"})];
+    let used = super::with_helpers("Fatto.", "uno strumento", &rows);
+    assert_eq!(used, "Fatto.\n\nAiutanti: 3, uno alla volta: esplorazione (riuscita), diagnosi (fermata da te), esperimento (non riuscito).");
+}
+
 #[test]
 fn the_delivery_says_what_arc_changed() {
     let text = "Progetto verificato.\n\nSe vuoi una copia, usa Scarica.";

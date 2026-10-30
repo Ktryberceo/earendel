@@ -173,6 +173,18 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-10-30 — Subagents offered but never used: the brief made "use helpers" a program
+  requirement.** final6 F4 asked for the parts "in parallelo a più aiutanti". The Heavy prompt,
+  decoded from llama.cpp's saved KV slot (`engine/slots/*.bin`: magic, version, count, then int32
+  token ids; vocabulary from the GGUF `tokenizer.ggml.tokens`), carried 16 tools including
+  `delegate`; the journal shows 0 delegate calls. The brief turned the instruction into "processing
+  in parallel with multiple workers", the reviewer enforced it, Arc wrote a ThreadPoolExecutor, and
+  its finish summary ("tre parti eseguite in parallelo") reached the person after "Cosa ho fatto:".
+  Fix 6a4d04ab: brief rule (how the work is done is never a program requirement), delegate's
+  description, and an "Aiutanti:" delivery line from the job's own rows. Subagents cannot keep code
+  (experiment restores every change), so they never build parts. The router capture holds only chat
+  routing; the KV slot file is the only record of what a job's model was sent.
+
 - **2026-10-30 — Open WebUI reads every CSV as comma-separated.** Its `CSVLoaderWithSummary` uses
   `csv.DictReader` with the default dialect: a ";" file with decimal commas is stored as "…;79" plus
   "None: 50", and anything reading the stored text (search_document, retrieval) sums broken numbers

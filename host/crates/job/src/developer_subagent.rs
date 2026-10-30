@@ -489,6 +489,15 @@ mod tests {
         assert_eq!(answer(&json!({ "result": "  " }), None)["reason"], json!("subagent_empty_report"));
     }
 
+    /// final6 live test (2026-10-30): "falle fare in parallelo a più aiutanti" got 0 delegate calls;
+    /// the tool read as a way to ask one question, not as the helpers the person asked for.
+    #[test]
+    fn the_tool_says_it_is_the_helpers_a_person_asks_for() {
+        let description = tool()["function"]["description"].as_str().unwrap();
+        assert!(description.contains("When the person asks for helpers or subagents"), "{description}");
+        assert!(description.contains("you write the code yourself"), "{description}");
+    }
+
     #[test]
     fn test_each_kind_has_a_rule_and_the_tool_offers_every_kind() {
         for (kind, tools) in KINDS {
