@@ -224,6 +224,8 @@ impl Config {
             set("ENABLE_WEB_SEARCH", "true");
             set("BYPASS_WEB_SEARCH_WEB_LOADER", "true");
             set("BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL", "true");
+            // fetch_url returns the whole page otherwise: the chat reads what the page tool shows.
+            set("WEB_FETCH_MAX_CONTENT_LENGTH", &earendel_web::DEFAULT_PAGE_CHARS.to_string());
         }
         for (key, value) in dotenv {
             if ENV_KEYS.contains(&key.as_str()) {
@@ -251,7 +253,10 @@ impl Config {
         if !["key", "value", "updated_at"].iter().all(|c| columns.iter().any(|n| n == c)) {
             return Ok(false);
         }
-        let mut values = vec![("ui.enable_community_sharing", serde_json::json!(false))];
+        let mut values = vec![
+            ("ui.enable_community_sharing", serde_json::json!(false)),
+            ("web.fetch.max_content_length", serde_json::json!(earendel_web::DEFAULT_PAGE_CHARS)),
+        ];
         if let Some(model) = &self.whisper {
             values.push(("audio.stt.engine", serde_json::json!("")));
             values.push(("audio.stt.whisper_model", serde_json::json!(model.display().to_string())));

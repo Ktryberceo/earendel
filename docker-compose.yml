@@ -98,6 +98,7 @@ services:
       SEARXNG_LANGUAGE: it
       BYPASS_WEB_SEARCH_WEB_LOADER: "true"
       BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL: "true"
+      WEB_FETCH_MAX_CONTENT_LENGTH: "8000"
     volumes:
       - ./data/open-webui:/app/backend/data
       - ./packaging/loader.js:/app/backend/open_webui/static/loader.js:ro
