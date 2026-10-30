@@ -161,10 +161,20 @@ fn content_and_the_desktop_copy_read_the_listed_file_without_links_and_never_ove
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The native app's request: a local Host, a Bearer login, no Origin, no Sec-Fetch-Site.
+fn app_headers() -> Headers {
+    [("host".to_string(), json!("127.0.0.1:47321")), ("authorization".to_string(), json!("Bearer t"))].into_iter().collect()
+}
+
 fn ask(host: &std::sync::Arc<super::state::Host>, projects: &Path, desktop: &Path, method: &str, route: &str) -> (i64, String, Vec<u8>) {
-    let headers: Headers = [("authorization".to_string(), json!("Bearer t"))].into_iter().collect();
+    let (code, kind, body, _) = ask_with(host, projects, desktop, method, route, &app_headers());
+    (code, kind, body)
+}
+
+/// `(code, content type, body, head)` for a request with `headers`.
+fn ask_with(host: &std::sync::Arc<super::state::Host>, projects: &Path, desktop: &Path, method: &str, route: &str, headers: &Headers) -> (i64, String, Vec<u8>, String) {
     let writer = Writer::buffer();
-    run(host, handle_in(host, projects, desktop, method, route, &headers, &writer)).unwrap();
+    run(host, handle_in(host, projects, desktop, method, route, headers, &writer)).unwrap();
     let raw = match &*writer.inner().try_lock().unwrap() {
         Sink::Buffer(bytes) => bytes.clone(),
         _ => unreachable!(),
@@ -173,7 +183,7 @@ fn ask(host: &std::sync::Arc<super::state::Host>, projects: &Path, desktop: &Pat
     let head = String::from_utf8_lossy(&raw[..split]).to_string();
     let code = head[9..12].parse().unwrap();
     let kind = head.lines().find_map(|l| l.strip_prefix("Content-Type: ")).unwrap_or("").to_string();
-    (code, kind, raw[split + 4..].to_vec())
+    (code, kind, raw[split + 4..].to_vec(), head)
 }
 
 #[test]
@@ -214,5 +224,48 @@ fn the_routes_serve_the_signed_in_accounts_artifacts_with_chat_titles() {
 
     signed_in.store(false, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(ask(&host, &projects, &desktop, "GET", ARTIFACTS).0, 403, "only the local account sees its artifacts");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn only_the_native_app_reaches_the_routes_and_content_never_runs_as_a_page() {
+    // A model-written page served on the chat's origin with the chat's cookie would run its
+    // scripts as the signed-in person: the routes take a Bearer login from a local program only,
+    // and a content reply is a sandboxed download.
+    let dir = scratch("artifacts-native").canonicalize().unwrap();
+    let (host, _calls) = host_with(&dir, quiet_services(), Box::new(move |call| match call.path.as_str() {
+        "/api/v1/auths/" => ok(200, br#"{"id": "user-1"}"#),
+        "/api/v1/chats/?page=1&include_folders=true" | "/api/v1/chats/pinned" => ok(200, b"[]"),
+        _ => ok(404, b"{}"),
+    }));
+    let account = fixture(&dir);
+    let (projects, desktop) = (dir.join("Projects"), dir.join("Desktop"));
+    std::fs::create_dir_all(&desktop).unwrap();
+    let id = by_name(&list(&account), "index.html")["id"].as_str().unwrap().to_string();
+    let content = format!("/earendel/artifacts/{id}/content");
+    let with = |pairs: &[(&str, &str)]| -> Headers { pairs.iter().map(|(k, v)| (k.to_string(), json!(v))).collect() };
+    let refused = |headers: Headers, route: &str, method: &str| {
+        let (code, _, body, _) = ask_with(&host, &projects, &desktop, method, route, &headers);
+        (code, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null)["reason"].clone())
+    };
+    let local = ("host", "127.0.0.1:47321");
+    for route in [ARTIFACTS, content.as_str()] {
+        assert_eq!(refused(with(&[local, ("cookie", "token=t")]), route, "GET"), (403, json!("bearer_required")), "cookie only: {route}");
+        assert_eq!(refused(with(&[local, ("authorization", "Bearer t"), ("cookie", "token=t"), ("origin", "http://127.0.0.1:47321")]), route, "GET"),
+                   (403, json!("browser_origin")), "a page's request: {route}");
+        assert_eq!(refused(with(&[local, ("authorization", "Bearer t"), ("sec-fetch-site", "same-origin")]), route, "GET"),
+                   (403, json!("browser_origin")), "a navigation inside the chat: {route}");
+        assert_eq!(refused(with(&[("host", "evil.example"), ("authorization", "Bearer t")]), route, "GET"), (403, json!("host")), "{route}");
+    }
+    assert_eq!(refused(with(&[local, ("cookie", "token=t")]), &format!("/earendel/artifacts/{id}/desktop"), "POST"), (403, json!("bearer_required")));
+    assert!(!desktop.join("index.html").exists(), "a refused copy writes nothing");
+
+    // The native preview: Bearer, no Origin, Sec-Fetch-Site none or absent.
+    let (code, kind, bytes, head) = ask_with(&host, &projects, &desktop, "GET", &content, &with(&[local, ("authorization", "Bearer t"), ("sec-fetch-site", "none")]));
+    assert_eq!((code, kind.as_str()), (200, "text/html; charset=utf-8"));
+    assert!(bytes.starts_with(b"<!doctype html>"));
+    for line in ["Content-Security-Policy: sandbox; default-src 'none'", "X-Content-Type-Options: nosniff", "Content-Disposition: attachment"] {
+        assert!(head.lines().any(|l| l == line), "{line} missing in {head}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
