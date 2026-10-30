@@ -700,6 +700,16 @@ pub fn with_summary(text: &str, summary: &Value) -> String {
     }
 }
 
+/// [`with_summary`] for a delivery with its checker verdict: when nobody saw the program run, Arc's
+/// sentences that call it verified or working are left out (live test 2026-10-30, b2).
+pub fn with_summary_checked(text: &str, summary: &Value, acceptance: &Value) -> String {
+    if !earendel_job::developer_checker::never_ran(acceptance) {
+        return with_summary(text, summary);
+    }
+    let kept = earendel_job::developer_checker::without_verified_claims(summary.as_str().unwrap_or(""));
+    with_summary(text, &Value::String(kept))
+}
+
 /// Words with which a request asks for helpers (subagents), in Italian and English.
 const HELPER_WORDS: [&str; 9] = ["aiutant", "sotto-agent", "sottoagent", "sotto agent", "subagent", "sub-agent", "helper", "più agenti", "piu agenti"];
 
@@ -759,6 +769,7 @@ fn built(row: &Value) -> String {
         (false, Some("part_check_failed")) => "verifica non superata, non unita",
         (false, Some("merge_conflict")) => "in conflitto con il progetto, non unita",
         (false, Some(earendel_job::agent_board::STOPPED_REASON)) => "fermata da te",
+        (false, Some(earendel_job::developer_builder::BUDGET_REASON)) => "ragionamento troppo lungo, non unita",
         _ => "non riuscita",
     };
     format!("costruzione di {what} ({outcome})")
