@@ -44,6 +44,20 @@ pub fn engine_at(path: PyResult<PathBuf>) -> PyResult<String> {
     })
 }
 
+/// Subagents (`delegate`, developer_subagent): on unless the file says `"delegate": false` (the
+/// Capacità page's switch). A missing or damaged file means on (2026-10-30: the final5 live test
+/// found them never used, because nothing turned them on).
+pub fn delegate_at(path: &std::path::Path) -> bool {
+    let value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok());
+    !matches!(value.as_ref().and_then(|v| v.get("delegate")), Some(Value::Bool(false)))
+}
+
+/// developer-settings.json in this Mac's support folder (production).
+pub fn current_path() -> PyResult<PathBuf> {
+    let over = Overrides::none();
+    path(&Resident { cfg: Config::from_env()?, sys: &Native, over: &over })
+}
+
 /// The engine for this Mac (production).
 pub fn current_engine() -> PyResult<String> {
     let over = Overrides::none();

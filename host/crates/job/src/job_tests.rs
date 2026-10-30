@@ -1403,3 +1403,24 @@ fn a_subagent_stopped_while_queued_never_calls_the_model() {
     assert!(!opened("Run the build."), "the stopped one never did");
     assert!(seen.iter().any(|m| m.to_string().contains("fermato dalla persona")), "Arc read the stop");
 }
+
+/// With delegate on (the native host's default since 2026-10-30) Arc is offered the delegate tool
+/// from its first turn; off, the tool table is exactly the one without it.
+#[test]
+fn delegate_on_offers_the_tool_to_arc_and_off_does_not() {
+    for on in [true, false] {
+        let ws = MemWs::with(&[]);
+        let cancel = Flag::default();
+        let chat = Script::new(vec![turn(vec![])]);
+        let reviewer = Script::new(vec![]);
+        let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+        let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { delegate: on, ..ClassAttrs::default() }, cfg(),
+                           contract("python"), s("fixture-model"), Value::Null);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(1);
+        let _ = block(job.run_tool_loop(&h));
+        let names = tool_names(&chat.tools.lock().unwrap()[0]);
+        assert_eq!(names.contains(&"delegate".to_string()), on, "{names:?}");
+        assert_eq!(crate::developer_tools::tool_names(on).as_array().unwrap().contains(&s("delegate")), on);
+    }
+}

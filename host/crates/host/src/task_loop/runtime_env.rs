@@ -700,6 +700,9 @@ impl NativeEnv {
         let fields = class.kind.tool_loop.then(|| json!({"route": "developer", "engine": class.name, "model": model, "runtime": jget(&contract, "runtime"), "request": jget(&contract, "request")}));
         let job = choice.construct(cfg, contract, model, prepared);
         job.st().tl.cfg = tools_cfg;
+        if let Ok(settings) = crate::developer_settings::current_path() {
+            configure_job(&job, &settings);
+        }
         if let Some(fields) = fields {
             // Opened by run_job: the job built only to validate the request leaves no journal.
             job.defer_journal(fields);
@@ -1527,9 +1530,50 @@ fn end_board(job: &Job, ran: &earendel_job::jobs_host::JR<Value>) {
     job.board().end(status, &summary);
 }
 
+/// Settings of developer-settings.json that the native host applies to a new job: subagents for
+/// the tool loop, on unless the Capacità page turned them off.
+fn configure_job(job: &Job, settings: &std::path::Path) {
+    if job.kind.tool_loop {
+        job.attrs.lock().unwrap_or_else(|e| e.into_inner()).delegate = crate::developer_settings::delegate_at(settings);
+    }
+}
+
 /// `Trace` and `Turn` re-exported for the tests of this module.
 pub type TraceAlias = Trace;
 pub type TurnAlias = Turn;
+
+#[cfg(test)]
+mod delegate_tests {
+    use super::configure_job;
+    use earendel_job::developer_job::{ClassAttrs, Job, Kind};
+    use serde_json::{json, Value};
+
+    fn job(tool_loop: bool) -> Job {
+        Job::new(Kind { tool_loop, review_v2: false }, ClassAttrs::default(), Default::default(), json!({"request": "x"}), json!("m"), Value::Null)
+    }
+
+    /// The native host's developer jobs may delegate unless the person turned it off on the
+    /// Capacità page (developer-settings.json `"delegate": false`); the plan engine never does.
+    #[test]
+    fn developer_jobs_delegate_by_default_and_follow_the_setting() {
+        let dir = std::env::temp_dir().join(format!("earendel-delegate-setting-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("developer-settings.json");
+        let _ = std::fs::remove_file(&file);
+        let tools = job(true);
+        configure_job(&tools, &file);
+        assert!(tools.a().delegate, "no settings: on");
+        std::fs::write(&file, r#"{"delegate": false}"#).unwrap();
+        let off = job(true);
+        configure_job(&off, &file);
+        assert!(!off.a().delegate, "turned off on the Capacità page");
+        std::fs::write(&file, "{}").unwrap();
+        let plan = job(false);
+        configure_job(&plan, &file);
+        assert!(!plan.a().delegate, "the plan engine has no tool loop to delegate from");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
 
 #[cfg(test)]
 mod live_tests {
