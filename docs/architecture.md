@@ -72,7 +72,12 @@ from `/` component by component without following a link, a regular file with on
 file or folder, at most 1 MB, UTF-8 text or a document read by earendel-documents. A chat answer gets
 the text in the person's message (24,000 characters a file, 60,000 in all, at most 8 files); a
 project job copies the files into build/in/ as inputs. What was not read is named with its reason,
-to the person in the chat or as a progress line of the job.
+to the person in the chat or as a progress line of the job. The picker lists the files from
+`GET /earendel/chat-files?chat=<id>` (native app only, as Capacità): `{"project": slug or null,
+"files": [relative paths], "truncated"}`, the project found by the same rule as the turn
+(`completion::delivered_root`, from the chat's current message) and only files the reader accepts
+(no hidden entry or link, one link, at most 1 MB, not under node_modules, target, __pycache__, venv,
+dist or build; at most 2,000).
 
 Design: `docs/design/journal-and-workspace-ui.md` §3 (branch `ai/journal-ui-design`). The chat
 stays Open WebUI in a WKWebView; the app draws native panels around it

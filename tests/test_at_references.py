@@ -23,6 +23,22 @@ class AtReferencesWiring(unittest.TestCase):
         self.assertLess(read, routed)
         self.assertLess(routed, applied)
 
+    def test_the_picker_and_the_turn_use_one_rule_for_the_project(self):
+        completion = (ROOT / 'host/crates/host/src/task_loop/completion.rs').read_text()
+        program = completion[completion.index('pub async fn delivered_program'):]
+        program = program[:program.index('\n}\n')]
+        self.assertIn('delivered_root(host, chat_id, Some(direct), headers)', program)
+        files = completion[completion.index('pub async fn chat_files'):]
+        files = files[:files.index('\n}\n')]
+        self.assertIn('delivered_root(host, &json!(chat_id), None, headers)', files)
+        self.assertIn('crate::at_references::list_files(&root)', files)
+        handle = (ROOT / 'host/crates/host/src/task_loop/handle.rs').read_text()
+        route = handle[handle.index('route == "/earendel/chat-files"'):]
+        route = route[:route.index('super::completion::chat_files(')]
+        self.assertIn('crate::capabilities::refusal(&request)', route)  # the native app only, as Capacità
+        self.assertIn('authenticated(host, &headers)', route)
+        self.assertIn('window_ok(&chat)', route)
+
     def test_a_project_job_copies_them_as_inputs(self):
         runtime = (ROOT / 'host/crates/host/src/developer_runtime.rs').read_text()
         add = runtime[runtime.index('pub fn add_attachments'):]

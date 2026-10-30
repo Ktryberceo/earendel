@@ -150,6 +150,57 @@ fn open_dir(root: &Path) -> Result<OwnedFd, &'static str> {
     Ok(current)
 }
 
+/// Folders the picker never lists: tools' and builds' output, not the person's files.
+pub const SKIPPED_FOLDERS: [&str; 6] = ["node_modules", "target", "__pycache__", "venv", "dist", "build"];
+/// Files listed at most, and folders deep.
+pub const LIST_FILES: usize = 2000;
+const LIST_DEPTH: usize = 16;
+
+/// The files the picker offers, `/`-separated and sorted, and whether the list was cut at
+/// [`LIST_FILES`]: what [`read_bytes`] reads (regular, one link, within [`FILE_BYTES`], no hidden
+/// entry, no link followed), outside [`SKIPPED_FOLDERS`]. `Err` when the folder itself cannot be
+/// opened without a link.
+pub fn list_files(root: &Path) -> Result<(Vec<String>, bool), &'static str> {
+    let top = open_dir(root)?;
+    let mut found = Vec::new();
+    let truncated = walk(&top, "", 0, &mut found);
+    found.sort();
+    Ok((found, truncated))
+}
+
+/// Adds the files under `dir` to `found`; true once [`LIST_FILES`] is reached.
+fn walk(dir: &OwnedFd, prefix: &str, depth: usize, found: &mut Vec<String>) -> bool {
+    let dir_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut names: Vec<String> = rustix::fs::Dir::read_from(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| std::str::from_utf8(entry.file_name().to_bytes()).ok().map(str::to_string))
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    names.sort();
+    for name in names {
+        let Ok(info) = rustix::fs::statat(dir, name.as_str(), rustix::fs::AtFlags::SYMLINK_NOFOLLOW) else { continue };
+        let path = format!("{prefix}{name}");
+        match FileType::from_raw_mode(info.st_mode as _) {
+            FileType::RegularFile if info.st_nlink == 1 && info.st_size as u64 <= FILE_BYTES => {
+                if found.len() >= LIST_FILES {
+                    return true;
+                }
+                found.push(path);
+            }
+            FileType::Directory if depth < LIST_DEPTH && !SKIPPED_FOLDERS.contains(&name.as_str()) => {
+                let Ok(next) = rustix::fs::openat(dir, name.as_str(), dir_flags, Mode::empty()) else { continue };
+                if walk(&next, &format!("{path}/"), depth + 1, found) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// The text the chat reads: a document's pages, or the file as UTF-8 (`Err` for other bytes).
 pub fn text_of(path: &str, bytes: &[u8]) -> Result<String, &'static str> {
     if let Some(kind) = earendel_documents::Kind::of(path) {
@@ -313,6 +364,32 @@ mod tests {
         std::fs::copy(notebook, dir.join("analisi.ipynb")).unwrap();
         // The temporary folder is behind the /var link, which a project folder never is.
         dir.canonicalize().unwrap()
+    }
+
+    #[test]
+    fn the_picker_lists_what_the_reader_reads() {
+        let root = project("list");
+        std::fs::create_dir_all(root.join("node_modules/x")).unwrap();
+        std::fs::write(root.join("node_modules/x/index.js"), "x").unwrap();
+        std::fs::create_dir_all(root.join("target/debug")).unwrap();
+        std::fs::write(root.join("target/debug/app"), "x").unwrap();
+        let (files, truncated) = list_files(&root).unwrap();
+        assert_eq!(files, vec!["analisi.ipynb", "dati prova.csv", "logo.png", "src/main.rs"], "{files:?}");
+        assert!(!truncated);
+        for file in &files {
+            assert!(read_bytes(&root, file).is_ok(), "{file} is listed, so it reads");
+        }
+        // Hidden entries, links (hosts, etc), hard links (copia.txt, originale.txt), big.txt: never listed.
+        for n in 0..LIST_FILES {
+            std::fs::write(root.join(format!("f{n:04}.txt")), "f").unwrap();
+        }
+        let (files, truncated) = list_files(&root).unwrap();
+        assert_eq!((files.len(), truncated), (LIST_FILES, true));
+        let behind_a_link = std::env::temp_dir().join(format!("earendel-at-list-{}", std::process::id()));
+        if behind_a_link != root {
+            assert_eq!(list_files(&behind_a_link), Err("no_project"));
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
