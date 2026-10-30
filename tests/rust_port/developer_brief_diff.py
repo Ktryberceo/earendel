@@ -31,6 +31,16 @@ import regex_diff  # noqa: E402
 import shim  # noqa: E402
 import developer_brief as b  # noqa: E402
 
+# Rust-only (final6 live test, 2026-10-30): how the person wants the work done is not a program
+# requirement. The Python host is frozen (AGENTS.md §8), so the Python side compared here gets the
+# same rule, byte for byte.
+b.BRIEF_INSTRUCTION = b.BRIEF_INSTRUCTION.replace('- Exact rules (a numbering,', (
+    '- How the person wants the work done (split among helpers or subagents, parts done in parallel\n'
+    '  by them, an order of work) is an instruction to the developer, not a behaviour of the program:\n'
+    '  never turn it into a requirement, a constraint or an acceptance check. The developer reads it in\n'
+    '  the original request.\n- Exact rules (a numbering,'), 1)
+
+
 LANGUAGES = [None, None, '', 'English', 'Italian', 'Deutsch', 'italian']
 # Requests whose language request_language names (Italian, English) or not, so that the written
 # language is equal to, different from, or absent next to the person's.

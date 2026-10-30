@@ -879,4 +879,14 @@ mod tests {
     fn test_technical_choices_are_never_asked() {
         assert!(BRIEF_INSTRUCTION.contains("never\n  about how to build it"));
     }
+
+    /// final6 live test (2026-10-30): "falle fare in parallelo a più aiutanti" became a program
+    /// requirement ("processing in parallel using multiple workers"), so the reviewer demanded threads
+    /// and Arc wrote a ThreadPoolExecutor instead of using helpers.
+    #[test]
+    fn how_the_work_is_done_is_not_a_requirement_of_the_program() {
+        assert!(BRIEF_INSTRUCTION.contains("How the person wants the work done"));
+        assert!(BRIEF_INSTRUCTION.contains("never turn it into a requirement, a constraint or an acceptance check"));
+    }
+
 }

@@ -58,6 +58,11 @@ def main():
         'TOOL', 'REPORT')}
     expected['SUBAGENT']['KINDS'] = {k: list(v) for k, v in subagent.KINDS.items()}
     expected['SUBAGENT']['ARGUMENTS'] = [list(part) for part in subagent.ARGUMENTS]
+    # Rust-only (final6 live test, 2026-10-30): the tool says it is the helpers a person asks for.
+    expected['SUBAGENT']['TOOL'] = json.loads(json.dumps(expected['SUBAGENT']['TOOL']))
+    expected['SUBAGENT']['TOOL']['function']['description'] += (
+        ' When the person asks for helpers or subagents, these are they: give each part that a helper can do '
+        '(find, check, try) to delegate, one call per part; you write the code yourself.')
     expected['TOOL_PROFILES'] = list(tools.TOOL_PROFILES)
     import developer_workspace
     expected['COMMAND_TOOLS'] = list(developer_workspace.COMMAND_TOOLS)

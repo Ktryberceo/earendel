@@ -700,6 +700,52 @@ pub fn with_summary(text: &str, summary: &Value) -> String {
     }
 }
 
+/// Words with which a request asks for helpers (subagents), in Italian and English.
+const HELPER_WORDS: [&str; 9] = ["aiutant", "sotto-agent", "sottoagent", "sotto agent", "subagent", "sub-agent", "helper", "più agenti", "piu agenti"];
+
+/// The helpers that really worked, from the job's own rows (`phase: delegate`, the same calls the
+/// journal records), before the download line; "nessuno" when the request asked for helpers and
+/// none ran. Arc's summary is its own account; this line is the host's (final6 live test: a
+/// delivery read as if helpers had worked in parallel, with 0 delegate calls).
+pub fn with_helpers(text: &str, request: &str, rows: &[Value]) -> String {
+    let ran: Vec<&Value> = rows.iter().filter(|r| r.get("phase") == Some(&json!("delegate"))).collect();
+    let lowered = request.to_lowercase();
+    let line = if ran.is_empty() {
+        if !HELPER_WORDS.iter().any(|w| lowered.contains(w)) {
+            return text.to_string();
+        }
+        "Aiutanti: nessuno. Ho scritto e verificato io ogni parte, una dopo l\u{2019}altra; in Earendel gli aiutanti \
+         cercano, controllano e provano, ma il codice lo scrivo io."
+            .to_string()
+    } else {
+        let parts: Vec<String> = ran
+            .iter()
+            .map(|r| {
+                let (name, feminine) = match r.get("kind").and_then(Value::as_str) {
+                    Some("diagnose") => ("diagnosi", true),
+                    Some("experiment") => ("esperimento", false),
+                    _ => ("esplorazione", true),
+                };
+                let end = if feminine { "a" } else { "o" };
+                let outcome = if r.get("ok") == Some(&json!(true)) {
+                    format!("riuscit{end}")
+                } else if r.get("reason") == Some(&json!(earendel_job::agent_board::STOPPED_REASON)) {
+                    format!("fermat{end} da te")
+                } else {
+                    format!("non riuscit{end}")
+                };
+                format!("{name} ({outcome})")
+            })
+            .collect();
+        format!("Aiutanti: {}, uno alla volta: {}.", ran.len(), parts.join(", "))
+    };
+    let tail = "\n\nSe vuoi una copia, usa Scarica.";
+    match text.strip_suffix(tail) {
+        Some(head) => format!("{head}\n\n{line}{tail}"),
+        None => format!("{text}\n\n{line}"),
+    }
+}
+
 /// The brief's notes on targets no code can guarantee, before the download line.
 pub fn with_target_notes(text: &str, notes: &[String]) -> String {
     if notes.is_empty() {
