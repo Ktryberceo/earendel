@@ -211,6 +211,28 @@ pub fn validate(value: &Value) -> Result<Value, PyFail> {
         }));
     }
     brief.insert("open_questions".into(), Value::Array(asked));
+    // A numeric target no code can guarantee (live test 2026-10-30: "vincere nel 99%" against a person).
+    let mut targets = Vec::new();
+    if let Value::Array(items) = get("targets") {
+        for t in items.iter().take(4) {
+            if !pyobj::is_dict(t) {
+                continue;
+            }
+            let field = |key: &str| pyv::get_or_null(t, key).cloned().unwrap_or(Value::Null);
+            let asked = clean(&field("asked"), 300);
+            if !truthy(&asked) {
+                continue;
+            }
+            let (why, measure) = (clean(&field("why"), 300), clean(&field("measure"), 300));
+            targets.push(json!({
+                "asked": asked,
+                "feasible": field("feasible") == Value::Bool(true),
+                "why": if truthy(&why) { why } else { json!("") },
+                "measure": if truthy(&measure) { measure } else { json!("") },
+            }));
+        }
+    }
+    brief.insert("targets".into(), Value::Array(targets));
     if !truthy(&brief["goal"]) || !truthy(&brief["requirements"]) {
         return Err(invalid());
     }
@@ -564,6 +586,26 @@ fn concat(prefix: &str, value: &Value) -> Result<String, PyFail> {
     Ok(format!("{prefix}{s}"))
 }
 
+/// One line per target the code cannot guarantee: what was asked, why, and what is checked instead.
+pub fn target_notes(brief: &Value) -> Vec<String> {
+    let mut notes = Vec::new();
+    for target in pyv::get_or_null(brief, "targets").ok().and_then(|v| v.as_array().cloned()).unwrap_or_default() {
+        if target.get("feasible") == Some(&Value::Bool(true)) {
+            continue;
+        }
+        let text_of = |key: &str| target.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+        let mut line = format!("Obiettivo «{}»: non si può garantire.", text_of("asked"));
+        if !text_of("why").is_empty() {
+            line.push_str(&format!(" {}", text_of("why")));
+        }
+        if !text_of("measure").is_empty() {
+            line.push_str(&format!(" Lo verifico così: {}", text_of("measure")));
+        }
+        notes.push(line);
+    }
+    notes
+}
+
 /// The chat line: "Ecco cosa preparo: …" with the goal and the numbered requirements.
 pub fn understood(brief: &Value, limit: i128) -> Result<String, PyFail> {
     let mut lines;
@@ -580,6 +622,7 @@ pub fn understood(brief: &Value, limit: i128) -> Result<String, PyFail> {
             lines.push(format!("… e altri {} requisiti.", total - limit));
         }
     }
+    lines.extend(target_notes(brief));
     let mut assumed = Vec::new();
     for q in questions(brief)? {
         if !truthy(pyv::get_or_null(&q, "changes_result")?) && truthy(pyv::get_or_null(&q, "default")?) {
@@ -634,6 +677,9 @@ pub fn render_for_model(brief: &Value) -> Result<String, PyFail> {
         }
     }
     out.insert("assumed_defaults".into(), Value::Array(defaults));
+    if truthy(pyv::get_or_null(brief, "targets")?) {
+        out.insert("targets".into(), pyv::idx(brief, "targets")?.clone());
+    }
     Ok(Dumps::new().ascii(false).indent(1).dumps(&pyv::json_ready(&Value::Object(out))))
 }
 
@@ -714,6 +760,33 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Live test 2026-10-30: "impara a capire cosa lancerò fino a vincere nel 99%" was briefed as
+    /// "puntando a un tasso di successo del 99%" with no word that no code can guarantee it.
+    #[test]
+    fn a_target_no_code_can_guarantee_is_said_with_its_measure() {
+        let raw = json!({"goal": "un gioco che impara le mosse", "summary": "Un gioco da terminale.",
+            "requirements": ["vincere nel 99% delle partite"], "interfaces": [], "constraints": [], "acceptance": [],
+            "open_questions": [],
+            "targets": [{"asked": "vincere nel 99%", "feasible": false,
+                         "why": "contro mosse casuali nessun programma supera circa un terzo di vittorie.",
+                         "measure": "oltre l'80% contro chi ripete una sequenza, circa il 33% contro mosse casuali."},
+                        {"asked": "rispondere in meno di un secondo", "feasible": true, "why": "", "measure": ""},
+                        {"asked": "", "feasible": false, "why": "x", "measure": "y"}, "no"]});
+        let brief = validate(&raw).unwrap();
+        assert_eq!(brief["targets"].as_array().unwrap().len(), 2);
+        let line = understood(&brief, 10).unwrap();
+        assert!(line.contains("Obiettivo «vincere nel 99%»: non si può garantire. contro mosse casuali"), "{line}");
+        assert!(line.contains("Lo verifico così: oltre l'80% contro chi ripete una sequenza"), "{line}");
+        assert!(!line.contains("meno di un secondo"), "a target the code meets is not a warning");
+        assert!(render_for_model(&brief).unwrap().contains("\"targets\""));
+        let none = validate(&json!({"goal": "g", "requirements": ["r"], "interfaces": [], "constraints": [], "acceptance": [],
+                                    "open_questions": []})).unwrap();
+        assert_eq!(none["targets"], json!([]));
+        assert!(!render_for_model(&none).unwrap().contains("targets"));
+        assert!(brief_schema()["required"].as_array().unwrap().contains(&json!("targets")));
+        assert!(BRIEF_INSTRUCTION.contains("- targets:"));
+    }
 
     #[test]
     fn test_brief_limits_follow_the_slowest_measured_model() {

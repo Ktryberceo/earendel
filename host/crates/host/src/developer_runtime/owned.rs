@@ -363,6 +363,10 @@ impl<'e> Rt<'e> {
             let understood = earendel_job::developer_brief::understood(&brief, 10).map_err(brief_error)?;
             self.sync(&live, Some("note"), vec![s("Cosa avevo previsto"), s(&understood)])?;
         }
+        if py::truthy(&brief) {
+            // A target no code can guarantee is said again with the result (live test 2026-10-30).
+            text = super::with_target_notes(&text, &earendel_job::developer_brief::target_notes(&brief));
+        }
         let remaining = self.publication_remaining(turn)?;
         let ok = self.with_timeout(remaining, || {
             let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&self.with_steps(turn, &text)?)];
