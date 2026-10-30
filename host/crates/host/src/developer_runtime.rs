@@ -1878,7 +1878,15 @@ impl<'e> Rt<'e> {
             return self.call_global(&f, vec![lp.clone(), turn.clone(), body.clone(), job.clone()], Map::new(), Mode::Await).map(|_| ());
         }
         let files = crate::chat_commands::attachments(body).map_err(|r| RtErr::raise(&r.kind, r.message))?;
-        if files.is_empty() || !self.has_attr(job, "add_inputs")? {
+        // Files of the chat's project named with "@" (at_references), read again without links.
+        let (referenced, missing) = crate::at_references::job_inputs(body.get(crate::at_references::KEY).unwrap_or(&Value::Null));
+        if (files.is_empty() && referenced.is_empty() && missing.is_none()) || !self.has_attr(job, "add_inputs")? {
+            return Ok(());
+        }
+        if let Some(line) = &missing {
+            self.event(lp, turn, &s(line))?;
+        }
+        if files.is_empty() && referenced.is_empty() {
             return Ok(());
         }
         self.event(lp, turn, &s("Copio nel progetto i file allegati."))?;
@@ -1895,6 +1903,10 @@ impl<'e> Rt<'e> {
                 Err(e) => return Err(e),
             };
             inputs.push(py::tuple(vec![py::ditem(item, "sandbox_name")?, data]));
+        }
+        let left = (limit.max(0) as usize).saturating_sub(inputs.len());
+        for (name, bytes) in referenced.into_iter().take(left) {
+            inputs.push(py::tuple(vec![json!(name), py::bytes_value(&bytes)]));
         }
         let add = self.attr(job, "add_inputs")?;
         self.in_thread(&add, None, vec![Value::Array(inputs)]).map(|_| ())

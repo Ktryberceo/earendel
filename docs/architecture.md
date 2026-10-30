@@ -65,6 +65,15 @@ is measured: programs where the sandbox looks for them, Ollama's model list, dic
 changes only rows with `"switch": true`, today `skill_learning` (developer-settings.json). Web
 search has no switch.
 
+"@path" in a chat message (the composer's "@" picker) names a file of the project this chat's job
+delivered (`host/crates/host/src/at_references.rs`; the folder comes from the host's receipt, so a
+chat without a delivered project has no project files). The file is read as an attachment is: opened
+from `/` component by component without following a link, a regular file with one link, no hidden
+file or folder, at most 1 MB, UTF-8 text or a document read by earendel-documents. A chat answer gets
+the text in the person's message (24,000 characters a file, 60,000 in all, at most 8 files); a
+project job copies the files into build/in/ as inputs. What was not read is named with its reason,
+to the person in the chat or as a progress line of the job.
+
 Design: `docs/design/journal-and-workspace-ui.md` §3 (branch `ai/journal-ui-design`). The chat
 stays Open WebUI in a WKWebView; the app draws native panels around it
 (`packaging/WorkspaceViews.swift`, pure logic in `packaging/Workspace.swift`):

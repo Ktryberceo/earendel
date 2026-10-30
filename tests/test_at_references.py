@@ -1,0 +1,41 @@
+"""The composer's "@" picker writes "@path" for a file of the chat's project. The reading, the chat note
+and the job inputs are tested in host/crates/host/src/at_references.rs; this checks that the host's
+turn uses them: a client copy of the references is discarded, they are read after the delivered
+project is known and before routing, applied after it, and a project job copies them as inputs.
+No model, no network."""
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class AtReferencesWiring(unittest.TestCase):
+    def test_the_turn_reads_them_from_the_delivered_project(self):
+        source = (ROOT / 'host/crates/host/src/task_loop/completion.rs').read_text()
+        entry = source[source.index('pub async fn route_entry'):]
+        entry = entry[:entry.index('\n}\n')]
+        self.assertIn('m.shift_remove(crate::at_references::KEY);', entry)
+        delivered = entry.index('body[crate::chat_agent::DELIVERED_KEY] = delivered;')
+        read = entry.index('crate::at_references::resolve(root.as_deref(), &current)')
+        routed = entry.index('route_request(&host2, &mut body')
+        applied = entry.index('crate::at_references::apply(&mut body, job, &note);')
+        self.assertLess(delivered, read)
+        self.assertLess(read, routed)
+        self.assertLess(routed, applied)
+
+    def test_a_project_job_copies_them_as_inputs(self):
+        runtime = (ROOT / 'host/crates/host/src/developer_runtime.rs').read_text()
+        add = runtime[runtime.index('pub fn add_attachments'):]
+        add = add[:add.index('\n    }\n')]
+        self.assertIn('crate::at_references::job_inputs(body.get(crate::at_references::KEY).unwrap_or(&Value::Null))', add)
+
+    def test_the_host_reads_documents_through_the_documents_crate(self):
+        cargo = (ROOT / 'host/crates/host/Cargo.toml').read_text()
+        self.assertIn('earendel-documents = { path = "../documents" }', cargo)
+        lock = (ROOT / 'host/Cargo.lock').read_text()
+        host = lock[lock.index('name = "earendel-host"'):]
+        self.assertIn('"earendel-documents"', host[:host.index('[[package]]')])
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -277,6 +277,7 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         m.shift_remove(crate::chat_agent::DELIVERED_KEY);
         m.shift_remove(crate::chat_agent::PREVIEW_KEY);
         m.shift_remove(crate::chat_agent::TEXT_KEY);
+        m.shift_remove(crate::at_references::KEY);
     }
     // No credentials, no inference: Open WebUI and the developer runtime reject the request anyway.
     let exact = earendel_core::rea_intent::rea_request(&body).is_some_and(|v| truthy(&v))
@@ -293,6 +294,7 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
                    "limit_s": crate::chat_agent::agent_timeout_s().trunc() as i64, "chat_id": chat_id,
                    "auth": Value::Object(auth_from(headers))}),
         );
+        let mut references: Option<(Value, String)> = None;
         let routed = async {
             let pending = host.services.runtime.pending_clarification(host, &body, headers).await?;
             if let Some(pending) = pending.filter(truthy) {
@@ -305,6 +307,16 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
             }
             if let Some(delivered) = delivered_program(host, &body, headers).await? {
                 body[crate::chat_agent::DELIVERED_KEY] = delivered;
+            }
+            // "@path" names files of the project this chat delivered (at_references).
+            let current = di::current(&body);
+            if !crate::at_references::tokens(&current).is_empty() {
+                let root = get(get(&body, crate::chat_agent::DELIVERED_KEY), "root").as_str().map(std::path::PathBuf::from);
+                let read = tokio::task::spawn_blocking(move || {
+                    let found = crate::at_references::resolve(root.as_deref(), &current);
+                    (crate::at_references::job_value(root.as_deref(), &found), crate::at_references::chat_note(&found))
+                });
+                references = Some(read.await.map_err(|e| Fail::new("RuntimeError", e.to_string()))?);
             }
             if let Some((previews, texts)) = attachment_previews(host, &body, headers).await? {
                 body[crate::chat_agent::PREVIEW_KEY] = previews;
@@ -335,6 +347,9 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         crate::chat_agent::with_exact_texts(&mut body);
         if let Value::Object(m) = &mut body {
             m.shift_remove(crate::chat_agent::TEXT_KEY);
+        }
+        if let Some((job, note)) = references {
+            crate::at_references::apply(&mut body, job, &note);
         }
     }
     dumps_utf8(&body)

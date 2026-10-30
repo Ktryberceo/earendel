@@ -947,6 +947,9 @@ Not yet achieved: a meaningful neural network within the 12-round limit on Mediu
 
 ## [Unreleased]
 
+- "@path" in a chat names a file of the chat's delivered project: the chat answer reads its text,
+  documents included, and a project job gets it as an input. Links, hidden files, files over 1 MB and
+  binary files are not read, and the person is told which and why.
 - Artefatti lists only what a job delivered: the delivery's ZIP files and the output the request
   names, recorded in the `verified_build` receipt (`delivered`). Older receipts show the sources and
   the built program only; the model's scratch files and the checker's folders under build/ never
