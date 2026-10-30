@@ -601,7 +601,7 @@ final class RightColumnView: NSView {
 
     @objc private func switchTab(_ sender: Any?) {
         body.stringValue = tabs.selectedSegment == 0
-            ? "Qui vedrai i file del progetto di questa conversazione."
+            ? "Qui vedrai i file del progetto di questa sessione."
             : "Nessuna modifica nell’ultimo lavoro.\nQuando Arc cambia dei file, qui vedrai cosa è cambiato, riga per riga."
     }
 }
