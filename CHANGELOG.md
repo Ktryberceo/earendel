@@ -11,6 +11,9 @@
 - When the chat's Stop is pressed, or any caller goes away, the engine stops generating at once and
   frees the model, streamed or not (before, a whole-answer request kept generating: 78,000 tokens over
   38 minutes on 2026-10-30). The same holds for the OpenAI-style path.
+- When a model's own server stops (its port closed while the engine still listed it as loaded), the
+  next request reloads it and is answered, instead of every request failing until Earendel restarts.
+  At most three reloads per model in ten minutes; then the error says to restart Earendel.
 
 - Subagents on by default for the Rust host's developer jobs: Arc is offered `delegate`; Capacità →
   "Sotto-agenti" turns it off (`"delegate": false` in developer-settings.json). Web search stays on.

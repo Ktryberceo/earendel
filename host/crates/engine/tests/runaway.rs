@@ -20,6 +20,12 @@ use std::time::{Duration, Instant};
 struct Upstream {
     closed: Option<Instant>,
     sent: Vec<Value>,
+    /// The model's child process is gone while the router still lists it as loaded.
+    dead: bool,
+    /// Reloading does not bring it back.
+    stays_dead: bool,
+    /// `/models/load` and `/models/unload` calls, in order.
+    calls: Vec<String>,
 }
 
 type Shared = Arc<Mutex<Upstream>>;
@@ -66,12 +72,29 @@ fn serve(mut stream: TcpStream, log: &Shared) {
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    if path.starts_with("/models/load") || path.starts_with("/models/unload") {
+        let mut l = log.lock().unwrap();
+        l.calls.push(path.trim_start_matches("/models/").to_string());
+        if path.starts_with("/models/load") && !l.stays_dead {
+            l.dead = false;
+        }
+        drop(l);
+        let b = json!({"success": true}).to_string();
+        let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len());
+        return;
+    }
     if path.starts_with("/models") {
         let b = json!({"data": [{"id": "qwen3.6-35b-coding", "status": {"value": "loaded"}}]}).to_string();
         let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len());
         return;
     }
     log.lock().unwrap().sent.push(body.clone());
+    if log.lock().unwrap().dead {
+        // What llama-server's router answers when the model's own server is gone (its port closed).
+        let b = json!({"error": {"code": 500, "message": "http client error: Could not establish connection", "type": "server_error"}}).to_string();
+        let _ = write!(stream, "HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len());
+        return;
+    }
     let text = body["messages"][0]["content"].as_str().unwrap_or("").to_string();
     if text == "long" {
         // Stops by the token cap: llama-server's finish_reason "length".
@@ -243,4 +266,41 @@ fn the_openai_path_is_bounded_and_cancelled_the_same_way() {
     let s = post(&json!({"model": "qwen3.6:35b-coding", "stream": false, "max_tokens": 1_000_000, "messages": [{"role": "user", "content": "long"}]}));
     let _ = body_of(s);
     assert_eq!(shared.lock().unwrap().sent[0]["max_tokens"], json!(translate::MAX_OUTPUT_TOKENS));
+}
+
+fn status_of(text: &str) -> u16 {
+    text.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0)
+}
+
+#[test]
+fn a_model_whose_server_died_is_reloaded_and_the_request_answered() {
+    let (f, shared) = facade(|_| {});
+    shared.lock().unwrap().dead = true;
+    let text = body_of(send(f.port(), &json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "long"}]})));
+    assert_eq!(status_of(&text), 200, "{text}");
+    assert!(text.contains("molto testo"), "{text}");
+    assert_eq!(shared.lock().unwrap().calls, ["unload", "load"], "unloaded, then loaded again");
+    // Streaming requests recover the same way.
+    shared.lock().unwrap().dead = true;
+    shared.lock().unwrap().calls.clear();
+    let text = body_of(send(f.port(), &json!({"model": "qwen3.6:35b-coding", "stream": true, "messages": [{"role": "user", "content": "long"}]})));
+    assert!(text.contains("molto testo"), "{text}");
+    assert_eq!(shared.lock().unwrap().calls, ["unload", "load"]);
+}
+
+#[test]
+fn a_model_that_stays_dead_is_reloaded_a_bounded_number_of_times_with_a_clear_error() {
+    let (f, shared) = facade(|_| {});
+    {
+        let mut l = shared.lock().unwrap();
+        l.dead = true;
+        l.stays_dead = true;
+    }
+    for _ in 0..6 {
+        let text = body_of(send(f.port(), &json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "long"}]})));
+        assert_eq!(status_of(&text), 500, "{text}");
+        assert!(text.contains("non risponde"), "{text}");
+    }
+    let loads = shared.lock().unwrap().calls.iter().filter(|c| *c == "load").count();
+    assert!((1..=earendel_engine::facade::MAX_RELOADS).contains(&loads), "{loads} reloads for six requests");
 }

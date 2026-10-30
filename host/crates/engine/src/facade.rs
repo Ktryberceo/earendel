@@ -96,6 +96,8 @@ struct Keep {
 
 struct Inner {
     cfg: FacadeConfig,
+    /// When each model was last reloaded because its server had died (see [`revive`]).
+    reloads: Mutex<HashMap<String, Vec<Instant>>>,
     keep: Mutex<HashMap<String, Keep>>,
     meta: Mutex<HashMap<std::path::PathBuf, Option<Map<String, Value>>>>,
 }
@@ -112,7 +114,7 @@ impl Facade {
         let listener = TcpListener::bind(("127.0.0.1", cfg.listen_port))?;
         let port = listener.local_addr()?.port();
         let interval = cfg.reaper_interval;
-        let inner = Arc::new(Inner { cfg, keep: Mutex::new(HashMap::new()), meta: Mutex::new(HashMap::new()) });
+        let inner = Arc::new(Inner { cfg, reloads: Mutex::new(HashMap::new()), keep: Mutex::new(HashMap::new()), meta: Mutex::new(HashMap::new()) });
         let stop = Arc::new(AtomicBool::new(false));
         let handler_inner = inner.clone();
         let handler: http::Handler = Arc::new(move |req| handle(&handler_inner, req));
@@ -540,6 +542,38 @@ fn load(inner: &Inner, id: &str) -> Result<(), String> {
     Err(format!("{id} not loaded after {:?}", inner.cfg.load_timeout))
 }
 
+/// Reloads of one model whose server died, within [`RELOAD_WINDOW`]: then the error stands.
+pub const MAX_RELOADS: usize = 3;
+pub const RELOAD_WINDOW: Duration = Duration::from_secs(600);
+
+/// The router could not reach the model's own server (2026-10-30: Heavy's child stopped, its port
+/// closed, and the router kept listing it as loaded and answering 500 to every request).
+fn child_gone(status: u16, body: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(body).to_ascii_lowercase();
+    status >= 500 && (text.contains("establish connection") || text.contains("connection refused") || text.contains("could not connect"))
+}
+
+/// Unloads and loads `id` again, at most [`MAX_RELOADS`] times per [`RELOAD_WINDOW`]. True when
+/// the model is loaded again.
+fn revive(inner: &Inner, id: &str) -> bool {
+    {
+        let mut reloads = inner.reloads.lock().unwrap_or_else(|e| e.into_inner());
+        let recent = reloads.entry(id.to_string()).or_default();
+        recent.retain(|t| t.elapsed() < RELOAD_WINDOW);
+        if recent.len() >= MAX_RELOADS {
+            return false;
+        }
+        recent.push(Instant::now());
+    }
+    eprintln!("[earendel-engine] {id}: its llama-server is gone (connection refused) while the router lists it as loaded; reloading it");
+    unload(inner, id);
+    load(inner, id).is_ok()
+}
+
+fn dead_model_error(name: &str) -> Response {
+    Response::error(500, &format!("Il modello {name} non risponde: il suo server si è fermato e ricaricarlo non è bastato. Riavvia Earendel."))
+}
+
 fn upstream_error(status: u16, body: &[u8]) -> Response {
     let v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     let msg = v["error"]["message"].as_str().or_else(|| v["error"].as_str()).map(str::to_string).unwrap_or_else(|| String::from_utf8_lossy(body).to_string());
@@ -630,37 +664,50 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
             eprintln!("[earendel-engine] {what}");
         }
     }
-    let sent = match router_send(inner, "POST", "/v1/chat/completions", Some(request.to_string().as_bytes())) {
-        Ok(s) => s,
-        Err(e) => return Response::error(500, &format!("llama-server: {e}")),
-    };
-    // The caller leaving (or the time limit) closes the upstream request: llama-server stops. It
-    // watches from the moment the request is sent: a whole answer has no head until it is done.
-    let watch = match sent.socket() {
-        Ok(socket) => Some(http::Watch::start(peer, socket, limit)),
-        Err(_) => None,
-    };
     let ended = |w: &Option<http::Watch>| w.as_ref().map_or(http::Ended::Running, http::Watch::ended);
-    let response = sent.response();
-    match ended(&watch) {
-        http::Ended::CallerGone => return Response::error(499, "the caller went away"),
-        http::Ended::TimeLimit if !streaming => {
-            drop(guard);
-            let mut answer = text_frame(&name, mode, CUT_TEXT.trim_start(), true);
-            answer["done_reason"] = json!("length");
-            return Response::json(200, &answer);
+    let payload = request.to_string();
+    let mut revived = false;
+    let (watch, mut up) = loop {
+        let sent = match router_send(inner, "POST", "/v1/chat/completions", Some(payload.as_bytes())) {
+            Ok(s) => s,
+            Err(e) => return Response::error(500, &format!("llama-server: {e}")),
+        };
+        // The caller leaving (or the time limit) closes the upstream request: llama-server stops. It
+        // watches from the moment the request is sent: a whole answer has no head until it is done.
+        let watch = match sent.socket() {
+            Ok(socket) => Some(http::Watch::start(peer.clone(), socket, limit)),
+            Err(_) => None,
+        };
+        let response = sent.response();
+        match ended(&watch) {
+            http::Ended::CallerGone => return Response::error(499, "the caller went away"),
+            http::Ended::TimeLimit if !streaming => {
+                drop(guard);
+                let mut answer = text_frame(&name, mode, CUT_TEXT.trim_start(), true);
+                answer["done_reason"] = json!("length");
+                return Response::json(200, &answer);
+            }
+            _ => {}
         }
-        _ => {}
-    }
-    let mut up = match response {
-        Ok(u) => u,
-        Err(e) => return Response::error(500, &format!("llama-server: {e}")),
+        let up = match response {
+            Ok(u) => u,
+            Err(e) => return Response::error(500, &format!("llama-server: {e}")),
+        };
+        if up.status != 200 {
+            let status = up.status;
+            let b = up.read_all().unwrap_or_default();
+            if child_gone(status, &b) {
+                // Once per request: the model's server died; load it again and ask again.
+                if !revived && revive(inner, &id) {
+                    revived = true;
+                    continue;
+                }
+                return dead_model_error(&name);
+            }
+            return upstream_error(status, &b);
+        }
+        break (watch, up);
     };
-    if up.status != 200 {
-        let status = up.status;
-        let b = up.read_all().unwrap_or_default();
-        return upstream_error(status, &b);
-    }
     if !streaming {
         let read = up.read_all();
         match ended(&watch) {
@@ -809,7 +856,14 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
         Err(e) => return Response::error(400, &e),
     };
     let _guard = InFlight::new(inner, &id, &body["keep_alive"]);
-    match router_post(inner, "/v1/embeddings", &request) {
+    let mut answer = router_post(inner, "/v1/embeddings", &request);
+    if matches!(&answer, Ok((status, b)) if child_gone(*status, b)) {
+        if !revive(inner, &id) {
+            return dead_model_error(name);
+        }
+        answer = router_post(inner, "/v1/embeddings", &request);
+    }
+    match answer {
         Ok((200, b)) => match serde_json::from_slice::<Value>(&b) {
             Ok(v) => Response::json(200, &translate::embed_response(&v, name, legacy)),
             Err(e) => Response::error(500, &e.to_string()),

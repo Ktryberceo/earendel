@@ -166,6 +166,10 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   Now: a default bound (16,384 tokens, thinking 12,288, 15 minutes) when the caller sets none, and a
   watch that closes the upstream socket the moment the caller's socket closes, started right after the
   request is sent (not after the head arrives). Largest real answer in the engine log: about 8,000 tokens.
+  Then Heavy's child was stopped (about 11:47): llama-server's router kept it "loaded" and answered every
+  request with `http client error: Could not establish connection` (port 54204 closed) until a restart.
+  The facade owns the router, not its children, so it reads that answer: unload, load, ask once more,
+  at most three reloads per model in ten minutes.
 
 - **2026-10-30 — A route the handler serves is not reachable until the route list names it.**
   `developer_sessions::control::handle_control` answers 404 for any path missing from `ROUTES` before
