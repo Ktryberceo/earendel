@@ -1,7 +1,7 @@
 //! The logic of `scripts/mac-setup.sh`'s inline `python3` programs, as subcommands
 //! (`docs/rust-migration/S4-setup-plan.md` lists each heredoc). Since the Python host left the
-//! bundle (2026-10-30) `mac-setup.sh` runs `spawn-resident` and `retire-monitors`; the revision is
-//! `earendel-host revision`.
+//! bundle (2026-10-30) `mac-setup.sh` runs `spawn-resident`, `spawn-detached` (the host and the
+//! engine) and `retire-monitors`; the revision is `earendel-host revision`.
 
 use crate::py;
 use crate::pyjson;
@@ -57,6 +57,20 @@ pub fn spawn_resident(host: &Path, log: &Path) -> PyResult<i32> {
     let out = open_append(log)?;
     let fd = std::os::fd::AsRawFd::as_raw_fd(&out);
     spawn::spawn(&[host.into(), "resident".into(), "hold".into()], None, [Stdio::Null, Stdio::Fd(fd), Stdio::Fd(fd)], true)
+}
+
+/// RUSTLAUNCH and ENGINELAUNCH (`ensure_task_loop`, `ensure_engine`): start `argv` detached, in a
+/// session of its own, with the caller's environment, output appended to `log`, and its pid
+/// written to `pid_file` when there is one.
+pub fn spawn_detached(argv: &[String], log: &Path, pid_file: Option<&Path>) -> PyResult<i32> {
+    let out = open_append(log)?;
+    let fd = std::os::fd::AsRawFd::as_raw_fd(&out);
+    let argv: Vec<std::ffi::OsString> = argv.iter().map(Into::into).collect();
+    let pid = spawn::spawn(&argv, None, [Stdio::Null, Stdio::Fd(fd), Stdio::Fd(fd)], true)?;
+    if let Some(path) = pid_file {
+        std::fs::write(path, format!("{pid}\n")).map_err(|e| PyExc::from_io(&e, Some(path)))?;
+    }
+    Ok(pid)
 }
 
 /// PYMONITOR (`:355-362`), the selection: pids of Python resident monitors in `ps -axo
@@ -145,6 +159,12 @@ pub fn cli(args: &[String]) -> i32 {
                 spawn_resident(Path::new(&arg(1)?), Path::new(&arg(2)?))?;
                 Ok(0)
             }
+            "spawn-detached" if args.len() >= 4 => {
+                let pid_file = args[2].as_str();
+                let pid_file = (pid_file != "-").then(|| Path::new(pid_file));
+                spawn_detached(&args[3..], Path::new(&args[1]), pid_file)?;
+                Ok(0)
+            }
             "retire-monitors" => {
                 retire_monitors()?;
                 Ok(0)
@@ -178,6 +198,33 @@ mod tests {
         let pid = spawn_resident(Path::new("/bin/echo"), &log).unwrap();
         assert_eq!(spawn::wait(pid), 0);
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "resident hold\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_detached_start_logs_and_records_its_pid_in_a_session_of_its_own() {
+        let dir = std::env::temp_dir().join(format!("spawn-detached-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (log, pid_file) = (dir.join("task-loop.log"), dir.join("task-loop.pid"));
+        std::fs::write(&log, "earlier\n").unwrap();
+        let argv: Vec<String> = ["/bin/sh", "-c", "sleep 0.3; echo out; echo err >&2"].iter().map(|s| s.to_string()).collect();
+        let pid = spawn_detached(&argv, &log, Some(&pid_file)).unwrap();
+        // SAFETY: plain getsid(2) on our own child, still running.
+        assert_eq!(unsafe { libc::getsid(pid) }, pid, "the child leads a session of its own");
+        assert_eq!(spawn::wait(pid), 0);
+        assert_eq!(std::fs::read_to_string(&pid_file).unwrap(), format!("{pid}\n"));
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "earlier\nout\nerr\n", "the log is appended to");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_detached_start_without_a_pid_file_or_a_program_is_refused_or_unrecorded() {
+        let dir = std::env::temp_dir().join(format!("spawn-detached-none-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("engine.log").to_string_lossy().into_owned();
+        assert_eq!(cli(&["spawn-detached".into(), log.clone(), "-".into()]), 1, "no program");
+        assert_eq!(cli(&["spawn-detached".into(), log, "-".into(), "/usr/bin/true".into()]), 0);
+        assert!(!Path::new("-").exists(), "\"-\" means no pid file");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

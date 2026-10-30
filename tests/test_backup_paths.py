@@ -57,6 +57,42 @@ class BackupPaths(unittest.TestCase):
         self.assertEqual(self.ask("earendel_version", self.scratch), "unknown")
         self.assertEqual(self.ask("earendel_version", ROOT), (ROOT / "VERSION").read_text().strip())
 
+    def find_setup(self, root, **extra):
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.scratch), "EARENDEL_ROOT": str(root), **extra}
+        return subprocess.run(["bash", "-c", f'source "{ROOT}/scripts/backup-common.sh" && earendel_setup'],
+                              env=env, capture_output=True, text=True, timeout=30)
+
+    def fake_setup(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\n")
+        path.chmod(0o755)
+        return path
+
+    def test_earendel_setup_is_found_beside_the_scripts_then_in_a_build(self):
+        # 2026-10-30: the backup scripts' Python moved into earendel-setup (backup-state,
+        # backup-extract, check-backup, backup-stage).
+        root = self.scratch / "checkout"
+        release = self.fake_setup(root / "host/target/release/earendel-setup")
+        self.assertEqual(self.find_setup(root).stdout.strip(), str(release))
+        beside = self.fake_setup(root / "scripts/earendel-setup")
+        self.assertEqual(self.find_setup(root).stdout.strip(), str(beside))
+        chosen = self.fake_setup(self.scratch / "chosen/earendel-setup")
+        self.assertEqual(self.find_setup(root, EARENDEL_SETUP=str(chosen)).stdout.strip(), str(chosen))
+
+    def test_without_earendel_setup_the_scripts_stop_with_a_message(self):
+        done = self.find_setup(self.scratch / "empty", EARENDEL_APP=str(self.scratch / "no.app"))
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("earendel-setup", done.stderr)
+
+    def test_the_backup_scripts_run_no_python(self):
+        for name in ("backup.sh", "check-backup.sh", "restore.sh", "backup-common.sh"):
+            text = (ROOT / "scripts" / name).read_text()
+            calls = [line for line in text.splitlines()
+                     if "python3" in line and not line.lstrip().startswith("#")]
+            self.assertEqual(calls, [], name)
+            for step in ("backup-state", "backup-extract", "check-backup", "backup-stage"):
+                self.assertNotIn(f"{step}.py", text, name)
+
     def test_every_script_reads_files_through_the_helper(self):
         for name in ("backup.sh", "check-backup.sh", "restore.sh"):
             text = (ROOT / "scripts" / name).read_text()

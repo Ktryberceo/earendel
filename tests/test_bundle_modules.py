@@ -1,8 +1,9 @@
 """The bundle carries the Python the chat needs and none of the frozen Python host.
 
 2026-10-20: the app lacked developer_acceptance.py, so the first native project request died at
-finish. 2026-10-30: the Python host left the bundle (Earendel is Rust); what stays is the chat side
-(Open WebUI and the plug-in sources the hosts pin into it) and the Docker stack's backup scripts."""
+finish. 2026-10-30: the Python host left the bundle (Earendel is Rust), then the backup helpers and
+mac-setup.sh's detached starts moved into earendel-setup; what stays is the chat side (Open WebUI
+and the plug-in sources the host pins into it)."""
 import re
 import unittest
 from pathlib import Path
@@ -14,7 +15,6 @@ class BundleModules(unittest.TestCase):
     PLUGIN_SOURCES = {'write_file_tool.py', 'see_image_filter.py', 'context_budget.py', 'reasoning.py',
                       'calculator.py', 'rea_intent.py', 'developer_intent.py', 'frontend_prototype.py',
                       'file_contract.py'}
-    BACKUP = {'backup-state.py', 'backup-extract.py'}
 
     def bundled(self):
         build = (ROOT / 'scripts/build-mac-app.sh').read_text()
@@ -22,10 +22,10 @@ class BundleModules(unittest.TestCase):
         listed = set(re.findall(r'^\s+([a-z_-]+\.py)$', build, re.M))
         return copied, listed
 
-    def test_only_the_chat_side_and_the_backup_scripts_are_shipped(self):
+    def test_only_the_chat_side_is_shipped(self):
         copied, listed = self.bundled()
-        self.assertEqual(copied, self.PLUGIN_SOURCES | self.BACKUP)
-        self.assertEqual(listed, self.PLUGIN_SOURCES | self.BACKUP, 'each copied file is required')
+        self.assertEqual(copied, self.PLUGIN_SOURCES)
+        self.assertEqual(listed, self.PLUGIN_SOURCES, 'each copied file is required')
 
     def test_every_module_a_plugin_source_imports_is_shipped(self):
         for name in self.PLUGIN_SOURCES:
@@ -43,7 +43,7 @@ class BundleModules(unittest.TestCase):
         build = (ROOT / 'scripts/build-mac-app.sh').read_text()
         swift = re.findall(r'^\s+(packaging/\S+\.swift)', build, re.M)
         self.assertIn('packaging/EarendelWindow.swift', swift)
-        for path in ['scripts/mac-setup.sh', *swift]:
+        for path in ['scripts/mac-setup.sh', 'scripts/backup.sh', 'scripts/restore.sh', 'scripts/backup-common.sh', *swift]:
             text = (ROOT / path).read_text()
             for name in removed:
                 # A path the shell or the app runs (comments may still name the old scripts).
@@ -59,13 +59,15 @@ class BundleModules(unittest.TestCase):
 
 
     def test_mac_setup_calls_python_only_where_listed(self):
-        # A ratchet (docs/rust-migration/python-inventory.md): the toolchain check for the chat and
-        # Arc's programs, and the two detached starts still waiting for their Rust port.
-        allowed = ('python/bin/python3', 'sys.version_info >= (3, 10)', "<<'RUSTLAUNCH'", "<<'ENGINELAUNCH'")
+        # A ratchet (docs/rust-migration/python-inventory.md): the bundled interpreter on PATH, the
+        # toolchain check that also reads its version, and where it is. Python is never a program
+        # mac-setup.sh runs inline any more (the detached starts are earendel-setup spawn-detached).
+        allowed = ('python/bin/python3', 'sys.version_info >= (3, 10)', 'PYTHON_BIN="$(command -v python3)"')
         setup = (ROOT / 'scripts/mac-setup.sh').read_text()
         calls = [line for line in setup.splitlines() if re.search(r'\bpython3\b', line) and not line.lstrip().startswith('#')]
         self.assertEqual([line for line in calls if not any(a in line for a in allowed)], [])
-        self.assertEqual(len(calls), 4, calls)
+        self.assertEqual(len(calls), 3, calls)
+        self.assertNotRegex(setup, r'python3 -[ B]*-? .*<<', 'no inline Python program')
 
 
 if __name__ == '__main__':

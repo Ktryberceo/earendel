@@ -46,8 +46,6 @@ cp scripts/file_contract.py "${APP}/Contents/Resources/file_contract.py"
 cp scripts/reasoning.py "${APP}/Contents/Resources/reasoning.py"
 cp scripts/backup.sh "${APP}/Contents/Resources/backup.sh"
 cp scripts/backup-common.sh "${APP}/Contents/Resources/backup-common.sh"
-cp scripts/backup-state.py "${APP}/Contents/Resources/backup-state.py"
-cp scripts/backup-extract.py "${APP}/Contents/Resources/backup-extract.py"
 cp scripts/restore.sh "${APP}/Contents/Resources/restore.sh"
 cp scripts/install-ollama-limits.sh "${APP}/Contents/Resources/install-ollama-limits.sh"
 cp searxng/settings.yml.template "${APP}/Contents/Resources/searxng-settings.yml"
@@ -109,7 +107,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
 # Rust host: earendel-host serves 47321 (mac-setup.sh ensure_task_loop) and finds earendel-migrate
 # (data migrations) and earendel-documents beside itself. The Python host is not shipped any more
 # (2026-10-30): the only Python left in Resources is the chat's (Open WebUI and the plug-in sources
-# the hosts pin into it) and the backup scripts of the Docker stack. EARENDEL_HOST_BIN_DIR takes
+# the host pins into it); the Docker stack's backup scripts call earendel-setup. EARENDEL_HOST_BIN_DIR takes
 # all three from a release build made elsewhere (for example from a pinned commit); otherwise cargo
 # builds them here, into CARGO_TARGET_DIR when set.
 HOST_BIN_DIR="${EARENDEL_HOST_BIN_DIR:-}"
@@ -166,8 +164,6 @@ required=(
   developer-support/leggi_dati.js
   backup.sh
   backup-common.sh
-  backup-state.py
-  backup-extract.py
   restore.sh
   verification-fixtures/quick-v1.json
   verification-fixtures/extended-v1.json

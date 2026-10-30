@@ -33,6 +33,22 @@ earendel_ensure_key() {
   chmod 600 "$key"
 }
 
+# The steps that were Python (state, tar checks, manifest, comparisons) are earendel-setup
+# subcommands: EARENDEL_SETUP, beside these scripts, the checkout's build, then the installed app.
+earendel_setup() {
+  local candidate
+  for candidate in "${EARENDEL_SETUP:-}" "${EARENDEL_ROOT}/scripts/earendel-setup" \
+    "${EARENDEL_ROOT}/host/target/release/earendel-setup" "${EARENDEL_ROOT}/host/target/debug/earendel-setup" \
+    "${EARENDEL_APP:-/Applications/Earendel.app}/Contents/Resources/earendel-setup"; do
+    if [[ -n "$candidate" && -x "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  echo "earendel-setup is missing: build it (cd host && cargo build --release -p earendel-setup) or set EARENDEL_SETUP." >&2
+  return 1
+}
+
 earendel_lock() {
   local dir pid
   if [[ "${EARENDEL_LOCK_HELD:-}" == "1" ]]; then
@@ -116,7 +132,7 @@ earendel_decrypt() {
     rm -f "$spool"
     return 1
   fi
-  if ! python3 "${EARENDEL_ROOT}/scripts/backup-extract.py" extract "$spool" "$dest" --outer; then
+  if ! "$(earendel_setup)" backup-extract extract "$spool" "$dest" --outer; then
     rm -f "$spool"
     return 1
   fi

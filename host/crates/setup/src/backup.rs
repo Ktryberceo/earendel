@@ -606,9 +606,210 @@ pub fn check_cli(args: &[String]) -> i32 {
     }
 }
 
+// ----------------------------------------------------------------------------- backup-stage
+
+/// The payloads of an archive, in the order its checksums and manifest list them.
+pub const PAYLOADS: [&str; 4] = ["postgres.dump", "chats.json", "open-webui.tar", "qdrant.tar"];
+
+/// backup.sh (was its `python3 -` heredoc): `checksums.sha256` and `manifest.json` from the work
+/// folder's payloads and `state.json`, which is removed after.
+pub fn write_manifest(work: &Path, version: &str, now: f64) -> PyResult<()> {
+    let state = load(&work.join("state.json").to_string_lossy())?;
+    let mut payloads = Vec::new();
+    let mut lines = Vec::new();
+    for name in PAYLOADS {
+        let (digest, _) = hash_file(&work.join(name))?;
+        lines.push(format!("{digest}  {name}"));
+        payloads.push((name, Val::Str(digest)));
+    }
+    let checksums = work.join("checksums.sha256");
+    std::fs::write(&checksums, lines.join("\n") + "\n").map_err(|e| PyExc::from_io(&e, Some(&checksums)))?;
+    let strings = |items: &[&str]| Val::List(items.iter().map(|s| py::s(s)).collect());
+    let manifest = py::dict(vec![
+        ("format", Val::int(1)),
+        ("created_at", py::s(io::utc_stamp(now).trim_end())),
+        ("earendel", py::s(version)),
+        ("includes", strings(&["postgres.dump", "chats.json", "open-webui", "qdrant"])),
+        ("leaves_in_place", strings(&["ollama models", ".env"])),
+        ("users", item(&state, "users")?.clone()),
+        ("chats", item(&state, "chats")?.clone()),
+        ("messages", item(&state, "messages")?.clone()),
+        ("files", item(&state, "files")?.clone()),
+        ("qdrant", item(&state, "qdrant")?.clone()),
+        ("payloads", py::dict(payloads)),
+    ]);
+    let destination = work.join("manifest.json");
+    std::fs::write(&destination, py::dumps(&manifest, true, Some(2)) + "\n").map_err(|e| PyExc::from_io(&e, Some(&destination)))?;
+    let state_file = work.join("state.json");
+    std::fs::remove_file(&state_file).map_err(|e| PyExc::from_io(&e, Some(&state_file)))
+}
+
+/// restore.sh and check-backup.sh: the decrypted folder holds exactly an archive's six files.
+pub fn check_contents(stage: &Path) -> PyResult<()> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(stage).map_err(|e| PyExc::from_io(&e, Some(stage)))? {
+        let entry = entry.map_err(|e| PyExc::from_io(&e, Some(stage)))?;
+        found.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    found.sort();
+    let mut allowed: Vec<String> = OUTER.iter().map(|s| s.to_string()).collect();
+    allowed.sort();
+    if found != allowed {
+        return Err(system_exit("archive contents are not an Earendel backup"));
+    }
+    Ok(())
+}
+
+/// restore.sh: this restore reads format 1 only.
+pub fn check_format(manifest: &Path) -> PyResult<()> {
+    let manifest = load(&manifest.to_string_lossy())?;
+    let format = match &manifest {
+        Val::Dict(_) => manifest.get("format").cloned().unwrap_or(Val::Null),
+        other => return Err(attr_error(other, "get")),
+    };
+    if ne(&format, &Val::int(1)) {
+        return Err(system_exit("This restore understands backup format 1."));
+    }
+    Ok(())
+}
+
+/// restore.sh after a restore: the running copy's counts, documents and vectors match the
+/// manifest. Prints one summary line.
+pub fn compare_live(manifest: &Path, live: &Path) -> PyResult<String> {
+    let manifest = load(&manifest.to_string_lossy())?;
+    let live = load(&live.to_string_lossy())?;
+    let mut problems = Vec::new();
+    for key in ["users", "chats", "messages"] {
+        let (now, then) = (item(&live, key)?, item(&manifest, key)?);
+        if ne(now, then) {
+            problems.push(format!("{key} {} != {}", py::str_of(now), py::str_of(then)));
+        }
+    }
+    if ne(item(&live, "files")?, item(&manifest, "files")?) {
+        problems.push("documents differ".into());
+    }
+    if ne(item(&live, "qdrant")?, item(&manifest, "qdrant")?) {
+        problems.push("vectors differ".into());
+    }
+    if !problems.is_empty() {
+        return Err(system_exit(format!("restore check failed: {}", problems.join(", "))));
+    }
+    Ok(format!(
+        "restored accounts={} chats={} messages={} files={}",
+        py::str_of(item(&live, "users")?),
+        py::str_of(item(&live, "chats")?),
+        py::str_of(item(&live, "messages")?),
+        py_len(item(&live, "files")?)?
+    ))
+}
+
+const STAGE_USAGE: &str = "usage: earendel-setup backup-stage manifest WORK VERSION | contents DIR | format MANIFEST | compare MANIFEST LIVE";
+
+/// `earendel-setup backup-stage …`: the backup scripts' former inline Python.
+pub fn stage_cli(args: &[String]) -> i32 {
+    let path = |i: usize| args.get(i).map(PathBuf::from);
+    let outcome = match (args.first().map(String::as_str), args.len()) {
+        (Some("manifest"), 3) => write_manifest(&path(1).unwrap_or_default(), &args[2], io::now()),
+        (Some("contents"), 2) => check_contents(&path(1).unwrap_or_default()),
+        (Some("format"), 2) => check_format(&path(1).unwrap_or_default()),
+        (Some("compare"), 3) => compare_live(&path(1).unwrap_or_default(), &path(2).unwrap_or_default()).map(|line| say(&line)),
+        _ => Err(system_exit(STAGE_USAGE)),
+    };
+    match outcome {
+        Ok(()) => 0,
+        Err(e) => py::exit_with(&e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("backup-stage-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    const STATE: &str = r#"{"users": 2, "emails": ["a@x", "b@x"], "chats": 3, "messages": 9,
+        "files": [{"filename": "a.pdf", "sha256": "ab"}], "qdrant": {"files": 4}}"#;
+
+    #[test]
+    fn the_manifest_lists_each_payload_with_its_sha256() {
+        let work = scratch("manifest");
+        for name in PAYLOADS {
+            std::fs::write(work.join(name), name).unwrap();
+        }
+        std::fs::write(work.join("state.json"), STATE).unwrap();
+        // 2026-10-30T12:00:00Z
+        write_manifest(&work, "0.3.2", 1_793_361_600.0).unwrap();
+        assert!(!work.join("state.json").exists(), "state.json is consumed");
+        let digest = |s: &str| sha2::Sha256::digest(s.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let checksums = std::fs::read_to_string(work.join("checksums.sha256")).unwrap();
+        let expected: Vec<String> = PAYLOADS.iter().map(|n| format!("{}  {n}", digest(n))).collect();
+        assert_eq!(checksums, expected.join("\n") + "\n");
+        let manifest = pyjson::loads_str(&std::fs::read_to_string(work.join("manifest.json")).unwrap()).unwrap();
+        assert!(py_eq(manifest.get("format").unwrap(), &Val::int(1)));
+        let text = |key: &str| match manifest.get(key) {
+            Some(Val::Str(s)) => s.clone(),
+            other => panic!("{key}: {other:?}"),
+        };
+        assert_eq!(text("created_at"), "2026-10-30T12:00:00Z");
+        assert_eq!(text("earendel"), "0.3.2");
+        assert!(py_eq(manifest.get("users").unwrap(), &Val::int(2)));
+        assert!(manifest.get("emails").is_none(), "the manifest keeps counts, not addresses");
+        assert!(py_eq(manifest.get("payloads").unwrap().get("qdrant.tar").unwrap(), &py::s(&digest("qdrant.tar"))));
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
+    #[test]
+    fn a_stage_with_a_missing_or_extra_file_is_not_an_archive() {
+        let stage = scratch("contents");
+        for name in OUTER {
+            std::fs::write(stage.join(name), "").unwrap();
+        }
+        check_contents(&stage).unwrap();
+        std::fs::write(stage.join("extra.sh"), "").unwrap();
+        let error = check_contents(&stage).unwrap_err();
+        assert_eq!(error.message, "archive contents are not an Earendel backup");
+        std::fs::remove_file(stage.join("extra.sh")).unwrap();
+        std::fs::remove_file(stage.join("qdrant.tar")).unwrap();
+        assert!(check_contents(&stage).is_err());
+        let _ = std::fs::remove_dir_all(&stage);
+    }
+
+    #[test]
+    fn only_format_one_is_restored() {
+        let dir = scratch("format");
+        let manifest = dir.join("manifest.json");
+        std::fs::write(&manifest, r#"{"format": 1}"#).unwrap();
+        check_format(&manifest).unwrap();
+        std::fs::write(&manifest, r#"{"format": 2}"#).unwrap();
+        assert_eq!(check_format(&manifest).unwrap_err().message, "This restore understands backup format 1.");
+        std::fs::write(&manifest, r#"{}"#).unwrap();
+        assert!(check_format(&manifest).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_running_copy_must_match_the_manifest() {
+        let dir = scratch("compare");
+        let (manifest, live) = (dir.join("manifest.json"), dir.join("live.json"));
+        std::fs::write(&manifest, STATE).unwrap();
+        std::fs::write(&live, STATE).unwrap();
+        assert_eq!(compare_live(&manifest, &live).unwrap(), "restored accounts=2 chats=3 messages=9 files=1");
+        std::fs::write(&live, STATE.replace("\"chats\": 3", "\"chats\": 2").replace("\"files\": 4", "\"files\": 5")).unwrap();
+        assert_eq!(compare_live(&manifest, &live).unwrap_err().message, "restore check failed: chats 2 != 3, vectors differ");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_stage_command_line_rejects_unknown_steps() {
+        assert_eq!(stage_cli(&["nope".into()]), 1);
+        assert_eq!(stage_cli(&[]), 1);
+        assert_eq!(stage_cli(&["contents".into()]), 1);
+    }
 
     /// `backup-extract.py self-check`: good, link, parent, absolute and truncated archives (and
     /// gpg's refusals when gpg is installed).

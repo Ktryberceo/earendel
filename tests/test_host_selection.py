@@ -3,13 +3,16 @@
 `ensure_task_loop` asks `earendel-host revision` for the revision a fresh start would report,
 keeps a listener that reports it, replaces only an Earendel listener (an older release's
 task_loop.py included) and starts nothing without the binary. EARENDEL_HOST=python no longer
-selects anything. The functions run unchanged, extracted from the script, against fake hosts on a
+selects anything. The detached start is `earendel-setup mac-setup spawn-detached` (was the
+RUSTLAUNCH python3 heredoc); here a fake earendel-setup records the call and starts the program
+the same way, and mac_setup.rs tests the real one. The functions run unchanged, extracted from the script, against fake hosts on a
 free port (EARENDEL_TEST_TASK_LOOP_PORT) with a scratch HOME: the live 47321, Docker and Ollama are
 never touched.
 """
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import signal
@@ -38,7 +41,7 @@ port = int(os.environ['EARENDEL_TEST_TASK_LOOP_PORT'])
 assert port not in {live}
 revision = (here / 'fake-revision').read_text().strip()
 keys = ('EARENDEL_CHAT_UPSTREAM', 'EARENDEL_SCRIPTS_DIR', 'EARENDEL_PYTHON', 'EARENDEL_PYTHON_VERSION',
-        'EARENDEL_OPENWEBUI_DIR', 'EARENDEL_OPENWEBUI_DATA', 'EARENDEL_OPENWEBUI_ENV_FILE')
+        'EARENDEL_HOST_FOLLOW', 'EARENDEL_OPENWEBUI_DIR', 'EARENDEL_OPENWEBUI_DATA', 'EARENDEL_OPENWEBUI_ENV_FILE')
 record = {{'kind': kind, 'pid': os.getpid(), 'env': {{k: os.environ.get(k) for k in keys}}}}
 with open(pathlib.Path.home() / 'starts.jsonl', 'a') as f:
     f.write(json.dumps(record) + '\\n')
@@ -60,6 +63,21 @@ for _ in range(50):
     except OSError:
         time.sleep(0.2)
 server.serve_forever()
+'''
+
+FAKE_SETUP = '''#!{python} -B
+"""A fake earendel-setup: records its arguments, then `mac-setup spawn-detached LOG PIDFILE|- PROGRAM
+[ARGS]` starts PROGRAM as the real one does (own session, caller's environment, log appended)."""
+import json, pathlib, subprocess, sys
+with open(pathlib.Path.home() / 'setup-calls.jsonl', 'a') as f:
+    f.write(json.dumps(sys.argv[1:]) + '\\n')
+if sys.argv[1:3] != ['mac-setup', 'spawn-detached'] or len(sys.argv) < 6:
+    raise SystemExit('unexpected earendel-setup call')
+log, pid_file, argv = sys.argv[3], sys.argv[4], sys.argv[5:]
+with open(log, 'ab') as out:
+    child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
+if pid_file != '-':
+    pathlib.Path(pid_file).write_text(f'{{child.pid}}\\n')
 '''
 
 
@@ -107,9 +125,13 @@ class HostSelection(unittest.TestCase):
         for name in ('task_loop.py', 'earendel-host'):
             (self.scripts / name).write_text(fake)
             (self.scripts / name).chmod(0o755)
+        (self.scripts / 'earendel-setup').write_text(FAKE_SETUP.format(python=sys.executable))
+        (self.scripts / 'earendel-setup').chmod(0o755)
         self.sources_changed()
+        # PYTHON_VERSION comes from the toolchain check at the top (ToolchainCheck tests it).
         harness = ['set -euo pipefail', f'SCRIPT_DIR={self.scripts}', f'ROOT={self.tmp}/root',
-                   line('TASK_PORT'), line('CHAT_URL'), line('CHAT_BUNDLE'), line('SUPPORT'), line('HOST_BIN')]
+                   f'PYTHON_VERSION={platform.python_version()}', line('PYTHON_BIN'),
+                   line('TASK_PORT'), line('CHAT_URL'), line('CHAT_BUNDLE'), line('SUPPORT'), line('HOST_BIN'), line('SETUP_BIN')]
         for name in ('note', 'failure', 'module_is_up', 'task_host', 'chat_mode', 'ensure_task_loop'):
             harness.append(function(name))
         # Any helper chat_mode may call (an earlier version probed Docker here).
@@ -148,6 +170,10 @@ class HostSelection(unittest.TestCase):
         self.assertFalse((self.tmp / 'docker-calls').exists(), 'the chat mode is chosen without running docker')
         return result
 
+    def setup_calls(self):
+        path = self.home / 'setup-calls.jsonl'
+        return [json.loads(row) for row in path.read_text().splitlines()] if path.is_file() else []
+
     def starts(self):
         path = self.home / 'starts.jsonl'
         if not path.is_file():
@@ -175,7 +201,12 @@ class HostSelection(unittest.TestCase):
         self.assertTrue((support / 'task-loop.log').is_file())
         self.assertEqual(rust['env']['EARENDEL_CHAT_UPSTREAM'], 'http://127.0.0.1:47322')
         self.assertEqual(rust['env']['EARENDEL_SCRIPTS_DIR'], str(self.scripts))
-        self.assertTrue(rust['env']['EARENDEL_PYTHON'] and rust['env']['EARENDEL_PYTHON_VERSION'])
+        self.assertEqual(rust['env']['EARENDEL_HOST_FOLLOW'], 'Earendel')
+        # The interpreter on PATH (the bundled one in the app) and its version, for Arc's programs.
+        self.assertEqual(Path(rust['env']['EARENDEL_PYTHON']).resolve(), Path(shutil.which('python3', path=f'{Path(sys.executable).parent}')).resolve())
+        self.assertEqual(rust['env']['EARENDEL_PYTHON_VERSION'], platform.python_version())
+        self.assertEqual(self.setup_calls(), [['mac-setup', 'spawn-detached', str(support / 'task-loop.log'),
+                                               str(support / 'task-loop.pid'), str(self.scripts / 'earendel-host')]])
 
         self.run_setup()  # same revision: kept
         self.assertEqual(len(self.starts()), 1)
@@ -211,6 +242,17 @@ class HostSelection(unittest.TestCase):
         result = self.run_setup(code=1)
         self.assertIn('Manca earendel-host', result.stderr)
         self.assertEqual(self.starts(), [])
+
+    def test_without_earendel_setup_nothing_starts(self):
+        (self.scripts / 'earendel-setup').unlink()
+        result = self.run_setup(code=1)
+        self.assertIn('Manca earendel-setup', result.stderr)
+        self.assertEqual(self.starts(), [])
+
+    def test_the_start_is_not_a_python_heredoc_any_more(self):
+        self.assertNotIn('RUSTLAUNCH', SETUP)
+        self.assertNotIn('ENGINELAUNCH', SETUP)
+        self.assertNotIn('python3 -', function('ensure_task_loop') + function('ensure_engine'))
 
     def test_another_program_on_the_port_is_never_stopped(self):
         with socket.socket() as other:
@@ -267,6 +309,59 @@ class NothingIsInstalled(unittest.TestCase):
         for text in ('desktop.docker.com', 'ollama.com/download', 'MacOS/install', 'with administrator privileges',
                      'install_docker', 'install_ollama'):
             self.assertNotIn(text, SETUP)
+
+
+class ToolchainCheck(unittest.TestCase):
+    """The check at the top of mac-setup.sh keeps the interpreter's version for the host
+    (EARENDEL_PYTHON_VERSION), which the RUSTLAUNCH heredoc used to read from platform."""
+
+    def test_the_check_records_the_interpreter_and_its_version(self):
+        block = re.search(r'^if ! PYTHON_VERSION=.*?^fi\n^PYTHON_BIN=[^\n]*', SETUP, re.M | re.S)
+        self.assertIsNotNone(block, 'toolchain check not found')
+        script = '\n'.join(['set -euo pipefail', function('failure'), block.group(0),
+                             'printf "%s\\n%s\\n" "$PYTHON_VERSION" "$PYTHON_BIN"'])
+        env = {'PATH': f'{Path(sys.executable).parent}:/usr/bin:/bin'}
+        result = subprocess.run(['/bin/bash', '-c', script], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        version, binary = result.stdout.splitlines()
+        python = shutil.which('python3', path=env['PATH'])
+        self.assertEqual(binary, python)
+        found = subprocess.run([python, '-c', 'import platform; print(platform.python_version())'],
+                               capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(version, found)
+
+
+class EngineStart(unittest.TestCase):
+    """ensure_engine starts earendel-engine serve through `earendel-setup mac-setup spawn-detached`
+    (was the ENGINELAUNCH python3 heredoc), log in Application Support, no pid file, and the two
+    follow variables in its environment. curl is a fake: the live 11434 is never asked."""
+
+    def test_the_engine_is_started_detached_by_earendel_setup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            scripts, bin_dir = temp / 'Resources', temp / 'bin'
+            scripts.mkdir()
+            bin_dir.mkdir()
+            (bin_dir / 'curl').write_text('#!/bin/sh\n[ -f "$HOME/engine-env" ] || exit 7\nprintf \'{"engine":"x"}\'\n')
+            (scripts / 'earendel-engine').write_text('#!/bin/sh\n[ "$1" = serve ] || exit 9\n'
+                                                     'echo started\n'
+                                                     'echo "$EARENDEL_ENGINE_FOLLOW $EARENDEL_MODEL_SLOTS" > "$HOME/engine-env.part"\n'
+                                                     'mv "$HOME/engine-env.part" "$HOME/engine-env"\n')
+            (scripts / 'earendel-setup').write_text(FAKE_SETUP.format(python=sys.executable))
+            for path in (bin_dir / 'curl', scripts / 'earendel-engine', scripts / 'earendel-setup'):
+                path.chmod(0o755)
+            script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', 'EARENDEL_MODEL_SLOTS=2',
+                                 function('note'), function('phase'), function('failure'), function('engine_is_up'),
+                                 function('ensure_engine'), 'ensure_engine'])
+            env = {'PATH': f'{bin_dir}:/usr/bin:/bin', 'HOME': str(temp)}
+            result = subprocess.run(['/bin/bash', '-c', script], env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            support = temp / 'Library/Application Support/Earendel'
+            calls = [json.loads(row) for row in (temp / 'setup-calls.jsonl').read_text().splitlines()]
+            self.assertEqual(calls, [['mac-setup', 'spawn-detached', str(support / 'engine.log'), '-',
+                                      str(scripts / 'earendel-engine'), 'serve']])
+            self.assertEqual((temp / 'engine-env').read_text(), 'Earendel 2\n')
+            self.assertEqual((support / 'engine.log').read_text(), 'started\n')
 
 
 class ChatPortTaken(unittest.TestCase):

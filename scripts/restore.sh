@@ -78,6 +78,7 @@ trap cleanup EXIT
 
 earendel_require_stack
 earendel_ensure_key
+SETUP="$(earendel_setup)"
 
 WORK="$(earendel_make_work)"
 cp "$archive" "${WORK}/chosen.tar.gpg"
@@ -95,33 +96,14 @@ echo "Safety copy: ${safety}" >&2
 prepare_stage() {
   local src="$1" dest="$2"
   earendel_decrypt "$src" "$dest" || return 1
-  python3 - "$dest" <<'PY' || return 1
-import pathlib, sys
-stage = pathlib.Path(sys.argv[1])
-allowed = {
-    "manifest.json",
-    "checksums.sha256",
-    "postgres.dump",
-    "chats.json",
-    "open-webui.tar",
-    "qdrant.tar",
-}
-found = {path.name for path in stage.iterdir() if path.name != "."}
-if found != allowed:
-    raise SystemExit("archive contents are not an Earendel backup")
-PY
-  python3 "${EARENDEL_ROOT}/scripts/backup-extract.py" check "$dest/open-webui.tar" || return 1
-  python3 "${EARENDEL_ROOT}/scripts/backup-extract.py" check "$dest/qdrant.tar" || return 1
+  "$SETUP" backup-stage contents "$dest" || return 1
+  "$SETUP" backup-extract check "$dest/open-webui.tar" || return 1
+  "$SETUP" backup-extract check "$dest/qdrant.tar" || return 1
   if ! (cd "$dest" && shasum -a 256 -c checksums.sha256 >/dev/null); then
     echo "Archive checksum failed." >&2
     return 1
   fi
-  python3 - "$dest/manifest.json" <<'PY' || return 1
-import json, sys
-manifest = json.load(open(sys.argv[1]))
-if manifest.get("format") != 1:
-    raise SystemExit("This restore understands backup format 1.")
-PY
+  "$SETUP" backup-stage format "$dest/manifest.json" || return 1
 }
 
 restore_postgres() {
@@ -191,28 +173,10 @@ apply_stage() {
   qdrant_stopped=1
   restore_qdrant "${stage}/qdrant.tar" "$qd_image" || return 1
   bring_back || return 1
-  python3 "${EARENDEL_ROOT}/scripts/backup-state.py" \
+  "$SETUP" backup-state \
     --output "${WORK}/live-state.json" \
     --files-root "$(earendel_files_root)" || return 1
-  python3 - "${stage}/manifest.json" "${WORK}/live-state.json" <<'PY' || return 1
-import json, sys
-manifest = json.load(open(sys.argv[1]))
-live = json.load(open(sys.argv[2]))
-problems = []
-for key in ("users", "chats", "messages"):
-    if live[key] != manifest[key]:
-        problems.append(f"{key} {live[key]} != {manifest[key]}")
-if live["files"] != manifest["files"]:
-    problems.append("documents differ")
-if live["qdrant"] != manifest["qdrant"]:
-    problems.append("vectors differ")
-if problems:
-    raise SystemExit("restore check failed: " + ", ".join(problems))
-print(
-    f"restored accounts={live['users']} chats={live['chats']} "
-    f"messages={live['messages']} files={len(live['files'])}"
-)
-PY
+  "$SETUP" backup-stage compare "${stage}/manifest.json" "${WORK}/live-state.json" || return 1
 }
 
 mkdir -p "${WORK}/stage"

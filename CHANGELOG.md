@@ -74,6 +74,11 @@
   - The Docker backend, Python-only and off by default, is no longer available (subagents run in
     Rust: `developer_subagent.rs`).
   - What Python is left, and why: docs/rust-migration/python-inventory.md.
+  - The last host-side Python is gone too. mac-setup.sh starts the host and the embedded engine with
+    `earendel-setup mac-setup spawn-detached`, which replaces its two `python3` heredocs. The Docker
+    stack's backup.sh, restore.sh and check-backup.sh call `earendel-setup` (`backup-state`,
+    `backup-extract`, `check-backup`, `backup-stage`) instead of Python. The only Python the app
+    runs now is the chat's.
 - search_document no longer hides the end of a long result: it always returns the first and the last
   line found, says in words which lines it showed out of how many and how to ask for the rest, takes
   `offset` and `last`, and lists every line found compactly when that fits. Asked for the highest

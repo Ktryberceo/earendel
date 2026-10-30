@@ -3,7 +3,8 @@
 Earendel is Rust: there is no Python rollback host. Branch `ai/drop-python-host` removed the frozen
 Python host from the bundle, the `EARENDEL_HOST=python` switch and its launcher code. This file lists
 every `.py` the final7 bundle (`Contents/Resources`, 54 files) shipped, who used it at run time on
-the Rust path, and what happened to it.
+the Rust path, and what happened to it. Since `ai/python-rest` the only Python the app runs is the
+chat's.
 
 Classes: **a** frozen host only; **b** still called by the Rust app (by mac-setup.sh, Swift or the
 host); **c** chat side (Open WebUI is Python, so these stay); **d** a helper seeded into the
@@ -29,24 +30,31 @@ person's projects.
 | setup-runner.py, setup_diagnostics.py | b | Swift `runPreparation` (`python3 setup-runner.py mac-setup.sh`) | ported: `earendel-setup setup-runner` (same output protocol) |
 | runtime_diagnostics.py | b | Swift `exportRuntimeArchive` | ported: `earendel-host diagnostics export --destination D` |
 | portable_verification.py | b | Swift verification window, Export | ported: `earendel-host verification export --run-id ID --destination D` |
-| backup-state.py, backup-extract.py | b | `backup.sh`, `restore.sh`, `backup-common.sh` (the Docker stack's backup, run by hand; the window's backup is `earendel-setup backup`) | kept; see below |
+| backup-state.py, backup-extract.py | b | `backup.sh`, `restore.sh`, `backup-common.sh` (the Docker stack's backup, run by hand; the window's backup is `earendel-setup backup`) | ported (branch `ai/python-rest`): `earendel-setup backup-state`, `backup-extract`, `check-backup`; removed from the bundle |
 | write_file_tool.py, see_image_filter.py, context_budget.py, reasoning.py, calculator.py, rea_intent.py, developer_intent.py, frontend_prototype.py, file_contract.py | c | pinned into Open WebUI as its tool and filters by the host (`pins.rs`) and by `earendel-setup pin-chat-models`; they import each other at top level | kept |
 | developer-support/leggi_dati.py | d | copied into the person's projects for Arc's programs | kept |
 
 Outside this list, the chat bundle keeps `open-webui/serve.py` and `earendel_tabular.py` in its
 `site-packages`, and the Python runtime (`python/`) for them and for Arc's programs.
 
-## Still Python at run time, for final9
+## The rest, ported for final9 (branch `ai/python-rest`)
 
-| What | Where | Rust port | Estimate |
-|---|---|---|---|
-| Detached host start (RUSTLAUNCH heredoc) | mac-setup.sh `ensure_task_loop` | a `spawn-detached` subcommand; `EARENDEL_PYTHON` and its version found by the shell | 2 h with the host-selection tests on the real binary |
-| Detached engine start (ENGINELAUNCH heredoc) | mac-setup.sh engine start | the same subcommand | 0.5 h after the above |
-| Docker stack backup and restore: backup-state.py, backup-extract.py and five heredocs | backup.sh, restore.sh, backup-common.sh | `earendel-setup backup-state`, `backup-extract`, `check-backup` exist; the heredocs need ports | 3–4 h, plus a real backup and restore round trip |
-| Toolchain check (`sys.version_info >= (3, 10)`) | mac-setup.sh start | none needed: it checks the interpreter the chat and Arc's programs use | stays |
+| What | Where | Now |
+|---|---|---|
+| Detached host start (RUSTLAUNCH heredoc) | mac-setup.sh `ensure_task_loop` | `earendel-setup mac-setup spawn-detached LOG PIDFILE earendel-host`; the shell passes `EARENDEL_PYTHON` (`command -v python3`) and `EARENDEL_PYTHON_VERSION` (printed by the toolchain check) |
+| Detached engine start (ENGINELAUNCH heredoc) | mac-setup.sh `ensure_engine` | `earendel-setup mac-setup spawn-detached LOG - earendel-engine serve` |
+| Docker stack backup and restore: backup-state.py, backup-extract.py, check-backup.py and five heredocs | backup.sh, restore.sh, check-backup.sh, backup-common.sh | `earendel-setup backup-state`, `backup-extract`, `check-backup` and `backup-stage manifest\|contents\|format\|compare`; the scripts find `earendel-setup` through `earendel_setup` (EARENDEL_SETUP, beside the scripts, the checkout's build, the installed app) |
+| Toolchain check (`sys.version_info >= (3, 10)`) | mac-setup.sh start | stays: it checks the interpreter the chat and Arc's programs use, and prints its version |
 
-`tests/test_bundle_modules.py` is the ratchet: it fixes the Python the bundle ships and the
-`python3` calls left in mac-setup.sh, so either list can only shrink.
+Not verified here: a real Docker backup and restore round trip with the ported steps (the Rust
+functions have unit tests; the scripts' wiring is checked by `tests/test_backup_paths.py`). Inside
+the Qdrant count, `backup-state` still runs `python` in the Open WebUI container: that is the
+container's Python, not the app's.
+
+`tests/test_bundle_modules.py` is the ratchet: it fixes the Python the bundle ships (the chat side
+only) and the `python3` lines left in mac-setup.sh (the interpreter on PATH, the toolchain check and
+its location), and refuses any inline Python program there; `tests/test_backup_paths.py` refuses
+`python3` in the backup scripts.
 
 The repository still holds the frozen host's sources and their Python tests as history.
 Deleting them is a separate cleanup: the chat-side files import nothing from them at top level
