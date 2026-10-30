@@ -56,7 +56,7 @@ struct SessionRow: Equatable {
         guard let id = value["chat_id"] as? String, !id.isEmpty else { return nil }
         chatID = id
         let raw = (value["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        title = raw.isEmpty ? "Conversazione senza titolo" : raw
+        title = raw.isEmpty ? "Sessione senza titolo" : raw
         updatedAt = (value["updated_at"] as? NSNumber)?.doubleValue ?? 0
         pinned = value["pinned"] as? Bool ?? false
         project = value["project"] as? String
