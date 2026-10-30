@@ -1,9 +1,10 @@
-//! The process: `earendel-host` replaces `python3 task_loop.py` (same arguments, environment,
-//! port and startup), and `earendel-host check` replaces `python3 task_loop.py check`.
+//! The process: `earendel-host` serves the task module on 47321; `earendel-host check` runs its
+//! self-check. [`tool`] holds the commands the app runs instead of the shipped Python scripts
+//! (removed 2026-10-30): `revision`, `resident`, `diagnostics export`.
 //!
-//! Where the Python module reads `Path(__file__).parent`, the host reads the scripts folder:
-//! `EARENDEL_SCRIPTS_DIR`, else the executable's folder when it holds `task_loop.py`, else
-//! `../Resources` next to it (the app bundle).
+//! The host reads its plug-in sources from the scripts folder: `EARENDEL_SCRIPTS_DIR`, else the
+//! executable's folder when it holds `write_file_tool.py`, else `../Resources` next to it (the app
+//! bundle).
 //!
 //! Two variables exist for differential runs only, never set by the app:
 //! `EARENDEL_TEST_TASK_LOOP_PORT` (listen elsewhere than 47321) and
@@ -40,18 +41,18 @@ impl rd::Seams for HostSeams {
     }
 }
 
-/// The folder of the host's Python sources.
+/// The folder of the files the host reads beside itself (`REVISION_SOURCES`): the app's Resources.
 pub fn scripts_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("EARENDEL_SCRIPTS_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(dir);
     }
     let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok()).unwrap_or_default();
     let here = exe.parent().map(PathBuf::from).unwrap_or_default();
-    if here.join("task_loop.py").is_file() {
+    if here.join("write_file_tool.py").is_file() {
         return here;
     }
     let resources = here.join("../Resources");
-    if resources.join("task_loop.py").is_file() {
+    if resources.join("write_file_tool.py").is_file() {
         return resources;
     }
     here
@@ -108,7 +109,64 @@ pub fn services(scripts: &std::path::Path, extras: Extras) -> Services {
 }
 
 /// `asyncio.run(serve())`, or `check()`.
+/// `earendel-host revision` (the value `/earendel/task-loop` reports, for `mac-setup.sh`),
+/// `earendel-host resident hold|warm [MODEL]|note MODEL|check` (was `resident_model.py`) and
+/// `earendel-host diagnostics export --destination D [--validation-run-id ID]` (was
+/// `runtime_diagnostics.py export`). None for any other command line.
+pub fn tool(args: &[String]) -> Option<i32> {
+    let rest = args.get(2..).unwrap_or(&[]);
+    match args.get(1).map(String::as_str)? {
+        "revision" => Some(match module_revision(&scripts_dir()) {
+            Ok(revision) => {
+                println!("{revision}");
+                0
+            }
+            Err(error) => {
+                eprintln!("FileNotFoundError: {error}");
+                1
+            }
+        }),
+        "resident" => Some(match crate::resident_model::main(rest) {
+            Ok(()) => 0,
+            Err(error) => {
+                eprintln!("{}: {}", error.kind(), error.message);
+                1
+            }
+        }),
+        "diagnostics" => Some(diagnostics_export(rest)),
+        _ => None,
+    }
+}
+
+fn diagnostics_export(args: &[String]) -> i32 {
+    let (mut destination, mut run_id) = (None, None);
+    let mut items = args.iter();
+    if items.next().map(String::as_str) != Some("export") {
+        eprintln!("usage: earendel-host diagnostics export --destination D [--validation-run-id ID]");
+        return 2;
+    }
+    while let Some(arg) = items.next() {
+        match (arg.as_str(), items.next()) {
+            ("--destination", Some(value)) => destination = Some(PathBuf::from(value)),
+            ("--validation-run-id", Some(value)) => run_id = Some(value.clone()),
+            _ => {
+                eprintln!("usage: earendel-host diagnostics export --destination D [--validation-run-id ID]");
+                return 2;
+            }
+        }
+    }
+    let Some(destination) = destination else {
+        eprintln!("usage: earendel-host diagnostics export --destination D [--validation-run-id ID]");
+        return 2;
+    };
+    let build = diagnostics(&scripts_dir()).build.clone();
+    rd::main(&destination, run_id.as_deref(), &build)
+}
+
 pub fn main_with(args: &[String], extras: Option<Extras>) -> i32 {
+    if let Some(code) = tool(args) {
+        return code;
+    }
     if args.get(1).map(String::as_str) == Some("check") {
         return match super::check::check() {
             Ok(()) => {

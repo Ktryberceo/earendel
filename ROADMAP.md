@@ -94,11 +94,12 @@ may be re-based once, with the reason written here, after their first baseline r
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
 **Rust switch done 2026-10-29 (0.3.0).** The app's task module, developer job, tools, acceptance and
-review run in Rust (`host/`, binary `earendel-host`); the Python host stays in the bundle, frozen, as
-the rollback (`open --env EARENDEL_HOST=python Earendel.app`). Procedure and evidence:
+review run in Rust (`host/`, binary `earendel-host`). Since 2026-10-30 (founder) there is no Python
+rollback: the bundle no longer ships the Python host and `EARENDEL_HOST=python` is gone (first
+full-app check: final8). Procedure and evidence of the switch (history):
 [docs/releases/rust-switch-runbook.md](docs/releases/rust-switch-runbook.md),
-[docs/releases/release-0.3.0.md](docs/releases/release-0.3.0.md). Not in Rust yet, Python only and
-off by default: subagents (`developer_subagent`) and the Docker backend. Next: the 0.3.1 branches
+[docs/releases/release-0.3.0.md](docs/releases/release-0.3.0.md). Not in Rust: the Docker backend
+(off by default). Subagents run in the Rust host. Next: the 0.3.1 branches
 after review (rust/progress-inline, rust/diff-timeouts, acceptance checks, cwd independence), then
 the disk and order of Fase 3 in [docs/PIANO-2026-10-27.md](docs/PIANO-2026-10-27.md).
 

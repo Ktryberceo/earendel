@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Earendel is Rust: the app no longer ships the frozen Python host (42 of its 54 .py files are gone)
+  and `EARENDEL_HOST=python` selects nothing.
+  - The setup runs through `earendel-setup setup-runner`. The resident model is
+    `earendel-host resident hold`. Model preparation and chat pins use `earendel-setup` under
+    either engine.
+  - The diagnostics and verification exports are `earendel-host diagnostics export` and
+    `earendel-host verification export`.
+  - The host's revision is its own bytes plus the chat's plug-in sources (`earendel-host revision`).
+  - Subagents and the Docker backend, Python-only and off by default, are no longer available.
+  - What Python is left, and why: docs/rust-migration/python-inventory.md.
 - search_document no longer hides the end of a long result: it always returns the first and the last
   line found, says in words which lines it showed out of how many and how to ask for the rest, takes
   `offset` and `last`, and lists every line found compactly when that fits. Asked for the highest

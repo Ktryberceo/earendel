@@ -225,6 +225,13 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   shipped in site-packages), and search_document reads a table from the uploaded file itself, so files
   stored before the fix also answer right. Read a tool's input as stored before trusting its output.
 
+- **2026-10-30 — The Rust host still needed the Python host's files to start.** Its revision was a
+  sha256 of 39 files, among them task_loop.py and every developer_*.py. It found its folder by looking
+  for task_loop.py, and it noted the chat model only if resident_model.py existed. Removing the Python
+  host from the bundle would have stopped earendel-host at start (FileNotFoundError), and nothing on
+  the Rust path named those files. Before removing a "dead" file, grep the code that survives for
+  its name as data (hash lists, markers, `is_file` checks), not only for imports and calls.
+
 - **2026-10-30 — A model reads the last line shown as the last line there is.** Asked for the highest
   section, Heavy answered 59: search_document returned `occurrences: 61` but only its first 60 lines,
   with a bare `truncated: true`, and the 60th was "Sezione 59" (final7 retest). A cut tool result must

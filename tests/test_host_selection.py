@@ -1,10 +1,11 @@
-"""mac-setup.sh chooses the task module (branch rust/migration, docs/rust-migration/S4-integration.md).
+"""mac-setup.sh starts the task module: Resources/earendel-host, the only host since 2026-10-30.
 
-`ensure_task_loop` starts Resources/earendel-host by default and task_loop.py when
-EARENDEL_HOST=python, replaces only an Earendel listener, and keeps a listener whose sources and
-host kind already match. The functions run unchanged, extracted from the script, against two
-fake hosts on a free port (EARENDEL_TEST_TASK_LOOP_PORT) with a scratch HOME: the live 47321,
-Docker and Ollama are never touched.
+`ensure_task_loop` asks `earendel-host revision` for the revision a fresh start would report,
+keeps a listener that reports it, replaces only an Earendel listener (an older release's
+task_loop.py included) and starts nothing without the binary. EARENDEL_HOST=python no longer
+selects anything. The functions run unchanged, extracted from the script, against fake hosts on a
+free port (EARENDEL_TEST_TASK_LOOP_PORT) with a scratch HOME: the live 47321, Docker and Ollama are
+never touched.
 """
 import hashlib
 import json
@@ -29,6 +30,10 @@ FAKE = '''#!{python} -B
 import http.server, json, os, pathlib, sys, time
 here = pathlib.Path(sys.argv[0]).resolve().parent
 kind = 'rust' if pathlib.Path(sys.argv[0]).name == 'earendel-host' else 'python'
+if sys.argv[1:] == ['revision']:
+    assert pathlib.Path(os.environ['EARENDEL_SCRIPTS_DIR']).resolve() == here
+    print((here / 'fake-revision').read_text().strip())
+    raise SystemExit(0)
 port = int(os.environ['EARENDEL_TEST_TASK_LOOP_PORT'])
 assert port not in {live}
 revision = (here / 'fake-revision').read_text().strip()
@@ -72,11 +77,6 @@ def line(prefix):
     return match.group(0)
 
 
-def revision_names():
-    match = re.search(r'for n in \(([^)]*)\)', function('ensure_task_loop'))
-    return re.findall(r'"([^"]+)"', match.group(1))
-
-
 def free_port():
     while True:
         with socket.socket() as s:
@@ -103,19 +103,14 @@ class HostSelection(unittest.TestCase):
         (self.fake_bin / 'docker').write_text(f'#!/bin/sh\necho "$@" >> {self.tmp}/docker-calls\n'
                                               'echo 0123456789ab\n')
         (self.fake_bin / 'docker').chmod(0o755)
-        for name in revision_names():
-            path = self.scripts / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(f'# {name}\n')
         fake = FAKE.format(python=sys.executable, live=LIVE_PORTS)
         for name in ('task_loop.py', 'earendel-host'):
             (self.scripts / name).write_text(fake)
             (self.scripts / name).chmod(0o755)
         self.sources_changed()
         harness = ['set -euo pipefail', f'SCRIPT_DIR={self.scripts}', f'ROOT={self.tmp}/root',
-                   line('TASK_PORT'), line('CHAT_URL'), line('CHAT_BUNDLE'), line('SUPPORT')]
-        for name in ('note', 'failure', 'module_is_up', 'task_host', 'listener_host', 'chat_mode',
-                     'ensure_task_loop'):
+                   line('TASK_PORT'), line('CHAT_URL'), line('CHAT_BUNDLE'), line('SUPPORT'), line('HOST_BIN')]
+        for name in ('note', 'failure', 'module_is_up', 'task_host', 'chat_mode', 'ensure_task_loop'):
             harness.append(function(name))
         # Any helper chat_mode may call (an earlier version probed Docker here).
         for name in re.findall(r'^([a-z_]+)\(\) \{', SETUP, re.M):
@@ -136,9 +131,8 @@ class HostSelection(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def sources_changed(self):
-        """Write the revision mac-setup.sh expects, as a host started now would report it."""
-        data = b''.join((self.scripts / n).read_bytes() for n in revision_names())
-        (self.scripts / 'fake-revision').write_text(hashlib.sha256(data).hexdigest())
+        """A new host or new plug-in sources: `earendel-host revision` and a host started now say so."""
+        (self.scripts / 'fake-revision').write_text(hashlib.sha256(str(time.time_ns()).encode()).hexdigest())
 
     def run_setup(self, host=None, code=0, chat=None):
         self.assertNotIn(self.port, LIVE_PORTS)
@@ -171,7 +165,7 @@ class HostSelection(unittest.TestCase):
             time.sleep(0.05)
         self.assertEqual(self.listener(), pid)
 
-    def test_rust_by_default_rollback_to_python_and_back(self):
+    def test_the_rust_host_starts_and_is_kept_while_its_revision_matches(self):
         self.run_setup()
         [rust] = self.starts()
         self.assertEqual(rust['kind'], 'rust')
@@ -183,43 +177,39 @@ class HostSelection(unittest.TestCase):
         self.assertEqual(rust['env']['EARENDEL_SCRIPTS_DIR'], str(self.scripts))
         self.assertTrue(rust['env']['EARENDEL_PYTHON'] and rust['env']['EARENDEL_PYTHON_VERSION'])
 
-        self.run_setup()  # same sources, same host: kept
+        self.run_setup()  # same revision: kept
         self.assertEqual(len(self.starts()), 1)
         self.assertEqual(self.listener(), rust['pid'])
 
-        self.run_setup('python')  # rollback: the Rust host is replaced by task_loop.py
-        python = self.starts()[-1]
-        self.assertEqual(python['kind'], 'python')
-        self.wait_listener(python['pid'])
-        self.assertEqual(python['env']['EARENDEL_CHAT_UPSTREAM'], 'http://127.0.0.1:47322')
-        self.assertIsNone(python['env']['EARENDEL_SCRIPTS_DIR'])  # today's launch, unchanged
-        self.assertEqual((support / 'task-loop.pid').read_text(), f"{python['pid']}\n")
-
-        self.run_setup('python')
-        self.assertEqual(len(self.starts()), 2)
-
-        (self.scripts / 'chat_agent.py').write_text('# changed\n')  # new sources: Python restarts
-        self.sources_changed()
-        self.run_setup('python')
+        self.sources_changed()  # a new host or new plug-in sources: restarted
+        self.run_setup()
         again = self.starts()[-1]
-        self.assertEqual(again['kind'], 'python')
+        self.assertEqual(again['kind'], 'rust')
+        self.assertNotEqual(again['pid'], rust['pid'])
         self.wait_listener(again['pid'])
 
-        self.run_setup('rust')
-        back = self.starts()[-1]
-        self.assertEqual(back['kind'], 'rust')
-        self.wait_listener(back['pid'])
-
-    def test_without_the_binary_the_default_is_python(self):
-        (self.scripts / 'earendel-host').unlink()
+    def test_an_older_releases_python_host_is_replaced(self):
+        env = {**os.environ, 'EARENDEL_TEST_TASK_LOOP_PORT': str(self.port), 'HOME': str(self.home)}
+        old = subprocess.Popen([str(self.scripts / 'task_loop.py')], env=env, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+        self.addCleanup(old.kill)
+        self.wait_listener(old.pid)
         self.run_setup()
-        self.assertEqual([r['kind'] for r in self.starts()], ['python'])
-        result = self.run_setup('rust', code=1)
-        self.assertIn('Manca earendel-host', result.stderr)
+        self.assertEqual(old.wait(timeout=10), -signal.SIGTERM)
+        rust = self.starts()[-1]
+        self.assertEqual(rust['kind'], 'rust')
+        self.wait_listener(rust['pid'])
 
-    def test_an_unknown_choice_starts_nothing(self):
-        result = self.run_setup('ruby', code=1)
-        self.assertIn('EARENDEL_HOST', result.stderr)
+    def test_the_python_switch_is_gone(self):
+        self.run_setup('python')
+        self.assertEqual([r['kind'] for r in self.starts()], ['rust'], 'EARENDEL_HOST=python selects nothing')
+        self.assertNotIn('EARENDEL_HOST:-', SETUP)
+        self.assertNotIn('PYLAUNCH', SETUP)
+
+    def test_without_the_binary_nothing_starts(self):
+        (self.scripts / 'earendel-host').unlink()
+        result = self.run_setup(code=1)
+        self.assertIn('Manca earendel-host', result.stderr)
         self.assertEqual(self.starts(), [])
 
     def test_another_program_on_the_port_is_never_stopped(self):
@@ -366,14 +356,6 @@ class ChatWithoutDocker(HostSelection):
         self.assertIn('pacchetto di Earendel è incompleto', result.stderr)
         self.assertEqual(self.starts(), [])
 
-    def test_the_python_host_cannot_run_the_chat(self):
-        self.bundle()
-        self.run_setup(host='python')
-        self.assertEqual(self.starts()[-1]['kind'], 'python')
-        self.assertIsNone(self.starts()[-1]['env']['EARENDEL_OPENWEBUI_DIR'])
-        result = self.run_setup(host='python', chat='native', code=1)
-        self.assertIn('richiede earendel-host', result.stderr)
-
     def test_an_unknown_chat_mode_starts_nothing(self):
         result = self.run_setup(chat='cloud', code=1)
         self.assertIn('EARENDEL_CHAT', result.stderr)
@@ -413,8 +395,9 @@ class EngineDefault(unittest.TestCase):
 
 
 class PreparationUnderTheEngine(unittest.TestCase):
-    """prepare_models: with the embedded engine the Rust preparation (earendel-setup) runs, which
-    downloads nothing and warms Heavy and Light; with Ollama the Python one, as before."""
+    """prepare_models: the Rust preparation (earendel-setup) runs under either engine. With the
+    embedded engine it downloads nothing and warms Heavy and Light; with Ollama it first retires an
+    older release's Python resident monitor. prepare_models.py is not shipped (2026-10-30)."""
 
     def run_prepare(self, engine, step='prepare_models'):
         with tempfile.TemporaryDirectory() as temp:
@@ -436,12 +419,12 @@ class PreparationUnderTheEngine(unittest.TestCase):
     def test_the_embedded_engine_uses_the_rust_preparation(self):
         self.assertEqual(self.run_prepare('embedded'), ['setup prepare-models startup'])
 
-    def test_ollama_keeps_the_python_preparation(self):
-        self.assertEqual(self.run_prepare('ollama'), ['python startup'])
+    def test_ollama_uses_the_rust_preparation_too(self):
+        self.assertEqual(self.run_prepare('ollama'), ['setup mac-setup retire-monitors', 'setup prepare-models startup'])
 
-    def test_heavy_from_the_menu_follows_the_engine(self):
+    def test_heavy_from_the_menu_is_the_rust_preparation(self):
         self.assertEqual(self.run_prepare('embedded', 'install_heavy'), ['setup prepare-models heavy'])
-        self.assertEqual(self.run_prepare('ollama', 'install_heavy'), ['python heavy'])
+        self.assertEqual(self.run_prepare('ollama', 'install_heavy'), ['setup prepare-models heavy'])
 
 
 class DockerChatDetection(unittest.TestCase):

@@ -69,6 +69,5 @@ const USAGE: &str = "subcommands (each replaces the script named after it, same 
                                        scripts/backup-state.py
   check-backup --manifest M --chats C --restored R [--live L]
                                        scripts/check-backup.py
-  mac-setup stack-ready|revision SCRIPT|revision-matches REV|launch-task-loop SCRIPT SUPPORT|
-            spawn-resident SCRIPT LOG|retire-monitors|python-ok
+  mac-setup stack-ready|revision-matches REV|spawn-resident HOST LOG|retire-monitors
                                        the python3 heredocs of scripts/mac-setup.sh";

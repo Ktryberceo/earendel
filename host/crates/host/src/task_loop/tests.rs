@@ -683,9 +683,12 @@ fn test_rea_turn_busy_while_cleanup_unconfirmed() {
 fn test_portable_revision_covers_runner_and_suite() {
     let scripts = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../scripts");
     assert_eq!(super::module_revision(&scripts).unwrap().len(), 64);
-    for name in ["portable_verification.py", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json"] {
+    for name in ["verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json"] {
         assert!(super::REVISION_SOURCES.contains(&name));
     }
+    // The Python host is not shipped: nothing of it is read, and a missing source still fails.
+    assert!(!super::REVISION_SOURCES.iter().any(|n| *n == "task_loop.py" || n.starts_with("developer_") && *n != "developer_intent.py"));
+    assert!(super::module_revision(&scripts.join("missing")).is_err());
 }
 
 #[test]
@@ -1262,4 +1265,16 @@ fn a_failed_turn_keeps_its_reasoning_in_the_logs() {
     }
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), super::recall::FAILED_REASONING_FILES, "the newest are kept");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_app_commands_that_replaced_the_python_scripts_check_their_arguments() {
+    let line = |words: &[&str]| -> Vec<String> { std::iter::once("earendel-host").chain(words.iter().copied()).map(String::from).collect() };
+    assert_eq!(super::app::tool(&line(&[])), None, "no command: the task module");
+    assert_eq!(super::app::tool(&line(&["check"])), None, "the self-check stays in main_with");
+    assert_eq!(super::app::tool(&line(&["diagnostics"])), Some(2));
+    assert_eq!(super::app::tool(&line(&["diagnostics", "export"])), Some(2), "a destination is needed");
+    assert_eq!(super::app::tool(&line(&["diagnostics", "export", "--destination"])), Some(2));
+    assert_eq!(super::app::tool(&line(&["diagnostics", "export", "--other", "x"])), Some(2));
+    assert_eq!(super::app::tool(&line(&["resident", "nothing"])), Some(1), "resident_model.py's usage error");
 }

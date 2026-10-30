@@ -176,11 +176,8 @@ final class VerificationWindow: NSObject {
             self.export.isEnabled = false
             DispatchQueue.global(qos: .utility).async {
                 let process = Process()
-                process.executableURL = resources.appendingPathComponent("python/bin/python3")
-                process.arguments = ["-B", resources.appendingPathComponent("portable_verification.py").path,
-                                     "export", "--run-id", id, "--destination", destination.path]
-                var env = ProcessInfo.processInfo.environment; env["PYTHONDONTWRITEBYTECODE"] = "1"
-                process.environment = env
+                process.executableURL = resources.appendingPathComponent("earendel-host")
+                process.arguments = ["verification", "export", "--run-id", id, "--destination", destination.path]
                 process.standardOutput = FileHandle.nullDevice; process.standardError = FileHandle.nullDevice
                 var success = false
                 do { try process.run(); process.waitUntilExit(); success = process.terminationStatus == 0 } catch {}

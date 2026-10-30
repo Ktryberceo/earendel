@@ -71,23 +71,21 @@ pub const COMPLETIONS: [&str; 2] = ["/api/chat/completions", "/api/v1/chat/compl
 pub const HOP: [&str; 9] =
     ["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade", "accept-encoding"];
 
-/// The sources whose bytes make `MODULE_REVISION`, in order (`mac-setup.sh` hashes the same list).
-pub const REVISION_SOURCES: [&str; 39] = [
-    "heavy_model.py", "task_loop.py", "literal_input.py", "reasoning.py", "calculator.py", "resident_model.py",
-    "file_contract.py", "frontend_prototype.py", "rea_intent.py", "rea_contract.py", "rea_adapter.py", "rea_job.py",
-    "developer_intent.py", "developer_brief.py", "chat_agent.py", "chat_commands.py", "developer_data.py",
-    "developer_workspace.py", "developer_jobs.py", "developer_context.py", "developer_python_diagnostics.py",
-    "developer_review.py", "developer_review_v2.py", "developer_tools.py", "developer_settings.py",
-    "developer_runtime.py", "developer_projects.py", "developer_preview.py", "developer_sessions.py",
-    "developer_api.py", "developer-support/earendel_macos.rs", "write_file_tool.py", "context_budget.py",
-    "pin-chat-models.py", "runtime_diagnostics.py", "chat_context.py", "portable_verification.py",
-    "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json",
+/// The files beside the host whose bytes, with the host's own, make `MODULE_REVISION`, in order:
+/// the chat's plug-in sources the host pins into Open WebUI (`pins.rs`), the macOS support file and
+/// the verification suites. The Python host is no longer shipped (2026-10-30); `mac-setup.sh` asks
+/// `earendel-host revision` for the same value.
+pub const REVISION_SOURCES: [&str; 12] = [
+    "developer_intent.py", "frontend_prototype.py", "file_contract.py", "write_file_tool.py", "calculator.py",
+    "rea_intent.py", "reasoning.py", "context_budget.py", "see_image_filter.py",
+    "developer-support/earendel_macos.rs", "verification-fixtures/quick-v1.json", "verification-fixtures/extended-v1.json",
 ];
 
-/// `MODULE_REVISION`: sha256 of the concatenated sources next to `task_loop.py`. Python fails at
-/// import when one is missing; so does this (the caller exits).
+/// `MODULE_REVISION`: sha256 of this executable followed by the listed files in `scripts`, so a
+/// new host or new plug-in sources both read as a new revision. A missing file is an error (the
+/// caller exits).
 pub fn module_revision(scripts: &std::path::Path) -> std::io::Result<String> {
-    let mut all = Vec::new();
+    let mut all = std::fs::read(std::env::current_exe()?)?;
     for name in REVISION_SOURCES {
         all.extend(std::fs::read(scripts.join(name))?);
     }
