@@ -115,6 +115,42 @@ enum SetupViewCheck {
                && fresh.meter.accessibilityValue() as? String == "48 per cento", "the meter speaks its value")
         expect(progress.backdrop.isAccessibilityElement() == false, "the sky is decoration, not read aloud")
 
+        // The bottom bar's own controls: the snapshot's palette, icons, keyboard and VoiceOver.
+        let picker = fresh.skyChoice
+        picker.selectedSegment = 0
+        expect(picker.accessibilityRole() == .radioGroup && picker.segments.map { $0.accessibilityRole() } == [.radioButton, .radioButton]
+               && picker.segments.map { $0.accessibilityLabel() ?? "" } == ["Nebulosa", "Polvere stellare"], "the picker is a radio group")
+        expect(picker.segments.map { $0.accessibilityValue() as? Int } == [1, 0], "Nebulosa reads as selected")
+        let icons = picker.segments.map { segment in segment.descendants.compactMap { ($0 as? NSImageView)?.image }.count }
+        expect(icons == [1, 1], "an icon per sky")
+        let skyWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760), styleMask: [.titled], backing: .buffered, defer: true)
+        skyWindow.contentView = fresh
+        var chosen = 0
+        let counter = SkyActionCounter { chosen += 1 }
+        picker.target = counter; picker.action = #selector(SkyActionCounter.fire)
+        picker.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                              context: nil, characters: "\u{F703}", charactersIgnoringModifiers: "\u{F703}",
+                                              isARepeat: false, keyCode: 124)!)
+        expect(picker.selectedSegment == 1 && chosen == 1 && picker.segments.map { $0.accessibilityValue() as? Int } == [0, 1],
+               "the right arrow chooses Polvere stellare")
+        expect(picker.segments[0].accessibilityPerformPress() && picker.selectedSegment == 0 && chosen == 2, "VoiceOver press chooses")
+        picker.animatesSelection = false
+        picker.selectedSegment = 1
+        fresh.layoutSubtreeIfNeeded()
+        let selected = picker.convert(picker.segments[1].frame, from: picker.segments[1].superview)
+        expect(picker.highlightFrame == selected && selected.width > 0, "the selection sits on the chosen sky: \(picker.highlightFrame) vs \(selected)")
+        picker.selectedSegment = 0
+        expect(picker.acceptsFirstResponder && picker.canBecomeKeyView, "the picker takes keyboard focus")
+        expect(fresh.pause.imagePosition == .imageOnly && fresh.pause.toolTip == "Pausa sfondo" && fresh.pause.image != nil,
+               "pause is an icon with a tooltip: \(fresh.pause.imagePosition.rawValue) \(fresh.pause.toolTip ?? "nil") \(fresh.pause.image != nil)")
+        expect(fresh.reduce.image != nil && fresh.reduce.imagePosition == .imageLeading, "reduced motion is a toggle with an icon")
+        withExtendedLifetime(counter) {}
+        let caption = fresh.bottomBar.descendants.compactMap { $0 as? NSStackView }.first {
+            $0.arrangedSubviews.count == 2 && $0.arrangedSubviews[0] is NSImageView
+                && ($0.arrangedSubviews[1] as? NSTextField)?.stringValue.hasPrefix("Diagnostica locale") == true
+        }
+        expect(caption != nil, "the diagnostics caption has its lock")
+
         // The shader compiles with the system's Metal compiler (no drawing).
         if let device = MTLCreateSystemDefaultDevice() {
             do {
@@ -128,4 +164,10 @@ enum SetupViewCheck {
 
 extension NSView {
     var descendants: [NSView] { subviews + subviews.flatMap(\.descendants) }
+}
+
+final class SkyActionCounter: NSObject {
+    let onFire: () -> Void
+    init(_ onFire: @escaping () -> Void) { self.onFire = onFire }
+    @objc func fire() { onFire() }
 }

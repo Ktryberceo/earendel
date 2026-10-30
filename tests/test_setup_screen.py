@@ -32,7 +32,7 @@ class SetupScreenSwift(unittest.TestCase):
 
     def test_the_screen_checks_pass(self):
         sources = [str(PACKAGING / name) for name in
-                   ('WindowChrome.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupView.swift', 'SetupViewCheck.swift')]
+                   ('WindowChrome.swift', 'Palette.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupControls.swift', 'SetupView.swift', 'SetupViewCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'setup-view-check'
             built = subprocess.run(['swiftc', '-parse-as-library', *TARGET, '-o', str(binary), *sources,
@@ -47,7 +47,7 @@ class SetupScreenSwift(unittest.TestCase):
         # Logo, wordmark, tagline, steps, download and bottom bar at the minimum, default and
         # full-screen sizes, and with a long error and the details open (SetupLayoutCheck.swift).
         sources = [str(PACKAGING / name) for name in
-                   ('WindowChrome.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupView.swift',
+                   ('WindowChrome.swift', 'Palette.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupControls.swift', 'SetupView.swift',
                     'SetupLayoutCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'setup-layout-check'
@@ -63,12 +63,13 @@ class SetupScreenSwift(unittest.TestCase):
         # Setup and work window: content under the traffic lights, text and controls below the bar,
         # the bar area drags the window (packaging/WindowChromeCheck.swift).
         sources = [str(PACKAGING / name) for name in
-                   ('WindowChrome.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupView.swift',
-                    'Workspace.swift', 'WorkspaceViews.swift', 'WindowChromeCheck.swift')]
+                   ('WindowChrome.swift', 'Palette.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupControls.swift', 'SetupView.swift',
+                    'Workspace.swift', 'WorkspaceViews.swift', 'DeveloperWindow.swift', 'VerificationWindow.swift',
+                    'WindowChromeCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'window-chrome-check'
             built = subprocess.run(['swiftc', '-parse-as-library', *TARGET, '-o', str(binary), *sources,
-                                    '-framework', 'Cocoa', '-framework', 'Metal', '-framework', 'MetalKit'],
+                                    '-framework', 'Cocoa', '-framework', 'WebKit', '-framework', 'Metal', '-framework', 'MetalKit'],
                                    capture_output=True, text=True, timeout=600)
             self.assertEqual(built.returncode, 0, built.stderr[-4000:])
             ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
@@ -78,7 +79,7 @@ class SetupScreenSwift(unittest.TestCase):
     def test_the_preview_compiles(self):
         result = subprocess.run(['swiftc', '-typecheck', '-parse-as-library', *TARGET,
                                  *(str(PACKAGING / name) for name in
-                                   ('WindowChrome.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupView.swift',
+                                   ('WindowChrome.swift', 'Palette.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupControls.swift', 'SetupView.swift',
                                     'SetupPreview.swift'))],
                                 capture_output=True, text=True, timeout=300)
         self.assertEqual(result.returncode, 0, result.stderr[-4000:])
@@ -94,9 +95,59 @@ class SetupScreenWiring(unittest.TestCase):
         self.assertIn('packaging/WindowChrome.swift', sources)
         self.assertNotIn('packaging/WindowChromeCheck.swift', sources)  # its own @main
 
+    def test_every_window_is_made_by_window_chrome(self):
+        # A window or panel made any other way would show the grey title bar. Alerts, open/save
+        # panels and popovers are system sheets without one and stay as they are.
+        made = re.compile(r'\b(NSWindow|NSPanel|NSWindowController)\s*\(|\bWindowGroup\b|\.styleMask\s*=')
+        offenders = []
+        for path in sorted(PACKAGING.glob('*.swift')):
+            if path.name in ('WindowChrome.swift',) or path.name.endswith('Check.swift'):
+                continue
+            for number, line in enumerate(path.read_text().splitlines(), 1):
+                if made.search(line.split('//')[0]):
+                    offenders.append(f'{path.name}:{number}: {line.strip()}')
+        self.assertEqual(offenders, [], 'make windows with WindowChrome.window or WindowChrome.panel')
+        made_here = [path.name for path in PACKAGING.glob('*.swift') if 'WindowChrome.window(' in path.read_text()
+                     or 'WindowChrome.panel(' in path.read_text()]
+        self.assertEqual(sorted(made_here), ['DeveloperWindow.swift', 'EarendelWindow.swift', 'SetupPreview.swift',
+                                             'VerificationWindow.swift'])
+
+    def test_earendel_colours_replace_the_system_blue(self):
+        # Copper and petrol (EAR-131-UX01) in the native views and on the chat page, never the
+        # system accent blue; every palette value passes WCAG AA on the app's backgrounds.
+        offenders = []
+        for path in sorted(PACKAGING.glob('*.swift')) + [PACKAGING / 'loader.js', PACKAGING / 'heavy-discovery.js']:
+            if path.name.endswith('Check.swift'):
+                continue
+            for number, line in enumerate(path.read_text().splitlines(), 1):
+                if re.search(r'controlAccentColor|systemBlue|#0a84ff|#0a7aff', line, re.I):
+                    offenders.append(f'{path.name}:{number}')
+        self.assertEqual(offenders, [])
+
+        def luminance(value):
+            channels = [((value >> shift) & 0xff) / 255 for shift in (16, 8, 0)]
+            r, g, b = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+            return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+        def contrast(a, b):
+            high, low = sorted((luminance(a), luminance(b)), reverse=True)
+            return (high + 0.05) / (low + 0.05)
+
+        palette = (PACKAGING / 'Palette.swift').read_text()
+        pairs = re.findall(r'dynamic\(light: 0x([0-9a-f]{6}), dark: 0x([0-9a-f]{6})\)', palette)
+        self.assertEqual(len(pairs), 2)
+        css = (PACKAGING / 'brand/chat.css').read_text()
+        for light, dark in pairs:
+            self.assertIn(f'#{light}', css + (PACKAGING / 'loader.js').read_text())
+            for background in (0xffffff, 0xf5f5f7, 0xececee):
+                self.assertGreaterEqual(contrast(int(light, 16), background), 4.5, (light, hex(background)))
+            for background in (0x171717, 0x1c1c1e, 0x262626):
+                self.assertGreaterEqual(contrast(int(dark, 16), background), 4.5, (dark, hex(background)))
+
     def test_the_app_window_uses_the_chrome_and_the_workspace_layout(self):
         window = (ROOT / 'packaging/EarendelWindow.swift').read_text()
-        self.assertIn('WindowChrome.apply(window)', window)
+        self.assertIn('WindowChrome.window(', window)
+        self.assertIn('WindowChrome.panel(', window)
         self.assertIn('layoutWorkspace(root: root,', window)
         self.assertIn('panel.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor)', window)
 

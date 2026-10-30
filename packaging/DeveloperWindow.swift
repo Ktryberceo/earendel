@@ -74,8 +74,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         }
     }
 
-    private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 1020, height: 840),
-                                styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    private let panel = WindowChrome.panel(NSRect(x: 0, y: 0, width: 1020, height: 840), style: [.titled, .closable, .resizable])
     private let projectsMenu = NSPopUpButton(frame: .zero, pullsDown: false)
     private let importButton = NSButton(title: "Importa cartella…", target: nil, action: nil)
     private let refreshButton = NSButton(title: "Aggiorna", target: nil, action: nil)
@@ -131,8 +130,8 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         activity.style = .spinning; activity.isDisplayedWhenStopped = false
         projectsMenu.setAccessibilityLabel("Progetto di lavoro")
         projectsMenu.target = self; projectsMenu.action = #selector(selectProject)
-        projectDetails.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        dataDetails.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        projectDetails.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        dataDetails.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
         let introduction = NSTextField(wrappingLabelWithString: "Earendel lavora su copie locali: gli originali restano invariati. REA è sperimentale: le spiegazioni possono contenere errori o citazioni insufficienti; verifica le affermazioni sui sorgenti. Per analizzare una caratteristica JavaScript/Electron, prepara una richiesta statica e incollala in chat. L’anteprima è un’azione separata per frontend e API locale.")
         let projectRow = NSStackView(views: [projectsMenu, refreshButton, importButton])
         projectRow.orientation = .horizontal; projectRow.spacing = 10
@@ -150,7 +149,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: panel.contentView!.leadingAnchor, constant: 22),
             stack.trailingAnchor.constraint(equalTo: panel.contentView!.trailingAnchor, constant: -22),
-            stack.topAnchor.constraint(equalTo: panel.contentView!.topAnchor, constant: 22),
+            stack.topAnchor.constraint(equalTo: panel.contentView!.safeAreaLayoutGuide.topAnchor, constant: 22),
             stack.bottomAnchor.constraint(equalTo: panel.contentView!.bottomAnchor, constant: -22),
             introduction.widthAnchor.constraint(equalTo: stack.widthAnchor),
             projectRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
@@ -403,14 +402,14 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         var fields: [String: NSTextField] = [:]
         let document = NSTextView(frame: NSRect(x: 0, y: 0, width: 560, height: 220))
         document.isEditable = false; document.string = text
-        document.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        document.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 560, height: 220))
         scroll.documentView = document; scroll.hasVerticalScroller = true; scroll.borderType = .bezelBorder
         let form = NSStackView(views: [scroll])
         form.orientation = .vertical; form.alignment = .leading; form.spacing = 8
         for (step, label) in steps {
             let field = NSTextField(string: (commands[step] as? [String: Any])?["line"] as? String ?? "")
-            field.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+            field.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
             field.placeholderString = "nessun comando"
             field.setAccessibilityLabel("Comando \(label)")
             field.widthAnchor.constraint(equalToConstant: 480).isActive = true

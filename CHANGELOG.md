@@ -4,6 +4,13 @@
 
 ### First-start screen (design EAR-131-UX01)
 
+- Every window and panel (work window, Arc Heavy, Progetti, Verifica) is made by `WindowChrome`, with the transparent title
+  bar; a test fails on a window made any other way.
+- The bottom bar follows the snapshot: the Sfondo picker is a translucent pill with an icon and a colour dot per sky and a
+  sliding selection (immediate with reduced motion), a radio group for VoiceOver and the arrow keys; pause is an icon
+  with a tooltip; Movimento ridotto is a toggle with an icon; the diagnostics line is a caption with a lock.
+- Earendel's palette replaces the system blue: copper (#9a5530 light, #dba480 dark) and petrol (#1d6670, #7fc4cd), AA on
+  every background, in the native views, the chat page (chat.css) and loader.js. Every font is one point larger.
 - Fixed: the logo and the tagline could be drawn over the first steps. The steps column had an ambiguous height and
   the stacks only set minimum spacing, and a window shorter than the column broke required constraints. The column now
   has exact spacing (14 / 60 / 29 / 52 pt, top padding clamp(58, 9.5 % of the height, 120)), its width never resizes

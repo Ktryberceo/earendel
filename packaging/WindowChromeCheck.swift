@@ -1,7 +1,7 @@
 import Cocoa
 
-/// Checks of the window without a visible title bar (WindowChrome.swift) on the setup screen and on
-/// the work window's columns (tests/test_setup_screen.py compiles and runs it). The windows are
+/// Checks of the window without a visible title bar (WindowChrome.swift) on the setup screen, on
+/// the work window's columns and on the Progetti and Verifica panels (tests/test_setup_screen.py compiles and runs it). The windows are
 /// laid out but never shown; the sky is not rendered.
 @main
 enum WindowChromeCheck {
@@ -39,17 +39,20 @@ enum WindowChromeCheck {
     static func chrome(_ window: NSWindow, _ content: NSView, _ name: String) {
         expect(window.styleMask.contains(.fullSizeContentView) && window.titlebarAppearsTransparent
                && window.titleVisibility == .hidden, "\(name): title bar transparent and hidden")
-        expect(window.title == "Earendel", "\(name): the title stays for the Window menu and VoiceOver")
+        expect(!window.title.isEmpty, "\(name): the title stays for the Window menu and VoiceOver")
         let full = content.bounds
         expect(full.size == window.frame.size, "\(name): content runs to the top edge: \(full) in \(window.frame)")
         let safeTop = window.contentLayoutRect.maxY
         let bar = full.maxY - safeTop
         expect(bar > 0 && abs(content.safeAreaInsets.top - bar) < 0.5,
                "\(name): safe area starts below the title bar (\(content.safeAreaInsets.top), bar \(bar))")
-        for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+        // Each traffic light the window's style offers is visible and usable.
+        for (type, offered) in [(NSWindow.ButtonType.closeButton, window.styleMask.contains(.closable)),
+                                (.miniaturizeButton, window.styleMask.contains(.miniaturizable)),
+                                (.zoomButton, window.styleMask.contains(.resizable))] {
             let button = window.standardWindowButton(type)
-            expect(button != nil && button?.isHidden == false && button?.isEnabled == true && button?.superview != nil,
-                   "\(name): traffic light \(type.rawValue) visible and usable")
+            expect(button != nil && button?.isHidden == false && button?.superview != nil, "\(name): traffic light \(type.rawValue) visible")
+            expect(button?.isEnabled == offered, "\(name): traffic light \(type.rawValue) usable as the style says")
         }
         let drag = content.subviews.compactMap { $0 as? TitlebarDragArea }
         expect(drag.count == 1, "\(name): one drag strip")
@@ -104,6 +107,18 @@ enum WindowChromeCheck {
         root.layoutSubtreeIfNeeded()
         chrome(workWindow, root, "work, simple view")
         expect(!trafficLights(workWindow).contains { $0.intersects(inWindow(chat)) }, "work: the chat page is clear of the traffic lights")
+        // The other windows: Progetti and Verifica, laid out as built (never shown).
+        let known = Set(NSApp.windows.map(ObjectIdentifier.init))
+        let developer = DeveloperWindow()
+        let verification = VerificationWindow()
+        let panels = NSApp.windows.filter { !known.contains(ObjectIdentifier($0)) }
+        expect(panels.count == 2, "Progetti and Verifica panels: \(panels.map(\.title))")
+        for panel in panels {
+            let content = panel.contentView!
+            content.layoutSubtreeIfNeeded()
+            chrome(panel, content, panel.title)
+        }
+        withExtendedLifetime((developer, verification)) {}
         print("PASS")
     }
 }

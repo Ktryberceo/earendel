@@ -5,3 +5,17 @@ html.dark img[src*="/static/favicon"],
 html.dark img[src$="/favicon.png"] {
 	filter: invert(1);
 }
+
+/* Earendel's palette (design EAR-131-UX01, packaging/Palette.swift): copper instead of blue,
+   petrol as the second tone. Light #9a5530 and dark #dba480 pass WCAG AA on the chat's surfaces. */
+:root { --earendel-accent: #9a5530; --earendel-petrol: #1d6670; accent-color: var(--earendel-accent); }
+html.dark { --earendel-accent: #dba480; --earendel-petrol: #7fc4cd; }
+.text-blue-400, .text-blue-500, .text-blue-600, .text-blue-700,
+.dark .dark\:text-blue-400, .dark .dark\:text-blue-300 { color: var(--earendel-accent) !important; }
+.bg-blue-500, .bg-blue-600, .bg-blue-700, .hover\:bg-blue-600:hover, .hover\:bg-blue-700:hover { background-color: #9a5530 !important; color: #fff; }
+.border-blue-400, .border-blue-500, .border-blue-600 { border-color: var(--earendel-accent) !important; }
+.ring-blue-500, .focus\:ring-blue-500:focus { --tw-ring-color: var(--earendel-accent) !important; }
+.bg-blue-50, .bg-blue-100, .dark .dark\:bg-blue-900, .dark .dark\:bg-blue-950 { background-color: color-mix(in srgb, var(--earendel-accent) 14%, transparent) !important; }
+a { color: var(--earendel-accent); }
+/* Every text one point larger, as in the native views. */
+html { font-size: 17px; }

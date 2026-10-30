@@ -330,12 +330,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     }
 
     override init() {
-        window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
+        window = WindowChrome.window(NSRect(x: 0, y: 0, width: 1100, height: 760),
+                                     style: [.titled, .closable, .miniaturizable, .resizable])
         super.init()
         ChatWindow.current = self
         ArcWorkSettings.register()
@@ -343,7 +339,6 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         UNUserNotificationCenter.current().delegate = arcActivity
         window.appearance = windowAppearance(prefs.appearance)
         window.title = "Earendel"
-        WindowChrome.apply(window)
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 760, height: 650)
         window.setFrameAutosaveName("EarendelChat")
@@ -488,12 +483,12 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             return
         }
         if heavyPanel == nil {
-            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 310),
-                                styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            // Frames count from the bottom: everything stays below the transparent title bar.
+            let panel = WindowChrome.panel(NSRect(x: 0, y: 0, width: 560, height: 310), style: [.titled, .closable])
             panel.title = "Arc Heavy"
             panel.isReleasedWhenClosed = false
             let label = NSTextField(wrappingLabelWithString: "Verifico la disponibilità di Arc Heavy…")
-            label.font = .systemFont(ofSize: 15)
+            label.font = .systemFont(ofSize: 16)
             label.frame = NSRect(x: 24, y: 95, width: 512, height: 185)
             let bar = NSProgressIndicator(frame: NSRect(x: 24, y: 70, width: 512, height: 12))
             bar.style = .bar
@@ -1327,7 +1322,7 @@ extension ChatWindow: NSMenuItemValidation {
     private func showStatusDetails() {
         statusPopover?.close()
         let text = NSTextField(wrappingLabelWithString: statusDetails(statusBar.status))
-        text.font = .systemFont(ofSize: 12)
+        text.font = .systemFont(ofSize: 13)
         text.translatesAutoresizingMaskIntoConstraints = false
         let content = NSViewController()
         content.view = NSView()

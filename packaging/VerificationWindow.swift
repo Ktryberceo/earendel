@@ -2,8 +2,7 @@ import Cocoa
 
 /// Native controls; backend checks require no Accessibility permissions.
 final class VerificationWindow: NSObject {
-    private let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 660, height: 450),
-                                styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+    private let panel = WindowChrome.panel(NSRect(x: 0, y: 0, width: 660, height: 450), style: [.titled, .closable, .resizable])
     private let status = NSTextField(wrappingLabelWithString: "Rapido: massimo 10 minuti. Esteso: massimo 60 minuti, tre ripetizioni e pause. Solo dati sintetici; nessun invio automatico.")
     private let profile = NSPopUpButton(frame: .zero, pullsDown: false)
     private let progress = NSProgressIndicator()
@@ -28,7 +27,7 @@ final class VerificationWindow: NSObject {
         progress.isIndeterminate = false
         progress.minValue = 0; progress.maxValue = 15
         details.isEditable = false
-        details.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        details.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
         details.string = "Copertura backend. Rendering, dialoghi di download e prove su un altro Mac sono verifiche separate."
         let scroll = NSScrollView()
         scroll.documentView = details; scroll.hasVerticalScroller = true
@@ -43,7 +42,7 @@ final class VerificationWindow: NSObject {
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: panel.contentView!.leadingAnchor, constant: 24),
             stack.trailingAnchor.constraint(equalTo: panel.contentView!.trailingAnchor, constant: -24),
-            stack.topAnchor.constraint(equalTo: panel.contentView!.topAnchor, constant: 24),
+            stack.topAnchor.constraint(equalTo: panel.contentView!.safeAreaLayoutGuide.topAnchor, constant: 24),
             stack.bottomAnchor.constraint(equalTo: panel.contentView!.bottomAnchor, constant: -24),
             scroll.widthAnchor.constraint(equalTo: stack.widthAnchor),
             progress.widthAnchor.constraint(equalTo: stack.widthAnchor),
