@@ -1,7 +1,7 @@
 import Cocoa
 
 /// Checks of the work window's sidebar (SidebarControls.swift, SessionsSidebarView): the
-/// "Nuova conversazione" row, the search field, section headers and the selected row
+/// "Nuova sessione" row, the search field, section headers and the selected row
 /// (tests/test_sidebar.py compiles and runs it). Laid out in a window that is never shown; with a
 /// directory argument it also writes sidebar-light.png and sidebar-dark.png there.
 @main
@@ -63,7 +63,7 @@ enum SidebarCheck {
         let ambiguous = descendants(sidebar).filter { $0.hasAmbiguousLayout && !NSStringFromClass(type(of: $0)).hasPrefix("_") }
         expect(ambiguous.isEmpty, "ambiguous layout: \(ambiguous.map { type(of: $0) })")
 
-        // Nuova conversazione: a 36 pt row, a 20 pt icon box, ⌘ and N as separate keycaps.
+        // Nuova sessione: a 36 pt row, a 20 pt icon box, ⌘ and N as separate keycaps.
         let new = sidebar.newRow
         expect(new.frame.height == 36, "new row height: \(new.frame.height)")
         let box = new.icon.alignmentRect(forFrame: new.icon.frame).size
@@ -74,8 +74,8 @@ enum SidebarCheck {
         let titleFrame = frame(new.title, in: new), capsStart = new.keycaps.map { frame($0, in: new).minX }.min()!
         // A label's frame carries 2 pt of padding past its glyphs: 6 between frames is 8 to the text.
         expect(titleFrame.maxX + 6 <= capsStart, "title clear of the keycaps: \(titleFrame.maxX) \(capsStart)")
-        expect(new.accessibilityRole() == .button && new.accessibilityLabel() == "Nuova conversazione"
-               && new.toolTip == "Nuova conversazione (⌘N)", "VoiceOver and help")
+        expect(new.accessibilityRole() == .button && new.accessibilityLabel() == "Nuova sessione"
+               && new.toolTip == "Nuova sessione (⌘N)", "VoiceOver and help")
         expect(new.accessibilityPerformPress() && newChats == 1, "press opens a new conversation")
         new.showHover(true)
         expect(new.hovered, "hover look")
@@ -102,6 +102,8 @@ enum SidebarCheck {
                 let ground = over(SidebarPalette.field.resolved(for: appearance), EarendelPalette.rgb(value))
                 let ratio = contrast(quiet, ground)
                 expect(ratio >= 4.5, "\(name) placeholder on #\(String(value, radix: 16)): \(ratio)")
+                expect(contrast(EarendelPalette.accent.resolved(for: appearance), EarendelPalette.rgb(value)) >= 4.5,
+                       "\(name) section labels and their ring on #\(String(value, radix: 16))")
                 let selected = over(SidebarPalette.selection.resolved(for: appearance), EarendelPalette.rgb(value))
                 expect(contrast(NSColor.labelColor.resolved(for: appearance), selected) >= 4.5, "\(name) title on the selected row")
             }
@@ -124,6 +126,14 @@ enum SidebarCheck {
         for rule in rules {
             let header = rule.superview!, label = header.subviews.compactMap { $0 as? NSTextField }.first!
             expect(header.bounds.contains(label.frame) && label.frame.height >= 13, "the label fits its header: \(label.frame) in \(header.bounds)")
+            // The mark is a ring of particles, level with the label, not a filled square or disc.
+            let rings = header.subviews.compactMap { $0 as? ParticleRing }
+            expect(rings.count == 1 && rings[0].frame.size == NSSize(width: 9, height: 9), "one 9 pt particle ring per header")
+            let ring = rings[0]
+            expect(ring.particles.count == 8 && ring.particles.allSatisfy { ring.bounds.insetBy(dx: -0.01, dy: -0.01).contains(
+                NSRect(x: $0.center.x - $0.diameter / 2, y: $0.center.y - $0.diameter / 2, width: $0.diameter, height: $0.diameter)) },
+                   "eight particles inside the ring's box")
+            expect(abs(ring.frame.midY - label.frame.midY) < 1.5 && ring.frame.maxX < label.frame.minX, "the ring sits before the label, level with it")
             expect(abs(rule.frame.midY - label.frame.midY) < 1.5, "the rule is level with the label: \(rule.frame) \(label.frame)")
         }
         expect(rules.count == sessionSections(sidebar.rows, now: Date()).count && rules.count >= 3, "one rule per section: \(rules.count)")

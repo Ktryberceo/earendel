@@ -1,5 +1,5 @@
 """The work window's sidebar (packaging/SidebarControls.swift, SessionsSidebarView in
-WorkspaceViews.swift): the "Nuova conversazione" row with its shortcut as keycaps, a search field as
+WorkspaceViews.swift): the "Nuova sessione" row with its shortcut as keycaps, a search field as
 tall as a regular control with an AA placeholder and a petrol focus ring, section labels followed by
 a rule, a soft selected row. SidebarCheck.swift lays it out in a window that is never shown; set
 EARENDEL_SIDEBAR_RENDER to a directory to also get the sidebar and the work window, light and dark,
@@ -43,9 +43,12 @@ class SidebarWiring(unittest.TestCase):
         self.assertNotIn('packaging/SidebarCheck.swift', sources)  # its own @main
         views = (PACKAGING / 'WorkspaceViews.swift').read_text()
         self.assertIn('SidebarActionRow(symbol:', views)
+        self.assertIn('let ring = ParticleRing()', views)
+        self.assertIn('title: "Nuova sessione"', views)
+        self.assertNotIn('Nuova conversazione', views + (PACKAGING / 'EarendelWindow.swift').read_text())
         self.assertIn('SidebarSearchField(placeholder: "Cerca…")', views)
         self.assertNotIn('NSSearchField()', views)
-        # Wide enough for "Nuova conversazione" beside its keycaps (SidebarCheck checks the fit at 260).
+        # Wide enough for "Nuova sessione" beside its keycaps (SidebarCheck checks the fit at 260).
         self.assertIn('static let sidebarWidth: CGFloat = 260', views)
 
     def test_the_column_collapses_the_macos_way(self):

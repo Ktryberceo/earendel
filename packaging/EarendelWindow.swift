@@ -154,7 +154,7 @@ private func installMenus() {
     main.addItem(viewItem)
     let view = NSMenu(title: "Vista")
     let target = ChatWindow.current
-    view.addItem(withTitle: "Nuova conversazione", action: #selector(ChatWindow.newConversation(_:)), keyEquivalent: "n").target = target
+    view.addItem(withTitle: "Nuova sessione", action: #selector(ChatWindow.newConversation(_:)), keyEquivalent: "n").target = target
     view.addItem(NSMenuItem.separator())
     let modes = NSMenuItem(title: "Cambia cosa vedi, non cosa sa fare Arc", action: nil, keyEquivalent: "")
     modes.isEnabled = false

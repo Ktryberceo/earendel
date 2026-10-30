@@ -1,6 +1,6 @@
 import Cocoa
 
-/// The sidebar's own controls (work window, design §3.2): the "Nuova conversazione" row with its
+/// The sidebar's own controls (work window, design §3.2): the "Nuova sessione" row with its
 /// shortcut as keycaps, the search field and the colours they share. Rows are 36 pt like a
 /// regular macOS list row, icons sit in one 20 pt box; focus and selection come from the logo's
 /// Ice (Palette.swift).
@@ -297,5 +297,40 @@ final class SidebarToggleButton: NSButton {
         let title = Self.title(shown: shown)
         toolTip = "\(title) (⌃⌘S)"
         setAccessibilityLabel(title)
+    }
+}
+
+/// The mark before a section label: a ring of eight particles in the accent colour, larger ones at
+/// the quarters, the way Earendel's sky is made of points. Static, 9 pt, drawn as vectors so it
+/// stays crisp at any scale; the accent is ≥ 5:1 on the sidebar (WCAG asks 3:1 for graphics).
+final class ParticleRing: NSView {
+    static let count = 8
+    static let size: CGFloat = 9
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: Self.size), heightAnchor.constraint(equalToConstant: Self.size)])
+        setContentHuggingPriority(.required, for: .horizontal)
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    /// Each particle's centre and diameter, starting at the top and going clockwise.
+    var particles: [(center: NSPoint, diameter: CGFloat)] {
+        let radius = Self.size / 2 - 1
+        return (0..<Self.count).map { index in
+            let angle = CGFloat.pi / 2 - CGFloat(index) * 2 * .pi / CGFloat(Self.count)
+            return (NSPoint(x: bounds.midX + radius * cos(angle), y: bounds.midY + radius * sin(angle)), index % 2 == 0 ? 1.8 : 1.3)
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        EarendelPalette.accent.setFill()
+        for particle in particles {
+            let d = particle.diameter
+            NSBezierPath(ovalIn: NSRect(x: particle.center.x - d / 2, y: particle.center.y - d / 2, width: d, height: d)).fill()
+        }
     }
 }
