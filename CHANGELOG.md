@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- search_document no longer hides the end of a long result: it always returns the first and the last
+  line found, says in words which lines it showed out of how many and how to ask for the rest, takes
+  `offset` and `last`, and lists every line found compactly when that fits. Asked for the highest
+  section, the chat had answered 59 instead of 60 because only the first 60 of 61 lines were shown (final7).
 - The time shown for a new session's first message sits where the host's status line appears, under
   Arc's name, in the same type, and gives way to it in place; it was left of Arc's logo (final7).
 - A request that asks for helpers no longer becomes a requirement of the program (brief rule); `delegate`

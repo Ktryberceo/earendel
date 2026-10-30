@@ -200,6 +200,12 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   shipped in site-packages), and search_document reads a table from the uploaded file itself, so files
   stored before the fix also answer right. Read a tool's input as stored before trusting its output.
 
+- **2026-10-30 — A model reads the last line shown as the last line there is.** Asked for the highest
+  section, Heavy answered 59: search_document returned `occurrences: 61` but only its first 60 lines,
+  with a bare `truncated: true`, and the 60th was "Sezione 59" (final7 retest). A cut tool result must
+  name what is missing in words, always carry both extremes (`first`, `last`) and a way to the rest
+  (`offset`, `last=N`); when it fits, a compact list of every line found. Flags alone are not read.
+
 - **2026-10-30 — The engine log was appended, not overwritten; the gap was elsewhere.** Asked to stop
   `llama-server.log` being overwritten at a restart, the file on disk (born 01:57, 5,971 lines, 64 child
   starts, per-request `n_tokens` lines) showed the supervisor appends. What did lose runs: `open-webui.log`

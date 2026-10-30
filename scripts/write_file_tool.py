@@ -31,6 +31,8 @@ WRITE_GUARD = threading.Lock()
 
 
 SEARCH_LINES = 60
+# A cut result also lists every line found (number and start) while the list stays this short.
+ALL_LINES_CHARS = 6000
 # Open WebUI's own reader of the chat's files (it checks the person may read each one); tests replace it.
 ACCESSIBLE_FILES = None
 # The text of an uploaded file as the person wrote it (file -> str or None); tests replace it.
@@ -56,35 +58,64 @@ def original_text(file):
     return None
 
 
-def search_table(original, text, also, ignore_case):
+def search_table(original, text, also, ignore_case, offset=0, last=None):
     """A table searched on its own rows: each line found keeps its text and gets its cells."""
     sep = earendel_tabular.delimiter(original)
     if sep is None:
         return None
     columns = earendel_tabular.parse(original.split('\n', 1)[0], sep)['columns']
-    found = search_text(original.lstrip('\ufeff').replace('\r\n', '\n'), text, also, ignore_case)
-    for line in found['lines']:
-        if line['line'] > 1:
+    found = search_text(original.lstrip('\ufeff').replace('\r\n', '\n'), text, also, ignore_case,
+                        offset=offset, last=last)
+    for line in [*found['lines'], found['first'], found['last']]:
+        if line and line['line'] > 1 and 'cells' not in line:
             line['cells'] = earendel_tabular.parse_line(line['text'], sep, columns)
     return {'columns': columns, **found}
 
 
-def search_text(content, text, also=None, ignore_case=True, limit=SEARCH_LINES):
-    """Exact occurrences of `text` in `content`, line by line; with `also`, only lines containing it too."""
+def _count(value, default, highest):
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        return default
+    return min(max(value, 0), highest)
+
+
+def search_text(content, text, also=None, ignore_case=True, limit=SEARCH_LINES, offset=0, last=None):
+    """Exact occurrences of `text` in `content`, line by line; with `also`, only lines containing it too.
+
+    At most `limit` lines are shown, from `offset` on (or the `last` ones). The first and the last line
+    found are always given, and a cut result says how to get the rest: on 2026-10-30 a model read the
+    60th of 61 lines as the last one and answered "Sezione 59" for the highest section."""
     fold = (lambda value: value.casefold()) if ignore_case else (lambda value: value)
     needle, extra = fold(text), fold(also) if also else None
-    occurrences, lines = 0, []
-    found = 0
+    occurrences, matches = 0, []
     for number, line in enumerate(content.split('\n'), 1):
         folded = fold(line)
         if needle not in folded or (extra and extra not in folded):
             continue
-        found += 1
         occurrences += folded.count(needle)
-        if len(lines) < limit:
-            lines.append({'line': number, 'text': line[:400]})
-    return {'text': text, 'also': also, 'occurrences': occurrences, 'lines_found': found,
-            'lines': lines, 'truncated': found > len(lines)}
+        matches.append((number, line))
+    found = len(matches)
+    last = _count(last, 0, limit)
+    start = max(found - last, 0) if last else _count(offset, 0, found)
+    window = matches[start:start + (last or limit)]
+    entry = lambda match: {'line': match[0], 'text': match[1][:400]}
+    result = {'text': text, 'also': also, 'occurrences': occurrences, 'lines_found': found,
+              'lines': [entry(m) for m in window], 'truncated': len(window) < found,
+              'first': entry(matches[0]) if matches else None,
+              'last': entry(matches[-1]) if matches else None,
+              'shown': {'from': start + 1 if window else 0, 'to': start + len(window), 'of': found}}
+    if result['truncated']:
+        after = start + len(window)
+        more = (f'offset={after} (le successive) oppure last={min(limit, found)} (le ultime)' if after < found
+                else f'offset=0 (dalla prima)')
+        result['note'] = (f'Risultato parziale: mostrate le righe trovate da {result["shown"]["from"]} a '
+                          f'{result["shown"]["to"]} su {found}. La prima e l\'ultima riga trovata sono in "first" '
+                          f'e "last". Per le altre richiama search_document con {more}.')
+        compact = [f'{number}: {line[:60]}' for number, line in matches]
+        if sum(len(item) for item in compact) <= ALL_LINES_CHARS:
+            result['all_lines'] = compact
+    return result
 
 
 class Tools:
@@ -93,6 +124,8 @@ class Tools:
         text: str,
         also: str | None = None,
         ignore_case: bool = True,
+        offset: int = 0,
+        last: int | None = None,
         __files__=None,
         __user__=None,
     ) -> str:
@@ -101,6 +134,8 @@ class Tools:
         :param text: Il testo da cercare, per esempio il nome di una ditta o di una persona
         :param also: Facoltativo: un secondo testo che deve stare sulla stessa riga, per esempio un anno come 2016
         :param ignore_case: Se ignorare maiuscole e minuscole (di solito sì)
+        :param offset: Facoltativo: quante righe trovate saltare, per leggere il seguito di un risultato parziale
+        :param last: Facoltativo: mostra solo le ultime N righe trovate
         """
         if not isinstance(text, str) or not text.strip():
             return json.dumps({'error': 'Serve il testo da cercare.'})
@@ -116,17 +151,22 @@ class Tools:
             # them (Open WebUI's comma-only CSV loader, before serve.py replaced it).
             if earendel_tabular is not None and name.lower().endswith(TABLE_SUFFIXES):
                 original = await asyncio.to_thread(original_text, file)
-                table = original and await asyncio.to_thread(search_table, original, text, also, ignore_case)
+                table = original and await asyncio.to_thread(search_table, original, text, also, ignore_case, offset, last)
                 if table:
                     results.append({'name': name, **table})
                     continue
             if content:
-                found = await asyncio.to_thread(search_text, content, text, also, ignore_case)
+                found = await asyncio.to_thread(search_text, content, text, also, ignore_case, SEARCH_LINES, offset, last)
                 results.append({'name': item.get('name') or file.filename, **found})
         if not results:
             return json.dumps({'error': 'Nessun documento allegato da leggere in questa chat.'}, ensure_ascii=False)
-        return json.dumps({'files': results, 'occurrences': sum(r['occurrences'] for r in results),
-                           'lines_found': sum(r['lines_found'] for r in results)}, ensure_ascii=False)
+        summary = {'files': results, 'occurrences': sum(r['occurrences'] for r in results),
+                   'lines_found': sum(r['lines_found'] for r in results),
+                   'truncated': any(r['truncated'] for r in results)}
+        notes = [f"{r['name']}: {r['note']}" for r in results if r.get('note')]
+        if notes:
+            summary['note'] = ' '.join(notes)
+        return json.dumps(summary, ensure_ascii=False)
 
     async def write_file(
         self,
