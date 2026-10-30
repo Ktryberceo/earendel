@@ -50,7 +50,7 @@ final class CloudSettingsWindow: NSWindowController, NSWindowDelegate {
 
     init(client: WorkspaceClient) {
         self.client = client
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 640), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        let window = WindowChrome.window(NSRect(x: 0, y: 0, width: 560, height: 640), style: [.titled, .closable, .miniaturizable])
         window.title = "Modelli cloud"
         window.isReleasedWhenClosed = false
         super.init(window: window)
@@ -169,7 +169,8 @@ final class CloudSettingsWindow: NSWindowController, NSWindowDelegate {
         scroll.documentView = document
         content.addSubview(scroll)
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: content.topAnchor),
+            // Below the hidden title bar, so nothing sits under the traffic lights.
+            scroll.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
             scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
