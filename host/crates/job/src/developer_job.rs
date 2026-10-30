@@ -106,8 +106,9 @@ pub struct Host<'a> {
     /// Web search and page reading (earendel-web). `None` (bench runner, bridge, tests): the job
     /// is not offered the web tools, as before 0.3.1.
     pub web: Option<&'static earendel_web::Web>,
-    /// Today's local date and time ([`crate::developer_tools::today_line`]), for the app's jobs only.
-    /// `None` (bench runner, bridge, tests): the first message stays as it was.
+    /// Today's local date and time ([`crate::developer_tools::today_line`]), then the person's
+    /// Memoria profile when there is one (`<person>`, earendel-host's personal_memory), for the app's
+    /// jobs only. `None` (bench runner, bridge, tests): the first message stays as it was.
     pub today: Option<String>,
 }
 

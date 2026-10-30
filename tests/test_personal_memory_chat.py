@@ -1,0 +1,109 @@
+"""Memoria in the chat: the profile the host saves (host/crates/host/src/personal_memory.rs, which has
+its own tests) is read by the chat's filter and put in the system message after today's date, so it
+reaches every chat turn and both calls of a turn with a tool, and changes the prompt only when the
+person changes the profile. Each Open WebUI user reads only their own file; a model outside this Mac
+gets it only with the person's cloud switch on. Docker's chat has no folder: nothing changes there.
+"""
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest import mock
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+import context_budget as budget  # noqa: E402
+
+NOW = datetime(2026, 10, 30, 10, 17, tzinfo=ZoneInfo('Europe/Rome'))
+PROFILE = 'Cosa la persona ha chiesto di ricordare di sé (Memoria, scritto da lei):\n- lavoro con Rust e Swift'
+
+
+USER = 'b5f1c0de-user'
+
+
+def system_of(body, user=USER):
+    budget.arc_system(body, NOW, 'Europe/Rome', user=user)
+    return body['messages'][0]['content']
+
+
+class MemoryInTheChat(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        key = hashlib.sha256(USER.encode()).hexdigest()[:24]
+        self.file = Path(self.dir.name) / f'{key}.json'
+        self.env = mock.patch.dict(os.environ, {'EARENDEL_PERSONAL_MEMORY': self.dir.name})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.dir.cleanup()
+
+    def body(self, model='qwen3.6:35b-coding'):
+        return {'model': model, 'messages': [{'role': 'user', 'content': 'che linguaggio uso?'}]}
+
+    def test_the_saved_profile_follows_the_date_line(self):
+        self.file.write_text(json.dumps({'version': 1, 'entries': [], 'prompt': PROFILE}))
+        system = system_of(self.body())
+        self.assertTrue(system.endswith(PROFILE), system)
+        self.assertLess(system.index(budget.today_line(NOW, 'Europe/Rome')), system.index(PROFILE))
+
+    def test_it_is_added_once_across_the_calls_of_a_turn(self):
+        self.file.write_text(json.dumps({'prompt': PROFILE}))
+        body = self.body()
+        budget.arc_system(body, NOW, 'Europe/Rome', user=USER)
+        self.assertFalse(budget.arc_system(body, NOW, 'Europe/Rome', user=USER))
+        self.assertEqual(body['messages'][0]['content'].count('lavoro con Rust'), 1)
+
+    def test_no_file_an_empty_profile_or_a_broken_file_change_nothing(self):
+        plain = system_of(self.body())
+        self.assertNotIn('Memoria', plain)
+        for text in (json.dumps({'prompt': ''}), '{not json', json.dumps({'prompt': 5}), json.dumps([1])):
+            self.file.write_text(text)
+            self.assertEqual(system_of(self.body()), plain, text)
+
+    def test_an_oversized_profile_is_cut(self):
+        self.file.write_text(json.dumps({'prompt': 'x' * 10_000}))
+        self.assertLessEqual(len(budget.person_line(USER, 'qwen3.5:9b')), budget.PERSON_MAX_CHARS)
+
+    def test_another_user_or_no_user_reads_nothing(self):
+        self.file.write_text(json.dumps({'prompt': PROFILE}))
+        self.assertNotIn('Rust e Swift', system_of(self.body(), user='someone-else'))
+        self.assertNotIn('Rust e Swift', system_of(self.body(), user=None))
+        self.assertNotIn('Rust e Swift', system_of(self.body(), user='../../etc'))
+
+    def test_a_model_outside_this_mac_needs_the_cloud_switch(self):
+        self.file.write_text(json.dumps({'prompt': PROFILE, 'cloud': False}))
+        self.assertNotIn('Rust e Swift', system_of(self.body('gpt-oss:120b-cloud')))
+        self.assertIn('Rust e Swift', system_of(self.body('qwen3.5:9b')))
+        self.file.write_text(json.dumps({'prompt': PROFILE, 'cloud': True}))
+        self.assertIn('Rust e Swift', system_of(self.body('gpt-oss:120b-cloud')))
+
+
+class Wiring(unittest.TestCase):
+    def test_the_host_keeps_explicit_messages_and_serves_the_page(self):
+        completion = (ROOT / 'host/crates/host/src/task_loop/completion.rs').read_text()
+        self.assertIn('crate::personal_memory::keep_explicit(', completion)
+        handle = (ROOT / 'host/crates/host/src/task_loop/handle.rs').read_text()
+        route = handle[handle.index('route == crate::personal_memory::ROUTE'):]
+        route = route[:route.index('crate::personal_memory::answer(')]
+        self.assertIn('crate::capabilities::refusal(&request)', route)  # the native app only, as Capacità
+        self.assertIn('let Some(user) = caller(host, &auth_from(&headers)).await?', route)  # a login Open WebUI accepts
+        self.assertIn('path_for_user(&user)', handle)
+        self.assertIn('if let Some(user) = login_user(host, headers).await?', completion)
+        runtime = (ROOT / 'host/crates/host/src/task_loop/runtime_env.rs').read_text()
+        self.assertIn('today: Some(today_and_person(job))', runtime)
+
+    def test_the_cap_matches_the_host(self):
+        source = (ROOT / 'host/crates/host/src/personal_memory.rs').read_text()
+        limit = int(re.search(r'pub const MAX_CHARS: usize = (\d+);', source).group(1))
+        self.assertGreater(budget.PERSON_MAX_CHARS, limit)  # the head and the "- " of each line
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -520,3 +520,13 @@ fn a_fetched_page_reaches_the_chat_cut_to_the_page_tool_size() {
     assert_eq!(cfg.pin_saved_settings(), Ok(true));
     assert_eq!(saved(&db, "web.fetch.max_content_length"), Some(limit));
 }
+
+/// The chat's filter reads the Memoria profiles from the folder the host keeps (personal_memory.rs).
+#[test]
+fn the_chat_is_told_where_the_memoria_profiles_are() {
+    let temp = Temp::new();
+    let env = config(&temp.0, Search::Off).child_env(&[]);
+    let dir = get(&env, crate::personal_memory::ENV).unwrap_or_default();
+    assert_eq!(dir, crate::personal_memory::dir().display().to_string());
+    assert!(dir.ends_with(crate::personal_memory::DIR), "{dir}");
+}

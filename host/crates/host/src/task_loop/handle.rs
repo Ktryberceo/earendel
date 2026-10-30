@@ -451,6 +451,32 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         writer.write(&reply_json(code, &text(&value))).await?;
         return Ok(());
     }
+    if route == crate::personal_memory::ROUTE || route.starts_with("/earendel/memory/") {
+        // The native app's Memoria page (personal_memory.rs): the signed-in person only, as Capacità.
+        let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
+        let request = crate::web_search::Caller {
+            host: header(&headers, "host").to_string(),
+            origin: header(&headers, "origin").to_string(),
+            fetch_site: header(&headers, "sec-fetch-site").to_string(),
+            authorization: header(&headers, "authorization").to_string(),
+        };
+        if let Some(reason) = crate::capabilities::refusal(&request) {
+            writer.write(&reply_json(403, &text(&json!({"reason": reason})))).await?;
+            return Ok(());
+        }
+        // Each person's own profile: the user Open WebUI says this login is.
+        let Some(user) = caller(host, &auth_from(&headers)).await? else {
+            writer.write(&reply_json(403, "{}")).await?;
+            return Ok(());
+        };
+        let (method, route) = (method.to_string(), route.to_string());
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let (code, value) = tokio::task::spawn_blocking(move || crate::personal_memory::answer(&crate::personal_memory::path_for_user(&user), &method, &route, &body, now))
+            .await
+            .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+        writer.write(&reply_json(code, &text(&value))).await?;
+        return Ok(());
+    }
     if method == "GET" && route == "/earendel/models/heavy" {
         if !authenticated(host, &headers).await? {
             writer.write(&reply_json(403, "{}")).await?;

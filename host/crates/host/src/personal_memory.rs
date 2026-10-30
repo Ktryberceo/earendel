@@ -1,0 +1,504 @@
+//! Memoria: a short profile of who the person is and how they work, read by every chat and job.
+//!
+//! Like Hermes's USER.md, it is small and the person's own: an entry is written only from what the
+//! person said, never from what a model guessed. A message that names the memory ("salva in memoria
+//! che …", [`EXPLICIT`]) or the Memoria page writes a confirmed entry. A plain "ricorda che …"
+//! ([`PROPOSED`]) may be about this chat only ("ricorda che il file usa il ;"), so it, like anything
+//! a model suggests, is only proposed (`pending`) and used once the person confirms it on the page.
+//! The whole profile is capped at [`MAX_CHARS`].
+//!
+//! Each Open WebUI user has their own file, `memory/<key>.json` (0600) in the support folder, where
+//! the key is the one of their Projects folder ([`key`]): only a login Open WebUI accepted reads or
+//! writes it. The file also holds `prompt`, the profile as the chat reads it: the chat's filter
+//! (scripts/context_budget.py) adds it to the system message, after today's date, from the folder
+//! `EARENDEL_PERSONAL_MEMORY` names (chat_server), for local models or with `cloud` on. Jobs get
+//! [`job_line`] next to their `<today>` line. Every model Earendel runs today is local; a model
+//! outside this Mac gets the profile only when the person turned `cloud` on ([`for_model`]).
+//!
+//! Routes (the native app only, as the Capacità page: `capabilities::refusal` and a login):
+//! `GET /earendel/memory`; `POST /earendel/memory/entries` `{"text"}` adds a confirmed entry;
+//! `POST /earendel/memory/entries/<id>` `{"text"}` edits one; `DELETE /earendel/memory/entries/<id>`;
+//! `POST /earendel/memory/entries/<id>/confirm`; `POST /earendel/memory/pending` `{"text"}` proposes
+//! one; `POST /earendel/memory/cloud` `{"on"}`.
+
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+pub const ROUTE: &str = "/earendel/memory";
+pub const DIR: &str = "memory";
+/// The child environment variable that tells the chat's filter where the files are.
+pub const ENV: &str = "EARENDEL_PERSONAL_MEMORY";
+/// The confirmed profile, in characters (Hermes keeps USER.md near 1,400).
+pub const MAX_CHARS: usize = 1500;
+pub const ENTRY_CHARS: usize = 300;
+/// Proposals waiting for the person, at most.
+pub const MAX_PENDING: usize = 10;
+/// Openings that ask to keep the rest in the person's memory (at the start of the message, any case).
+pub const EXPLICIT: [&str; 8] = [
+    "salva in memoria che ", "aggiungi alla memoria che ", "ricorda di me che ", "ricordati di me che ",
+    "save to memory that ", "add to my memory that ", "remember about me that ", "memoria: ",
+];
+/// Openings that ask to remember something, maybe for this chat only: proposed, not kept.
+pub const PROPOSED: [&str; 5] = ["ricorda che ", "ricordati che ", "tieni a mente che ", "remember that ", "please remember that "];
+pub const CHAT_HEAD: &str = "Cosa la persona ha chiesto di ricordare di sé (Memoria, scritto da lei):";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub id: String,
+    pub text: String,
+    /// `chat` (an explicit message), `page` (the Memoria page) or `proposal` (a model's, confirmed later).
+    pub source: String,
+    pub confirmed: bool,
+    pub added_at: i64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Memory {
+    pub entries: Vec<Entry>,
+    pub cloud: bool,
+    pub next: u64,
+}
+
+/// The folder of the profiles in this Mac's support folder, or [`ENV`] when it is set (tests).
+pub fn dir() -> PathBuf {
+    match std::env::var_os(ENV).filter(|v| !v.is_empty()) {
+        Some(dir) => PathBuf::from(dir),
+        None => PathBuf::from(earendel_sandbox::workspace::home()).join("Library/Application Support/Earendel").join(DIR),
+    }
+}
+
+/// A user's key: the first 24 hex digits of the SHA-256 of their Open WebUI id, as their Projects folder.
+pub fn key(user: &str) -> String {
+    pycompat::text::sha256_hex(user.as_bytes())[..24].to_string()
+}
+
+fn is_key(key: &str) -> bool {
+    key.len() == 24 && key.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The profile of the user with this key (`None` for anything that is not a key).
+pub fn path_for_key(dir: &Path, key: &str) -> Option<PathBuf> {
+    is_key(key).then(|| dir.join(format!("{key}.json")))
+}
+
+/// The profile of an Open WebUI user, in [`dir`].
+pub fn path_for_user(user: &str) -> PathBuf {
+    dir().join(format!("{}.json", key(user)))
+}
+
+/// The profile of a job's owner: its workspace is `Projects/<key>/<slug>`.
+pub fn path_for_workspace(dir: &Path, root: &Path) -> Option<PathBuf> {
+    path_for_key(dir, root.parent()?.file_name()?.to_str()?)
+}
+
+fn chars(text: &str) -> usize {
+    text.chars().count()
+}
+
+impl Memory {
+    pub fn confirmed(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.iter().filter(|e| e.confirmed)
+    }
+
+    pub fn pending(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.iter().filter(|e| !e.confirmed)
+    }
+
+    /// Characters of the confirmed entries.
+    pub fn used(&self) -> usize {
+        self.confirmed().map(|e| chars(&e.text)).sum()
+    }
+
+    fn position(&self, id: &str) -> Result<usize, &'static str> {
+        self.entries.iter().position(|e| e.id == id).ok_or("not_found")
+    }
+
+    /// Adds an entry; the same text again (any case) returns the entry already there.
+    pub fn add(&mut self, text: &str, source: &str, confirmed: bool, now: i64) -> Result<Entry, &'static str> {
+        let text = clean(text)?;
+        if let Some(same) = self.entries.iter_mut().find(|e| e.text.to_lowercase() == text.to_lowercase()) {
+            // Said by the person: a proposal of the same text is confirmed by it.
+            if confirmed && !same.confirmed {
+                same.confirmed = true;
+                same.source = source.to_string();
+            }
+            return Ok(same.clone());
+        }
+        if confirmed && self.used() + chars(&text) > MAX_CHARS {
+            return Err("full");
+        }
+        if !confirmed && self.pending().count() >= MAX_PENDING {
+            return Err("too_many_pending");
+        }
+        self.next += 1;
+        let entry = Entry { id: format!("m{}", self.next), text, source: source.to_string(), confirmed, added_at: now };
+        self.entries.push(entry.clone());
+        Ok(entry)
+    }
+
+    pub fn edit(&mut self, id: &str, text: &str) -> Result<Entry, &'static str> {
+        let at = self.position(id)?;
+        let text = clean(text)?;
+        if self.entries[at].confirmed && self.used() - chars(&self.entries[at].text) + chars(&text) > MAX_CHARS {
+            return Err("full");
+        }
+        self.entries[at].text = text;
+        Ok(self.entries[at].clone())
+    }
+
+    pub fn remove(&mut self, id: &str) -> Result<(), &'static str> {
+        let at = self.position(id)?;
+        self.entries.remove(at);
+        Ok(())
+    }
+
+    pub fn confirm(&mut self, id: &str) -> Result<Entry, &'static str> {
+        let at = self.position(id)?;
+        if !self.entries[at].confirmed {
+            if self.used() + chars(&self.entries[at].text) > MAX_CHARS {
+                return Err("full");
+            }
+            self.entries[at].confirmed = true;
+        }
+        Ok(self.entries[at].clone())
+    }
+}
+
+/// One line of text, trimmed, within [`ENTRY_CHARS`].
+fn clean(text: &str) -> Result<String, &'static str> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        return Err("empty");
+    }
+    if chars(&text) > ENTRY_CHARS {
+        return Err("too_long");
+    }
+    Ok(text)
+}
+
+/// The profile as the chat reads it ("" when nothing is confirmed).
+pub fn chat_text(memory: &Memory) -> String {
+    let lines: Vec<String> = memory.confirmed().map(|e| format!("- {}", e.text)).collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!("{CHAT_HEAD}\n{}", lines.join("\n"))
+}
+
+/// The profile next to a job's `<today>` line ("" when nothing is confirmed).
+pub fn job_line(memory: &Memory) -> String {
+    let lines: Vec<String> = memory.confirmed().map(|e| format!("- {}", e.text)).collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!("<person>What the person asked Arc to remember about them (their own words):\n{}</person>", lines.join("\n"))
+}
+
+/// Whether a model gets the profile: a model on this Mac always, any other only when allowed.
+pub fn for_model(memory: &Memory, local: bool) -> bool {
+    local || memory.cloud
+}
+
+/// What a message asks to keep: the words after an [`EXPLICIT`] opening, else `None`.
+pub fn explicit_statement(message: &str) -> Option<String> {
+    after(message, &EXPLICIT)
+}
+
+/// What a message asks to remember without naming the memory ([`PROPOSED`]), else `None`.
+pub fn proposed_statement(message: &str) -> Option<String> {
+    after(message, &PROPOSED)
+}
+
+fn after(message: &str, openings: &[&str]) -> Option<String> {
+    let trimmed = message.trim_start();
+    // The openings are ASCII: compared byte for byte, ignoring case, so the cut is on a boundary.
+    let opening = openings.iter().filter(|o| trimmed.get(..o.len()).is_some_and(|h| h.eq_ignore_ascii_case(o))).max_by_key(|o| o.len())?;
+    let rest = trimmed[opening.len()..].trim();
+    let rest = rest.trim_end_matches(['.', '!']).trim();
+    (!rest.is_empty()).then(|| rest.to_string())
+}
+
+pub fn to_value(memory: &Memory) -> Value {
+    let entry = |e: &Entry| json!({"id": e.id, "text": e.text, "source": e.source, "confirmed": e.confirmed, "added_at": e.added_at});
+    json!({
+        "version": 1,
+        "cloud": memory.cloud,
+        "next": memory.next,
+        "entries": memory.entries.iter().map(entry).collect::<Vec<_>>(),
+        "prompt": chat_text(memory),
+    })
+}
+
+pub fn from_value(value: &Value) -> Result<Memory, String> {
+    let entries = value.get("entries").and_then(Value::as_array).ok_or("entries missing")?;
+    let mut memory = Memory { entries: Vec::new(), cloud: value.get("cloud").and_then(Value::as_bool).unwrap_or(false), next: value.get("next").and_then(Value::as_u64).unwrap_or(0) };
+    for item in entries {
+        let text = |k: &str| item.get(k).and_then(Value::as_str).map(str::to_string);
+        let (Some(id), Some(body)) = (text("id"), text("text")) else { return Err("entry without id or text".into()) };
+        memory.entries.push(Entry {
+            id,
+            text: body,
+            source: text("source").unwrap_or_else(|| "page".into()),
+            confirmed: item.get("confirmed").and_then(Value::as_bool).unwrap_or(false),
+            added_at: item.get("added_at").and_then(Value::as_i64).unwrap_or(0),
+        });
+    }
+    Ok(memory)
+}
+
+/// The saved profile: empty when there is no file yet; an error for a file that cannot be read, so
+/// it is never overwritten by an empty one.
+pub fn load(path: &Path) -> Result<Memory, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).map_err(|e| e.to_string()).and_then(|v| from_value(&v)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Memory::default()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Written whole and moved over the old file, readable by this user only.
+pub fn save(path: &Path, memory: &Memory) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let temporary = path.with_extension("json.tmp");
+    let _ = std::fs::remove_file(&temporary);
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temporary)?;
+    file.write_all(serde_json::to_string_pretty(&to_value(memory)).unwrap_or_else(|_| "{}".into()).as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&temporary, path)
+}
+
+/// A chat message that names the memory keeps the rest as a confirmed entry, before the chat answers
+/// (the filter then reads it); a plain "ricorda che …" proposes it. `Ok(None)` when the message asks
+/// for neither.
+pub fn keep_explicit(path: &Path, message: &str, now: i64) -> Result<Option<Entry>, String> {
+    let (text, confirmed) = match (explicit_statement(message), proposed_statement(message)) {
+        (Some(text), _) => (text, true),
+        (None, Some(text)) => (text, false),
+        (None, None) => return Ok(None),
+    };
+    let mut memory = load(path)?;
+    let entry = memory.add(&text, if confirmed { "chat" } else { "proposal" }, confirmed, now).map_err(str::to_string)?;
+    save(path, &memory).map_err(|e| e.to_string())?;
+    Ok(Some(entry))
+}
+
+/// [`job_line`] of the saved profile for a job's model ("" when there is none or it may not go there).
+pub fn job_line_at(path: &Path, local: bool) -> String {
+    match load(path) {
+        Ok(memory) if for_model(&memory, local) => job_line(&memory),
+        _ => String::new(),
+    }
+}
+
+/// The page's view.
+pub fn payload(memory: &Memory) -> Value {
+    let entry = |e: &Entry| json!({"id": e.id, "text": e.text, "source": e.source, "added_at": e.added_at});
+    json!({
+        "entries": memory.confirmed().map(entry).collect::<Vec<_>>(),
+        "pending": memory.pending().map(entry).collect::<Vec<_>>(),
+        "used": memory.used(),
+        "limit": MAX_CHARS,
+        "entry_limit": ENTRY_CHARS,
+        "cloud": memory.cloud,
+    })
+}
+
+fn reason(code: i64, why: &str) -> (i64, Value) {
+    (code, json!({"reason": why}))
+}
+
+fn code_for(why: &str) -> i64 {
+    match why {
+        "not_found" => 404,
+        "full" | "too_many_pending" => 409,
+        _ => 400,
+    }
+}
+
+/// The route: `(status, body)`. The caller has checked who is asking.
+pub fn answer(path: &Path, method: &str, route: &str, body: &[u8], now: i64) -> (i64, Value) {
+    let mut memory = match load(path) {
+        Ok(memory) => memory,
+        Err(_) => return reason(500, "unreadable"),
+    };
+    let request = serde_json::from_slice::<Value>(body).unwrap_or(Value::Null);
+    let text = request.get("text").and_then(Value::as_str);
+    let rest = route.strip_prefix(ROUTE).unwrap_or(route);
+    let changed = match (method, rest) {
+        ("GET", "") => return (200, payload(&memory)),
+        ("POST", "/entries") | ("POST", "/pending") => {
+            let Some(text) = text else { return reason(400, "text_required") };
+            memory.add(text, if rest == "/entries" { "page" } else { "proposal" }, rest == "/entries", now).map(|_| ())
+        }
+        ("POST", "/cloud") => {
+            let Some(on) = request.get("on").and_then(Value::as_bool) else { return reason(400, "on_required") };
+            memory.cloud = on;
+            Ok(())
+        }
+        (_, rest) if rest.starts_with("/entries/") => {
+            let tail = &rest["/entries/".len()..];
+            match (method, tail.strip_suffix("/confirm")) {
+                ("POST", Some(id)) => memory.confirm(id).map(|_| ()),
+                ("POST", None) => match text {
+                    Some(text) => memory.edit(tail, text).map(|_| ()),
+                    None => return reason(400, "text_required"),
+                },
+                ("DELETE", None) => memory.remove(tail),
+                _ => return (404, json!({})),
+            }
+        }
+        _ => return (404, json!({})),
+    };
+    if let Err(why) = changed {
+        return reason(code_for(why), why);
+    }
+    if save(path, &memory).is_err() {
+        return reason(500, "write_failed");
+    }
+    (200, payload(&memory))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("earendel-memory-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(format!("{}.json", key("user-1")))
+    }
+
+    #[test]
+    fn each_user_has_their_own_profile_named_like_their_projects() {
+        let dir = Path::new("/m");
+        assert_eq!(key("user-1").len(), 24);
+        assert_ne!(path_for_user("user-1"), path_for_user("user-2"));
+        assert_eq!(path_for_key(dir, &key("user-1")), Some(dir.join(format!("{}.json", key("user-1")))));
+        for bad in ["../x", "", "ABCDEF0123456789abcdef01", "0123456789abcdef0123456", "0123456789abcdef012345678"] {
+            assert_eq!(path_for_key(dir, bad), None, "{bad}");
+        }
+        let workspace = Path::new("/Users/p/Projects").join(key("user-1")).join("conta-parole");
+        assert_eq!(path_for_workspace(dir, &workspace), path_for_key(dir, &key("user-1")));
+        assert_eq!(path_for_workspace(dir, Path::new("/tmp/job")), None);
+    }
+
+    #[test]
+    fn only_what_the_person_said_is_kept() {
+        assert_eq!(explicit_statement("Salva in memoria che preferisco Python e i commenti in italiano."), Some("preferisco Python e i commenti in italiano".into()));
+        assert_eq!(explicit_statement("  remember about me that I work on a MacBook with 64 GB"), Some("I work on a MacBook with 64 GB".into()));
+        assert_eq!(explicit_statement("Ricordati di me che mi chiamo Beppe!"), Some("mi chiamo Beppe".into()));
+        // "ricorda che" may be about this chat only: proposed, not kept.
+        assert_eq!(explicit_statement("Ricorda che il file usa il punto e virgola"), None);
+        assert_eq!(proposed_statement("Ricorda che il file usa il punto e virgola"), Some("il file usa il punto e virgola".into()));
+        // A question about remembering, a statement in passing, an empty request: nothing.
+        for message in ["ti ricordi che ti avevo detto del progetto?", "Uso Rust al lavoro, scrivimi un parser", "salva in memoria che ", "ricorda che"] {
+            assert_eq!((explicit_statement(message), proposed_statement(message)), (None, None), "{message}");
+        }
+    }
+
+    #[test]
+    fn an_explicit_message_is_saved_once_and_reaches_chat_and_jobs() {
+        let file = scratch("explicit");
+        assert_eq!(keep_explicit(&file, "Scrivimi un parser in Rust", 1).unwrap(), None);
+        assert!(!file.exists(), "a message that asks nothing writes nothing");
+        let kept = keep_explicit(&file, "Salva in memoria che lavoro con Rust e Swift", 1).unwrap().unwrap();
+        assert_eq!((kept.text.as_str(), kept.source.as_str(), kept.confirmed), ("lavoro con Rust e Swift", "chat", true));
+        keep_explicit(&file, "salva in memoria che LAVORO con Rust e Swift", 2).unwrap();
+        let memory = load(&file).unwrap();
+        assert_eq!(memory.entries.len(), 1, "the same thing said twice is one entry");
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(saved["prompt"], json!(format!("{CHAT_HEAD}\n- lavoro con Rust e Swift")));
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(job_line_at(&file, true).contains("- lavoro con Rust e Swift</person>"));
+        let proposed = keep_explicit(&file, "ricorda che il CSV usa il punto e virgola", 3).unwrap().unwrap();
+        assert!(!proposed.confirmed && proposed.source == "proposal");
+        assert!(!job_line_at(&file, true).contains("punto e virgola"), "a proposal waits for the page");
+    }
+
+    #[test]
+    fn a_proposal_is_used_only_once_the_person_confirms_it() {
+        let mut memory = Memory::default();
+        let proposal = memory.add("Preferisce risposte brevi", "proposal", false, 1).unwrap();
+        assert_eq!((chat_text(&memory), job_line(&memory)), (String::new(), String::new()));
+        memory.confirm(&proposal.id).unwrap();
+        assert!(chat_text(&memory).ends_with("- Preferisce risposte brevi"));
+        // Saying it confirms a proposal of the same words too.
+        let other = memory.add("Usa il fuso Europe/Rome", "proposal", false, 1).unwrap();
+        memory.add("usa il fuso europe/rome", "chat", true, 2).unwrap();
+        assert!(memory.entries.iter().find(|e| e.id == other.id).unwrap().confirmed);
+        for _ in 0..MAX_PENDING {
+            let n = memory.next;
+            memory.add(&format!("proposta {n}"), "proposal", false, 3).unwrap();
+        }
+        assert_eq!(memory.add("una di troppo", "proposal", false, 3), Err("too_many_pending"));
+    }
+
+    #[test]
+    fn the_profile_is_capped() {
+        let mut memory = Memory::default();
+        assert_eq!(memory.add(&"x".repeat(ENTRY_CHARS + 1), "page", true, 1), Err("too_long"));
+        assert_eq!(memory.add("   ", "page", true, 1), Err("empty"));
+        let mut n = 0;
+        while memory.used() + ENTRY_CHARS <= MAX_CHARS {
+            memory.add(&format!("{n:03}{}", "y".repeat(ENTRY_CHARS - 3)), "page", true, 1).unwrap();
+            n += 1;
+        }
+        assert_eq!(memory.add(&"z".repeat(ENTRY_CHARS), "page", true, 1), Err("full"));
+        let first = memory.entries[0].id.clone();
+        assert_eq!(memory.edit(&first, &"w".repeat(ENTRY_CHARS)).map(|e| e.text.len()), Ok(ENTRY_CHARS), "an edit within the cap");
+        assert!(memory.used() <= MAX_CHARS && chars(&chat_text(&memory)) <= MAX_CHARS + 200);
+    }
+
+    #[test]
+    fn the_profile_goes_outside_this_mac_only_when_allowed() {
+        let mut memory = Memory::default();
+        memory.add("lavoro in Formray", "page", true, 1).unwrap();
+        assert!(for_model(&memory, true));
+        assert!(!for_model(&memory, false), "off by default");
+        memory.cloud = true;
+        assert!(for_model(&memory, false));
+        let file = scratch("cloud");
+        save(&file, &Memory { cloud: false, ..memory }).unwrap();
+        assert_eq!(job_line_at(&file, false), "");
+        assert!(!job_line_at(&file, true).is_empty());
+    }
+
+    #[test]
+    fn the_page_reads_and_edits_it() {
+        let file = scratch("page");
+        let (code, view) = answer(&file, "GET", ROUTE, b"", 1);
+        assert_eq!((code, view["entries"].clone(), view["limit"].clone(), view["cloud"].clone()), (200, json!([]), json!(MAX_CHARS), json!(false)));
+        let (code, view) = answer(&file, "POST", "/earendel/memory/entries", br#"{"text": "Mi chiamo Giuseppe"}"#, 5);
+        assert_eq!((code, view["entries"][0]["text"].clone(), view["used"].clone()), (200, json!("Mi chiamo Giuseppe"), json!(18)));
+        let id = view["entries"][0]["id"].as_str().unwrap().to_string();
+        let (code, view) = answer(&file, "POST", &format!("/earendel/memory/entries/{id}"), br#"{"text": "Mi chiamo Beppe"}"#, 6);
+        assert_eq!((code, view["entries"][0]["text"].clone()), (200, json!("Mi chiamo Beppe")));
+        let (_, view) = answer(&file, "POST", "/earendel/memory/pending", br#"{"text": "Preferisce Rust"}"#, 7);
+        let pending = view["pending"][0]["id"].as_str().unwrap().to_string();
+        assert_eq!(view["entries"].as_array().unwrap().len(), 1);
+        let (code, view) = answer(&file, "POST", &format!("/earendel/memory/entries/{pending}/confirm"), b"", 8);
+        assert_eq!((code, view["entries"].as_array().unwrap().len(), view["pending"].clone()), (200, 2, json!([])));
+        let (code, view) = answer(&file, "DELETE", &format!("/earendel/memory/entries/{id}"), b"", 9);
+        assert_eq!((code, view["entries"].as_array().unwrap().len()), (200, 1));
+        assert_eq!(answer(&file, "DELETE", &format!("/earendel/memory/entries/{id}"), b"", 9).0, 404);
+        assert_eq!(answer(&file, "POST", "/earendel/memory/cloud", br#"{"on": true}"#, 9).1["cloud"], json!(true));
+        assert_eq!(answer(&file, "POST", "/earendel/memory/entries", b"{}", 9).0, 400);
+        assert_eq!(answer(&file, "PUT", "/earendel/memory/entries", b"{}", 9).0, 404);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_overwritten() {
+        let file = scratch("broken");
+        std::fs::write(&file, "{not json").unwrap();
+        assert_eq!(answer(&file, "POST", "/earendel/memory/entries", br#"{"text": "x"}"#, 1).0, 500);
+        assert!(keep_explicit(&file, "ricorda che x", 1).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{not json");
+        assert_eq!(job_line_at(&file, true), "");
+    }
+}
