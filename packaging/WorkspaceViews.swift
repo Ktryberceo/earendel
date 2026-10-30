@@ -396,6 +396,7 @@ final class SessionsSidebarView: NSView {
     var onAgents: (() -> Void)?
     var onArtifacts: (() -> Void)?
     var onCapabilities: (() -> Void)?
+    var onRoutines: (() -> Void)?
     var mode: ViewMode = .simple { didSet { if mode != oldValue { rebuild() } } }
     private(set) var rows: [SessionRow] = []
     private var available = true
@@ -406,6 +407,7 @@ final class SessionsSidebarView: NSView {
     let agentsRow = SidebarActionRow(symbol: "point.3.connected.trianglepath.dotted", title: "Agenti", keys: [])
     let artifactsRow = SidebarActionRow(symbol: "square.stack.3d.up", title: "Artefatti", keys: [])
     let capabilitiesRow = SidebarActionRow(symbol: "square.grid.2x2", title: "Capacità", keys: [])
+    let routinesRow = SidebarActionRow(symbol: "clock.arrow.circlepath", title: "Routine", keys: [])
     let search = SidebarSearchField(placeholder: "Cerca…")
 
     override init(frame: NSRect) {
@@ -425,6 +427,8 @@ final class SessionsSidebarView: NSView {
         artifactsRow.action = #selector(showArtifacts(_:))
         capabilitiesRow.target = self
         capabilitiesRow.action = #selector(openCapabilities(_:))
+        routinesRow.target = self
+        routinesRow.action = #selector(openRoutines(_:))
         search.onChange = { [weak self] _ in self?.rebuild() }
         list.orientation = .vertical
         list.alignment = .leading
@@ -441,7 +445,7 @@ final class SessionsSidebarView: NSView {
         scroll.documentView = document
         let separator = NSBox()
         separator.boxType = .separator
-        [newRow, agentsRow, artifactsRow, capabilitiesRow, search, scroll, separator].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        [newRow, agentsRow, artifactsRow, capabilitiesRow, routinesRow, search, scroll, separator].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         NSLayoutConstraint.activate([
             background.topAnchor.constraint(equalTo: topAnchor),
             background.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -459,7 +463,10 @@ final class SessionsSidebarView: NSView {
             capabilitiesRow.topAnchor.constraint(equalTo: artifactsRow.bottomAnchor, constant: 2),
             capabilitiesRow.leadingAnchor.constraint(equalTo: newRow.leadingAnchor),
             capabilitiesRow.trailingAnchor.constraint(equalTo: newRow.trailingAnchor),
-            search.topAnchor.constraint(equalTo: capabilitiesRow.bottomAnchor, constant: 8),
+            routinesRow.topAnchor.constraint(equalTo: capabilitiesRow.bottomAnchor, constant: 2),
+            routinesRow.leadingAnchor.constraint(equalTo: newRow.leadingAnchor),
+            routinesRow.trailingAnchor.constraint(equalTo: newRow.trailingAnchor),
+            search.topAnchor.constraint(equalTo: routinesRow.bottomAnchor, constant: 8),
             search.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             search.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 8),
@@ -513,6 +520,10 @@ final class SessionsSidebarView: NSView {
 
     @objc private func openCapabilities(_ sender: Any?) {
         onCapabilities?()
+    }
+
+    @objc private func openRoutines(_ sender: Any?) {
+        onRoutines?()
     }
 
     private func rebuild() {

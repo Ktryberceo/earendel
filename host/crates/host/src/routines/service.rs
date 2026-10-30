@@ -1,0 +1,432 @@
+//! The routines service behind `/earendel/routines*`: owner-scoped edits of the per-project files,
+//! the tick that queues and admits runs, and the hand-off to the native app.
+//!
+//! The host never holds the person's login. When a run may start, it waits as `ready`; the app
+//! (which is signed in) claims it, sends the request text in a new chat the way a person would,
+//! and reports the chat id. The text names the project, so it takes the project path with the
+//! usual checks and labels; the outcome comes from the host's own record of finished jobs.
+
+use super::schedule::{self, Schedule, Zone};
+use super::{store, Outcome, Routine, Runner, Scheduler};
+use serde_json::{json, Value};
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+/// An unclaimed run is given up after this long (no signed-in app window).
+pub const CLAIM_WAIT: i64 = 600;
+/// A claimed run must report its chat within this long.
+pub const START_WAIT: i64 = 120;
+/// A chat that is no longer working and left no job record answered in the chat path.
+pub const QUIET: i64 = 90;
+/// A run longer than this is recorded as failed and the queue moves on.
+pub const LONGEST: i64 = 6 * 3600;
+pub const MAX_PER_PROJECT: usize = 50;
+
+#[derive(Clone, Debug)]
+struct Ready {
+    token: String,
+    owner: String,
+    project: String,
+    routine: String,
+    text: String,
+    name: String,
+    late: bool,
+    since: i64,
+    claimed: Option<i64>,
+}
+
+#[derive(Clone, Debug)]
+struct Flight {
+    owner: String,
+    project: String,
+    routine: String,
+    chat: String,
+    since: i64,
+    seq_floor: u64,
+    quiet_since: Option<i64>,
+}
+
+#[derive(Default)]
+struct Desk {
+    ready: Option<Ready>,
+    flight: Option<Flight>,
+}
+
+/// What the tick learns from the host: is a model job running, which jobs ended, which chats work.
+pub struct HostView {
+    pub busy: bool,
+    /// (seq, chat id, result word of `state::job_result`).
+    pub finished: Vec<(u64, String, String)>,
+    pub working_chats: Vec<String>,
+}
+
+pub struct Service<Z> {
+    root: PathBuf,
+    zone: Z,
+    desk: Mutex<Desk>,
+}
+
+/// The text the app sends: the saved request, naming its project so it goes to that project.
+pub fn run_text(routine: &Routine) -> String {
+    format!("{}\n\n(Routine «{}» sul progetto {})", routine.request, routine.name, routine.project)
+}
+
+fn outcome_of(result: &str) -> Outcome {
+    match result {
+        "verified" => Outcome::Verified,
+        "reserved" => Outcome::Reserved,
+        "answered" => Outcome::Answered,
+        "cancelled" => Outcome::Stopped,
+        _ => Outcome::Failed,
+    }
+}
+
+fn random_hex(bytes: usize) -> String {
+    let mut buf = vec![0u8; bytes];
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        let _ = std::io::Read::read_exact(&mut f, &mut buf);
+    }
+    buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn project_ok(id: &str) -> bool {
+    id.len() == 21 && id.starts_with("progetto-") && id[9..].chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
+}
+
+fn plain(text: &str, max: usize) -> Option<String> {
+    let text = text.trim();
+    (!text.is_empty() && text.chars().count() <= max && !text.chars().any(|c| c.is_control() && c != '\n' && c != '\t')).then(|| text.to_string())
+}
+
+struct Gate<'a, 'b> {
+    host_busy: bool,
+    desk: &'a RefCell<&'b mut Desk>,
+    /// (routine id, owner folder).
+    owners: &'a [(String, String)],
+}
+
+impl Runner for Gate<'_, '_> {
+    fn busy(&self) -> bool {
+        let desk = self.desk.borrow();
+        self.host_busy || desk.ready.is_some() || desk.flight.is_some()
+    }
+    fn start(&self, routine: &Routine, late: bool) -> Result<String, String> {
+        let owner = self
+            .owners
+            .iter()
+            .find(|(id, _)| *id == routine.id)
+            .map(|(_, owner)| owner.clone())
+            .ok_or("routine_missing")?;
+        let token = random_hex(16);
+        self.desk.borrow_mut().ready = Some(Ready {
+            token: token.clone(),
+            owner,
+            project: routine.project.clone(),
+            routine: routine.id.clone(),
+            text: run_text(routine),
+            name: routine.name.clone(),
+            late,
+            since: 0,
+            claimed: None,
+        });
+        Ok(token)
+    }
+}
+
+type Res = Result<Value, (u16, &'static str)>;
+
+impl<Z: Zone> Service<Z> {
+    pub fn new(root: PathBuf, zone: Z) -> Self {
+        Service { root, zone, desk: Mutex::new(Desk::default()) }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Desk> {
+        self.desk.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn project_dir(&self, owner: &str, project: &str) -> PathBuf {
+        self.root.join(owner).join(project)
+    }
+
+    /// The owner's project folders (`progetto-…`), sorted.
+    fn projects(&self, owner: &str) -> Vec<String> {
+        let mut out: Vec<String> = std::fs::read_dir(self.root.join(owner))
+            .map(|rd| rd.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| project_ok(n)).collect())
+            .unwrap_or_default();
+        out.sort();
+        out
+    }
+
+    fn owners(&self) -> Vec<String> {
+        let mut out: Vec<String> = std::fs::read_dir(&self.root)
+            .map(|rd| {
+                rd.flatten()
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .filter(|n| n.len() == 24 && n.chars().all(|c| c.is_ascii_hexdigit()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.sort();
+        out
+    }
+
+    /// Finds a routine of this owner: (project, its routines, index).
+    fn find(&self, owner: &str, id: &str) -> Result<(String, Vec<Routine>, usize), (u16, &'static str)> {
+        for project in self.projects(owner) {
+            let routines = store::load(&self.project_dir(owner, &project)).map_err(|_| (500, "routines_damaged"))?;
+            if let Some(i) = routines.iter().position(|r| r.id == id) {
+                return Ok((project, routines, i));
+            }
+        }
+        Err((404, "routine_missing"))
+    }
+
+    fn save(&self, owner: &str, project: &str, routines: &[Routine]) -> Result<(), (u16, &'static str)> {
+        store::save(&self.project_dir(owner, project), routines).map_err(|_| (500, "routines_unwritable"))
+    }
+
+    pub fn list(&self, owner: &str) -> Res {
+        let mut all = Vec::new();
+        let mut damaged = Vec::new();
+        for project in self.projects(owner) {
+            match store::load(&self.project_dir(owner, &project)) {
+                Ok(routines) => all.extend(routines.iter().map(Routine::to_json)),
+                Err(_) => damaged.push(project),
+            }
+        }
+        let desk = self.lock();
+        let running = desk.flight.as_ref().filter(|f| f.owner == owner).map(|f| f.routine.clone());
+        let waiting = desk.ready.as_ref().filter(|r| r.owner == owner).map(|r| r.routine.clone());
+        Ok(json!({"routines": all, "damaged": damaged, "running": running, "starting": waiting}))
+    }
+
+    fn schedule_from(body: &Value) -> Result<Schedule, (u16, &'static str)> {
+        if let Some(text) = body["schedule_text"].as_str() {
+            return schedule::parse(text).map_err(|r| (400, r));
+        }
+        Schedule::from_json(&body["schedule"]).map_err(|r| (400, r))
+    }
+
+    pub fn parse(&self, body: &Value, now: i64) -> Res {
+        let schedule = Self::schedule_from(body)?;
+        let next = schedule.next_after(now, now, &self.zone);
+        Ok(json!({"schedule": schedule.to_json(), "schedule_text": schedule.describe(), "next_run": next}))
+    }
+
+    pub fn create(&self, owner: &str, body: &Value, now: i64) -> Res {
+        let name = body["name"].as_str().and_then(|t| plain(t, 80)).ok_or((400, "invalid_routine_name"))?;
+        let request = body["request"].as_str().and_then(|t| plain(t, 4000)).ok_or((400, "invalid_routine_request"))?;
+        let project = body["project_id"].as_str().filter(|p| project_ok(p)).ok_or((400, "invalid_project"))?;
+        if !self.project_dir(owner, project).is_dir() {
+            return Err((404, "project_missing"));
+        }
+        let schedule = Self::schedule_from(body)?;
+        let dir = self.project_dir(owner, project);
+        let mut routines = store::load(&dir).map_err(|_| (500, "routines_damaged"))?;
+        if routines.len() >= MAX_PER_PROJECT {
+            return Err((400, "too_many_routines"));
+        }
+        let routine = Routine::new(format!("routine-{}", random_hex(6)), name, request, project.into(), schedule, now, &self.zone);
+        let value = routine.to_json();
+        routines.push(routine);
+        self.save(owner, project, &routines)?;
+        Ok(json!({"routine": value}))
+    }
+
+    pub fn edit(&self, owner: &str, body: &Value, now: i64) -> Res {
+        let id = body["id"].as_str().ok_or((400, "invalid_routine"))?;
+        let (project, mut routines, i) = self.find(owner, id)?;
+        let routine = &mut routines[i];
+        if let Some(name) = body.get("name") {
+            routine.name = name.as_str().and_then(|t| plain(t, 80)).ok_or((400, "invalid_routine_name"))?;
+        }
+        if let Some(request) = body.get("request") {
+            routine.request = request.as_str().and_then(|t| plain(t, 4000)).ok_or((400, "invalid_routine_request"))?;
+        }
+        if body.get("schedule").is_some() || body.get("schedule_text").is_some() {
+            let schedule = Self::schedule_from(body)?;
+            routine.reschedule(schedule, now, &self.zone);
+        }
+        if body.get("project_id").is_some_and(|p| p.as_str() != Some(project.as_str())) {
+            return Err((400, "routine_project_fixed"));
+        }
+        let value = routine.to_json();
+        self.save(owner, &project, &routines)?;
+        Ok(json!({"routine": value}))
+    }
+
+    pub fn pause(&self, owner: &str, body: &Value, now: i64) -> Res {
+        let id = body["id"].as_str().ok_or((400, "invalid_routine"))?;
+        let paused = body["paused"].as_bool().ok_or((400, "invalid_routine"))?;
+        let (project, mut routines, i) = self.find(owner, id)?;
+        if paused {
+            routines[i].pause();
+        } else if !routines[i].enabled {
+            routines[i].resume(now, &self.zone);
+        }
+        let value = routines[i].to_json();
+        self.save(owner, &project, &routines)?;
+        Ok(json!({"routine": value}))
+    }
+
+    pub fn delete(&self, owner: &str, body: &Value) -> Res {
+        let id = body["id"].as_str().ok_or((400, "invalid_routine"))?;
+        let (project, mut routines, i) = self.find(owner, id)?;
+        routines.remove(i);
+        self.save(owner, &project, &routines)?;
+        let mut desk = self.lock();
+        if desk.ready.as_ref().is_some_and(|r| r.routine == id && r.claimed.is_none()) {
+            desk.ready = None;
+        }
+        Ok(json!({"deleted": id}))
+    }
+
+    pub fn run_now(&self, owner: &str, body: &Value, now: i64) -> Res {
+        let id = body["id"].as_str().ok_or((400, "invalid_routine"))?;
+        let (project, mut routines, i) = self.find(owner, id)?;
+        routines[i].queue_now(now);
+        let value = routines[i].to_json();
+        self.save(owner, &project, &routines)?;
+        Ok(json!({"routine": value}))
+    }
+
+    /// The app asks for a run to start; only the routine's owner gets it, once.
+    pub fn claim(&self, owner: &str, now: i64) -> Res {
+        let mut desk = self.lock();
+        let Some(ready) = desk.ready.as_mut().filter(|r| r.owner == owner && r.claimed.is_none()) else {
+            return Ok(json!({"run": null}));
+        };
+        ready.claimed = Some(now);
+        Ok(json!({"run": {
+            "token": ready.token, "routine_id": ready.routine, "name": ready.name, "project_id": ready.project,
+            "text": ready.text, "late": ready.late,
+        }}))
+    }
+
+    /// The app opened the chat for a claimed run.
+    pub fn started(&self, owner: &str, body: &Value, now: i64, seq_floor: u64) -> Res {
+        let token = body["token"].as_str().ok_or((400, "invalid_run"))?;
+        let chat = body["chat_id"].as_str().and_then(|c| plain(c, 64)).filter(|c| c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-')).ok_or((400, "invalid_run"))?;
+        let mut desk = self.lock();
+        let ready = desk.ready.clone().filter(|r| r.owner == owner && r.token == token && r.claimed.is_some()).ok_or((404, "run_missing"))?;
+        let dir = self.project_dir(owner, &ready.project);
+        let mut routines = store::load(&dir).map_err(|_| (500, "routines_damaged"))?;
+        if let Some(routine) = routines.iter_mut().find(|r| r.id == ready.routine) {
+            routine.rename_session(token, &chat);
+        }
+        self.save(owner, &ready.project, &routines)?;
+        desk.ready = None;
+        desk.flight = Some(Flight { owner: owner.into(), project: ready.project, routine: ready.routine, chat: chat.clone(), since: now, seq_floor, quiet_since: None });
+        Ok(json!({"chat_id": chat}))
+    }
+
+    /// The app could not open the chat (no window, the page refused): recorded, the queue moves on.
+    pub fn failed(&self, owner: &str, body: &Value, now: i64) -> Res {
+        let token = body["token"].as_str().ok_or((400, "invalid_run"))?;
+        let mut desk = self.lock();
+        let ready = desk.ready.clone().filter(|r| r.owner == owner && r.token == token).ok_or((404, "run_missing"))?;
+        desk.ready = None;
+        drop(desk);
+        self.end(owner, &ready.project, &ready.routine, token, Outcome::NotStarted, Some("app_could_not_start"), now);
+        Ok(json!({"run": null}))
+    }
+
+    fn end(&self, owner: &str, project: &str, routine: &str, session: &str, outcome: Outcome, detail: Option<&str>, now: i64) {
+        let dir = self.project_dir(owner, project);
+        if let Ok(mut routines) = store::load(&dir) {
+            if let Some(r) = routines.iter_mut().find(|r| r.id == routine) {
+                r.finish_with(session, outcome, detail, now);
+                let _ = self.save(owner, project, &routines);
+            }
+        }
+    }
+
+    /// Ends what has ended, gives up what waited too long, then queues and admits due runs.
+    pub fn tick(&self, view: &HostView, now: i64) {
+        let mut desk = self.lock();
+        if let Some(flight) = desk.flight.clone() {
+            let record = view.finished.iter().find(|(seq, chat, _)| *chat == flight.chat && *seq > flight.seq_floor);
+            let working = view.working_chats.contains(&flight.chat);
+            let end = if let Some((_, _, result)) = record {
+                Some((outcome_of(result), None))
+            } else if now - flight.since > LONGEST {
+                Some((Outcome::Failed, Some("timeout")))
+            } else if !working && flight.quiet_since.is_some_and(|q| now - q >= QUIET) {
+                Some((Outcome::Answered, None))
+            } else {
+                if let Some(f) = desk.flight.as_mut() {
+                    f.quiet_since = if working { None } else { f.quiet_since.or(Some(now)) };
+                }
+                None
+            };
+            if let Some((outcome, detail)) = end {
+                desk.flight = None;
+                self.end(&flight.owner, &flight.project, &flight.routine, &flight.chat, outcome, detail, now);
+            }
+        }
+        if let Some(ready) = desk.ready.clone() {
+            let stale = match ready.claimed {
+                None => now - ready.since > CLAIM_WAIT,
+                Some(at) => now - at > START_WAIT,
+            };
+            if stale {
+                desk.ready = None;
+                let detail = if ready.claimed.is_none() { "app_not_open" } else { "app_could_not_start" };
+                self.end(&ready.owner, &ready.project, &ready.routine, &ready.token, Outcome::NotStarted, Some(detail), now);
+            }
+        }
+        // Every owner's routines, ticked together: one run at a time across all projects.
+        let mut all: Vec<Routine> = Vec::new();
+        let mut places: Vec<(String, String)> = Vec::new();
+        let mut owners_of: Vec<(String, String)> = Vec::new();
+        for owner in self.owners() {
+            for project in self.projects(&owner) {
+                if let Ok(routines) = store::load(&self.project_dir(&owner, &project)) {
+                    for r in routines {
+                        owners_of.push((r.id.clone(), owner.clone()));
+                        places.push((owner.clone(), project.clone()));
+                        all.push(r);
+                    }
+                }
+            }
+        }
+        if all.is_empty() {
+            return;
+        }
+        let before = all.clone();
+        let cell = RefCell::new(&mut *desk);
+        let gate = Gate { host_busy: view.busy, desk: &cell, owners: &owners_of };
+        let mut scheduler = Scheduler::new(gate, &self.zone);
+        scheduler.tick(&mut all, now);
+        drop(scheduler);
+        if let Some(ready) = desk.ready.as_mut().filter(|r| r.since == 0) {
+            ready.since = now;
+        }
+        let mut changed: Vec<(String, String)> = Vec::new();
+        for (i, routine) in all.iter().enumerate() {
+            if *routine != before[i] && !changed.contains(&places[i]) {
+                changed.push(places[i].clone());
+            }
+        }
+        for (owner, project) in changed {
+            let routines: Vec<Routine> = all.iter().zip(&places).filter(|(_, p)| p.0 == owner && p.1 == project).map(|(r, _)| r.clone()).collect();
+            let _ = self.save(&owner, &project, &routines);
+        }
+    }
+}
+
+impl<Z: Zone> Zone for &Z {
+    fn offset(&self, utc: i64) -> i64 {
+        (**self).offset(utc)
+    }
+}
+
+/// The owner folder of an Open WebUI user id (as the projects use it).
+pub fn owner_of(user: &str) -> String {
+    pycompat::text::sha256_hex(user.as_bytes())[..24].to_string()
+}
+
+pub fn root_dir() -> PathBuf {
+    crate::task_loop::services::projects_dir()
+}

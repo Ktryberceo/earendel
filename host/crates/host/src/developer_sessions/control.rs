@@ -70,7 +70,7 @@ pub trait Controller {
     }
 }
 
-const ROUTES: [&str; 9] = [
+const ROUTES: [&str; 11] = [
     "/earendel/projects",
     "/earendel/projects/import",
     "/earendel/projects/preview",
@@ -80,6 +80,8 @@ const ROUTES: [&str; 9] = [
     "/earendel/projects/data/rollback",
     "/earendel/projects/review",
     "/earendel/projects/review/restore",
+    "/earendel/projects/recipe",
+    "/earendel/projects/recipe/edit",
 ];
 
 enum Stop {
@@ -352,4 +354,21 @@ fn routes(cl: &dyn ControlLoop, method: &str, route: &str, headers: &Value) -> R
         return Err(SessError::session("invalid_project_request").into());
     };
     Ok(result)
+}
+
+#[cfg(test)]
+mod route_list_tests {
+    /// Every route `routes()` answers is in `ROUTES`, or `handle_control` replies 404 before it
+    /// (Progetti → Ricetta… was unreachable that way, 2026-10-30).
+    #[test]
+    fn every_handled_route_is_listed() {
+        let source = include_str!("control.rs");
+        let body = &source[source.find("fn routes(").unwrap()..];
+        let mut handled: Vec<&str> = body.split("route == \"").skip(1).filter_map(|rest| rest.split('"').next()).collect();
+        handled.dedup();
+        assert!(handled.contains(&"/earendel/projects/recipe"), "{handled:?}");
+        for route in handled {
+            assert!(super::ROUTES.contains(&route), "{route} is handled but not in ROUTES");
+        }
+    }
 }

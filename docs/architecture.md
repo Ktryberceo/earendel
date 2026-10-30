@@ -196,6 +196,15 @@ terminal hint. Routes go in `workspace.rs` beside the ones above; `handle.rs` al
    `promoted/`, which `developer_skills` lists after the hand-written skills, only when the bench with it
    (`EARENDEL_CANDIDATE_SKILLS`) did not score lower; `curate` archives unhelpful or idle ones, never
    deleting. Bench runs never learn; `skill_learning: false` turns it off for the human test gate.
+   **Routines** (2026-10-30, Rust host) — `host/crates/host/src/routines/`: per project
+   `.earendel/routines.json`; `schedule.rs` parses phrases and computes the next run in local wall
+   time (`localtime_r`; a rule-based Europe/Rome zone for tests); `Scheduler::tick` queues due runs
+   in each routine's persisted `pending` (a missed series once, at its latest time) and admits one
+   when nothing runs; `service.rs` keeps the hand-off: `ready` (claimed by the signed-in app through
+   `POST /earendel/routines/claim`), then `flight` until `Last::jobs` records its chat's end (or the
+   chat goes quiet: answered in chat). The host never stores a login; the app opens the run in an
+   unseen web view with the window's scripts (`RoutinesView.swift`, `RoutineRunner`), the text naming
+   the project id so `names_owned_project` routes it. The tick runs every 15 s beside `status_tick`.
    **Project recipes** (2026-10-29, Rust host) — `host/crates/sandbox/src/recipe.rs`: importing a
    folder (`developer_sessions::import_selected`) detects from the copy's manifests, check script
    and README/AGENTS/CLAUDE how it builds, tests and runs, and writes `.earendel/recipe.json` +

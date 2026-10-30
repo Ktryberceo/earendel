@@ -21,6 +21,23 @@
 - The host serves it from `GET /earendel/capabilities`, built next to the real tool registry. The
   only switch is skill learning, which already had a setting. Web search stays on and has no switch.
 
+### Routines: requests that repeat on a project
+
+- A new "Routine" page, under "Nuova sessione" in the sidebar: save a request on a project and
+  choose when Arc repeats it (every day, Monday to Friday, one day a week, or every few hours, at a
+  24-hour time). The list shows the next run, the last outcome and the history; each routine can be
+  run now, paused, edited or deleted.
+- Each run is a new session sent the way you send a request, so it gets the same checks, the same
+  "verificato" or "con riserve" label and the usual notification when it ends. Runs wait for any job
+  in progress and go one at a time. A run missed while the Mac slept or Earendel was closed runs once
+  at the next start, marked "in ritardo".
+- Routines are kept in the project (`.earendel/routines.json`) and work offline. Rust host only.
+
+### Fixes
+
+- Progetti → Ricetta… reached a 404: the recipe routes were missing from the host's route list. A test
+  now checks that every route the host answers is listed.
+
 ### Live test fixes: progress, one journal per job, Stop always available
 
 - A project chat's line ("Progetto: … · Tempo trascorso …") now refreshes every second from the

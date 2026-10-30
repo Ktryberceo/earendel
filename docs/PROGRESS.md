@@ -10,6 +10,17 @@ cambiato, risultato misurato, prossimo passo.
 - Test mirati verdi: crate job 152 (stop durante la chiamata al modello finto, stop in coda), route host, AgentsPanelCheck, sidebar, stack. Nessun modello, nessuna build dell'app.
 - Prossimo: prova dal vivo con `delegate` acceso (subagenti spenti di default) su final6.
 
+## 2026-10-30 — M1.30: routine, richieste ripetute per progetto (Claude, sessione laterale)
+
+- Host Rust: routine in `.earendel/routines.json` del progetto, scheduler dentro `earendel-host` ogni 15 s; frequenze
+  lette senza modello (ogni giorno, feriali, settimanale, ogni N ore), ora locale anche al cambio d'ora.
+- Una esecuzione alla volta dietro ogni lavoro; persa col Mac spento parte una volta sola, «in ritardo».
+- L'host non tiene il login: l'app firmata prende l'esecuzione pronta e la invia in una pagina chat non visibile, come una
+  richiesta della persona (stesse verifiche, etichette, notifica). Endpoint solo Bearer, niente origini del browser.
+- App: pagina «Routine» (elenco, editor, stato vuoto) e riga nella barra laterale. Corretto il 404 di Progetti → Ricetta.
+- Test: 26 host con orologio e runner finti, 66 task_loop, controllo Swift con contrasto AA e render; nessun modello, nessuna build.
+- Prossimo: prova nell'app (build final6): creare, «esegui ora», un'esecuzione all'orario e una in ritardo.
+
 ## 2026-10-30 — 0.3.1 su main: 256K ovunque, build final4 (Claude, sessione laterale)
 
 - `ai/031-integration` fino a c98d9d7e, poi su `main` con fast-forward (approvato da Giuseppe prima della prova dal vivo).
