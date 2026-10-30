@@ -43,10 +43,11 @@ class RoutinesWiring(unittest.TestCase):
         # The row sits under the other page rows, after Capacità (coordinator's order, 2026-10-30).
         self.assertIn('NSStackView(views: [newRow, agentsRow, artifactsRow, capabilitiesRow, routinesRow])', views)
         window = (PACKAGING / 'EarendelWindow.swift').read_text()
-        self.assertIn('sidebar.onRoutines = ', window)
+        self.assertIn('.routines: { [weak self] in self?.showRoutines() }', window)
+        self.assertIn('sidebar.onRoutines = ', (PACKAGING / 'WorkspacePages.swift').read_text())
         self.assertIn('startRoutines(token: session?.token ?? "")', window)
         # Opening a chat leaves the page: navigating hides the page before the chat moves (other pages are hidden there too).
-        self.assertRegex(window, r'private func navigate\(to path: String\) \{\n(?:[ \t]+[^\n]*\n)*?[ \t]+routines\.view\.isHidden = true\n(?:[ \t]+[^\n]*\n)*?[ \t]+let source = ')
+        self.assertRegex(window, r'private func navigate\(to path: String\) \{\n(?:[ \t]+[^\n]*\n)*?[ \t]+pages\.reveal\(nil\)\n(?:[ \t]+[^\n]*\n)*?[ \t]+let source = ')
 
     def test_runs_open_in_an_unseen_page_with_the_windows_scripts_and_report_back(self):
         page = (PACKAGING / 'RoutinesView.swift').read_text()
