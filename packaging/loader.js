@@ -587,6 +587,68 @@
   setInterval(update, 1000);
 })();
 
+// First message of a new session: the elapsed time from the send (final6 retest). The page reaches
+// Open WebUI through Arc's host, which chooses the route before passing the request on; Open WebUI
+// creates the chat only after that, so for a new session's first message the host has no chat to
+// post its status line to (11.5 s with a cold model). The page draws the same routing line in the
+// answer's box from the send, until the chat exists and the host's line, counting from the same
+// moment, takes over. Messages in an existing chat are left to the host.
+(function () {
+  var ROUTING = "Arc legge la richiesta e sceglie cosa fare.";  // handle.rs, phase "instradamento"
+  var HANDOVER_MS = 2500;
+  var pending = {};
+
+  function clock(ms) {
+    var seconds = Math.max(0, Math.floor(ms / 1000));
+    return Math.floor(seconds / 60) + ":" + ("0" + (seconds % 60)).slice(-2);
+  }
+
+  function newSession(input, init) {
+    var url = typeof input === "string" ? input : (input && input.url) || "";
+    if (url.indexOf("/api/chat/completions") < 0 || !init || typeof init.body !== "string") return null;
+    try {
+      var body = JSON.parse(init.body);
+      var chat = body && body.chat_id;
+      if (!body || !body.id || (chat && String(chat).indexOf("local:") !== 0)) return null;
+      return String(body.id);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  var original = window.fetch;
+  window.fetch = function (input, init) {
+    var id = newSession(input, init);
+    if (id) pending[id] = { sent: Date.now(), line: null, chatAt: 0 };
+    return original.apply(this, arguments);
+  };
+
+  function tick() {
+    Object.keys(pending).forEach(function (id) {
+      var item = pending[id];
+      var now = Date.now();
+      if (!item.chatAt && /\/c\/[^/]+/.test(location.pathname)) item.chatAt = now;
+      var box = document.getElementById("message-" + id);
+      if ((item.chatAt && now - item.chatAt >= HANDOVER_MS) || now - item.sent > 600000) {
+        if (item.line) item.line.remove();
+        delete pending[id];
+        return;
+      }
+      if (!box) return;
+      if (!item.line || !item.line.isConnected) {
+        item.line = document.createElement("div");
+        item.line.setAttribute("data-earendel-first", "1");
+        item.line.setAttribute("role", "status");
+        item.line.style.cssText = "font-size:14px;opacity:.7;margin:2px 0 6px";
+        box.insertBefore(item.line, box.firstChild);
+      }
+      item.line.textContent = ROUTING + " · Tempo trascorso " + clock(now - item.sent);
+    });
+  }
+
+  setInterval(tick, 500);
+})();
+
 // Status stack above the composer (design docs/design/journal-and-workspace-ui.md §3.3): only while
 // this chat's turn runs, docked in the page flow (never floating), with the goal, the requirements
 // ticked by the host's checks, and the current step. The host computes it all

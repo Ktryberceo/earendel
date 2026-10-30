@@ -6,7 +6,13 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync('packaging/loader.js', 'utf8');
 assert.equal(source.indexOf('earendel-progress'), -1);
-assert.doesNotMatch(source, /Tempo trascorso|Percorso: /);
+// The host writes progress into the answer. The one exception is the first message of a new session,
+// before Open WebUI has a chat the host can post to: loader.js then draws the routing line inside the
+// answer's own box (tests/test_first_message_timer.cjs checks it never floats).
+const first = source.indexOf('// First message of a new session');
+const firstEnd = source.indexOf('// Status stack above the composer');
+assert.ok(first > 0 && firstEnd > first);
+assert.doesNotMatch(source.slice(0, first) + source.slice(firstEnd), /Tempo trascorso|Percorso: /);
 const appended = [];
 const intervals = [];
 const element = () => ({style: {}, children: [], dataset: {}, classList: {contains: () => false},
