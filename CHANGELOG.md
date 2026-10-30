@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Connectors: Earendel is an MCP client of GitHub, Linear, Jira e Confluence, Sentry and Notion
+  (docs/design/connectors.md), with a Connettori page in the sidebar.
+  - The Rust host talks to each vendor's official MCP server directly: GitHub's local server over stdio
+    (personal access token, filtered environment), the others over Streamable HTTP with OAuth 2.1
+    (protected-resource and server metadata, dynamic registration, PKCE S256, `resource`, refresh at the
+    issuer only).
+  - Off by default. Credentials only in the Keychain (`it.formray.earendel.connector`); settings hold
+    no secret; one `egress` line per call (service, tool, bytes, duration), never content or token.
+  - Read-only tools run at once. Any other tool is a write: a job never runs one, and the chat's first
+    write to a service waits for the person's Consenti on the page.
+  - The chat reaches them through one MCP server on the task module (`/earendel/mcp/connectors`,
+    registered in Open WebUI with a local key; it lists nothing until a service is connected), a job
+    through `connector_read`, offered only when a service is connected (the bench's tools are unchanged).
+  - Not yet: `sandbox-exec` for the stdio server, the pinned download of `github-mcp-server`.
 - Earendel is Rust: the app no longer ships the frozen Python host (42 of its 54 .py files are gone)
   and `EARENDEL_HOST=python` selects nothing.
   - The setup runs through `earendel-setup setup-runner`. The resident model is

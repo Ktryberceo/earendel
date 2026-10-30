@@ -1,0 +1,745 @@
+//! Connectors: Earendel as an MCP client of the services the person uses for software work
+//! (docs/design/connectors.md). The host talks to each vendor's official MCP server directly,
+//! with no gateway in between, so only two parties see a call: this Mac and the service the
+//! person connected.
+//!
+//! - The first five: GitHub (the official server, run locally over stdio with a personal access
+//!   token), Linear, Atlassian, Sentry and Notion (their hosted servers over Streamable HTTP, with
+//!   OAuth 2.1 and PKCE, [`oauth`]).
+//! - Off by default: nothing is listed to the model, and nothing leaves the Mac, until the person
+//!   turns a connector on in the app's Connettori page and authorizes it.
+//! - Credentials live only in the macOS Keychain ([`keychain`]): never in a file, a log, the
+//!   journal or Open WebUI's database. Open WebUI holds only a local key for the host's own MCP
+//!   endpoint ([`open_webui_connection`]), worthless outside this Mac.
+//! - A tool the service marks read-only (`readOnlyHint`) runs at once. Any other tool is a write:
+//!   a job never runs one, and in the chat the first write to a service waits until the person
+//!   confirms it on the Connettori page (the confirmation holds for that service until revoked).
+//! - Every call writes one line to `connectors-egress.jsonl`: service, tool, bytes each way,
+//!   duration, outcome. Never the content or the credential.
+//!
+//! The chat reaches the connectors through `POST /earendel/mcp/connectors` ([`routes`]), an MCP
+//! server Open WebUI calls with the local key; the developer job through `connector_read`
+//! (`earendel_job::connector_tool`), read-only.
+//!
+//! Not yet: the stdio server under `sandbox-exec` (it runs with a filtered environment only), the
+//! pinned download of `github-mcp-server` (the page says when it is missing), and the status
+//! stack's line per call.
+
+pub mod keychain;
+pub mod mcp_client;
+pub mod oauth;
+pub mod routes;
+#[cfg(test)]
+mod tests;
+
+use keychain::TokenStore;
+use mcp_client::{Client, McpError};
+use serde_json::{json, Map, Value};
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Where the host's own MCP endpoint for the chat lives (routes.rs).
+pub const MCP_PATH: &str = "/earendel/mcp/connectors";
+pub const ROUTE: &str = "/earendel/connectors";
+pub const CALLBACK_PATH: &str = "/earendel/connectors/callback";
+/// Open WebUI's id for the host's endpoint: tool ids read `server:mcp:earendel-connettori`.
+pub const OPEN_WEBUI_ID: &str = "earendel-connettori";
+/// Separates the service from its tool in the names the chat sees (`linear__get_issue`).
+pub const SEPARATOR: &str = "__";
+/// One call to a service, connection included.
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(45);
+/// What a job reads of a result: text beyond this is cut, and the job is told.
+pub const JOB_RESULT_CHARS: usize = 20_000;
+/// A confirmation waits this long for the person.
+const PENDING_TTL: Duration = Duration::from_secs(30 * 60);
+/// An authorization started on the page must come back within this.
+const FLOW_TTL: Duration = Duration::from_secs(15 * 60);
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Transport {
+    /// A hosted server over Streamable HTTP.
+    Http { url: String },
+    /// A local server over stdio; its credential reaches it only in `token_env`.
+    Stdio { program: PathBuf, args: Vec<String>, token_env: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Auth {
+    /// OAuth 2.1 with PKCE in the person's browser.
+    OAuth,
+    /// A token the person creates on the service's site and pastes in the page.
+    Token,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Connector {
+    pub id: String,
+    pub title: String,
+    /// One Italian sentence for the page.
+    pub description: String,
+    pub transport: Transport,
+    pub auth: Auth,
+    /// Where the person makes a token (Auth::Token).
+    pub token_help: Option<String>,
+}
+
+/// The first five (docs/design/connectors.md §4). `support` is Earendel's Application Support.
+pub fn catalog(support: &Path) -> Vec<Connector> {
+    let http = |id: &str, title: &str, description: &str, url: &str| Connector {
+        id: id.into(),
+        title: title.into(),
+        description: description.into(),
+        transport: Transport::Http { url: url.into() },
+        auth: Auth::OAuth,
+        token_help: None,
+    };
+    vec![
+        Connector {
+            id: "github".into(),
+            title: "GitHub".into(),
+            description: "Issue, pull request e codice dei tuoi repository.".into(),
+            transport: Transport::Stdio {
+                program: support.join("connectors/bin/github-mcp-server"),
+                args: vec!["stdio".into()],
+                token_env: "GITHUB_PERSONAL_ACCESS_TOKEN".into(),
+            },
+            auth: Auth::Token,
+            token_help: Some("https://github.com/settings/personal-access-tokens".into()),
+        },
+        http("linear", "Linear", "Issue, progetti e cicli del tuo spazio Linear.", "https://mcp.linear.app/mcp"),
+        http("atlassian", "Jira e Confluence", "Ticket Jira e pagine Confluence del tuo sito Atlassian.", "https://mcp.atlassian.com/v2/mcp"),
+        http("sentry", "Sentry", "Errori e problemi registrati dai tuoi programmi.", "https://mcp.sentry.dev/mcp"),
+        http("notion", "Notion", "Pagine e database del tuo spazio Notion.", "https://mcp.notion.com/mcp"),
+    ]
+}
+
+/// Who asks for a call: a job may only read; the chat may write after the person's confirmation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Chat,
+    Job,
+}
+
+/// Why a call did not run; `reason` is stable, `detail` is for a person (Italian).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Refusal {
+    pub reason: &'static str,
+    pub detail: String,
+    /// The confirmation the person must give (`confirmation_needed`).
+    pub pending: Option<String>,
+}
+
+impl Refusal {
+    fn new(reason: &'static str, detail: impl Into<String>) -> Refusal {
+        Refusal { reason, detail: detail.into(), pending: None }
+    }
+}
+
+/// A write waiting for the person.
+#[derive(Debug, Clone)]
+struct Pending {
+    id: String,
+    connector: String,
+    tool: String,
+    at: Instant,
+    when: f64,
+}
+
+/// An authorization the page started (OAuth `state` → what the callback needs).
+#[derive(Debug, Clone)]
+struct Flow {
+    connector: String,
+    verifier: String,
+    client_id: String,
+    token_endpoint: String,
+    resource: String,
+    at: Instant,
+}
+
+#[derive(Default)]
+struct State {
+    /// `tools/list` per connector, as the service answered it.
+    tools: HashMap<String, Vec<Value>>,
+    /// The last failure per connector, for the page.
+    errors: HashMap<String, String>,
+    pending: Vec<Pending>,
+    flows: HashMap<String, Flow>,
+}
+
+pub struct Service {
+    support: PathBuf,
+    store: Box<dyn TokenStore>,
+    catalog: Vec<Connector>,
+    /// The OAuth redirect: the host's callback on loopback.
+    redirect: String,
+    /// Real services are public: their addresses never resolve to this Mac (tests use loopback).
+    public_only: bool,
+    state: Mutex<State>,
+    /// One live MCP session per connector; a call holds only its own connector's lock.
+    clients: Mutex<HashMap<String, Arc<Mutex<Client>>>>,
+}
+
+impl Service {
+    pub fn new(support: &Path, store: Box<dyn TokenStore>, catalog: Vec<Connector>, redirect: &str, public_only: bool) -> Service {
+        Service {
+            support: support.to_path_buf(),
+            store,
+            catalog,
+            redirect: redirect.to_string(),
+            public_only,
+            state: Mutex::new(State::default()),
+            clients: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn connector(&self, id: &str) -> Option<&Connector> {
+        self.catalog.iter().find(|c| c.id == id)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Settings (no secret: which connectors are on, which may write)
+
+    fn settings_path(&self) -> PathBuf {
+        self.support.join("connectors.json")
+    }
+
+    fn settings(&self) -> Value {
+        std::fs::read(self.settings_path())
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({}))
+    }
+
+    fn flag(&self, section: &str, id: &str) -> bool {
+        self.settings().get(section).and_then(|s| s.get(id)).and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    fn set_flag(&self, section: &str, id: &str, on: bool) -> Result<(), String> {
+        let mut settings = self.settings();
+        let map = settings.as_object_mut().expect("object");
+        let entry = map.entry(section.to_string()).or_insert_with(|| json!({}));
+        if !entry.is_object() {
+            *entry = json!({});
+        }
+        entry.as_object_mut().expect("object").insert(id.to_string(), json!(on));
+        write_private(&self.settings_path(), settings.to_string().as_bytes())
+    }
+
+    pub fn enabled(&self, id: &str) -> bool {
+        self.flag("enabled", id)
+    }
+
+    pub fn writes_confirmed(&self, id: &str) -> bool {
+        self.flag("writes", id)
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Credentials (Keychain only)
+
+    fn credential(&self, id: &str) -> Option<Value> {
+        self.store.get(id).and_then(|text| serde_json::from_str::<Value>(&text).ok()).filter(|c| c.get("access_token").and_then(Value::as_str).is_some_and(|t| !t.is_empty()))
+    }
+
+    fn save_credential(&self, id: &str, credential: &Value) -> Result<(), String> {
+        self.store.set(id, &credential.to_string())
+    }
+
+    /// The program a stdio connector runs is on this Mac.
+    fn installed(&self, connector: &Connector) -> bool {
+        match &connector.transport {
+            Transport::Stdio { program, .. } => program.is_file(),
+            Transport::Http { .. } => true,
+        }
+    }
+
+    /// `off`, `needs_auth`, `unavailable` or `connected`, with the reason a person reads.
+    pub fn state_of(&self, connector: &Connector) -> (&'static str, Option<String>) {
+        if !self.enabled(&connector.id) {
+            return ("off", None);
+        }
+        if !self.installed(connector) {
+            return ("unavailable", Some("Il programma del connettore non è installato su questo Mac.".into()));
+        }
+        if self.credential(&connector.id).is_none() {
+            return ("needs_auth", None);
+        }
+        match self.lock().errors.get(&connector.id) {
+            Some(error) => ("unavailable", Some(error.clone())),
+            None => ("connected", None),
+        }
+    }
+
+    fn connected(&self, connector: &Connector) -> bool {
+        self.enabled(&connector.id) && self.installed(connector) && self.credential(&connector.id).is_some()
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // The page
+
+    /// `GET /earendel/connectors`.
+    pub fn listing(&self) -> Value {
+        let rows: Vec<Value> = self.catalog.iter().map(|c| self.row(c)).collect();
+        let now = Instant::now();
+        let mut state = self.lock();
+        state.pending.retain(|p| now.duration_since(p.at) < PENDING_TTL);
+        let pending: Vec<Value> = state
+            .pending
+            .iter()
+            .map(|p| {
+                let title = self.connector(&p.connector).map(|c| c.title.clone()).unwrap_or_default();
+                json!({"id": p.id, "connector": p.connector, "connector_title": title, "tool": p.tool, "at": p.when})
+            })
+            .collect();
+        json!({"connectors": rows, "pending": pending})
+    }
+
+    pub fn row(&self, connector: &Connector) -> Value {
+        let (state, reason) = self.state_of(connector);
+        let tools = self.lock().tools.get(&connector.id).cloned().unwrap_or_default();
+        let reads = tools.iter().filter(|t| read_only(t)).count();
+        json!({
+            "id": connector.id,
+            "title": connector.title,
+            "description": connector.description,
+            "auth": match connector.auth { Auth::OAuth => "oauth", Auth::Token => "token" },
+            "token_help": connector.token_help,
+            "enabled": self.enabled(&connector.id),
+            "state": state,
+            "reason": reason,
+            "writes_confirmed": self.writes_confirmed(&connector.id),
+            "tools_read": reads,
+            "tools_write": tools.len() - reads,
+        })
+    }
+
+    pub fn set_enabled(&self, id: &str, on: bool) -> Result<Value, Refusal> {
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        self.set_flag("enabled", id, on).map_err(|e| Refusal::new("write_failed", e))?;
+        if !on {
+            self.drop_client(id);
+        }
+        Ok(self.row(&connector))
+    }
+
+    pub fn set_writes(&self, id: &str, on: bool) -> Result<Value, Refusal> {
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        self.set_flag("writes", id, on).map_err(|e| Refusal::new("write_failed", e))?;
+        Ok(self.row(&connector))
+    }
+
+    /// A token pasted on the page (Auth::Token): kept in the Keychain, then the tools are read.
+    pub fn set_token(&self, id: &str, token: &str) -> Result<Value, Refusal> {
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        let token = token.trim();
+        if connector.auth != Auth::Token {
+            return Err(Refusal::new("oauth_connector", "Questo connettore si collega dal browser."));
+        }
+        if token.is_empty() || token.len() > 4096 || token.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(Refusal::new("invalid_token", "Il token non è valido."));
+        }
+        self.save_credential(id, &json!({"access_token": token})).map_err(|e| Refusal::new("keychain_failed", e))?;
+        self.set_flag("enabled", id, true).map_err(|e| Refusal::new("write_failed", e))?;
+        self.drop_client(id);
+        self.lock().errors.remove(id);
+        let _ = self.tools(id);
+        Ok(self.row(&connector))
+    }
+
+    /// Forgets the credential (Keychain) and the session; the connector stays as switched.
+    pub fn disconnect(&self, id: &str) -> Result<Value, Refusal> {
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        self.store.delete(id);
+        self.drop_client(id);
+        let mut state = self.lock();
+        state.tools.remove(id);
+        state.errors.remove(id);
+        drop(state);
+        Ok(self.row(&connector))
+    }
+
+    /// The person's answer to a pending write: yes confirms writes to that service.
+    pub fn answer_pending(&self, pending: &str, allow: bool) -> Result<Value, Refusal> {
+        let found = {
+            let mut state = self.lock();
+            let index = state.pending.iter().position(|p| p.id == pending).ok_or_else(|| Refusal::new("not_found", "La richiesta non c'è più."))?;
+            state.pending.remove(index)
+        };
+        if allow {
+            self.set_flag("writes", &found.connector, true).map_err(|e| Refusal::new("write_failed", e))?;
+        }
+        Ok(json!({"id": found.id, "connector": found.connector, "allowed": allow}))
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // OAuth
+
+    /// Starts an authorization: the URL the app opens in the person's browser.
+    pub fn authorize(&self, id: &str) -> Result<String, Refusal> {
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        let Transport::Http { url } = &connector.transport else {
+            return Err(Refusal::new("token_connector", "Questo connettore usa un token."));
+        };
+        if connector.auth != Auth::OAuth {
+            return Err(Refusal::new("token_connector", "Questo connettore usa un token."));
+        }
+        let endpoints = oauth::discover(url, self.public_only).map_err(|e| Refusal::new("discovery_failed", format!("Il servizio non risponde: {e}")))?;
+        let client_id = oauth::register(&endpoints, &self.redirect, self.public_only)
+            .map_err(|e| Refusal::new("registration_failed", format!("Il servizio non ha registrato Earendel: {e}")))?;
+        let verifier = oauth::verifier();
+        let state_key = oauth::random_token(32);
+        let link = oauth::authorize_url(&endpoints, &client_id, &self.redirect, &oauth::challenge(&verifier), &state_key, url);
+        self.set_flag("enabled", id, true).map_err(|e| Refusal::new("write_failed", e))?;
+        let mut state = self.lock();
+        let now = Instant::now();
+        state.flows.retain(|_, f| now.duration_since(f.at) < FLOW_TTL);
+        state.flows.insert(
+            state_key,
+            Flow { connector: id.to_string(), verifier, client_id, token_endpoint: endpoints.token, resource: url.clone(), at: now },
+        );
+        Ok(link)
+    }
+
+    /// The person refused on the service's page: the authorization ends there.
+    pub fn abandon(&self, state_key: &str) {
+        self.lock().flows.remove(state_key);
+    }
+
+    /// The browser came back: the code becomes a credential in the Keychain. Only a `state` this
+    /// host issued in the last minutes is accepted, once.
+    pub fn finish(&self, state_key: &str, code: &str) -> Result<String, Refusal> {
+        let flow = {
+            let mut state = self.lock();
+            let flow = state.flows.remove(state_key).ok_or_else(|| Refusal::new("unknown_state", "Autorizzazione scaduta o non riconosciuta: riprova dalla pagina Connettori."))?;
+            if flow.at.elapsed() >= FLOW_TTL {
+                return Err(Refusal::new("unknown_state", "Autorizzazione scaduta: riprova dalla pagina Connettori."));
+            }
+            flow
+        };
+        let credential = oauth::exchange_code(&flow.token_endpoint, &flow.client_id, code, &flow.verifier, &self.redirect, &flow.resource, self.public_only)
+            .map_err(|e| Refusal::new("token_failed", format!("Il servizio non ha concesso l'accesso: {e}")))?;
+        self.save_credential(&flow.connector, &credential).map_err(|e| Refusal::new("keychain_failed", e))?;
+        self.drop_client(&flow.connector);
+        self.lock().errors.remove(&flow.connector);
+        let _ = self.tools(&flow.connector);
+        Ok(self.connector(&flow.connector).map(|c| c.title.clone()).unwrap_or_default())
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Calls
+
+    fn drop_client(&self, id: &str) {
+        self.clients.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+    }
+
+    /// The live session of a connector, made (and initialized) when there is none.
+    fn client(&self, connector: &Connector) -> Result<Arc<Mutex<Client>>, Refusal> {
+        if let Some(client) = self.clients.lock().unwrap_or_else(|e| e.into_inner()).get(&connector.id) {
+            return Ok(client.clone());
+        }
+        let mut credential = self.credential(&connector.id).ok_or_else(|| Refusal::new("not_connected", format!("{} non è collegato.", connector.title)))?;
+        if oauth::expired(&credential, now_s()) {
+            credential = self.refreshed(connector, &credential)?;
+        }
+        let token = credential.get("access_token").and_then(Value::as_str).unwrap_or("").to_string();
+        let wire: Box<dyn mcp_client::Wire> = match &connector.transport {
+            Transport::Http { url } => Box::new(mcp_client::HttpWire::new(url, Some(token), CALL_TIMEOUT, self.public_only)),
+            Transport::Stdio { program, args, token_env } => {
+                let wire = mcp_client::StdioWire::spawn(program, args, &[(token_env.clone(), token)], &mcp_client::server_dir(&self.support, &connector.id), CALL_TIMEOUT)
+                    .map_err(|e| self.failed(&connector.id, "start_failed", format!("Il programma del connettore non parte: {e}")))?;
+                Box::new(wire)
+            }
+        };
+        let client = Client::connect(wire).map_err(|e| self.mcp_failed(connector, e))?;
+        let client = Arc::new(Mutex::new(client));
+        self.clients.lock().unwrap_or_else(|e| e.into_inner()).insert(connector.id.clone(), client.clone());
+        Ok(client)
+    }
+
+    /// A new access token from the refresh token, sent only to the token endpoint that issued it.
+    fn refreshed(&self, connector: &Connector, credential: &Value) -> Result<Value, Refusal> {
+        let fresh = oauth::refresh(credential, self.public_only).map_err(|e| {
+            self.failed(&connector.id, "reauthorize", format!("L'accesso a {} è scaduto: collegalo di nuovo ({e}).", connector.title))
+        })?;
+        self.save_credential(&connector.id, &fresh).map_err(|e| Refusal::new("keychain_failed", e))?;
+        Ok(fresh)
+    }
+
+    fn failed(&self, id: &str, reason: &'static str, detail: String) -> Refusal {
+        self.lock().errors.insert(id.to_string(), detail.clone());
+        Refusal::new(reason, detail)
+    }
+
+    fn mcp_failed(&self, connector: &Connector, error: McpError) -> Refusal {
+        self.drop_client(&connector.id);
+        match error {
+            McpError::Unauthorized => self.failed(&connector.id, "reauthorize", format!("{} non accetta più l'accesso: collegalo di nuovo.", connector.title)),
+            McpError::Network(e) => Refusal::new("offline", format!("{} non è raggiungibile ({e}).", connector.title)),
+            McpError::Timeout => Refusal::new("timeout", format!("{} non ha risposto in tempo.", connector.title)),
+            McpError::Rpc(code, message) => Refusal::new("service_error", format!("{} ha risposto con un errore ({code}): {message}", connector.title)),
+            McpError::Protocol(e) => Refusal::new("protocol_error", format!("{} ha risposto in un modo inatteso: {e}", connector.title)),
+        }
+    }
+
+    /// The connector's tools, from the cache or the service.
+    pub fn tools(&self, id: &str) -> Result<Vec<Value>, Refusal> {
+        if let Some(tools) = self.lock().tools.get(id) {
+            return Ok(tools.clone());
+        }
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        if !self.connected(&connector) {
+            return Err(Refusal::new("not_connected", format!("{} non è collegato.", connector.title)));
+        }
+        let client = self.client(&connector)?;
+        let started = Instant::now();
+        let mut guard = client.lock().unwrap_or_else(|e| e.into_inner());
+        let before = guard.bytes();
+        let listed = guard.list_tools();
+        let after = guard.bytes();
+        drop(guard);
+        self.egress(id, "tools/list", before, after, started, listed.is_ok());
+        let tools = listed.map_err(|e| self.mcp_failed(&connector, e))?;
+        let mut state = self.lock();
+        state.errors.remove(id);
+        state.tools.insert(id.to_string(), tools.clone());
+        Ok(tools)
+    }
+
+    /// One tool call, after the policy: the service's MCP `result`.
+    pub fn call(&self, id: &str, tool: &str, arguments: &Value, origin: Origin) -> Result<Value, Refusal> {
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", format!("Nessun connettore «{id}».")))?.clone();
+        if !self.enabled(id) {
+            return Err(Refusal::new("off", format!("{} è spento: la persona lo accende nella pagina Connettori.", connector.title)));
+        }
+        let tools = self.tools(id)?;
+        let Some(spec) = tools.iter().find(|t| t.get("name").and_then(Value::as_str) == Some(tool)) else {
+            return Err(Refusal::new("unknown_tool", format!("{} non ha lo strumento «{tool}».", connector.title)));
+        };
+        if !read_only(spec) {
+            if origin == Origin::Job {
+                return Err(Refusal::new("write_not_allowed", "Un lavoro di progetto può solo leggere dai servizi collegati."));
+            }
+            if !self.writes_confirmed(id) {
+                let pending = self.ask(id, tool);
+                return Err(Refusal {
+                    reason: "confirmation_needed",
+                    detail: format!(
+                        "«{tool}» modifica dati su {}: prima la persona deve confermarlo nella pagina Connettori di Earendel. Chiedile di confermare, poi riprova.",
+                        connector.title
+                    ),
+                    pending: Some(pending),
+                });
+            }
+        }
+        if !arguments.is_object() {
+            return Err(Refusal::new("invalid_arguments", "Gli argomenti devono essere un oggetto JSON."));
+        }
+        let client = self.client(&connector)?;
+        let started = Instant::now();
+        let mut guard = client.lock().unwrap_or_else(|e| e.into_inner());
+        let before = guard.bytes();
+        let result = guard.call_tool(tool, arguments);
+        let after = guard.bytes();
+        drop(guard);
+        self.egress(id, tool, before, after, started, result.is_ok());
+        result.map_err(|e| self.mcp_failed(&connector, e))
+    }
+
+    /// Records a write the person must confirm; the same write asked again reuses its entry.
+    fn ask(&self, connector: &str, tool: &str) -> String {
+        let mut state = self.lock();
+        if let Some(existing) = state.pending.iter().find(|p| p.connector == connector && p.tool == tool) {
+            return existing.id.clone();
+        }
+        let id = oauth::random_token(12);
+        state.pending.push(Pending { id: id.clone(), connector: connector.into(), tool: tool.into(), at: Instant::now(), when: now_s() });
+        id
+    }
+
+    fn egress(&self, connector: &str, tool: &str, before: (u64, u64), after: (u64, u64), started: Instant, ok: bool) {
+        let line = json!({
+            "at": now_s(),
+            "kind": "egress",
+            "connector": connector,
+            "tool": tool,
+            "bytes_out": after.0.saturating_sub(before.0),
+            "bytes_in": after.1.saturating_sub(before.1),
+            "ms": started.elapsed().as_millis() as u64,
+            "ok": ok,
+        });
+        let path = self.support.join("connectors-egress.jsonl");
+        let opened = std::os::unix::fs::OpenOptionsExt::mode(std::fs::OpenOptions::new().create(true).append(true), 0o600).open(&path);
+        if let Ok(mut file) = opened {
+            let _ = writeln!(file, "{line}");
+        }
+    }
+
+    /// The tools the chat sees: every connected service's tools, named `service__tool`, the
+    /// description saying which service and whether it changes data there.
+    pub fn chat_tools(&self) -> Vec<Value> {
+        let mut out = Vec::new();
+        for connector in self.catalog.iter().filter(|c| self.connected(c)) {
+            let Ok(tools) = self.tools(&connector.id) else { continue };
+            for tool in tools {
+                let Some(name) = tool.get("name").and_then(Value::as_str) else { continue };
+                let description = tool.get("description").and_then(Value::as_str).unwrap_or("");
+                let kind = if read_only(&tool) { "" } else { " Modifica dati: la prima volta serve la conferma della persona." };
+                let mut row = Map::new();
+                row.insert("name".into(), json!(format!("{}{SEPARATOR}{name}", connector.id)));
+                row.insert("description".into(), json!(format!("[{}] {description}{kind}", connector.title)));
+                row.insert("inputSchema".into(), tool.get("inputSchema").cloned().unwrap_or_else(|| json!({"type": "object"})));
+                if let Some(annotations) = tool.get("annotations") {
+                    row.insert("annotations".into(), annotations.clone());
+                }
+                out.push(Value::Object(row));
+            }
+        }
+        out
+    }
+}
+
+/// Whether the service marks a tool read-only; anything else is treated as a write.
+pub fn read_only(tool: &Value) -> bool {
+    tool.get("annotations").and_then(|a| a.get("readOnlyHint")).and_then(Value::as_bool) == Some(true)
+}
+
+/// A result as a job reads it: the text parts joined (and cut), structured content when given.
+pub fn job_result(result: &Value) -> Value {
+    let text: Vec<&str> = result
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .collect();
+    let joined = text.join("\n");
+    let cut = joined.chars().count() > JOB_RESULT_CHARS;
+    let shown: String = joined.chars().take(JOB_RESULT_CHARS).collect();
+    let mut out = json!({"ok": result.get("isError").and_then(Value::as_bool) != Some(true), "text": shown});
+    if cut {
+        out["cut"] = json!(true);
+    }
+    if let Some(structured) = result.get("structuredContent") {
+        if structured.to_string().len() <= JOB_RESULT_CHARS {
+            out["structured"] = structured.clone();
+        }
+    }
+    out
+}
+
+impl earendel_job::connector_tool::Connectors for Service {
+    fn readable(&self) -> Vec<Value> {
+        let state = self.lock();
+        let rows: Vec<(String, String, Vec<Value>)> = self
+            .catalog
+            .iter()
+            .filter(|c| self.enabled(&c.id) && self.installed(c) && self.store.get(&c.id).is_some())
+            .map(|c| {
+                let tools: Vec<Value> = state
+                    .tools
+                    .get(&c.id)
+                    .into_iter()
+                    .flatten()
+                    .filter(|t| read_only(t))
+                    .map(|t| json!({"name": t.get("name"), "description": t.get("description")}))
+                    .collect();
+                (c.id.clone(), c.title.clone(), tools)
+            })
+            .collect();
+        drop(state);
+        rows.into_iter().map(|(id, title, tools)| json!({"id": id, "title": title, "tools": tools})).collect()
+    }
+
+    fn read(&self, connector: &str, tool: &str, arguments: &Value) -> Value {
+        if tool.is_empty() {
+            return match self.tools(connector) {
+                Ok(tools) => {
+                    let reads: Vec<Value> = tools
+                        .iter()
+                        .filter(|t| read_only(t))
+                        .map(|t| json!({"name": t.get("name"), "description": t.get("description"), "parameters": t.get("inputSchema")}))
+                        .collect();
+                    json!({"ok": true, "connector": connector, "tools": reads})
+                }
+                Err(refusal) => json!({"ok": false, "reason": refusal.reason, "detail": refusal.detail}),
+            };
+        }
+        match self.call(connector, tool, arguments, Origin::Job) {
+            Ok(result) => job_result(&result),
+            Err(refusal) => json!({"ok": false, "reason": refusal.reason, "detail": refusal.detail}),
+        }
+    }
+}
+
+/// The host's service: Keychain credentials, the real catalog, the callback on the task port.
+pub fn shared() -> &'static Service {
+    static SERVICE: OnceLock<Service> = OnceLock::new();
+    SERVICE.get_or_init(|| {
+        let support = support_dir();
+        let redirect = format!("http://127.0.0.1:{}{CALLBACK_PATH}", task_port());
+        Service::new(&support, Box::new(keychain::Keychain), catalog(&support), &redirect, true)
+    })
+}
+
+/// What the app's jobs get: the shared service (it offers nothing until a service is connected).
+pub fn for_jobs() -> Option<&'static dyn earendel_job::connector_tool::Connectors> {
+    if std::env::var("EARENDEL_CONNECTORS").as_deref() == Ok("off") {
+        return None;
+    }
+    Some(shared())
+}
+
+pub fn support_dir() -> PathBuf {
+    PathBuf::from(earendel_sandbox::workspace::home()).join("Library/Application Support/Earendel")
+}
+
+pub(crate) fn task_port() -> u16 {
+    std::env::var("EARENDEL_TEST_TASK_LOOP_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(crate::task_loop::LISTEN.1)
+}
+
+/// The key Open WebUI sends to the host's MCP endpoint (`connectors-key`, 0600, made once).
+pub fn local_key() -> Option<&'static str> {
+    static KEY: OnceLock<Option<String>> = OnceLock::new();
+    KEY.get_or_init(|| crate::web_search::key_in(&support_dir().join("connectors-key"))).as_deref()
+}
+
+/// `TOOL_SERVER_CONNECTIONS` for the chat: the host's MCP endpoint with the local key. It lists no
+/// tool and reaches no service until the person connects one, so it is registered once and the
+/// chat never restarts when a connector is switched.
+pub fn open_webui_connection(port: u16, key: &str) -> String {
+    json!([{
+        "type": "mcp",
+        "url": format!("http://127.0.0.1:{port}{MCP_PATH}"),
+        "path": "",
+        "auth_type": "bearer",
+        "key": key,
+        "config": {"enable": true},
+        "info": {"id": OPEN_WEBUI_ID, "name": "Connettori", "description": "I servizi collegati nella pagina Connettori di Earendel."},
+    }])
+    .to_string()
+}
+
+fn now_s() -> f64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+}
+
+/// Written whole (a temporary file renamed over), readable only by the person.
+fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path.parent().ok_or("no parent")?;
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let temp = path.with_extension("json.tmp");
+    let mut file = std::os::unix::fs::OpenOptionsExt::mode(std::fs::OpenOptions::new().write(true).create(true).truncate(true), 0o600)
+        .open(&temp)
+        .map_err(|e| e.to_string())?;
+    file.write_all(bytes).map_err(|e| e.to_string())?;
+    file.sync_all().map_err(|e| e.to_string())?;
+    std::fs::rename(&temp, path).map_err(|e| e.to_string())
+}

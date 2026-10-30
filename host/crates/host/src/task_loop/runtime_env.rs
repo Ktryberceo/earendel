@@ -652,6 +652,7 @@ impl NativeEnv {
             transport: &transport,
             web: crate::web_search::shared(),
             today: Some(earendel_job::developer_tools::today_line()),
+            connectors: crate::connectors::for_jobs(),
         };
         f(&job.job, &host).await
     }
@@ -855,6 +856,7 @@ fn bare_host<'a>(ws: &'a RustWs, cancel: &'a RunnerCancel, transport: &'a PortTr
         transport,
         web: None,
         today: None,
+        connectors: None,
     }
 }
 

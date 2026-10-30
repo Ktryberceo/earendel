@@ -1,0 +1,172 @@
+//! The connectors' HTTP routes on the task module. Each is a pure answer (`Reply`); handle.rs
+//! decides who may call and runs them off the loop (they may reach a service).
+//!
+//! The native app (a local Host, no browser origin, a Bearer login checked against Open WebUI):
+//! - `GET /earendel/connectors` → the page: every connector, its state, pending confirmations
+//! - `POST /earendel/connectors/{id}` `{"on": bool}` → switch it
+//! - `POST /earendel/connectors/{id}/token` `{"token": "..."}` → a token kept in the Keychain
+//! - `POST /earendel/connectors/{id}/authorize` → `{"url"}` for the person's browser
+//! - `POST /earendel/connectors/{id}/disconnect` → forget the credential
+//! - `POST /earendel/connectors/{id}/writes` `{"on": bool}` → writes allowed or not
+//! - `POST /earendel/connectors/pending/{pending}` `{"allow": bool}` → answer a write
+//!
+//! The person's browser, after the service's consent page (only a `state` this host issued):
+//! - `GET /earendel/connectors/callback?code=…&state=…` → a short page in Italian
+//!
+//! Open WebUI, with the local key (`connectors::local_key`):
+//! - `POST /earendel/mcp/connectors` → an MCP server (JSON answers) listing the connected
+//!   services' tools as `service__tool` and running them under the connectors' policy.
+
+use super::{Origin, Service, SEPARATOR};
+use serde_json::{json, Value};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reply {
+    pub code: u16,
+    pub content_type: &'static str,
+    pub body: String,
+}
+
+impl Reply {
+    fn json(code: u16, value: Value) -> Reply {
+        Reply { code, content_type: "application/json", body: value.to_string() }
+    }
+
+    fn page(code: u16, title: &str, text: &str) -> Reply {
+        let escape = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+        let body = format!(
+            "<!doctype html><html lang=\"it\"><meta charset=\"utf-8\"><title>{}</title>\
+             <body style=\"font-family:-apple-system,sans-serif;background:#081321;color:#F2F5F7;padding:48px\">\
+             <h1 style=\"font-weight:600;color:#C7E6F3\">{}</h1><p>{}</p></body></html>",
+            escape(title),
+            escape(title),
+            escape(text)
+        );
+        Reply { code, content_type: "text/html; charset=utf-8", body }
+    }
+
+    fn empty(code: u16) -> Reply {
+        Reply { code, content_type: "application/json", body: String::new() }
+    }
+}
+
+fn refusal(code: u16, refusal: super::Refusal) -> Reply {
+    Reply::json(code, json!({"reason": refusal.reason, "detail": refusal.detail}))
+}
+
+fn flag(body: &[u8], key: &str) -> Option<bool> {
+    serde_json::from_slice::<Value>(body).ok()?.get(key)?.as_bool()
+}
+
+/// A route of the native app (the caller is already checked).
+pub fn app(service: &Service, method: &str, route: &str, body: &[u8]) -> Reply {
+    let rest = route.strip_prefix(super::ROUTE).unwrap_or(route);
+    if method == "GET" && rest.is_empty() {
+        return Reply::json(200, service.listing());
+    }
+    if method != "POST" {
+        return Reply::json(404, json!({}));
+    }
+    let parts: Vec<&str> = rest.trim_start_matches('/').split('/').collect();
+    let row = |result: Result<Value, super::Refusal>| match result {
+        Ok(value) => Reply::json(200, value),
+        Err(r) if r.reason == "unknown_connector" || r.reason == "not_found" => refusal(404, r),
+        Err(r) => refusal(400, r),
+    };
+    match parts.as_slice() {
+        ["pending", id] => match flag(body, "allow") {
+            Some(allow) => row(service.answer_pending(id, allow)),
+            None => Reply::json(400, json!({"reason": "allow_required"})),
+        },
+        [id] => match flag(body, "on") {
+            Some(on) => row(service.set_enabled(id, on)),
+            None => Reply::json(400, json!({"reason": "on_required"})),
+        },
+        [id, "writes"] => match flag(body, "on") {
+            Some(on) => row(service.set_writes(id, on)),
+            None => Reply::json(400, json!({"reason": "on_required"})),
+        },
+        [id, "token"] => {
+            let token = serde_json::from_slice::<Value>(body).ok().and_then(|v| v.get("token").and_then(Value::as_str).map(str::to_string));
+            match token {
+                Some(token) => row(service.set_token(id, &token)),
+                None => Reply::json(400, json!({"reason": "token_required"})),
+            }
+        }
+        [id, "authorize"] => match service.authorize(id) {
+            Ok(url) => Reply::json(200, json!({"url": url})),
+            Err(r) => row(Err(r)),
+        },
+        [id, "disconnect"] => row(service.disconnect(id)),
+        _ => Reply::json(404, json!({})),
+    }
+}
+
+/// The browser's return from the service's consent page.
+pub fn callback(service: &Service, query: &[(String, String)]) -> Reply {
+    let get = |k: &str| query.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str()).unwrap_or("");
+    if !get("error").is_empty() {
+        // The state is still consumed: a refused consent cannot be replayed later.
+        service.abandon(get("state"));
+        return Reply::page(400, "Collegamento non riuscito", "Il servizio non ha concesso l'accesso. Puoi riprovare dalla pagina Connettori di Earendel.");
+    }
+    if get("code").is_empty() || get("state").is_empty() {
+        return Reply::page(400, "Collegamento non riuscito", "La risposta del servizio è incompleta. Riprova dalla pagina Connettori di Earendel.");
+    }
+    match service.finish(get("state"), get("code")) {
+        Ok(title) => Reply::page(200, "Collegamento riuscito", &format!("{title} è collegato a Earendel. Puoi chiudere questa pagina e tornare all'app.")),
+        Err(r) => Reply::page(400, "Collegamento non riuscito", &r.detail),
+    }
+}
+
+/// One JSON-RPC message from Open WebUI's MCP client.
+pub fn mcp(service: &Service, method: &str, body: &[u8]) -> Reply {
+    if method != "POST" {
+        // No server-sent stream: the spec lets a server answer GET with 405.
+        return Reply::empty(405);
+    }
+    let Ok(message) = serde_json::from_slice::<Value>(body) else {
+        return Reply::json(400, json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "parse error"}}));
+    };
+    let Some(name) = message.get("method").and_then(Value::as_str) else {
+        // A response or an invalid message: nothing to answer.
+        return Reply::empty(if message.get("id").is_some() { 202 } else { 400 });
+    };
+    let Some(id) = message.get("id").cloned() else {
+        // A notification.
+        return Reply::empty(202);
+    };
+    let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
+    let answer = |result: Value| Reply::json(200, json!({"jsonrpc": "2.0", "id": id, "result": result}));
+    match name {
+        "initialize" => {
+            let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or("");
+            let version = if ["2025-06-18", "2025-03-26"].contains(&asked) { asked } else { super::mcp_client::PROTOCOL };
+            answer(json!({
+                "protocolVersion": version,
+                "capabilities": {"tools": {"listChanged": false}},
+                "serverInfo": {"name": "earendel-connettori", "version": env!("CARGO_PKG_VERSION")},
+                "instructions": "Strumenti dei servizi che la persona ha collegato in Earendel. Le modifiche richiedono la sua conferma.",
+            }))
+        }
+        "ping" => answer(json!({})),
+        "tools/list" => answer(json!({"tools": service.chat_tools()})),
+        "tools/call" => {
+            let full = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let Some((connector, tool)) = full.split_once(SEPARATOR) else {
+                return answer(tool_error(&format!("Strumento sconosciuto: {full}")));
+            };
+            match service.call(connector, tool, &arguments, Origin::Chat) {
+                Ok(result) => answer(result),
+                Err(r) => answer(tool_error(&r.detail)),
+            }
+        }
+        other => Reply::json(200, json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("method not found: {other}")}})),
+    }
+}
+
+/// A refusal the model reads as the tool's result (MCP: tool errors are results, not protocol errors).
+fn tool_error(text: &str) -> Value {
+    json!({"content": [{"type": "text", "text": text}], "isError": true})
+}

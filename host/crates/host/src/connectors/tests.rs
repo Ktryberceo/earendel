@@ -1,0 +1,546 @@
+//! Connectors against fake services on loopback: an MCP server over Streamable HTTP, an OAuth
+//! authorization server, and an MCP server over stdio. No internet, no Keychain (`Memory`).
+
+use super::keychain::{Memory, TokenStore};
+use super::mcp_client::{sse_messages, Client, HttpWire, StdioWire};
+use super::*;
+use earendel_job::connector_tool::Connectors as _;
+use std::io::{BufRead, BufReader, Read, Write as _};
+use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+
+// ---------------------------------------------------------------------------------------------
+// A small HTTP server
+
+#[derive(Debug, Clone)]
+struct Seen {
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    body: String,
+}
+
+impl Seen {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    }
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or(Value::Null)
+    }
+    fn form(&self) -> Vec<(String, String)> {
+        url::form_urlencoded::parse(self.body.as_bytes()).into_owned().collect()
+    }
+}
+
+/// (status, extra headers, content type, body)
+type Answer = (u16, Vec<(String, String)>, &'static str, String);
+
+struct Fake {
+    base: String,
+    seen: Arc<Mutex<Vec<Seen>>>,
+}
+
+impl Fake {
+    fn start(handler: impl Fn(&Seen, &str) -> Answer + Send + Sync + 'static) -> Fake {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
+        let (record, own) = (seen.clone(), base.clone());
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { continue };
+                if let Some(request) = read_request(&stream) {
+                    record.lock().unwrap().push(request.clone());
+                    let (status, headers, kind, body) = handler(&request, &own);
+                    let mut out = format!("HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
+                    for (k, v) in headers {
+                        out.push_str(&format!("{k}: {v}\r\n"));
+                    }
+                    out.push_str("\r\n");
+                    out.push_str(&body);
+                    let _ = (&stream).write_all(out.as_bytes());
+                }
+            }
+        });
+        Fake { base, seen }
+    }
+
+    fn seen(&self) -> Vec<Seen> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+fn read_request(stream: &TcpStream) -> Option<Seen> {
+    let mut reader = BufReader::new(stream);
+    let mut first = String::new();
+    reader.read_line(&mut first).ok()?;
+    let mut parts = first.split_whitespace();
+    let (method, path) = (parts.next()?.to_string(), parts.next()?.to_string());
+    let mut headers = Vec::new();
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).ok()?;
+        let line = line.trim_end();
+        if line.is_empty() {
+            break;
+        }
+        let (k, v) = line.split_once(':')?;
+        headers.push((k.trim().to_string(), v.trim().to_string()));
+    }
+    let length = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-length")).and_then(|(_, v)| v.parse::<usize>().ok()).unwrap_or(0);
+    let mut body = vec![0u8; length];
+    reader.read_exact(&mut body).ok()?;
+    Some(Seen { method, path, headers, body: String::from_utf8_lossy(&body).into_owned() })
+}
+
+fn json_answer(value: Value) -> Answer {
+    (200, Vec::new(), "application/json", value.to_string())
+}
+
+// ---------------------------------------------------------------------------------------------
+// A fake MCP service
+
+const TOKEN: &str = "tok-1";
+
+fn tools_page(cursor: Option<&str>) -> Value {
+    match cursor {
+        None => json!({"tools": [
+            {"name": "get_issue", "description": "Read one issue.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}},
+             "annotations": {"readOnlyHint": true}},
+            {"name": "create_issue", "description": "Create an issue.", "inputSchema": {"type": "object"}}
+        ], "nextCursor": "p2"}),
+        Some(_) => json!({"tools": [{"name": "list_issues", "description": "List issues.", "annotations": {"readOnlyHint": true}}]}),
+    }
+}
+
+/// Answers MCP with `token` as the only credential; tools/call answers as SSE.
+fn mcp_service(token: &'static str) -> Fake {
+    Fake::start(move |request, _| {
+        let expected = format!("Bearer {token}");
+        if request.header("authorization") != Some(expected.as_str()) {
+            return (401, vec![("WWW-Authenticate".into(), "Bearer".into())], "application/json", "{}".into());
+        }
+        let message = request.json();
+        let method = message["method"].as_str().unwrap_or("");
+        if method != "initialize" && request.header("mcp-session-id") != Some("s1") {
+            return (400, Vec::new(), "application/json", "{}".into());
+        }
+        let id = message["id"].clone();
+        match method {
+            "initialize" => (
+                200,
+                vec![("Mcp-Session-Id".into(), "s1".into())],
+                "application/json",
+                json!({"jsonrpc": "2.0", "id": id, "result": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "fake"}}}).to_string(),
+            ),
+            "notifications/initialized" => (202, Vec::new(), "application/json", String::new()),
+            "tools/list" => json_answer(json!({"jsonrpc": "2.0", "id": id, "result": tools_page(message["params"]["cursor"].as_str())})),
+            "tools/call" => {
+                let name = message["params"]["name"].as_str().unwrap_or("");
+                let text = format!("{name} {}", message["params"]["arguments"]);
+                let event = json!({"jsonrpc": "2.0", "id": id, "result": {"content": [{"type": "text", "text": text}]}});
+                let note = json!({"jsonrpc": "2.0", "method": "notifications/progress", "params": {}});
+                (200, Vec::new(), "text/event-stream", format!("event: message\ndata: {note}\n\nevent: message\ndata: {event}\n\n"))
+            }
+            _ => json_answer(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "no"}})),
+        }
+    })
+}
+
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let dir = std::env::temp_dir().join(format!("earendel-connectors-{name}-{}-{}", std::process::id(), oauth::random_token(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn token_connector(url: &str) -> Connector {
+    Connector {
+        id: "tracker".into(),
+        title: "Tracker".into(),
+        description: "Un servizio finto.".into(),
+        transport: Transport::Http { url: url.into() },
+        auth: Auth::Token,
+        token_help: None,
+    }
+}
+
+fn service(dir: &Path, catalog: Vec<Connector>) -> (Service, Arc<Memory>) {
+    let store = Arc::new(Memory::default());
+    (Service::new(dir, Box::new(store.clone()), catalog, "http://127.0.0.1:47321/earendel/connectors/callback", false), store)
+}
+
+fn file_text(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_default()
+}
+
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn nothing_is_offered_or_sent_until_the_person_connects_a_service() {
+    let scratch = Scratch::new("off");
+    let (service, _) = service(&scratch.0, catalog(&scratch.0));
+    let listing = service.listing();
+    let ids: Vec<&str> = listing["connectors"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["github", "linear", "atlassian", "sentry", "notion"]);
+    assert!(listing["connectors"].as_array().unwrap().iter().all(|c| c["state"] == json!("off") && c["enabled"] == json!(false)));
+    assert_eq!(listing["pending"], json!([]));
+    assert!(service.chat_tools().is_empty());
+    assert!(service.readable().is_empty(), "a job gets no connector_read");
+    let refused = service.call("linear", "get_issue", &json!({}), Origin::Chat).unwrap_err();
+    assert_eq!(refused.reason, "off");
+    assert!(!scratch.0.join("connectors-egress.jsonl").exists(), "nothing left the Mac");
+}
+
+#[test]
+fn the_real_catalog_uses_https_and_github_runs_locally_with_its_token_in_the_environment() {
+    let support = Path::new("/Users/x/Library/Application Support/Earendel");
+    for connector in catalog(support) {
+        match &connector.transport {
+            Transport::Http { url } => {
+                assert!(url.starts_with("https://"), "{url}");
+                assert_eq!(connector.auth, Auth::OAuth, "{}", connector.id);
+            }
+            Transport::Stdio { program, token_env, .. } => {
+                assert_eq!(connector.id, "github");
+                assert!(program.starts_with(support.join("connectors")));
+                assert_eq!(token_env, "GITHUB_PERSONAL_ACCESS_TOKEN");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_client_pages_through_tools_keeps_the_session_and_reads_sse_answers() {
+    let fake = mcp_service(TOKEN);
+    let wire = HttpWire::new(&format!("{}/mcp", fake.base), Some(TOKEN.into()), Duration::from_secs(5), false);
+    let mut client = Client::connect(Box::new(wire)).unwrap();
+    let names: Vec<String> = client.list_tools().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+    assert_eq!(names, ["get_issue", "create_issue", "list_issues"]);
+    let result = client.call_tool("get_issue", &json!({"id": "ENG-1"})).unwrap();
+    assert_eq!(result["content"][0]["text"], json!("get_issue {\"id\":\"ENG-1\"}"));
+    let seen = fake.seen();
+    assert_eq!(seen[0].json()["method"], json!("initialize"));
+    assert_eq!(seen[1].json()["method"], json!("notifications/initialized"));
+    assert!(seen[1..].iter().all(|s| s.header("mcp-session-id") == Some("s1")));
+    assert!(seen[1..].iter().all(|s| s.header("mcp-protocol-version") == Some("2025-06-18")));
+    assert!(seen.iter().all(|s| s.header("accept").is_some_and(|a| a.contains("text/event-stream"))));
+    let (sent, received) = client.bytes();
+    assert_eq!(sent, seen.iter().map(|s| s.body.len() as u64).sum::<u64>(), "bytes out as the server received them");
+    assert!(received > 0);
+}
+
+#[test]
+fn a_rejected_credential_is_unauthorized() {
+    let fake = mcp_service("another");
+    let wire = HttpWire::new(&format!("{}/mcp", fake.base), Some(TOKEN.into()), Duration::from_secs(5), false);
+    assert_eq!(Client::connect(Box::new(wire)).err(), Some(McpError::Unauthorized));
+}
+
+#[test]
+fn sse_events_join_their_data_lines() {
+    let messages = sse_messages("event: message\ndata: {\"a\":\ndata: 1}\n\n: comment\ndata: {\"b\": 2}\n");
+    assert_eq!(messages, vec![json!({"a": 1}), json!({"b": 2})]);
+}
+
+#[test]
+fn reads_run_at_once_writes_wait_for_the_person_and_jobs_never_write() {
+    let scratch = Scratch::new("policy");
+    let fake = mcp_service(TOKEN);
+    let (service, store) = service(&scratch.0, vec![token_connector(&format!("{}/mcp", fake.base))]);
+    service.set_token("tracker", TOKEN).unwrap();
+    assert_eq!(store.get("tracker").as_deref(), Some("{\"access_token\":\"tok-1\"}"), "the credential is in the store");
+    assert_eq!(service.listing()["connectors"][0]["state"], json!("connected"));
+    assert_eq!(service.listing()["connectors"][0]["tools_read"], json!(2));
+    assert_eq!(service.listing()["connectors"][0]["tools_write"], json!(1));
+
+    // The chat sees every tool, named by service.
+    let names: Vec<String> = service.chat_tools().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
+    assert_eq!(names, ["tracker__get_issue", "tracker__create_issue", "tracker__list_issues"]);
+
+    // A job reads, and only reads.
+    let readable = service.readable();
+    assert_eq!(readable[0]["tools"].as_array().unwrap().len(), 2);
+    let read = service.read("tracker", "get_issue", &json!({"id": "ENG-1"}));
+    assert_eq!(read["ok"], json!(true), "{read}");
+    assert!(read["text"].as_str().unwrap().contains("ENG-1"));
+    let write = service.read("tracker", "create_issue", &json!({}));
+    assert_eq!(write["reason"], json!("write_not_allowed"));
+
+    // The chat's first write waits; the person's yes lets it through.
+    let waiting = service.call("tracker", "create_issue", &json!({"title": "x"}), Origin::Chat).unwrap_err();
+    assert_eq!(waiting.reason, "confirmation_needed");
+    let again = service.call("tracker", "create_issue", &json!({"title": "x"}), Origin::Chat).unwrap_err();
+    assert_eq!(again.pending, waiting.pending, "the same write asks once");
+    let listing = service.listing();
+    assert_eq!(listing["pending"].as_array().unwrap().len(), 1);
+    assert_eq!(listing["pending"][0]["tool"], json!("create_issue"));
+    let calls_before = fake.seen().iter().filter(|s| s.json()["params"]["name"] == json!("create_issue")).count();
+    assert_eq!(calls_before, 0, "nothing was sent before the confirmation");
+    service.answer_pending(waiting.pending.as_deref().unwrap(), true).unwrap();
+    assert!(service.writes_confirmed("tracker"));
+    let done = service.call("tracker", "create_issue", &json!({"title": "x"}), Origin::Chat).unwrap();
+    assert!(done["content"][0]["text"].as_str().unwrap().starts_with("create_issue"));
+    assert_eq!(service.listing()["pending"], json!([]));
+
+    // Egress: one line per exchange with the service, never the content or the credential.
+    let egress = file_text(&scratch.0.join("connectors-egress.jsonl"));
+    let lines: Vec<Value> = egress.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(lines.iter().map(|l| l["tool"].as_str().unwrap()).collect::<Vec<_>>(), ["tools/list", "get_issue", "create_issue"]);
+    assert!(lines.iter().all(|l| l["bytes_out"].as_u64().unwrap() > 0 && l["ok"] == json!(true)));
+    for text in [egress, file_text(&scratch.0.join("connectors.json"))] {
+        assert!(!text.contains(TOKEN), "a credential in a file: {text}");
+        assert!(!text.contains("ENG-1"), "content in a file: {text}");
+    }
+}
+
+#[test]
+fn a_revoked_credential_shows_on_the_page_and_disconnect_forgets_it() {
+    let scratch = Scratch::new("revoked");
+    let fake = mcp_service("rotated-by-the-service");
+    let (service, store) = service(&scratch.0, vec![token_connector(&format!("{}/mcp", fake.base))]);
+    service.set_token("tracker", TOKEN).unwrap();
+    let row = &service.listing()["connectors"][0];
+    assert_eq!(row["state"], json!("unavailable"));
+    assert!(row["reason"].as_str().unwrap().contains("collegalo di nuovo"), "{row}");
+    service.disconnect("tracker").unwrap();
+    assert_eq!(store.get("tracker"), None);
+    assert_eq!(service.listing()["connectors"][0]["state"], json!("needs_auth"));
+}
+
+#[test]
+fn tokens_are_refused_when_malformed_or_for_an_oauth_service() {
+    let scratch = Scratch::new("tokens");
+    let (service, _) = service(&scratch.0, catalog(&scratch.0));
+    assert_eq!(service.set_token("linear", "abc").unwrap_err().reason, "oauth_connector");
+    assert_eq!(service.set_token("github", "two words").unwrap_err().reason, "invalid_token");
+    assert_eq!(service.set_token("github", "").unwrap_err().reason, "invalid_token");
+    assert_eq!(service.set_token("nope", "abc").unwrap_err().reason, "unknown_connector");
+}
+
+// ---------------------------------------------------------------------------------------------
+// OAuth
+
+/// An MCP service whose credential comes from its own authorization server on the same port.
+fn oauth_service() -> Fake {
+    Fake::start(|request, base| {
+        let path = request.path.split('?').next().unwrap_or("");
+        match (request.method.as_str(), path) {
+            ("GET", "/.well-known/oauth-protected-resource/mcp") => json_answer(json!({"resource": format!("{base}/mcp"), "authorization_servers": [format!("{base}/as")]})),
+            ("GET", "/.well-known/oauth-authorization-server/as") => json_answer(json!({
+                "issuer": format!("{base}/as"),
+                "authorization_endpoint": format!("{base}/as/authorize"),
+                "token_endpoint": format!("{base}/as/token"),
+                "registration_endpoint": format!("{base}/as/register"),
+                "code_challenge_methods_supported": ["S256"],
+            })),
+            ("POST", "/as/register") => (201, Vec::new(), "application/json", json!({"client_id": "client-9"}).to_string()),
+            ("POST", "/as/token") => {
+                let form = request.form();
+                let get = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+                match get("grant_type").as_str() {
+                    "authorization_code" if get("code") == "code-1" => {
+                        json_answer(json!({"access_token": "access-1", "refresh_token": "refresh-1", "expires_in": 3600, "token_type": "Bearer"}))
+                    }
+                    "refresh_token" if get("refresh_token") == "refresh-1" => {
+                        json_answer(json!({"access_token": TOKEN, "refresh_token": "refresh-2", "expires_in": 3600, "token_type": "Bearer"}))
+                    }
+                    _ => (400, Vec::new(), "application/json", json!({"error": "invalid_grant"}).to_string()),
+                }
+            }
+            _ => (404, Vec::new(), "application/json", "{}".into()),
+        }
+    })
+}
+
+#[test]
+fn oauth_registers_sends_pkce_and_resource_and_accepts_its_own_state_once() {
+    let scratch = Scratch::new("oauth");
+    let fake = oauth_service();
+    let resource = format!("{}/mcp", fake.base);
+    let mut connector = token_connector(&resource);
+    connector.auth = Auth::OAuth;
+    let (service, store) = service(&scratch.0, vec![connector]);
+
+    let link = service.authorize("tracker").unwrap();
+    let parsed = url::Url::parse(&link).unwrap();
+    assert_eq!(format!("{}{}", parsed.origin().ascii_serialization(), parsed.path()), format!("{}/as/authorize", fake.base));
+    let pairs: Vec<(String, String)> = parsed.query_pairs().into_owned().collect();
+    let get = |k: &str| pairs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+    assert_eq!(get("client_id"), "client-9");
+    assert_eq!(get("resource"), resource);
+    assert_eq!(get("code_challenge_method"), "S256");
+    let registration = fake.seen().into_iter().find(|s| s.path == "/as/register").unwrap().json();
+    assert_eq!(registration["token_endpoint_auth_method"], json!("none"));
+    assert_eq!(registration["redirect_uris"], json!(["http://127.0.0.1:47321/earendel/connectors/callback"]));
+
+    assert_eq!(service.finish("a-state-this-host-never-issued", "code-1").unwrap_err().reason, "unknown_state");
+    assert_eq!(service.finish(&get("state"), "code-1").unwrap(), "Tracker");
+    let token_call = fake.seen().into_iter().find(|s| s.path == "/as/token").unwrap();
+    let form = token_call.form();
+    let field = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+    assert_eq!(oauth::challenge(&field("code_verifier")), get("code_challenge"), "the verifier matches the challenge");
+    assert_eq!(field("resource"), resource);
+    assert_eq!(field("client_id"), "client-9");
+    let credential: Value = serde_json::from_str(&store.get("tracker").unwrap()).unwrap();
+    assert_eq!(credential["refresh_token"], json!("refresh-1"));
+    assert_eq!(service.finish(&get("state"), "code-1").unwrap_err().reason, "unknown_state", "a state works once");
+}
+
+#[test]
+fn an_expired_access_token_is_refreshed_at_its_issuer_before_the_call() {
+    let scratch = Scratch::new("refresh");
+    let auth = oauth_service();
+    let mcp = mcp_service(TOKEN);
+    let mut connector = token_connector(&format!("{}/mcp", mcp.base));
+    connector.auth = Auth::OAuth;
+    let (service, store) = service(&scratch.0, vec![connector]);
+    let expired = json!({"access_token": "access-1", "refresh_token": "refresh-1", "expires_at": 1.0,
+        "token_endpoint": format!("{}/as/token", auth.base), "client_id": "client-9", "resource": format!("{}/mcp", mcp.base)});
+    store.set("tracker", &expired.to_string()).unwrap();
+    service.set_enabled("tracker", true).unwrap();
+    let result = service.call("tracker", "get_issue", &json!({"id": "A-1"}), Origin::Chat).unwrap();
+    assert!(result["content"][0]["text"].as_str().unwrap().contains("A-1"));
+    let credential: Value = serde_json::from_str(&store.get("tracker").unwrap()).unwrap();
+    assert_eq!(credential["access_token"], json!(TOKEN));
+    assert_eq!(credential["refresh_token"], json!("refresh-2"), "a rotated refresh token is kept");
+    assert!(mcp.seen().iter().all(|s| s.header("authorization") == Some("Bearer tok-1")), "only the fresh token reaches the service");
+    assert!(auth.seen().iter().all(|s| s.header("authorization").is_none()), "no access token goes to the token endpoint");
+}
+
+#[test]
+fn the_callback_page_reports_without_echoing_the_code() {
+    let scratch = Scratch::new("callback");
+    let (service, _) = service(&scratch.0, catalog(&scratch.0));
+    let q = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
+    let refused = routes::callback(&service, &q(&[("error", "access_denied"), ("state", "s")]));
+    assert_eq!(refused.code, 400);
+    assert!(refused.body.contains("Collegamento non riuscito"));
+    let unknown = routes::callback(&service, &q(&[("code", "<script>"), ("state", "zz")]));
+    assert_eq!(unknown.code, 400);
+    assert!(!unknown.body.contains("<script>"));
+    assert_eq!(unknown.content_type, "text/html; charset=utf-8");
+}
+
+// ---------------------------------------------------------------------------------------------
+// The chat's MCP endpoint and the app's routes
+
+#[test]
+fn the_chat_endpoint_speaks_mcp_and_applies_the_policy() {
+    let scratch = Scratch::new("endpoint");
+    let fake = mcp_service(TOKEN);
+    let (service, _) = service(&scratch.0, vec![token_connector(&format!("{}/mcp", fake.base))]);
+    let post = |message: Value| routes::mcp(&service, "POST", message.to_string().as_bytes());
+    let init = post(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}));
+    let init: Value = serde_json::from_str(&init.body).unwrap();
+    assert_eq!(init["result"]["protocolVersion"], json!("2025-03-26"));
+    assert_eq!(post(json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).code, 202);
+    let empty: Value = serde_json::from_str(&post(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).body).unwrap();
+    assert_eq!(empty["result"]["tools"], json!([]), "no tool before a service is connected");
+
+    service.set_token("tracker", TOKEN).unwrap();
+    let listed: Value = serde_json::from_str(&post(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})).body).unwrap();
+    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 3);
+    assert!(listed["result"]["tools"][1]["description"].as_str().unwrap().contains("conferma"));
+    let read: Value = serde_json::from_str(&post(json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+        "params": {"name": "tracker__get_issue", "arguments": {"id": "B-2"}}})).body).unwrap();
+    assert!(read["result"]["content"][0]["text"].as_str().unwrap().contains("B-2"));
+    let write: Value = serde_json::from_str(&post(json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+        "params": {"name": "tracker__create_issue", "arguments": {}}})).body).unwrap();
+    assert_eq!(write["result"]["isError"], json!(true));
+    assert!(write["result"]["content"][0]["text"].as_str().unwrap().contains("Connettori"));
+    let unknown: Value = serde_json::from_str(&post(json!({"jsonrpc": "2.0", "id": 6, "method": "resources/list"})).body).unwrap();
+    assert_eq!(unknown["error"]["code"], json!(-32601));
+    assert_eq!(routes::mcp(&service, "GET", b"").code, 405);
+    assert_eq!(routes::mcp(&service, "POST", b"{").code, 400);
+}
+
+#[test]
+fn the_app_routes_switch_store_and_answer() {
+    let scratch = Scratch::new("app");
+    let (service, store) = service(&scratch.0, catalog(&scratch.0));
+    let get: Value = serde_json::from_str(&routes::app(&service, "GET", "/earendel/connectors", b"").body).unwrap();
+    assert_eq!(get["connectors"].as_array().unwrap().len(), 5);
+    let on = routes::app(&service, "POST", "/earendel/connectors/linear", br#"{"on": true}"#);
+    assert_eq!(on.code, 200);
+    assert_eq!(serde_json::from_str::<Value>(&on.body).unwrap()["state"], json!("needs_auth"));
+    assert_eq!(routes::app(&service, "POST", "/earendel/connectors/linear", b"{}").code, 400);
+    assert_eq!(routes::app(&service, "POST", "/earendel/connectors/nope", br#"{"on": true}"#).code, 404);
+    let token = routes::app(&service, "POST", "/earendel/connectors/github/token", br#"{"token": "ghp_x"}"#);
+    assert_eq!(token.code, 200, "{}", token.body);
+    assert_eq!(serde_json::from_str::<Value>(&token.body).unwrap()["state"], json!("unavailable"), "the program is not installed here");
+    assert!(store.get("github").is_some());
+    assert!(!token.body.contains("ghp_x"), "the token never comes back");
+    assert_eq!(routes::app(&service, "POST", "/earendel/connectors/pending/zz", br#"{"allow": true}"#).code, 404);
+    assert_eq!(routes::app(&service, "DELETE", "/earendel/connectors", b"").code, 404);
+}
+
+#[test]
+fn open_webui_gets_one_mcp_server_with_the_local_key() {
+    let text = open_webui_connection(47321, "k".repeat(64).as_str());
+    let value: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(value[0]["type"], json!("mcp"));
+    assert_eq!(value[0]["url"], json!("http://127.0.0.1:47321/earendel/mcp/connectors"));
+    assert_eq!(value[0]["auth_type"], json!("bearer"));
+    assert_eq!(value[0]["info"]["id"], json!(OPEN_WEBUI_ID));
+    assert_eq!(value[0]["config"]["enable"], json!(true));
+}
+
+// ---------------------------------------------------------------------------------------------
+// stdio
+
+/// A stdio server in sh: it answers ids 1 (initialize), 2 (tools/list) and 3 (tools/call), and
+/// shows what it found in its environment.
+const STDIO_SERVER: &str = r#"
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*) printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{}}}' ;;
+    *'"method":"tools/list"'*) printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/message","params":{}}'
+                               printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"whoami","annotations":{"readOnlyHint":true}}]}}' ;;
+    *'"method":"tools/call"'*) printf '{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"token=%s path=%s probe=%s"}]}}\n' "$GH_TOKEN_FOR_TEST" "$PATH" "${EARENDEL_PROBE:-none}" ;;
+  esac
+done
+"#;
+
+#[test]
+fn a_stdio_server_gets_only_its_token_and_a_plain_environment() {
+    let scratch = Scratch::new("stdio");
+    let args = vec!["-c".to_string(), STDIO_SERVER.to_string()];
+    let extra = vec![("GH_TOKEN_FOR_TEST".to_string(), "secret-7".to_string())];
+    let wire = StdioWire::spawn(Path::new("/bin/sh"), &args, &extra, &scratch.0.join("server"), Duration::from_secs(5)).unwrap();
+    let mut client = Client::connect(Box::new(wire)).unwrap();
+    let tools = client.list_tools().unwrap();
+    assert_eq!(tools[0]["name"], json!("whoami"));
+    let result = client.call_tool("whoami", &json!({})).unwrap();
+    assert_eq!(result["content"][0]["text"], json!("token=secret-7 path=/usr/bin:/bin probe=none"));
+    assert!(scratch.0.join("server").is_dir(), "the server runs in its own folder");
+}
+
+#[test]
+fn a_stdio_server_that_stops_is_a_network_error_not_a_hang() {
+    let scratch = Scratch::new("stdio-stop");
+    let args = vec!["-c".to_string(), "read -r line; exit 0".to_string()];
+    let wire = StdioWire::spawn(Path::new("/bin/sh"), &args, &[], &scratch.0, Duration::from_secs(5)).unwrap();
+    assert!(matches!(Client::connect(Box::new(wire)), Err(McpError::Network(_))));
+}
+
+/// The real Keychain: run by hand (`cargo test -p earendel-host --lib connectors::tests::the_keychain -- --ignored`).
+#[test]
+#[ignore]
+fn the_keychain_keeps_and_forgets_a_credential() {
+    let store = keychain::Keychain;
+    let account = format!("test-{}", oauth::random_token(6));
+    store.set(&account, "{\"access_token\":\"x\"}").unwrap();
+    assert_eq!(store.get(&account).as_deref(), Some("{\"access_token\":\"x\"}"));
+    store.delete(&account);
+    assert_eq!(store.get(&account), None);
+}

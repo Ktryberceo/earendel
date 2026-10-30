@@ -41,7 +41,7 @@ class RoutinesWiring(unittest.TestCase):
         views = (PACKAGING / 'WorkspaceViews.swift').read_text()
         self.assertIn('SidebarActionRow(symbol: "clock.arrow.circlepath", title: "Routine", keys: [])', views)
         # The row sits under the other page rows, after Capacità (coordinator's order, 2026-10-30).
-        self.assertIn('NSStackView(views: [newRow, agentsRow, artifactsRow, capabilitiesRow, routinesRow])', views)
+        self.assertIn('NSStackView(views: [newRow, agentsRow, artifactsRow, capabilitiesRow, routinesRow, connectorsRow])', views)
         window = (PACKAGING / 'EarendelWindow.swift').read_text()
         self.assertIn('.routines: { [weak self] in self?.showRoutines() }', window)
         self.assertIn('sidebar.onRoutines = ', (PACKAGING / 'WorkspacePages.swift').read_text())

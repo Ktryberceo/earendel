@@ -397,6 +397,7 @@ final class SessionsSidebarView: NSView {
     var onArtifacts: (() -> Void)?
     var onCapabilities: (() -> Void)?
     var onRoutines: (() -> Void)?
+    var onConnectors: (() -> Void)?
     var mode: ViewMode = .simple { didSet { if mode != oldValue { rebuild() } } }
     private(set) var rows: [SessionRow] = []
     private var available = true
@@ -408,6 +409,8 @@ final class SessionsSidebarView: NSView {
     let artifactsRow = SidebarActionRow(symbol: "square.stack.3d.up", title: "Artefatti", keys: [])
     let capabilitiesRow = SidebarActionRow(symbol: "square.grid.2x2", title: "Capacità", keys: [])
     let routinesRow = SidebarActionRow(symbol: "clock.arrow.circlepath", title: "Routine", keys: [])
+    /// The services Arc reads from (ConnectorsPage.swift).
+    let connectorsRow = SidebarActionRow(symbol: "link", title: "Connettori", keys: [])
     let search = SidebarSearchField(placeholder: "Cerca…")
 
     override init(frame: NSRect) {
@@ -429,6 +432,8 @@ final class SessionsSidebarView: NSView {
         capabilitiesRow.action = #selector(openCapabilities(_:))
         routinesRow.target = self
         routinesRow.action = #selector(openRoutines(_:))
+        connectorsRow.target = self
+        connectorsRow.action = #selector(openConnectors(_:))
         search.onChange = { [weak self] _ in self?.rebuild() }
         list.orientation = .vertical
         list.alignment = .leading
@@ -447,7 +452,7 @@ final class SessionsSidebarView: NSView {
         separator.boxType = .separator
         // The action rows in one column, 2 pt apart: the primary action first, then the places. A new
         // place is one more arranged view here.
-        let actions = NSStackView(views: [newRow, agentsRow, artifactsRow, capabilitiesRow, routinesRow])
+        let actions = NSStackView(views: [newRow, agentsRow, artifactsRow, capabilitiesRow, routinesRow, connectorsRow])
         actions.orientation = .vertical
         actions.alignment = .width
         actions.distribution = .fill
@@ -520,6 +525,10 @@ final class SessionsSidebarView: NSView {
 
     @objc private func openRoutines(_ sender: Any?) {
         onRoutines?()
+    }
+
+    @objc private func openConnectors(_ sender: Any?) {
+        onConnectors?()
     }
 
     private func rebuild() {

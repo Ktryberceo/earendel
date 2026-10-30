@@ -141,6 +141,7 @@ impl Generator for ActorGenerator<'_> {
                     list.push(dt::web_tool());
                 }
             }
+            crate::connector_tool::extend(&mut tools, self.h.connectors);
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
             kwargs.insert("think".into(), think);
@@ -1504,6 +1505,9 @@ impl Job {
         if dt::is_web_tool(name) {
             return Ok((Some(self.web_tool(h, name, arguments).await?), None));
         }
+        if name == crate::connector_tool::NAME {
+            return Ok((Some(self.connector_tool(h, arguments, turn).await?), None));
+        }
         let rows = h.workspace.list_files()?;
         let mut paths: Vec<(String, Value)> = Vec::new();
         for row in py::list(&rows) {
@@ -1792,6 +1796,23 @@ impl Job {
             }
             Ok(page) => dict(vec![("ok", json!(false)), ("reason", json!(page.status)), ("detail", s(&page.message))]),
         })
+    }
+
+    /// `connector_read`, run off the job's loop (the host's HTTP to the service is blocking).
+    async fn connector_tool(&self, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
+        let Some(connectors) = h.connectors else {
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", dt::tool_names(self.a().delegate))]));
+        };
+        let arg = |k: &str| py::str_of(get(arguments, k));
+        let (connector, tool) = (arg("connector"), arg("tool"));
+        let parsed = match crate::connector_tool::parse_arguments(&arg("arguments")) {
+            Ok(parsed) => parsed,
+            Err(reason) => return Ok(dict(vec![("ok", json!(false)), ("reason", s(reason))])),
+        };
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("connector_read")), ("connector", s(&connector)), ("tool", s(&tool))]));
+        tokio::task::spawn_blocking(move || connectors.read(&connector, &tool, &parsed))
+            .await
+            .map_err(|e| JobError::raise("RuntimeError", e.to_string()))
     }
 
     /// The summary with the web pages the job read, so every delivered answer names its sources.

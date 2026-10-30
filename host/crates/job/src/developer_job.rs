@@ -109,6 +109,9 @@ pub struct Host<'a> {
     /// Today's local date and time ([`crate::developer_tools::today_line`]), for the app's jobs only.
     /// `None` (bench runner, bridge, tests): the first message stays as it was.
     pub today: Option<String>,
+    /// The services the person connected in the app ([`crate::connector_tool`]). `None` (bench
+    /// runner, bridge, tests): no `connector_read`, the tools stay as they were.
+    pub connectors: Option<&'static dyn crate::connector_tool::Connectors>,
 }
 
 /// The default model transport when no callable replaces it (production host).

@@ -309,6 +309,52 @@ fn text(v: &Value) -> String {
     String::from_utf8(dumps(v)).unwrap_or_default()
 }
 
+/// The connectors' routes (connectors/routes.rs). Each caller has its own door:
+/// - the OAuth callback: the person's browser, recognised only by the `state` the host issued;
+/// - the chat's MCP endpoint: Open WebUI on this Mac, with the local connectors key;
+/// - everything else: the native app (local Host, no browser origin, a valid Bearer login).
+#[allow(clippy::too_many_arguments)]
+async fn connectors(host: &Arc<Host>, method: &str, route: &str, path: &str, headers: &Headers, reader: &mut OwnedReadHalf, rest: Vec<u8>, writer: &Writer) -> Res<()> {
+    use crate::connectors::{self as c, routes};
+    let caller = crate::web_search::Caller {
+        host: header(headers, "host").to_string(),
+        origin: header(headers, "origin").to_string(),
+        fetch_site: header(headers, "sec-fetch-site").to_string(),
+        authorization: header(headers, "authorization").to_string(),
+    };
+    let blocking = |f: Box<dyn FnOnce() -> routes::Reply + Send>| async move {
+        tokio::task::spawn_blocking(f).await.map_err(|e| Fail::new("RuntimeError", e.to_string()))
+    };
+    let answer = if route == c::CALLBACK_PATH {
+        if method != "GET" {
+            routes::Reply { code: 405, content_type: "application/json", body: "{}".into() }
+        } else {
+            let query = web::urlparse(path)?.query;
+            let pairs: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes()).into_owned().collect();
+            blocking(Box::new(move || routes::callback(c::shared(), &pairs))).await?
+        }
+    } else if route == c::MCP_PATH {
+        let given = caller.authorization.strip_prefix("Bearer ").unwrap_or("").trim().to_string();
+        let key_ok = c::local_key().is_some_and(|k| k.len() == given.len() && k.bytes().zip(given.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0);
+        if crate::web_search::refusal(&caller).is_some() || !key_ok {
+            routes::Reply { code: 401, content_type: "application/json", body: "{}".into() }
+        } else {
+            let body = if method == "POST" { read_body(reader, headers, rest).await? } else { Vec::new() };
+            let method = method.to_string();
+            blocking(Box::new(move || routes::mcp(c::shared(), &method, &body))).await?
+        }
+    } else if let Some(reason) = crate::capabilities::refusal(&caller) {
+        routes::Reply { code: 403, content_type: "application/json", body: text(&json!({"reason": reason})) }
+    } else if !authenticated(host, headers).await? {
+        routes::Reply { code: 403, content_type: "application/json", body: "{}".into() }
+    } else {
+        let body = if method == "POST" { read_body(reader, headers, rest).await? } else { Vec::new() };
+        let (method, route) = (method.to_string(), route.to_string());
+        blocking(Box::new(move || routes::app(c::shared(), &method, &route, &body))).await?
+    };
+    writer.write(&super::http::reply(i64::from(answer.code), answer.body.as_bytes(), answer.content_type)).await
+}
+
 /// `re.fullmatch(r"[0-9a-fA-F-]{36}", value)`
 fn window_ok(value: &str) -> bool {
     value.chars().count() == 36 && value.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
@@ -426,6 +472,9 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         }
         writer.write(&reply_json(answer.code, &answer.body)).await?;
         return Ok(());
+    }
+    if route == crate::connectors::ROUTE || route.starts_with("/earendel/connectors/") || route == crate::connectors::MCP_PATH {
+        return connectors(host, &method, &route, &path, &headers, reader, rest, writer).await;
     }
     if route == "/earendel/capabilities" || route.starts_with("/earendel/capabilities/") {
         // The native app's Capacità page (capabilities.rs): the signed-in person only.

@@ -31,6 +31,7 @@ fn config(temp: &Path, search: Search) -> Config {
         ollama: "http://127.0.0.1:11434".into(),
         search,
         whisper: None,
+        connectors: None,
     }
 }
 
@@ -143,6 +144,16 @@ fn web_search_goes_to_the_built_in_search_searxng_or_nowhere() {
     assert_eq!(get(&searxng, "WEB_SEARCH_ENGINE"), Some("searxng"));
     assert_eq!(get(&searxng, "SEARXNG_QUERY_URL"), Some("http://127.0.0.1:8888/search"));
     assert_eq!(get(&searxng, "BYPASS_WEB_SEARCH_WEB_LOADER"), Some("true"));
+}
+
+#[test]
+fn the_connectors_reach_the_chat_as_one_mcp_server_only_when_on() {
+    let temp = Temp::new();
+    let off = config(&temp.0, Search::Off).child_env(&[]);
+    assert_eq!(get(&off, "TOOL_SERVER_CONNECTIONS"), None);
+    let connection = crate::connectors::open_webui_connection(47321, "0123456789abcdef0123456789abcdef");
+    let on = Config { connectors: Some(connection.clone()), ..config(&temp.0, Search::Off) }.child_env(&[]);
+    assert_eq!(get(&on, "TOOL_SERVER_CONNECTIONS"), Some(connection.as_str()));
 }
 
 #[test]

@@ -1,0 +1,586 @@
+import Cocoa
+
+/// The "Connettori" page: the services Arc can read from (and, with the person's confirmation, write
+/// to): GitHub, Linear, Jira e Confluence, Sentry, Notion. Everything comes from the host
+/// (`GET /earendel/connectors`, host/crates/host/src/connectors); the page decides nothing and never
+/// holds a credential: a pasted token goes straight to the host, which keeps it in the Keychain, and
+/// an OAuth service opens in the person's browser.
+
+struct ConnectorRow: Equatable {
+    let id: String
+    let title: String
+    let detail: String
+    /// "oauth" or "token".
+    let auth: String
+    let tokenHelp: String?
+    var enabled: Bool
+    /// "off", "needs_auth", "unavailable" or "connected".
+    var state: String
+    var reason: String?
+    var writesConfirmed: Bool
+    var toolsRead: Int
+    var toolsWrite: Int
+
+    init?(_ value: [String: Any]) {
+        guard let id = value["id"] as? String, let title = value["title"] as? String,
+              let detail = value["description"] as? String, let state = value["state"] as? String else { return nil }
+        self.id = id
+        self.title = title
+        self.detail = detail
+        auth = value["auth"] as? String ?? "oauth"
+        tokenHelp = value["token_help"] as? String
+        enabled = value["enabled"] as? Bool ?? false
+        self.state = state
+        reason = value["reason"] as? String
+        writesConfirmed = value["writes_confirmed"] as? Bool ?? false
+        toolsRead = value["tools_read"] as? Int ?? 0
+        toolsWrite = value["tools_write"] as? Int ?? 0
+    }
+
+    var stateText: String {
+        switch state {
+        case "connected": return "Collegato"
+        case "needs_auth": return "Da collegare"
+        case "off": return "Spento"
+        default: return "Non disponibile"
+        }
+    }
+
+    var toolsText: String? {
+        guard state == "connected", toolsRead + toolsWrite > 0 else { return nil }
+        let reads = toolsRead == 1 ? "1 strumento di lettura" : "\(toolsRead) strumenti di lettura"
+        let writes = toolsWrite == 1 ? "1 di modifica" : "\(toolsWrite) di modifica"
+        return "\(reads), \(writes)"
+    }
+}
+
+/// A write Arc asked for and the person has not answered yet.
+struct ConnectorPending: Equatable {
+    let id: String
+    let connectorTitle: String
+    let tool: String
+
+    init?(_ value: [String: Any]) {
+        guard let id = value["id"] as? String, let tool = value["tool"] as? String else { return nil }
+        self.id = id
+        self.tool = tool
+        connectorTitle = value["connector_title"] as? String ?? value["connector"] as? String ?? ""
+    }
+
+    var text: String { "Arc vuole usare «\(tool)» su \(connectorTitle). Modifica dati sul servizio." }
+}
+
+struct ConnectorsListing: Equatable {
+    var connectors: [ConnectorRow]
+    var pending: [ConnectorPending]
+
+    init?(_ value: [String: Any]) {
+        guard let rows = value["connectors"] as? [[String: Any]] else { return nil }
+        connectors = rows.compactMap(ConnectorRow.init)
+        pending = (value["pending"] as? [[String: Any]] ?? []).compactMap(ConnectorPending.init)
+    }
+}
+
+private final class ConnectorsDocument: NSView {
+    override var isFlipped: Bool { true }
+}
+
+private final class ConnectorCard: NSView {
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        wantsLayer = true
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.cornerRadius = 10
+            layer?.borderWidth = 1
+            layer?.backgroundColor = CapabilitiesPalette.card.cgColor
+            layer?.borderColor = CapabilitiesPalette.cardEdge.cgColor
+        }
+    }
+}
+
+/// What a row asks the presenter to do.
+enum ConnectorAction: Equatable {
+    case enable(Bool)
+    case authorize
+    case token(String)
+    case disconnect
+    case writes(Bool)
+    case openHelp
+}
+
+/// One service: title, description, state, the switch and what its state needs.
+final class ConnectorRowView: NSView {
+    private(set) var row: ConnectorRow
+    let title = NSTextField(labelWithString: "")
+    let detail = NSTextField(wrappingLabelWithString: "")
+    let state = NSTextField(labelWithString: "")
+    let reason = NSTextField(wrappingLabelWithString: "")
+    let tools = NSTextField(labelWithString: "")
+    let toggle = NSSwitch()
+    let connect = NSButton(title: "Collega", target: nil, action: nil)
+    let disconnect = NSButton(title: "Scollega", target: nil, action: nil)
+    let tokenField = NSSecureTextField()
+    let saveToken = NSButton(title: "Salva token", target: nil, action: nil)
+    let help = NSButton(title: "Crea un token", target: nil, action: nil)
+    let writes = NSButton(checkboxWithTitle: "Modifiche permesse senza chiedere", target: nil, action: nil)
+    var onAction: ((ConnectorRow, ConnectorAction) -> Void)?
+
+    init(row: ConnectorRow) {
+        self.row = row
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        title.textColor = CapabilitiesPalette.text
+        for label in [detail, reason, tools] {
+            label.font = .systemFont(ofSize: 12)
+            label.textColor = CapabilitiesPalette.quiet
+        }
+        state.font = .systemFont(ofSize: 12, weight: .medium)
+        state.alignment = .right
+        toggle.controlSize = .small
+        toggle.target = self
+        toggle.action = #selector(flip(_:))
+        tokenField.placeholderString = "Incolla qui il token"
+        tokenField.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        tokenField.setAccessibilityLabel("Token di \(row.title)")
+        for (button, selector) in [(connect, #selector(authorize(_:))), (disconnect, #selector(forget(_:))), (saveToken, #selector(store(_:))),
+                                   (help, #selector(openHelp(_:))), (writes, #selector(allowWrites(_:)))] {
+            button.target = self
+            button.action = selector
+            button.controlSize = .small
+            if button !== writes { button.bezelStyle = .rounded }
+        }
+        help.bezelStyle = .inline
+        help.contentTintColor = EarendelPalette.accent
+        let tokenRow = NSStackView(views: [tokenField, saveToken, help])
+        tokenRow.orientation = .horizontal
+        tokenRow.spacing = 6
+        tokenField.widthAnchor.constraint(equalToConstant: 260).isActive = true
+        let actions = NSStackView(views: [connect, disconnect, writes])
+        actions.orientation = .horizontal
+        actions.spacing = 10
+        let text = NSStackView(views: [title, detail, tools, tokenRow, actions, reason])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 4
+        text.distribution = .fill
+        text.setCustomSpacing(8, after: tools)
+        let side = NSStackView(views: [state, toggle])
+        side.orientation = .vertical
+        side.alignment = .trailing
+        side.spacing = 6
+        let card = ConnectorCard()
+        [text, side].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; card.addSubview($0) }
+        card.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(card)
+        NSLayoutConstraint.activate([
+            card.leadingAnchor.constraint(equalTo: leadingAnchor), card.trailingAnchor.constraint(equalTo: trailingAnchor),
+            card.topAnchor.constraint(equalTo: topAnchor), card.bottomAnchor.constraint(equalTo: bottomAnchor),
+            text.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+            text.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
+            text.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
+            side.leadingAnchor.constraint(greaterThanOrEqualTo: text.trailingAnchor, constant: 16),
+            side.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            side.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
+            side.widthAnchor.constraint(equalToConstant: 110),
+            detail.widthAnchor.constraint(lessThanOrEqualToConstant: 520),
+            reason.widthAnchor.constraint(lessThanOrEqualToConstant: 520),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        show(row)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func show(_ row: ConnectorRow) {
+        self.row = row
+        title.stringValue = row.title
+        detail.stringValue = row.detail
+        state.stringValue = row.stateText
+        state.textColor = row.state == "connected" ? EarendelPalette.accent : CapabilitiesPalette.quiet
+        reason.stringValue = row.reason ?? ""
+        reason.isHidden = row.reason == nil
+        tools.stringValue = row.toolsText ?? ""
+        tools.isHidden = row.toolsText == nil
+        toggle.isEnabled = true
+        toggle.state = row.enabled ? .on : .off
+        toggle.setAccessibilityLabel(row.title)
+        let needsToken = row.enabled && row.auth == "token" && row.state == "needs_auth"
+        tokenField.superview?.isHidden = !needsToken
+        help.isHidden = row.tokenHelp == nil
+        if !needsToken { tokenField.stringValue = "" }
+        connect.isHidden = !(row.enabled && row.auth == "oauth" && row.state != "connected")
+        connect.title = row.state == "unavailable" ? "Collega di nuovo" : "Collega"
+        disconnect.isHidden = !(row.enabled && (row.state == "connected" || row.state == "unavailable"))
+        writes.isHidden = row.state != "connected"
+        writes.state = row.writesConfirmed ? .on : .off
+        [connect, disconnect, saveToken].forEach { $0.isEnabled = true }
+        connect.superview?.isHidden = connect.isHidden && disconnect.isHidden && writes.isHidden
+        setAccessibilityLabel("\(row.title). \(row.detail) \(row.stateText)\(row.reason.map { ": \($0)" } ?? "")")
+    }
+
+    @objc private func flip(_ sender: NSSwitch) {
+        sender.isEnabled = false
+        onAction?(row, .enable(sender.state == .on))
+    }
+
+    @objc private func authorize(_ sender: NSButton) {
+        sender.isEnabled = false
+        onAction?(row, .authorize)
+    }
+
+    @objc private func forget(_ sender: NSButton) {
+        sender.isEnabled = false
+        onAction?(row, .disconnect)
+    }
+
+    @objc private func store(_ sender: NSButton) {
+        let token = tokenField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+        sender.isEnabled = false
+        tokenField.stringValue = ""
+        onAction?(row, .token(token))
+    }
+
+    @objc private func openHelp(_ sender: NSButton) {
+        onAction?(row, .openHelp)
+    }
+
+    @objc private func allowWrites(_ sender: NSButton) {
+        onAction?(row, .writes(sender.state == .on))
+    }
+}
+
+/// A write waiting for the person: what Arc wants and the two answers.
+final class ConnectorPendingView: NSView {
+    let pending: ConnectorPending
+    let text = NSTextField(wrappingLabelWithString: "")
+    let allow = NSButton(title: "Consenti", target: nil, action: nil)
+    let refuse = NSButton(title: "Rifiuta", target: nil, action: nil)
+    var onAnswer: ((ConnectorPending, Bool) -> Void)?
+
+    init(pending: ConnectorPending) {
+        self.pending = pending
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        text.stringValue = pending.text
+        text.font = .systemFont(ofSize: 13)
+        text.textColor = CapabilitiesPalette.text
+        allow.bezelStyle = .rounded
+        allow.keyEquivalent = ""
+        allow.target = self
+        allow.action = #selector(answer(_:))
+        refuse.bezelStyle = .rounded
+        refuse.target = self
+        refuse.action = #selector(answer(_:))
+        let card = ConnectorCard()
+        [text, allow, refuse].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; card.addSubview($0) }
+        card.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(card)
+        NSLayoutConstraint.activate([
+            card.leadingAnchor.constraint(equalTo: leadingAnchor), card.trailingAnchor.constraint(equalTo: trailingAnchor),
+            card.topAnchor.constraint(equalTo: topAnchor), card.bottomAnchor.constraint(equalTo: bottomAnchor),
+            text.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+            text.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
+            text.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
+            refuse.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            refuse.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+            allow.trailingAnchor.constraint(equalTo: refuse.leadingAnchor, constant: -8),
+            allow.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+            allow.leadingAnchor.constraint(greaterThanOrEqualTo: text.trailingAnchor, constant: 16),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(pending.text)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    @objc private func answer(_ sender: NSButton) {
+        allow.isEnabled = false
+        refuse.isEnabled = false
+        onAnswer?(pending, sender === allow)
+    }
+}
+
+/// The page itself, drawn over the chat. `close` goes back to the conversation.
+final class ConnectorsView: NSView {
+    private let list = NSStackView()
+    let heading = NSTextField(labelWithString: "Connettori")
+    let summary = NSTextField(wrappingLabelWithString:
+        "I servizi da cui Arc può leggere, in chat e nei progetti. Ognuno è spento finché non lo colleghi; le credenziali restano nel Portachiavi del Mac e ogni modifica a un servizio chiede prima la tua conferma.")
+    let close = NSButton(title: "Torna alla conversazione", target: nil, action: nil)
+    var onClose: (() -> Void)?
+    var onAction: ((ConnectorRow, ConnectorAction) -> Void)?
+    var onAnswer: ((ConnectorPending, Bool) -> Void)?
+    private(set) var rows: [ConnectorRowView] = []
+    private(set) var pendingViews: [ConnectorPendingView] = []
+    private(set) var shown: ConnectorsListing?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        heading.font = .systemFont(ofSize: 24, weight: .semibold)
+        heading.textColor = CapabilitiesPalette.text
+        heading.setAccessibilityRole(.staticText)
+        summary.font = .systemFont(ofSize: 13)
+        summary.textColor = CapabilitiesPalette.quiet
+        close.bezelStyle = .rounded
+        close.image = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: nil)
+        close.imagePosition = .imageLeading
+        close.contentTintColor = EarendelPalette.accent
+        close.target = self
+        close.action = #selector(goBack(_:))
+        close.keyEquivalent = "\u{1b}"
+        list.orientation = .vertical
+        list.alignment = .leading
+        list.spacing = 8
+        list.distribution = .fill
+        list.translatesAutoresizingMaskIntoConstraints = false
+        let document = ConnectorsDocument()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(list)
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.documentView = document
+        let top = NSView()
+        [heading, close].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; top.addSubview($0) }
+        NSLayoutConstraint.activate([
+            heading.leadingAnchor.constraint(equalTo: top.leadingAnchor),
+            heading.topAnchor.constraint(equalTo: top.topAnchor),
+            heading.bottomAnchor.constraint(equalTo: top.bottomAnchor),
+            close.trailingAnchor.constraint(equalTo: top.trailingAnchor),
+            close.leadingAnchor.constraint(greaterThanOrEqualTo: heading.trailingAnchor, constant: 16),
+            close.centerYAnchor.constraint(equalTo: heading.centerYAnchor),
+        ])
+        [top, summary, scroll].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        let width = list.widthAnchor.constraint(equalToConstant: 720)
+        width.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            top.topAnchor.constraint(equalTo: topAnchor, constant: 24),
+            top.leadingAnchor.constraint(equalTo: list.leadingAnchor),
+            top.trailingAnchor.constraint(equalTo: list.trailingAnchor),
+            summary.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 6),
+            summary.leadingAnchor.constraint(equalTo: list.leadingAnchor),
+            summary.trailingAnchor.constraint(equalTo: list.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: summary.bottomAnchor, constant: 12),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            list.topAnchor.constraint(equalTo: document.topAnchor, constant: 8),
+            list.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -32),
+            list.centerXAnchor.constraint(equalTo: document.centerXAnchor),
+            list.leadingAnchor.constraint(greaterThanOrEqualTo: document.leadingAnchor, constant: 32),
+            width,
+        ])
+        showMessage("Caricamento…")
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = CapabilitiesPalette.page.cgColor }
+    }
+
+    @objc private func goBack(_ sender: Any?) { onClose?() }
+
+    func showMessage(_ text: String) {
+        shown = nil
+        rows = []
+        pendingViews = []
+        list.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = .systemFont(ofSize: 13)
+        label.textColor = CapabilitiesPalette.quiet
+        add(label)
+    }
+
+    func show(_ listing: ConnectorsListing) {
+        shown = listing
+        rows = []
+        pendingViews = []
+        list.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        if !listing.pending.isEmpty {
+            add(header("In attesa della tua conferma", first: true))
+            for pending in listing.pending {
+                let view = ConnectorPendingView(pending: pending)
+                view.onAnswer = { [weak self] pending, allow in self?.onAnswer?(pending, allow) }
+                pendingViews.append(view)
+                add(view)
+            }
+        }
+        add(header("Servizi", first: listing.pending.isEmpty))
+        for connector in listing.connectors {
+            let row = ConnectorRowView(row: connector)
+            row.onAction = { [weak self] row, action in self?.onAction?(row, action) }
+            rows.append(row)
+            add(row)
+        }
+    }
+
+    func update(_ row: ConnectorRow) {
+        guard var listing = shown, let index = listing.connectors.firstIndex(where: { $0.id == row.id }) else { return }
+        listing.connectors[index] = row
+        shown = listing
+        rows.first(where: { $0.row.id == row.id })?.show(row)
+    }
+
+    private func add(_ view: NSView) {
+        view.translatesAutoresizingMaskIntoConstraints = false
+        list.addArrangedSubview(view)
+        view.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
+    }
+
+    private func header(_ title: String, first: Bool) -> NSView {
+        let label = NSTextField(labelWithString: title.uppercased())
+        label.font = .systemFont(ofSize: 11, weight: .semibold)
+        label.textColor = EarendelPalette.accent
+        label.setAccessibilityRole(.staticText)
+        let rule = SectionRule()
+        let box = NSView()
+        [label, rule].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; box.addSubview($0) }
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 2),
+            label.topAnchor.constraint(equalTo: box.topAnchor, constant: first ? 4 : 18),
+            label.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -2),
+            rule.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 8),
+            rule.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            rule.centerYAnchor.constraint(equalTo: label.centerYAnchor),
+        ])
+        return box
+    }
+}
+
+/// Shows the page over the chat and talks to the host for it.
+final class ConnectorsPresenter {
+    let view = ConnectorsView()
+    var token: () -> String = { "" }
+    /// Opens a link in the person's browser (tests replace it).
+    var openLink: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    private(set) var isShown = false
+    private let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 30
+        return URLSession(configuration: configuration)
+    }()
+    private let host = URL(string: "http://127.0.0.1:47321")!
+    private var poll: Timer?
+
+    init() {
+        view.onClose = { [weak self] in self?.hide() }
+        view.onAction = { [weak self] row, action in self?.act(row, action) }
+        view.onAnswer = { [weak self] pending, allow in self?.answer(pending, allow) }
+    }
+
+    /// Puts the page over `chat` (same edges) and loads it; while it is up, it refreshes every few
+    /// seconds, so a write Arc asks for in the chat appears without reopening the page.
+    func show(over chat: NSView) {
+        if view.superview == nil, let parent = chat.superview {
+            parent.addSubview(view, positioned: .above, relativeTo: chat)
+            NSLayoutConstraint.activate([
+                view.leadingAnchor.constraint(equalTo: chat.leadingAnchor), view.trailingAnchor.constraint(equalTo: chat.trailingAnchor),
+                view.topAnchor.constraint(equalTo: chat.topAnchor), view.bottomAnchor.constraint(equalTo: chat.bottomAnchor),
+            ])
+        }
+        view.isHidden = false
+        isShown = true
+        view.window?.makeFirstResponder(view.close)
+        load()
+        poll?.invalidate()
+        poll = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            guard let self, self.isShown, !self.view.isHidden else { return }
+            self.refreshPending()
+        }
+    }
+
+    func hide() {
+        view.isHidden = true
+        isShown = false
+        poll?.invalidate()
+        poll = nil
+    }
+
+    func load() {
+        send("GET", "/earendel/connectors", body: nil) { [weak self] code, value in
+            guard let self else { return }
+            if code == 200, let value, let listing = ConnectorsListing(value) {
+                self.view.show(listing)
+            } else {
+                self.view.showMessage(code == 403 ? "Accedi alla chat per vedere i connettori." : "Il modulo locale non risponde. Riprova tra qualche secondo.")
+            }
+        }
+    }
+
+    /// Redraws only when the waiting writes changed (a token being typed is not lost).
+    private func refreshPending() {
+        send("GET", "/earendel/connectors", body: nil) { [weak self] code, value in
+            guard let self, code == 200, let value, let listing = ConnectorsListing(value) else { return }
+            if listing.pending != self.view.shown?.pending { self.view.show(listing) }
+        }
+    }
+
+    private func act(_ row: ConnectorRow, _ action: ConnectorAction) {
+        let path = "/earendel/connectors/\(row.id)"
+        switch action {
+        case .enable(let on): post(path, ["on": on], row)
+        case .writes(let on): post(path + "/writes", ["on": on], row)
+        case .token(let token): post(path + "/token", ["token": token], row)
+        case .disconnect: post(path + "/disconnect", [:], row)
+        case .openHelp: if let help = row.tokenHelp, let url = URL(string: help), url.scheme == "https" { openLink(url) }
+        case .authorize:
+            send("POST", path + "/authorize", body: [:]) { [weak self] code, value in
+                guard let self else { return }
+                if code == 200, let link = value?["url"] as? String, let url = URL(string: link), url.scheme == "https" || url.host == "127.0.0.1" {
+                    self.openLink(url)
+                    self.view.update(row)
+                } else {
+                    var failed = row
+                    failed.reason = value?["detail"] as? String ?? "Il servizio non risponde. Riprova tra qualche secondo."
+                    self.view.update(failed)
+                }
+            }
+        }
+    }
+
+    private func post(_ path: String, _ body: [String: Any], _ row: ConnectorRow) {
+        send("POST", path, body: body) { [weak self] code, value in
+            guard let self else { return }
+            if code == 200, let value, let updated = ConnectorRow(value) {
+                self.view.update(updated)
+            } else {
+                var failed = row
+                failed.reason = value?["detail"] as? String ?? "Il modulo locale non risponde."
+                self.view.update(failed)
+            }
+        }
+    }
+
+    private func answer(_ pending: ConnectorPending, _ allow: Bool) {
+        send("POST", "/earendel/connectors/pending/\(pending.id)", body: ["allow": allow]) { [weak self] _, _ in self?.load() }
+    }
+
+    private func send(_ method: String, _ path: String, body: [String: Any]?, completion: @escaping (Int, [String: Any]?) -> Void) {
+        guard let url = URL(string: path, relativeTo: host) else { return completion(0, nil) }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue("Bearer \(token())", forHTTPHeaderField: "Authorization")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        session.dataTask(with: request) { data, response, _ in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let value = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            DispatchQueue.main.async { completion(code, value) }
+        }.resume()
+    }
+}

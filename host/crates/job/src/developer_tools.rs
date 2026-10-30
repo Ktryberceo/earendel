@@ -192,6 +192,9 @@ pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 15] = [
 ];
 
 pub fn tool_contract(name: &str) -> Option<(&'static [&'static str], &'static [&'static str])> {
+    if name == crate::connector_tool::NAME {
+        return Some(crate::connector_tool::ARGUMENTS);
+    }
     TOOL_ARGUMENTS.iter().chain(WEB_TOOL_ARGUMENTS.iter()).find(|(n, _, _)| *n == name).map(|(_, r, o)| (*r, *o))
 }
 
@@ -656,6 +659,7 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
         "install_package" => "chiede un pacchetto".to_string(),
         "web_search" => format!("cerca sul web: {}", code(&arg("query"), 80)),
         "read_web_page" => format!("legge la pagina {}", code(&arg("url"), 80)),
+        "connector_read" => crate::connector_tool::step_text(arguments),
         "finish" => "chiede la verifica finale".to_string(),
         other => other.to_string(),
     };
