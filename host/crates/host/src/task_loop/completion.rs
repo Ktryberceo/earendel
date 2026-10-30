@@ -283,6 +283,11 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         || frontend_prototype(&body).is_some_and(|v| truthy(&v))
         || fc::text_export(&body).is_some_and(|v| truthy(&v));
     if !auth_from(headers).is_empty() && !exact {
+        // "Salva in memoria che …" keeps the rest in Memoria before the chat answers, which reads it.
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        if let Err(error) = crate::personal_memory::keep_explicit(&crate::personal_memory::path(), &earendel_core::developer_intent::current(&body), now) {
+            eprintln!("[earendel-host] memoria: {error}");
+        }
         let key = host.routing_key(&message_id);
         // The clock starts when the message arrives, before the route is chosen (live test, final5).
         let sent = monotonic();

@@ -65,6 +65,22 @@ is measured: programs where the sandbox looks for them, Ollama's model list, dic
 changes only rows with `"switch": true`, today `skill_learning` (developer-settings.json). Web
 search has no switch.
 
+Memoria (`host/crates/host/src/personal_memory.rs`) is a short profile of who the person is and how
+they work, in `~/Library/Application Support/Earendel/personal-memory.json` (0600). It is written only
+from the person's words: a chat message that names the memory ("salva in memoria che …") or the
+Memoria page adds a confirmed entry; a plain "ricorda che …" or a model's suggestion is only proposed
+(`pending`) until the person confirms it. Confirmed entries are capped at 1,500 characters (300 each).
+The chat's filter (`scripts/context_budget.py`, file named by `EARENDEL_PERSONAL_MEMORY`) adds the saved
+`prompt` to the system message after today's date; the app's jobs get a `<person>` line after their
+`<today>` line. Every model runs on this Mac; a model elsewhere gets it only with `cloud` on. Routes,
+with the Capacità rules: `GET /earendel/memory` → `{"entries": [{"id", "text", "source", "added_at"}],
+"pending": [...], "used", "limit", "entry_limit", "cloud"}`; `POST /earendel/memory/entries` `{"text"}`;
+`POST /earendel/memory/entries/{id}` `{"text"}` (edit); `DELETE /earendel/memory/entries/{id}`;
+`POST /earendel/memory/entries/{id}/confirm`; `POST /earendel/memory/pending` `{"text"}`;
+`POST /earendel/memory/cloud` `{"on"}`. Each change answers the new view; errors are
+`{"reason": empty|too_long|full|too_many_pending|not_found|text_required|on_required|unreadable|write_failed}`
+with 400, 404, 409 or 500.
+
 Design: `docs/design/journal-and-workspace-ui.md` §3 (branch `ai/journal-ui-design`). The chat
 stays Open WebUI in a WKWebView; the app draws native panels around it
 (`packaging/WorkspaceViews.swift`, pure logic in `packaging/Workspace.swift`):

@@ -947,6 +947,10 @@ Not yet achieved: a meaningful neural network within the 12-round limit on Mediu
 
 ## [Unreleased]
 
+- Memoria: a short profile of who the person is and how they work, read by every chat (system message,
+  after the date) and every job (`<person>`). Only the person's words go in: "salva in memoria che …"
+  or the Memoria page; "ricorda che …" and model suggestions wait for confirmation. Capped at 1,500
+  characters, never sent off this Mac unless allowed. Host routes under `/earendel/memory`.
 - Artefatti lists only what a job delivered: the delivery's ZIP files and the output the request
   names, recorded in the `verified_build` receipt (`delivered`). Older receipts show the sources and
   the built program only; the model's scratch files and the checker's folders under build/ never

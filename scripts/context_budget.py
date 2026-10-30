@@ -166,18 +166,37 @@ def today_line(now=None, zone=None):
             f"fuso orario {zone}. Per l'ora esatta chiama get_current_timestamp.")
 
 
+# Memoria (host/crates/host/src/personal_memory.rs): the profile the host saved, at most this long.
+PERSON_MAX_CHARS = 2000
+
+
+def person_line():
+    """The person's saved profile ("" without one): the host writes it into the file the chat's
+    environment names, already capped and made only of what the person confirmed."""
+    path = os.environ.get("EARENDEL_PERSONAL_MEMORY")
+    if not path:
+        return ""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            saved = json.load(handle)
+    except (OSError, ValueError):
+        return ""
+    prompt = saved.get("prompt") if isinstance(saved, dict) else None
+    return prompt[:PERSON_MAX_CHARS] if isinstance(prompt, str) else ""
+
+
 def arc_system(body, now=None, zone=None):
     """Arc's instructions and today's date, first in the request's own system message.
 
     Open WebUI sends the call after a tool result with bypass_system_prompt: a system prompt kept on
     the model was missing from it, so the two calls of one turn differed before the document and the
     engine read the document again (live 2026-10-30, 16K tokens, 25 s). In the request they reach
-    both calls. The line changes once a day.
+    both calls. The line changes once a day; the person's Memoria profile follows it.
     """
     messages = body.get("messages")
     if not isinstance(messages, list):
         return False
-    head = "\n".join(part for part in (ARC_SYSTEM, today_line(now, zone)) if part)
+    head = "\n".join(part for part in (ARC_SYSTEM, today_line(now, zone), person_line()) if part)
     first = messages[0] if messages else None
     if isinstance(first, dict) and first.get("role") == "system":
         content = first.get("content")
