@@ -529,7 +529,8 @@ mod tests {
     fn learning_from_a_manual_works_in_chat_and_follows_the_learning_setting() {
         let dir = scratch("learn-source");
         let p = probe(&dir);
-        let row = find(&payload(&p), "learn_source");
+        let shown = payload(&p);
+        let row = find(&shown, "learn_source");
         assert_eq!((row["where"].as_str(), row["state"].as_str(), row["switch"].as_bool()), (Some("chat"), Some("active"), Some(false)));
         set_switch(&p, "skill_learning", false).unwrap();
         assert_eq!(find(&payload(&p), "learn_source")["state"], "off", "one setting for both");
