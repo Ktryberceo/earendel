@@ -1,0 +1,290 @@
+//! Routines: a saved request that runs on a schedule in one project, through the same path a
+//! person's request takes (so the same checks and labels), one at a time behind any model job.
+//! Stored per project in `.earendel/routines.json`; the scheduler is driven by `tick`.
+
+pub mod schedule;
+pub mod store;
+
+use schedule::{Schedule, Zone};
+use serde_json::{json, Value};
+
+/// A run that starts more than this long after its time is shown "in ritardo".
+pub const GRACE: i64 = 300;
+/// Runs kept per routine.
+pub const HISTORY: usize = 20;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Running,
+    Verified,
+    /// Delivered with reservations ("Consegnato con riserve").
+    Reserved,
+    Failed,
+    Stopped,
+    NotStarted,
+}
+
+impl Outcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Outcome::Running => "running",
+            Outcome::Verified => "verified",
+            Outcome::Reserved => "reserved",
+            Outcome::Failed => "failed",
+            Outcome::Stopped => "stopped",
+            Outcome::NotStarted => "not_started",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Outcome> {
+        [Outcome::Running, Outcome::Verified, Outcome::Reserved, Outcome::Failed, Outcome::Stopped, Outcome::NotStarted]
+            .into_iter()
+            .find(|o| o.as_str() == text)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Run {
+    /// The scheduled time (for "esegui ora", when it was asked).
+    pub due: i64,
+    pub started: i64,
+    pub manual: bool,
+    pub late: bool,
+    pub session: Option<String>,
+    pub outcome: Outcome,
+    pub finished: Option<i64>,
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Routine {
+    pub id: String,
+    pub name: String,
+    pub request: String,
+    pub project: String,
+    pub schedule: Schedule,
+    pub enabled: bool,
+    pub created: i64,
+    /// None while paused.
+    pub next_run: Option<i64>,
+    pub last_run: Option<Run>,
+    /// Oldest first, at most [`HISTORY`].
+    pub history: Vec<Run>,
+    /// A run waiting its turn (saved: a queued run survives the app quitting).
+    pub pending: Option<Pending>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pending {
+    pub due: i64,
+    pub manual: bool,
+}
+
+impl Routine {
+    pub fn new(id: String, name: String, request: String, project: String, schedule: Schedule, created: i64, zone: &dyn Zone) -> Routine {
+        let next_run = Some(schedule.next_after(created, created, zone));
+        Routine { id, name, request, project, schedule, enabled: true, created, next_run, last_run: None, history: Vec::new(), pending: None }
+    }
+
+    pub fn pause(&mut self) {
+        self.enabled = false;
+        self.next_run = None;
+        self.pending = None;
+    }
+
+    /// "Esegui ora": queued once, paused or not; the schedule is unchanged.
+    pub fn queue_now(&mut self, now: i64) {
+        if self.pending.is_none() && self.running_session().is_none() {
+            self.pending = Some(Pending { due: now, manual: true });
+        }
+    }
+
+    /// The run's session id changes (the host's placeholder → the chat the app opened).
+    pub fn rename_session(&mut self, old: &str, new: &str) -> bool {
+        let mut found = false;
+        for run in self.history.iter_mut().chain(self.last_run.iter_mut()) {
+            if run.session.as_deref() == Some(old) {
+                run.session = Some(new.into());
+                found = true;
+            }
+        }
+        found
+    }
+
+    /// Resumes from `now`: days missed while paused are not caught up.
+    pub fn resume(&mut self, now: i64, zone: &dyn Zone) {
+        self.enabled = true;
+        self.next_run = Some(self.schedule.next_after(now, self.created, zone));
+    }
+
+    /// A new schedule takes effect from `now`.
+    pub fn reschedule(&mut self, schedule: Schedule, now: i64, zone: &dyn Zone) {
+        self.schedule = schedule;
+        if self.enabled {
+            self.next_run = Some(self.schedule.next_after(now, self.created, zone));
+        }
+    }
+
+    fn record(&mut self, run: Run) {
+        self.history.push(run.clone());
+        if self.history.len() > HISTORY {
+            self.history.remove(0);
+        }
+        self.last_run = Some(run);
+    }
+
+    /// The run of `session` ended with `outcome`. False when no run of this routine has it.
+    pub fn finish(&mut self, session: &str, outcome: Outcome, at: i64) -> bool {
+        let mut found = false;
+        for run in self.history.iter_mut().chain(self.last_run.iter_mut()) {
+            if run.session.as_deref() == Some(session) && run.outcome == Outcome::Running {
+                run.outcome = outcome;
+                run.finished = Some(at);
+                found = true;
+            }
+        }
+        found
+    }
+
+    pub fn running_session(&self) -> Option<&str> {
+        self.last_run.as_ref().filter(|r| r.outcome == Outcome::Running).and_then(|r| r.session.as_deref())
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "name": self.name,
+            "request": self.request,
+            "project_id": self.project,
+            "schedule": self.schedule.to_json(),
+            "schedule_text": self.schedule.describe(),
+            "enabled": self.enabled,
+            "created": self.created,
+            "next_run": self.next_run,
+            "last_run": self.last_run.as_ref().map(run_json),
+            "history": self.history.iter().map(run_json).collect::<Vec<_>>(),
+            "pending": self.pending.map(|p| json!({"due": p.due, "manual": p.manual})),
+        })
+    }
+
+    pub fn from_json(value: &Value) -> Result<Routine, String> {
+        let text = |key: &str| value[key].as_str().map(str::to_string).ok_or_else(|| format!("routine without {key}"));
+        Ok(Routine {
+            id: text("id")?,
+            name: text("name")?,
+            request: text("request")?,
+            project: text("project_id")?,
+            schedule: Schedule::from_json(&value["schedule"]).map_err(str::to_string)?,
+            enabled: value["enabled"].as_bool().unwrap_or(true),
+            created: value["created"].as_i64().ok_or("routine without created")?,
+            next_run: value["next_run"].as_i64(),
+            last_run: match &value["last_run"] {
+                Value::Null => None,
+                run => Some(run_from_json(run)?),
+            },
+            history: value["history"].as_array().map(|a| a.iter().map(run_from_json).collect()).transpose()?.unwrap_or_default(),
+            pending: value["pending"]["due"].as_i64().map(|due| Pending { due, manual: value["pending"]["manual"].as_bool().unwrap_or(false) }),
+        })
+    }
+}
+
+fn run_json(run: &Run) -> Value {
+    json!({
+        "due": run.due, "started": run.started, "manual": run.manual, "late": run.late,
+        "session_id": run.session, "outcome": run.outcome.as_str(), "finished": run.finished, "detail": run.detail,
+    })
+}
+
+fn run_from_json(value: &Value) -> Result<Run, String> {
+    Ok(Run {
+        due: value["due"].as_i64().ok_or("run without due")?,
+        started: value["started"].as_i64().ok_or("run without started")?,
+        manual: value["manual"].as_bool().unwrap_or(false),
+        late: value["late"].as_bool().unwrap_or(false),
+        session: value["session_id"].as_str().map(str::to_string),
+        outcome: value["outcome"].as_str().and_then(Outcome::parse).ok_or("run without outcome")?,
+        finished: value["finished"].as_i64(),
+        detail: value["detail"].as_str().map(str::to_string),
+    })
+}
+
+/// What starts a run: the host's normal request path.
+pub trait Runner {
+    /// A model job (or a routine run) is running: start nothing.
+    fn busy(&self) -> bool;
+    /// Starts the routine's request; the session id, or why it could not start.
+    fn start(&self, routine: &Routine, late: bool) -> Result<String, String>;
+}
+
+/// Decides what runs when. The queue is the routines' own `pending` runs, oldest first.
+pub struct Scheduler<R, Z> {
+    runner: R,
+    zone: Z,
+}
+
+impl<R: Runner, Z: Zone> Scheduler<R, Z> {
+    pub fn new(runner: R, zone: Z) -> Self {
+        Scheduler { runner, zone }
+    }
+
+    pub fn zone(&self) -> &Z {
+        &self.zone
+    }
+
+    pub fn runner(&self) -> &R {
+        &self.runner
+    }
+
+    /// The waiting routines' ids, in the order they will run.
+    pub fn queued(routines: &[Routine]) -> Vec<String> {
+        let mut waiting: Vec<&Routine> = routines.iter().filter(|r| r.pending.is_some()).collect();
+        waiting.sort_by_key(|r| (r.pending.map(|p| p.due), r.id.clone()));
+        waiting.into_iter().map(|r| r.id.clone()).collect()
+    }
+
+    /// Queues what is due (a missed series counts once, at its latest time) and starts the
+    /// first queued run when nothing else runs. True when a routine changed.
+    pub fn tick(&mut self, routines: &mut [Routine], now: i64) -> bool {
+        let mut changed = false;
+        for routine in routines.iter_mut().filter(|r| r.enabled) {
+            let Some(mut due) = routine.next_run.filter(|&t| t <= now) else { continue };
+            for _ in 0..100_000 {
+                let next = routine.schedule.next_after(due, routine.created, &self.zone);
+                if next > now {
+                    break;
+                }
+                due = next;
+            }
+            routine.next_run = Some(routine.schedule.next_after(now, routine.created, &self.zone));
+            if routine.pending.is_none() {
+                routine.pending = Some(Pending { due, manual: false });
+            }
+            changed = true;
+        }
+        for id in Self::queued(routines) {
+            if self.runner.busy() {
+                break;
+            }
+            let Some(routine) = routines.iter_mut().find(|r| r.id == id) else { continue };
+            let Some(pending) = routine.pending.take() else { continue };
+            let late = !pending.manual && now - pending.due > GRACE;
+            let run = |session, outcome, detail| Run { due: pending.due, started: now, manual: pending.manual, late, session, outcome, finished: None, detail };
+            changed = true;
+            match self.runner.start(routine, late) {
+                Ok(session) => {
+                    routine.record(run(Some(session), Outcome::Running, None));
+                    break;
+                }
+                Err(reason) => {
+                    let mut failed = run(None, Outcome::NotStarted, Some(reason));
+                    failed.finished = Some(now);
+                    routine.record(failed);
+                }
+            }
+        }
+        changed
+    }
+}
+
+#[cfg(test)]
+mod tests;
