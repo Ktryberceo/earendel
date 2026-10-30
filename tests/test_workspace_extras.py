@@ -83,7 +83,10 @@ class Wiring(unittest.TestCase):
         self.assertIn('"/earendel/agents/\\(path)/stop"', terminal)
         self.assertIn('WorkspaceLocal.journals(account: account)', terminal)
         memory = (PACKAGING / 'MemoryPage.swift').read_text()
-        self.assertIn('static let path = "/earendel/profile"', memory)
+        # personal_memory.rs (ai/personal-memory): a list of entries and proposals.
+        self.assertIn('static let base = "/earendel/memory"', memory)
+        for route in ('"/entries"', '"/entries/" + id', '"/confirm"', '"/cloud"', '"DELETE"'):
+            self.assertIn(route, memory)
 
     def test_the_new_strings_are_italian(self):
         english = re.compile(r'"(?:[^"\\]|\\.)*\b(?:Settings|Memory|Save|Cancel|Stop|Running|Exit|Remove|Choose|Loading|Back)\b(?:[^"\\]|\\.)*"')

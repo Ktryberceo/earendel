@@ -1,53 +1,222 @@
 import Cocoa
 
-/// Memoria: the personal profile Arc keeps about the person, shown and edited in place of the chat.
-/// The host owns the profile; this page reads it and writes back what the person typed, nothing
-/// else. Endpoint: `GET` and `POST` `MemoryProfile.path` (the web-search session's profile route).
-struct MemoryProfile: Equatable {
-    static let path = "/earendel/profile"
-    static let limit = 20_000
-
+/// Memoria: what Arc knows about the person, shown and edited in place of the chat. The host owns
+/// it (host/crates/host/src/personal_memory.rs, branch ai/personal-memory); this page only draws
+/// its view and sends the person's changes. Every change answers the new view, drawn as it comes.
+///
+/// `GET /earendel/memory` → `{entries, pending, used, limit, entry_limit, cloud}`; entries are
+/// confirmed and used by every chat and job, pending ones only once confirmed.
+/// `POST /earendel/memory/entries {text}` adds, `POST …/entries/{id} {text}` edits,
+/// `DELETE …/entries/{id}` removes, `POST …/entries/{id}/confirm` confirms a proposal,
+/// `POST /earendel/memory/cloud {on}` allows a model outside this Mac. Errors: `{reason}`.
+struct MemoryEntry: Equatable {
+    var id: String
     var text: String
-    var updatedAt: Date?
-
-    init(text: String, updatedAt: Date? = nil) {
-        self.text = text
-        self.updatedAt = updatedAt
-    }
+    var source: String
+    var addedAt: Date?
 
     init?(_ value: [String: Any]) {
-        guard let text = value["text"] as? String else { return nil }
+        guard let id = value["id"] as? String, !id.isEmpty, let text = value["text"] as? String else { return nil }
+        self.id = id
         self.text = text
-        if let seconds = (value["updated_at"] as? NSNumber)?.doubleValue, seconds > 0 {
-            updatedAt = Date(timeIntervalSince1970: seconds)
-        } else if let stamp = value["updated_at"] as? String {
-            let format = ISO8601DateFormatter()
-            format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            updatedAt = format.date(from: stamp) ?? ISO8601DateFormatter().date(from: stamp)
-        }
+        source = value["source"] as? String ?? ""
+        addedAt = (value["added_at"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
     }
 
-    /// "Aggiornato il 30 ott alle 10:42", or nothing for a profile never saved.
-    var updatedText: String {
-        guard let updatedAt else { return "" }
+    /// "Dalla chat · 30 ott", "Scritta qui", "Proposta da Arc".
+    var originText: String {
+        let origin: String
+        switch source {
+        case "chat": origin = "Dalla chat"
+        case "page": origin = "Scritta qui"
+        case "proposal": origin = "Proposta da Arc"
+        default: origin = ""
+        }
+        guard let addedAt else { return origin }
         let format = DateFormatter()
         format.locale = Locale(identifier: "it_IT")
-        format.dateFormat = "d MMM 'alle' HH:mm"
-        return "Aggiornato il " + format.string(from: updatedAt)
+        format.dateFormat = "d MMM"
+        return [origin, format.string(from: addedAt)].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
-final class MemoryPageView: NSView, NSTextViewDelegate {
-    let heading = NSTextField(labelWithString: "Memoria")
-    let summary = NSTextField(wrappingLabelWithString: "Quello che Arc sa di te e usa in ogni sessione. Puoi correggerlo, completarlo o cancellarne una parte.")
+struct MemoryState: Equatable {
+    static let base = "/earendel/memory"
+
+    var entries: [MemoryEntry]
+    var pending: [MemoryEntry]
+    var used: Int
+    var limit: Int
+    var entryLimit: Int
+    var cloud: Bool
+
+    init?(_ value: [String: Any]) {
+        guard let entries = value["entries"] as? [[String: Any]] else { return nil }
+        self.entries = entries.compactMap(MemoryEntry.init)
+        pending = (value["pending"] as? [[String: Any]] ?? []).compactMap(MemoryEntry.init)
+        used = (value["used"] as? NSNumber)?.intValue ?? 0
+        limit = (value["limit"] as? NSNumber)?.intValue ?? 1500
+        entryLimit = (value["entry_limit"] as? NSNumber)?.intValue ?? 300
+        cloud = value["cloud"] as? Bool ?? false
+    }
+
+    /// "312 di 1500 caratteri usati".
+    var usageText: String { "\(used) di \(limit) caratteri usati" }
+}
+
+/// The host's reason, in Italian.
+func memoryErrorText(_ code: Int, reason: String?) -> String {
+    switch (code, reason ?? "") {
+    case (403, _): return "Accedi alla chat per vedere la memoria."
+    case (_, "empty"), (_, "text_required"): return "Scrivi qualcosa prima di salvare."
+    case (_, "too_long"): return "Una voce può avere al massimo 300 caratteri."
+    case (_, "full"): return "La memoria è piena: togli o accorcia una voce prima di aggiungerne altre."
+    case (_, "too_many_pending"): return "Ci sono già 10 proposte: conferma o elimina quelle che hai."
+    case (_, "not_found"): return "Questa voce non c’è più."
+    case (_, "unreadable"): return "Il file della memoria è danneggiato e non viene toccato. Esporta la diagnostica dal menu Earendel."
+    case (404, _): return "Questa versione del modulo locale non ha ancora la memoria."
+    case (500, _): return "La memoria non si è potuta salvare. Riprova."
+    default: return "Il modulo locale non risponde. Riprova tra qualche secondo."
+    }
+}
+
+/// One entry: its text, where it came from, and its actions. A confirmed entry edits in place
+/// (Modifica → Salva/Annulla); a proposal has Conferma and Elimina.
+final class MemoryRowView: NSView, NSTextFieldDelegate {
+    let entry: MemoryEntry
+    let proposal: Bool
+    let field: NSTextField
+    let origin: NSTextField
+    let primary: NSButton
+    let secondary: NSButton
+    private(set) var editing = false
+    var onAction: ((MemoryRowView, String) -> Void)?
+
+    init(entry: MemoryEntry, proposal: Bool) {
+        self.entry = entry
+        self.proposal = proposal
+        field = NSTextField(wrappingLabelWithString: entry.text)
+        origin = NSTextField(labelWithString: entry.originText)
+        primary = NSButton(title: proposal ? "Conferma" : "Modifica", target: nil, action: nil)
+        secondary = NSButton(title: "Elimina", target: nil, action: nil)
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.borderWidth = 1
+        field.font = .systemFont(ofSize: 13)
+        field.textColor = CapabilitiesPalette.text
+        field.delegate = self
+        field.setAccessibilityLabel(proposal ? "Proposta" : "Voce della memoria")
+        origin.font = .systemFont(ofSize: 11)
+        origin.textColor = CapabilitiesPalette.quiet
+        for button in [primary, secondary] {
+            button.bezelStyle = .rounded
+            button.controlSize = .small
+            button.target = self
+            button.setContentHuggingPriority(.required, for: .horizontal)
+        }
+        primary.action = #selector(primaryPressed(_:))
+        secondary.action = #selector(secondaryPressed(_:))
+        primary.setAccessibilityLabel("\(primary.title): \(entry.text)")
+        secondary.setAccessibilityLabel("Elimina: \(entry.text)")
+        let text = NSStackView(views: [field, origin])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 3
+        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let row = NSStackView(views: [text, primary, secondary])
+        row.alignment = .top
+        row.spacing = 8
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 9),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = (proposal ? CapabilitiesPalette.chip : CapabilitiesPalette.card).cgColor
+            layer?.borderColor = CapabilitiesPalette.cardEdge.cgColor
+        }
+    }
+
+    /// Modifica: the text becomes a field; Salva and Annulla take the buttons' place.
+    func beginEditing() {
+        editing = true
+        field.isEditable = true
+        field.isSelectable = true
+        field.isBordered = true
+        field.drawsBackground = true
+        primary.title = "Salva"
+        secondary.title = "Annulla"
+        window?.makeFirstResponder(field)
+    }
+
+    func endEditing() {
+        editing = false
+        field.stringValue = entry.text
+        field.isEditable = false
+        field.isBordered = false
+        field.drawsBackground = false
+        primary.title = proposal ? "Conferma" : "Modifica"
+        secondary.title = "Elimina"
+    }
+
+    @objc func primaryPressed(_ sender: Any?) {
+        if proposal {
+            onAction?(self, "confirm")
+            return
+        }
+        if !editing {
+            beginEditing()
+            return
+        }
+        let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text == entry.text {
+            endEditing()
+            return
+        }
+        onAction?(self, "edit")
+    }
+
+    @objc func secondaryPressed(_ sender: Any?) {
+        if editing {
+            endEditing()
+            return
+        }
+        onAction?(self, "delete")
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if selector == #selector(NSResponder.insertNewline(_:)) { primaryPressed(nil); return true }
+        if selector == #selector(NSResponder.cancelOperation(_:)) { endEditing(); return true }
+        return false
+    }
+}
+
+final class MemoryPageView: NSView, NSTextFieldDelegate {
+    let heading = NSTextField(labelWithString: "Memoria: cosa Arc sa di te")
+    let summary = NSTextField(wrappingLabelWithString: "La usano tutte le chat e i progetti. In una chat, «Salva in memoria che …» aggiunge subito una voce; «ricorda che …» la propone qui, da confermare.")
     let close = NSButton(title: "Torna alla conversazione", target: nil, action: nil)
-    let save = NSButton(title: "Salva", target: nil, action: nil)
-    let revert = NSButton(title: "Annulla le modifiche", target: nil, action: nil)
-    let status = NSTextField(labelWithString: "")
-    let editor = NSTextView()
+    let newEntry = NSTextField(string: "")
+    let addButton = NSButton(title: "Aggiungi", target: nil, action: nil)
+    let usage = NSTextField(labelWithString: "")
+    let status = NSTextField(wrappingLabelWithString: "")
+    let cloud = NSSwitch()
+    let cloudLabel = NSTextField(wrappingLabelWithString: "Usa la memoria anche con modelli fuori da questo Mac (oggi tutti i modelli sono locali)")
     var onClose: (() -> Void)?
-    var onSave: ((String) -> Void)?
-    private(set) var saved: MemoryProfile?
+    /// (method, path, body): the presenter sends it and draws the answer.
+    var onSend: ((String, String, [String: Any]?) -> Void)?
+    private let list = NSStackView()
+    private(set) var shown: MemoryState?
+    private(set) var rows: [MemoryRowView] = []
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -55,10 +224,10 @@ final class MemoryPageView: NSView, NSTextViewDelegate {
         wantsLayer = true
         heading.font = .systemFont(ofSize: 24, weight: .semibold)
         heading.textColor = CapabilitiesPalette.text
-        summary.font = .systemFont(ofSize: 13)
-        summary.textColor = CapabilitiesPalette.quiet
-        status.font = .systemFont(ofSize: 12)
-        status.textColor = CapabilitiesPalette.quiet
+        for label in [summary, usage, status, cloudLabel] {
+            label.font = .systemFont(ofSize: label === summary ? 13 : 12)
+            label.textColor = CapabilitiesPalette.quiet
+        }
         close.bezelStyle = .rounded
         close.image = NSImage(systemSymbolName: "arrow.uturn.backward", accessibilityDescription: nil)
         close.imagePosition = .imageLeading
@@ -66,130 +235,195 @@ final class MemoryPageView: NSView, NSTextViewDelegate {
         close.keyEquivalent = "\u{1b}"
         close.target = self
         close.action = #selector(goBack(_:))
-        save.bezelStyle = .rounded
-        save.keyEquivalent = "s"
-        save.keyEquivalentModifierMask = [.command]
-        save.target = self
-        save.action = #selector(saveText(_:))
-        revert.bezelStyle = .rounded
-        revert.target = self
-        revert.action = #selector(revertText(_:))
-
-        editor.isRichText = false
-        editor.allowsUndo = true
-        editor.font = .systemFont(ofSize: 14)
-        editor.textColor = CapabilitiesPalette.text
-        editor.insertionPointColor = EarendelPalette.accent
-        editor.drawsBackground = false
-        editor.textContainerInset = NSSize(width: 12, height: 12)
-        editor.isAutomaticQuoteSubstitutionEnabled = false
-        editor.delegate = self
-        editor.setAccessibilityLabel("Profilo personale")
-        editor.isVerticallyResizable = true
-        editor.isHorizontallyResizable = false
-        editor.minSize = NSSize(width: 0, height: 0)
-        editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        editor.autoresizingMask = [.width]
-        editor.textContainer?.widthTracksTextView = true
+        newEntry.placeholderString = "Aggiungi qualcosa che Arc deve sapere di te"
+        newEntry.delegate = self
+        newEntry.setAccessibilityLabel("Nuova voce della memoria")
+        addButton.bezelStyle = .rounded
+        addButton.target = self
+        addButton.action = #selector(addPressed(_:))
+        addButton.isEnabled = false
+        cloud.target = self
+        cloud.action = #selector(cloudChanged(_:))
+        cloud.setAccessibilityLabel("Memoria con modelli fuori da questo Mac")
+        list.orientation = .vertical
+        list.alignment = .leading
+        list.spacing = 6
+        list.translatesAutoresizingMaskIntoConstraints = false
+        let document = MemoryFlipped()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(list)
         let scroll = NSScrollView()
+        scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
-        scroll.documentView = editor
-        let card = NSView()
-        card.wantsLayer = true
-        card.layer?.cornerRadius = 10
-        card.layer?.borderWidth = 1
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(scroll)
-        self.card = card
-
-        let buttons = NSStackView(views: [status, NSView(), revert, save])
-        buttons.spacing = 8
+        scroll.documentView = document
         let top = NSStackView(views: [heading, NSView(), close])
-        [top, summary, card, buttons].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
-        let width = card.widthAnchor.constraint(equalToConstant: 720)
+        let adding = NSStackView(views: [newEntry, addButton])
+        adding.spacing = 8
+        let cloudRow = NSStackView(views: [cloud, cloudLabel])
+        cloudRow.spacing = 8
+        let footer = NSStackView(views: [usage, NSView(), cloudRow])
+        footer.spacing = 12
+        [top, summary, adding, status, scroll, footer].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        let width = list.widthAnchor.constraint(equalToConstant: 720)
         width.priority = .defaultHigh
         NSLayoutConstraint.activate([
             top.topAnchor.constraint(equalTo: topAnchor, constant: 24),
-            top.leadingAnchor.constraint(equalTo: card.leadingAnchor),
-            top.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            top.leadingAnchor.constraint(equalTo: list.leadingAnchor),
+            top.trailingAnchor.constraint(equalTo: list.trailingAnchor),
             summary.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 6),
-            summary.leadingAnchor.constraint(equalTo: card.leadingAnchor),
-            summary.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-            card.topAnchor.constraint(equalTo: summary.bottomAnchor, constant: 16),
-            card.centerXAnchor.constraint(equalTo: centerXAnchor),
-            card.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 32),
+            summary.leadingAnchor.constraint(equalTo: list.leadingAnchor),
+            summary.trailingAnchor.constraint(equalTo: list.trailingAnchor),
+            adding.topAnchor.constraint(equalTo: summary.bottomAnchor, constant: 14),
+            adding.leadingAnchor.constraint(equalTo: list.leadingAnchor),
+            adding.trailingAnchor.constraint(equalTo: list.trailingAnchor),
+            status.topAnchor.constraint(equalTo: adding.bottomAnchor, constant: 6),
+            status.leadingAnchor.constraint(equalTo: list.leadingAnchor),
+            status.trailingAnchor.constraint(equalTo: list.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: status.bottomAnchor, constant: 6),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
+            footer.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 8),
+            footer.leadingAnchor.constraint(equalTo: list.leadingAnchor),
+            footer.trailingAnchor.constraint(equalTo: list.trailingAnchor),
+            footer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -20),
+            document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
+            document.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
+            document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            list.topAnchor.constraint(equalTo: document.topAnchor, constant: 4),
+            list.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -24),
+            list.centerXAnchor.constraint(equalTo: document.centerXAnchor),
+            list.leadingAnchor.constraint(greaterThanOrEqualTo: document.leadingAnchor, constant: 32),
             width,
-            buttons.topAnchor.constraint(equalTo: card.bottomAnchor, constant: 12),
-            buttons.leadingAnchor.constraint(equalTo: card.leadingAnchor),
-            buttons.trailingAnchor.constraint(equalTo: card.trailingAnchor),
-            buttons.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -24),
-            scroll.topAnchor.constraint(equalTo: card.topAnchor, constant: 1),
-            scroll.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -1),
-            scroll.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 1),
-            scroll.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -1),
         ])
         showMessage("Caricamento…")
     }
-
-    private var card = NSView()
 
     required init?(coder: NSCoder) { nil }
 
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = CapabilitiesPalette.page.cgColor
-            card.layer?.backgroundColor = CapabilitiesPalette.card.cgColor
-            card.layer?.borderColor = CapabilitiesPalette.cardEdge.cgColor
-        }
-    }
-
-    var edited: Bool { saved != nil && editor.string != saved?.text }
-
-    /// Loading or an error: the editor is read-only and the buttons are off.
-    func showMessage(_ text: String) {
-        status.stringValue = text
-        editor.isEditable = saved != nil
-        updateButtons()
-    }
-
-    func show(_ profile: MemoryProfile) {
-        saved = profile
-        editor.isEditable = true
-        if editor.string != profile.text { editor.string = profile.text }
-        status.stringValue = profile.text.isEmpty ? "Arc non ha ancora salvato niente su di te." : profile.updatedText
-        updateButtons()
-    }
-
-    private func updateButtons() {
-        save.isEnabled = edited && editor.string.utf8.count <= MemoryProfile.limit
-        revert.isEnabled = edited
-    }
-
-    func textDidChange(_ notification: Notification) {
-        updateButtons()
-        if editor.string.utf8.count > MemoryProfile.limit {
-            status.stringValue = "Il profilo è troppo lungo: al massimo \(MemoryProfile.limit / 1000) mila caratteri."
-        } else if edited {
-            status.stringValue = "Modifiche non salvate"
-        }
+        effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = CapabilitiesPalette.page.cgColor }
     }
 
     @objc private func goBack(_ sender: Any?) { onClose?() }
-    @objc private func saveText(_ sender: Any?) {
-        guard edited else { return }
-        status.stringValue = "Salvataggio…"
-        save.isEnabled = false
-        onSave?(editor.string)
+
+    /// Loading or an error before any view: nothing can change.
+    func showMessage(_ text: String) {
+        status.stringValue = text
+        let ready = shown != nil
+        newEntry.isEnabled = ready
+        cloud.isEnabled = ready
+        if !ready { addButton.isEnabled = false }
     }
-    @objc private func revertText(_ sender: Any?) {
-        if let saved { show(saved) }
+
+    func show(_ state: MemoryState) {
+        shown = state
+        status.stringValue = ""
+        newEntry.isEnabled = true
+        cloud.isEnabled = true
+        cloud.state = state.cloud ? .on : .off
+        usage.stringValue = state.usageText
+        rows = []
+        list.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        if !state.pending.isEmpty {
+            add(section("DA CONFERMARE"))
+            for entry in state.pending { add(row(entry, proposal: true)) }
+        }
+        add(section("IN MEMORIA"))
+        if state.entries.isEmpty {
+            add(quiet("Arc non sa ancora niente di te. Aggiungi una voce qui sopra o chiedilo in una chat."))
+        }
+        for entry in state.entries { add(row(entry, proposal: false)) }
+        updateAdd()
+    }
+
+    private func row(_ entry: MemoryEntry, proposal: Bool) -> MemoryRowView {
+        let row = MemoryRowView(entry: entry, proposal: proposal)
+        row.onAction = { [weak self] row, action in self?.act(row, action) }
+        rows.append(row)
+        return row
+    }
+
+    private func act(_ row: MemoryRowView, _ action: String) {
+        let id = row.entry.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? row.entry.id
+        let path = MemoryState.base + "/entries/" + id
+        switch action {
+        case "confirm": send("POST", path + "/confirm", nil)
+        case "delete": send("DELETE", path, nil)
+        case "edit": send("POST", path, ["text": row.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)])
+        default: break
+        }
+    }
+
+    private func send(_ method: String, _ path: String, _ body: [String: Any]?) {
+        status.stringValue = "Salvataggio…"
+        onSend?(method, path, body)
+    }
+
+    func controlTextDidChange(_ notification: Notification) { updateAdd() }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard control === newEntry, selector == #selector(NSResponder.insertNewline(_:)) else { return false }
+        addPressed(nil)
+        return true
+    }
+
+    private func updateAdd() {
+        let text = newEntry.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let limit = shown?.entryLimit ?? 300
+        addButton.isEnabled = shown != nil && !text.isEmpty && text.count <= limit
+        if text.count > limit { status.stringValue = "Una voce può avere al massimo \(limit) caratteri." }
+    }
+
+    @objc func addPressed(_ sender: Any?) {
+        guard addButton.isEnabled else { return }
+        send("POST", MemoryState.base + "/entries", ["text": newEntry.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)])
+    }
+
+    @objc func cloudChanged(_ sender: Any?) {
+        send("POST", MemoryState.base + "/cloud", ["on": cloud.state == .on])
+    }
+
+    /// A change was saved: the new view, and the field empty after an addition.
+    func saved(_ state: MemoryState, added: Bool) {
+        if added { newEntry.stringValue = "" }
+        show(state)
+    }
+
+    /// A change was refused: the view stays, an edit stays open, the reason shows.
+    func refused(_ text: String) {
+        status.stringValue = text
+        if let shown { cloud.state = shown.cloud ? .on : .off }
+    }
+
+    private func add(_ view: NSView) {
+        view.translatesAutoresizingMaskIntoConstraints = false
+        list.addArrangedSubview(view)
+        view.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
+    }
+
+    private func section(_ text: String) -> NSView {
+        let label = NSTextField(labelWithString: "")
+        label.attributedStringValue = NSAttributedString(string: text, attributes: [
+            .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .kern: 1.2, .foregroundColor: EarendelPalette.accent,
+        ])
+        return label
+    }
+
+    private func quiet(_ text: String) -> NSTextField {
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = .systemFont(ofSize: 13)
+        label.textColor = CapabilitiesPalette.quiet
+        return label
     }
 }
 
-/// Puts the page over the chat, loads the profile and saves edits.
+private final class MemoryFlipped: NSView {
+    override var isFlipped: Bool { true }
+}
+
+/// Puts the page over the chat, loads the view and sends the changes.
 final class MemoryPresenter {
     let view = MemoryPageView()
     var token: () -> String = { "" }
@@ -202,7 +436,7 @@ final class MemoryPresenter {
 
     init() {
         view.onClose = { [weak self] in self?.hide() }
-        view.onSave = { [weak self] text in self?.store(text) }
+        view.onSend = { [weak self] method, path, body in self?.change(method, path, body) }
     }
 
     func show(over chat: NSView) {
@@ -214,8 +448,8 @@ final class MemoryPresenter {
             ])
         }
         view.isHidden = false
-        view.window?.makeFirstResponder(view.editor)
-        if !view.edited { load() }
+        view.window?.makeFirstResponder(view.newEntry)
+        load()
     }
 
     func hide() {
@@ -223,29 +457,29 @@ final class MemoryPresenter {
     }
 
     func load() {
-        send("GET", body: nil) { [weak self] code, value in
+        send("GET", MemoryState.base, nil) { [weak self] code, value in
             guard let self else { return }
-            if code == 200, let value, let profile = MemoryProfile(value) {
-                self.view.show(profile)
+            if code == 200, let value, let state = MemoryState(value) {
+                self.view.show(state)
             } else {
-                self.view.showMessage(memoryErrorText(code))
+                self.view.showMessage(memoryErrorText(code, reason: value?["reason"] as? String))
             }
         }
     }
 
-    private func store(_ text: String) {
-        send("POST", body: ["text": text]) { [weak self] code, value in
+    private func change(_ method: String, _ path: String, _ body: [String: Any]?) {
+        send(method, path, body) { [weak self] code, value in
             guard let self else { return }
-            if code == 200, let value, let profile = MemoryProfile(value) {
-                self.view.show(profile)
+            if code == 200, let value, let state = MemoryState(value) {
+                self.view.saved(state, added: path == MemoryState.base + "/entries")
             } else {
-                self.view.showMessage(memoryErrorText(code) + " Le modifiche sono ancora qui.")
+                self.view.refused(memoryErrorText(code, reason: value?["reason"] as? String))
             }
         }
     }
 
-    private func send(_ method: String, body: [String: Any]?, completion: @escaping (Int, [String: Any]?) -> Void) {
-        guard let url = URL(string: MemoryProfile.path, relativeTo: host) else { return completion(0, nil) }
+    private func send(_ method: String, _ path: String, _ body: [String: Any]?, completion: @escaping (Int, [String: Any]?) -> Void) {
+        guard let url = URL(string: path, relativeTo: host) else { return completion(0, nil) }
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("Bearer \(token())", forHTTPHeaderField: "Authorization")
@@ -258,14 +492,5 @@ final class MemoryPresenter {
             let value = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             DispatchQueue.main.async { completion(code, value) }
         }.resume()
-    }
-}
-
-func memoryErrorText(_ code: Int) -> String {
-    switch code {
-    case 403: return "Accedi alla chat per vedere la memoria."
-    case 404: return "Questa versione del modulo locale non ha ancora la memoria."
-    case 413: return "Il profilo è troppo lungo."
-    default: return "Il modulo locale non risponde. Riprova tra qualche secondo."
     }
 }

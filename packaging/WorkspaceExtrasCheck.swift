@@ -176,26 +176,63 @@ enum WorkspaceExtrasCheck {
             }
         }
 
-        // Memoria: the host's profile shown, edited, saved; errors in Italian.
-        expect(MemoryProfile(["text": "Vive a Roma.", "updated_at": 1_793_000_000]) != nil && MemoryProfile(["nope": 1]) == nil, "profile parsing")
+        // Memoria: the host's entries and proposals (personal_memory.rs), each change sent as the
+        // host's contract says and the new view drawn; errors in Italian.
+        let view: [String: Any] = [
+            "entries": [["id": "m1", "text": "Vive a Roma.", "source": "page", "added_at": 1_793_350_000] as [String: Any],
+                        ["id": "m2", "text": "Lavora in Rust.", "source": "chat", "added_at": 1_793_350_000] as [String: Any]],
+            "pending": [["id": "p1", "text": "Preferisce risposte brevi.", "source": "proposal"] as [String: Any]],
+            "used": 27, "limit": 1500, "entry_limit": 300, "cloud": false,
+        ]
+        let state = MemoryState(view)!
+        expect(state.entries.map(\.id) == ["m1", "m2"] && state.pending.map(\.id) == ["p1"], "entries and proposals")
+        expect(state.usageText == "27 di 1500 caratteri usati", state.usageText)
+        expect(state.entries[1].originText.hasPrefix("Dalla chat") && state.pending[0].originText == "Proposta da Arc", "origins")
+        expect(MemoryState(["text": "x"]) == nil, "a reply without entries is not a view")
         let memory = MemoryPageView()
-        var saved: String?
-        memory.onSave = { saved = $0 }
-        expect(!memory.save.isEnabled && !memory.editor.isEditable, "nothing to save while loading")
-        memory.show(MemoryProfile(text: "Vive a Roma."))
-        expect(memory.editor.isEditable && !memory.save.isEnabled, "loaded, unchanged")
-        memory.editor.string = "Vive a Torino."
-        memory.textDidChange(Notification(name: NSText.didChangeNotification))
-        expect(memory.save.isEnabled && memory.revert.isEnabled && memory.status.stringValue == "Modifiche non salvate", "an edit can be saved")
-        memory.save.performClick(nil)
-        expect(saved == "Vive a Torino.", "Salva sends the text")
-        memory.revert.isEnabled = true
-        memory.revert.performClick(nil)
-        expect(memory.editor.string == "Vive a Roma.", "Annulla le modifiche goes back to the saved text")
-        memory.editor.string = String(repeating: "x", count: MemoryProfile.limit + 1)
-        memory.textDidChange(Notification(name: NSText.didChangeNotification))
-        expect(!memory.save.isEnabled, "a profile over the limit cannot be saved")
-        expect(memoryErrorText(404).contains("memoria") && memoryErrorText(403).hasPrefix("Accedi"), "error texts")
+        var sent: [(String, String, [String: Any]?)] = []
+        memory.onSend = { sent.append(($0, $1, $2)) }
+        expect(!memory.addButton.isEnabled && !memory.newEntry.isEnabled && !memory.cloud.isEnabled, "nothing to change while loading")
+        memory.show(state)
+        expect(memory.rows.map(\.entry.id) == ["p1", "m1", "m2"] && memory.rows[0].proposal, "proposals first, under Da confermare")
+        expect(memory.rows[0].primary.title == "Conferma" && memory.rows[1].primary.title == "Modifica", "row actions")
+        memory.newEntry.stringValue = "  Ha un gatto.  "
+        memory.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: memory.newEntry))
+        memory.addButton.performClick(nil)
+        memory.rows[0].primary.performClick(nil)
+        memory.rows[2].secondary.performClick(nil)
+        memory.rows[1].primary.performClick(nil)
+        expect(memory.rows[1].editing && memory.rows[1].primary.title == "Salva", "Modifica opens the entry")
+        memory.rows[1].field.stringValue = "Vive a Torino."
+        memory.rows[1].primary.performClick(nil)
+        memory.cloud.state = .on
+        memory.cloudChanged(nil)
+        func described(_ call: (String, String, [String: Any]?)) -> String {
+            let body = call.2 ?? [:]
+            return "\(call.0) \(call.1) " + body.keys.sorted().map { "\($0)=\(body[$0]!)" }.joined(separator: ",")
+        }
+        let calls = sent.map(described)
+        expect(calls == [
+            "POST /earendel/memory/entries text=Ha un gatto.",
+            "POST /earendel/memory/entries/p1/confirm ",
+            "DELETE /earendel/memory/entries/m2 ",
+            "POST /earendel/memory/entries/m1 text=Vive a Torino.",
+            "POST /earendel/memory/cloud on=true",
+        ], "the host's contract: \(calls)")
+        memory.refused(memoryErrorText(409, reason: "full"))
+        expect(memory.status.stringValue.hasPrefix("La memoria è piena") && memory.cloud.state == .off, "a refusal says why and keeps the view")
+        var grown = view
+        grown["entries"] = (view["entries"] as! [[String: Any]]) + [["id": "m3", "text": "Ha un gatto.", "source": "page"]]
+        memory.newEntry.stringValue = "Ha un gatto."
+        memory.saved(MemoryState(grown)!, added: true)
+        expect(memory.newEntry.stringValue.isEmpty && memory.rows.count == 4, "saved: the field empties, the new view shows")
+        memory.newEntry.stringValue = String(repeating: "x", count: 301)
+        memory.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: memory.newEntry))
+        expect(!memory.addButton.isEnabled, "over 300 characters an entry cannot be added")
+        for (code, reason, start) in [(403, nil, "Accedi"), (404, nil, "Questa versione"), (400, "too_long", "Una voce"),
+                                      (409, "too_many_pending", "Ci sono già 10"), (500, "unreadable", "Il file della memoria")] as [(Int, String?, String)] {
+            expect(memoryErrorText(code, reason: reason).hasPrefix(start), "error \(code) \(reason ?? "")")
+        }
 
         // Terminale: background work with Ferma, commands newest first, output on click.
         let helpers: [[String: Any]] = [["id": "a1-2", "status": "working", "role_text": "Esplora", "stoppable": true],
@@ -232,7 +269,7 @@ enum WorkspaceExtrasCheck {
                 let page = MemoryPageView()
                 page.appearance = look
                 page.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
-                page.show(MemoryProfile(text: "Si chiama Ada. Lavora in Python e Rust.", updatedAt: Date()))
+                page.show(state)
                 render(page, "memoria-\(suffix)", into: renders)
             }
             for kind in ArcAvatar.allCases {

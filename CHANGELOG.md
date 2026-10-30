@@ -6,7 +6,9 @@
   default, or particles), in the logo palette, chosen in Impostazioni (⌘,). Arc's shows beside its
   answers and on Agenti, the person's on the sidebar's Impostazioni row and as their Open WebUI
   profile image.
-- Memoria: a sidebar page that shows and edits the personal profile Arc keeps (`/earendel/profile`).
+- Memoria: a sidebar page with what Arc knows about the person (`/earendel/memory`, ai/personal-memory):
+  the entries, editable and removable, the proposals to confirm, a field to add one, the characters
+  used of 1,500, and the switch for models outside this Mac.
 - @ references in the composer: "@" and a few letters list the chat's project files; picking one
   writes "@path" into the message as text, without attaching the file.
 - Terminale: a sidebar page with the commands Arc runs, read live from the jobs' journals, with
