@@ -311,6 +311,30 @@ Code: `host/crates/job/src/agent_board.rs` (the tree), `developer_subagent.rs` (
   (`/earendel/open-agents`, intercepted by the window). Polls once a second while open; the Python
   host (rollback) answers 404 and the panel says the state is not available.
 
+## Builder subagents and parallel slots (Rust host, 2026-10-30)
+
+Code: `host/crates/job/src/developer_builder.rs`, `developer_subagent.rs` (kind `build`),
+`tool_loop.rs` (`build_parts_together`, `TEAMWORK`), `agent_board.rs`; engine `crates/engine/src/slots.rs`,
+`preset.rs`, `facade.rs` (`/earendel/slots`); host `task_loop/runtime_env.rs` (`engine_slots`).
+Tests: `job_tests.rs` (fake models: isolation, outside-part refusal, failed check, conflict, cap 1/2/3, stop of
+one part), `builder_tests.rs` (two parts at once on the real sandbox), engine `tests/slots.rs`, `tests/store.rs`.
+
+- **A part.** `delegate(task, kind="build", files, check)`: the builder works in a fresh workspace at
+  `<project>/.earendel/parts/<id>/` (own sandbox), with the subagent loop (24 turns, 160 KB, 30 min); writes
+  outside `files` are refused. When it reports, the host runs `check` (`{profile, path}` for run_check or
+  `{command}`) in the copy, then merges the changed files only when the check passed and none of them changed
+  in the project since the copy was taken. Otherwise Arc reads `part_check_failed` (with the output) or
+  `merge_conflict` (paths and the part's version). The copy is removed either way. Explore, diagnose and
+  experiment helpers are unchanged.
+- **Together.** Two or more build calls in one turn run at once, up to `tl.parallel`; the host sets it from the
+  engine's slots for the job's model (`GET /earendel/slots`, 1 with Ollama). The engine gives a chat model N
+  slots (`parallel = N`, `ctx-size = N x 262144`: every slot keeps 256K); a request takes a free slot,
+  preferring the one that holds its chat, and goes with `id_slot`. N comes from `EARENDEL_ENGINE_SLOTS`
+  (`heavy=2`) until the memory measured on the Mac decides it.
+- **Seen and said.** The Agenti panel lists each part (Costruzione) with its outcome; Stop drops that part
+  only. The delivery's "Aiutanti:" line says what each part built, its check, whether it was merged, and
+  "in parallelo" only when the recorded spans overlap.
+
 ## Measurement
 
 - `tests/developer_evaluation.py --case <ID> --model <tag> --output <dir>` runs one request
