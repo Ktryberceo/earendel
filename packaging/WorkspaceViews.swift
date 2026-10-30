@@ -29,6 +29,23 @@ final class WorkspaceClient {
             DispatchQueue.main.async { completion(code, value) }
         }.resume()
     }
+    /// The same with a JSON body (`POST`).
+    func send(_ method: String, _ path: String, body: [String: Any], completion: @escaping (Int, [String: Any]?) -> Void) {
+        guard let url = URL(string: path, relativeTo: hostURL), let data = try? JSONSerialization.data(withJSONObject: body) else { return completion(0, nil) }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.httpBody = data
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        session.dataTask(with: request) { data, response, _ in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let value = data.flatMap { bytes -> [String: Any]? in
+                guard bytes.count <= 4_194_304 else { return nil }
+                return try? JSONSerialization.jsonObject(with: bytes) as? [String: Any]
+            }
+            DispatchQueue.main.async { completion(code, value) }
+        }.resume()
+    }
 }
 
 // MARK: - Shared drawing
@@ -110,6 +127,14 @@ final class StatusBarView: NSView {
     var onPauseDownloads: ((Bool) -> Void)?
     /// False once the host answers 404 to pause (Ollama, no engine): the button stays hidden.
     var pauseAvailable = true { didSet { renderDownloads() } }
+    /// The person chose this chat's model: a cloud name, or nil for the Mac (design
+    /// docs/design/cloud-models.md: per chat, local unless chosen).
+    var onChooseCloud: ((String?) -> Void)?
+    /// Where data goes: "Sul Mac", the chat's cloud model with today's spending, or, while a request
+    /// is out, "Dati in uscita dal Mac". Hidden while the cloud is off and nothing leaves.
+    let cloudChip = NSButton(title: "", target: nil, action: nil)
+    private(set) var cloud: CloudState?
+    private var cloudChat: String?
     let downloadsChip = NSButton(title: "", target: nil, action: nil)
     let downloadsPause = NSButton(title: "", target: nil, action: nil)
     private(set) var downloads: DownloadsStatus?
@@ -159,7 +184,16 @@ final class StatusBarView: NSView {
         downloadsPause.contentTintColor = .secondaryLabelColor
         downloadsPause.target = self
         downloadsPause.action = #selector(pauseDownloads(_:))
-        let trailing = NSStackView(views: [downloadsChip, downloadsPause, right])
+        cloudChip.isBordered = false
+        cloudChip.imagePosition = .imageLeading
+        cloudChip.symbolConfiguration = .init(pointSize: 11, weight: .regular)
+        cloudChip.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        cloudChip.lineBreakMode = .byTruncatingTail
+        cloudChip.target = self
+        cloudChip.action = #selector(showCloudMenu(_:))
+        cloudChip.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        cloudChip.isHidden = true
+        let trailing = NSStackView(views: [cloudChip, downloadsChip, downloadsPause, right])
         trailing.orientation = .horizontal
         trailing.spacing = 8
         trailing.setCustomSpacing(14, after: downloadsPause)
@@ -196,6 +230,9 @@ final class StatusBarView: NSView {
         self.status = status
         downloads = DownloadsStatus(status: status)
         renderDownloads()
+        cloud = CloudState(status?["cloud"])
+        cloudChat = chat
+        renderCloud()
         guard var status else {
             dot.color = .tertiaryLabelColor
             dot.hollow = true
@@ -240,6 +277,39 @@ final class StatusBarView: NSView {
 
     @objc private func showDownloads(_ sender: Any?) {
         onDownloads?()
+    }
+
+    private func renderCloud() {
+        guard let text = cloudChipText(cloud, chat: cloudChat) else {
+            cloudChip.isHidden = true
+            return
+        }
+        cloudChip.isHidden = false
+        cloudChip.title = text
+        cloudChip.toolTip = cloudChipHelp(cloud, chat: cloudChat)
+        cloudChip.setAccessibilityLabel(text + ". " + cloudChipHelp(cloud, chat: cloudChat))
+        let leaving = (cloud?.active ?? 0) > 0
+        let chosen = cloud?.choice(for: cloudChat) != nil
+        cloudChip.image = NSImage(systemSymbolName: leaving ? "arrow.up.forward.circle.fill" : chosen ? "cloud" : "desktopcomputer", accessibilityDescription: nil)
+        cloudChip.contentTintColor = leaving ? .systemOrange : chosen ? EarendelPalette.accent : .secondaryLabelColor
+    }
+
+    @objc private func showCloudMenu(_ sender: NSButton) {
+        guard let cloud, cloud.choosable else { return }
+        let menu = NSMenu()
+        let current = cloud.choice(for: cloudChat)?.name
+        for item in cloudMenuItems(cloud) {
+            let entry = NSMenuItem(title: item.title, action: #selector(chooseCloud(_:)), keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = item.name
+            entry.state = item.name == current ? .on : .off
+            menu.addItem(entry)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    @objc private func chooseCloud(_ sender: NSMenuItem) {
+        onChooseCloud?(sender.representedObject as? String)
     }
 
     @objc private func pauseDownloads(_ sender: Any?) {

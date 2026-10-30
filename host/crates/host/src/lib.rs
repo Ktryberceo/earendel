@@ -4,6 +4,7 @@ pub mod app_watch;
 pub mod bridge;
 pub mod capabilities;
 pub mod chat_server;
+pub mod cloud_gate;
 pub mod chat_agent;
 pub mod chat_commands;
 pub mod chat_context;

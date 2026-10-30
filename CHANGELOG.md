@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Cloud models, off by default (docs/design/cloud-models.md §7). In Impostazioni → Modelli cloud the person:
+  - turns them on;
+  - saves an Anthropic or OpenAI key, which goes to the macOS Keychain and nowhere else;
+  - sets a daily budget in dollars.
+  
+  Each chat then chooses "Sul Mac" or a cloud model from the status bar's chip, which shows today's spending and "Dati in uscita dal Mac" while a request is out. Every cloud answer starts by saying it left the Mac. When the cloud is off, has no key, is over budget or fails before answering, Arc answers on the Mac and says why. Projects stay on the Mac.
+  
+  Each call writes one line to `cloud-egress.jsonl` (bytes, tokens, cost, request id; never content or key). Written and tested against fake providers, not yet compiled or run.
 - Earendel is Rust: the app no longer ships the frozen Python host (42 of its 54 .py files are gone)
   and `EARENDEL_HOST=python` selects nothing.
   - The setup runs through `earendel-setup setup-runner`. The resident model is

@@ -197,6 +197,14 @@ fn serve() -> i32 {
         }
     });
     cfg.on_models_changed = Some(refresh.clone());
+    // The cloud gate: off until the person turns it on; keys in the login Keychain.
+    cfg.cloud = match earendel_engine::cloud::Cloud::open(&settings::support_dir()) {
+        Ok(c) => Some(Arc::new(c)),
+        Err(e) => {
+            eprintln!("[earendel-engine] cloud gate unavailable (admin token not made: {e}); cloud names answer locally");
+            None
+        }
+    };
     let facade = match Facade::start(cfg) {
         Ok(f) => f,
         Err(e) => {

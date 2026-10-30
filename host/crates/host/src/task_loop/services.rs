@@ -192,6 +192,10 @@ pub trait HeavyStatus: Send + Sync {
     fn pause_downloads(&self, _pause: bool) -> Option<Value> {
         None
     }
+    /// The engine's cloud gate (`GET /earendel/cloud`) with the chats' choices; `None` without it.
+    fn cloud(&self) -> Option<Value> {
+        None
+    }
 }
 
 /// `chat_agent.route_request(body, project_mode, history)` (in a thread).
@@ -273,6 +277,9 @@ impl HeavyStatus for NativeHeavy {
         })
         .ok()
         .flatten()
+    }
+    fn cloud(&self) -> Option<Value> {
+        crate::cloud_gate::bar_state()
     }
     fn pause_downloads(&self, pause: bool) -> Option<Value> {
         NativeHeavy::with(|h| {

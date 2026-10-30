@@ -1,0 +1,511 @@
+//! The cloud gate (design docs/design/cloud-models.md, recommendation C): cloud models are names in
+//! the same model list every caller already uses, `cloud/<provider>/<model>`, answered here, in the
+//! one process that owns the model port. One place decides whether a request may leave the Mac,
+//! keeps the key, counts the money and writes what left.
+//!
+//! A request for a cloud model leaves the Mac only when all of these hold, in this order:
+//! cloud models are on (`cloud.json`, off by default), the provider is on, the model has both
+//! prices, the provider's key is in the Keychain, and today's budget has room. Otherwise, and
+//! when the provider fails before answering, the facade answers with the local model and says why
+//! ([`crate::facade`]); it never goes the other way (a local request never goes to the cloud).
+//! Every answer that did come from the cloud starts with a line saying so.
+
+pub mod anthropic;
+pub mod config;
+pub mod egress;
+pub mod keys;
+pub mod openai;
+pub mod usage;
+
+use crate::http::Response;
+use crate::translate::{self, Mode, Stream};
+use config::{CloudConfig, ModelPrice};
+use earendel_setup::http as net;
+use keys::KeyStore;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+/// The prefix of every cloud model name.
+pub const PREFIX: &str = "cloud/";
+/// The token the host sends (`X-Earendel-Admin`) to change settings or keys: a random 64-hex
+/// file readable only by this account, made by the engine at its first start.
+pub const ADMIN_FILE: &str = "engine-admin-key";
+pub const ADMIN_HEADER: &str = "x-earendel-admin";
+/// Seconds a read from the provider may wait (between two events of a stream).
+const READ_TIMEOUT: f64 = 120.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Provider {
+    Anthropic,
+    OpenAI,
+}
+
+impl Provider {
+    pub fn id(self) -> &'static str {
+        match self {
+            Provider::Anthropic => "anthropic",
+            Provider::OpenAI => "openai",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Provider::Anthropic => "Anthropic",
+            Provider::OpenAI => "OpenAI",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Provider> {
+        match s {
+            "anthropic" => Some(Provider::Anthropic),
+            "openai" => Some(Provider::OpenAI),
+            _ => None,
+        }
+    }
+
+    pub fn default_base(self) -> &'static str {
+        match self {
+            Provider::Anthropic => "https://api.anthropic.com",
+            Provider::OpenAI => "https://api.openai.com",
+        }
+    }
+}
+
+/// `cloud/anthropic/claude-sonnet-5-5` → (Anthropic, "claude-sonnet-5-5").
+pub fn parse_name(name: &str) -> Option<(Provider, String)> {
+    let rest = name.strip_prefix(PREFIX)?;
+    let (p, model) = rest.split_once('/')?;
+    let provider = Provider::parse(p)?;
+    config::model_id_ok(model).then(|| (provider, model.to_string()))
+}
+
+pub fn name_of(p: Provider, model: &str) -> String {
+    format!("{PREFIX}{}/{model}", p.id())
+}
+
+/// Written whole (temporary file in the same folder, then rename), mode 0600.
+pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = path.parent().ok_or_else(|| std::io::Error::other("no parent folder"))?;
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!(".{}.{}.tmp", path.file_name().and_then(|n| n.to_str()).unwrap_or("file"), std::process::id()));
+    {
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, path)
+}
+
+/// The engine's admin token in `dir`, made on first use.
+pub fn admin_token(dir: &Path) -> std::io::Result<String> {
+    let path = dir.join(ADMIN_FILE);
+    if let Ok(text) = std::fs::read_to_string(&path) {
+        let t = text.trim();
+        if t.len() == 64 && t.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Ok(t.to_string());
+        }
+    }
+    let mut bytes = [0u8; 32];
+    use std::io::Read;
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    write_private(&path, format!("{token}\n").as_bytes())?;
+    Ok(token)
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+pub struct Cloud {
+    dir: PathBuf,
+    keys: Box<dyn KeyStore>,
+    admin: String,
+    usage: usage::Usage,
+    egress: egress::Egress,
+    active: AtomicU32,
+    /// Whether each provider has a key (asked once, then kept current by set/delete).
+    has_key: Mutex<HashMap<Provider, bool>>,
+    /// The last call, for the status bar: provider, model, outcome, when.
+    last: Mutex<Option<Value>>,
+}
+
+/// While a request is out, the status bar shows data leaving the Mac.
+struct Out(Arc<Cloud>);
+
+impl Drop for Out {
+    fn drop(&mut self) {
+        self.0.active.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A call that ended: what to write in the egress record and the usage.
+struct Ended {
+    provider: Provider,
+    price: ModelPrice,
+    bytes_out: u64,
+    bytes_in: u64,
+    input_tokens: u64,
+    output_tokens: u64,
+    request_id: String,
+    outcome: &'static str,
+    started: Instant,
+}
+
+impl Cloud {
+    pub fn new(dir: &Path, keys: Box<dyn KeyStore>, admin: String) -> Cloud {
+        Cloud {
+            dir: dir.to_path_buf(),
+            keys,
+            admin,
+            usage: usage::Usage::open(dir),
+            egress: egress::Egress::open(dir),
+            active: AtomicU32::new(0),
+            has_key: Mutex::new(HashMap::new()),
+            last: Mutex::new(None),
+        }
+    }
+
+    /// The app's gate: keys in the login Keychain, admin token in `dir`.
+    pub fn open(dir: &Path) -> std::io::Result<Cloud> {
+        Ok(Cloud::new(dir, Box::new(keys::Keychain::new()), admin_token(dir)?))
+    }
+
+    pub fn keys(&self) -> &dyn KeyStore {
+        self.keys.as_ref()
+    }
+
+    pub fn config(&self) -> CloudConfig {
+        CloudConfig::read(&self.dir.join(config::FILE))
+    }
+
+    fn has_key(&self, p: Provider) -> bool {
+        let mut known = self.has_key.lock().unwrap_or_else(|e| e.into_inner());
+        *known.entry(p).or_insert_with(|| self.keys.get(p).is_some())
+    }
+
+    /// True when the request carries this engine's admin token.
+    pub fn admin(&self, given: Option<&str>) -> bool {
+        given.is_some_and(|g| !self.admin.is_empty() && same(g.trim(), &self.admin))
+    }
+
+    /// The cloud models a person may choose now: (name, label, provider).
+    pub fn usable_models(&self) -> Vec<(String, String, Provider)> {
+        let cfg = self.config();
+        if !cfg.enabled {
+            return vec![];
+        }
+        let mut out = vec![];
+        for p in [Provider::Anthropic, Provider::OpenAI] {
+            let pc = cfg.provider(p);
+            if !pc.enabled || !self.has_key(p) {
+                continue;
+            }
+            for m in pc.models.iter().filter(|m| m.priced()) {
+                out.push((name_of(p, &m.id), m.label.clone(), p));
+            }
+        }
+        out
+    }
+
+    /// `GET /earendel/cloud`: settings, today's spending and what is happening. Never a key.
+    pub fn status(&self) -> Value {
+        let cfg = self.config();
+        let usable = self.usable_models();
+        let provider = |p: Provider| {
+            let pc = cfg.provider(p);
+            let models: Vec<Value> = pc
+                .models
+                .iter()
+                .map(|m| {
+                    let name = name_of(p, &m.id);
+                    json!({"id": m.id, "label": m.label, "name": name, "input_per_mtok": m.input_per_mtok, "output_per_mtok": m.output_per_mtok,
+                           "usable": usable.iter().any(|(n, _, _)| *n == name)})
+                })
+                .collect();
+            json!({"label": p.label(), "enabled": pc.enabled, "has_key": self.has_key(p), "base_url": pc.base_url, "models": models})
+        };
+        json!({
+            "enabled": cfg.enabled,
+            "daily_budget_usd": cfg.daily_budget_usd,
+            "fallback_model": cfg.fallback_model,
+            "today": self.usage.to_json(),
+            "active": self.active.load(Ordering::SeqCst),
+            "last": self.last.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            "providers": {"anthropic": provider(Provider::Anthropic), "openai": provider(Provider::OpenAI)},
+            "models": usable.iter().map(|(n, l, p)| json!({"name": n, "label": l, "provider": p.label()})).collect::<Vec<_>>(),
+        })
+    }
+
+    /// `POST /earendel/cloud/config` (admin): the fields given replace the saved ones.
+    pub fn set_config(&self, v: &Value) -> Result<Value, String> {
+        let next = self.config().merged(v)?;
+        next.write(&self.dir.join(config::FILE)).map_err(|e| format!("impostazioni non salvate: {e}"))?;
+        Ok(self.status())
+    }
+
+    /// `POST /earendel/cloud/key` (admin): `{provider, key}` saves, `{provider, remove: true}` removes.
+    pub fn set_key(&self, v: &Value) -> Result<Value, String> {
+        let p = v["provider"].as_str().and_then(Provider::parse).ok_or("fornitore sconosciuto")?;
+        if v["remove"] == json!(true) {
+            self.keys.delete(p)?;
+        } else {
+            let key = v["key"].as_str().map(str::trim).unwrap_or("");
+            if !keys::key_ok(key) {
+                return Err("la chiave non sembra valida: controlla di averla copiata intera".into());
+            }
+            self.keys.set(p, key)?;
+        }
+        self.has_key.lock().unwrap_or_else(|e| e.into_inner()).insert(p, self.keys.get(p).is_some());
+        Ok(self.status())
+    }
+
+    /// The fallback's local model and its role's name ("Light").
+    pub fn fallback_model(&self) -> String {
+        self.config().fallback_model
+    }
+
+    fn finish(&self, e: Ended) {
+        let cost = e.price.cost(e.input_tokens, e.output_tokens);
+        if e.outcome != "failed_before_answer" {
+            self.usage.add(cost, e.input_tokens, e.output_tokens);
+        }
+        self.egress.append(&egress::Record {
+            provider: e.provider.id().into(),
+            model: e.price.id.clone(),
+            bytes_out: e.bytes_out,
+            bytes_in: e.bytes_in,
+            input_tokens: e.input_tokens,
+            output_tokens: e.output_tokens,
+            cost_usd: cost,
+            request_id: e.request_id.clone(),
+            outcome: e.outcome.into(),
+            elapsed_ms: e.started.elapsed().as_millis() as u64,
+        });
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(json!({
+            "provider": e.provider.label(), "model": e.price.label, "outcome": e.outcome, "cost_usd": cost,
+            "t": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+        }));
+    }
+
+    /// Answers `body` (Ollama's chat or generate) with cloud model `name`, or says why it may not
+    /// or could not: `Err` is the reason the person reads, and the facade then answers locally.
+    /// Once the provider has begun to answer, failures end the answer with a note instead.
+    pub fn start(self: &Arc<Self>, name: &str, body: &Value, mode: Mode) -> Result<Response, String> {
+        let (provider, model_id) = parse_name(name).ok_or("nome di modello cloud non valido")?;
+        let cfg = self.config();
+        if !cfg.enabled {
+            return Err("i modelli cloud sono spenti nelle Impostazioni".into());
+        }
+        let pc = cfg.provider(provider);
+        if !pc.enabled {
+            return Err(format!("{} è spento nelle Impostazioni", provider.label()));
+        }
+        let price = pc.model(&model_id).filter(|m| m.priced()).cloned().ok_or_else(|| format!("{model_id} non ha un prezzo nelle Impostazioni"))?;
+        let key = self.keys.get(provider).ok_or_else(|| format!("manca la chiave di {}", provider.label()))?;
+        self.usage.admit(cfg.daily_budget_usd)?;
+        let payload = match provider {
+            Provider::Anthropic => anthropic::request(body, &model_id),
+            Provider::OpenAI => openai::request(body, &model_id),
+        }
+        .map_err(|e| format!("richiesta non convertibile ({e})"))?;
+        let bytes = payload.to_string().into_bytes();
+        let base = pc.base_url.trim_end_matches('/');
+        let mut headers = vec![("Content-Type".to_string(), "application/json".to_string()), ("Accept".to_string(), "text/event-stream".to_string()),
+                               ("User-Agent".to_string(), format!("Earendel/{}", env!("CARGO_PKG_VERSION")))];
+        let url = match provider {
+            Provider::Anthropic => {
+                headers.push(("x-api-key".into(), key));
+                headers.push(("anthropic-version".into(), anthropic::VERSION.into()));
+                format!("{base}/v1/messages")
+            }
+            Provider::OpenAI => {
+                headers.push(("Authorization".into(), format!("Bearer {key}")));
+                format!("{base}/v1/chat/completions")
+            }
+        };
+        let request = net::Request { url, method: Some("POST".into()), data: Some(bytes.clone()), headers, timeout: Some(READ_TIMEOUT) };
+        let started = Instant::now();
+        self.active.fetch_add(1, Ordering::SeqCst);
+        let out_guard = Out(self.clone());
+        let mut ended = Ended { provider, price: price.clone(), bytes_out: bytes.len() as u64, bytes_in: 0, input_tokens: 0, output_tokens: 0,
+                                request_id: String::new(), outcome: "failed_before_answer", started };
+        let mut up = match net::urlopen(&request) {
+            Ok(r) => r,
+            Err(e) => {
+                let why = failure(&e, provider);
+                ended.request_id = request_id_of_error(&e);
+                drop(request);
+                self.finish(ended);
+                drop(out_guard);
+                return Err(why);
+            }
+        };
+        drop(request);
+        ended.request_id = up.header("request-id").or_else(|| up.header("x-request-id")).unwrap_or("").to_string();
+        let notice = body["format"].is_null().then(|| format!("_Risposta da {} ({}): la conversazione è uscita dal Mac._\n\n", price.label, provider.label()));
+        let streaming = body["stream"].as_bool().unwrap_or(true);
+        let cloud = self.clone();
+        let model_name = name.to_string();
+        let mut run = move |send: &mut dyn FnMut(Value) -> std::io::Result<()>, ended: &mut Ended| -> std::io::Result<Stream> {
+            let mut s = Stream::new(&model_name, mode);
+            let mut events = anthropic::Events::default();
+            loop {
+                let line = match up.readline() {
+                    Ok(l) => l,
+                    Err(_) => {
+                        ended.outcome = "interrupted";
+                        send(note_frame(&model_name, mode, &format!("\n\n_La risposta di {} si è interrotta._", provider.label())))?;
+                        break;
+                    }
+                };
+                if line.is_empty() {
+                    if provider == Provider::Anthropic && !events.finished() {
+                        ended.outcome = "interrupted";
+                        send(note_frame(&model_name, mode, &format!("\n\n_La risposta di {} si è interrotta._", provider.label())))?;
+                    }
+                    break;
+                }
+                ended.bytes_in += line.len() as u64;
+                let text = String::from_utf8_lossy(&line);
+                let Some(data) = text.trim_end().strip_prefix("data:").map(str::trim) else { continue };
+                if data == "[DONE]" {
+                    break;
+                }
+                let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+                let chunks = match provider {
+                    Provider::Anthropic => match events.push(&v) {
+                        Ok(c) => c,
+                        Err(msg) => {
+                            ended.outcome = "interrupted";
+                            send(note_frame(&model_name, mode, &format!("\n\n_{} ha interrotto la risposta: {}._", provider.label(), short(&msg))))?;
+                            break;
+                        }
+                    },
+                    Provider::OpenAI => {
+                        if let Some(err) = v.get("error") {
+                            ended.outcome = "interrupted";
+                            let msg = err["message"].as_str().unwrap_or("errore");
+                            send(note_frame(&model_name, mode, &format!("\n\n_{} ha interrotto la risposta: {}._", provider.label(), short(msg))))?;
+                            break;
+                        }
+                        if let Some(u) = v.get("usage").filter(|u| u.is_object()) {
+                            ended.input_tokens = u["prompt_tokens"].as_u64().unwrap_or(ended.input_tokens);
+                            ended.output_tokens = u["completion_tokens"].as_u64().unwrap_or(ended.output_tokens);
+                        }
+                        vec![v]
+                    }
+                };
+                for c in chunks {
+                    for f in s.push(&c) {
+                        send(f)?;
+                    }
+                }
+            }
+            if provider == Provider::Anthropic {
+                ended.input_tokens = events.input_tokens;
+                ended.output_tokens = events.output_tokens;
+                if ended.outcome == "failed_before_answer" {
+                    ended.outcome = if events.refused { "refused_by_provider" } else { "ok" };
+                }
+            } else if ended.outcome == "failed_before_answer" {
+                ended.outcome = "ok";
+            }
+            Ok(s)
+        };
+        if !streaming {
+            let mut text = notice.clone().unwrap_or_default();
+            let mut calls: Option<Value> = None;
+            let mut s = run(&mut |f: Value| -> std::io::Result<()> {
+                if let Some(t) = f["message"]["content"].as_str().or_else(|| f["response"].as_str()) {
+                    text.push_str(t);
+                }
+                if let Some(c) = f["message"].get("tool_calls") {
+                    calls = Some(c.clone());
+                }
+                Ok(())
+            }, &mut ended)
+            .map_err(|e| e.to_string())?;
+            cloud.finish(ended);
+            drop(out_guard);
+            let mut answer = s.response();
+            match mode {
+                Mode::Chat => {
+                    answer["message"]["content"] = json!(text);
+                    if let Some(c) = calls {
+                        answer["message"]["tool_calls"] = c;
+                    }
+                }
+                Mode::Generate => answer["response"] = json!(text),
+            }
+            return Ok(Response::json(200, &answer));
+        }
+        let name = name.to_string();
+        Ok(Response::stream(
+            "application/x-ndjson",
+            Box::new(move |out| {
+                let _out = out_guard;
+                if let Some(n) = &notice {
+                    out.send(format!("{}\n", note_frame(&name, mode, n)).as_bytes())?;
+                }
+                let result = run(&mut |f: Value| out.send(format!("{f}\n").as_bytes()), &mut ended);
+                match result {
+                    Ok(mut s) => {
+                        let sent = out.send(format!("{}\n", s.finish()).as_bytes());
+                        cloud.finish(ended);
+                        sent
+                    }
+                    Err(e) => {
+                        // The caller went away: what was spent still counts.
+                        ended.outcome = "interrupted";
+                        cloud.finish(ended);
+                        Err(e)
+                    }
+                }
+            }),
+        ))
+    }
+}
+
+/// One frame of text written by Earendel inside a cloud answer.
+fn note_frame(name: &str, mode: Mode, text: &str) -> Value {
+    let mut f = json!({"model": name, "created_at": translate::now_rfc3339(), "done": false});
+    match mode {
+        Mode::Chat => f["message"] = json!({"role": "assistant", "content": text}),
+        Mode::Generate => f["response"] = json!(text),
+    }
+    f
+}
+
+fn short(s: &str) -> String {
+    let t: String = s.chars().take(160).collect();
+    t.trim_end_matches('.').to_string()
+}
+
+fn request_id_of_error(e: &earendel_host::resident_model::io::PyExc) -> String {
+    net::error_header(e, "request-id").or_else(|| net::error_header(e, "x-request-id")).unwrap_or("").to_string()
+}
+
+/// Why a call failed before any answer, in the person's words.
+fn failure(e: &earendel_host::resident_model::io::PyExc, p: Provider) -> String {
+    let label = p.label();
+    let Some((_, code, _, body)) = &e.http else { return format!("{label} non ha risposto") };
+    let message = serde_json::from_slice::<Value>(body).ok().and_then(|v| v["error"]["message"].as_str().map(short)).unwrap_or_default();
+    match *code {
+        401 | 403 => format!("la chiave di {label} non è valida o non ha i permessi"),
+        429 => match net::error_header(e, "retry-after") {
+            Some(s) => format!("troppe richieste: {label} chiede di riprovare tra {} secondi", s.trim()),
+            None => format!("troppe richieste: {label} chiede di riprovare più tardi"),
+        },
+        402 => format!("il credito presso {label} è esaurito"),
+        500..=599 => format!("{label} non è disponibile in questo momento ({code})"),
+        _ if message.is_empty() => format!("{label} ha rifiutato la richiesta ({code})"),
+        _ => format!("{label} ha rifiutato la richiesta ({code}): {message}"),
+    }
+}

@@ -23,3 +23,6 @@ earendel-host = { path = "../host" }
 serde_json.workspace = true
 sha2.workspace = true
 libc.workspace = true
+# The cloud gate's keys: the login Keychain through SecItem (MIT OR Apache-2.0; the same 3.7.0
+# the workspace already locks through rustls-platform-verifier).
+security-framework = "=3.7.0"

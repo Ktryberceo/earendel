@@ -43,6 +43,19 @@ pub fn prepare_completion(host: &Host, raw: &[u8]) -> Res<Vec<u8>> {
     dumps_utf8(&body)
 }
 
+/// The chat's cloud choice applied to `raw` (`cloud-chats.json`): (request, names a cloud model).
+fn cloud_choice(raw: Vec<u8>) -> Res<(Vec<u8>, bool)> {
+    let Ok(mut body) = loads_utf8(&raw) else { return Ok((raw, false)) };
+    if !is_dict(&body) {
+        return Ok((raw, false));
+    }
+    let choices = crate::cloud_gate::load_choices(&crate::cloud_gate::support_dir());
+    if choices.is_empty() || !crate::cloud_gate::choose_model(&mut body, &choices) {
+        return Ok((raw, false));
+    }
+    Ok((dumps_utf8(&body)?, true))
+}
+
 /// Resolve elliptical requests from the saved branch used by the native client.
 pub async fn file_context(host: &Host, raw: Vec<u8>, headers: &Headers) -> Res<Vec<u8>> {
     let (_message_id, chat_id, body) = ids_of(&raw);
@@ -615,7 +628,10 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
     }
     let raw = if skill { raw } else { file_context(host, raw, headers).await? };
     let raw = prepare_completion(host, &raw)?;
-    if !trace.validation_run() && !skill {
+    // The person chose a cloud model for this chat: the request names it, and the engine's cloud
+    // gate answers (or falls back to the local model and says why). Projects and skills never.
+    let (raw, cloud_turn) = if skill { (raw, false) } else { cloud_choice(raw)? };
+    if !trace.validation_run() && !skill && !cloud_turn {
         pin_chat_model(host, &raw);
     }
     let (message_id, chat_id, body) = ids_of(&raw);

@@ -114,6 +114,8 @@ private func installMenus() {
                     action: #selector(ChatWindow.exportRuntimeDiagnostics(_:)), keyEquivalent: "")
     appMenu.items.last?.target = ChatWindow.current
     appMenu.addItem(withTitle: "Verifica Earendel…", action: #selector(ChatWindow.verifyEarendel(_:)), keyEquivalent: "").target = ChatWindow.current
+    appMenu.addItem(withTitle: italian ? "Modelli cloud…" : "Cloud models…",
+                    action: #selector(ChatWindow.openCloudSettings(_:)), keyEquivalent: "").target = ChatWindow.current
     appMenu.addItem(withTitle: italian ? "Progetti locali…" : "Local projects…",
                    action: #selector(ChatWindow.openProjects(_:)), keyEquivalent: "").target = ChatWindow.current
     let engineItem = NSMenuItem(title: italian ? "Usa il motore di sviluppo precedente" : "Use the previous development engine",
@@ -262,6 +264,9 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var statusPending = false
     private var urlObservation: NSKeyValueObservation?
     private var shownChat: String?
+    /// A cloud choice made on the new chat (no id yet) and the chats that existed then: the first
+    /// chat that appears and was not among them is that new chat, and the choice moves to it.
+    private var pendingCloud: (model: String, known: Set<String>)?
     private var statusPopover: NSPopover?
     /// The last downloads seen, to notify once when a model becomes usable (EAR-132).
     private var lastDownloads: DownloadsStatus?
@@ -1280,6 +1285,7 @@ extension ChatWindow: NSMenuItemValidation {
         statusBar.onDetails = { [weak self] in self?.showStatusDetails() }
         statusBar.onDownloads = { [weak self] in self?.showDownloads() }
         statusBar.onPauseDownloads = { [weak self] pause in self?.pauseDownloads(pause) }
+        statusBar.onChooseCloud = { [weak self] name in self?.chooseCloud(name) }
         urlObservation = view.observe(\.url, options: [.initial, .new]) { [weak self] view, _ in
             DispatchQueue.main.async { self?.chatChanged(view.url) }
         }
@@ -1318,9 +1324,41 @@ extension ChatWindow: NSMenuItemValidation {
         let chat = url.flatMap { chatID(fromPath: $0.path) }
         guard chat != shownChat else { return }
         shownChat = chat
+        if let chat, let pending = pendingCloud {
+            pendingCloud = nil
+            if pending.known.contains(chat) {
+                // The person went to an existing chat: the new chat's choice is dropped.
+                client.send("POST", "/earendel/cloud/chat", body: ["chat_id": CloudState.newChat, "model": NSNull()]) { [weak self] _, _ in self?.refreshStatus() }
+            } else {
+                client.send("POST", "/earendel/cloud/chat", body: ["chat_id": chat, "model": pending.model, "from_new": true]) { [weak self] _, _ in self?.refreshStatus() }
+            }
+        }
         sidebar.select(chat)
         markSeen()
         statusBar.update(status: statusBar.status, mode: prefs.mode, chat: chat, project: projectOfShownChat())
+    }
+
+    /// The status bar's choice for the shown chat (nil: on the Mac).
+    private func chooseCloud(_ name: String?) {
+        let chat = shownChat ?? CloudState.newChat
+        if shownChat == nil {
+            pendingCloud = name.map { ($0, Set(sidebar.rows.map(\.chatID))) }
+        }
+        client.send("POST", "/earendel/cloud/chat", body: ["chat_id": chat, "model": name ?? NSNull()]) { [weak self] code, _ in
+            if code != 200 { self?.showCloudError(code) }
+            self?.refreshStatus()
+        }
+    }
+
+    private func showCloudError(_ code: Int) {
+        let alert = NSAlert()
+        alert.messageText = "Scelta del modello non salvata"
+        alert.informativeText = "Il motore non ha accettato la scelta (\(code)). La chat resta sul Mac."
+        alert.runModal()
+    }
+
+    @objc func openCloudSettings(_ sender: Any?) {
+        CloudSettingsWindow.show(client: client)
     }
 
     private func markSeen() {

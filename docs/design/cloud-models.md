@@ -326,3 +326,47 @@ the privacy rules above.**
 11. L3 in the real app, with the founder's key (authorized): the five unseen requests from
     AGENTS.md §4, each showing the notice; the egress records match the provider's usage page;
     and Arc Bench results go under `engine: cloud`.
+
+## 7. Implementation (branch `ai/cloud-models`, 2026-10-30)
+
+Built following option C. Code and tests are written; **not yet compiled or run** (the Mac was
+reserved for another project). The first `cargo test` and the app run are the checks still due.
+
+| Piece | Where |
+|---|---|
+| Cloud gate: config (off by default), Keychain keys, Anthropic Messages and OpenAI adapters, daily budget, egress record, status | `host/crates/engine/src/cloud/` |
+| Gate in the model port: cloud names in `/api/tags` and `/api/show`; `/api/chat` and `/api/generate` through the gate, local fallback with the reason; `GET /earendel/cloud`, admin-only `POST /earendel/cloud/config` and `/earendel/cloud/key` | `host/crates/engine/src/facade.rs` |
+| Per-chat choice (`cloud-chats.json`), settings proxy with the engine's admin token, status bar state | `host/crates/host/src/cloud_gate.rs`, `task_loop/{handle,completion,workspace,services}.rs` |
+| Settings window (Modelli cloud…), status-bar chip with the per-chat menu and "Dati in uscita dal Mac" | `packaging/CloudModels.swift`, `packaging/CloudSettingsWindow.swift`, `packaging/WorkspaceViews.swift`, `packaging/EarendelWindow.swift` |
+| Tests with fake providers | `host/crates/engine/tests/cloud.rs`, unit tests in the cloud modules and `cloud_gate.rs`, `tests/test_cloud_swift.py` + `packaging/CloudCheck.swift` |
+
+Choices made while building, with reasons:
+
+- **The engine owns the Keychain items.** It is the process that calls the providers, so the
+  login keychain's access list names one program and no other binary ever reads a key. The app
+  hands a key to the host once (signed-in request), the host passes it to the engine with the
+  engine's admin token (`engine-admin-key`, 0600), and the engine stores it. The key is never
+  written to a file, a log, the egress record or a reply.
+- **Budget in dollars.** The providers bill in dollars; converting would add an exchange rate
+  that is not verified. The app shows "Oggi 0,12 $ di 2,00 $".
+- **The budget's estimate is today's largest call.** A call's cost is known only at its end, so a
+  call is refused when what is spent plus the largest call so far would pass the budget.
+- **Choice per chat, local unless chosen.** The status bar's chip opens a menu: "Sul Mac" or each
+  usable cloud model. The host rewrites only plain chat turns. Developer jobs, skills and
+  commands are dispatched before that and stay local until per-project consent (§5 rule 3) exists.
+- **Every cloud answer starts with a line saying it left the Mac**, every fallback with the reason
+  and "niente esce dal Mac"; JSON answers carry no line (they must parse).
+- **Prices shipped for Anthropic only** (from Anthropic's model table, cached 2026-10-06). OpenAI
+  ships with no model; the person adds each model with its two prices, and a model without prices
+  is never called.
+
+Open points to check at the first run:
+
+1. `cargo build --locked`: `security-framework =3.7.0` was added to the engine with a hand-edited
+   `Cargo.lock` line (the crate was already locked through rustls-platform-verifier).
+2. Open WebUI 0.11.4 must accept the rewritten `model` (`cloud/...`) for a chat whose saved model is
+   local: the engine lists the cloud names in `/api/tags`, but the chat's model menu is pinned by
+   `pin_chat_models`. **Non verificato.**
+3. Whether a second signed build of `earendel-engine` reads the Keychain item without a prompt
+   (§4). **Non verificato.**
+

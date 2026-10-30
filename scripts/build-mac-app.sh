@@ -86,6 +86,8 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/VerificationWindow.swift \
   packaging/DeveloperWindow.swift \
   packaging/Workspace.swift \
+  packaging/CloudModels.swift \
+  packaging/CloudSettingsWindow.swift \
   packaging/Downloads.swift \
   packaging/SidebarControls.swift \
   packaging/CapabilitiesPage.swift \

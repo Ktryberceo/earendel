@@ -1,0 +1,94 @@
+//! Where provider API keys live: the macOS Keychain, nowhere else (design
+//! docs/design/cloud-models.md §4). The engine process is the only one that writes and reads the
+//! items, so the login keychain's access list names one program; the app hands a key to it once,
+//! through the host, when the person types it in Settings.
+//!
+//! Generic-password items, service [`SERVICE`], one account per provider. Never written to a
+//! file, a log or the egress record; [`MemoryKeys`] stands in for tests.
+
+use super::Provider;
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+pub const SERVICE: &str = "it.formray.earendel.cloud";
+
+pub trait KeyStore: Send + Sync {
+    fn get(&self, p: Provider) -> Option<String>;
+    fn set(&self, p: Provider, key: &str) -> Result<(), String>;
+    fn delete(&self, p: Provider) -> Result<(), String>;
+}
+
+/// A key as providers issue them: printable ASCII, no spaces, 20 to 300 characters.
+pub fn key_ok(key: &str) -> bool {
+    (20..=300).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_graphic())
+}
+
+/// Tests only: keys in memory.
+#[derive(Default)]
+pub struct MemoryKeys(Mutex<HashMap<&'static str, String>>);
+
+impl KeyStore for MemoryKeys {
+    fn get(&self, p: Provider) -> Option<String> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).get(p.id()).cloned()
+    }
+
+    fn set(&self, p: Provider, key: &str) -> Result<(), String> {
+        if !key_ok(key) {
+            return Err("chiave non valida".into());
+        }
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(p.id(), key.to_string());
+        Ok(())
+    }
+
+    fn delete(&self, p: Provider) -> Result<(), String> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(p.id());
+        Ok(())
+    }
+}
+
+/// The login keychain through Security.framework's SecItem API (`security-framework`, MIT OR
+/// Apache-2.0, already pinned by the workspace through rustls-platform-verifier).
+pub struct Keychain {
+    service: String,
+}
+
+impl Keychain {
+    pub fn new() -> Keychain {
+        Keychain::with_service(SERVICE)
+    }
+
+    pub fn with_service(service: &str) -> Keychain {
+        Keychain { service: service.to_string() }
+    }
+}
+
+impl Default for Keychain {
+    fn default() -> Keychain {
+        Keychain::new()
+    }
+}
+
+impl KeyStore for Keychain {
+    fn get(&self, p: Provider) -> Option<String> {
+        let bytes = security_framework::passwords::get_generic_password(&self.service, p.id()).ok()?;
+        String::from_utf8(bytes).ok().filter(|k| key_ok(k))
+    }
+
+    fn set(&self, p: Provider, key: &str) -> Result<(), String> {
+        if !key_ok(key) {
+            return Err("chiave non valida".into());
+        }
+        // The error says which call failed, never the key.
+        security_framework::passwords::set_generic_password(&self.service, p.id(), key.as_bytes())
+            .map_err(|e| format!("Portachiavi: salvataggio non riuscito ({})", e.code()))
+    }
+
+    fn delete(&self, p: Provider) -> Result<(), String> {
+        match security_framework::passwords::delete_generic_password(&self.service, p.id()) {
+            Ok(()) => Ok(()),
+            // errSecItemNotFound: there was nothing to remove.
+            Err(e) if e.code() == -25300 => Ok(()),
+            Err(e) => Err(format!("Portachiavi: rimozione non riuscita ({})", e.code())),
+        }
+    }
+}

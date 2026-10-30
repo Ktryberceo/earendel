@@ -3,6 +3,15 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-10-30 — Modelli cloud, spenti finché non li accendi (Claude, sessione laterale, ai/cloud-models)
+
+- Il gate cloud è nel motore dei modelli (porta 11434). I nomi `cloud/anthropic/…` e `cloud/openai/…` sono modelli come gli altri; le chiavi stanno nel Portachiavi; c'è un budget giornaliero in dollari.
+- Ogni risposta cloud dice che è uscita dal Mac. Se il cloud è spento, senza chiave, oltre il budget o in errore, risponde Arc sul Mac e dice perché.
+- Il registro `cloud-egress.jsonl` tiene byte, token, costo e id, mai il contenuto. I progetti restano sempre locali.
+- Le Impostazioni hanno la voce «Modelli cloud…». La barra di stato ha un chip per chat («Sul Mac» o il modello cloud) e mostra «Dati in uscita dal Mac».
+- Test scritti con fornitori finti: 12 di integrazione, più unitari e logica Swift. Non ancora compilati né eseguiti: il Mac era occupato.
+- Prossimo, al via: `cargo test -p earendel-engine -p earendel-host`, poi verificare che Open WebUI accetti il modello `cloud/…` e infine la prova nell'app con la chiave di Giuseppe.
+
 ## 2026-10-30 — CSV senza errori nudi, budget di ragionamento in chat (Claude, sessione laterale, ai/fix-chat-live3)
 
 - CSV: gli `inputs` che copiano l'allegato non bloccano più la lettura in chat; un comando che fallisce riprova su una copia semplice della tabella, poi risponde il modello dal testo del file.
