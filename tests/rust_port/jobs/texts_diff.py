@@ -35,6 +35,21 @@ def main():
         'OUTPUT_CHANGED_NOTE', 'REAL_INPUT_NOTE', 'VARIANTS_NOTE', 'RUST_BUILD_NOTE', 'PREVIOUS_NOTE', 'TOOLS', 'NO_SHELL_TOOLS', 'ACTOR_TURN_LIMIT_S',
         'TOOL_CONTEXT_BYTES', 'ACTOR_NUM_CTX', 'MODEL_NUM_CTX', 'SUMMARY_MAX_CHARS')})
     expected['TOOL_ARGUMENTS'] = {k: [list(r), list(o)] for k, (r, o) in tools.TOOL_ARGUMENTS.items()}
+    # Rust-only extensions (the Python host is frozen, AGENTS.md §8), pinned byte for byte here:
+    # read_file reads attached documents by page (M1.27, 2026-10-29); check_web drives a web job's
+    # page in the host's browser (M1.29 web-verify, 2026-10-29; offered only to web jobs).
+    expected['TOOL_ARGUMENTS']['read_file'] = [['path'], ['page']]
+    arguments = list(expected['TOOL_ARGUMENTS'].items())
+    at = [name for name, _ in arguments].index('observe_app') + 1
+    expected['TOOL_ARGUMENTS'] = dict(arguments[:at] + [('check_web', [[], ['steps', 'path']])] + arguments[at:])
+    for table in ('TOOLS', 'NO_SHELL_TOOLS'):
+        expected[table] = json.loads(json.dumps(expected[table]))
+        read_file = next(t for t in expected[table] if t['function']['name'] == 'read_file')['function']
+        read_file['description'] = ('Return the current content of one project file, or of a file the person attached '
+                                    'in build/in/: PDF, Word, Excel, PowerPoint and notebooks come back as text, by page.')
+        read_file['parameters']['properties']['page'] = {
+            'type': 'string',
+            'description': 'Attached documents only: the page to start from (default 1). A reply with next_page has more.'}
     # delegate (developer_subagent): off by default, its limits, kinds and texts pinned as well.
     import developer_subagent as subagent
     expected['SUBAGENT'] = {name: getattr(subagent, name) for name in (

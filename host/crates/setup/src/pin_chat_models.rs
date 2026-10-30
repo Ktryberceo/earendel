@@ -1046,6 +1046,7 @@ mod tests {
             docker: &docker,
             messages: RefCell::new(vec![]),
             echo: false,
+            chat_db: None,
         };
         pins.ensure_titles("t").unwrap();
         let requests = server.requests();

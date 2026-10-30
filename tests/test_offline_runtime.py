@@ -13,7 +13,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 WINDOW = (ROOT / 'packaging/EarendelWindow.swift').read_text()
-SOURCES = ['ChatPolicy.swift', 'SetupView.swift', 'VerificationWindow.swift', 'DeveloperWindow.swift', 'EarendelWindow.swift']
+# The files the build compiles into the app's binary (scripts/build-mac-app.sh, its swiftc call).
+_SWIFTC = re.search(r'^swiftc .*?-framework', (ROOT / 'scripts/build-mac-app.sh').read_text(), re.M | re.S).group(0)
+SOURCES = re.findall(r'packaging/(\w+\.swift)', _SWIFTC)
 
 
 def function(name):
