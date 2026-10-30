@@ -317,12 +317,12 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(options['model_sampling'], True)
             self.assertGreaterEqual(options['num_ctx'], 65536)
 
-    async def test_heavy_uses_its_measured_context_and_the_others_keep_the_default(self):
-        # 2026-10-29: Heavy runs at 262144 on this Mac (KV cache on the GPU, no swap growth); Light and
-        # Medium keep ACTOR_NUM_CTX until measured. The view grows with the model's context.
+    async def test_every_model_uses_its_measured_context(self):
+        # 2026-10-29: every model works at 262144 (Heavy measured on this Mac; Light and Medium by the
+        # founder's decision, "256k è il minimo per ogni servizio"). The view grows with the model's context.
         big = 'x' * (tools.TOOL_CONTEXT_BYTES // 10)
         writes = [turn(call('write_file', path=f'f{i}.rs', content=big)) for i in range(16)] + [turn()] * 3
-        for model, context in (('qwen3.6:35b-coding', 262144), ('qwen3.8:27b', tools.ACTOR_NUM_CTX)):
+        for model, context in (('qwen3.6:35b-coding', 262144), ('qwen3.8:27b', 262144)):
             with self.subTest(model=model):
                 job, result, workspace, chat, _ = await self.run_job(list(writes), model=model)
                 self.assertEqual({options['num_ctx'] for options in chat.options}, {context})
@@ -343,7 +343,7 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tools.turn_limit_for(None, 4 * base), tools.ACTOR_TURN_LIMIT_S + 984)
         self.assertEqual(tools.view_bytes_for('qwen3.6:35b-coding'),
                          tools.TOOL_CONTEXT_BYTES * tools.num_ctx_for('qwen3.6:35b-coding') // tools.ACTOR_NUM_CTX)
-        self.assertEqual(tools.view_bytes_for('qwen3.5:9b'), tools.TOOL_CONTEXT_BYTES)
+        self.assertEqual(tools.view_bytes_for('qwen3.5:9b'), tools.view_bytes_for('qwen3.6:35b-coding'))
 
     async def test_repeated_call_on_unchanged_source_is_not_run(self):
         # Regression (2026-10-20): runs repeated one rust_test or one failing edit for 70 turns.

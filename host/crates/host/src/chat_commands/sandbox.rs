@@ -146,7 +146,10 @@ pub fn delivered_sources(root: &Path) -> Vec<String> {
         for entry in entries {
             let name = entry.file_name();
             let text = name.to_string_lossy();
-            if text.starts_with('.') || ["build", "target", "node_modules"].contains(&text.as_ref()) || found.len() >= DELIVERED_MAX_FILES {
+            // Compiled caches are not sources (owui-native live test 2026-10-30: the router was told
+            // the program is `progetto/__pycache__/leggi_dati.cpython-315.pyc`).
+            let cache = text == "__pycache__" || text.ends_with(".pyc");
+            if text.starts_with('.') || cache || ["build", "target", "node_modules"].contains(&text.as_ref()) || found.len() >= DELIVERED_MAX_FILES {
                 continue;
             }
             let Ok(kind) = entry.file_type() else { continue };

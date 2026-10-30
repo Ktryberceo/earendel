@@ -60,11 +60,11 @@ fn chat_agent_prompt_and_tools_are_pinned() {
     let dumps = |v: &Value| sha(&pycompat::json::dumps(v));
     assert_eq!(dumps(&start_project_tool()), "65760162c7342f2569d28c122cfafffa02596a17dfd3fa3c9179240b364f1327");
     assert_eq!(dumps(&create_file_tool()), "3d2c681337dc7399e8e8a4b6af300f4ad5f986f10ac17dccd4d136a14b541dc8");
-    assert_eq!(dumps(&run_command_tool()), "f6b34428c837fda7120e45bb642b07f58dfe99e483d40b6a1da9c1c3c3e3f219");
+    assert_eq!(dumps(&run_command_tool()), "d049136faa43868211f23d69bfd930fa9691bd9eccf7886ce4970475746d51af");
     assert_eq!(dumps(&reply_tool()), "960e92a247784c01f104a3b3c4aa1e812d2591be0de36fd730d15d271ade1574");
     assert_eq!(OUTPUT_TOKENS, 600);
     let body = payload(&json!([{"role": "user", "content": "ciao è"}]), &json!("qwen3.5:9b"), false, &json!(true)).unwrap();
-    assert_eq!(dumps(&body), "26d77ffdb3fcc81e05254c8262187a784d031a1e12ce1cf85986c8b8d94b27ec");
+    assert_eq!(dumps(&body), "c12c372b39e4836a41bdad54b5e2b55e15e635a40d4b717f2eca37d8d546b0ad");
     assert_eq!(body["options"]["num_predict"], json!(600));
 }
 
@@ -256,4 +256,39 @@ fn chat_agent_a_refused_command_continues_the_project_or_answers() {
     let mut plain = command("ls in/");
     rescue_refused_command(&mut plain, &json!({"messages": [{"role": "user", "content": "che file ho?"}]}), "che file ho?", &Routes::new());
     assert_eq!(plain["route"], json!("chat"), "no project: answered in the chat");
+}
+
+/// owui-native live test 2026-10-30, row 43: data the person wrote, as files for the command.
+#[test]
+fn chat_agent_command_inputs_are_small_plain_files() {
+    let call = json!({"function": {"name": "run_command", "arguments": {"command": "python3 progetto/main.py in/voti.txt",
+        "inputs": [{"name": "voti.txt", "text": "5\n6\n10\n7\n"}, {"name": "../x", "text": "no"}, {"name": "big.txt", "text": "x".repeat(70000)}, "no"]}}});
+    let action = action_from_call(&call).unwrap().unwrap();
+    assert_eq!(action["inputs"], json!([{"name": "voti.txt", "text": "5\n6\n10\n7\n"}]));
+    let plain = action_from_call(&json!({"function": {"name": "run_command", "arguments": {"command": "ls"}}})).unwrap().unwrap();
+    assert!(plain.get("inputs").is_none());
+}
+
+/// Rows 33 and 42 (rc1, and live on 2026-10-30): a ';' CSV with decimal commas.
+#[test]
+fn chat_agent_a_small_text_file_is_read_in_the_chat_whole() {
+    let csv = "data;km;minuti\n03/11/2026;4,2;52\n05/11/2026;6,8;81\n";
+    let mut body = json!({"files": [{"type": "file", "id": "f1", "name": "passeggiate.csv"}],
+                          "messages": [{"role": "user", "content": "quanti km in tutto?"}],
+                          TEXT_KEY: {"f1": {"name": "passeggiate.csv", "text": csv}}});
+    let mut action: Map<String, Value> = json!({"route": "command", "command": "python3 -c \"import csv; print(1)\""}).as_object().unwrap().clone();
+    read_small_text_in_chat(&mut action, &body);
+    assert_eq!((action["route"].clone(), action["rescued"].clone()), (json!("chat"), json!("small_text")));
+    let mut writes: Map<String, Value> = json!({"route": "command", "command": "python3 x.py in/passeggiate.csv out/a.csv"}).as_object().unwrap().clone();
+    read_small_text_in_chat(&mut writes, &body);
+    assert_eq!(writes["route"], json!("command"), "a command that makes a file stays");
+    body[ROUTE_KEY] = json!({"route": "chat"});
+    with_exact_texts(&mut body);
+    let content = body["messages"][0]["content"].as_str().unwrap();
+    assert!(content.contains("03/11/2026;4,2;52") && content.contains("Testo esatto di passeggiate.csv"), "{content}");
+    let mut big = body.clone();
+    big[TEXT_KEY]["f1"]["text"] = json!("1;2\n".repeat(2000));
+    let mut action: Map<String, Value> = json!({"route": "command", "command": "python3 -c 1"}).as_object().unwrap().clone();
+    read_small_text_in_chat(&mut action, &big);
+    assert_eq!(action["route"], json!("command"), "larger files keep the exact command");
 }

@@ -19,6 +19,12 @@
   changed; the file-reading helper is delivered only when the program uses it, and numbers with a
   decimal comma are read with it.
 - The Scarica button next to an attachment keeps its own size.
+- Every model (Light, Medium, Heavy) works with a 256K context, in the chat and in projects.
+- "What does it print with these numbers?" runs the delivered program on the numbers you wrote.
+- A small CSV or text file is read exactly as it is: decimal commas are no longer lost.
+- A chat answer stops after a few tool calls instead of looping.
+- Checks run a program with a missing file (it must say so clearly, not crash) and run a program
+  that renames or rewrites files twice (the second run must change nothing).
 
 ### Arc Heavy reads up to 256K tokens
 

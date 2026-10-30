@@ -290,3 +290,28 @@ RAW_SUM = {'kind': 'cli', 'command': ['python3', 'main.py'], 'output': '', 'chec
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ProbeTests(unittest.TestCase):
+    """rc1 trial rows 35 and 37, the pure rules both hosts share (the probes run in the Rust host)."""
+
+    def test_folder_files_and_probe_rules(self):
+        contract = checker.validate_contract({'kind': 'cli', 'command': ['python3', 'main.py'], 'output': '', 'checks': [
+            {'given': {'args': ['foto'], 'stdin': '', 'files': [{'name': 'foto/mare.jpg', 'text': 'x'}], 'keys': ''},
+             'sees': 'la foto rinominata', 'shows': []}]})
+        self.assertEqual(contract['checks'][0]['given']['files'][0]['name'], 'foto/mare.jpg')
+        self.assertIsNone(checker.validate_contract({'kind': 'cli', 'command': ['x'], 'output': '', 'checks': [
+            {'given': {'args': [], 'stdin': '', 'files': [{'name': 'a/b/c', 'text': 'x'}], 'keys': ''}, 'sees': 's', 'shows': []}]}))
+        check = {'origin': 'check', 'index': 0, 'given': contract['checks'][0]['given'], 'ran': True, 'timed_out': False,
+                 'observed': '2026-10-29_mare.jpg', 'key': 'k'}
+        missing = {'origin': 'probe', 'how': 'missing_file', 'index': 0, 'given': {}, 'ran': True, 'timed_out': False,
+                   'observed': '', 'text': 'Traceback (most recent call last):\n  File "main.py"', 'key': 'missing_file'}
+        twice = {'origin': 'probe', 'how': 'twice', 'index': 0, 'given': {}, 'ran': True, 'timed_out': False,
+                 'observed': 'foto/2026-10-29_2026-10-29_mare.jpg', 'changed_again': True,
+                 'names': 'foto/2026-10-29_2026-10-29_mare.jpg', 'key': 'twice'}
+        reasons = [r for r, _ in checker.sanity(contract, [check, missing, twice])]
+        self.assertEqual(reasons, ['traceback', 'not_repeatable'])
+        calm = dict(missing, text='Errore: la cartella non esiste.')
+        once = dict(twice, changed_again=False)
+        self.assertEqual(checker.sanity(contract, [check, calm, once]), [])
+        self.assertTrue({'traceback', 'not_repeatable'} <= set(checker.BLOCKING))

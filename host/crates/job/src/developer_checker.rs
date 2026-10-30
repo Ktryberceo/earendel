@@ -58,7 +58,7 @@ pub fn vision_schema() -> &'static Value {
 }
 
 /// The delivery's reasons, written by the host (Italian, like every chat text), in priority order.
-pub const REASONS: [(&str, &str); 11] = [
+pub const REASONS: [(&str, &str); 13] = [
     ("no_contract", "non ho potuto preparare le prove per usarlo come lo useresti tu, quindi nessuno l’ha visto funzionare"),
     ("not_runnable", "non c’è niente da eseguire che io possa provare come lo useresti"),
     ("not_executed", "non sono riuscito a eseguire il programma come lo useresti"),
@@ -67,11 +67,14 @@ pub const REASONS: [(&str, &str); 11] = [
     ("no_output", "in una delle prove il programma non ha mostrato niente"),
     ("input_ignored", "con dati diversi il programma ha dato esattamente lo stesso risultato, quindi sembra ignorare i dati che riceve"),
     ("not_coherent", "con un piccolo cambiamento ai dati il programma si è fermato o non ha mostrato niente"),
+    ("traceback", "con un file che non esiste il programma ha mostrato un errore interno invece di un messaggio chiaro"),
+    ("not_repeatable", "rilanciato sugli stessi file, il programma li ha cambiati una seconda volta"),
     ("missing_text", "in una delle prove il risultato non contiene quello che la richiesta fa aspettare"),
     ("not_matched", "in una delle prove il risultato non corrisponde a quello che la richiesta fa aspettare"),
     ("not_judged", "non ho potuto confrontare il risultato di ogni prova con quello che ti aspetti"),
 ];
-pub const BLOCKING: [&str; 6] = ["program_failed", "no_output", "input_ignored", "not_coherent", "missing_text", "not_matched"];
+pub const BLOCKING: [&str; 8] =
+    ["program_failed", "no_output", "input_ignored", "not_coherent", "traceback", "not_repeatable", "missing_text", "not_matched"];
 
 fn reason_text(code: &str) -> Option<&'static str> {
     REASONS.iter().find(|(k, _)| *k == code).map(|(_, v)| *v)
@@ -96,8 +99,16 @@ pub fn contract_messages(request: &str, runtime: &str, files: &[(String, String)
     ])
 }
 
+/// A file name, or one folder and a file in it (`foto/mare.jpg`: a program that works on a folder,
+/// rc1 trial row 37).
 fn safe_name(name: &str) -> bool {
-    pycompat::pyre!(r"[\w][\w.-]{0,79}").is_fullmatch(name)
+    pycompat::pyre!(r"[\w][\w.-]{0,79}(/[\w][\w.-]{0,79})?").is_fullmatch(name)
+}
+
+/// The output of an interpreter that stopped on an uncaught error (Python, Node).
+pub fn shows_traceback(output: &str) -> bool {
+    output.contains("Traceback (most recent call last)")
+        || pycompat::pyre!(r"(?m)^\s+at .+:\d+:\d+\)?$").is_search(output)
 }
 
 /// `validate_contract(value)`: the contract, cleaned, or Null when it cannot be checked.
@@ -316,6 +327,21 @@ fn sorted_squashed(v: &Value) -> Vec<String> {
 /// `sanity(contract, observations)`: universal checks, independent of the domain.
 pub fn sanity(contract: &Value, observations: &[Value]) -> Vec<(String, String)> {
     let mut found: Vec<(String, String)> = Vec::new();
+    // Probes (rc1 trial rows 35 and 37): a file that does not exist, and a second run on the files
+    // the first run changed. They are judged only on these two questions.
+    for row in observations.iter().filter(|r| ran(r) && get(r, "origin").as_str() == Some("probe")) {
+        match get(row, "how").as_str() {
+            Some("missing_file") if shows_traceback(&py::str_or_empty(get(row, "text"))) => {
+                found.push(("traceback".into(), "con un file che non esiste: errore interno del programma".into()));
+            }
+            Some("twice") if py::truthy(get(row, "changed_again")) => {
+                found.push(("not_repeatable".into(), format!("dopo il secondo avvio: {}", py::str_or_empty(get(row, "names")))));
+            }
+            _ => {}
+        }
+    }
+    let observations: Vec<Value> = observations.iter().filter(|r| get(r, "origin").as_str() != Some("probe")).cloned().collect();
+    let observations = observations.as_slice();
     for row in observations.iter().filter(|r| ran(r)) {
         let check = get(row, "origin").as_str() == Some("check");
         let what = if check { "una prova" } else { "un piccolo cambiamento ai dati" };
@@ -578,7 +604,7 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
                 }
             }
         }
-        let args: Vec<String> = args.iter().map(|a| if written.contains(a) { format!("{CHECK_DIR}/{a}") } else { a.clone() }).collect();
+        let args = in_check_dir(&args, &written);
         let output = py::str_or_empty(get(contract, "output"));
         if !output.is_empty() {
             let _ = workspace.remove_output(&format!("build/{}", output.rsplit('/').next().unwrap_or(&output)));
@@ -629,10 +655,94 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
         Ok(row)
     }
     .await;
-    for name in &written {
+    clean_check_dir(workspace, &written, cancel).await;
+    result
+}
+
+/// Arguments that name a file the check wrote, or its folder, point into [`CHECK_DIR`].
+fn in_check_dir(args: &[String], written: &[String]) -> Vec<String> {
+    args.iter()
+        .map(|a| {
+            let folder = written.iter().any(|w| w.strip_prefix(a.as_str()).is_some_and(|rest| rest.starts_with('/')));
+            if written.contains(a) || folder { format!("{CHECK_DIR}/{a}") } else { a.clone() }
+        })
+        .collect()
+}
+
+const LISTING: &str = "import json, os\nr = 'build/checker-in'\nprint(json.dumps(sorted(os.path.relpath(os.path.join(d, f), r) for d, _, fs in os.walk(r) for f in fs)))";
+
+/// The files now in [`CHECK_DIR`], relative to it; None when they cannot be listed.
+async fn check_dir_names(workspace: &dyn Workspace, cancel: &Value) -> Option<Vec<String>> {
+    let result = workspace.run_command(json!(["python3", "-c", LISTING]), Some(cancel.clone()), json!(RUN_LIMIT_S), None).await.ok()?;
+    if get(&result, "exit_code") != &json!(0) {
+        return None;
+    }
+    serde_json::from_str::<Vec<String>>(py::str_or_empty(get(&result, "stdout")).trim()).ok()
+}
+
+/// What a check wrote and what its program left there (a renamed file, rc1 row 37) is removed.
+async fn clean_check_dir(workspace: &dyn Workspace, written: &[String], cancel: &Value) {
+    let mut names: Vec<String> = written.to_vec();
+    if written.iter().any(|w| w.contains('/')) {
+        names.extend(check_dir_names(workspace, cancel).await.unwrap_or_default());
+    }
+    for name in names {
         let _ = workspace.remove_output(&format!("{CHECK_DIR}/{name}"));
     }
-    result
+}
+
+/// The check's input file (or folder) replaced by one that does not exist: a person who mistypes
+/// the name reads a clear message, not an interpreter's traceback (rc1 trial row 35).
+async fn probe_missing_file(workspace: &dyn Workspace, contract: &Value, given: &Value, cancel: &Value) -> JR<Option<Value>> {
+    let mut names: Vec<String> = py::list(get(given, "files")).iter().map(|f| py::str_of(get(f, "name"))).collect();
+    if let Some(attachment) = get(given, "attachment").as_str().filter(|a| !a.is_empty()) {
+        names.push(attachment.to_string());
+    }
+    let mut args = strs(get(given, "args"));
+    let Some(at) = args.iter().position(|a| names.iter().any(|n| n == a || n.starts_with(&format!("{a}/")))) else { return Ok(None) };
+    args[at] = format!("{CHECK_DIR}/non-esiste-{}", args[at].rsplit('/').next().unwrap_or("file"));
+    let argv = argv_for(contract, &args)?;
+    let result = workspace.run_command(Value::Array(argv), Some(cancel.clone()), json!(RUN_LIMIT_S), None).await?;
+    let printed = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
+    let ran = !get(&result, "exit_code").is_null() || py::truthy(get(&result, "timed_out"));
+    Ok(Some(dict(vec![("given", given.clone()), ("key", s("missing_file")), ("ran", json!(ran)),
+                      ("timed_out", json!(py::truthy(get(&result, "timed_out")))), ("observed", s(&normalize(&printed))),
+                      ("text", s(&printed))])))
+}
+
+/// A program that renames or rewrites the files of its folder, run a second time on what the first
+/// run left: the names must not change again (rc1 trial row 37: "2026-07-15_2026-07-15_mare.jpg").
+async fn probe_twice(workspace: &dyn Workspace, contract: &Value, given: &Value, cancel: &Value) -> JR<Option<Value>> {
+    let files = py::list(get(given, "files"));
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let mut written: Vec<String> = Vec::new();
+    for item in files {
+        let name = py::str_of(get(item, "name"));
+        workspace.write_output(&format!("{CHECK_DIR}/{name}"), &py::bytes_value(py::str_of(get(item, "text")).as_bytes()))?;
+        written.push(name);
+    }
+    let argv = argv_for(contract, &in_check_dir(&strs(get(given, "args")), &written))?;
+    let mut row = None;
+    let first_run = workspace.run_command(Value::Array(argv.clone()), Some(cancel.clone()), json!(RUN_LIMIT_S), None).await?;
+    let mut sorted = written.clone();
+    sorted.sort();
+    if get(&first_run, "exit_code") == &json!(0) {
+        if let Some(first) = check_dir_names(workspace, cancel).await.filter(|names| *names != sorted) {
+            let second_run = workspace.run_command(Value::Array(argv), Some(cancel.clone()), json!(RUN_LIMIT_S), None).await?;
+            let second = check_dir_names(workspace, cancel).await.unwrap_or_default();
+            let changed = get(&second_run, "exit_code") == &json!(0) && second != first;
+            row = Some(dict(vec![("given", given.clone()), ("key", s("twice")), ("ran", json!(true)), ("timed_out", json!(false)),
+                                 ("observed", s(&second.join(", "))), ("changed_again", json!(changed)), ("names", s(&second.join(", ")))]));
+        }
+    }
+    let mut all = written.clone();
+    all.extend(check_dir_names(workspace, cancel).await.unwrap_or_default());
+    for name in all {
+        let _ = workspace.remove_output(&format!("{CHECK_DIR}/{name}"));
+    }
+    Ok(row)
 }
 
 fn tagged(origin: &str, index: usize, how: Option<&str>, row: Value) -> Value {
@@ -682,6 +792,21 @@ pub async fn check(
                 for (how, given) in perturbations(get(&row, "given"), &texts) {
                     let changed = run_one(workspace, contract, &given, attachments, cancel).await?;
                     observations.push(tagged("perturbation", index_of(&row), Some(&how), changed));
+                }
+            }
+            let checked: Vec<(usize, Value)> = observations
+                .iter()
+                .filter(|r| get(r, "origin").as_str() == Some("check") && ran(r))
+                .map(|r| (index_of(r), get(r, "given").clone()))
+                .collect();
+            if let Some((index, given)) = checked.first() {
+                if let Some(probe) = probe_missing_file(workspace, contract, given, cancel).await? {
+                    observations.push(tagged("probe", *index, Some("missing_file"), probe));
+                }
+            }
+            if let Some((index, given)) = checked.iter().find(|(_, g)| !py::list(get(g, "files")).is_empty()) {
+                if let Some(probe) = probe_twice(workspace, contract, given, cancel).await? {
+                    observations.push(tagged("probe", *index, Some("twice"), probe));
                 }
             }
         }
@@ -855,6 +980,8 @@ mod tests {
     struct Fake {
         program: Program,
         files: Mutex<Map<String, Value>>,
+        /// What a run does to the files (a renamer), before the program's output is read.
+        mutate: Option<fn(&[String], &mut Map<String, Value>)>,
     }
 
     fn nope<T>(name: &str) -> JR<T> {
@@ -881,6 +1008,15 @@ mod tests {
         fn run_command<'a>(&'a self, argv: Value, _: Option<Value>, _: Value, stdin: Option<Value>) -> Fut<'a, JR<Value>> {
             Box::pin(async move {
                 let argv = strs(&argv);
+                if argv.get(1).map(String::as_str) == Some("-c") && argv.get(2).map(String::as_str) == Some(LISTING) {
+                    let mut names: Vec<String> = self.files.lock().unwrap().keys()
+                        .filter_map(|k| k.strip_prefix(&format!("{CHECK_DIR}/")).map(str::to_string)).collect();
+                    names.sort();
+                    return Ok(json!({"ok": true, "exit_code": 0, "stdout": serde_json::to_string(&names).unwrap(), "stderr": ""}));
+                }
+                if let Some(mutate) = self.mutate {
+                    mutate(&argv, &mut self.files.lock().unwrap());
+                }
                 let text = stdin.as_ref().and_then(py::bytes_of).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default();
                 let files = self.files.lock().unwrap().clone();
                 Ok(match (self.program)(&argv, &text, &files) {
@@ -914,7 +1050,7 @@ mod tests {
     }
 
     fn run(program: Program, contract: &Value) -> Value {
-        let ws = Fake { program, files: Mutex::new(Map::new()) };
+        let ws = Fake { program, files: Mutex::new(Map::new()), mutate: None };
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(check(&ws, contract, &[], None, None, &Value::Null, &s("state"))).unwrap()
     }
@@ -927,6 +1063,79 @@ mod tests {
     }
     fn unrunnable(_: &[String], _: &str, _: &Map<String, Value>) -> Option<(String, i64)> {
         None
+    }
+
+    fn run_mutating(program: Program, mutate: fn(&[String], &mut Map<String, Value>), contract: &Value) -> Value {
+        let ws = Fake { program, files: Mutex::new(Map::new()), mutate: Some(mutate) };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let verdict = rt.block_on(check(&ws, contract, &[], None, None, &Value::Null, &s("state"))).unwrap();
+        assert!(ws.files.lock().unwrap().keys().all(|k| !k.starts_with(CHECK_DIR)), "the check folder is left clean");
+        verdict
+    }
+
+    fn folder_contract() -> Value {
+        validate_contract(&json!({"kind": "cli", "command": ["python3", "main.py"], "output": "", "checks": [
+            {"given": {"args": ["foto"], "stdin": "", "files": [{"name": "foto/mare.jpg", "text": "x"}, {"name": "foto/nota.txt", "text": "y"}],
+                       "keys": ""}, "sees": "la foto rinominata con la data davanti", "shows": ["2026-10-29_mare.jpg"]}]}))
+    }
+
+    /// rc1 trial row 37: "2026-07-15_2026-07-15_mare.jpg" after a second run.
+    fn prefix_every_time(argv: &[String], files: &mut Map<String, Value>) {
+        let Some(folder) = argv.get(2).filter(|a| a.starts_with(CHECK_DIR)) else { return };
+        let names: Vec<String> = files.keys().filter(|k| k.starts_with(&format!("{folder}/")) && k.ends_with(".jpg")).cloned().collect();
+        for name in names {
+            let (dir, file) = name.rsplit_once('/').unwrap();
+            let value = files.remove(&name).unwrap();
+            files.insert(format!("{dir}/2026-10-29_{file}"), value);
+        }
+    }
+    fn prefix_once(argv: &[String], files: &mut Map<String, Value>) {
+        let Some(folder) = argv.get(2).filter(|a| a.starts_with(CHECK_DIR)) else { return };
+        let names: Vec<String> = files.keys().filter(|k| k.starts_with(&format!("{folder}/")) && k.ends_with(".jpg")).cloned().collect();
+        for name in names {
+            let (dir, file) = name.rsplit_once('/').unwrap();
+            if !pycompat::pyre!(r"^\d{4}-\d{2}-\d{2}_").is_search(file) {
+                let value = files.remove(&name).unwrap();
+                files.insert(format!("{dir}/2026-10-29_{file}"), value);
+            }
+        }
+    }
+    fn renamer_output(argv: &[String], _: &str, files: &Map<String, Value>) -> Option<(String, i64)> {
+        let folder = argv.get(2)?;
+        if !files.keys().any(|k| k.starts_with(&format!("{folder}/"))) {
+            return Some(("Traceback (most recent call last):\n  File \"main.py\", line 9\nFileNotFoundError: x\n".into(), 1));
+        }
+        let names: Vec<&String> = files.keys().filter(|k| k.starts_with(&format!("{folder}/"))).collect();
+        Some((names.iter().map(|n| n.rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>().join("\n") + "\n", 0))
+    }
+    fn clear_message(argv: &[String], stdin: &str, files: &Map<String, Value>) -> Option<(String, i64)> {
+        match renamer_output(argv, stdin, files) {
+            Some((out, 1)) if out.starts_with("Traceback") => Some(("La cartella non esiste.\n".into(), 1)),
+            other => other,
+        }
+    }
+
+    #[test]
+    fn a_program_that_renames_again_on_a_second_run_is_reserved() {
+        assert!(safe_name("foto/mare.jpg") && !safe_name("a/b/c.jpg") && !safe_name("/x.jpg"));
+        assert_eq!(in_check_dir(&["foto".into(), "-v".into()], &["foto/mare.jpg".into()]), vec![format!("{CHECK_DIR}/foto"), "-v".into()]);
+        let verdict = run_mutating(clear_message, prefix_every_time, &folder_contract());
+        assert_eq!(verdict["reason"], json!("not_repeatable"), "{verdict}");
+        assert!(headline("controlli sui sorgenti e test superati", &Value::Null, &verdict).unwrap().starts_with("Consegnato con riserve"));
+        let verdict = run_mutating(clear_message, prefix_once, &folder_contract());
+        assert_ne!(verdict["reason"], json!("not_repeatable"), "{verdict}");
+    }
+
+    /// rc1 trial row 35: a missing file ended in a traceback.
+    #[test]
+    fn a_traceback_on_a_missing_file_is_reserved() {
+        assert!(shows_traceback("Traceback (most recent call last):\n  File \"main.py\""));
+        assert!(shows_traceback("Error: ENOENT\n    at Object.openSync (node:fs:573:3)\n"));
+        assert!(!shows_traceback("Errore: il file voti.txt non esiste."));
+        let verdict = run_mutating(renamer_output, prefix_once, &folder_contract());
+        assert_eq!(verdict["reason"], json!("traceback"), "{verdict}");
+        let verdict = run_mutating(clear_message, prefix_once, &folder_contract());
+        assert_ne!(verdict["reason"], json!("traceback"), "{verdict}");
     }
 
     #[test]

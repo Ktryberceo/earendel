@@ -21,6 +21,7 @@ kept only to flag a likely mismatch in the diagnostics.
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import time
 import urllib.error
@@ -95,9 +96,14 @@ RUN_COMMAND = {'type': 'function', 'function': {
                    'folder of this chat without network. The attached files are in in/; write every '
                    'result file into out/, which is returned to the user as attachments; what the '
                    'program prints is shown too. One program and its arguments: no shell, no pipes. '
-                   'Not for reading a PDF or text file or looking at an image: reply already sees them.',
+                   'Not for reading a PDF or text file or looking at an image: reply already sees them. '
+                   'Data the user wrote in the message go in inputs, small text files created in in/ first '
+                   '(for example to run the program delivered in this chat on them).',
     'parameters': {'type': 'object', 'properties': {
         'command': {'type': 'string', 'description': 'Program and arguments, with paths in in/ and out/.'},
+        'inputs': {'type': 'array', 'description': 'Text files to create in in/ before the program runs.',
+                   'items': {'type': 'object', 'properties': {'name': {'type': 'string'}, 'text': {'type': 'string'}},
+                             'required': ['name', 'text']}},
     }, 'required': ['command']}}}
 CREATE_FILE = {'type': 'function', 'function': {
     'name': 'create_file',
@@ -126,6 +132,24 @@ def _stream(payload, timeout):
                 yield json.loads(line.decode('utf-8'))
 
 
+INPUT_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}')
+
+
+def _inputs(value):
+    """run_command's inputs: at most four small text files with plain names (owui-native live test,
+    2026-10-30: "se gli passo 5, 6, 10 e 7 cosa stampa?" had no way to give the delivered program data)."""
+    found = []
+    for item in value if isinstance(value, list) else []:
+        if len(found) == 4:
+            break
+        if not isinstance(item, dict):
+            continue
+        name, text = item.get('name'), item.get('text')
+        if isinstance(name, str) and isinstance(text, str) and INPUT_NAME.fullmatch(name) and len(text) <= 65536:
+            found.append({'name': name, 'text': text})
+    return found
+
+
 def _action_from_call(call):
     function = (call or {}).get('function') or {}
     arguments = function.get('arguments')
@@ -145,8 +169,12 @@ def _action_from_call(call):
         command = str(arguments.get('command') or '').strip()
         if not command:
             return None
-        return {'route': 'command', 'runtime': None, 'graphical': False, 'desktop': False,
-                'file_format': '', 'task': '', 'command': command[:2000]}
+        action = {'route': 'command', 'runtime': None, 'graphical': False, 'desktop': False,
+                  'file_format': '', 'task': '', 'command': command[:2000]}
+        inputs = _inputs(arguments.get('inputs'))
+        if inputs:
+            action['inputs'] = inputs
+        return action
     if function.get('name') == 'reply':
         return {'route': 'chat', 'runtime': None, 'graphical': False, 'desktop': False,
                 'file_format': '', 'task': '', 'reply': 'question' if arguments.get('kind') == 'question' else 'answer'}

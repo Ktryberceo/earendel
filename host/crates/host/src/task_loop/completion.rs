@@ -152,9 +152,10 @@ pub async fn saved_branch(host: &Host, body: &Value, headers: &Headers) -> Res<O
 /// The first lines of this turn's text attachments, `{file id: lines}`, so the chat agent writes
 /// a command for the file's real separator and columns (rc1, 2026-10-29). Unreadable files are left
 /// out; the turn goes on without them.
-pub async fn attachment_previews(host: &Host, body: &Value, headers: &Headers) -> Res<Option<Value>> {
+pub async fn attachment_previews(host: &Host, body: &Value, headers: &Headers) -> Res<Option<(Value, Value)>> {
     let Ok(files) = crate::chat_commands::attachments(body) else { return Ok(None) };
     let mut found = Map::new();
+    let mut texts = Map::new();
     for file in &files {
         let (Some(id), Some(name)) = (get(file, "id").as_str(), get(file, "sandbox_name").as_str()) else { continue };
         if crate::chat_commands::attachment_preview(name, b"x").is_none() {
@@ -165,6 +166,11 @@ pub async fn attachment_previews(host: &Host, body: &Value, headers: &Headers) -
             Ok(ex) if ex.status == 200 => {
                 if let Some(lines) = crate::chat_commands::attachment_preview(name, &ex.payload) {
                     found.insert(id.to_string(), json!(lines));
+                    if ex.payload.len() <= crate::chat_agent::TEXT_MAX_BYTES {
+                        if let Ok(text) = std::str::from_utf8(&ex.payload) {
+                            texts.insert(id.to_string(), json!({"name": name, "text": text.trim_start_matches('\u{feff}')}));
+                        }
+                    }
                 }
             }
             Ok(_) => {}
@@ -172,7 +178,7 @@ pub async fn attachment_previews(host: &Host, body: &Value, headers: &Headers) -
             Err(e) => return Err(e),
         }
     }
-    Ok((!found.is_empty()).then(|| Value::Object(found)))
+    Ok((!found.is_empty()).then(|| (Value::Object(found), Value::Object(texts))))
 }
 
 /// The message names one existing project of this user by its id (rc1 trial row 38): the turn
@@ -270,6 +276,7 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         m.shift_remove(crate::chat_agent::ROUTE_KEY);
         m.shift_remove(crate::chat_agent::DELIVERED_KEY);
         m.shift_remove(crate::chat_agent::PREVIEW_KEY);
+        m.shift_remove(crate::chat_agent::TEXT_KEY);
     }
     // No credentials, no inference: Open WebUI and the developer runtime reject the request anyway.
     let exact = earendel_core::rea_intent::rea_request(&body).is_some_and(|v| truthy(&v))
@@ -296,8 +303,11 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
             if let Some(delivered) = delivered_program(host, &body, headers).await? {
                 body[crate::chat_agent::DELIVERED_KEY] = delivered;
             }
-            if let Some(previews) = attachment_previews(host, &body, headers).await? {
+            if let Some((previews, texts)) = attachment_previews(host, &body, headers).await? {
                 body[crate::chat_agent::PREVIEW_KEY] = previews;
+                if truthy(&texts) {
+                    body[crate::chat_agent::TEXT_KEY] = texts;
+                }
             }
             let project_mode = crate::chat_agent::project_mode_requested(&Value::Object(headers.clone())).map_err(|e| Fail::new(kind_static(&e.kind), e.message))?
                 || names_owned_project(host, &body, headers).await?;
@@ -318,6 +328,10 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         let route = route?;
         if let (Some(route), Some(trace)) = (route.filter(truthy), trace) {
             trace.emit("route", &[("route", get(&route, "route").clone()), ("route_source", get(&route, "source").clone()), ("keyword_route", get(&route, "keyword").clone())]);
+        }
+        crate::chat_agent::with_exact_texts(&mut body);
+        if let Value::Object(m) = &mut body {
+            m.shift_remove(crate::chat_agent::TEXT_KEY);
         }
     }
     dumps_utf8(&body)

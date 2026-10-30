@@ -199,20 +199,21 @@ class FirstLaunchTests(unittest.TestCase):
         import chat_context, context_budget, developer_tools
         for name, table in (('chat_context', chat_context.MODEL_NUM_CTX), ('context_budget', context_budget.MODEL_NUM_CTX),
                             ('developer_tools', developer_tools.MODEL_NUM_CTX)):
-            self.assertTrue(table, name)
-            for model, n in table.items():
-                self.assertGreaterEqual(n, 262144, f'{name}: {model}')
+            for model in chat_context.CHAT_MODELS:
+                self.assertGreaterEqual(table.get(model, 0), 262144, f'{name}: {model}')
 
-    def test_heavy_chats_at_its_measured_context(self):
-        # 2026-10-29: Heavy at 262144 verified on this Mac; Light and Medium keep the profile until measured.
-        self.assertEqual(pin.model_body('qwen3.6:35b-coding', True, False)['params']['num_ctx'], 262144)
-        self.assertEqual(pin.model_body('qwen3.5:9b', True, False)['params']['num_ctx'], pin.CHAT_NUM_CTX)
+    def test_every_model_chats_at_256k(self):
+        # 2026-10-29, founder: "256k è il minimo per ogni servizio" (Heavy measured, Light and Medium fit).
+        for model in ('qwen3.6:35b-coding', 'qwen3.5:9b', 'qwen3.8:27b'):
+            self.assertEqual(pin.model_body(model, True, False)['params']['num_ctx'], 262144, model)
         namespace = {}
         exec(compile(pin.budget_source(), 'bundle-filter', 'exec'), namespace)
         long = [{'role': 'user', 'content': ' '.join(f'w{i}' for i in range(30000))}]
+        for model in ('qwen3.5:9b', 'qwen3.6:35b-coding'):
+            self.assertEqual(namespace['fit_messages'](long, 0, namespace['prompt_budget'](model))[0], long, model)
+        too_long = [{'role': 'user', 'content': ' '.join(f'w{i}' for i in range(60000))}]
         with self.assertRaises(ValueError):
-            namespace['fit_messages'](long, 0, namespace['prompt_budget']('qwen3.5:9b'))
-        self.assertEqual(namespace['fit_messages'](long, 0, namespace['prompt_budget']('qwen3.6:35b-coding'))[0], long)
+            namespace['fit_messages'](too_long, 0, namespace['prompt_budget']('qwen3.5:9b'))
 
     def test_cancel_setup_stops_its_child_processes(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -21,9 +21,10 @@ if CHAT_NUM_CTX not in (8192, 32768):
 COMPACT_AT = min(24000, CHAT_NUM_CTX - 4096)
 COMPACT_CAP = min(28000, CHAT_NUM_CTX - 1024)
 CHAT_MODELS = ("qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-coding")
-# Heavy chats at 262144, measured on this Mac on 2026-10-29 (developer_tools.MODEL_NUM_CTX). Light and
-# Medium keep the profile until measured; the 8192 profile keeps every model at 8192.
-MODEL_NUM_CTX = {"qwen3.6:35b-coding": 262144} if CHAT_NUM_CTX == 32768 else {}
+# Every chat model at 262144 whatever the profile (founder decision 2026-10-29: "256k è il minimo per ogni
+# servizio"; Heavy measured on this Mac, developer_tools.MODEL_NUM_CTX). The 8192 profile only lowers compaction.
+MINIMUM_NUM_CTX = 262144
+MODEL_NUM_CTX = {model: MINIMUM_NUM_CTX for model in CHAT_MODELS}
 
 
 def chat_num_ctx_for(model_id):

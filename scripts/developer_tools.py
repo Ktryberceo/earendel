@@ -53,9 +53,10 @@ def _context_tokens(value):
 ACTOR_NUM_CTX = _context_tokens(os.environ.get('EARENDEL_ACTOR_NUM_CTX'))
 # Models whose actor context is measured on this Mac. Heavy at 262144 (2026-10-29): n_ctx 262144 with a KV
 # cache of 5,120 MiB plus 512 MiB for the MTP layer, all on the GPU, loaded in 12.6 s, no swap growth; the
-# needle was found at about 19K and 107K tokens (session C). Light and Medium keep ACTOR_NUM_CTX until measured.
-# A bench A/B (EARENDEL_ACTOR_NUM_CTX) sets one context for every model.
-MODEL_NUM_CTX = {} if os.environ.get('EARENDEL_ACTOR_NUM_CTX') is not None else {'qwen3.6:35b-coding': 262144}
+# needle was found at about 19K and 107K tokens (session C). Light and Medium at 262144 too (founder decision
+# 2026-10-29: "256k è il minimo per ogni servizio"). A bench A/B (EARENDEL_ACTOR_NUM_CTX) sets one context for every model.
+MODEL_NUM_CTX = {} if os.environ.get('EARENDEL_ACTOR_NUM_CTX') is not None else {
+    'qwen3.6:35b-coding': 262144, 'qwen3.5:9b': 262144, 'qwen3.8:27b': 262144}
 
 
 def num_ctx_for(model):

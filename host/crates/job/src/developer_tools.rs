@@ -85,8 +85,9 @@ pub fn tool_context_bytes() -> usize {
 
 /// Models whose actor context is measured on this Mac. Heavy at 262144 (2026-10-29): n_ctx 262144 with a KV
 /// cache of 5,120 MiB plus 512 MiB for the MTP layer, all on the GPU, loaded in 12.6 s, no swap growth; the
-/// needle was found at about 19K and 107K tokens (session C). Light and Medium keep ACTOR_NUM_CTX until measured.
-pub const MODEL_NUM_CTX: [(&str, i64); 1] = [("qwen3.6:35b-coding", 262144)];
+/// needle was found at about 19K and 107K tokens (session C). Light and Medium at 262144 too: founder decision
+/// 2026-10-29, "256k è il minimo per ogni servizio" (they fit: 15.4 and 34.9 GB on the GPU, session C).
+pub const MODEL_NUM_CTX: [(&str, i64); 3] = [("qwen3.6:35b-coding", 262144), ("qwen3.5:9b", 262144), ("qwen3.8:27b", 262144)];
 
 /// `MODEL_NUM_CTX`, empty when EARENDEL_ACTOR_NUM_CTX is set: a bench A/B sets one context for every model.
 pub fn model_num_ctx() -> Vec<(String, i64)> {
@@ -829,9 +830,11 @@ mod model_context_tests {
         cfg.tool_context_bytes = TOOL_CONTEXT_BYTES;
         cfg.model_num_ctx = MODEL_NUM_CTX.iter().map(|(m, n)| (m.to_string(), *n)).collect();
         assert_eq!(cfg.num_ctx_for("qwen3.6:35b-coding"), 262144);
-        assert_eq!((cfg.num_ctx_for("qwen3.8:27b"), cfg.num_ctx_for("qwen3.5:9b")), (65536, 65536));
+        // Founder decision 2026-10-29: 256K for every model.
+        assert_eq!((cfg.num_ctx_for("qwen3.8:27b"), cfg.num_ctx_for("qwen3.5:9b")), (262144, 262144));
+        assert_eq!(cfg.num_ctx_for("another-model"), 65536);
         assert_eq!(cfg.view_bytes_for("qwen3.6:35b-coding"), 4 * TOOL_CONTEXT_BYTES);
-        assert_eq!(cfg.view_bytes_for("qwen3.8:27b"), TOOL_CONTEXT_BYTES);
+        assert_eq!(cfg.view_bytes_for("qwen3.8:27b"), 4 * TOOL_CONTEXT_BYTES);
         assert_eq!(turn_limit_for(Some(40.0), TOOL_CONTEXT_BYTES, &cfg), turn_limit_for(Some(40.0), 0, &cfg));
         assert_eq!(turn_limit_for(Some(40.0), 4 * TOOL_CONTEXT_BYTES, &cfg), turn_limit_for(Some(40.0), 0, &cfg) + 984);
         assert_eq!(turn_limit_for(None, 4 * TOOL_CONTEXT_BYTES, &cfg), ACTOR_TURN_LIMIT_S + 984);
