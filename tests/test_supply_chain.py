@@ -102,3 +102,11 @@ class ChatLauncher(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ChatToolLimit(unittest.TestCase):
+    def test_a_chat_answer_has_few_tool_calls(self):
+        # owui-native live test 2026-10-30: a chat answer looped write_file/search_memories (default 256).
+        found = re.search(r'CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS:\s*"(\d+)"', (ROOT / 'docker-compose.yml').read_text())
+        self.assertIsNotNone(found)
+        self.assertLessEqual(int(found.group(1)), 8)

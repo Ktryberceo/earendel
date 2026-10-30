@@ -87,6 +87,9 @@ services:
       ENABLE_VERSION_UPDATE_CHECK: "false"
       WEBUI_NAME: earendel
       WEBUI_AUTH: "true"
+      # Tool calls in one chat answer (Open WebUI's default is 256): owui-native live test
+      # 2026-10-30, an answer looped write_file and search_memories until it was stopped.
+      CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS: "6"
       DEFAULT_MODELS: qwen3.5:9b
       ENABLE_EVALUATION_ARENA_MODELS: "false"
       ENABLE_WEB_SEARCH: "true"

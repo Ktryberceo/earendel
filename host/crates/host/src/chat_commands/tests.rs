@@ -444,3 +444,13 @@ fn a_project_chat_is_titled_from_its_request() {
     assert_eq!(titled("  ", "Progetto locale"), "Progetto locale");
     assert_eq!(chat_title(""), "Comando");
 }
+
+#[test]
+fn delivered_sources_leave_out_compiled_caches() {
+    let root = scratch("delivered-cache");
+    std::fs::create_dir_all(root.join("__pycache__")).unwrap();
+    std::fs::write(root.join("__pycache__/leggi_dati.cpython-315.pyc"), b"x").unwrap();
+    std::fs::write(root.join("main.py"), b"print(1)").unwrap();
+    std::fs::write(root.join("old.pyc"), b"x").unwrap();
+    assert_eq!(delivered_sources(&root), vec!["main.py".to_string()]);
+}

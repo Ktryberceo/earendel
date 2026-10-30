@@ -625,6 +625,20 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-10-30 — The router misses were missing capabilities, not wording.** Router capture of
+  owui-native's live test (`EARENDEL_ROUTER_CAPTURE`, 9 calls, a16b040e): row 43 ("se gli passo
+  5, 6, 10 e 7 che cosa stampa?") had no action that could run the delivered program on data typed in
+  the message (a command runs one program on existing files; nothing could create the input), so
+  Light rewrote the program in `/tmp` (rc1) or answered by mental arithmetic (a16b040e). Fix:
+  `run_command` takes `inputs`, small text files created in `in/` first. Row 42: the preview's first
+  lines reached the router (`data;km;minuti`, `4,2`) and the command still used `csv.DictReader`
+  with commas; on the chat path Open WebUI's CSV reading split `4,2` into `4` and `2` (9 km instead of
+  9.4). Fix: the chat gets the exact text of small text attachments, and a command that only reads a
+  file under 4 KB is answered in the chat. The delivered-program note also listed
+  `__pycache__/*.pyc`. The chat loop after the answer came from Open WebUI's 256 tool calls per answer
+  (`CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS`, now 6). The `inputs` field changes the router's tool:
+  measure the routing sets before release (no GPU when it was written).
+
 - **2026-10-29 — Anything written before the code guesses names; resolve it against what was
   delivered.** rc1 trial row 37: the acceptance contract (written from the request alone, by design)
   ran `python3 rename_photos.py`; Arc delivered `main.py`, so the checker saw "can't open file" and the

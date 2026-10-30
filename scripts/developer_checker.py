@@ -86,7 +86,8 @@ user would, and compares what it shows with your checks.
   input, small text files the check creates (name and content, named in the arguments), and for a
   window the keys as KEY@SECONDS separated by commas. Give the checks inputs whose correct results
   differ, so a program that ignores its input cannot pass them all. When the user attached a file,
-  one check uses its name as given.
+  one check uses its name as given. For a program that works on the files of a folder, name them
+  folder/file (for example foto/mare.jpg) and give the folder as the argument.
 - sees: one sentence, in the request's language, of what the user sees.
 - shows: short exact texts (a number, a word, a line) the output must contain, only when they follow
   with certainty from the request and the given input; otherwise an empty list.
@@ -127,11 +128,14 @@ REASONS = {
     'no_output': 'in una delle prove il programma non ha mostrato niente',
     'input_ignored': 'con dati diversi il programma ha dato esattamente lo stesso risultato, quindi sembra ignorare i dati che riceve',
     'not_coherent': 'con un piccolo cambiamento ai dati il programma si è fermato o non ha mostrato niente',
+    'traceback': 'con un file che non esiste il programma ha mostrato un errore interno invece di un messaggio chiaro',
+    'not_repeatable': 'rilanciato sugli stessi file, il programma li ha cambiati una seconda volta',
     'missing_text': 'in una delle prove il risultato non contiene quello che la richiesta fa aspettare',
     'not_matched': 'in una delle prove il risultato non corrisponde a quello che la richiesta fa aspettare',
     'not_judged': 'non ho potuto confrontare il risultato di ogni prova con quello che ti aspetti',
 }
-BLOCKING = ('program_failed', 'no_output', 'input_ignored', 'not_coherent', 'missing_text', 'not_matched')
+BLOCKING = ('program_failed', 'no_output', 'input_ignored', 'not_coherent', 'traceback', 'not_repeatable',
+            'missing_text', 'not_matched')
 
 
 def contract_messages(request, runtime, files=None):
@@ -143,7 +147,13 @@ def contract_messages(request, runtime, files=None):
             {'role': 'user', 'content': f'<request>\n{request}\n</request>\n<runtime>{runtime}</runtime>{attached}'}]
 
 
-_SAFE_NAME = re.compile(r'[\w][\w.-]{0,79}')
+# A file name, or one folder and a file in it (foto/mare.jpg: a program that works on a folder, rc1 row 37).
+_SAFE_NAME = re.compile(r'[\w][\w.-]{0,79}(/[\w][\w.-]{0,79})?')
+
+
+def shows_traceback(output):
+    """The output of an interpreter that stopped on an uncaught error (Python, Node)."""
+    return 'Traceback (most recent call last)' in output or re.search(r'(?m)^\s+at .+:\d+:\d+\)?$', output) is not None
 
 
 def validate_contract(value):
@@ -276,6 +286,16 @@ def sanity(contract, observations):
     observations: one dict per run, in order: {'origin': 'check'|'perturbation', 'index', 'given',
     'ran', 'timed_out', 'observed', 'key'}; 'observed' is the normalized text (or an image digest)."""
     found = []
+    # Probes (rc1 trial rows 35 and 37): a file that does not exist, and a second run on the files the
+    # first run changed. They are judged only on these two questions.
+    for row in observations:
+        if not row.get('ran') or row.get('origin') != 'probe':
+            continue
+        if row.get('how') == 'missing_file' and shows_traceback(str(row.get('text') or '')):
+            found.append(('traceback', 'con un file che non esiste: errore interno del programma'))
+        elif row.get('how') == 'twice' and row.get('changed_again'):
+            found.append(('not_repeatable', f"dopo il secondo avvio: {row.get('names') or ''}"))
+    observations = [row for row in observations if row.get('origin') != 'probe']
     for row in observations:
         if not row.get('ran'):
             continue

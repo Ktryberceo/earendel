@@ -656,6 +656,14 @@ where
             sandbox.add_input(item["sandbox_name"].as_str().unwrap_or(""), &data)?;
             checkpoint()?;
         }
+        // Data the person wrote in the message, as files the command reads (owui-native live test).
+        let taken: Vec<String> = attachments(body)?.iter().filter_map(|f| f["sandbox_name"].as_str().map(str::to_string)).collect();
+        for item in crate::chat_agent::command_inputs(get(get(body, crate::chat_agent::ROUTE_KEY), "inputs")) {
+            let name = item["name"].as_str().unwrap_or("");
+            if !taken.iter().any(|t| t == name) {
+                sandbox.add_input(name, item["text"].as_str().unwrap_or("").as_bytes())?;
+            }
+        }
         let named = truthy(get(body, crate::chat_agent::DELIVERED_KEY));
         if let Some((project, files)) = named.then(crate::task_loop::services::projects_dir).and_then(|p| delivered_project(body, owner, &p)) {
             sandbox.add_delivered(&project, &files)?;

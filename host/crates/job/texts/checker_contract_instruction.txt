@@ -17,7 +17,8 @@ user would, and compares what it shows with your checks.
   page, in order: click (target: the visible name of a button or link), type (target: the field's
   label, text: what is typed), press (text: Enter); otherwise []. Give the checks inputs whose
   correct results differ, so a program that ignores its input cannot pass them all. When the user attached a file,
-  one check uses its name as given.
+  one check uses its name as given. For a program that works on the files of a folder, name them
+  folder/file (for example foto/mare.jpg) and give the folder as the argument.
 - sees: one sentence, in the request's language, of what the user sees.
 - shows: short exact texts (a number, a word, a line) the output must contain, only when they follow
   with certainty from the request and the given input; otherwise an empty list.
