@@ -396,6 +396,7 @@ final class SessionsSidebarView: NSView {
     var onAgents: (() -> Void)?
     var onArtifacts: (() -> Void)?
     var onCapabilities: (() -> Void)?
+    var onRoutines: (() -> Void)?
     var mode: ViewMode = .simple { didSet { if mode != oldValue { rebuild() } } }
     private(set) var rows: [SessionRow] = []
     private var available = true
@@ -406,6 +407,7 @@ final class SessionsSidebarView: NSView {
     let agentsRow = SidebarActionRow(symbol: "point.3.connected.trianglepath.dotted", title: "Agenti", keys: [])
     let artifactsRow = SidebarActionRow(symbol: "square.stack.3d.up", title: "Artefatti", keys: [])
     let capabilitiesRow = SidebarActionRow(symbol: "square.grid.2x2", title: "Capacità", keys: [])
+    let routinesRow = SidebarActionRow(symbol: "clock.arrow.circlepath", title: "Routine", keys: [])
     let search = SidebarSearchField(placeholder: "Cerca…")
 
     override init(frame: NSRect) {
@@ -425,6 +427,8 @@ final class SessionsSidebarView: NSView {
         artifactsRow.action = #selector(showArtifacts(_:))
         capabilitiesRow.target = self
         capabilitiesRow.action = #selector(openCapabilities(_:))
+        routinesRow.target = self
+        routinesRow.action = #selector(openRoutines(_:))
         search.onChange = { [weak self] _ in self?.rebuild() }
         list.orientation = .vertical
         list.alignment = .leading
@@ -442,8 +446,8 @@ final class SessionsSidebarView: NSView {
         let separator = NSBox()
         separator.boxType = .separator
         // The action rows in one column, 2 pt apart: the primary action first, then the places. A new
-        // place (Routine…) is one more arranged view here.
-        let actions = NSStackView(views: [newRow, agentsRow, artifactsRow, capabilitiesRow])
+        // place is one more arranged view here.
+        let actions = NSStackView(views: [newRow, agentsRow, artifactsRow, capabilitiesRow, routinesRow])
         actions.orientation = .vertical
         actions.alignment = .width
         actions.distribution = .fill
@@ -512,6 +516,10 @@ final class SessionsSidebarView: NSView {
 
     @objc private func openCapabilities(_ sender: Any?) {
         onCapabilities?()
+    }
+
+    @objc private func openRoutines(_ sender: Any?) {
+        onRoutines?()
     }
 
     private func rebuild() {

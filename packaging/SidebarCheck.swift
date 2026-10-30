@@ -85,7 +85,7 @@ enum SidebarCheck {
         new.showPressed(false)
 
         // The places under it: same size, same icon box, 2 pt apart, quieter than the primary action.
-        let places = [sidebar.agentsRow, sidebar.artifactsRow, sidebar.capabilitiesRow]
+        let places = [sidebar.agentsRow, sidebar.artifactsRow, sidebar.capabilitiesRow, sidebar.routinesRow]
         let column = [new] + places
         expect(new.prominent && places.allSatisfy { !$0.prominent }, "one primary action")
         expect(column.allSatisfy { $0.frame.height == 36 && $0.frame.width == new.frame.width }, "same row size")

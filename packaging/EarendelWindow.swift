@@ -268,6 +268,9 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private let developerWindow = DeveloperWindow()
     private let agentsPanel = AgentsPanel()
     let arcActivity = ArcActivityWatcher()
+    /// The Routine page and the runner that opens due runs (RoutinesView.swift).
+    private let routines = RoutinesController()
+    private let routineRunner = RoutineRunner()
 
     @objc func openProjects(_ sender: Any?) {
         guard setupProcess?.isRunning != true, heavyProcess?.isRunning != true else { return }
@@ -654,6 +657,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         // on a previous application revision. Keep cookies and chat storage.
         view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
         arcActivity.start(token: session?.token ?? "")
+        startRoutines(token: session?.token ?? "")
     }
 
     private func showFile(_ url: URL) {
@@ -1428,6 +1432,7 @@ extension ChatWindow: NSMenuItemValidation {
     private func navigate(to path: String) {
         capabilities.hide()
         artifactsPage?.isHidden = true
+        routines.view.isHidden = true
         let source = "(function(p){var a=document.createElement('a');a.href=p;a.style.display='none';" +
             "(document.querySelector('body > div')||document.body).appendChild(a);a.click();a.remove();})('\(path)')"
         webView?.evaluateJavaScript(source)
@@ -1847,4 +1852,71 @@ private func exportRuntimeArchive(to destination: URL) -> Bool {
     do { try process.run() } catch { return false }
     process.waitUntilExit()
     return process.terminationStatus == 0
+}
+
+// MARK: - Routines (RoutinesView.swift)
+
+extension ChatWindow {
+    fileprivate func startRoutines(token: String) {
+        routines.client.token = token
+        routines.loadProjects = { done in loadRoutineProjects(token: token, done: done) }
+        sidebar.onRoutines = { [weak self] in self?.showRoutines() }
+        routineRunner.makeWebView = { [weak self] in self?.makeRoutineWebView(token: token) }
+        routineRunner.onStarted = { [weak self] in
+            self?.refreshSessions()
+            self?.routines.reload()
+        }
+        routineRunner.start(token: token)
+    }
+
+    /// The page takes the chat's place (same edges, from the window's top: no grey bar).
+    fileprivate func showRoutines() {
+        guard let chat = webView else { return }
+        let page = routines.view
+        if page.superview == nil {
+            root.addSubview(page)
+            NSLayoutConstraint.activate([
+                page.topAnchor.constraint(equalTo: root.topAnchor),
+                page.bottomAnchor.constraint(equalTo: chat.bottomAnchor),
+                page.leadingAnchor.constraint(equalTo: chat.leadingAnchor),
+                page.trailingAnchor.constraint(equalTo: chat.trailingAnchor),
+            ])
+        }
+        page.isHidden = false
+        routines.reload()
+    }
+
+    /// A web view with the window's own page scripts (login, window id), unseen behind the chat:
+    /// the run's chat opens there and the person's open chat stays as it is.
+    fileprivate func makeRoutineWebView(token: String) -> WKWebView? {
+        guard !token.isEmpty else { return nil }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .default()
+        configuration.userContentController.addUserScript(startupScript(session: LocalSession(token: token, locale: preferredLocale())))
+        configuration.userContentController.addUserScript(workspaceScript())
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: configuration)
+        view.alphaValue = 0
+        view.setAccessibilityElement(false)
+        root.addSubview(view, positioned: .below, relativeTo: nil)
+        return view
+    }
+}
+
+/// The person's projects for the Routine editor, from the same list as Progetti.
+private func loadRoutineProjects(token: String, done: @escaping ([(id: String, name: String)]) -> Void) {
+    guard !token.isEmpty, let key = earendelNativeAccessKey() else { done([]); return }
+    var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/projects")!)
+    request.timeoutInterval = 15
+    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    request.setValue(windowSessionID, forHTTPHeaderField: "X-Earendel-Window")
+    request.setValue(key, forHTTPHeaderField: "X-Earendel-Native")
+    URLSession.shared.dataTask(with: request) { data, response, _ in
+        let value = (response as? HTTPURLResponse)?.statusCode == 200
+            ? data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } : nil
+        let projects = (value?["projects"] as? [[String: Any]] ?? []).compactMap { row -> (id: String, name: String)? in
+            guard let id = row["project_id"] as? String else { return nil }
+            return (id: id, name: row["name"] as? String ?? id)
+        }
+        DispatchQueue.main.async { done(projects) }
+    }.resume()
 }

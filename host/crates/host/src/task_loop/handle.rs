@@ -399,6 +399,12 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         let io = ControlIo { reader: shared.clone(), writer: writer.clone(), method, route, headers, rest };
         return host.services.sessions.handle_control(host, io).await;
     }
+    if route.starts_with("/earendel/routines") {
+        let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
+        let answer = crate::routines::http::answer(host, &method, &route, &headers, &body).await?;
+        writer.write(&answer).await?;
+        return Ok(());
+    }
     if route.starts_with("/earendel/web/") {
         let query = web::urlparse(&path)?.query;
         let caller = crate::web_search::Caller {
@@ -748,6 +754,7 @@ pub async fn serve(host: Arc<Host>, address: (&str, u16)) -> Result<(), String> 
         })
     };
     let _statuses = statuses;
+    let _routines = crate::routines::http::spawn(host.clone());
     loop {
         match listener.accept().await {
             Ok((stream, _)) => {

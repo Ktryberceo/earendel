@@ -599,25 +599,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         }.resume()
     }
 
-    private func nativeAccessKey() -> String? {
-        let path = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Earendel/native-project-access").path
-        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard fd >= 0 else { return nil }
-        defer { Darwin.close(fd) }
-        var attributes = stat()
-        guard fstat(fd, &attributes) == 0,
-              attributes.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
-              attributes.st_mode & 0o7777 == 0o600,
-              attributes.st_uid == getuid(), attributes.st_nlink == 1,
-              (64...65).contains(attributes.st_size) else { return nil }
-        var bytes = [UInt8](repeating: 0, count: Int(attributes.st_size))
-        guard Darwin.read(fd, &bytes, bytes.count) == bytes.count,
-              let value = String(bytes: bytes, encoding: .utf8) else { return nil }
-        let key = value.hasSuffix("\n") ? String(value.dropLast()) : value
-        guard key.range(of: "^[a-fA-F0-9]{64}$", options: .regularExpression) != nil else { return nil }
-        return key
-    }
+    private func nativeAccessKey() -> String? { earendelNativeAccessKey() }
 
     private func failure(_ code: Int, _ value: [String: Any]) -> String {
         if code == 0 { return "Runtime locale non raggiungibile. Riprova quando Earendel è disponibile." }
@@ -711,4 +693,25 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         guard previewOrigin != nil, !stopRequested, (error as NSError).code != NSURLErrorCancelled else { return }
         status.stringValue = "Anteprima non caricata. Arresta l’anteprima, controlla il progetto e riprova."
     }
+}
+
+/// The local key that lets the app's own windows use `/earendel/projects` (0600, one link, 64 hex).
+func earendelNativeAccessKey() -> String? {
+    let path = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/Earendel/native-project-access").path
+    let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    guard fd >= 0 else { return nil }
+    defer { Darwin.close(fd) }
+    var attributes = stat()
+    guard fstat(fd, &attributes) == 0,
+          attributes.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+          attributes.st_mode & 0o7777 == 0o600,
+          attributes.st_uid == getuid(), attributes.st_nlink == 1,
+          (64...65).contains(attributes.st_size) else { return nil }
+    var bytes = [UInt8](repeating: 0, count: Int(attributes.st_size))
+    guard Darwin.read(fd, &bytes, bytes.count) == bytes.count,
+          let value = String(bytes: bytes, encoding: .utf8) else { return nil }
+    let key = value.hasSuffix("\n") ? String(value.dropLast()) : value
+    guard key.range(of: "^[a-fA-F0-9]{64}$", options: .regularExpression) != nil else { return nil }
+    return key
 }
