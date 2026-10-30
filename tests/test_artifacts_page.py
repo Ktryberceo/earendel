@@ -21,7 +21,7 @@ class ArtifactsPage(unittest.TestCase):
     def test_rows_tabs_search_empty_states_preview_and_contrast(self):
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'ArcActivity.swift', 'SidebarControls.swift', 'Workspace.swift',
-                    'Downloads.swift', 'WorkspaceViews.swift', 'ArtifactsPage.swift', 'ArtifactsCheck.swift')]
+                    'Downloads.swift', 'CloudModels.swift', 'WorkspaceViews.swift', 'ArtifactsPage.swift', 'ArtifactsCheck.swift')]
         render = os.environ.get('EARENDEL_ARTIFACTS_RENDER')
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'artifacts-check'
