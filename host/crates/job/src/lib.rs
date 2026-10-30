@@ -9,6 +9,7 @@ pub mod bridge;
 pub mod developer_acceptance;
 pub mod developer_agents;
 pub mod developer_brief;
+pub mod developer_builder;
 pub mod developer_checker;
 pub mod developer_job;
 pub mod developer_jobs;
@@ -27,6 +28,8 @@ pub mod rea_job;
 pub mod review_v2_job;
 pub mod tool_loop;
 pub mod write_diagnostics;
+#[cfg(test)]
+mod builder_tests;
 #[cfg(test)]
 mod job_tests;
 #[cfg(test)]

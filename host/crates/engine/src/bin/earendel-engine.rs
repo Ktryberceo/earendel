@@ -46,8 +46,18 @@ fn catalog(s: &Settings) -> Catalog {
             e.ctx = *ctx;
         }
         e.kv_cache = s.kv_cache_for(&e.name, e.embedding);
+        let chosen = std::env::var("EARENDEL_ENGINE_SLOTS").ok().and_then(|v| earendel_engine::catalog::slots_from(&v, e.role));
+        if !e.embedding {
+            e.slots = chosen.unwrap_or_else(|| earendel_engine::catalog::slots_for_memory(e.role, memory_bytes()));
+        }
     }
     c
+}
+
+/// The Mac's memory (`sysctl -n hw.memsize`); 0 when it cannot be read (then one slot each).
+fn memory_bytes() -> u64 {
+    std::process::Command::new("/usr/sbin/sysctl").args(["-n", "hw.memsize"]).output().ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok()).and_then(|s| s.trim().parse().ok()).unwrap_or(0)
 }
 
 /// `EARENDEL_LLAMA_SERVER`, else `llama.cpp/llama-server` beside this binary (the app bundle).

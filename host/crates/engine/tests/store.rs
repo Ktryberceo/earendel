@@ -235,3 +235,22 @@ fn models_folder_is_earendels_own_unless_configured() {
     let s = Store::for_settings(&Settings::default(), &support, &env);
     assert_eq!((s.own, s.ollama), (std::path::PathBuf::from("/tmp/m"), Some(std::path::PathBuf::from("/tmp/o"))));
 }
+
+/// A model with more than one slot (builder subagents working at the same time): llama-server
+/// splits `ctx-size` across its slots, so the section asks for every slot's full 256K.
+#[test]
+fn a_model_with_two_slots_asks_for_256k_per_slot() {
+    let dir = scratch("preset-slots");
+    let ollama = FakeOllama::new(&dir.join("ollama"));
+    let heavy = ollama.model_v2("qwen3.6", "35b-coding", b"H", Some(b"HP"), json!({}));
+    let light = ollama.model_v2("qwen3.5", "9b", b"L", Some(b"LP"), json!({}));
+    let store = Store::new(dir.join("own"), Some(dir.join("ollama")));
+    let mut two = entry("qwen3.6:35b-coding", Role::Heavy, "qwen3.6", "x", &heavy.manifest);
+    two.slots = 2;
+    let one = entry("qwen3.5:9b", Role::Light, "qwen3.5", "y", &light.manifest);
+    let ini = preset_ini(&[store.resolve(&two).unwrap(), store.resolve(&one).unwrap()]);
+    let h = &ini[ini.find("[qwen3.6-35b-coding]").unwrap()..ini.find("[qwen3.5-9b]").unwrap()];
+    assert!(h.contains("parallel = 2") && h.contains("ctx-size = 524288"), "{h}");
+    let l = &ini[ini.find("[qwen3.5-9b]").unwrap()..];
+    assert!(!l.contains("parallel =") && l.contains("ctx-size = 262144"), "one slot: the global parallel = 1 holds:\n{l}");
+}

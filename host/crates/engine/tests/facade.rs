@@ -630,3 +630,20 @@ fn stopping_the_engine_pauses_the_running_download_so_its_partial_file_stays() {
     facade.stop();
     assert!(d.paused(), "the background download stops at its next chunk, keeping its bytes");
 }
+
+/// The host asks how many slots each model has, to let that many builder parts work at once.
+#[test]
+fn the_engine_says_how_many_slots_each_model_has() {
+    let w = world_with(vec![], |cfg| {
+        for e in cfg.catalog.entries.iter_mut() {
+            if e.name == "qwen3.6:35b-coding" {
+                e.slots = 2;
+            }
+        }
+    });
+    let (status, body) = request(w.port, "GET", "/earendel/slots", None);
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["models"]["qwen3.6:35b-coding"], json!(2));
+    assert_eq!(v["models"]["qwen3.5:9b"], json!(1));
+}

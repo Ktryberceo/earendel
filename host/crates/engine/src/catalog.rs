@@ -16,6 +16,28 @@ pub enum Role {
     Embedding,
 }
 
+/// Slots per chat model from `EARENDEL_ENGINE_SLOTS` (`heavy=2,light=3`): the measurement's and the
+/// founder's override. Without it every model has one slot, until the memory measured on the Mac
+/// for 256K per slot says more fit (docs/LEARNINGS.md).
+pub fn slots_from(spec: &str, role: Role) -> Option<u32> {
+    spec.split(',').filter_map(|pair| pair.split_once('=')).find(|(r, _)| r.trim() == role.as_str()).and_then(|(_, n)| n.trim().parse().ok()).filter(|n| (1..=4).contains(n))
+}
+
+/// Slots a model gets from the Mac's memory (measured 2026-10-30 on the M2 Max 64 GB, llama-server
+/// b11960, q8_0 KV, 262144 per slot, docs/LEARNINGS.md): Heavy 25.0 GB with one slot and 3.6 GB more
+/// per slot (its hybrid layers keep a KV cache only in attention), 69.9 tok/s alone, 58.4 aggregate
+/// with three at once. The model with all its slots stays under 55 % of the memory, leaving room for
+/// another model and the system; at most three. Other models keep one slot (Medium gained little:
+/// 7.9 tok/s aggregate for two at once against 12.7 alone).
+pub fn slots_for_memory(role: Role, memory_bytes: u64) -> u32 {
+    let (base_gb, per_slot_gb) = match role {
+        Role::Heavy => (25.0, 3.6),
+        _ => return 1,
+    };
+    let budget_gb = memory_bytes as f64 / 1e9 * 0.55;
+    (1..=3).rev().find(|n| base_gb + per_slot_gb * f64::from(n - 1) <= budget_gb).unwrap_or(1)
+}
+
 impl Role {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -69,6 +91,9 @@ pub struct Entry {
     pub embedding: bool,
     /// `--cache-type-k/v` (`q8_0`, …); `None` is llama-server's f16.
     pub kv_cache: Option<String>,
+    /// Requests the model serves at the same time (`parallel`), each with the full `ctx`
+    /// (builder subagents, 2026-10-30). 1 unless memory measured on the Mac allows more.
+    pub slots: u32,
 }
 
 impl Entry {
@@ -84,6 +109,7 @@ impl Entry {
             needs_projector: role == Role::Vision,
             embedding: role == Role::Embedding,
             kv_cache: None,
+            slots: 1,
         }
     }
 

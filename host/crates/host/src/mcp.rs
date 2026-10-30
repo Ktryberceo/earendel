@@ -686,9 +686,11 @@ impl Runner for JobRunner {
             acceptance: true,
             shell: true,
             delegate: false,
+            parallel: 1,
             migrate: None,
             max_turns: earendel_job::developer_tools::MAX_TURNS,
             trace: None,
+            board_log: None,
         };
         let out = jr::Out::to(Box::new(NotifySink { buffer: Vec::new(), progress }));
         match earendel_job::bridge::block_on(jr::run(&spec, &out)) {

@@ -1,7 +1,9 @@
 //! A chat's cache on disk, so a follow-up question does not reread a long document after the
 //! engine restarted or after another chat used the model.
 //!
-//! Each chat model has one slot (`parallel = 1`). A chat is named by the start of its prompt
+//! A chat model has one slot (`parallel = 1`) unless the engine gives it more (builder subagents
+//! working at the same time, 2026-10-30): each request then takes a free slot ([`pick`], preferring
+//! the one that already holds its chat) and is sent with that `id_slot`. A chat is named by the start of its prompt
 //! ([`prefix_key`]: the tools, the system message, where Open WebUI puts attachments, and the first
 //! question), which every later turn of that chat repeats. After an answer the slot is saved
 //! (llama-server `POST /slots/0?action=save`, which also writes the context checkpoints Qwen's
@@ -32,19 +34,54 @@ pub fn prefix_key(router_id: &str, request: &Value) -> Option<String> {
     Some(h.finalize().iter().take(12).map(|b| format!("{b:02x}")).collect())
 }
 
+/// The slot a request takes, and whether it already holds the request's chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pick {
+    pub slot: usize,
+    pub holds_key: bool,
+}
+
+/// A free slot for `key` among `n`: the one holding that chat, else an empty one, else the lowest
+/// free one (its chat is saved on disk). `None` when every slot is busy: llama-server queues it.
+pub fn pick(n: usize, holds: &HashMap<usize, String>, busy: &[usize], key: &str) -> Option<Pick> {
+    let free: Vec<usize> = (0..n.max(1)).filter(|s| !busy.contains(s)).collect();
+    if let Some(&slot) = free.iter().find(|s| holds.get(s).map(String::as_str) == Some(key)) {
+        return Some(Pick { slot, holds_key: true });
+    }
+    let slot = free.iter().find(|s| !holds.contains_key(s)).or(free.first())?;
+    Some(Pick { slot: *slot, holds_key: false })
+}
+
+/// A request's hold on a slot, from [`SlotCache::acquire`] to [`SlotCache::release`].
+#[derive(Debug, Clone)]
+pub struct Lease {
+    /// `None`: every slot was busy; the request goes without `id_slot` and nothing is saved.
+    pub slot: Option<usize>,
+    pub key: String,
+    /// What was restored, for the log.
+    pub note: Option<String>,
+}
+
+#[derive(Default)]
+struct State {
+    /// What each model's slots hold now, as far as this process knows.
+    holds: HashMap<String, HashMap<usize, String>>,
+    busy: HashMap<String, Vec<usize>>,
+    slots: HashMap<String, usize>,
+}
+
 pub struct SlotCache {
     dir: PathBuf,
     max_bytes: u64,
     /// Prompts shorter than this are cheap to reread and are not saved.
     min_tokens: i64,
-    /// What each model's slot holds now, as far as this process knows.
-    holds: Mutex<HashMap<String, String>>,
+    state: Mutex<State>,
 }
 
 impl SlotCache {
     pub fn new(dir: PathBuf, max_bytes: u64, min_tokens: i64) -> SlotCache {
         let _ = std::fs::create_dir_all(&dir);
-        SlotCache { dir, max_bytes, min_tokens, holds: Mutex::new(HashMap::new()) }
+        SlotCache { dir, max_bytes, min_tokens, state: Mutex::new(State::default()) }
     }
 
     pub fn dir(&self) -> &Path {
@@ -55,43 +92,85 @@ impl SlotCache {
         format!("{router_id}-{key}.bin")
     }
 
-    fn holds(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
-        self.holds.lock().unwrap_or_else(|e| e.into_inner())
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Before a request: restore this chat's saved slot when the model's slot holds something else.
-    /// Returns what was done, for the log.
-    pub fn before(&self, router_port: u16, router_id: &str, key: &str) -> Option<String> {
-        if self.holds().get(router_id).map(String::as_str) == Some(key) {
-            return None;
-        }
-        let name = Self::file_name(router_id, key);
-        if !self.dir.join(&name).is_file() {
-            return None;
-        }
-        let outcome = slot_action(router_port, router_id, "restore", &name);
-        if outcome.is_ok() {
-            self.holds().insert(router_id.into(), key.into());
-            touch(&self.dir.join(&name));
-        }
-        Some(format!("restore {name}: {}", outcome.unwrap_or_else(|e| e)))
+    /// The model was loaded with `n` slots (`parallel = n`).
+    pub fn set_slots(&self, router_id: &str, n: usize) {
+        self.state().slots.insert(router_id.into(), n.max(1));
     }
 
-    /// After an answer: the slot now holds this chat; save it when the prompt was long.
-    pub fn after(&self, router_port: u16, router_id: &str, key: &str, prompt_tokens: i64) -> Option<String> {
-        self.holds().insert(router_id.into(), key.into());
+    pub fn slots(&self, router_id: &str) -> usize {
+        self.state().slots.get(router_id).copied().unwrap_or(1)
+    }
+
+    /// Before a request: take a free slot and restore this chat's saved slot into it when it holds
+    /// something else.
+    pub fn acquire(&self, router_port: u16, router_id: &str, key: &str) -> Lease {
+        let chosen = {
+            let mut st = self.state();
+            let n = st.slots.get(router_id).copied().unwrap_or(1);
+            let holds = st.holds.get(router_id).cloned().unwrap_or_default();
+            let busy = st.busy.get(router_id).cloned().unwrap_or_default();
+            let chosen = pick(n, &holds, &busy, key);
+            if let Some(p) = chosen {
+                st.busy.entry(router_id.into()).or_default().push(p.slot);
+            }
+            chosen
+        };
+        let Some(chosen) = chosen else { return Lease { slot: None, key: key.into(), note: None } };
+        let mut note = None;
+        if !chosen.holds_key {
+            let name = Self::file_name(router_id, key);
+            if self.dir.join(&name).is_file() {
+                let outcome = slot_action(router_port, router_id, chosen.slot, "restore", &name);
+                if outcome.is_ok() {
+                    self.state().holds.entry(router_id.into()).or_default().insert(chosen.slot, key.into());
+                    touch(&self.dir.join(&name));
+                }
+                note = Some(format!("restore {name} into slot {}: {}", chosen.slot, outcome.unwrap_or_else(|e| e)));
+            }
+        }
+        Lease { slot: Some(chosen.slot), key: key.into(), note }
+    }
+
+    /// After an answer: the slot holds this chat and is free again; saved when the prompt was long.
+    pub fn release(&self, router_port: u16, router_id: &str, lease: &Lease, prompt_tokens: i64) -> Option<String> {
+        let slot = lease.slot?;
+        {
+            let mut st = self.state();
+            st.holds.entry(router_id.into()).or_default().insert(slot, lease.key.clone());
+            if let Some(busy) = st.busy.get_mut(router_id) {
+                busy.retain(|s| *s != slot);
+            }
+        }
         if prompt_tokens < self.min_tokens {
             return None;
         }
-        let name = Self::file_name(router_id, key);
-        let outcome = slot_action(router_port, router_id, "save", &name);
+        let name = Self::file_name(router_id, &lease.key);
+        let outcome = slot_action(router_port, router_id, slot, "save", &name);
         self.prune();
-        Some(format!("save {name}: {}", outcome.unwrap_or_else(|e| e)))
+        Some(format!("save {name} from slot {slot}: {}", outcome.unwrap_or_else(|e| e)))
     }
 
-    /// The model was loaded or unloaded: its slot is empty.
+    /// A request that failed before an answer: its slot is free again, holding nothing known.
+    pub fn abandon(&self, router_id: &str, lease: &Lease) {
+        let Some(slot) = lease.slot else { return };
+        let mut st = self.state();
+        if let Some(busy) = st.busy.get_mut(router_id) {
+            busy.retain(|s| *s != slot);
+        }
+        if let Some(holds) = st.holds.get_mut(router_id) {
+            holds.remove(&slot);
+        }
+    }
+
+    /// The model was loaded or unloaded: its slots are empty.
     pub fn forget(&self, router_id: &str) {
-        self.holds().remove(router_id);
+        let mut st = self.state();
+        st.holds.remove(router_id);
+        st.busy.remove(router_id);
     }
 
     /// Keeps the folder under `max_bytes`, removing the least recently used files first.
@@ -124,10 +203,10 @@ fn touch(path: &Path) {
     }
 }
 
-/// `POST /slots/0?action=…` through the router (it routes by `model`).
-fn slot_action(router_port: u16, router_id: &str, action: &str, file: &str) -> Result<String, String> {
+/// `POST /slots/<slot>?action=…` through the router (it routes by `model`).
+fn slot_action(router_port: u16, router_id: &str, slot: usize, action: &str, file: &str) -> Result<String, String> {
     let body = json!({"model": router_id, "filename": file});
-    let path = format!("/slots/0?action={action}&model={router_id}");
+    let path = format!("/slots/{slot}?action={action}&model={router_id}");
     let r = crate::http::call(router_port, "POST", &path, Some(body.to_string().as_bytes()), Some(Duration::from_secs(300)))
         .map_err(|e| format!("llama-server: {e}"))?;
     let status = r.status;

@@ -61,6 +61,11 @@ pub fn effect(tool: &str) -> &'static str {
 
 // -- time and ids ----------------------------------------------------------------------------
 
+/// Seconds since the epoch, with milliseconds (the builder rows' start and end).
+pub fn now_s() -> f64 {
+    now_ms() as f64 / 1000.0
+}
+
 fn now_ms() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
 }

@@ -664,6 +664,28 @@ fn the_delivery_says_which_helpers_really_worked() {
     assert_eq!(used, "Fatto.\n\nAiutanti: 3, uno alla volta: esplorazione (riuscita), diagnosi (fermata da te), esperimento (non riuscito).");
 }
 
+/// Builder parts (2026-10-30): what each built, its check, whether it was merged, and whether
+/// they worked at the same time, all from the job's rows.
+#[test]
+fn the_delivery_says_what_each_builder_built_and_whether_they_worked_together() {
+    let rows = [
+        json!({"phase": "delegate", "kind": "build", "ok": true, "files": ["parser.py"], "merged": ["parser.py", "tests/test_parser.py"], "check_ok": true, "started_at": 100.0, "ended_at": 160.0}),
+        json!({"phase": "delegate", "kind": "build", "ok": false, "reason": "part_check_failed", "files": ["report.py"], "check_ok": false, "started_at": 101.0, "ended_at": 150.0}),
+        json!({"phase": "delegate", "kind": "build", "ok": false, "reason": "merge_conflict", "files": ["main.py"], "conflicts": ["main.py"], "check_ok": true, "started_at": 102.0, "ended_at": 170.0}),
+    ];
+    assert_eq!(super::with_helpers("Fatto.", "uno strumento", &rows),
+        "Fatto.\n\nAiutanti: 3, in parallelo: costruzione di parser.py, tests/test_parser.py (verifica superata, unita al progetto), \
+         costruzione di report.py (verifica non superata, non unita), costruzione di main.py (in conflitto con il progetto, non unita).");
+    let serial = [
+        json!({"phase": "delegate", "kind": "build", "ok": true, "files": ["a.py"], "merged": ["a.py"], "check_ok": true, "started_at": 100.0, "ended_at": 110.0}),
+        json!({"phase": "delegate", "kind": "explore", "ok": true}),
+        json!({"phase": "delegate", "kind": "build", "ok": false, "reason": "stopped_by_person", "files": ["b.py"], "started_at": 120.0, "ended_at": 125.0}),
+    ];
+    assert_eq!(super::with_helpers("Fatto.", "uno strumento", &serial),
+        "Fatto.\n\nAiutanti: 3, uno alla volta: costruzione di a.py (verifica superata, unita al progetto), esplorazione (riuscita), \
+         costruzione di b.py (fermata da te).");
+}
+
 #[test]
 fn the_delivery_says_what_arc_changed() {
     let text = "Progetto verificato.\n\nSe vuoi una copia, usa Scarica.";
@@ -699,4 +721,17 @@ fn the_project_card_says_when_a_stand_in_did_the_work() {
     assert_eq!(super::stand_in_notice(heavy, &rows(true, None), 1000.0), "");
     assert_eq!(super::stand_in_notice("qwen3.5:9b", &rows(false, None), 1000.0), "", "Light itself answered");
     assert_eq!(super::stand_in_notice(heavy, &json!(null), 1000.0), "", "Ollama: no downloads");
+}
+
+/// The delivery's helpers line for a runner result (live measurement of 2026-10-30):
+/// `EARENDEL_HELPERS_IN=<file with {"request", "result"}> cargo test -p earendel-host --lib
+/// developer_runtime::tests::helpers_line_of_a_run -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn helpers_line_of_a_run() {
+    let path = std::env::var("EARENDEL_HELPERS_IN").expect("EARENDEL_HELPERS_IN");
+    let run: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let rows = run["result"]["history"].as_array().cloned().unwrap_or_default();
+    let text = super::with_summary("Progetto verificato.\n\nSe vuoi una copia, usa Scarica.", &run["result"]["finish_summary"]);
+    println!("DELIVERY>>>{}<<<", super::with_helpers(&text, run["request"].as_str().unwrap_or(""), &rows));
 }

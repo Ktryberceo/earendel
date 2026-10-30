@@ -41,3 +41,46 @@ fn the_folder_stays_under_its_limit_dropping_the_least_recently_used() {
     assert!(dir.join("mid.bin").exists() && dir.join("new.bin").exists());
     assert!(dir.join("notes.txt").exists(), "only saved slots are removed");
 }
+
+/// Parallel slots (2026-10-30, builder subagents): each request takes a free slot, preferring the
+/// one that already holds its chat; with every slot busy it waits for llama-server's queue; with one
+/// slot the engine behaves as before (slot 0, restored when it holds another chat).
+#[test]
+fn requests_take_a_free_slot_preferring_the_one_that_holds_their_chat() {
+    use earendel_engine::slots::{pick, Pick};
+    use std::collections::HashMap;
+    let empty: HashMap<usize, String> = HashMap::new();
+    assert_eq!(pick(1, &empty, &[], "a"), Some(Pick { slot: 0, holds_key: false }));
+    let holds_a: HashMap<usize, String> = [(0, "a".to_string())].into();
+    assert_eq!(pick(1, &holds_a, &[], "a"), Some(Pick { slot: 0, holds_key: true }));
+    assert_eq!(pick(1, &holds_a, &[], "b"), Some(Pick { slot: 0, holds_key: false }), "one slot: the other chat is restored into it");
+    assert_eq!(pick(1, &holds_a, &[0], "b"), None, "busy: llama-server queues it");
+    // Two slots: a second chat at the same time takes the other slot.
+    assert_eq!(pick(2, &holds_a, &[0], "b"), Some(Pick { slot: 1, holds_key: false }));
+    let both: HashMap<usize, String> = [(0, "a".to_string()), (1, "b".to_string())].into();
+    assert_eq!(pick(2, &both, &[], "b"), Some(Pick { slot: 1, holds_key: true }), "its own slot, nothing to restore");
+    assert_eq!(pick(2, &both, &[1], "b"), Some(Pick { slot: 0, holds_key: false }), "its slot is busy: another free one");
+    assert_eq!(pick(3, &both, &[], "c"), Some(Pick { slot: 2, holds_key: false }), "an empty slot before one holding another chat");
+    assert_eq!(pick(2, &both, &[0, 1], "c"), None);
+}
+
+#[test]
+fn a_lease_marks_its_slot_busy_until_released_and_remembers_what_it_holds() {
+    let dir = scratch("slot-lease");
+    let cache = SlotCache::new(dir.clone(), 1 << 30, i64::MAX);
+    cache.set_slots("heavy", 2);
+    assert_eq!(cache.slots("heavy"), 2);
+    assert_eq!(cache.slots("light"), 1, "one slot unless set");
+    // Port 1: nothing listens, so restores and saves fail quietly (none happen here: no files, short prompts).
+    let a = cache.acquire(1, "heavy", "a");
+    let b = cache.acquire(1, "heavy", "b");
+    assert_eq!((a.slot, b.slot), (Some(0), Some(1)));
+    assert_eq!(cache.acquire(1, "heavy", "c").slot, None, "both busy");
+    cache.release(1, "heavy", &a, 10);
+    cache.release(1, "heavy", &b, 10);
+    let again = cache.acquire(1, "heavy", "b");
+    assert_eq!(again.slot, Some(1), "back to the slot that holds its chat");
+    cache.release(1, "heavy", &again, 10);
+    cache.forget("heavy");
+    assert_eq!(cache.acquire(1, "heavy", "b").slot, Some(0), "after a reload every slot is empty");
+}

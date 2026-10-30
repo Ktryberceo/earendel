@@ -116,6 +116,10 @@ pub struct Spec {
     pub shell: bool,
     /// `bench/run.py --delegate`: Arc may hand focused questions to subagents (off by default).
     pub delegate: bool,
+    /// Builder parts that may work at once (developer_builder.rs; the app takes the engine's slots).
+    pub parallel: usize,
+    /// Write the Agenti board (what `/earendel/agents` serves) here once a second, as JSON lines.
+    pub board_log: Option<PathBuf>,
     /// `earendel-migrate` (default: next to this binary).
     pub migrate: Option<PathBuf>,
     /// `EARENDEL_BRIEF_LANGUAGE` is read by the brief itself, from the environment.
@@ -147,6 +151,8 @@ impl Spec {
             acceptance: flag("acceptance"),
             shell: flag("shell"),
             delegate: v.get("delegate").map(py::truthy).unwrap_or(false),
+            parallel: v["parallel"].as_u64().map(|n| n.clamp(1, 4) as usize).unwrap_or(1),
+            board_log: v["board_log"].as_str().map(PathBuf::from),
             migrate: v["migrate"].as_str().map(PathBuf::from),
             max_turns: v["max_turns"].as_i64().unwrap_or(crate::developer_tools::MAX_TURNS),
             trace: v["trace"].as_str().map(PathBuf::from),
@@ -785,6 +791,31 @@ fn unsupported(what: &str) -> JobError {
     JobError::raise("RuntimeError", format!("earendel-job-runner does not support {what} (the plan engine's copied-data path)"))
 }
 
+/// The board's snapshots on a thread, once a second, until dropped.
+struct BoardLog(Arc<std::sync::atomic::AtomicBool>);
+
+impl BoardLog {
+    fn start(board: Arc<crate::agent_board::Board>, path: PathBuf) -> BoardLog {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = stop.clone();
+        std::thread::spawn(move || {
+            let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) else { return };
+            while !flag.load(std::sync::atomic::Ordering::SeqCst) {
+                use std::io::Write;
+                let _ = writeln!(file, "{}", json!({"t": crate::journal::now_s(), "tree": board.snapshot(crate::jobs_host::monotonic())}));
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        });
+        BoardLog(stop)
+    }
+}
+
+impl Drop for BoardLog {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// The job's `asyncio.Event`.
 pub struct RunnerCancel(pub Event);
 
@@ -1124,6 +1155,8 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
     let (cfg, tools_cfg) = configs(&spec.scripts_dir);
     let review_name = class.review_v2_model();
     let job = Job::new(class.kind.clone(), class.attrs.clone(), cfg.clone(), contract.clone(), s(&spec.model), Value::Null);
+    job.st().tl.parallel = spec.parallel;
+    let _board = spec.board_log.clone().map(|path| BoardLog::start(job.board(), path));
     job.st().tl.cfg = tools_cfg;
     out.send(&json!({"event": "log", "text": format!("job class {}, runtime {}, review model {}", class.name, runtime, review_name.clone().unwrap_or_else(|| spec.model.clone()))}));
 
