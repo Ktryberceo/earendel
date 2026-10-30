@@ -410,6 +410,7 @@ version = "0.1.0"
 dependencies = [
  "earendel-core",
  "earendel-data",
+ "earendel-documents",
  "earendel-job",
  "earendel-sandbox",
  "earendel-setup",

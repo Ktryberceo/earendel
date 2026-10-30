@@ -427,6 +427,33 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         writer.write(&reply_json(answer.code, &answer.body)).await?;
         return Ok(());
     }
+    if method == "GET" && route == "/earendel/chat-files" {
+        // The composer's "@" picker (at_references): the files of the project the host reads for
+        // this chat, by the rule the turn uses (completion::delivered_root). The native app only.
+        let request = crate::web_search::Caller {
+            host: header(&headers, "host").to_string(),
+            origin: header(&headers, "origin").to_string(),
+            fetch_site: header(&headers, "sec-fetch-site").to_string(),
+            authorization: header(&headers, "authorization").to_string(),
+        };
+        if let Some(reason) = crate::capabilities::refusal(&request) {
+            writer.write(&reply_json(403, &text(&json!({"reason": reason})))).await?;
+            return Ok(());
+        }
+        let query = web::urlparse(&path)?.query;
+        let chat = web::parse_qs_get(&query, "chat").and_then(|v| v.into_iter().next()).unwrap_or_default();
+        if !window_ok(&chat) {
+            writer.write(&reply_json(400, &text(&json!({"reason": "chat_required"})))).await?;
+            return Ok(());
+        }
+        if !authenticated(host, &headers).await? {
+            writer.write(&reply_json(403, "{}")).await?;
+            return Ok(());
+        }
+        let value = super::completion::chat_files(host, &chat, &auth_from(&headers)).await?;
+        writer.write(&reply_json(200, &text(&value))).await?;
+        return Ok(());
+    }
     if route == "/earendel/capabilities" || route.starts_with("/earendel/capabilities/") {
         // The native app's Capacità page (capabilities.rs): the signed-in person only.
         let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };

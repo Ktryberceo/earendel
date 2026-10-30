@@ -24,6 +24,8 @@ earendel-data = { path = "../data" }
 rusqlite = { version = "=0.40.0", default-features = false, features = ["bundled"] }
 # web_search: search and page reading for the app's jobs and the chat (/earendel/web/*).
 earendel-web = { path = "../web" }
+# at_references: documents named with "@" in a chat are read as attachments are.
+earendel-documents = { path = "../documents" }
 url = "=2.5.8"
 pycompat = { path = "../pycompat" }
 serde_json.workspace = true

@@ -219,6 +219,19 @@ pub async fn delivered_program(host: &Host, body: &Value, headers: &Headers) -> 
     if !is_dict(direct) || !truthy(chat_id) || !truthy(get(direct, "parentId")) || !truthy(get(direct, "id")) {
         return Ok(None);
     }
+    let Some(root) = delivered_root(host, chat_id, Some(direct), headers).await? else { return Ok(None) };
+    let files = crate::chat_commands::delivered_sources(&root);
+    if files.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(json!({"root": root.to_string_lossy(), "files": files})))
+}
+
+/// The project folder of this chat's saved branch: the one the nearest host receipt before `direct`
+/// (`{"id", "parentId"}`) names. `None` for `direct`: before the message being written, which
+/// follows the chat's current message (the composer's "@" picker, `/earendel/chat-files`). One rule
+/// for the turn and the picker, so the files offered are the files read (at_references).
+pub async fn delivered_root(host: &Host, chat_id: &Value, direct: Option<&Value>, headers: &Headers) -> Res<Option<std::path::PathBuf>> {
     let attempt = async {
         let who = host.exchange("GET", "/api/v1/auths/", headers, None, 3.0).await?;
         let user = if who.status == 200 { loads_bytes(&who.payload)? } else { return Ok(None) };
@@ -227,9 +240,11 @@ pub async fn delivered_program(host: &Host, body: &Value, headers: &Headers) -> 
         if chat.status != 200 {
             return Ok(None);
         }
-        Ok::<_, Fail>(Some((user, messages_of(&loads_bytes(&chat.payload)?))))
+        let saved = loads_bytes(&chat.payload)?;
+        let current = get(get(get(&saved, "chat"), "history"), "currentId").clone();
+        Ok::<_, Fail>(Some((user, messages_of(&saved), current)))
     };
-    let (user, messages) = match attempt.await {
+    let (user, messages, current) = match attempt.await {
         Ok(Some(found)) => found,
         Ok(None) => return Ok(None),
         Err(e) if e.is_any(&["OSError", "ValueError", "TimeoutError"]) => return Ok(None),
@@ -238,6 +253,12 @@ pub async fn delivered_program(host: &Host, body: &Value, headers: &Headers) -> 
     if !is_dict(&messages) {
         return Ok(None);
     }
+    let composing = json!({"id": "earendel-composer", "parentId": current});
+    let direct = match direct {
+        Some(direct) => direct,
+        None if truthy(&current) => &composing,
+        None => return Ok(None),
+    };
     let owner = super::services::projects_dir().join(&pycompat::text::sha256_hex(user.as_bytes())[..24]);
     let records = crate::developer_runtime::py::path_value(&owner.join(".earendel-jobs").to_string_lossy());
     let support = |v: &Value| Ok(crate::developer_runtime::support_receipt(v));
@@ -246,12 +267,21 @@ pub async fn delivered_program(host: &Host, body: &Value, headers: &Headers) -> 
         return Ok(None);
     };
     let Some(slug) = get(&found, "workspace_slug").as_str() else { return Ok(None) };
-    let root = owner.join(slug);
-    let files = crate::chat_commands::delivered_sources(&root);
-    if files.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(json!({"root": root.to_string_lossy(), "files": files})))
+    Ok(Some(owner.join(slug)))
+}
+
+/// `GET /earendel/chat-files?chat=<id>`: the files the composer's "@" picker offers for this chat,
+/// `{"project": slug or null, "files": [...], "truncated"}` (at_references::list_files).
+pub async fn chat_files(host: &Host, chat_id: &str, headers: &Headers) -> Res<Value> {
+    let Some(root) = delivered_root(host, &json!(chat_id), None, headers).await? else {
+        return Ok(json!({"project": null, "files": [], "truncated": false}));
+    };
+    let project = root.file_name().map(|n| n.to_string_lossy().into_owned());
+    let listed = tokio::task::spawn_blocking(move || crate::at_references::list_files(&root)).await.map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+    Ok(match listed {
+        Ok((files, truncated)) => json!({"project": project, "files": files, "truncated": truncated}),
+        Err(_) => json!({"project": null, "files": [], "truncated": false}),
+    })
 }
 
 /// The answer to a project's open questions continues that project (M1.8), by host receipt.
@@ -288,6 +318,7 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         m.shift_remove(crate::chat_agent::DELIVERED_KEY);
         m.shift_remove(crate::chat_agent::PREVIEW_KEY);
         m.shift_remove(crate::chat_agent::TEXT_KEY);
+        m.shift_remove(crate::at_references::KEY);
     }
     // No credentials, no inference: Open WebUI and the developer runtime reject the request anyway.
     let exact = earendel_core::rea_intent::rea_request(&body).is_some_and(|v| truthy(&v))
@@ -315,6 +346,7 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
                    "limit_s": crate::chat_agent::agent_timeout_s().trunc() as i64, "chat_id": chat_id,
                    "auth": Value::Object(auth_from(headers))}),
         );
+        let mut references: Option<(Value, String)> = None;
         let routed = async {
             let pending = host.services.runtime.pending_clarification(host, &body, headers).await?;
             if let Some(pending) = pending.filter(truthy) {
@@ -327,6 +359,16 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
             }
             if let Some(delivered) = delivered_program(host, &body, headers).await? {
                 body[crate::chat_agent::DELIVERED_KEY] = delivered;
+            }
+            // "@path" names files of the project this chat delivered (at_references).
+            let current = di::current(&body);
+            if !crate::at_references::tokens(&current).is_empty() {
+                let root = get(get(&body, crate::chat_agent::DELIVERED_KEY), "root").as_str().map(std::path::PathBuf::from);
+                let read = tokio::task::spawn_blocking(move || {
+                    let found = crate::at_references::resolve(root.as_deref(), &current);
+                    (crate::at_references::job_value(root.as_deref(), &found), crate::at_references::chat_note(&found))
+                });
+                references = Some(read.await.map_err(|e| Fail::new("RuntimeError", e.to_string()))?);
             }
             if let Some((previews, texts)) = attachment_previews(host, &body, headers).await? {
                 body[crate::chat_agent::PREVIEW_KEY] = previews;
@@ -357,6 +399,9 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         crate::chat_agent::with_exact_texts(&mut body);
         if let Value::Object(m) = &mut body {
             m.shift_remove(crate::chat_agent::TEXT_KEY);
+        }
+        if let Some((job, note)) = references {
+            crate::at_references::apply(&mut body, job, &note);
         }
     }
     dumps_utf8(&body)
