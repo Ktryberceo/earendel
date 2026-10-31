@@ -377,30 +377,49 @@ fn in_memory(status: &str) -> bool {
     status == "loaded" || status == "loading"
 }
 
-/// Before `id` is used: when it is not loaded and would pass the budget beside the loaded models,
-/// the idlest ones without a running request are unloaded first, so the Mac never swaps. A kept
-/// model stays kept: [`rewarm`] loads it again once there is room.
+/// Whether `need` GB fit: in the memory macOS has available now plus what unloading would free,
+/// less [`crate::catalog::AVAILABLE_MARGIN_GB`], when it can be read (Docker's VM and the apps
+/// counted as they are); else beside the loaded models within the fixed budget. `None`: no rule.
+fn fits(inner: &Inner, available: Option<f64>, need: f64, used: f64, freed: f64) -> Option<bool> {
+    match (available, inner.cfg.memory_budget_gb) {
+        (Some(a), _) => Some(need + crate::catalog::AVAILABLE_MARGIN_GB <= a + freed),
+        (None, Some(budget)) => Some(used - freed + need <= budget),
+        (None, None) => None,
+    }
+}
+
+fn available_now(inner: &Inner) -> Option<f64> {
+    inner.cfg.available_memory.as_ref().and_then(|read| read())
+}
+
+/// Before `id` is used: when it is not loaded and does not fit ([`fits`]), the idlest models
+/// without a running request are unloaded first, so the Mac never swaps. A kept model stays kept:
+/// [`rewarm`] loads it again once there is room.
 fn make_room(inner: &Inner, id: &str) {
-    let Some(budget) = inner.cfg.memory_budget_gb else { return };
+    if inner.cfg.memory_budget_gb.is_none() && inner.cfg.available_memory.is_none() {
+        return;
+    }
     let Some(need) = memory_of(inner, id) else { return };
     let Ok(models) = router_models(inner) else { return };
     if models.iter().any(|(m, s)| m == id && in_memory(s)) {
         return;
     }
     let loaded: Vec<&String> = models.iter().filter(|(m, s)| m != id && in_memory(s)).map(|(m, _)| m).collect();
-    let mut used: f64 = loaded.iter().filter_map(|m| memory_of(inner, m)).sum();
+    let used: f64 = loaded.iter().filter_map(|m| memory_of(inner, m)).sum();
+    let available = available_now(inner);
+    let mut freed = 0.0;
     let mut idle: Vec<(Option<Instant>, String)> = {
         let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
         loaded.iter().filter(|m| keep.get(**m).is_none_or(|k| k.inflight == 0)).map(|m| (keep.get(*m).and_then(|k| k.last_used), (*m).clone())).collect()
     };
     idle.sort();
     for (_, m) in idle {
-        if used + need <= budget {
+        if fits(inner, available, need, used, freed) != Some(false) {
             break;
         }
-        eprintln!("[earendel-engine] {m} unloaded to make room for {id}: {used:.1} + {need:.1} GB of {budget:.1}");
+        eprintln!("[earendel-engine] {m} unloaded to make room for {id} ({need:.1} GB; {} GB available, {used:.1} GB loaded)", available.map_or("?".into(), |a| format!("{a:.1}")));
         unload(inner, &m);
-        used -= memory_of(inner, &m).unwrap_or(0.0);
+        freed += memory_of(inner, &m).unwrap_or(0.0);
     }
 }
 
@@ -408,7 +427,9 @@ fn make_room(inner: &Inner, id: &str) {
 /// again, Light first, once no request is running and they fit the budget. A timer never loads
 /// while a request runs: the load would queue behind it.
 fn rewarm(inner: &Inner) {
-    let Some(budget) = inner.cfg.memory_budget_gb else { return };
+    if inner.cfg.memory_budget_gb.is_none() && inner.cfg.available_memory.is_none() {
+        return;
+    }
     let kept: Vec<String> = {
         let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
         if keep.values().any(|k| k.inflight > 0) {
@@ -427,7 +448,7 @@ fn rewarm(inner: &Inner) {
         let id = e.router_id();
         choose_slots(inner, &id);
         let need = crate::catalog::memory_gb(e.role, slots_of(inner, e));
-        if models.iter().any(|(m, s)| *m == id && in_memory(s)) || used + need > budget {
+        if models.iter().any(|(m, s)| *m == id && in_memory(s)) || fits(inner, available_now(inner), need, used, 0.0) != Some(true) {
             continue;
         }
         if inner.rewarm_after.lock().unwrap_or_else(|e| e.into_inner()).get(&id).is_some_and(|t| Instant::now() < *t) {
@@ -436,7 +457,7 @@ fn rewarm(inner: &Inner) {
         if inner.keep.lock().unwrap_or_else(|e| e.into_inner()).values().any(|k| k.inflight > 0) {
             return;
         }
-        eprintln!("[earendel-engine] {id} loaded again: {used:.1} + {need:.1} GB of {budget:.1}");
+        eprintln!("[earendel-engine] {id} loaded again ({need:.1} GB, {used:.1} GB loaded)");
         match load(inner, &id) {
             Ok(()) => used += need,
             Err(err) => {

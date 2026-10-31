@@ -1283,3 +1283,14 @@ With 1 slot the host runs builder parts one at a time and the Agenti panel says 
 memoria del Mac occupata" (`memory_limited` in `GET /earendel/slots`). `/api/ps` now shows the measured
 size with the slots in use, not the file plus an f16 KV for one slot. Two helpers at once cannot each
 reach 40 tok/s on this GPU even on a quiet Mac (68.7 aggregate): the target is the aggregate.
+
+## 2026-10-31 — Document search back on; making room follows the memory available now
+
+Founder's decision: documents attached to a chat are always searched. Setup had turned on
+`BYPASS_EMBEDDING_AND_RETRIEVAL` and full context because the embedding model took 18 GB at ctx 40960;
+at 4096 it takes 3.77 GB. Setup now turns both off and switches back installs that still have them
+(test `document_search_is_always_on_and_the_old_bypass_is_turned_off`). With Light + Heavy at 2 slots
+(40.05 GB) the documents model would not fit the fixed 41.2 GB budget, so attaching a file would have
+unloaded a chat model; when the memory macOS has available can be read, making room and reloading kept
+models now follow it (need + 5 GB margin <= available + what unloading frees), the fixed budget only
+when it cannot.

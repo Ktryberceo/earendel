@@ -752,3 +752,22 @@ fn heavy_goes_back_to_two_slots_at_its_next_load_once_memory_is_free() {
     assert_eq!(*set.lock().unwrap(), vec![("qwen3.6-35b-coding".to_string(), 1), ("qwen3.6-35b-coding".to_string(), 2)]);
     assert_eq!(slots_reply(w.port)["memory_limited"], json!([]));
 }
+
+#[test]
+fn documents_load_beside_light_and_heavy_when_the_mac_has_the_memory_and_make_room_when_not() {
+    // With a reading of the memory macOS has available, it decides (not the fixed budget): 3.77 GB
+    // of documents plus the 5 GB margin fit in 20 GB, so nothing is unloaded although Light and
+    // Heavy already fill the 39 GB budget; with 6 GB available the idlest model makes room.
+    for (available, unloads) in [(20.0, 0), (6.0, 1)] {
+        let w = world_with(vec![], move |c| {
+            c.memory_budget_gb = Some(39.0);
+            c.available_memory = Some(Arc::new(move || Some(available)));
+        });
+        request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+        request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+        request(w.port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": "x"})));
+        let seen = w.seen.lock().unwrap();
+        let n = seen.iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
+        assert_eq!(n, unloads, "{available} GB available");
+    }
+}

@@ -12,6 +12,10 @@
   included): two when they fit, otherwise one, always with 256K of context. With one, helpers wait in
   turn and the Agenti panel says "aiutanti in coda: memoria del Mac occupata". `/api/ps` shows the
   memory each model really takes.
+- Documents attached to a chat are always searched again (embedded and the relevant pieces
+  retrieved): setup no longer turns on Open WebUI's bypass and switches it off where it was on.
+- Loading a model, the documents one included, unloads another only when the memory macOS has
+  available now cannot hold it, not by a fixed reserve.
 - The documents model is served at 4096 tokens instead of 40960 (3.8 GB instead of 18.4): the
   chat's chunks are at most 1000 characters.
 

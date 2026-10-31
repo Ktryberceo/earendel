@@ -516,25 +516,27 @@ impl Pins<'_> {
         self.ensure_function(BUDGET_ID, &body, token, "Non sono riuscito a installare il filtro del contesto.")
     }
 
-    /// Prefer full file text over embedding retrieval on this Mac.
-    ///
-    /// qwen3-embedding:4b plus the chat model together thrash unified memory.
-    /// Full context keeps document questions on the chat model alone.
+    /// Documents attached to a chat are always searched: embedded (qwen3-embedding, 3.77 GB at 4096
+    /// tokens, inside the engine's one memory budget) and the relevant pieces retrieved. Founder's
+    /// decision 2026-10-31: before, setup turned on `BYPASS_EMBEDDING_AND_RETRIEVAL` and full
+    /// context (the 18 GB embedding thrashed memory beside the chat model); an install that still has
+    /// them is switched back here.
     pub fn ensure_retrieval_config(&self, token: &str) -> PyResult<bool> {
         let (status, cfg) = self.get("/api/v1/retrieval/config", token)?;
         let Some(cfg) = cfg.dict().filter(|_| status == 200) else {
             self.say("Non sono riuscito a leggere la configurazione dei documenti.");
             return Ok(false);
         };
-        if cfg.get("RAG_FULL_CONTEXT").is_some_and(Val::truthy) && cfg.get("BYPASS_EMBEDDING_AND_RETRIEVAL").is_some_and(Val::truthy) {
+        let on = |key: &str| cfg.get(key).is_some_and(Val::truthy);
+        if !on("RAG_FULL_CONTEXT") && !on("BYPASS_EMBEDDING_AND_RETRIEVAL") {
             return Ok(true);
         }
         let mut body = cfg.clone();
-        body.set("RAG_FULL_CONTEXT", Val::Bool(true));
-        body.set("BYPASS_EMBEDDING_AND_RETRIEVAL", Val::Bool(true));
+        body.set("RAG_FULL_CONTEXT", Val::Bool(false));
+        body.set("BYPASS_EMBEDDING_AND_RETRIEVAL", Val::Bool(false));
         let (status, payload) = self.request("POST", &format!("{}/api/v1/retrieval/config/update", self.chat_url), Some(&body), Some(token), 30.0)?;
         if status != 200 || payload.dict().is_none() {
-            self.say("Non sono riuscito a impostare il contesto pieno per i documenti.");
+            self.say("Non sono riuscito ad accendere la ricerca nei documenti.");
             return Ok(false);
         }
         Ok(true)
@@ -890,6 +892,49 @@ mod tests {
             .map(|b| b["id"].as_str().unwrap_or("").to_string())
             .collect();
         assert_eq!(active, vec!["qwen3.5:9b"]);
+    }
+
+    /// Founder's decision 2026-10-31: document search stays on. An install with the old bypass and
+    /// full context is switched back; one already right is left alone. Fails if the bypass returns.
+    #[test]
+    fn document_search_is_always_on_and_the_old_bypass_is_turned_off() {
+        use crate::testing::{respond, FakeServer};
+        for (saved, updated) in [(true, true), (false, false)] {
+            let server = FakeServer::start(move |seen, stream| {
+                let body = match seen.path.as_str() {
+                    "/api/v1/retrieval/config" => format!("{{\"RAG_FULL_CONTEXT\": {saved}, \"BYPASS_EMBEDDING_AND_RETRIEVAL\": {saved}, \"CHUNK_SIZE\": 1000}}"),
+                    _ => "{\"status\": true}".to_string(),
+                };
+                respond(stream, 200, body.as_bytes());
+            });
+            let docker = OkDocker;
+            let pins = Pins {
+                chat_url: server.url.clone(),
+                ollama_url: server.url.clone(),
+                email: "test".into(),
+                password: "test".into(),
+                scripts: repo_scripts(),
+                profile: Profile::new(32768).unwrap(),
+                docker: &docker,
+                messages: RefCell::new(vec![]),
+                echo: false,
+                chat_db: None,
+            };
+            assert!(pins.ensure_retrieval_config("t").unwrap());
+            let requests = server.requests();
+            let update: Vec<serde_json::Value> = requests.iter().filter(|r| r.path == "/api/v1/retrieval/config/update").map(|r| r.json()).collect();
+            if updated {
+                assert_eq!(update.len(), 1);
+                assert_eq!(update[0]["BYPASS_EMBEDDING_AND_RETRIEVAL"], false);
+                assert_eq!(update[0]["RAG_FULL_CONTEXT"], false);
+                assert_eq!(update[0]["CHUNK_SIZE"], 1000, "the rest of the saved settings is kept");
+            } else {
+                assert!(update.is_empty(), "{update:?}");
+            }
+        }
+        // Nothing in the setup sources turns the bypass on again.
+        let source = include_str!("pin_chat_models.rs");
+        assert!(!source.contains(&["\"BYPASS_EMBEDDING_AND_RETRIEVAL\", Val::Bool(", "true)"].concat()));
     }
 
     /// Heavy is the chat's default whenever the engine lists it: installed, or still downloading
