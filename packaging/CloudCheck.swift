@@ -25,7 +25,9 @@ enum CloudCheck {
             "chats": ["a": "cloud/anthropic/claude-sonnet-5-5", "new": "cloud/anthropic/claude-sonnet-5-5"],
             "providers": ["anthropic": ["label": "Anthropic", "enabled": true, "has_key": true,
                                         "models": [["id": "claude-sonnet-5-5", "label": "Claude Sonnet 5.5", "input_per_mtok": 2, "output_per_mtok": 10]]],
-                          "openai": ["label": "OpenAI", "enabled": false, "has_key": false, "models": [["id": "gpt-x", "label": "gpt-x"]]]],
+                          "openai": ["label": "OpenAI", "enabled": false, "has_key": false, "models": [["id": "gpt-x", "label": "gpt-x"]]],
+                          "xai": ["label": "xAI", "enabled": false, "has_key": false,
+                                  "models": [["id": "grok-4.3", "label": "Grok 4.3", "input_per_mtok": 1.25, "output_per_mtok": 2.5]]]],
         ]
         let s = CloudState(on)!
         expect(s.choosable && s.calls == 3, "on")
@@ -49,7 +51,8 @@ enum CloudCheck {
         expect(menu.count == 2 && menu[0].name == nil && menu[0].title.hasPrefix("Sul Mac"), "local first")
         expect(menu[1].name == "cloud/anthropic/claude-sonnet-5-5" && menu[1].title.contains("esce dal Mac"), "cloud items say so")
 
-        expect(s.providers.map(\.id) == ["anthropic", "openai"], "providers in order")
+        expect(s.providers.map(\.id) == ["anthropic", "openai", "xai"], "providers in order")
+        expect(cloudPriceText(s.providers[2].models[0]) == "1,25 $ / 2,50 $ per milione di token", "xAI price")
         expect(cloudPriceText(s.providers[0].models[0]) == "2,00 $ / 10,00 $ per milione di token", "price")
         expect(cloudPriceText(s.providers[1].models[0]).contains("non verrà usato"), "no price, not used")
 

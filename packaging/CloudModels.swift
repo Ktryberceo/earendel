@@ -52,7 +52,7 @@ struct CloudState: Equatable {
         }
         chats = (v["chats"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
         let raw = v["providers"] as? [String: Any] ?? [:]
-        providers = ["anthropic", "openai"].compactMap { id in
+        providers = ["anthropic", "openai", "xai"].compactMap { id in
             guard let p = raw[id] as? [String: Any] else { return nil }
             let prices = (p["models"] as? [[String: Any]] ?? []).compactMap { m -> CloudPrice? in
                 guard let mid = m["id"] as? String else { return nil }

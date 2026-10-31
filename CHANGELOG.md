@@ -12,6 +12,9 @@
   included): two when they fit, otherwise one, always with 256K of context. With one, helpers wait in
   turn and the Agenti panel says "aiutanti in coda: memoria del Mac occupata". `/api/ps` shows the
   memory each model really takes.
+- Cloud models: xAI (Grok) beside Anthropic and OpenAI, with the same gate (key in the macOS
+  Keychain, daily budget, outgoing log, local fallback). Grok 4.7 and Grok 4.3 come priced; prompts
+  of 200k tokens or more count at xAI's double rate.
 - Documents attached to a chat are always searched again (embedded and the relevant pieces
   retrieved): setup no longer turns on Open WebUI's bypass and switches it off where it was on.
 - Loading a model, the documents one included, unloads another only when the memory macOS has

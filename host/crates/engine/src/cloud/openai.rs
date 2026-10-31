@@ -38,6 +38,22 @@ pub fn request(body: &Value, model: &str) -> Result<Value, String> {
     Ok(Value::Object(out))
 }
 
+/// Prompts this long or longer xAI bills at twice the rate (docs.x.ai, 2026-10-31).
+pub const XAI_LONG_PROMPT_TOKENS: u64 = 200_000;
+
+/// xAI's Chat Completions (`https://api.x.ai/v1/chat/completions`, a legacy endpoint docs.x.ai
+/// still documents, 2026-10-31): OpenAI's request with the bound in `max_tokens` and without
+/// `stream_options`, which its docs do not list (its stream's chunks carry `usage` anyway).
+pub fn xai_request(body: &Value, model: &str) -> Result<Value, String> {
+    let mut out = request(body, model)?;
+    let o = out.as_object_mut().ok_or("request")?;
+    o.remove("stream_options");
+    if let Some(bound) = o.remove("max_completion_tokens") {
+        o.insert("max_tokens".into(), bound);
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

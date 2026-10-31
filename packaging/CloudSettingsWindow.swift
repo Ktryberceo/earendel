@@ -102,7 +102,8 @@ final class CloudSettingsWindow: NSWindowController, NSWindowDelegate {
         master.action = #selector(toggleMaster(_:))
 
         var views: [NSView] = [intro, master]
-        for (id, label, placeholder) in [("anthropic", "Anthropic", "Incolla la chiave API di Anthropic (sk-ant-…)"), ("openai", "OpenAI", "Incolla la chiave API di OpenAI (sk-…)")] {
+        for (id, label, placeholder) in [("anthropic", "Anthropic", "Incolla la chiave API di Anthropic (sk-ant-…)"), ("openai", "OpenAI", "Incolla la chiave API di OpenAI (sk-…)"),
+                                         ("xai", "xAI (Grok)", "Incolla la chiave API di xAI (xai-…)")] {
             let s = ProviderSection(label: label)
             s.enabled.target = self
             s.enabled.action = #selector(toggleProvider(_:))

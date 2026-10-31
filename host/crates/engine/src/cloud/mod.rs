@@ -42,13 +42,18 @@ const READ_TIMEOUT: f64 = 120.0;
 pub enum Provider {
     Anthropic,
     OpenAI,
+    /// xAI's Grok (docs.x.ai, read 2026-10-31): OpenAI's Chat Completions shape, its legacy endpoint.
+    XAI,
 }
 
 impl Provider {
+    pub const ALL: [Provider; 3] = [Provider::Anthropic, Provider::OpenAI, Provider::XAI];
+
     pub fn id(self) -> &'static str {
         match self {
             Provider::Anthropic => "anthropic",
             Provider::OpenAI => "openai",
+            Provider::XAI => "xai",
         }
     }
 
@@ -56,6 +61,7 @@ impl Provider {
         match self {
             Provider::Anthropic => "Anthropic",
             Provider::OpenAI => "OpenAI",
+            Provider::XAI => "xAI",
         }
     }
 
@@ -63,6 +69,7 @@ impl Provider {
         match s {
             "anthropic" => Some(Provider::Anthropic),
             "openai" => Some(Provider::OpenAI),
+            "xai" => Some(Provider::XAI),
             _ => None,
         }
     }
@@ -71,6 +78,7 @@ impl Provider {
         match self {
             Provider::Anthropic => "https://api.anthropic.com",
             Provider::OpenAI => "https://api.openai.com",
+            Provider::XAI => "https://api.x.ai",
         }
     }
 }
@@ -203,7 +211,7 @@ impl Cloud {
             return vec![];
         }
         let mut out = vec![];
-        for p in [Provider::Anthropic, Provider::OpenAI] {
+        for p in Provider::ALL {
             let pc = cfg.provider(p);
             if !pc.enabled || !self.has_key(p) {
                 continue;
@@ -239,7 +247,7 @@ impl Cloud {
             "today": self.usage.to_json(),
             "active": self.active.load(Ordering::SeqCst),
             "last": self.last.lock().unwrap_or_else(|e| e.into_inner()).clone(),
-            "providers": {"anthropic": provider(Provider::Anthropic), "openai": provider(Provider::OpenAI)},
+            "providers": Provider::ALL.iter().map(|p| (p.id().to_string(), provider(*p))).collect::<serde_json::Map<String, Value>>(),
             "models": usable.iter().map(|(n, l, p)| json!({"name": n, "label": l, "provider": p.label()})).collect::<Vec<_>>(),
         })
     }
@@ -306,11 +314,12 @@ impl Cloud {
         if !pc.enabled {
             return Err(format!("{} è spento nelle Impostazioni", provider.label()));
         }
-        let price = pc.model(&model_id).filter(|m| m.priced()).cloned().ok_or_else(|| format!("{model_id} non ha un prezzo nelle Impostazioni"))?;
+        let mut price = pc.model(&model_id).filter(|m| m.priced()).cloned().ok_or_else(|| format!("{model_id} non ha un prezzo nelle Impostazioni"))?;
         let key = self.keys.get(provider).ok_or_else(|| format!("manca la chiave di {}", provider.label()))?;
         let mut payload = match provider {
             Provider::Anthropic => anthropic::request(body, &model_id),
             Provider::OpenAI => openai::request(body, &model_id),
+            Provider::XAI => openai::xai_request(body, &model_id),
         }
         .map_err(|e| format!("richiesta non convertibile ({e})"))?;
         // The budget: the prompt at one token per 3 bytes (more than providers count for text) and
@@ -319,9 +328,15 @@ impl Cloud {
         let bound_key = match provider {
             Provider::Anthropic => "max_tokens",
             Provider::OpenAI => "max_completion_tokens",
+            Provider::XAI => "max_tokens",
         };
         let wanted = payload[bound_key].as_u64().unwrap_or(translate::DEFAULT_OUTPUT_TOKENS as u64);
         let prompt_tokens = (payload.to_string().len() / 3) as u64;
+        // xAI bills prompts of 200k tokens or more at twice the rate (docs.x.ai, 2026-10-31).
+        if provider == Provider::XAI && prompt_tokens >= openai::XAI_LONG_PROMPT_TOKENS {
+            price.input_per_mtok = price.input_per_mtok.map(|p| p * 2.0);
+            price.output_per_mtok = price.output_per_mtok.map(|p| p * 2.0);
+        }
         let input_usd = price.cost(prompt_tokens, 0);
         let per_token = price.output_per_mtok.unwrap_or(0.0) / 1e6;
         let reservation = self.usage.reserve(cfg.daily_budget_usd, input_usd, per_token, wanted)?;
@@ -336,7 +351,7 @@ impl Cloud {
                 headers.push(("anthropic-version".into(), anthropic::VERSION.into()));
                 format!("{base}/v1/messages")
             }
-            Provider::OpenAI => {
+            Provider::OpenAI | Provider::XAI => {
                 headers.push(("Authorization".into(), format!("Bearer {key}")));
                 format!("{base}/v1/chat/completions")
             }
@@ -399,7 +414,7 @@ impl Cloud {
                             break;
                         }
                     },
-                    Provider::OpenAI => {
+                    Provider::OpenAI | Provider::XAI => {
                         if let Some(err) = v.get("error") {
                             ended.outcome = "interrupted";
                             let msg = err["message"].as_str().unwrap_or("errore");

@@ -72,7 +72,7 @@ pub fn chat_id_ok(id: &str) -> bool {
 pub fn cloud_name_ok(name: &str) -> bool {
     let Some(rest) = name.strip_prefix("cloud/") else { return false };
     let Some((provider, model)) = rest.split_once('/') else { return false };
-    matches!(provider, "anthropic" | "openai")
+    matches!(provider, "anthropic" | "openai" | "xai")
         && (1..=80).contains(&model.len())
         && model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':'))
 }

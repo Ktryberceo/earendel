@@ -91,6 +91,7 @@ pub struct CloudConfig {
     pub fallback_model: String,
     pub anthropic: ProviderConfig,
     pub openai: ProviderConfig,
+    pub xai: ProviderConfig,
 }
 
 impl Default for CloudConfig {
@@ -109,6 +110,15 @@ impl Default for CloudConfig {
                 ],
             },
             openai: ProviderConfig { enabled: false, base_url: Provider::OpenAI.default_base().into(), models: vec![] },
+            // docs.x.ai's prices (read 2026-10-31), $ per million tokens below 200k of prompt.
+            xai: ProviderConfig {
+                enabled: false,
+                base_url: Provider::XAI.default_base().into(),
+                models: vec![
+                    ModelPrice::new("grok-4.7", "Grok 4.7", Some(2.0), Some(6.0)),
+                    ModelPrice::new("grok-4.3", "Grok 4.3", Some(1.25), Some(2.5)),
+                ],
+            },
         }
     }
 }
@@ -137,6 +147,7 @@ impl CloudConfig {
         match p {
             Provider::Anthropic => &self.anthropic,
             Provider::OpenAI => &self.openai,
+            Provider::XAI => &self.xai,
         }
     }
 
@@ -144,6 +155,7 @@ impl CloudConfig {
         match p {
             Provider::Anthropic => &mut self.anthropic,
             Provider::OpenAI => &mut self.openai,
+            Provider::XAI => &mut self.xai,
         }
     }
 
@@ -167,6 +179,7 @@ impl CloudConfig {
             "fallback_model": self.fallback_model,
             "anthropic": p(&self.anthropic),
             "openai": p(&self.openai),
+            "xai": p(&self.xai),
         })
     }
 
@@ -189,7 +202,7 @@ impl CloudConfig {
             }
             c.fallback_model = name.to_string();
         }
-        for p in [Provider::Anthropic, Provider::OpenAI] {
+        for p in Provider::ALL {
             if let Some(pv) = o.get(p.id()) {
                 merge_provider(c.provider_mut(p), pv)?;
             }

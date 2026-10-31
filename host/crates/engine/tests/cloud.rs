@@ -19,6 +19,7 @@ use std::time::Duration;
 
 const FAKE_KEY: &str = "sk-ant-test-0000000000000000000000000000";
 const FAKE_OPENAI_KEY: &str = "sk-test-openai-11111111111111111111111111";
+const FAKE_XAI_KEY: &str = "xai-test-2222222222222222222222222222222222";
 
 /// One request a fake server received: method, path, headers (lower-case names), raw body.
 #[derive(Clone, Debug)]
@@ -398,6 +399,56 @@ fn openai_stream_with_bearer_key_and_tool_call_ids() {
     // 2000 in at $1/M and 100 out at $4/M.
     let usage: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/cloud", None, &[]).1).unwrap();
     assert!((usage["today"]["spent_usd"].as_f64().unwrap() - 0.0024).abs() < 1e-9, "{usage}");
+}
+
+/// xAI's Chat Completions (docs.x.ai, read 2026-10-31: `https://api.x.ai/v1`, `Authorization:
+/// Bearer`, a usage object in the stream's chunks): OpenAI's shape, the bound in `max_tokens`, no
+/// `stream_options` (not documented). Its own key, budget and models (grok-4.7, grok-4.3 priced).
+#[test]
+fn xai_grok_answers_through_the_same_gate_with_its_own_key() {
+    let (provider, calls) = fake(|_| Reply::Sse(openai_answer()));
+    let mut c = CloudConfig::default();
+    assert_eq!(c.xai.base_url, "https://api.x.ai");
+    let defaults: Vec<(&str, Option<f64>, Option<f64>)> = c.xai.models.iter().map(|m| (m.id.as_str(), m.input_per_mtok, m.output_per_mtok)).collect();
+    assert_eq!(defaults, vec![("grok-4.7", Some(2.0), Some(6.0)), ("grok-4.3", Some(1.25), Some(2.5))]);
+    c.enabled = true;
+    c.xai.enabled = true;
+    c.xai.base_url = format!("http://127.0.0.1:{provider}");
+    let w = world(Some(c), &[(Provider::XAI, FAKE_XAI_KEY)]);
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(chat("cloud/xai/grok-4.3")), &[]);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let frames = lines(&body);
+    assert!(text_of(&frames).contains("xAI") && text_of(&frames).ends_with("Ciao"), "{}", text_of(&frames));
+    let calls = calls.lock().unwrap();
+    let sent = &calls[0];
+    assert_eq!(sent.path, "/v1/chat/completions");
+    assert_eq!(sent.headers["authorization"], format!("Bearer {FAKE_XAI_KEY}"));
+    let b = sent.json();
+    assert_eq!(b["model"], "grok-4.3");
+    assert!(b["max_tokens"].as_i64().unwrap() > 0);
+    assert!(b.get("max_completion_tokens").is_none() && b.get("stream_options").is_none(), "{b}");
+    // 2000 in at $1.25/M and 100 out at $2.50/M.
+    let usage: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/cloud", None, &[]).1).unwrap();
+    assert!((usage["today"]["spent_usd"].as_f64().unwrap() - 0.00275).abs() < 1e-9, "{usage}");
+    assert_eq!(usage["providers"]["xai"]["has_key"], true);
+}
+
+#[test]
+fn xai_counts_prompts_of_200k_tokens_or_more_at_twice_the_price() {
+    let (provider, _) = fake(|_| Reply::Sse(openai_answer()));
+    let mut c = CloudConfig::default();
+    c.enabled = true;
+    c.daily_budget_usd = 10.0;
+    c.xai.enabled = true;
+    c.xai.base_url = format!("http://127.0.0.1:{provider}");
+    let w = world(Some(c), &[(Provider::XAI, FAKE_XAI_KEY)]);
+    let mut body = chat("cloud/xai/grok-4.3");
+    body["messages"][0]["content"] = json!("parola ".repeat(90_000));
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(body), &[]);
+    assert_eq!(status, 200);
+    // The fake reports 2000 in and 100 out: $2.50/M and $5/M once the prompt passed 200k.
+    let usage: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/cloud", None, &[]).1).unwrap();
+    assert!((usage["today"]["spent_usd"].as_f64().unwrap() - 0.0055).abs() < 1e-9, "{usage}");
 }
 
 #[test]
