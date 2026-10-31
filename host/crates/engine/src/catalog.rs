@@ -58,6 +58,18 @@ pub fn slots_for_memory(role: Role, memory_bytes: u64) -> u32 {
     (1..=3).rev().find(|n| memory_gb(Role::Heavy, *n) <= room).unwrap_or(1)
 }
 
+/// GB left free beside the models when Heavy's slots are chosen from the memory macOS has now.
+pub const AVAILABLE_MARGIN_GB: f64 = 5.0;
+
+/// Heavy's slots for the load about to happen, at most `cap` ([`slots_for_memory`]): as many as fit
+/// in the memory macOS has available now ([`crate::memory`], beside the models already loaded),
+/// less what kept models still to load need (`pending_gb`) and [`AVAILABLE_MARGIN_GB`]. At least
+/// one, always with the full context: with one, helpers wait in turn instead of swapping.
+pub fn heavy_slots_available(cap: u32, available_gb: f64, pending_gb: f64) -> u32 {
+    let room = available_gb - pending_gb - AVAILABLE_MARGIN_GB;
+    (1..=cap.max(1)).rev().find(|n| memory_gb(Role::Heavy, *n) <= room).unwrap_or(1)
+}
+
 impl Role {
     pub fn as_str(self) -> &'static str {
         match self {

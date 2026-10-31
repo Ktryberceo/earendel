@@ -8,6 +8,10 @@
   with 256K of context) instead of three that swapped the Mac.
 - A model that does not fit unloads the idlest idle one first; Light and Heavy are loaded again once
   nothing runs and they fit, instead of waiting for the next question after Medium.
+- Heavy's slots follow the memory macOS has available when it loads (Docker, Chrome and other apps
+  included): two when they fit, otherwise one, always with 256K of context. With one, helpers wait in
+  turn and the Agenti panel says "aiutanti in coda: memoria del Mac occupata". `/api/ps` shows the
+  memory each model really takes.
 - The documents model is served at 4096 tokens instead of 40960 (3.8 GB instead of 18.4): the
   chat's chunks are at most 1000 characters.
 

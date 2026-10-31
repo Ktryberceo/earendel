@@ -707,7 +707,9 @@ impl NativeEnv {
             configure_job(&job, &settings);
         }
         // Builder parts at once: as many as the engine's slots for this model (1 with Ollama).
-        job.st().tl.parallel = engine_slots(&model_name);
+        let (parallel, memory_limited) = engine_slots(&model_name);
+        job.st().tl.parallel = parallel;
+        job.st().tl.memory_limited = memory_limited;
         if let Some(fields) = fields {
             // Opened by run_job: the job built only to validate the request leaves no journal.
             job.defer_journal(fields);
@@ -1547,12 +1549,21 @@ fn configure_job(job: &Job, settings: &std::path::Path) {
 }
 
 /// How many requests the engine serves at once for `model` (`GET /earendel/slots` on the model
-/// port); 1 when it does not say (Ollama, an older engine, no answer within a second).
-fn engine_slots(model: &str) -> usize {
+/// port), and whether the engine gave it fewer because the Mac's memory is taken; 1 when it does
+/// not say (Ollama, an older engine, no answer within a second).
+fn engine_slots(model: &str) -> (usize, bool) {
     let base = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
     let request = crate::resident_model::io::HttpRequest::get(format!("{base}/earendel/slots"), 1.0);
     let reply = crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok();
-    slots_in(reply.as_deref(), model)
+    (slots_in(reply.as_deref(), model), memory_limited_in(reply.as_deref(), model))
+}
+
+/// `model` is in the engine's `memory_limited` list.
+fn memory_limited_in(reply: Option<&[u8]>, model: &str) -> bool {
+    reply
+        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+        .and_then(|v| v["memory_limited"].as_array().map(|a| a.iter().any(|m| m.as_str() == Some(model))))
+        .unwrap_or(false)
 }
 
 /// The slots `model` has in the engine's reply, between 1 and 4.
@@ -1581,6 +1592,20 @@ mod delegate_tests {
         assert_eq!(super::slots_in(Some(reply), "absent"), 1);
         assert_eq!(super::slots_in(Some(b"404 page"), "qwen3.6:35b-coding"), 1, "Ollama: one at a time");
         assert_eq!(super::slots_in(None, "qwen3.6:35b-coding"), 1);
+    }
+
+    #[test]
+    fn helpers_wait_in_turn_and_say_why_when_the_engine_limited_slots_for_memory() {
+        let reply = br#"{"models": {"qwen3.6:35b-coding": 1, "qwen3.5:9b": 1}, "memory_limited": ["qwen3.6:35b-coding"]}"#;
+        assert_eq!(super::slots_in(Some(reply), "qwen3.6:35b-coding"), 1);
+        assert!(super::memory_limited_in(Some(reply), "qwen3.6:35b-coding"));
+        assert!(!super::memory_limited_in(Some(reply), "qwen3.5:9b"));
+        assert!(!super::memory_limited_in(Some(br#"{"models": {"qwen3.6:35b-coding": 2}}"#), "qwen3.6:35b-coding"), "an older engine");
+        assert!(!super::memory_limited_in(None, "qwen3.6:35b-coding"));
+        use earendel_job::tool_loop::{queued_note, QUEUED_FOR_MEMORY};
+        assert_eq!(queued_note(2, 1, true), Some(QUEUED_FOR_MEMORY));
+        assert_eq!(queued_note(2, 2, true), None, "both run at once");
+        assert_eq!(queued_note(2, 1, false), None, "one slot by the Mac's size, not its memory");
     }
     use earendel_job::developer_job::{ClassAttrs, Job, Kind};
     use serde_json::{json, Value};

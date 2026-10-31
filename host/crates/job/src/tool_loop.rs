@@ -105,6 +105,17 @@ pub struct ToolState {
     /// Builder parts that may run at the same time (developer_builder.rs); the host sets it from
     /// the engine's free slots and memory. 0 or 1: one at a time.
     pub parallel: usize,
+    /// The engine gave the model fewer slots than the Mac's size allows because its memory is taken
+    /// (`memory_limited` in `GET /earendel/slots`): helpers wait in turn.
+    pub memory_limited: bool,
+}
+
+/// The Agenti panel's line when build parts wait in turn because the Mac's memory is taken.
+pub const QUEUED_FOR_MEMORY: &str = "aiutanti in coda: memoria del Mac occupata";
+
+/// [`QUEUED_FOR_MEMORY`] when `parts` build parts run `cap` at a time for lack of memory.
+pub fn queued_note(parts: usize, cap: usize, memory_limited: bool) -> Option<&'static str> {
+    (memory_limited && parts > cap.max(1)).then_some(QUEUED_FOR_MEMORY)
 }
 
 /// `json.dumps(arguments, sort_keys=True, ensure_ascii=False)`.
@@ -1379,6 +1390,10 @@ impl Job {
             return HashMap::new();
         }
         let cap = self.st().tl.parallel.max(1);
+        // Shown while the parts run (the job's line changes again only once no subagent works).
+        if let Some(line) = queued_note(parts.len(), cap, self.st().tl.memory_limited) {
+            self.board().note(line);
+        }
         let futures: Vec<Fut<'_, JR<(Value, Option<Value>)>>> =
             parts.iter().map(|(_, arguments)| self.guarded_call(h, "delegate", arguments, turn)).map(|f| Box::pin(f) as Fut<'_, _>).collect();
         let results = crate::developer_builder::run_bounded(futures, cap).await;

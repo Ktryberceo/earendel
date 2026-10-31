@@ -679,3 +679,76 @@ fn the_engine_says_how_many_slots_each_model_has() {
     assert_eq!(v["models"]["qwen3.6:35b-coding"], json!(2));
     assert_eq!(v["models"]["qwen3.5:9b"], json!(1));
 }
+
+/// A world whose Heavy may take two slots, with the memory macOS has available set to `available`;
+/// the slots the engine set before a load are recorded.
+fn world_with_memory(available: f64) -> (World, Arc<Mutex<Vec<(String, u32)>>>) {
+    let set: Arc<Mutex<Vec<(String, u32)>>> = Arc::new(Mutex::new(vec![]));
+    let record = set.clone();
+    let w = world_with(vec![], move |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+            }
+        }
+        c.available_memory = Some(Arc::new(move || Some(available)));
+        c.on_slots = Some(Arc::new(move |id: &str, n: u32| record.lock().unwrap().push((id.to_string(), n))));
+    });
+    (w, set)
+}
+
+fn slots_reply(port: u16) -> Value {
+    serde_json::from_slice(&request(port, "GET", "/earendel/slots", None).1).unwrap()
+}
+
+#[test]
+fn heavy_loads_with_one_slot_when_the_mac_has_little_memory_and_says_so() {
+    let (w, set) = world_with_memory(10.0);
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    assert_eq!(*set.lock().unwrap(), vec![("qwen3.6-35b-coding".to_string(), 1)]);
+    let v = slots_reply(w.port);
+    assert_eq!(v["models"]["qwen3.6:35b-coding"], 1);
+    assert_eq!(v["memory_limited"], json!(["qwen3.6:35b-coding"]));
+    // /api/ps shows what Heavy takes with one slot (25.35 GB), not a static estimate.
+    let ps: Value = serde_json::from_slice(&request(w.port, "GET", "/api/ps", None).1).unwrap();
+    let size = ps["models"][0]["size"].as_f64().unwrap();
+    assert!((size / 1e9 - 25.35).abs() < 0.01, "{size}");
+}
+
+#[test]
+fn heavy_keeps_two_slots_when_the_mac_has_room() {
+    let (w, set) = world_with_memory(50.0);
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    assert!(set.lock().unwrap().is_empty(), "already two: {:?}", set.lock().unwrap());
+    let v = slots_reply(w.port);
+    assert_eq!(v["models"]["qwen3.6:35b-coding"], 2);
+    assert_eq!(v["memory_limited"], json!([]));
+    let ps: Value = serde_json::from_slice(&request(w.port, "GET", "/api/ps", None).1).unwrap();
+    assert!((ps["models"][0]["size"].as_f64().unwrap() / 1e9 - 28.96).abs() < 0.01);
+}
+
+#[test]
+fn heavy_goes_back_to_two_slots_at_its_next_load_once_memory_is_free() {
+    let free = Arc::new(Mutex::new(10.0));
+    let read = free.clone();
+    let set: Arc<Mutex<Vec<(String, u32)>>> = Arc::new(Mutex::new(vec![]));
+    let record = set.clone();
+    let w = world_with(vec![], move |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+            }
+        }
+        c.available_memory = Some(Arc::new(move || Some(*read.lock().unwrap())));
+        c.on_slots = Some(Arc::new(move |id: &str, n: u32| record.lock().unwrap().push((id.to_string(), n))));
+    });
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    // Loaded: a change of memory does not touch it until it loads again (Docker closed).
+    *free.lock().unwrap() = 50.0;
+    request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
+    assert_eq!(set.lock().unwrap().len(), 1);
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": 0})));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    assert_eq!(*set.lock().unwrap(), vec![("qwen3.6-35b-coding".to_string(), 1), ("qwen3.6-35b-coding".to_string(), 2)]);
+    assert_eq!(slots_reply(w.port)["memory_limited"], json!([]));
+}

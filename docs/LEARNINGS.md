@@ -1268,3 +1268,18 @@ the next question. The q8_0 KV cache was already the default. The embedding mode
 turns on `BYPASS_EMBEDDING_AND_RETRIEVAL` (documents go whole into the chat), so the model had not been
 loaded in the last six engine logs. Still to measure on final11: swap
 steady and Heavy >= 40 tok/s with two helpers working.
+
+## 2026-10-31 — A fixed memory reserve cannot know Docker's VM: Heavy's slots follow the memory available at load
+
+On final11 (Light + Heavy with 2 slots, 40 GB) Heavy ran at 56.2 tok/s alone and 38.3 + 30.4 with two
+helpers, but swap still grew during the work (32.8 -> 35.1 GB, swap-outs up to 1.5 GB in 5 s). Docker's
+VM held ~22 GB in top (8.2 resident + 14 compressed) with Docker set to 8192 MiB, far from the 8 GB the
+fixed 16 GB + 40 % reserve assumed. Fix (coordinator's choice): before Heavy loads, the engine reads
+what macOS has available now (`vm_stat`: free + inactive + speculative + purgeable), subtracts what kept
+models still to load need and a 5 GB margin, and gives Heavy 2 slots or 1, always at 256K; the preset is
+rewritten and the router reloads it (`GET /models?reload=1` re-reads `parallel` and re-measures: checked
+on a spare router, 26837 MiB at 2 slots, 23526 at 1). A loaded Heavy keeps its slots until it loads again.
+With 1 slot the host runs builder parts one at a time and the Agenti panel says "aiutanti in coda:
+memoria del Mac occupata" (`memory_limited` in `GET /earendel/slots`). `/api/ps` now shows the measured
+size with the slots in use, not the file plus an f16 KV for one slot. Two helpers at once cannot each
+reach 40 tok/s on this GPU even on a quiet Mac (68.7 aggregate): the target is the aggregate.

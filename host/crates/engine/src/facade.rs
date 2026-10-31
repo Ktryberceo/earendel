@@ -64,6 +64,12 @@ pub struct FacadeConfig {
     /// it to the router, whose own check counts Metal's working set (53 of 64 GiB), not the
     /// memory macOS, Docker and the apps need.
     pub memory_budget_gb: Option<f64>,
+    /// GB macOS has available now ([`crate::memory::available_gb`]): Heavy's slots are chosen from
+    /// it before each load ([`crate::catalog::heavy_slots_available`]). `None` keeps the catalog's.
+    pub available_memory: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
+    /// Called before a load whose slots change (router id, slots): the preset is rewritten and the
+    /// router reloads it.
+    pub on_slots: Option<Arc<dyn Fn(&str, u32) + Send + Sync>>,
 }
 
 impl FacadeConfig {
@@ -90,6 +96,8 @@ impl FacadeConfig {
             answer_time_limit: Duration::from_secs(900),
             cloud: None,
             memory_budget_gb: None,
+            available_memory: None,
+            on_slots: None,
         }
     }
 }
@@ -111,6 +119,8 @@ struct Inner {
     keep: Mutex<HashMap<String, Keep>>,
     /// A kept model whose reload failed is not tried again before this.
     rewarm_after: Mutex<HashMap<String, Instant>>,
+    /// Slots each model (router id) has now: the catalog's, or fewer chosen at its last load.
+    slots_now: Mutex<HashMap<String, u32>>,
     meta: Mutex<HashMap<std::path::PathBuf, Option<Map<String, Value>>>>,
 }
 
@@ -137,6 +147,7 @@ impl Facade {
             reloads: Mutex::new(HashMap::new()),
             keep: Mutex::new(HashMap::new()),
             rewarm_after: Mutex::new(HashMap::new()),
+            slots_now: Mutex::new(HashMap::new()),
             meta: Mutex::new(HashMap::new()),
         });
         let stop = Arc::new(AtomicBool::new(false));
@@ -324,7 +335,42 @@ fn reap(inner: &Inner) {
 
 /// GB the catalog model with router id `id` takes ([`crate::catalog::memory_gb`]).
 fn memory_of(inner: &Inner, id: &str) -> Option<f64> {
-    inner.cfg.catalog.entries.iter().find(|e| e.router_id() == id).map(|e| crate::catalog::memory_gb(e.role, e.slots))
+    inner.cfg.catalog.entries.iter().find(|e| e.router_id() == id).map(|e| crate::catalog::memory_gb(e.role, slots_of(inner, e)))
+}
+
+/// The slots `e` has now.
+fn slots_of(inner: &Inner, e: &Entry) -> u32 {
+    inner.slots_now.lock().unwrap_or_else(|e| e.into_inner()).get(&e.router_id()).copied().unwrap_or(e.slots.max(1))
+}
+
+/// Before Heavy loads: its slots from the memory macOS has available now, beside the models
+/// already loaded and the kept ones still to load (2026-10-31: a fixed reserve cannot know Docker's
+/// VM or the apps). A loaded Heavy keeps its slots until it loads again.
+fn choose_slots(inner: &Inner, id: &str) {
+    let Some(read) = &inner.cfg.available_memory else { return };
+    let Some(e) = inner.cfg.catalog.entries.iter().find(|e| e.router_id() == id && e.role == Role::Heavy) else { return };
+    let Ok(models) = router_models(inner) else { return };
+    if models.iter().any(|(m, s)| m == id && in_memory(s)) {
+        return;
+    }
+    let Some(available) = read() else { return };
+    let pending: f64 = {
+        let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+        keep.iter().filter(|(m, k)| k.forever && *m != id && !models.iter().any(|(l, s)| l == *m && in_memory(s))).filter_map(|(m, _)| memory_of(inner, m)).sum()
+    };
+    let n = crate::catalog::heavy_slots_available(e.slots.max(1), available, pending);
+    let before = slots_of(inner, e);
+    if n == before {
+        return;
+    }
+    eprintln!("[earendel-engine] {id}: {n} slots for this load ({available:.1} GB available, {pending:.1} GB for kept models still to load)");
+    if let Some(set) = &inner.cfg.on_slots {
+        set(id, n);
+    }
+    inner.slots_now.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), n);
+    if let Some(c) = &inner.cfg.slots {
+        c.set_slots(id, n as usize);
+    }
 }
 
 fn in_memory(status: &str) -> bool {
@@ -379,7 +425,8 @@ fn rewarm(inner: &Inner) {
     order.sort_by_key(|e| e.role != Role::Light);
     for e in order {
         let id = e.router_id();
-        let need = crate::catalog::memory_gb(e.role, e.slots);
+        choose_slots(inner, &id);
+        let need = crate::catalog::memory_gb(e.role, slots_of(inner, e));
         if models.iter().any(|(m, s)| *m == id && in_memory(s)) || used + need > budget {
             continue;
         }
@@ -415,6 +462,7 @@ impl<'a> InFlight<'a> {
             k.inflight += 1;
             k.last_used = Some(Instant::now());
         }
+        choose_slots(inner, id);
         make_room(inner, id);
         InFlight { inner, id: id.into(), keep: keep_alive(requested) }
     }
@@ -594,7 +642,8 @@ fn ps(inner: &Inner) -> Response {
         }
         let Some(e) = inner.cfg.catalog.entries.iter().find(|e| e.router_id() == id) else { continue };
         let Ok(r) = inner.cfg.store.resolve(e) else { continue };
-        let kv = metadata(inner, &r).and_then(|m| crate::gguf::kv_bytes_per_token(&m)).unwrap_or(0) * u64::from(e.ctx);
+        // What it takes: llama-server's own measure with the slots it has now (memory_gb).
+        let size = (crate::catalog::memory_gb(e.role, slots_of(inner, e)) * 1e9) as u64;
         let expires = match keep.get(&id) {
             Some(k) if k.forever => "2318-01-01T00:00:00.000000000Z".to_string(),
             Some(Keep { deadline: Some(d), .. }) => {
@@ -606,8 +655,8 @@ fn ps(inner: &Inner) -> Response {
             _ => translate::now_rfc3339(),
         };
         let mut m = tag_of(inner, &e.name, &r);
-        m["size"] = json!(r.size + kv);
-        m["size_vram"] = json!(r.size + kv);
+        m["size"] = json!(size);
+        m["size_vram"] = json!(size);
         m["expires_at"] = json!(expires);
         m["context_length"] = json!(e.ctx);
         models.push(m);
@@ -1390,8 +1439,10 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         ("GET", "/earendel/engine") => engine_status(inner),
         ("GET", "/earendel/downloads") => downloads_status(inner),
         ("GET", "/earendel/slots") => {
-            let models: serde_json::Map<String, Value> = inner.cfg.catalog.entries.iter().map(|e| (e.name.clone(), json!(e.slots.max(1)))).collect();
-            Response::json(200, &json!({"models": models}))
+            let models: serde_json::Map<String, Value> = inner.cfg.catalog.entries.iter().map(|e| (e.name.clone(), json!(slots_of(inner, e)))).collect();
+            // Fewer slots than the Mac's size allows because its memory is taken: helpers wait in turn.
+            let limited: Vec<&str> = inner.cfg.catalog.entries.iter().filter(|e| slots_of(inner, e) < e.slots.max(1)).map(|e| e.name.as_str()).collect();
+            Response::json(200, &json!({"models": models, "memory_limited": limited}))
         }
         ("GET", "/earendel/cloud") => match &inner.cfg.cloud {
             Some(c) => Response::json(200, &c.status()),
