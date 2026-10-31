@@ -108,6 +108,8 @@ pub struct ToolState {
     /// The engine gave the model fewer slots than the Mac's size allows because its memory is taken
     /// (`memory_limited` in `GET /earendel/slots`): helpers wait in turn.
     pub memory_limited: bool,
+    /// The build calls the host starts itself in the first turn (developer_builder::host_build_calls).
+    pub host_parts: Vec<Value>,
 }
 
 /// The Agenti panel's line when build parts wait in turn because the Mac's memory is taken.
@@ -1050,7 +1052,8 @@ impl Job {
             // Builder subagents (2026-10-30, founder): a general rule, never a task's content; and the
             // pieces the brief found in this request, when there are two or more.
             parts.push(TEAMWORK.to_string());
-            if let Some(note) = crate::developer_builder::parts_note(&self.st().tl.brief) {
+            let host_builds = !self.st().tl.host_parts.is_empty();
+            if let Some(note) = crate::developer_builder::parts_note_for(&self.st().tl.brief, host_builds) {
                 parts.push(note);
             }
         }
@@ -1390,8 +1393,10 @@ impl Job {
             return HashMap::new();
         }
         let cap = self.st().tl.parallel.max(1);
-        // Shown while the parts run (the job's line changes again only once no subagent works).
-        if let Some(line) = queued_note(parts.len(), cap, self.st().tl.memory_limited) {
+        // Shown while the parts run (the job's line changes again only once no subagent works). The
+        // state is read first: its lock held across board() deadlocked (with_one_slot test).
+        let memory_limited = self.st().tl.memory_limited;
+        if let Some(line) = queued_note(parts.len(), cap, memory_limited) {
             self.board().note(line);
         }
         let futures: Vec<Fut<'_, JR<(Value, Option<Value>)>>> =
@@ -3341,6 +3346,12 @@ impl Job {
                 self.phase(h, &crate::developer_checker::contract_text(&contract)).await?;
             }
         }
+        // The brief's independent parts: the host starts a builder for each in the first turn.
+        if self.a().delegate {
+            let runtime = self.contract_get("runtime").as_str().unwrap_or("").to_string();
+            let calls = crate::developer_builder::host_build_calls(&self.st().tl.brief, &runtime).unwrap_or_default();
+            self.tl(|t| t.host_parts = calls);
+        }
         let opening = self.opening(h)?;
         self.tl(|t| {
             t.opening = py::list(&opening).to_vec();
@@ -3371,7 +3382,13 @@ impl Job {
             }
             self.st().live_active = h.live_sink.is_some();
             let generating = monotonic();
-            let outcome = async { py::unpack2(self.generation(h, &generator, view.clone()).await?) }.await;
+            let host_parts = std::mem::take(&mut self.st().tl.host_parts);
+            let outcome = if turn == 1 && !host_parts.is_empty() {
+                // The first turn is the host's: one build call per part, no model call.
+                Ok((json!({"content": "", "tool_calls": host_parts, "done_reason": "stop"}), json!({})))
+            } else {
+                async { py::unpack2(self.generation(h, &generator, view.clone()).await?) }.await
+            };
             self.spent("actor", generating);
             self.st().live_active = false;
             let (reply, metrics) = match outcome {

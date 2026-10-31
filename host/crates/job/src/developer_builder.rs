@@ -171,9 +171,60 @@ pub fn sandbox_check(command: &str) -> Option<Value> {
     clean.then(|| json!({"profile": "python_test", "path": folder}))
 }
 
+/// The check a brief's part is proved by, decided by the host: its test command, else the Python
+/// tests folder its files hold (`tests/test_a.py` -> `tests`, `test_a.py` -> the project root), else
+/// a plain command (`python3 a.py x`, `node a.js`). `None`: nothing the host can run for it alone.
+pub fn part_check(part: &Value, runtime: &str) -> Option<Value> {
+    let said = part["check"].as_str().unwrap_or("").trim();
+    if let Some(check) = sandbox_check(said) {
+        return Some(check);
+    }
+    let files: Vec<&str> = part["files"].as_array().map(|f| f.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    if runtime == "python" {
+        if let Some(test) = files.iter().find(|f| {
+            let name = f.rsplit('/').next().unwrap_or(f);
+            name.starts_with("test_") && name.ends_with(".py")
+        }) {
+            let folder = test.rsplit_once('/').map(|(dir, _)| dir.to_string()).unwrap_or_default();
+            return Some(json!({"profile": "python_test", "path": folder}));
+        }
+    }
+    let runner = ["python3 ", "python ", "node ", "npm ", "cargo ", "go ", "bash ", "sh ", "./"];
+    let plain = !said.contains(['&', '|', ';', '>', '`', '$']);
+    (plain && runner.iter().any(|r| said.starts_with(r))).then(|| json!({"command": said}))
+}
+
+/// The build calls the host starts itself after the brief (2026-11-01, founder: the orchestrator
+/// starts helpers deterministically; on final15 the model ignored `delegate` even for four separate
+/// programs): one per part, when there are two or more, each one module with its tests
+/// ([`crate::developer_brief::parts_problem`]) and each with a check the host can run. `None`: Arc
+/// builds alone.
+pub fn host_build_calls(brief: &Value, runtime: &str) -> Option<Vec<Value>> {
+    let parts = brief.get("parts")?.as_array()?;
+    if parts.len() < 2 || crate::developer_brief::parts_problem(brief).is_some() {
+        return None;
+    }
+    parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let check = part_check(p, runtime)?;
+            let files = p["files"].as_array().filter(|f| !f.is_empty())?.clone();
+            let task = format!("{} Write its sources and its own tests; the main builder writes the entry point and connects the parts.", p["goal"].as_str().unwrap_or("").trim());
+            Some(json!({"id": format!("host_part_{}", i + 1), "type": "function", "function": {"name": "delegate", "arguments": {
+                "kind": "build", "task": task, "files": files, "check": check}}}))
+        })
+        .collect()
+}
+
 /// The host's proposal when the brief found two or more independent parts (live test 2026-10-30: three
 /// separate tools, no helper words, no delegation): each part as a ready build call, all in one turn.
 pub fn parts_note(brief: &Value) -> Option<String> {
+    parts_note_for(brief, false)
+}
+
+/// [`parts_note`]; with `host_builds`, the host starts the helpers itself and Arc integrates.
+pub fn parts_note_for(brief: &Value, host_builds: bool) -> Option<String> {
     let parts = brief.get("parts")?.as_array()?;
     if parts.len() < 2 {
         return None;
@@ -187,8 +238,13 @@ pub fn parts_note(brief: &Value) -> Option<String> {
             format!("{}. {} (files: {}; check: {})", i + 1, p["goal"].as_str().unwrap_or(""), files.join(", "), check)
         })
         .collect();
+    let what = if host_builds {
+        "Helpers build these pieces now, at the same time; their results come back to you as delegate results. Then you integrate: write the entry point, connect the pieces, run the checks and finish. A piece whose helper failed you build yourself."
+    } else {
+        "Build them at the same time: in your next turn call delegate with kind build once per piece (task, files, check), then integrate the pieces, run the checks and finish. If you see that they do depend on each other, build them yourself."
+    };
     Some(format!(
-        "<parts note=\"From the brief: pieces of this request that do not depend on each other.\">\n{}\nBuild them at the same time: in your next turn call delegate with kind build once per piece (task, files, check), then integrate the pieces, run the checks and finish. If you see that they do depend on each other, build them yourself.\n</parts>",
+        "<parts note=\"From the brief: pieces of this request that do not depend on each other.\">\n{}\n{what}\n</parts>",
         lines.join("\n")
     ))
 }

@@ -1853,7 +1853,7 @@ fn the_smaller_part_keeps_the_source_and_leaves_the_tests() {
 
 /// When the brief found independent pieces, Arc's opening lists them as ready build calls.
 #[test]
-fn the_pieces_the_brief_found_are_proposed_to_arc() {
+fn the_pieces_the_brief_found_are_built_by_helpers_the_host_starts() {
     let ws = builder_ws(&[]);
     let cancel = Flag::default();
     let chat = Script::new(vec![turn(vec![])]);
@@ -1865,8 +1865,98 @@ fn the_pieces_the_brief_found_are_proposed_to_arc() {
         "open_questions": [], "targets": [], "parts": [
             {"goal": "Celsius e Fahrenheit", "files": ["temperature.py", "tests/test_temperature.py"], "check": "python_test on tests"},
             {"goal": "Palindromi", "files": ["palindrome.py", "tests/test_palindrome.py"], "check": ""}]});
-    job.init_tool_loop(1);
+    job.init_tool_loop(2);
     let _ = block(job.run_tool_loop(&h));
-    let opening = chat.seen.lock().unwrap()[0].to_string();
-    assert!(opening.contains("<parts") && opening.contains("temperature.py, tests/test_temperature.py") && opening.contains("2. Palindromi"), "{opening}");
+    let seen = chat.seen.lock().unwrap().iter().map(|m| m.to_string()).collect::<Vec<_>>();
+    let arc = seen.iter().find(|m| m.contains("<parts")).expect("Arc's opening");
+    assert!(arc.contains("temperature.py, tests/test_temperature.py") && arc.contains("2. Palindromi") && arc.contains("Helpers build these pieces now"), "{arc}");
+    assert_eq!(delegate_rows(&job).len(), 2, "one helper per piece, started by the host");
+}
+
+/// A brief of three pieces, each one module with its tests, for the host to start.
+fn three_part_brief() -> Value {
+    json!({"goal": "Tre strumenti", "requirements": ["a"], "interfaces": [], "constraints": [], "acceptance": [], "open_questions": [], "targets": [],
+           "parts": (0..3).map(|i| json!({"goal": format!("Piece {i}: p{i}.py with its tests."), "files": [format!("p{i}.py"), format!("tests/test_p{i}.py")], "check": ""})).collect::<Vec<_>>()})
+}
+
+fn piece_scripts(n: usize) -> Vec<(String, Vec<Value>)> {
+    (0..n)
+        .map(|i| (format!("Piece {i}"), vec![
+            turn(vec![call("write_file", json!({"path": format!("p{i}.py"), "content": format!("N = {i}\n")}))]),
+            turn(vec![call("report", json!({"result": format!("p{i}.py")}))]),
+        ]))
+        .collect()
+}
+
+fn run_with_brief(ws: &MemWs, chat: &Parts, job: &Job, brief: Value, turns: i64) {
+    let cancel = Flag::default();
+    let reviewer = Script::new(vec![]);
+    let h = host(ws, &cancel, Some(chat), Some(&reviewer), None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.st().tl.brief = brief;
+    job.init_tool_loop(turns);
+    let _ = block(job.run_tool_loop(&h));
+}
+
+/// 2026-11-01 (founder): the orchestrator starts the helpers, the model does not have to choose to.
+/// Three pieces: three builders in the first turn, before Arc's first model call; Arc integrates.
+#[test]
+fn a_brief_with_three_pieces_starts_three_builders_before_arc_speaks() {
+    let ws = builder_ws(&[]);
+    let scripts = piece_scripts(3);
+    let mut chat = Parts::new(vec![turn(vec![])], scripts.iter().map(|(k, v)| (k.as_str(), v.clone())).collect());
+    chat.delay = 0.05;
+    let job = builder_job(3);
+    run_with_brief(&ws, &chat, &job, three_part_brief(), 2);
+    let rows = delegate_rows(&job);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(rows.iter().all(|r| r["ok"] == json!(true) && r["step"] == json!(1)), "all in the host's first turn: {rows:?}");
+    for i in 0..3 {
+        assert!(ws.files.lock().unwrap().contains_key(&format!("p{i}.py")), "p{i}.py merged");
+    }
+    assert_eq!(chat.max_in_flight(), 3);
+    assert!(chat.arc.lock().unwrap().is_empty(), "Arc spoke after the helpers, in turn 2");
+    assert_eq!(job.board().snapshot(monotonic())["agents"].as_array().unwrap().len(), 3, "the Agenti panel lists the three helpers");
+}
+
+/// One piece is no split: no builder, Arc builds alone from its first turn.
+#[test]
+fn a_brief_with_one_piece_starts_no_builder() {
+    let ws = builder_ws(&[]);
+    let chat = Parts::new(vec![turn(vec![])], vec![]);
+    let job = builder_job(3);
+    let mut brief = three_part_brief();
+    brief["parts"] = json!([brief["parts"][0].clone()]);
+    run_with_brief(&ws, &chat, &job, brief, 1);
+    assert!(delegate_rows(&job).is_empty());
+    assert!(chat.arc.lock().unwrap().is_empty(), "Arc's first turn was a model call");
+}
+
+/// With one slot (the Mac's memory taken) the helpers wait in turn: never two at once, all merged.
+#[test]
+fn with_one_slot_the_host_started_builders_wait_in_turn() {
+    let ws = builder_ws(&[]);
+    let scripts = piece_scripts(3);
+    let mut chat = Parts::new(vec![turn(vec![])], scripts.iter().map(|(k, v)| (k.as_str(), v.clone())).collect());
+    chat.delay = 0.05;
+    let job = builder_job(1);
+    job.st().tl.memory_limited = true;
+    run_with_brief(&ws, &chat, &job, three_part_brief(), 2);
+    assert_eq!(chat.max_in_flight(), 1);
+    assert_eq!(delegate_rows(&job).iter().filter(|r| r["ok"] == json!(true)).count(), 3);
+}
+
+/// A helper whose piece fails its check: not merged, and its result goes back to Arc, who goes on.
+#[test]
+fn a_failed_host_started_builder_goes_back_to_arc() {
+    let ws = builder_ws(&[]);
+    ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "AssertionError"}));
+    let scripts = piece_scripts(3);
+    let chat = Parts::new(vec![turn(vec![])], scripts.iter().map(|(k, v)| (k.as_str(), v.clone())).collect());
+    let job = builder_job(3);
+    run_with_brief(&ws, &chat, &job, three_part_brief(), 2);
+    let rows = delegate_rows(&job);
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|r| r["ok"] == json!(false)), "{rows:?}");
+    assert!(chat.arc.lock().unwrap().is_empty(), "Arc took over in turn 2");
 }
