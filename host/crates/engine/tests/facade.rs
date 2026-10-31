@@ -771,3 +771,15 @@ fn documents_load_beside_light_and_heavy_when_the_mac_has_the_memory_and_make_ro
         assert_eq!(n, unloads, "{available} GB available");
     }
 }
+
+#[test]
+fn heavy_counts_light_still_to_load_even_before_anyone_kept_it() {
+    // 2026-11-01: Heavy loaded first with the room Light needed, then Light unloaded it. Light is
+    // always kept beside Heavy, so its 11.09 GB count before Heavy's slots: 45 GB is not enough
+    // for two slots (28.96 + 11.09 + 5), 46 GB is.
+    for (available, slots) in [(45.0, 1), (46.0, 2)] {
+        let (w, _) = world_with_memory(available);
+        request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+        assert_eq!(slots_reply(w.port)["models"]["qwen3.6:35b-coding"], slots, "{available} GB");
+    }
+}

@@ -354,9 +354,21 @@ fn choose_slots(inner: &Inner, id: &str) {
         return;
     }
     let Some(available) = read() else { return };
+    // Kept models not loaded yet, and Light whether or not a request kept it yet: it always stays
+    // beside Heavy (2026-11-01: Heavy loaded first took Light's room, then Light unloaded it).
     let pending: f64 = {
         let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
-        keep.iter().filter(|(m, k)| k.forever && *m != id && !models.iter().any(|(l, s)| l == *m && in_memory(s))).filter_map(|(m, _)| memory_of(inner, m)).sum()
+        let loaded = |m: &str| models.iter().any(|(l, s)| l == m && in_memory(s));
+        inner
+            .cfg
+            .catalog
+            .entries
+            .iter()
+            .map(|e| e.router_id())
+            .filter(|m| m != id && !loaded(m))
+            .filter(|m| keep.get(m).is_some_and(|k| k.forever) || inner.cfg.catalog.entries.iter().any(|e| e.router_id() == *m && e.role == Role::Light))
+            .filter_map(|m| memory_of(inner, &m))
+            .sum()
     };
     let n = crate::catalog::heavy_slots_available(e.slots.max(1), available, pending);
     let before = slots_of(inner, e);

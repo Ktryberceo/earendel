@@ -160,3 +160,17 @@ fn available_memory_is_free_inactive_speculative_and_purgeable_pages() {
     assert!((gb - want).abs() < 1e-9, "{gb} {want}");
     assert_eq!(available_gb_in("no numbers here"), None);
 }
+
+#[test]
+fn available_memory_is_macos_own_estimate_when_it_gives_one() {
+    use earendel_engine::memory::available_gb_from;
+    let vm = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                   172369.\nPages inactive:                               432927.\nPages speculative:                              1223.\nPages purgeable:                                2034.\n";
+    // 2026-11-01 with an rsync's file cache: vm_stat's free + inactive said 10 GB, macOS 25 % (17.2 GB).
+    let both = available_gb_from(Some("25\n"), 68_719_476_736, Some(vm)).unwrap();
+    assert!((both - 0.25 * 68_719_476_736.0 / 1e9).abs() < 1e-9, "{both}");
+    // The larger of the two counts: macOS's level is coarse (one per cent is 0.69 GB).
+    let low = available_gb_from(Some("1"), 68_719_476_736, Some(vm)).unwrap();
+    assert!(low > 9.9 && low < 10.1, "{low}");
+    assert!(available_gb_from(None, 68_719_476_736, Some(vm)).is_some_and(|g| g > 9.9));
+    assert!(available_gb_from(Some("x"), 0, None).is_none());
+}
