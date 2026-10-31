@@ -235,6 +235,7 @@ impl Cloud {
                 .map(|m| {
                     let name = name_of(p, &m.id);
                     json!({"id": m.id, "label": m.label, "name": name, "input_per_mtok": m.input_per_mtok, "output_per_mtok": m.output_per_mtok,
+                           "long_from_tokens": m.long_from_tokens, "long_factor": m.long_factor,
                            "usable": usable.iter().any(|(n, _, _)| *n == name)})
                 })
                 .collect();
@@ -314,7 +315,7 @@ impl Cloud {
         if !pc.enabled {
             return Err(format!("{} è spento nelle Impostazioni", provider.label()));
         }
-        let mut price = pc.model(&model_id).filter(|m| m.priced()).cloned().ok_or_else(|| format!("{model_id} non ha un prezzo nelle Impostazioni"))?;
+        let price = pc.model(&model_id).filter(|m| m.priced()).cloned().ok_or_else(|| format!("{model_id} non ha un prezzo nelle Impostazioni"))?;
         let key = self.keys.get(provider).ok_or_else(|| format!("manca la chiave di {}", provider.label()))?;
         let mut payload = match provider {
             Provider::Anthropic => anthropic::request(body, &model_id),
@@ -332,11 +333,8 @@ impl Cloud {
         };
         let wanted = payload[bound_key].as_u64().unwrap_or(translate::DEFAULT_OUTPUT_TOKENS as u64);
         let prompt_tokens = (payload.to_string().len() / 3) as u64;
-        // xAI bills prompts of 200k tokens or more at twice the rate (docs.x.ai, 2026-10-31).
-        if provider == Provider::XAI && prompt_tokens >= openai::XAI_LONG_PROMPT_TOKENS {
-            price.input_per_mtok = price.input_per_mtok.map(|p| p * 2.0);
-            price.output_per_mtok = price.output_per_mtok.map(|p| p * 2.0);
-        }
+        // A long prompt may cost more (the model's price tier, config.rs).
+        let price = price.for_prompt(prompt_tokens);
         let input_usd = price.cost(prompt_tokens, 0);
         let per_token = price.output_per_mtok.unwrap_or(0.0) / 1e6;
         let reservation = self.usage.reserve(cfg.daily_budget_usd, input_usd, per_token, wanted)?;

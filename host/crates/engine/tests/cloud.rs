@@ -631,3 +631,42 @@ fn keychain_round_trip() {
     k.delete(Provider::OpenAI).unwrap();
     assert!(k.get(Provider::OpenAI).is_none());
 }
+
+/// A price tier per model: from a prompt of `long_from_tokens` on, both prices times `long_factor`
+/// (Anthropic: Haiku 5.5 five times over 100,000; xAI: Grok twice from 200,000). A model added by
+/// hand may carry one too; a saved list from before tiers keeps the defaults' tier.
+#[test]
+fn price_tiers_by_prompt_length_for_defaults_saved_lists_and_models_added_by_hand() {
+    use earendel_engine::cloud::config::ModelPrice;
+    let c = CloudConfig::default();
+    let haiku = c.anthropic.model("claude-haiku-5-5").unwrap();
+    assert_eq!((haiku.long_from_tokens, haiku.long_factor), (Some(100_001), Some(5.0)));
+    assert!((haiku.for_prompt(100_000).cost(1_000_000, 0) - 0.10).abs() < 1e-12);
+    assert!((haiku.for_prompt(150_000).cost(1_000_000, 1_000_000) - (0.50 + 2.50)).abs() < 1e-12);
+    for grok in &c.xai.models {
+        assert_eq!((grok.long_from_tokens, grok.long_factor), (Some(200_000), Some(2.0)), "{}", grok.id);
+    }
+    let sonnet = c.anthropic.model("claude-sonnet-5-5").unwrap();
+    assert_eq!(sonnet.for_prompt(900_000), *sonnet, "no tier, one price");
+    // Added by hand, with or without a tier; a half tier or an absurd one is refused.
+    let added = c.merged(&json!({"openai": {"models": [
+        {"id": "gpt-a", "input_per_mtok": 1.0, "output_per_mtok": 4.0, "long_from_tokens": 272000, "long_factor": 2},
+        {"id": "gpt-b", "input_per_mtok": 1.0, "output_per_mtok": 4.0}]}})).unwrap();
+    let a = added.openai.model("gpt-a").unwrap();
+    assert!((a.for_prompt(300_000).cost(0, 1_000_000) - 8.0).abs() < 1e-12);
+    assert_eq!(added.openai.model("gpt-b").unwrap().long_factor, None);
+    for bad in [json!({"long_from_tokens": 1000}), json!({"long_factor": 2}), json!({"long_from_tokens": 1000, "long_factor": 50}), json!({"long_from_tokens": 10, "long_factor": 2})] {
+        let mut m = json!({"id": "gpt-c", "input_per_mtok": 1.0, "output_per_mtok": 4.0});
+        m.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+        assert!(c.merged(&json!({"openai": {"models": [m.clone()]}})).is_err(), "{m}");
+    }
+    // A cloud.json written before tiers: Haiku keeps its tier from the defaults.
+    let dir = std::env::temp_dir().join(format!("earendel-tiers-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("cloud.json");
+    std::fs::write(&file, json!({"anthropic": {"models": [{"id": "claude-haiku-5-5", "label": "Claude Haiku 5.5", "input_per_mtok": 0.1, "output_per_mtok": 0.5}]}}).to_string()).unwrap();
+    let read = CloudConfig::read(&file);
+    assert_eq!(read.anthropic.model("claude-haiku-5-5").unwrap().long_factor, Some(5.0));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = ModelPrice::new("x", "x", None, None);
+}

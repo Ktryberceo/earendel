@@ -26,11 +26,34 @@ pub struct ModelPrice {
     pub label: String,
     pub input_per_mtok: Option<f64>,
     pub output_per_mtok: Option<f64>,
+    /// A price tier: from a prompt of this many tokens on, both prices are [`Self::long_factor`]
+    /// times higher (Anthropic's Haiku 5.5 over 100,000, xAI's Grok from 200,000).
+    pub long_from_tokens: Option<u64>,
+    pub long_factor: Option<f64>,
 }
 
 impl ModelPrice {
     pub fn new(id: &str, label: &str, input: Option<f64>, output: Option<f64>) -> ModelPrice {
-        ModelPrice { id: id.into(), label: label.into(), input_per_mtok: input, output_per_mtok: output }
+        ModelPrice { id: id.into(), label: label.into(), input_per_mtok: input, output_per_mtok: output, long_from_tokens: None, long_factor: None }
+    }
+
+    /// This price with a tier: `factor` times from a prompt of `from_tokens` on.
+    pub fn long(mut self, from_tokens: u64, factor: f64) -> ModelPrice {
+        self.long_from_tokens = Some(from_tokens);
+        self.long_factor = Some(factor);
+        self
+    }
+
+    /// The prices that apply to a prompt of `prompt_tokens`.
+    pub fn for_prompt(&self, prompt_tokens: u64) -> ModelPrice {
+        match (self.long_from_tokens, self.long_factor) {
+            (Some(from), Some(factor)) if prompt_tokens >= from => ModelPrice {
+                input_per_mtok: self.input_per_mtok.map(|p| p * factor),
+                output_per_mtok: self.output_per_mtok.map(|p| p * factor),
+                ..self.clone()
+            },
+            _ => self.clone(),
+        }
     }
 
     /// Both prices known: the only models the gate calls.
@@ -44,7 +67,12 @@ impl ModelPrice {
     }
 
     fn to_json(&self) -> Value {
-        json!({"id": self.id, "label": self.label, "input_per_mtok": self.input_per_mtok, "output_per_mtok": self.output_per_mtok})
+        let mut v = json!({"id": self.id, "label": self.label, "input_per_mtok": self.input_per_mtok, "output_per_mtok": self.output_per_mtok});
+        if let (Some(from), Some(factor)) = (self.long_from_tokens, self.long_factor) {
+            v["long_from_tokens"] = json!(from);
+            v["long_factor"] = json!(factor);
+        }
+        v
     }
 
     fn from_json(v: &Value) -> Result<ModelPrice, String> {
@@ -62,7 +90,15 @@ impl ModelPrice {
                 },
             }
         };
-        Ok(ModelPrice { input_per_mtok: price("input_per_mtok")?, output_per_mtok: price("output_per_mtok")?, id, label })
+        // A tier is both fields or neither: from 1,000 tokens on, at most ten times.
+        let (from, factor) = match (&v["long_from_tokens"], &v["long_factor"]) {
+            (Value::Null, Value::Null) => (None, None),
+            (f, x) => match (f.as_u64().filter(|n| *n >= 1000), x.as_f64().filter(|n| n.is_finite() && (1.0..=10.0).contains(n))) {
+                (Some(f), Some(x)) => (Some(f), Some(x)),
+                _ => return Err(format!("fascia di prezzo non valida per {id}: soglia da 1000 token e moltiplicatore da 1 a 10, insieme")),
+            },
+        };
+        Ok(ModelPrice { input_per_mtok: price("input_per_mtok")?, output_per_mtok: price("output_per_mtok")?, id, label, long_from_tokens: from, long_factor: factor })
     }
 }
 
@@ -106,7 +142,8 @@ impl Default for CloudConfig {
                 models: vec![
                     ModelPrice::new("claude-sonnet-5-5", "Claude Sonnet 5.5", Some(2.0), Some(10.0)),
                     ModelPrice::new("claude-opus-5-5", "Claude Opus 5.5", Some(4.0), Some(20.0)),
-                    ModelPrice::new("claude-haiku-5-5", "Claude Haiku 5.5", Some(0.10), Some(0.50)),
+                    // Five times for prompts over 100,000 tokens (platform.claude.com pricing, 2026-11-01).
+                    ModelPrice::new("claude-haiku-5-5", "Claude Haiku 5.5", Some(0.10), Some(0.50)).long(100_001, 5.0),
                 ],
             },
             openai: ProviderConfig { enabled: false, base_url: Provider::OpenAI.default_base().into(), models: vec![] },
@@ -115,8 +152,8 @@ impl Default for CloudConfig {
                 enabled: false,
                 base_url: Provider::XAI.default_base().into(),
                 models: vec![
-                    ModelPrice::new("grok-4.7", "Grok 4.7", Some(2.0), Some(6.0)),
-                    ModelPrice::new("grok-4.3", "Grok 4.3", Some(1.25), Some(2.5)),
+                    ModelPrice::new("grok-4.7", "Grok 4.7", Some(2.0), Some(6.0)).long(200_000, 2.0),
+                    ModelPrice::new("grok-4.3", "Grok 4.3", Some(1.25), Some(2.5)).long(200_000, 2.0),
                 ],
             },
         }
@@ -163,7 +200,18 @@ impl CloudConfig {
     pub fn read(path: &Path) -> CloudConfig {
         let Ok(text) = std::fs::read_to_string(path) else { return CloudConfig::default() };
         let Ok(v) = serde_json::from_str::<Value>(&text) else { return CloudConfig::default() };
-        CloudConfig::default().merged(&v).unwrap_or_default()
+        let mut c = CloudConfig::default().merged(&v).unwrap_or_default();
+        // A list saved before price tiers: a default model keeps its tier.
+        let defaults = CloudConfig::default();
+        for p in Provider::ALL {
+            for m in c.provider_mut(p).models.iter_mut().filter(|m| m.long_factor.is_none()) {
+                if let Some(d) = defaults.provider(p).model(&m.id) {
+                    m.long_from_tokens = d.long_from_tokens;
+                    m.long_factor = d.long_factor;
+                }
+            }
+        }
+        c
     }
 
     /// Written whole (temporary file, then rename), readable only by this account.

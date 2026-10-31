@@ -15,6 +15,9 @@
 - Cloud models: xAI (Grok) beside Anthropic and OpenAI, with the same gate (key in the macOS
   Keychain, daily budget, outgoing log, local fallback). Grok 4.7 and Grok 4.3 come priced; prompts
   of 200k tokens or more count at xAI's double rate.
+- Cloud prices have tiers by prompt length: from a threshold, both prices times a factor. Claude
+  Haiku 5.5 costs five times over 100,000 prompt tokens and Grok twice from 200,000; a model added by
+  hand may carry its own tier (optional threshold and factor in the window).
 - Modelli cloud window: every provider has "Aggiungi modello" and a link to its official price page,
   where names and prices are copied from.
 - Documents attached to a chat are always searched again (embedded and the relevant pieces

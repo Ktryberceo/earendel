@@ -15,6 +15,19 @@ struct CloudPrice: Equatable {
     let label: String
     let input: Double?
     let output: Double?
+    /// The price tier: from a prompt of `longFrom` tokens on, both prices times `longFactor`.
+    var longFrom: Int? = nil
+    var longFactor: Double? = nil
+
+    /// The model as `POST /earendel/cloud/config` takes it back, its tier kept.
+    var json: [String: Any] {
+        var v: [String: Any] = ["id": id, "label": label, "input_per_mtok": input.map { $0 as Any } ?? NSNull(), "output_per_mtok": output.map { $0 as Any } ?? NSNull()]
+        if let f = longFrom, let x = longFactor {
+            v["long_from_tokens"] = f
+            v["long_factor"] = x
+        }
+        return v
+    }
 }
 
 struct CloudProvider: Equatable {
@@ -57,7 +70,8 @@ struct CloudState: Equatable {
             let prices = (p["models"] as? [[String: Any]] ?? []).compactMap { m -> CloudPrice? in
                 guard let mid = m["id"] as? String else { return nil }
                 return CloudPrice(id: mid, label: m["label"] as? String ?? mid,
-                                  input: (m["input_per_mtok"] as? NSNumber)?.doubleValue, output: (m["output_per_mtok"] as? NSNumber)?.doubleValue)
+                                  input: (m["input_per_mtok"] as? NSNumber)?.doubleValue, output: (m["output_per_mtok"] as? NSNumber)?.doubleValue,
+                                  longFrom: (m["long_from_tokens"] as? NSNumber)?.intValue, longFactor: (m["long_factor"] as? NSNumber)?.doubleValue)
             }
             return CloudProvider(id: id, label: p["label"] as? String ?? id, enabled: p["enabled"] as? Bool ?? false,
                                  hasKey: p["has_key"] as? Bool ?? false, models: prices)
@@ -130,7 +144,20 @@ func cloudMenuItems(_ s: CloudState) -> [(title: String, name: String?)] {
 /// "2,00 $ / 10,00 $ per milione di token", or why the model cannot be used.
 func cloudPriceText(_ p: CloudPrice) -> String {
     guard let i = p.input, let o = p.output else { return "prezzo mancante: non verrà usato" }
-    return "\(dollarsText(i)) / \(dollarsText(o)) per milione di token"
+    let base = "\(dollarsText(i)) / \(dollarsText(o)) per milione di token"
+    guard let f = p.longFrom, let x = p.longFactor else { return base }
+    let factor = x == x.rounded() ? String(Int(x)) : String(format: "%.1f", x).replacingOccurrences(of: ".", with: ",")
+    return "\(base); ×\(factor) da \(f.formatted(.number.locale(Locale(identifier: "it_IT")))) token di prompt"
+}
+
+/// An optional price tier typed in the Modelli cloud window: both empty is no tier; a threshold of
+/// 1,000 tokens or more with a factor from 1 to 10 is one; anything else is refused (`ok` false).
+func parseTier(_ from: String, _ factor: String) -> (ok: Bool, tier: (Int, Double)?) {
+    let f = from.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ".", with: "").replacingOccurrences(of: "k", with: "000")
+    let x = factor.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "×", with: "").replacingOccurrences(of: ",", with: ".")
+    if f.isEmpty && x.isEmpty { return (true, nil) }
+    guard let n = Int(f), n >= 1000, let m = Double(x), (1...10).contains(m) else { return (false, nil) }
+    return (true, (n, m))
 }
 
 /// A budget typed by the person ("2", "2,5", "2.50"), 0...500 dollars.

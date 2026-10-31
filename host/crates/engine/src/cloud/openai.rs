@@ -38,9 +38,6 @@ pub fn request(body: &Value, model: &str) -> Result<Value, String> {
     Ok(Value::Object(out))
 }
 
-/// Prompts this long or longer xAI bills at twice the rate (docs.x.ai, 2026-10-31).
-pub const XAI_LONG_PROMPT_TOKENS: u64 = 200_000;
-
 /// xAI's Chat Completions (`https://api.x.ai/v1/chat/completions`, a legacy endpoint docs.x.ai
 /// still documents, 2026-10-31): OpenAI's request with the bound in `max_tokens` and without
 /// `stream_options`, which its docs do not list (its stream's chunks carry `usage` anyway).

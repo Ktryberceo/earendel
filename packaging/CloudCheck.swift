@@ -63,6 +63,19 @@ enum CloudCheck {
             expect(cloudPricingURL(id)?.scheme == "https", "\(id) has its official price page")
         }
         expect(cloudPricingURL("other") == nil, "no page for an unknown provider")
+        let haiku = CloudPrice(id: "claude-haiku-5-5", label: "Claude Haiku 5.5", input: 0.10, output: 0.50, longFrom: 100_001, longFactor: 5)
+        expect(cloudPriceText(haiku) == "0,10 $ / 0,50 $ per milione di token; ×5 da 100.001 token di prompt", "tier: \(cloudPriceText(haiku))")
+        expect(haiku.json["long_from_tokens"] as? Int == 100_001 && haiku.json["long_factor"] as? Double == 5, "the tier is sent back with the list")
+        expect(s.providers[2].models[0].json["long_factor"] == nil, "no tier, none sent")
+        let none = parseTier("", "")
+        expect(none.ok && none.tier == nil, "no tier")
+        let k = parseTier("200k", "2")
+        expect(k.ok && k.tier?.0 == 200_000 && k.tier?.1 == 2, "200k ×2")
+        let dotted = parseTier("272.000", "1,5")
+        expect(dotted.ok && dotted.tier?.0 == 272_000 && dotted.tier?.1 == 1.5, "272.000 ×1,5")
+        for (f, x) in [("1000", ""), ("", "2"), ("10", "2"), ("200000", "50")] {
+            expect(!parseTier(f, x).ok, "refused: \(f) \(x)")
+        }
         print("PASS: cloud logic")
     }
 }

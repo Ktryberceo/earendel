@@ -29,6 +29,8 @@ final class CloudSettingsWindow: NSWindowController, NSWindowDelegate {
         let addID = NSTextField(string: "")
         let addInput = NSTextField(string: "")
         let addOutput = NSTextField(string: "")
+        let addFrom = NSTextField(string: "")
+        let addFactor = NSTextField(string: "")
 
         init(label: String) {
             enabled = NSButton(checkboxWithTitle: "\(label) attivo", target: nil, action: nil)
@@ -126,7 +128,11 @@ final class CloudSettingsWindow: NSWindowController, NSWindowDelegate {
             s.addID.placeholderString = "Modello (es. \(id == "anthropic" ? "claude-…" : id == "xai" ? "grok-…" : "gpt-…"))"
             s.addInput.placeholderString = "$ / M ingresso"
             s.addOutput.placeholderString = "$ / M uscita"
-            for f in [s.addInput, s.addOutput] {
+            s.addFrom.placeholderString = "da token (facoltativo)"
+            s.addFactor.placeholderString = "× prezzo"
+            s.addFrom.translatesAutoresizingMaskIntoConstraints = false
+            s.addFrom.widthAnchor.constraint(equalToConstant: 160).isActive = true
+            for f in [s.addInput, s.addOutput, s.addFactor] {
                 f.translatesAutoresizingMaskIntoConstraints = false
                 f.widthAnchor.constraint(equalToConstant: 100).isActive = true
             }
@@ -139,7 +145,7 @@ final class CloudSettingsWindow: NSWindowController, NSWindowDelegate {
             prices.identifier = NSUserInterfaceItemIdentifier(id)
             prices.toolTip = cloudPricingURL(id)?.absoluteString
             views.append(row([s.addID, s.addInput, s.addOutput, add]))
-            views.append(row([prices]))
+            views.append(row([s.addFrom, s.addFactor, prices]))
         }
         views.append(note("Un modello senza i due prezzi non viene mai usato: servono per tenere il budget."))
         budgetField.placeholderString = "2,00"
@@ -297,13 +303,17 @@ final class CloudSettingsWindow: NSWindowController, NSWindowDelegate {
         guard cloudModelIDValid(id), let input = parseBudget(s.addInput.stringValue), let output = parseBudget(s.addOutput.stringValue) else {
             return say("Servono il nome del modello e i due prezzi in dollari per milione di token.", error: true)
         }
-        var models: [[String: Any]] = (state?.providers.first { $0.id == provider }?.models ?? []).filter { $0.id != id }.map { m in
-            ["id": m.id, "label": m.label, "input_per_mtok": m.input.map { $0 as Any } ?? NSNull(), "output_per_mtok": m.output.map { $0 as Any } ?? NSNull()]
+        let (tierOK, tier) = parseTier(s.addFrom.stringValue, s.addFactor.stringValue)
+        guard tierOK else {
+            return say("La fascia di prezzo è facoltativa: una soglia da 1000 token in su e un moltiplicatore da 1 a 10, tutti e due.", error: true)
         }
-        models.append(["id": id, "label": id, "input_per_mtok": input, "output_per_mtok": output])
+        var models: [[String: Any]] = (state?.providers.first { $0.id == provider }?.models ?? []).filter { $0.id != id }.map(\.json)
+        models.append(CloudPrice(id: id, label: id, input: input, output: output, longFrom: tier?.0, longFactor: tier?.1).json)
         s.addID.stringValue = ""
         s.addInput.stringValue = ""
         s.addOutput.stringValue = ""
+        s.addFrom.stringValue = ""
+        s.addFactor.stringValue = ""
         post("/earendel/cloud/config", [provider: ["models": models]], done: "Modello aggiunto.")
     }
 }
