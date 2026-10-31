@@ -17,9 +17,6 @@ final class CloudSettingsWindow: NSWindowController, NSWindowDelegate {
     private let budgetBar = NSProgressIndicator()
     private let message = NSTextField(wrappingLabelWithString: "")
     private var sections: [String: ProviderSection] = [:]
-    private let addID = NSTextField(string: "")
-    private let addInput = NSTextField(string: "")
-    private let addOutput = NSTextField(string: "")
 
     /// One provider's controls.
     private final class ProviderSection {
@@ -29,6 +26,9 @@ final class CloudSettingsWindow: NSWindowController, NSWindowDelegate {
         let save = NSButton(title: "Salva chiave", target: nil, action: nil)
         let remove = NSButton(title: "Rimuovi chiave", target: nil, action: nil)
         let models = NSTextField(wrappingLabelWithString: "")
+        let addID = NSTextField(string: "")
+        let addInput = NSTextField(string: "")
+        let addOutput = NSTextField(string: "")
 
         init(label: String) {
             enabled = NSButton(checkboxWithTitle: "\(label) attivo", target: nil, action: nil)
@@ -122,21 +122,26 @@ final class CloudSettingsWindow: NSWindowController, NSWindowDelegate {
             s.models.textColor = .secondaryLabelColor
             sections[id] = s
             views += [heading(label), s.enabled, row([s.key, primary(s.save)]), row([s.keyState, s.remove]), s.models]
-            if id == "openai" {
-                addID.placeholderString = "Modello (es. gpt-…)"
-                addInput.placeholderString = "$ / M ingresso"
-                addOutput.placeholderString = "$ / M uscita"
-                for f in [addInput, addOutput] {
-                    f.translatesAutoresizingMaskIntoConstraints = false
-                    f.widthAnchor.constraint(equalToConstant: 100).isActive = true
-                }
-                addID.translatesAutoresizingMaskIntoConstraints = false
-                addID.widthAnchor.constraint(equalToConstant: 160).isActive = true
-                let add = NSButton(title: "Aggiungi modello", target: self, action: #selector(addOpenAIModel(_:)))
-                views.append(row([addID, addInput, addOutput, add]))
-                views.append(note("Un modello senza i due prezzi non viene mai usato: servono per tenere il budget."))
+            // Any provider's models are added by hand, names and prices copied from its own page.
+            s.addID.placeholderString = "Modello (es. \(id == "anthropic" ? "claude-…" : id == "xai" ? "grok-…" : "gpt-…"))"
+            s.addInput.placeholderString = "$ / M ingresso"
+            s.addOutput.placeholderString = "$ / M uscita"
+            for f in [s.addInput, s.addOutput] {
+                f.translatesAutoresizingMaskIntoConstraints = false
+                f.widthAnchor.constraint(equalToConstant: 100).isActive = true
             }
+            s.addID.translatesAutoresizingMaskIntoConstraints = false
+            s.addID.widthAnchor.constraint(equalToConstant: 160).isActive = true
+            let add = NSButton(title: "Aggiungi modello", target: self, action: #selector(addModel(_:)))
+            add.identifier = NSUserInterfaceItemIdentifier(id)
+            let prices = NSButton(title: "Prezzi ufficiali di \(label)", target: self, action: #selector(openPrices(_:)))
+            prices.bezelStyle = .inline
+            prices.identifier = NSUserInterfaceItemIdentifier(id)
+            prices.toolTip = cloudPricingURL(id)?.absoluteString
+            views.append(row([s.addID, s.addInput, s.addOutput, add]))
+            views.append(row([prices]))
         }
+        views.append(note("Un modello senza i due prezzi non viene mai usato: servono per tenere il budget."))
         budgetField.placeholderString = "2,00"
         budgetField.translatesAutoresizingMaskIntoConstraints = false
         budgetField.widthAnchor.constraint(equalToConstant: 90).isActive = true
@@ -280,18 +285,25 @@ final class CloudSettingsWindow: NSWindowController, NSWindowDelegate {
         post("/earendel/cloud/config", ["daily_budget_usd": value], done: "Budget salvato.")
     }
 
-    @objc private func addOpenAIModel(_ sender: Any?) {
-        let id = addID.stringValue.trimmingCharacters(in: .whitespaces)
-        guard cloudModelIDValid(id), let input = parseBudget(addInput.stringValue), let output = parseBudget(addOutput.stringValue) else {
+    @objc private func openPrices(_ sender: NSButton) {
+        if let url = cloudPricingURL(sender.identifier?.rawValue ?? "") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    @objc private func addModel(_ sender: NSButton) {
+        guard let provider = sender.identifier?.rawValue, let s = sections[provider] else { return }
+        let id = s.addID.stringValue.trimmingCharacters(in: .whitespaces)
+        guard cloudModelIDValid(id), let input = parseBudget(s.addInput.stringValue), let output = parseBudget(s.addOutput.stringValue) else {
             return say("Servono il nome del modello e i due prezzi in dollari per milione di token.", error: true)
         }
-        var models: [[String: Any]] = (state?.providers.first { $0.id == "openai" }?.models ?? []).filter { $0.id != id }.map { m in
+        var models: [[String: Any]] = (state?.providers.first { $0.id == provider }?.models ?? []).filter { $0.id != id }.map { m in
             ["id": m.id, "label": m.label, "input_per_mtok": m.input.map { $0 as Any } ?? NSNull(), "output_per_mtok": m.output.map { $0 as Any } ?? NSNull()]
         }
         models.append(["id": id, "label": id, "input_per_mtok": input, "output_per_mtok": output])
-        addID.stringValue = ""
-        addInput.stringValue = ""
-        addOutput.stringValue = ""
-        post("/earendel/cloud/config", ["openai": ["models": models]], done: "Modello aggiunto.")
+        s.addID.stringValue = ""
+        s.addInput.stringValue = ""
+        s.addOutput.stringValue = ""
+        post("/earendel/cloud/config", [provider: ["models": models]], done: "Modello aggiunto.")
     }
 }

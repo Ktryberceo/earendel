@@ -145,3 +145,14 @@ func parseBudget(_ text: String) -> Double? {
 func cloudModelIDValid(_ id: String) -> Bool {
     (1...80).contains(id.count) && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || ".-_:".contains($0)) }
 }
+
+/// Each provider's official price page (checked 2026-11-01), where model names and prices are copied
+/// from into the Modelli cloud window.
+func cloudPricingURL(_ provider: String) -> URL? {
+    switch provider {
+    case "anthropic": return URL(string: "https://platform.claude.com/docs/en/about-claude/pricing")
+    case "openai": return URL(string: "https://developers.openai.com/api/docs/pricing")
+    case "xai": return URL(string: "https://docs.x.ai/docs/models")
+    default: return nil
+    }
+}

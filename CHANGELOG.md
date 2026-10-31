@@ -15,6 +15,8 @@
 - Cloud models: xAI (Grok) beside Anthropic and OpenAI, with the same gate (key in the macOS
   Keychain, daily budget, outgoing log, local fallback). Grok 4.7 and Grok 4.3 come priced; prompts
   of 200k tokens or more count at xAI's double rate.
+- Modelli cloud window: every provider has "Aggiungi modello" and a link to its official price page,
+  where names and prices are copied from.
 - Documents attached to a chat are always searched again (embedded and the relevant pieces
   retrieved): setup no longer turns on Open WebUI's bypass and switches it off where it was on.
 - Loading a model, the documents one included, unloads another only when the memory macOS has

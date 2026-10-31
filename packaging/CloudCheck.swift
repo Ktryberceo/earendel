@@ -59,6 +59,10 @@ enum CloudCheck {
         expect(parseBudget("2") == 2 && parseBudget("2,5") == 2.5 && parseBudget(" 3.25 $") == 3.25, "budget parsing")
         expect(parseBudget("-1") == nil && parseBudget("501") == nil && parseBudget("due") == nil, "bad budgets")
         expect(cloudModelIDValid("gpt-4.1-mini") && !cloudModelIDValid("a/b") && !cloudModelIDValid(""), "model ids")
+        for id in ["anthropic", "openai", "xai"] {
+            expect(cloudPricingURL(id)?.scheme == "https", "\(id) has its official price page")
+        }
+        expect(cloudPricingURL("other") == nil, "no page for an unknown provider")
         print("PASS: cloud logic")
     }
 }
