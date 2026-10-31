@@ -15,6 +15,12 @@
 - Cloud models: xAI (Grok) beside Anthropic and OpenAI, with the same gate (key in the macOS
   Keychain, daily budget, outgoing log, local fallback). Grok 4.7 and Grok 4.3 come priced; prompts
   of 200k tokens or more count at xAI's double rate.
+- Helpers get real pieces: the brief asks for one module with its own tests per piece, and a brief
+  split as all the code against all the tests is sent back once to be split by module.
+- The checker finds the expected text in the file a test command writes (`-o`, `--output`, or other
+  text files it leaves in its folder), not only on the screen.
+- Heavy's slots and making room read macOS's own estimate of available memory (file cache
+  included), and count Light before Heavy even before Light is loaded: final13's 302 s start.
 - Cloud prices have tiers by prompt length: from a threshold, both prices times a factor. Claude
   Haiku 5.5 costs five times over 100,000 prompt tokens and Grok twice from 200,000; a model added by
   hand may carry its own tier (optional threshold and factor in the window).

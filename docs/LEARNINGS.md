@@ -1294,3 +1294,16 @@ at 4096 it takes 3.77 GB. Setup now turns both off and switches back installs th
 unloaded a chat model; when the memory macOS has available can be read, making room and reloading kept
 models now follow it (need + 5 GB margin <= available + what unloading frees), the fixed budget only
 when it cannot.
+
+## 2026-11-01 — Parts split as code against tests are not parallel; expected text can be in a written file
+
+final13 live tests: the brief listed two parts, all the code (main.py, lib/stats.py, lib/html_generator.py)
+and all the tests; they depend on each other, so Arc rightly built everything alone. The instruction now
+says a part is one module with its own tests and the entry point stays with Arc; the host sends a brief
+whose parts hold only tests, or a module whose tests sit in another part, back once with the reason
+(`parts_problem`), and takes the second answer as it is. The checker reported missing_text for a heading
+that was in the HTML the command wrote with `-o`: a file named by `-o`/`--output` now counts like the
+contract's output (run in its own folder, read), and other text files the program leaves there are read
+too. final13 also started in 302 s: Heavy loaded first, Light then unloaded it for room, and Heavy waited
+280 s because vm_stat's free + inactive (10 GB) left out an rsync's file cache that macOS's own
+`kern.memorystatus_level` (25 %, 17 GB) counts.

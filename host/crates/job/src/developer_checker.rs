@@ -772,7 +772,10 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
     // A program that writes a named output file runs in a folder of its own under build/, with a
     // copy of its sources and its inputs, as a person runs it in theirs (live test final5, request
     // 10: run from the project folder, where only build/ is writable, it could not write riepilogo.csv).
-    let copied = if runs_in_folder(contract) { copy_sources(workspace) } else { None };
+    // The file the command names (`-o`/`--output`) counts like the contract's: live test final13,
+    // the expected heading was in the HTML written with -o, nothing on stdout.
+    let output = output_of(contract, given);
+    let copied = if runs_in_folder(contract, &output) { copy_sources(workspace) } else { None };
     let here = if copied.is_some() { RUN_DIR } else { CHECK_DIR };
     let result = async {
         for item in py::list(get(given, "files")) {
@@ -795,7 +798,6 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
             }
         }
         let args = if copied.is_some() { args.clone() } else { in_check_dir(&args, &written) };
-        let output = py::str_or_empty(get(contract, "output"));
         if !output.is_empty() {
             let folder = if copied.is_some() { RUN_DIR } else { "build" };
             let _ = workspace.remove_output(&format!("{folder}/{}", output.rsplit('/').next().unwrap_or(&output)));
@@ -846,6 +848,13 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
             ("text", s(&printed)),
         ]);
         let kind = get(contract, "kind").as_str().unwrap_or("");
+        // The text files the program wrote in its folder besides the named one are read too, so an
+        // expected text found only there is not missing.
+        let others = match &copied {
+            Some(sources) => written_texts(workspace, sources, &written, &output, cancel).await,
+            None => String::new(),
+        };
+        let row = if others.is_empty() { row } else { row_with(&row, vec![("text", s(&format!("{printed}\n{others}")))]) };
         // The file the request names is what the person reads, whatever the program also prints.
         if matches!(kind, "file" | "image" | "cli") && !output.is_empty() {
             let Some(data) = read_output(workspace, &output, copied.is_some()) else {
@@ -861,7 +870,7 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
             }
             let content = normalize(&String::from_utf8_lossy(&data));
             let content = text::head(&content, MAX_FILE_CHARS).to_string();
-            let shown = if printed.is_empty() { content.clone() } else { format!("{content}\n{printed}") };
+            let shown = [content.as_str(), printed.as_str(), others.as_str()].iter().filter(|t| !t.is_empty()).cloned().collect::<Vec<_>>().join("\n");
             return Ok(row_with(&row, vec![("observed", s(&content)), ("text", s(&shown))]));
         }
         Ok(row)
@@ -889,9 +898,51 @@ const LISTING: &str = "import json, os\nr = 'build/checker-in'\nprint(json.dumps
 /// Where a program that writes a named output file runs (see [`run_one`]).
 pub const RUN_DIR: &str = "build/checker-run";
 
-/// A check whose contract names the file the program writes.
-fn runs_in_folder(contract: &Value) -> bool {
-    matches!(get(contract, "kind").as_str(), Some("cli" | "file" | "image")) && !py::str_or_empty(get(contract, "output")).is_empty()
+/// The file the program writes: the contract's `output`, else the one the check's arguments name
+/// after `-o`, `--output` or `--output=`.
+fn output_of(contract: &Value, given: &Value) -> String {
+    let named = py::str_or_empty(get(contract, "output"));
+    if !named.is_empty() {
+        return named;
+    }
+    let args = strs(get(given, "args"));
+    for (i, a) in args.iter().enumerate() {
+        if let Some(v) = a.strip_prefix("--output=") {
+            return v.to_string();
+        }
+        if (a == "-o" || a == "--output") && i + 1 < args.len() {
+            return args[i + 1].clone();
+        }
+    }
+    String::new()
+}
+
+/// A check whose program writes a named file ([`output_of`]).
+fn runs_in_folder(contract: &Value, output: &str) -> bool {
+    matches!(get(contract, "kind").as_str(), Some("cli" | "file" | "image")) && !output.is_empty()
+}
+
+/// Text files the program wrote in [`RUN_DIR`] other than its sources, its inputs and `output`.
+async fn written_texts(workspace: &dyn Workspace, sources: &[String], inputs: &[String], output: &str, cancel: &Value) -> String {
+    let listing = LISTING.replace("build/checker-in", RUN_DIR);
+    let listed = workspace.run_command(json!(["python3", "-c", listing]), Some(cancel.clone()), json!(RUN_LIMIT_S), None).await.ok()
+        .filter(|r| get(r, "exit_code") == &json!(0))
+        .and_then(|r| serde_json::from_str::<Vec<String>>(py::str_or_empty(get(&r, "stdout")).trim()).ok())
+        .unwrap_or_default();
+    let output_name = output.rsplit('/').next().unwrap_or(output);
+    let mut out = String::new();
+    for name in listed {
+        let lower = name.to_lowercase();
+        let is_text = [".txt", ".html", ".htm", ".md", ".csv", ".json", ".xml", ".log"].iter().any(|x| lower.ends_with(x));
+        if !is_text || sources.contains(&name) || inputs.contains(&name) || name == output || name == output_name {
+            continue;
+        }
+        if let Ok(Some(data)) = workspace.read_output_bytes(&format!("{RUN_DIR}/{name}"), MAX_IMAGE_BYTES) {
+            out.push_str(text::head(&normalize(&String::from_utf8_lossy(&data)), MAX_FILE_CHARS));
+            out.push('\n');
+        }
+    }
+    out.trim_end().to_string()
 }
 
 /// The project's sources copied into [`RUN_DIR`]; None when there is nothing to copy.
@@ -1462,6 +1513,31 @@ mod tests {
                 {"name": "test_folder/file_utf8.txt", "text": "Ciao mondo\nBenvenuto"},
                 {"name": "test_folder/file_latin1.txt", "text": "Café\nRésumé"}]},
              "sees": "Lo script genera un file CSV con il conteggio delle righe e delle parole per ciascun file.", "shows": shows}]}))
+    }
+
+    /// A report generator as delivered in the final13 live test: one line on stdout, the report in
+    /// the HTML file the command names with -o.
+    fn html_report(argv: &[String], _: &str, here: &Map<String, Value>) -> (String, i64, Option<(String, String)>) {
+        let out = argv.iter().position(|a| a == "-o").and_then(|i| argv.get(i + 1)).cloned();
+        match (out, here.contains_key("books.json")) {
+            (Some(name), true) => ("Report scritto.\n".into(), 0, Some((name, "<html><h2>Statistiche per Autore</h2><p>Calvino: 2</p></html>".into()))),
+            _ => ("uso: report.py books.json -o FILE\n".into(), 1, None),
+        }
+    }
+
+    #[test]
+    fn an_expected_text_in_the_file_the_command_writes_with_o_is_found() {
+        let ws = FolderFake { sources: vec![("report.py", "print(1)\n")], program: html_report, files: Mutex::new(Map::new()), runs: Mutex::new(Vec::new()) };
+        let contract = validate_contract(&json!({"kind": "cli", "command": ["python3", "report.py"], "checks": [
+            {"given": {"args": ["books.json", "-o", "report.html"], "stdin": "", "keys": "", "files": [{"name": "books.json", "text": "[{\"autore\": \"Calvino\"}]"}]},
+             "sees": "Il report HTML ha la sezione Statistiche per Autore.", "shows": ["Statistiche per Autore"]}]}));
+        assert_eq!(output_of(&contract, &get(&py::list(get(&contract, "checks"))[0], "given").clone()), "report.html");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let verdict = rt.block_on(check(&ws, &contract, &[], None, None, &Value::Null, &s("state"))).unwrap();
+        let problems = get(&verdict, "problems").to_string();
+        assert!(!problems.contains("missing_text"), "{verdict}");
+        assert_eq!(ws.runs.lock().unwrap().first().map(String::as_str), Some(RUN_DIR), "it ran in a folder of its own, where it may write");
+        assert!(ws.files.lock().unwrap().keys().all(|k| !k.starts_with(RUN_DIR)), "the run folder is left clean");
     }
 
     #[test]

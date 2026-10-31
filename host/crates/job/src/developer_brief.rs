@@ -570,7 +570,7 @@ pub async fn make_brief(model: &Value, request: &Value, runtime: &Value, timeout
         num_predict: json!(BRIEF_TOKENS),
     };
     let messages = brief_messages_with(request, runtime, files, written)?;
-    let (reply, metrics) = chat.chat(model, messages, json!([]), call).await?;
+    let (reply, metrics) = chat.chat(model, messages.clone(), json!([]), call).await?;
     let content = pyv::get_or_null(&reply, "content")?;
     let content = if truthy(content) { content.clone() } else { json!("") };
     let value = match pyobj::loads(&content, &pyobj::Loads::default()) {
@@ -579,6 +579,20 @@ pub async fn make_brief(model: &Value, request: &Value, runtime: &Value, timeout
         Err(error) => return Err(error.into()),
     };
     let (mut brief, mut dropped) = sanitize(&validate(&value)?, request, runtime)?;
+    // Pieces split as code against tests depend on each other, so nobody builds them in parallel
+    // (live test 2026-10-31): asked once to split by module; the second answer stands as it is.
+    if let Some(problem) = parts_problem(&brief) {
+        let mut again = messages.as_array().cloned().unwrap_or_default();
+        again.push(json!({"role": "assistant", "content": content}));
+        again.push(json!({"role": "user", "content": format!("{problem} {SPLIT_BY_MODULE}")}));
+        let call = ChatCall { timeout: timeout.clone(), timeout_keyword: false, port: None, format_schema: brief_schema().clone(), think: None, num_predict: json!(BRIEF_TOKENS) };
+        if let Ok((reply, _)) = chat.chat(model, Value::Array(again), json!([]), call).await {
+            let text = pyv::get_or_null(&reply, "content").ok().filter(|c| truthy(c)).cloned().unwrap_or(json!(""));
+            if let Some(second) = pyobj::loads(&text, &pyobj::Loads::default()).ok().and_then(|v| validate(&v).ok()).and_then(|v| sanitize(&v, request, runtime).ok()) {
+                (brief, dropped) = second;
+            }
+        }
+    }
     let mut metrics = match &metrics {
         Value::Object(m) if truthy(&metrics) && pyobj::kind(&metrics).is_none() => m.clone(),
         _ => Map::new(),
@@ -600,6 +614,50 @@ pub async fn make_brief(model: &Value, request: &Value, runtime: &Value, timeout
         brief["dropped"] = Value::Array(dropped);
     }
     Ok((brief, Value::Object(metrics)))
+}
+
+/// What the brief is asked when its parts are not split by module.
+pub const SPLIT_BY_MODULE: &str = "Split parts by module: each part owns one module together with its own tests (a.py with tests/test_a.py). Never one part with all the code and another with all the tests; the entry point and the integration stay outside the parts. If the pieces depend on each other, return parts as an empty list. Return the whole brief again.";
+
+fn is_test_file(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(&lower);
+    lower.starts_with("tests/") || lower.starts_with("test/") || lower.contains("/tests/") || name.starts_with("test_") || name.contains("_test.") || name.contains(".test.") || name.contains(".spec.")
+}
+
+/// The module a source or test file is about: `lib/stats.py` and `tests/test_stats.py` are `stats`.
+fn module_of(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+    let stem = name.split('.').next().unwrap_or(&name).to_string();
+    let stem = stem.strip_prefix("test_").map(str::to_string).unwrap_or(stem);
+    stem.strip_suffix("_test").map(str::to_string).unwrap_or(stem)
+}
+
+/// Why the brief's parts are not one module with its tests each, or `None`: a part with only test
+/// files, or a module whose tests sit in another part.
+pub fn parts_problem(brief: &Value) -> Option<String> {
+    let parts = brief.get("parts")?.as_array()?;
+    if parts.len() < 2 {
+        return None;
+    }
+    let files = |p: &Value| -> Vec<String> { p["files"].as_array().map(|f| f.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default() };
+    for (i, p) in parts.iter().enumerate() {
+        let own = files(p);
+        if !own.is_empty() && own.iter().all(|f| is_test_file(f)) {
+            return Some(format!("Part {} has only tests.", i + 1));
+        }
+    }
+    for (i, p) in parts.iter().enumerate() {
+        for code in files(p).iter().filter(|f| !is_test_file(f)) {
+            let module = module_of(code);
+            for (j, other) in parts.iter().enumerate().filter(|(j, _)| *j != i) {
+                if files(other).iter().any(|f| is_test_file(f) && module_of(f) == module) {
+                    return Some(format!("The tests of {code} are in part {}, not in part {} with it.", j + 1, i + 1));
+                }
+            }
+        }
+    }
+    None
 }
 
 fn questions(brief: &Value) -> Result<Vec<Value>, PyFail> {
@@ -818,6 +876,63 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Live test 2026-10-31 (final13): two parts split as all the code against all the tests, which
+    /// depend on each other, so Arc built everything alone. Parts are one module with its tests each.
+    #[test]
+    fn parts_must_be_one_module_with_its_own_tests_each() {
+        let brief = |parts: Value| json!({"parts": parts});
+        let good = brief(json!([{"goal": "A", "files": ["lib/stats.py", "tests/test_stats.py"]},
+                                {"goal": "B", "files": ["lib/report.py", "tests/test_report.py"]}]));
+        assert_eq!(parts_problem(&good), None);
+        let code_vs_tests = brief(json!([{"goal": "code", "files": ["main.py", "lib/stats.py", "lib/html_generator.py"]},
+                                         {"goal": "tests", "files": ["tests/test_main.py", "tests/test_books.json"]}]));
+        assert_eq!(parts_problem(&code_vs_tests).as_deref(), Some("Part 2 has only tests."));
+        let tests_elsewhere = brief(json!([{"goal": "A", "files": ["stats.py"]},
+                                           {"goal": "B", "files": ["report.py", "test_report.py", "stats_test.py"]}]));
+        assert_eq!(parts_problem(&tests_elsewhere).as_deref(), Some("The tests of stats.py are in part 2, not in part 1 with it."));
+        // JavaScript names, and a part with no tests at all, which is not a split against tests.
+        let js = brief(json!([{"goal": "A", "files": ["src/parse.js", "src/parse.test.js"]}, {"goal": "B", "files": ["src/cli.js"]}]));
+        assert_eq!(parts_problem(&js), None);
+        assert_eq!(parts_problem(&brief(json!([{"goal": "A", "files": ["tests/test_a.py"]}]))), None, "one part is no split");
+    }
+
+    /// Scripted brief replies, in order; the messages each call got.
+    struct Scripted(std::sync::Mutex<Vec<Value>>, std::sync::Mutex<Vec<Value>>);
+
+    impl Chat for Scripted {
+        fn chat<'a>(&'a self, _model: &'a Value, messages: Value, _tools: Value, _call: ChatCall) -> crate::developer_review_v2::Fut<'a, crate::developer_review_v2::Generated> {
+            self.1.lock().unwrap().push(messages);
+            let reply = self.0.lock().unwrap().remove(0);
+            Box::pin(async move { Ok((json!({"content": reply.to_string()}), json!({}))) })
+        }
+    }
+
+    #[test]
+    fn a_brief_split_code_against_tests_is_asked_once_to_split_by_module() {
+        let with = |parts: Value| json!({"goal": "Statistiche dei libri", "summary": "s", "requirements": ["conta i libri"], "interfaces": [],
+                                         "constraints": [], "acceptance": [], "open_questions": [], "targets": [], "parts": parts});
+        let bad = with(json!([{"goal": "code", "files": ["main.py", "lib/stats.py"], "check": ""}, {"goal": "tests", "files": ["tests/test_main.py"], "check": ""}]));
+        let good = with(json!([{"goal": "stats", "files": ["lib/stats.py", "tests/test_stats.py"], "check": ""},
+                               {"goal": "html", "files": ["lib/html_generator.py", "tests/test_html_generator.py"], "check": ""}]));
+        let run = |replies: Vec<Value>| {
+            let chat = Scripted(std::sync::Mutex::new(replies), std::sync::Mutex::new(vec![]));
+            let (brief, _) = crate::bridge::block_on(make_brief(&json!("m"), &json!("Statistiche dei libri"), &json!("python"), &json!(60), &chat, &Value::Null, None, false)).unwrap();
+            (brief, chat.1.into_inner().unwrap())
+        };
+        // Asked once with the reason; the module split it then gives is used.
+        let (brief, calls) = run(vec![bad.clone(), good.clone()]);
+        assert_eq!(calls.len(), 2);
+        let last = calls[1].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_string();
+        assert!(last.starts_with("Part 2 has only tests.") && last.contains("each part owns one module together with its own tests"), "{last}");
+        assert_eq!(brief["parts"][0]["files"], json!(["lib/stats.py", "tests/test_stats.py"]));
+        // A second bad answer stands as it is: no third call.
+        let (brief, calls) = run(vec![bad.clone(), bad.clone()]);
+        assert_eq!(calls.len(), 2);
+        assert_eq!(brief["parts"][1]["goal"], "tests");
+        // A good first answer: one call.
+        assert_eq!(run(vec![good]).1.len(), 1);
+    }
 
     /// Live test 2026-10-30: "impara a capire cosa lancerò fino a vincere nel 99%" was briefed as
     /// "puntando a un tasso di successo del 99%" with no word that no code can guarantee it.

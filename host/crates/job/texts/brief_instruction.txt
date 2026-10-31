@@ -55,10 +55,12 @@ from, without losing anything the user asked for.
   An empty list when the request sets no such target.
 - parts: when the work splits into pieces that do not depend on each other (separate modules, tools,
   commands or files, each of which can be built and tested alone), one item per piece: its goal, the
-  files it owns (its sources and its own tests, never a file another piece also needs to change) and a
-  check that proves it alone (for Python, the tests folder of its tests). An empty list when the pieces
-  depend on each other, share files, or the request is one small program. Never invent pieces the
-  request does not have.
+  files it owns and a check that proves it alone (for Python, the tests folder of its tests). A piece
+  is one module together with its own tests (a.py with tests/test_a.py): never one piece with all the
+  code and another with all the tests, and never a file another piece also needs to change. The entry
+  point and the integration are not a piece: the main builder writes them. An empty list when the
+  pieces depend on each other, share files, or the request is one small program. Never invent pieces
+  the request does not have.
 - summary: two or three sentences for the person: what will be built, in plain words. It is shown
   after "Ecco cosa preparo:", so do not start with "I understood" or repeat it. The environment says
   which language each field is written in.
