@@ -60,6 +60,10 @@ pub struct FacadeConfig {
     pub answer_time_limit: Duration,
     /// The cloud gate (`cloud/<provider>/<model>` names); `None` answers every such name locally.
     pub cloud: Option<Arc<crate::cloud::Cloud>>,
+    /// GB all loaded models may take together ([`crate::catalog::models_budget_gb`]); `None` leaves
+    /// it to the router, whose own check counts Metal's working set (53 of 64 GiB), not the
+    /// memory macOS, Docker and the apps need.
+    pub memory_budget_gb: Option<f64>,
 }
 
 impl FacadeConfig {
@@ -85,6 +89,7 @@ impl FacadeConfig {
             // Medium's 8-10 tokens/s fills the token bound in about 30, past the chat's own timeout.
             answer_time_limit: Duration::from_secs(900),
             cloud: None,
+            memory_budget_gb: None,
         }
     }
 }
@@ -95,6 +100,8 @@ struct Keep {
     deadline: Option<Instant>,
     forever: bool,
     inflight: u32,
+    /// The last request's start: the idlest model makes room first.
+    last_used: Option<Instant>,
 }
 
 struct Inner {
@@ -102,6 +109,8 @@ struct Inner {
     /// When each model was last reloaded because its server had died (see [`revive`]).
     reloads: Mutex<HashMap<String, Vec<Instant>>>,
     keep: Mutex<HashMap<String, Keep>>,
+    /// A kept model whose reload failed is not tried again before this.
+    rewarm_after: Mutex<HashMap<String, Instant>>,
     meta: Mutex<HashMap<std::path::PathBuf, Option<Map<String, Value>>>>,
 }
 
@@ -123,7 +132,13 @@ impl Facade {
                 cache.set_slots(&e.router_id(), e.slots.max(1) as usize);
             }
         }
-        let inner = Arc::new(Inner { cfg, reloads: Mutex::new(HashMap::new()), keep: Mutex::new(HashMap::new()), meta: Mutex::new(HashMap::new()) });
+        let inner = Arc::new(Inner {
+            cfg,
+            reloads: Mutex::new(HashMap::new()),
+            keep: Mutex::new(HashMap::new()),
+            rewarm_after: Mutex::new(HashMap::new()),
+            meta: Mutex::new(HashMap::new()),
+        });
         let stop = Arc::new(AtomicBool::new(false));
         let handler_inner = inner.clone();
         let handler: http::Handler = Arc::new(move |req| handle(&handler_inner, req));
@@ -135,6 +150,7 @@ impl Facade {
             while !s.load(Ordering::SeqCst) {
                 std::thread::sleep(interval);
                 reap(&reaper_inner);
+                rewarm(&reaper_inner);
             }
         })?;
         if !inner.cfg.background.is_empty() && !inner.cfg.registry.is_empty() {
@@ -306,6 +322,84 @@ fn reap(inner: &Inner) {
     }
 }
 
+/// GB the catalog model with router id `id` takes ([`crate::catalog::memory_gb`]).
+fn memory_of(inner: &Inner, id: &str) -> Option<f64> {
+    inner.cfg.catalog.entries.iter().find(|e| e.router_id() == id).map(|e| crate::catalog::memory_gb(e.role, e.slots))
+}
+
+fn in_memory(status: &str) -> bool {
+    status == "loaded" || status == "loading"
+}
+
+/// Before `id` is used: when it is not loaded and would pass the budget beside the loaded models,
+/// the idlest ones without a running request are unloaded first, so the Mac never swaps. A kept
+/// model stays kept: [`rewarm`] loads it again once there is room.
+fn make_room(inner: &Inner, id: &str) {
+    let Some(budget) = inner.cfg.memory_budget_gb else { return };
+    let Some(need) = memory_of(inner, id) else { return };
+    let Ok(models) = router_models(inner) else { return };
+    if models.iter().any(|(m, s)| m == id && in_memory(s)) {
+        return;
+    }
+    let loaded: Vec<&String> = models.iter().filter(|(m, s)| m != id && in_memory(s)).map(|(m, _)| m).collect();
+    let mut used: f64 = loaded.iter().filter_map(|m| memory_of(inner, m)).sum();
+    let mut idle: Vec<(Option<Instant>, String)> = {
+        let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+        loaded.iter().filter(|m| keep.get(**m).is_none_or(|k| k.inflight == 0)).map(|m| (keep.get(*m).and_then(|k| k.last_used), (*m).clone())).collect()
+    };
+    idle.sort();
+    for (_, m) in idle {
+        if used + need <= budget {
+            break;
+        }
+        eprintln!("[earendel-engine] {m} unloaded to make room for {id}: {used:.1} + {need:.1} GB of {budget:.1}");
+        unload(inner, &m);
+        used -= memory_of(inner, &m).unwrap_or(0.0);
+    }
+}
+
+/// Kept models (`keep_alive` forever: Light and Heavy) that were unloaded to make room are loaded
+/// again, Light first, once no request is running and they fit the budget. A timer never loads
+/// while a request runs: the load would queue behind it.
+fn rewarm(inner: &Inner) {
+    let Some(budget) = inner.cfg.memory_budget_gb else { return };
+    let kept: Vec<String> = {
+        let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+        if keep.values().any(|k| k.inflight > 0) {
+            return;
+        }
+        keep.iter().filter(|(_, k)| k.forever).map(|(id, _)| id.clone()).collect()
+    };
+    if kept.is_empty() {
+        return;
+    }
+    let Ok(models) = router_models(inner) else { return };
+    let mut used: f64 = models.iter().filter(|(_, s)| in_memory(s)).filter_map(|(m, _)| memory_of(inner, m)).sum();
+    let mut order: Vec<&Entry> = inner.cfg.catalog.entries.iter().filter(|e| kept.contains(&e.router_id())).collect();
+    order.sort_by_key(|e| e.role != Role::Light);
+    for e in order {
+        let id = e.router_id();
+        let need = crate::catalog::memory_gb(e.role, e.slots);
+        if models.iter().any(|(m, s)| *m == id && in_memory(s)) || used + need > budget {
+            continue;
+        }
+        if inner.rewarm_after.lock().unwrap_or_else(|e| e.into_inner()).get(&id).is_some_and(|t| Instant::now() < *t) {
+            continue;
+        }
+        if inner.keep.lock().unwrap_or_else(|e| e.into_inner()).values().any(|k| k.inflight > 0) {
+            return;
+        }
+        eprintln!("[earendel-engine] {id} loaded again: {used:.1} + {need:.1} GB of {budget:.1}");
+        match load(inner, &id) {
+            Ok(()) => used += need,
+            Err(err) => {
+                eprintln!("[earendel-engine] {id} not loaded again: {err}");
+                inner.rewarm_after.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Instant::now() + RELOAD_WINDOW);
+            }
+        }
+    }
+}
+
 /// Marks a request on `id`; the guard sets the deadline when the request ends.
 struct InFlight<'a> {
     inner: &'a Inner,
@@ -315,7 +409,13 @@ struct InFlight<'a> {
 
 impl<'a> InFlight<'a> {
     fn new(inner: &'a Inner, id: &str, requested: &Value) -> InFlight<'a> {
-        inner.keep.lock().unwrap_or_else(|e| e.into_inner()).entry(id.into()).or_default().inflight += 1;
+        {
+            let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+            let k = keep.entry(id.into()).or_default();
+            k.inflight += 1;
+            k.last_used = Some(Instant::now());
+        }
+        make_room(inner, id);
         InFlight { inner, id: id.into(), keep: keep_alive(requested) }
     }
 }

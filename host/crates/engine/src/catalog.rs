@@ -23,19 +23,39 @@ pub fn slots_from(spec: &str, role: Role) -> Option<u32> {
     spec.split(',').filter_map(|pair| pair.split_once('=')).find(|(r, _)| r.trim() == role.as_str()).and_then(|(_, n)| n.trim().parse().ok()).filter(|n| (1..=4).contains(n))
 }
 
-/// Slots a model gets from the Mac's memory (measured 2026-10-30 on the M2 Max 64 GB, llama-server
-/// b11960, q8_0 KV, 262144 per slot, docs/LEARNINGS.md): Heavy 25.0 GB with one slot and 3.6 GB more
-/// per slot (its hybrid layers keep a KV cache only in attention), 69.9 tok/s alone, 58.4 aggregate
-/// with three at once. The model with all its slots stays under 55 % of the memory, leaving room for
-/// another model and the system; at most three. Other models keep one slot (Medium gained little:
-/// 7.9 tok/s aggregate for two at once against 12.7 alone).
+/// GB (10^9) a model takes on the GPU at its native context with a q8_0 KV cache, `slots` slots
+/// for Heavy: llama-server b11960's own measure (the router's `handle_measure`, 2026-10-31, M2 Max,
+/// docs/LEARNINGS.md). Each Heavy slot adds 3.61 GB (its hybrid layers keep a KV cache only in
+/// attention); with q4_0 it would add 2.26 GB.
+pub fn memory_gb(role: Role, slots: u32) -> f64 {
+    match role {
+        Role::Light => 11.09,
+        Role::Medium => 26.56,
+        Role::Heavy => 25.35 + 3.61 * f64::from(slots.max(1) - 1),
+        Role::Vision => 26.73,
+        Role::Embedding => 18.35,
+    }
+}
+
+/// What all the models loaded at the same time may take together: 60 % of the Mac's memory and
+/// at least 16 GB left over, for macOS, Docker's VM (8 GB) and the person's apps. On 2026-10-31
+/// Light beside Heavy with three slots (43.65 GB, 64 % of 64 GiB) swapped 39 GB with Docker and
+/// Claude open, Heavy down to 8-19 tok/s.
+pub fn models_budget_gb(memory_bytes: u64) -> f64 {
+    let ram = memory_bytes as f64 / 1e9;
+    (ram * 0.6).min(ram - 16.0).max(0.0)
+}
+
+/// Slots a model gets from the Mac's memory: Heavy as many as fit (at most three, each with the
+/// full context) in [`models_budget_gb`] once Light, kept loaded beside it, is counted; at least
+/// one. Other models keep one slot (Medium gained little: 7.9 tok/s aggregate for two at once
+/// against 12.7 alone).
 pub fn slots_for_memory(role: Role, memory_bytes: u64) -> u32 {
-    let (base_gb, per_slot_gb) = match role {
-        Role::Heavy => (25.0, 3.6),
-        _ => return 1,
-    };
-    let budget_gb = memory_bytes as f64 / 1e9 * 0.55;
-    (1..=3).rev().find(|n| base_gb + per_slot_gb * f64::from(n - 1) <= budget_gb).unwrap_or(1)
+    if role != Role::Heavy {
+        return 1;
+    }
+    let room = models_budget_gb(memory_bytes) - memory_gb(Role::Light, 1);
+    (1..=3).rev().find(|n| memory_gb(Role::Heavy, *n) <= room).unwrap_or(1)
 }
 
 impl Role {

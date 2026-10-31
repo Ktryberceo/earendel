@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Light and Heavy stay loaded together without swapping
+- One memory budget for every model loaded at the same time: 60 % of the Mac's memory, at least 16 GB
+  left for macOS, Docker and the apps. Heavy gets the slots that fit after Light (two on 64 GB, each
+  with 256K of context) instead of three that swapped the Mac.
+- A model that does not fit unloads the idlest idle one first; Light and Heavy are loaded again once
+  nothing runs and they fit, instead of waiting for the next question after Medium.
+
 - Avatars: one for the person (initials or an image) and one for Arc (the Earendel circle, the
   default, or particles), in the logo palette, chosen in Impostazioni (⌘,). Arc's shows beside its
   answers and on Agenti, the person's on the sidebar's Impostazioni row and as their Open WebUI

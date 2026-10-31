@@ -400,6 +400,38 @@ fn default_keep_alive_can_be_forever() {
 }
 
 #[test]
+fn a_model_that_does_not_fit_the_budget_unloads_the_idlest_and_the_kept_ones_come_back() {
+    // Light (11.09 GB) and Heavy (25.35 GB, one slot) are kept; documents (18.35 GB) do not fit
+    // beside both in 41 GB, so Heavy, used longest ago, makes room; once nothing runs and Heavy
+    // fits again, it is loaded back without waiting for the next question (2026-10-31: after
+    // Medium, Light and Heavy came back only with the next request).
+    let w = world_with(vec![], |c| c.memory_budget_gb = Some(41.0));
+    let count = |path: &str, model: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == path && b["model"] == model).count();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
+    assert_eq!(count("/models/unload", "qwen3.6-35b-coding"), 0, "both fit: 36.4 GB of 41");
+    let (status, _) = request(w.port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": "x", "keep_alive": "1s"})));
+    assert_eq!(status, 200);
+    assert_eq!(count("/models/unload", "qwen3.6-35b-coding"), 1, "Heavy was idle longest");
+    assert_eq!(count("/models/unload", "qwen3.5-9b"), 0, "Light is enough room");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while count("/models/load", "qwen3.6-35b-coding") < 2 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(count("/models/load", "qwen3.6-35b-coding"), 2, "Heavy loaded again");
+}
+
+#[test]
+fn without_a_budget_nothing_is_unloaded_to_make_room() {
+    let w = world(vec![]);
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    request(w.port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": "x"})));
+    assert_eq!(w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/models/unload").count(), 0);
+}
+
+#[test]
 fn requests_wait_for_a_router_that_is_still_starting() {
     // The facade answers /api/version before llama-server listens; setup's first preload must
     // wait for the router, not fail with "Connection refused" (kind-pike, 2026-10-29 23:17).

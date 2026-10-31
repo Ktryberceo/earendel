@@ -83,15 +83,29 @@ fn slots_come_from_the_override_and_stay_between_one_and_four() {
 }
 
 #[test]
-fn heavy_gets_the_slots_its_measured_memory_allows_and_others_one() {
-    use earendel_engine::catalog::{slots_for_memory, Role};
-    let gb = |n: u64| n * 1_000_000_000;
-    assert_eq!(slots_for_memory(Role::Heavy, 68_719_476_736), 3, "the 64 GB M2 Max: 32.2 GB of 37.8");
-    assert_eq!(slots_for_memory(Role::Heavy, gb(56)), 2);
-    assert_eq!(slots_for_memory(Role::Heavy, gb(48)), 1);
-    assert_eq!(slots_for_memory(Role::Heavy, gb(128)), 3, "never more than three");
+fn heavy_gets_the_slots_left_after_light_within_one_budget_for_all_models() {
+    use earendel_engine::catalog::{memory_gb, models_budget_gb, slots_for_memory, Role};
+    let gib = |n: u64| n << 30;
+    // The 64 GB M2 Max (2026-10-31): Light 11.09 + Heavy with 3 slots 32.56 = 43.65 GB swapped
+    // the Mac with Docker and the apps open; with 2 slots (28.96) both stay within the budget.
+    let budget = models_budget_gb(gib(64));
+    assert!(memory_gb(Role::Light, 1) + memory_gb(Role::Heavy, 2) <= budget, "{budget}");
+    assert!(memory_gb(Role::Light, 1) + memory_gb(Role::Heavy, 3) > budget, "{budget}");
+    assert_eq!(slots_for_memory(Role::Heavy, gib(64)), 2);
+    // 32 GB: Light alone fits; Heavy (25.35 GB with one slot) cannot stay beside it, one slot.
+    assert!(memory_gb(Role::Light, 1) <= models_budget_gb(gib(32)));
+    assert_eq!(slots_for_memory(Role::Heavy, gib(32)), 1);
+    // 128 GB: three slots beside Light, and never more.
+    assert_eq!(slots_for_memory(Role::Heavy, gib(128)), 3);
+    assert!(memory_gb(Role::Light, 1) + memory_gb(Role::Heavy, 3) + memory_gb(Role::Medium, 1) <= models_budget_gb(gib(128)));
+    // The system, Docker and the apps always keep at least 16 GB, and 40 % of a large Mac.
+    for n in [16, 32, 64, 128, 192] {
+        let ram = gib(n) as f64 / 1e9;
+        assert!(ram - models_budget_gb(gib(n)) >= 16.0_f64.min(ram) && models_budget_gb(gib(n)) <= ram * 0.6 + 1e-9, "{n} GiB");
+    }
+    assert_eq!(models_budget_gb(0), 0.0);
     assert_eq!(slots_for_memory(Role::Heavy, 0), 1);
     for role in [Role::Light, Role::Medium, Role::Vision] {
-        assert_eq!(slots_for_memory(role, gb(128)), 1);
+        assert_eq!(slots_for_memory(role, gib(128)), 1);
     }
 }

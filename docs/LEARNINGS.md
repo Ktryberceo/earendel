@@ -1247,3 +1247,20 @@ planned programs; check digits of codice fiscale, IBAN and ISBN-13 in the contra
 nobody saw run says so first and drops Arc's sentences that call it verified. Lesson: a model cannot
 compute check digits, and "tests pass" means nothing when the same model wrote code and tests from the
 same wrong belief; only a run against a truth the model did not write counts.
+
+## 2026-10-31 — The router's memory check is Metal's working set, not the room the Mac has left
+
+Light and Heavy with three slots loaded together swapped the 64 GB M2 Max with Docker and Claude open:
+39.0 of 39.9 GB swap, ~400 MB/s swap reads, kernel_task 271 %, Heavy at 8-19 tok/s (measured by the
+coordinator and owui-native, 22:15-22:26). Cause: Heavy's slots were sized on 55 % of the memory as if it
+were alone, and llama-server's router (b11960) admits a model against "53083 MiB free", Metal's
+recommended working set, which knows nothing of macOS, Docker's VM or the apps. Its dry measure
+(`handle_measure`, a router started with `--models-memory-margin`, no weights loaded, 0.6 s per model)
+gives the real needs at 262144 per slot with q8_0 KV: Light 11.09 GB, Medium 26.56, Vision 26.73,
+Heavy 25.35 + 3.61 per extra slot (q4_0: + 2.26), embedding 18.35 at ctx 40960 (5.12 at 8192: its
+batch equals its context). Fix: one budget for every loaded model, 60 % of the memory and at least 16 GB
+left (`catalog::models_budget_gb`); Heavy's slots are what fits after Light (two on 64 GB: 40.05 of
+41.2); the facade unloads the idlest idle model before one that does not fit, and reloads the kept
+models (Light, Heavy) once nothing runs and they fit again: after Medium they had come back only with
+the next question. The q8_0 KV cache was already the default. Still to measure on final11: swap
+steady and Heavy >= 40 tok/s with two helpers working.

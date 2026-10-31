@@ -170,6 +170,8 @@ fn serve() -> i32 {
     cfg.slots = Some(Arc::new(SlotCache::new(slot_dir.clone(), 16 << 30, 4096)));
     cfg.listen_port = env_port("EARENDEL_ENGINE_PORT", earendel_engine::OLLAMA_PORT);
     cfg.keep_alive_default = keep_default;
+    // One budget for every model loaded at the same time (Light and Heavy kept side by side).
+    cfg.memory_budget_gb = Some(memory_bytes()).filter(|b| *b > 0).map(earendel_engine::catalog::models_budget_gb);
     if !s.allow_pull {
         cfg.registry = String::new();
     } else {
