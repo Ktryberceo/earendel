@@ -109,3 +109,26 @@ fn heavy_gets_the_slots_left_after_light_within_one_budget_for_all_models() {
         assert_eq!(slots_for_memory(role, gib(128)), 1);
     }
 }
+
+#[test]
+fn documents_are_embedded_at_a_context_sized_for_the_chats_chunks() {
+    use earendel_engine::catalog::{memory_gb, Catalog, Role, EMBEDDING_CTX};
+    use earendel_engine::preset::preset_ini;
+    // Open WebUI cuts documents into chunks of at most 1000 characters: even at one token per
+    // character a chunk fits four times, and the model takes 3.77 GB instead of 18.35 at 40960.
+    assert!(EMBEDDING_CTX >= 4 * 1000);
+    assert!(memory_gb(Role::Embedding, 1) < 4.0);
+    let e = Catalog::pinned().entries.into_iter().find(|e| e.role == Role::Embedding).unwrap();
+    assert_eq!(e.ctx, EMBEDDING_CTX);
+    let r = earendel_engine::store::Resolved {
+        entry: e,
+        model: "/m/emb.gguf".into(),
+        model_hex: String::new(),
+        projector: None,
+        params: Default::default(),
+        origin: earendel_engine::store::Origin::Own,
+        size: 0,
+    };
+    let ini = preset_ini(&[r]);
+    assert!(ini.contains("ctx-size = 4096\n") && ini.contains("batch-size = 4096\nubatch-size = 4096\n"), "{ini}");
+}

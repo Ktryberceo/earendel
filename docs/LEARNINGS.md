@@ -1262,5 +1262,9 @@ batch equals its context). Fix: one budget for every loaded model, 60 % of the m
 left (`catalog::models_budget_gb`); Heavy's slots are what fits after Light (two on 64 GB: 40.05 of
 41.2); the facade unloads the idlest idle model before one that does not fit, and reloads the kept
 models (Light, Heavy) once nothing runs and they fit again: after Medium they had come back only with
-the next question. The q8_0 KV cache was already the default. Still to measure on final11: swap
+the next question. The q8_0 KV cache was already the default. The embedding model is served at
+4096 instead of 40960 (3.77 GB instead of 18.35): Open WebUI's chunks are at most 1000 characters,
+261 tokens at most on a real 68 KB Italian report (qwen3-embedding's tokenizer). In this install setup
+turns on `BYPASS_EMBEDDING_AND_RETRIEVAL` (documents go whole into the chat), so the model had not been
+loaded in the last six engine logs. Still to measure on final11: swap
 steady and Heavy >= 40 tok/s with two helpers working.

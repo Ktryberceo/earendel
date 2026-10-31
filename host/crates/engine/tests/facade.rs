@@ -401,16 +401,16 @@ fn default_keep_alive_can_be_forever() {
 
 #[test]
 fn a_model_that_does_not_fit_the_budget_unloads_the_idlest_and_the_kept_ones_come_back() {
-    // Light (11.09 GB) and Heavy (25.35 GB, one slot) are kept; documents (18.35 GB) do not fit
-    // beside both in 41 GB, so Heavy, used longest ago, makes room; once nothing runs and Heavy
+    // Light (11.09 GB) and Heavy (25.35 GB, one slot) are kept; documents (3.77 GB) do not fit
+    // beside both in 39 GB, so Heavy, used longest ago, makes room; once nothing runs and Heavy
     // fits again, it is loaded back without waiting for the next question (2026-10-31: after
     // Medium, Light and Heavy came back only with the next request).
-    let w = world_with(vec![], |c| c.memory_budget_gb = Some(41.0));
+    let w = world_with(vec![], |c| c.memory_budget_gb = Some(39.0));
     let count = |path: &str, model: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == path && b["model"] == model).count();
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
     request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
-    assert_eq!(count("/models/unload", "qwen3.6-35b-coding"), 0, "both fit: 36.4 GB of 41");
+    assert_eq!(count("/models/unload", "qwen3.6-35b-coding"), 0, "both fit: 36.4 GB of 39");
     let (status, _) = request(w.port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": "x", "keep_alive": "1s"})));
     assert_eq!(status, 200);
     assert_eq!(count("/models/unload", "qwen3.6-35b-coding"), 1, "Heavy was idle longest");

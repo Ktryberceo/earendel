@@ -8,6 +8,8 @@
   with 256K of context) instead of three that swapped the Mac.
 - A model that does not fit unloads the idlest idle one first; Light and Heavy are loaded again once
   nothing runs and they fit, instead of waiting for the next question after Medium.
+- The documents model is served at 4096 tokens instead of 40960 (3.8 GB instead of 18.4): the
+  chat's chunks are at most 1000 characters.
 
 - Avatars: one for the person (initials or an image) and one for Arc (the Earendel circle, the
   default, or particles), in the logo palette, chosen in Impostazioni (⌘,). Arc's shows beside its

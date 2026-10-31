@@ -26,14 +26,14 @@ pub fn slots_from(spec: &str, role: Role) -> Option<u32> {
 /// GB (10^9) a model takes on the GPU at its native context with a q8_0 KV cache, `slots` slots
 /// for Heavy: llama-server b11960's own measure (the router's `handle_measure`, 2026-10-31, M2 Max,
 /// docs/LEARNINGS.md). Each Heavy slot adds 3.61 GB (its hybrid layers keep a KV cache only in
-/// attention); with q4_0 it would add 2.26 GB.
+/// attention); with q4_0 it would add 2.26 GB. Embedding at [`EMBEDDING_CTX`].
 pub fn memory_gb(role: Role, slots: u32) -> f64 {
     match role {
         Role::Light => 11.09,
         Role::Medium => 26.56,
         Role::Heavy => 25.35 + 3.61 * f64::from(slots.max(1) - 1),
         Role::Vision => 26.73,
-        Role::Embedding => 18.35,
+        Role::Embedding => 3.77,
     }
 }
 
@@ -89,8 +89,11 @@ impl Role {
 /// four at it. KV at f16: Light 8 GiB, Medium 16 GiB, Heavy 5 GiB (hybrid attention, one full
 /// layer in four), Vision 36 GiB (36 full layers): see docs/research/embedded-engine.md.
 pub const NATIVE_CTX: u32 = 262_144;
-/// qwen3-embedding:4b's native context.
-pub const EMBEDDING_CTX: u32 = 40_960;
+/// The context qwen3-embedding:4b is served at (its native one is 40960). Its batch equals its
+/// context (one input per batch), so 40960 took 18.35 GB; 4096 takes 3.77. The chat's chunks are
+/// at most 1000 characters (Open WebUI's `CHUNK_SIZE`): 261 tokens at most on a real 68 KB
+/// Italian report, 1000 even at one token per character (2026-10-31).
+pub const EMBEDDING_CTX: u32 = 4_096;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
