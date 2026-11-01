@@ -1504,7 +1504,9 @@ out without tools; it now counts only the chat's web searches.
   and logs under `HOME`: give it its work folder as home, and `UNITY_MCP_STATUS_DIR` for the port files.
 - Its annotations are honest and strict: `find_gameobjects` is not read-only (it may trigger a
   refresh) but declared not destructive, idempotent, closed-world. Treating only `readOnlyHint` as a
-  read would have put every scene lookup behind a confirmation.
+  read would have put every scene lookup behind a confirmation. Deriving "read" from those other hints
+  was rejected in review (a server could declare anything): Earendel keeps a per-app list of reads it
+  checked in the pinned source, with the argument that turns one into a write (`read_console` clear).
 - In a zsh stand-in server, `status` is a read-only special parameter: a variable named so kills the
   script, which the client sees as "the server stopped".
 

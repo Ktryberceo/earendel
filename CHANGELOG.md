@@ -38,7 +38,7 @@
   each project and deletes the connector's folder.
 - The server runs with Earendel's Python under `sandbox-exec`, its own packages only, its home in its
   work folder, network only to Unity's bridge ports on 127.0.0.1 (6400–6499); its telemetry is off.
-- Arc finds objects and reads the console at once; scene, asset and script changes and any C# or
+- Arc finds objects and reads the console at once (reads Earendel checked in the pinned source; clearing the console is asked); scene, asset and script changes and any C# or
   menu item wait for the person's yes; the cloud asset generators are never offered.
 
 ### Connectors to apps on this Mac: Blender

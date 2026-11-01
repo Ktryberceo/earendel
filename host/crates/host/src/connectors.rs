@@ -202,6 +202,20 @@ fn tool_policy(app: Option<&str>) -> (&'static [&'static str], &'static [&'stati
     }
 }
 
+/// Tools of an app's server that Earendel counts as reads though the server does not, each checked
+/// in the pinned source; with an argument and value for which the call is a write after all.
+fn reviewed_reads(app: Option<&str>) -> &'static [(&'static str, Option<(&'static str, &'static str)>)] {
+    match app {
+        Some("unity") => desktop::unity::REVIEWED_READS,
+        _ => &[],
+    }
+}
+
+/// A call of a reviewed read whose arguments make it a write (`read_console` with `action: clear`).
+fn write_by_arguments(app: Option<&str>, tool: &str, arguments: &Value) -> bool {
+    reviewed_reads(app).iter().any(|(name, unless)| *name == tool && unless.is_some_and(|(key, value)| arguments.get(key).and_then(Value::as_str) == Some(value)))
+}
+
 /// Who asks for a call: a job may only read; the chat may write after the person's confirmation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
@@ -995,7 +1009,7 @@ impl Service {
                 format!("«{tool}» vuole anche: {missing}. Parametri: {}", spec.get("inputSchema").cloned().unwrap_or_else(|| json!({}))),
             ));
         }
-        if !read_only(spec) {
+        if !read_only(spec) || write_by_arguments(connector.app.as_deref(), tool, arguments) {
             if origin == Origin::Job {
                 return Err(Refusal::new("write_not_allowed", "Un lavoro di progetto può solo leggere dai servizi collegati."));
             }
@@ -1253,22 +1267,21 @@ fn arguments_hash(arguments: &Value) -> String {
 }
 
 /// An app's tools as Earendel offers them ([`tool_policy`]): the hidden ones dropped, those that
-/// write though marked read-only made writes, and, for an app, a tool its server declares at once
-/// not destructive, idempotent and closed to the outside world counted as a read (MCP for Unity's
-/// `find_gameobjects` and `read_console`, which only may make Unity refresh or clear its console).
+/// write though marked read-only made writes, and the reads Earendel reviewed in the pinned source
+/// ([`reviewed_reads`]) marked read-only. A server's other hints never make a tool a read.
 fn with_policy(tools: Vec<Value>, app: Option<&str>) -> Vec<Value> {
     let (hidden, writes) = tool_policy(app);
-    let hint = |t: &Value, k: &str| t.get("annotations").and_then(|a| a.get(k)).and_then(Value::as_bool);
+    let reads = reviewed_reads(app);
     tools
         .into_iter()
         .filter(|t| !hidden.contains(&t.get("name").and_then(Value::as_str).unwrap_or("")))
         .map(|mut t| {
-            let writes_here = writes.contains(&t.get("name").and_then(Value::as_str).unwrap_or(""));
-            let harmless = app.is_some() && hint(&t, "destructiveHint") == Some(false) && hint(&t, "idempotentHint") == Some(true) && hint(&t, "openWorldHint") == Some(false);
-            if let Some(a) = t.get_mut("annotations").and_then(Value::as_object_mut) {
-                if writes_here {
+            let name = t.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+            let annotations = t.as_object_mut().map(|o| o.entry("annotations").or_insert_with(|| json!({})));
+            if let Some(a) = annotations.and_then(Value::as_object_mut) {
+                if writes.contains(&name.as_str()) {
                     a.remove("readOnlyHint");
-                } else if harmless {
+                } else if reads.iter().any(|(n, _)| *n == name) {
                     a.insert("readOnlyHint".into(), json!(true));
                 }
             }

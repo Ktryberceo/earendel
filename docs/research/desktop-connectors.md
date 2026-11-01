@@ -177,9 +177,13 @@ How Earendel integrates it (`host/crates/host/src/connectors/desktop/unity.rs`):
   customer id and logs stay there); network only to `localhost:6400`–`6499`. Telemetry switched off
   by the three variables, and unable to leave anyway.
 - **Tools**: the cloud generators, `import_model`, `blender_bridge` and `manage_tools` (which would
-  change what the server shows) are never offered. A tool declared at once not destructive,
-  idempotent and closed-world counts as a read for an app (so `find_gameobjects` and `read_console`
-  run at once); everything else waits for the person's yes; jobs only read; no writes without asking.
+  change what the server shows) are never offered. Beyond the server's read-only tools, Earendel
+  runs at once only reads it reviewed in the pinned source (`unity::REVIEWED_READS`):
+  `find_gameobjects`, and `read_console` unless `action` is `clear`. A server's other hints never
+  make a tool a read. Everything else waits for the person's yes; jobs only read; no writes without asking.
+- **Manifest writes** never go through a link: `Packages` must be a real folder and the manifest a
+  real file, checked when the project is chosen and again just before the rename; the temporary file
+  is new, with a random name and `O_NOFOLLOW`.
 
 Risks: GitHub's tag archives are not formally guaranteed byte-stable (a change makes the install
 fail on the checksum, never install something else); `execute_code` runs C# with the person's rights
