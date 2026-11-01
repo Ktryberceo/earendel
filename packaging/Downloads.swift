@@ -17,6 +17,13 @@ struct ModelDownload: Equatable {
     var speed: Double
     var eta: Double?
     var error: String?
+    /// The model itself (the engine's `/earendel/downloads`, final26): quantization, context, slots,
+    /// file and size on disk; nil from an older engine or before the download.
+    var quant: String?
+    var context: Int?
+    var slots: Int?
+    var path: String?
+    var size: Int64?
 
     init?(_ value: [String: Any]) {
         guard let name = value["name"] as? String, !name.isEmpty else { return nil }
@@ -30,6 +37,11 @@ struct ModelDownload: Equatable {
         speed = (value["speed_bps"] as? NSNumber)?.doubleValue ?? 0
         eta = (value["eta_s"] as? NSNumber)?.doubleValue
         error = (value["error"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        quant = (value["quant"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        context = (value["ctx"] as? NSNumber)?.intValue
+        slots = (value["slots"] as? NSNumber)?.intValue
+        path = (value["path"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        size = (value["size_bytes"] as? NSNumber)?.int64Value
     }
 
     /// From bytes only, rounded down: 100 only when every byte is there.

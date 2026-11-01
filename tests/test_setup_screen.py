@@ -160,7 +160,7 @@ class SetupScreenWiring(unittest.TestCase):
     def test_the_app_window_uses_the_chrome_and_the_workspace_layout(self):
         window = (ROOT / 'packaging/EarendelWindow.swift').read_text()
         self.assertIn('WindowChrome.window(', window)
-        self.assertIn('WindowChrome.panel(', window)
+        # Its one panel was the old Arc Heavy window, gone in final26 (point 10).
         self.assertIn('layoutWorkspace(root: root,', window)
         self.assertIn('panel.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor)', window)
 

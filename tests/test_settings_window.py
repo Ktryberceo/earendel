@@ -58,8 +58,7 @@ class Wiring(unittest.TestCase):
             self.assertNotIn(gone, self.window)
 
     def test_the_settings_window_gets_the_work_windows_actions(self):
-        for hook in ('settings.onDownloadHeavy = { [weak self] in self?.installHeavy(nil) }',
-                     'settings.onOpenProjects = { [weak self] in self?.openProjects(nil) }',
+        for hook in (                     'settings.onOpenProjects = { [weak self] in self?.openProjects(nil) }',
                      'settings.onVerify = { [weak self] host in self?.verifyEarendel(over: host) }',
                      'settings.onExportDiagnostics = { [weak self] host in self?.exportRuntimeDiagnostics(over: host) }',
                      'settings.onBackup = { [weak self] in self?.makeBackup(nil) }'):

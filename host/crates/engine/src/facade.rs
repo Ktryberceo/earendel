@@ -1596,6 +1596,13 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
     }
 }
 
+/// The quantization in a catalog tag ("35b-a3b-coding-mtp-q4_K_M" → "Q4_K_M"), "" when none.
+pub fn quantization(tag: &str) -> String {
+    tag.rsplit('-').next().filter(|q| q.to_ascii_lowercase().starts_with('q') && q.len() > 1 && q[1..2].chars().all(|c| c.is_ascii_digit()))
+        .map(str::to_ascii_uppercase)
+        .unwrap_or_default()
+}
+
 /// `GET /earendel/downloads`: every pinned model's state for the setup screen and the bar.
 fn downloads_status(inner: &Inner) -> Response {
     let loaded: Vec<String> = router_models(inner).unwrap_or_default().into_iter().filter(|(_, st)| st == "loaded").map(|(id, _)| id).collect();
@@ -1625,6 +1632,12 @@ fn downloads_status(inner: &Inner) -> Response {
                 }
             };
             row["usable"] = json!(on_disk.is_some());
+            // Impostazioni › Modelli di Arc: the model itself, not only its download.
+            row["quant"] = json!(quantization(&e.tag));
+            row["ctx"] = json!(e.ctx);
+            row["slots"] = json!(slots_of(inner, e));
+            row["path"] = json!(on_disk.as_ref().map(|r| r.model.display().to_string()));
+            row["size_bytes"] = json!(on_disk.as_ref().map(|r| r.size));
             row
         })
         .collect();

@@ -58,7 +58,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     // Modelli
     let cloud: CloudSettingsView
-    let downloadHeavy = SettingsControl.button("Scarica Arc Heavy…", role: .primary)
     private let localGroupSlot = NSStackView()
     private(set) var localRows: [LocalModelRow] = []
 
@@ -102,7 +101,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
     var onLanguage: ((String) -> Void)?
     var onWorkSettingsChanged: (() -> Void)?
-    var onDownloadHeavy: (() -> Void)?
     var onOpenProjects: (() -> Void)?
     /// Rifai la presentazione (OnboardingView.swift, over the work window's chat).
     var onRedoOnboarding: (() -> Void)?
@@ -543,13 +541,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     private func modelsPage() -> NSView {
-        wire(downloadHeavy, #selector(downloadHeavyPressed(_:)))
         localGroupSlot.orientation = .vertical
         localGroupSlot.alignment = .leading
         let page = SettingsPageView(title: "Modelli", summary: SettingsSection.models.summary, groups: [])
         page.stack.addArrangedSubview(localGroupSlot)
         localGroupSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
-        showModels(localModelRows(nil, heavy: nil))
+        showModels(localModelRows(nil))
         return page
     }
 
@@ -722,44 +719,39 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private func showModels(_ models: [LocalModelRow]) {
         localRows = models
         localGroupSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        // Each model with its state on the right; Heavy's row also holds its download button.
+        // Each model: what it is for, the model itself and its file; its state on the right, with
+        // «Scarica e configura» where its download stopped.
         var rowViews: [NSView] = models.map { model in
             let state = SettingsText.label(model.status, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet)
             state.alignment = .right
+            let detail = [model.purpose, model.facts, model.path.map { ($0 as NSString).abbreviatingWithTildeInPath }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+            var control: NSView = state
             if model.canDownload {
                 let button = SettingsControl.button("Scarica e configura", role: .primary, self, #selector(downloadModelPressed(_:)))
                 button.identifier = NSUserInterfaceItemIdentifier("download-" + model.role)
-                let control = NSStackView(views: [state, button])
-                control.orientation = .vertical
-                control.alignment = .trailing
-                control.spacing = 6
-                return SettingsRow(title: model.title, detail: model.purpose, control: control)
+                let stack = NSStackView(views: [state, button])
+                stack.orientation = .vertical
+                stack.alignment = .trailing
+                stack.spacing = 6
+                control = stack
             }
-            guard model.role == "heavy" else { return SettingsRow(title: model.title, detail: model.purpose, control: state) }
-            let control = NSStackView(views: [state, downloadHeavy])
-            control.orientation = .vertical
-            control.alignment = .trailing
-            control.spacing = 6
-            return SettingsRow(title: model.title, detail: model.purpose, control: control, item: settingsItem("heavy"))
+            let row = SettingsRow(title: model.title, detail: detail, control: control)
+            row.identifier = NSUserInterfaceItemIdentifier("model-" + model.role)
+            return row
         }
         if models.allSatisfy({ $0.status == "Stato non disponibile" }) {
             rowViews.insert(settingsState("Il motore non ha risposto: lo stato dei modelli tornerà appena è pronto.", problem: true), at: 0)
         }
-        let group = SettingsGroup("Sul Mac", footnote: "Arc risponde con questi modelli, senza internet. Ognuno resta sul Mac.", rowViews)
+        let group = SettingsGroup("Modelli di Arc", footnote: "Arc risponde con questi modelli, senza internet. Ognuno resta sul Mac; il motore li scarica e li carica da solo.", rowViews)
         group.identifier = NSUserInterfaceItemIdentifier("localModels")
         localGroupSlot.addArrangedSubview(group)
         group.widthAnchor.constraint(equalTo: localGroupSlot.widthAnchor).isActive = true
     }
 
-    /// The local models' state: the background downloads (`/earendel/status`) and Heavy's own.
+    /// The local models' state: the engine's models and downloads (`/earendel/status`).
     func refreshModels() {
         fetch("/earendel/status") { [weak self] _, status in
-            self?.fetch("/earendel/models/heavy") { code, heavy in
-                guard let self else { return }
-                let heavyText = code == 200 ? (heavy?["state"] as? String).map { heavyStateText($0, embedded: heavy?["engine"] as? String == "embedded") } : nil
-                self.downloadHeavy.title = heavy?["installed"] as? Bool == true ? "Arc Heavy…" : "Scarica Arc Heavy…"
-                self.showModels(localModelRows(DownloadsStatus(status: status), heavy: heavyText))
-            }
+            self?.showModels(localModelRows(DownloadsStatus(status: status)))
         }
     }
 
@@ -798,7 +790,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         onePlanRow.say(on ? "Attivo dalla prossima richiesta di progetto." : "Spento: dalla prossima richiesta di progetto Arc lavora con gli strumenti.")
     }
 
-    @objc func downloadHeavyPressed(_ sender: Any?) { onDownloadHeavy?() }
 
     /// «Scarica e configura» on Light or Medium: the engine resumes its download, which configures
     /// the model when it ends; the row shows the new state.

@@ -86,7 +86,7 @@ struct SettingsMenuEntry: Equatable {
 let settingsMenuEntries: [SettingsMenuEntry] = [
     SettingsMenuEntry(italian: "Lingua", english: "Language", section: .general),
     SettingsMenuEntry(italian: "Copia di sicurezza", english: "Backup", section: .memory, pane: 1),
-    SettingsMenuEntry(italian: "Scarica Arc Heavy…", english: "Download Arc Heavy…", section: .models),
+    SettingsMenuEntry(italian: "Modelli di Arc…", english: "Arc's models…", section: .models),
     SettingsMenuEntry(italian: "Esporta diagnostica runtime (24 ore)…", english: "Export runtime diagnostics (24 hours)…", section: .diagnostics, pane: 1),
     SettingsMenuEntry(italian: "Verifica Earendel…", english: "Verify Earendel…", section: .diagnostics),
     SettingsMenuEntry(italian: "Modelli cloud…", english: "Cloud models…", section: .models, pane: 1),
@@ -136,19 +136,6 @@ struct DeveloperEngineSetting {
     }
 }
 
-/// Arc Heavy's state from `GET /earendel/models/heavy` (heavy_model.rs) in words.
-func heavyStateText(_ state: String, embedded: Bool) -> String {
-    switch state {
-    case "absent": return embedded ? "Non ancora su questo Mac" : "Da scaricare"
-    case "downloading": return "Download in corso in un’altra finestra"
-    case "interrupted": return "Download interrotto"
-    case "error": return "Download non riuscito"
-    case "installed": return "Installato"
-    case "ready": return "Pronto in memoria"
-    default: return "Disponibilità non verificata"
-    }
-}
-
 /// The three local models of Impostazioni › Modelli: what each is for and, when the host's
 /// `/earendel/status` → `downloads` lists it, its state ("Arc Light · in memoria, pronto").
 struct LocalModelRow: Equatable {
@@ -159,20 +146,34 @@ struct LocalModelRow: Equatable {
     /// Light or Medium not on the Mac yet and not downloading (paused, stopped, failed): the row
     /// offers «Scarica e configura», which resumes the engine's download.
     var canDownload = false
+    /// "qwen3.6:35b-coding · Q4_K_M · 21,4 GB · contesto 262K · 2 richieste insieme", from the engine.
+    var facts = ""
+    /// Where its file is on this Mac.
+    var path: String?
 }
 
-func localModelRows(_ downloads: DownloadsStatus?, heavy: String?) -> [LocalModelRow] {
+func localModelRows(_ downloads: DownloadsStatus?) -> [LocalModelRow] {
     let rows = [("light", "Arc Light", "Risposte rapide in chat."),
                 ("medium", "Arc Medium", "Ragiona di più: lavori lunghi e progetti."),
-                ("heavy", "Arc Heavy", "Il più capace: scrive e rivede il codice. Va scaricato a parte.")]
+                ("heavy", "Arc Heavy", "Il più capace: scrive e rivede il codice.")]
     return rows.map { role, title, purpose in
         let listed = downloads?.models.first { $0.role == role }
         // The download line without its leading label: "in memoria, pronto".
-        let state = listed.map { String($0.line.dropFirst($0.label.count + 3)) }
-        let status = (role == "heavy" ? heavy ?? state : state) ?? "Stato non disponibile"
+        let state = listed.map { String($0.line.dropFirst($0.label.count + 3)) } ?? "Stato non disponibile"
         let stopped = listed.map { !$0.usable && ["paused", "missing", "failed"].contains($0.state) } ?? false
-        return LocalModelRow(role: role, title: listed?.label ?? title, purpose: purpose, status: status, canDownload: role != "heavy" && stopped)
+        return LocalModelRow(role: role, title: listed?.label ?? title, purpose: purpose, status: state, canDownload: stopped,
+                             facts: listed.map(modelFacts) ?? "", path: listed?.path)
     }
+}
+
+/// The model in one line: its name, quantization, size on disk, context and slots.
+func modelFacts(_ model: ModelDownload) -> String {
+    var parts = [model.name]
+    if let quant = model.quant { parts.append(quant) }
+    if let size = model.size, size > 0 { parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) }
+    if let context = model.context, context > 0 { parts.append("contesto \(context >= 1024 ? "\(context / 1024)K" : "\(context)")") }
+    if let slots = model.slots { parts.append(slots == 1 ? "1 richiesta alla volta" : "\(slots) richieste insieme") }
+    return parts.joined(separator: " · ")
 }
 
 // MARK: - Breadcrumb and search
@@ -226,8 +227,7 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "diffView", title: "Diff dei file", detail: "Le schede dei file cambiati da Arc: aperte, chiuse sul nome o nascoste.", keywords: "diff modifiche file cambiati schede righe codice nascondi mostra", section: .appearance, sub: 5),
     SettingsItem(id: "reduceMotion", title: "Riduci le animazioni", detail: "Anche quando è acceso Riduci movimento sul Mac.", keywords: "animazioni movimento riduci accessibilità transizioni", section: .appearance, sub: 6),
     SettingsItem(id: "layoutPreset", title: "Disposizione della finestra", detail: "Semplice, Sviluppo o Concentrato: sessioni, chat e pannello con file e terminale. Anche nella presentazione.", keywords: "disposizione layout finestra colonne pannello terminale sessioni barra laterale semplice sviluppo concentrato", section: .appearance, sub: 7),
-    SettingsItem(id: "localModels", title: "Modelli sul Mac", detail: "Arc Light, Medium e Heavy rispondono senza internet.", keywords: "light medium heavy locale offline qwen modello", section: .models, sub: 0),
-    SettingsItem(id: "heavy", title: "Arc Heavy", detail: "Il più capace: scrive e rivede il codice. Va scaricato a parte.", keywords: "heavy scarica download modello", section: .models, sub: 0),
+    SettingsItem(id: "localModels", title: "Modelli di Arc", detail: "Arc Light, Medium e Heavy rispondono senza internet: modello, file, contesto e stato.", keywords: "light medium heavy locale offline qwen modello quantizzazione contesto slot percorso scarica", section: .models, sub: 0),
     SettingsItem(id: "cloud", title: "Modelli cloud", detail: "Chiavi, budget giornaliero e registro di ciò che esce dal Mac.", keywords: "cloud anthropic openai xai grok claude gpt chiave budget", section: .models, sub: 1),
     SettingsItem(id: "projects", title: "Progetti locali", detail: "Stato, controlli e anteprima delle cartelle su cui lavora Arc.", keywords: "progetti cartelle anteprima", section: .projects, sub: 0),
     SettingsItem(id: "connectors", title: "Connettori", detail: "I servizi da cui Arc legge.", keywords: "connettori servizi github google calendario posta", section: .connections, sub: 0),

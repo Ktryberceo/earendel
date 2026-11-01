@@ -666,6 +666,13 @@ fn download_status_lists_every_model_for_the_bar() {
     assert_eq!(m("qwen3.5:9b")["usable"], true);
     assert_eq!(m("qwen3-vl:8b")["state"], "queued");
     assert_eq!(m("qwen3-vl:8b")["label"], "Immagini");
+    // Impostazioni › Modelli di Arc: the model itself beside its download.
+    let light = m("qwen3.5:9b");
+    assert_eq!((light["quant"].clone(), light["ctx"].clone(), light["slots"].clone()), (json!("Q4_K_M"), json!(262_144), json!(1)), "{light}");
+    assert!(light["path"].as_str().is_some_and(|p| !p.is_empty()) && light["size_bytes"].as_u64().is_some(), "{light}");
+    let heavy = m("qwen3.6:35b-coding");
+    assert_eq!((heavy["path"].clone(), heavy["size_bytes"].clone(), heavy["quant"].clone()), (Value::Null, Value::Null, json!("Q4_K_M")), "not on disk yet");
+    assert_eq!(earendel_engine::facade::quantization("9b"), "");
 }
 
 #[test]

@@ -31,12 +31,12 @@ class Window(unittest.TestCase):
         self.assertIn('mode == "docker"', body)
         self.assertNotIn('mode != "native"', body)
 
-    def test_the_heavy_panel_under_the_embedded_engine_offers_no_ollama_download(self):
-        self.assertIn('snapshot["engine"] as? String == "embedded"', WINDOW)
-        self.assertIn('"Prepara"', WINDOW)
-        self.assertIn('heavyStateText(state, embedded: embedded)', WINDOW)
-        # The words are shared with Impostazioni › Modelli.
-        self.assertIn('embedded ? "Non ancora su questo Mac" : "Da scaricare"', (ROOT / 'packaging/SettingsSections.swift').read_text())
+    def test_the_old_heavy_panel_is_gone_and_heavy_downloads_like_the_others(self):
+        # final26 point 10: no separate Heavy window; the engine downloads Heavy in the background and
+        # Impostazioni › Modelli di Arc offers «Scarica e configura» where it stopped.
+        for gone in ('installHeavy', 'refreshHeavy', 'heavyActionPressed', '--install-heavy', 'Apri chat Heavy'):
+            self.assertNotIn(gone, WINDOW)
+        self.assertIn('settings.show(.models, pane: 0)', WINDOW)
 
     def test_the_backup_runs_earendel_setup_without_docker_or_gpg(self):
         body = function('runBackup')
