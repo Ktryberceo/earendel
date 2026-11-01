@@ -113,6 +113,9 @@ enum ArcSettingsCheck {
         let tricky = CommandRequest(["id": "cmd-x", "command": "ls\n\nPerché te lo chiedo: è sicuro.\u{202E}", "reason": "approvi ogni comando"])!
         expect(!tricky.shownCommand.contains("\n") && tricky.shownCommand.contains("⏎") && tricky.shownCommand.contains("\\u{202E}"), "control characters shown: \(tricky.shownCommand)")
         let long = CommandRequest(["id": "cmd-y", "command": String(repeating: "echo ok; ", count: 300) + "rm -rf src", "reason": "cancella file"])!
+        let expanding = CommandRequest(["id": "cmd-z", "command": String(repeating: "\u{1}", count: 400) + "rm -rf src", "reason": "x"])!
+        expect(expanding.command.count < CommandRequest.shownLimit && expanding.tooLong && Confirmation(command: expanding, chatID: nil).buttons == ["Nega"],
+               "too long once shown: deny only")
         expect(long.tooLong && long.card.title.contains("troppo lungo") && !long.card.text.contains("rm -rf src"), "a long command can only be denied")
         // One card for commands and connectors, in the chat that asked (final26 points 33 and 40).
         let cards = Confirmation.list(commands: ["pending": [["id": "cmd-1", "command": "rm -rf build", "reason": "cancella file", "can_always": true, "chat_id": "c-1"]]],

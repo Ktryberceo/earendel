@@ -213,7 +213,8 @@ struct CommandRequest: Equatable {
     /// The longest command the card shows whole; a longer one can only be denied.
     static let shownLimit = 1500
 
-    var tooLong: Bool { command.count > Self.shownLimit }
+    /// Measured on the text as shown: codes for control characters make it longer than it came.
+    var tooLong: Bool { cardSafe(command).count > Self.shownLimit }
 
     /// The command as the card shows it: new lines as ⏎ and other control characters as their
     /// code, so a command can never draw text that looks like the card's own.
