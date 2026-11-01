@@ -212,6 +212,13 @@ enum ProjectPanelCheck {
         expect(menu?.items.map(\.title) == ["Anteprima", "Mostra nel Finder", "", "Copia il percorso"], "a program's menu: \(menu?.items.map(\.title) ?? [])")
         expect(!ProjectNode.runnable(project.appendingPathComponent("README.md")) && ProjectNode.runnable(project.appendingPathComponent("src/main.py"))
                && ProjectNode.runnable(URL(fileURLWithPath: "/bin/ls")), "programs, scripts and executables are recognised")
+        // "Apri" only for documents read, never run: an allowlist, not a list of dangerous types.
+        for name in ["README.md", "note.txt", "dati.csv", "foto.png", "relazione.pdf", "config.json"] {
+            expect(ProjectNode.openable(URL(fileURLWithPath: "/tmp/earendel-open-check/\(name)")), "\(name) opens in its app")
+        }
+        for name in ["main.py", "pagina.html", "collegamento.fileloc", "sito.webloc", "link.url", "senza-estensione", "x.terminal", "strano.xyz123"] {
+            expect(!ProjectNode.openable(URL(fileURLWithPath: "/tmp/earendel-open-check/\(name)")), "\(name) is only shown in the Finder")
+        }
         let empty = project.appendingPathComponent("docs/vuota")
         panel.show(folder: empty, name: "vuota")
         expect(panel.empty.stringValue == "La cartella del progetto è vuota." && rows(panel.outline).isEmpty, "an empty project")

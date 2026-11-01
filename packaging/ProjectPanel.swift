@@ -49,6 +49,19 @@ final class ProjectNode: NSObject {
         return type.conforms(to: .executable) || type.conforms(to: .application) || type.conforms(to: .script) || type.conforms(to: .applicationBundle)
     }
 
+    /// A document "Apri" may hand to its app: an allowlist of types that are read, never run (text
+    /// and source as text, images, PDF, JSON, CSV, RTF, audio and video), and never something
+    /// [`runnable`] finds. Anything else (HTML, .fileloc, .url, unknown types) is only shown in the
+    /// Finder, where macOS's own checks apply (security review of the panel, 2026-11-01).
+    static func openable(_ url: URL) -> Bool {
+        if runnable(url) { return false }
+        let type = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType) ?? UTType(filenameExtension: url.pathExtension)
+        guard let type else { return false }
+        let safe: [UTType] = [.plainText, .image, .pdf, .json, .commaSeparatedText, .rtf, .audiovisualContent]
+        let never: [UTType] = [.html, .internetLocation, .url, .fileURL, .aliasFile, .symbolicLink]
+        return safe.contains { type.conforms(to: $0) } && !never.contains { type.conforms(to: $0) }
+    }
+
     /// Forgets the children read so far, so the next look reads the disk again.
     func reload() { loaded = nil }
 }
@@ -104,7 +117,7 @@ final class ProjectOutlineView: NSOutlineView, QLPreviewPanelDataSource, QLPrevi
         }
         // Arc writes these files: a program, a script or an app is never launched from here, only
         // shown in the Finder, where macOS's own checks apply.
-        if !node.isFolder, !ProjectNode.runnable(node.url) {
+        if !node.isFolder, ProjectNode.openable(node.url) {
             menu.addItem(FilterMenuItem(title: "Apri") { NSWorkspace.shared.open(node.url) })
         }
         menu.addItem(FilterMenuItem(title: "Mostra nel Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) })
