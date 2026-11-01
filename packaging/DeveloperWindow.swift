@@ -331,6 +331,8 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         picker.prompt = "Crea copia"
         picker.canChooseDirectories = true; picker.canChooseFiles = false
         picker.allowsMultipleSelection = false; picker.canCreateDirectories = false
+        // Impostazioni › Sessioni › Cartella dei progetti nuovi.
+        if let start = UserDefaults.standard.string(forKey: SessionSettings.projectsFolderKey) { picker.directoryURL = URL(fileURLWithPath: start, isDirectory: true) }
         folderPicker = picker
         let generation = dialogGeneration
         pickerOpen = true; updateControls()
@@ -341,16 +343,29 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             self.pickerOpen = false
             guard result == .OK, let folder = picker.url, folder.isFileURL,
                   !self.closeRequested, !self.stopRequested else { self.updateControls(); return }
-            self.begin("Creazione della copia di lavoro…")
-            self.request("/import", method: "POST", body: ["path": folder.path]) { [weak self] code, value in
-                guard let self = self else { return }
-                if (200...201).contains(code), let project = Project(value) {
-                    var list = self.projects.filter { $0.id != project.id }; list.append(project)
-                    self.replaceProjects(list, selectedID: project.id)
-                    self.status.stringValue = "Copia pronta: \(project.files) file, \(project.excluded) esclusi. Originale preservato."
-                } else { self.status.stringValue = self.failure(code, value) }
-                self.endAction()
-            }
+            self.copy(folder)
+        }
+    }
+
+    /// A repository chosen in Impostazioni › Spazio di lavoro: the same copy as Importa, without the panel.
+    func importFolder(_ folder: URL, token: String, windowID: String) {
+        panel.makeKeyAndOrderFront(nil)
+        guard folder.isFileURL, !busy, !pickerOpen, !previewActive, !stopRequested else { return }
+        self.token = token; self.windowID = windowID
+        copy(folder, thenRefresh: true)
+    }
+
+    private func copy(_ folder: URL, thenRefresh: Bool = false) {
+        begin("Creazione della copia di lavoro…")
+        request("/import", method: "POST", body: ["path": folder.path]) { [weak self] code, value in
+            guard let self = self else { return }
+            if (200...201).contains(code), let project = Project(value) {
+                var list = self.projects.filter { $0.id != project.id }; list.append(project)
+                self.replaceProjects(list, selectedID: project.id)
+                self.status.stringValue = "Copia pronta: \(project.files) file, \(project.excluded) esclusi. Originale preservato."
+            } else { self.status.stringValue = self.failure(code, value) }
+            self.endAction()
+            if thenRefresh && (200...201).contains(code) { self.refreshProjects() }
         }
     }
 

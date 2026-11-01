@@ -22,7 +22,7 @@ class ProjectPanel(unittest.TestCase):
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift', 'Avatars.swift',
                     'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'AgentsPanel.swift', 'WorkspaceLocal.swift',
-                    'TerminalPage.swift', 'MemoryPage.swift', *NEW, 'ProjectPanelCheck.swift')]
+                    'TerminalPage.swift', 'MemoryPage.swift', 'ArcSettings.swift', *NEW, 'ProjectPanelCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'project-panel-check'
             built = subprocess.run(['swiftc', '-parse-as-library', '-target', 'arm64-apple-macosx13.0', '-o', str(binary),

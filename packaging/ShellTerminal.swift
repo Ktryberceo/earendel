@@ -29,9 +29,14 @@ final class ShellSession {
     }
 
     /// The environment of the shell: the app's, as a terminal sets it. Earendel's own test and
-    /// engine variables stay out of the person's shell.
-    static func environment(shell: String, directory: URL, base: [String: String] = ProcessInfo.processInfo.environment) -> [String] {
+    /// engine variables stay out of the person's shell. `extra` (Impostazioni › Spazio di lavoro ›
+    /// Terminale) comes first, so the terminal's own variables below always win.
+    static func environment(shell: String, directory: URL, base: [String: String] = ProcessInfo.processInfo.environment,
+                            extra: [String: String] = [:]) -> [String] {
         var values = base.filter { !$0.key.hasPrefix("EARENDEL_") && $0.key != "OLDPWD" }
+        for (key, value) in extra where !key.hasPrefix("EARENDEL_") && !["PATH", "HOME", "SHELL", "PWD", "OLDPWD", "TERM", "TERM_PROGRAM", "USER", "LOGNAME", "TMPDIR"].contains(key) {
+            values[key] = value
+        }
         values["TERM"] = "xterm-256color"
         values["COLORTERM"] = "truecolor"
         values["TERM_PROGRAM"] = "Earendel"
@@ -44,14 +49,14 @@ final class ShellSession {
 
     /// Starts `shell` as a login shell (`-zsh`, as Terminal does) in `directory`. Nil when the
     /// pseudo-terminal or the process cannot be made.
-    init?(shell: String = ShellSession.loginShell(), directory: URL, columns: Int, rows: Int) {
+    init?(shell: String = ShellSession.loginShell(), directory: URL, columns: Int, rows: Int, extra: [String: String] = [:]) {
         self.directory = directory
         var size = winsize(ws_row: UInt16(max(rows, 2)), ws_col: UInt16(max(columns, 2)), ws_xpixel: 0, ws_ypixel: 0)
         // Everything the child needs is made before the fork: after it only chdir, execve and
         // _exit run, which are safe in a forked child of a threaded process.
         let name = "-" + (shell as NSString).lastPathComponent
         let argv = [name].map { strdup($0) } + [nil]
-        let envp = Self.environment(shell: shell, directory: directory).map { strdup($0) } + [nil]
+        let envp = Self.environment(shell: shell, directory: directory, extra: extra).map { strdup($0) } + [nil]
         let path = strdup(shell), folder = strdup(directory.path)
         defer {
             argv.forEach { free($0) }

@@ -18,7 +18,7 @@ class WebConsole(unittest.TestCase):
     def test_the_console_lists_every_level_errors_and_rejections(self):
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupControls.swift', 'SetupView.swift',
-                    'Workspace.swift', 'Downloads.swift', 'SidebarControls.swift', 'Avatars.swift', 'CloudModels.swift', 'WorkspaceViews.swift', 'DeveloperWindow.swift', 'UndoJob.swift',
+                    'Workspace.swift', 'Downloads.swift', 'SidebarControls.swift', 'Avatars.swift', 'CloudModels.swift', 'WorkspaceViews.swift', 'DeveloperWindow.swift', 'ArcSettings.swift', 'UndoJob.swift',
                     'VerificationWindow.swift', 'WebConsoleCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'web-console-check'

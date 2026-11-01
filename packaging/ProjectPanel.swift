@@ -410,7 +410,7 @@ final class TerminalDockView: NSView {
     private(set) var active = 0
     private var counter = 0
     /// Makes a shell: the real one by default, a stand-in in checks.
-    var start: (URL, Int, Int) -> ShellSession? = { folder, columns, rows in ShellSession(directory: folder, columns: columns, rows: rows) }
+    var start: (URL, Int, Int) -> ShellSession? = { folder, columns, rows in ShellSession(directory: folder, columns: columns, rows: rows, extra: WorkspaceSettings.env()) }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -493,7 +493,10 @@ final class TerminalDockView: NSView {
     /// The person's shell in the project folder (the home folder when the session has none).
     @discardableResult
     func openShell() -> Bool {
-        let directory = folder ?? FileManager.default.homeDirectoryForCurrentUser
+        // Impostazioni › Spazio di lavoro › Cartella di lavoro, when there is no project folder.
+        let work = UserDefaults.standard.string(forKey: WorkspaceSettings.folderKey).map { URL(fileURLWithPath: $0, isDirectory: true) }
+            .flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        let directory = folder ?? work ?? FileManager.default.homeDirectoryForCurrentUser
         let view = ShellTerminalView(frame: NSRect(x: 0, y: 0, width: max(content.bounds.width, 400), height: max(content.bounds.height, 200)))
         let session = start(directory, view.screen.columns, view.screen.rows)
         counter += 1
