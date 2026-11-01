@@ -356,6 +356,34 @@ fn review_and_restore_of_the_last_job_belong_to_the_account_and_refuse_outside_c
     assert_eq!(std::fs::read_to_string(root.join("app.mjs")).unwrap(), "export const original = true;");
 }
 
+/// Hermes study, point 6, through the controller: the undo that skips a file changed outside Arc,
+/// its redo, and the options' validation.
+#[test]
+fn the_undo_can_skip_changed_files_and_be_redone() {
+    let f = fixture();
+    let resources = Recorder::default();
+    let root = workspace_root(&f);
+    let job_id = journaled_job(&root, "app.mjs", "export const original = false;");
+    let undo = |body: Value| f.controller.restore_job(&resources, &s("account"), &s(WINDOW), &f.project_id, &body);
+    assert_eq!(undo(json!({"project_id": f.project_id, "job_id": job_id, "skip_changed": "si"})).unwrap_err().message, "invalid_project_request");
+    assert_eq!(undo(json!({"project_id": f.project_id, "job_id": job_id, "last_job_id": "../x"})).unwrap_err().message, "invalid_project_request");
+    let restored = undo(json!({"project_id": f.project_id, "job_id": job_id, "skip_changed": true})).unwrap();
+    assert_eq!((restored["project_id"].clone(), restored["skipped"].clone()), (f.project_id.clone(), json!([])));
+    assert_eq!(std::fs::read_to_string(root.join("app.mjs")).unwrap(), "export const original = true;");
+    let review = f.controller.review_last_job(&s("account"), &f.project_id).unwrap();
+    assert_eq!(review["redo"]["job_id"], s(&job_id));
+    let redo = |id: &str| f.controller.redo_job(&resources, &s("account"), &s(WINDOW), &f.project_id, &s(id));
+    assert_eq!(redo("../x").unwrap_err().message, "invalid_project_request");
+    let refused = redo("altro").unwrap_err();
+    assert_eq!(serde_json::from_str::<Value>(&refused.message).unwrap()["reason"], "nothing_to_redo");
+    let redone = redo(&job_id).unwrap();
+    assert_eq!(redone["redone"], json!(["app.mjs"]));
+    assert_eq!(std::fs::read_to_string(root.join("app.mjs")).unwrap(), "export const original = false;");
+    assert!(super::keys_within(&json!({"project_id": 1, "job_id": 2, "skip_changed": true}), &["project_id", "job_id"], &["skip_changed", "last_job_id"]));
+    assert!(!super::keys_within(&json!({"project_id": 1, "job_id": 2, "other": true}), &["project_id", "job_id"], &["skip_changed", "last_job_id"]));
+    assert!(!super::keys_within(&json!({"project_id": 1}), &["project_id", "job_id"], &["skip_changed"]));
+}
+
 #[test]
 fn import_writes_the_recipe_into_the_copy_and_the_person_can_view_and_edit_it() {
     let f = fixture();

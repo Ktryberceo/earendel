@@ -472,6 +472,7 @@ impl BridgeObject for LiveObject {
             "render" => self.0.render(&rt, &view).map(|s| json!(s)),
             "blocks" => Ok(json!(self.0.blocks())),
             "answer_blocks" => Ok(json!(self.0.answer_blocks())),
+            "answer_card" => Ok(json!(self.0.answer_card())),
             "note" => {
                 self.0.note(&p["name"], &p["text"]);
                 Ok(Value::Null)

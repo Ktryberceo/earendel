@@ -32,7 +32,7 @@ enum UndoJobCheck {
         expect(UndoReview(overwritten, projectID: "progetto-altro") == nil, "a reply for another project is refused")
         expect(review.jobID == "j-20261031-2304-ab12" && review.files.count == 3 && review.restorable, "fields")
 
-        guard case let .confirm(title, body) = undoPlan(review) else { expect(false, "a restorable job asks to confirm"); return }
+        guard case let .confirm(title, body, skip) = undoPlan(review), !skip else { expect(false, "a restorable job asks to confirm"); return }
         expect(title == "Annullare questo lavoro?", title)
         expect(body.contains("«Ogni sera controlla le spese del giorno e aggiorna il riepilogo»"), body)
         expect(body.contains("3 file torneranno come erano prima del lavoro"), body)
@@ -95,6 +95,47 @@ enum UndoJobCheck {
                == "Lavoro annullato: 3 file sono di nuovo come prima (main.py, note.txt, vecchio.py).",
                undoDone(restored, jobID: "j-20261031-2304-ab12", projectID: "progetto-10387a89a3cc") ?? "nil")
         expect(undoDone(restored, jobID: "altro", projectID: "progetto-10387a89a3cc") == nil, "another job's result is not taken as done")
+
+        // Hermes study, point 6: a file changed outside Arc can be left as it is, the others put back.
+        var skipping = outside
+        skipping["restorable_skipping"] = true
+        if let review = UndoReview(skipping, projectID: "progetto-10387a89a3cc"), case let .confirm(_, text, skip) = undoPlan(review) {
+            expect(skip, "skip the changed file")
+            expect(text.contains("Dopo il lavoro di Arc hai cambiato main.py: resta come è. Gli altri 2 file torneranno"), text)
+        } else { expect(false, "skipping: confirm") }
+        let skipped: [String: Any] = ["project_id": "progetto-10387a89a3cc", "job_id": "j-1", "skipped": ["main.py"],
+                                      "restored": [["path": "note.txt", "op": "removed"]]]
+        expect(undoDone(skipped, jobID: "j-1", projectID: "progetto-10387a89a3cc")
+               == "Lavoro annullato: 1 file è di nuovo come prima (note.txt). Lasciati come li hai cambiati tu: main.py.",
+               undoDone(skipped, jobID: "j-1", projectID: "progetto-10387a89a3cc") ?? "nil")
+
+        // Redo: nothing left to undo, but the last undo can be redone.
+        var redoable = none
+        redoable["redo"] = ["job_id": "j-1", "request": "Aggiungi le spese", "files": ["main.py", "note.txt"]]
+        if let review = UndoReview(redoable, projectID: "progetto-10387a89a3cc"), case let .redo(title, text) = undoPlan(review) {
+            expect(title == "Rifare l’ultimo lavoro annullato?", title)
+            expect(text == "Hai annullato «Aggiungi le spese» · 2 file. Rifai rimette main.py, note.txt come li aveva lasciati Arc.", text)
+        } else { expect(false, "redo offered") }
+        let redone: [String: Any] = ["project_id": "progetto-10387a89a3cc", "job_id": "j-1", "redone": ["main.py"]]
+        expect(undoRedone(redone, jobID: "j-1", projectID: "progetto-10387a89a3cc")
+               == "Lavoro rifatto: 1 file è di nuovo come li aveva lasciati Arc (main.py).", "redone text")
+        expect(undoRedone(redone, jobID: "j-2", projectID: "progetto-10387a89a3cc") == nil, "another job's redo")
+        expect(undoRefusal(code: 409, value: ["reason": "newer_job"]).contains("un altro lavoro"), "newer job")
+        expect(undoRefusal(code: 409, value: ["reason": "nothing_to_redo"]).hasSuffix("Nessun file è stato toccato."), "nothing to redo")
+
+        // Earlier jobs: undone newest first, the list says which.
+        var three = overwritten
+        three["history"] = [["job_id": "j-3", "request": "Ultimo", "files": ["a.py"]], ["job_id": "j-2", "request": "Medio", "files": ["b.py", "c.py"]],
+                            ["job_id": "j-1", "request": "Primo", "files": ["a.py"]]]
+        guard let older = UndoReview(three, projectID: "progetto-10387a89a3cc") else { expect(false, "history parsed"); return }
+        expect(older.history.map(\.jobID) == ["j-3", "j-2", "j-1"], "\(older.history)")
+        expect(undoThroughText(older.history, through: "j-2")
+               == "Annullo questi 2 lavori, dal più recente al più vecchio:\n1. «Ultimo» · 1 file\n2. «Medio» · 2 file\n\nSe uno non si può annullare mi fermo lì: quelli già annullati restano annullati.",
+               undoThroughText(older.history, through: "j-2"))
+        let through: [String: Any] = ["project_id": "progetto-10387a89a3cc", "job_id": "j-1", "undone": [["job_id": "j-3"], ["job_id": "j-2"]],
+                                      "stopped": ["job_id": "j-1", "reason": "changed_outside_arc", "paths": ["a.py"]]]
+        let throughText = undoDone(through, jobID: "j-1", projectID: "progetto-10387a89a3cc") ?? "nil"
+        expect(throughText.hasPrefix("2 lavori annullati, dal più recente. Poi mi sono fermato:") && throughText.contains("a.py"), throughText)
 
         // The sheet's list: every file, then its diff with added and removed lines coloured.
         let details = undoDetails(review)

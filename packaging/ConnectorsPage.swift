@@ -6,6 +6,24 @@ import Cocoa
 /// holds a credential: a pasted token goes straight to the host, which keeps it in the Keychain, and
 /// an OAuth service opens in the person's browser.
 
+/// One tool of a connected service and its tick: a read starts on, a write starts off.
+struct ConnectorTool: Equatable {
+    let name: String
+    let detail: String
+    let write: Bool
+    var on: Bool
+
+    init?(_ value: [String: Any]) {
+        guard let name = value["name"] as? String else { return nil }
+        self.name = name
+        detail = value["description"] as? String ?? ""
+        write = value["write"] as? Bool ?? true
+        on = value["on"] as? Bool ?? false
+    }
+
+    var title: String { write ? "\(name) · modifica dati" : name }
+}
+
 struct ConnectorRow: Equatable {
     let id: String
     let title: String
@@ -20,6 +38,7 @@ struct ConnectorRow: Equatable {
     var writesConfirmed: Bool
     var toolsRead: Int
     var toolsWrite: Int
+    var tools: [ConnectorTool]
     /// The local program can be installed from its pinned official release (GitHub's server).
     var installable: Bool
     let installVersion: String?
@@ -38,6 +57,7 @@ struct ConnectorRow: Equatable {
         writesConfirmed = value["writes_confirmed"] as? Bool ?? false
         toolsRead = value["tools_read"] as? Int ?? 0
         toolsWrite = value["tools_write"] as? Int ?? 0
+        tools = (value["tools"] as? [[String: Any]] ?? []).compactMap(ConnectorTool.init)
         installable = value["installable"] as? Bool ?? false
         installVersion = value["install_version"] as? String
     }
@@ -56,6 +76,12 @@ struct ConnectorRow: Equatable {
         let reads = toolsRead == 1 ? "1 strumento di lettura" : "\(toolsRead) strumenti di lettura"
         let writes = toolsWrite == 1 ? "1 di modifica" : "\(toolsWrite) di modifica"
         return "\(reads), \(writes)"
+    }
+
+    /// The disclosure over the ticks: how many tools Arc may use.
+    var choiceText: String {
+        let on = tools.filter(\.on).count
+        return "Strumenti che Arc può usare: \(on) di \(tools.count)"
     }
 }
 
@@ -116,6 +142,7 @@ enum ConnectorAction: Equatable {
     case writes(Bool)
     case openHelp
     case install
+    case tool(String, Bool)
 }
 
 /// One service: title, description, state, the switch and what its state needs.
@@ -134,6 +161,11 @@ final class ConnectorRowView: NSView {
     let help = NSButton(title: "Crea un token", target: nil, action: nil)
     let writes = NSButton(checkboxWithTitle: "Modifiche permesse senza chiedere", target: nil, action: nil)
     let install = NSButton(title: "Installa", target: nil, action: nil)
+    /// Opens and closes the ticks, one per tool (closed at first: GitHub alone has dozens).
+    let choose = NSButton(title: "", target: nil, action: nil)
+    let toolList = NSStackView()
+    private(set) var toolBoxes: [NSButton] = []
+    private(set) var choosing = false
     var onAction: ((ConnectorRow, ConnectorAction) -> Void)?
 
     init(row: ConnectorRow) {
@@ -163,6 +195,14 @@ final class ConnectorRowView: NSView {
         }
         help.bezelStyle = .inline
         help.contentTintColor = EarendelPalette.accent
+        choose.bezelStyle = .inline
+        choose.controlSize = .small
+        choose.contentTintColor = EarendelPalette.accent
+        choose.target = self
+        choose.action = #selector(toggleChoice(_:))
+        toolList.orientation = .vertical
+        toolList.alignment = .leading
+        toolList.spacing = 2
         let tokenRow = NSStackView(views: [tokenField, saveToken, help])
         tokenRow.orientation = .horizontal
         tokenRow.spacing = 6
@@ -170,7 +210,7 @@ final class ConnectorRowView: NSView {
         let actions = NSStackView(views: [install, connect, disconnect, writes])
         actions.orientation = .horizontal
         actions.spacing = 10
-        let text = NSStackView(views: [title, detail, tools, tokenRow, actions, reason])
+        let text = NSStackView(views: [title, detail, tools, tokenRow, actions, choose, toolList, reason])
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 4
@@ -201,6 +241,7 @@ final class ConnectorRowView: NSView {
             tools.widthAnchor.constraint(equalTo: text.widthAnchor),
             tokenRow.widthAnchor.constraint(equalTo: text.widthAnchor),
             actions.widthAnchor.constraint(equalTo: text.widthAnchor),
+            toolList.widthAnchor.constraint(equalTo: text.widthAnchor),
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -236,7 +277,40 @@ final class ConnectorRowView: NSView {
         install.title = row.installVersion.map { "Installa il server ufficiale (v\($0))" } ?? "Installa"
         install.isEnabled = true
         connect.superview?.isHidden = connect.isHidden && disconnect.isHidden && writes.isHidden && install.isHidden
+        showTools(row)
         setAccessibilityLabel("\(row.title). \(row.detail) \(row.stateText)\(row.reason.map { ": \($0)" } ?? "")")
+    }
+
+    /// The ticks, rebuilt from the host's answer; open or closed as the person left them.
+    private func showTools(_ row: ConnectorRow) {
+        let offered = row.state == "connected" && !row.tools.isEmpty
+        choose.isHidden = !offered
+        choose.title = (choosing ? "▾ " : "▸ ") + row.choiceText
+        choose.setAccessibilityLabel(row.choiceText)
+        toolList.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        toolBoxes = row.tools.map { tool in
+            let box = NSButton(checkboxWithTitle: tool.title, target: self, action: #selector(tick(_:)))
+            box.controlSize = .small
+            box.font = .systemFont(ofSize: 12)
+            box.state = tool.on ? .on : .off
+            box.toolTip = tool.detail.isEmpty ? nil : tool.detail
+            box.identifier = NSUserInterfaceItemIdentifier(tool.name)
+            box.setAccessibilityLabel(tool.write ? "\(tool.name), modifica dati" : tool.name)
+            toolList.addArrangedSubview(box)
+            return box
+        }
+        toolList.isHidden = !(offered && choosing)
+    }
+
+    @objc private func toggleChoice(_ sender: NSButton) {
+        choosing.toggle()
+        showTools(row)
+    }
+
+    @objc private func tick(_ sender: NSButton) {
+        guard let name = sender.identifier?.rawValue else { return }
+        sender.isEnabled = false
+        onAction?(row, .tool(name, sender.state == .on))
     }
 
     @objc private func flip(_ sender: NSSwitch) {
@@ -339,7 +413,7 @@ final class ConnectorsView: NSView {
     private let list = NSStackView()
     let heading = NSTextField(labelWithString: "Connettori")
     let summary = NSTextField(wrappingLabelWithString:
-        "I servizi da cui Arc può leggere, in chat e nei progetti. Ognuno è spento finché non lo colleghi; le credenziali restano nel Portachiavi del Mac e ogni modifica a un servizio chiede prima la tua conferma.")
+        "I servizi da cui Arc può leggere, in chat e nei progetti. Ognuno è spento finché non lo colleghi; le credenziali restano nel Portachiavi del Mac e ogni modifica a un servizio chiede prima la tua conferma. Per ogni servizio scegli gli strumenti che Arc può usare: quelli che modificano dati partono spenti.")
     let close = NSButton(title: "Torna alla conversazione", target: nil, action: nil)
     var onClose: (() -> Void)?
     var onAction: ((ConnectorRow, ConnectorAction) -> Void)?
@@ -389,7 +463,7 @@ final class ConnectorsView: NSView {
         ])
         [top, summary, scroll].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         let width = list.widthAnchor.constraint(equalToConstant: 720)
-        width.priority = .defaultHigh
+        width.priority = .wish
         NSLayoutConstraint.activate([
             top.topAnchor.constraint(equalTo: topAnchor, constant: 24),
             top.leadingAnchor.constraint(equalTo: list.leadingAnchor),
@@ -563,6 +637,10 @@ final class ConnectorsPresenter {
         switch action {
         case .enable(let on): post(path, ["on": on], row)
         case .writes(let on): post(path + "/writes", ["on": on], row)
+        case .tool(let name, let on):
+            // A tool name is the service's: never a path of its own.
+            guard let segment = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_."))) else { return }
+            post(path + "/tools/" + segment, ["on": on], row)
         case .token(let token): post(path + "/token", ["token": token], row)
         case .disconnect: post(path + "/disconnect", [:], row)
         // The download and the checks take a while: the host answers when the program is in place.

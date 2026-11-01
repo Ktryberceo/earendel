@@ -33,6 +33,10 @@ pub struct ToolState {
     pub finish_attempts: i64,
     pub tool_counts: Map<String, Value>,
     pub plan: Value,
+    /// The exchange that holds the latest plan: once it is dropped, the drop note carries the plan.
+    pub plan_exchange: usize,
+    /// Plans accepted so far: the live view shows a plan only over an older revision.
+    pub plan_revision: u64,
     pub act_now: bool,
     /// False, or the helper's file name.
     pub data_helper: Value,
@@ -1443,7 +1447,7 @@ impl Job {
     pub async fn guarded_call(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Value, Option<Value>)> {
         let Some(journal) = self.journal() else {
             self.board().step(name, arguments, None);
-            return self.guarded_call_unjournaled(h, name, arguments, turn).await;
+            return self.guarded_call_unjournaled(h, name, arguments, turn, None).await;
         };
         // The action journal (journal.rs): the intent is durable before the tool runs; the files
         // it changed, the checks it ran and its result right after. The call itself is unchanged.
@@ -1453,7 +1457,9 @@ impl Job {
         let rows = self.st().history.len();
         let call = journal.intent(turn, name, arguments);
         self.board().step(name, arguments, Some(journal.last_seq()));
-        let outcome = self.guarded_call_unjournaled(h, name, arguments, turn).await;
+        // The live row's id: helpers' journals number their calls the same way.
+        let step_id = format!("{}:{}", journal.job_id(), call.call_id);
+        let outcome = self.guarded_call_unjournaled(h, name, arguments, turn, Some(&step_id)).await;
         let after = manifest();
         let added: Vec<Value> = self.st().history.iter().skip(rows).cloned().collect();
         for row in &added {
@@ -1463,11 +1469,16 @@ impl Job {
             Ok((result, _)) => result.clone(),
             Err(error) => dict(vec![("ok", json!(false)), ("reason", s(&format!("error:{}", error.type_name())))]),
         };
-        journal.result(&call, &shown, before.as_ref(), after.as_ref());
+        let changes = journal.result(&call, &shown, before.as_ref(), after.as_ref());
+        // The call's step in the chat gets its diff, from the journal's copies before and after.
+        if let (Some(sink), false) = (h.live_sink, changes.is_empty()) {
+            let files = journal.call_diff(&changes, STEP_DIFF_BYTES);
+            let _ = sink.call_sync(vec![s("diff"), json!({"call_id": step_id, "files": files})], Map::new());
+        }
         outcome
     }
 
-    async fn guarded_call_unjournaled(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Value, Option<Value>)> {
+    async fn guarded_call_unjournaled(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64, call_id: Option<&str>) -> JR<(Value, Option<Value>)> {
         let key = (name.to_string(), arguments_key(arguments)?);
         let state = self.source_state(h)?;
         let seen = self.st().tl.calls_seen.get(&key).cloned();
@@ -1503,7 +1514,10 @@ impl Job {
             }
         };
         if let Some(sink) = h.live_sink {
-            let row = dt::step_row(name, arguments, &result, monotonic() - started);
+            let mut row = dt::step_row(name, arguments, &result, monotonic() - started);
+            if let Some(call_id) = call_id {
+                py::set(&mut row, "call_id", s(call_id));
+            }
             let _ = sink.call_sync(vec![s("call"), row], Map::new());
         }
         let after = self.source_state(h)?;
@@ -1750,24 +1764,26 @@ impl Job {
                 Ok((Some(self.observe_app(h, &opt("seconds"), &opt("keys"), &opt("screen"), &opt("screen_after"), turn).await?), None))
             }
             "update_plan" => {
-                let steps = arg("steps");
-                let valid = steps.as_array().is_some_and(|l| !l.is_empty() && l.len() <= 30 && l.iter().all(|x| py::is_dict(x) && py::is_str(get(x, "step"))));
-                if !valid {
-                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("invalid_plan"))])), None));
-                }
-                let plan: Vec<Value> = steps
-                    .as_array()
-                    .expect("list")
-                    .iter()
-                    .map(|x| {
-                        let status = if py::has(x, "status") { get(x, "status").clone() } else { s("todo") };
-                        dict(vec![("step", s(text::head(&py::str_of(get(x, "step")), 200))), ("status", status)])
-                    })
-                    .collect();
-                let plan = Value::Array(plan);
-                self.tl(|t| t.plan = plan.clone());
+                let (plan, note) = match checked_plan(&arg("steps")) {
+                    Ok(checked) => checked,
+                    Err(detail) => return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("invalid_plan")), ("detail", s(detail))])), None)),
+                };
+                // The exchange this turn adds holds the plan (add_exchange runs after the calls).
+                let revision = self.tl(|t| {
+                    t.plan = plan.clone();
+                    t.plan_exchange = t.exchanges.len();
+                    t.plan_revision += 1;
+                    t.plan_revision
+                });
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("plan")), ("plan", plan.clone())]));
-                Ok((Some(dict(vec![("ok", json!(true)), ("plan", plan)])), None))
+                if let Some(sink) = h.live_sink {
+                    let _ = sink.call_sync(vec![s("plan"), json!({"revision": revision, "steps": plan})], Map::new());
+                }
+                let mut result = dict(vec![("ok", json!(true)), ("plan", plan)]);
+                if let Some(note) = note {
+                    py::set(&mut result, "note", s(note));
+                }
+                Ok((Some(result), None))
             }
             "read_skill" => {
                 let dir = self.cfg().scripts_dir.join("developer-skills");
@@ -3728,10 +3744,16 @@ fn spec_examples(value: &Value) -> JR<Value> {
 fn render_state(t: &ToolState) -> Vec<Value> {
     let mut view: Vec<Value> = t.opening.iter().take(2).cloned().collect();
     if t.dropped > 0 {
-        view.push(dict(vec![
-            ("role", s("user")),
-            ("content", s(&format!("[host] {} earlier steps were omitted to fit the context. Read files again for their current content.", t.dropped))),
-        ]));
+        let mut note = format!("[host] {} earlier steps were omitted to fit the context. Read files again for their current content.", t.dropped);
+        // Elision keeps a plan (its steps are a list, never shortened); dropping its exchange does
+        // not, so the plan moves here. Only then: this note changes only when it must, and the
+        // prefix after it stays cached.
+        if t.plan_exchange < t.dropped {
+            if let Some(lines) = plan_lines(&t.plan) {
+                note.push_str(&format!("\nYour current plan (keep it current with update_plan):\n{lines}"));
+            }
+        }
+        view.push(dict(vec![("role", s("user")), ("content", s(&note))]));
     }
     for index in t.dropped..t.exchanges.len() {
         for (full, elided) in &t.exchanges[index] {
@@ -3743,6 +3765,46 @@ fn render_state(t: &ToolState) -> Vec<Value> {
         }
     }
     view
+}
+
+/// A step's diff in the chat is cut here; the whole one is in Rivedi o annulla.
+pub const STEP_DIFF_BYTES: usize = 3000;
+
+pub const PLAN_STATUSES: [&str; 3] = ["todo", "doing", "done"];
+
+/// update_plan's steps checked: 1 to 30 steps, each a text and one of the three statuses (todo when
+/// left out), at most one step doing. Later steps marked doing become todo, and the note says so.
+pub fn checked_plan(steps: &Value) -> Result<(Value, Option<&'static str>), &'static str> {
+    let Some(list) = steps.as_array().filter(|l| !l.is_empty() && l.len() <= 30) else {
+        return Err("steps must be a list of 1 to 30 steps");
+    };
+    let mut plan = Vec::new();
+    let mut doing = false;
+    let mut demoted = false;
+    for x in list {
+        if !py::is_dict(x) || !py::is_str(get(x, "step")) {
+            return Err("each step needs a step text");
+        }
+        let status = if py::has(x, "status") { get(x, "status").as_str() } else { Some("todo") };
+        let Some(mut status) = status.filter(|v| PLAN_STATUSES.contains(v)) else {
+            return Err("status must be todo, doing or done");
+        };
+        if status == "doing" {
+            if doing {
+                status = "todo";
+                demoted = true;
+            }
+            doing = true;
+        }
+        plan.push(dict(vec![("step", s(text::head(&py::str_of(get(x, "step")), 200))), ("status", s(status))]));
+    }
+    Ok((Value::Array(plan), demoted.then_some("Only one step can be doing: the later ones are todo.")))
+}
+
+/// The plan as the model reads it again: one `[status] step` line per step.
+fn plan_lines(plan: &Value) -> Option<String> {
+    let steps = plan.as_array().filter(|l| !l.is_empty())?;
+    Some(steps.iter().map(|x| format!("- [{}] {}", py::str_of(get(x, "status")), py::str_of(get(x, "step")))).collect::<Vec<_>>().join("\n"))
 }
 
 /// `float(text)` as Python parses it (surrounding whitespace, underscores between digits,

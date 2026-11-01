@@ -30,11 +30,32 @@ pub fn view(host: &Host) -> HostView {
     let active = host.active_values();
     let working: Vec<_> = active.iter().filter(|t| turn_busy(Some(t))).collect();
     let finished = lock(&host.last).jobs.iter().map(|j| (j.seq, j.chat_id.clone(), j.result.to_string())).collect();
+    let (python, support) = (host.services_python(), host.scripts.join("developer-support"));
+    let probe: super::service::Probe = Arc::new(move |dir: &std::path::Path, command: &str| monitor_probe(dir, command, &python, &support));
     HostView {
         busy: !working.is_empty(),
         finished,
         working_chats: working.iter().map(|t| t.str("chat_id")).filter(|c| !c.is_empty()).collect(),
+        probe: Some(probe),
     }
+}
+
+/// How long a monitor's command may run.
+pub const MONITOR_SECONDS: f64 = 60.0;
+
+/// A monitor's command, in the project's sandbox like Arc's own commands (reads the project,
+/// writes only in build/, no network): what it printed and its exit code.
+fn monitor_probe(dir: &std::path::Path, command: &str, python: &str, support: &std::path::Path) -> Result<String, String> {
+    let config = earendel_sandbox::HostConfig { python: python.to_string(), support_dir: Some(support.to_path_buf()) };
+    let mut workspace = earendel_sandbox::Workspace::new(dir, &config).map_err(|e| e.to_string())?;
+    let report = workspace.run_shell(Some(command), None, MONITOR_SECONDS, &earendel_sandbox::runs::Input::None).map_err(|e| e.to_string())?;
+    if report.timed_out {
+        return Err("timeout".into());
+    }
+    let Some(code) = report.exit_code else {
+        return Err(report.reason.unwrap_or_else(|| "not_run".into()));
+    };
+    Ok(format!("{}{}\n[uscita {code}]", report.stdout, report.stderr))
 }
 
 /// The scheduler loop: started next to the host's other maintenance loops.

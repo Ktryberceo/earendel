@@ -14,6 +14,12 @@ func isLocalChat(host: String?, port: Int?) -> Bool {
     return local && (port ?? 80) == 47321
 }
 
+/// The card under a job's answer ("N file cambiati", host live.rs) links here: the chat window opens
+/// Annulla questo lavoro on the chat's project (UndoJob.swift) and loads nothing.
+func isUndoLink(host: String?, port: Int?, path: String?) -> Bool {
+    isLocalChat(host: host, port: port) && path == "/earendel/open-undo"
+}
+
 func chatNavigationDecision(
     scheme: String?,
     host: String?,

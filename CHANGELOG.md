@@ -28,6 +28,40 @@
   (read from the system's shortcuts), when an Earendel menu command uses it, or when another app has
   registered it; the previous one stays active.
 - The panel has a hidden microphone and a `dictate` hook for the dictation of `ai/voice`.
+### Fixed
+- Dragging a column edge no longer grows the window past the screen: the project panel, the
+  terminal tabs, Comandi di Arc, Attività di Arc, Capacità and Memoria give way in a narrow column.
+
+### Impostazioni, ridisegnate con un sistema grafico scritto
+- One look for every section (rules in `docs/ui-settings.md`, parts in `SettingsKit.swift`): rows with
+  title and description on the left and one control on the right, switches for on/off, groups with a
+  header in a card, empty and error states with an icon, dangerous actions in red that ask first.
+- The sidebar shows the open section's subsections; a breadcrumb says where you are
+  (Impostazioni › Modelli › Nel cloud); ⌘F or ⌘K searches every setting and opens it, flashing the row.
+- Esporta, Importa and Ripristina i predefiniti at the bottom of the sidebar: a JSON of the app's own
+  choices, never keys or passwords; import and reset ask first.
+- Modelli cloud is rebuilt from the same rows; removing a key asks first.
+### The work shows in the chat: plan, diffs, clocks and the files changed
+- Arc's plan heads the message while it works (done, in progress, to do; one step in progress at a
+  time) and stays folded above the answer. It never leaves Arc's context: an update_plan call is not
+  shortened, and once its exchange is dropped the drop note carries the latest plan.
+- Each change's step shows its diff and its lines added and removed ("modifica main.py (+12 −3)"),
+  from the journal's copies of the file before and after the call (each new version is now copied to
+  the blob store too).
+- Each step row has its start and end; over the steps one line says what they did by kind ("Legge 3
+  file, esegue 5 comandi (1 fallito)"), in the past with the time taken once the work is done.
+- Under the answer a card counts the files the job changed with +/− and links to «Rivedi o
+  annulla», which opens the existing Annulla questo lavoro flow on the chat's project.
+### Connector tools behind a search, one tick per tool
+- The chat no longer receives every tool of the connected services. It gets their names and two
+  tools: `cerca_strumenti` answers with the schemas of the tools that fit, and `usa_strumento` runs
+  one of them. Confirmation cards, sandbox and egress journal are unchanged. With GitHub connected
+  (46 tools), every turn's prompt costs 447 tokens instead of 14 727 (Qwen tokenizer,
+  docs/measurements/deferred-connector-tools.md).
+- The Connettori page has a tick for each tool of a connected service. Reads start on and writes
+  start off. A tool that is off is never offered to the chat or to a job, and is never run.
+- A call that leaves out a required parameter gets the tool's schema back without reaching the
+  service.
 
 ### One Impostazioni window
 - Impostazioni (⌘, or the sidebar) is one window with seven sections: Generale (chat language,

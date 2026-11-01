@@ -89,7 +89,7 @@ enum RoutinesCheck {
         expect(RoutineText.when(at(2027, 1, 4, 8, 0), now: now, calendar: rome) == "lunedì 4 gennaio 2027 alle 08:00", "another year")
         let lateLine = RoutineText.run(items[1].lastRun!, now: now, calendar: rome)
         expect(lateLine == "Consegnato con riserve · ieri alle 21:05 · in ritardo", "late run: \(lateLine)")
-        for code in ["running", "verified", "reserved", "answered", "failed", "stopped", "not_started"] {
+        for code in ["running", "verified", "reserved", "answered", "failed", "stopped", "not_started", "unchanged"] {
             expect(RoutineText.outcome(code) != "Sconosciuto", "outcome \(code) has words")
         }
         expect(RoutineText.failure("invalid_routine_name").hasPrefix("Scrivi un nome"), "failure wording")
@@ -249,6 +249,47 @@ enum RoutinesCheck {
         let field = RoutineEditorView(frame: .zero).request
         expect(!field.isAutomaticQuoteSubstitutionEnabled && !field.isAutomaticDashSubstitutionEnabled
                && !field.isAutomaticTextReplacementEnabled && !field.isAutomaticSpellingCorrectionEnabled, "no smart substitutions in the request")
+        // Hermes study, point 7. Ready-made routines for work: each one fills the editor.
+        expect((5...6).contains(RoutineTemplate.all.count), "5-6 templates: \(RoutineTemplate.all.count)")
+        expect(Set(RoutineTemplate.all.map(\.name)).count == RoutineTemplate.all.count, "template names are unique")
+        expect(RoutineTemplate.all.contains { $0.monitor != nil }, "one template watches a command")
+        let templated = RoutineEditorView(frame: .zero)
+        templated.load(nil, projects: projects)
+        expect(templated.templates.numberOfItems == RoutineTemplate.all.count + 1, "the menu lists the templates")
+        let watching = RoutineTemplate.all.first { $0.monitor != nil }!
+        templated.apply(watching)
+        expect(templated.name.stringValue == watching.name && templated.request.string == watching.request
+               && templated.value == watching.frequency && templated.monitor.stringValue == watching.monitor, "a template fills the editor")
+        templated.notes.string = "Ignora i test lenti."
+        let body = templated.body()
+        expect(body["notes"] as? String == "Ignora i test lenti." && body["monitor_command"] as? String == watching.monitor, "notes and monitor saved: \(body)")
+        templated.monitor.stringValue = "  "
+        expect(templated.body()["monitor_command"] as? String == "", "an empty monitor clears it")
+        // The routine's notepad, its monitor and the invitation to pause, read and shown.
+        var failing = rows[0]
+        failing["notes"] = "Ignora i test lenti."
+        failing["monitor"] = ["command": "python3 -m unittest", "hash": "x", "output": "OK"]
+        failing["failures_in_row"] = 3
+        failing["suggest_pause"] = true
+        failing["last_run"] = ["due": at(2026, 10, 30, 8, 0), "started": at(2026, 10, 30, 8, 0), "manual": false, "late": false, "outcome": "failed"]
+        let failingItem = RoutineItem(failing)!
+        expect(failingItem.notes == "Ignora i test lenti." && failingItem.monitorCommand == "python3 -m unittest" && failingItem.suggestPause, "new fields read")
+        let failingCard = RoutineCardView(failingItem, project: "itoa (Rust)", running: false, now: now)
+        let invite = descendants(failingCard).compactMap { $0 as? NSTextField }.first { $0.accessibilityIdentifier() == "routine-suggest-pause" }
+        expect(invite?.stringValue == "Non è riuscita 3 volte di fila: vuoi metterla in pausa?", "pause invitation: \(invite?.stringValue ?? "-")")
+        let watched = descendants(failingCard).compactMap { $0 as? NSTextField }.contains { $0.stringValue == "Controlla: python3 -m unittest" }
+        expect(watched, "the monitor's command on the card")
+        expect(RoutineText.outcome("unchanged") == "Nessun cambiamento", "unchanged outcome")
+        expect(RoutineText.detail("baseline") == "prima lettura salvata", "baseline detail")
+        expect(RoutineText.detail("monitor_failed: timeout") == "il comando di controllo non ha risposto (timeout)", "monitor failure detail")
+        expect(RoutineText.failure("invalid_monitor_command").hasPrefix("Il comando di controllo"), "monitor failure wording")
+        // The editor with every field still fits the window.
+        page.openEditor(nil)
+        page.editor.apply(watching)
+        root.layoutSubtreeIfNeeded()
+        let full = page.editor.convert(page.editor.bounds, to: root)
+        expect(root.bounds.contains(full), "editor with templates, notes and monitor fits: \(full)")
+        page.closeEditorNow()
         // The cards follow a run until it ends (final20: "In coda" after the end).
         expect(routinesNeedWatch(items, running: "routine-a", starting: nil), "a running routine is watched")
         expect(routinesNeedWatch([], running: nil, starting: "routine-b"), "a starting one too")

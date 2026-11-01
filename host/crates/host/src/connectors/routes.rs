@@ -9,16 +9,18 @@
 //! - `POST /earendel/connectors/{id}/disconnect` → forget the credential
 //! - `POST /earendel/connectors/{id}/install` → the local program from its pinned release
 //! - `POST /earendel/connectors/{id}/writes` `{"on": bool}` → writes allowed or not
+//! - `POST /earendel/connectors/{id}/tools/{tool}` `{"on": bool}` → one tool offered or not
 //! - `POST /earendel/connectors/pending/{pending}` `{"allow": bool}` → answer a write
 //!
 //! The person's browser, after the service's consent page (only a `state` this host issued):
 //! - `GET /earendel/connectors/callback?code=…&state=…` → a short page in Italian
 //!
 //! Open WebUI, with the local key (`connectors::local_key`):
-//! - `POST /earendel/mcp/connectors` → an MCP server (JSON answers) listing the connected
-//!   services' tools as `service__tool` and running them under the connectors' policy.
+//! - `POST /earendel/mcp/connectors` → an MCP server (JSON answers) listing two tools: a search
+//!   that names the connected services and answers with the schemas of the tools that fit, and
+//!   a call of one of them (`service__tool`) under the connectors' policy.
 
-use super::{Origin, Service, SEPARATOR};
+use super::{Origin, Service, SEARCH_TOOL, SEPARATOR, USE_TOOL};
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -81,6 +83,10 @@ pub fn app(service: &Service, method: &str, route: &str, body: &[u8]) -> Reply {
         },
         [id] => match flag(body, "on") {
             Some(on) => row(service.set_enabled(id, on)),
+            None => Reply::json(400, json!({"reason": "on_required"})),
+        },
+        [id, "tools", tool] => match flag(body, "on") {
+            Some(on) => row(service.set_tool(id, tool, on)),
             None => Reply::json(400, json!({"reason": "on_required"})),
         },
         [id, "writes"] => match flag(body, "on") {
@@ -155,14 +161,29 @@ pub fn mcp(service: &Service, method: &str, body: &[u8], chat: Option<&str>) -> 
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": "earendel-connettori", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Strumenti dei servizi che la persona ha collegato in Earendel. Le modifiche richiedono la sua conferma.",
+                "instructions": "Strumenti dei servizi che la persona ha collegato in Earendel: cercali con cerca_strumenti, usali con usa_strumento. Le modifiche richiedono la sua conferma.",
             }))
         }
         "ping" => answer(json!({})),
         "tools/list" => answer(json!({"tools": service.chat_tools()})),
         "tools/call" => {
-            let full = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let mut full = params.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+            let mut arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            if full == SEARCH_TOOL {
+                let what = arguments.get("cosa").and_then(Value::as_str).unwrap_or("");
+                let found = service.search_tools(what, arguments.get("servizio").and_then(Value::as_str).filter(|s| !s.trim().is_empty()));
+                return answer(json!({"content": [{"type": "text", "text": found.to_string()}]}));
+            }
+            if full == USE_TOOL {
+                full = arguments.get("nome").and_then(Value::as_str).unwrap_or("").to_string();
+                let given = arguments.get("argomenti").cloned().unwrap_or_else(|| json!({}));
+                // A local model sometimes sends the parameters as JSON text.
+                arguments = match given {
+                    Value::String(text) => serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text)),
+                    Value::Null => json!({}),
+                    other => other,
+                };
+            }
             let Some((connector, tool)) = full.split_once(SEPARATOR) else {
                 return answer(tool_error(&format!("Strumento sconosciuto: {full}")));
             };

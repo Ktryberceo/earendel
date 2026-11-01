@@ -316,17 +316,18 @@ impl Journal {
         call
     }
 
-    /// The call's `file` records (from the manifests before and after it) and its `result`.
-    pub fn result(&self, call: &Call, result: &Value, before: Option<&Manifest>, after: Option<&Manifest>) {
+    /// The call's `file` records (from the manifests before and after it) and its `result`; the
+    /// files it changed, each new version copied to the blob store so the call's diff can be shown.
+    pub fn result(&self, call: &Call, result: &Value, before: Option<&Manifest>, after: Option<&Manifest>) -> Vec<Change> {
         let mut w = self.lock();
-        let mut changed = false;
+        let mut changes = Vec::new();
         if let (Some(before), Some(after)) = (before, after) {
             for path in before.keys().chain(after.keys()).collect::<BTreeSet<_>>() {
                 let (b, a) = (before.get(path), after.get(path));
                 if b == a {
                     continue;
                 }
-                changed = true;
+                changes.push(Change { path: path.clone(), before: b.cloned(), after: a.cloned() });
                 let op = match (b, a) {
                     (None, _) => "create",
                     (_, None) => "delete",
@@ -339,7 +340,7 @@ impl Journal {
         let ok = py::truthy(py::get(result, "ok"));
         let effect_state = match call.effect {
             "none" => "none",
-            "files" if changed => "applied",
+            "files" if !changes.is_empty() => "applied",
             "files" => "not_applied",
             "process" if ok || !py::get(result, "exit_code").is_null() => "applied",
             "publish" if ok => "applied",
@@ -362,6 +363,37 @@ impl Journal {
         ]);
         self.append_locked(&mut w, "result", row, call.effect != "none");
         w.current = None;
+        drop(w);
+        for change in &changes {
+            if let Some(digest) = &change.after {
+                let _ = self.store_blob(&change.path, digest);
+            }
+        }
+        changes
+    }
+
+    /// One call's changes as unified diffs from the blob store (each file before and after the
+    /// call), each diff cut to `limit` bytes: what the chat shows in the call's step. A file whose
+    /// copy is missing or that is not text has no diff.
+    pub fn call_diff(&self, changes: &[Change], limit: usize) -> Vec<Value> {
+        let content = |digest: &Option<String>| match digest {
+            Some(digest) => blob(&self.fs, digest),
+            None => Some(Vec::new()),
+        };
+        changes
+            .iter()
+            .map(|change| {
+                let mut item = obj(vec![("path", json!(change.path)), ("op", json!(change.op()))]);
+                match (content(&change.before), content(&change.after)) {
+                    (Some(a), Some(b)) if !a.contains(&0) && !b.contains(&0) => {
+                        let (plus, minus, diff, truncated) = diff_of(&change.path, &a, &b, limit);
+                        item.extend(obj(vec![("plus", json!(plus)), ("minus", json!(minus)), ("diff", json!(diff)), ("diff_truncated", json!(truncated))]));
+                    }
+                    _ => item.extend(obj(vec![("plus", Value::Null), ("minus", Value::Null), ("diff", Value::Null), ("diff_truncated", json!(false))])),
+                }
+                Value::Object(item)
+            })
+            .collect()
     }
 
     /// A check, acceptance or review step of the job (a history row of a check phase).
@@ -490,6 +522,10 @@ pub fn begin(ws: &dyn Workspace, fields: Value) -> Option<Arc<Journal>> {
         return None;
     }
     let root = ws.root().ok()??;
+    // Old journals go before a new one starts; a failure here never stops the job.
+    if let Err(error) = prune(Path::new(&root), KEEP_JOBS, KEEP_BYTES) {
+        eprintln!("earendel journal: not pruned in {root}: {error}");
+    }
     let opened = manifest_of(ws).map_err(|e| io::Error::other(e.message().to_string())).and_then(|m| Journal::start(Path::new(&root), &new_job_id(), fields, &m));
     match opened {
         Ok(journal) => Some(Arc::new(journal)),
@@ -754,6 +790,10 @@ pub enum Refusal {
     /// The guarded writer refused (for example a running preview holds the project).
     Workspace(String),
     Io(String),
+    /// No undone job to redo, or the id is not the last one undone.
+    NothingToRedo,
+    /// A job ran after the undo: redoing would overwrite its work.
+    NewerJob,
 }
 
 impl Refusal {
@@ -765,6 +805,8 @@ impl Refusal {
             Refusal::SnapshotMissing(_) => "snapshot_missing",
             Refusal::Workspace(_) => "workspace_refused",
             Refusal::Io(_) => "journal_unreadable",
+            Refusal::NothingToRedo => "nothing_to_redo",
+            Refusal::NewerJob => "newer_job",
         }
     }
 
@@ -776,12 +818,39 @@ impl Refusal {
     }
 }
 
-/// One file a job changed: its hash before the job and after it (None: absent).
-#[derive(Debug, Clone)]
-struct Change {
-    path: String,
-    before: Option<String>,
-    after: Option<String>,
+/// One file a job (or one call) changed: its hash before and after (None: absent).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Change {
+    pub path: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+impl Change {
+    /// As `review` names it: added, deleted or modified.
+    pub fn op(&self) -> &'static str {
+        match (&self.before, &self.after) {
+            (None, _) => "added",
+            (_, None) => "deleted",
+            _ => "modified",
+        }
+    }
+}
+
+/// The unified diff from `a` to `b` (`a/<path>`, `b/<path>`), its added and removed lines, cut to
+/// `limit` bytes.
+fn diff_of(path: &str, a: &[u8], b: &[u8], limit: usize) -> (usize, usize, String, bool) {
+    let (a, b) = (lines(&String::from_utf8_lossy(a)), lines(&String::from_utf8_lossy(b)));
+    let options = pycompat::difflib::UnifiedOptions { fromfile: &format!("a/{path}"), tofile: &format!("b/{path}"), ..Default::default() };
+    let diff = pycompat::difflib::unified_diff(&a, &b, &options);
+    let plus = diff.iter().skip(2).filter(|l| l.starts_with('+')).count();
+    let minus = diff.iter().skip(2).filter(|l| l.starts_with('-')).count();
+    let mut text: String = diff.concat();
+    let truncated = text.len() > limit;
+    if truncated {
+        text = pycompat::text::head(&text, limit).to_string();
+    }
+    (plus, minus, text, truncated)
 }
 
 struct JobView {
@@ -877,7 +946,8 @@ fn lines(text: &str) -> Vec<String> {
 pub fn review(root: &Path) -> io::Result<Value> {
     let fs = Root::create(root).map_err(fs_error)?;
     let Some(job) = last_job(&fs)? else {
-        return Ok(json!({"job_id": null, "files": [], "restorable": false, "changed_outside": [], "open_intents": []}));
+        return Ok(json!({"job_id": null, "files": [], "restorable": false, "restorable_skipping": false, "changed_outside": [], "open_intents": [],
+                         "history": [], "redo": redo_offer(&fs)?}));
     };
     let record = |kind: &str| job.records.iter().find(|r| r["kind"] == kind).cloned().unwrap_or(Value::Null);
     let mut files = Vec::new();
@@ -898,31 +968,16 @@ pub fn review(root: &Path) -> io::Result<Value> {
             None => Some(Vec::new()),
         };
         missing |= before.is_none();
-        let op = match (&change.before, &change.after) {
-            (None, _) => "added",
-            (_, None) => "deleted",
-            _ => "modified",
-        };
         let mut item = obj(vec![
             ("path", json!(change.path)),
-            ("op", json!(op)),
+            ("op", json!(change.op())),
             ("before_sha256", json!(change.before)),
             ("after_sha256", json!(change.after)),
             ("current_sha256", json!(now_sha)),
             ("changed_outside", json!(changed_outside)),
         ]);
-        let texts = (before.as_deref().map(String::from_utf8_lossy), now.as_ref().ok().map(|b| String::from_utf8_lossy(b.as_deref().unwrap_or_default())));
-        if let (Some(a), Some(b)) = texts {
-            let (a, b) = (lines(&a), lines(&b));
-            let options = pycompat::difflib::UnifiedOptions { fromfile: &format!("a/{}", change.path), tofile: &format!("b/{}", change.path), ..Default::default() };
-            let diff = pycompat::difflib::unified_diff(&a, &b, &options);
-            let plus = diff.iter().skip(2).filter(|l| l.starts_with('+')).count();
-            let minus = diff.iter().skip(2).filter(|l| l.starts_with('-')).count();
-            let mut text: String = diff.concat();
-            let truncated = text.len() > DIFF_LIMIT;
-            if truncated {
-                text = pycompat::text::head(&text, DIFF_LIMIT).to_string();
-            }
+        if let (Some(a), Ok(b)) = (before.as_deref(), now.as_ref()) {
+            let (plus, minus, text, truncated) = diff_of(&change.path, a, b.as_deref().unwrap_or_default(), DIFF_LIMIT);
             item.extend(obj(vec![("plus", json!(plus)), ("minus", json!(minus)), ("diff", json!(text)), ("diff_truncated", json!(truncated))]));
         } else {
             item.extend(obj(vec![("plus", Value::Null), ("minus", Value::Null), ("diff", Value::Null), ("diff_truncated", json!(false))]));
@@ -940,7 +995,80 @@ pub fn review(root: &Path) -> io::Result<Value> {
         "changed_outside": outside,
         "open_intents": job.open,
         "restorable": outside.is_empty() && job.open.is_empty() && !missing,
+        // Files changed outside Arc can be skipped: the others are put back (Hermes study, point 6).
+        "restorable_skipping": job.open.is_empty() && !missing && files.len() > outside.len(),
+        "history": history(&fs)?,
+        "redo": redo_offer(&fs)?,
     }))
+}
+
+/// The jobs that can still be undone, newest first: undoing one undoes every newer one first.
+const HISTORY_SHOWN: usize = 20;
+
+fn summary_of(job: &JobView) -> Value {
+    let record = |kind: &str| job.records.iter().find(|r| r["kind"] == kind).cloned().unwrap_or(Value::Null);
+    json!({
+        "job_id": job.id,
+        "request": record("request")["text"],
+        "started": record("job_start")["t"],
+        "ended": record("end")["t"],
+        "files": job.changes.iter().map(|c| c.path.clone()).collect::<Vec<_>>(),
+    })
+}
+
+fn history(fs: &Root) -> io::Result<Vec<Value>> {
+    Ok(jobs(fs)?.iter().rev().filter(|j| !j.changes.is_empty() || !j.open.is_empty()).take(HISTORY_SHOWN).map(summary_of).collect())
+}
+
+/// The restore markers, oldest first: (job id, marker).
+fn markers(fs: &Root) -> io::Result<Vec<(String, Value)>> {
+    let dir = fs.path().join(DIR);
+    let mut out: Vec<(String, Value)> = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries
+            .filter_map(|e| e.ok()?.file_name().into_string().ok()?.strip_suffix(".restored.json").map(str::to_string))
+            .filter(|id| valid_job_id(id))
+            .filter_map(|id| {
+                let text = std::fs::read_to_string(dir.join(format!("{id}.restored.json"))).ok()?;
+                Some((id, serde_json::from_str::<Value>(&text).ok()?))
+            })
+            .collect(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e),
+    };
+    out.sort_by(|a, b| py::str_of(&a.1["t"]).cmp(&py::str_of(&b.1["t"])).then(a.0.cmp(&b.0)));
+    Ok(out)
+}
+
+/// The last undo, when it can be redone: it kept its snapshot and no job changed files after it.
+fn redoable(fs: &Root) -> io::Result<Option<(String, Value)>> {
+    let Some((id, marker)) = markers(fs)?.pop() else { return Ok(None) };
+    if !marker["redo"].is_array() {
+        return Ok(None);
+    }
+    let newer = jobs(fs)?.iter().any(|j| j.id > id && !j.changes.is_empty());
+    Ok((!newer).then_some((id, marker)))
+}
+
+fn redo_offer(fs: &Root) -> io::Result<Value> {
+    Ok(match redoable(fs)? {
+        Some((id, marker)) => json!({
+            "job_id": id,
+            "request": marker["request"],
+            "files": marker["redo"].as_array().map(|rows| rows.iter().map(|r| r["path"].clone()).collect::<Vec<_>>()).unwrap_or_default(),
+        }),
+        None => Value::Null,
+    })
+}
+
+/// Store bytes in the blob store; their digest.
+fn save_blob(fs: &Root, bytes: &[u8]) -> io::Result<String> {
+    let digest = sha(bytes);
+    let name = format!("{BLOBS}/{digest}");
+    if !fs.path().join(&name).is_file() {
+        fs.mkdir(BLOBS).map_err(fs_error)?;
+        fs.atomic(&name, bytes, true, 0o600).map_err(fs_error)?;
+    }
+    Ok(digest)
 }
 
 /// Bring the project back to how it was before the last job, through the guarded writer of `ws`
@@ -948,6 +1076,13 @@ pub fn review(root: &Path) -> io::Result<Value> {
 /// `job_id` is not the last job, when a file it changed was changed again outside Arc, when it
 /// stopped mid-write, or when a pre-job copy is missing.
 pub fn restore(root: &Path, job_id: &str, ws: &mut earendel_sandbox::Workspace) -> Result<Value, Refusal> {
+    restore_files(root, job_id, ws, false)
+}
+
+/// [`restore`], file by file: with `skip_changed`, the files changed outside Arc after the job are
+/// left as they are and listed in `skipped`, and the others are put back. Before any file is
+/// written its current version is saved, so the undo can be redone ([`redo`]).
+pub fn restore_files(root: &Path, job_id: &str, ws: &mut earendel_sandbox::Workspace, skip_changed: bool) -> Result<Value, Refusal> {
     let io = |e: io::Error| Refusal::Io(e.to_string());
     let fs = Root::create(root).map_err(|e| io(fs_error(e)))?;
     let job = last_job(&fs).map_err(io)?.filter(|j| j.id == job_id).ok_or(Refusal::NotLastJob)?;
@@ -963,12 +1098,12 @@ pub fn restore(root: &Path, job_id: &str, ws: &mut earendel_sandbox::Workspace) 
         })
         .map(|c| c.path.clone())
         .collect();
-    if !outside.is_empty() {
+    if !outside.is_empty() && (!skip_changed || outside.len() == job.changes.len()) {
         return Err(Refusal::ChangedOutside(outside));
     }
     let mut plan: Vec<(&Change, Option<String>)> = Vec::new();
     let mut missing = Vec::new();
-    for change in &job.changes {
+    for change in job.changes.iter().filter(|c| !outside.contains(&c.path)) {
         match &change.before {
             None => plan.push((change, None)),
             Some(digest) => match blob(&fs, digest).and_then(|b| String::from_utf8(b).ok()) {
@@ -979,6 +1114,17 @@ pub fn restore(root: &Path, job_id: &str, ws: &mut earendel_sandbox::Workspace) 
     }
     if !missing.is_empty() {
         return Err(Refusal::SnapshotMissing(missing));
+    }
+    // The snapshot for redo: what each file is now (the job's version), saved before anything changes.
+    let mut redo = Vec::new();
+    for (change, _) in &plan {
+        if let Some(after) = &change.after {
+            let bytes = current(&fs, &change.path).ok().flatten().ok_or_else(|| Refusal::SnapshotMissing(vec![change.path.clone()]))?;
+            if save_blob(&fs, &bytes).map_err(io)? != *after {
+                return Err(Refusal::ChangedOutside(vec![change.path.clone()]));
+            }
+        }
+        redo.push(json!({"path": change.path, "after": change.after, "before": change.before}));
     }
     let mut restored = Vec::new();
     for (change, text) in plan {
@@ -995,9 +1141,174 @@ pub fn restore(root: &Path, job_id: &str, ws: &mut earendel_sandbox::Workspace) 
         };
         restored.push(json!({"path": change.path, "op": op}));
     }
-    let marker = json!({"job_id": job.id, "t": now(), "files": restored});
+    let request = job.records.iter().find(|r| r["kind"] == "request").map(|r| r["text"].clone()).unwrap_or(Value::Null);
+    let marker = json!({"job_id": job.id, "t": now(), "files": restored, "skipped": outside, "redo": redo, "request": request});
     fs.atomic(&restored_marker(&job.id), marker.to_string().as_bytes(), true, 0o600).map_err(|e| io(fs_error(e)))?;
-    Ok(json!({"job_id": job.id, "restored": restored}))
+    Ok(json!({"job_id": job.id, "restored": restored, "skipped": outside}))
+}
+
+/// Undo `job_id`, an earlier job, and first every job after it, newest first, each as [`restore_files`]
+/// does. `last_job_id` is the newest job the person saw: a newer one means the screen is stale.
+/// Stops at the first job that cannot be undone and says which; the jobs undone until then stay
+/// undone (each one is a whole step, and each can be redone).
+pub fn restore_through(root: &Path, job_id: &str, last_job_id: &str, ws: &mut earendel_sandbox::Workspace, skip_changed: bool) -> Result<Value, Refusal> {
+    let io = |e: io::Error| Refusal::Io(e.to_string());
+    let fs = Root::create(root).map_err(|e| io(fs_error(e)))?;
+    let undoable = history(&fs).map_err(io)?;
+    if undoable.first().map(|j| j["job_id"] != json!(last_job_id)).unwrap_or(true) || !undoable.iter().any(|j| j["job_id"] == json!(job_id)) {
+        return Err(Refusal::NotLastJob);
+    }
+    let mut undone: Vec<Value> = Vec::new();
+    for job in &undoable {
+        let id = py::str_of(&job["job_id"]);
+        match restore_files(root, &id, ws, skip_changed) {
+            Ok(result) => undone.push(result),
+            Err(refusal) if undone.is_empty() => return Err(refusal),
+            Err(refusal) => {
+                return Ok(json!({"job_id": job_id, "undone": undone, "stopped": {"job_id": id, "reason": refusal.reason(), "paths": refusal.paths()}}));
+            }
+        }
+        if id == job_id {
+            break;
+        }
+    }
+    Ok(json!({"job_id": job_id, "undone": undone, "stopped": null}))
+}
+
+/// Redo the last undo: the files go back to the job's version, from the snapshot taken before the
+/// undo. Refused, touching nothing, when `job_id` is not the last undo, when a job ran after it, or
+/// when a file changed since the undo.
+pub fn redo(root: &Path, job_id: &str, ws: &mut earendel_sandbox::Workspace) -> Result<Value, Refusal> {
+    let io = |e: io::Error| Refusal::Io(e.to_string());
+    let fs = Root::create(root).map_err(|e| io(fs_error(e)))?;
+    let Some((id, marker)) = markers(&fs).map_err(io)?.pop() else { return Err(Refusal::NothingToRedo) };
+    if id != job_id || !marker["redo"].is_array() {
+        return Err(Refusal::NothingToRedo);
+    }
+    if redoable(&fs).map_err(io)?.is_none() {
+        return Err(Refusal::NewerJob);
+    }
+    let rows: Vec<(String, Option<String>, Option<String>)> = marker["redo"]
+        .as_array()
+        .map(|rows| rows.iter().map(|r| (py::str_of(&r["path"]), r["after"].as_str().map(str::to_string), r["before"].as_str().map(str::to_string))).collect())
+        .unwrap_or_default();
+    let changed: Vec<String> = rows
+        .iter()
+        .filter(|(path, _, before)| match current(&fs, path) {
+            Ok(now) => now.as_deref().map(sha) != *before,
+            Err(()) => true,
+        })
+        .map(|(path, _, _)| path.clone())
+        .collect();
+    if !changed.is_empty() {
+        return Err(Refusal::ChangedOutside(changed));
+    }
+    let mut plan = Vec::new();
+    let mut missing = Vec::new();
+    for (path, after, _) in &rows {
+        match after {
+            None => plan.push((path, None)),
+            Some(digest) => match blob(&fs, digest).and_then(|b| String::from_utf8(b).ok()) {
+                Some(text) => plan.push((path, Some(text))),
+                None => missing.push(path.clone()),
+            },
+        }
+    }
+    if !missing.is_empty() {
+        return Err(Refusal::SnapshotMissing(missing));
+    }
+    let mut redone = Vec::new();
+    for (path, text) in plan {
+        match &text {
+            Some(text) => ws.write_file(path, text).map(|_| ()),
+            None => ws.delete_file(path).map(|_| ()),
+        }
+        .map_err(|e| Refusal::Workspace(e.to_string()))?;
+        redone.push(json!(path));
+    }
+    std::fs::remove_file(fs.path().join(restored_marker(&id))).map_err(|e| io(e))?;
+    Ok(json!({"job_id": id, "redone": redone}))
+}
+
+/// Journals kept per project, and their total size: older jobs (and blobs nothing names any more)
+/// go, the newest job never does.
+pub const KEEP_JOBS: usize = 50;
+pub const KEEP_BYTES: u64 = 200 * 1024 * 1024;
+
+fn folder_bytes(dir: &Path) -> u64 {
+    std::fs::read_dir(dir)
+        .map(|entries| entries.flatten().map(|e| e.metadata().map(|m| if m.is_dir() { folder_bytes(&e.path()) } else { m.len() }).unwrap_or(0)).sum())
+        .unwrap_or(0)
+}
+
+/// Remove the oldest job journals until at most `keep` remain and the journal folder is within
+/// `max_bytes`; never the newest. Then the blobs no remaining journal or undo names. Returns the
+/// job ids removed.
+pub fn prune(root: &Path, keep: usize, max_bytes: u64) -> io::Result<Vec<String>> {
+    let fs = Root::create(root).map_err(fs_error)?;
+    let dir = fs.path().join(DIR);
+    let mut ids: Vec<String> = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries.filter_map(|e| e.ok()?.file_name().into_string().ok()?.strip_suffix(".jsonl").map(str::to_string)).filter(|id| valid_job_id(id)).collect(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    ids.sort();
+    let mut removed = Vec::new();
+    while ids.len() > 1 && (ids.len() > keep.max(1) || folder_bytes(&dir) > max_bytes) {
+        let id = ids.remove(0);
+        for name in [format!("{id}.jsonl"), format!("{id}.restored.json")] {
+            match std::fs::remove_file(dir.join(&name)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
+        removed.push(id);
+        if folder_bytes(&dir) > max_bytes {
+            collect_blobs(&fs)?;
+        }
+    }
+    if !removed.is_empty() {
+        collect_blobs(&fs)?;
+    }
+    Ok(removed)
+}
+
+/// Remove the blobs that no job journal (baseline, end manifest, file records) or undo snapshot names.
+fn collect_blobs(fs: &Root) -> io::Result<()> {
+    let dir = fs.path().join(DIR);
+    let mut named: BTreeSet<String> = BTreeSet::new();
+    let add_manifest = |value: &Value, named: &mut BTreeSet<String>| {
+        if let Some(map) = value.as_object() {
+            named.extend(map.values().filter_map(Value::as_str).map(str::to_string));
+        }
+    };
+    for entry in std::fs::read_dir(&dir)?.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(_id) = name.strip_suffix(".jsonl") {
+            for record in read(&entry.path())?.records {
+                match record["kind"].as_str() {
+                    Some("baseline") => add_manifest(&record["files"], &mut named),
+                    Some("end") => add_manifest(&record["manifest"], &mut named),
+                    Some("file") => named.extend(["before_sha256", "after_sha256"].iter().filter_map(|k| record[*k].as_str().map(str::to_string))),
+                    _ => {}
+                }
+            }
+        } else if name.ends_with(".restored.json") {
+            let marker: Value = std::fs::read_to_string(entry.path()).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+            for row in marker["redo"].as_array().into_iter().flatten() {
+                named.extend(["after", "before"].iter().filter_map(|k| row[*k].as_str().map(str::to_string)));
+            }
+        }
+    }
+    let blobs = fs.path().join(BLOBS);
+    for entry in std::fs::read_dir(&blobs).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.len() == 64 && name.chars().all(|c| c.is_ascii_hexdigit()) && !named.contains(&name) {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 impl From<JobError> for Refusal {

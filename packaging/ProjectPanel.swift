@@ -420,7 +420,9 @@ final class TerminalDockView: NSView {
         ])
         tabsRow.orientation = .horizontal
         tabsRow.spacing = 0
-        tabsRow.distribution = .fill
+        tabsRow.distribution = .fillProportionally
+        tabsRow.setClippingResistancePriority(.defaultLow, for: .horizontal)
+        tabsRow.setHuggingPriority(.defaultLow, for: .horizontal)
         add.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "Nuovo terminale")
         add.symbolConfiguration = .init(pointSize: 12, weight: .regular)
         add.isBordered = false
@@ -539,7 +541,12 @@ final class TerminalDockView: NSView {
             tab.onClose = { [weak self] in self?.closeShell(index) }
             tab.setAccessibilityHelp(index == 0 ? "Cosa ha fatto Arc in questa sessione" : "Terminale nella cartella del progetto")
             tabsRow.addArrangedSubview(tab)
-            tab.widthAnchor.constraint(equalToConstant: index == 0 ? 132 : 96).isActive = true
+            // Wanted, not required: in a narrow panel the tabs shrink instead of widening the window
+            // (live on final20: three terminals grew it to 1646 pt).
+            let width = tab.widthAnchor.constraint(equalToConstant: index == 0 ? 132 : 96)
+            width.priority = .wish
+            width.isActive = true
+            tab.widthAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
             tab.heightAnchor.constraint(equalToConstant: 28).isActive = true
         }
         arcView?.isHidden = active != 0

@@ -782,6 +782,14 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-01 — A window grows for any width its content holds at priority 500 or more.** Live on
+  final20: dragging a column edge grew the work window to 1646 pt, past the screen. AppKit keeps a
+  window's size only against constraints below `windowSizeStayPut` (500); "preferred" widths at
+  `defaultHigh` (750) — the embedded Arc page's 4000, the terminal tabs, the pages' 720–760 lists —
+  and hidden views that keep their constraints became minimums once the panel made the chat narrow.
+  Offscreen windows do not grow, so a check must measure instead: squeeze the view to 0 at 501 and
+  read its width (`ProjectPanelCheck.squeezed`). Wishes now use `.wish` (490); titles truncate.
+
 - **2026-11-01 — Two checks can share one sentence; the requirement card must group them.** Live
   (screenshot 32): "Il programma mostra chi ha la quota scaduta rispetto alla data fornita." twice. The
   acceptance contract tests one behaviour on different data and the model writes the same `sees` for
@@ -1427,3 +1435,29 @@ Heavy load's reading and watches kern.memorystatus_vm_pressure_level: at 2 (warn
 Heavy with two slots is unloaded and comes back with one for the session. The same log showed a defect of
 mine: the cap of four tool rounds (9a52938b) counted a developer job's tools, so seventeen job requests went
 out without tools; it now counts only the chat's web searches.
+
+## 2026-11-01 — The plan was lost only when exchanges were dropped; where a fixed block sits matters
+
+- Reading `tool_loop.rs`: elision keeps an update_plan call (a list of steps is never shortened), but a
+  string `steps` over 160 characters became "[N bytes elided]", and dropping an exchange removed the
+  plan entirely. Now the call is never shortened and the drop note carries the latest plan.
+- A plan block appended at the end of every view was rejected: Qwen's chat templates keep earlier
+  reasoning only after the last user message (a trailing note would drop it and change the cached
+  prefix every turn), and a note inside the last tool result would re-evaluate that whole result on
+  the next turn. The drop note changes only when the prefix breaks anyway. From the code and the
+  templates, not measured on the engine.
+- Tests: `job_tests::the_plan_stays_in_the_view_after_elision_and_dropping`,
+  `journal_tests::each_changing_call_sends_the_diff_between_its_blobs`.
+
+## 2026-11-01 — Open WebUI fixes the tool list for the whole turn
+
+- Open WebUI 0.11.4 asks an MCP server for `tools/list` once per chat request
+  (`connect_mcp_server` in `process_chat_payload`, `utils/middleware.py`). A tool that a search
+  "loads" in the middle of a turn cannot appear as a native tool in that turn. The deferred
+  connector tools therefore pair the search with a generic call (`usa_strumento`).
+- Listing every connector tool on every turn was expensive: GitHub's official server alone (46
+  tools) costs 14 727 prompt tokens with Qwen's chat template. Names plus a search cost 447
+  (docs/measurements/deferred-connector-tools.md).
+- github-mcp-server 2.0.3 answers `initialize` and `tools/list` with a dummy token and the
+  network denied, so its tool list can be measured offline.
+

@@ -10,6 +10,14 @@ cambiato, risultato misurato, prossimo passo.
 - Microfono predisposto (`dictate`, nascosto): lo collega la sessione voce.
 - Verifica: `tests/test_quick_entry.py` (QuickEntryCheck senza app) e i test Swift toccati; build firmata non avviata. Da provare dal vivo: la scorciatoia sopra un'altra app e l'invio in una sessione nuova e in una recente.
 
+## 2026-11-01 — Impostazioni ridisegnate (Claude, sessione laterale, ai/settings-design)
+
+- Regole scritte in `docs/ui-settings.md` e realizzate in `SettingsKit.swift`: riga standard, gruppi in schede, interruttori, stati vuoti ed errori, azioni pericolose in rosso con conferma.
+- Sidebar con sottosezioni, breadcrumb, ricerca ⌘F/⌘K su ogni voce (porta alla riga e la evidenzia).
+- In fondo alla sidebar: esporta, importa (con conferma), ripristina i predefiniti (rosso, con conferma); mai chiavi nel file.
+- Modelli cloud rifatto con le stesse righe. SettingsCheck verde: righe misurate, contrasto AA chiaro e scuro, ricerca, export/import/ripristino.
+- Prossimo: guardarla dal vivo; Connettori, App collegate e Memoria hanno ancora il loro disegno.
+
 ## 2026-11-01 — Ragionamento nel composer e requisito doppio (Claude, sessione laterale, ai/composer)
 
 - Composer: accanto al modello, interruttore «Ragionamento» e livelli Minimo, Basso, Medio, Alto (128, 384, 768, 1536 token), salvati per chat. Il livello arriva al motore come `thinking_budget_tokens`; «Spento» manda `think=false`.
@@ -595,6 +603,23 @@ cambiato, risultato misurato, prossimo passo.
 - «Usa il motore di sviluppo precedente» resta: l'host Rust esegue ancora il motore "plan". Ora è «Sviluppo con un piano per giro» in Avanzate e salva senza perdere le altre chiavi del file.
 - Misurato: SettingsCheck verde (ogni voce di menu → sezione, impostazioni salvate, file del motore, pulsanti); 22 test Swift/sorgente mirati verdi. Non provato dal vivo.
 - Prossimo: aprire la finestra nell'app costruita e provare ogni sezione con la chat pronta.
+
+## 2026-11-01 — Il lavoro si vede in chat: piano, diff, durate, file cambiati (Claude, sessione laterale)
+
+- Ramo `ai/visible-work`, punti 1-3 dello studio di Hermes. Il piano ha tre stati e una sola voce in corso; resta nel contesto anche quando gli scambi vecchi vengono tolti (nella nota di accorciamento).
+- In chat: il piano in testa al messaggio, il diff di ogni modifica nel suo passaggio con +/−, inizio e fine di ogni riga, una frase per categoria («Legge 3 file, esegue 5 comandi (1 fallito)», al passato con la durata alla fine).
+- Sotto la risposta una card «N file cambiati · +X −Y · Rivedi o annulla» apre il flusso esistente di Annulla questo lavoro.
+- Il journal ora salva anche la versione «dopo» di ogni file cambiato (blob), senza cambiare i record.
+- Misurato: test Rust nuovi e del crate verdi, ChatPolicyCheck verde, typecheck Swift dell'app verde. Non provato dal vivo (niente inferenza).
+- Prossimo: nella grande prova, controllare che Open WebUI mostri la checklist, il `<details>` del piano e il diff nel risultato del passaggio, e che il clic sulla card apra Annulla.
+
+## 2026-11-01 — Strumenti dei connettori dietro una ricerca (Claude, sessione laterale)
+
+- Ramo `ai/deferred-tools`. La chat riceve solo i nomi dei servizi collegati, più due strumenti: `cerca_strumenti` (restituisce gli schemi adatti, al massimo 5) e `usa_strumento`. Carte di conferma e sandbox sono invariate.
+- Pagina Connettori: una spunta per ogni strumento, lettura accesa e scrittura spenta di default. Uno strumento spento non si cerca e non si esegue, né in chat né nei lavori.
+- Misurato senza inferenza, con il tokenizer e il template di Qwen3.8-27B e il server GitHub 2.0.3 (46 strumenti): +14.727 token per turno prima, +447 dopo (−97%). Una ricerca costa 180–1.730 token, solo nel turno in cui serve.
+- Test: 36 test Rust dei connettori verdi; ConnectorsCheck Swift verde.
+- Prossimo: nella prova dal vivo, contare le chiamate corrette passando da `cerca_strumenti` a `usa_strumento`.
 
 ## 2026-11-01 — Ricerca nelle sessioni passate, senza modello (Claude, sessione laterale)
 

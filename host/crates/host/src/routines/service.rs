@@ -7,7 +7,7 @@
 //! usual checks and labels; the outcome comes from the host's own record of finished jobs.
 
 use super::schedule::{self, Schedule, Zone};
-use super::{store, Outcome, Routine, Runner, Scheduler};
+use super::{store, Monitor, Outcome, Routine, Runner, Scheduler, NOTES_LIMIT};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -53,12 +53,17 @@ struct Desk {
     flight: Option<Flight>,
 }
 
+/// Runs a monitor's command in a project folder: its output, or why it did not run.
+pub type Probe = std::sync::Arc<dyn Fn(&std::path::Path, &str) -> Result<String, String> + Send + Sync>;
+
 /// What the tick learns from the host: is a model job running, which jobs ended, which chats work.
 pub struct HostView {
     pub busy: bool,
     /// (seq, chat id, result word of `state::job_result`).
     pub finished: Vec<(u64, String, String)>,
     pub working_chats: Vec<String>,
+    /// How monitors run their command (the project's sandbox); None: monitors cannot run.
+    pub probe: Option<Probe>,
 }
 
 pub struct Service<Z> {
@@ -71,7 +76,14 @@ pub struct Service<Z> {
 /// line (the chat's title comes from it: live test final20, the "\n\n" before the routine's name
 /// put the title on two lines).
 pub fn run_text(routine: &Routine) -> String {
-    format!("{} {ROUTINE_MARK}{}» sul progetto {})", routine.request.trim_end(), routine.name, routine.project)
+    let mut before = String::new();
+    if !routine.notes.trim().is_empty() {
+        before.push_str(&format!("Note della routine, da tenere presenti: {}\n\n", routine.notes.trim()));
+    }
+    if let Some(monitor) = routine.monitor.as_ref().filter(|m| !m.output.trim().is_empty()) {
+        before.push_str(&format!("Il comando di controllo `{}` ha cambiato uscita. Uscita di adesso:\n```\n{}\n```\n\n", monitor.command, monitor.output.trim_end()));
+    }
+    format!("{before}{} {ROUTINE_MARK}{}» sul progetto {})", routine.request.trim_end(), routine.name, routine.project)
 }
 
 /// How a routine's text names its routine and project ([`run_text`]).
@@ -119,6 +131,8 @@ struct Gate<'a, 'b> {
     desk: &'a RefCell<&'b mut Desk>,
     /// (routine id, owner folder).
     owners: &'a [(String, String)],
+    root: &'a std::path::Path,
+    probe: Option<&'a Probe>,
 }
 
 impl Runner for Gate<'_, '_> {
@@ -146,6 +160,40 @@ impl Runner for Gate<'_, '_> {
             claimed: None,
         });
         Ok(token)
+    }
+    fn probe(&self, routine: &Routine, command: &str) -> Result<String, String> {
+        let probe = self.probe.ok_or("monitor_unavailable")?;
+        let owner = self.owners.iter().find(|(id, _)| *id == routine.id).map(|(_, owner)| owner.clone()).ok_or("routine_missing")?;
+        probe(&self.root.join(owner).join(&routine.project), command)
+    }
+}
+
+/// The monitor's command from a request body: `monitor_command` text, or null/"" for none.
+fn monitor_from(body: &Value) -> Result<Option<Option<String>>, (u16, &'static str)> {
+    match body.get("monitor_command") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(Value::String(text)) if text.trim().is_empty() => Ok(Some(None)),
+        Some(Value::String(text)) => plain(text, 500).filter(|t| !t.contains('\n')).map(|t| Some(Some(t))).ok_or((400, "invalid_monitor_command")),
+        Some(_) => Err((400, "invalid_monitor_command")),
+    }
+}
+
+fn notes_from(body: &Value) -> Result<Option<String>, (u16, &'static str)> {
+    match body.get("notes") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(String::new())),
+        Some(Value::String(text)) if text.trim().is_empty() => Ok(Some(String::new())),
+        Some(Value::String(text)) => plain(text, NOTES_LIMIT).map(Some).ok_or((400, "invalid_routine_notes")),
+        Some(_) => Err((400, "invalid_routine_notes")),
+    }
+}
+
+fn set_monitor(routine: &mut Routine, command: Option<String>) {
+    let same = routine.monitor.as_ref().map(|m| &m.command) == command.as_ref();
+    if !same {
+        // A new command starts from a new first reading.
+        routine.monitor = command.map(|command| Monitor { command, hash: None, output: String::new() });
     }
 }
 
@@ -237,12 +285,16 @@ impl<Z: Zone> Service<Z> {
             return Err((404, "project_missing"));
         }
         let schedule = Self::schedule_from(body)?;
+        let notes = notes_from(body)?.unwrap_or_default();
+        let monitor = monitor_from(body)?.flatten();
         let dir = self.project_dir(owner, project);
         let mut routines = store::load(&dir).map_err(|_| (500, "routines_damaged"))?;
         if routines.len() >= MAX_PER_PROJECT {
             return Err((400, "too_many_routines"));
         }
-        let routine = Routine::new(format!("routine-{}", random_hex(6)), name, request, project.into(), schedule, now, &self.zone);
+        let mut routine = Routine::new(format!("routine-{}", random_hex(6)), name, request, project.into(), schedule, now, &self.zone);
+        routine.notes = notes;
+        set_monitor(&mut routine, monitor);
         let value = routine.to_json();
         routines.push(routine);
         self.save(owner, project, &routines)?;
@@ -262,6 +314,12 @@ impl<Z: Zone> Service<Z> {
         if body.get("schedule").is_some() || body.get("schedule_text").is_some() {
             let schedule = Self::schedule_from(body)?;
             routine.reschedule(schedule, now, &self.zone);
+        }
+        if let Some(notes) = notes_from(body)? {
+            routine.notes = notes;
+        }
+        if let Some(monitor) = monitor_from(body)? {
+            set_monitor(routine, monitor);
         }
         if body.get("project_id").is_some_and(|p| p.as_str() != Some(project.as_str())) {
             return Err((400, "routine_project_fixed"));
@@ -352,6 +410,10 @@ impl<Z: Zone> Service<Z> {
         if let Ok(mut routines) = store::load(&dir) {
             if let Some(r) = routines.iter_mut().find(|r| r.id == routine) {
                 r.finish_with(session, outcome, detail, now);
+                // Only "Earendel was not open" is tried again, once (Hermes study, point 7).
+                if outcome == Outcome::NotStarted && detail == Some("app_not_open") {
+                    r.retry_if_app_not_open(now);
+                }
                 let _ = self.save(owner, project, &routines);
             }
         }
@@ -411,7 +473,7 @@ impl<Z: Zone> Service<Z> {
         }
         let before = all.clone();
         let cell = RefCell::new(&mut *desk);
-        let gate = Gate { host_busy: view.busy, desk: &cell, owners: &owners_of };
+        let gate = Gate { host_busy: view.busy, desk: &cell, owners: &owners_of, root: &self.root, probe: view.probe.as_ref() };
         let mut scheduler = Scheduler::new(gate, &self.zone);
         scheduler.tick(&mut all, now);
         drop(scheduler);

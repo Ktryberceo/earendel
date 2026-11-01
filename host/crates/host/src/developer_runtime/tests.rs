@@ -752,3 +752,85 @@ fn helpers_line_of_a_run() {
     let text = super::with_summary("Progetto verificato.\n\nSe vuoi una copia, usa Scarica.", &run["result"]["finish_summary"]);
     println!("DELIVERY>>>{}<<<", super::with_helpers(&text, run["request"].as_str().unwrap_or(""), &rows));
 }
+
+/// Hermes study 2026-11-01, point 1: the plan heads the message, and an older revision never
+/// replaces a newer one.
+#[test]
+fn the_plan_heads_the_live_message_and_only_a_newer_revision_replaces_it() {
+    let mut state = live::LiveState::new();
+    let plan = |revision: u64, doing: &str| json!({"revision": revision, "steps": [{"step": "leggi i dati", "status": "done"}, {"step": doing, "status": "doing"}, {"step": "prova *tutto* <b>", "status": "todo"}]});
+    state.take(&json!("plan"), &plan(2, "scrivi i test")).unwrap();
+    state.take(&json!("plan"), &plan(1, "vecchio passo")).unwrap();
+    state.take(&json!("step"), &json!("✓ scrive main.rs")).unwrap();
+    let text = state.render("Progetto: genero le modifiche.").unwrap();
+    assert!(text.starts_with("**Piano · 1 di 3 fatti**\n\n- ✓ leggi i dati\n- ▸ scrivi i test *(in corso)*\n- ○ prova \\*tutto\\* ‹b›"), "{text}");
+    assert!(!text.contains("vecchio passo") && state.plan_revision == 2);
+    state.take(&json!("plan"), &plan(3, "esegui sul file")).unwrap();
+    let answer = state.answer_blocks();
+    assert!(answer.starts_with("<details>\n<summary>Piano · 1 di 3 fatti</summary>\n\n- ✓ leggi i dati\n- ▸ esegui sul file"), "{answer}");
+    assert!(answer.find("</details>").unwrap() < answer.find("type=\"tool_calls\"").unwrap());
+}
+
+/// Point 2: a change's diff joins its own row, by call id, even after later rows.
+#[test]
+fn a_diff_joins_its_rows_name_and_output() {
+    let mut state = live::LiveState::new();
+    let row = |id: &str, name: &str| json!({"name": name, "arguments": {"path": "main.py"}, "output": "", "tool": "apply_edit", "ok": true, "seconds": 1.0, "call_id": id});
+    state.take(&json!("call"), &row("j:1.1", "✓ modifica main.py · 1 s")).unwrap();
+    state.take(&json!("call"), &row("j:2.1", "✓ modifica main.py · 1 s")).unwrap();
+    let diff = "--- a/main.py\n+++ b/main.py\n@@ -1 +1,2 @@\n-a\n+b\n+c\n";
+    state.take(&json!("diff"), &json!({"call_id": "j:1.1", "files": [{"path": "main.py", "op": "modified", "plus": 2, "minus": 1, "diff": diff}]})).unwrap();
+    assert_eq!(state.rows[0]["name"], json!("✓ modifica main.py (+2 −1) · 1 s"));
+    assert_eq!(state.rows[0]["output"], json!(diff));
+    assert_eq!(state.rows[1]["name"], json!("✓ modifica main.py · 1 s"), "the other row is untouched");
+    state.take(&json!("diff"), &json!({"call_id": "altro", "files": [{"diff": "x", "plus": 1, "minus": 0}]})).unwrap();
+    assert!(state.rows.iter().all(|r| r["output"] != json!("x")));
+    assert!(state.blocks().contains("(+2 −1) · 1 s"));
+}
+
+/// Point 3: each row carries when it began and ended; the summary counts by kind, in the present
+/// while Arc works and in the past, with the time taken, at the end.
+#[test]
+fn rows_carry_coherent_clocks_and_the_summary_counts_by_kind() {
+    let mut state = live::LiveState::new();
+    let call = |tool: &str, path: &str, ok: bool, seconds: f64| json!({"name": tool, "arguments": {"path": path}, "output": "", "tool": tool, "ok": ok, "seconds": seconds});
+    let before = crate::chat_agent::support::monotonic();
+    for (tool, path, ok, seconds) in [("read_file", "a.py", true, 0.5), ("read_file", "a.py", true, 0.2), ("read_file", "b.py", true, 0.1), ("run_command", "", true, 3.0), ("run_command", "", false, 2.0), ("apply_edit", "a.py", true, 0.3), ("update_plan", "", true, 0.0)] {
+        state.take(&json!("call"), &call(tool, path, ok, seconds)).unwrap();
+    }
+    state.take(&json!("step"), &json!("fase")).unwrap();
+    let after = crate::chat_agent::support::monotonic();
+    let mut last_end = before;
+    for row in &state.rows {
+        let (started, ended) = (row["started"].as_f64().unwrap(), row["ended"].as_f64().unwrap());
+        let seconds = row["seconds"].as_f64().unwrap_or(0.0);
+        assert!((ended - started - seconds).abs() < 1e-9, "{row}");
+        assert!(ended >= last_end && ended <= after, "rows end in order: {row}");
+        last_end = ended;
+    }
+    assert_eq!(state.summary_line(false), "Legge 2 file, modifica 1 file, esegue 2 comandi (1 fallito)");
+    let past = state.summary_line(true);
+    assert!(past.starts_with("Ha letto 2 file, ha modificato 1 file, ha eseguito 2 comandi (1 fallito) · "), "{past}");
+    assert!(past.ends_with(" 3 s") || past.ends_with(" 4 s"), "from the first start to the last end: {past}");
+    // The count outlives the rows the view drops.
+    for _ in 0..live::LIVE_ROWS {
+        state.take(&json!("call"), &call("run_check", "", true, 0.0)).unwrap();
+    }
+    assert!(state.dropped > 0 && state.summary_line(false).contains("esegue 2 comandi (1 fallito), fa 60 controlli"));
+    let text = state.render("").unwrap();
+    assert!(text.find("fa 60 controlli").unwrap() < text.find("type=\"tool_calls\"").unwrap());
+}
+
+/// Point 2: the card under the answer counts the job's files and links to Rivedi o annulla.
+#[test]
+fn the_card_counts_the_changed_files_and_opens_undo() {
+    let mut state = live::LiveState::new();
+    assert_eq!(state.answer_card(), "");
+    state.take(&json!("changes"), &json!({"job_id": "j", "files": [
+        {"path": "main.py", "op": "modified", "plus": 10, "minus": 2},
+        {"path": "test_`x`.py", "op": "added", "plus": 5, "minus": 0},
+        {"path": "a.bin", "op": "added", "plus": null, "minus": null},
+        {"path": "b.py", "op": "deleted", "plus": 0, "minus": 7},
+    ]})).unwrap();
+    assert_eq!(state.answer_card(), "**4 file cambiati** · +15 −9 · `main.py`, `test_'x'.py`, `a.bin`, e altri 1 · [Rivedi o annulla](/earendel/open-undo)");
+}
