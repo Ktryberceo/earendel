@@ -392,7 +392,8 @@ func applyEverywhere(_ settings: AppearanceSettings, syncReasoning: Bool) {
         window.contentView.map(redrawAll)
         window.contentView?.superview.map(redrawAll)
     }
-    NotificationCenter.default.post(name: AppearanceSettings.changed, object: nil, userInfo: ["syncReasoning": syncReasoning])
+    // The settings themselves: a preview (la presentazione) is applied without being saved.
+    NotificationCenter.default.post(name: AppearanceSettings.changed, object: nil, userInfo: ["syncReasoning": syncReasoning, "settings": settings])
 }
 
 /// Every view draws again, layer-backed ones through updateLayer.

@@ -14,7 +14,11 @@
   stands in when no model is loaded. Salta saves nothing.
 - The answers go to the settings and to the personal memory as confirmed entries; Impostazioni ›
   Generale › Rifai la presentazione edits the same entries. The projects folder is where Progetti
-  locali opens its import picker. Docs: docs/onboarding.md.
+  locali opens its import picker. Docs: docs/onboarding.md.- Fixes from the final25 live test: the chat under the presentation is hidden and every click, scroll
+  or key meant for it is dropped (a click had reached a chat suggestion that wrote a file); colour,
+  theme and layout show while they are chosen (the window applied only the saved look), and Salta puts
+  them back; the apps step keeps Sì and No, the answer marked, after Indietro and Modifica.
+
 ### Impostazioni complete
 - New sections: Notifiche (five kinds, each with its switch, and Prova notifica), Scorciatoie (every
   menu key remappable, with search, conflicts and Ripristina tutte), Chat (Arc's tone, time zone),
