@@ -1307,3 +1307,15 @@ contract's output (run in its own folder, read), and other text files the progra
 too. final13 also started in 302 s: Heavy loaded first, Light then unloaded it for room, and Heavy waited
 280 s because vm_stat's free + inactive (10 GB) left out an rsync's file cache that macOS's own
 `kern.memorystatus_level` (25 %, 17 GB) counts.
+
+## 2026-11-01 — The model does not choose to delegate; the host starts the helpers
+
+On final15 Arc never called `delegate`, even for a request with four separate programs, although
+`<teamwork>` and the parts note were in its prompt. Founder's decision: the orchestrator starts the
+sub-agents deterministically. After the brief, pieces that pass `parts_problem` and have a check the host
+can run (`part_check`: a test command, the Python tests folder, or a plain command) get one build call
+each in a first turn that is the host's, not the model's; the existing path (slot cap, part checks,
+merges, retries) does the rest, and Arc integrates from turn 2. The same work found a deadlock: the job
+state's lock was held across `board()` when `memory_limited` (temporaries in an `if let` scrutinee live
+for the whole block). Also: the engine saved Heavy's slot (2.9 GB, 1.2-1.9 s) after every answer; it now
+saves only before another chat takes the slot, before an unload, or after ten idle minutes, in 6 GiB.

@@ -5,13 +5,15 @@
 //! working at the same time, 2026-10-30): each request then takes a free slot ([`pick`], preferring
 //! the one that already holds its chat) and is sent with that `id_slot`. A chat is named by the start of its prompt
 //! ([`prefix_key`]: the tools, the system message, where Open WebUI puts attachments, and the first
-//! question), which every later turn of that chat repeats. After an answer the slot is saved
+//! question), which every later turn of that chat repeats. A slot holding a long chat is saved
 //! (llama-server `POST /slots/0?action=save`, which also writes the context checkpoints Qwen's
-//! hybrid layers need) as `<model>-<key>.bin` under `--slot-save-path`; before a request whose key
-//! is not what the slot holds (another chat, or nothing since the engine started) the saved file is
-//! restored. llama-server still compares the restored tokens with the new prompt, so a stale file
-//! costs time, never a wrong answer. Short prompts are not saved, and the folder is kept under a
-//! byte limit, oldest file first.
+//! hybrid layers need) as `<model>-<key>.bin` under `--slot-save-path` only when that is needed:
+//! before another chat takes the slot, before the model is unloaded, and once the chat has been
+//! idle for a while (2026-11-01: saving after every answer wrote 2.9 GB of Heavy's slot each time,
+//! 15 GB in the folder). Before a request whose key is not what the slot holds (another chat, or
+//! nothing since the engine started) the saved file is restored. llama-server still compares the
+//! restored tokens with the new prompt, so a stale file costs time, never a wrong answer. Short
+//! prompts are not saved, and the folder is kept under a byte limit, oldest file first.
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -68,6 +70,8 @@ struct State {
     holds: HashMap<String, HashMap<usize, String>>,
     busy: HashMap<String, Vec<usize>>,
     slots: HashMap<String, usize>,
+    /// Slots holding a long chat not saved since its last answer: (key, when it was answered).
+    unsaved: HashMap<String, HashMap<usize, (String, std::time::Instant)>>,
 }
 
 pub struct SlotCache {
@@ -75,13 +79,49 @@ pub struct SlotCache {
     max_bytes: u64,
     /// Prompts shorter than this are cheap to reread and are not saved.
     min_tokens: i64,
+    /// A chat idle this long is saved (so a restart finds it).
+    idle: Duration,
     state: Mutex<State>,
 }
 
 impl SlotCache {
     pub fn new(dir: PathBuf, max_bytes: u64, min_tokens: i64) -> SlotCache {
         let _ = std::fs::create_dir_all(&dir);
-        SlotCache { dir, max_bytes, min_tokens, state: Mutex::new(State::default()) }
+        SlotCache { dir, max_bytes, min_tokens, idle: Duration::from_secs(600), state: Mutex::new(State::default()) }
+    }
+
+    /// The same cache saving chats idle for `idle` instead of ten minutes.
+    pub fn with_idle(mut self, idle: Duration) -> SlotCache {
+        self.idle = idle;
+        self
+    }
+
+    /// Saves `slot` of `router_id` when it holds an unsaved chat; the log line, if any.
+    fn save_unsaved(&self, router_port: u16, router_id: &str, slot: usize) -> Option<String> {
+        let (key, _) = self.state().unsaved.get_mut(router_id)?.remove(&slot)?;
+        let name = Self::file_name(router_id, &key);
+        let outcome = slot_action(router_port, router_id, slot, "save", &name);
+        self.prune();
+        Some(format!("save {name} from slot {slot}: {}", outcome.unwrap_or_else(|e| e)))
+    }
+
+    /// Before `router_id` is unloaded: every slot holding an unsaved chat is saved.
+    pub fn save_all(&self, router_port: u16, router_id: &str) -> Vec<String> {
+        let slots: Vec<usize> = self.state().unsaved.get(router_id).map(|m| m.keys().copied().collect()).unwrap_or_default();
+        slots.into_iter().filter_map(|s| self.save_unsaved(router_port, router_id, s)).collect()
+    }
+
+    /// Chats idle for longer than the cache's idle time are saved, while their slot is free.
+    pub fn save_idle(&self, router_port: u16) -> Vec<String> {
+        let due: Vec<(String, usize)> = {
+            let st = self.state();
+            st.unsaved
+                .iter()
+                .flat_map(|(id, m)| m.iter().filter(|(_, (_, at))| at.elapsed() >= self.idle).map(move |(s, _)| (id.clone(), *s)))
+                .filter(|(id, s)| !st.busy.get(id).is_some_and(|b| b.contains(s)))
+                .collect()
+        };
+        due.into_iter().filter_map(|(id, s)| self.save_unsaved(router_port, &id, s)).collect()
     }
 
     pub fn dir(&self) -> &Path {
@@ -122,6 +162,8 @@ impl SlotCache {
         let Some(chosen) = chosen else { return Lease { slot: None, key: key.into(), note: None } };
         let mut note = None;
         if !chosen.holds_key {
+            // The chat the slot holds now is saved before this one replaces it.
+            note = self.save_unsaved(router_port, router_id, chosen.slot);
             let name = Self::file_name(router_id, key);
             if self.dir.join(&name).is_file() {
                 let outcome = slot_action(router_port, router_id, chosen.slot, "restore", &name);
@@ -129,29 +171,29 @@ impl SlotCache {
                     self.state().holds.entry(router_id.into()).or_default().insert(chosen.slot, key.into());
                     touch(&self.dir.join(&name));
                 }
-                note = Some(format!("restore {name} into slot {}: {}", chosen.slot, outcome.unwrap_or_else(|e| e)));
+                let line = format!("restore {name} into slot {}: {}", chosen.slot, outcome.unwrap_or_else(|e| e));
+                note = Some(note.map_or(line.clone(), |saved| format!("{saved}; {line}")));
             }
         }
         Lease { slot: Some(chosen.slot), key: key.into(), note }
     }
 
-    /// After an answer: the slot holds this chat and is free again; saved when the prompt was long.
-    pub fn release(&self, router_port: u16, router_id: &str, lease: &Lease, prompt_tokens: i64) -> Option<String> {
+    /// After an answer: the slot holds this chat and is free again. A long chat is marked unsaved:
+    /// it is written only when needed (see the module docs), never here.
+    pub fn release(&self, _router_port: u16, router_id: &str, lease: &Lease, prompt_tokens: i64) -> Option<String> {
         let slot = lease.slot?;
-        {
-            let mut st = self.state();
-            st.holds.entry(router_id.into()).or_default().insert(slot, lease.key.clone());
-            if let Some(busy) = st.busy.get_mut(router_id) {
-                busy.retain(|s| *s != slot);
-            }
+        let mut st = self.state();
+        st.holds.entry(router_id.into()).or_default().insert(slot, lease.key.clone());
+        if let Some(busy) = st.busy.get_mut(router_id) {
+            busy.retain(|s| *s != slot);
         }
-        if prompt_tokens < self.min_tokens {
-            return None;
+        let unsaved = st.unsaved.entry(router_id.into()).or_default();
+        if prompt_tokens >= self.min_tokens {
+            unsaved.insert(slot, (lease.key.clone(), std::time::Instant::now()));
+        } else {
+            unsaved.remove(&slot);
         }
-        let name = Self::file_name(router_id, &lease.key);
-        let outcome = slot_action(router_port, router_id, slot, "save", &name);
-        self.prune();
-        Some(format!("save {name} from slot {slot}: {}", outcome.unwrap_or_else(|e| e)))
+        None
     }
 
     /// A request that failed before an answer: its slot is free again, holding nothing known.
@@ -171,6 +213,7 @@ impl SlotCache {
         let mut st = self.state();
         st.holds.remove(router_id);
         st.busy.remove(router_id);
+        st.unsaved.remove(router_id);
     }
 
     /// Keeps the folder under `max_bytes`, removing the least recently used files first.

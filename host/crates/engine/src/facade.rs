@@ -162,6 +162,11 @@ impl Facade {
                 std::thread::sleep(interval);
                 reap(&reaper_inner);
                 rewarm(&reaper_inner);
+                if let Some(c) = &reaper_inner.cfg.slots {
+                    for line in c.save_idle(reaper_inner.cfg.router_port) {
+                        eprintln!("[earendel-engine] {line}");
+                    }
+                }
             }
         })?;
         if !inner.cfg.background.is_empty() && !inner.cfg.registry.is_empty() {
@@ -313,6 +318,10 @@ fn router_models(inner: &Inner) -> Result<Vec<(String, String)>, String> {
 
 fn unload(inner: &Inner, id: &str) {
     if let Some(c) = &inner.cfg.slots {
+        // Its chats are saved now, so a later question restores them.
+        for line in c.save_all(inner.cfg.router_port, id) {
+            eprintln!("[earendel-engine] {line}");
+        }
         c.forget(id);
     }
     let _ = router_post(inner, "/models/unload", &json!({"model": id}));

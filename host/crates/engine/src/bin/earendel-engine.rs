@@ -165,9 +165,10 @@ fn serve() -> i32 {
 
     // The API first: if the port is taken (Ollama is open), stop before starting llama-server.
     let mut cfg = FacadeConfig::new(c.clone(), store.clone(), router_port);
-    // A chat's cache saved after each answer: 16 GiB at most, prompts of 4096 tokens or more.
+    // A chat's cache saved when needed (another chat takes its slot, an unload, ten idle minutes):
+    // 6 GiB at most, prompts of 4096 tokens or more.
     let slot_dir = dir.join("slots");
-    cfg.slots = Some(Arc::new(SlotCache::new(slot_dir.clone(), 16 << 30, 4096)));
+    cfg.slots = Some(Arc::new(SlotCache::new(slot_dir.clone(), 6 << 30, 4096)));
     cfg.listen_port = env_port("EARENDEL_ENGINE_PORT", earendel_engine::OLLAMA_PORT);
     cfg.keep_alive_default = keep_default;
     // One budget for every model loaded at the same time (Light and Heavy kept side by side).

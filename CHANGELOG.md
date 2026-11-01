@@ -15,6 +15,11 @@
 - Cloud models: xAI (Grok) beside Anthropic and OpenAI, with the same gate (key in the macOS
   Keychain, daily budget, outgoing log, local fallback). Grok 4.7 and Grok 4.3 come priced; prompts
   of 200k tokens or more count at xAI's double rate.
+- The host starts the helpers itself: after the brief, each piece (one module with its tests, with a
+  check the host can run) gets its builder in the first turn, within the engine's slots, and Arc
+  integrates from the second turn. The journal records the plan as soon as the brief is ready.
+- The engine saves a chat's slot only when needed (another chat takes it, an unload, ten idle
+  minutes) instead of after every answer (2.9 GB of Heavy each time); the folder holds 6 GiB at most.
 - Helpers get real pieces: the brief asks for one module with its own tests per piece, and a brief
   split as all the code against all the tests is sent back once to be split by module.
 - The checker finds the expected text in the file a test command writes (`-o`, `--output`, or other

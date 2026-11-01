@@ -489,10 +489,11 @@ fn an_attached_image_reaches_the_vision_model_with_its_projector() {
     assert!(parts.iter().any(|p| p["image_url"]["url"] == format!("data:image/png;base64,{png}")), "{parts:?}");
 }
 
-/// A chat with a long document: its slot is saved after every answer, restored when the model
-/// served another chat in between, and restored again by a new engine (after a restart).
+/// A chat with a long document: its slot is saved only when needed (2026-11-01: after every answer
+/// it wrote 2.9 GB of Heavy each time): before another chat takes the slot, before an unload and
+/// after an idle while; restored when the model served another chat in between, and after a restart.
 #[test]
-fn a_chats_slot_is_saved_after_each_answer_and_restored_for_its_next_question() {
+fn a_chats_slot_is_saved_only_when_another_chat_takes_it_an_unload_or_an_idle_while() {
     use earendel_engine::slots::{prefix_key, SlotCache};
     let dir = scratch("slots");
     let with_slots = |cfg: &mut FacadeConfig| cfg.slots = Some(Arc::new(SlotCache::new(dir.clone(), 1 << 30, 0)));
@@ -520,19 +521,40 @@ fn a_chats_slot_is_saved_after_each_answer_and_restored_for_its_next_question() 
     let completion = ("/v1/chat/completions".to_string(), String::new());
 
     let w = world_with(vec!["qwen3.6-35b-coding"], with_slots);
-    // First question: nothing to restore, the slot is saved after the answer.
-    assert_eq!(chat(&w, "registro", &["Chi amministra?"]), vec![completion.clone(), save(&a)]);
-    assert!(dir.join(&a).is_file());
-    // Same chat: the slot already holds it, nothing is restored; saved again.
-    assert_eq!(chat(&w, "registro", &["Chi amministra?", "E il tetto?"]), vec![completion.clone(), save(&a)]);
-    // Another chat on the same model, then back: the first chat's slot comes back before its question.
-    assert_eq!(chat(&w, "contratto", &["Quanto dura?"]), vec![completion.clone(), save(&b)]);
-    assert_eq!(chat(&w, "registro", &["Chi amministra?", "E il tetto?", "Quanto costava?"]), vec![restore(&a), completion.clone(), save(&a)]);
+    // First question and the same chat again: nothing restored, nothing written.
+    assert_eq!(chat(&w, "registro", &["Chi amministra?"]), vec![completion.clone()]);
+    assert_eq!(chat(&w, "registro", &["Chi amministra?", "E il tetto?"]), vec![completion.clone()]);
+    assert!(!dir.join(&a).exists());
+    // Another chat takes the slot: the first is saved just before; back to it: the second is saved
+    // and the first restored before its question.
+    assert_eq!(chat(&w, "contratto", &["Quanto dura?"]), vec![save(&a), completion.clone()]);
+    assert_eq!(chat(&w, "registro", &["Chi amministra?", "E il tetto?", "Quanto costava?"]), vec![save(&b), restore(&a), completion.clone()]);
+    // An unload saves the chat the slot holds.
+    let before = w.seen.lock().unwrap().len();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": 0})));
+    let paths: Vec<String> = w.seen.lock().unwrap()[before..].iter().map(|(_, p, _)| p.clone()).collect();
+    assert_eq!(paths, vec![save(&a).0, "/models/unload".to_string()]);
     drop(w);
 
     // A new engine (restart): the saved slot is restored before the chat's next question.
     let w = world_with(vec!["qwen3.6-35b-coding"], with_slots);
-    assert_eq!(chat(&w, "registro", &["Chi amministra?", "E il tetto?"]), vec![restore(&a), completion, save(&a)]);
+    assert_eq!(chat(&w, "registro", &["Chi amministra?", "E il tetto?"]), vec![restore(&a), completion]);
+}
+
+/// A chat left idle is saved once by the reaper, so an engine restart finds it.
+#[test]
+fn an_idle_chat_is_saved_once() {
+    use earendel_engine::slots::SlotCache;
+    let dir = scratch("slots-idle");
+    let w = world_with(vec!["qwen3.6-35b-coding"], |cfg| {
+        cfg.slots = Some(Arc::new(SlotCache::new(dir.clone(), 1 << 30, 0).with_idle(Duration::from_millis(300))));
+    });
+    let messages = json!([{"role": "system", "content": "Arc.\n<context>registro</context>"}, {"role": "user", "content": "Chi amministra?"}]);
+    request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "messages": messages, "stream": false})));
+    let saves = || w.seen.lock().unwrap().iter().filter(|(_, p, _)| p.contains("action=save")).count();
+    assert_eq!(saves(), 0, "not right after the answer");
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(saves(), 1, "saved once after the idle time");
 }
 
 /// Light on disk; Heavy, vision and the embedding model still to download (downloads on, the
