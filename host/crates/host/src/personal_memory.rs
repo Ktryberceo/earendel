@@ -286,6 +286,22 @@ pub fn keep_explicit(path: &Path, message: &str, now: i64) -> Result<Option<Entr
     Ok(Some(entry))
 }
 
+/// The model's note when the message only proposed a memory: it waits for the person's confirmation
+/// on the Memoria page, so the answer must not say it is remembered (live test final15: "Ho
+/// ricordato" for a proposal).
+pub fn proposed_note(text: &str) -> String {
+    format!(
+        "<memoria>The person asked to remember: «{text}». It is saved as a proposal and is not remembered yet: it waits for their confirmation on the Memoria page (sidebar, Memoria). Say so in one short sentence in the person's language; never say it is remembered.</memoria>"
+    )
+}
+
+/// `body` with [`proposed_note`] as a system message before the last user message.
+pub fn add_proposed_note(body: &mut Value, text: &str) {
+    let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else { return };
+    let at = messages.iter().rposition(|m| m["role"] == "user").unwrap_or(messages.len());
+    messages.insert(at, json!({"role": "system", "content": proposed_note(text)}));
+}
+
 /// [`job_line`] of the saved profile for a job's model ("" when there is none or it may not go there).
 pub fn job_line_at(path: &Path, local: bool) -> String {
     match load(path) {
@@ -501,4 +517,17 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{not json");
         assert_eq!(job_line_at(&file, true), "");
     }
+
+    #[test]
+    fn a_proposed_memory_is_said_to_wait_for_confirmation() {
+        let mut body = json!({"messages": [{"role": "system", "content": "Arc."}, {"role": "user", "content": "Ricorda che uso il punto e virgola"}]});
+        add_proposed_note(&mut body, "uso il punto e virgola");
+        let m = body["messages"].as_array().unwrap();
+        assert_eq!(m.len(), 3);
+        assert_eq!(m[1]["role"], "system");
+        let note = m[1]["content"].as_str().unwrap();
+        assert!(note.contains("«uso il punto e virgola»") && note.contains("not remembered yet") && note.contains("Memoria page"), "{note}");
+        assert_eq!(m[2]["role"], "user", "the person's message stays last");
+    }
+
 }

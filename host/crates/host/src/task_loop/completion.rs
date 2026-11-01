@@ -353,8 +353,11 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         if crate::personal_memory::explicit_statement(&current).or_else(|| crate::personal_memory::proposed_statement(&current)).is_some() {
             if let Some(user) = login_user(host, headers).await? {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-                if let Err(error) = crate::personal_memory::keep_explicit(&crate::personal_memory::path_for_user(&user), &current, now) {
-                    eprintln!("[earendel-host] memoria: {error}");
+                match crate::personal_memory::keep_explicit(&crate::personal_memory::path_for_user(&user), &current, now) {
+                    // Only proposed: the answer must say it waits for confirmation.
+                    Ok(Some(entry)) if !entry.confirmed => crate::personal_memory::add_proposed_note(&mut body, &entry.text),
+                    Ok(_) => {}
+                    Err(error) => eprintln!("[earendel-host] memoria: {error}"),
                 }
             }
         }
