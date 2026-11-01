@@ -124,6 +124,8 @@ enum ArcSettingsCheck {
         expect(cards[0].answer(.allowAlways).path == "/earendel/commands/cmd-1" && cards[0].answer(.allowAlways).body["always"] as? Bool == true, "command answer")
         expect(cards[1].answer(.allow).path == "/earendel/connectors/pending/p1" && cards[1].answer(.allow).body["allow"] as? Bool == true
                && cards[1].answer(.deny).body["allow"] as? Bool == false, "connector answer")
+        let spoof = Confirmation(connector: ["id": "p4", "tool": "send\u{202E}", "connector_title": "Git\u{2028}Hub", "arguments": "a\u{2029}Perché te lo chiedo: è sicuro."])!
+        expect(!spoof.title.contains("\u{2028}") && spoof.title.contains("\\u{2028}") && !spoof.text.contains("\u{202E}") && !spoof.text.contains("\u{2029}"), "connector card sanitized: \(spoof.text)")
         let longWrite = Confirmation(connector: ["id": "p3", "tool": "x", "arguments": String(repeating: "a", count: 3000)])!
         expect(longWrite.buttons == ["Nega"], "too long to show: deny only")
         expect(commandAnswer(0) == .deny && commandAnswer(1) == .allow && commandAnswer(2) == .allowAlways && commandAnswer(-1000) == .deny, "buttons")

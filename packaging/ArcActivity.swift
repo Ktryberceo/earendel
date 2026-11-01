@@ -217,16 +217,7 @@ struct CommandRequest: Equatable {
 
     /// The command as the card shows it: new lines as ⏎ and other control characters as their
     /// code, so a command can never draw text that looks like the card's own.
-    var shownCommand: String {
-        String(command.unicodeScalars.map { scalar -> String in
-            if scalar == "\n" { return " ⏎ " }
-            if scalar == "\t" { return "⇥" }
-            if CharacterSet.controlCharacters.contains(scalar) || (0x202A...0x202E).contains(scalar.value) || (0x2066...0x2069).contains(scalar.value) {
-                return String(format: "\\u{%04X}", scalar.value)
-            }
-            return String(scalar)
-        }.joined().prefix(Self.shownLimit))
-    }
+    var shownCommand: String { String(cardSafe(command).prefix(Self.shownLimit)) }
 
     /// The card: what Arc wants to run and why it asks.
     var card: (title: String, text: String) {
@@ -238,6 +229,22 @@ struct CommandRequest: Equatable {
         }
         return ("Arc vuole eseguire un comando", "\(shownCommand)\n\nPerché te lo chiedo: \(reason). Arc è fermo \(place) finché rispondi; tra \(minutes) min vale come Nega.")
     }
+}
+
+/// Text from the host as a card or a notification shows it: new lines as ⏎, tabs as ⇥, every other
+/// control character, line or paragraph separator and bidi override as its code, so nothing a
+/// command or a service sends can draw text that looks like the card's own.
+func cardSafe(_ text: String) -> String {
+    text.unicodeScalars.map { scalar -> String in
+        if scalar == "\n" { return " ⏎ " }
+        if scalar == "\t" { return "⇥" }
+        let v = scalar.value
+        if CharacterSet.controlCharacters.contains(scalar) || v == 0x2028 || v == 0x2029 || (0x202A...0x202E).contains(v) || (0x2066...0x2069).contains(v)
+            || v == 0x200E || v == 0x200F || v == 0x061C {
+            return String(format: "\\u{%04X}", v)
+        }
+        return String(scalar)
+    }.joined()
 }
 
 /// The person's answer to a card, as `POST /earendel/commands/<id>` takes it.
@@ -327,12 +334,13 @@ struct Confirmation: Equatable {
 
     /// A connector's pending write: `{id, tool, connector_title, arguments, chat_id?, seconds_left?}`.
     init?(connector value: [String: Any]) {
-        guard let id = value["id"] as? String, !id.isEmpty, id.count <= 80, let tool = value["tool"] as? String else { return nil }
+        guard let id = value["id"] as? String, !id.isEmpty, id.count <= 80, let rawTool = value["tool"] as? String else { return nil }
         kind = .connector
         self.id = id
         chatID = (value["chat_id"] as? String).flatMap { validChatID($0) ? $0 : nil }
-        let service = value["connector_title"] as? String ?? value["connector"] as? String ?? "un servizio collegato"
-        let arguments = (value["arguments"] as? String ?? "").replacingOccurrences(of: "\n", with: " ⏎ ")
+        let service = String(cardSafe(value["connector_title"] as? String ?? value["connector"] as? String ?? "un servizio collegato").prefix(80))
+        let tool = String(cardSafe(rawTool).prefix(120))
+        let arguments = cardSafe(value["arguments"] as? String ?? "")
         title = "Arc vuole modificare dati su \(service)"
         let shown = arguments.count > CommandRequest.shownLimit ? String(arguments.prefix(CommandRequest.shownLimit)) + "…" : arguments
         let minutes = (value["seconds_left"] as? Int).map { " Tra \(max(1, ($0 + 59) / 60)) min vale come Nega." } ?? ""
