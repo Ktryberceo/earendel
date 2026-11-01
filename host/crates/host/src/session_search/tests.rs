@@ -267,7 +267,6 @@ fn query_words_become_safe_prefix_terms() {
 #[test]
 fn the_mcp_endpoint_lists_the_tool_and_answers_for_the_asker() {
     let dir = scratch("mcp");
-    std::env::set_var("EARENDEL_SESSION_INDEX", dir.0.join("index.sqlite3"));
     let chats = webui(&dir.0);
     put_chat(&chats, "c1", ANNA, "Ricetta del pane", 100, &["Come faccio il lievito madre?", "Farina e acqua, rinfrescato ogni giorno"]);
     put_chat(&chats, "c-now", ANNA, "Chat di adesso", 200, &["dove avevo scritto del lievito?"]);
@@ -295,7 +294,6 @@ fn the_mcp_endpoint_lists_the_tool_and_answers_for_the_asker() {
     let sidebar = sidebar(&s, ANNA, "lievito").unwrap();
     let ids: Vec<&str> = sidebar["results"].as_array().unwrap().iter().map(|r| r["chat_id"].as_str().unwrap()).collect();
     assert_eq!(ids.len(), 2, "the sidebar keeps the open chat: {sidebar}");
-    std::env::remove_var("EARENDEL_SESSION_INDEX");
 }
 
 #[test]

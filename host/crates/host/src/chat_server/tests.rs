@@ -32,6 +32,7 @@ fn config(temp: &Path, search: Search) -> Config {
         search,
         voice: Voice::default(),
         connectors: None,
+        sessions: None,
     }
 }
 
@@ -154,6 +155,14 @@ fn the_connectors_reach_the_chat_as_one_mcp_server_only_when_on() {
     let connection = crate::connectors::open_webui_connection(47321, "0123456789abcdef0123456789abcdef");
     let on = Config { connectors: Some(connection.clone()), ..config(&temp.0, Search::Off) }.child_env(&[]);
     assert_eq!(get(&on, "TOOL_SERVER_CONNECTIONS"), Some(connection.as_str()));
+    // The session search is one more server beside them, and stays when the connectors are off.
+    let sessions = crate::session_search::open_webui_connection(47321, "fedcba9876543210fedcba9876543210");
+    let both = Config { connectors: Some(connection.clone()), sessions: Some(sessions.clone()), ..config(&temp.0, Search::Off) }.child_env(&[]);
+    let listed: serde_json::Value = serde_json::from_str(get(&both, "TOOL_SERVER_CONNECTIONS").unwrap()).unwrap();
+    let ids: Vec<&str> = listed.as_array().unwrap().iter().map(|s| s["info"]["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, [crate::connectors::OPEN_WEBUI_ID, crate::session_search::OPEN_WEBUI_ID]);
+    let alone = Config { sessions: Some(sessions.clone()), ..config(&temp.0, Search::Off) }.child_env(&[]);
+    assert_eq!(get(&alone, "TOOL_SERVER_CONNECTIONS"), Some(serde_json::json!([sessions]).to_string().as_str()));
 }
 
 #[test]

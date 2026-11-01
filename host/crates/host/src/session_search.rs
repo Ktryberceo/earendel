@@ -45,7 +45,8 @@ pub const MAX_SESSIONS: usize = 5;
 const SNIPPET_CHARS: usize = 300;
 const MESSAGE_CHARS: usize = 2000;
 const SESSION_CHARS: usize = 12_000;
-/// The sidebar's matches.
+/// The sidebar's search route (`?q=`) and how many chats it gives.
+pub const SIDEBAR_PATH: &str = "/earendel/sessions/search";
 pub const SIDEBAR_SESSIONS: usize = 50;
 
 /// Where the sources are.
@@ -60,6 +61,10 @@ pub struct Sources {
 impl Sources {
     /// The app's: `EARENDEL_OPENWEBUI_DATA` (chat_server) and `EARENDEL_PROJECTS_DIR` (developer_sessions).
     pub fn from_env() -> Sources {
+        #[cfg(test)]
+        if let Some(sources) = TEST_SOURCES.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return sources;
+        }
         let support = support_dir();
         let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
         Sources {
@@ -68,6 +73,10 @@ impl Sources {
         }
     }
 }
+
+/// Tests' sources for the host's routes (never the founder's folders).
+#[cfg(test)]
+pub(crate) static TEST_SOURCES: Mutex<Option<Sources>> = Mutex::new(None);
 
 fn support_dir() -> PathBuf {
     PathBuf::from(earendel_sandbox::workspace::home()).join("Library/Application Support/Earendel")
@@ -777,6 +786,10 @@ pub fn shared() -> &'static Mutex<Option<Index>> {
 }
 
 fn index_path() -> PathBuf {
+    // Tests share one scratch index; each test asks as its own user.
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("earendel-session-index-{}.sqlite3", std::process::id()));
+    }
     std::env::var_os("EARENDEL_SESSION_INDEX").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| support_dir().join("session-index.sqlite3"))
 }
 
@@ -794,7 +807,8 @@ pub fn with_index<T>(sources: &Sources, user: &str, f: impl FnOnce(&Index) -> Re
 /// The key Open WebUI sends to [`MCP_PATH`] (`session-search-key`, 0600, made once).
 pub fn local_key() -> Option<&'static str> {
     static KEY: OnceLock<Option<String>> = OnceLock::new();
-    KEY.get_or_init(|| crate::web_search::key_in(&support_dir().join("session-search-key"))).as_deref()
+    let path = if cfg!(test) { std::env::temp_dir().join(format!("earendel-session-search-key-{}", std::process::id())) } else { support_dir().join("session-search-key") };
+    KEY.get_or_init(|| crate::web_search::key_in(&path)).as_deref()
 }
 
 /// The `TOOL_SERVER_CONNECTIONS` entry for the chat: [`MCP_PATH`] with the local key; Open WebUI

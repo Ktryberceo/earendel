@@ -54,6 +54,9 @@ pub struct Config {
     /// `TOOL_SERVER_CONNECTIONS`: the host's connectors endpoint (`connectors::open_webui_connection`),
     /// `None` when the connectors are off (`EARENDEL_CONNECTORS=off`) or their key could not be made.
     pub connectors: Option<String>,
+    /// The host's session search for the chat (`session_search::open_webui_connection`), one more
+    /// `TOOL_SERVER_CONNECTIONS` entry; `None` when its key could not be made.
+    pub sessions: Option<serde_json::Value>,
 }
 
 /// Which speech servers the app ships beside the chat: `Resources/voice/voice.json`, written by
@@ -145,6 +148,7 @@ impl Config {
                 .then(crate::connectors::local_key)
                 .flatten()
                 .map(|key| crate::connectors::open_webui_connection(crate::connectors::task_port(), key)),
+            sessions: crate::session_search::local_key().map(|key| crate::session_search::open_webui_connection(crate::connectors::task_port(), key)),
         };
         Some(config.check().map(|()| config))
     }
@@ -249,8 +253,12 @@ impl Config {
         set(crate::personal_memory::ENV, &crate::personal_memory::dir().display().to_string());
         // The connectors the person turns on in the app reach the chat through one MCP server on the
         // task module; it lists nothing until a service is connected (connectors.rs).
-        if let Some(connections) = &self.connectors {
-            set("TOOL_SERVER_CONNECTIONS", connections);
+        // The session search (session_search.rs) is one more server on the same list.
+        let mut servers: Vec<serde_json::Value> =
+            self.connectors.as_deref().and_then(|c| serde_json::from_str::<Vec<serde_json::Value>>(c).ok()).unwrap_or_default();
+        servers.extend(self.sessions.iter().cloned());
+        if !servers.is_empty() {
+            set("TOOL_SERVER_CONNECTIONS", &serde_json::Value::Array(servers).to_string());
         }
         // Open WebUI's default is 256 tool calls per answer (S4 row 43: a chat looped until stopped).
         set("CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS", "6");
