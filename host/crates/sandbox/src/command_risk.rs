@@ -52,7 +52,7 @@ pub fn classify_shell(script: &str) -> Risk {
     // Command substitutions anywhere, inside double quotes too, are commands of their own; a
     // script whose quotes or substitutions do not close cannot be read whole, so it is asked.
     let Some(inner) = substitutions(script) else {
-        return Risk::Risky("il comando non si legge per intero (virgolette o parentesi aperte)".into());
+        return Risk::Risky("il comando non si legge per intero (virgolette o parentesi aperte, o un testo << dentro)".into());
     };
     let parts = split_script(script);
     let mut risks: Vec<Risk> = parts.iter().map(|(words, truncates)| if *truncates { Risk::Risky("sovrascrive un file con >".into()) } else { simple(words) }).collect();
@@ -82,6 +82,8 @@ fn substitutions(script: &str) -> Option<Vec<String>> {
                 }
             }
             '"' => double = !double,
+            // A here-document: its lines are data or code for the program, never read here.
+            '<' if !double && chars.get(i + 1) == Some(&'<') => return None,
             '`' => {
                 let start = i + 1;
                 i += 1;
@@ -227,41 +229,25 @@ fn simple(words: &[String]) -> Risk {
     }
 }
 
-/// Whether the interpreter may run code that is not a file of the project: inline code, code from
-/// stdin, or an option this reader does not know (it may take a value, or load code itself). Only
-/// known options are passed over, up to the script (`app.py`) or the module (`-m pytest`).
+/// The modules `python3 -m` may run without asking.
+const SAFE_MODULES: [&str; 6] = ["pytest", "unittest", "doctest", "py_compile", "compileall", "mypy"];
+
+/// Whether the interpreter may run code that is not a file of the project. Safe only in the
+/// explicit forms `python3 file.py [args]`, `python3 -m module [args]` and `node file.js [args]`:
+/// any option before the script or the module (-c, -W, -X, -O, -r, --import, --input-type…), code
+/// from stdin (`-`, or no script at all) or a `data:` URL anywhere is asked.
 fn inline_code(program: &str, args: &[String]) -> bool {
-    // python's options without a value (combinable, -Bq), and the two with one (-W x, -X y).
-    const PYTHON_FLAGS: &str = "BbdEhiIOPqsSuvVx";
-    const PYTHON_VALUED: [&str; 2] = ["-W", "-X"];
-    // node's options that load nothing and take no value.
-    const NODE_FLAGS: [&str; 6] = ["--test", "--check", "--no-warnings", "--enable-source-maps", "--trace-warnings", "--watch"];
-    let mut k = 0;
-    while k < args.len() {
-        let a = args[k].as_str();
-        if program == "node" {
-            if !a.starts_with('-') {
-                return false;
-            }
-            if !NODE_FLAGS.contains(&a) {
-                return true;
-            }
-        } else {
-            if a == "-m" || (!a.starts_with('-')) {
-                return false;
-            }
-            if PYTHON_VALUED.contains(&a) {
-                k += 2;
-                continue;
-            }
-            let known = !a.starts_with("--") && a.len() > 1 && a[1..].chars().all(|c| PYTHON_FLAGS.contains(c));
-            if !known {
-                return true;
-            }
-        }
-        k += 1;
+    if args.iter().any(|a| a.trim_start().to_ascii_lowercase().starts_with("data:")) {
+        return true;
     }
-    false
+    match args.first().map(String::as_str) {
+        // No script: the code comes from stdin.
+        None => true,
+        // Only the test and check modules: others extract, write or run code (zipfile -e, json.tool
+        // with an output, timeit, pdb, code, runpy, http.server…).
+        Some("-m") if program != "node" => args.get(1).is_none_or(|m| !SAFE_MODULES.contains(&m.as_str())),
+        Some(first) => first.starts_with('-'),
+    }
 }
 
 fn base(word: &str) -> &str {
@@ -362,7 +348,23 @@ fn split_script(script: &str) -> Vec<(Vec<String>, bool)> {
                     redirect_target = true;
                 }
             }
-            '<' => end_word(&mut word, &mut words, &mut redirect_target, &mut truncates),
+            // < file: the file is the program's input, not one of its words.
+            '<' => {
+                end_word(&mut word, &mut words, &mut redirect_target, &mut truncates);
+                // <( … ): a command whose output is read, not read here.
+                if chars.get(i + 1) == Some(&'(') {
+                    parts.push((vec!["$(…)".to_string()], false));
+                }
+                let mut k = i + 1;
+                while k < chars.len() && chars[k] == ' ' {
+                    k += 1;
+                }
+                while k < chars.len() && !" ;&|\n<>".contains(chars[k]) {
+                    k += 1;
+                }
+                i = k;
+                continue;
+            }
             // &> file and &>> file (zsh): both streams to a file.
             '&' if chars.get(i + 1) == Some(&'>') => {
                 end_word(&mut word, &mut words, &mut redirect_target, &mut truncates);
@@ -520,10 +522,24 @@ mod tests {
     fn inline_code_is_always_asked() {
         for script in ["python3 -c 'print(1)'", "python -Bc 'x'", "python3 -", "node -e '1'", "node -pe '1'", "node --eval x", "node -p 1", "node --print 1",
                        "python3 -W ignore -c 'x'", "python3 -X dev -c 'x'", "python3 -Wignore -c x", "node -r ./hook.js app.js", "node --require x app.js",
-                       "node --import x app.js", "node --input-type=module -e x", "python3 --unknown x.py"] {
+                       "node --import x app.js", "node --input-type=module -e x", "python3 --unknown x.py",
+                       "python3 -B -u app.py", "python3 -W ignore app.py", "python3 -O app.py", "node --test", "node --import data:text/javascript,x app.js",
+                       "node app.js data:text/javascript,x", "python3 -m", "python3 -m -c x", "node --experimental-loader x app.js", "python3", "node"] {
             assert!(risky(script), "{script}: {:?}", classify_shell(script));
         }
-        for script in ["python3 app.py", "python3 -m pytest -q", "node test.js", "python3 -B -u app.py", "python3 -W ignore app.py", "node --test", "python3 app.py -c config"] {
+        for script in ["python3 app.py", "python3 -m pytest -q", "node test.js", "python3 app.py -c config", "node test.js -e x", "python3 -m unittest -v"] {
+            assert_eq!(classify_shell(script), Risk::Safe, "{script}");
+        }
+    }
+
+    #[test]
+    fn code_from_a_redirection_or_a_heredoc_and_unknown_modules_are_asked() {
+        for script in ["python3 < evil.py", "python3 <<EOF\nimport os\nos.remove('x')\nEOF", "node <<'JS'\nrequire('fs').rmSync('x')\nJS", "cat x | python3",
+                       "python3 -m zipfile -e a.zip .", "python3 -m json.tool in.json out.json", "python3 -m http.server", "python3 -m pip install x",
+                       "python3 -i app.py", "cat <<EOF > notes.txt\nhi\nEOF", "diff <(rm -rf x) a", "cat <(ls)"] {
+            assert!(risky(script), "{script}: {:?}", classify_shell(script));
+        }
+        for script in ["python3 -m pytest -q", "python3 -m unittest discover", "python3 -m py_compile a.py", "wc -l < data.txt", "python3 app.py < input.txt"] {
             assert_eq!(classify_shell(script), Risk::Safe, "{script}");
         }
     }
