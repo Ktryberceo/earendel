@@ -265,6 +265,26 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     }
 
     /// The session's project folder, or nil while it has none. New shells start there.
+    /// The terminals at the window's bottom (true: in `deck`, layout Sviluppo) or under the files.
+    /// The same terminals move: their tabs, shells and Comandi di Arc stay as they were.
+    func moveTerminals(toBottom bottom: Bool, deck: TerminalDeck) {
+        if bottom {
+            guard terminals.superview !== deck else { return }
+            split.removeArrangedSubview(terminals)
+            deck.hold(terminals)
+        } else {
+            guard terminals.superview !== split else { return }
+            terminals.removeFromSuperview()
+            terminals.translatesAutoresizingMaskIntoConstraints = true
+            split.addArrangedSubview(terminals)
+            split.adjustSubviews()
+        }
+        terminalsBelow = bottom
+    }
+
+    /// True while the terminals are at the window's bottom.
+    private(set) var terminalsBelow = false
+
     func show(folder: URL?, name: String?) {
         let same = folder?.standardizedFileURL == self.folder?.standardizedFileURL && root != nil
         self.folder = folder

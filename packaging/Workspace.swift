@@ -41,6 +41,19 @@ struct WorkspacePrefs {
         get { defaults.bool(forKey: Self.webSidebarKey) }
         nonmutating set { defaults.set(newValue, forKey: Self.webSidebarKey) }
     }
+    static let terminalBottomKey = "EarendelTerminalBottom"
+    static let terminalShownKey = "EarendelTerminalShown"
+    /// The terminals at the window's bottom, across its whole width (layout Sviluppo, like a
+    /// terminal deck), instead of under the files in the project panel.
+    var terminalBottom: Bool {
+        get { defaults.bool(forKey: Self.terminalBottomKey) }
+        nonmutating set { defaults.set(newValue, forKey: Self.terminalBottomKey) }
+    }
+    /// Whether the bottom terminal is open (⌃`); it opens with its layout.
+    var terminalShown: Bool {
+        get { defaults.object(forKey: Self.terminalShownKey) as? Bool ?? true }
+        nonmutating set { defaults.set(newValue, forKey: Self.terminalShownKey) }
+    }
 }
 
 /// One row of `GET /earendel/sessions`.
@@ -334,6 +347,33 @@ struct PaneWidths {
     /// A drag of the panel's edge to `proposed`, the same way.
     static func dragPanel(to proposed: Double, sidebar: Double, window: Double) -> Double {
         clamp(min(proposed, window - sidebar - chatMin), panelRange)
+    }
+
+    // The bottom terminal's height, saved like the widths.
+    static let terminalKey = "EarendelTerminalHeight"
+    static let terminalRange: ClosedRange<Double> = 120...640
+    static let terminalDefault: Double = 220
+    /// The columns keep at least this much height above the bottom terminal: the sidebar's places,
+    /// search and footer need 408 pt (measured by WindowLimitsCheck), the chat its composer.
+    static let chatMinHeight: Double = 420
+
+    var terminal: Double {
+        get { Self.clamp(defaults.object(forKey: Self.terminalKey) as? Double ?? Self.terminalDefault, Self.terminalRange) }
+        nonmutating set { defaults.set(Self.clamp(newValue, Self.terminalRange), forKey: Self.terminalKey) }
+    }
+
+    /// The bottom terminal's shown height in a content area `room` high (between the title bar and
+    /// the status bar): the saved height, less when the chat would get shorter than its minimum, 0
+    /// when not even the terminal's minimum fits.
+    static func fitTerminal(_ height: Double, room: Double) -> Double {
+        let most = room - chatMinHeight
+        guard most >= terminalRange.lowerBound else { return 0 }
+        return min(clamp(height, terminalRange), most)
+    }
+
+    /// A drag of the terminal's top edge to `proposed` height, within the same limits.
+    static func dragTerminal(to proposed: Double, room: Double) -> Double {
+        clamp(min(proposed, room - chatMinHeight), terminalRange)
     }
 }
 

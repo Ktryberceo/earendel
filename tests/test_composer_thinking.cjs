@@ -43,11 +43,12 @@ group.appendChild(model);
 group.appendChild(send);
 container.querySelector = (selector) => (selector === 'div.self-end' ? group : null);
 const head = element('head');
+const body = element('body');
 const location = {href: 'http://127.0.0.1:47321/', origin: 'http://127.0.0.1:47321', pathname: '/'};
 const context = {
   location,
   localStorage: {getItem: (k) => (k in storage ? storage[k] : null), setItem: (k, v) => { storage[k] = String(v); }},
-  document: {readyState: 'complete', head, createElement: element,
+  document: {readyState: 'complete', head, body, createElement: element,
     getElementById: (id) => (id === 'message-input-container' ? container : head.children.find((c) => c.id === id) || null),
     addEventListener(name, callback) { documentListeners[name] = callback; }},
   setInterval(callback) { timers.push(callback); },
@@ -63,12 +64,17 @@ const click = (node) => node.listeners.click({preventDefault() {}, stopPropagati
 const root = group.children[1];
 assert.equal(root.id, 'earendel-thinking', 'right after the model selector');
 assert.equal(group.children[2], send);
-const [trigger, menu] = root.children;
-assert.match(trigger.textContent, /^Alto/, 'default: on, Alto (the chat ceiling measured on Heavy)');
+const trigger = root.children[0];
+// The menu is a layer of its own on <body>, never inside the composer (final26: transparent, under
+// Open WebUI's suggestions).
+const menu = body.children.find((c) => c.id === 'earendel-thinking-menu');
+assert.ok(menu && root.children.length === 1, 'the menu lives on <body>');
+assert.match(trigger.textContent, /^Profondo/, 'default: on, Profondo (alto: the chat ceiling measured on Heavy)');
 assert.equal(menu.getAttribute('hidden'), '');
 const toggle = menu.children.find((c) => c.attributes.role === 'menuitemcheckbox');
 const levels = menu.children.filter((c) => c.attributes.role === 'menuitemradio');
-assert.deepEqual(levels.map((row) => row.children[0].textContent), ['Minimo', 'Basso', 'Medio', 'Alto']);
+assert.deepEqual(levels.map((row) => row.children[0].textContent), ['Rapido', 'Equilibrato', 'Accurato', 'Profondo'], 'names in words');
+assert.ok(levels.every((row) => /token/.test(row.children[0].children[0].textContent)), 'the tokens as the detail');
 assert.equal(toggle.attributes['aria-checked'], 'true');
 
 const chat = 'http://127.0.0.1:47321/api/chat/completions';
@@ -82,7 +88,7 @@ const chat = 'http://127.0.0.1:47321/api/chat/completions';
   assert.equal(menu.getAttribute('hidden'), null);
   click(levels[1]);
   assert.equal(menu.getAttribute('hidden'), '', 'picking a level closes the menu');
-  assert.match(trigger.textContent, /^Basso/);
+  assert.match(trigger.textContent, /^Equilibrato/);
   assert.equal(levels[1].attributes['aria-checked'], 'true');
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
   assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'basso');
@@ -102,7 +108,7 @@ const chat = 'http://127.0.0.1:47321/api/chat/completions';
   storage['earendel-thinking:chat-b'] = JSON.stringify({on: true, level: 'medio'});
   location.pathname = '/c/chat-b';
   timers.forEach((tick) => tick());
-  assert.match(trigger.textContent, /^Medio/);
+  assert.match(trigger.textContent, /^Accurato/);
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
   assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'medio');
   location.pathname = '/c/chat-a';
@@ -157,5 +163,17 @@ const chat = 'http://127.0.0.1:47321/api/chat/completions';
   context.innerHeight = 300;
   documentListeners['window:resize']();
   assert.deepEqual([menu.style.top, menu.style.maxHeight, menu.style.overflowY], ['8px', '284px', 'auto'], 'a shorter window: it scrolls');
+  // Opaque and above everything: the stylesheet gives the layer its own solid surface, the top z-index.
+  const css = head.children.find((c) => c.id === 'earendel-thinking-style').textContent;
+  assert.match(css, /#earendel-thinking-menu\{position:fixed;z-index:2147483000;[^}]*background-color:var\(--surface\)/);
+  assert.match(css, /--surface:#ffffff/);
+  assert.match(css, /html\.dark #earendel-thinking-menu\{[^}]*--surface:#1c1c1e/);
+  // Above the whole composer: the field you write in stays clear.
+  container.getBoundingClientRect = () => ({left: 300, right: 1270, top: 200, bottom: 290});
+  context.innerHeight = 800;
+  trigger.getBoundingClientRect = () => ({left: 1180, right: 1270, top: 260, bottom: 284});
+  menu.scrollHeight = 150;
+  documentListeners['window:resize']();
+  assert.equal(menu.style.top, (200 - 8 - 150) + 'px', 'it ends 8 px above the composer, not over its field');
   console.log('ok');
 })().catch((error) => { console.error(error); process.exit(1); });

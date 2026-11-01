@@ -42,6 +42,7 @@ enum AppShortcuts {
         AppShortcut("advancedView", "Vista avanzata", "Vista", kVK_ANSI_2),
         AppShortcut("toggleSessions", "Mostra o nascondi le sessioni", "Vista", kVK_ANSI_S, [.command, .control]),
         AppShortcut("toggleRightColumn", "Mostra o nascondi il pannello", "Vista", kVK_ANSI_B, [.command, .option]),
+        AppShortcut("toggleTerminal", "Mostra o nascondi il terminale", "Vista", kVK_ANSI_Grave, [.control]),
         // Aspetto's interface scale; ⌘+ stays beside the chosen key for Ingrandisci.
         AppShortcut("zoomIn", "Ingrandisci", "Vista", kVK_ANSI_Equal),
         AppShortcut("zoomOut", "Rimpicciolisci", "Vista", kVK_ANSI_Minus),

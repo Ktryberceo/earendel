@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-01 — final26, interfaccia: 14, 15, 16, 18–22 (Claude, sessione laterale, ai/final26-ui)
+
+- Sviluppo: terminale in basso a tutta larghezza (altezza trascinabile e salvata, ⌃`, schede e Comandi di Arc); pannello a 280 pt di default.
+- Schede del terminale ricostruite (niente sovrapposizioni); font Nerd incluso (JetBrains Mono, OFL) + scelta con anteprima.
+- Prodotto con nomi umani degli strumenti; menu Ragionamento opaco, sopra tutto, sopra il composer, nomi in parole; menu «+» ripulito.
+- 15 verificato nel codice (le Impostazioni applicano subito; la presentazione solo a Salva: punto 3, altra sessione).
+- Check: WindowLimitsCheck (terminale in basso, layout), ProjectPanelCheck (schede, font), WorkspaceCheck, 3 test Node nuovi o estesi.
+
 ## 2026-11-01 — La presentazione: il primo incontro con Arc (Claude, sessione laterale, ai/onboarding)
 - Vista nativa sopra la chat, in forma di conversazione: nome e come ti chiama Arc, colore (i pallini di Aspetto, applicati subito), tema, lingua, di cosa ti occupi, cartella dei progetti, voce (solo con il pacchetto voce). Continua a ogni passo, Salta sempre visibile, riepilogo modificabile.
 - Domande fisse scritte dall'app; il modello saluta con una riga solo se Light è già caricato, altrimenti resta la riga fissa.

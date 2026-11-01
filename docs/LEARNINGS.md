@@ -801,6 +801,16 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-01 — A floating menu inside Open WebUI's composer must be its own layer on <body>.** The
+  Ragionamento menu lived inside the composer: it took the composer's transparency and stacking and
+  drew under Open WebUI's suggestions (final25). On <body>, `position: fixed`, its own opaque surface
+  and the top z-index, it is above everything; `fixed` inside a transformed ancestor would not even be
+  relative to the window. Place it from the composer's box, not the button's, so it never covers the
+  field you write in.
+- **2026-11-01 — Heights yield to the window like widths.** The bottom terminal's height is `.column`
+  (495); the tall pages over the chat (Routine needs 677 pt) give way at the bottom too, and the columns
+  above the terminal keep 420 pt because the sidebar's places, search and footer need 408.
+
 - **2026-11-01 — Rich content in Open WebUI's chat: standard Markdown from the host, drawing in
   loader.js.** For the diff cards the host writes plain ```diff blocks (Open WebUI 0.11.4 wraps a code
   block and its code in `language-<lang>` and a Copy bar) and loader.js puts a card before each, hiding

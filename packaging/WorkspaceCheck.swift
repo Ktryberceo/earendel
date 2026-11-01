@@ -69,6 +69,7 @@ enum WorkspaceCheck {
         tabChecks()
         widthChecks()
         frameChecks()
+        terminalChecks()
         let monitor = SessionRow(["chat_id": "m", "title": "Monitor routine\n\nControlla ogni ora\tlo stato\r\n" + String(repeating: "del server ", count: 400)])!
         expect(!monitor.title.contains("\n") && !monitor.title.contains("\t") && !monitor.title.contains("  ") && monitor.title.count <= 301
                && monitor.title.hasPrefix("Monitor routine Controlla ogni ora lo stato del server") && monitor.title.hasSuffix("…"),
@@ -209,5 +210,23 @@ enum WorkspaceCheck {
         fitted = fitWindowFrame(CGRect(x: 0, y: 0, width: 400, height: 300), visible: screen, minimum: minimum)
         expect(fitted.width == 760 && fitted.height == 650, "never below the minimum: \(fitted)")
         expect(fitWindowFrame(inside, visible: nil, minimum: minimum) == inside, "no screen known: unchanged")
+    }
+
+    /// The bottom terminal (layout Sviluppo): its height and its switches.
+    static func terminalChecks() {
+        let defaults = UserDefaults(suiteName: "earendel-terminal-check-\(UUID().uuidString)")!
+        let widths = PaneWidths(defaults: defaults)
+        expect(widths.terminal == 220, "default height")
+        widths.terminal = 2_000
+        expect(widths.terminal == 640, "never above its maximum")
+        expect(PaneWidths.fitTerminal(220, room: 800) == 220, "room for it")
+        expect(PaneWidths.fitTerminal(640, room: 700) == 280, "the columns keep 420: \(PaneWidths.fitTerminal(640, room: 700))")
+        expect(PaneWidths.fitTerminal(220, room: 500) == 0, "no room even for its minimum: closed")
+        expect(PaneWidths.dragTerminal(to: 50, room: 800) == 120 && PaneWidths.dragTerminal(to: 700, room: 800) == 380, "drag limits")
+        let prefs = WorkspacePrefs(defaults: defaults)
+        expect(!prefs.terminalBottom && prefs.terminalShown, "the terminal starts in the panel; shown when moved down")
+        prefs.terminalBottom = true
+        prefs.terminalShown = false
+        expect(WorkspacePrefs(defaults: defaults).terminalBottom && !WorkspacePrefs(defaults: defaults).terminalShown, "saved")
     }
 }

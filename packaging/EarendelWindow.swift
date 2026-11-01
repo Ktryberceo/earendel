@@ -135,6 +135,9 @@ private func installMenus() {
     view.addItem(withTitle: PanelToggleButton.title(shown: false), action: #selector(ChatWindow.toggleRightColumn(_:)), keyEquivalent: "b").keyEquivalentModifierMask = [.command, .option]
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("toggleRightColumn")
     view.items.last?.target = target
+    view.addItem(withTitle: "Mostra il terminale", action: #selector(ChatWindow.toggleTerminal(_:)), keyEquivalent: "`").keyEquivalentModifierMask = [.control]
+    view.items.last?.identifier = NSUserInterfaceItemIdentifier("toggleTerminal")
+    view.items.last?.target = target
     view.addItem(NSMenuItem.separator())
     let appearanceItem = NSMenuItem(title: "Aspetto", action: nil, keyEquivalent: "")
     let appearance = NSMenu()
@@ -1602,6 +1605,11 @@ extension ChatWindow: NSMenuItemValidation {
                                      animated: animated && !EarendelLook.reducesMotion)
         workspaceLayout?.toggle.isHidden = prefs.webSidebar
         workspaceLayout?.showPanel(prefs.rightColumnOpen)
+        // Layout Sviluppo: the terminals at the window's bottom, across its width.
+        if let layout = workspaceLayout {
+            rightColumn.moveTerminals(toBottom: prefs.terminalBottom, deck: layout.deck)
+            layout.showTerminal(prefs.terminalBottom && prefs.terminalShown)
+        }
         statusBar.update(status: statusBar.status, mode: mode, chat: shownChat, project: projectOfShownChat())
         webView?.evaluateJavaScript("try{localStorage.setItem('earendel-view-mode','\(mode.rawValue)')}catch(e){}")
     }
@@ -2028,6 +2036,14 @@ extension ChatWindow: NSMenuItemValidation {
         if prefs.rightColumnOpen { pushProjectFiles() }
     }
 
+    /// ⌃`: the bottom terminal opens and closes; when the terminals live in the panel, the panel.
+    @objc func toggleTerminal(_ sender: Any?) {
+        guard prefs.terminalBottom else { return toggleRightColumn(sender) }
+        prefs.terminalShown.toggle()
+        applyLayout()
+        if prefs.terminalShown { pushProjectFiles() }
+    }
+
     @objc func toggleSessions(_ sender: Any?) {
         let hidden = UserDefaults.standard.bool(forKey: "EarendelSessionsHidden")
         UserDefaults.standard.set(!hidden, forKey: "EarendelSessionsHidden")
@@ -2102,6 +2118,10 @@ extension ChatWindow: NSMenuItemValidation {
             menuItem.state = prefs.mode == .advanced ? .on : .off
         case #selector(toggleRightColumn(_:)):
             menuItem.title = PanelToggleButton.title(shown: prefs.rightColumnOpen)
+            return webView != nil
+        case #selector(toggleTerminal(_:)):
+            let open = prefs.terminalBottom ? prefs.terminalShown : prefs.rightColumnOpen
+            menuItem.title = open ? "Nascondi il terminale" : "Mostra il terminale"
             return webView != nil
         case #selector(closeTab(_:)), #selector(nextTab(_:)), #selector(previousTab(_:)):
             return webView != nil

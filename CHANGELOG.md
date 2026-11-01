@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### final26: layout Sviluppo, terminal, composer menus
+- Layout Sviluppo puts the terminals at the window's bottom, across its whole width, under sessions,
+  chat and files: the height drags and is remembered, ⌃` opens and closes it (Vista › Mostra il
+  terminale, in Scorciatoie too), its tabs are the shells and Comandi di Arc. The other layouts keep
+  the terminals under the files in the panel.
+- The project panel opens narrower (280 pt, at least 240); saved widths stay as they were.
+- The terminal's tabs, "+" and Stop never draw over one another; each tab is as wide as its title.
+- The terminal shows the symbols of zsh themes: JetBrains Mono Nerd Font comes with the app (OFL 1.1),
+  any Nerd Font installed on the Mac can be chosen in Impostazioni › Spazio di lavoro › Terminale ›
+  Carattere del terminale (with a preview of the prompt), and a glyph a font lacks comes from the Nerd
+  Font.
+- In the Prodotto view tools are named in words ("Ha usato: Ricerca sul web").
+- The Ragionamento menu is an opaque layer above everything, opens above the composer, closes with Esc
+  or a click outside, and names its levels in words (Rapido, Equilibrato, Accurato, Profondo) with
+  the tokens as the detail.
+- The composer's "+" menu keeps only what works in the app, named for what it does: Allega un file dal
+  Mac, Allega una pagina web (indirizzo), Allega un'altra chat.
+
 ### La presentazione
 - A first meeting with Arc after the installation, as a conversation over the chat: name and how Arc
   calls you, accent (Aspetto's dots, applied at once), theme, Arc's language, what you do and want from
