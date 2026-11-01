@@ -53,6 +53,121 @@ enum WorkspaceCheck {
         prefs.mode = .advanced
         expect(WorkspacePrefs(defaults: defaults).mode == .advanced, "mode is saved")
         expect(webSidebarCSS(nativeSidebar: true) == "#sidebar{display:none!important}" && webSidebarCSS(nativeSidebar: false).isEmpty, "sidebar css")
+        filterChecks(rows: rows, now: now, calendar: calendar)
+        tabChecks()
+        widthChecks()
         print("PASS: workspace logic")
+    }
+
+    /// The filter menu: grouping, order, state, archived, collapse, read.
+    static func filterChecks(rows base: [SessionRow], now: Date, calendar: Calendar) {
+        let t = now.timeIntervalSince1970
+        func row(_ id: String, _ title: String, _ age: Double, project: String? = nil, state: String = "idle", pinned: Bool = false) -> SessionRow {
+            SessionRow(["chat_id": id, "title": title, "updated_at": t - age, "pinned": pinned, "project": project as Any, "state": state])!
+        }
+        let rows = [row("a", "Zeta", 60, project: "orto", state: "working"), row("b", "Alfa", 120, project: "spese", state: "unread"),
+                    row("c", "Beta", 3 * 86_400, project: "orto", state: "failed"), row("d", "Gamma", 30, state: "done"),
+                    row("p", "Fissa", 10, project: "orto", state: "needs_input", pinned: true)]
+        var options = SessionFilter()
+        expect(!options.isCustom, "the defaults are not a custom filter")
+        options.grouping = .project
+        var sections = sessionSections(rows, now: now, calendar: calendar, options: options)
+        // Projects by their latest activity: d (30 s, no project) is newest but loose sessions go last.
+        expect(sections.map(\.title) == ["FISSATE", "ORTO", "SPESE", "SENZA PROGETTO"], "by project: \(sections.map(\.title))")
+        expect(sections[1].rows.map(\.chatID) == ["a", "c"] && sections[0].rows.map(\.chatID) == ["p"], "pinned stay apart, newest first")
+        options.order = .title
+        sections = sessionSections(rows, now: now, calendar: calendar, options: options)
+        expect(sections[1].rows.map(\.title) == ["Beta", "Zeta"], "by title inside a project: \(sections[1].rows.map(\.title))")
+        options.grouping = .date
+        sections = sessionSections(rows, now: now, calendar: calendar, options: options)
+        expect(sections.map(\.title) == ["FISSATE", "OGGI", "ULTIMI 7 GIORNI"] && sections[1].rows.map(\.title) == ["Alfa", "Gamma", "Zeta"],
+               "by date, titles A–Z inside a day: \(sections.map(\.title)) \(sections[1].rows.map(\.title))")
+        for (state, expected) in [(SessionStateFilter.working, ["a"]), (.unread, ["b"]), (.attention, ["p", "c"]), (.quiet, ["d"]), (.all, ["p", "d", "a", "b", "c"])] {
+            var only = SessionFilter()
+            only.state = state
+            let ids = sessionSections(rows, now: now, calendar: calendar, options: only).flatMap(\.rows).map(\.chatID)
+            expect(ids == expected, "state \(state): \(ids)")
+        }
+        options = SessionFilter()
+        options.showArchived = true
+        let archived = [row("x", "Vecchio orto", 9 * 86_400), row("y", "Altro", 8 * 86_400)]
+        sections = sessionSections(rows, now: now, calendar: calendar, filter: "orto", options: options, archived: archived)
+        expect(sections.last?.title == "ARCHIVIATE" && sections.last?.rows.map(\.chatID) == ["x"], "archived last, searched too")
+        expect(!sessionSections(rows, now: now, calendar: calendar, archived: archived).contains { $0.title == "ARCHIVIATE" }, "archived hidden by default")
+        expect(unreadSessions(rows) == ["b"], "mark all read touches the unread ones")
+        let defaults = UserDefaults(suiteName: "earendel-filter-check-\(UUID().uuidString)")!
+        var saved = SessionFilter()
+        saved.grouping = .project
+        saved.state = .attention
+        saved.showArchived = true
+        saved.collapsed = ["OGGI"]
+        saved.save(defaults)
+        let loaded = SessionFilter.load(defaults)
+        expect(loaded.grouping == .project && loaded.state == .attention && loaded.showArchived && loaded.order == .recent && loaded.collapsed.isEmpty && loaded.isCustom,
+               "the filter is saved, collapsing is not")
+        _ = base
+    }
+
+    /// The tabs above the chat.
+    static func tabChecks() {
+        var tabs = SessionTabs()
+        expect(tabs.chats == [nil] && tabs.activeChat == nil, "one new-session tab at start")
+        tabs.follow("a")
+        expect(tabs.chats == ["a"] && tabs.active == 0, "the first message's chat fills the new tab")
+        tabs.follow("b")
+        expect(tabs.chats == ["a", "b"] && tabs.activeChat == "b", "another chat opens a tab after the shown one")
+        tabs.select(0)
+        tabs.follow("c")
+        expect(tabs.chats == ["a", "c", "b"] && tabs.activeChat == "c", "inserted after the shown tab")
+        tabs.follow("b")
+        expect(tabs.chats.count == 3 && tabs.activeChat == "b", "an open chat comes forward, no duplicate")
+        tabs.openNew()
+        expect(tabs.chats == ["a", "c", "b", nil] && tabs.active == 3, "+ opens a new session")
+        tabs.select(0)
+        tabs.openNew()
+        expect(tabs.chats.count == 4 && tabs.active == 3, "+ reuses the new session's tab")
+        tabs.follow(nil)
+        expect(tabs.chats.count == 4 && tabs.active == 3, "the page at / stays on that tab")
+        tabs.cycle(1)
+        expect(tabs.active == 0, "next wraps")
+        tabs.cycle(-1)
+        expect(tabs.active == 3, "previous wraps")
+        expect(!tabs.close(1) && tabs.chats == ["a", "b", nil] && tabs.active == 2, "closing a tab on the left keeps the shown one")
+        expect(tabs.close(2) && tabs.activeChat == "b", "closing the shown last tab shows its left neighbour")
+        tabs.select(0)
+        expect(tabs.close(0) && tabs.activeChat == "b", "closing the shown first tab shows the next")
+        expect(tabs.close(0) && tabs.chats == [nil] && tabs.active == 0, "closing the last tab leaves a new session")
+        expect(!tabs.close(5), "an index out of range does nothing")
+        for index in 0..<(SessionTabs.limit + 3) { tabs.follow("c\(index)") }
+        expect(tabs.chats.count == SessionTabs.limit && tabs.activeChat == "c\(SessionTabs.limit + 2)" && !tabs.chats.contains("c0"),
+               "beyond the limit the oldest tab closes: \(tabs.chats)")
+    }
+
+    /// The draggable column widths.
+    static func widthChecks() {
+        let defaults = UserDefaults(suiteName: "earendel-widths-check-\(UUID().uuidString)")!
+        let widths = PaneWidths(defaults: defaults)
+        expect(widths.sidebar == 260 && widths.panel == 340, "defaults")
+        widths.sidebar = 333
+        widths.panel = 1_000
+        expect(PaneWidths(defaults: defaults).sidebar == 333 && PaneWidths(defaults: defaults).panel == 760, "saved, within range")
+        widths.sidebar = 10
+        expect(widths.sidebar == 200, "the sidebar keeps its minimum")
+        widths.sidebar = .nan
+        expect(widths.sidebar == 200, "a broken value reads as the minimum")
+        var fit = PaneWidths.fit(sidebar: 300, panel: 400, window: 1400)
+        expect(fit == (300, 400), "room for all: \(fit)")
+        fit = PaneWidths.fit(sidebar: 300, panel: 400, window: 1000)
+        expect(fit == (300, 320), "the panel gives way first: \(fit)")
+        fit = PaneWidths.fit(sidebar: 300, panel: 400, window: 800)
+        expect(fit == (200, 260), "then the sidebar, neither below its minimum: \(fit)")
+        fit = PaneWidths.fit(sidebar: nil, panel: 400, window: 700)
+        expect(fit == (0, 320), "a closed sidebar takes nothing: \(fit)")
+        fit = PaneWidths.fit(sidebar: 260, panel: nil, window: 600)
+        expect(fit == (220, 0), "a closed panel takes nothing: \(fit)")
+        expect(PaneWidths.dragSidebar(to: 900, panel: 340, window: 1200) == 420, "drag stops at the maximum")
+        expect(PaneWidths.dragSidebar(to: 400, panel: 500, window: 1200) == 320, "drag stops where the chat would get too narrow")
+        expect(PaneWidths.dragPanel(to: 120, sidebar: 260, window: 1200) == 260, "the panel keeps its minimum")
+        expect(PaneWidths.dragPanel(to: 700, sidebar: 260, window: 1200) == 560, "the panel leaves the chat its minimum")
     }
 }
