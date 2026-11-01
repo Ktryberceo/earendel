@@ -569,39 +569,55 @@ final class QuickEntryPanel: NSObject, NSTextFieldDelegate {
 
 // MARK: - Setting
 
-/// The row of Impostazioni › Generale: on/off, the combination (click, then press it), and why a
-/// combination was refused.
+/// Anything with an on/off state: the checkbox here, Impostazioni's own switch there.
+protocol QuickEntryToggle: NSControl {
+    var state: NSControl.StateValue { get set }
+}
+
+extension NSButton: QuickEntryToggle {}
+
+/// The setting of Impostazioni › Generale: on/off, the combination (click, then press it), and why a
+/// combination was refused. Impostazioni passes its own switch and buttons and shows the parts in two
+/// rows of its own (`stacked: false`, the message through `onMessage`); stacked, it lays them out
+/// itself.
 final class QuickEntryShortcutControl: NSStackView {
-    let enabled = NSButton(checkboxWithTitle: "Apri Quick Entry da qualunque app con", target: nil, action: nil)
-    let record = NSButton(title: "", target: nil, action: nil)
-    let reset = NSButton(title: "Ripristina", target: nil, action: nil)
+    let enabled: any QuickEntryToggle
+    let record: NSButton
+    let reset: NSButton
     let message = NSTextField(wrappingLabelWithString: "")
+    /// The message, for a page that shows it in its own place.
+    var onMessage: ((String) -> Void)?
     let center: QuickEntryHotKeyCenter
     private var monitor: Any?
     private(set) var recording = false
 
-    init(center: QuickEntryHotKeyCenter = .shared) {
+    init(center: QuickEntryHotKeyCenter = .shared, toggle: (any QuickEntryToggle)? = nil,
+         button: (String) -> NSButton = { NSButton(title: $0, target: nil, action: nil) }, stacked: Bool = true) {
         self.center = center
+        enabled = toggle ?? NSButton(checkboxWithTitle: "Apri Quick Entry da qualunque app con", target: nil, action: nil)
+        record = button("")
+        reset = button("Ripristina")
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
         spacing = 6
         enabled.target = self
         enabled.action = #selector(toggled(_:))
-        record.bezelStyle = .rounded
+        if toggle == nil { record.bezelStyle = .rounded; reset.bezelStyle = .rounded }
         record.target = self
         record.action = #selector(startRecording(_:))
         record.setAccessibilityLabel("Scorciatoia di Quick Entry")
-        reset.bezelStyle = .rounded
         reset.target = self
         reset.action = #selector(resetPressed(_:))
         message.font = .systemFont(ofSize: 12)
         message.textColor = .secondaryLabelColor
         message.preferredMaxLayoutWidth = 420
-        let row = NSStackView(views: [enabled, record, reset])
-        row.spacing = 8
-        addArrangedSubview(row)
-        addArrangedSubview(message)
+        if stacked {
+            let row = NSStackView(views: [enabled, record, reset])
+            row.spacing = 8
+            addArrangedSubview(row)
+            addArrangedSubview(message)
+        }
         refresh()
     }
 
@@ -613,6 +629,7 @@ final class QuickEntryShortcutControl: NSStackView {
         record.isEnabled = center.enabled
         reset.isEnabled = center.enabled && center.shortcut != .standard
         message.stringValue = problem ?? center.problem ?? "Un pannello sopra ogni app: scrivi, scegli la sessione, Invio."
+        onMessage?(message.stringValue)
     }
 
     @objc func toggled(_ sender: Any?) {

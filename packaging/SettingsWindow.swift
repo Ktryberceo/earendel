@@ -15,15 +15,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     // Generale
     let personPreview = AvatarView(.person, side: 40)
     let arcPreview = AvatarView(.arc, side: 40)
-    let personKind = NSSegmentedControl(labels: PersonAvatar.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
-    let arcKind = NSSegmentedControl(labels: ArcAvatar.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
+    let personKind = SettingsControl.pills(PersonAvatar.allCases.map(\.title))
+    let arcKind = SettingsControl.pills(ArcAvatar.allCases.map(\.title))
     let nameField = SettingsControl.field("Il tuo nome")
     let initialsField = SettingsControl.field("Iniziali", short: true)
     let chooseImage = SettingsControl.button("Scegli…")
     let removeImage = SettingsControl.button("Rimuovi", role: .danger)
     let language = SettingsControl.popup(["Italiano", "English"], nil, nil)
     /// Impostazioni › Notifiche holds it now (SettingsArcPages.swift).
-    var notify: NSSwitch { arc.notify }
+    var notify: SettingsSwitch { arc.notify }
     let awake = SettingsControl.toggle(nil, nil)
     let redoOnboarding = SettingsControl.button("Rifai…")
     /// Aspetto › Finestra: the same three layouts as la presentazione (LayoutPresets.swift).
@@ -41,14 +41,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     let interfaceScale = SettingsControl.popup(AppearanceSettings.interfaceScales.map { "\($0) %" }, nil, nil)
     let chatText = SettingsControl.popup(AppearanceSettings.chatTextSizes.map { "\($0) %" }, nil, nil)
     private var appearanceObserver: NSObjectProtocol?
-    let lineSpacing = NSSegmentedControl(labels: LineSpacing.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
+    let lineSpacing = SettingsControl.pills(LineSpacing.allCases.map(\.title))
     let codeFont = SettingsControl.popup(CodeFont.allCases.map(\.title), nil, nil)
     let codeSize = SettingsControl.popup(AppearanceSettings.codeSizes.map { "\($0) pt" }, nil, nil)
-    let density = NSSegmentedControl(labels: Density.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
-    let chatWidth = NSSegmentedControl(labels: ChatWidth.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
+    let density = SettingsControl.pills(Density.allCases.map(\.title))
+    let chatWidth = SettingsControl.pills(ChatWidth.allCases.map(\.title))
     let reasoningOpen = SettingsControl.toggle(nil, nil)
-    let toolView = NSSegmentedControl(labels: ToolView.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
-    let diffView = NSSegmentedControl(labels: DiffView.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
+    let toolView = SettingsControl.pills(ToolView.allCases.map(\.title))
+    let diffView = SettingsControl.pills(DiffView.allCases.map(\.title))
     let reduceMotion = SettingsControl.toggle(nil, nil)
     private(set) var reduceMotionRow: SettingsRow!
     /// The Mac's Reduce motion; the check replaces it.
@@ -153,12 +153,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         cloud = CloudSettingsView(client: client)
         arc = ArcSettingsPages(defaults: defaults)
         let window = WindowChrome.window(NSRect(x: 0, y: 0, width: 900, height: 640),
-                                         style: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
+                                         style: [.titled, .closable, .miniaturizable, .fullSizeContentView])
         window.title = "Impostazioni"
         window.isReleasedWhenClosed = false
         window.backgroundColor = SettingsPalette.page
-        window.minSize = NSSize(width: 800, height: 540)
-        window.setFrameAutosaveName("EarendelSettings")
+        // A fixed size, as the settings of macOS (final26 #5): one page per subsection fits it.
+        window.contentMinSize = SettingsStyle.windowSize
+        window.contentMaxSize = SettingsStyle.windowSize
+        window.setContentSize(SettingsStyle.windowSize)
+        // Required: no page can stretch or squeeze the window through its constraints.
+        window.contentView.map { content in
+            NSLayoutConstraint.activate([content.widthAnchor.constraint(equalToConstant: SettingsStyle.windowSize.width),
+                                         content.heightAnchor.constraint(equalToConstant: SettingsStyle.windowSize.height)])
+        }
         super.init(window: window)
         window.delegate = self
         arc.window = window
@@ -181,6 +188,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         if window?.isVisible != true { window?.center() }
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
+        // The first key press searches (final26 #38).
+        focusSearch()
     }
 
     func select(_ section: SettingsSection, pane: Int? = nil) {
@@ -189,8 +198,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         sub = min(max(0, pane ?? (changed ? 0 : sub)), section.subsections.count - 1)
         defaults.set(section.rawValue, forKey: SettingsSection.lastKey)
         for (key, view) in panes { view.isHidden = key != section }
-        if section.paged {
+        if (pages[section]?.count ?? 0) > 1 {
             for (index, page) in (pages[section] ?? []).enumerated() { page.isHidden = index != sub }
+            (pages[section]?[sub] as? SettingsPageView)?.reveal((pages[section]?[sub] as? SettingsPageView)?.stack ?? NSView())
         } else if let page = pages[section]?.first as? SettingsPageView, page.groups.indices.contains(sub) {
             if sub == 0 { page.reveal(page.stack) } else { page.reveal(page.groups[sub]) }
         }
@@ -260,7 +270,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let footer = NSStackView(views: [exportSettings, importSettings, resetSettings, footerStatus])
         footer.orientation = .vertical
         footer.alignment = .leading
-        footer.spacing = 4
+        // Esporta and Importa apart (final26 #39): a full row each, 10 pt between, Ripristina after a gap.
+        footer.spacing = 10
+        footer.setCustomSpacing(18, after: importSettings)
         [sidebar, edge, detail].forEach { content.addSubview($0) }
         edge.translatesAutoresizingMaskIntoConstraints = false
         [search, navScroll, rule, footer].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; sidebar.addSubview($0) }
@@ -344,6 +356,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     /// The pane of a section under the breadcrumb: its pages stacked, one shown at a time.
     private func add(_ section: SettingsSection, _ views: [NSView]) {
+        var views = views
+        if views.count == 1, let page = views[0] as? SettingsPageView, let split = page.split(section.subsections, summary: section.summary) {
+            views = split
+        }
         let pane = NSView()
         pane.translatesAutoresizingMaskIntoConstraints = false
         pane.isHidden = true
@@ -388,6 +404,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         control.action = action
     }
 
+    /// Quick Entry in two rows of its own: on/off, then the combination and Ripristina, its message as
+    /// the second row's description (QuickEntryShortcutControl keeps the logic).
+    private(set) lazy var quickEntry = QuickEntryShortcutControl(toggle: SettingsControl.toggle(nil, nil),
+                                                                 button: { SettingsControl.button($0) }, stacked: false)
+    private(set) lazy var quickEntryRow: SettingsRow = {
+        let keys = NSStackView(views: [quickEntry.record, quickEntry.reset])
+        keys.spacing = 8
+        let row = SettingsRow("quickEntryShortcut", control: keys)
+        quickEntry.onMessage = { [weak row] text in row?.say(text) }
+        row.say(quickEntry.message.stringValue)
+        return row
+    }()
+
     private func generalPage() -> NSView {
         wire(language, #selector(languageChanged(_:)))
         wire(awake, #selector(workSettingChanged(_:)))
@@ -415,7 +444,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             ]),
             // ai/quick-entry's group, kept on ai/settings-design's page structure (its last subsection).
             SettingsGroup("Quick Entry", footnote: "Scrivi ad Arc da qualunque app, senza aprire la finestra.", [
-                SettingsRow("quickEntry", control: QuickEntryShortcutControl()),
+                SettingsRow("quickEntry", control: quickEntry.enabled), quickEntryRow,
             ]),
             SettingsGroup("Presentazione", footnote: "Le risposte vanno nelle impostazioni e nella memoria, dove puoi cambiarle.", [
                 SettingsRow("redoOnboarding", control: redoOnboarding),
@@ -661,7 +690,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         }
         select(item.section, pane: item.sub)
         // An embedded page (cloud, connectors, apps, memory) has no row of ours: it just opens.
-        guard let page = pages[item.section]?[item.section.paged ? item.sub : 0] as? SettingsPageView,
+        guard let page = pages[item.section]?[(pages[item.section]?.count ?? 0) > 1 ? item.sub : 0] as? SettingsPageView,
               let row = page.row(item.id) ?? page.documentView.flatMap({ find(item.id, in: $0) }) else { return }
         page.reveal(row)
         (row as? SettingsRow)?.flash()

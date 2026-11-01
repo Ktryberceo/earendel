@@ -135,7 +135,41 @@ enum SettingsCheck {
         expect(locale == "it-IT" && SettingsWindowController.chatLocale(defaults) == "it-IT", "Italiano")
         settings.notify.state = .off
         settings.workSettingChanged(nil)
-        expect(settings.notify is NSSwitch && settings.awake is NSSwitch && settings.onePlan is NSSwitch, "on/off is a switch")
+        expect(settings.notify is SettingsSwitch && settings.awake is SettingsSwitch && settings.onePlan is SettingsSwitch, "on/off is a switch")
+
+        // final26 #5–#8: fixed size; a page per subsection; only Impostazioni's own controls on its
+        // pages; every row's words stop at the same column.
+        expect(settings.window?.styleMask.contains(.resizable) == false && settings.window?.contentView?.frame.size == SettingsStyle.windowSize,
+               "a fixed size: \(String(describing: settings.window?.contentView?.frame.size))")
+        for section in SettingsSection.allCases {
+            for sub in section.subsections.indices {
+                settings.select(section, pane: sub)
+                settings.window?.layoutIfNeeded()
+                expect(settings.window?.contentView?.frame.size == SettingsStyle.windowSize, "\(section) \(sub) keeps the size: \(String(describing: settings.window?.contentView?.frame.size))")
+            }
+        }
+        for section in SettingsSection.allCases where section.subsections.count > 1 {
+            expect(settings.pages[section]?.count == section.subsections.count, "\(section): a page per subsection (\(settings.pages[section]?.count ?? 0))")
+        }
+        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        settings.window?.layoutIfNeeded()
+        for (section, list) in settings.pages {
+            for case let page as SettingsPageView in list {
+                for view in views(page) {
+                    let native = (view is NSSwitch) || (view is NSPopUpButton && !(view is SettingsPopUp))
+                        || (view is NSSegmentedControl && !(view is SettingsPills))
+                        || ((view as? NSButton).map { !($0 is SettingsButton) && !($0 is SettingsPopUp) && ($0.isBordered || $0.bezelStyle == .rounded) } ?? false)
+                        || (view is NSTextField && (view as! NSTextField).isEditable && !(view is SettingsField))
+                    expect(!native, "\(section): a native control on the page: \(type(of: view)) \((view as? NSButton)?.title ?? "")")
+                }
+                for case let row as SettingsRow in views(page) where row.control != nil && row.bounds.width > 0 {
+                    let words = row.titleLabel.convert(row.titleLabel.bounds, to: row)
+                    // A label's frame reaches 2 pt past its text on each side.
+                    expect(words.maxX - 2 <= row.bounds.width - SettingsStyle.rowInset.right - SettingsStyle.controlColumn - SettingsStyle.controlGap + 0.5,
+                           "\(section) \(row.titleLabel.stringValue): the words stop before the control column: \(words) in \(row.bounds)")
+                }
+            }
+        }
         expect(defaults.bool(forKey: ArcWorkSettings.notifyKey) == false && defaults.bool(forKey: ArcWorkSettings.awakeKey) && workChanged == 1, "notify off, awake on")
         settings.load()
         expect(settings.notify.state == .off, "notify off shown again")
@@ -193,7 +227,7 @@ enum SettingsCheck {
 
         if let folder = ProcessInfo.processInfo.environment["EARENDEL_SETTINGS_RENDER"] {
             let window = settings.window!
-            window.setContentSize(NSSize(width: 860, height: 620))
+            expect(window.contentView!.frame.size == SettingsStyle.windowSize, "render size \(window.contentView!.frame.size)")
             for (look, suffix) in [(NSAppearance(named: .aqua)!, "chiaro"), (NSAppearance(named: .darkAqua)!, "scuro")] {
                 window.appearance = look
                 for section in SettingsSection.allCases {
@@ -397,7 +431,6 @@ enum SettingsCheck {
     /// dangerous actions confirmed, export, import and reset.
     static func design(_ settings: SettingsWindowController, defaults: UserDefaults, temp: URL) {
         let window = settings.window!
-        window.setContentSize(NSSize(width: 900, height: 640))
         // Every row the index names is on its page (the embedded pages and the footer are elsewhere).
         let elsewhere: Set<String> = ["cloud", "connectors", "apps", "memory", "settingsExport", "settingsImport", "settingsReset", "localModels", "archived"]
         for item in settingsIndex where !elsewhere.contains(item.id) {
@@ -407,8 +440,8 @@ enum SettingsCheck {
         expect(Set(settingsIndex.map(\.id)).count == settingsIndex.count, "row ids are unique")
         for item in settingsIndex { expect(item.section.subsections.indices.contains(item.sub), "\(item.id): its subsection exists") }
         // The window never grows for its pages: squeezed at 501 (above windowSizeStayPut), no page
-        // needs more than the window's narrowest width leaves it.
-        let room = window.minSize.width - SettingsStyle.sidebarWidth - 1
+        // needs more than the fixed window leaves it.
+        let room = SettingsStyle.windowSize.width - SettingsStyle.sidebarWidth - 1
         for (section, views) in settings.pages {
             for (index, view) in views.enumerated() {
                 let parent = view.superview
@@ -420,7 +453,8 @@ enum SettingsCheck {
                 NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo: box.leadingAnchor), view.topAnchor.constraint(equalTo: box.topAnchor),
                                              view.bottomAnchor.constraint(equalTo: box.bottomAnchor), zero])
                 box.layoutSubtreeIfNeeded()
-                expect(view.frame.width <= room, "\(section) page \(index) fits the narrowest window: \(view.frame.width) > \(room)")
+                expect(view.frame.width <= room, "\(section) page \(index) fits the window: \(view.frame.width) > \(room)")
+                zero.isActive = false
                 view.removeFromSuperview()
                 if let parent {
                     parent.addSubview(view)
@@ -443,8 +477,12 @@ enum SettingsCheck {
                    "\(id): text at 16, control 16 from the right and centred: \(words) \(control) in \(row.bounds)")
             expect(row.titleLabel.font == SettingsStyle.rowTitle && row.detailLabel.font == SettingsStyle.rowDetail, "\(id): fonts")
         }
-        let groups = all(settings.pages[.general]![0]).compactMap { $0 as? SettingsGroup }
-        expect(groups.map(\.title) == SettingsSection.general.subsections, "Generale's groups are its subsections: \(groups.map(\.title))")
+        // Generale: a page per subsection, each titled with it and holding its group (header hidden).
+        let generalPages = settings.pages[.general]!.compactMap { $0 as? SettingsPageView }
+        let groups = generalPages.flatMap(\.groups)
+        expect(generalPages.map { ($0.stack.arrangedSubviews.first as? NSStackView)?.arrangedSubviews.first.flatMap { ($0 as? NSTextField)?.stringValue } ?? "" }
+               == SettingsSection.general.subsections, "Generale's pages are its subsections")
+        expect(groups.map(\.title) == SettingsSection.general.subsections && groups.allSatisfy { $0.header.isHidden }, "Generale's groups: \(groups.map(\.title))")
         expect(groups.allSatisfy { $0.card.layer?.cornerRadius == SettingsStyle.cornerRadius }, "cards are rounded")
         // Colours: AA in both appearances.
         for name in [NSAppearance.Name.aqua, .darkAqua] {

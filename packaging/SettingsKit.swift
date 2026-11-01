@@ -17,6 +17,10 @@ enum SettingsStyle {
     static let separatorInset: CGFloat = 16
     static let fieldWidth: CGFloat = 220
     static let shortFieldWidth: CGFloat = 72
+    /// Every row's control sits in this column at the right; the words wrap before it.
+    static let controlColumn: CGFloat = 240
+    /// Impostazioni's fixed content size.
+    static let windowSize = NSSize(width: 920, height: 640)
 
     static let pageTitle = NSFont.systemFont(ofSize: 22, weight: .semibold)
     static let pageSummary = NSFont.systemFont(ofSize: 13)
@@ -81,52 +85,363 @@ enum SettingsText {
 enum SettingsButtonRole { case normal, primary, danger }
 
 enum SettingsControl {
-    static func toggle(_ target: AnyObject?, _ action: Selector?) -> NSSwitch {
-        let control = NSSwitch()
-        control.controlSize = .small
+    static func toggle(_ target: AnyObject?, _ action: Selector?) -> SettingsSwitch {
+        let control = SettingsSwitch()
         control.target = target
         control.action = action
         return control
     }
 
-    static func popup(_ titles: [String], _ target: AnyObject?, _ action: Selector?) -> NSPopUpButton {
-        let control = NSPopUpButton(frame: .zero, pullsDown: false)
+    static func popup(_ titles: [String], _ target: AnyObject?, _ action: Selector?) -> SettingsPopUp {
+        let control = SettingsPopUp(frame: .zero, pullsDown: false)
         control.addItems(withTitles: titles)
         control.target = target
         control.action = action
         return control
     }
 
+    /// A choice among two to four short words, side by side.
+    static func pills(_ titles: [String], _ target: AnyObject? = nil, _ action: Selector? = nil) -> SettingsPills {
+        SettingsPills(labels: titles, trackingMode: .selectOne, target: target, action: action)
+    }
+
     static func field(_ placeholder: String, short: Bool = false) -> NSTextField {
-        let field = NSTextField(string: "")
+        let field = SettingsField(string: "")
         field.placeholderString = placeholder
         field.translatesAutoresizingMaskIntoConstraints = false
         field.widthAnchor.constraint(equalToConstant: short ? SettingsStyle.shortFieldWidth : SettingsStyle.fieldWidth).isActive = true
         return field
     }
 
-    /// A rounded button; primary in the accent, danger in red text.
+    /// A pill button; primary filled in the accent's fill, danger in red text.
     static func button(_ title: String, role: SettingsButtonRole = .normal, _ target: AnyObject? = nil, _ action: Selector? = nil) -> NSButton {
-        let button = NSButton(title: title, target: target, action: action)
+        let button = SettingsButton(title: title, target: target, action: action)
         style(button, role: role)
         return button
     }
 
     static func style(_ button: NSButton, role: SettingsButtonRole) {
-        button.bezelStyle = .rounded
-        button.controlSize = .regular
-        switch role {
-        case .normal: break
-        case .primary:
-            button.bezelColor = SettingsPalette.accent
-            button.keyEquivalent = ""
-        case .danger:
-            button.attributedTitle = NSAttributedString(string: button.title, attributes: [
-                .foregroundColor: SettingsPalette.danger, .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
-            ])
-            button.setAccessibilityHelp("Azione da confermare")
+        if let own = button as? SettingsButton {
+            own.role = role
+        } else {
+            // A button made elsewhere (the presentation) keeps the system bezel, in the accent.
+            button.bezelStyle = .rounded
+            button.controlSize = .regular
+            if role == .primary { button.bezelColor = SettingsPalette.accent; button.keyEquivalent = "" }
         }
+        if role == .danger { button.setAccessibilityHelp("Azione da confermare") }
         button.identifier = NSUserInterfaceItemIdentifier("role-\(role)")
+    }
+}
+
+// MARK: - Own controls
+
+/// The surfaces of Impostazioni's controls: a quiet fill with a hairline edge, the accent when on.
+enum SettingsControlPalette {
+    static let fill = NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.08) : NSColor(white: 0, alpha: 0.045) }
+    static let pressed = NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.14) : NSColor(white: 0, alpha: 0.09) }
+    static let edge = NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.12) : NSColor(white: 0, alpha: 0.12) }
+    static let off = NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.22) : NSColor(white: 0, alpha: 0.16) }
+    static let height: CGFloat = 28
+    static let font = NSFont.systemFont(ofSize: 13)
+
+    /// The focus ring every own control draws: 2 pt of the accent, outside the shape.
+    static func focus(_ view: NSView, _ path: NSBezierPath) {
+        guard view.window?.firstResponder === view, view.window?.isKeyWindow == true else { return }
+        SettingsPalette.accent.withAlphaComponent(0.55).setStroke()
+        path.lineWidth = 2
+        path.stroke()
+    }
+}
+
+/// On/off: a pill with a round knob, the accent when on.
+final class SettingsSwitch: NSControl {
+    var state: NSControl.StateValue = .off { didSet { needsDisplay = true; setAccessibilityValue(state == .on ? 1 : 0) } }
+    private var pressed = false { didSet { needsDisplay = true } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        setAccessibilityElement(true)
+        setAccessibilityRole(.checkBox)
+        setAccessibilitySubrole(.switch)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 38, height: 22) }
+    override var acceptsFirstResponder: Bool { isEnabled }
+    override var focusRingType: NSFocusRingType { get { .none } set {} }
+    override var isEnabled: Bool { didSet { needsDisplay = true } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let track = NSRect(x: 0, y: (bounds.height - 22) / 2, width: 38, height: 22).insetBy(dx: 1, dy: 1)
+        let path = NSBezierPath(roundedRect: track, xRadius: track.height / 2, yRadius: track.height / 2)
+        NSGraphicsContext.saveGraphicsState()
+        if !isEnabled { NSGraphicsContext.current?.cgContext.setAlpha(0.4) }
+        (state == .on ? EarendelPalette.fill : SettingsControlPalette.off).setFill()
+        path.fill()
+        let side = track.height - 4
+        let knob = NSRect(x: state == .on ? track.maxX - side - 2 : track.minX + 2, y: track.minY + 2, width: side, height: side)
+        (state == .on ? EarendelPalette.dynamic(light: AccentChoice.onFillLight, dark: AccentChoice.onFillDark) : NSColor.white).setFill()
+        NSBezierPath(ovalIn: pressed ? knob.insetBy(dx: -1, dy: 0) : knob).fill()
+        NSGraphicsContext.restoreGraphicsState()
+        SettingsControlPalette.focus(self, NSBezierPath(roundedRect: track.insetBy(dx: -2, dy: -2), xRadius: track.height / 2 + 2, yRadius: track.height / 2 + 2))
+    }
+
+    /// A click or Space: on becomes off and back, then the action.
+    func flip() {
+        guard isEnabled else { return }
+        state = state == .on ? .off : .on
+        sendAction(action, to: target)
+    }
+
+    override func mouseDown(with event: NSEvent) { if isEnabled { pressed = true } }
+    override func mouseUp(with event: NSEvent) {
+        guard pressed else { return }
+        pressed = false
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { flip() }
+    }
+    override func keyDown(with event: NSEvent) {
+        if event.charactersIgnoringModifiers == " " { flip() } else { super.keyDown(with: event) }
+    }
+    override func becomeFirstResponder() -> Bool { needsDisplay = true; return true }
+    override func resignFirstResponder() -> Bool { needsDisplay = true; return true }
+    override func accessibilityPerformPress() -> Bool { flip(); return true }
+}
+
+/// A menu of choices: a pill with the chosen title and a small chevron. The menu itself is the
+/// system's (the list that opens), the control is ours.
+final class SettingsPopUp: NSPopUpButton {
+    override init(frame: NSRect, pullsDown flag: Bool) {
+        super.init(frame: frame, pullsDown: flag)
+        isBordered = false
+        font = SettingsControlPalette.font
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: SettingsControlPalette.height).isActive = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var intrinsicContentSize: NSSize {
+        let widest = itemTitles.map { ($0 as NSString).size(withAttributes: [.font: SettingsControlPalette.font]).width }.max() ?? 60
+        return NSSize(width: min(SettingsStyle.controlColumn, max(96, ceil(widest) + 44)), height: SettingsControlPalette.height)
+    }
+
+    override func addItems(withTitles itemTitles: [String]) { super.addItems(withTitles: itemTitles); invalidateIntrinsicContentSize() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let shape = bounds.insetBy(dx: 1, dy: 1)
+        let path = NSBezierPath(roundedRect: shape, xRadius: 7, yRadius: 7)
+        NSGraphicsContext.saveGraphicsState()
+        if !isEnabled { NSGraphicsContext.current?.cgContext.setAlpha(0.45) }
+        (isHighlighted ? SettingsControlPalette.pressed : SettingsControlPalette.fill).setFill()
+        path.fill()
+        SettingsControlPalette.edge.setStroke()
+        path.lineWidth = 1
+        path.stroke()
+        let title = NSAttributedString(string: titleOfSelectedItem ?? "", attributes: [.font: SettingsControlPalette.font, .foregroundColor: SettingsPalette.text])
+        let size = title.size()
+        title.draw(with: NSRect(x: shape.minX + 10, y: shape.midY - size.height / 2, width: shape.width - 34, height: size.height),
+                   options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        if let chevron = NSImage(systemSymbolName: "chevron.up.chevron.down", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold)) {
+            let tinted = NSImage(size: chevron.size, flipped: false) { rect in
+                chevron.draw(in: rect)
+                SettingsPalette.quiet.set()
+                rect.fill(using: .sourceAtop)
+                return true
+            }
+            tinted.draw(in: NSRect(x: shape.maxX - 12 - chevron.size.width, y: shape.midY - chevron.size.height / 2, width: chevron.size.width, height: chevron.size.height))
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        SettingsControlPalette.focus(self, NSBezierPath(roundedRect: shape.insetBy(dx: -1, dy: -1), xRadius: 8, yRadius: 8))
+    }
+}
+
+/// Two to four short choices side by side: the chosen one is a raised pill with the accent's text.
+final class SettingsPills: NSSegmentedControl {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        segmentStyle = .rounded
+        font = SettingsControlPalette.font
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: SettingsControlPalette.height).isActive = true
+    }
+
+    convenience init(labels: [String], trackingMode: NSSegmentedControl.SwitchTracking, target: AnyObject?, action: Selector?) {
+        self.init(frame: .zero)
+        segmentCount = labels.count
+        self.trackingMode = trackingMode
+        self.target = target
+        self.action = action
+        let widest = labels.map { ($0 as NSString).size(withAttributes: [.font: SettingsControlPalette.font]).width }.max() ?? 40
+        let each = min((SettingsStyle.controlColumn - 4) / CGFloat(max(1, labels.count)), ceil(widest) + 22)
+        for (index, label) in labels.enumerated() {
+            setLabel(label, forSegment: index)
+            setWidth(each, forSegment: index)
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: (0..<segmentCount).reduce(4) { $0 + width(forSegment: $1) }, height: SettingsControlPalette.height)
+    }
+
+    /// The rectangle of one segment, as drawn.
+    func rect(forSegment index: Int) -> NSRect {
+        let inner = bounds.insetBy(dx: 2, dy: 2)
+        let each = inner.width / CGFloat(max(1, segmentCount))
+        return NSRect(x: inner.minX + CGFloat(index) * each, y: inner.minY, width: each, height: inner.height)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let shape = bounds.insetBy(dx: 1, dy: 1)
+        let path = NSBezierPath(roundedRect: shape, xRadius: 8, yRadius: 8)
+        NSGraphicsContext.saveGraphicsState()
+        if !isEnabled { NSGraphicsContext.current?.cgContext.setAlpha(0.45) }
+        SettingsControlPalette.fill.setFill()
+        path.fill()
+        SettingsControlPalette.edge.setStroke()
+        path.lineWidth = 1
+        path.stroke()
+        for index in 0..<segmentCount {
+            let cell = rect(forSegment: index)
+            let chosen = isSelected(forSegment: index)
+            if chosen {
+                SettingsPalette.card.setFill()
+                NSBezierPath(roundedRect: cell.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6).fill()
+                SettingsControlPalette.edge.setStroke()
+                NSBezierPath(roundedRect: cell.insetBy(dx: 1, dy: 1), xRadius: 6, yRadius: 6).stroke()
+            }
+            let title = NSAttributedString(string: label(forSegment: index) ?? "", attributes: [
+                .font: NSFont.systemFont(ofSize: 13, weight: chosen ? .semibold : .regular),
+                .foregroundColor: chosen ? SettingsPalette.accent : SettingsPalette.text,
+            ])
+            let size = title.size()
+            title.draw(with: NSRect(x: cell.midX - min(size.width, cell.width - 8) / 2, y: cell.midY - size.height / 2, width: min(size.width, cell.width - 8), height: size.height),
+                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        SettingsControlPalette.focus(self, NSBezierPath(roundedRect: shape.insetBy(dx: -1, dy: -1), xRadius: 9, yRadius: 9))
+    }
+
+    /// A click picks the segment under it, as drawn (the cell's own widths may differ by a point).
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        guard let index = (0..<segmentCount).first(where: { rect(forSegment: $0).insetBy(dx: 0, dy: -4).contains(point) }) else { return }
+        pick(index)
+    }
+
+    func pick(_ index: Int) {
+        guard index != selectedSegment else { return }
+        selectedSegment = index
+        needsDisplay = true
+        sendAction(action, to: target)
+    }
+}
+
+/// A pill button: normal (quiet fill, text colour), primary (the accent's fill), danger (red text).
+final class SettingsButton: NSButton {
+    var role: SettingsButtonRole = .normal { didSet { needsDisplay = true } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isBordered = false
+        font = SettingsControlPalette.font
+        setButtonType(.momentaryPushIn)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: SettingsControlPalette.height).isActive = true
+    }
+
+    convenience init(title: String, target: AnyObject?, action: Selector?) {
+        self.init(frame: .zero)
+        self.title = title
+        self.target = target
+        self.action = action
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var intrinsicContentSize: NSSize {
+        let width = (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width
+        return NSSize(width: ceil(width) + 28, height: SettingsControlPalette.height)
+    }
+
+    override var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let shape = bounds.insetBy(dx: 1, dy: 1)
+        let path = NSBezierPath(roundedRect: shape, xRadius: shape.height / 2, yRadius: shape.height / 2)
+        NSGraphicsContext.saveGraphicsState()
+        if !isEnabled { NSGraphicsContext.current?.cgContext.setAlpha(0.45) }
+        let pressed = isHighlighted
+        switch role {
+        case .primary:
+            EarendelPalette.fill.setFill()
+            path.fill()
+            if pressed { NSColor(white: 0, alpha: 0.15).setFill(); path.fill() }
+        case .normal, .danger:
+            (pressed ? SettingsControlPalette.pressed : SettingsControlPalette.fill).setFill()
+            path.fill()
+            SettingsControlPalette.edge.setStroke()
+            path.lineWidth = 1
+            path.stroke()
+        }
+        let color: NSColor = role == .primary ? EarendelPalette.dynamic(light: AccentChoice.onFillLight, dark: AccentChoice.onFillDark)
+            : role == .danger ? SettingsPalette.danger : SettingsPalette.text
+        let text = NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: color])
+        let size = text.size()
+        text.draw(at: NSPoint(x: shape.midX - size.width / 2, y: shape.midY - size.height / 2))
+        NSGraphicsContext.restoreGraphicsState()
+        SettingsControlPalette.focus(self, NSBezierPath(roundedRect: shape.insetBy(dx: -1, dy: -1), xRadius: shape.height / 2 + 1, yRadius: shape.height / 2 + 1))
+    }
+}
+
+/// A text field with its own rounded fill and padding; the accent's edge while typing.
+final class SettingsField: NSTextField {
+    final class Cell: NSTextFieldCell {
+        func inset(_ rect: NSRect) -> NSRect { rect.insetBy(dx: 8, dy: 5) }
+        override func drawingRect(forBounds rect: NSRect) -> NSRect { super.drawingRect(forBounds: inset(rect)) }
+        override func edit(withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, event: NSEvent?) {
+            super.edit(withFrame: inset(rect), in: view, editor: editor, delegate: delegate, event: event)
+        }
+        override func select(withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, start: Int, length: Int) {
+            super.select(withFrame: inset(rect), in: view, editor: editor, delegate: delegate, start: start, length: length)
+        }
+    }
+
+    override class var cellClass: AnyClass? { get { Cell.self } set {} }
+
+    convenience init(string: String) {
+        self.init(frame: .zero)
+        stringValue = string
+        isEditable = true
+        isSelectable = true
+        isBezeled = false
+        isBordered = false
+        drawsBackground = false
+        focusRingType = .none
+        font = SettingsControlPalette.font
+        textColor = SettingsPalette.text
+        usesSingleLineMode = true
+        cell?.isScrollable = true
+        cell?.wraps = false
+        heightAnchor.constraint(equalToConstant: SettingsControlPalette.height).isActive = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let shape = bounds.insetBy(dx: 1, dy: 1)
+        let path = NSBezierPath(roundedRect: shape, xRadius: 7, yRadius: 7)
+        SettingsControlPalette.fill.setFill()
+        path.fill()
+        let editing = currentEditor() != nil
+        (editing ? SettingsPalette.accent : SettingsControlPalette.edge).setStroke()
+        path.lineWidth = editing ? 1.5 : 1
+        path.stroke()
+        super.draw(dirtyRect)
     }
 }
 
@@ -223,16 +538,40 @@ final class SettingsRow: NSView {
                 control.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: SettingsStyle.rowInset.top),
                 control.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -SettingsStyle.rowInset.bottom),
                 words.trailingAnchor.constraint(lessThanOrEqualTo: control.leadingAnchor, constant: -SettingsStyle.controlGap),
+                // The fixed column: every row's words stop at the same place, whatever its control.
+                words.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor,
+                                                constant: -(SettingsStyle.rowInset.right + SettingsStyle.controlColumn + SettingsStyle.controlGap)),
+                wide(words.trailingAnchor.constraint(equalTo: trailingAnchor,
+                                                     constant: -(SettingsStyle.rowInset.right + SettingsStyle.controlColumn + SettingsStyle.controlGap))),
             ]
             control.setAccessibilityLabel(title)
         } else {
             constraints.append(words.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -SettingsStyle.rowInset.right))
+            constraints.append(wide(words.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SettingsStyle.rowInset.right)))
         }
+        // The words use their whole width, so they wrap at the column, not where a label shrank to.
+        constraints += [titleLabel.widthAnchor.constraint(equalTo: words.widthAnchor), detailLabel.widthAnchor.constraint(equalTo: words.widthAnchor)]
         NSLayoutConstraint.activate(constraints)
         setAccessibilityElement(false)
     }
 
     required init?(coder: NSCoder) { nil }
+
+    /// Wrapping labels keep the width they were first measured at; give them the words' real width.
+    override func layout() {
+        super.layout()
+        let width = titleLabel.superview?.frame.width ?? 0
+        for label in [titleLabel, detailLabel] where width > 0 && abs(label.preferredMaxLayoutWidth - width) > 0.5 {
+            label.preferredMaxLayoutWidth = width
+            needsLayout = true
+        }
+    }
+
+    /// Just below required: a control wider than the column narrows the words instead.
+    private func wide(_ constraint: NSLayoutConstraint) -> NSLayoutConstraint {
+        constraint.priority = NSLayoutConstraint.Priority(990)
+        return constraint
+    }
 
     /// A message after an action, in the description's place (errors in orange).
     func say(_ text: String, problem: Bool = false) {
@@ -305,6 +644,8 @@ final class SettingsGroup: NSStackView {
     let title: String
     let card = SettingsCard()
     let rows: [NSView]
+    private(set) var header: NSTextField!
+    private(set) var footnote: NSTextField?
 
     init(_ title: String, footnote: String? = nil, _ rows: [NSView]) {
         self.title = title
@@ -314,7 +655,7 @@ final class SettingsGroup: NSStackView {
         alignment = .leading
         spacing = 8
         translatesAutoresizingMaskIntoConstraints = false
-        let header = SettingsText.header(title)
+        header = SettingsText.header(title)
         let column = NSStackView()
         column.orientation = .vertical
         column.alignment = .leading
@@ -341,6 +682,7 @@ final class SettingsGroup: NSStackView {
         card.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         if let footnote {
             let note = SettingsText.label(footnote, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet, wraps: true)
+            self.footnote = note
             addArrangedSubview(note)
             note.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor).isActive = true
         }
@@ -359,7 +701,7 @@ private final class SettingsFlipped: NSView {
 /// A page: its title and summary, then groups, in a scroll view, at most 640 pt wide.
 final class SettingsPageView: NSScrollView {
     let stack = NSStackView()
-    private(set) var groups: [SettingsGroup] = []
+    fileprivate(set) var groups: [SettingsGroup] = []
 
     init(title: String, summary: String, groups: [SettingsGroup]) {
         super.init(frame: .zero)
@@ -402,6 +744,45 @@ final class SettingsPageView: NSScrollView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    /// One page per subsection (docs/ui-settings.md: no long pages). The page's blocks, in order: a
+    /// group, or a slot whose first view is a group or whose identifier names its subsection (a list
+    /// filled later). A block named for a subsection starts that subsection's page; another stays on
+    /// the page before it. The subsection's name becomes the page's title, so its group header hides.
+    /// Nil when a subsection has no block.
+    func split(_ subsections: [String], summary: String) -> [SettingsPageView]? {
+        func name(_ block: NSView) -> String? {
+            if let group = block as? SettingsGroup { return group.title }
+            if let first = (block as? NSStackView)?.arrangedSubviews.first as? SettingsGroup { return first.title }
+            return block.identifier?.rawValue
+        }
+        let blocks = Array(stack.arrangedSubviews.dropFirst())
+        guard subsections.count > 1, blocks.first.flatMap(name) == subsections.first else { return nil }
+        var buckets: [[NSView]] = []
+        for block in blocks {
+            if let title = name(block), subsections.contains(title), !buckets.contains(where: { name($0[0]) == title }) {
+                buckets.append([block])
+            } else if !buckets.isEmpty {
+                buckets[buckets.count - 1].append(block)
+            }
+        }
+        guard buckets.compactMap({ name($0[0]) }) == subsections else { return nil }
+        for block in blocks { stack.removeArrangedSubview(block); block.removeFromSuperview() }
+        return buckets.map { bucket in
+            let first = bucket[0] as? SettingsGroup
+            first?.header.isHidden = true
+            // The group's footnote, when it has one, says what this page is for: it moves under the title.
+            let line = first?.footnote?.stringValue ?? summary
+            first?.footnote?.isHidden = true
+            let page = SettingsPageView(title: name(bucket[0]) ?? "", summary: line, groups: [])
+            for block in bucket {
+                page.stack.addArrangedSubview(block)
+                block.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
+                if let group = block as? SettingsGroup { page.groups.append(group) }
+            }
+            return page
+        }
+    }
 
     /// Scrolls so `view` (a group or a row) is at the top.
     func reveal(_ view: NSView) {
@@ -786,3 +1167,6 @@ final class ThemeGallery: NSControl {
         }
     }
 }
+
+/// Quick Entry's on/off in Impostazioni is this switch (QuickEntry.swift).
+extension SettingsSwitch: QuickEntryToggle {}
