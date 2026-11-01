@@ -412,3 +412,38 @@ impl Drop for ChildServer {
         self.stop();
     }
 }
+
+/// The voice the app ships, from `<dir>/voice.json` (written by `scripts/bundle-voice.sh`):
+/// `{"idle_seconds", "stt": Side, "tts": Side}`, a missing side being off. A side is
+/// `{"name", "program", "args", "ready", "need_gb", "start_timeout_s"}`: `program` relative to
+/// `dir`, `{dir}` and `{port}` replaced in `args`. Each server's output goes to
+/// `<logs>/voice-<stt|tts>.log`. `None` when the file is missing or unreadable (logged).
+pub fn from_manifest(dir: &Path, work: PathBuf, logs: &Path) -> Option<VoiceConfig> {
+    let path = dir.join("voice.json");
+    let text = std::fs::read_to_string(&path).ok()?;
+    let v: Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("[earendel-engine] voice: {}: {e}", path.display());
+            return None;
+        }
+    };
+    let mut cfg = VoiceConfig::new(work);
+    if let Some(s) = v["idle_seconds"].as_u64() {
+        cfg.idle = Duration::from_secs(s.max(10));
+    }
+    let side = |key: &str, name: &'static str| -> Option<Service> {
+        let s = &v[key];
+        let program = dir.join(s["program"].as_str()?);
+        let args: Vec<String> = s["args"].as_array()?.iter().filter_map(|a| a.as_str()).map(|a| a.replace("{dir}", &dir.display().to_string())).collect();
+        let ready = s["ready"].as_str().unwrap_or("/").to_string();
+        let wait = Duration::from_secs(s["start_timeout_s"].as_u64().unwrap_or(120));
+        let log = logs.join(format!("voice-{key}.log"));
+        eprintln!("[earendel-engine] voice: {key} is {} ({})", s["name"].as_str().unwrap_or(name), program.display());
+        let launch: Launch = Arc::new(move || ChildServer::spawn(&program, &args, &ready, &log, wait).map(|c| Box::new(c) as Box<dyn Running>));
+        Some(Service { name, need_gb: s["need_gb"].as_f64().unwrap_or(2.0), launch })
+    };
+    cfg.stt = side("stt", "transcription");
+    cfg.tts = side("tts", "speech");
+    Some(cfg)
+}

@@ -61,7 +61,7 @@ or cross-site `Sec-Fetch-Site`, a `Bearer` login that Open WebUI accepts): `{"gr
 names the chat (`chat_agent::payload`) and the developer job (`developer_tools`,
 `developer_subagent`) register; a test fails when a registered tool is missing from the page. State
 is measured: programs where the sandbox looks for them, Ollama's model list, dictation as
-`chat_server::whisper_model` decides. `POST /earendel/capabilities/{id}` with `{"on": bool}`
+`chat_server::voice_sides` finds it (the speech servers in `Resources/voice`, served by the engine as `/v1/audio/*`). `POST /earendel/capabilities/{id}` with `{"on": bool}`
 changes only rows with `"switch": true`, today `skill_learning` (developer-settings.json). Web
 search has no switch.
 

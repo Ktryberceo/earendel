@@ -30,7 +30,7 @@ fn config(temp: &Path, search: Search) -> Config {
         port: 47322,
         ollama: "http://127.0.0.1:11434".into(),
         search,
-        whisper: None,
+        voice: Voice::default(),
         connectors: None,
     }
 }
@@ -333,48 +333,41 @@ fn community_sharing_is_off() {
 }
 
 #[test]
-fn speech_uses_the_bundled_whisper_model_or_is_hidden() {
+fn voice_goes_to_the_engines_audio_api_or_is_hidden() {
     let temp = Temp::new();
-    let model = temp.0.join("whisper/faster-whisper-base");
-    let with = Config { whisper: Some(model.clone()), ..config(&temp.0, Search::Off) }.child_env(&[]);
-    assert_eq!(get(&with, "WHISPER_MODEL"), Some(model.display().to_string().as_str()));
-    assert_eq!(get(&with, "WHISPER_MODEL_AUTO_UPDATE"), Some("false"));
-    assert_eq!(get(&with, "AUDIO_STT_ENGINE"), Some(""));
-    assert_eq!(get(&with, "USER_PERMISSIONS_CHAT_STT"), None);
-    let without = config(&temp.0, Search::Off).child_env(&[]);
-    assert_eq!(get(&without, "WHISPER_MODEL"), None);
-    assert_eq!(get(&without, "USER_PERMISSIONS_CHAT_STT"), Some("false"));
+    let both = Config { voice: Voice { stt: true, tts: true }, ..config(&temp.0, Search::Off) }.child_env(&[]);
+    let audio = format!("{}/v1", config(&temp.0, Search::Off).ollama.trim_end_matches('/'));
+    assert_eq!(get(&both, "AUDIO_STT_ENGINE"), Some("openai"));
+    assert_eq!(get(&both, "AUDIO_STT_OPENAI_API_BASE_URL"), Some(audio.as_str()));
+    assert_eq!(get(&both, "AUDIO_TTS_ENGINE"), Some("openai"));
+    assert_eq!(get(&both, "AUDIO_TTS_OPENAI_API_BASE_URL"), Some(audio.as_str()));
+    // No ffmpeg in the bundle: the audio goes on as recorded, the engine decodes it.
+    assert_eq!(get(&both, "BYPASS_PYDUB_PREPROCESSING"), Some("true"));
+    for hidden in ["USER_PERMISSIONS_CHAT_STT", "USER_PERMISSIONS_CHAT_TTS", "USER_PERMISSIONS_CHAT_CALL"] {
+        assert_eq!(get(&both, hidden), None, "{hidden}");
+    }
+    // Listening without a voice: dictation stays, the conversation and read-aloud are hidden.
+    let stt = Config { voice: Voice { stt: true, tts: false }, ..config(&temp.0, Search::Off) }.child_env(&[]);
+    assert_eq!(get(&stt, "USER_PERMISSIONS_CHAT_STT"), None);
+    assert_eq!(get(&stt, "USER_PERMISSIONS_CHAT_TTS"), Some("false"));
+    assert_eq!(get(&stt, "USER_PERMISSIONS_CHAT_CALL"), Some("false"));
+    let none = config(&temp.0, Search::Off).child_env(&[]);
+    assert_eq!(get(&none, "AUDIO_STT_ENGINE"), None);
+    assert_eq!(get(&none, "USER_PERMISSIONS_CHAT_STT"), Some("false"));
+    assert_eq!(get(&none, "BYPASS_PYDUB_PREPROCESSING"), None);
 }
 
 #[test]
-fn the_bundled_whisper_model_is_found_beside_the_chat() {
+fn the_bundled_voice_is_found_beside_the_chat() {
     let temp = Temp::new();
     let bundle = temp.0.join("Resources/open-webui");
-    std::fs::create_dir_all(bundle.join("site-packages/av-18.1.0.dist-info")).unwrap();
-    assert_eq!(whisper_model(&bundle), None);
-    let model = temp.0.join("Resources/whisper/faster-whisper-base");
-    std::fs::create_dir_all(&model).unwrap();
-    assert_eq!(whisper_model(&bundle), None, "a folder without model.bin is not a model");
-    std::fs::write(model.join("model.bin"), b"weights").unwrap();
-    assert_eq!(whisper_model(&bundle), Some(model));
-}
-
-/// faster-whisper 1.2.1 opens audio with `av.open(..., metadata_errors=...)`, which PyAV 19 removed
-/// (TypeError on every transcription, seen 2026-10-29 with the bundled av 19.0.2): the microphone
-/// stays hidden until the bundle pins an older PyAV.
-#[test]
-fn whisper_is_used_only_with_a_pyav_that_faster_whisper_can_call() {
-    let temp = Temp::new();
-    let bundle = temp.0.join("Resources/open-webui");
-    let model = temp.0.join("Resources/whisper/faster-whisper-base");
-    std::fs::create_dir_all(&model).unwrap();
-    std::fs::write(model.join("model.bin"), b"weights").unwrap();
-    std::fs::create_dir_all(bundle.join("site-packages/av-19.0.2.dist-info")).unwrap();
-    assert_eq!(whisper_model(&bundle), None);
-    std::fs::remove_dir(bundle.join("site-packages/av-19.0.2.dist-info")).unwrap();
-    assert_eq!(whisper_model(&bundle), None, "no PyAV at all");
-    std::fs::create_dir_all(bundle.join("site-packages/av-18.1.0.dist-info")).unwrap();
-    assert_eq!(whisper_model(&bundle), Some(model));
+    std::fs::create_dir_all(&bundle).unwrap();
+    assert_eq!(voice_sides(&bundle), Voice::default());
+    std::fs::create_dir_all(temp.0.join("Resources/voice")).unwrap();
+    std::fs::write(temp.0.join("Resources/voice/voice.json"), b"not json").unwrap();
+    assert_eq!(voice_sides(&bundle), Voice::default(), "an unreadable manifest ships no voice");
+    std::fs::write(temp.0.join("Resources/voice/voice.json"), br#"{"stt": {"program": "bin/whisper-server"}}"#).unwrap();
+    assert_eq!(voice_sides(&bundle), Voice { stt: true, tts: false });
 }
 
 fn chat_db(path: &Path) -> rusqlite::Connection {
@@ -388,20 +381,23 @@ fn saved(db: &rusqlite::Connection, key: &str) -> Option<String> {
 }
 
 /// Open WebUI reads a saved value before the environment: a chat created earlier keeps
-/// community sharing on and the downloadable "base" whisper unless its database says otherwise.
+/// community sharing on and its old speech engine (faster-whisper "base") unless its database
+/// says otherwise.
 #[test]
 fn saved_settings_follow_the_environment_in_an_existing_chat() {
     let temp = Temp::new();
-    let model = temp.0.join("whisper/faster-whisper-base");
-    let cfg = Config { whisper: Some(model.clone()), ..config(&temp.0, Search::Off) };
+    let cfg = Config { voice: Voice { stt: true, tts: true }, ..config(&temp.0, Search::Off) };
     std::fs::create_dir_all(&cfg.data).unwrap();
     assert_eq!(cfg.pin_saved_settings(), Ok(false), "no database yet: the environment applies");
     let db = chat_db(&cfg.data.join("webui.db"));
-    db.execute("INSERT INTO config (key, value, updated_at) VALUES ('ui.enable_community_sharing', 'true', 1), ('audio.stt.whisper_model', '\"base\"', 1), ('memories.enable', 'true', 1)", []).unwrap();
+    db.execute("INSERT INTO config (key, value, updated_at) VALUES ('ui.enable_community_sharing', 'true', 1), ('audio.stt.engine', '\"\"', 1), ('audio.tts.engine', '\"\"', 1), ('memories.enable', 'true', 1)", []).unwrap();
     assert_eq!(cfg.pin_saved_settings(), Ok(true));
     assert_eq!(saved(&db, "ui.enable_community_sharing").as_deref(), Some("false"));
-    assert_eq!(saved(&db, "audio.stt.whisper_model"), Some(serde_json::to_string(&model.display().to_string()).unwrap()));
-    assert_eq!(saved(&db, "audio.stt.engine").as_deref(), Some("\"\""));
+    assert_eq!(saved(&db, "audio.stt.engine").as_deref(), Some("\"openai\""));
+    assert_eq!(saved(&db, "audio.tts.engine").as_deref(), Some("\"openai\""));
+    let audio = format!("{}/v1", cfg.ollama.trim_end_matches('/'));
+    assert_eq!(saved(&db, "audio.stt.openai.api_base_url"), Some(serde_json::to_string(&audio).unwrap()));
+    assert_eq!(saved(&db, "audio.tts.openai.api_base_url"), Some(serde_json::to_string(&audio).unwrap()));
     assert_eq!(saved(&db, "memories.enable").as_deref(), Some("true"), "other settings are left alone");
 }
 

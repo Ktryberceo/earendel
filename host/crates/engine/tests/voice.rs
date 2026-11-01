@@ -256,3 +256,19 @@ fn languages_open_webui_sends() {
     assert_eq!(voice::whisper_language("auto"), None);
     assert_eq!(voice::whisper_language("x-klingon"), None);
 }
+
+#[test]
+fn the_bundled_manifest_names_each_side() {
+    let dir = scratch("voice-manifest");
+    std::fs::write(dir.join("voice.json"), json!({
+        "idle_seconds": 120,
+        "stt": {"name": "whisper.cpp", "program": "bin/whisper-server", "args": ["-m", "{dir}/model.bin", "--port", "{port}"], "need_gb": 1.5},
+    }).to_string()).unwrap();
+    let cfg = voice::from_manifest(&dir, dir.join("work"), &dir).unwrap();
+    assert_eq!(cfg.idle, Duration::from_secs(120));
+    assert_eq!(cfg.stt.as_ref().unwrap().need_gb, 1.5);
+    assert!(cfg.tts.is_none(), "a side not in the manifest is off");
+    // A program that is not there fails to start, it does not hang.
+    assert!((cfg.stt.unwrap().launch)().is_err());
+    assert!(voice::from_manifest(&scratch("voice-none"), dir.join("work"), &dir).is_none());
+}
