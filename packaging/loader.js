@@ -266,6 +266,209 @@
   }
 })();
 
+// Ragionamento in the composer, beside the model: on or off, and how far Arc may think before
+// answering. Saved per chat (a new chat starts from the last choice). Every chat request carries the
+// choice in X-Earendel-Thinking; the host copies it into the body and the chat filter turns it into
+// the engine's thinking budget (context_budget.THINKING_LEVELS, where the token counts are derived).
+(function () {
+  var LEVELS = [
+    { id: "minimo", name: "Minimo", hint: "fino a 128 token, risposta quasi immediata" },
+    { id: "basso", name: "Basso", hint: "fino a 384 token" },
+    { id: "medio", name: "Medio", hint: "fino a 768 token" },
+    { id: "alto", name: "Alto", hint: "fino a 1536 token, il tetto della chat" },
+  ];
+  var DEFAULT = { on: true, level: "alto" };
+  var PREFIX = "earendel-thinking:";
+  var NEXT = "earendel-thinking-next";
+
+  function chatId() {
+    var match = String(location.pathname || "").match(/^\/c\/([A-Za-z0-9-]{1,64})/);
+    return match ? match[1] : "";
+  }
+  function read(key) {
+    try {
+      var value = JSON.parse(localStorage.getItem(key) || "null");
+      if (value && typeof value.on === "boolean" && LEVELS.some(function (l) { return l.id === value.level; })) return value;
+    } catch (error) { /* default */ }
+    return null;
+  }
+  function write(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch (error) { /* stays for this page */ }
+  }
+  function current() {
+    var id = chatId();
+    return (id && read(PREFIX + id)) || read(NEXT) || DEFAULT;
+  }
+  function choose(value) {
+    var id = chatId();
+    if (id) write(PREFIX + id, value);
+    write(NEXT, value);
+    paint();
+  }
+  function level(id) {
+    return LEVELS.filter(function (l) { return l.id === id; })[0] || LEVELS[LEVELS.length - 1];
+  }
+  function header() {
+    var value = current();
+    return value.on ? value.level : "spento";
+  }
+
+  var original = window.fetch;
+  window.fetch = function (input, init) {
+    var url = new URL(input instanceof Request ? input.url : input, location.href);
+    var method = String((init && init.method) || (input instanceof Request ? input.method : "GET")).toUpperCase();
+    if (url.origin === location.origin && method === "POST" && /\/chat\/completions$/.test(url.pathname)) {
+      var request = new Request(input, init);
+      var headers = new Headers(request.headers);
+      headers.set("X-Earendel-Thinking", header());
+      return original.call(this, new Request(request, { headers: headers }));
+    }
+    return original.apply(this, arguments);
+  };
+
+  function style() {
+    if (document.getElementById("earendel-thinking-style")) return;
+    var parent = document.head || document.documentElement;
+    if (!parent) return;
+    var css = document.createElement("style");
+    css.id = "earendel-thinking-style";
+    css.textContent = [
+      "#earendel-thinking{position:relative;display:flex;align-items:center;--fg:#1d1d1f;--muted:rgba(60,60,67,.62);--line:rgba(0,0,0,.09);--surface:#fff;--accent:#1f5f7a;--hover:rgba(0,0,0,.05)}",
+      "html.dark #earendel-thinking{--fg:#f2f2f7;--muted:rgba(235,235,245,.6);--line:rgba(255,255,255,.12);--surface:#1c1c1e;--accent:#c7e6f3;--hover:rgba(255,255,255,.07)}",
+      "#earendel-thinking .trigger{display:flex;align-items:center;gap:4px;border:0;background:transparent;color:var(--muted);border-radius:8px;padding:4px 6px 4px 8px;font:400 13px/1.2 system-ui,sans-serif;cursor:pointer;white-space:nowrap}",
+      "#earendel-thinking .trigger:hover,#earendel-thinking .trigger:focus-visible{background:var(--hover);color:var(--fg)}",
+      "#earendel-thinking .menu{position:absolute;right:0;bottom:calc(100% + 8px);z-index:60;min-width:232px;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--fg);box-shadow:0 8px 28px rgba(0,0,0,.18);font:14px/1.3 system-ui,sans-serif}",
+      "#earendel-thinking .menu[hidden]{display:none}",
+      "#earendel-thinking .label{padding:6px 8px 4px;font:600 11px/1.4 system-ui,sans-serif;letter-spacing:.12em;color:var(--muted)}",
+      "#earendel-thinking .row{display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;color:inherit;text-align:left;border-radius:8px;padding:7px 8px;font:inherit;cursor:pointer}",
+      "#earendel-thinking .row:hover,#earendel-thinking .row:focus-visible{background:var(--hover)}",
+      "#earendel-thinking .row[disabled]{opacity:.45;cursor:default;background:transparent}",
+      "#earendel-thinking .row .name{flex:1}",
+      "#earendel-thinking .row .hint{display:block;color:var(--muted);font-size:12px}",
+      "#earendel-thinking .tick{width:14px;color:var(--accent);font-weight:600}",
+      "#earendel-thinking .switch{width:30px;height:18px;border-radius:9px;background:var(--line);position:relative;flex:none}",
+      "#earendel-thinking .switch::after{content:'';position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3)}",
+      "#earendel-thinking [aria-checked='true'] .switch{background:var(--accent)}",
+      "#earendel-thinking [aria-checked='true'] .switch::after{left:14px}",
+      "html.dark #earendel-thinking [aria-checked='true'] .switch::after{background:#1c1c1e}",
+      "#earendel-thinking hr{border:0;border-top:1px solid var(--line);margin:4px 2px}",
+    ].join("\n");
+    parent.appendChild(css);
+  }
+
+  function node(tag, className, text) {
+    var item = document.createElement(tag);
+    if (className) item.className = className;
+    if (text !== undefined) item.textContent = text;
+    return item;
+  }
+
+  var root = null;
+  var trigger = null;
+  var menu = null;
+  var toggle = null;
+  var rows = [];
+
+  function open(show) {
+    if (!menu) return;
+    if (show) menu.removeAttribute("hidden");
+    else menu.setAttribute("hidden", "");
+    trigger.setAttribute("aria-expanded", show ? "true" : "false");
+  }
+  function isOpen() { return !!menu && menu.getAttribute("hidden") === null; }
+
+  function build() {
+    root = node("div");
+    root.id = "earendel-thinking";
+    trigger = node("button", "trigger");
+    trigger.type = "button";
+    trigger.setAttribute("aria-haspopup", "menu");
+    trigger.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      open(!isOpen());
+    });
+    menu = node("div", "menu");
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", "Ragionamento");
+    menu.setAttribute("hidden", "");
+    menu.addEventListener("click", function (event) { event.stopPropagation(); });
+    menu.appendChild(node("div", "label", "OPZIONI"));
+    toggle = node("button", "row");
+    toggle.type = "button";
+    toggle.setAttribute("role", "menuitemcheckbox");
+    toggle.appendChild(node("span", "name", "Ragionamento"));
+    toggle.appendChild(node("span", "switch"));
+    toggle.addEventListener("click", function (event) {
+      event.preventDefault();
+      var value = current();
+      choose({ on: !value.on, level: value.level });
+    });
+    menu.appendChild(toggle);
+    menu.appendChild(node("hr"));
+    menu.appendChild(node("div", "label", "SFORZO"));
+    rows = LEVELS.map(function (l) {
+      var row = node("button", "row");
+      row.type = "button";
+      row.setAttribute("role", "menuitemradio");
+      var name = node("span", "name", l.name);
+      name.appendChild(node("span", "hint", l.hint));
+      row.appendChild(name);
+      row.appendChild(node("span", "tick"));
+      row.addEventListener("click", function (event) {
+        event.preventDefault();
+        choose({ on: true, level: l.id });
+        open(false);
+      });
+      menu.appendChild(row);
+      return row;
+    });
+    root.appendChild(trigger);
+    root.appendChild(menu);
+    document.addEventListener("click", function () { if (isOpen()) open(false); });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && isOpen()) { open(false); trigger.focus(); }
+    });
+  }
+
+  function paint() {
+    if (!root) return;
+    var value = current();
+    var chosen = level(value.level);
+    trigger.textContent = value.on ? chosen.name : "Spento";
+    trigger.appendChild(node("span", "", "⌄"));
+    trigger.title = value.on ? "Ragionamento: " + chosen.name + " (" + chosen.hint + ")" : "Ragionamento spento: Arc risponde subito";
+    trigger.setAttribute("aria-label", trigger.title);
+    toggle.setAttribute("aria-checked", value.on ? "true" : "false");
+    rows.forEach(function (row, index) {
+      var picked = value.on && LEVELS[index].id === value.level;
+      row.setAttribute("aria-checked", picked ? "true" : "false");
+      row.lastChild.textContent = picked ? "✓" : "";
+      if (value.on) row.removeAttribute("disabled");
+      else row.setAttribute("disabled", "");
+    });
+  }
+
+  // Beside Open WebUI 0.11.4's model selector (MessageInput.svelte: the composer's "self-end" group
+  // starts with it); the composer re-renders, so the control is put back when it goes missing.
+  function ensure() {
+    var container = document.getElementById("message-input-container");
+    if (!container) return;
+    var group = container.querySelector("div.self-end");
+    var model = group && group.firstElementChild;
+    if (!model) return;
+    style();
+    if (!root) build();
+    var id = chatId();
+    if (id && !read(PREFIX + id)) write(PREFIX + id, current());
+    if (root.parentElement !== group || root.previousElementSibling !== model) group.insertBefore(root, model.nextSibling);
+    paint();
+  }
+  setInterval(ensure, 1000);
+  if (document.readyState !== "loading") ensure();
+  else document.addEventListener("DOMContentLoaded", ensure);
+})();
+
 // "Progetto" mode: the next messages go to the developer job, with no interpretation.
 // The choice is the person's; the task module reads it from X-Earendel-Project.
 (function () {

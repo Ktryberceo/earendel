@@ -341,6 +341,7 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         m.shift_remove(crate::chat_agent::PREVIEW_KEY);
         m.shift_remove(crate::chat_agent::TEXT_KEY);
         m.shift_remove(crate::at_references::KEY);
+        m.shift_remove(crate::chat_agent::THINKING_KEY);
     }
     // No credentials, no inference: Open WebUI and the developer runtime reject the request anyway.
     let exact = earendel_core::rea_intent::rea_request(&body).is_some_and(|v| truthy(&v))
@@ -428,6 +429,9 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         if let Some((job, note)) = references {
             crate::at_references::apply(&mut body, job, &note);
         }
+    }
+    if let (Some(level), Value::Object(m)) = (crate::chat_agent::thinking_level(&Value::Object(headers.clone())), &mut body) {
+        m.insert(crate::chat_agent::THINKING_KEY.into(), json!(level));
     }
     dumps_utf8(&body)
 }

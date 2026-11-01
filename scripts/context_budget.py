@@ -288,19 +288,41 @@ def cap_follow_up_thinking(body):
 CHAT_THINKING = 1536
 CHAT_CLOSE = "Ora rispondo."
 
+# The composer's Ragionamento menu, saved per chat (loader.js); the host copies the level into the
+# body under THINKING_KEY (completion.rs). Each level is a time to the first word at Heavy's slowest
+# measured chat reasoning, ~16 tokens/s with a 74K-token document (LEARNINGS 2026-10-30): about 8, 24,
+# 48 and 96 s. All sit inside the measured distribution (median 837, p90 1,423), so each one cuts a
+# different share of turns; none goes above CHAT_THINKING, which already fits the 120 s analysis limit.
+THINKING_KEY = "earendel_thinking"
+THINKING_OFF = "spento"
+THINKING_LEVELS = {"minimo": 128, "basso": 384, "medio": 768, "alto": CHAT_THINKING}
+THINKING_DEFAULT = "alto"
+
 
 def cap_chat_thinking(body):
-    """A chat turn that thinks stops thinking at CHAT_THINKING tokens, then answers.
+    """A chat turn that thinks stops thinking at its chat's level (CHAT_THINKING by default), then
+    answers. "spento" turns thinking off for the turn.
 
-    A tighter cap already set (a follow-up on a read document) stays.
+    A level never turns thinking on for a request that does not think, and a tighter cap already set
+    (a follow-up on a read document) stays.
     """
+    level = body.pop(THINKING_KEY, None)
     options = body.get("options")
-    if body.get("think") is not True or not isinstance(options, dict) or not CHAT_THINKING:
+    if not isinstance(options, dict):
         return False
-    if "thinking_budget_tokens" in options:
+    if level == THINKING_OFF:
+        body["think"] = options["think"] = False
+        options.pop("thinking_budget_tokens", None)
+        options.pop("reasoning_budget_message", None)
+        return True
+    ceiling = THINKING_LEVELS.get(level if isinstance(level, str) else THINKING_DEFAULT, CHAT_THINKING)
+    if body.get("think") is not True or not ceiling:
         return False
-    options["thinking_budget_tokens"] = CHAT_THINKING
-    options["reasoning_budget_message"] = CHAT_CLOSE
+    tighter = options.get("thinking_budget_tokens")
+    if isinstance(tighter, int) and tighter <= ceiling:
+        return False
+    options["thinking_budget_tokens"] = ceiling
+    options.setdefault("reasoning_budget_message", CHAT_CLOSE)
     return True
 
 

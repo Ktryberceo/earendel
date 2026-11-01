@@ -761,6 +761,19 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-01 — Two checks can share one sentence; the requirement card must group them.** Live
+  (screenshot 32): "Il programma mostra chi ha la quota scaduta rispetto alla data fornita." twice. The
+  acceptance contract tests one behaviour on different data and the model writes the same `sees` for
+  each; `workspace::requirements` drew one row per check. Rows are now grouped by sentence (case and
+  spacing ignored), failed if any check failed. Keep the checks: different data is what catches a
+  program that ignores its input (`input_ignored`). Test: `checks_with_the_same_sentence_are_one_requirement`.
+- **2026-11-01 — Thinking levels are capped by the 120 s silence limit, not by taste.** The composer's
+  levels are times to the first word at Heavy's slowest measured chat reasoning (~16 tok/s with a long
+  document): 128/384/768/1536 tokens for 8/24/48/96 s. A level above 1536 would pass the analysis
+  limit (120 s of silence, `reasoning::limit_s`) on a long document. Medium (8-12.7 tok/s) can already
+  pass it at 1536 (120-192 s): not yet seen live. A higher level needs the silence limit derived from
+  the level first.
+
 - **2026-10-30 — A target is a requirement only when code can meet it.** Live test: "impara a capire
   cosa lancerò fino a vincere nel 99%" was briefed as "puntando a un tasso di successo del 99%";
   against a player who plays at random no strategy wins more than about a third of the time. The

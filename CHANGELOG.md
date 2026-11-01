@@ -40,6 +40,10 @@
 - Open WebUI's own memories are off; Earendel's Memoria keeps what the person says, and a proposed
   memory gets "Ricordo in attesa di conferma nella pagina Memoria." under the answer.
 - Step lines in the chat show apostrophes, not "&#x27;".
+- Ragionamento in the composer, beside the model: on or off, and Minimo, Basso, Medio or Alto (up to
+  128, 384, 768 or 1536 thinking tokens), saved per chat; a new chat starts from the last choice. Alto
+  is today's ceiling and the default.
+- The OBIETTIVO/REQUISITI card no longer lists the same requirement twice when two checks share it.
 - Memory: the fixed budget (60 % of RAM, at least 16 GB free) is always a ceiling beside macOS's
   reading, and the documents model unloads two minutes after its last use.
 - A memory only proposed with "ricorda che" is said to wait for confirmation on the Memoria page.

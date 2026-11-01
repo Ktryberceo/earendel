@@ -340,7 +340,7 @@ pub fn requirements(brief: &Value, contract: &Value, verdict: &Value, request: &
             .filter_map(Value::as_str)
             .enumerate()
             .map(|(i, text)| json!({"n": i + 1, "text": text, "state": "none"}))
-            .collect();
+            .fold(Vec::new(), one_per_sentence);
     }
     let verdict_state = get(verdict, "state").as_str();
     let problems: Vec<String> = get(verdict, "problems")
@@ -369,7 +369,25 @@ pub fn requirements(brief: &Value, contract: &Value, verdict: &Value, request: &
             };
             json!({"n": n, "text": get(check, "sees"), "state": state})
         })
-        .collect()
+        .fold(Vec::new(), one_per_sentence)
+}
+
+/// Checks of one behaviour on different data often share their sentence (live 2026-11-01: the card
+/// listed "Il programma mostra chi ha la quota scaduta…" twice). Rows whose text differs only in case
+/// and spacing are one row at the first one's place: failed if any failed, ok only if all passed.
+fn one_per_sentence(mut rows: Vec<Value>, row: Value) -> Vec<Value> {
+    let key = |r: &Value| get(r, "text").as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let Some(seen) = rows.iter_mut().find(|r| key(r) == key(&row)) else {
+        rows.push(row);
+        return rows;
+    };
+    let state = match (get(seen, "state").as_str(), get(&row, "state").as_str()) {
+        (Some("failed"), _) | (_, Some("failed")) => "failed",
+        (Some(a), Some(b)) if a == b => a,
+        _ => "pending",
+    };
+    seen["state"] = json!(state);
+    rows
 }
 
 /// The stack while a chat's turn runs. `job` is the running job's view (`brief`, `plan`,
@@ -821,6 +839,29 @@ mod tests {
         let english = json!("I want a script that reads the CSV file and sums each expense for the month");
         let no_contract = requirements(&brief, &Value::Null, &Value::Null, &english);
         assert_eq!(no_contract, vec![json!({"n": 1, "text": "Legge il CSV", "state": "none"})]);
+    }
+
+    /// Live 2026-11-01 (screenshot 32): two checks of one behaviour on different data share their
+    /// `sees`, and the card listed the same requirement twice. One row per requirement; it is ticked
+    /// only when every check behind it passed, and failed when any of them failed.
+    #[test]
+    fn checks_with_the_same_sentence_are_one_requirement() {
+        let same = "Il programma mostra chi ha la quota scaduta rispetto alla data fornita.";
+        let contract = json!({"checks": [{"sees": same}, {"sees": format!(" {} ", same.to_uppercase())}, {"sees": "La classifica è per media"}]});
+        let rows = requirements(&Value::Null, &contract, &Value::Null, &Value::Null);
+        assert_eq!(rows, vec![
+            json!({"n": 1, "text": same, "state": "pending"}),
+            json!({"n": 3, "text": "La classifica è per media", "state": "pending"}),
+        ]);
+        let second = json!({"state": "reserved", "problems": [["missing_text", "prova 2: manca «2026»"]]});
+        let rows = requirements(&Value::Null, &contract, &second, &Value::Null);
+        assert_eq!((rows[0]["state"].clone(), rows[1]["state"].clone()), (json!("failed"), json!("ok")));
+        let passed = requirements(&Value::Null, &contract, &json!({"state": "observed_pass"}), &Value::Null);
+        assert!(passed.len() == 2 && passed.iter().all(|r| r["state"] == json!("ok")));
+        let brief = json!({"requirements": ["Legge il CSV", "legge il  csv", "Scrive il totale"]});
+        let english = json!("I want a script that reads the CSV file and sums each expense for the month");
+        let plain = requirements(&brief, &Value::Null, &Value::Null, &english);
+        assert_eq!(plain.iter().map(|r| r["text"].as_str().unwrap()).collect::<Vec<_>>(), ["Legge il CSV", "Scrive il totale"]);
     }
 
     /// final7: on an Italian request the panel listed the brief's English requirements ("The script
