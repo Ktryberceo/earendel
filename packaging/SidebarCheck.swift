@@ -342,14 +342,22 @@ enum SidebarCheck {
                                        context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
         let live = rows.first { $0.accessibilityLabel() == "Spese di casa, " || ($0.accessibilityLabel() ?? "").hasPrefix("Spese di casa") }!
         let liveMenu = live.menu(for: event)!
-        expect(liveMenu.items.map(\.title) == ["Apri", "Fissa in alto", "Archivia"], "a row's menu: \(liveMenu.items.map(\.title))")
+        expect(liveMenu.items.map(\.title) == ["Apri", "Fissa in alto", "Archivia", "Rinomina…", "", "Elimina…"], "a row's menu: \(liveMenu.items.map(\.title))")
+        // 42: Rinomina and Elimina reach the window with the row (the window asks before deleting).
+        var renamed: [String] = [], deleted: [String] = []
+        sidebar.onRename = { renamed.append($0.chatID) }
+        sidebar.onDelete = { deleted.append($0.chatID) }
+        pick(liveMenu, "Rinomina…")
+        pick(liveMenu, "Elimina…")
+        expect(renamed == ["b"] && deleted == ["b"], "rename and delete: \(renamed) \(deleted)")
+        expect(liveMenu.items.last?.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .systemRed, "Elimina in red")
         pick(liveMenu, "Fissa in alto")
         pick(liveMenu, "Archivia")
         let pinnedRow = rows.first { ($0.accessibilityLabel() ?? "").hasPrefix("Piano del giardino") }!
         expect(pinnedRow.menu(for: event)!.items.map(\.title).contains("Togli dalle fissate"), "a pinned row can be unpinned")
         let old = rows.first { ($0.accessibilityLabel() ?? "").hasPrefix("Vecchio progetto") }!
         let oldMenu = old.menu(for: event)!
-        expect(oldMenu.items.map(\.title) == ["Apri", "Ripristina dall’archivio"], "an archived row restores: \(oldMenu.items.map(\.title))")
+        expect(oldMenu.items.map(\.title) == ["Apri", "Ripristina dall’archivio", "Rinomina…", "", "Elimina…"], "an archived row restores: \(oldMenu.items.map(\.title))")
         pick(oldMenu, "Ripristina dall’archivio")
         expect(pinned == ["b"] && archived == ["b", "x"], "pin and archive reach the window: \(pinned) \(archived)")
         pick(sidebar.filterMenu(), "Ripristina i filtri")

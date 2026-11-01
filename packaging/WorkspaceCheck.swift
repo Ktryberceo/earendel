@@ -69,6 +69,12 @@ enum WorkspaceCheck {
         tabChecks()
         widthChecks()
         frameChecks()
+        // 42: Rinomina and Elimina.
+        expect(renamedTitle("  Spese\ndi casa  ", current: "Spese") == "Spese di casa" && renamedTitle(" ", current: "x") == nil
+               && renamedTitle("Spese", current: "Spese") == nil, "a new title: one line, not empty, not the same")
+        var deleted = SessionTabs()
+        deleted.follow("a"); deleted.follow("b")
+        expect(deleted.forget("b") && deleted.activeChat == "a" && !deleted.forget("z") && deleted.chats == ["a"], "a deleted chat leaves its tab")
         terminalChecks()
         let monitor = SessionRow(["chat_id": "m", "title": "Monitor routine\n\nControlla ogni ora\tlo stato\r\n" + String(repeating: "del server ", count: 400)])!
         expect(!monitor.title.contains("\n") && !monitor.title.contains("\t") && !monitor.title.contains("  ") && monitor.title.count <= 301

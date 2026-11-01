@@ -549,6 +549,9 @@ final class SessionsSidebarView: NSView {
     var onConnectors: (() -> Void)?
     /// Archivia or Ripristina (Open WebUI's archive toggles).
     var onArchive: ((String) -> Void)?
+    /// Rinomina… and Elimina… (the window asks for the title, and asks before deleting).
+    var onRename: ((SessionRow) -> Void)?
+    var onDelete: ((SessionRow) -> Void)?
     /// Segna tutte come lette: the chats to mark.
     var onMarkRead: (([String]) -> Void)?
     /// The filter changed; the window fetches the archived sessions when they are to show.
@@ -860,6 +863,11 @@ final class SessionsSidebarView: NSView {
             menu.addItem(FilterMenuItem(title: row.pinned ? "Togli dalle fissate" : "Fissa in alto") { [weak self] in self?.onPin?(row.chatID) })
         }
         menu.addItem(FilterMenuItem(title: archived ? "Ripristina dall’archivio" : "Archivia") { [weak self] in self?.onArchive?(row.chatID) })
+        menu.addItem(FilterMenuItem(title: "Rinomina…") { [weak self] in self?.onRename?(row) })
+        menu.addItem(.separator())
+        let delete = FilterMenuItem(title: "Elimina…") { [weak self] in self?.onDelete?(row) }
+        delete.attributedTitle = NSAttributedString(string: "Elimina…", attributes: [.foregroundColor: NSColor.systemRed])
+        menu.addItem(delete)
         return menu
     }
 
@@ -1105,6 +1113,10 @@ final class SessionTabView: NSView {
         if event.buttonNumber == 2 { onClose?() }
     }
 
+    /// Right click: the session's menu (Rinomina, Elimina, Chiudi), from the bar.
+    var onMenu: (() -> NSMenu?)?
+    override func menu(for event: NSEvent) -> NSMenu? { onMenu?() }
+
     override func accessibilityPerformPress() -> Bool {
         onSelect?()
         return true
@@ -1127,6 +1139,8 @@ final class SessionTabsBar: NSView, TitlebarControl {
     var onSelect: ((Int) -> Void)?
     var onClose: ((Int) -> Void)?
     var onNew: (() -> Void)?
+    /// A tab's right-click menu, by index (the session tabs: Rinomina, Elimina, Chiudi).
+    var onMenu: ((Int) -> NSMenu?)?
     let newTab = NSButton()
     private(set) var tabViews: [SessionTabView] = []
     private(set) var shown: (tabs: [Tab], active: Int) = ([], -1)
@@ -1169,6 +1183,7 @@ final class SessionTabsBar: NSView, TitlebarControl {
                 view.translatesAutoresizingMaskIntoConstraints = true
                 view.onSelect = { [weak self] in self?.onSelect?(index) }
                 view.onClose = { [weak self] in self?.onClose?(index) }
+                view.onMenu = { [weak self] in self?.onMenu?(index) }
                 view.setAccessibilityHelp("Tab \(index + 1) di \(tabs.count)")
                 addSubview(view)
                 return view

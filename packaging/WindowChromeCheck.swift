@@ -232,6 +232,12 @@ extension WindowChromeCheck {
         expect(tabs.tabViews[0].close.isHidden && !tabs.tabViews[1].close.isHidden, "close shows on the shown tab, the others on hover")
         tabs.newTab.performClick(nil)
         expect(added == 1, "+ opens a new session")
+        // 42: a tab's right click asks the window for that session's menu (Rinomina, Elimina, Chiudi).
+        var asked: Int?
+        tabs.onMenu = { index in asked = index; let menu = NSMenu(); menu.addItem(withTitle: "Rinomina…", action: nil, keyEquivalent: ""); return menu }
+        let rightClick = NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                            eventNumber: 0, clickCount: 1, pressure: 1)!
+        expect(tabs.tabViews[0].menu(for: rightClick)?.items.first?.title == "Rinomina…" && asked == 0, "a tab's menu")
         let empty = NSPoint(x: inWindow(tabs).maxX - 4, y: first.midY)
         expect(inWindow(tabs.newTab).maxX < empty.x, "room after +")
         expect(root.hitTest(root.convert(empty, from: nil)) is TitlebarDragArea, "an empty part of the tab bar moves the window")

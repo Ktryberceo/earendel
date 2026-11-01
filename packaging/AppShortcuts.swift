@@ -20,6 +20,17 @@ struct AppShortcut: Equatable {
     }
 }
 
+/// View › Ingrandisci, Rimpicciolisci, Dimensione reale: the step comes from the menu item (its id,
+/// or the represented object of ⌘+, Ingrandisci's second key), never from the key assigned to it.
+/// Live on final26: after a shortcut was changed, Rimpicciolisci zoomed in.
+enum ZoomStep: String {
+    case zoomIn, zoomOut, zoomReset
+
+    static func of(_ item: NSMenuItem) -> ZoomStep? {
+        ZoomStep(rawValue: item.identifier?.rawValue ?? "") ?? (item.representedObject as? String).flatMap(ZoomStep.init(rawValue:))
+    }
+}
+
 enum AppShortcuts {
     static let key = "EarendelShortcuts"
 

@@ -74,3 +74,18 @@ class Wiring(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ZoomWiring(unittest.TestCase):
+    def test_zoom_reads_the_item_not_its_key(self):
+        # 41 (final26): with a changed shortcut, Rimpicciolisci zoomed in, because the action read
+        # the item's key. The action and its check read ZoomStep.of(item) only.
+        window = (Path(__file__).resolve().parents[1] / 'packaging/EarendelWindow.swift').read_text()
+        action = window[window.index('@objc func zoomInterface'):]
+        action = action[:action.index('\n    }\n')]
+        self.assertIn('ZoomStep.of(sender)', action)
+        self.assertNotIn('keyEquivalent', action)
+        check = window[window.index('case #selector(zoomInterface(_:)):'):]
+        check = check[:check.index('case #selector(chooseAppearance')]
+        self.assertIn('ZoomStep.of(menuItem)', check)
+        self.assertNotIn('keyEquivalent', check)

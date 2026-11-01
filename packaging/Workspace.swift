@@ -254,6 +254,13 @@ struct SessionTabs: Equatable {
         }
     }
 
+    /// A deleted chat leaves its tab. True when the shown tab changed (the page must follow).
+    @discardableResult
+    mutating func forget(_ chat: String) -> Bool {
+        guard let index = chats.firstIndex(of: chat) else { return false }
+        return close(index)
+    }
+
     /// "+": a new session's tab, the existing one if there is one.
     mutating func openNew() { follow(nil) }
 
@@ -464,4 +471,10 @@ func oneLine(_ text: String, limit: Int = 300) -> String {
     let words = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline || $0 == "\u{2028}" || $0 == "\u{2029}" })
     let line = words.joined(separator: " ")
     return line.count > limit ? String(line.prefix(limit)) + "…" : line
+}
+
+/// Rinomina: the new title as one line, nil when empty or unchanged.
+func renamedTitle(_ input: String, current: String) -> String? {
+    let title = oneLine(input, limit: 200)
+    return title.isEmpty || title == current ? nil : title
 }

@@ -303,6 +303,31 @@ final class SidebarSearchField: NSView, NSTextFieldDelegate {
     }
 }
 
+/// Actions that cannot be undone ask first (Elimina una sessione, Ferma): a sheet with the consequence
+/// in one sentence and the button named for what it does; Annulla (Esc) is the safe answer.
+enum ConfirmAction {
+    /// Replaced by checks: answers without showing a sheet.
+    static var answer: ((String) -> Bool)?
+
+    static func ask(_ window: NSWindow?, title: String, text: String, action: String, then run: @escaping () -> Void) {
+        if let answer {
+            if answer(title) { run() }
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: action).hasDestructiveAction = true
+        alert.addButton(withTitle: "Annulla").keyEquivalent = "\u{1b}"
+        guard let window else {
+            if alert.runModal() == .alertFirstButtonReturn { run() }
+            return
+        }
+        alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { run() } }
+    }
+}
+
 /// A control meant for the title bar (the sidebar and panel toggles, the session tabs): it, and
 /// everything inside it, may sit in the bar, clear of the traffic lights (WindowChromeCheck).
 protocol TitlebarControl: NSView {}
