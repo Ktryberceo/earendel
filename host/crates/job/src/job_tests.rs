@@ -2051,3 +2051,24 @@ fn a_chosen_zone_gives_its_own_local_time() {
     assert!(today_line_in("Asia/Tokyo").ends_with("time zone Asia/Tokyo.</today>"));
     assert_eq!(today_line_in("Marte/Base"), crate::developer_tools::today_line());
 }
+
+/// Impostazioni › Modelli › Aiutanti: a helper's steps and minutes come from the job's settings,
+/// today's by default; a builder part keeps its own larger budget.
+#[test]
+fn a_helper_takes_the_steps_and_minutes_the_person_chose() {
+    let ws = builder_ws(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = builder_job(1);
+    let helper = |job: &Job| crate::developer_subagent::Subagent::new(job, &h, "Leggi".into(), "research", 1, job.board().open("research", "Leggi", "m")).budget();
+    assert_eq!(helper(&job), (crate::developer_subagent::MAX_TURNS, crate::developer_subagent::CONTEXT_BYTES, crate::developer_subagent::WALL_LIMIT_S));
+    {
+        let mut st = job.st();
+        st.tl.cfg.subagent_turns = 25;
+        st.tl.cfg.subagent_wall_s = 1800.0;
+    }
+    assert_eq!(helper(&job), (25, crate::developer_subagent::CONTEXT_BYTES, 1800.0));
+    let part = crate::developer_builder::Part { files: vec!["a.py".into()], check: json!({"profile": "python_check", "path": "a.py"}) };
+    let builder = crate::developer_subagent::Subagent::new(&job, &h, "Scrivi".into(), "build", 1, job.board().open("build", "Scrivi", "m")).with_part(part).budget();
+    assert_eq!(builder.0, crate::developer_builder::BUILD_TURNS, "a builder keeps its budget");
+}

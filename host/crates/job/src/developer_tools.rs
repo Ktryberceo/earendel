@@ -358,6 +358,11 @@ pub struct ToolsConfig {
     pub max_plan_bytes: usize,
     /// Retries of a generation the engine cut (Impostazioni › Avanzate › Limiti di Arc; 1 before).
     pub generation_retries: usize,
+    /// A helper's (`delegate`) steps, wall clock and thinking budget (Impostazioni › Modelli ›
+    /// Aiutanti); a budget of 0 is no thinking. Builder parts keep their own.
+    pub subagent_turns: i64,
+    pub subagent_wall_s: f64,
+    pub subagent_think_bytes: i64,
 }
 
 impl Default for ToolsConfig {
@@ -384,6 +389,9 @@ impl Default for ToolsConfig {
             change_words: CHANGE_WORDS,
             max_plan_bytes: crate::developer_jobs::MAX_PLAN_BYTES,
             generation_retries: GENERATION_RETRIES,
+            subagent_turns: crate::developer_subagent::MAX_TURNS,
+            subagent_wall_s: crate::developer_subagent::WALL_LIMIT_S,
+            subagent_think_bytes: crate::developer_subagent::THINK_BUDGET_BYTES as i64,
         }
     }
 }

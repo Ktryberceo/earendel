@@ -341,7 +341,18 @@ enum SettingsCheck {
         expect(WorkspaceSettings.env(defaults) == ["LANGUAGE": "it"] && arc.terminalEnvRow.detailLabel.stringValue.contains("segreto"), "env saved, secret refused")
 
         // Modelli › Riserva: the engine's cloud configuration.
+        // Modelli › Aiutanti: steps, minutes and thinking in arc-settings.json, today's shown first.
         settings.show(.models, pane: 2)
+        expect(arc.limitPopups["helper_turns"]?.titleOfSelectedItem == "10 (predefinito)" && arc.limitPopups["helper_minutes"]?.titleOfSelectedItem == "15 (predefinito)"
+               && arc.helperEffort.indexOfSelectedItem == 0, "helpers as today")
+        let helperTurns = arc.limitPopups["helper_turns"]!
+        helperTurns.selectItem(at: helperTurns.itemArray.firstIndex { $0.representedObject as? Int == 20 }!)
+        arc.hostChanged(helperTurns)
+        arc.helperEffort.selectItem(at: 1)
+        arc.hostChanged(arc.helperEffort)
+        let helpersFile = try! JSONSerialization.jsonObject(with: Data(contentsOf: host)) as! [String: Any]
+        expect(helpersFile["helper_turns"] as? Int == 20 && helpersFile["helper_effort"] as? String == "off" && helpersFile["helper_minutes"] == nil, "helpers file: \(helpersFile)")
+        settings.show(.models, pane: 3)
         expect(arc.fallbackModel.indexOfSelectedItem == 1, "the engine's reserve shown")
         arc.fallbackModel.selectItem(at: 0)
         arc.fallbackChanged(nil)

@@ -54,7 +54,7 @@ enum SettingsSection: String, CaseIterable {
         switch self {
         case .general: return ["Lingua", "Lavoro di Arc", "Il tuo avatar", "Avatar di Arc", "Quick Entry", "Presentazione"]
         case .appearance: return ["Anteprima", "Tema e colore", "Testo", "Codice", "Densità", "Chat", "Movimento", "Finestra"]
-        case .models: return ["Sul Mac", "Nel cloud", "Riserva e aiutanti"]
+        case .models: return ["Modelli di Arc", "Nel cloud", "Aiutanti", "Riserva"]
         case .projects: return ["Progetti locali"]
         case .connections: return ["Connettori", "App collegate"]
         case .memory: return ["Memoria", "Copia di sicurezza"]
@@ -403,8 +403,9 @@ let arcSettingsItems: [SettingsItem] = [
     SettingsItem(id: "allowedCommands", title: "Comandi sempre permessi", detail: "Quelli per cui hai scelto «Consenti sempre». Togline uno per farlo chiedere di nuovo.", keywords: "permessi sempre consenti allowlist comandi", section: .security, sub: 0),
     SettingsItem(id: "approvalTimeout", title: "Attesa dell’approvazione", detail: "Quanto aspetta un comando o una modifica a un servizio collegato prima di valere come no.", keywords: "approvazione attesa timeout scadenza conferma", section: .security, sub: 0),
     SettingsItem(id: "redactSecrets", title: "Oscura i segreti", detail: "Chiavi, token e password nei testi diventano [segreto] prima di arrivare al modello cloud.", keywords: "segreti oscura chiavi token password privacy", section: .security, sub: 1),
-    SettingsItem(id: "fallbackModel", title: "Modello di riserva", detail: "Risponde quando un modello cloud non può: senza rete, budget finito, servizio fermo.", keywords: "riserva fallback modello principale non risponde", section: .models, sub: 2),
+    SettingsItem(id: "fallbackModel", title: "Modello di riserva", detail: "Risponde quando un modello cloud non può: senza rete, budget finito, servizio fermo.", keywords: "riserva fallback modello principale non risponde", section: .models, sub: 3),
     SettingsItem(id: "maxHelpers", title: "Aiutanti in parallelo", detail: "Quanti aiutanti di Arc lavorano insieme. La memoria del Mac può permetterne meno.", keywords: "aiutanti subagenti paralleli delega", section: .models, sub: 2),
+    SettingsItem(id: "helperEffort", title: "Ragionamento degli aiutanti", detail: "Quanto pensa un aiutante prima di agire. Profondo è più lento.", keywords: "aiutanti ragionamento sforzo pensiero subagenti", section: .models, sub: 2),
     SettingsItem(id: "dictationShortcut", title: "Scorciatoia della dettatura", detail: "In Quick Entry: avvia e ferma la dettatura.", keywords: "dettatura scorciatoia microfono", section: .voice, sub: 0),
     SettingsItem(id: "voiceLanguage", title: "Lingua della dettatura", detail: "Automatica riconosce da sola italiano e inglese.", keywords: "lingua dettatura whisper italiano inglese", section: .voice, sub: 0),
     SettingsItem(id: "voiceMax", title: "Durata massima della registrazione", detail: "Poi la dettatura si ferma da sola.", keywords: "durata registrazione massima secondi", section: .voice, sub: 0),
@@ -412,5 +413,6 @@ let arcSettingsItems: [SettingsItem] = [
     SettingsItem(id: "voiceName", title: "Voce", detail: "La voce di Kokoro che legge le risposte.", keywords: "voce kokoro sara nicola", section: .voice, sub: 1),
 ] + ArcHostSettings.limits.map { limit in
     SettingsItem(id: "limit." + limit.key, title: limit.title, detail: "Da \(limit.range.lowerBound) a \(limit.range.upperBound). Di solito \(limit.standard).",
-                 keywords: "limiti passi tentativi lettura comandi", section: limit.key == "max_helpers" ? .models : .advanced, sub: limit.key == "max_helpers" ? 2 : 1)
+                 keywords: ArcHostSettings.helperKeys.contains(limit.key) ? "aiutanti subagenti passi tempo minuti" : "limiti passi tentativi lettura comandi",
+                 section: ArcHostSettings.helperKeys.contains(limit.key) ? .models : .advanced, sub: ArcHostSettings.helperKeys.contains(limit.key) ? 2 : 1)
 }.filter { $0.id != "limit.max_helpers" }

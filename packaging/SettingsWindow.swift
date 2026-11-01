@@ -203,7 +203,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         case (.connections, 0): connectors.show(over: connectorsSlot)
         case (.connections, 1): connectedApps.reload(token: token())
         case (.memory, 0): memory.show(over: memorySlot)
-        case (.models, 2): arc.loadFallback()
+        case (.models, 3): arc.loadFallback()
         case (.sessions, _): arc.refreshArchived()
         default: break
         }
@@ -323,7 +323,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         add(.workspace, [arc.workspacePage()])
         add(.security, [arc.securityPage()])
         add(.voice, [arc.voicePage()])
-        add(.models, [modelsPage(), embedded(cloud), arc.reservePage()])
+        add(.models, [modelsPage(), embedded(cloud), arc.helpersPage(), arc.reservePage()])
         add(.projects, [projectsPage()])
         add(.connections, [embedded(connectorsSlot), embedded(connectedApps, inset: true)])
         add(.memory, [embedded(memorySlot), backupPage()])
