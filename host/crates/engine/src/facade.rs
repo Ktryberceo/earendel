@@ -984,11 +984,12 @@ fn tags(inner: &Inner) -> Response {
             models.push(tag_of(inner, &alias, &r));
         }
     }
-    // Cloud models only when they are on, their provider has a key and they have prices.
+    // Cloud models only when they are on, their provider has a key and they have prices, or the
+    // ChatGPT plan is signed in.
     if let Some(cloud) = &inner.cfg.cloud {
-        for (name, label, provider) in cloud.usable_models() {
+        for (name, label, family) in cloud.listed() {
             models.push(json!({"name": name, "model": name, "modified_at": translate::now_rfc3339(), "size": 0, "digest": "",
-                "details": {"parent_model": "", "format": "cloud", "family": provider.id(), "families": [provider.id()],
+                "details": {"parent_model": "", "format": "cloud", "family": family, "families": [family],
                             "parameter_size": "", "quantization_level": "", "label": label}}));
         }
     }
@@ -1032,12 +1033,10 @@ fn ps(inner: &Inner) -> Response {
 
 fn show(inner: &Inner, body: &Value) -> Response {
     let name = body["model"].as_str().or_else(|| body["name"].as_str()).unwrap_or("");
-    if let (Some(cloud), Some((provider, _))) = (&inner.cfg.cloud, crate::cloud::parse_name(name)) {
-        if cloud.usable_models().iter().any(|(n, _, _)| n == name) {
-            return Response::json(200, &json!({"modelfile": "", "parameters": "", "template": "", "license": "",
-                "details": {"parent_model": "", "format": "cloud", "family": provider.id(), "families": [provider.id()], "parameter_size": "", "quantization_level": ""},
-                "model_info": {}, "capabilities": ["completion", "tools", "vision"], "modified_at": translate::now_rfc3339()}));
-        }
+    if let Some((_, _, family)) = inner.cfg.cloud.as_ref().filter(|_| name.starts_with(crate::cloud::PREFIX)).and_then(|c| c.listed().into_iter().find(|(n, _, _)| n == name)) {
+        return Response::json(200, &json!({"modelfile": "", "parameters": "", "template": "", "license": "",
+            "details": {"parent_model": "", "format": "cloud", "family": family, "families": [family], "parameter_size": "", "quantization_level": ""},
+            "model_info": {}, "capabilities": ["completion", "tools", "vision"], "modified_at": translate::now_rfc3339()}));
     }
     let r = match model(inner, name) {
         Ok(r) => r,
@@ -1919,12 +1918,17 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             Some(c) => Response::json(200, &c.status()),
             None => Response::json(200, &json!({"enabled": false, "available": false})),
         },
-        ("POST", "/earendel/cloud/config") | ("POST", "/earendel/cloud/key") => {
+        ("POST", "/earendel/cloud/config") | ("POST", "/earendel/cloud/key") | ("POST", "/earendel/cloud/chatgpt/connect") | ("POST", "/earendel/cloud/chatgpt/disconnect") => {
             let Some(cloud) = &inner.cfg.cloud else { return Response::error(404, "cloud gate not available") };
             if !cloud.admin(req.header(crate::cloud::ADMIN_HEADER)) {
                 return Response::error(403, "forbidden: Earendel's settings only");
             }
-            let changed = if req.path().ends_with("/key") { cloud.set_key(&body) } else { cloud.set_config(&body) };
+            let changed = match req.path() {
+                "/earendel/cloud/key" => cloud.set_key(&body),
+                "/earendel/cloud/chatgpt/connect" => cloud.chatgpt_connect(),
+                "/earendel/cloud/chatgpt/disconnect" => cloud.chatgpt_disconnect(),
+                _ => cloud.set_config(&body),
+            };
             match changed {
                 Ok(status) => Response::json(200, &status),
                 Err(e) => Response::error(400, &e),
