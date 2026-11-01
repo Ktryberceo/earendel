@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-01 — Ragionamento nel composer e requisito doppio (Claude, sessione laterale, ai/composer)
+
+- Composer: accanto al modello, interruttore «Ragionamento» e livelli Minimo, Basso, Medio, Alto (128, 384, 768, 1536 token), salvati per chat. Il livello arriva al motore come `thinking_budget_tokens`; «Spento» manda `think=false`.
+- Livelli derivati dalla velocità misurata di Heavy con documento lungo (~16 tok/s): 8, 24, 48, 96 s al primo token. Alto = tetto attuale 1.536 e default: per chi non tocca nulla non cambia niente.
+- Card OBIETTIVO/REQUISITI: due prove con la stessa frase ora sono una riga. Test scritto prima, visto fallire.
+- Test mirati verdi (Rust host, filtro chat, Node). Nessuna inferenza.
+- Prossimo, al via: misurare dal vivo i quattro livelli su Light e Heavy (token di ragionamento, primo token, risposta giusta).
+
 ## 2026-10-30 — Modelli cloud, spenti finché non li accendi (Claude, sessione laterale, ai/cloud-models)
 
 - Il gate cloud è nel motore dei modelli (porta 11434). I nomi `cloud/anthropic/…` e `cloud/openai/…` sono modelli come gli altri; le chiavi stanno nel Portachiavi; c'è un budget giornaliero in dollari.
