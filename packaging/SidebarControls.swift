@@ -21,6 +21,13 @@ enum SidebarPalette {
     static let keycapFill = NSColor(name: nil) { $0.isDark ? NSColor(white: 1, alpha: 0.08) : NSColor(white: 1, alpha: 0.7) }
 }
 
+extension NSLayoutConstraint.Priority {
+    /// A width a view would like but gives up before the window grows: below
+    /// `windowSizeStayPut` (500), so a narrow window shrinks the view instead (live on final20,
+    /// widths at `defaultHigh` grew the window to 1646 pt while a column edge was dragged).
+    static let wish = NSLayoutConstraint.Priority(490)
+}
+
 extension NSAppearance {
     var isDark: Bool { bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
 }

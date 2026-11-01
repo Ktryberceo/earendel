@@ -81,6 +81,9 @@ final class TerminalPageView: NSView {
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
         heading.font = .systemFont(ofSize: 24, weight: .semibold)
+        // In a narrow chat column the title truncates rather than widen the window.
+        heading.lineBreakMode = .byTruncatingTail
+        heading.setContentCompressionResistancePriority(.wish, for: .horizontal)
         heading.textColor = CapabilitiesPalette.text
         summary.font = .systemFont(ofSize: 13)
         summary.textColor = CapabilitiesPalette.quiet
@@ -106,7 +109,7 @@ final class TerminalPageView: NSView {
         let top = NSStackView(views: [heading, NSView(), close])
         [top, summary, scroll].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         let width = list.widthAnchor.constraint(equalToConstant: 760)
-        width.priority = .defaultHigh
+        width.priority = .wish
         let scrollTop = scroll.topAnchor.constraint(equalTo: summary.bottomAnchor, constant: 12)
         let listInset = list.leadingAnchor.constraint(greaterThanOrEqualTo: document.leadingAnchor, constant: 32)
         (self.scrollTop, self.listInset, listWidth, header) = (scrollTop, listInset, width, top)
@@ -142,9 +145,12 @@ final class TerminalPageView: NSView {
     func embed() {
         guard !embedded, let header else { return }
         embedded = true
+        // Hidden views keep their constraints: the title row would still ask for its width.
         header.isHidden = true
         summary.isHidden = true
         scrollTop?.isActive = false
+        header.removeFromSuperview()
+        summary.removeFromSuperview()
         if let scroll = list.enclosingScrollView { scroll.topAnchor.constraint(equalTo: topAnchor, constant: 2).isActive = true }
         listInset?.constant = 12
         listWidth?.constant = 4_000

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+- Dragging a column edge no longer grows the window past the screen: the project panel, the
+  terminal tabs, Comandi di Arc, Attività di Arc, Capacità and Memoria give way in a narrow column.
+
 ### One Impostazioni window
 - Impostazioni (⌘, or the sidebar) is one window with seven sections: Generale (chat language,
   notifications, keep the Mac awake, avatars), Modelli (Light, Medium and Heavy with their state, Heavy's
