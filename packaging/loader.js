@@ -1422,6 +1422,8 @@
       ".earendel-diff .add{background:var(--addbg)}.earendel-diff .add .sign{color:var(--add)}",
       ".earendel-diff .del{background:var(--delbg)}.earendel-diff .del .sign{color:var(--del)}",
       ".earendel-diff .hunk,.earendel-diff .note{background:var(--hunk);color:var(--muted)}",
+      // Impostazioni › Aspetto › Diff dei file: "hidden" leaves only the "N file cambiati" card.
+      "html[data-earendel-diffs=hidden] .earendel-diff{display:none!important}",
       ".earendel-diff .more{display:block;width:100%;padding:7px 12px;border:0;border-top:1px solid var(--line);background:transparent;color:var(--accent);font:inherit;cursor:pointer;text-align:left}",
     ].join("\n");
     parent.appendChild(css);
@@ -1435,6 +1437,12 @@
       node = node.parentElement;
     }
     return code;
+  }
+
+  // Aspetto's choice, set by the app on <html>: "open" (the default), "closed" or "hidden".
+  function openByDefault() {
+    var root = document.documentElement;
+    return !(root && root.getAttribute && root.getAttribute("data-earendel-diffs") === "closed");
   }
 
   function draw(card) {
@@ -1455,7 +1463,7 @@
       if (!card || !card.classList || !card.classList.contains("earendel-diff")) {
         card = document.createElement("div");
         card.className = "earendel-diff";
-        card.dataset.open = "true";
+        card.dataset.open = openByDefault() ? "true" : "false";
         card.dataset.full = "false";
         block.parentElement.insertBefore(card, block);
       }
@@ -1472,12 +1480,49 @@
     var target = event.target;
     var card = target && target.closest ? target.closest(".earendel-diff") : null;
     if (!card || !card.__diff) return;
-    if (target.closest(".head")) card.dataset.open = card.dataset.open === "true" ? "false" : "true";
+    if (target.closest(".head")) {
+      card.dataset.open = card.dataset.open === "true" ? "false" : "true";
+      card.dataset.touched = "true";
+    }
     else if (target.closest(".more")) card.dataset.full = "true";
     else return;
     event.preventDefault();
     draw(card);
   });
+  // The choice changed in Impostazioni: cards the person has not opened or closed follow it.
+  document.addEventListener("earendel-appearance", function () {
+    var cards = document.querySelectorAll(".earendel-diff");
+    for (var i = 0; i < cards.length; i++) {
+      if (!cards[i].__diff || cards[i].dataset.touched === "true") continue;
+      cards[i].dataset.open = openByDefault() ? "true" : "false";
+      draw(cards[i]);
+    }
+  });
   setInterval(scan, 1000);
   window.__earendelDiff = {parseDiff: parseDiff, fill: fill, scan: scan, COMPACT: COMPACT};
+})();
+
+// Tool calls, Impostazioni › Aspetto › Chiamate degli strumenti. "Tecnica" (the default) is Open
+// WebUI 0.11.4 as it is: a tool call opens on its input (name and value rows) and its output (a
+// <pre> in .tool-call-body), in a bordered box. "Prodotto" keeps the call's line ("Ha usato …") and
+// hides that box, so the chat reads as what Arc did, not how. The box has no stable name of its own:
+// it is the "rounded-2xl p-2.5 space-y-2" that holds a .tool-call-body or the input rows, marked here
+// once with .earendel-tool-detail; the app's attribute on <html> decides whether it shows.
+(function () {
+  function mark() {
+    var parts = document.querySelectorAll(".tool-call-body, .px-1.space-y-0\\.5 > .flex.gap-2.text-xs");
+    for (var i = 0; i < parts.length; i++) {
+      var box = parts[i].closest("div.rounded-2xl.space-y-2");
+      if (box && !box.classList.contains("earendel-tool-detail")) box.classList.add("earendel-tool-detail");
+    }
+    if (!document.getElementById("earendel-tool-style") && (document.head || document.documentElement)) {
+      var css = document.createElement("style");
+      css.id = "earendel-tool-style";
+      css.textContent = "html[data-earendel-tools=product] .earendel-tool-detail{display:none!important}";
+      (document.head || document.documentElement).appendChild(css);
+    }
+  }
+  document.addEventListener("earendel-appearance", mark);
+  setInterval(mark, 1000);
+  window.__earendelTools = {mark: mark};
 })();

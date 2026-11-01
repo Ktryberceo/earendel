@@ -214,6 +214,8 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "density", title: "Densità", detail: "Compatta stringe righe, barra laterale e schede.", keywords: "densità compatta comoda spazio spaziature righe", section: .appearance, sub: 4),
     SettingsItem(id: "chatWidth", title: "Larghezza dei messaggi", detail: "Quanto si allargano i messaggi nella chat.", keywords: "larghezza messaggi colonna stretta media piena", section: .appearance, sub: 5),
     SettingsItem(id: "reasoningOpen", title: "Mostra il ragionamento aperto", detail: "Ragionamento e passi di Arc si aprono da soli; se spento restano chiusi, un clic li apre.", keywords: "ragionamento pensiero dettagli espandi apri chiudi", section: .appearance, sub: 5),
+    SettingsItem(id: "toolView", title: "Chiamate degli strumenti", detail: "Prodotto mostra cosa ha usato Arc; Tecnica anche i dati passati e ricevuti.", keywords: "strumenti chiamate tool prodotto tecnica argomenti risultato dettagli json", section: .appearance, sub: 5),
+    SettingsItem(id: "diffView", title: "Diff dei file", detail: "Le schede dei file cambiati da Arc: aperte, chiuse sul nome o nascoste.", keywords: "diff modifiche file cambiati schede righe codice nascondi mostra", section: .appearance, sub: 5),
     SettingsItem(id: "reduceMotion", title: "Riduci le animazioni", detail: "Anche quando è acceso Riduci movimento sul Mac.", keywords: "animazioni movimento riduci accessibilità transizioni", section: .appearance, sub: 6),
     SettingsItem(id: "localModels", title: "Modelli sul Mac", detail: "Arc Light, Medium e Heavy rispondono senza internet.", keywords: "light medium heavy locale offline qwen modello", section: .models, sub: 0),
     SettingsItem(id: "heavy", title: "Arc Heavy", detail: "Il più capace: scrive e rivede il codice. Va scaricato a parte.", keywords: "heavy scarica download modello", section: .models, sub: 0),
@@ -276,7 +278,7 @@ enum SettingsArchive {
         // Impostazioni › Aspetto (AppearanceSettings.archiveKeys; the theme is EarendelAppearance above).
         "EarendelAccent": .string, "EarendelInterfaceFont": .string, "EarendelInterfaceScale": .number, "EarendelChatTextSize": .number, "EarendelCodeFont": .string,
         "EarendelCodeSize": .number, "EarendelLineSpacing": .string, "EarendelDensity": .string, "EarendelChatWidth": .string,
-        "EarendelReasoningOpen": .bool, "EarendelReduceMotion": .bool,
+        "EarendelReasoningOpen": .bool, "EarendelReduceMotion": .bool, "EarendelToolView": .string, "EarendelDiffView": .string,
     ]
     static let format = "earendel-impostazioni"
 
