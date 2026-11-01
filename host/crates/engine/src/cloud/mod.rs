@@ -9,8 +9,13 @@
 //! when the provider fails before answering, the facade answers with the local model and says why
 //! ([`crate::facade`]); it never goes the other way (a local request never goes to the cloud).
 //! Every answer that did come from the cloud starts with a line saying so.
+//!
+//! The ChatGPT plan (`cloud/chatgpt/<model>`, [`chatgpt`]) is a second kind of credential: a
+//! sign-in instead of a key, the plan's own limit instead of the dollar budget (set in ChatGPT's
+//! settings), the same switch, egress record and local fallback.
 
 pub mod anthropic;
+pub mod chatgpt;
 pub mod config;
 pub mod egress;
 pub mod keys;
@@ -135,8 +140,9 @@ fn same(a: &str, b: &str) -> bool {
 
 pub struct Cloud {
     dir: PathBuf,
-    keys: Box<dyn KeyStore>,
+    keys: Arc<dyn KeyStore>,
     admin: String,
+    chatgpt: Arc<chatgpt::ChatGpt>,
     usage: usage::Usage,
     egress: egress::Egress,
     active: AtomicU32,
@@ -171,10 +177,13 @@ struct Ended {
 
 impl Cloud {
     pub fn new(dir: &Path, keys: Box<dyn KeyStore>, admin: String) -> Cloud {
+        let keys: Arc<dyn KeyStore> = Arc::from(keys);
+        let chatgpt = Arc::new(chatgpt::ChatGpt::new(dir, keys.clone(), chatgpt::ISSUER, chatgpt::API_BASE, chatgpt::system_browser()));
         Cloud {
             dir: dir.to_path_buf(),
             keys,
             admin,
+            chatgpt,
             usage: usage::Usage::open(dir),
             egress: egress::Egress::open(dir),
             active: AtomicU32::new(0),
@@ -190,6 +199,64 @@ impl Cloud {
 
     pub fn keys(&self) -> &dyn KeyStore {
         self.keys.as_ref()
+    }
+
+    /// This gate with the ChatGPT sign-in pointed at other servers (tests: fakes on loopback) and
+    /// another way to open the browser.
+    pub fn with_chatgpt(mut self, issuer: &str, api_base: &str, opener: chatgpt::Opener) -> Cloud {
+        self.chatgpt = Arc::new(chatgpt::ChatGpt::new(&self.dir, self.keys.clone(), issuer, api_base, opener));
+        self
+    }
+
+    pub fn chatgpt(&self) -> &Arc<chatgpt::ChatGpt> {
+        &self.chatgpt
+    }
+
+    /// The ChatGPT plan's models a person may choose now: (name, label). Cloud models must be on.
+    pub fn plan_models(&self) -> Vec<(String, String)> {
+        if !self.config().enabled {
+            return vec![];
+        }
+        self.chatgpt.models_soon().into_iter().map(|(slug, label)| (format!("{}{slug}", chatgpt::PREFIX), label)).collect()
+    }
+
+    /// Every cloud model the engine lists: (name, label, family).
+    pub fn listed(&self) -> Vec<(String, String, &'static str)> {
+        let mut all: Vec<_> = self.usable_models().into_iter().map(|(n, l, p)| (n, l, p.id())).collect();
+        all.extend(self.plan_models().into_iter().map(|(n, l)| (n, l, chatgpt::ID)));
+        all
+    }
+
+    /// While the returned guard lives, the status bar shows data leaving the Mac.
+    fn out(self: &Arc<Self>) -> Out {
+        self.active.fetch_add(1, Ordering::SeqCst);
+        Out(self.clone())
+    }
+
+    /// A ChatGPT plan call ended: the egress record and the status bar, never the dollar budget
+    /// (the plan's own limit applies, managed in ChatGPT's settings).
+    fn finish_plan(&self, r: &mut egress::Record, started: Instant, label: &str) {
+        r.elapsed_ms = started.elapsed().as_millis() as u64;
+        r.cost_usd = 0.0;
+        self.egress.append(r);
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(json!({
+            "provider": chatgpt::LABEL, "model": label, "outcome": r.outcome, "cost_usd": 0.0, "plan": true,
+            "t": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+        }));
+    }
+
+    /// `POST /earendel/cloud/chatgpt/connect` (admin).
+    pub fn chatgpt_connect(&self) -> Result<Value, String> {
+        self.chatgpt.connect()?;
+        Ok(self.status())
+    }
+
+    /// `POST /earendel/cloud/chatgpt/disconnect` (admin): `revoked` says whether OpenAI confirmed.
+    pub fn chatgpt_disconnect(&self) -> Result<Value, String> {
+        let done = self.chatgpt.disconnect()?;
+        let mut s = self.status();
+        s["revoked"] = done["revoked"].clone();
+        Ok(s)
     }
 
     pub fn config(&self) -> CloudConfig {
@@ -229,6 +296,7 @@ impl Cloud {
     pub fn status(&self) -> Value {
         let cfg = self.config();
         let usable = self.usable_models();
+        let plan = self.plan_models();
         let provider = |p: Provider| {
             let pc = cfg.provider(p);
             let models: Vec<Value> = pc
@@ -251,7 +319,9 @@ impl Cloud {
             "active": self.active.load(Ordering::SeqCst),
             "last": self.last.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             "providers": Provider::ALL.iter().map(|p| (p.id().to_string(), provider(*p))).collect::<serde_json::Map<String, Value>>(),
-            "models": usable.iter().map(|(n, l, p)| json!({"name": n, "label": l, "provider": p.label()})).collect::<Vec<_>>(),
+            "models": usable.iter().map(|(n, l, p)| json!({"name": n, "label": l, "provider": p.label()}))
+                .chain(plan.iter().map(|(n, l)| json!({"name": n, "label": l, "provider": chatgpt::LABEL, "plan": true}))).collect::<Vec<_>>(),
+            "chatgpt": self.chatgpt.status(),
         })
     }
 
@@ -348,8 +418,22 @@ impl Cloud {
     /// or could not: `Err` is the reason the person reads, and the facade then answers locally.
     /// Once the provider has begun to answer, failures end the answer with a note instead.
     pub fn start(self: &Arc<Self>, name: &str, body: &Value, mode: Mode) -> Result<Response, String> {
-        let (provider, model_id) = parse_name(name).ok_or("nome di modello cloud non valido")?;
         let cfg = self.config();
+        if name.starts_with(chatgpt::PREFIX) {
+            if !cfg.enabled {
+                return Err("i modelli cloud sono spenti nelle Impostazioni".into());
+            }
+            let mut copy;
+            let body = if redact::enabled(&self.dir) {
+                copy = body.clone();
+                redact::request(&mut copy);
+                &copy
+            } else {
+                body
+            };
+            return self.chatgpt.start(self.clone(), name, body, mode);
+        }
+        let (provider, model_id) = parse_name(name).ok_or("nome di modello cloud non valido")?;
         if !cfg.enabled {
             return Err("i modelli cloud sono spenti nelle Impostazioni".into());
         }
@@ -408,8 +492,7 @@ impl Cloud {
         };
         let request = net::Request { url, method: Some("POST".into()), data: Some(bytes.clone()), headers, timeout: Some(READ_TIMEOUT) };
         let started = Instant::now();
-        self.active.fetch_add(1, Ordering::SeqCst);
-        let out_guard = Out(self.clone());
+        let out_guard = self.out();
         let mut ended = Ended { provider, price: price.clone(), bytes_out: bytes.len() as u64, bytes_in: 0, input_tokens: 0, output_tokens: 0,
                                 request_id: String::new(), outcome: "failed_before_answer", started, reservation };
         let mut up = match net::urlopen(&request) {
@@ -550,7 +633,7 @@ impl Cloud {
 }
 
 /// One frame of text written by Earendel inside a cloud answer.
-fn note_frame(name: &str, mode: Mode, text: &str) -> Value {
+pub(crate) fn note_frame(name: &str, mode: Mode, text: &str) -> Value {
     let mut f = json!({"model": name, "created_at": translate::now_rfc3339(), "done": false});
     match mode {
         Mode::Chat => f["message"] = json!({"role": "assistant", "content": text}),

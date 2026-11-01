@@ -37,6 +37,15 @@ pub fn memory_gb(role: Role, slots: u32) -> f64 {
     }
 }
 
+/// GB `e` takes at `slots`: its own file's measure when it uses one («Usa per»), else the measure
+/// of Arc's model for its role.
+pub fn entry_memory_gb(e: &Entry, slots: u32) -> f64 {
+    match e.memory_gb {
+        Some((one, per_slot)) => one + per_slot * f64::from(slots.max(1) - 1),
+        None => memory_gb(e.role, slots),
+    }
+}
+
 /// What all the models loaded at the same time may take together: 60 % of the Mac's memory and
 /// at least 16 GB left over, for macOS, Docker's VM (8 GB) and the person's apps. On 2026-10-31
 /// Light beside Heavy with three slots (43.65 GB, 64 % of 64 GiB) swapped 39 GB with Docker and
@@ -133,6 +142,10 @@ pub struct Entry {
     /// tenths of a second there (2026-11-01: 0.2-0.4 s per query warm). Its memory is pageable, so
     /// it stays out of the GPU budget and never makes another model unload.
     pub on_cpu: bool,
+    /// A GGUF file on this Mac in place of Arc's own model («Usa per», role_files.rs).
+    pub file: Option<crate::role_files::RoleFile>,
+    /// With [`Self::file`]: GB at one slot and per more slot, from the file (role_files::check).
+    pub memory_gb: Option<(f64, f64)>,
 }
 
 impl Entry {
@@ -150,6 +163,8 @@ impl Entry {
             kv_cache: None,
             slots: 1,
             on_cpu: role == Role::Embedding,
+            file: None,
+            memory_gb: None,
         }
     }
 

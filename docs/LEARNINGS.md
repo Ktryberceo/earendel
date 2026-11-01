@@ -1666,6 +1666,7 @@ rules applied, and removing the motion rule fixed it. Transitions are now `0s` (
   If so it goes on the GPU, otherwise on the CPU with four threads. Not yet measured live: the
   indexing time on the GPU and how often it fits beside Heavy and Light.
 
+
 ## 2026-11-01 — Approvazione dei comandi: sicuro per elenco, mai per esclusione
 
 Il classificatore dei comandi (`earendel-sandbox/src/command_risk.rs`) è passato da sei revisioni di
@@ -1677,6 +1678,7 @@ fail-closed: è sicuro solo un elenco esplicito di programmi e forme (lettura, `
 ogni redirezione verso file, ogni opzione o programma fuori elenco è rischioso. Vale per ogni
 validatore di sicurezza: si elenca cosa è permesso, non cosa è vietato. Prova: i test
 `each_listed_program_has_a_safe_form_and_a_risky_variant` e `programs_off_the_list_are_asked`.
+
 
 ## 2026-11-01 — The app cannot tell which chat a finished job belongs to
 
@@ -1695,3 +1697,16 @@ host owns them). So the host must say it: `chat_id` in `job_start`. The app alre
   once Open WebUI's record says `completed`. While it is `pending`/`processing`, the answer comes from
   its first 16,000 characters and says so. Lesson: before tuning the engine for a slow document
   answer, count the tokens the chat actually sends and trace where they come from.
+
+## 2026-11-01 — OpenAI's Sign in with ChatGPT: the protocol is public, the DevKit's code is not usable
+
+The SIWC developer docs (`developers.openai.com/siwc/llms-full.txt`) give every step needed for
+plan usage in a local open-source app: endpoints, parameters, scopes, token lifetimes, error codes.
+The DevKit that the cookbook builds on is under a noncommercial licence (not AGPL-compatible, and it
+excludes products made for a business), so Earendel implements the protocol from the docs and uses
+none of its code or assets. Two things the docs do not settle: the namespace format for function
+tools on this route (tools are not sent), and how an app keeps other local programs from using the
+plan (the engine's port is open on loopback). `openai.com/policies/…` refuses scripted fetches;
+read it in a browser. Evidence: docs/chatgpt-sign-in.md, tests `chatgpt_*` in
+host/crates/engine/tests/cloud.rs.
+

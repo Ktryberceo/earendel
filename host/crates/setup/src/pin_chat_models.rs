@@ -20,6 +20,7 @@ pub const CHAT_MODELS: [&str; 3] = ["qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-co
 /// The two groups of the chat's model selector (Open WebUI shows a model's `meta.tags`).
 pub const LOCAL_GROUP: &str = "Sul Mac";
 pub const CLOUD_GROUP: &str = "Nel cloud";
+pub const CLOUD_PLAN_GROUP: &str = "Nel cloud · ChatGPT";
 /// The engine's name of a cloud model: `cloud/<provider>/<id>` (engine cloud/mod.rs PREFIX).
 pub const CLOUD_PREFIX: &str = "cloud/";
 
@@ -409,12 +410,15 @@ impl Pins<'_> {
             "anthropic" => "Anthropic",
             "openai" => "OpenAI",
             "xai" => "xAI",
+            "chatgpt" => "ChatGPT",
             other => other,
         };
-        body.set("name", s(&format!("{label} · {provider} · esce dal Mac")));
+        // A model of the person's ChatGPT plan (ai/chatgpt-signin) has its own group.
+        let plan = family == "chatgpt";
+        body.set("name", s(&if plan { format!("{label} · con il tuo piano ChatGPT · esce dal Mac") } else { format!("{label} · {provider} · esce dal Mac") }));
         let mut meta = body.get("meta").cloned().unwrap_or(Val::Dict(vec![]));
-        meta.set("tags", Val::List(vec![dict(vec![("name", s(CLOUD_GROUP))])]));
-        meta.set("description", s(&format!("Nel cloud: i messaggi di questa chat vanno a {provider}.")));
+        meta.set("tags", Val::List(vec![dict(vec![("name", s(if plan { CLOUD_PLAN_GROUP } else { CLOUD_GROUP }))])]));
+        meta.set("description", s(&if plan { "Nel cloud, con il tuo piano ChatGPT: i messaggi di questa chat vanno a OpenAI.".to_string() } else { format!("Nel cloud: i messaggi di questa chat vanno a {provider}.") }));
         body.set("meta", meta);
         body
     }
@@ -1233,6 +1237,9 @@ mod tests {
         assert_eq!(tag(&cloud), "[{\"name\": \"Nel cloud\"}]");
         assert_eq!(cloud.get("name").and_then(Val::as_str), Some("Claude Opus 5.5 · Anthropic · esce dal Mac"));
         assert!(matches!(cloud.get("is_active"), Some(Val::Bool(true))));
+        let plan = pins.cloud_model_body("cloud/chatgpt/gpt-test", "GPT Test", "chatgpt", true);
+        assert!(tag(&plan).contains("ChatGPT"), "{}", tag(&plan));
+        assert_eq!(plan.get("name").and_then(Val::as_str), Some("GPT Test · con il tuo piano ChatGPT · esce dal Mac"));
         // An Arc model has the session search, with or without the file tool.
         let tools = |with_files: bool| {
             let body = pins.model_body(&s("qwen3.5:9b"), true, with_files);

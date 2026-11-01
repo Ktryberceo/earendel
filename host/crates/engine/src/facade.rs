@@ -64,6 +64,10 @@ pub struct FacadeConfig {
     /// it to the router, whose own check counts Metal's working set (53 of 64 GiB), not the
     /// memory macOS, Docker and the apps need.
     pub memory_budget_gb: Option<f64>,
+    /// The Mac's memory in bytes (`hw.memsize`), for Impostazioni › Fornitori › Arc's «Questo Mac».
+    pub memory_bytes: Option<u64>,
+    /// model-engine.json, where «Usa per» saves a level's file (role_files.rs).
+    pub settings_file: Option<std::path::PathBuf>,
     /// GB macOS has available now ([`crate::memory::available_gb`]): Heavy's slots are chosen from
     /// it before each load ([`crate::catalog::heavy_slots_available`]). `None` keeps the catalog's.
     pub available_memory: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
@@ -120,6 +124,8 @@ impl FacadeConfig {
             answer_time_limit: Duration::from_secs(900),
             cloud: None,
             memory_budget_gb: None,
+            memory_bytes: None,
+            settings_file: None,
             available_memory: None,
             on_slots: None,
             on_placement: None,
@@ -422,7 +428,7 @@ fn reap(inner: &Inner) {
 
 /// GB the catalog model with router id `id` takes ([`crate::catalog::memory_gb`]).
 fn memory_of(inner: &Inner, id: &str) -> Option<f64> {
-    inner.cfg.catalog.entries.iter().find(|e| e.router_id() == id).map(|e| if runs_on_cpu(inner, e) { 0.0 } else { crate::catalog::memory_gb(e.role, slots_of(inner, e)) })
+    inner.cfg.catalog.entries.iter().find(|e| e.router_id() == id).map(|e| if runs_on_cpu(inner, e) { 0.0 } else { crate::catalog::entry_memory_gb(e, slots_of(inner, e)) })
 }
 
 /// The slots `e` has now.
@@ -534,7 +540,7 @@ fn place_documents_model(inner: &Inner, e: &Entry) {
         return;
     }
     let used: f64 = models.iter().filter(|(m, s)| *m != id && in_memory(s)).filter_map(|(m, _)| memory_of(inner, m)).sum();
-    let need = crate::catalog::memory_gb(e.role, 1);
+    let need = crate::catalog::entry_memory_gb(e, 1);
     let gpu = fits(inner, available_now(inner), need, used, 0.0) == Some(true);
     if runs_on_cpu(inner, e) == !gpu {
         return;
@@ -820,7 +826,7 @@ fn rewarm(inner: &Inner) {
     for e in order {
         let id = e.router_id();
         choose_slots(inner, &id);
-        let need = crate::catalog::memory_gb(e.role, slots_of(inner, e));
+        let need = crate::catalog::entry_memory_gb(e, slots_of(inner, e));
         if models.iter().any(|(m, s)| *m == id && in_memory(s)) || fits(inner, available_now(inner), need, used, 0.0) != Some(true) {
             continue;
         }
@@ -1024,11 +1030,12 @@ fn tags(inner: &Inner) -> Response {
             models.push(tag_of(inner, &alias, &r));
         }
     }
-    // Cloud models only when they are on, their provider has a key and they have prices.
+    // Cloud models only when they are on, their provider has a key and they have prices, or the
+    // ChatGPT plan is signed in.
     if let Some(cloud) = &inner.cfg.cloud {
-        for (name, label, provider) in cloud.usable_models() {
+        for (name, label, family) in cloud.listed() {
             models.push(json!({"name": name, "model": name, "modified_at": translate::now_rfc3339(), "size": 0, "digest": "",
-                "details": {"parent_model": "", "format": "cloud", "family": provider.id(), "families": [provider.id()],
+                "details": {"parent_model": "", "format": "cloud", "family": family, "families": [family],
                             "parameter_size": "", "quantization_level": "", "label": label}}));
         }
     }
@@ -1049,7 +1056,7 @@ fn ps(inner: &Inner) -> Response {
         let Some(e) = inner.cfg.catalog.entries.iter().find(|e| e.router_id() == id) else { continue };
         let Ok(r) = inner.cfg.store.resolve(e) else { continue };
         // What it takes: llama-server's own measure with the slots it has now (memory_gb).
-        let size = (crate::catalog::memory_gb(e.role, slots_of(inner, e)) * 1e9) as u64;
+        let size = (crate::catalog::entry_memory_gb(e, slots_of(inner, e)) * 1e9) as u64;
         let expires = match keep.get(&id) {
             Some(k) if k.forever => "2318-01-01T00:00:00.000000000Z".to_string(),
             Some(Keep { deadline: Some(d), .. }) => {
@@ -1072,12 +1079,10 @@ fn ps(inner: &Inner) -> Response {
 
 fn show(inner: &Inner, body: &Value) -> Response {
     let name = body["model"].as_str().or_else(|| body["name"].as_str()).unwrap_or("");
-    if let (Some(cloud), Some((provider, _))) = (&inner.cfg.cloud, crate::cloud::parse_name(name)) {
-        if cloud.usable_models().iter().any(|(n, _, _)| n == name) {
-            return Response::json(200, &json!({"modelfile": "", "parameters": "", "template": "", "license": "",
-                "details": {"parent_model": "", "format": "cloud", "family": provider.id(), "families": [provider.id()], "parameter_size": "", "quantization_level": ""},
-                "model_info": {}, "capabilities": ["completion", "tools", "vision"], "modified_at": translate::now_rfc3339()}));
-        }
+    if let Some((_, _, family)) = inner.cfg.cloud.as_ref().filter(|_| name.starts_with(crate::cloud::PREFIX)).and_then(|c| c.listed().into_iter().find(|(n, _, _)| n == name)) {
+        return Response::json(200, &json!({"modelfile": "", "parameters": "", "template": "", "license": "",
+            "details": {"parent_model": "", "format": "cloud", "family": family, "families": [family], "parameter_size": "", "quantization_level": ""},
+            "model_info": {}, "capabilities": ["completion", "tools", "vision"], "modified_at": translate::now_rfc3339()}));
     }
     let r = match model(inner, name) {
         Ok(r) => r,
@@ -1718,6 +1723,60 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
     }
 }
 
+/// `POST /earendel/models/use` `{role, gguf, mmproj?}` or `{role, reset: true}`: «Usa per». The file
+/// is read as GGUF and must fit this Mac beside what the level keeps loaded; the choice is saved in
+/// model-engine.json and applies at the engine's next start.
+fn use_for(inner: &Inner, body: &Value) -> Result<Value, String> {
+    let role = match body["role"].as_str() {
+        Some("light") => Role::Light,
+        Some("medium") => Role::Medium,
+        Some("heavy") => Role::Heavy,
+        _ => return Err("livello sconosciuto: light, medium o heavy".into()),
+    };
+    let path = inner.cfg.settings_file.clone().ok_or("le impostazioni del motore non sono disponibili")?;
+    if body["reset"] == json!(true) {
+        crate::role_files::save(&path, role, None).map_err(|e| format!("non salvato: {e}"))?;
+        return Ok(json!({"role": role.as_str(), "reset": true, "restart": true}));
+    }
+    let file = crate::role_files::read(&json!({"roles": {role.as_str(): {"gguf": body["gguf"], "mmproj": body["mmproj"]}}}))
+        .into_iter().next().map(|(_, f)| f).ok_or("serve il percorso completo di un file .gguf")?;
+    let e = inner.cfg.catalog.entries.iter().find(|e| e.role == role).ok_or("questo livello non c'è")?;
+    let kv = e.kv_cache.clone().unwrap_or_else(|| "f16".into());
+    let checked = crate::role_files::check(&file, &kv, e.slots, crate::catalog::NATIVE_CTX)?;
+    if let Some(memory) = inner.cfg.memory_bytes {
+        if !crate::role_files::fits(role, checked.gb, memory) {
+            return Err(format!("serve {:.1} GB di memoria: è più di quanto questo Mac lascia ai modelli", checked.gb));
+        }
+    }
+    crate::role_files::save(&path, role, Some(&file)).map_err(|e| format!("non salvato: {e}"))?;
+    Ok(json!({"role": role.as_str(), "file": file.gguf, "architecture": checked.architecture, "ctx": checked.ctx, "gb": (checked.gb * 10.0).round() / 10.0, "restart": true}))
+}
+
+/// «Questo Mac» (Impostazioni › Fornitori › Arc): the Mac's memory, what all models together may
+/// take ([`crate::catalog::models_budget_gb`]), what macOS has free now, the loaded models and what
+/// each role takes at its slots. Read only; no model is touched.
+fn machine(inner: &Inner) -> Value {
+    let loaded: Vec<String> = router_models(inner).unwrap_or_default().into_iter().filter(|(_, st)| st == "loaded").map(|(id, _)| id).collect();
+    let rows: Vec<Value> = inner.cfg.catalog.entries.iter().filter(|e| loaded.contains(&e.router_id()))
+        .map(|e| json!({"name": e.name, "label": e.role.label(), "gb": if e.on_cpu { 0.0 } else { crate::catalog::entry_memory_gb(e, slots_of(inner, e)) }, "on_cpu": e.on_cpu}))
+        .collect();
+    let used: f64 = rows.iter().filter_map(|r| r["gb"].as_f64()).sum();
+    let roles: Vec<Value> = [Role::Light, Role::Medium, Role::Heavy].iter().map(|r| {
+        let entry = inner.cfg.catalog.entries.iter().find(|e| e.role == *r);
+        let slots = entry.map(|e| slots_of(inner, e)).unwrap_or(1);
+        let gb = entry.map(|e| crate::catalog::entry_memory_gb(e, slots)).unwrap_or_else(|| crate::catalog::memory_gb(*r, slots));
+        json!({"role": r.as_str(), "label": r.label(), "gb": gb, "slots": slots, "file": entry.and_then(|e| e.file.as_ref()).map(|f| f.gguf.clone())})
+    }).collect();
+    json!({
+        "memory_gb": inner.cfg.memory_bytes.map(|b| b as f64 / 1e9),
+        "budget_gb": inner.cfg.memory_budget_gb,
+        "available_gb": available_now(inner),
+        "used_gb": used,
+        "loaded": rows,
+        "roles": roles,
+    })
+}
+
 /// The quantization in a catalog tag ("35b-a3b-coding-mtp-q4_K_M" → "Q4_K_M"), "" when none.
 pub fn quantization(tag: &str) -> String {
     tag.rsplit('-').next().filter(|q| q.to_ascii_lowercase().starts_with('q') && q.len() > 1 && q[1..2].chars().all(|c| c.is_ascii_digit()))
@@ -1958,6 +2017,21 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         }
         ("GET", "/earendel/engine") => engine_status(inner),
         ("GET", "/earendel/downloads") => downloads_status(inner),
+        ("GET", "/earendel/machine") => Response::json(200, &machine(inner)),
+        ("POST", "/earendel/models/use") => {
+            // Changes what a level loads: Earendel's settings only (the cloud gate's admin token).
+            if !inner.cfg.cloud.as_ref().is_some_and(|c| c.admin(req.header(crate::cloud::ADMIN_HEADER))) {
+                return Response::error(403, "forbidden: Earendel's settings only");
+            }
+            match use_for(inner, &body) {
+                Ok(v) => Response::json(200, &v),
+                Err(e) => Response::error(400, &e),
+            }
+        }
+        ("GET", "/earendel/models/catalog") => {
+            let own = |role: Role| inner.cfg.catalog.entries.iter().find(|e| e.role == role).and_then(|e| inner.cfg.store.resolve(e).ok()).map(|r| r.size);
+            Response::json(200, &crate::offers::catalog(inner.cfg.memory_budget_gb, &own))
+        }
         ("GET", "/earendel/slots") => {
             let models: serde_json::Map<String, Value> = inner.cfg.catalog.entries.iter().map(|e| (e.name.clone(), json!(slots_of(inner, e)))).collect();
             // Fewer slots than the Mac's size allows because its memory is taken: helpers wait in turn.
@@ -1976,17 +2050,17 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             Some(c) => Response::json(200, &c.status()),
             None => Response::json(200, &json!({"enabled": false, "available": false})),
         },
-        ("POST", "/earendel/cloud/config") | ("POST", "/earendel/cloud/key") | ("POST", "/earendel/cloud/connect") => {
+        ("POST", "/earendel/cloud/config") | ("POST", "/earendel/cloud/key") | ("POST", "/earendel/cloud/connect") | ("POST", "/earendel/cloud/chatgpt/connect") | ("POST", "/earendel/cloud/chatgpt/disconnect") => {
             let Some(cloud) = &inner.cfg.cloud else { return Response::error(404, "cloud gate not available") };
             if !cloud.admin(req.header(crate::cloud::ADMIN_HEADER)) {
                 return Response::error(403, "forbidden: Earendel's settings only");
             }
-            let changed = if req.path().ends_with("/key") {
-                cloud.set_key(&body)
-            } else if req.path().ends_with("/connect") {
-                cloud.connect(&body)
-            } else {
-                cloud.set_config(&body)
+            let changed = match req.path() {
+                "/earendel/cloud/key" => cloud.set_key(&body),
+                "/earendel/cloud/connect" => cloud.connect(&body),
+                "/earendel/cloud/chatgpt/connect" => cloud.chatgpt_connect(),
+                "/earendel/cloud/chatgpt/disconnect" => cloud.chatgpt_disconnect(),
+                _ => cloud.set_config(&body),
             };
             match changed {
                 Ok(status) => Response::json(200, &status),

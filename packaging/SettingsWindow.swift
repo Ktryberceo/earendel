@@ -60,7 +60,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     // Modelli
     let cloud: CloudSettingsView
+    /// Fornitori › Account (ProviderAccounts.swift, ai/chatgpt-signin).
+    let accounts: ProviderAccountsView
     private let localGroupSlot = NSStackView()
+    /// Fornitori › Arc's «Questo Mac» (the engine's /earendel/machine).
+    private let machineSlot = NSStackView()
+    private(set) var machine: MachineInfo?
+    /// The engine's verified catalog of equivalents, one group per level.
+    private let offersSlot = NSStackView()
+    private(set) var offers: [ModelOffer] = []
     private(set) var localRows: [LocalModelRow] = []
 
     // Progetti
@@ -151,6 +159,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         self.prefs = prefs
         self.defaults = defaults
         cloud = CloudSettingsView(client: client)
+        accounts = ProviderAccountsView(client: client)
         arc = ArcSettingsPages(defaults: defaults)
         let window = WindowChrome.window(NSRect(x: 0, y: 0, width: 900, height: 640),
                                          style: [.titled, .closable, .miniaturizable, .fullSizeContentView])
@@ -208,12 +217,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         if !(section == .connections && sub == 0) { connectors.hide() }
         if !(section == .memory && sub == 0) { memory.hide() }
         switch (section, sub) {
-        case (.models, 0): refreshModels()
-        case (.models, 1): cloud.reload()
+        case (.providers, 0): accounts.reload()
+        case (.providers, 2): refreshModels()
+        case (.providers, 1): cloud.reload()
         case (.connections, 0): connectors.show(over: connectorsSlot)
         case (.connections, 1): connectedApps.reload(token: token())
         case (.memory, 0): memory.show(over: memorySlot)
-        case (.models, 3): arc.loadFallback()
+        case (.models, 1): arc.loadFallback()
         case (.sessions, _): arc.refreshArchived()
         default: break
         }
@@ -335,7 +345,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         add(.workspace, [arc.workspacePage()])
         add(.security, [arc.securityPage()])
         add(.voice, [arc.voicePage()])
-        add(.models, [modelsPage(), embedded(cloud), arc.helpersPage(), arc.reservePage()])
+        add(.providers, [embedded(accounts), embedded(cloud), modelsPage()])
+        add(.models, [arc.helpersPage(), arc.reservePage()])
         add(.projects, [projectsPage()])
         add(.connections, [embedded(connectorsSlot), embedded(connectedApps, inset: true)])
         add(.memory, [embedded(memorySlot), backupPage()])
@@ -579,8 +590,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private func modelsPage() -> NSView {
         localGroupSlot.orientation = .vertical
         localGroupSlot.alignment = .leading
-        let page = SettingsPageView(title: "Modelli", summary: SettingsSection.models.summary, groups: [])
+        machineSlot.orientation = .vertical
+        machineSlot.alignment = .leading
+        let page = SettingsPageView(title: "Arc", summary: "I modelli che usa Arc sul Mac, senza internet, e quanto ne regge questo Mac.", groups: [])
+        page.stack.addArrangedSubview(machineSlot)
+        machineSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         page.stack.addArrangedSubview(localGroupSlot)
+        offersSlot.orientation = .vertical
+        offersSlot.alignment = .leading
+        offersSlot.spacing = SettingsStyle.groupSpacing
+        page.stack.addArrangedSubview(offersSlot)
+        offersSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         localGroupSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         showModels(localModelRows(nil))
         return page
@@ -784,10 +804,49 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         group.widthAnchor.constraint(equalTo: localGroupSlot.widthAnchor).isActive = true
     }
 
+    private func showOffers(_ list: [ModelOffer]) {
+        offers = list
+        offersSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (role, label) in [("light", "Arc Light"), ("medium", "Arc Medium"), ("heavy", "Arc Heavy")] {
+            let rows: [NSView] = list.filter { $0.role == role }.map { offer in
+                let verdict = SettingsText.label(offer.fits == true ? "Ci sta" : offer.fits == false ? "Troppo grande" : "",
+                                                 font: SettingsStyle.rowDetail, color: offer.fits == false ? SettingsPalette.warning : SettingsPalette.quiet)
+                verdict.alignment = .right
+                let row = SettingsRow(title: offer.name, detail: offer.detail, control: verdict)
+                row.identifier = NSUserInterfaceItemIdentifier("offer-" + offer.file)
+                return row
+            }
+            guard !rows.isEmpty else { continue }
+            let group = SettingsGroup("Equivalenti di \(label)", footnote: "Modelli aperti verificati su Hugging Face: file, dimensione e impronta SHA-256 fissati. «Ci sta» viene dalla memoria di questo Mac.", rows)
+            offersSlot.addArrangedSubview(group)
+            group.widthAnchor.constraint(equalTo: offersSlot.widthAnchor).isActive = true
+        }
+    }
+
+    private func showMachine(_ info: MachineInfo?) {
+        machine = info
+        machineSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let rows: [NSView] = info.map { $0.rows.map { title, text in
+            let value = SettingsText.label(text, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet, wraps: true)
+            value.alignment = .right
+            value.preferredMaxLayoutWidth = 230
+            return SettingsRow(title: title, detail: "", control: value)
+        } } ?? [settingsState("Il motore non ha detto quanta memoria ha questo Mac: riprova quando è pronto.")]
+        let group = SettingsGroup("Questo Mac", rows)
+        machineSlot.addArrangedSubview(group)
+        group.widthAnchor.constraint(equalTo: machineSlot.widthAnchor).isActive = true
+    }
+
     /// The local models' state: the engine's models and downloads (`/earendel/status`).
     func refreshModels() {
         fetch("/earendel/status") { [weak self] _, status in
             self?.showModels(localModelRows(DownloadsStatus(status: status)))
+        }
+        fetch("/earendel/machine") { [weak self] code, value in
+            self?.showMachine(code == 200 ? MachineInfo(value) : nil)
+        }
+        fetch("/earendel/models/catalog") { [weak self] code, value in
+            self?.showOffers(code == 200 ? ModelOffer.list(value) : [])
         }
     }
 

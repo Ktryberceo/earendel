@@ -30,7 +30,7 @@ enum SettingsCheck {
         let prefs = AvatarPrefs(defaults: defaults, folder: temp.appendingPathComponent("support"))
 
         // The sections, in order, each with a title and a symbol that exists.
-        expect(SettingsSection.allCases.map(\.title) == ["Generale", "Aspetto", "Notifiche", "Scorciatoie", "Chat", "Sessioni", "Modelli", "Progetti", "Spazio di lavoro", "Sicurezza", "Connessioni", "Voce", "Memoria e copia", "Diagnostica", "Avanzate"],
+        expect(SettingsSection.allCases.map(\.title) == ["Generale", "Aspetto", "Notifiche", "Scorciatoie", "Chat", "Sessioni", "Fornitori", "Modelli", "Progetti", "Spazio di lavoro", "Sicurezza", "Connessioni", "Voce", "Memoria e copia", "Diagnostica", "Avanzate"],
                "sections: \(SettingsSection.allCases.map(\.title))")
         for section in SettingsSection.allCases {
             expect(NSImage(systemSymbolName: section.symbol, accessibilityDescription: nil) != nil, "symbol of \(section): \(section.symbol)")
@@ -39,9 +39,9 @@ enum SettingsCheck {
         // The menu keeps its entries, in the old order; each lands on the section that holds it.
         let landing = Dictionary(uniqueKeysWithValues: settingsMenuEntries.map { ($0.italian, $0) })
         let expected: [(String, SettingsSection, Int)] = [
-            ("Lingua", .general, 0), ("Copia di sicurezza", .memory, 1), ("Modelli di Arc…", .models, 0),
+            ("Lingua", .general, 0), ("Copia di sicurezza", .memory, 1), ("Modelli di Arc…", .providers, 2),
             ("Esporta diagnostica runtime (24 ore)…", .diagnostics, 1), ("Verifica Earendel…", .diagnostics, 0),
-            ("Modelli cloud…", .models, 1), ("Progetti locali…", .projects, 0), ("App collegate…", .connections, 1),
+            ("Modelli cloud…", .providers, 1), ("Progetti locali…", .projects, 0), ("App collegate…", .connections, 1),
             ("Sviluppo con un piano per giro…", .advanced, 0), ("Avvisa quando Arc finisce un lavoro…", .notifications, 0),
             ("Tieni sveglio il Mac mentre Arc lavora…", .general, 1),
         ]
@@ -52,6 +52,14 @@ enum SettingsCheck {
         expect(!settingsMenuEntries.contains { $0.italian.contains("precedente") || $0.english.isEmpty }, "the engine entry says what it does; English titles")
 
         var fixtures: [String: (Int, [String: Any]?)] = [
+            "/earendel/models/catalog": (200, ["verified_on": "2026-11-01", "offers": [
+                ["role": "heavy", "name": "Qwen3.6 35B-A3B", "about": "La base di Arc Heavy.", "file": "Qwen3.6-35B-A3B-Q4_K_M.gguf", "size_bytes": 21_033_759_872,
+                 "license": "apache-2.0", "params": "36 miliardi, 3 attivi", "fits": true, "badges": ["Ci sta sul tuo Mac", "Contesto 256K pieno", "Consigliato"], "source": "https://huggingface.co/x"],
+                ["role": "light", "name": "Granite 4.2 8B", "file": "granite-4.2-8b-Q4_K_M.gguf", "size_bytes": 5_347_917_952, "license": "apache-2.0", "fits": false,
+                 "badges": ["Troppo grande per questo Mac"]],
+            ]]),
+            "/earendel/machine": (200, ["memory_gb": 68.72, "budget_gb": 41.23, "available_gb": 30.0, "used_gb": 11.09,
+                                        "loaded": [["name": "qwen3.5:9b", "label": "Arc Light", "gb": 11.09]], "roles": []]),
             "/earendel/status": (200, ["downloads": ["downloads_on": true, "models": [
                 ["name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true, "quant": "Q4_K_M", "ctx": 262_144,
                  "slots": 1, "path": "/Users/x/Library/Application Support/Earendel/engine/models/qwen3.5-9b.gguf", "size_bytes": 5_680_000_000],
@@ -86,8 +94,8 @@ enum SettingsCheck {
             if entry.section != .connections { expect(!settings.connectors.isShown, "\(entry.italian): Connettori stops polling") }
         }
         expect(settings.breadcrumb.text == "Impostazioni › Generale › Lavoro di Arc", "breadcrumb: \(settings.breadcrumb.text)")
-        settings.show(.models, pane: 1)
-        expect(settings.breadcrumb.text == "Impostazioni › Modelli › Nel cloud", "breadcrumb: \(settings.breadcrumb.text)")
+        settings.show(.providers, pane: 1)
+        expect(settings.breadcrumb.text == "Impostazioni › Fornitori › Chiavi API", "breadcrumb: \(settings.breadcrumb.text)")
         settings.show(.projects)
         expect(settings.breadcrumb.text == "Impostazioni › Progetti" && settings.subRows.isEmpty, "one subsection: no children, no third part")
         settings.show(.connections, pane: 0)
@@ -107,14 +115,18 @@ enum SettingsCheck {
 
         // Modelli di Arc: the three local models as the engine describes them; Heavy like the others.
         asked = []
-        settings.show(.models)
-        expect(asked == ["/earendel/status"], "asked: \(asked)")
+        settings.show(.providers, pane: 2)
+        expect(asked == ["/earendel/status", "/earendel/machine", "/earendel/models/catalog"], "asked: \(asked)")
+        expect(settings.offers.map(\.name) == ["Qwen3.6 35B-A3B", "Granite 4.2 8B"] && settings.offers[0].detail.contains("Ci sta sul tuo Mac · Contesto 256K pieno")
+               && settings.offers[0].detail.contains("Apache 2.0") && settings.row("offer-granite-4.2-8b-Q4_K_M.gguf") != nil, "catalog: \(settings.offers.map(\.detail))")
         expect(settings.localRows.map(\.title) == ["Arc Light", "Arc Medium", "Arc Heavy"], "rows: \(settings.localRows.map(\.title))")
         expect(settings.localRows[0].status == "in memoria, pronto" && settings.localRows[2].status.hasPrefix("in pausa"), "states: \(settings.localRows.map(\.status))")
         expect(settings.localRows[0].facts.hasPrefix("qwen3.5:9b · Q4_K_M · 5") && settings.localRows[0].facts.hasSuffix("contesto 256K · 1 richiesta alla volta")
                && settings.localRows[0].path?.hasSuffix("qwen3.5-9b.gguf") == true, "facts: \(settings.localRows[0].facts)")
         expect(settings.localRows[2].facts == "qwen3.6:35b-coding · Q4_K_M · contesto 256K · 2 richieste insieme" && settings.localRows[2].canDownload, "Heavy stopped: download here")
         expect(settings.row("model-light")?.detailLabel.stringValue.contains("~/Library/Application Support/Earendel/engine/models") == false, "the path is shown as written")
+        expect(settings.machine?.rows.map(\.0) == ["Memoria unificata", "Per i modelli di Arc", "Libera adesso", "In uso dai modelli"]
+               && settings.machine?.rows[3].1 == "11,1 GB: Arc Light 11,1 GB", "Questo Mac: \(settings.machine?.rows ?? [])")
         fixtures["/earendel/status"] = (0, nil)
         settings.refreshModels()
         expect(settings.localRows.map(\.status) == ["Stato non disponibile", "Stato non disponibile", "Stato non disponibile"], "no downloads: \(settings.localRows.map(\.status))")
@@ -376,7 +388,7 @@ enum SettingsCheck {
 
         // Modelli › Riserva: the engine's cloud configuration.
         // Modelli › Aiutanti: steps, minutes and thinking in arc-settings.json, today's shown first.
-        settings.show(.models, pane: 2)
+        settings.show(.models, pane: 0)
         expect(arc.limitPopups["helper_turns"]?.titleOfSelectedItem == "10 (predefinito)" && arc.limitPopups["helper_minutes"]?.titleOfSelectedItem == "15 (predefinito)"
                && arc.helperEffort.indexOfSelectedItem == 0, "helpers as today")
         let helperTurns = arc.limitPopups["helper_turns"]!
@@ -386,7 +398,7 @@ enum SettingsCheck {
         arc.hostChanged(arc.helperEffort)
         let helpersFile = try! JSONSerialization.jsonObject(with: Data(contentsOf: host)) as! [String: Any]
         expect(helpersFile["helper_turns"] as? Int == 20 && helpersFile["helper_effort"] as? String == "off" && helpersFile["helper_minutes"] == nil, "helpers file: \(helpersFile)")
-        settings.show(.models, pane: 3)
+        settings.show(.models, pane: 1)
         expect(arc.fallbackModel.indexOfSelectedItem == 1, "the engine's reserve shown")
         arc.fallbackModel.selectItem(at: 0)
         arc.fallbackChanged(nil)
@@ -402,9 +414,9 @@ enum SettingsCheck {
                 ["name": "qwen3.8:27b", "label": "Arc Medium", "role": "medium", "state": "paused", "usable": false, "percent": 40],
             ]]] : nil)
         }
-        settings.show(.models, pane: 0)
+        settings.show(.providers, pane: 2)
         expect(settings.localRows.map(\.canDownload) == [false, true, false], "only the stopped Medium: \(settings.localRows.map(\.canDownload))")
-        let download = all(settings.pages[.models]![0]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-medium" }
+        let download = all(settings.pages[.providers]![2]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-medium" }
         download?.performClick(nil)
         expect(sent.last?.0 == "POST" && sent.last?.1 == "/earendel/downloads/resume", "download resumed: \(sent.last?.1 ?? "")")
 
@@ -428,7 +440,7 @@ enum SettingsCheck {
             default: done(200, cloudState)
             }
         }
-        settings.show(.models, pane: 1)
+        settings.show(.providers, pane: 1)
         cloud.reload()
         let anthropic = cloud.sections["anthropic"]!
         expect(anthropic.connect.isEnabled && !cloud.sections["openai"]!.connect.isEnabled, "Collega needs the key")
@@ -487,7 +499,7 @@ enum SettingsCheck {
     static func design(_ settings: SettingsWindowController, defaults: UserDefaults, temp: URL) {
         let window = settings.window!
         // Every row the index names is on its page (the embedded pages and the footer are elsewhere).
-        let elsewhere: Set<String> = ["cloud", "connectors", "apps", "memory", "settingsExport", "settingsImport", "settingsReset", "localModels", "archived"]
+        let elsewhere: Set<String> = ["cloud", "connectors", "apps", "memory", "settingsExport", "settingsImport", "settingsReset", "localModels", "archived", "accounts"]
         for item in settingsIndex where !elsewhere.contains(item.id) {
             settings.select(item.section, pane: item.sub)
             expect(settings.row(item.id) != nil, "row \(item.id) on its page")
@@ -557,7 +569,7 @@ enum SettingsCheck {
         expect(searchSettings("lingua").first?.id == "language" && searchSettings("   ").isEmpty, "lingua")
         expect(searchSettings("perche").isEmpty, "no match")
         expect(settingsFold("Attività") == "attivita", "fold")
-        expect(settingsItem("cloud").place == "Modelli › Nel cloud" && settingsItem("projects").place == "Progetti", "place")
+        expect(settingsItem("cloud").place == "Fornitori › Chiavi API" && settingsItem("projects").place == "Progetti", "place")
         // In the window: typing replaces the sections with results; a result opens its row, which flashes.
         settings.select(.advanced)
         settings.search.stringValue = "iniziali"
@@ -574,7 +586,7 @@ enum SettingsCheck {
         settings.search.stringValue = "budget"
         settings.searchChanged("budget")
         settings.openFirstResult()
-        expect(settings.current == .models && settings.sub == 1, "an embedded page opens")
+        expect(settings.current == .providers && settings.sub == 1, "an embedded page opens")
         // ⌘F and ⌘K reach the field.
         settings.focusSearch()
         // Export: the listed keys only, never anything else in the defaults.

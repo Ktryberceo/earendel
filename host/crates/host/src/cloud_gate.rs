@@ -8,7 +8,9 @@
 //!   only for a chat Open WebUI shows the caller (checked by the route), and each account reads
 //!   and writes only its own file;
 //! - passes the app's Settings changes to the engine with the engine's admin token (the app never
-//!   sees that token, the engine never sees the person's sign-in);
+//!   sees that token, the engine never sees the person's sign-in), and «Continua con ChatGPT» /
+//!   «Scollega» the same way: the engine opens the browser and keeps the tokens, the app sees only
+//!   the row's state;
 //! - puts the gate's state in the status bar (`GET /earendel/status` → `cloud`).
 //!
 //! Developer jobs never reach this path (they are dispatched before it): project files stay on the
@@ -26,7 +28,11 @@ pub const CONFIG: &str = "/earendel/cloud/config";
 pub const KEY: &str = "/earendel/cloud/key";
 /// «Collega» (final26 point 25): the engine asks the provider which models the key can use.
 pub const CONNECT: &str = "/earendel/cloud/connect";
+/// «Usa per Light/Medium/Heavy» (engine role_files.rs): admin, like the cloud settings.
+pub const USE_FOR: &str = "/earendel/models/use";
 pub const CHAT: &str = "/earendel/cloud/chat";
+pub const CHATGPT_CONNECT: &str = "/earendel/cloud/chatgpt/connect";
+pub const CHATGPT_DISCONNECT: &str = "/earendel/cloud/chatgpt/disconnect";
 pub const CHOICES_DIR: &str = "cloud-chats";
 /// The key for the chat the native app has not created yet (its first turn has no chat id).
 pub const NEW_CHAT: &str = "new";
@@ -35,7 +41,7 @@ pub const ADMIN_FILE: &str = "engine-admin-key";
 const MAX_CHOICES: usize = 2000;
 
 pub fn is_route(route: &str) -> bool {
-    route == ROUTE || route == CONFIG || route == KEY || route == CHAT || route == CONNECT
+    route == ROUTE || route == CONFIG || route == KEY || route == CHAT || route == CONNECT || route == USE_FOR || route == CHATGPT_CONNECT || route == CHATGPT_DISCONNECT
 }
 
 /// Earendel's support folder (`EARENDEL_SUPPORT_DIR`, as the engine reads it).
@@ -74,7 +80,7 @@ pub fn chat_id_ok(id: &str) -> bool {
 pub fn cloud_name_ok(name: &str) -> bool {
     let Some(rest) = name.strip_prefix("cloud/") else { return false };
     let Some((provider, model)) = rest.split_once('/') else { return false };
-    matches!(provider, "anthropic" | "openai" | "xai")
+    matches!(provider, "anthropic" | "openai" | "xai" | "chatgpt")
         && (1..=80).contains(&model.len())
         && model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':'))
 }
@@ -244,7 +250,7 @@ pub fn answer_in(dir: &Path, port: Option<u16>, account: &str, method: &str, rou
                 Err(e) => (500, json!({"reason": "not_saved", "detail": e.to_string()})),
             }
         }
-        ("GET", ROUTE) | ("POST", CONFIG) | ("POST", KEY) | ("POST", CONNECT) => {
+        ("GET", ROUTE) | ("POST", CONFIG) | ("POST", KEY) | ("POST", CONNECT) | ("POST", USE_FOR) | ("POST", CHATGPT_CONNECT) | ("POST", CHATGPT_DISCONNECT) => {
             let Some(port) = port else { return (404, json!({"reason": "engine_unavailable"})) };
             let admin = if method == "POST" {
                 match admin_token(dir) {
@@ -276,11 +282,18 @@ pub fn answer_in(dir: &Path, port: Option<u16>, account: &str, method: &str, rou
 /// (pin_chat_models.rs `cloud_model_body`): active, in «Nel cloud», named with the provider and
 /// the warning that the messages leave the Mac.
 pub fn selector_record(name: &str, label: &str, provider: &str) -> Value {
+    // A model of the person's ChatGPT plan (ai/chatgpt-signin) has its own group, as at start.
+    let plan = name.starts_with("cloud/chatgpt/");
+    let (title, group, about) = if plan {
+        (format!("{label} · con il tuo piano ChatGPT · esce dal Mac"), "Nel cloud · ChatGPT", "Nel cloud, con il tuo piano ChatGPT: i messaggi di questa chat vanno a OpenAI.".to_string())
+    } else {
+        (format!("{label} · {provider} · esce dal Mac"), "Nel cloud", format!("Nel cloud: i messaggi di questa chat vanno a {provider}."))
+    };
     json!({
         "id": name,
-        "name": format!("{label} · {provider} · esce dal Mac"),
+        "name": title,
         "base_model_id": null,
-        "meta": {"tags": [{"name": "Nel cloud"}], "description": format!("Nel cloud: i messaggi di questa chat vanno a {provider}."),
+        "meta": {"tags": [{"name": group}], "description": about,
                  "capabilities": {"web_search": true, "file_upload": true, "vision": true}},
         "params": {"function_calling": "native"},
         "is_active": true,
@@ -332,6 +345,8 @@ mod selector_tests {
         assert_eq!(opus["name"], "Claude Opus 5.5 · Anthropic · esce dal Mac");
         assert_eq!(opus["meta"]["tags"], json!([{"name": "Nel cloud"}]));
         assert!(selector_updates(&json!({"models": []}), &json!([])).is_empty());
+        let plan = selector_record("cloud/chatgpt/gpt-test", "GPT Test", "ChatGPT");
+        assert_eq!((plan["meta"]["tags"].clone(), plan["name"].clone()), (json!([{"name": "Nel cloud · ChatGPT"}]), json!("GPT Test · con il tuo piano ChatGPT · esce dal Mac")));
     }
 }
 
@@ -407,7 +422,7 @@ mod tests {
         let seen = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
         let log = seen.clone();
         std::thread::spawn(move || {
-            for stream in listener.incoming().take(2) {
+            for stream in listener.incoming().take(3) {
                 let mut stream = stream.unwrap();
                 // The whole request (head and body), so closing never resets an unread body.
                 let mut got = vec![];
@@ -442,5 +457,11 @@ mod tests {
         let (code, _) = answer_in(&dir, Some(port), &me, "GET", ROUTE, b"");
         assert_eq!(code, 200);
         assert!(!seen.lock().unwrap().contains("X-Earendel-Admin"), "reads carry no token");
+        // «Continua con ChatGPT»: passed on with the token, like every other change.
+        let (code, _) = answer_in(&dir, Some(port), &me, "POST", CHATGPT_CONNECT, b"{}");
+        assert_eq!(code, 200);
+        let sent = seen.lock().unwrap().clone();
+        assert!(sent.starts_with("POST /earendel/cloud/chatgpt/connect ") && sent.contains(&format!("X-Earendel-Admin: {token}")), "{sent}");
+        assert!(is_route(CHATGPT_DISCONNECT) && cloud_name_ok("cloud/chatgpt/gpt-6.1-sol"));
     }
 }

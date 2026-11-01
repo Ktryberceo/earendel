@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 pub enum Origin {
     Own,
     Ollama,
+    /// A GGUF file the person chose for a level («Usa per», role_files.rs).
+    File,
 }
 
 impl Origin {
@@ -27,6 +29,7 @@ impl Origin {
         match self {
             Origin::Own => "earendel",
             Origin::Ollama => "ollama",
+            Origin::File => "file",
         }
     }
 }
@@ -176,6 +179,12 @@ impl Store {
     }
 
     pub fn resolve(&self, e: &Entry) -> Result<Resolved, String> {
+        if let Some(file) = &e.file {
+            let len = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.len()).map_err(|err| format!("{}: {} ({err})", e.name, p.display()));
+            let size = len(&file.gguf)? + match &file.mmproj { Some(p) => len(p)?, None => 0 };
+            return Ok(Resolved { entry: e.clone(), model: file.gguf.clone(), model_hex: format!("file-{size}"), projector: file.mmproj.clone(),
+                                 params: Map::new(), origin: Origin::File, size });
+        }
         let (bytes, _) = self.manifest(e)?;
         let layers = parse_manifest(&bytes)?;
         let model = layers.iter().find(|l| l.kind() == "model").ok_or_else(|| format!("{}: manifest has no model layer", e.name))?;

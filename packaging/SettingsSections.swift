@@ -3,7 +3,7 @@ import Foundation
 /// Impostazioni: the sections of the one settings window (SettingsWindow.swift) and the app menu's
 /// entries, each of which opens its section. Pure logic, checked by SettingsCheck.swift.
 enum SettingsSection: String, CaseIterable {
-    case general, appearance, notifications, shortcuts, chat, sessions, models, projects, workspace, security, connections, voice, memory, diagnostics, advanced
+    case general, appearance, notifications, shortcuts, chat, sessions, providers, models, projects, workspace, security, connections, voice, memory, diagnostics, advanced
 
     var title: String {
         switch self {
@@ -38,7 +38,7 @@ enum SettingsSection: String, CaseIterable {
         switch self {
         case .general: return "La lingua, il lavoro di Arc e come vi vedete in chat."
         case .appearance: return "Tema, colore, caratteri e spazi: valgono subito per l’app e per la chat."
-        case .models: return "I modelli che usa Arc: sul Mac, senza internet, o nel cloud se lo scegli tu."
+        case .models: return "Come lavorano i modelli di Arc: gli aiutanti e la riserva."
         case .projects: return "Le cartelle di questo Mac su cui Arc lavora."
         case .connections: return "I servizi da cui Arc legge e le app che possono usare Arc."
         case .memory: return "Cosa Arc ricorda di te e la copia di sicurezza di tutto."
@@ -54,7 +54,7 @@ enum SettingsSection: String, CaseIterable {
         switch self {
         case .general: return ["Lingua", "Lavoro di Arc", "Il tuo avatar", "Avatar di Arc", "Quick Entry", "Presentazione"]
         case .appearance: return ["Anteprima", "Tema e colore", "Testo", "Codice", "Densità", "Chat", "Movimento", "Finestra"]
-        case .models: return ["Modelli di Arc", "Nel cloud", "Aiutanti", "Riserva"]
+        case .models: return ["Aiutanti", "Riserva"]
         case .projects: return ["Progetti locali"]
         case .connections: return ["Connettori", "App collegate"]
         case .memory: return ["Memoria", "Copia di sicurezza"]
@@ -87,10 +87,10 @@ struct SettingsMenuEntry: Equatable {
 let settingsMenuEntries: [SettingsMenuEntry] = [
     SettingsMenuEntry(italian: "Lingua", english: "Language", section: .general),
     SettingsMenuEntry(italian: "Copia di sicurezza", english: "Backup", section: .memory, pane: 1),
-    SettingsMenuEntry(italian: "Modelli di Arc…", english: "Arc's models…", section: .models),
+    SettingsMenuEntry(italian: "Modelli di Arc…", english: "Arc's models…", section: .providers, pane: 2),
     SettingsMenuEntry(italian: "Esporta diagnostica runtime (24 ore)…", english: "Export runtime diagnostics (24 hours)…", section: .diagnostics, pane: 1),
     SettingsMenuEntry(italian: "Verifica Earendel…", english: "Verify Earendel…", section: .diagnostics),
-    SettingsMenuEntry(italian: "Modelli cloud…", english: "Cloud models…", section: .models, pane: 1),
+    SettingsMenuEntry(italian: "Modelli cloud…", english: "Cloud models…", section: .providers, pane: 1),
     SettingsMenuEntry(italian: "Progetti locali…", english: "Local projects…", section: .projects),
     SettingsMenuEntry(italian: "App collegate…", english: "Connected apps…", section: .connections, pane: 1),
     SettingsMenuEntry(italian: "Sviluppo con un piano per giro…", english: "One-plan-per-round development…", section: .advanced),
@@ -230,8 +230,8 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "diffView", title: "Diff dei file", detail: "Le schede dei file cambiati da Arc: aperte, chiuse sul nome o nascoste.", keywords: "diff modifiche file cambiati schede righe codice nascondi mostra", section: .appearance, sub: 5),
     SettingsItem(id: "reduceMotion", title: "Riduci le animazioni", detail: "Anche quando è acceso Riduci movimento sul Mac.", keywords: "animazioni movimento riduci accessibilità transizioni", section: .appearance, sub: 6),
     SettingsItem(id: "layoutPreset", title: "Disposizione della finestra", detail: "Semplice, Sviluppo o Concentrato: sessioni, chat e pannello con file e terminale. Anche nella presentazione.", keywords: "disposizione layout finestra colonne pannello terminale sessioni barra laterale semplice sviluppo concentrato", section: .appearance, sub: 7),
-    SettingsItem(id: "localModels", title: "Modelli di Arc", detail: "Arc Light, Medium e Heavy rispondono senza internet: modello, file, contesto e stato.", keywords: "light medium heavy locale offline qwen modello quantizzazione contesto slot percorso scarica", section: .models, sub: 0),
-    SettingsItem(id: "cloud", title: "Modelli cloud", detail: "Chiavi, budget giornaliero e registro di ciò che esce dal Mac.", keywords: "cloud anthropic openai xai grok claude gpt chiave budget", section: .models, sub: 1),
+    SettingsItem(id: "localModels", title: "Modelli di Arc", detail: "Arc Light, Medium e Heavy rispondono senza internet: modello, file, contesto e stato.", keywords: "light medium heavy locale offline qwen modello quantizzazione contesto slot percorso scarica", section: .providers, sub: 2),
+    SettingsItem(id: "cloud", title: "Modelli cloud", detail: "Chiavi, budget giornaliero e registro di ciò che esce dal Mac.", keywords: "cloud anthropic openai xai grok claude gpt chiave budget", section: .providers, sub: 1),
     SettingsItem(id: "projects", title: "Progetti locali", detail: "Stato, controlli e anteprima delle cartelle su cui lavora Arc.", keywords: "progetti cartelle anteprima", section: .projects, sub: 0),
     SettingsItem(id: "connectors", title: "Connettori", detail: "I servizi da cui Arc legge.", keywords: "connettori servizi github google calendario posta", section: .connections, sub: 0),
     SettingsItem(id: "apps", title: "App collegate", detail: "Le app e gli editor che possono usare Arc.", keywords: "mcp acp editor app collegate zed", section: .connections, sub: 1),
@@ -374,6 +374,8 @@ struct ArcSectionInfo {
 
 func arcSection(_ section: SettingsSection) -> ArcSectionInfo {
     switch section {
+    case .providers: return ArcSectionInfo(title: "Fornitori", symbol: "server.rack", summary: "Chi dà ad Arc i suoi modelli: il Mac, oppure il tuo account o la tua chiave di un fornitore.",
+                                           subsections: ["Account", "Chiavi API", "Arc"])
     case .notifications: return ArcSectionInfo(title: "Notifiche", symbol: "bell", summary: "Quando macOS ti avvisa di cosa fa Arc, una scelta per tipo.", subsections: ["Notifiche di macOS", "Per tipo"])
     case .shortcuts: return ArcSectionInfo(title: "Scorciatoie", symbol: "keyboard", summary: "Tutte le scorciatoie da tastiera di Earendel. Fai clic su una e premi la nuova combinazione.", subsections: ["Scorciatoie"])
     case .chat: return ArcSectionInfo(title: "Chat", symbol: "bubble.left.and.bubble.right", summary: "Come risponde Arc e che ora è per lui.", subsections: ["Personalità", "Fuso orario"])
@@ -411,9 +413,10 @@ let arcSettingsItems: [SettingsItem] = [
     SettingsItem(id: "allowedCommands", title: "Comandi sempre permessi", detail: "Quelli per cui hai scelto «Consenti sempre». Togline uno per farlo chiedere di nuovo.", keywords: "permessi sempre consenti allowlist comandi", section: .security, sub: 0),
     SettingsItem(id: "approvalTimeout", title: "Attesa dell’approvazione", detail: "Quanto aspetta un comando o una modifica a un servizio collegato prima di valere come no.", keywords: "approvazione attesa timeout scadenza conferma", section: .security, sub: 0),
     SettingsItem(id: "redactSecrets", title: "Oscura i segreti", detail: "Chiavi, token e password nei testi diventano [segreto] prima di arrivare al modello cloud.", keywords: "segreti oscura chiavi token password privacy", section: .security, sub: 1),
-    SettingsItem(id: "fallbackModel", title: "Modello di riserva", detail: "Risponde quando un modello cloud non può: senza rete, budget finito, servizio fermo.", keywords: "riserva fallback modello principale non risponde", section: .models, sub: 3),
-    SettingsItem(id: "maxHelpers", title: "Aiutanti in parallelo", detail: "Quanti aiutanti di Arc lavorano insieme. La memoria del Mac può permetterne meno.", keywords: "aiutanti subagenti paralleli delega", section: .models, sub: 2),
-    SettingsItem(id: "helperEffort", title: "Quanto pensa un aiutante", detail: "Quanto pensa un aiutante prima di agire. Profondo è più lento.", keywords: "aiutanti ragionamento sforzo pensiero subagenti", section: .models, sub: 2),
+    SettingsItem(id: "accounts", title: "Account con abbonamento", detail: "ChatGPT con il tuo piano; Anthropic e xAI solo con la chiave API, con il motivo.", keywords: "account abbonamento chatgpt openai plus pro accedi anthropic claude xai grok", section: .providers, sub: 0),
+    SettingsItem(id: "fallbackModel", title: "Modello di riserva", detail: "Risponde quando un modello cloud non può: senza rete, budget finito, servizio fermo.", keywords: "riserva fallback modello principale non risponde", section: .models, sub: 1),
+    SettingsItem(id: "maxHelpers", title: "Aiutanti in parallelo", detail: "Quanti aiutanti di Arc lavorano insieme. La memoria del Mac può permetterne meno.", keywords: "aiutanti subagenti paralleli delega", section: .models, sub: 0),
+    SettingsItem(id: "helperEffort", title: "Quanto pensa un aiutante", detail: "Quanto pensa un aiutante prima di agire. Profondo è più lento.", keywords: "aiutanti ragionamento sforzo pensiero subagenti", section: .models, sub: 0),
     SettingsItem(id: "dictationShortcut", title: "Scorciatoia della dettatura", detail: "In Quick Entry: avvia e ferma la dettatura.", keywords: "dettatura scorciatoia microfono", section: .voice, sub: 0),
     SettingsItem(id: "voiceLanguage", title: "Lingua della dettatura", detail: "Automatica riconosce da sola italiano e inglese.", keywords: "lingua dettatura whisper italiano inglese", section: .voice, sub: 0),
     SettingsItem(id: "voiceMax", title: "Durata massima della registrazione", detail: "Poi la dettatura si ferma da sola.", keywords: "durata registrazione massima secondi", section: .voice, sub: 0),
@@ -422,5 +425,84 @@ let arcSettingsItems: [SettingsItem] = [
 ] + ArcHostSettings.limits.map { limit in
     SettingsItem(id: "limit." + limit.key, title: limit.title, detail: "Da \(limit.range.lowerBound) a \(limit.range.upperBound). Di solito \(limit.standard).",
                  keywords: ArcHostSettings.helperKeys.contains(limit.key) ? "aiutanti subagenti passi tempo minuti" : "limiti passi tentativi lettura comandi",
-                 section: ArcHostSettings.helperKeys.contains(limit.key) ? .models : .advanced, sub: ArcHostSettings.helperKeys.contains(limit.key) ? 2 : 1)
+                 section: ArcHostSettings.helperKeys.contains(limit.key) ? .models : .advanced, sub: ArcHostSettings.helperKeys.contains(limit.key) ? 0 : 1)
 }.filter { $0.id != "limit.max_helpers" }
+
+// MARK: - «Questo Mac» (Fornitori › Arc, final26 point 46)
+
+/// The engine's `GET /earendel/machine` in words: the Mac's memory, what all models together may
+/// take, what is free now and what the loaded models take.
+struct MachineInfo: Equatable {
+    var memoryGB: Double?
+    var budgetGB: Double?
+    var availableGB: Double?
+    var usedGB: Double
+    var loaded: [(label: String, gb: Double)]
+
+    static func == (a: MachineInfo, b: MachineInfo) -> Bool {
+        a.memoryGB == b.memoryGB && a.budgetGB == b.budgetGB && a.availableGB == b.availableGB && a.usedGB == b.usedGB && a.loaded.map(\.label) == b.loaded.map(\.label)
+    }
+
+    init?(_ value: [String: Any]?) {
+        guard let value, value["roles"] != nil || value["memory_gb"] != nil else { return nil }
+        memoryGB = (value["memory_gb"] as? NSNumber)?.doubleValue
+        budgetGB = (value["budget_gb"] as? NSNumber)?.doubleValue
+        availableGB = (value["available_gb"] as? NSNumber)?.doubleValue
+        usedGB = (value["used_gb"] as? NSNumber)?.doubleValue ?? 0
+        loaded = (value["loaded"] as? [[String: Any]] ?? []).compactMap { row in
+            guard let label = row["label"] as? String else { return nil }
+            return (label, (row["gb"] as? NSNumber)?.doubleValue ?? 0)
+        }
+    }
+
+    static func gb(_ value: Double) -> String { String(format: "%.1f GB", value).replacingOccurrences(of: ".", with: ",") }
+
+    /// The rows of «Questo Mac»: (title, what it says).
+    var rows: [(String, String)] {
+        var out: [(String, String)] = []
+        if let memoryGB { out.append(("Memoria unificata", Self.gb(memoryGB))) }
+        if let budgetGB { out.append(("Per i modelli di Arc", "Fino a \(Self.gb(budgetGB)) insieme: il resto resta a macOS e alle tue app.")) }
+        if let availableGB { out.append(("Libera adesso", Self.gb(availableGB))) }
+        out.append(("In uso dai modelli", loaded.isEmpty ? "Nessun modello caricato." : Self.gb(usedGB) + ": " + loaded.map { "\($0.label) \(Self.gb($0.gb))" }.joined(separator: ", ")))
+        return out
+    }
+}
+
+/// One model of the engine's verified catalog (`GET /earendel/models/catalog`), with its badges.
+struct ModelOffer: Equatable {
+    var role: String
+    var name: String
+    var about: String
+    var file: String
+    var size: Int64
+    var license: String
+    var params: String
+    var fits: Bool?
+    var badges: [String]
+    var source: String
+
+    init?(_ value: [String: Any]) {
+        guard let role = value["role"] as? String, ["light", "medium", "heavy"].contains(role), let name = value["name"] as? String,
+              let file = value["file"] as? String else { return nil }
+        self.role = role
+        self.name = name
+        about = value["about"] as? String ?? ""
+        self.file = file
+        size = (value["size_bytes"] as? NSNumber)?.int64Value ?? 0
+        license = (value["license"] as? String ?? "").uppercased().replacingOccurrences(of: "APACHE-2.0", with: "Apache 2.0")
+        params = value["params"] as? String ?? ""
+        fits = value["fits"] as? Bool
+        badges = value["badges"] as? [String] ?? []
+        source = value["source"] as? String ?? ""
+    }
+
+    static func list(_ value: [String: Any]?) -> [ModelOffer] {
+        (value?["offers"] as? [[String: Any]] ?? []).compactMap(ModelOffer.init)
+    }
+
+    /// "Di Mistral: veloce… \n Ci sta sul tuo Mac · Contesto 256K pieno \n 6,1 GB · 8,9 miliardi · Apache 2.0"
+    var detail: String {
+        let facts = [ByteCountFormatter.string(fromByteCount: size, countStyle: .file), params, license].filter { !$0.isEmpty }.joined(separator: " · ")
+        return [about, badges.joined(separator: " · "), facts].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+}
