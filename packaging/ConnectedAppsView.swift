@@ -124,9 +124,8 @@ final class ConnectedAppsView: NSView {
     private func button(_ title: String, _ run: @escaping () -> Void) -> NSButton {
         let action = Action(run)
         actions.append(action)
-        let button = NSButton(title: title, target: action, action: #selector(Action.fire(_:)))
-        button.bezelStyle = .rounded
-        return button
+        // Impostazioni's own pill (SettingsControls.swift), as every page embedded in it.
+        return SettingsButton(title: title, target: action, action: #selector(Action.fire(_:)))
     }
 
     private func answer(_ client: ConnectedClient, allow: Bool) {

@@ -21,7 +21,7 @@ class ProjectPanel(unittest.TestCase):
     def test_terminal_shell_tree_and_tabs(self):
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift', 'Avatars.swift',
-                    'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'AgentsPanel.swift', 'WorkspaceLocal.swift',
+                    'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'SettingsControls.swift', 'AgentsPanel.swift', 'WorkspaceLocal.swift',
                     'TerminalPage.swift', 'MemoryPage.swift', 'ArcSettings.swift', *NEW, 'ProjectPanelCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'project-panel-check'
