@@ -851,3 +851,55 @@ fn the_card_counts_the_changed_files_and_opens_undo() {
     ]})).unwrap();
     assert_eq!(state.answer_card(), "**4 file cambiati** · +15 −9 · `main.py`, `test_'x'.py`, `a.bin`, e altri 1 · [Rivedi o annulla](/earendel/open-undo)");
 }
+
+/// Each changed file gets its card in the message, without opening a step: a fenced ```diff block
+/// (Open WebUI highlights it; loader.js draws the card). The latest edit's diff while Arc works,
+/// the job's whole diff per file once the journal has it; the summary card stays last.
+#[test]
+fn every_changed_file_gets_a_diff_card_in_the_message() {
+    let mut state = live::LiveState::new();
+    let row = json!({"name": "✓ modifica main.py · 1 s", "arguments": {"path": "main.py"}, "output": "", "tool": "apply_edit", "ok": true, "seconds": 1.0, "call_id": "j:1.1"});
+    state.take(&json!("call"), &row).unwrap();
+    let first = "--- a/main.py\n+++ b/main.py\n@@ -1 +1,2 @@\n-a\n+b\n+c\n";
+    state.take(&json!("diff"), &json!({"call_id": "j:1.1", "files": [{"path": "main.py", "plus": 2, "minus": 1, "diff": first}]})).unwrap();
+    let test = "--- a/test_main.py\n+++ b/test_main.py\n@@ -0,0 +1 @@\n+assert True\n";
+    state.take(&json!("diff"), &json!({"call_id": "j:2.1", "files": [{"path": "test_main.py", "plus": 1, "minus": 0, "diff": test}]})).unwrap();
+    let second = "--- a/main.py\n+++ b/main.py\n@@ -1,2 +1,2 @@\n b\n-c\n+d\n";
+    state.take(&json!("diff"), &json!({"call_id": "j:3.1", "files": [{"path": "main.py", "plus": 1, "minus": 1, "diff": second}, {"path": "a.bin", "plus": null, "minus": null, "diff": null}]})).unwrap();
+    assert_eq!(state.cards.len(), 2, "one card per file with a text diff: {:?}", state.cards);
+    assert_eq!(state.files_block(), format!("```diff\n{}\n```\n\n```diff\n{}\n```", second.trim_end(), test.trim_end()), "the latest edit, in first-changed order");
+    let live = state.render("Sto controllando").unwrap();
+    assert!(live.find("type=\"tool_calls\"").unwrap() < live.find("```diff").unwrap() && live.ends_with("*Sto controllando*"), "{live}");
+    // The journal's whole diff replaces the edits'; the summary card stays under the cards.
+    let whole = "--- a/main.py\n+++ b/main.py\n@@ -1 +1,2 @@\n-a\n+b\n+d\n";
+    state.take(&json!("changes"), &json!({"job_id": "j", "files": [
+        {"path": "main.py", "op": "modified", "plus": 2, "minus": 1, "diff": whole, "diff_truncated": false},
+        {"path": "a.bin", "op": "added", "plus": null, "minus": null, "diff": null},
+    ]})).unwrap();
+    let card = state.answer_card();
+    assert!(card.starts_with(&format!("```diff\n{}\n```\n\n**2 file cambiati**", whole.trim_end())), "{card}");
+    assert!(card.ends_with("[Rivedi o annulla](/earendel/open-undo)"));
+    assert!(!card.contains("test_main.py\n"), "a file the job left as it was has no card");
+}
+
+/// Long diffs are cut with unified diff's own remark line; a diff holding backticks gets a longer
+/// fence; beyond the limits the other files are counted.
+#[test]
+fn diff_cards_stay_bounded_and_fenced() {
+    let mut state = live::LiveState::new();
+    let long = format!("--- a/big.py\n+++ b/big.py\n@@ -1,500 +1,500 @@\n{}", (0..2000).map(|i| format!("+riga {i}\n")).collect::<String>());
+    let ticks = "--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-```\n+````python\n";
+    state.take(&json!("diff"), &json!({"files": [{"path": "big.py", "plus": 2000, "minus": 0, "diff": long}, {"path": "README.md", "plus": 1, "minus": 1, "diff": ticks}]})).unwrap();
+    let block = state.files_block();
+    assert!(block.contains("\n\\ Diff accorciato: il resto in Rivedi o annulla\n```\n"), "cut, with the remark");
+    assert!(block.contains(&format!("`````diff\n{}\n`````", ticks.trim_end())), "a fence longer than the diff's backticks: {block}");
+    let first = block.split("\n```\n").next().unwrap();
+    assert!(first.len() <= live::CARD_DIFF_CHARS + 120, "a card's diff is bounded: {}", first.len());
+    for i in 0..20 {
+        state.take(&json!("diff"), &json!({"files": [{"path": format!("f{i}.py"), "plus": 1, "minus": 0, "diff": format!("--- a/f{i}.py\n+++ b/f{i}.py\n@@ -0,0 +1 @@\n+x\n")}]})).unwrap();
+    }
+    let block = state.files_block();
+    assert_eq!(block.matches("diff\n--- a/").count(), live::CARDS, "at most {} cards", live::CARDS);
+    assert!(block.ends_with("*Altri 10 file in Rivedi o annulla.*"), "{}", &block[block.len() - 60..]);
+    assert!(block.len() <= live::CARDS_CHARS + 2000);
+}

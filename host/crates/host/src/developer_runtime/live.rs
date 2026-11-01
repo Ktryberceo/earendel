@@ -17,6 +17,11 @@ use std::sync::Mutex;
 pub const LIVE_ROWS: usize = 60;
 /// What a change's row opens on: its output and diffs, cut here (the job cuts each diff first).
 pub const STEP_DIFF_CHARS: usize = 4000;
+/// A file's card in the message: at most this much of its diff (the rest is in Rivedi o annulla).
+pub const CARD_DIFF_CHARS: usize = 8000;
+/// At most this many cards and this much diff in one message; the others are counted.
+pub const CARDS: usize = 12;
+pub const CARDS_CHARS: usize = 40_000;
 /// The path EarendelWindow intercepts to open Annulla questo lavoro on the chat's project.
 pub const UNDO_LINK: &str = "/earendel/open-undo";
 
@@ -70,6 +75,18 @@ pub fn step_blocks(rows: &[Value], dropped: usize) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// A file's card from a diff event's or the journal review's file: only one with a text diff.
+fn card_of(file: &Value) -> Option<Value> {
+    let diff = file.get("diff").and_then(Value::as_str).filter(|d| !d.trim().is_empty())?;
+    Some(json!({
+        "path": file.get("path").cloned().unwrap_or(Value::Null),
+        "plus": file.get("plus").cloned().unwrap_or(Value::Null),
+        "minus": file.get("minus").cloned().unwrap_or(Value::Null),
+        "diff": diff,
+        "truncated": file.get("diff_truncated").and_then(Value::as_bool).unwrap_or(false),
+    }))
 }
 
 /// A step's text as Markdown shows it literally: one line, no HTML, no emphasis or links.
@@ -178,6 +195,10 @@ pub struct LiveState {
     pub last_ended: Option<f64>,
     /// The files the job changed, from its journal once it ended: the card under the answer.
     pub changes: Vec<Value>,
+    /// One card per changed file (`path`, `plus`, `minus`, `diff`, `truncated`), in the order the
+    /// files were first changed: each edit's diff while Arc works, the job's whole diff per file
+    /// once it ended (journal review).
+    pub cards: Vec<Value>,
 }
 
 impl LiveState {
@@ -197,6 +218,7 @@ impl LiveState {
             first_started: None,
             last_ended: None,
             changes: Vec::new(),
+            cards: Vec::new(),
         }
     }
 
@@ -229,7 +251,14 @@ impl LiveState {
                 }
             }
             Some("diff") => self.attach_diff(text),
-            Some("changes") => self.changes = text.get("files").and_then(Value::as_array).cloned().unwrap_or_default(),
+            Some("changes") => {
+                self.changes = text.get("files").and_then(Value::as_array).cloned().unwrap_or_default();
+                // The job's own diff per file replaces the edits' once the journal has it.
+                let whole: Vec<Value> = self.changes.iter().filter_map(card_of).collect();
+                if !whole.is_empty() {
+                    self.cards = whole;
+                }
+            }
             Some(kind @ ("step" | "call")) => {
                 let mut row = if kind == "call" { text.clone() } else { json!({"name": py::str_of(text)}) };
                 // Each row's clock: it ended now, and began its measured seconds ago.
@@ -258,6 +287,12 @@ impl LiveState {
     /// A change's diff joins its row (by the job's call id): its line counts in the row's name, the
     /// diff in what the row opens on.
     fn attach_diff(&mut self, event: &Value) {
+        for card in event.get("files").and_then(Value::as_array).into_iter().flatten().filter_map(card_of) {
+            match self.cards.iter_mut().find(|c| c["path"] == card["path"]) {
+                Some(old) => *old = card,
+                None => self.cards.push(card),
+            }
+        }
         let Some(id) = event.get("call_id").filter(|v| v.is_string()) else { return };
         let Some(row) = self.rows.iter_mut().rev().find(|r| r.get("call_id") == Some(id)) else { return };
         let files = event.get("files").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -325,8 +360,9 @@ impl LiveState {
     /// The card under the final answer: how many files the job changed, their lines added and
     /// removed, and the link to Rivedi o annulla (EarendelWindow opens UndoJob's flow on it).
     pub fn answer_card(&self) -> String {
+        let cards = self.files_block();
         if self.changes.is_empty() {
-            return String::new();
+            return cards;
         }
         let n = self.changes.len();
         let sum = |key: &str| self.changes.iter().filter_map(|f| f.get(key).and_then(Value::as_u64)).sum::<u64>();
@@ -335,7 +371,42 @@ impl LiveState {
             names.push(format!("e altri {}", n - 3));
         }
         let files = if n == 1 { "1 file cambiato".to_string() } else { format!("{n} file cambiati") };
-        format!("**{files}** \u{b7} +{} \u{2212}{} \u{b7} {} \u{b7} [Rivedi o annulla]({UNDO_LINK})", sum("plus"), sum("minus"), names.join(", "))
+        let card = format!("**{files}** \u{b7} +{} \u{2212}{} \u{b7} {} \u{b7} [Rivedi o annulla]({UNDO_LINK})", sum("plus"), sum("minus"), names.join(", "));
+        if cards.is_empty() { card } else { format!("{cards}\n\n{card}") }
+    }
+
+    /// One fenced ```diff block per changed file: a unified diff with its `--- a/` and `+++ b/`
+    /// lines and three lines of context. Open WebUI highlights it as it is; in the app, loader.js
+    /// turns each into the file's card (name, +N −M, open and close, red and green lines). Long
+    /// diffs are cut with a `\` line (unified diff's own remark) that sends to Rivedi o annulla.
+    pub fn files_block(&self) -> String {
+        let mut blocks = Vec::new();
+        let mut used = 0;
+        for card in &self.cards {
+            let diff = py::str_of(card.get("diff").unwrap_or(&Value::Null));
+            if blocks.len() >= CARDS || used + diff.len().min(CARD_DIFF_CHARS) > CARDS_CHARS {
+                break;
+            }
+            let mut body = text::head(&diff, CARD_DIFF_CHARS).trim_end_matches('\n').to_string();
+            if diff.len() > CARD_DIFF_CHARS || card.get("truncated").and_then(Value::as_bool) == Some(true) {
+                body.push_str("\n\\ Diff accorciato: il resto in Rivedi o annulla");
+            }
+            used += body.len();
+            // A fence longer than any run of backticks in the diff, so the diff never closes it.
+            let mut longest = 0;
+            let mut run = 0;
+            for c in body.chars() {
+                run = if c == '`' { run + 1 } else { 0 };
+                longest = longest.max(run);
+            }
+            let fence = "`".repeat(longest.max(2) + 1);
+            blocks.push(format!("{fence}diff\n{body}\n{fence}"));
+        }
+        let left = self.cards.len() - blocks.len();
+        if left > 0 {
+            blocks.push(format!("*{} in Rivedi o annulla.*", if left == 1 { "Un altro file".to_string() } else { format!("Altri {left} file") }));
+        }
+        blocks.join("\n\n")
     }
 
     /// `reasoning_block(finished)`: the current model turn's whole reasoning (the 12,000 characters
@@ -381,6 +452,10 @@ impl LiveState {
         }
         if !self.rows.is_empty() || self.dropped > 0 {
             parts.push(self.blocks());
+        }
+        let cards = self.files_block();
+        if !cards.is_empty() {
+            parts.push(cards);
         }
         if !line.is_empty() {
             parts.push(format!("*{line}*"));

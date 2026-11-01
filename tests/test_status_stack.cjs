@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync('packaging/loader.js', 'utf8');
 const start = source.indexOf('// Status stack above the composer');
 assert.ok(start > 0);
-const code = source.slice(start);
+const code = source.slice(start, source.indexOf('// Diff cards') > start ? source.indexOf('// Diff cards') : undefined);
 assert.doesNotMatch(code, /position\s*:\s*fixed/, 'the stack is never a floating box');
 assert.doesNotMatch(code, /innerHTML/, 'host text is never parsed as markup');
 
