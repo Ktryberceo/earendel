@@ -36,6 +36,12 @@ struct ArcHostSettings: Equatable {
     /// 30 minutes as before, or shorter; an unanswered request is a no.
     var approvalMinutes = 30
     static let approvalRange = 2...30
+    /// Approvazione dei comandi (host/crates/host/src/command_approval.rs): "never" is today's.
+    static let approvalModes: [(id: String, title: String)] = [("never", "Mai (come oggi)"), ("risky", "Solo rischiosi (consigliato)"), ("always", "Sempre")]
+    var approvalMode = "never"
+    /// «Consenti sempre», written by the host when the person answers a card. Never exported or
+    /// imported: only the person's own answers on this Mac add to it.
+    var allowCommands: [String] = []
     var numbers: [String: Int] = [:]
 
     func number(_ key: String) -> Int {
@@ -61,6 +67,8 @@ struct ArcHostSettings: Equatable {
         if let text = value["personality"] as? String, Self.personalities.contains(where: { $0.id == text }) { personality = text }
         if let zone = value["time_zone"] as? String, zone.count <= 64, Self.validZone(zone) { timeZone = zone }
         if let on = value["redact_secrets"] as? NSNumber, CFGetTypeID(on) == CFBooleanGetTypeID() { redactSecrets = on.boolValue }
+        if let mode = value["approval_mode"] as? String, Self.approvalModes.contains(where: { $0.id == mode }) { approvalMode = mode }
+        if let list = value["allow_commands"] as? [String] { allowCommands = Array(list.filter { !$0.isEmpty && $0.count <= 300 }.prefix(100)) }
         if let n = value["approval_minutes"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() {
             approvalMinutes = min(max(n.intValue, Self.approvalRange.lowerBound), Self.approvalRange.upperBound)
         }
@@ -79,6 +87,7 @@ struct ArcHostSettings: Equatable {
         if redactSecrets { value["redact_secrets"] = true }
         let minutes = min(max(approvalMinutes, Self.approvalRange.lowerBound), Self.approvalRange.upperBound)
         if minutes != 30 { value["approval_minutes"] = minutes }
+        if approvalMode != "never" { value["approval_mode"] = approvalMode }
         for limit in Self.limits where number(limit.key) != limit.standard { value[limit.key] = number(limit.key) }
         return value
     }
@@ -87,8 +96,9 @@ struct ArcHostSettings: Equatable {
     func save(to url: URL = ArcHostSettings.defaultURL) -> Bool {
         var value: [String: Any] = [:]
         if let data = try? Data(contentsOf: url), let old = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { value = old }
-        for key in ["personality", "time_zone", "redact_secrets", "approval_minutes"] + Self.limits.map(\.key) { value.removeValue(forKey: key) }
+        for key in ["personality", "time_zone", "redact_secrets", "approval_minutes", "approval_mode", "allow_commands"] + Self.limits.map(\.key) { value.removeValue(forKey: key) }
         value.merge(json) { _, new in new }
+        if !allowCommands.isEmpty { value["allow_commands"] = allowCommands }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]).write(to: url, options: .atomic)

@@ -183,3 +183,60 @@ func newApprovals(before: Set<String>?, now: [String]) -> [String] {
     guard let before else { return [] }
     return now.filter { !before.contains($0) }
 }
+
+// MARK: - Approvazione dei comandi (host: command_approval.rs)
+
+/// A command of Arc waiting for the person (`GET /earendel/commands` → pending).
+struct CommandRequest: Equatable {
+    let id: String
+    let command: String
+    let reason: String
+    let origin: String
+    let canAlways: Bool
+    let secondsLeft: Int
+
+    init?(_ value: [String: Any]) {
+        guard let id = value["id"] as? String, id.hasPrefix("cmd-"), id.count <= 40,
+              let command = value["command"] as? String else { return nil }
+        self.id = id
+        self.command = String(command.prefix(2000))
+        reason = value["reason"] as? String ?? ""
+        origin = value["origin"] as? String ?? "lavoro"
+        canAlways = value["can_always"] as? Bool ?? false
+        secondsLeft = value["seconds_left"] as? Int ?? 0
+    }
+
+    static func list(_ value: [String: Any]?) -> [CommandRequest]? {
+        (value?["pending"] as? [[String: Any]]).map { $0.compactMap(CommandRequest.init) }
+    }
+
+    /// The card: what Arc wants to run and why it asks.
+    var card: (title: String, text: String) {
+        let minutes = max(1, (secondsLeft + 59) / 60)
+        let place = origin == "chat" ? "in chat" : "nel lavoro"
+        return ("Arc vuole eseguire un comando", "\(command)\n\nPerché te lo chiedo: \(reason). Arc è fermo \(place) finché rispondi; tra \(minutes) min vale come Nega.")
+    }
+}
+
+/// The person's answer to a card, as `POST /earendel/commands/<id>` takes it.
+enum CommandAnswer: Equatable {
+    case allow, deny, allowAlways
+
+    var body: [String: Any] {
+        switch self {
+        case .allow: return ["allow": true]
+        case .deny: return ["allow": false]
+        case .allowAlways: return ["allow": true, "always": true]
+        }
+    }
+}
+
+/// The card's button, counted from the first (Nega, Consenti, Consenti sempre): anything else,
+/// the card closed by the host's wait, is Nega.
+func commandAnswer(_ button: Int) -> CommandAnswer {
+    switch button {
+    case 1: return .allow
+    case 2: return .allowAlways
+    default: return .deny
+    }
+}
