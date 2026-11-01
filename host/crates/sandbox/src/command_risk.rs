@@ -10,6 +10,11 @@
 //! - [`Risk::Risky`] when one of its parts deletes, moves, truncates or rewrites files, changes
 //!   permissions, or extracts over existing files;
 //! - [`Risk::Safe`] otherwise.
+//!
+//! What cannot be read whole is risky: quotes or substitutions left open, a program named by a
+//! variable, a pattern or a path (the project's own build/app included), code written inline for
+//! python or node (`-c`, `-e`, `-p`, `-`), awk programs that run commands or write, sqlite3, the
+//! substitutions inside double quotes (each read as a command of its own).
 
 use crate::workspace::{COMMAND_TOOLS, SHELL_TOOLS};
 
@@ -32,12 +37,6 @@ const PREFIXES: &[&str] = &["if", "then", "else", "elif", "do", "while", "until"
 /// Builtins and programs that run other code given as text: never read further, always asked.
 const RUNS_TEXT: &[&str] = &["eval", "source", ".", "sh", "zsh", "bash", "alias", "trap", "function"];
 
-/// Code passed to python or node that removes files, as their standard libraries spell it.
-const CODE_DELETES: &[&str] = &[
-    "rmtree", "os.remove", "os.unlink", "os.rmdir", ".unlink(", "unlinkSync", "rmSync", "rmdirSync", "fs.rm(", "fs.unlink(",
-    // Code that starts other programs: what they do cannot be read from here.
-    "os.system", "subprocess", "os.popen", "os.exec", "child_process", "execSync", "spawnSync", "exec(", "eval(",
-];
 
 /// The command of a job or a chat as its argv: the sandbox's shell (`zsh --emulate sh … -c script`)
 /// is read as the script it runs.
@@ -50,11 +49,78 @@ pub fn classify_argv(argv: &[String]) -> Risk {
 
 /// A shell script: each simple command between `;`, `&&`, `||`, `|`, `&`, new lines and `$( )`.
 pub fn classify_shell(script: &str) -> Risk {
+    // Command substitutions anywhere, inside double quotes too, are commands of their own; a
+    // script whose quotes or substitutions do not close cannot be read whole, so it is asked.
+    let Some(inner) = substitutions(script) else {
+        return Risk::Risky("il comando non si legge per intero (virgolette o parentesi aperte)".into());
+    };
     let parts = split_script(script);
-    if parts.is_empty() {
+    let mut risks: Vec<Risk> = parts.iter().map(|(words, truncates)| if *truncates { Risk::Risky("sovrascrive un file con >".into()) } else { simple(words) }).collect();
+    risks.extend(inner.iter().map(|s| classify_shell(s)).filter(|r| !matches!(r, Risk::Blocked(_))));
+    if risks.is_empty() {
         return Risk::Safe;
     }
-    combine(parts.iter().map(|(words, truncates)| if *truncates { Risk::Risky("sovrascrive un file con >".into()) } else { simple(words) }).collect())
+    combine(risks)
+}
+
+/// The text of every `$( … )` and `` ` … ` `` outside single quotes (nested ones are found when
+/// their outer one is classified), or None when a quote, a parenthesis or a backtick is not closed.
+fn substitutions(script: &str) -> Option<Vec<String>> {
+    let chars: Vec<char> = script.chars().collect();
+    let mut found = Vec::new();
+    let (mut i, mut double) = (0, false);
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => i += 1,
+            '\'' if !double => {
+                i += 1;
+                while i < chars.len() && chars[i] != '\'' {
+                    i += 1;
+                }
+                if i >= chars.len() {
+                    return None;
+                }
+            }
+            '"' => double = !double,
+            '`' => {
+                let start = i + 1;
+                i += 1;
+                while i < chars.len() && chars[i] != '`' {
+                    if chars[i] == '\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                if i >= chars.len() {
+                    return None;
+                }
+                found.push(chars[start..i].iter().collect());
+            }
+            '$' if chars.get(i + 1) == Some(&'(') => {
+                let start = i + 2;
+                let (mut depth, mut k, mut quote) = (1, start, None::<char>);
+                while k < chars.len() && depth > 0 {
+                    match (chars[k], quote) {
+                        ('\\', _) => k += 1,
+                        (q @ ('\'' | '"'), None) => quote = Some(q),
+                        (q, Some(open)) if q == open => quote = None,
+                        ('(', None) => depth += 1,
+                        (')', None) => depth -= 1,
+                        _ => {}
+                    }
+                    k += 1;
+                }
+                if depth > 0 || quote.is_some() {
+                    return None;
+                }
+                found.push(chars[start..k - 1].iter().collect());
+                i = k - 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    if double { None } else { Some(found) }
 }
 
 /// Risky if any part is, Blocked only if every part is, Safe otherwise.
@@ -95,15 +161,24 @@ fn simple(words: &[String]) -> Risk {
     if program.is_empty() || (SHELL_WORDS.contains(&program) && !args.iter().any(|a| a.contains('$'))) {
         return Risk::Safe;
     }
+    // Programs that overwrite files or run code by design, wherever they come from.
+    if ["dd", "install", "rsync", "perl", "ruby", "php", "osascript"].contains(&program) {
+        return Risk::Risky("sovrascrive file o esegue codice".into());
+    }
     let known = SHELL_TOOLS.contains(&program) || COMMAND_TOOLS.iter().any(|(name, _)| *name == program);
-    // A program of the project (./build/app, build/tool): the sandbox decides; nothing to read here.
-    if !known && !first.contains('/') {
+    if !known {
+        // A program named by its path (the project's build/app, another tool): what it does cannot
+        // be read from here, so it is asked.
+        if first.contains('/') {
+            return Risk::Risky("esegue un programma che non si può leggere da qui".into());
+        }
         return Risk::Blocked(format!("{program} non è tra i programmi che Arc può usare"));
     }
     let flag = |short: char, long: &str| args.iter().any(|a| a == long || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains(short)));
     match program {
         "rm" | "rmdir" | "unlink" | "shred" | "truncate" => Risk::Risky("cancella file".into()),
         "mv" => Risk::Risky("sposta o sovrascrive file".into()),
+        "cp" if !flag('n', "--no-clobber") => Risk::Risky("può sovrascrivere file".into()),
         "chmod" => Risk::Risky("cambia i permessi dei file".into()),
         "patch" => Risk::Risky("modifica file".into()),
         "sed" if args.iter().any(|a| a == "--in-place" || a.starts_with("--in-place=") || (a.starts_with("-i") || (a.starts_with('-') && !a.starts_with("--") && a.contains('i')))) => {
@@ -145,12 +220,28 @@ fn simple(words: &[String]) -> Risk {
         "sqlite3" if !args.iter().any(|a| a == "-readonly") || args.iter().any(|a| a.contains(".shell") || a.contains(".system") || a.contains(".output") || a.contains(".once")) => {
             Risk::Risky("modifica un database o esegue comandi".into())
         }
-        // Any argument, not only the one after -c / -e: combined flags (-Bc, -pe) carry code too.
-        "python3" | "python" | "node" if args.iter().any(|a| CODE_DELETES.iter().any(|w| a.contains(w))) => {
-            Risk::Risky("il codice cancella file o lancia programmi".into())
-        }
+        // Code written inline (-c, -e, -p, combined like -Bc or -pe, or read from stdin with -) is
+        // never guessed at: it is asked. A script or a module (app.py, -m pytest) runs as before.
+        "python3" | "python" | "node" if inline_code(program, args) => Risk::Risky("esegue codice scritto nel comando".into()),
         _ => Risk::Safe,
     }
+}
+
+/// The interpreter's options before its script or module say the code is inline.
+fn inline_code(program: &str, args: &[String]) -> bool {
+    let letters = if program == "node" { "ep" } else { "c" };
+    for a in args {
+        if a == "-" || a == "--eval" || a == "--print" || a.starts_with("--eval=") || a.starts_with("--print=") {
+            return true;
+        }
+        if a == "-m" || !a.starts_with('-') {
+            return false;
+        }
+        if !a.starts_with("--") && a[1..].chars().any(|c| letters.contains(c)) {
+            return true;
+        }
+    }
+    false
 }
 
 fn base(word: &str) -> &str {
@@ -230,16 +321,38 @@ fn split_script(script: &str) -> Vec<(Vec<String>, bool)> {
                     i = k;
                     continue;
                 } else if chars.get(i + 1) == Some(&'&') {
-                    i += 2;
-                    while i < chars.len() && chars[i].is_ascii_digit() {
-                        i += 1;
+                    // >&2, >&-: a stream; >&file: a file, truncated.
+                    let mut k = i + 2;
+                    while k < chars.len() && chars[k] == ' ' {
+                        k += 1;
                     }
-                    continue;
+                    if chars.get(k).is_some_and(|c| c.is_ascii_digit() || *c == '-') {
+                        i = k;
+                        while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '-') {
+                            i += 1;
+                        }
+                        continue;
+                    }
+                    i += 1;
+                    redirect_target = true;
+                } else if chars.get(i + 1) == Some(&'|') {
+                    i += 1;
+                    redirect_target = true;
                 } else {
                     redirect_target = true;
                 }
             }
             '<' => end_word(&mut word, &mut words, &mut redirect_target, &mut truncates),
+            // &> file and &>> file (zsh): both streams to a file.
+            '&' if chars.get(i + 1) == Some(&'>') => {
+                end_word(&mut word, &mut words, &mut redirect_target, &mut truncates);
+                if chars.get(i + 2) == Some(&'>') {
+                    i += 2;
+                } else {
+                    i += 1;
+                    redirect_target = true;
+                }
+            }
             ';' | '&' | '|' | '\n' | '(' | ')' | '`' => {
                 // A substitution where the program goes (`` `echo rm` x ``): the program is dynamic.
                 let dynamic = c == '`' && word.is_empty() && words.is_empty();
@@ -286,9 +399,9 @@ mod tests {
     #[test]
     fn reading_building_and_testing_are_safe() {
         for script in [
-            "ls -la", "cat src/main.rs | grep fn | wc -l", "python3 -m pytest -q", "node test.js && echo ok", "mkdir -p out && cp a.txt out/",
+            "ls -la", "cat src/main.rs | grep fn | wc -l", "python3 -m pytest -q", "node test.js && echo ok", "mkdir -p out && cp -n a.txt out/",
             "find . -name '*.py' -print", "sed -n '1,20p' file.txt", "tar -tzf pack.tgz", "unzip -l pack.zip", "gzip -c log > /dev/null",
-            "echo hi >> log.txt", "python3 app.py 2>&1 | tail -5", "./build/app --help", "A=1 B=2 env python3 x.py", "cd src; ls",
+            "echo hi >> log.txt", "python3 app.py 2>&1 | tail -5", "A=1 B=2 env python3 x.py", "cd src; ls",
             "tee -a log.txt < in", "grep -r 'rm -rf' docs", "echo 'rm file'", "sort a | uniq > /dev/null",
             "awk '{print $1}' data.txt", "sqlite3 -readonly db.sqlite 'SELECT 1'", "[ -f x ] && cat x", "[[ -d out ]] || mkdir out",
         ] {
@@ -303,7 +416,7 @@ mod tests {
             "ls *.log | xargs rm", "xargs -I{} rm {} < list", "sed -i '' 's/a/b/' f.txt", "sed --in-place s/a/b/ f", "chmod 777 run.sh",
             "ln -sf a b", "tar xzf pack.tgz", "tar -xf pack.tar", "unzip pack.zip", "gunzip data.gz", "echo x > main.rs", "cat a > b",
             "ls; rm a", "echo ok && rmdir old", "patch -p1 < fix.diff", "tee out.txt < in",
-            "python3 -c 'import shutil; shutil.rmtree(\"src\")'", "node -e \"require('fs').rmSync('x', {recursive: true})\"",
+            "python3 -c 'import shutil; shutil.rmtree(\"src\")'", "node -e \"require('fs').rmSync('x', {recursive: true})\"", "./build/app --help",
             "echo $(rm -f x)", "nohup rm -rf x", "$(echo rm) -rf src",
         ] {
             assert!(risky(script), "{script}: {:?}", classify_shell(script));
@@ -345,5 +458,51 @@ mod tests {
         assert_eq!(classify_argv(&argv(&["python3", "app.py"])), Risk::Safe);
         assert!(matches!(classify_argv(&argv(&["python3", "-c", "import os; os.remove('a')"])), Risk::Risky(_)));
         assert!(matches!(classify_argv(&argv(&["git", "status"])), Risk::Blocked(_)));
+    }
+
+    /// Coordinator's review 2026-11-01: what the parser cannot read whole is asked.
+    #[test]
+    fn substitutions_inside_double_quotes_are_read() {
+        for script in ["echo \"$(rm -rf x)\"", "echo \"a `rm x` b\"", "X=\"$(mv a b)\" ls", "echo \"$(echo \"$(rm y)\")\""] {
+            assert!(risky(script), "{script}: {:?}", classify_shell(script));
+        }
+        assert_eq!(classify_shell("echo \"$(date)\""), Risk::Safe);
+        assert_eq!(classify_shell("echo '$(rm x)'"), Risk::Safe, "single quotes are literal");
+    }
+
+    #[test]
+    fn what_cannot_be_parsed_whole_is_asked() {
+        for script in ["echo \"unterminated", "echo 'unterminated", "echo $(rm x", "echo `rm x"] {
+            assert!(risky(script), "{script}: {:?}", classify_shell(script));
+        }
+    }
+
+    #[test]
+    fn redirections_to_a_file_through_an_ampersand_truncate() {
+        for script in ["echo x >&out.txt", "ls &> log", "ls >& log", "echo x >| main.rs"] {
+            assert!(risky(script), "{script}: {:?}", classify_shell(script));
+        }
+        for script in ["ls 2>&1", "ls >&2", "ls 2>&-", "ls >& /dev/null"] {
+            assert_eq!(classify_shell(script), Risk::Safe, "{script}");
+        }
+    }
+
+    #[test]
+    fn programs_that_overwrite_or_run_code_are_asked() {
+        for script in ["cp a.txt b.txt", "cp -r src dst", "dd if=a of=b", "install -m 755 a b", "rsync -a src/ dst/", "perl -pi -e 's/a/b/' f",
+                       "/usr/bin/perl x.pl", "/opt/x/tool --go"] {
+            assert!(risky(script), "{script}: {:?}", classify_shell(script));
+        }
+        assert_eq!(classify_shell("cp -n a.txt b.txt"), Risk::Safe, "cp that never overwrites");
+    }
+
+    #[test]
+    fn inline_code_is_always_asked() {
+        for script in ["python3 -c 'print(1)'", "python -Bc 'x'", "python3 -", "node -e '1'", "node -pe '1'", "node --eval x", "node -p 1", "node --print 1"] {
+            assert!(risky(script), "{script}: {:?}", classify_shell(script));
+        }
+        for script in ["python3 app.py", "python3 -m pytest -q", "node test.js"] {
+            assert_eq!(classify_shell(script), Risk::Safe, "{script}");
+        }
     }
 }
