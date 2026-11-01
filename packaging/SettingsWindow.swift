@@ -208,12 +208,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         if !(section == .connections && sub == 0) { connectors.hide() }
         if !(section == .memory && sub == 0) { memory.hide() }
         switch (section, sub) {
-        case (.models, 0): refreshModels()
-        case (.models, 1): cloud.reload()
+        case (.providers, 2): refreshModels()
+        case (.providers, 1): cloud.reload()
         case (.connections, 0): connectors.show(over: connectorsSlot)
         case (.connections, 1): connectedApps.reload(token: token())
         case (.memory, 0): memory.show(over: memorySlot)
-        case (.models, 3): arc.loadFallback()
+        case (.models, 1): arc.loadFallback()
         case (.sessions, _): arc.refreshArchived()
         default: break
         }
@@ -335,7 +335,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         add(.workspace, [arc.workspacePage()])
         add(.security, [arc.securityPage()])
         add(.voice, [arc.voicePage()])
-        add(.models, [modelsPage(), embedded(cloud), arc.helpersPage(), arc.reservePage()])
+        add(.providers, [arc.accountsPage(), embedded(cloud), modelsPage()])
+        add(.models, [arc.helpersPage(), arc.reservePage()])
         add(.projects, [projectsPage()])
         add(.connections, [embedded(connectorsSlot), embedded(connectedApps, inset: true)])
         add(.memory, [embedded(memorySlot), backupPage()])
