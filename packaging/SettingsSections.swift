@@ -480,6 +480,15 @@ struct ModelOffer: Equatable {
     var fits: Bool?
     var badges: [String]
     var source: String
+    /// Downloaded and verified on this Mac (offer_downloads.rs), with its files for «Usa per».
+    var installed: Bool
+    var path: String?
+    var mmprojPath: String?
+    var inUse: Bool
+    /// downloading, verifying, failed, cancelled, installed; done and total bytes.
+    var download: (state: String, done: Int64, total: Int64, error: String?)?
+
+    static func == (a: ModelOffer, b: ModelOffer) -> Bool { a.file == b.file && a.installed == b.installed && a.inUse == b.inUse && a.download?.done == b.download?.done }
 
     init?(_ value: [String: Any]) {
         guard let role = value["role"] as? String, ["light", "medium", "heavy"].contains(role), let name = value["name"] as? String,
@@ -494,7 +503,33 @@ struct ModelOffer: Equatable {
         fits = value["fits"] as? Bool
         badges = value["badges"] as? [String] ?? []
         source = value["source"] as? String ?? ""
+        installed = value["installed"] as? Bool ?? false
+        path = value["path"] as? String
+        mmprojPath = value["mmproj_path"] as? String
+        inUse = value["in_use"] as? Bool ?? false
+        download = (value["download"] as? [String: Any]).map { d in
+            (d["state"] as? String ?? "", (d["done"] as? NSNumber)?.int64Value ?? 0, (d["total"] as? NSNumber)?.int64Value ?? 0, d["error"] as? String)
+        }
     }
+
+    var downloading: Bool { ["downloading", "verifying"].contains(download?.state ?? "") }
+
+    /// What the row says on the right: in use, ready, the download's percent, or its error.
+    var stateText: String {
+        if inUse { return "In uso" }
+        if installed { return "Scaricato e verificato" }
+        if let d = download {
+            switch d.state {
+            case "downloading", "verifying": return d.total > 0 ? "Scarico… \(Int(Double(d.done) / Double(d.total) * 100))%" : "Scarico…"
+            case "failed": return "Non riuscito: " + (d.error ?? "")
+            case "cancelled": return "Annullato"
+            default: break
+            }
+        }
+        return fits == false ? "Troppo grande" : fits == true ? "Ci sta" : ""
+    }
+
+    var roleTitle: String { ["light": "Light", "medium": "Medium", "heavy": "Heavy"][role] ?? role }
 
     static func list(_ value: [String: Any]?) -> [ModelOffer] {
         (value?["offers"] as? [[String: Any]] ?? []).compactMap(ModelOffer.init)

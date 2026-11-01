@@ -456,6 +456,38 @@ enum SettingsCheck {
         cloud.budgetChosen(nil)
         expect(cloudSent.last?.1?["daily_budget_usd"] as? Double == 5, "budget at a click")
 
+        // Fornitori › Arc's catalog: Scarica, Annulla while it downloads, Usa per once verified, back to Arc's model.
+        settings.fetch = { path, done in
+            switch path {
+            case "/earendel/models/catalog":
+                done(200, ["offers": [
+                    ["role": "heavy", "name": "Qwen3-Coder 30B-A3B", "file": "coder.gguf", "size_bytes": 18_000_000_000, "fits": true, "badges": [], "installed": false],
+                    ["role": "heavy", "name": "GLM-4.7-Flash", "file": "glm.gguf", "size_bytes": 18_000_000_000, "fits": true, "badges": [],
+                     "download": ["state": "downloading", "done": 9_000_000_000, "total": 18_000_000_000]],
+                    ["role": "medium", "name": "Qwen3.6 27B", "file": "q27.gguf", "size_bytes": 19_000_000_000, "fits": true, "badges": [], "installed": true,
+                     "path": "/m/q27.gguf", "mmproj_path": "/m/p.gguf"],
+                    ["role": "light", "name": "Granite 4.2 8B", "file": "g8.gguf", "size_bytes": 5_000_000_000, "fits": true, "badges": [], "installed": true,
+                     "path": "/m/g8.gguf", "in_use": true],
+                ]])
+            default: done(0, nil)
+            }
+        }
+        settings.show(.providers, pane: 2)
+        let page2 = settings.pages[.providers]![2]
+        let button = { (file: String) in all(page2).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == file } }
+        expect(settings.offers.map(\.stateText) == ["Ci sta", "Scarico… 50%", "Scaricato e verificato", "In uso"], "states: \(settings.offers.map(\.stateText))")
+        expect(button("coder.gguf")?.title == "Scarica" && button("glm.gguf")?.title == "Annulla" && button("q27.gguf")?.title == "Usa per Medium" && button("g8.gguf") == nil, "one action per offer")
+        button("coder.gguf")?.performClick(nil)
+        expect(sent.contains { $0.1 == "/earendel/models/download" && $0.2?["file"] as? String == "coder.gguf" }, "Scarica")
+        button("glm.gguf")?.performClick(nil)
+        expect(sent.contains { $0.1 == "/earendel/models/download/cancel" }, "Annulla")
+        button("q27.gguf")?.performClick(nil)
+        let used = sent.last { $0.1 == "/earendel/models/use" }?.2
+        expect(used?["role"] as? String == "medium" && used?["gguf"] as? String == "/m/q27.gguf" && used?["mmproj"] as? String == "/m/p.gguf", "Usa per: \(used ?? [:])")
+        expect(settings.row("offer-q27.gguf")?.detailLabel.stringValue.contains("dal prossimo avvio") == true, "says when it applies")
+        all(page2).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "light" }?.performClick(nil)
+        expect(sent.last?.1 == "/earendel/models/use" && sent.last?.2?["reset"] as? Bool == true && sent.last?.2?["role"] as? String == "light", "Torna al modello di Arc")
+
         // Voce: saved where Quick Entry and the chat read it.
         var voice = 0
         settings.onVoiceChanged = { voice += 1 }

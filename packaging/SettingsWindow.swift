@@ -808,18 +808,102 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         offers = list
         offersSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (role, label) in [("light", "Arc Light"), ("medium", "Arc Medium"), ("heavy", "Arc Heavy")] {
-            let rows: [NSView] = list.filter { $0.role == role }.map { offer in
-                let verdict = SettingsText.label(offer.fits == true ? "Ci sta" : offer.fits == false ? "Troppo grande" : "",
-                                                 font: SettingsStyle.rowDetail, color: offer.fits == false ? SettingsPalette.warning : SettingsPalette.quiet)
+            var rows: [NSView] = list.filter { $0.role == role }.map { offer in
+                let verdict = SettingsText.label(offer.stateText, font: SettingsStyle.rowDetail,
+                                                 color: offer.fits == false || offer.download?.state == "failed" ? SettingsPalette.warning : SettingsPalette.quiet)
                 verdict.alignment = .right
-                let row = SettingsRow(title: offer.name, detail: offer.detail, control: verdict)
+                // One action: Usa per … once verified, Annulla while it downloads, Scarica when it fits.
+                var action: NSButton?
+                if offer.installed && !offer.inUse {
+                    action = SettingsControl.button("Usa per \(offer.roleTitle)", role: .primary, self, #selector(useOfferPressed(_:)))
+                } else if offer.downloading {
+                    action = SettingsControl.button("Annulla", self, #selector(cancelOfferPressed(_:)))
+                } else if !offer.installed && offer.fits != false {
+                    action = SettingsControl.button("Scarica", self, #selector(downloadOfferPressed(_:)))
+                }
+                action?.identifier = NSUserInterfaceItemIdentifier(offer.file)
+                let control = NSStackView(views: [verdict] + (action.map { [$0] } ?? []))
+                control.orientation = .vertical
+                control.alignment = .trailing
+                control.spacing = 6
+                let row = SettingsRow(title: offer.name, detail: offer.detail, control: control)
                 row.identifier = NSUserInterfaceItemIdentifier("offer-" + offer.file)
                 return row
+            }
+            if list.contains(where: { $0.role == role && $0.inUse }) {
+                let back = SettingsControl.button("Torna al modello di Arc", self, #selector(resetRolePressed(_:)))
+                back.identifier = NSUserInterfaceItemIdentifier(role)
+                rows.append(SettingsRow(title: "Modello di Arc per \(label)", detail: "Il modello che Arc usa di solito per questo livello.", control: back))
             }
             guard !rows.isEmpty else { continue }
             let group = SettingsGroup("Equivalenti di \(label)", footnote: "Modelli aperti verificati su Hugging Face: file, dimensione e impronta SHA-256 fissati. «Ci sta» viene dalla memoria di questo Mac.", rows)
             offersSlot.addArrangedSubview(group)
             group.widthAnchor.constraint(equalTo: offersSlot.widthAnchor).isActive = true
+        }
+    }
+
+    // MARK: - Catalog actions (engine: offer_downloads.rs, role_files.rs)
+
+    private func offer(_ sender: NSButton) -> ModelOffer? {
+        offers.first { $0.file == sender.identifier?.rawValue }
+    }
+
+    /// The row's message (an error in orange) after an action on an offer.
+    private func sayOffer(_ file: String, _ text: String, problem: Bool = false) {
+        row("offer-" + file)?.say(text, problem: problem)
+    }
+
+    @objc func downloadOfferPressed(_ sender: NSButton) {
+        guard let offer = offer(sender) else { return }
+        arc.request("POST", "/earendel/models/download", ["file": offer.file]) { [weak self] code, value in
+            guard let self else { return }
+            if code != 200 { return self.sayOffer(offer.file, "Non partito: \(value?["error"] as? String ?? "errore \(code)")", problem: true) }
+            self.followDownloads()
+        }
+    }
+
+    @objc func cancelOfferPressed(_ sender: NSButton) {
+        guard let offer = offer(sender) else { return }
+        arc.request("POST", "/earendel/models/download/cancel", ["file": offer.file]) { [weak self] _, _ in self?.refreshModels() }
+    }
+
+    /// «Usa per»: the engine checks the file and its fit, saves it; it applies at the next start.
+    @objc func useOfferPressed(_ sender: NSButton) {
+        guard let offer = offer(sender), let path = offer.path else { return }
+        var body: [String: Any] = ["role": offer.role, "gguf": path]
+        if let mmproj = offer.mmprojPath { body["mmproj"] = mmproj }
+        arc.request("POST", "/earendel/models/use", body) { [weak self] code, value in
+            guard let self else { return }
+            if code == 200 {
+                self.sayOffer(offer.file, "Arc \(offer.roleTitle) userà \(offer.name) dal prossimo avvio di Earendel.")
+            } else {
+                self.sayOffer(offer.file, "Non scelto: \(value?["error"] as? String ?? "errore \(code)")", problem: true)
+            }
+        }
+    }
+
+    @objc func resetRolePressed(_ sender: NSButton) {
+        guard let role = sender.identifier?.rawValue else { return }
+        arc.request("POST", "/earendel/models/use", ["role": role, "reset": true]) { [weak self] code, _ in
+            guard let self else { return }
+            self.say(code == 200 ? "Dal prossimo avvio il livello torna al modello di Arc." : "Non salvato: riprova.", problem: code != 200)
+            self.refreshModels()
+        }
+    }
+
+    /// While a download runs, the page reads the catalog every 2 s; it stops when none runs or the
+    /// window closes.
+    private var downloadsTimer: Timer?
+    private func followDownloads() {
+        refreshModels()
+        guard downloadsTimer == nil else { return }
+        downloadsTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] timer in
+            guard let self, self.window?.isVisible == true, self.offers.contains(where: \.downloading) else {
+                timer.invalidate()
+                self?.downloadsTimer = nil
+                return
+            }
+            self.refreshModels()
         }
     }
 

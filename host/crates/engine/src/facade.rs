@@ -68,6 +68,8 @@ pub struct FacadeConfig {
     pub memory_bytes: Option<u64>,
     /// model-engine.json, where «Usa per» saves a level's file (role_files.rs).
     pub settings_file: Option<std::path::PathBuf>,
+    /// Where the catalog's files come from (Hugging Face; a fake in tests).
+    pub offers_base: String,
     /// GB macOS has available now ([`crate::memory::available_gb`]): Heavy's slots are chosen from
     /// it before each load ([`crate::catalog::heavy_slots_available`]). `None` keeps the catalog's.
     pub available_memory: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
@@ -123,6 +125,7 @@ impl FacadeConfig {
             memory_budget_gb: None,
             memory_bytes: None,
             settings_file: None,
+            offers_base: crate::offer_downloads::HUGGING_FACE.to_string(),
             available_memory: None,
             on_slots: None,
             // Two minutes: it is loaded for a document and stays out of the chat models' way.
@@ -151,6 +154,8 @@ struct Keep {
 
 struct Inner {
     cfg: FacadeConfig,
+    /// The catalog's downloads (offer_downloads.rs).
+    offer_downloads: Arc<crate::offer_downloads::OfferDownloads>,
     /// When each model was last reloaded because its server had died (see [`revive`]).
     reloads: Mutex<HashMap<String, Vec<Instant>>>,
     /// One reload at a time; when each model's last reload ended.
@@ -202,6 +207,7 @@ impl Facade {
             }
         }
         let inner = Arc::new(Inner {
+            offer_downloads: Arc::new(crate::offer_downloads::OfferDownloads::default()),
             cfg,
             reloads: Mutex::new(HashMap::new()),
             revived: Mutex::new(HashMap::new()),
@@ -1986,7 +1992,37 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         }
         ("GET", "/earendel/models/catalog") => {
             let own = |role: Role| inner.cfg.catalog.entries.iter().find(|e| e.role == role).and_then(|e| inner.cfg.store.resolve(e).ok()).map(|r| r.size);
-            Response::json(200, &crate::offers::catalog(inner.cfg.memory_budget_gb, &own))
+            let mut v = crate::offers::catalog(inner.cfg.memory_budget_gb, &own);
+            // Each offer's download and, once its bytes are verified, its files for «Usa per».
+            if let Some(rows) = v["offers"].as_array_mut() {
+                for row in rows {
+                    let Some(offer) = crate::offers::OFFERS.iter().find(|o| row["file"] == o.file) else { continue };
+                    let done = crate::offer_downloads::installed(&inner.cfg.store.own, offer);
+                    row["installed"] = json!(done.is_some());
+                    if let Some((model, mmproj)) = &done {
+                        row["path"] = json!(model);
+                        row["mmproj_path"] = json!(mmproj);
+                    }
+                    if let Some(p) = inner.offer_downloads.progress(offer.file) {
+                        row["download"] = json!({"state": p.state, "done": p.done, "total": p.total, "error": p.error});
+                    }
+                    row["in_use"] = json!(inner.cfg.catalog.entries.iter().any(|e| e.file.as_ref().is_some_and(|f| done.as_ref().is_some_and(|(m, _)| *m == f.gguf))));
+                }
+            }
+            Response::json(200, &v)
+        }
+        ("POST", "/earendel/models/download") | ("POST", "/earendel/models/download/cancel") => {
+            if !inner.cfg.cloud.as_ref().is_some_and(|c| c.admin(req.header(crate::cloud::ADMIN_HEADER))) {
+                return Response::error(403, "forbidden: Earendel's settings only");
+            }
+            let Some(file) = body["file"].as_str() else { return Response::error(400, "file required") };
+            if req.path().ends_with("/cancel") {
+                return Response::json(200, &json!({"file": file, "cancelled": inner.offer_downloads.cancel(file)}));
+            }
+            match inner.offer_downloads.start(file, &inner.cfg.store.own, &inner.cfg.offers_base) {
+                Ok(v) => Response::json(200, &v),
+                Err(e) => Response::error(400, &e),
+            }
         }
         ("GET", "/earendel/slots") => {
             let models: serde_json::Map<String, Value> = inner.cfg.catalog.entries.iter().map(|e| (e.name.clone(), json!(slots_of(inner, e)))).collect();
