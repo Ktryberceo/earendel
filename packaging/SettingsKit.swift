@@ -567,3 +567,109 @@ final class SettingsSurface: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = color.cgColor }
     }
 }
+
+// MARK: - Aspetto's preview
+
+/// Impostazioni › Aspetto's live preview: a slice of the sidebar, one of Arc's messages with a
+/// link, a code block and a filled button, drawn with the choices on the page (theme through the
+/// window's appearance, accent, fonts, sizes, line spacing, density, message width).
+final class AppearancePreview: NSView {
+    var settings = AppearanceSettings() { didSet { needsDisplay = true } }
+    static let height: CGFloat = 240
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: Self.height).isActive = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel("Anteprima dell’aspetto")
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+
+    /// What the preview says; the check reads it.
+    static let sessions = ["Analisi del log di build", "Driver UART in Rust", "Rete per le cifre"]
+    static let message = "Ho letto il progetto e i test passano. Il problema è nel buffer circolare: ecco la correzione, poi puoi aprire il diff."
+    static let code = "fn push(&mut self, byte: u8) {\n    self.buf[self.head] = byte;\n    self.head = (self.head + 1) % N;\n}"
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let accent = EarendelPalette.rgb(dark ? settings.accent.dark : settings.accent.light)
+        let scale = CGFloat(settings.interfaceScale) / 100
+        let textScale = scale * CGFloat(settings.chatText) / 100
+        let page = EarendelPalette.rgb(dark ? 0x171717 : 0xffffff)
+        let side = EarendelPalette.rgb(dark ? 0x1c1c1e : 0xf5f5f7)
+        let text = EarendelPalette.rgb(dark ? 0xf2f5f7 : 0x081321)
+        let quiet = EarendelPalette.rgb(dark ? 0xb7cbd6 : 0x3f4f5c)
+        let frame = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
+        page.setFill()
+        frame.fill()
+        NSGraphicsContext.saveGraphicsState()
+        frame.addClip()
+
+        // The sidebar: three sessions, the first selected in the accent's wash.
+        let sidebarWidth = min(170, bounds.width * 0.3)
+        side.setFill()
+        NSRect(x: 0, y: 0, width: sidebarWidth, height: bounds.height).fill()
+        let rowFont = settings.font.font((13 * scale).rounded(), .regular)
+        let padding: CGFloat = settings.density == .compact ? 4 : 8
+        var y: CGFloat = 12
+        for (index, title) in Self.sessions.enumerated() {
+            let height = ceil(rowFont.ascender - rowFont.descender + rowFont.leading) + padding * 2
+            if index == 0 {
+                accent.withAlphaComponent(dark ? 0.2 : 0.14).setFill()
+                NSBezierPath(roundedRect: NSRect(x: 6, y: y, width: sidebarWidth - 12, height: height), xRadius: 6, yRadius: 6).fill()
+            }
+            let line = NSAttributedString(string: title, attributes: [.font: rowFont, .foregroundColor: index == 0 ? text : quiet])
+            line.draw(with: NSRect(x: 16, y: y + padding, width: sidebarWidth - 26, height: height - padding * 2),
+                      options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            y += height + (settings.density == .compact ? 1 : 3)
+        }
+
+        // The chat: Arc's message at the chosen width, its line spacing and a link in the accent.
+        let area = NSRect(x: sidebarWidth + 18, y: 14, width: bounds.width - sidebarWidth - 36, height: bounds.height - 28)
+        let width = area.width * (settings.chatWidth == .narrow ? 0.66 : settings.chatWidth == .medium ? 0.84 : 1)
+        let bodyFont = settings.font.font((13 * textScale).rounded(), .regular)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineHeightMultiple = settings.lineSpacing.value / 1.25
+        let body = NSMutableAttributedString(string: Self.message, attributes: [.font: bodyFont, .foregroundColor: text, .paragraphStyle: paragraph])
+        if let link = Self.message.range(of: "aprire il diff") {
+            body.addAttributes([.foregroundColor: accent, .underlineStyle: NSUnderlineStyle.single.rawValue], range: NSRange(link, in: Self.message))
+        }
+        let bodyRect = body.boundingRect(with: NSSize(width: width, height: area.height), options: [.usesLineFragmentOrigin])
+        body.draw(with: NSRect(x: area.minX, y: area.minY, width: width, height: ceil(bodyRect.height)), options: [.usesLineFragmentOrigin])
+
+        // The code block in the code font and size.
+        let codeFont = settings.codeFont.font(CGFloat(settings.codeSize) * 0.9 * scale)
+        let code = NSAttributedString(string: Self.code, attributes: [.font: codeFont, .foregroundColor: text])
+        let codeTop = area.minY + ceil(bodyRect.height) + (settings.density == .compact ? 8 : 12)
+        let codeHeight = min(area.maxY - codeTop - 34, ceil(code.boundingRect(with: NSSize(width: width - 20, height: 400), options: [.usesLineFragmentOrigin]).height) + 16)
+        if codeHeight > 20 {
+            let box = NSRect(x: area.minX, y: codeTop, width: width, height: codeHeight)
+            (dark ? NSColor(white: 1, alpha: 0.06) : NSColor(white: 0, alpha: 0.045)).setFill()
+            NSBezierPath(roundedRect: box, xRadius: settings.density == .compact ? 5 : 8, yRadius: settings.density == .compact ? 5 : 8).fill()
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(rect: box.insetBy(dx: 10, dy: 8)).addClip()
+            code.draw(with: box.insetBy(dx: 10, dy: 8), options: [.usesLineFragmentOrigin])
+            NSGraphicsContext.restoreGraphicsState()
+        }
+
+        // A filled button, as the composer's Invia.
+        let buttonFont = settings.font.font((12 * scale).rounded(), .medium)
+        let label = NSAttributedString(string: "Invia", attributes: [
+            .font: buttonFont, .foregroundColor: EarendelPalette.rgb(dark ? AccentChoice.onFillDark : AccentChoice.onFillLight),
+        ])
+        let size = label.size()
+        let button = NSRect(x: area.minX + width - size.width - 24, y: bounds.height - 14 - size.height - 10, width: size.width + 24, height: size.height + 10)
+        EarendelPalette.rgb(dark ? settings.accent.fillDark : settings.accent.fillLight).setFill()
+        NSBezierPath(roundedRect: button, xRadius: button.height / 2, yRadius: button.height / 2).fill()
+        label.draw(at: NSPoint(x: button.minX + 12, y: button.minY + 5))
+        NSGraphicsContext.restoreGraphicsState()
+        SettingsPalette.edge.setStroke()
+        frame.lineWidth = 1
+        frame.stroke()
+    }
+}

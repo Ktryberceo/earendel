@@ -51,3 +51,65 @@ Esporta writes a JSON of the app's own preferences (a fixed list of keys: avatar
 language, notifications, view, panels, filters, the project engine). Never keys, tokens or cloud
 secrets. Importa reads only the listed keys with the right type and says how many it applied.
 Ripristina asks first, then removes those keys and the project engine choice.
+
+## Aspetto: the theme rules
+
+Impostazioni › Aspetto (`packaging/AppearanceSettings.swift`, the page in `SettingsWindow.swift`,
+the preview `AppearancePreview` in `SettingsKit.swift`; checked by `AppearanceCheck.swift`). Every
+choice is saved at once in UserDefaults and applied at once, to the app and to the open chat.
+
+| Choice | Values (default first) | Key |
+|---|---|---|
+| Tema | Scuro, Chiaro, Sistema | `EarendelAppearance` (also View › Aspetto) |
+| Colore d'accento | Earendel, Indaco, Salvia, Prugna, Grafite | `EarendelAccent` |
+| Carattere dell'interfaccia | SF Pro, SF Pro Rounded, New York, Avenir Next, Charter (all with macOS) | `EarendelInterfaceFont` |
+| Scala dell'interfaccia | 100 %; 90, 110, 125, 150, 175 (⌘+, ⌘−, ⌘0 in View) | `EarendelInterfaceScale` |
+| Testo della chat | 100 %; 85, 115, 130, 150 (messages only, on top of the scale) | `EarendelChatTextSize` |
+| Interlinea della chat | Normale 1.75, Stretta 1.5, Ariosa 2.0 | `EarendelLineSpacing` |
+| Carattere del codice | SF Mono, Menlo, Monaco, Courier New | `EarendelCodeFont` |
+| Dimensione del codice | 14 pt; 12, 13, 15, 16, 18 | `EarendelCodeSize` |
+| Densità | Comoda, Compatta | `EarendelDensity` |
+| Larghezza dei messaggi | Media 58 rem (Open WebUI's), Stretta 44 rem, Piena | `EarendelChatWidth` |
+| Mostra il ragionamento aperto | off | `EarendelReasoningOpen` |
+| Riduci le animazioni | off (the Mac's Reduce motion counts too) | `EarendelReduceMotion` |
+
+The defaults are the look Earendel had before the section existed. Esporta, Importa and Ripristina
+carry every key (`SettingsArchive.keys`).
+
+**Accents.** Each has a light value (a dark tone, for light surfaces) and a dark one (a pale wash,
+for dark surfaces), plus a fill for filled buttons with Paper or Night text. Earendel's is the logo's
+(petrol `#1f5f7a` / Ice `#c7e6f3`, fill Night / Ice). Every accent is AA (≥ 4.5:1) on every light
+(`#ffffff #f5f5f7 #ececee #f2f5f7`) and dark (`#171717 #1c1c1e #262626 #081321 #0f2236`) surface,
+and its fill text is AA too: the check measures all of them. A new accent goes in `AccentChoice`
+(Palette.swift) and must pass the same check. No custom colours.
+
+**Native.** `EarendelLook` (Palette.swift) holds what the native views read while drawing:
+`EarendelPalette.accent` and `.fill` resolve to the chosen accent at draw time; the sessions sidebar
+takes `EarendelLook.font` (the interface font, scaled by the interface scale) and `rowPadding` (8 comoda,
+4 compatta); pulsing dots and the sidebar's slide stop when `EarendelLook.reducesMotion`. A change
+calls `applyEverywhere`: it sets `EarendelLook`, `NSApp.appearance` (the work window sets its own),
+redraws every view, then posts `EarendelLook.changed`; the sidebar rebuilds its rows.
+
+**Chat.** The app never changes Open WebUI's bundle. `AppearanceSettings.pageScript` puts one
+`<style id="earendel-appearance">` in the page, at document start (the workspace script, so every
+load and reload has it) and again after every change (evaluated in the open page, no reload). It
+sets chat.css's own variables with `!important` (`--earendel-accent`, `--earendel-fill`,
+`--earendel-on-fill`; `html.dark:root` is more specific, so each theme keeps its value) and adds
+`--earendel-font`, `--earendel-mono`, `--earendel-code-size`, `--earendel-line`,
+`--earendel-chat-width`, used by a few rules on Open WebUI's classes: `.markdown-prose` line height, `pre`/`code`/`.cm-editor` font, `.max-w-[58rem]` (the message
+column). Compatta, reduced motion and a chat text other than 100 % (`#messages-container`'s prose and the
+person's own text, in rem) add their rules only when chosen. The interface scale is not CSS: it is
+the web view's `pageZoom`, set when the view is made and on every change, so the whole page scales
+as one, as ⌘+ does in a browser. Reduced motion ends
+animations at once (`.01ms`, their end events still fire) and turns transitions off (`0s`): a tiny
+transition duration would make every later style change animate, this sheet's own included. The
+theme: the page follows the window (`prefers-color-scheme`), and the script keeps Open WebUI's
+`dark` class on it when the window changes, without a reload. The reasoning choice is Open WebUI's
+own "expand details" setting, saved through its route `/api/v1/users/user/settings/update` when
+that choice changes, then the page reloads once.
+
+**What stays fixed.** Impostazioni keeps the system font, its sizes and spacings (this document's
+rules above), whatever the type and density chosen: the window that changes the look must stay
+readable. Also fixed: the title bar, the menus, macOS's own panels and sheets, the page and card
+colours (only the accent changes), the status colours (green, orange, red), the danger and warning
+reds of Impostazioni, and the setup screen.

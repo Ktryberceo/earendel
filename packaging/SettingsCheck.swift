@@ -29,7 +29,7 @@ enum SettingsCheck {
         let prefs = AvatarPrefs(defaults: defaults, folder: temp.appendingPathComponent("support"))
 
         // The sections, in order, each with a title and a symbol that exists.
-        expect(SettingsSection.allCases.map(\.title) == ["Generale", "Modelli", "Progetti", "Connessioni", "Memoria e copia", "Diagnostica", "Avanzate"],
+        expect(SettingsSection.allCases.map(\.title) == ["Generale", "Aspetto", "Modelli", "Progetti", "Connessioni", "Memoria e copia", "Diagnostica", "Avanzate"],
                "sections: \(SettingsSection.allCases.map(\.title))")
         for section in SettingsSection.allCases {
             expect(NSImage(systemSymbolName: section.symbol, accessibilityDescription: nil) != nil, "symbol of \(section): \(section.symbol)")

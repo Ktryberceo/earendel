@@ -84,7 +84,7 @@ final class DotView: NSView {
         didSet {
             guard pulsing != oldValue else { return }
             wantsLayer = true
-            if pulsing {
+            if pulsing, !EarendelLook.reducesMotion {
                 let pulse = CABasicAnimation(keyPath: "opacity")
                 pulse.fromValue = 1
                 pulse.toValue = 0.35
@@ -410,14 +410,14 @@ private final class SessionRowView: NSView {
         dot.hollow = style.hollow
         dot.pulsing = style.pulsing
         let title = NSTextField(labelWithString: oneLine(row.title))
-        title.font = .systemFont(ofSize: 14, weight: row.state == "unread" ? .semibold : .regular)
+        title.font = EarendelLook.font(14, row.state == "unread" ? .semibold : .regular)
         title.textColor = .labelColor
         title.lineBreakMode = .byTruncatingTail
         title.maximumNumberOfLines = 1
         title.usesSingleLineMode = true
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let age = NSTextField(labelWithString: relativeAge(row.updatedAt, now: now))
-        age.font = .systemFont(ofSize: 12)
+        age.font = EarendelLook.font(12, .regular)
         age.textColor = .tertiaryLabelColor
         age.setContentCompressionResistancePriority(.required, for: .horizontal)
         [dot, title, age].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
@@ -425,7 +425,7 @@ private final class SessionRowView: NSView {
             dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 22),
             dot.centerYAnchor.constraint(equalTo: title.centerYAnchor),
             title.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 10),
-            title.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            title.topAnchor.constraint(equalTo: topAnchor, constant: EarendelLook.rowPadding),
             age.leadingAnchor.constraint(greaterThanOrEqualTo: title.trailingAnchor, constant: 8),
             age.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
             age.firstBaselineAnchor.constraint(equalTo: title.firstBaselineAnchor),
@@ -441,10 +441,10 @@ private final class SessionRowView: NSView {
                 label.leadingAnchor.constraint(equalTo: title.leadingAnchor),
                 label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -20),
                 label.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 1),
-                label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+                label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -EarendelLook.rowPadding),
             ]
         } else {
-            constraints.append(title.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8))
+            constraints.append(title.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -EarendelLook.rowPadding))
         }
         NSLayoutConstraint.activate(constraints)
         toolTip = [row.title, row.stateText].filter { !$0.isEmpty }.joined(separator: "\n")
@@ -585,6 +585,7 @@ final class SessionsSidebarView: NSView {
     let settingsRow = SidebarActionRow(symbol: "gearshape", title: "Impostazioni", keys: ["⌘", ","])
     var avatars = AvatarPrefs() { didSet { showAvatars() } }
     private var avatarObserver: NSObjectProtocol?
+    private var appearanceObserver: NSObjectProtocol?
     /// The services Arc reads from (ConnectorsPage.swift).
     let connectorsRow = SidebarActionRow(symbol: "link", title: "Connettori", keys: [])
     let search = SidebarSearchField(placeholder: "Cerca…")
@@ -690,6 +691,10 @@ final class SessionsSidebarView: NSView {
         showAvatars()
         avatarObserver = NotificationCenter.default.addObserver(forName: AvatarPrefs.changed, object: nil, queue: .main) { [weak self] _ in
             self?.showAvatars()
+        }
+        // Impostazioni › Aspetto: the rows again, in the new type and density.
+        appearanceObserver = NotificationCenter.default.addObserver(forName: EarendelLook.changed, object: nil, queue: .main) { [weak self] _ in
+            self?.rebuild()
         }
         describeFilter()
         rebuild()
