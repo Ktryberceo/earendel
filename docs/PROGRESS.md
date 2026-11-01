@@ -635,3 +635,12 @@ cambiato, risultato misurato, prossimo passo.
 - La ricerca della barra laterale trova anche il contenuto delle chat, non solo i titoli.
 - Misurato in release su 3001 chat (60 000 messaggi) e 300 lavori: ricerca 38 ms di mediana, 68 ms la più lenta; aggiornamento senza novità 6 ms; prima costruzione 2,6 s.
 - Su un database di Open WebUI esistente `tool_server.connections` salvato vinceva sull'ambiente: né lo strumento né i connettori arrivavano alla chat. Ora l'host unisce le voci di Earendel a quelle salvate a ogni avvio (via libera della coordinatrice). Non provato dal vivo.
+
+## 2026-11-01 — Voce: dettatura e conversazione (Claude, sessione laterale)
+
+- Rami `ai/voice` e `ai/voice-quick-entry` (da `ai/quick-entry`). Decisione di Giuseppe: whisper.cpp per trascrivere, Kokoro per parlare, su Mac e poi Windows.
+- Il motore serve `/v1/audio/transcriptions` e `/v1/audio/speech`: avvia i server vocali alla prima richiesta, li spegne dopo 5 minuti, non li avvia senza memoria. Open WebUI li usa; l'interruzione parlando è accesa di default.
+- L'app concede il microfono solo alla chat; la Quick Entry ha la dettatura (primo clic registra, secondo trascrive, niente invio).
+- Misurato: whisper q5_0 con encoder Core ML 0,62 s a frase, WER italiano 1,9 % (solo CPU: 6,1 s); Kokoro fp32 0,9 s alla prima frase, riletto WER 2,1 %. Cartella vocale firmata 2,1 GB, verificata end-to-end.
+- Prossimo: prova dal vivo (dettatura, conversazione con interruzione, permesso microfono, pronuncia di "Arc").
+

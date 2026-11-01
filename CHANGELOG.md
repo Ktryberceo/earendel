@@ -91,6 +91,13 @@
 - The sessions list has a filter menu: group by date or by project, order by activity or title,
   filter by state, show archived sessions, fold all, mark all as read. A right click on a session
   pins, unpins, archives or restores it.
+### Voice
+- Dictation in the chat and in Quick Entry, Italian and English: the spoken text goes into the field
+  and is never sent by itself. Voice conversation: Arc answers aloud, and speaking over it stops it.
+- All on this Mac: whisper.cpp large-v3-turbo transcribes (Neural Engine encoder, about 0.6 s per
+  sentence), Kokoro speaks (first sentence in about 0.9 s). Both start when first used and stop
+  after five minutes without use; they never take the GPU from the chat models.
+- macOS asks once for the microphone; only the chat and Quick Entry use it.
 
 ### Light and Heavy stay loaded together without swapping
 - One memory budget for every model loaded at the same time: 60 % of the Mac's memory, at least 16 GB
