@@ -28,6 +28,12 @@
 - Cloud models: xAI (Grok) beside Anthropic and OpenAI, with the same gate (key in the macOS
   Keychain, daily budget, outgoing log, local fallback). Grok 4.7 and Grok 4.3 come priced; prompts
   of 200k tokens or more count at xAI's double rate.
+- The documents model runs on the CPU, outside the GPU budget: it never makes Heavy unload again,
+  and one decision about memory is taken at a time (a document's pieces unloaded Heavy nineteen
+  times). A big kept model never unloads for a smaller one.
+- Open WebUI's own memories are off; Earendel's Memoria keeps what the person says, and a proposed
+  memory gets "Ricordo in attesa di conferma nella pagina Memoria." under the answer.
+- Step lines in the chat show apostrophes, not "&#x27;".
 - Memory: the fixed budget (60 % of RAM, at least 16 GB free) is always a ceiling beside macOS's
   reading, and the documents model unloads two minutes after its last use.
 - A memory only proposed with "ricorda che" is said to wait for confirmation on the Memoria page.

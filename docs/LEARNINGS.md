@@ -1355,3 +1355,15 @@ saves only before another chat takes the slot, before an unload, or after ten id
   command is always followed by the chat model's answer.
 - The long-document second question (20.5 s to first word) ran during swap: prompts were evaluated at
   300-520 tok/s against 757 at healthy memory. Not changed; to be measured again at healthy memory.
+
+## 2026-11-01 — final17 live defects: Heavy unloaded for the documents model, a second memory, escaped quotes
+
+- To make room for the documents model (3.8 GB) the engine unloaded Heavy (29 GB), which came back with
+  one slot: first words at 62-111 s. Parallel embedding requests for one document each ran make_room
+  (nineteen "Heavy unloaded" lines). The documents model now runs on the CPU (0.2-0.4 s per query warm,
+  12.9 s for the very first, cold read), outside the GPU budget; make_room is serialized and remembers
+  what it just unloaded; a kept model of 20 GB or more never unloads for a smaller one.
+- The "2 minutes idle" rule worked: the documents model was simply used every turn, by Open WebUI's
+  own memory tools (add_memory embeds what it keeps), which also made the chat say "Ho memorizzato".
+  Open WebUI's memories are off now; search_document never used the embedding (it reads the files).
+- Open WebUI's page reverses its own escaping (`&#39;`), not Python's `&#x27;`.

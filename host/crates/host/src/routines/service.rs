@@ -67,9 +67,19 @@ pub struct Service<Z> {
     desk: Mutex<Desk>,
 }
 
-/// The text the app sends: the saved request, naming its project so it goes to that project.
+/// The text the app sends: the saved request, naming its project as context.
 pub fn run_text(routine: &Routine) -> String {
-    format!("{}\n\n(Routine «{}» sul progetto {})", routine.request, routine.name, routine.project)
+    format!("{}\n\n{ROUTINE_MARK}{}» sul progetto {})", routine.request, routine.name, routine.project)
+}
+
+/// How a routine's text names its routine and project ([`run_text`]).
+pub const ROUTINE_MARK: &str = "(Routine «";
+
+/// A message a routine sent: it goes through the usual routing, its project only as context.
+/// Naming the project used to force project mode, so a question in a routine rewrote the project's
+/// main.py (live test final17).
+pub fn is_routine_text(text: &str) -> bool {
+    text.lines().last().is_some_and(|l| l.starts_with(ROUTINE_MARK) && l.contains("» sul progetto progetto-") && l.ends_with(')'))
 }
 
 fn outcome_of(result: &str) -> Outcome {
