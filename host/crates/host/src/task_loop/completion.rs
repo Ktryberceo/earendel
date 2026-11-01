@@ -673,6 +673,27 @@ pub async fn persist_skill_rejection(host: &Arc<Host>, body: &Value, headers: &H
     }
 }
 
+/// Whether a job refuses this chat's message: only in the job's own chat, never in another one.
+pub fn blocked_by_job(chat_id: &str, job_chats: &[String]) -> bool {
+    !chat_id.is_empty() && job_chats.iter().any(|c| c == chat_id)
+}
+
+/// What the chat with Heavy says while a job holds Heavy: Light answers at once instead of a long
+/// wait for Heavy's slot (or nothing at all).
+pub const BESIDE_A_JOB_NOTE: &str = "<earendel>Arc Heavy is working on a project right now, so Arc Light answers this message. \
+Begin the answer with one short sentence in the person's language saying so (Italian: «Heavy sta lavorando a un progetto: rispondo io, con Light.»).</earendel>";
+
+/// A chat request while a job runs: one for Heavy goes to Light with [`BESIDE_A_JOB_NOTE`]; any
+/// other request is left as it is.
+pub fn beside_a_job(raw: &[u8]) -> Vec<u8> {
+    let Ok(mut body) = serde_json::from_slice::<Value>(raw) else { return raw.to_vec() };
+    let model = body.get("model").and_then(Value::as_str).unwrap_or("");
+    let Some((_, light)) = crate::chat_agent::AGENT_MODELS.iter().find(|(heavy, _)| *heavy == model) else { return raw.to_vec() };
+    body["model"] = json!(light);
+    crate::personal_memory::add_system_note(&mut body, BESIDE_A_JOB_NOTE);
+    serde_json::to_vec(&body).unwrap_or_else(|_| raw.to_vec())
+}
+
 fn dget(v: &Value, key: &str) -> Res<Value> {
     if is_dict(v) {
         Ok(get(v, key).clone())
@@ -699,10 +720,19 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
             return Ok(());
         }
     }
-    let admission_locked = host.admission.try_lock().is_err();
-    if admission_locked || host.active_values().iter().any(|t| turn_busy(Some(t)) && t.truthy("developer_contract")) {
+    // A job blocks only its own chat. Any other chat answers: in turn on the engine, or with Light
+    // when the job holds Heavy (final25, register 181: a new chat with a CSV was refused because a
+    // job of another project was running).
+    let job_chats: Vec<String> = host
+        .active_values()
+        .iter()
+        .filter(|t| turn_busy(Some(t)) && t.truthy("developer_contract"))
+        .map(|t| t.get("chat_id").as_str().unwrap_or("").to_string())
+        .collect();
+    if blocked_by_job(&chat_id, &job_chats) {
         return refuse(writer, 409, "Il progetto sta lavorando. Arrestalo o attendi prima di una nuova richiesta.").await;
     }
+    let raw = if job_chats.is_empty() { raw } else { beside_a_job(&raw) };
     let routes = host.routes();
     let initial_contract = fc::requested_file(initial.as_ref().unwrap_or(&json!({})), &routes);
     let skill = initial_contract.as_ref().is_some_and(|c| truthy(get(c, "skill_id")));
@@ -909,3 +939,31 @@ pub fn locked<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// `view` re-exported for the tests.
 pub use view::visible as _visible;
+
+#[cfg(test)]
+mod beside_a_job_tests {
+    use super::*;
+
+    /// final25, register 181: a new chat (a CSV and an analysis question) got "Il progetto sta
+    /// lavorando" because a job of another project held Heavy. Only the job's own chat is refused;
+    /// another chat for Heavy goes to Light and says why; a chat for Light or Medium is untouched.
+    #[test]
+    fn a_job_refuses_only_its_own_chat_and_a_heavy_chat_beside_it_goes_to_light() {
+        let jobs = vec!["chat-del-job".to_string()];
+        assert!(blocked_by_job("chat-del-job", &jobs));
+        assert!(!blocked_by_job("chat-nuova", &jobs), "another chat is never refused");
+        assert!(!blocked_by_job("", &jobs), "a new chat without id yet is not the job's");
+        assert!(!blocked_by_job("chat-del-job", &[]), "no job, no refusal");
+
+        let heavy = json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "system", "content": "Arc."}, {"role": "user", "content": "Dammi le somme per anno"}]});
+        let sent: Value = serde_json::from_slice(&beside_a_job(&serde_json::to_vec(&heavy).unwrap())).unwrap();
+        assert_eq!(sent["model"], json!("qwen3.5:9b"));
+        let system = sent["messages"][0]["content"].as_str().unwrap();
+        assert!(system.starts_with("Arc.\n") && system.contains("Heavy sta lavorando a un progetto"), "{system}");
+        assert_eq!(sent["messages"][1], heavy["messages"][1]);
+        for model in ["qwen3.5:9b", "qwen3.8:27b"] {
+            let other = serde_json::to_vec(&json!({"model": model, "messages": [{"role": "user", "content": "x"}]})).unwrap();
+            assert_eq!(beside_a_job(&other), other, "{model} is not held by the job");
+        }
+    }
+}
