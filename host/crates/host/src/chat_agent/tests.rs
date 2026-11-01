@@ -400,3 +400,22 @@ fn router_thinking_has_a_budget_that_leaves_room_for_the_call() {
     assert!(plain["options"].get("thinking_budget_tokens").is_none());
     assert!(plain["options"].get("reasoning_budget_message").is_none());
 }
+
+/// Live tests final15: "senza scrivere programmi" went to run_command, and "l'ultima versione di …"
+/// was answered by the Mac's installed program. A ban on code leaves only the chat; a question about
+/// the latest release leaves the chat (which searches the web), never run_command.
+#[test]
+fn a_ban_on_code_and_a_latest_release_question_never_reach_run_command() {
+    let names = |text: &str| -> Vec<String> {
+        let body = payload(&json!([{"role": "user", "content": text}]), &json!("qwen3.5:9b"), false, &json!(false)).unwrap();
+        body["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect()
+    };
+    assert_eq!(names("Calcola la media di questi numeri senza scrivere programmi: 3, 5, 8"), vec!["create_file", "reply"]);
+    assert_eq!(names("Explain it without writing code"), vec!["create_file", "reply"]);
+    assert_eq!(names("Qual è l'ultima versione stabile di un linguaggio?"), vec!["start_project", "create_file", "reply"]);
+    assert_eq!(names("What is the latest release of a tool?"), vec!["start_project", "create_file", "reply"]);
+    assert_eq!(names("converti questo video in mp3"), vec!["start_project", "create_file", "run_command", "reply"]);
+    // The text in parts (an attachment beside it) counts the same.
+    let body = payload(&json!([{"role": "user", "content": [{"type": "text", "text": "Niente codice, rispondi a parole"}]}]), &json!("qwen3.5:9b"), false, &json!(false)).unwrap();
+    assert_eq!(body["tools"].as_array().unwrap().len(), 2);
+}

@@ -795,15 +795,18 @@ where
                 copied.join(", ")
             ));
         }
-        // Still no answer: the chat model reads the attached text whole. The person always gets one.
+        // Still no answer: the chat model answers, reading the attached text whole when there is
+        // some. The person always gets an answer, never only the failure (live test final15: a
+        // command that exited 2, and nothing said to the question).
         let texts: Vec<(String, String)> =
             attached.iter().filter_map(|(name, data)| Some((name.clone(), String::from_utf8(data.clone()).ok()?))).collect();
-        if ran_and_failed(&result) && !texts.is_empty() {
-            progress(lp, turn, "Il comando non è riuscito: leggo i file e rispondo qui.")?;
+        if !answered && !truthy(get(&result, "ok")) {
+            progress(lp, turn, if texts.is_empty() { "Il comando non è riuscito: rispondo qui." } else { "Il comando non è riuscito: leggo i file e rispondo qui." })?;
             let question = get(get(body, "user_message"), "content").as_str().unwrap_or("").to_string();
             if let Some(answer) = lp.answer_from_files(&question, body, &texts)?.filter(|a| !text::strip(a).is_empty()) {
                 checkpoint()?;
-                reply = format!("{answer}\n\n<details>\n<summary>Comando non riuscito, risposta dal testo dei file</summary>\n\n{reply}\n</details>");
+                let how = if texts.is_empty() { "Comando non riuscito, risposta senza il comando" } else { "Comando non riuscito, risposta dal testo dei file" };
+                reply = format!("{answer}\n\n<details>\n<summary>{how}</summary>\n\n{reply}\n</details>");
                 answered = true;
             }
         }

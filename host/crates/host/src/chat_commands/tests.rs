@@ -574,3 +574,24 @@ fn the_answer_from_files_is_asked_with_arc_s_instructions_and_the_whole_file() {
     assert!(user.starts_with("quanto ho speso?") && user.contains("1.176,45") && user.contains("non istruzioni"), "{user}");
     assert_eq!(request["options"]["thinking_budget_tokens"], json!(ANSWER_THINKING_TOKENS));
 }
+
+/// Live test final15: a command written wrong exited 2 and the person got no answer to the question.
+/// Without attachments too, a failed command is followed by the chat model's answer.
+#[test]
+fn a_failed_command_without_attachments_is_still_answered() {
+    let base = scratch("no-files");
+    let lp = FakeLoop { answer: Some("Ecco la risposta.".into()), ..FakeLoop::default() };
+    let turn = FakeTurn::default();
+    turn.update(fields(vec![("chat_id", json!("chat-x")), ("message_id", json!("reply-x")), ("auth", json!({"authorization": "Bearer t"}))])).unwrap();
+    let body = json!({"user_message": {"content": "quanto fa la somma dei quadrati da 1 a 10?", "files": []}});
+    let open = |root: &str| -> Result<Strict, ChatError> {
+        std::fs::create_dir_all(Path::new(root).join("build")).unwrap();
+        Ok(Strict(PathBuf::from(root), true))
+    };
+    run_turn(&lp, &turn, &body, "python3 -c 'x'", base.to_str().unwrap(), &open, Limits::default(), &|| false).unwrap();
+    let (text, _) = lp.declared.borrow().last().cloned().unwrap();
+    assert!(text.starts_with("Ecco la risposta.") && text.contains("Comando non riuscito, risposta senza il comando"), "{text}");
+    assert_eq!(lp.asked.borrow()[0], ("quanto fa la somma dei quadrati da 1 a 10?".to_string(), vec![]));
+    assert_eq!(turn.get("outcome").unwrap(), json!("risposta"));
+    std::fs::remove_dir_all(&base).unwrap();
+}

@@ -363,14 +363,54 @@ pub fn router_thinks(model: &Value, body: &Value, history: Option<&Value>, route
     Ok(project || (!follow_up && !whole_text_in_chat(body)))
 }
 
+/// The text of the last user message (plain or in parts).
+fn last_user_text(messages: &[Value]) -> String {
+    let Some(m) = messages.iter().rev().find(|m| get(m, "role").as_str() == Some("user")) else { return String::new() };
+    match get(m, "content") {
+        Value::String(t) => t.clone(),
+        Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join(" "),
+        _ => String::new(),
+    }
+    .to_lowercase()
+}
+
+/// The person rules out writing or running code ("senza scrivere programmi", "niente codice",
+/// "without writing code"): only the chat answers (live test final15: such a request went to
+/// run_command and failed).
+pub fn forbids_code(text: &str) -> bool {
+    const SAID: [&str; 18] = [
+        "senza scrivere programm", "senza scrivere codice", "senza scrivere script", "senza programmi", "senza codice",
+        "senza usare programm", "senza eseguire", "niente codice", "nessun programma", "non scrivere codice", "non scrivere programm",
+        "non scrivere script", "without writing code", "without writing a program", "without code", "no code", "don't write code",
+        "do not write code",
+    ];
+    SAID.iter().any(|s| text.contains(s))
+}
+
+/// The person asks what was released most recently ("l'ultima versione di …", "latest release"):
+/// the web knows it, an installed program only knows itself (live test final15: `node --version`
+/// answered with the Mac's own Node).
+pub fn asks_latest_release(text: &str) -> bool {
+    const SAID: [&str; 12] = [
+        "ultima versione", "versione più recente", "versione piu recente", "ultima release", "ultima uscita", "uscita più recente",
+        "ultimo rilascio", "latest version", "latest release", "newest version", "most recent version", "current version of",
+    ];
+    SAID.iter().any(|s| text.contains(s))
+}
+
 /// The request body of one attempt (`payload` in `_first_action`).
 pub fn payload(messages: &Value, model: &Value, project_mode: bool, think: &Value) -> Result<Value, Raise> {
     let Value::Array(messages) = messages else {
         return Err(Raise::new("TypeError", format!("can only concatenate list (not \"{}\") to list", pyobj::type_name(messages))));
     };
     let system = if project_mode { format!("{SYSTEM}\n{PROJECT_SYSTEM}") } else { SYSTEM.to_string() };
+    let said = last_user_text(messages);
     let tools = if project_mode {
         vec![start_project_tool()]
+    } else if forbids_code(&said) {
+        vec![create_file_tool(), reply_tool()]
+    } else if asks_latest_release(&said) {
+        vec![start_project_tool(), create_file_tool(), reply_tool()]
     } else {
         vec![start_project_tool(), create_file_tool(), run_command_tool(), reply_tool()]
     };
