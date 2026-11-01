@@ -64,7 +64,7 @@ class SetupScreenSwift(unittest.TestCase):
         # the bar area drags the window (packaging/WindowChromeCheck.swift).
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupControls.swift', 'SetupView.swift',
-                    'Workspace.swift', 'Downloads.swift', 'SidebarControls.swift', 'Avatars.swift', 'CloudModels.swift', 'WorkspaceViews.swift', 'DeveloperWindow.swift', 'VerificationWindow.swift',
+                    'Workspace.swift', 'Downloads.swift', 'SidebarControls.swift', 'Avatars.swift', 'CloudModels.swift', 'WorkspaceViews.swift', 'DeveloperWindow.swift', 'UndoJob.swift', 'VerificationWindow.swift',
                     'WindowChromeCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'window-chrome-check'
