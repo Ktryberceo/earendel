@@ -755,3 +755,9 @@ cambiato, risultato misurato, prossimo passo.
 - Finestra fissa 920×640, una pagina per sottosezione, controlli propri (interruttore, pillole, menu, campo, campo numerico, pulsanti) e colonna fissa per i controlli; Quick Entry in due righe.
 - Galleria di 11 temi (4 di Earendel, 7 palette libere con licenza nel repository; Gruvbox escluso), chiaro e scuro, tutti AA; la chat e le pagine native seguono il tema.
 - Un solo «Ingrandisci», ⌘W chiude la finestra davanti, fuoco sulla ricerca, Esporta e Importa separati. Non provato nell'app avviata.
+
+## 2026-11-01 — final26: Fornitori e modelli locali come Hermes (Claude, sessione laterale)
+
+- Su `ai/final26-settings`: sezione Fornitori (Account con ProviderAccountsView di ai/chatgpt-signin, Chiavi API, Endpoint personalizzati, Arc).
+- Fornitori › Arc: «Questo Mac» (GET /earendel/machine), catalogo di 10 equivalenti verificati sull'API di Hugging Face (offers.rs), badge dal budget di memoria, Scarica con ripresa e SHA-256 (offer_downloads.rs), «Usa per» nel motore (role_files.rs: GGUF letto, memoria e contesto dal file, applicato al prossimo avvio), Trova altri modelli e file GGUF propri (model_search.rs, ModelSearch.swift).
+- Classificatore dei comandi fail-closed (sicuro solo per elenco). Test Rust e Swift verdi; runaway.rs fallisce per un difetto di ai/chatgpt-signin. Non provato dal vivo.

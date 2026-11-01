@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Impostazioni for final26
+- Fornitori, as four pages: Account (sign-in with a subscription; Anthropic and xAI only by API key),
+  Chiavi API (Collega), Endpoint personalizzati (an OpenAI-compatible server, free on this Mac) and
+  Arc: «Questo Mac», a catalog of equivalents verified on Hugging Face (size, SHA-256, licence) with
+  badges from this Mac's memory, Scarica with resume and SHA-256 check, «Usa per Light/Medium/Heavy»
+  (the engine measures the file and applies it at its next start), Trova altri modelli and your own GGUF.
 - Modelli di Arc: each local model as the engine has it (name, quantization, size, context, slots,
   file); the separate Arc Heavy window is gone, Heavy downloads like the others.
 - Aiutanti: helpers in parallel (never above the memory), steps, minutes and thinking per helper.
