@@ -1494,6 +1494,23 @@ out without tools; it now counts only the chat's web searches.
 - Tests: `job_tests::the_plan_stays_in_the_view_after_elision_and_dropping`,
   `journal_tests::each_changing_call_sends_the_diff_between_its_blobs`.
 
+## 2026-11-01 — Blender's official MCP add-on: online access, port without auth, read tools that write
+
+- Blender Lab's add-on `mcp` 1.0.3 refuses to start its server unless Blender's "Allow Online Access"
+  is on (`bpy.app.online_access`), although it only opens a local port. Earendel does not flip that
+  setting; the plan tells the person.
+- The add-on's socket (127.0.0.1:9876) accepts code from any local program while it is started; its
+  `WeakSandboxForLLM` blocks only `sys.exit` and a few operators. The protection is the confirmation of
+  each non-read call, plus stopping the add-on when not in use.
+- The server marks `render_viewport_to_path` read-only though it writes a file where asked: a
+  connector cannot trust a server's `readOnlyHint` blindly; Earendel overrides it per app
+  (`desktop::BLENDER_WRITES`).
+- `blender --command extension install-file --repo user_default --enable FILE` installs and enables an
+  extension and saves the preferences; never add `--factory-startup`, which would save factory
+  preferences over the person's.
+- `projects.blender.org` source tarballs answer scripts with a browser challenge page (HTML with a
+  `.tar.gz` name); release assets download directly. Always hash what was downloaded, never trust the name.
+
 ## 2026-11-01 — Open WebUI fixes the tool list for the whole turn
 
 - Open WebUI 0.11.4 asks an MCP server for `tools/list` once per chat request

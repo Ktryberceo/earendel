@@ -26,6 +26,7 @@
 //! - Each call is a line of the chat's status stack ([`Service::activity`]); a job's calls are in
 //!   its own state (`connector_calls`).
 
+pub mod desktop;
 pub mod install;
 pub mod keychain;
 pub mod mcp_client;
@@ -68,6 +69,9 @@ pub enum Transport {
     /// A local server over stdio, under `sandbox-exec`; its credential reaches it only in
     /// `token_env`, and the network only through the host's proxy, for `hosts` alone.
     Stdio { program: PathBuf, args: Vec<String>, token_env: String, hosts: Vec<(String, u16)> },
+    /// A local server for an app on this Mac ([`desktop`]): no credential, no proxy; under
+    /// `sandbox-exec` it reads `reads`, writes only `own` and connects only to `ports` on 127.0.0.1.
+    Local { program: PathBuf, args: Vec<String>, env: Vec<(String, String)>, reads: Vec<PathBuf>, own: PathBuf, ports: Vec<u16> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +80,8 @@ pub enum Auth {
     OAuth,
     /// A token the person creates on the service's site and pastes in the page.
     Token,
+    /// Nothing to authorize: an app on this Mac, reached on loopback.
+    None,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -88,6 +94,8 @@ pub struct Connector {
     pub auth: Auth,
     /// Where the person makes a token (Auth::Token).
     pub token_help: Option<String>,
+    /// The app on this Mac it reaches ([`desktop::APPS`]): shown only when that app is installed.
+    pub app: Option<String>,
 }
 
 /// The first five (docs/design/connectors.md §4). `support` is Earendel's Application Support.
@@ -99,6 +107,7 @@ pub fn catalog(support: &Path) -> Vec<Connector> {
         transport: Transport::Http { url: url.into() },
         auth: Auth::OAuth,
         token_help: None,
+        app: None,
     };
     vec![
         Connector {
@@ -113,12 +122,45 @@ pub fn catalog(support: &Path) -> Vec<Connector> {
             },
             auth: Auth::Token,
             token_help: Some("https://github.com/settings/personal-access-tokens".into()),
+            app: None,
         },
         http("linear", "Linear", "Issue, progetti e cicli del tuo spazio Linear.", "https://mcp.linear.app/mcp"),
         http("atlassian", "Jira e Confluence", "Ticket Jira e pagine Confluence del tuo sito Atlassian.", "https://mcp.atlassian.com/v2/mcp"),
         http("sentry", "Sentry", "Errori e problemi registrati dai tuoi programmi.", "https://mcp.sentry.dev/mcp"),
         http("notion", "Notion", "Pagine e database del tuo spazio Notion.", "https://mcp.notion.com/mcp"),
+        blender(support, desktop::Python::from_env()),
     ]
+}
+
+/// Blender's connector: the official server of Blender Lab under Earendel's Python (desktop.rs).
+/// Without that Python (a host run outside the app) it stays not installed.
+pub fn blender(support: &Path, python: Option<desktop::Python>) -> Connector {
+    let layout = desktop::Layout { root: mcp_client::server_dir(support, "blender") };
+    let python = python.unwrap_or(desktop::Python { program: PathBuf::new(), site_packages: PathBuf::new() });
+    Connector {
+        id: "blender".into(),
+        title: "Blender".into(),
+        description: "La scena aperta in Blender: oggetti, materiali, file collegati; e, con il tuo sì, modifiche e codice Python.".into(),
+        transport: Transport::Local {
+            program: python.program.clone(),
+            args: desktop::blender_args(&layout, &python),
+            env: desktop::blender_env(),
+            reads: vec![python.home(), python.site_packages.clone(), layout.root.clone()],
+            own: layout.work(),
+            ports: vec![desktop::BLENDER_PORT],
+        },
+        auth: Auth::None,
+        token_help: None,
+        app: Some("blender".into()),
+    }
+}
+
+/// Tools of an app's server that are never offered, and those it calls read-only that write.
+fn tool_policy(app: Option<&str>) -> (&'static [&'static str], &'static [&'static str]) {
+    match app {
+        Some("blender") => (desktop::BLENDER_HIDDEN, desktop::BLENDER_WRITES),
+        _ => (&[], &[]),
+    }
 }
 
 /// Who asks for a call: a job may only read; the chat may write after the person's confirmation.
@@ -197,7 +239,12 @@ struct State {
     flows: HashMap<String, Flow>,
     /// The connector calls of each chat (by Open WebUI chat id).
     activity: HashMap<String, Vec<Activity>>,
+    /// The apps found on this Mac, and when they were looked for ([`APPS_TTL`]).
+    found: Option<(Instant, Vec<desktop::Found>)>,
 }
+
+/// How long a look at the installed apps holds: one page load asks for it many times.
+const APPS_TTL: Duration = Duration::from_secs(10);
 
 pub struct Service {
     support: PathBuf,
@@ -210,6 +257,10 @@ pub struct Service {
     state: Mutex<State>,
     /// One live MCP session per connector; a call holds only its own connector's lock.
     clients: Mutex<HashMap<String, Arc<Mutex<Client>>>>,
+    /// Where apps are looked for ([`desktop::roots`]); none, no desktop connector.
+    app_roots: Vec<PathBuf>,
+    /// The person's home, for the plans' paths.
+    home: PathBuf,
 }
 
 impl Service {
@@ -222,7 +273,54 @@ impl Service {
             public_only,
             state: Mutex::new(State::default()),
             clients: Mutex::new(HashMap::new()),
+            app_roots: Vec::new(),
+            home: PathBuf::from(earendel_sandbox::workspace::home()),
         }
+    }
+
+    /// Looks for the desktop connectors' apps under `roots`; `home` is where their preferences live.
+    pub fn with_apps(mut self, roots: Vec<PathBuf>, home: &Path) -> Service {
+        self.app_roots = roots;
+        self.home = home.to_path_buf();
+        self
+    }
+
+    /// The known apps installed on this Mac ([`desktop::find`]), looked for at most every [`APPS_TTL`].
+    pub fn found_apps(&self) -> Vec<desktop::Found> {
+        if let Some((at, found)) = &self.lock().found {
+            if at.elapsed() < APPS_TTL {
+                return found.clone();
+            }
+        }
+        let found = desktop::find(&self.app_roots);
+        self.lock().found = Some((Instant::now(), found.clone()));
+        found
+    }
+
+    /// `GET /earendel/connectors/apps`: which known apps are installed (the first meeting asks it).
+    pub fn apps(&self) -> Value {
+        self.lock().found = None;
+        desktop::listing(&self.found_apps())
+    }
+
+    /// The newest installed copy of a desktop connector's app.
+    fn app_of(&self, connector: &Connector) -> Option<desktop::Found> {
+        let id = connector.app.as_deref()?;
+        self.found_apps().into_iter().find(|f| f.app.id == id)
+    }
+
+    /// A desktop connector exists for the person only while its app is installed.
+    fn visible(&self, connector: &Connector) -> bool {
+        connector.app.is_none() || self.app_of(connector).is_some()
+    }
+
+    fn layout(&self, connector: &Connector) -> desktop::Layout {
+        desktop::Layout { root: mcp_client::server_dir(&self.support, &connector.id) }
+    }
+
+    /// A credential, or none needed.
+    fn authorized(&self, connector: &Connector) -> bool {
+        connector.auth == Auth::None || self.credential(&connector.id).is_some()
     }
 
     pub fn connector(&self, id: &str) -> Option<&Connector> {
@@ -272,10 +370,13 @@ impl Service {
     }
 
     /// Whether the person left a tool on (`tools.<connector>.<tool>` in the settings). Untouched,
-    /// a read is on and a write is off: a write is offered only after the person ticks it.
+    /// a read is on and a write is off: a write is offered only after the person ticks it. An app
+    /// on this Mac is the exception: installing its connector was the person's choice to let Arc
+    /// change it, so its writes are on, and each one still waits for their yes ([`Self::set_writes`]).
     pub fn tool_enabled(&self, id: &str, tool: &Value) -> bool {
         let name = tool.get("name").and_then(Value::as_str).unwrap_or("");
-        self.settings().get("tools").and_then(|t| t.get(id)).and_then(|t| t.get(name)).and_then(Value::as_bool).unwrap_or_else(|| read_only(tool))
+        let desktop = self.connector(id).is_some_and(|c| c.app.is_some());
+        self.settings().get("tools").and_then(|t| t.get(id)).and_then(|t| t.get(name)).and_then(Value::as_bool).unwrap_or_else(|| desktop || read_only(tool))
     }
 
     /// The tick of one tool on the page.
@@ -315,6 +416,7 @@ impl Service {
     fn installed(&self, connector: &Connector) -> bool {
         match &connector.transport {
             Transport::Stdio { program, .. } => program.is_file(),
+            Transport::Local { program, .. } => program.is_file() && self.layout(connector).installed(),
             Transport::Http { .. } => true,
         }
     }
@@ -324,10 +426,18 @@ impl Service {
         if !self.enabled(&connector.id) {
             return ("off", None);
         }
+        if !self.visible(connector) {
+            return ("unavailable", Some(format!("{} non è installato su questo Mac.", connector.title)));
+        }
         if !self.installed(connector) {
+            if let Transport::Local { program, .. } = &connector.transport {
+                if !program.is_file() && self.layout(connector).installed() {
+                    return ("unavailable", Some("Manca il Python di Earendel: riapri l'app.".into()));
+                }
+            }
             return ("unavailable", Some("Il programma del connettore non è ancora installato su questo Mac.".into()));
         }
-        if self.credential(&connector.id).is_none() {
+        if !self.authorized(connector) {
             return ("needs_auth", None);
         }
         match self.lock().errors.get(&connector.id) {
@@ -343,6 +453,7 @@ impl Service {
         let rows: Vec<Value> = self
             .catalog
             .iter()
+            .filter(|c| self.visible(c))
             .filter_map(|c| {
                 let (state, reason) = self.state_of(c);
                 let place = "Impostazioni › Connessioni › Connettori";
@@ -368,7 +479,7 @@ impl Service {
     }
 
     fn connected(&self, connector: &Connector) -> bool {
-        self.enabled(&connector.id) && self.installed(connector) && self.credential(&connector.id).is_some()
+        self.enabled(&connector.id) && self.visible(connector) && self.installed(connector) && self.authorized(connector)
     }
 
     // -----------------------------------------------------------------------------------------
@@ -377,7 +488,8 @@ impl Service {
     /// `GET /earendel/connectors`.
     pub fn listing(&self) -> Value {
         self.publish_chat_state();
-        let rows: Vec<Value> = self.catalog.iter().map(|c| self.row(c)).collect();
+        let rows: Vec<Value> = self.catalog.iter().filter(|c| self.visible(c)).map(|c| self.row(c)).collect();
+        let apps = desktop::listing(&self.found_apps());
         let now = Instant::now();
         let mut state = self.lock();
         state.pending.retain(|p| now.duration_since(p.at) < PENDING_TTL);
@@ -389,7 +501,7 @@ impl Service {
                 json!({"id": p.id, "connector": p.connector, "connector_title": title, "tool": p.tool, "arguments": p.arguments, "at": p.when})
             })
             .collect();
-        json!({"connectors": rows, "pending": pending})
+        json!({"connectors": rows, "pending": pending, "apps": apps["apps"]})
     }
 
     pub fn row(&self, connector: &Connector) -> Value {
@@ -405,11 +517,11 @@ impl Service {
                 Some(json!({"name": name, "description": description, "write": !read_only(t), "on": self.tool_enabled(&connector.id, t)}))
             })
             .collect();
-        json!({
+        let mut row = json!({
             "id": connector.id,
             "title": connector.title,
             "description": connector.description,
-            "auth": match connector.auth { Auth::OAuth => "oauth", Auth::Token => "token" },
+            "auth": match connector.auth { Auth::OAuth => "oauth", Auth::Token => "token", Auth::None => "none" },
             "token_help": connector.token_help,
             "enabled": self.enabled(&connector.id),
             "state": state,
@@ -421,7 +533,25 @@ impl Service {
             // A local server the page can install, from its pinned official release (install.rs).
             "installable": self.pin(connector).is_some() && !self.installed(connector),
             "install_version": self.pin(connector).map(|p| p.version),
-        })
+            "kind": if connector.app.is_some() { "desktop" } else { "service" },
+        });
+        if let Some(found) = self.app_of(connector) {
+            let layout = self.layout(connector);
+            row["app"] = json!({"path": found.path.display().to_string(), "version": found.version});
+            row["installable"] = json!(!layout.installed());
+            row["install_version"] = json!(desktop::BLENDER_SERVER.version);
+            row["installed_version"] = json!(layout.version());
+            row["install_plan"] = self.plan(connector, &found).map(|p| p.json()).unwrap_or(Value::Null);
+        }
+        row
+    }
+
+    /// What installing a desktop connector does, for the person to read before saying yes.
+    fn plan(&self, connector: &Connector, found: &desktop::Found) -> Option<desktop::Plan> {
+        match connector.app.as_deref() {
+            Some("blender") => Some(desktop::blender_plan(found, &self.layout(connector).root, &self.home)),
+            _ => None,
+        }
     }
 
     /// The pinned release of a connector's local program (GitHub's).
@@ -433,18 +563,60 @@ impl Service {
     }
 
     /// Installs a connector's local program from its pinned release (the person asked on the page).
-    pub fn install(&self, id: &str) -> Result<Value, Refusal> {
-        self.install_with(id, &install::download)
+    pub fn install(&self, id: &str, confirm: Option<&str>) -> Result<Value, Refusal> {
+        self.install_with(id, confirm, &install::download, &desktop::run)
     }
 
-    pub fn install_with(&self, id: &str, fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>) -> Result<Value, Refusal> {
+    /// For a desktop connector, `confirm` must be the token of the plan the page showed
+    /// ([`desktop::Plan::token`]): without it, or with another, nothing is downloaded or run.
+    pub fn install_with(&self, id: &str, confirm: Option<&str>, fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>, runner: desktop::Runner) -> Result<Value, Refusal> {
         let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        if connector.app.is_some() {
+            return self.install_desktop(&connector, confirm, fetch, runner);
+        }
         let pin = self.pin(&connector).ok_or_else(|| Refusal::new("nothing_to_install", "Questo connettore non ha un programma da installare."))?;
         let Transport::Stdio { program, .. } = &connector.transport else { unreachable!("a pin is only for stdio") };
         let bin = program.parent().ok_or_else(|| Refusal::new("install_failed", "Cartella non valida."))?;
         install::install(pin, bin, fetch).map_err(|e| Refusal::new("install_failed", format!("Installazione non riuscita: {e}")))?;
         self.drop_client(id);
         self.lock().errors.remove(id);
+        self.publish_chat_state();
+        Ok(self.row(&connector))
+    }
+
+    fn install_desktop(&self, connector: &Connector, confirm: Option<&str>, fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>, runner: desktop::Runner) -> Result<Value, Refusal> {
+        let found = self.app_of(connector).ok_or_else(|| Refusal::new("app_missing", format!("{} non è installato su questo Mac.", connector.title)))?;
+        let plan = self.plan(connector, &found).ok_or_else(|| Refusal::new("nothing_to_install", "Questo connettore non si installa ancora."))?;
+        if confirm != Some(plan.token().as_str()) {
+            return Err(Refusal::new("confirmation_required", "Prima leggi cosa farà l'installazione e conferma."));
+        }
+        let layout = self.layout(connector);
+        desktop::install_blender(&found, &layout, fetch, runner).map_err(|e| Refusal::new("install_failed", format!("Installazione non riuscita: {e}")))?;
+        self.drop_client(&connector.id);
+        self.lock().errors.remove(&connector.id);
+        self.set_flag("enabled", &connector.id, true).map_err(|e| Refusal::new("write_failed", e))?;
+        self.publish_chat_state();
+        Ok(self.row(connector))
+    }
+
+    /// Takes a desktop connector's add-on out of its app and deletes the connector's folder.
+    pub fn uninstall(&self, id: &str) -> Result<Value, Refusal> {
+        self.uninstall_with(id, &desktop::run)
+    }
+
+    pub fn uninstall_with(&self, id: &str, runner: desktop::Runner) -> Result<Value, Refusal> {
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        if connector.app.is_none() {
+            return Err(Refusal::new("nothing_to_install", "Questo connettore non ha niente da disinstallare."));
+        }
+        self.drop_client(id);
+        desktop::uninstall_blender(self.app_of(&connector).as_ref(), &self.layout(&connector), runner)
+            .map_err(|e| Refusal::new("uninstall_failed", format!("Disinstallazione non riuscita: {e}")))?;
+        self.set_flag("enabled", id, false).map_err(|e| Refusal::new("write_failed", e))?;
+        let mut state = self.lock();
+        state.tools.remove(id);
+        state.errors.remove(id);
+        drop(state);
         self.publish_chat_state();
         Ok(self.row(&connector))
     }
@@ -461,6 +633,10 @@ impl Service {
 
     pub fn set_writes(&self, id: &str, on: bool) -> Result<Value, Refusal> {
         let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        if on && connector.app.is_some() {
+            // In an app a write may be any code: each one is shown to the person first.
+            return Err(Refusal::new("always_confirmed", format!("Con {} ogni modifica passa dalla tua conferma.", connector.title)));
+        }
         self.set_flag("writes", id, on).map_err(|e| Refusal::new("write_failed", e))?;
         self.publish_chat_state();
         Ok(self.row(&connector))
@@ -579,6 +755,14 @@ impl Service {
         if let Some(client) = self.clients.lock().unwrap_or_else(|e| e.into_inner()).get(&connector.id) {
             return Ok(client.clone());
         }
+        if let Transport::Local { program, args, env, reads, own, ports } = &connector.transport {
+            let wire = mcp_client::StdioWire::spawn_local(program, args, env, own, reads, ports, CALL_TIMEOUT)
+                .map_err(|e| self.failed(&connector.id, "start_failed", format!("Il programma del connettore non parte: {e}")))?;
+            let client = Client::connect(Box::new(wire)).map_err(|e| self.mcp_failed(connector, e))?;
+            let client = Arc::new(Mutex::new(client));
+            self.clients.lock().unwrap_or_else(|e| e.into_inner()).insert(connector.id.clone(), client.clone());
+            return Ok(client);
+        }
         let mut credential = self.credential(&connector.id).ok_or_else(|| Refusal::new("not_connected", format!("{} non è collegato.", connector.title)))?;
         if oauth::expired(&credential, now_s()) {
             credential = self.refreshed(connector, &credential)?;
@@ -586,6 +770,7 @@ impl Service {
         let token = credential.get("access_token").and_then(Value::as_str).unwrap_or("").to_string();
         let wire: Box<dyn mcp_client::Wire> = match &connector.transport {
             Transport::Http { url } => Box::new(mcp_client::HttpWire::new(url, Some(token), CALL_TIMEOUT, self.public_only)),
+            Transport::Local { .. } => unreachable!("started above"),
             Transport::Stdio { program, args, token_env, hosts } => {
                 let dir = mcp_client::server_dir(&self.support, &connector.id);
                 let wire = mcp_client::StdioWire::spawn_sandboxed(program, args, &[(token_env.clone(), token)], &dir, hosts, CALL_TIMEOUT, self.public_only)
@@ -641,7 +826,7 @@ impl Service {
         let after = guard.bytes();
         drop(guard);
         self.egress(id, "tools/list", before, after, started, listed.is_ok());
-        let tools = listed.map_err(|e| self.mcp_failed(&connector, e))?;
+        let tools = with_policy(listed.map_err(|e| self.mcp_failed(&connector, e))?, connector.app.as_deref());
         let mut state = self.lock();
         state.errors.remove(id);
         state.tools.insert(id.to_string(), tools.clone());
@@ -971,6 +1156,24 @@ fn arguments_hash(arguments: &Value) -> String {
     Sha256::digest(arguments.to_string().as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// An app's tools as Earendel offers them ([`tool_policy`]): the hidden ones dropped, and those
+/// that write though marked read-only made writes.
+fn with_policy(tools: Vec<Value>, app: Option<&str>) -> Vec<Value> {
+    let (hidden, writes) = tool_policy(app);
+    tools
+        .into_iter()
+        .filter(|t| !hidden.contains(&t.get("name").and_then(Value::as_str).unwrap_or("")))
+        .map(|mut t| {
+            if writes.contains(&t.get("name").and_then(Value::as_str).unwrap_or("")) {
+                if let Some(a) = t.get_mut("annotations").and_then(Value::as_object_mut) {
+                    a.remove("readOnlyHint");
+                }
+            }
+            t
+        })
+        .collect()
+}
+
 /// Whether the service marks a tool read-only; anything else is treated as a write.
 pub fn read_only(tool: &Value) -> bool {
     tool.get("annotations").and_then(|a| a.get("readOnlyHint")).and_then(Value::as_bool) == Some(true)
@@ -1003,11 +1206,12 @@ pub fn job_result(result: &Value) -> Value {
 
 impl earendel_job::connector_tool::Connectors for Service {
     fn readable(&self) -> Vec<Value> {
+        // Which are usable first: looking for the apps takes the state's lock.
+        let usable: Vec<&Connector> =
+            self.catalog.iter().filter(|c| self.enabled(&c.id) && self.visible(c) && self.installed(c) && (c.auth == Auth::None || self.store.get(&c.id).is_some())).collect();
         let state = self.lock();
-        let rows: Vec<(String, String, Vec<Value>)> = self
-            .catalog
-            .iter()
-            .filter(|c| self.enabled(&c.id) && self.installed(c) && self.store.get(&c.id).is_some())
+        let rows: Vec<(String, String, Vec<Value>)> = usable
+            .into_iter()
             .map(|c| {
                 let tools: Vec<Value> = state
                     .tools
@@ -1051,7 +1255,8 @@ pub fn shared() -> &'static Service {
     SERVICE.get_or_init(|| {
         let support = support_dir();
         let redirect = format!("http://127.0.0.1:{}{CALLBACK_PATH}", task_port());
-        let service = Service::new(&support, Box::new(keychain::Keychain), catalog(&support), &redirect, true);
+        let home = PathBuf::from(earendel_sandbox::workspace::home());
+        let service = Service::new(&support, Box::new(keychain::Keychain), catalog(&support), &redirect, true).with_apps(desktop::roots(&home), &home);
         service.publish_chat_state();
         service
     })

@@ -228,6 +228,19 @@ impl StdioWire {
         wire.proxy = Some(proxy);
         Ok(wire)
     }
+
+    /// A desktop connector's server under `sandbox-exec` (desktop.rs): it reads `reads`, writes only
+    /// `own` (its working folder) and connects only to `ports` on this Mac; no proxy, no other network.
+    pub fn spawn_local(program: &Path, args: &[String], extra: &[(String, String)], own: &Path, reads: &[PathBuf], ports: &[u16], timeout: Duration) -> Result<StdioWire, String> {
+        std::fs::create_dir_all(own).map_err(|e| e.to_string())?;
+        let program = std::fs::canonicalize(program).map_err(|e| e.to_string())?;
+        let own = std::fs::canonicalize(own).map_err(|e| e.to_string())?;
+        let reads: Vec<PathBuf> = reads.iter().filter_map(|p| std::fs::canonicalize(p).ok()).collect();
+        let profile = super::desktop::profile(&program, &reads, &own, ports);
+        let mut full: Vec<String> = vec!["-p".into(), profile, program.to_string_lossy().into_owned()];
+        full.extend(args.iter().cloned());
+        StdioWire::spawn(Path::new(super::sandbox::SANDBOX_EXEC), &full, extra, &own, timeout)
+    }
 }
 
 impl Wire for StdioWire {

@@ -182,6 +182,7 @@ fn token_connector(url: &str) -> Connector {
         transport: Transport::Http { url: url.into() },
         auth: Auth::Token,
         token_help: None,
+        app: None,
     }
 }
 
@@ -226,6 +227,13 @@ fn the_real_catalog_uses_https_and_github_runs_locally_with_its_token_in_the_env
                 assert!(program.starts_with(support.join("connectors")));
                 assert_eq!(token_env, "GITHUB_PERSONAL_ACCESS_TOKEN");
                 assert!(hosts.iter().all(|(host, port)| host.ends_with("github.com") && *port == 443), "{hosts:?}");
+            }
+            Transport::Local { args, env, own, ports, .. } => {
+                assert_eq!((connector.id.as_str(), connector.auth, connector.app.as_deref()), ("blender", Auth::None, Some("blender")));
+                assert_eq!(ports, &[desktop::BLENDER_PORT]);
+                assert!(own.starts_with(support.join("connectors/blender")));
+                assert!(env.contains(&("BLENDER_MCP_HOST".to_string(), "127.0.0.1".to_string())));
+                assert_eq!(&args[..2], ["-I", "-B"], "Earendel's Python, isolated from the person's environment");
             }
         }
     }
@@ -741,12 +749,12 @@ fn the_page_offers_githubs_pinned_server_and_a_wrong_download_installs_nothing()
         asked.lock().unwrap().push(url.to_string());
         Ok(b"not the release".to_vec())
     };
-    let refused = service.install_with("github", &fetch).unwrap_err();
+    let refused = service.install_with("github", None, &fetch, &|_, _| unreachable!()).unwrap_err();
     assert_eq!(refused.reason, "install_failed");
     assert!(refused.detail.contains("non corrisponde"), "{}", refused.detail);
     assert_eq!(asked.lock().unwrap().as_slice(), [install::github_pin().url]);
     assert!(!scratch.0.join("connectors/bin/github-mcp-server").exists());
-    assert_eq!(service.install("linear").unwrap_err().reason, "nothing_to_install");
+    assert_eq!(service.install("linear", None).unwrap_err().reason, "nothing_to_install");
 }
 
 /// A stdio server under the connector sandbox (zsh, without its startup files): it reports what
@@ -841,4 +849,183 @@ fn the_chat_learns_which_connectors_are_not_usable_yet_and_how_to_turn_them_on()
     connected.set_token("tracker", TOKEN).unwrap();
     let done: Value = serde_json::from_str(&file_text(&chat_state_path(&scratch.0))).unwrap();
     assert_eq!(done["connectors"], json!([]), "connected: nothing to say");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Apps on this Mac (desktop.rs)
+
+/// Blender's server as the tests know it (zsh, without its startup files): Blender Lab's tool
+/// names and annotations; a call reports what the sandbox let it do.
+const FAKE_BLENDER_SERVER: &str = r#"
+while IFS= read -r line; do
+  id=${${line#*\"id\":}%%[,\}]*}
+  case "$line" in
+    *'"method":"initialize"'*) print -r -- "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{}}}" ;;
+    *'"method":"tools/list"'*) print -r -- "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"tools\":[{\"name\":\"get_objects_summary\",\"annotations\":{\"readOnlyHint\":true}},{\"name\":\"execute_blender_code\",\"inputSchema\":{\"type\":\"object\",\"required\":[\"code\"]},\"annotations\":{\"destructiveHint\":true}},{\"name\":\"execute_blender_code_for_cli\",\"annotations\":{\"destructiveHint\":true}},{\"name\":\"render_viewport_to_path\",\"annotations\":{\"readOnlyHint\":true}}]}}" ;;
+    *'"method":"tools/call"'*)
+      inside=no; outside=no; code=no; blender=no; other=no
+      { print -r -- x > ./inside.txt } 2>/dev/null && inside=yes
+      { print -r -- x > "$OUTSIDE_PROBE" } 2>/dev/null && outside=yes
+      { print -r -- x >> "$CODE_PROBE" } 2>/dev/null && code=yes
+      zmodload zsh/net/tcp 2>/dev/null
+      ztcp 127.0.0.1 "$BLENDER_MCP_PORT" 2>/dev/null && { blender=yes; ztcp -c; }
+      ztcp 127.0.0.1 "$OTHER_PORT" 2>/dev/null && { other=yes; ztcp -c; }
+      print -r -- "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"inside=$inside outside=$outside code=$code blender=$blender other=$other\"}]}}" ;;
+  esac
+done
+"#;
+
+struct FakeBlender {
+    scratch: Scratch,
+    service: Service,
+    _addon: TcpListener,
+    _other: TcpListener,
+}
+
+/// A Mac with Blender in a fake /Applications, and Blender's connector served by
+/// [`FAKE_BLENDER_SERVER`] under the real desktop sandbox.
+fn fake_blender(name: &str, with_app: bool) -> FakeBlender {
+    let scratch = Scratch::new(name);
+    let root = std::fs::canonicalize(&scratch.0).unwrap();
+    let apps = root.join("Applications");
+    std::fs::create_dir_all(&apps).unwrap();
+    if with_app {
+        desktop::tests::fake_app(&apps, "Blender.app", "org.blenderfoundation.blender", "5.2.1");
+    }
+    let addon = TcpListener::bind("127.0.0.1:0").unwrap();
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    let layout = desktop::Layout { root: mcp_client::server_dir(&root, "blender") };
+    let mut connector = blender(&root, None);
+    connector.transport = Transport::Local {
+        program: PathBuf::from("/bin/zsh"),
+        args: vec!["-f".into(), "-c".into(), FAKE_BLENDER_SERVER.into()],
+        env: vec![
+            ("BLENDER_MCP_PORT".into(), addon.local_addr().unwrap().port().to_string()),
+            ("OTHER_PORT".into(), other.local_addr().unwrap().port().to_string()),
+            ("OUTSIDE_PROBE".into(), root.join("outside.txt").display().to_string()),
+            ("CODE_PROBE".into(), layout.launcher().display().to_string()),
+        ],
+        reads: vec![layout.root.clone()],
+        own: layout.work(),
+        ports: vec![addon.local_addr().unwrap().port()],
+    };
+    let (service, _) = service(&root, vec![token_connector("http://127.0.0.1:9/mcp"), connector]);
+    let service = service.with_apps(vec![apps], &root.join("home"));
+    FakeBlender { scratch, service, _addon: addon, _other: other }
+}
+
+/// What a finished install leaves (desktop.rs `lay_out`), without downloading.
+fn mark_installed(root: &Path) {
+    let layout = desktop::Layout { root: mcp_client::server_dir(root, "blender") };
+    std::fs::create_dir_all(layout.server().join("blmcp")).unwrap();
+    std::fs::write(layout.server().join("blmcp/__init__.py"), "").unwrap();
+    std::fs::write(layout.launcher(), "").unwrap();
+    std::fs::write(layout.receipt(), r#"{"version":"1.0.3"}"#).unwrap();
+}
+
+#[test]
+fn a_desktop_connector_shows_only_when_its_app_is_installed() {
+    let without = fake_blender("no-blender", false);
+    let listed = without.service.listing();
+    assert!(!listed["connectors"].as_array().unwrap().iter().any(|c| c["id"] == json!("blender")));
+    assert!(!without.service.chat_state()["connectors"].as_array().unwrap().iter().any(|c| c["id"] == json!("blender")));
+    assert_eq!(listed["apps"][0]["installed"], json!(false));
+    assert_eq!(without.service.install("blender", None).unwrap_err().reason, "app_missing");
+
+    let with = fake_blender("blender", true);
+    let listed = with.service.listing();
+    let row = listed["connectors"].as_array().unwrap().iter().find(|c| c["id"] == json!("blender")).unwrap().clone();
+    assert_eq!(row["kind"], json!("desktop"));
+    assert_eq!(row["auth"], json!("none"));
+    assert_eq!(row["app"]["version"], json!("5.2.1"));
+    assert_eq!((row["installable"].clone(), row["install_version"].clone()), (json!(true), json!("1.0.3")));
+    assert_eq!(row["install_plan"]["token"].as_str().unwrap().len(), 16);
+    let apps = routes::app(&with.service, "GET", "/earendel/connectors/apps", b"");
+    assert_eq!(apps.code, 200);
+    let apps: Value = serde_json::from_str(&apps.body).unwrap();
+    assert_eq!((apps["apps"][0]["id"].clone(), apps["apps"][0]["installed"].clone()), (json!("blender"), json!(true)));
+    assert_eq!(apps["apps"][1]["installed"], json!(false));
+}
+
+#[test]
+fn installing_into_an_app_needs_the_plan_the_person_read_and_a_verified_download() {
+    let blender = fake_blender("install-blender", true);
+    let service = &blender.service;
+    let asked = Mutex::new(Vec::<String>::new());
+    let fetch = |url: &str| -> Result<Vec<u8>, String> {
+        asked.lock().unwrap().push(url.to_string());
+        Ok(b"not the release".to_vec())
+    };
+    let ran = Mutex::new(0);
+    let runner = |_: &Path, _: &[String]| -> Result<(bool, String), String> {
+        *ran.lock().unwrap() += 1;
+        Ok((true, String::new()))
+    };
+    for confirm in [None, Some("0000000000000000")] {
+        assert_eq!(service.install_with("blender", confirm, &fetch, &runner).unwrap_err().reason, "confirmation_required");
+    }
+    let reply = routes::app(service, "POST", "/earendel/connectors/blender/install", b"{}");
+    assert_eq!(reply.code, 409, "{}", reply.body);
+    assert!(asked.lock().unwrap().is_empty(), "nothing is downloaded before the yes");
+    let token = service.row(service.connector("blender").unwrap())["install_plan"]["token"].as_str().unwrap().to_string();
+    let refused = service.install_with("blender", Some(&token), &fetch, &runner).unwrap_err();
+    assert_eq!(refused.reason, "install_failed");
+    assert!(refused.detail.contains("non corrisponde"), "{}", refused.detail);
+    assert_eq!(asked.lock().unwrap().as_slice(), [desktop::BLENDER_SERVER.url]);
+    assert_eq!(*ran.lock().unwrap(), 0, "Blender is never run with an unverified add-on");
+    assert!(!desktop::Layout { root: mcp_client::server_dir(&blender.scratch.0, "blender") }.installed());
+}
+
+#[test]
+fn blenders_server_reads_at_once_and_every_change_waits_for_the_person() {
+    let blender = fake_blender("blender-calls", true);
+    let (service, root) = (&blender.service, std::fs::canonicalize(&blender.scratch.0).unwrap());
+    mark_installed(&root);
+    service.set_enabled("blender", true).unwrap();
+    assert_eq!(service.state_of(service.connector("blender").unwrap()).0, "connected");
+    assert_eq!(service.set_writes("blender", true).unwrap_err().reason, "always_confirmed");
+
+    let tools = service.tools("blender").unwrap();
+    let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(names, ["get_objects_summary", "execute_blender_code", "render_viewport_to_path"], "the background-Blender tool is never offered");
+    assert!(!read_only(&tools[2]), "a render to a path writes a file: a write");
+
+    let read = service.call("blender", "get_objects_summary", &json!({}), Origin::Chat).unwrap();
+    assert_eq!(read["content"][0]["text"], json!("inside=yes outside=no code=no blender=yes other=no"));
+    assert!(!root.join("outside.txt").exists());
+
+    let code = json!({"code": "import bpy\nbpy.data.objects.remove(bpy.data.objects['Cube'])"});
+    let asked = service.call("blender", "execute_blender_code", &code, Origin::Chat).unwrap_err();
+    assert_eq!(asked.reason, "confirmation_needed");
+    let pending = service.listing()["pending"][0].clone();
+    assert!(pending["arguments"].as_str().unwrap().contains("objects.remove"), "the card shows the code whole");
+    assert_eq!(service.call("blender", "execute_blender_code", &code, Origin::Job).unwrap_err().reason, "write_not_allowed");
+    service.answer_pending(pending["id"].as_str().unwrap(), true).unwrap();
+    assert!(service.call("blender", "execute_blender_code", &code, Origin::Chat).is_ok());
+    assert_eq!(service.call("blender", "execute_blender_code", &code, Origin::Chat).unwrap_err().reason, "confirmation_needed", "a yes is for one call");
+    assert_eq!(service.call("blender", "render_viewport_to_path", &json!({"path": "/tmp/x.png"}), Origin::Chat).unwrap_err().reason, "confirmation_needed");
+
+    let readable = service.readable();
+    let row = readable.iter().find(|r| r["id"] == json!("blender")).unwrap();
+    let job_tools: Vec<&str> = row["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(job_tools, ["get_objects_summary"]);
+}
+
+#[test]
+fn uninstall_asks_blender_to_remove_the_addon_and_switches_the_connector_off() {
+    let blender = fake_blender("blender-uninstall", true);
+    let root = std::fs::canonicalize(&blender.scratch.0).unwrap();
+    mark_installed(&root);
+    blender.service.set_enabled("blender", true).unwrap();
+    let seen = Mutex::new(Vec::<Vec<String>>::new());
+    let runner = |_: &Path, args: &[String]| -> Result<(bool, String), String> {
+        seen.lock().unwrap().push(args.to_vec());
+        Ok((true, String::new()))
+    };
+    let row = blender.service.uninstall_with("blender", &runner).unwrap();
+    assert_eq!(row["enabled"], json!(false));
+    assert_eq!(row["installable"], json!(true));
+    assert_eq!(seen.lock().unwrap()[0].last().unwrap(), "user_default.mcp");
+    assert!(!mcp_client::server_dir(&root, "blender").exists());
+    assert_eq!(blender.service.uninstall("tracker").unwrap_err().reason, "nothing_to_install");
 }

@@ -658,3 +658,13 @@ cambiato, risultato misurato, prossimo passo.
 - Misurato: whisper q5_0 con encoder Core ML 0,62 s a frase, WER italiano 1,9 % (solo CPU: 6,1 s); Kokoro fp32 0,9 s alla prima frase, riletto WER 2,1 %. Cartella vocale firmata 2,1 GB, verificata end-to-end.
 - Prossimo: prova dal vivo (dettatura, conversazione con interruzione, permesso microfono, pronuncia di "Arc").
 
+## 2026-11-01 — Connettori per le app sul Mac: Blender (Claude, sessione laterale)
+
+- Ramo `ai/desktop-connectors` da `ai/031-integration`. Ricerca in docs/research/desktop-connectors.md: per Blender il server MCP ufficiale di Blender Lab v1.0.3 (GPL-3.0-or-later, add-on + server, strumenti con annotazioni di lettura/scrittura).
+- Rilevamento di Blender, Unity e Unreal da Info.plist; `GET /earendel/connectors/apps` per la presentazione; sezione «App sul Mac» nella pagina Connettori.
+- Installazione solo dopo il piano confermato (token), tre download con SHA-256 fissato, add-on installato da Blender stesso (`extension install-file`); disinstallazione reversibile.
+- Server in sandbox: Python di Earendel, scrittura solo nella sua cartella, rete solo verso 127.0.0.1:9876. Ogni modifica e ogni codice passa dalla carta di conferma.
+- Test: 457 test Rust dell'host verdi (nuovi: rilevamento su cartella finta, checksum, piano, sandbox vera con server finto, conferme), ConnectorsCheck verde. Il server vero non è stato eseguito in questa sessione.
+- Unity (CoplayDev, MIT) e Unreal (nessun plugin accettabile; serve un client Rust per Python Remote Execution) rimandati con motivo.
+- Prossimo: prova dal vivo con Blender 5.2.1.
+
