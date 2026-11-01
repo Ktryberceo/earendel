@@ -284,6 +284,18 @@ impl Journal {
         }
     }
 
+    /// The `plan` as soon as the brief is ready, before Arc's first turn: the brief's goal, its
+    /// pieces, the parts note Arc reads and whether the host starts the helpers itself.
+    pub fn plan(&self, brief: &Value, parts_note: Option<&str>, host_builds: bool) {
+        let row = obj(vec![
+            ("goal", brief.get("goal").cloned().unwrap_or(Value::Null)),
+            ("parts", brief.get("parts").cloned().unwrap_or(json!([]))),
+            ("parts_note", parts_note.map_or(Value::Null, |n| json!(n))),
+            ("host_builds", json!(host_builds)),
+        ]);
+        self.append("plan", row, true);
+    }
+
     /// The `intent` of a tool call, before it runs (fsynced unless read-only).
     pub fn intent(&self, turn: i64, tool: &str, arguments: &Value) -> Call {
         let mut w = self.lock();

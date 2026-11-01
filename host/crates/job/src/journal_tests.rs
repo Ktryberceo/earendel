@@ -471,3 +471,25 @@ fn a_job_built_twice_and_run_once_writes_one_journal() {
     assert_eq!(journals.len(), 1, "{journals:?}");
     assert!(run.journal().is_some());
 }
+
+/// 2026-11-01: the brief, its pieces and the parts note are in the journal as soon as the brief is
+/// ready, before any helper or Arc's first tool call, not only at the end of the job.
+#[test]
+fn the_plan_is_journaled_before_the_first_call() {
+    let t = Temp::new("plan");
+    let opened = Journal::start(&t.0, &journal::new_job_id(), json!({}), &Default::default()).unwrap();
+    let brief = json!({"goal": "Tre strumenti", "parts": [{"goal": "A", "files": ["a.py", "tests/test_a.py"], "check": ""}, {"goal": "B", "files": ["b.py", "tests/test_b.py"], "check": ""}]});
+    opened.plan(&brief, crate::developer_builder::parts_note_for(&brief, true).as_deref(), true);
+    let call = opened.intent(1, "delegate", &json!({"kind": "build", "task": "A", "files": ["a.py"]}));
+    opened.result(&call, &json!({"ok": true}), None, None);
+    let read = journal::read(opened.path()).unwrap();
+    let kinds: Vec<&str> = read.records.iter().map(|r| r["kind"].as_str().unwrap()).collect();
+    let plan = kinds.iter().position(|k| *k == "plan").expect("a plan record");
+    assert!(plan < kinds.iter().position(|k| *k == "intent").unwrap(), "{kinds:?}");
+    let row = &read.records[plan];
+    assert_eq!(row["goal"], "Tre strumenti");
+    assert_eq!(row["parts"].as_array().unwrap().len(), 2);
+    assert_eq!(row["host_builds"], true);
+    assert!(row["parts_note"].as_str().unwrap().contains("Helpers build these pieces now"));
+    assert!(read.invalid.is_none() && !read.torn);
+}

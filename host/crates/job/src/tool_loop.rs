@@ -3350,7 +3350,13 @@ impl Job {
         if self.a().delegate {
             let runtime = self.contract_get("runtime").as_str().unwrap_or("").to_string();
             let calls = crate::developer_builder::host_build_calls(&self.st().tl.brief, &runtime).unwrap_or_default();
+            let host_builds = !calls.is_empty();
             self.tl(|t| t.host_parts = calls);
+            // In the journal at once, not only at the end: the plan the helpers were started from.
+            let brief = self.st().tl.brief.clone();
+            if let (Some(journal), true) = (self.journal(), py::truthy(&brief)) {
+                journal.plan(&brief, crate::developer_builder::parts_note_for(&brief, host_builds).as_deref(), host_builds);
+            }
         }
         let opening = self.opening(h)?;
         self.tl(|t| {
