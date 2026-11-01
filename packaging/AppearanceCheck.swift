@@ -123,7 +123,7 @@ enum AppearanceCheck {
         <p id="outside">Fuori</p><div id="messages-container">
         <div id="col" class="max-w-[58rem] mx-auto"><div class="markdown-prose"><p id="p">Testo</p>
         <a id="a" href="#">link</a><pre id="pre"><code id="code">x = 1</code></pre></div>
-        <button id="btn" class="bg-blue-500">Invia</button><div id="anim" style="transition: opacity 2s">.</div></div></div>
+        <button id="btn" class="bg-blue-500">Invia</button><div id="anim" style="transition: opacity 2s">.</div><div id="earendel-stack"><span id="stackAccent" style="color:var(--accent)">a</span></div></div></div>
         </body></html>
         """
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -160,6 +160,7 @@ enum AppearanceCheck {
         expect(style("col", "max-width") == "\(44 * 17)px", "message width: \(style("col", "max-width"))")
         expect(style("a", "color") == "rgb(46, 102, 80)", "accent in light: \(style("a", "color"))")
         expect(style("btn", "background-color") == "rgb(46, 102, 80)", "fill in light: \(style("btn", "background-color"))")
+        expect(style("stackAccent", "color") == "rgb(46, 102, 80)", "loader.js's step stack takes the accent: \(style("stackAccent", "color"))")
         expect(style("anim", "transition-duration") == "0s", "reduced motion: \(style("anim", "transition-duration"))")
         expect(run("document.querySelectorAll('#earendel-appearance').length") == "1", "one style element")
 

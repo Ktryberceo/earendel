@@ -248,6 +248,7 @@ struct AppearanceSettings: Equatable {
         pre,pre code,.cm-editor,.cm-scroller,.cm-content{font-size:var(--earendel-code-size)!important}
         .markdown-prose,.markdown-prose p,.markdown-prose li{line-height:var(--earendel-line)!important}
         .max-w-\\[58rem\\]{max-width:var(--earendel-chat-width)!important}
+        #earendel-thinking,#earendel-stack{--accent:var(--earendel-accent)!important}
         """
         // The chat's text, only when it is not 100 %: messages (Open WebUI's prose and the person's
         // own text); the rest of the page follows the interface scale (pageZoom).
