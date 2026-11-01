@@ -7,6 +7,9 @@
   person's past chats and job journals word by word (SQLite FTS5 with BM25, no model). It gives at most
   three sessions with short passages, routine sessions last, and reads one session whole only when asked
   for by its id. The chat it is asked from is left out.
+- The connectors and the session search now reach the chat also on an existing install: at every start
+  the host merges Earendel's tool servers into the list Open WebUI saved (which wins over the environment),
+  keeping any server the person added.
 - The sidebar's search finds sessions by what was said in them, not only by title or project; the passage
   that matched shows on hover.
 - The index is its own file (`session-index.sqlite3`, 0600) and follows its sources incrementally: a chat

@@ -602,4 +602,4 @@ cambiato, risultato misurato, prossimo passo.
 - Arc ha lo strumento `cerca_sessioni` (server MCP dell'host): al massimo tre sessioni con brevi estratti, routine in fondo, una sessione intera solo se chiesta per id.
 - La ricerca della barra laterale trova anche il contenuto delle chat, non solo i titoli.
 - Misurato in release su 3001 chat (60 000 messaggi) e 300 lavori: ricerca 38 ms di mediana, 68 ms la più lenta; aggiornamento senza novità 6 ms; prima costruzione 2,6 s.
-- Aperto: su un database di Open WebUI esistente `tool_server.connections` salvato vince sull'ambiente, quindi lo strumento non arriva alla chat senza fissare quella chiave in `webui.db` (chiesto alla coordinatrice). Non provato dal vivo.
+- Su un database di Open WebUI esistente `tool_server.connections` salvato vinceva sull'ambiente: né lo strumento né i connettori arrivavano alla chat. Ora l'host unisce le voci di Earendel a quelle salvate a ogni avvio (via libera della coordinatrice). Non provato dal vivo.

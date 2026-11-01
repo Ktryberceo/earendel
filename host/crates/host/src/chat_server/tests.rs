@@ -431,6 +431,48 @@ fn a_saved_interruption_choice_and_other_defaults_are_kept() {
     assert_eq!(ui["voiceInterruption"], false, "the admin's choice stays");
 }
 
+/// `tool_server.connections`: saved as `[]` in an existing chat, so the environment never reaches it.
+#[test]
+fn earendels_tool_servers_are_merged_into_the_saved_ones() {
+    let temp = Temp::new();
+    let connectors = crate::connectors::open_webui_connection(47321, "0123456789abcdef0123456789abcdef");
+    let sessions = crate::session_search::open_webui_connection(47321, "fedcba9876543210fedcba9876543210");
+    let cfg = Config { connectors: Some(connectors.clone()), sessions: Some(sessions.clone()), ..config(&temp.0, Search::Off) };
+    std::fs::create_dir_all(&cfg.data).unwrap();
+    let db = chat_db(&cfg.data.join("webui.db"));
+    let servers = |db: &rusqlite::Connection| -> Vec<serde_json::Value> { serde_json::from_str(&saved(db, "tool_server.connections").unwrap()).unwrap() };
+    let ids = |list: &[serde_json::Value]| -> Vec<String> { list.iter().map(|s| s["info"]["id"].as_str().unwrap_or("").to_string()).collect() };
+    let ours = [crate::connectors::OPEN_WEBUI_ID.to_string(), crate::session_search::OPEN_WEBUI_ID.to_string()];
+
+    // Saved as `[]`: Earendel's two servers are added.
+    db.execute("INSERT INTO config (key, value, updated_at) VALUES ('tool_server.connections', '[]', 1), ('memories.enable', 'true', 1)", []).unwrap();
+    assert_eq!(cfg.pin_saved_settings(), Ok(true));
+    assert_eq!(ids(&servers(&db)), ours);
+    assert_eq!(servers(&db)[1], sessions);
+
+    // A server the person added stays first; a stale Earendel entry (old key) is replaced.
+    let mine = serde_json::json!({"type": "mcp", "url": "http://127.0.0.1:9000/mcp", "info": {"id": "mio-server", "name": "Mio"}});
+    let mut stale = sessions.clone();
+    stale["key"] = serde_json::json!("old");
+    db.execute("UPDATE config SET value = ?1 WHERE key = 'tool_server.connections'", [serde_json::json!([mine, stale]).to_string()]).unwrap();
+    assert_eq!(cfg.pin_saved_settings(), Ok(true));
+    let list = servers(&db);
+    assert_eq!(ids(&list), ["mio-server".to_string(), ours[0].clone(), ours[1].clone()]);
+    assert_eq!(list[0], mine);
+    assert_eq!(list[2]["key"], sessions["key"]);
+
+    // Two more starts: the same list, no doubles; other settings untouched.
+    assert_eq!(cfg.pin_saved_settings(), Ok(true));
+    assert_eq!(cfg.pin_saved_settings(), Ok(true));
+    assert_eq!(servers(&db), list);
+    assert_eq!(saved(&db, "memories.enable").as_deref(), Some("true"));
+
+    // A saved value that is not a list is the person's business: left as it is.
+    db.execute("UPDATE config SET value = '\"strano\"' WHERE key = 'tool_server.connections'", []).unwrap();
+    assert_eq!(cfg.pin_saved_settings(), Ok(true));
+    assert_eq!(saved(&db, "tool_server.connections").as_deref(), Some("\"strano\""));
+}
+
 #[test]
 fn a_database_without_the_config_table_is_left_alone() {
     let temp = Temp::new();
