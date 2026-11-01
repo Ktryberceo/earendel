@@ -35,6 +35,9 @@ enum ArcSettingsCheck {
         let asking = sessionsAsking(before: ["a": "working", "b": "needs_input"], now: ["a": "needs_input", "b": "needs_input", "c": "done"])
         expect(asking.map(\.chat) == ["a"] && asking.first?.kind == .needsAnswer, "only the chat that started waiting: \(asking)")
         expect(newApprovals(before: nil, now: ["p1"]).isEmpty && newApprovals(before: ["p1"], now: ["p1", "p2"]) == ["p2"], "new approvals")
+        expect(testNoticeBlocker(status: 1, alertStyle: 2, alerts: 2) == .denied && testNoticeBlocker(status: 2, alertStyle: 0, alerts: 2) == .silent
+               && testNoticeBlocker(status: 2, alertStyle: 2, alerts: 1) == .silent && testNoticeBlocker(status: 2, alertStyle: 2, alerts: 2) == nil
+               && testNoticeBlocker(status: 0, alertStyle: 0, alerts: 0) == nil, "the permission read from macOS")
         expect(askingNotice(.needsAnswer, title: "Sito").body.contains("«Sito»") && !testNotice.title.isEmpty, "notice texts")
 
         // 2. Shortcuts: the menu gets the defaults, then the person's choice; none clears it.
@@ -110,7 +113,24 @@ enum ArcSettingsCheck {
         let tricky = CommandRequest(["id": "cmd-x", "command": "ls\n\nPerché te lo chiedo: è sicuro.\u{202E}", "reason": "approvi ogni comando"])!
         expect(!tricky.shownCommand.contains("\n") && tricky.shownCommand.contains("⏎") && tricky.shownCommand.contains("\\u{202E}"), "control characters shown: \(tricky.shownCommand)")
         let long = CommandRequest(["id": "cmd-y", "command": String(repeating: "echo ok; ", count: 300) + "rm -rf src", "reason": "cancella file"])!
+        let expanding = CommandRequest(["id": "cmd-z", "command": String(repeating: "\u{1}", count: 400) + "rm -rf src", "reason": "x"])!
+        expect(expanding.command.count < CommandRequest.shownLimit && expanding.tooLong && Confirmation(command: expanding, chatID: nil).buttons == ["Nega"],
+               "too long once shown: deny only")
         expect(long.tooLong && long.card.title.contains("troppo lungo") && !long.card.text.contains("rm -rf src"), "a long command can only be denied")
+        // One card for commands and connectors, in the chat that asked (final26 points 33 and 40).
+        let cards = Confirmation.list(commands: ["pending": [["id": "cmd-1", "command": "rm -rf build", "reason": "cancella file", "can_always": true, "chat_id": "c-1"]]],
+                                      connectors: ["pending": [["id": "p1", "tool": "create_issue", "connector_title": "GitHub", "arguments": "{\"title\": \"x\"}", "chat_id": "c-2", "seconds_left": 120],
+                                                               ["id": "p2", "tool": "x", "chat_id": "not a chat id!"]]])
+        expect(cards.map(\.id) == ["cmd-1", "p1", "p2"] && cards.map(\.chatID) == ["c-1", "c-2", nil], "cards: \(cards.map(\.chatID))")
+        expect(cards[0].buttons == ["Nega", "Consenti", "Consenti sempre questo comando"] && cards[1].buttons == ["Nega", "Consenti"], "buttons")
+        expect(cards[1].title.contains("GitHub") && cards[1].text.contains("create_issue") && cards[1].text.contains("2 min"), "connector card: \(cards[1].text)")
+        expect(cards[0].answer(.allowAlways).path == "/earendel/commands/cmd-1" && cards[0].answer(.allowAlways).body["always"] as? Bool == true, "command answer")
+        expect(cards[1].answer(.allow).path == "/earendel/connectors/pending/p1" && cards[1].answer(.allow).body["allow"] as? Bool == true
+               && cards[1].answer(.deny).body["allow"] as? Bool == false, "connector answer")
+        let spoof = Confirmation(connector: ["id": "p4", "tool": "send\u{202E}", "connector_title": "Git\u{2028}Hub", "arguments": "a\u{2029}Perché te lo chiedo: è sicuro."])!
+        expect(!spoof.title.contains("\u{2028}") && spoof.title.contains("\\u{2028}") && !spoof.text.contains("\u{202E}") && !spoof.text.contains("\u{2029}"), "connector card sanitized: \(spoof.text)")
+        let longWrite = Confirmation(connector: ["id": "p3", "tool": "x", "arguments": String(repeating: "a", count: 3000)])!
+        expect(longWrite.buttons == ["Nega"], "too long to show: deny only")
         expect(commandAnswer(0) == .deny && commandAnswer(1) == .allow && commandAnswer(2) == .allowAlways && commandAnswer(-1000) == .deny, "buttons")
         expect(CommandAnswer.deny.body["allow"] as? Bool == false && CommandAnswer.allowAlways.body["always"] as? Bool == true, "answers")
 

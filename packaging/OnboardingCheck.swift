@@ -95,6 +95,9 @@ enum OnboardingCheck {
         theAppearanceIsAspettos()
         layoutsApplyTheirZonesAndStay()
         appsAskBeforeLooking()
+        nothingReachesTheChatUnderneath()
+        choicesShowWhileChosen()
+        appsAnswerStaysAfterBackAndEdit()
         if let folder = ProcessInfo.processInfo.environment["EARENDEL_ONBOARDING_RENDER"] { render(to: URL(fileURLWithPath: folder)) }
         print(failures == 0 ? "PASS" : "FAIL \(failures)")
         exit(failures == 0 ? 0 : 1)
@@ -163,8 +166,8 @@ enum OnboardingCheck {
         let host = FakeMemoryHost()
         let log = LookLog()
         let view = make(defaults, host: host, log: log, voice: true, greeting: nil)
-        var language: String?, voice: Bool?, layout: LayoutPreset?
-        view.onLayout = { layout = $0 }
+        var language: String?, voice: Bool?, laidOut = 0
+        view.onLayout = { laidOut += 1 }
         view.onLanguage = { language = $0 }
         view.onVoice = { voice = $0 }
         expect(!view.primary.isEnabled, "Continua waits for a name")
@@ -199,7 +202,7 @@ enum OnboardingCheck {
         expect(defaults.string(forKey: OnboardingStore.aboutKey) == "Sviluppo app per il Mac. Voglio aiuto con i test.", "the about line")
         expect(defaults.string(forKey: OnboardingStore.projectsFolderKey) == "/Users/someone/Code", "the projects folder")
         expect(defaults.object(forKey: OnboardingStore.readAloudKey) as? Bool == false && !OnboardingStore.dictation(defaults) && voice == false, "voice off")
-        expect(layout == .develop && LayoutPreset.current(defaults) == .develop, "Salva applies the chosen layout to the window's own state")
+        expect(laidOut >= 1 && LayoutPreset.current(defaults) == .develop, "Salva keeps the chosen layout in the window's own state")
         expect(log.saves.count == 1 && log.saves[0].0 == "sage" && log.saves[0].1 == .system, "accent and theme through Aspetto: \(log.saves)")
         expect(host.texts == ["Mi chiamo Giuseppe Albrizio. Chiamami Beppe.", "Rispondimi in inglese.",
                               "Di me e di Earendel: Sviluppo app per il Mac. Voglio aiuto con i test.",
@@ -319,6 +322,101 @@ enum OnboardingCheck {
         custom.set(true, forKey: "EarendelSessionsHidden")
         expect(LayoutPreset.current(custom) == nil, "a layout changed by hand is none of the three")
         expect(LayoutPreset.current(fresh("layout-default")) == .simple, "the window's defaults are Semplice")
+    }
+
+    /// final25 live: a click at step 5 went through to the chat's suggestion, which wrote a file.
+    final class FakeChat: NSView {
+        var clicks = 0, keys = 0
+        override var acceptsFirstResponder: Bool { true }
+        override func mouseDown(with event: NSEvent) { clicks += 1 }
+        override func keyDown(with event: NSEvent) { keys += 1 }
+    }
+
+    static func nothingReachesTheChatUnderneath() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700), styleMask: [.titled], backing: .buffered, defer: false)
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700))
+        window.contentView = root
+        let chat = FakeChat(frame: NSRect(x: 200, y: 0, width: 800, height: 700))
+        let suggestion = FakeChat(frame: NSRect(x: 300, y: 40, width: 300, height: 60))
+        chat.addSubview(suggestion)
+        root.addSubview(chat)
+        let view = make(fresh("guard"), host: FakeMemoryHost(), log: LookLog(), voice: false)
+        view.cover(chat, in: root)
+        root.layoutSubtreeIfNeeded()
+        window.makeFirstResponder(chat)
+        expect(chat.isHidden, "the chat under the presentation takes no event at all")
+        var through: [NSPoint] = []
+        for x in stride(from: 205.0, to: 1000, by: 25) {
+            for y in stride(from: 5.0, to: 700, by: 25) {
+                if let hit = root.hitTest(NSPoint(x: x, y: y)), hit === chat || hit.isDescendant(of: chat) { through.append(NSPoint(x: x, y: y)) }
+            }
+        }
+        expect(through.isEmpty, "no point of the presentation reaches the chat: \(through.prefix(3))")
+        let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                   context: nil, characters: "a", charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0)!
+        expect(view.swallows(key, chat: chat), "a key meant for the chat is swallowed")
+        expect(window.firstResponder === view.nameField.currentEditor() || window.firstResponder === view || window.firstResponder === view.nameField,
+               "the presentation takes the keyboard: \(String(describing: window.firstResponder))")
+        let click = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 400, y: 70), modifierFlags: [], timestamp: 0,
+                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        view.isHidden = true
+        expect(view.swallows(click, chat: chat), "even a click that would land on the chat is swallowed")
+        view.isHidden = false
+        view.uncover(chat)
+        expect(!chat.isHidden && view.superview == nil, "closing gives the chat back")
+    }
+
+    /// final25 live: colour, theme and layout showed only after Salva.
+    static func choicesShowWhileChosen() {
+        let defaults = fresh("live")
+        let look = OnboardingLook.app(defaults)
+        var shown: AppearanceSettings?
+        let observer = NotificationCenter.default.addObserver(forName: AppearanceSettings.changed, object: nil, queue: nil) { note in
+            shown = note.userInfo?["settings"] as? AppearanceSettings
+        }
+        look.preview("sage", .light)
+        NotificationCenter.default.removeObserver(observer)
+        expect(shown?.accent == .sage && shown?.theme == .light, "the work window is told the previewed look, not the saved one: \(String(describing: shown))")
+        expect(defaults.object(forKey: AppearanceSettings.accentKey) == nil, "and nothing is saved")
+        look.restore()
+
+        let before = domain(defaults, "live")
+        let view = make(defaults, host: FakeMemoryHost(), log: LookLog(), voice: false)
+        var laidOut = 0
+        view.onLayout = { laidOut += 1 }
+        view.nameField.stringValue = "G"
+        go(view, .layout)
+        view.layoutPicker.pick(view.layoutPicker.tiles[1])
+        expect(LayoutPreset.current(defaults) == .develop && laidOut == 1, "a layout shows as soon as it is picked")
+        view.layoutPicker.pick(view.layoutPicker.tiles[2])
+        expect(LayoutPreset.current(defaults) == .focus && laidOut == 2, "and again for the next one")
+        view.skipPressed(nil)
+        var after = domain(defaults, "live")
+        after.removeValue(forKey: OnboardingStore.seenKey)
+        expect(NSDictionary(dictionary: after).isEqual(to: before), "Salta puts the window back as it was: \(after)")
+        expect(laidOut == 3, "and lays it out again")
+    }
+
+    /// final25 live: after Indietro or Modifica the apps step lost Sì and No.
+    static func appsAnswerStaysAfterBackAndEdit() {
+        let view = make(fresh("apps-back"), host: FakeMemoryHost(), log: LookLog(), voice: false)
+        view.scanMac = { MacInventory(apps: ["Linear"], tools: []) }
+        view.loadConnectors = { _, done in done(listing.compactMap(ConnectorRow.init)) }
+        view.nameField.stringValue = "G"
+        go(view, .apps)
+        view.allowScanPressed(nil)
+        func visible(_ control: NSView) -> Bool { control.isDescendant(of: view) && !control.isHiddenOrHasHiddenAncestor }
+        expect(visible(view.allowScan) && visible(view.denyScan), "Sì and No stay after the answer")
+        view.continuePressed(nil)
+        view.backPressed(nil)
+        expect(view.flow.step == .apps && visible(view.allowScan) && visible(view.denyScan), "and after Indietro")
+        expect(view.allowScan.identifier?.rawValue == "role-primary" && view.denyScan.identifier?.rawValue != "role-primary", "the answer given is the marked one")
+        expect(visible(view.appsGrid) && view.appsGrid.shownIDs.suggested == ["linear"], "the grid and its suggestions stay")
+        while !view.flow.atSummary { view.continuePressed(nil) }
+        view.editPressed(view.editButtons[.apps]!)
+        expect(view.flow.step == .apps && visible(view.allowScan) && visible(view.denyScan) && visible(view.appsGrid), "and after Modifica")
+        view.denyScanPressed(nil)
+        expect(view.denyScan.identifier?.rawValue == "role-primary" && view.appsGrid.shownIDs.suggested.isEmpty, "No can still be chosen later")
     }
 
     static func appsAskBeforeLooking() {

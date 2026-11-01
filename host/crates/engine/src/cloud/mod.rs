@@ -20,6 +20,7 @@ pub mod config;
 pub mod egress;
 pub mod keys;
 pub mod openai;
+pub mod prices;
 pub mod redact;
 pub mod usage;
 
@@ -326,7 +327,21 @@ impl Cloud {
 
     /// `POST /earendel/cloud/config` (admin): the fields given replace the saved ones.
     pub fn set_config(&self, v: &Value) -> Result<Value, String> {
-        let next = self.config().merged(v)?;
+        let mut next = self.config().merged(v)?;
+        // Prices come from the verified table, never from the request (final26 point 25); a model the
+        // table does not know costs the provider's highest known price.
+        for p in Provider::ALL {
+            for m in next.provider_mut(p).models.iter_mut() {
+                let label = m.label.clone();
+                *m = match prices::known(p, &m.id) {
+                    Some(k) => k.price(),
+                    None => {
+                        let (input, output) = prices::prudent(p);
+                        config::ModelPrice::new(&m.id, if label.is_empty() { &m.id } else { &label }, Some(input), Some(output))
+                    }
+                };
+            }
+        }
         next.write(&self.dir.join(config::FILE)).map_err(|e| format!("impostazioni non salvate: {e}"))?;
         Ok(self.status())
     }
@@ -345,6 +360,32 @@ impl Cloud {
         }
         self.has_key.lock().unwrap_or_else(|e| e.into_inner()).insert(p, self.keys.get(p).is_some());
         Ok(self.status())
+    }
+
+    /// `POST /earendel/cloud/connect` (admin) `{provider}`: «Collega». Asks the provider which models
+    /// the saved key can use (its official models list: `GET /v1/models`) and answers each chat
+    /// model with its name, a line about it and its price from [`prices::TABLE`]; nothing is saved
+    /// until the person chooses (`set_config`). Only the key leaves, to the provider itself.
+    pub fn connect(&self, v: &Value) -> Result<Value, String> {
+        let p = v["provider"].as_str().and_then(Provider::parse).ok_or("fornitore sconosciuto")?;
+        let key = self.keys.get(p).ok_or_else(|| format!("manca la chiave di {}: incollala e premi Salva", p.label()))?;
+        let cfg = self.config();
+        let base = cfg.provider(p).base_url.trim_end_matches('/').to_string();
+        let mut headers = vec![("User-Agent".to_string(), format!("Earendel/{}", env!("CARGO_PKG_VERSION")))];
+        match p {
+            Provider::Anthropic => {
+                headers.push(("x-api-key".into(), key));
+                headers.push(("anthropic-version".into(), anthropic::VERSION.into()));
+            }
+            Provider::OpenAI | Provider::XAI => headers.push(("Authorization".into(), format!("Bearer {key}"))),
+        }
+        let request = net::Request { url: format!("{base}/v1/models?limit=1000"), method: Some("GET".into()), data: None, headers, timeout: Some(20.0) };
+        let mut response = net::urlopen(&request).map_err(|e| failure(&e, p))?;
+        drop(request);
+        let body = response.read_all().map_err(|e| format!("{} non ha risposto per intero: {}", p.label(), e.message))?;
+        let listed: Value = serde_json::from_slice(&body).map_err(|_| format!("{} ha risposto qualcosa che non è un elenco di modelli", p.label()))?;
+        let chosen: Vec<String> = cfg.provider(p).models.iter().map(|m| m.id.clone()).collect();
+        Ok(json!({"provider": p.id(), "models": connect_rows(p, &listed, &chosen), "verified_on": prices::VERIFIED_ON}))
     }
 
     /// The fallback's local model and its role's name ("Light").
@@ -626,4 +667,30 @@ fn failure(e: &earendel_host::resident_model::io::PyExc, p: Provider) -> String 
         _ if message.is_empty() => format!("{label} ha rifiutato la richiesta ({code})"),
         _ => format!("{label} ha rifiutato la richiesta ({code}): {message}"),
     }
+}
+
+
+/// The provider's models list (`{"data": [{"id", "display_name"?}]}`) as «Collega» shows it: chat
+/// models only, known ones first in the table's order, each with its price; an unknown one at the
+/// provider's highest known price, said so. `chosen` are the ones already in cloud.json.
+pub fn connect_rows(p: Provider, listed: &Value, chosen: &[String]) -> Vec<Value> {
+    let ids: Vec<(String, String)> = listed["data"].as_array().map(|a| a.iter().filter_map(|m| {
+        let id = m["id"].as_str()?.trim();
+        (!id.is_empty() && id.len() <= 120 && prices::chat_model(p, id)).then(|| (id.to_string(), m["display_name"].as_str().unwrap_or("").to_string()))
+    }).collect()).unwrap_or_default();
+    let (high_in, high_out) = prices::prudent(p);
+    let mut known: Vec<Value> = prices::TABLE.iter().filter(|k| k.provider == p && ids.iter().any(|(id, _)| id == k.id)).map(|k| json!({
+        "id": k.id, "label": k.label, "about": k.about, "input_per_mtok": k.input, "output_per_mtok": k.output,
+        "long_from_tokens": k.tier.map(|t| t.0), "long_factor": k.tier.map(|t| t.1), "price_known": true, "default": k.default,
+        "chosen": chosen.iter().any(|c| c == k.id),
+    })).collect();
+    let mut unknown: Vec<Value> = ids.iter().filter(|(id, _)| prices::known(p, id).is_none()).map(|(id, name)| json!({
+        "id": id, "label": if name.is_empty() { id.clone() } else { name.clone() },
+        "about": "Prezzo non ancora nella tabella di Earendel: si conta il più alto noto del fornitore.",
+        "input_per_mtok": high_in, "output_per_mtok": high_out, "long_from_tokens": null, "long_factor": null, "price_known": false, "default": false,
+        "chosen": chosen.iter().any(|c| c == id),
+    })).collect();
+    unknown.sort_by(|a, b| a["id"].as_str().cmp(&b["id"].as_str()));
+    known.append(&mut unknown);
+    known
 }

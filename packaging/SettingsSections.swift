@@ -54,7 +54,7 @@ enum SettingsSection: String, CaseIterable {
         switch self {
         case .general: return ["Lingua", "Lavoro di Arc", "Il tuo avatar", "Avatar di Arc", "Quick Entry", "Presentazione"]
         case .appearance: return ["Anteprima", "Tema e colore", "Testo", "Codice", "Densità", "Chat", "Movimento", "Finestra"]
-        case .models: return ["Sul Mac", "Nel cloud", "Riserva e aiutanti"]
+        case .models: return ["Modelli di Arc", "Nel cloud", "Aiutanti", "Riserva"]
         case .projects: return ["Progetti locali"]
         case .connections: return ["Connettori", "App collegate"]
         case .memory: return ["Memoria", "Copia di sicurezza"]
@@ -64,7 +64,8 @@ enum SettingsSection: String, CaseIterable {
         }
     }
 
-    var paged: Bool { self == .models || self == .connections || self == .memory }
+    /// Every subsection is a page of its own (final26 #6: no long pages with several groups).
+    var paged: Bool { subsections.count > 1 }
 
     /// The last section shown opens again next time (⌘, from anywhere).
     static let lastKey = "settingsLastSection"
@@ -86,7 +87,7 @@ struct SettingsMenuEntry: Equatable {
 let settingsMenuEntries: [SettingsMenuEntry] = [
     SettingsMenuEntry(italian: "Lingua", english: "Language", section: .general),
     SettingsMenuEntry(italian: "Copia di sicurezza", english: "Backup", section: .memory, pane: 1),
-    SettingsMenuEntry(italian: "Scarica Arc Heavy…", english: "Download Arc Heavy…", section: .models),
+    SettingsMenuEntry(italian: "Modelli di Arc…", english: "Arc's models…", section: .models),
     SettingsMenuEntry(italian: "Esporta diagnostica runtime (24 ore)…", english: "Export runtime diagnostics (24 hours)…", section: .diagnostics, pane: 1),
     SettingsMenuEntry(italian: "Verifica Earendel…", english: "Verify Earendel…", section: .diagnostics),
     SettingsMenuEntry(italian: "Modelli cloud…", english: "Cloud models…", section: .models, pane: 1),
@@ -136,19 +137,6 @@ struct DeveloperEngineSetting {
     }
 }
 
-/// Arc Heavy's state from `GET /earendel/models/heavy` (heavy_model.rs) in words.
-func heavyStateText(_ state: String, embedded: Bool) -> String {
-    switch state {
-    case "absent": return embedded ? "Non ancora su questo Mac" : "Da scaricare"
-    case "downloading": return "Download in corso in un’altra finestra"
-    case "interrupted": return "Download interrotto"
-    case "error": return "Download non riuscito"
-    case "installed": return "Installato"
-    case "ready": return "Pronto in memoria"
-    default: return "Disponibilità non verificata"
-    }
-}
-
 /// The three local models of Impostazioni › Modelli: what each is for and, when the host's
 /// `/earendel/status` → `downloads` lists it, its state ("Arc Light · in memoria, pronto").
 struct LocalModelRow: Equatable {
@@ -159,20 +147,34 @@ struct LocalModelRow: Equatable {
     /// Light or Medium not on the Mac yet and not downloading (paused, stopped, failed): the row
     /// offers «Scarica e configura», which resumes the engine's download.
     var canDownload = false
+    /// "qwen3.6:35b-coding · Q4_K_M · 21,4 GB · contesto 262K · 2 richieste insieme", from the engine.
+    var facts = ""
+    /// Where its file is on this Mac.
+    var path: String?
 }
 
-func localModelRows(_ downloads: DownloadsStatus?, heavy: String?) -> [LocalModelRow] {
+func localModelRows(_ downloads: DownloadsStatus?) -> [LocalModelRow] {
     let rows = [("light", "Arc Light", "Risposte rapide in chat."),
                 ("medium", "Arc Medium", "Ragiona di più: lavori lunghi e progetti."),
-                ("heavy", "Arc Heavy", "Il più capace: scrive e rivede il codice. Va scaricato a parte.")]
+                ("heavy", "Arc Heavy", "Il più capace: scrive e rivede il codice.")]
     return rows.map { role, title, purpose in
         let listed = downloads?.models.first { $0.role == role }
         // The download line without its leading label: "in memoria, pronto".
-        let state = listed.map { String($0.line.dropFirst($0.label.count + 3)) }
-        let status = (role == "heavy" ? heavy ?? state : state) ?? "Stato non disponibile"
+        let state = listed.map { String($0.line.dropFirst($0.label.count + 3)) } ?? "Stato non disponibile"
         let stopped = listed.map { !$0.usable && ["paused", "missing", "failed"].contains($0.state) } ?? false
-        return LocalModelRow(role: role, title: listed?.label ?? title, purpose: purpose, status: status, canDownload: role != "heavy" && stopped)
+        return LocalModelRow(role: role, title: listed?.label ?? title, purpose: purpose, status: state, canDownload: stopped,
+                             facts: listed.map(modelFacts) ?? "", path: listed?.path)
     }
+}
+
+/// The model in one line: its name, quantization, size on disk, context and slots.
+func modelFacts(_ model: ModelDownload) -> String {
+    var parts = [model.name]
+    if let quant = model.quant { parts.append(quant) }
+    if let size = model.size, size > 0 { parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) }
+    if let context = model.context, context > 0 { parts.append("contesto \(context >= 1024 ? "\(context / 1024)K" : "\(context)")") }
+    if let slots = model.slots { parts.append(slots == 1 ? "1 richiesta alla volta" : "\(slots) richieste insieme") }
+    return parts.joined(separator: " · ")
 }
 
 // MARK: - Breadcrumb and search
@@ -208,10 +210,12 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "initials", title: "Iniziali", detail: "Al posto di quelle del nome.", keywords: "iniziali avatar", section: .general, sub: 2),
     SettingsItem(id: "image", title: "Immagine", detail: "Una foto per il tuo avatar.", keywords: "foto immagine avatar", section: .general, sub: 2),
     SettingsItem(id: "arcKind", title: "Avatar di Arc", detail: "Accanto alle risposte di Arc e alla voce Agenti.", keywords: "arc avatar simbolo", section: .general, sub: 3),
-    SettingsItem(id: "quickEntry", title: "Scorciatoia della Quick Entry", detail: "Apre il pannello per scrivere ad Arc sopra qualunque app.", keywords: "quick entry scorciatoia tastiera pannello globale", section: .general, sub: 4),
+    SettingsItem(id: "quickEntry", title: "Quick Entry da qualunque app", detail: "Un pannello per scrivere ad Arc sopra ogni app, senza aprire la finestra.", keywords: "quick entry pannello globale", section: .general, sub: 4),
+    SettingsItem(id: "quickEntryShortcut", title: "Scorciatoia della Quick Entry", detail: "Fai clic, poi premi la combinazione.", keywords: "quick entry scorciatoia tastiera combinazione", section: .general, sub: 4),
     SettingsItem(id: "redoOnboarding", title: "Rifai la presentazione", detail: "Nome, colore, tema, lingua, di cosa ti occupi, cartella dei progetti e voce, con Arc. Salta non cambia niente.", keywords: "presentazione benvenuto inizio primo avvio onboarding configurazione rifai", section: .general, sub: 5),
     SettingsItem(id: "appearancePreview", title: "Anteprima dell’aspetto", detail: "Barra laterale, messaggio e codice con le scelte di questa pagina.", keywords: "anteprima esempio prova aspetto", section: .appearance, sub: 0),
-    SettingsItem(id: "theme", title: "Tema", detail: "Sistema segue il Mac; Chiaro e Scuro restano fissi.", keywords: "tema chiaro scuro dark light sistema notte modalità", section: .appearance, sub: 1),
+    SettingsItem(id: "theme", title: "Chiaro o scuro", detail: "Sistema segue il Mac; Chiaro e Scuro restano fissi.", keywords: "tema chiaro scuro dark light sistema notte modalità", section: .appearance, sub: 1),
+    SettingsItem(id: "palette", title: "Tema", detail: "I colori di Earendel o una palette libera. Ognuna ha la sua versione chiara e scura.", keywords: "tema palette colori galleria catppuccin solarized everforest nord rose pine tokyo night one carta ardesia notte", section: .appearance, sub: 1),
     SettingsItem(id: "accent", title: "Colore d’accento", detail: "Link, pulsanti, icone e intestazioni. Tutti leggibili in chiaro e in scuro.", keywords: "colore accento tinta blu indaco salvia verde prugna viola grafite grigio", section: .appearance, sub: 1),
     SettingsItem(id: "interfaceFont", title: "Carattere dell’interfaccia", detail: "Per la chat e la barra laterale.", keywords: "carattere font tipografia serif arrotondato avenir charter", section: .appearance, sub: 2),
     SettingsItem(id: "interfaceScale", title: "Scala dell’interfaccia", detail: "Tutta la chat e la barra laterale. ⌘+ ingrandisce, ⌘− rimpicciolisce, ⌘0 torna al 100\u{a0}%.", keywords: "scala zoom ingrandisci rimpicciolisci percentuale dimensione interfaccia grande piccolo", section: .appearance, sub: 2),
@@ -226,8 +230,7 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "diffView", title: "Diff dei file", detail: "Le schede dei file cambiati da Arc: aperte, chiuse sul nome o nascoste.", keywords: "diff modifiche file cambiati schede righe codice nascondi mostra", section: .appearance, sub: 5),
     SettingsItem(id: "reduceMotion", title: "Riduci le animazioni", detail: "Anche quando è acceso Riduci movimento sul Mac.", keywords: "animazioni movimento riduci accessibilità transizioni", section: .appearance, sub: 6),
     SettingsItem(id: "layoutPreset", title: "Disposizione della finestra", detail: "Semplice, Sviluppo o Concentrato: sessioni, chat e pannello con file e terminale. Anche nella presentazione.", keywords: "disposizione layout finestra colonne pannello terminale sessioni barra laterale semplice sviluppo concentrato", section: .appearance, sub: 7),
-    SettingsItem(id: "localModels", title: "Modelli sul Mac", detail: "Arc Light, Medium e Heavy rispondono senza internet.", keywords: "light medium heavy locale offline qwen modello", section: .models, sub: 0),
-    SettingsItem(id: "heavy", title: "Arc Heavy", detail: "Il più capace: scrive e rivede il codice. Va scaricato a parte.", keywords: "heavy scarica download modello", section: .models, sub: 0),
+    SettingsItem(id: "localModels", title: "Modelli di Arc", detail: "Arc Light, Medium e Heavy rispondono senza internet: modello, file, contesto e stato.", keywords: "light medium heavy locale offline qwen modello quantizzazione contesto slot percorso scarica", section: .models, sub: 0),
     SettingsItem(id: "cloud", title: "Modelli cloud", detail: "Chiavi, budget giornaliero e registro di ciò che esce dal Mac.", keywords: "cloud anthropic openai xai grok claude gpt chiave budget", section: .models, sub: 1),
     SettingsItem(id: "projects", title: "Progetti locali", detail: "Stato, controlli e anteprima delle cartelle su cui lavora Arc.", keywords: "progetti cartelle anteprima", section: .projects, sub: 0),
     SettingsItem(id: "connectors", title: "Connettori", detail: "I servizi da cui Arc legge.", keywords: "connettori servizi github google calendario posta", section: .connections, sub: 0),
@@ -285,7 +288,7 @@ enum SettingsArchive {
         "EarendelSessionsHidden": .bool, "EarendelSidebarWidth": .number, "EarendelPanelWidth": .number,
         "EarendelSessionGrouping": .string, "EarendelSessionOrder": .string, "EarendelSessionState": .string, "EarendelSessionArchived": .bool,
         // Impostazioni › Aspetto (AppearanceSettings.archiveKeys; the theme is EarendelAppearance above).
-        "EarendelAccent": .string, "EarendelInterfaceFont": .string, "EarendelInterfaceScale": .number, "EarendelChatTextSize": .number, "EarendelCodeFont": .string,
+        "EarendelAccent": .string, "EarendelTheme": .string, "EarendelInterfaceFont": .string, "EarendelInterfaceScale": .number, "EarendelChatTextSize": .number, "EarendelCodeFont": .string,
         "EarendelCodeSize": .number, "EarendelLineSpacing": .string, "EarendelDensity": .string, "EarendelChatWidth": .string,
         "EarendelReasoningOpen": .bool, "EarendelReduceMotion": .bool, "EarendelToolView": .string, "EarendelDiffView": .string,
         // La presentazione (OnboardingStore; name, language, accent and theme are above).
@@ -381,7 +384,7 @@ func arcSection(_ section: SettingsSection) -> ArcSectionInfo {
 let arcSettingsItems: [SettingsItem] = [
     SettingsItem(id: "notify", title: "Notifiche di Earendel", detail: "Spento, nessuna notifica di Arc. Acceso, quelle scelte qui sotto.", keywords: "notifiche avvisi macos fine lavoro", section: .notifications, sub: 0),
     SettingsItem(id: "testNotice", title: "Prova notifica", detail: "Ne manda una adesso, per vedere come arriva.", keywords: "prova test notifica permesso", section: .notifications, sub: 0),
-    SettingsItem(id: "notice.approval", title: "Approvazione richiesta", detail: "Arc vuole modificare dati su un servizio collegato e aspetta il tuo sì.", keywords: "approvazione conferma connettore permesso", section: .notifications, sub: 1),
+    SettingsItem(id: "notice.approval", title: "Approvazione richiesta", detail: "Un comando di Arc o una modifica a un servizio collegato aspetta il tuo sì: la carta compare nella sua chat.", keywords: "approvazione conferma connettore permesso", section: .notifications, sub: 1),
     SettingsItem(id: "notice.needsAnswer", title: "Arc ha bisogno di una risposta", detail: "Un progetto aspetta che rispondi alle sue domande.", keywords: "domanda risposta chiarimento attesa", section: .notifications, sub: 1),
     SettingsItem(id: "notice.replyReady", title: "Risposta pronta", detail: "Arc ha risposto a una richiesta di lavoro.", keywords: "risposta pronta finita", section: .notifications, sub: 1),
     SettingsItem(id: "notice.failed", title: "Lavoro non riuscito", detail: "Arc si è fermato senza consegnare.", keywords: "errore fallito non riuscito", section: .notifications, sub: 1),
@@ -403,8 +406,9 @@ let arcSettingsItems: [SettingsItem] = [
     SettingsItem(id: "allowedCommands", title: "Comandi sempre permessi", detail: "Quelli per cui hai scelto «Consenti sempre». Togline uno per farlo chiedere di nuovo.", keywords: "permessi sempre consenti allowlist comandi", section: .security, sub: 0),
     SettingsItem(id: "approvalTimeout", title: "Attesa dell’approvazione", detail: "Quanto aspetta un comando o una modifica a un servizio collegato prima di valere come no.", keywords: "approvazione attesa timeout scadenza conferma", section: .security, sub: 0),
     SettingsItem(id: "redactSecrets", title: "Oscura i segreti", detail: "Chiavi, token e password nei testi diventano [segreto] prima di arrivare al modello cloud.", keywords: "segreti oscura chiavi token password privacy", section: .security, sub: 1),
-    SettingsItem(id: "fallbackModel", title: "Modello di riserva", detail: "Risponde quando un modello cloud non può: senza rete, budget finito, servizio fermo.", keywords: "riserva fallback modello principale non risponde", section: .models, sub: 2),
+    SettingsItem(id: "fallbackModel", title: "Modello di riserva", detail: "Risponde quando un modello cloud non può: senza rete, budget finito, servizio fermo.", keywords: "riserva fallback modello principale non risponde", section: .models, sub: 3),
     SettingsItem(id: "maxHelpers", title: "Aiutanti in parallelo", detail: "Quanti aiutanti di Arc lavorano insieme. La memoria del Mac può permetterne meno.", keywords: "aiutanti subagenti paralleli delega", section: .models, sub: 2),
+    SettingsItem(id: "helperEffort", title: "Quanto pensa un aiutante", detail: "Quanto pensa un aiutante prima di agire. Profondo è più lento.", keywords: "aiutanti ragionamento sforzo pensiero subagenti", section: .models, sub: 2),
     SettingsItem(id: "dictationShortcut", title: "Scorciatoia della dettatura", detail: "In Quick Entry: avvia e ferma la dettatura.", keywords: "dettatura scorciatoia microfono", section: .voice, sub: 0),
     SettingsItem(id: "voiceLanguage", title: "Lingua della dettatura", detail: "Automatica riconosce da sola italiano e inglese.", keywords: "lingua dettatura whisper italiano inglese", section: .voice, sub: 0),
     SettingsItem(id: "voiceMax", title: "Durata massima della registrazione", detail: "Poi la dettatura si ferma da sola.", keywords: "durata registrazione massima secondi", section: .voice, sub: 0),
@@ -412,5 +416,6 @@ let arcSettingsItems: [SettingsItem] = [
     SettingsItem(id: "voiceName", title: "Voce", detail: "La voce di Kokoro che legge le risposte.", keywords: "voce kokoro sara nicola", section: .voice, sub: 1),
 ] + ArcHostSettings.limits.map { limit in
     SettingsItem(id: "limit." + limit.key, title: limit.title, detail: "Da \(limit.range.lowerBound) a \(limit.range.upperBound). Di solito \(limit.standard).",
-                 keywords: "limiti passi tentativi lettura comandi", section: limit.key == "max_helpers" ? .models : .advanced, sub: limit.key == "max_helpers" ? 2 : 1)
+                 keywords: ArcHostSettings.helperKeys.contains(limit.key) ? "aiutanti subagenti passi tempo minuti" : "limiti passi tentativi lettura comandi",
+                 section: ArcHostSettings.helperKeys.contains(limit.key) ? .models : .advanced, sub: ArcHostSettings.helperKeys.contains(limit.key) ? 2 : 1)
 }.filter { $0.id != "limit.max_helpers" }

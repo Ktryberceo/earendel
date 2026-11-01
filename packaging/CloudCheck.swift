@@ -76,6 +76,19 @@ enum CloudCheck {
         for (f, x) in [("1000", ""), ("", "2"), ("10", "2"), ("200000", "50")] {
             expect(!parseTier(f, x).ok, "refused: \(f) \(x)")
         }
+        // «Collega»: the provider's models with the table's prices; only id and name are saved.
+        let offers = CloudOffer.list(["models": [
+            ["id": "claude-opus-5-5", "label": "Claude Opus 5.5", "about": "Per la maggior parte dei lavori.", "input_per_mtok": 4, "output_per_mtok": 20, "price_known": true, "default": true, "chosen": false],
+            ["id": "claude-new-7", "label": "Claude New 7", "input_per_mtok": 10, "output_per_mtok": 50, "price_known": false],
+            ["id": "bad id with spaces", "input_per_mtok": 1, "output_per_mtok": 1],
+        ]])!
+        expect(offers.map(\.id) == ["claude-opus-5-5", "claude-new-7"], "offers: \(offers.map(\.id))")
+        expect(offers[0].priceLine.contains("Consigliato") && !offers[0].priceLine.contains("prudente") && offers[1].priceLine.contains("prezzo prudente"), "price lines")
+        var picked = offers
+        picked[1].chosen = true
+        let saved = cloudChoice(picked)
+        expect(saved.count == 1 && saved[0]["id"] as? String == "claude-new-7" && saved[0]["input_per_mtok"] == nil, "only id and name are sent: \(saved)")
+        expect(cloudBudgetChoices == [1, 5, 20], "budget choices")
         // «Continua con ChatGPT»: the account row and the plan's models under their own heading.
         var plan = on
         plan["models"] = [["name": "cloud/anthropic/claude-sonnet-5-5", "label": "Claude Sonnet 5.5", "provider": "Anthropic"],

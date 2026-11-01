@@ -70,8 +70,24 @@ struct State {
     holds: HashMap<String, HashMap<usize, String>>,
     busy: HashMap<String, Vec<usize>>,
     slots: HashMap<String, usize>,
-    /// Slots holding a long chat not saved since its last answer: (key, when it was answered).
-    unsaved: HashMap<String, HashMap<usize, (String, std::time::Instant)>>,
+    /// Slots holding a long chat not saved since its last answer: (key, when it was answered, tokens).
+    unsaved: HashMap<String, HashMap<usize, (String, std::time::Instant, i64)>>,
+    /// Tokens in each chat's file on disk, by file name.
+    on_disk: HashMap<String, i64>,
+    /// Bytes this process has written to the folder.
+    written: u64,
+}
+
+/// A chat's file is written again only with at least this many new tokens, or a tenth more: fewer
+/// are cheaper to reread after a restore than 1.5-2.9 GB of Heavy's slot to write (final25's day:
+/// 790 saves in engine.log).
+pub const RESAVE_TOKENS: i64 = 2048;
+
+pub fn worth_saving(tokens: i64, on_disk: Option<i64>) -> bool {
+    match on_disk {
+        None => true,
+        Some(saved) => tokens >= saved + RESAVE_TOKENS.max(saved / 10),
+    }
 }
 
 pub struct SlotCache {
@@ -98,11 +114,24 @@ impl SlotCache {
 
     /// Saves `slot` of `router_id` when it holds an unsaved chat; the log line, if any.
     fn save_unsaved(&self, router_port: u16, router_id: &str, slot: usize) -> Option<String> {
-        let (key, _) = self.state().unsaved.get_mut(router_id)?.remove(&slot)?;
+        let (key, _, tokens) = self.state().unsaved.get_mut(router_id)?.remove(&slot)?;
         let name = Self::file_name(router_id, &key);
+        let on_disk = if self.dir.join(&name).is_file() { self.state().on_disk.get(&name).copied() } else { None };
+        if !worth_saving(tokens, on_disk) {
+            return None;
+        }
         let outcome = slot_action(router_port, router_id, slot, "save", &name);
+        let total = {
+            let mut st = self.state();
+            if let Ok(text) = &outcome {
+                let reply: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+                st.written += reply["n_written"].as_u64().unwrap_or(0);
+                st.on_disk.insert(name.clone(), reply["n_saved"].as_i64().unwrap_or(tokens));
+            }
+            st.written as f64 / 1e9
+        };
         self.prune();
-        Some(format!("save {name} from slot {slot}: {}", outcome.unwrap_or_else(|e| e)))
+        Some(format!("save {name} from slot {slot}: {} ({total:.1} GB written this session)", outcome.unwrap_or_else(|e| e)))
     }
 
     /// Before `router_id` is unloaded: every slot holding an unsaved chat is saved.
@@ -117,7 +146,7 @@ impl SlotCache {
             let st = self.state();
             st.unsaved
                 .iter()
-                .flat_map(|(id, m)| m.iter().filter(|(_, (_, at))| at.elapsed() >= self.idle).map(move |(s, _)| (id.clone(), *s)))
+                .flat_map(|(id, m)| m.iter().filter(|(_, (_, at, _))| at.elapsed() >= self.idle).map(move |(s, _)| (id.clone(), *s)))
                 .filter(|(id, s)| !st.busy.get(id).is_some_and(|b| b.contains(s)))
                 .collect()
         };
@@ -166,7 +195,7 @@ impl SlotCache {
         // saved 65,000 tokens and restored the very file it had just written, 2.5-3.3 s each).
         let unsaved_here = {
             let mut st = self.state();
-            let same = st.unsaved.get(router_id).and_then(|m| m.get(&chosen.slot)).is_some_and(|(k, _)| k == key);
+            let same = st.unsaved.get(router_id).and_then(|m| m.get(&chosen.slot)).is_some_and(|(k, _, _)| k == key);
             if same && !chosen.holds_key {
                 st.holds.entry(router_id.into()).or_default().insert(chosen.slot, key.into());
             }
@@ -178,8 +207,14 @@ impl SlotCache {
             let name = Self::file_name(router_id, key);
             if self.dir.join(&name).is_file() {
                 let outcome = slot_action(router_port, router_id, chosen.slot, "restore", &name);
-                if outcome.is_ok() {
-                    self.state().holds.entry(router_id.into()).or_default().insert(chosen.slot, key.into());
+                if let Ok(text) = &outcome {
+                    let restored = serde_json::from_str::<Value>(text).ok().and_then(|v| v["n_restored"].as_i64());
+                    let mut st = self.state();
+                    st.holds.entry(router_id.into()).or_default().insert(chosen.slot, key.into());
+                    if let Some(n) = restored {
+                        st.on_disk.insert(name.clone(), n);
+                    }
+                    drop(st);
                     touch(&self.dir.join(&name));
                 }
                 let line = format!("restore {name} into slot {}: {}", chosen.slot, outcome.unwrap_or_else(|e| e));
@@ -200,7 +235,7 @@ impl SlotCache {
         }
         let unsaved = st.unsaved.entry(router_id.into()).or_default();
         if prompt_tokens >= self.min_tokens {
-            unsaved.insert(slot, (lease.key.clone(), std::time::Instant::now()));
+            unsaved.insert(slot, (lease.key.clone(), std::time::Instant::now(), prompt_tokens));
         } else {
             unsaved.remove(&slot);
         }

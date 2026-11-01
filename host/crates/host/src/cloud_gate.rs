@@ -26,6 +26,8 @@ use std::time::Duration;
 pub const ROUTE: &str = "/earendel/cloud";
 pub const CONFIG: &str = "/earendel/cloud/config";
 pub const KEY: &str = "/earendel/cloud/key";
+/// «Collega» (final26 point 25): the engine asks the provider which models the key can use.
+pub const CONNECT: &str = "/earendel/cloud/connect";
 pub const CHAT: &str = "/earendel/cloud/chat";
 pub const CHATGPT_CONNECT: &str = "/earendel/cloud/chatgpt/connect";
 pub const CHATGPT_DISCONNECT: &str = "/earendel/cloud/chatgpt/disconnect";
@@ -37,7 +39,7 @@ pub const ADMIN_FILE: &str = "engine-admin-key";
 const MAX_CHOICES: usize = 2000;
 
 pub fn is_route(route: &str) -> bool {
-    route == ROUTE || route == CONFIG || route == KEY || route == CHAT || route == CHATGPT_CONNECT || route == CHATGPT_DISCONNECT
+    route == ROUTE || route == CONFIG || route == KEY || route == CHAT || route == CONNECT || route == CHATGPT_CONNECT || route == CHATGPT_DISCONNECT
 }
 
 /// Earendel's support folder (`EARENDEL_SUPPORT_DIR`, as the engine reads it).
@@ -246,7 +248,7 @@ pub fn answer_in(dir: &Path, port: Option<u16>, account: &str, method: &str, rou
                 Err(e) => (500, json!({"reason": "not_saved", "detail": e.to_string()})),
             }
         }
-        ("GET", ROUTE) | ("POST", CONFIG) | ("POST", KEY) | ("POST", CHATGPT_CONNECT) | ("POST", CHATGPT_DISCONNECT) => {
+        ("GET", ROUTE) | ("POST", CONFIG) | ("POST", KEY) | ("POST", CONNECT) | ("POST", CHATGPT_CONNECT) | ("POST", CHATGPT_DISCONNECT) => {
             let Some(port) = port else { return (404, json!({"reason": "engine_unavailable"})) };
             let admin = if method == "POST" {
                 match admin_token(dir) {

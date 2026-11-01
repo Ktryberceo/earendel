@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Continua con ChatGPT
-- Impostazioni › Account (today inside Modelli › Nel cloud): «ChatGPT (Plus/Pro)» with Continua con
+- Impostazioni › Fornitori › Account (`ProviderAccountsView`, mounted by ai/final26-settings): «ChatGPT (Plus/Pro)» with Continua con
   ChatGPT / Scollega and its state; Anthropic explains that Claude needs an API key; xAI is marked not
   available. The chat's model menu lists the plan's models under «Nel cloud · ChatGPT».
 - OpenAI's documented flow for open-source local apps: PKCE in the system browser, callback on
@@ -11,6 +11,25 @@
   engine, refresh before expiry, revocation on Scollega, models from `/v1/models`, answers from the
   Responses API. Same switch, egress record and local fallback as the API keys; the plan's limit
   replaces the dollar budget. Requirements and how they are met: docs/chatgpt-sign-in.md.
+### Impostazioni for final26
+- Modelli di Arc: each local model as the engine has it (name, quantization, size, context, slots,
+  file); the separate Arc Heavy window is gone, Heavy downloads like the others.
+- Aiutanti: helpers in parallel (never above the memory), steps, minutes and thinking per helper.
+- Nel cloud: key, Collega, the provider's models with prices from a table verified on the official
+  pages (2026-11-01), a switch per model, budget 1 / 5 / 20 $ or another; no typed names or prices.
+- The chat's model selector: «Sul Mac» (Arc's models) and «Nel cloud» (provider, «esce dal Mac»).
+- One confirmation card for commands and connector writes, in the chat that asked, with a notification.
+- Prova notifica reads macOS's permission and says what blocks the notification.
+### Impostazioni v2
+- A fixed-size window with one page per subsection, Impostazioni's own controls (switch, pills, menu,
+  field, pill buttons) instead of macOS's, and rows whose control sits in a fixed column so the words
+  wrap in one place. Quick Entry is two rows. The search field has the focus when the window opens.
+- Tema: Sistema, Chiaro or Scuro above a gallery of 11 themes with a preview: Earendel, Notte, Carta,
+  Ardesia, and free palettes with a licence file (Catppuccin, Solarized, Everforest, Nord, Rosé Pine,
+  Tokyo Night, One), each light and dark, AA everywhere; the chat's whole grey scale and the native
+  pages follow the theme.
+- One «Ingrandisci» in the View menu; ⌘W closes the window in front, not a chat tab under
+  Impostazioni; Esporta and Importa are no longer side by side at 4 pt.
 
 ### La presentazione
 - A first meeting with Arc after the installation, as a conversation over the chat: name and how Arc
@@ -24,7 +43,11 @@
   stands in when no model is loaded. Salta saves nothing.
 - The answers go to the settings and to the personal memory as confirmed entries; Impostazioni ›
   Generale › Rifai la presentazione edits the same entries. The projects folder is where Progetti
-  locali opens its import picker. Docs: docs/onboarding.md.
+  locali opens its import picker. Docs: docs/onboarding.md.- Fixes from the final25 live test: the chat under the presentation is hidden and every click, scroll
+  or key meant for it is dropped (a click had reached a chat suggestion that wrote a file); colour,
+  theme and layout show while they are chosen (the window applied only the saved look), and Salta puts
+  them back; the apps step keeps Sì and No, the answer marked, after Indietro and Modifica.
+
 ### Impostazioni complete
 - New sections: Notifiche (five kinds, each with its switch, and Prova notifica), Scorciatoie (every
   menu key remappable, with search, conflicts and Ripristina tutte), Chat (Arc's tone, time zone),

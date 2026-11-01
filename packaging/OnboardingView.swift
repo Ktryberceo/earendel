@@ -49,8 +49,8 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     /// After Salva: the chat's language (it reloads), the voice in the chat, the end.
     var onLanguage: (String) -> Void = { _ in }
     var onVoice: (Bool) -> Void = { _ in }
-    /// The window's own layout, applied after Salva (LayoutPresets.swift).
-    var onLayout: (LayoutPreset) -> Void = { _ in }
+    /// The window's own layout state changed (a pick, Salta putting it back): lay the window out.
+    var onLayout: () -> Void = {}
     /// «Collega le tue app»: the host's connectors (nil: no answer), the Mac's app and tool names
     /// (only after a yes), and the Connettori page for one service. The host's list itself looks
     /// for installed desktop apps, so it is asked only after the answer; `true` keeps the desktop
@@ -69,6 +69,8 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     private(set) var inventory: MacInventory?
     private(set) var connectors: [ConnectorRow]?
     private var connectorsAsked = false
+    /// The layout before the first pick, for Salta.
+    private var layoutBefore: [String: Any?]?
 
     // The conversation
     let scroll = NSScrollView()
@@ -121,6 +123,55 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     override func updateLayer() { layer?.backgroundColor = OnboardingPalette.page.cgColor }
     override var wantsUpdateLayer: Bool { true }
 
+    // MARK: - Over the chat
+
+    /// final25 live: a click went through to the chat's suggestions and Arc wrote a file. While the
+    /// presentation is up the chat is hidden (a hidden view takes no click) and the presentation holds
+    /// the keyboard; the work window also drops any event `swallows` names.
+    func cover(_ chat: NSView, in root: NSView) {
+        translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(self, positioned: .above, relativeTo: nil)
+        NSLayoutConstraint.activate([
+            topAnchor.constraint(equalTo: chat.topAnchor), bottomAnchor.constraint(equalTo: chat.bottomAnchor),
+            leadingAnchor.constraint(equalTo: chat.leadingAnchor), trailingAnchor.constraint(equalTo: chat.trailingAnchor),
+        ])
+        chat.isHidden = true
+        root.layoutSubtreeIfNeeded()
+        render()
+        window?.makeFirstResponder(flow.step == .name ? nameField : self)
+    }
+
+    func uncover(_ chat: NSView) {
+        chat.isHidden = false
+        removeFromSuperview()
+    }
+
+    /// An event meant for the chat while the presentation is up: a key while the chat holds the
+    /// keyboard, a click or scroll that would not land on the presentation but inside the chat.
+    func swallows(_ event: NSEvent, chat: NSView) -> Bool {
+        guard superview != nil, let window = event.window ?? self.window else { return false }
+        switch event.type {
+        case .keyDown, .keyUp, .flagsChanged:
+            guard let responder = window.firstResponder as? NSView, responder === chat || responder.isDescendant(of: chat) else { return false }
+            window.makeFirstResponder(flow.step == .name && !finished ? nameField : self)
+            return true
+        case .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .scrollWheel:
+            guard let content = window.contentView else { return false }
+            let point = content.convert(event.locationInWindow, from: nil)
+            if let hit = content.hitTest(point), hit === self || hit.isDescendant(of: self) { return false }
+            if let hit = content.hitTest(point), hit === chat || hit.isDescendant(of: chat) { return true }
+            return chat.convert(chat.bounds, to: content).contains(point)
+        default:
+            return false
+        }
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+    // Nothing on the presentation's own surface passes a click on.
+    override func mouseDown(with event: NSEvent) {}
+    override func rightMouseDown(with event: NSEvent) {}
+    override func otherMouseDown(with event: NSEvent) {}
+
     // MARK: - Actions
 
     @objc func continuePressed(_ sender: Any?) {
@@ -144,9 +195,21 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
 
     /// Salta: nothing is saved. The colour and theme tried here go back to the saved ones; only the
     /// fact that the presentation was offered is kept, so it does not come back by itself.
+    /// A layout shows at once, like the colour: the window's own state, put back by Salta.
+    func pickLayout(_ preset: LayoutPreset) {
+        if layoutBefore == nil { layoutBefore = LayoutPreset.snapshot(store.defaults) }
+        flow.answers.layout = preset
+        preset.save(store.defaults)
+        onLayout()
+    }
+
     @objc func skipPressed(_ sender: Any?) {
         guard !finished else { return close() }
         look.restore()
+        if let layoutBefore {
+            LayoutPreset.restore(layoutBefore, store.defaults)
+            onLayout()
+        }
         store.markSeen()
         close()
     }
@@ -243,7 +306,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         let answers = flow.answers
         look.save(answers.accent, answers.theme)
         store.save(answers, voiceShown: voiceShown)
-        onLayout(answers.layout)
+        onLayout()
         NotificationCenter.default.post(name: AvatarPrefs.changed, object: nil)
         finished = true
         greeting = OnboardingGreeting.fixed(answers)
@@ -331,7 +394,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         languageChoice.target = self; languageChoice.action = #selector(languageChanged(_:))
         voiceChoice.target = self; voiceChoice.action = #selector(voiceChanged(_:))
         chooseFolder.target = self; chooseFolder.action = #selector(chooseFolderPressed(_:))
-        layoutPicker.onChange = { [weak self] preset in self?.flow.answers.layout = preset }
+        layoutPicker.onChange = { [weak self] preset in self?.pickLayout(preset) }
         allowScan.target = self; allowScan.action = #selector(allowScanPressed(_:))
         denyScan.target = self; denyScan.action = #selector(denyScanPressed(_:))
         appsGrid.onOpen = { [weak self] id in self?.openConnector(id) }
@@ -346,14 +409,24 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
             rule.trailingAnchor.constraint(equalTo: trailingAnchor),
             rule.bottomAnchor.constraint(equalTo: bar.topAnchor, constant: -12),
             bar.centerXAnchor.constraint(equalTo: centerXAnchor),
-            bar.widthAnchor.constraint(equalToConstant: width),
+            bar.widthAnchor.constraint(lessThanOrEqualToConstant: width),
+            bar.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -48),
+            wide(bar.widthAnchor.constraint(equalToConstant: width)),
             bar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14),
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
             column.topAnchor.constraint(equalTo: document.topAnchor),
             column.bottomAnchor.constraint(equalTo: document.bottomAnchor),
             column.centerXAnchor.constraint(equalTo: document.centerXAnchor),
-            column.widthAnchor.constraint(equalToConstant: width),
+            column.widthAnchor.constraint(lessThanOrEqualToConstant: width),
+            column.widthAnchor.constraint(lessThanOrEqualTo: document.widthAnchor, constant: -48),
+            wide(column.widthAnchor.constraint(equalToConstant: width)),
         ])
+    }
+
+    /// As wide as asked when there is room: a narrow chat (Sviluppo's panel open) narrows it.
+    private func wide(_ constraint: NSLayoutConstraint) -> NSLayoutConstraint {
+        constraint.priority = .defaultHigh
+        return constraint
     }
 
     /// Draws the conversation for the current state.
@@ -415,9 +488,15 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
             layoutPicker.select(answers.layout)
             return layoutPicker
         case .apps:
-            guard answers.scanAllowed != nil else { return stack([stack([allowScan, denyScan], vertical: false)], vertical: true) }
+            // Sì and No stay, the given answer marked, so it can be changed after Indietro or Modifica.
+            for (button, chosen) in [(allowScan, answers.scanAllowed == true), (denyScan, answers.scanAllowed == false)] {
+                button.bezelColor = nil
+                SettingsControl.style(button, role: chosen ? .primary : .normal)
+            }
+            let answer = stack([allowScan, denyScan], vertical: false)
+            guard answers.scanAllowed != nil else { return stack([answer], vertical: true) }
             if !connectorsAsked { reloadConnectors() } else { showApps() }
-            return stack([scanNote, appsGrid], vertical: true)
+            return stack([answer, scanNote, appsGrid], vertical: true)
         case .theme:
             themeChoice.selectedSegment = OnboardingTheme.allCases.firstIndex(of: answers.theme) ?? 0
             return themeChoice

@@ -92,12 +92,23 @@ class Wiring(unittest.TestCase):
         self.assertIn('prefs.rightColumnOpen = panel', presets)
         self.assertIn('static let sessionsHiddenKey = "EarendelSessionsHidden"', presets)
         self.assertIn('forKey: "EarendelSessionsHidden"', self.window)  # the sidebar toggle's own key
-        self.assertIn('view.onLayout = { [weak self] _ in self?.applyLayoutPreset() }', self.window)
+        self.assertIn('view.onLayout = { [weak self] in self?.applyLayoutPreset() }', self.window)
         self.assertIn('settings.onLayout = { [weak self] _ in self?.applyLayoutPreset() }', self.window)
         self.assertIn('applyLayout(animated: true)', self.window.split('func applyLayoutPreset')[1][:200])
         settings = (PACKAGING / 'SettingsWindow.swift').read_text()
         self.assertIn('preset.save(self.defaults)', settings)
         self.assertIn('layoutPicker.select(LayoutPreset.current(defaults))', settings)
+
+    def test_nothing_reaches_the_chat_while_shown(self):
+        # final25 live: a click went through to the chat's suggestion.
+        self.assertIn('view.cover(chat, in: root)', self.window)
+        self.assertIn('return view.swallows(event, chat: chat) ? nil : event', self.window)
+        self.assertIn('view.uncover(chat)', self.window)
+
+    def test_the_previewed_look_reaches_the_window(self):
+        # final25 live: colour and theme showed only after Salva (the observer read the saved look).
+        self.assertIn('note.userInfo?["settings"] as? AppearanceSettings ?? AppearanceSettings(.standard)', self.window)
+        self.assertIn('"settings": settings]', (PACKAGING / 'AppearanceSettings.swift').read_text())
 
     def test_apps_open_the_existing_connector_flow(self):
         self.assertIn('self.onboardingConnectors.show(over: view)', self.window)

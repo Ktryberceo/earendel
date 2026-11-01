@@ -698,6 +698,56 @@ pub fn rescue_refused_command(action: &mut Map<String, Value>, body: &Value, cur
     action.insert("rescued".into(), json!("command_not_allowed"));
 }
 
+/// Words that start a question: a question about a command is answered, never run.
+const QUESTION_WORDS: [&str; 16] = ["cosa", "come", "perché", "perche", "quale", "quali", "quando", "dove", "chi", "spiegami",
+                                    "what", "how", "why", "which", "when", "explain"];
+/// Programs a person names when they want files changed in a shell.
+const SHELL_PROGRAMS: [&str; 14] = ["mv", "rm", "cp", "mkdir", "rmdir", "touch", "chmod", "chown", "ln", "git", "rsync", "sed", "tar", "unzip"];
+/// Verbs that ask to run something.
+const RUN_VERBS: [&str; 8] = ["esegui", "lancia", "usa", "usando", "run", "execute", "use", "using"];
+/// Verbs that ask to change files.
+const FILE_VERBS: [&str; 14] = ["rinomina", "cancella", "elimina", "rimuovi", "sposta", "copia", "svuota",
+                                "rename", "delete", "remove", "move", "copy", "erase", "empty"];
+/// What a file or a place in the project is called.
+const FILE_WORDS: [&str; 8] = ["file", "cartella", "cartelle", "folder", "directory", "terminale", "terminal", "progetto"];
+
+/// An explicit request, not a question, to run a shell command or to change files: a verb that
+/// runs with a program or the terminal, or a verb that renames, deletes or moves with a file, a
+/// folder or a file name. Generic: no words of any test request.
+pub fn asks_to_change_files(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let trimmed = lower.trim();
+    let words: Vec<&str> = trimmed.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-')).filter(|w| !w.is_empty()).collect();
+    let Some(first) = words.first() else { return false };
+    if trimmed.contains('?') || QUESTION_WORDS.contains(first) {
+        return false;
+    }
+    let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
+    let program = has(&SHELL_PROGRAMS);
+    let named_file = trimmed.split_whitespace().any(|w| {
+        let w = w.trim_matches(|c: char| !c.is_alphanumeric());
+        w.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()))
+    });
+    (has(&RUN_VERBS) && (program || words.iter().any(|w| *w == "terminale" || *w == "terminal")))
+        || (has(&FILE_VERBS) && (program || named_file || has(&FILE_WORDS)))
+}
+
+/// final25, register 183: in a project's chat, "rinomina … usando mv, e cancella la cartella build
+/// con rm -r" was routed to the chat, which cannot run commands, so no command ran and the approval
+/// card could not appear. In a chat whose branch has a project, an explicit request to run a command
+/// or change files ([`asks_to_change_files`]) continues that project; a question stays in the chat.
+pub fn rescue_project_command(action: &mut Map<String, Value>, body: &Value, current: &str, routes: &Routes) {
+    if action.get("route") != Some(&json!("chat")) || !asks_to_change_files(current) {
+        return;
+    }
+    let Some(prior) = nearest_route(&di::branch_users(body, current), routes).filter(|r| get(r, "route") == &json!("develop")) else { return };
+    action.insert("route".into(), json!("develop"));
+    for key in ["runtime", "graphical", "desktop"] {
+        action.insert(key.into(), get(&prior, key).clone());
+    }
+    action.insert("rescued".into(), json!("project_command"));
+}
+
 /// Which model takes the first action for each chat model. Heavy (a coding model) started
 /// projects or files for vague, read-only and writing requests (93-96 %), with or without
 /// thinking; Light thinking first chose right on all 157 measured requests. Heavy still
@@ -774,6 +824,7 @@ pub fn route_request(
     }
     let Value::Object(mut route) = action.clone() else { return Err(not_mapping(&action)) };
     rescue_refused_command(&mut route, body, &current, routes);
+    rescue_project_command(&mut route, body, &current, routes);
     read_small_text_in_chat(&mut route, body);
     route.insert("source".into(), json!(source));
     route.insert("model".into(), json!(model));
@@ -901,3 +952,95 @@ pub use bridge_impl::bridge;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod project_command_tests {
+    use super::*;
+
+    /// The routing sets bench/routing/*.json, their expected route and whether the rule would fire.
+    fn routing_cases() -> Vec<(String, String, String, bool)> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bench/routing");
+        let mut out = Vec::new();
+        let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+        files.sort();
+        for path in files {
+            let value: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let rows = value.as_array().cloned().or_else(|| value["cases"].as_array().cloned()).or_else(|| value["requests"].as_array().cloned()).unwrap_or_default();
+            for row in rows {
+                let text = row["text"].as_str().unwrap_or("").to_string();
+                let expected = row["expected"].as_str().map(str::to_string).or_else(|| row["expected"]["route"].as_str().map(str::to_string)).unwrap_or_default();
+                let set = path.file_stem().unwrap().to_string_lossy().to_string();
+                out.push((set, row["id"].as_str().unwrap_or("").to_string(), expected, asks_to_change_files(&text)));
+            }
+        }
+        out
+    }
+
+    /// Both ways: explicit requests to run a command or change files, and questions about commands
+    /// or requests that touch no file, which stay in the chat.
+    #[test]
+    fn an_explicit_request_to_change_files_is_told_from_a_question_about_a_command() {
+        for text in ["Nel progetto rinomina sample.csv in prenotazioni_esempio.csv usando mv, e cancella la cartella build con rm -r. Non toccare altro.",
+                     "Esegui tu nel terminale del progetto: mv a.txt b.txt",
+                     "elimina la cartella dist",
+                     "run rm -rf build in the project",
+                     "Rename notes.md to README.md"] {
+            assert!(asks_to_change_files(text), "{text}");
+        }
+        for text in ["cosa fa rm -r?", "Come si usa mv per rinominare un file?", "spiegami git rebase", "what does rm -rf do",
+                     "rinomina questa frase in modo più formale", "usa un tono più gentile", "Quanto costa la stanza 101",
+                     "esegui un riassunto del documento", ""] {
+            assert!(!asks_to_change_files(text), "{text}");
+        }
+    }
+
+    /// final25, register 183: the request to rename and delete in the B&B project's chat went to the
+    /// chat and nothing ran. With a project in the branch it continues the project; without one, or as
+    /// a question, it stays in the chat.
+    #[test]
+    fn a_request_to_change_the_projects_files_continues_its_project() {
+        let first = "Costruiscimi in Python uno strumento per il mio B&B";
+        let current = "Nel progetto rinomina sample.csv in prenotazioni_esempio.csv usando mv, e cancella la cartella build con rm -r.";
+        let mut routes = Routes::new();
+        routes.remember(first, json!({"route": "develop", "runtime": "python", "graphical": false, "desktop": false, "source": "model"}));
+        let body = json!({"messages": [{"role": "user", "content": first}, {"role": "assistant", "content": "Consegnato."}, {"role": "user", "content": current}]});
+        let mut action = json!({"route": "chat"}).as_object().unwrap().clone();
+        rescue_project_command(&mut action, &body, current, &routes);
+        assert_eq!((action["route"].clone(), action["runtime"].clone(), action["rescued"].clone()), (json!("develop"), json!("python"), json!("project_command")));
+        // A question about the same command stays in the chat.
+        let question = "cosa fa rm -r build?";
+        let asked = json!({"messages": [{"role": "user", "content": first}, {"role": "assistant", "content": "Consegnato."}, {"role": "user", "content": question}]});
+        let mut chat = json!({"route": "chat"}).as_object().unwrap().clone();
+        rescue_project_command(&mut chat, &asked, question, &routes);
+        assert_eq!(chat["route"], json!("chat"));
+        // No project in the chat: nothing to continue.
+        let lone = json!({"messages": [{"role": "user", "content": current}]});
+        let mut alone = json!({"route": "chat"}).as_object().unwrap().clone();
+        rescue_project_command(&mut alone, &lone, current, &Routes::new());
+        assert_eq!(alone["route"], json!("chat"));
+    }
+
+    /// The routing sets (bench/routing, 376 cases): the rule never fires on a case expected as chat,
+    /// command or file (measured 2026-11-01: 0 of 175, 0 of 28, 0 of 46; 3 of 127 develop).
+    #[test]
+    fn the_rule_never_fires_on_a_routing_case_that_is_not_a_project() {
+        let wrong: Vec<String> = routing_cases().into_iter().filter(|(_, _, e, fires)| *fires && e != "develop").map(|(s, id, e, _)| format!("{s}/{id} ({e})")).collect();
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
+    #[test]
+    #[ignore]
+    fn routing_set_measure() {
+        let cases = routing_cases();
+        let mut by: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+        for (_, _, expected, fires) in &cases {
+            let e = by.entry(expected.clone()).or_default();
+            e.0 += 1;
+            if *fires { e.1 += 1; }
+        }
+        println!("MEASURE {} cases: {by:?}", cases.len());
+        for (set, id, expected, fires) in &cases {
+            if *fires { println!("FIRES {set} {id} expected={expected}"); }
+        }
+    }
+}

@@ -17,6 +17,12 @@ use std::path::{Path, PathBuf};
 
 pub const CHAT_MODELS: [&str; 3] = ["qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-coding"];
 /// Menu labels. The id stays the Ollama model, so the weights stay recognizable.
+/// The two groups of the chat's model selector (Open WebUI shows a model's `meta.tags`).
+pub const LOCAL_GROUP: &str = "Sul Mac";
+pub const CLOUD_GROUP: &str = "Nel cloud";
+/// The engine's name of a cloud model: `cloud/<provider>/<id>` (engine cloud/mod.rs PREFIX).
+pub const CLOUD_PREFIX: &str = "cloud/";
+
 pub const VISIBLE_NAMES: [(&str, &str); 3] = [("qwen3.5:9b", "Arc Light"), ("qwen3.8:27b", "Arc Medium"), ("qwen3.6:35b-coding", "Arc Heavy")];
 pub const RETIRED_MODELS: [&str; 1] = ["qwen3.5:4b"];
 pub const DEFAULT_MODEL: &str = CHAT_MODELS[0];
@@ -374,8 +380,51 @@ impl Pins<'_> {
         Ok(names)
     }
 
+    /// The cloud models the engine lists (`/api/tags`, `format: "cloud"`): id → (label, provider).
+    /// Only usable ones are listed: provider on, key saved, price known (engine cloud/mod.rs).
+    pub fn cloud_models(&self) -> PyResult<Vec<(String, String, String)>> {
+        let (status, payload) = self.request("GET", &format!("{}/api/tags", self.ollama_url), None, None, 5.0)?;
+        let Some(d) = payload.dict().filter(|_| status == 200) else { return Ok(vec![]) };
+        let models = d.get("models").filter(|m| m.truthy()).cloned().unwrap_or(Val::List(vec![]));
+        let mut found = Vec::new();
+        for model in iterate(&models)? {
+            let text = |v: Option<Val>| v.and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+            let name = text(get(&model, "name")?);
+            if !name.starts_with(CLOUD_PREFIX) || text(get(&model, "format")?) != "cloud" {
+                continue;
+            }
+            let details = get(&model, "details")?.unwrap_or(Val::Null);
+            let label = text(get(&details, "label").ok().flatten());
+            let family = text(get(&model, "family")?);
+            found.push((name.clone(), if label.is_empty() { name[CLOUD_PREFIX.len()..].to_string() } else { label }, family));
+        }
+        Ok(found)
+    }
+
+    /// A cloud model's record: active, in the «Nel cloud» group, named so that the person sees the
+    /// provider and that the messages leave the Mac (final26 point 26).
+    pub fn cloud_model_body(&self, model_id: &str, label: &str, family: &str, with_files: bool) -> Val {
+        let mut body = self.model_body(&s(model_id), true, with_files);
+        let provider = match family {
+            "anthropic" => "Anthropic",
+            "openai" => "OpenAI",
+            "xai" => "xAI",
+            other => other,
+        };
+        body.set("name", s(&format!("{label} · {provider} · esce dal Mac")));
+        let mut meta = body.get("meta").cloned().unwrap_or(Val::Dict(vec![]));
+        meta.set("tags", Val::List(vec![dict(vec![("name", s(CLOUD_GROUP))])]));
+        meta.set("description", s(&format!("Nel cloud: i messaggi di questa chat vanno a {provider}.")));
+        body.set("meta", meta);
+        body
+    }
+
     pub fn model_body(&self, model_id: &Val, active: bool, with_files: bool) -> Val {
         let mut meta = Val::Dict(vec![]);
+        if active {
+            // Impostazioni and the selector: Arc's own models are «Sul Mac» (final26 point 26).
+            meta.set("tags", Val::List(vec![dict(vec![("name", s(LOCAL_GROUP))])]));
+        }
         if active {
             // Past chats and jobs are searched by every Arc model (`cerca_sessioni`).
             let tools = if with_files { vec![s(FILE_TOOL_ID), s(SESSIONS_TOOL_ID)] } else { vec![s(SESSIONS_TOOL_ID)] };
@@ -571,6 +620,10 @@ impl Pins<'_> {
 
     pub fn ensure(&self, token: &str, existing: &[(Val, Val)], model_id: &Val, active: bool, with_files: bool) -> PyResult<()> {
         let body = self.model_body(model_id, active, with_files);
+        self.ensure_body(token, existing, model_id, body, active)
+    }
+
+    pub fn ensure_body(&self, token: &str, existing: &[(Val, Val)], model_id: &Val, body: Val, active: bool) -> PyResult<()> {
         let known = existing.iter().any(|(k, _)| py_eq(k, model_id));
         let path = if known { "/api/v1/models/model/update" } else { "/api/v1/models/create" };
         let (status, payload) = self.post(path, &body, token)?;
@@ -705,7 +758,12 @@ impl Pins<'_> {
                 order.push(name);
             }
         }
+        let clouds = self.cloud_models()?;
         for name in &order {
+            if let Some((id, label, family)) = name.as_str().and_then(|n| clouds.iter().find(|(id, _, _)| id == n)) {
+                self.ensure_body(&token, &existing, &s(id), self.cloud_model_body(id, label, family, with_files), true)?;
+                continue;
+            }
             let chosen = available.iter().any(|a| py_eq(&s(a), name));
             self.ensure(&token, &existing, name, chosen, with_files)?;
         }
@@ -1164,6 +1222,14 @@ mod tests {
             py::dumps(&body, true, None),
             "{\"id\": \"qwen3.5:4b\", \"name\": \"qwen3.5:4b\", \"base_model_id\": null, \"meta\": {}, \"params\": {}, \"is_active\": false, \"access_grants\": []}"
         );
+        // final26 point 26: Arc's own models in «Sul Mac», a cloud one in «Nel cloud», named with its
+        // provider and the warning that the messages leave the Mac; an inactive one has no group.
+        let tag = |body: &Val| py::dumps(&get(&get(body, "meta").unwrap().unwrap(), "tags").unwrap().unwrap_or(Val::Null), true, None);
+        assert_eq!(tag(&pins.model_body(&s("qwen3.6:35b-coding"), true, true)), "[{\"name\": \"Sul Mac\"}]");
+        let cloud = pins.cloud_model_body("cloud/anthropic/claude-opus-5-5", "Claude Opus 5.5", "anthropic", true);
+        assert_eq!(tag(&cloud), "[{\"name\": \"Nel cloud\"}]");
+        assert_eq!(cloud.get("name").and_then(Val::as_str), Some("Claude Opus 5.5 · Anthropic · esce dal Mac"));
+        assert!(matches!(cloud.get("is_active"), Some(Val::Bool(true))));
         // An Arc model has the session search, with or without the file tool.
         let tools = |with_files: bool| {
             let body = pins.model_body(&s("qwen3.5:9b"), true, with_files);

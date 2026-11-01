@@ -15,15 +15,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     // Generale
     let personPreview = AvatarView(.person, side: 40)
     let arcPreview = AvatarView(.arc, side: 40)
-    let personKind = NSSegmentedControl(labels: PersonAvatar.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
-    let arcKind = NSSegmentedControl(labels: ArcAvatar.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
+    let personKind = SettingsControl.pills(PersonAvatar.allCases.map(\.title))
+    let arcKind = SettingsControl.pills(ArcAvatar.allCases.map(\.title))
     let nameField = SettingsControl.field("Il tuo nome")
     let initialsField = SettingsControl.field("Iniziali", short: true)
     let chooseImage = SettingsControl.button("Scegli…")
     let removeImage = SettingsControl.button("Rimuovi", role: .danger)
     let language = SettingsControl.popup(["Italiano", "English"], nil, nil)
     /// Impostazioni › Notifiche holds it now (SettingsArcPages.swift).
-    var notify: NSSwitch { arc.notify }
+    var notify: SettingsSwitch { arc.notify }
     let awake = SettingsControl.toggle(nil, nil)
     let redoOnboarding = SettingsControl.button("Rifai…")
     /// Aspetto › Finestra: the same three layouts as la presentazione (LayoutPresets.swift).
@@ -35,20 +35,22 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     // Aspetto
     let appearancePreview = AppearancePreview()
-    let theme = ThemeGallery()
+    /// Light, dark or the Mac's, above the gallery (final26 #9).
+    let theme = SettingsControl.pills(["Sistema", "Chiaro", "Scuro"])
+    let gallery = ThemeGallery()
     let accent = SettingsControl.popup(AccentChoice.allCases.map(\.title), nil, nil)
     let interfaceFont = SettingsControl.popup(InterfaceFont.allCases.map(\.title), nil, nil)
     let interfaceScale = SettingsControl.popup(AppearanceSettings.interfaceScales.map { "\($0) %" }, nil, nil)
     let chatText = SettingsControl.popup(AppearanceSettings.chatTextSizes.map { "\($0) %" }, nil, nil)
     private var appearanceObserver: NSObjectProtocol?
-    let lineSpacing = NSSegmentedControl(labels: LineSpacing.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
+    let lineSpacing = SettingsControl.pills(LineSpacing.allCases.map(\.title))
     let codeFont = SettingsControl.popup(CodeFont.allCases.map(\.title), nil, nil)
     let codeSize = SettingsControl.popup(AppearanceSettings.codeSizes.map { "\($0) pt" }, nil, nil)
-    let density = NSSegmentedControl(labels: Density.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
-    let chatWidth = NSSegmentedControl(labels: ChatWidth.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
+    let density = SettingsControl.pills(Density.allCases.map(\.title))
+    let chatWidth = SettingsControl.pills(ChatWidth.allCases.map(\.title))
     let reasoningOpen = SettingsControl.toggle(nil, nil)
-    let toolView = NSSegmentedControl(labels: ToolView.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
-    let diffView = NSSegmentedControl(labels: DiffView.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
+    let toolView = SettingsControl.pills(ToolView.allCases.map(\.title))
+    let diffView = SettingsControl.pills(DiffView.allCases.map(\.title))
     let reduceMotion = SettingsControl.toggle(nil, nil)
     private(set) var reduceMotionRow: SettingsRow!
     /// The Mac's Reduce motion; the check replaces it.
@@ -58,7 +60,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     // Modelli
     let cloud: CloudSettingsView
-    let downloadHeavy = SettingsControl.button("Scarica Arc Heavy…", role: .primary)
     private let localGroupSlot = NSStackView()
     private(set) var localRows: [LocalModelRow] = []
 
@@ -102,7 +103,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
     var onLanguage: ((String) -> Void)?
     var onWorkSettingsChanged: (() -> Void)?
-    var onDownloadHeavy: (() -> Void)?
     var onOpenProjects: (() -> Void)?
     /// Rifai la presentazione (OnboardingView.swift, over the work window's chat).
     var onRedoOnboarding: (() -> Void)?
@@ -153,12 +153,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         cloud = CloudSettingsView(client: client)
         arc = ArcSettingsPages(defaults: defaults)
         let window = WindowChrome.window(NSRect(x: 0, y: 0, width: 900, height: 640),
-                                         style: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
+                                         style: [.titled, .closable, .miniaturizable, .fullSizeContentView])
         window.title = "Impostazioni"
         window.isReleasedWhenClosed = false
         window.backgroundColor = SettingsPalette.page
-        window.minSize = NSSize(width: 800, height: 540)
-        window.setFrameAutosaveName("EarendelSettings")
+        // A fixed size, as the settings of macOS (final26 #5): one page per subsection fits it.
+        window.contentMinSize = SettingsStyle.windowSize
+        window.contentMaxSize = SettingsStyle.windowSize
+        window.setContentSize(SettingsStyle.windowSize)
+        // Required: no page can stretch or squeeze the window through its constraints.
+        window.contentView.map { content in
+            NSLayoutConstraint.activate([content.widthAnchor.constraint(equalToConstant: SettingsStyle.windowSize.width),
+                                         content.heightAnchor.constraint(equalToConstant: SettingsStyle.windowSize.height)])
+        }
         super.init(window: window)
         window.delegate = self
         arc.window = window
@@ -181,6 +188,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         if window?.isVisible != true { window?.center() }
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
+        // The first key press searches (final26 #38).
+        focusSearch()
     }
 
     func select(_ section: SettingsSection, pane: Int? = nil) {
@@ -189,8 +198,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         sub = min(max(0, pane ?? (changed ? 0 : sub)), section.subsections.count - 1)
         defaults.set(section.rawValue, forKey: SettingsSection.lastKey)
         for (key, view) in panes { view.isHidden = key != section }
-        if section.paged {
+        if (pages[section]?.count ?? 0) > 1 {
             for (index, page) in (pages[section] ?? []).enumerated() { page.isHidden = index != sub }
+            (pages[section]?[sub] as? SettingsPageView)?.reveal((pages[section]?[sub] as? SettingsPageView)?.stack ?? NSView())
         } else if let page = pages[section]?.first as? SettingsPageView, page.groups.indices.contains(sub) {
             if sub == 0 { page.reveal(page.stack) } else { page.reveal(page.groups[sub]) }
         }
@@ -203,7 +213,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         case (.connections, 0): connectors.show(over: connectorsSlot)
         case (.connections, 1): connectedApps.reload(token: token())
         case (.memory, 0): memory.show(over: memorySlot)
-        case (.models, 2): arc.loadFallback()
+        case (.models, 3): arc.loadFallback()
         case (.sessions, _): arc.refreshArchived()
         default: break
         }
@@ -260,7 +270,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let footer = NSStackView(views: [exportSettings, importSettings, resetSettings, footerStatus])
         footer.orientation = .vertical
         footer.alignment = .leading
-        footer.spacing = 4
+        // Esporta and Importa apart (final26 #39): a full row each, 10 pt between, Ripristina after a gap.
+        footer.spacing = 10
+        footer.setCustomSpacing(18, after: importSettings)
         [sidebar, edge, detail].forEach { content.addSubview($0) }
         edge.translatesAutoresizingMaskIntoConstraints = false
         [search, navScroll, rule, footer].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; sidebar.addSubview($0) }
@@ -323,7 +335,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         add(.workspace, [arc.workspacePage()])
         add(.security, [arc.securityPage()])
         add(.voice, [arc.voicePage()])
-        add(.models, [modelsPage(), embedded(cloud), arc.reservePage()])
+        add(.models, [modelsPage(), embedded(cloud), arc.helpersPage(), arc.reservePage()])
         add(.projects, [projectsPage()])
         add(.connections, [embedded(connectorsSlot), embedded(connectedApps, inset: true)])
         add(.memory, [embedded(memorySlot), backupPage()])
@@ -344,6 +356,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     /// The pane of a section under the breadcrumb: its pages stacked, one shown at a time.
     private func add(_ section: SettingsSection, _ views: [NSView]) {
+        var views = views
+        if views.count == 1, let page = views[0] as? SettingsPageView, let split = page.split(section.subsections, summary: section.summary) {
+            views = split
+        }
         let pane = NSView()
         pane.translatesAutoresizingMaskIntoConstraints = false
         pane.isHidden = true
@@ -388,6 +404,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         control.action = action
     }
 
+    /// Quick Entry in two rows of its own: on/off, then the combination and Ripristina, its message as
+    /// the second row's description (QuickEntryShortcutControl keeps the logic).
+    private(set) lazy var quickEntry = QuickEntryShortcutControl(toggle: SettingsControl.toggle(nil, nil),
+                                                                 button: { SettingsControl.button($0) }, stacked: false)
+    private(set) lazy var quickEntryRow: SettingsRow = {
+        let keys = NSStackView(views: [quickEntry.record, quickEntry.reset])
+        keys.spacing = 8
+        let row = SettingsRow("quickEntryShortcut", control: keys)
+        quickEntry.onMessage = { [weak row] text in row?.say(text) }
+        row.say(quickEntry.message.stringValue)
+        return row
+    }()
+
     private func generalPage() -> NSView {
         wire(language, #selector(languageChanged(_:)))
         wire(awake, #selector(workSettingChanged(_:)))
@@ -415,7 +444,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             ]),
             // ai/quick-entry's group, kept on ai/settings-design's page structure (its last subsection).
             SettingsGroup("Quick Entry", footnote: "Scrivi ad Arc da qualunque app, senza aprire la finestra.", [
-                SettingsRow("quickEntry", control: QuickEntryShortcutControl()),
+                SettingsRow("quickEntry", control: quickEntry.enabled), quickEntryRow,
             ]),
             SettingsGroup("Presentazione", footnote: "Le risposte vanno nelle impostazioni e nella memoria, dove puoi cambiarle.", [
                 SettingsRow("redoOnboarding", control: redoOnboarding),
@@ -424,7 +453,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     private func appearancePage() -> NSView {
-        for control in [theme, accent, interfaceFont, interfaceScale, chatText, codeFont, codeSize] as [NSControl] { wire(control, #selector(appearanceChanged(_:))) }
+        for control in [theme, gallery, accent, interfaceFont, interfaceScale, chatText, codeFont, codeSize] as [NSControl] { wire(control, #selector(appearanceChanged(_:))) }
         for control in [lineSpacing, density, chatWidth, toolView, diffView] { wire(control, #selector(appearanceChanged(_:))) }
         // ⌘+, ⌘− and ⌘0 change the scale from the View menu: the page shows it.
         appearanceObserver = NotificationCenter.default.addObserver(forName: EarendelLook.changed, object: nil, queue: .main) { [weak self] _ in
@@ -433,11 +462,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         wire(reasoningOpen, #selector(reasoningChanged(_:)))
         wire(reduceMotion, #selector(appearanceChanged(_:)))
         reduceMotionRow = SettingsRow("reduceMotion", control: reduceMotion)
-        let themeRow = SettingsRow(title: settingsItem("theme").title, detail: settingsItem("theme").detail, control: nil)
-        themeRow.identifier = NSUserInterfaceItemIdentifier("theme")
-        themeRow.addSubview(theme)
+        let themeRow = SettingsRow(title: settingsItem("palette").title, detail: settingsItem("palette").detail, control: nil)
+        themeRow.identifier = NSUserInterfaceItemIdentifier("palette")
+        themeRow.addSubview(gallery)
         themeRow.centering.isActive = false
         themeRow.titleLabel.topAnchor.constraint(equalTo: themeRow.topAnchor, constant: SettingsStyle.rowInset.top).isActive = true
+        let theme = self.gallery
         NSLayoutConstraint.activate([
             theme.leadingAnchor.constraint(equalTo: themeRow.leadingAnchor, constant: SettingsStyle.rowInset.left),
             theme.trailingAnchor.constraint(equalTo: themeRow.trailingAnchor, constant: -SettingsStyle.rowInset.right),
@@ -456,7 +486,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         ])
         return SettingsPageView(title: "Aspetto", summary: SettingsSection.appearance.summary, groups: [
             SettingsGroup("Anteprima", footnote: "Cambia mentre scegli. La chat aperta si aggiorna subito.", [preview]),
-            SettingsGroup("Tema e colore", [themeRow, SettingsRow("accent", control: accent)]),
+            SettingsGroup("Tema e colore", [SettingsRow("theme", control: self.theme), SettingsRow("accent", control: accent), themeRow]),
             SettingsGroup("Testo", footnote: "Questa finestra resta nel carattere di sistema, perché resti sempre leggibile.", [
                 SettingsRow("interfaceFont", control: interfaceFont), SettingsRow("interfaceScale", control: interfaceScale),
                 SettingsRow("chatText", control: chatText),
@@ -474,7 +504,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// The choices on the Aspetto page, as the controls show them.
     var appearanceChoice: AppearanceSettings {
         var value = AppearanceSettings()
-        value.theme = [Appearance.system, .light, .dark][max(0, theme.indexOfSelectedItem)]
+        value.theme = [Appearance.system, .light, .dark][max(0, theme.selectedSegment)]
+        value.palette = gallery.selected
         value.accent = AccentChoice.allCases[max(0, accent.indexOfSelectedItem)]
         value.font = InterfaceFont.allCases[max(0, interfaceFont.indexOfSelectedItem)]
         value.interfaceScale = AppearanceSettings.interfaceScales[max(0, interfaceScale.indexOfSelectedItem)]
@@ -510,7 +541,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private func loadAppearance() {
         let saved = AppearanceSettings(defaults)
         layoutPicker.select(LayoutPreset.current(defaults))
-        theme.selectItem(at: [Appearance.system, .light, .dark].firstIndex(of: saved.theme) ?? 2)
+        theme.selectedSegment = [Appearance.system, .light, .dark].firstIndex(of: saved.theme) ?? 2
+        gallery.selectItem(at: ThemeChoice.allCases.firstIndex(of: saved.palette) ?? 0)
         accent.selectItem(at: AccentChoice.allCases.firstIndex(of: saved.accent) ?? 0)
         interfaceFont.selectItem(at: InterfaceFont.allCases.firstIndex(of: saved.font) ?? 0)
         interfaceScale.selectItem(at: AppearanceSettings.interfaceScales.firstIndex(of: saved.interfaceScale) ?? 1)
@@ -525,7 +557,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         toolView.selectedSegment = ToolView.allCases.firstIndex(of: saved.toolView) ?? 0
         diffView.selectedSegment = DiffView.allCases.firstIndex(of: saved.diffView) ?? 0
         appearancePreview.settings = saved
-        theme.accent = saved.accent
+        gallery.accent = saved.accent
+        accent.item(at: 0)?.title = saved.palette == .earendel ? AccentChoice.earendel.title : "Del tema"
         let system = systemReduceMotion()
         reduceMotionRow?.say(system ? "Riduci movimento è acceso sul Mac: le animazioni sono già ridotte." : "")
     }
@@ -538,18 +571,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let value = appearanceChoice
         value.save(defaults)
         appearancePreview.settings = value
-        theme.accent = value.accent
+        gallery.accent = value.accent
+        accent.item(at: 0)?.title = value.palette == .earendel ? AccentChoice.earendel.title : "Del tema"
         applyAppearance(value, syncReasoning)
     }
 
     private func modelsPage() -> NSView {
-        wire(downloadHeavy, #selector(downloadHeavyPressed(_:)))
         localGroupSlot.orientation = .vertical
         localGroupSlot.alignment = .leading
         let page = SettingsPageView(title: "Modelli", summary: SettingsSection.models.summary, groups: [])
         page.stack.addArrangedSubview(localGroupSlot)
         localGroupSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
-        showModels(localModelRows(nil, heavy: nil))
+        showModels(localModelRows(nil))
         return page
     }
 
@@ -661,7 +694,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         }
         select(item.section, pane: item.sub)
         // An embedded page (cloud, connectors, apps, memory) has no row of ours: it just opens.
-        guard let page = pages[item.section]?[item.section.paged ? item.sub : 0] as? SettingsPageView,
+        guard let page = pages[item.section]?[(pages[item.section]?.count ?? 0) > 1 ? item.sub : 0] as? SettingsPageView,
               let row = page.row(item.id) ?? page.documentView.flatMap({ find(item.id, in: $0) }) else { return }
         page.reveal(row)
         (row as? SettingsRow)?.flash()
@@ -722,44 +755,39 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private func showModels(_ models: [LocalModelRow]) {
         localRows = models
         localGroupSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        // Each model with its state on the right; Heavy's row also holds its download button.
+        // Each model: what it is for, the model itself and its file; its state on the right, with
+        // «Scarica e configura» where its download stopped.
         var rowViews: [NSView] = models.map { model in
             let state = SettingsText.label(model.status, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet)
             state.alignment = .right
+            let detail = [model.purpose, model.facts, model.path.map { ($0 as NSString).abbreviatingWithTildeInPath }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+            var control: NSView = state
             if model.canDownload {
                 let button = SettingsControl.button("Scarica e configura", role: .primary, self, #selector(downloadModelPressed(_:)))
                 button.identifier = NSUserInterfaceItemIdentifier("download-" + model.role)
-                let control = NSStackView(views: [state, button])
-                control.orientation = .vertical
-                control.alignment = .trailing
-                control.spacing = 6
-                return SettingsRow(title: model.title, detail: model.purpose, control: control)
+                let stack = NSStackView(views: [state, button])
+                stack.orientation = .vertical
+                stack.alignment = .trailing
+                stack.spacing = 6
+                control = stack
             }
-            guard model.role == "heavy" else { return SettingsRow(title: model.title, detail: model.purpose, control: state) }
-            let control = NSStackView(views: [state, downloadHeavy])
-            control.orientation = .vertical
-            control.alignment = .trailing
-            control.spacing = 6
-            return SettingsRow(title: model.title, detail: model.purpose, control: control, item: settingsItem("heavy"))
+            let row = SettingsRow(title: model.title, detail: detail, control: control)
+            row.identifier = NSUserInterfaceItemIdentifier("model-" + model.role)
+            return row
         }
         if models.allSatisfy({ $0.status == "Stato non disponibile" }) {
             rowViews.insert(settingsState("Il motore non ha risposto: lo stato dei modelli tornerà appena è pronto.", problem: true), at: 0)
         }
-        let group = SettingsGroup("Sul Mac", footnote: "Arc risponde con questi modelli, senza internet. Ognuno resta sul Mac.", rowViews)
+        let group = SettingsGroup("Modelli di Arc", footnote: "Arc risponde con questi modelli, senza internet. Ognuno resta sul Mac; il motore li scarica e li carica da solo.", rowViews)
         group.identifier = NSUserInterfaceItemIdentifier("localModels")
         localGroupSlot.addArrangedSubview(group)
         group.widthAnchor.constraint(equalTo: localGroupSlot.widthAnchor).isActive = true
     }
 
-    /// The local models' state: the background downloads (`/earendel/status`) and Heavy's own.
+    /// The local models' state: the engine's models and downloads (`/earendel/status`).
     func refreshModels() {
         fetch("/earendel/status") { [weak self] _, status in
-            self?.fetch("/earendel/models/heavy") { code, heavy in
-                guard let self else { return }
-                let heavyText = code == 200 ? (heavy?["state"] as? String).map { heavyStateText($0, embedded: heavy?["engine"] as? String == "embedded") } : nil
-                self.downloadHeavy.title = heavy?["installed"] as? Bool == true ? "Arc Heavy…" : "Scarica Arc Heavy…"
-                self.showModels(localModelRows(DownloadsStatus(status: status), heavy: heavyText))
-            }
+            self?.showModels(localModelRows(DownloadsStatus(status: status)))
         }
     }
 
@@ -798,7 +826,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         onePlanRow.say(on ? "Attivo dalla prossima richiesta di progetto." : "Spento: dalla prossima richiesta di progetto Arc lavora con gli strumenti.")
     }
 
-    @objc func downloadHeavyPressed(_ sender: Any?) { onDownloadHeavy?() }
 
     /// «Scarica e configura» on Light or Medium: the engine resumes its download, which configures
     /// the model when it ends; the row shows the new state.
@@ -926,7 +953,7 @@ private final class SettingsNavDocument: NSView {
 
 /// The hooks of the added pages, set by the work window like the others.
 extension SettingsWindowController {
-    var onTestNotification: ((@escaping (Bool) -> Void) -> Void)? {
+    var onTestNotification: ((@escaping (TestNoticeResult) -> Void) -> Void)? {
         get { arc.onTestNotification }
         set { arc.onTestNotification = newValue }
     }

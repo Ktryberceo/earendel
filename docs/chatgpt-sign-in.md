@@ -99,6 +99,8 @@ ChatGPT» once.
   marks the requests it forwards and the engine refuses plan models without the mark.
 - **One account.** The docs describe an account picker for several ChatGPT accounts; Earendel keeps
   one. Signing in with a different account under the saved client is refused with a message.
-- **Placement.** The «Account» group is in Impostazioni › Modelli › Nel cloud until the
-  «Fornitori» section exists (the «impostazioni-complete» session owns that navigation).
+- **Placement.** `ProviderAccountsView` is the page Impostazioni › Fornitori › Account; the
+  «impostazioni-complete» session mounts it on `ai/final26-settings`, with the chat selector's
+  «Nel cloud · ChatGPT» group in `pin_chat_models.rs`. Until that branch is merged, this branch
+  shows the rows nowhere.
 - **Live test.** Verified only against fakes; the real sign-in is the founder's live test.

@@ -322,6 +322,13 @@ fn reads_run_at_once_writes_wait_for_the_person_and_jobs_never_write() {
     let calls_before = fake.seen().iter().filter(|s| s.json()["params"]["name"] == json!("create_issue")).count();
     assert_eq!(calls_before, 0, "nothing was sent before the confirmation");
     assert_eq!(listing["pending"][0]["arguments"], json!("{\"title\":\"x\"}"), "the card shows what would be sent");
+    assert_eq!(listing["pending"][0]["chat_id"], json!(""), "a call with no chat names none");
+    assert!(listing["pending"][0]["seconds_left"].as_u64().is_some_and(|s| s > 0 && s <= 30 * 60), "{listing}");
+    // A chat's write names that chat: the app shows the card there (final26, points 33 and 40).
+    let from_chat = service.call_from(Some("chat-tracker"), "tracker", "create_issue", &json!({"title": "z"}), Origin::Chat).unwrap_err();
+    let row = service.listing()["pending"].as_array().unwrap().iter().find(|p| Some(p["id"].as_str().unwrap()) == from_chat.pending.as_deref()).unwrap().clone();
+    assert_eq!(row["chat_id"], json!("chat-tracker"), "{row}");
+    service.answer_pending(from_chat.pending.as_deref().unwrap(), false).unwrap();
     // A yes allows exactly that call, once: other arguments ask again, and so does a second time.
     service.answer_pending(waiting.pending.as_deref().unwrap(), true).unwrap();
     assert!(!service.writes_confirmed("tracker"), "one yes never opens every write");

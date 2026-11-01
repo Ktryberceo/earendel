@@ -547,11 +547,12 @@ fn a_chats_slot_is_saved_only_when_another_chat_takes_it_an_unload_or_an_idle_wh
     // and the first restored before its question.
     assert_eq!(chat(&w, "contratto", &["Quanto dura?"]), vec![save(&a), completion.clone()]);
     assert_eq!(chat(&w, "registro", &["Chi amministra?", "E il tetto?", "Quanto costava?"]), vec![save(&b), restore(&a), completion.clone()]);
-    // An unload saves the chat the slot holds.
+    // An unload saves the chat the slot holds, unless its file on disk already has nearly all of it:
+    // just restored, a few tokens more are cheaper to reread than the slot to write again.
     let before = w.seen.lock().unwrap().len();
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": 0})));
     let paths: Vec<String> = w.seen.lock().unwrap()[before..].iter().map(|(_, p, _)| p.clone()).collect();
-    assert_eq!(paths, vec![save(&a).0, "/models/unload".to_string()]);
+    assert_eq!(paths, vec!["/models/unload".to_string()]);
     drop(w);
 
     // A new engine (restart): the saved slot is restored before the chat's next question.
@@ -675,6 +676,13 @@ fn download_status_lists_every_model_for_the_bar() {
     assert_eq!(m("qwen3.5:9b")["usable"], true);
     assert_eq!(m("qwen3-vl:8b")["state"], "queued");
     assert_eq!(m("qwen3-vl:8b")["label"], "Immagini");
+    // Impostazioni › Modelli di Arc: the model itself beside its download.
+    let light = m("qwen3.5:9b");
+    assert_eq!((light["quant"].clone(), light["ctx"].clone(), light["slots"].clone()), (json!("Q4_K_M"), json!(262_144), json!(1)), "{light}");
+    assert!(light["path"].as_str().is_some_and(|p| !p.is_empty()) && light["size_bytes"].as_u64().is_some(), "{light}");
+    let heavy = m("qwen3.6:35b-coding");
+    assert_eq!((heavy["path"].clone(), heavy["size_bytes"].clone(), heavy["quant"].clone()), (Value::Null, Value::Null, json!("Q4_K_M")), "not on disk yet");
+    assert_eq!(earendel_engine::facade::quantization("9b"), "");
 }
 
 #[test]
@@ -1186,4 +1194,33 @@ fn opening_a_job_lifts_the_one_slot_cap() {
     assert_eq!(heavy_unloads(&w), before + 1, "the idle Heavy unloads to load again with the room: {opened}");
     assert_eq!(opened["models"]["qwen3.6:35b-coding"], json!(2), "{opened}");
     request(w.port, "POST", "/earendel/job/close", None);
+}
+
+/// final25: on the CPU an attached document of 17 thousand tokens took 3 minutes to index, and the
+/// answer went out with the whole document meanwhile. The documents model goes on the GPU when its
+/// room fits beside the loaded models without unloading any; otherwise it stays on the CPU.
+#[test]
+fn the_documents_model_goes_on_the_gpu_only_when_it_fits_without_unloading_anything() {
+    let placed = |budget: f64| -> (Vec<(String, bool)>, usize) {
+        let calls: Arc<Mutex<Vec<(String, bool)>>> = Arc::new(Mutex::new(vec![]));
+        let record = calls.clone();
+        let w = world_with(vec![], move |c| {
+            c.memory_budget_gb = Some(budget);
+            c.available_memory = Some(Arc::new(|| Some(80.0)));
+            c.on_placement = Some(Arc::new(move |id: &str, cpu: bool| record.lock().unwrap().push((id.to_string(), cpu))));
+        });
+        request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+        request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+        let (status, _) = request(w.port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": ["documento"]})));
+        assert_eq!(status, 200);
+        let unloads = w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/models/unload").count();
+        let got = calls.lock().unwrap().clone();
+        (got, unloads)
+    };
+    let (roomy, unloads) = placed(60.0);
+    assert_eq!(roomy, vec![("qwen3-embedding-4b".to_string(), false)], "room beside Heavy and Light: on the GPU");
+    assert_eq!(unloads, 0);
+    let (tight, unloads) = placed(38.0);
+    assert!(tight.is_empty(), "no room without unloading: it stays on the CPU, {tight:?}");
+    assert_eq!(unloads, 0, "nothing is unloaded for it");
 }

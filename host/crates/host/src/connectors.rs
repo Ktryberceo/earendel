@@ -250,6 +250,8 @@ struct Pending {
     arguments: String,
     at: Instant,
     when: f64,
+    /// The chat that made the call ("" for none): the app shows the card on it.
+    chat: String,
 }
 
 /// One connector call a chat made, for its status stack.
@@ -560,7 +562,9 @@ impl Service {
             .iter()
             .map(|p| {
                 let title = self.connector(&p.connector).map(|c| c.title.clone()).unwrap_or_default();
-                json!({"id": p.id, "connector": p.connector, "connector_title": title, "tool": p.tool, "arguments": p.arguments, "at": p.when})
+                let left = pending_ttl().saturating_sub(now.duration_since(p.at)).as_secs();
+                json!({"id": p.id, "connector": p.connector, "connector_title": title, "tool": p.tool, "arguments": p.arguments, "at": p.when,
+                       "chat_id": p.chat, "seconds_left": left})
             })
             .collect();
         json!({"connectors": rows, "pending": pending, "apps": apps["apps"]})
@@ -950,7 +954,7 @@ impl Service {
 
     /// [`Service::call`] for a chat: the call becomes a line of that chat's status stack.
     pub fn call_from(&self, chat: Option<&str>, id: &str, tool: &str, arguments: &Value, origin: Origin) -> Result<Value, Refusal> {
-        let result = self.call_checked(id, tool, arguments, origin);
+        let result = self.call_checked(chat.unwrap_or(""), id, tool, arguments, origin);
         if let Some(chat) = chat {
             let service = self.connector(id).map(|c| c.title.clone()).unwrap_or_else(|| id.to_string());
             let state = match &result {
@@ -991,7 +995,7 @@ impl Service {
             .collect()
     }
 
-    fn call_checked(&self, id: &str, tool: &str, arguments: &Value, origin: Origin) -> Result<Value, Refusal> {
+    fn call_checked(&self, chat: &str, id: &str, tool: &str, arguments: &Value, origin: Origin) -> Result<Value, Refusal> {
         let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", format!("Nessun connettore «{id}».")))?.clone();
         if !self.enabled(id) {
             return Err(Refusal::new("off", format!("{} è spento: la persona lo accende nella pagina Connettori.", connector.title)));
@@ -1020,7 +1024,7 @@ impl Service {
                         format!("«{tool}» su {} ha dati troppo lunghi da mostrare alla persona: dividi la modifica in parti più piccole.", connector.title),
                     ));
                 }
-                let pending = self.ask(id, tool, arguments);
+                let pending = self.ask(id, tool, arguments, chat);
                 return Err(Refusal {
                     reason: "confirmation_needed",
                     detail: format!(
@@ -1046,7 +1050,7 @@ impl Service {
     }
 
     /// Records a write the person must confirm; the same call asked again reuses its entry.
-    fn ask(&self, connector: &str, tool: &str, arguments: &Value) -> String {
+    fn ask(&self, connector: &str, tool: &str, arguments: &Value, chat: &str) -> String {
         let hash = arguments_hash(arguments);
         let mut state = self.lock();
         let now = Instant::now();
@@ -1064,6 +1068,7 @@ impl Service {
             arguments: shown,
             at: now,
             when: now_s(),
+            chat: chat.to_string(),
         });
         id
     }

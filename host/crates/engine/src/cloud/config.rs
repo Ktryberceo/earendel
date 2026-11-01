@@ -188,7 +188,7 @@ impl CloudConfig {
         }
     }
 
-    fn provider_mut(&mut self, p: Provider) -> &mut ProviderConfig {
+    pub fn provider_mut(&mut self, p: Provider) -> &mut ProviderConfig {
         match p {
             Provider::Anthropic => &mut self.anthropic,
             Provider::OpenAI => &mut self.openai,
