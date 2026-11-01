@@ -208,7 +208,10 @@ enum ProjectPanelCheck {
         let menu = panel.outline.menu(for: NSEvent.mouseEvent(with: .rightMouseDown, location: panel.outline.convert(panel.outline.rect(ofRow: 2).origin, to: nil),
                                                               modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                                               eventNumber: 0, clickCount: 1, pressure: 1)!)
-        expect(menu?.items.map(\.title) == ["Anteprima", "Apri", "Mostra nel Finder", "", "Copia il percorso"], "a file's menu: \(menu?.items.map(\.title) ?? [])")
+        // main.py is a program Arc wrote: shown in the Finder, never launched from here.
+        expect(menu?.items.map(\.title) == ["Anteprima", "Mostra nel Finder", "", "Copia il percorso"], "a program's menu: \(menu?.items.map(\.title) ?? [])")
+        expect(!ProjectNode.runnable(project.appendingPathComponent("README.md")) && ProjectNode.runnable(project.appendingPathComponent("src/main.py"))
+               && ProjectNode.runnable(URL(fileURLWithPath: "/bin/ls")), "programs, scripts and executables are recognised")
         let empty = project.appendingPathComponent("docs/vuota")
         panel.show(folder: empty, name: "vuota")
         expect(panel.empty.stringValue == "La cartella del progetto è vuota." && rows(panel.outline).isEmpty, "an empty project")

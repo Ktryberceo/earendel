@@ -84,7 +84,7 @@ class Wiring(unittest.TestCase):
         terminal = (PACKAGING / 'TerminalPage.swift').read_text()
         self.assertIn('"/earendel/agents"', terminal)
         self.assertIn('"/earendel/agents/\\(path)/stop"', terminal)
-        self.assertIn('WorkspaceLocal.journals(account: account)', terminal)
+        self.assertIn('WorkspaceLocal.journals(account: account, limit: limit, project: project)', terminal)
         memory = (PACKAGING / 'MemoryPage.swift').read_text()
         # personal_memory.rs (ai/personal-memory): a list of entries and proposals.
         self.assertIn('static let base = "/earendel/memory"', memory)
