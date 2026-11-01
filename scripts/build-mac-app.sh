@@ -23,8 +23,6 @@ cp assets/brand/final/earendel-symbol-white-1024.png "${APP}/Contents/Resources/
 bash scripts/bundle-python.sh "${APP}/Contents/Resources" "$IDENTITY"
 # The chat without Docker (Open WebUI 0.11.4, its dependencies, signed): earendel-host runs it.
 bash scripts/bundle-open-webui.sh "${APP}/Contents/Resources" "$IDENTITY"
-# The chat's speech-to-text model, pinned (scripts/prepare_whisper_model.py; chat_server.rs finds it).
-"${PYTHON:-python3}" scripts/prepare_whisper_model.py --output "${APP}/Contents/Resources/whisper/faster-whisper-base"
 cp scripts/write_file_tool.py "${APP}/Contents/Resources/write_file_tool.py"
 cp scripts/see_image_filter.py "${APP}/Contents/Resources/see_image_filter.py"
 cp -R scripts/verification-fixtures "${APP}/Contents/Resources/verification-fixtures"
@@ -74,6 +72,8 @@ rm -rf "$(dirname "$ICONSET")"
 swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   -o "${APP}/Contents/MacOS/Earendel" \
   packaging/ChatPolicy.swift \
+  packaging/Dictation.swift \
+  packaging/QuickEntryDictation.swift \
   packaging/ArcActivity.swift \
   packaging/ConnectedApps.swift \
   packaging/ConnectedAppsView.swift \
@@ -107,8 +107,9 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/TerminalScreen.swift \
   packaging/ShellTerminal.swift \
   packaging/ProjectPanel.swift \
+  packaging/QuickEntry.swift \
   packaging/EarendelWindow.swift \
-  -framework Cocoa -framework WebKit -framework UserNotifications -framework Metal -framework MetalKit
+  -framework Cocoa -framework WebKit -framework UserNotifications -framework Metal -framework MetalKit -framework Carbon
 
 # Rust host: earendel-host serves 47321 (mac-setup.sh ensure_task_loop) and finds earendel-migrate
 # (data migrations) and earendel-documents beside itself. The Python host is not shipped any more
@@ -121,7 +122,7 @@ if [ -z "$HOST_BIN_DIR" ]; then
   HOST_TARGET="${CARGO_TARGET_DIR:-$PWD/host/target}"
   (cd host && CARGO_TARGET_DIR="$HOST_TARGET" cargo build --release --locked -q \
     -p earendel-verify --bin earendel-host -p earendel-data --bin earendel-migrate \
-    -p earendel-engine --bin earendel-engine -p earendel-setup --bin earendel-setup \
+    -p earendel-engine --bin earendel-engine --bin earendel-tts -p earendel-setup --bin earendel-setup \
     -p earendel-documents --bin earendel-documents)
   HOST_BIN_DIR="${HOST_TARGET}/release"
 fi
@@ -136,6 +137,9 @@ done
 # model-engine.json {"engine": "ollama"} goes back to Ollama). earendel-setup prepares its models:
 # earendel-engine serves Ollama's API on 11434 and supervises llama.cpp's llama-server beside it.
 bash scripts/bundle-llama-cpp.sh "${APP}/Contents/Resources" "$IDENTITY"
+# Dictation and voice conversation: whisper.cpp and Kokoro, started by the engine when used
+# (docs/voice-comparison.md); voice.json tells the engine and the chat what is there.
+bash scripts/bundle-voice.sh "${APP}/Contents/Resources" "$IDENTITY" "${HOST_BIN_DIR}/earendel-tts"
 
 required=(
   earendel-host
@@ -144,6 +148,12 @@ required=(
   earendel-setup
   llama.cpp/llama-server
   llama.cpp/PROVENANCE.txt
+  voice/voice.json
+  voice/bin/whisper-server
+  voice/bin/earendel-tts
+  voice/lib/libsherpa-onnx-c-api.dylib
+  voice/kokoro/model.int8.onnx
+  licenses/voice-NOTICE.txt
   licenses/llama.cpp-MIT.txt
   earendel-documents
   heavy-discovery.js

@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / 'packaging'
-NEW = ('Avatars.swift', 'SettingsWindow.swift', 'MemoryPage.swift', 'TerminalPage.swift', 'WorkspaceLocal.swift')
+NEW = ('Avatars.swift', 'QuickEntry.swift', 'SettingsWindow.swift', 'MemoryPage.swift', 'TerminalPage.swift', 'WorkspaceLocal.swift')
 
 
 @unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')

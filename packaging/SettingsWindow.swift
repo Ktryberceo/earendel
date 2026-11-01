@@ -301,6 +301,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             spacer(14),
             group("Mentre Arc lavora", nil, [notify, awake]),
             spacer(14),
+            group("Quick Entry", "Scrivi ad Arc da qualunque app, senza aprire la finestra.", [QuickEntryShortcutControl()]),
+            spacer(14),
             group("Il tuo avatar", "Compare accanto ai tuoi messaggi e in fondo alla barra laterale.", [personRow]),
             spacer(14),
             group("Avatar di Arc", "Compare accanto alle risposte di Arc e alla voce Agenti.", [arcRow]),
