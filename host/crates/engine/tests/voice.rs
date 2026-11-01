@@ -205,13 +205,16 @@ fn a_webkit_recording_reaches_the_transcriber_as_16k_mono_wav() {
 
 #[test]
 fn the_transcriber_starts_on_first_use_and_stops_once_idle() {
-    let w = world(40.0, Duration::from_millis(300));
+    // Two seconds of idle: two requests one after the other always fall within it, also on a busy
+    // Mac (with 300 ms the reaper stopped the server between them under the full suite's load, and
+    // the second request rightly started it again).
+    let w = world(40.0, Duration::from_secs(2));
     let audio = wav(16000, 1, 8000);
     assert_eq!(w.stt.launched.load(Ordering::SeqCst), 0, "nothing loads before it is needed");
     assert_eq!(transcribe(&w, &audio, "").0, 200);
     assert_eq!(transcribe(&w, &audio, "").0, 200);
     assert_eq!(w.stt.launched.load(Ordering::SeqCst), 1, "one start for two requests");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(10);
     while w.stt.stopped.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(50));
     }
