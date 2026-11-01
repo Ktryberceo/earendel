@@ -37,7 +37,7 @@ mod tests;
 
 use keychain::TokenStore;
 use mcp_client::{Client, McpError};
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -271,6 +271,34 @@ impl Service {
         self.flag("writes", id)
     }
 
+    /// Whether the person left a tool on (`tools.<connector>.<tool>` in the settings). Untouched,
+    /// a read is on and a write is off: a write is offered only after the person ticks it.
+    pub fn tool_enabled(&self, id: &str, tool: &Value) -> bool {
+        let name = tool.get("name").and_then(Value::as_str).unwrap_or("");
+        self.settings().get("tools").and_then(|t| t.get(id)).and_then(|t| t.get(name)).and_then(Value::as_bool).unwrap_or_else(|| read_only(tool))
+    }
+
+    /// The tick of one tool on the page.
+    pub fn set_tool(&self, id: &str, tool: &str, on: bool) -> Result<Value, Refusal> {
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        if !self.tools(id)?.iter().any(|t| t.get("name").and_then(Value::as_str) == Some(tool)) {
+            return Err(Refusal::new("unknown_tool", format!("{} non ha lo strumento «{tool}».", connector.title)));
+        }
+        let mut settings = self.settings();
+        let map = settings.as_object_mut().expect("object");
+        let section = map.entry("tools".to_string()).or_insert_with(|| json!({}));
+        if !section.is_object() {
+            *section = json!({});
+        }
+        let entry = section.as_object_mut().expect("object").entry(id.to_string()).or_insert_with(|| json!({}));
+        if !entry.is_object() {
+            *entry = json!({});
+        }
+        entry.as_object_mut().expect("object").insert(tool.to_string(), json!(on));
+        write_private(&self.settings_path(), settings.to_string().as_bytes()).map_err(|e| Refusal::new("write_failed", e))?;
+        Ok(self.row(&connector))
+    }
+
     // -----------------------------------------------------------------------------------------
     // Credentials (Keychain only)
 
@@ -335,6 +363,15 @@ impl Service {
         let (state, reason) = self.state_of(connector);
         let tools = self.lock().tools.get(&connector.id).cloned().unwrap_or_default();
         let reads = tools.iter().filter(|t| read_only(t)).count();
+        // One tick per tool, as the service listed them.
+        let ticks: Vec<Value> = tools
+            .iter()
+            .filter_map(|t| {
+                let name = t.get("name").and_then(Value::as_str)?;
+                let description: String = t.get("description").and_then(Value::as_str).unwrap_or("").chars().take(160).collect();
+                Some(json!({"name": name, "description": description, "write": !read_only(t), "on": self.tool_enabled(&connector.id, t)}))
+            })
+            .collect();
         json!({
             "id": connector.id,
             "title": connector.title,
@@ -347,6 +384,7 @@ impl Service {
             "writes_confirmed": self.writes_confirmed(&connector.id),
             "tools_read": reads,
             "tools_write": tools.len() - reads,
+            "tools": ticks,
             // A local server the page can install, from its pinned official release (install.rs).
             "installable": self.pin(connector).is_some() && !self.installed(connector),
             "install_version": self.pin(connector).map(|p| p.version),
@@ -628,6 +666,15 @@ impl Service {
         let Some(spec) = tools.iter().find(|t| t.get("name").and_then(Value::as_str) == Some(tool)) else {
             return Err(Refusal::new("unknown_tool", format!("{} non ha lo strumento «{tool}».", connector.title)));
         };
+        if !self.tool_enabled(id, spec) {
+            return Err(Refusal::new("tool_off", format!("«{tool}» di {} è spento: la persona può accenderlo nella pagina Connettori.", connector.title)));
+        }
+        if let Some(missing) = missing_arguments(spec, arguments) {
+            return Err(Refusal::new(
+                "missing_arguments",
+                format!("«{tool}» vuole anche: {missing}. Parametri: {}", spec.get("inputSchema").cloned().unwrap_or_else(|| json!({}))),
+            ));
+        }
         if !read_only(spec) {
             if origin == Origin::Job {
                 return Err(Refusal::new("write_not_allowed", "Un lavoro di progetto può solo leggere dai servizi collegati."));
@@ -720,28 +767,138 @@ impl Service {
         }
     }
 
-    /// The tools the chat sees: every connected service's tools, named `service__tool`, the
-    /// description saying which service and whether it changes data there.
-    pub fn chat_tools(&self) -> Vec<Value> {
+    /// The connected services with at least one tool on, and those tools: (id, title, tools).
+    fn offered(&self) -> Vec<(String, String, Vec<Value>)> {
         let mut out = Vec::new();
         for connector in self.catalog.iter().filter(|c| self.connected(c)) {
             let Ok(tools) = self.tools(&connector.id) else { continue };
-            for tool in tools {
-                let Some(name) = tool.get("name").and_then(Value::as_str) else { continue };
-                let description = tool.get("description").and_then(Value::as_str).unwrap_or("");
-                let kind = if read_only(&tool) { "" } else { " Modifica dati: la prima volta serve la conferma della persona." };
-                let mut row = Map::new();
-                row.insert("name".into(), json!(format!("{}{SEPARATOR}{name}", connector.id)));
-                row.insert("description".into(), json!(format!("[{}] {description}{kind}", connector.title)));
-                row.insert("inputSchema".into(), tool.get("inputSchema").cloned().unwrap_or_else(|| json!({"type": "object"})));
-                if let Some(annotations) = tool.get("annotations") {
-                    row.insert("annotations".into(), annotations.clone());
-                }
-                out.push(Value::Object(row));
+            let on: Vec<Value> = tools.into_iter().filter(|t| self.tool_enabled(&connector.id, t)).collect();
+            if !on.is_empty() {
+                out.push((connector.id.clone(), connector.title.clone(), on));
             }
         }
         out
     }
+
+    /// The tools the chat sees. Not the services' tools (their schemas cost thousands of tokens of
+    /// prompt on every turn) but two of the host's: [`SEARCH_TOOL`], whose description names the
+    /// connected services and whose result carries the schemas of the tools that fit the request,
+    /// and [`USE_TOOL`], which runs one of them under the same policy. Open WebUI lists the tools
+    /// once per request, so a schema found during a turn is used through [`USE_TOOL`].
+    pub fn chat_tools(&self) -> Vec<Value> {
+        let offered = self.offered();
+        if offered.is_empty() {
+            return Vec::new();
+        }
+        let services: Vec<&str> = offered.iter().map(|(_, title, _)| title.as_str()).collect();
+        vec![
+            json!({
+                "name": SEARCH_TOOL,
+                "description": format!(
+                    "Servizi collegati: {}. Cerca lo strumento adatto e ne restituisce nome e parametri; poi usalo con {USE_TOOL}.",
+                    services.join(", ")
+                ),
+                "inputSchema": {"type": "object", "properties": {
+                    "cosa": {"type": "string", "description": "Cosa vuoi fare, in parole chiave inglesi, o il nome di uno strumento."},
+                    "servizio": {"type": "string", "description": "Facoltativo: uno dei servizi collegati."}
+                }, "required": ["cosa"]},
+                "annotations": {"readOnlyHint": true},
+            }),
+            json!({
+                "name": USE_TOOL,
+                "description": format!("Esegue uno strumento trovato con {SEARCH_TOOL}. Una modifica ai dati aspetta la conferma della persona."),
+                "inputSchema": {"type": "object", "properties": {
+                    "nome": {"type": "string", "description": format!("Il nome esatto dato da {SEARCH_TOOL}.")},
+                    "argomenti": {"type": "object", "description": "I parametri dello strumento."}
+                }, "required": ["nome", "argomenti"]},
+            }),
+        ]
+    }
+
+    /// [`SEARCH_TOOL`]: the schemas of the tools on that best fit `what` (at most
+    /// [`SEARCH_SCHEMAS`]), the names of the other matches; with no match, every name in scope.
+    /// A tool the person switched off is never in it.
+    pub fn search_tools(&self, what: &str, service: Option<&str>) -> Value {
+        let mut offered = self.offered();
+        let mut asked = words(what);
+        // A service named in the request or in `servizio` narrows the search to it.
+        let named = |these: &[String], id: &str, title: &str| these.iter().any(|w| w == id || words(title).contains(w));
+        let wanted: Vec<String> = service.map(words).unwrap_or_default();
+        if !wanted.is_empty() {
+            offered.retain(|(id, title, _)| named(&wanted, id, title));
+        } else if offered.iter().any(|(id, title, _)| named(&asked, id, title)) {
+            let narrowed: Vec<_> = offered.iter().filter(|(id, title, _)| named(&asked, id, title)).cloned().collect();
+            asked.retain(|w| !narrowed.iter().any(|(id, title, _)| w == id || words(title).contains(w)));
+            offered = narrowed;
+        }
+        let exact = what.trim();
+        let mut scored: Vec<(usize, &str, &str, &Value)> = Vec::new();
+        for (id, title, tools) in &offered {
+            for tool in tools {
+                let name = tool.get("name").and_then(Value::as_str).unwrap_or("");
+                let score = if exact == name || exact == format!("{id}{SEPARATOR}{name}") {
+                    usize::MAX
+                } else {
+                    let (in_name, in_text) = (words(name), words(tool.get("description").and_then(Value::as_str).unwrap_or("")));
+                    asked.iter().map(|q| if in_name.iter().any(|w| alike(q, w)) { 3 } else if in_text.iter().any(|w| alike(q, w)) { 1 } else { 0 }).sum()
+                };
+                scored.push((score, id, title, tool));
+            }
+        }
+        let full_name = |id: &str, tool: &Value| format!("{id}{SEPARATOR}{}", tool.get("name").and_then(Value::as_str).unwrap_or(""));
+        if !scored.iter().any(|(score, ..)| *score > 0) {
+            let names: Vec<String> = scored.iter().take(SEARCH_NAMES).map(|(_, id, _, tool)| full_name(id, tool)).collect();
+            return json!({"trovati": [], "disponibili": names, "nota": "Nessuno strumento corrisponde: cerca di nuovo con uno di questi nomi."});
+        }
+        scored.retain(|(score, ..)| *score > 0);
+        // Highest score first; the services' own order among equals.
+        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        let found: Vec<Value> = scored
+            .iter()
+            .take(SEARCH_SCHEMAS)
+            .map(|(_, id, title, tool)| {
+                json!({
+                    "nome": full_name(id, tool),
+                    "servizio": title,
+                    "descrizione": tool.get("description").and_then(Value::as_str).unwrap_or(""),
+                    "modifica_dati": !read_only(tool),
+                    "parametri": tool.get("inputSchema").cloned().unwrap_or_else(|| json!({"type": "object"})),
+                })
+            })
+            .collect();
+        let others: Vec<String> = scored.iter().skip(SEARCH_SCHEMAS).take(SEARCH_NAMES).map(|(_, id, _, tool)| full_name(id, tool)).collect();
+        let mut out = json!({"trovati": found});
+        if !others.is_empty() {
+            out["altri"] = json!(others);
+        }
+        out
+    }
+}
+
+/// The chat's search over the connected services' tools ([`Service::search_tools`]).
+pub const SEARCH_TOOL: &str = "cerca_strumenti";
+/// The chat's call of a tool found with [`SEARCH_TOOL`].
+pub const USE_TOOL: &str = "usa_strumento";
+/// Schemas in one search result: enough to choose, few enough to keep the turn short.
+const SEARCH_SCHEMAS: usize = 5;
+/// Names listed beside them.
+const SEARCH_NAMES: usize = 60;
+
+/// Lowercase words of a request, a name or a description (`create_pull_request`, `Jira e Confluence`).
+fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() >= 2).map(str::to_lowercase).collect()
+}
+
+/// The same word, or one the start of the other (issue, issues; comment, comments).
+fn alike(a: &str, b: &str) -> bool {
+    a == b || (a.len().min(b.len()) >= 4 && (a.starts_with(b) || b.starts_with(a)))
+}
+
+/// The required parameters a call leaves out, by the tool's schema.
+fn missing_arguments(spec: &Value, arguments: &Value) -> Option<String> {
+    let required = spec.get("inputSchema").and_then(|s| s.get("required")).and_then(Value::as_array)?;
+    let missing: Vec<&str> = required.iter().filter_map(Value::as_str).filter(|k| arguments.get(k).is_none()).collect();
+    (!missing.is_empty()).then(|| missing.join(", "))
 }
 
 /// Text a person reads to decide. An allowlist: printable ASCII, letters and digits of any script,
@@ -815,7 +972,7 @@ impl earendel_job::connector_tool::Connectors for Service {
                     .get(&c.id)
                     .into_iter()
                     .flatten()
-                    .filter(|t| read_only(t))
+                    .filter(|t| read_only(t) && self.tool_enabled(&c.id, t))
                     .map(|t| json!({"name": t.get("name"), "description": t.get("description")}))
                     .collect();
                 (c.id.clone(), c.title.clone(), tools)
@@ -831,7 +988,7 @@ impl earendel_job::connector_tool::Connectors for Service {
                 Ok(tools) => {
                     let reads: Vec<Value> = tools
                         .iter()
-                        .filter(|t| read_only(t))
+                        .filter(|t| read_only(t) && self.tool_enabled(connector, t))
                         .map(|t| json!({"name": t.get("name"), "description": t.get("description"), "parameters": t.get("inputSchema")}))
                         .collect();
                     json!({"ok": true, "connector": connector, "tools": reads})

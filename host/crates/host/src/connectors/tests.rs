@@ -105,7 +105,7 @@ const TOKEN: &str = "tok-1";
 fn tools_page(cursor: Option<&str>) -> Value {
     match cursor {
         None => json!({"tools": [
-            {"name": "get_issue", "description": "Read one issue.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}},
+            {"name": "get_issue", "description": "Read one issue.", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
              "annotations": {"readOnlyHint": true}},
             {"name": "create_issue", "description": "Create an issue.", "inputSchema": {"type": "object"}}
         ], "nextCursor": "p2"}),
@@ -264,9 +264,9 @@ fn reads_run_at_once_writes_wait_for_the_person_and_jobs_never_write() {
     assert_eq!(service.listing()["connectors"][0]["tools_read"], json!(2));
     assert_eq!(service.listing()["connectors"][0]["tools_write"], json!(1));
 
-    // The chat sees every tool, named by service.
+    // The chat sees the search and the call, never the service's tools.
     let names: Vec<String> = service.chat_tools().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect();
-    assert_eq!(names, ["tracker__get_issue", "tracker__create_issue", "tracker__list_issues"]);
+    assert_eq!(names, [SEARCH_TOOL, USE_TOOL]);
 
     // A job reads, and only reads.
     let readable = service.readable();
@@ -275,7 +275,13 @@ fn reads_run_at_once_writes_wait_for_the_person_and_jobs_never_write() {
     assert_eq!(read["ok"], json!(true), "{read}");
     assert!(read["text"].as_str().unwrap().contains("ENG-1"));
     let write = service.read("tracker", "create_issue", &json!({}));
-    assert_eq!(write["reason"], json!("write_not_allowed"));
+    assert_eq!(write["reason"], json!("tool_off"), "a write is off by default");
+
+    // A write is off until the person ticks it on the page.
+    assert_eq!(service.call("tracker", "create_issue", &json!({"title": "x"}), Origin::Chat).unwrap_err().reason, "tool_off");
+    assert_eq!(service.listing()["pending"], json!([]), "a tool that is off asks nothing");
+    service.set_tool("tracker", "create_issue", true).unwrap();
+    assert_eq!(service.read("tracker", "create_issue", &json!({}))["reason"], json!("write_not_allowed"), "ticked, still never from a job");
 
     // The chat's first write waits; the person's yes lets it through.
     let waiting = service.call("tracker", "create_issue", &json!({"title": "x"}), Origin::Chat).unwrap_err();
@@ -319,11 +325,103 @@ fn reads_run_at_once_writes_wait_for_the_person_and_jobs_never_write() {
 }
 
 #[test]
+fn the_chat_prompt_names_the_services_and_never_carries_their_tools() {
+    let scratch = Scratch::new("names");
+    let fake = mcp_service(TOKEN);
+    let (service, _) = service(&scratch.0, vec![token_connector(&format!("{}/mcp", fake.base))]);
+    service.set_token("tracker", TOKEN).unwrap();
+    let offered = Value::Array(service.chat_tools()).to_string();
+    assert!(offered.contains("Servizi collegati: Tracker."), "{offered}");
+    for tool_text in ["get_issue", "create_issue", "list_issues", "Read one issue", "List issues"] {
+        assert!(!offered.contains(tool_text), "{tool_text} in the prompt: {offered}");
+    }
+}
+
+#[test]
+fn the_search_returns_the_schema_of_the_tool_that_fits() {
+    let scratch = Scratch::new("search");
+    let fake = mcp_service(TOKEN);
+    let (service, _) = service(&scratch.0, vec![token_connector(&format!("{}/mcp", fake.base))]);
+    service.set_token("tracker", TOKEN).unwrap();
+    let found = service.search_tools("read one issue", None);
+    let first = &found["trovati"][0];
+    assert_eq!(first["nome"], json!("tracker__get_issue"), "{found}");
+    assert_eq!(first["servizio"], json!("Tracker"));
+    assert_eq!(first["modifica_dati"], json!(false));
+    assert_eq!(first["parametri"], service.tools("tracker").unwrap()[0]["inputSchema"], "the service's own schema");
+    // The exact name, with or without the service, finds that tool first.
+    assert_eq!(service.search_tools("list_issues", None)["trovati"][0]["nome"], json!("tracker__list_issues"));
+    assert_eq!(service.search_tools("tracker__list_issues", None)["trovati"][0]["nome"], json!("tracker__list_issues"));
+    // The service named in the request narrows to it; an unknown one finds nothing.
+    assert_eq!(service.search_tools("tracker issues", None)["trovati"].as_array().unwrap().len(), 2);
+    assert_eq!(service.search_tools("issues", Some("Altro"))["disponibili"], json!([]));
+    // No match: the names in scope, so the model can search again by name.
+    let none = service.search_tools("weather forecast", None);
+    assert_eq!(none["trovati"], json!([]));
+    assert_eq!(none["disponibili"], json!(["tracker__get_issue", "tracker__list_issues"]));
+    // A call that leaves out a required parameter gets the schema back, and nothing is sent.
+    let calls = fake.seen().len();
+    let missing = service.call("tracker", "get_issue", &json!({}), Origin::Chat).unwrap_err();
+    assert_eq!(missing.reason, "missing_arguments");
+    assert!(missing.detail.contains("id") && missing.detail.contains("\"required\""), "{}", missing.detail);
+    assert_eq!(fake.seen().len(), calls);
+}
+
+#[test]
+fn reads_are_on_and_writes_off_until_the_person_ticks_them() {
+    let scratch = Scratch::new("ticks");
+    let fake = mcp_service(TOKEN);
+    let (service, _) = service(&scratch.0, vec![token_connector(&format!("{}/mcp", fake.base))]);
+    service.set_token("tracker", TOKEN).unwrap();
+    let ticks = |service: &Service| -> Vec<(String, bool, bool)> {
+        service.listing()["connectors"][0]["tools"].as_array().unwrap().iter()
+            .map(|t| (t["name"].as_str().unwrap().to_string(), t["write"].as_bool().unwrap(), t["on"].as_bool().unwrap()))
+            .collect()
+    };
+    assert_eq!(ticks(&service), [("get_issue".into(), false, true), ("create_issue".into(), true, false), ("list_issues".into(), false, true)]);
+    let names = |found: &Value| found.to_string();
+    assert!(!names(&service.search_tools("create issue", None)).contains("create_issue"), "a write is not offered by default");
+
+    // The person ticks the write on and a read off; the choice is kept in connectors.json.
+    service.set_tool("tracker", "create_issue", true).unwrap();
+    service.set_tool("tracker", "get_issue", false).unwrap();
+    assert_eq!(ticks(&service), [("get_issue".into(), false, false), ("create_issue".into(), true, true), ("list_issues".into(), false, true)]);
+    let kept: Value = serde_json::from_str(&file_text(&scratch.0.join("connectors.json"))).unwrap();
+    assert_eq!(kept["tools"]["tracker"], json!({"create_issue": true, "get_issue": false}), "only what the person changed");
+    assert_eq!(service.search_tools("create issue", None)["trovati"][0]["nome"], json!("tracker__create_issue"));
+    assert_eq!(service.set_tool("tracker", "nope", true).unwrap_err().reason, "unknown_tool");
+    assert_eq!(service.set_tool("nope", "x", true).unwrap_err().reason, "unknown_connector");
+}
+
+#[test]
+fn a_tool_switched_off_is_never_offered_nor_run() {
+    let scratch = Scratch::new("tool-off");
+    let fake = mcp_service(TOKEN);
+    let (service, _) = service(&scratch.0, vec![token_connector(&format!("{}/mcp", fake.base))]);
+    service.set_token("tracker", TOKEN).unwrap();
+    service.set_tool("tracker", "get_issue", false).unwrap();
+    for query in ["read one issue", "get_issue", "tracker__get_issue", "weather", ""] {
+        let found = service.search_tools(query, None);
+        assert!(!found.to_string().contains("get_issue"), "{query}: {found}");
+    }
+    let calls = fake.seen().len();
+    assert_eq!(service.call("tracker", "get_issue", &json!({"id": "A-1"}), Origin::Chat).unwrap_err().reason, "tool_off");
+    assert_eq!(service.read("tracker", "get_issue", &json!({"id": "A-1"}))["reason"], json!("tool_off"), "nor from a job");
+    assert!(!Value::Array(service.readable()).to_string().contains("get_issue"));
+    assert!(!service.read("tracker", "", &json!({})).to_string().contains("get_issue"));
+    assert_eq!(fake.seen().len(), calls, "nothing reached the service");
+    // Every tool off: the chat gets no connector tool at all.
+    service.set_tool("tracker", "list_issues", false).unwrap();
+    assert!(service.chat_tools().is_empty());
+}
+
+#[test]
 fn a_write_is_shown_whole_with_hidden_characters_visible_or_not_offered() {
     let scratch = Scratch::new("cards");
     let fake = mcp_service(TOKEN);
     let (service, _) = service(&scratch.0, vec![token_connector(&format!("{}/mcp", fake.base))]);
     service.set_token("tracker", TOKEN).unwrap();
+    service.set_tool("tracker", "create_issue", true).unwrap();
     let long = json!({"body": "x".repeat(5000)});
     assert_eq!(service.call("tracker", "create_issue", &long, Origin::Chat).unwrap_err().reason, "too_large_to_confirm");
     assert_eq!(service.listing()["pending"], json!([]), "no card that hides part of the call");
@@ -486,14 +584,24 @@ fn the_chat_endpoint_speaks_mcp_and_applies_the_policy() {
     assert_eq!(empty["result"]["tools"], json!([]), "no tool before a service is connected");
 
     service.set_token("tracker", TOKEN).unwrap();
+    service.set_tool("tracker", "create_issue", true).unwrap();
     let listed: Value = serde_json::from_str(&post(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})).body).unwrap();
-    assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), 3);
+    let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, [SEARCH_TOOL, USE_TOOL]);
     assert!(listed["result"]["tools"][1]["description"].as_str().unwrap().contains("conferma"));
+    let search: Value = serde_json::from_str(&post(json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+        "params": {"name": SEARCH_TOOL, "arguments": {"cosa": "read issue"}}})).body).unwrap();
+    let found: Value = serde_json::from_str(search["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(found["trovati"][0]["nome"], json!("tracker__get_issue"), "{found}");
     let read: Value = serde_json::from_str(&post(json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
-        "params": {"name": "tracker__get_issue", "arguments": {"id": "B-2"}}})).body).unwrap();
+        "params": {"name": USE_TOOL, "arguments": {"nome": "tracker__get_issue", "argomenti": {"id": "B-2"}}}})).body).unwrap();
     assert!(read["result"]["content"][0]["text"].as_str().unwrap().contains("B-2"));
+    // Parameters sent as JSON text are read as the object they spell.
+    let text: Value = serde_json::from_str(&post(json!({"jsonrpc": "2.0", "id": 8, "method": "tools/call",
+        "params": {"name": USE_TOOL, "arguments": {"nome": "tracker__get_issue", "argomenti": "{\"id\": \"B-3\"}"}}})).body).unwrap();
+    assert!(text["result"]["content"][0]["text"].as_str().unwrap().contains("B-3"), "{text}");
     let write: Value = serde_json::from_str(&post(json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
-        "params": {"name": "tracker__create_issue", "arguments": {}}})).body).unwrap();
+        "params": {"name": USE_TOOL, "arguments": {"nome": "tracker__create_issue", "argomenti": {}}}})).body).unwrap();
     assert_eq!(write["result"]["isError"], json!(true));
     assert!(write["result"]["content"][0]["text"].as_str().unwrap().contains("Connettori"));
     let unknown: Value = serde_json::from_str(&post(json!({"jsonrpc": "2.0", "id": 6, "method": "resources/list"})).body).unwrap();
@@ -502,6 +610,7 @@ fn the_chat_endpoint_speaks_mcp_and_applies_the_policy() {
     assert_eq!(routes::mcp(&service, "POST", b"{", None).code, 400);
     // Each call is a line of that chat's status stack: service, action, result.
     assert_eq!(service.activity("chat-1"), vec![
+        json!({"service": "Tracker", "action": "get_issue", "state": "ok"}),
         json!({"service": "Tracker", "action": "get_issue", "state": "ok"}),
         json!({"service": "Tracker", "action": "create_issue", "state": "pending"}),
     ]);
@@ -528,6 +637,8 @@ fn the_app_routes_switch_store_and_answer() {
     assert!(store.get("github").is_some());
     assert!(!token.body.contains("ghp_x"), "the token never comes back");
     assert_eq!(routes::app(&service, "POST", "/earendel/connectors/pending/zz", br#"{"allow": true}"#).code, 404);
+    assert_eq!(routes::app(&service, "POST", "/earendel/connectors/linear/tools/get_issue", b"{}").code, 400);
+    assert_eq!(routes::app(&service, "POST", "/earendel/connectors/nope/tools/x", br#"{"on": true}"#).code, 404);
     assert_eq!(routes::app(&service, "DELETE", "/earendel/connectors", b"").code, 404);
 }
 
