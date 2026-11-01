@@ -239,10 +239,18 @@ enum SettingsCheck {
         settings.onTestNotification = nil
         arc.testNotice.performClick(nil)
         expect(arc.testRow.detailLabel.stringValue.contains("finestra di Earendel"), "no hook: \(arc.testRow.detailLabel.stringValue)")
-        settings.onTestNotification = { done in done(false) }
+        var opened = 0
+        arc.openNotificationSettings = { opened += 1 }
+        settings.onTestNotification = { done in done(.denied) }
         arc.testNotice.performClick(nil)
-        expect(arc.testRow.detailLabel.stringValue.contains("Impostazioni di Sistema"), "refused: \(arc.testRow.detailLabel.stringValue)")
-        settings.onTestNotification = { done in done(true) }
+        expect(arc.testRow.detailLabel.stringValue.contains("Impostazioni di Sistema") && opened == 1, "refused: \(arc.testRow.detailLabel.stringValue)")
+        settings.onTestNotification = { done in done(.silent) }
+        arc.testNotice.performClick(nil)
+        expect(arc.testRow.detailLabel.stringValue.contains("Nessuno") && opened == 2, "silent style")
+        settings.onTestNotification = { done in done(.notDelivered) }
+        arc.testNotice.performClick(nil)
+        expect(arc.testRow.detailLabel.stringValue.contains("non l’ha mostrata") && opened == 2, "not delivered")
+        settings.onTestNotification = { done in done(.shown) }
         arc.testNotice.performClick(nil)
         expect(arc.testRow.detailLabel.stringValue.hasPrefix("Inviata"), "sent")
 

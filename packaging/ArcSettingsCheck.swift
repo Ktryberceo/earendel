@@ -35,6 +35,9 @@ enum ArcSettingsCheck {
         let asking = sessionsAsking(before: ["a": "working", "b": "needs_input"], now: ["a": "needs_input", "b": "needs_input", "c": "done"])
         expect(asking.map(\.chat) == ["a"] && asking.first?.kind == .needsAnswer, "only the chat that started waiting: \(asking)")
         expect(newApprovals(before: nil, now: ["p1"]).isEmpty && newApprovals(before: ["p1"], now: ["p1", "p2"]) == ["p2"], "new approvals")
+        expect(testNoticeBlocker(status: 1, alertStyle: 2, alerts: 2) == .denied && testNoticeBlocker(status: 2, alertStyle: 0, alerts: 2) == .silent
+               && testNoticeBlocker(status: 2, alertStyle: 2, alerts: 1) == .silent && testNoticeBlocker(status: 2, alertStyle: 2, alerts: 2) == nil
+               && testNoticeBlocker(status: 0, alertStyle: 0, alerts: 0) == nil, "the permission read from macOS")
         expect(askingNotice(.needsAnswer, title: "Sito").body.contains("«Sito»") && !testNotice.title.isEmpty, "notice texts")
 
         // 2. Shortcuts: the menu gets the defaults, then the person's choice; none clears it.

@@ -262,3 +262,39 @@ func commandAnswer(_ button: Int) -> CommandAnswer {
     default: return .deny
     }
 }
+
+// MARK: - Prova notifica
+
+/// What «Prova notifica» found: macOS's permission for Earendel, how alerts show, and whether the
+/// test reached the Notification Centre.
+enum TestNoticeResult: Equatable {
+    case shown
+    /// The person said no (now or before): only System Settings can change it.
+    case denied
+    /// Allowed, but macOS shows nothing on screen (alert style «Nessuno» or alerts off).
+    case silent
+    /// Allowed, added, but not in the Notification Centre a moment later (Focus, or macOS dropped it).
+    case notDelivered
+    case failed(String)
+
+    var text: String {
+        switch self {
+        case .shown: return "Inviata: la vedi in alto a destra e nel Centro Notifiche."
+        case .denied: return "macOS non permette le notifiche a Earendel. Accendile in Impostazioni di Sistema › Notifiche › Earendel."
+        case .silent: return "Permesse, ma con lo stile «Nessuno»: in Impostazioni di Sistema › Notifiche › Earendel scegli «Avvisi» o «Banner»."
+        case .notDelivered: return "macOS non l’ha mostrata: controlla Full immersion (Non disturbare) e Impostazioni di Sistema › Notifiche › Earendel."
+        case .failed(let why): return "Non inviata: \(why)"
+        }
+    }
+
+    var problem: Bool { self != .shown }
+}
+
+/// The verdict from macOS's settings: `status` and `alertStyle` are UNAuthorizationStatus and
+/// UNAlertStyle raw values (0 not determined, 1 denied, 2 authorized, 3 provisional; style 0 none).
+/// Nil while the test may still be sent.
+func testNoticeBlocker(status: Int, alertStyle: Int, alerts: Int) -> TestNoticeResult? {
+    if status == 1 { return .denied }
+    if status == 2 && (alertStyle == 0 || alerts == 1) { return .silent }
+    return nil
+}

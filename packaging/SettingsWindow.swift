@@ -926,7 +926,7 @@ private final class SettingsNavDocument: NSView {
 
 /// The hooks of the added pages, set by the work window like the others.
 extension SettingsWindowController {
-    var onTestNotification: ((@escaping (Bool) -> Void) -> Void)? {
+    var onTestNotification: ((@escaping (TestNoticeResult) -> Void) -> Void)? {
         get { arc.onTestNotification }
         set { arc.onTestNotification = newValue }
     }

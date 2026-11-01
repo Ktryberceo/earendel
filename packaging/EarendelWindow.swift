@@ -1447,10 +1447,35 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// «Prova notifica»: asks for permission if needed, then one notification; false if refused.
-    func postTest(_ done: @escaping (Bool) -> Void) {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
-            if granted { self.post(testNotice, id: "arc-test-\(UUID().uuidString)", chat: nil) }
-            DispatchQueue.main.async { done(granted) }
+    /// «Prova notifica»: asks macOS for the permission when it was never asked, reads how alerts
+    /// show, sends one and checks it reached the Notification Centre (final26: «Inviata» with
+    /// nothing on screen).
+    func postTest(_ done: @escaping (TestNoticeResult) -> Void) {
+        let center = UNUserNotificationCenter.current()
+        let finish = { (result: TestNoticeResult) in DispatchQueue.main.async { done(result) } }
+        center.requestAuthorization(options: [.alert, .sound]) { _, error in
+            center.getNotificationSettings { settings in
+                if let blocker = testNoticeBlocker(status: settings.authorizationStatus.rawValue, alertStyle: settings.alertStyle.rawValue,
+                                                   alerts: settings.alertSetting.rawValue) {
+                    return finish(blocker)
+                }
+                if settings.authorizationStatus == .notDetermined {
+                    return finish(.failed(error?.localizedDescription ?? "macOS non ha ancora risposto alla richiesta di permesso."))
+                }
+                let id = "arc-test-\(UUID().uuidString)"
+                let content = UNMutableNotificationContent()
+                content.title = testNotice.title
+                content.body = testNotice.body
+                content.sound = .default
+                center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { error in
+                    if let error { return finish(.failed(error.localizedDescription)) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        center.getDeliveredNotifications { delivered in
+                            finish(delivered.contains { $0.request.identifier == id } ? .shown : .notDelivered)
+                        }
+                    }
+                }
+            }
         }
     }
 

@@ -78,7 +78,11 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
 
     /// Hooks the work window sets; without one the control does nothing.
     var onNoticesChanged: (() -> Void)?
-    var onTestNotification: ((@escaping (Bool) -> Void) -> Void)?
+    var onTestNotification: ((@escaping (TestNoticeResult) -> Void) -> Void)?
+    /// Opens System Settings › Notifications on Earendel; the check replaces it.
+    var openNotificationSettings: () -> Void = {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.formray.earendel") { NSWorkspace.shared.open(url) }
+    }
     var onShortcutsChanged: (() -> Void)?
     var onVoiceChanged: (() -> Void)?
     var onImportRepository: ((URL) -> Void)?
@@ -368,9 +372,12 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
 
     @objc func testPressed(_ sender: Any?) {
         guard let onTestNotification else { return testRow.say("La prova parte quando la finestra di Earendel è aperta.", problem: true) }
-        onTestNotification { [weak self] granted in
-            self?.testRow.say(granted ? "Inviata. Se non la vedi, controlla Non disturbare." : "macOS non permette le notifiche a Earendel: accendile in Impostazioni di Sistema › Notifiche.",
-                              problem: !granted)
+        testRow.say("Controllo il permesso di macOS…")
+        onTestNotification { [weak self] result in
+            guard let self else { return }
+            self.testRow.say(result.text, problem: result.problem)
+            // Only System Settings can change a no or a silent style: it opens on Earendel.
+            if result == .denied || result == .silent { self.openNotificationSettings() }
         }
     }
 
