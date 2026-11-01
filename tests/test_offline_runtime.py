@@ -34,7 +34,9 @@ class Window(unittest.TestCase):
     def test_the_heavy_panel_under_the_embedded_engine_offers_no_ollama_download(self):
         self.assertIn('snapshot["engine"] as? String == "embedded"', WINDOW)
         self.assertIn('"Prepara"', WINDOW)
-        self.assertIn('Non ancora su questo Mac', WINDOW)
+        self.assertIn('heavyStateText(state, embedded: embedded)', WINDOW)
+        # The words are shared with Impostazioni › Modelli.
+        self.assertIn('embedded ? "Non ancora su questo Mac" : "Da scaricare"', (ROOT / 'packaging/SettingsSections.swift').read_text())
 
     def test_the_backup_runs_earendel_setup_without_docker_or_gpg(self):
         body = function('runBackup')

@@ -35,12 +35,14 @@ class SettingTests(unittest.TestCase):
         self.file.write_text(json.dumps({'engine': 'plan'}))
         self.assertEqual(developer_settings.engine(), 'plan')
 
-    def test_menu_offers_the_previous_engine_without_experimental_wording(self):
-        swift = (Path(__file__).resolve().parents[1] / 'packaging/EarendelWindow.swift').read_text()
-        self.assertIn('Usa il motore di sviluppo precedente', swift)
-        self.assertNotIn('Sviluppo sperimentale', swift)
-        self.assertIn('return engine == "plan" ? "plan" : "tools"', swift)
-        self.assertIn('engineItem.state = developerEngine() == "plan" ? .on : .off', swift)
+    def test_impostazioni_avanzate_offers_the_previous_engine_by_what_it_does(self):
+        packaging = Path(__file__).resolve().parents[1] / 'packaging'
+        sections = (packaging / 'SettingsSections.swift').read_text()
+        settings = (packaging / 'SettingsWindow.swift').read_text()
+        self.assertIn('"Sviluppo con un piano per giro"', settings)
+        self.assertNotIn('Sviluppo sperimentale', settings)
+        self.assertIn('return value["engine"] as? String == "plan"', sections)
+        self.assertIn('value["engine"] = on ? "plan" : "tools"', sections)
 
 
 class JobClassTests(unittest.TestCase):

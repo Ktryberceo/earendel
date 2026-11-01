@@ -28,7 +28,7 @@ class CloudSwift(unittest.TestCase):
         script = (ROOT / 'scripts/build-mac-app.sh').read_text()
         sources = re.findall(r'^\s+(packaging/\w+\.swift) \\$', script, re.M)
         self.assertIn('packaging/CloudModels.swift', sources)
-        self.assertIn('packaging/CloudSettingsWindow.swift', sources)
+        self.assertIn('packaging/CloudSettingsView.swift', sources)
         self.assertNotIn('packaging/CloudCheck.swift', sources, 'the check has its own @main')
 
 

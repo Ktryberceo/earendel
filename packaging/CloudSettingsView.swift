@@ -1,12 +1,10 @@
 import Cocoa
 
-/// Impostazioni → Modelli cloud (design docs/design/cloud-models.md §5). Everything is off until
-/// the person turns it on here. Keys go from this window to the host once, then into the Keychain
-/// through the model engine; the field is emptied at once and a key is never shown again. The
-/// window reads and writes only `/earendel/cloud…` on the host.
-final class CloudSettingsWindow: NSWindowController, NSWindowDelegate {
-    private static var shown: CloudSettingsWindow?
-
+/// Impostazioni › Modelli › Nel cloud (design docs/design/cloud-models.md §5). Everything is off
+/// until the person turns it on here. Keys go from this view to the host once, then into the
+/// Keychain through the model engine; the field is emptied at once and a key is never shown again.
+/// The view reads and writes only `/earendel/cloud…` on the host; SettingsWindow.swift hosts it.
+final class CloudSettingsView: NSView {
     private let client: WorkspaceClient
     private var state: CloudState?
 
@@ -37,34 +35,13 @@ final class CloudSettingsWindow: NSWindowController, NSWindowDelegate {
         }
     }
 
-    static func show(client: WorkspaceClient) {
-        if let open = shown {
-            open.window?.makeKeyAndOrderFront(nil)
-            open.reload()
-            return
-        }
-        let controller = CloudSettingsWindow(client: client)
-        shown = controller
-        controller.window?.center()
-        controller.window?.makeKeyAndOrderFront(nil)
-        controller.reload()
-    }
-
     init(client: WorkspaceClient) {
         self.client = client
-        let window = WindowChrome.window(NSRect(x: 0, y: 0, width: 560, height: 640), style: [.titled, .closable, .miniaturizable])
-        window.title = "Modelli cloud"
-        window.isReleasedWhenClosed = false
-        super.init(window: window)
-        window.delegate = self
+        super.init(frame: .zero)
         build()
     }
 
     required init?(coder: NSCoder) { nil }
-
-    func windowWillClose(_ notification: Notification) {
-        CloudSettingsWindow.shown = nil
-    }
 
     // MARK: - Layout
 
@@ -98,7 +75,7 @@ final class CloudSettingsWindow: NSWindowController, NSWindowDelegate {
     }
 
     private func build() {
-        guard let content = window?.contentView else { return }
+        let content = self
         let intro = note("Spenti finché non li accendi. Quando una chat usa un modello cloud, i suoi messaggi escono dal Mac e vanno al fornitore scelto, che li tratta secondo le sue regole. I progetti e i loro file restano sempre sul Mac. Se il cloud non risponde, o il budget di oggi è finito, risponde Arc sul Mac e te lo dice.")
         master.target = self
         master.action = #selector(toggleMaster(_:))
@@ -181,8 +158,7 @@ final class CloudSettingsWindow: NSWindowController, NSWindowDelegate {
         scroll.documentView = document
         content.addSubview(scroll)
         NSLayoutConstraint.activate([
-            // Below the hidden title bar, so nothing sits under the traffic lights.
-            scroll.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
+            scroll.topAnchor.constraint(equalTo: content.topAnchor),
             scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),

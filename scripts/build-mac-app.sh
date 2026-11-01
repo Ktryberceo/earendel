@@ -76,7 +76,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/ChatPolicy.swift \
   packaging/ArcActivity.swift \
   packaging/ConnectedApps.swift \
-  packaging/ConnectedAppsWindow.swift \
+  packaging/ConnectedAppsView.swift \
   packaging/WindowChrome.swift \
   packaging/Palette.swift \
   packaging/SetupModel.swift \
@@ -87,7 +87,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/DeveloperWindow.swift \
   packaging/Workspace.swift \
   packaging/CloudModels.swift \
-  packaging/CloudSettingsWindow.swift \
+  packaging/CloudSettingsView.swift \
   packaging/Downloads.swift \
   packaging/SidebarControls.swift \
   packaging/CapabilitiesPage.swift \
@@ -95,6 +95,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/WorkspaceLocal.swift \
   packaging/ConnectorsPage.swift \
   packaging/WorkspaceViews.swift \
+  packaging/SettingsSections.swift \
   packaging/SettingsWindow.swift \
   packaging/MemoryPage.swift \
   packaging/TerminalPage.swift \

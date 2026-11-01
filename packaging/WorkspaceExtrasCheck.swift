@@ -131,7 +131,7 @@ enum WorkspaceExtrasCheck {
         expect(avatarDataURL(circle)?.hasPrefix("data:image/png;base64,") == true, "a data URL for the chat page")
 
         // Impostazioni, driven through its controls; no grey title bar.
-        let settings = SettingsWindowController(prefs: prefs)
+        let settings = SettingsWindowController(prefs: prefs, defaults: defaults)
         let window = settings.window!
         expect(window.titlebarAppearsTransparent && window.styleMask.contains(.fullSizeContentView), "no grey title bar")
         expect(window.title == "Impostazioni", "title")
@@ -152,11 +152,6 @@ enum WorkspaceExtrasCheck {
         settings.remove(nil)
         expect(prefs.person == .initials && !settings.removeImage.isEnabled, "Rimuovi l’immagine")
         NotificationCenter.default.removeObserver(observer)
-        expect(settings.connectedApps.superview?.isHidden == true, "no App collegate row until the work window offers it")
-        var appsOpened = 0
-        settings.onConnectedApps = { appsOpened += 1 }
-        settings.connectedApps.performClick(nil)
-        expect(settings.connectedApps.superview?.isHidden == false && appsOpened == 1, "App collegate… opens the clients' window")
         for title in [settings.chooseImage.title, settings.removeImage.title] + PersonAvatar.allCases.map(\.title) + ArcAvatar.allCases.map(\.title) {
             expect(title.range(of: #"[A-Za-z]+ (image|avatar|name|choose|remove)"#, options: [.regularExpression, .caseInsensitive]) == nil, "Italian: \(title)")
         }

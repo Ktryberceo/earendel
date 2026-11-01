@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### One Impostazioni window
+- Impostazioni (⌘, or the sidebar) is one window with seven sections: Generale (chat language,
+  notifications, keep the Mac awake, avatars), Modelli (Light, Medium and Heavy with their state, Heavy's
+  download, and the cloud models), Progetti, Connessioni (Connettori and App collegate), Memoria e copia,
+  Diagnostica (Verifica Earendel, runtime diagnostics) and Avanzate.
+- The Earendel menu keeps its entries; each opens its section. The separate Modelli cloud and App
+  collegate windows are gone: their pages are sections now.
+- "Usa il motore di sviluppo precedente" is "Sviluppo con un piano per giro" in Avanzate: the Rust host
+  still runs that engine when developer-settings.json says "plan". Saving it keeps the file's other keys.
+
 ### Light and Heavy stay loaded together without swapping
 - One memory budget for every model loaded at the same time: 60 % of the Mac's memory, at least 16 GB
   left for macOS, Docker and the apps. Heavy gets the slots that fit after Light (two on 64 GB, each

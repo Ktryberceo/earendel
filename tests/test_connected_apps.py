@@ -32,15 +32,16 @@ class ConnectedAppsTests(unittest.TestCase):
         self.assertNotIn('packaging/ConnectedAppsCheck.swift', build)  # its own @main
         swift = (PACKAGING / 'EarendelWindow.swift').read_text()
         for needle in ('/earendel/clients', '/earendel/clients/approve', '/earendel/clients/revoke',
-                       'clientApprovals.start(token:', 'pendingClients(', 'clientPrompt(',
-                       'ConnectedAppsWindow.show(token:'):
+                       'clientApprovals.start(token:', 'pendingClients(', 'clientPrompt('):
             self.assertIn(needle, swift)
+        # App collegate is a tab of Impostazioni › Connessioni.
+        self.assertIn('let connectedApps = ConnectedAppsView(token: "")', (PACKAGING / 'SettingsWindow.swift').read_text())
 
     def test_app_collegate_lists_revokes_and_answers_requests(self):
         build = (ROOT / 'scripts/build-mac-app.sh').read_text()
-        self.assertIn('packaging/ConnectedAppsWindow.swift', build)
-        window = (PACKAGING / 'ConnectedAppsWindow.swift').read_text()
-        for needle in ('class ConnectedAppsView', 'class ConnectedAppsWindow', 'connectedClients(', 'clientRow(',
+        self.assertIn('packaging/ConnectedAppsView.swift', build)
+        window = (PACKAGING / 'ConnectedAppsView.swift').read_text()
+        for needle in ('class ConnectedAppsView', 'connectedClients(', 'clientRow(',
                        'revokePrompt(', '"/earendel/clients"', '"/earendel/clients/revoke"', '"/earendel/clients/approve"',
                        '"Revoca"', '"Consenti"', '"Non consentire"'):
             self.assertIn(needle, window)
