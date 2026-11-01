@@ -8,6 +8,7 @@ cambiato, risultato misurato, prossimo passo.
 - Domande fisse scritte dall'app; il modello saluta con una riga solo se Light è già caricato, altrimenti resta la riga fissa.
 - Salva scrive impostazioni e memoria (voci confermate); Rifai da Impostazioni › Generale modifica le stesse voci. Salta non salva niente.
 - Verificato: OnboardingCheck.swift (primo/secondo avvio, Salta, memoria, Rifai, voce, chiavi di Aspetto) e 132 test correlati verdi; l'app compila. Non provato dal vivo (nessun avvio, nessuna inferenza).
+- Aggiunte di Giuseppe: dopo il tema la disposizione della finestra (Semplice, Sviluppo, Concentrato, disegnate; anche in Aspetto › Finestra) e «Collega le tue app» (solo dopo un sì legge i nomi delle app e di git/gh/docker; griglia dei soli connettori del host; un clic apre la pagina Connettori). 134 test correlati verdi.
 - Prossimo: prova dal vivo su installazione nuova (elenco in docs/onboarding.md).
 
 ## 2026-11-01 — Una scheda per file cambiato nella chat (Claude, sessione laterale, ai/diff-cards)
