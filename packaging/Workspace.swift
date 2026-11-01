@@ -30,7 +30,7 @@ struct WorkspacePrefs {
         get { Appearance(rawValue: defaults.string(forKey: Self.appearanceKey) ?? "") ?? .dark }
         nonmutating set { defaults.set(newValue.rawValue, forKey: Self.appearanceKey) }
     }
-    /// The right column is closed until the person opens it, and exists only in Advanced.
+    /// The project panel (files and terminal) is closed until the person opens it, in either view.
     var rightColumnOpen: Bool {
         get { defaults.bool(forKey: Self.rightColumnKey) }
         nonmutating set { defaults.set(newValue, forKey: Self.rightColumnKey) }
@@ -65,27 +65,247 @@ struct SessionRow: Equatable {
     }
 }
 
-/// Sidebar sections, in order: pinned chats, then the others by recency.
-func sessionSections(_ rows: [SessionRow], now: Date, calendar: Calendar = .current, filter: String = "") -> [(title: String, rows: [SessionRow])] {
+/// How the sidebar groups, orders and filters the sessions (the menu beside the search field).
+/// Saved in UserDefaults, except which sections are collapsed, which lasts while the app runs.
+enum SessionGrouping: String, CaseIterable {
+    case date, project
+    var title: String { self == .date ? "Per data" : "Per progetto" }
+}
+
+enum SessionOrder: String, CaseIterable {
+    case recent, title
+    var title: String { self == .recent ? "Ultima attività" : "Titolo (A–Z)" }
+}
+
+/// The host's states (`dotStyle`), grouped the way a person looks for them.
+enum SessionStateFilter: String, CaseIterable {
+    case all, working, unread, attention, quiet
+    var title: String {
+        switch self {
+        case .all: return "Tutte"
+        case .working: return "In corso"
+        case .unread: return "Da leggere"
+        case .attention: return "Da guardare"
+        case .quiet: return "Concluse"
+        }
+    }
+
+    func admits(_ state: String) -> Bool {
+        switch self {
+        case .all: return true
+        case .working: return state == "working"
+        case .unread: return state == "unread"
+        case .attention: return state == "needs_input" || state == "failed"
+        case .quiet: return state == "done" || state == "idle"
+        }
+    }
+}
+
+struct SessionFilter: Equatable {
+    static let groupingKey = "EarendelSessionGrouping"
+    static let orderKey = "EarendelSessionOrder"
+    static let stateKey = "EarendelSessionState"
+    static let archivedKey = "EarendelSessionArchived"
+
+    var grouping = SessionGrouping.date
+    var order = SessionOrder.recent
+    var state = SessionStateFilter.all
+    var showArchived = false
+    var collapsed: Set<String> = []
+
+    static func load(_ defaults: UserDefaults = .standard) -> SessionFilter {
+        var filter = SessionFilter()
+        filter.grouping = SessionGrouping(rawValue: defaults.string(forKey: groupingKey) ?? "") ?? .date
+        filter.order = SessionOrder(rawValue: defaults.string(forKey: orderKey) ?? "") ?? .recent
+        filter.state = SessionStateFilter(rawValue: defaults.string(forKey: stateKey) ?? "") ?? .all
+        filter.showArchived = defaults.bool(forKey: archivedKey)
+        return filter
+    }
+
+    func save(_ defaults: UserDefaults = .standard) {
+        defaults.set(grouping.rawValue, forKey: Self.groupingKey)
+        defaults.set(order.rawValue, forKey: Self.orderKey)
+        defaults.set(state.rawValue, forKey: Self.stateKey)
+        defaults.set(showArchived, forKey: Self.archivedKey)
+    }
+
+    /// Anything besides the defaults narrows or reorders the list: the menu's button says so.
+    var isCustom: Bool { grouping != .date || order != .recent || state != .all || showArchived }
+}
+
+/// Sidebar sections, in order: pinned chats, then the others by recency (or by project), then,
+/// when asked, the archived ones. The pinned section is always there, for its hint.
+func sessionSections(_ rows: [SessionRow], now: Date, calendar: Calendar = .current, filter: String = "",
+                     options: SessionFilter = SessionFilter(), archived: [SessionRow] = []) -> [(title: String, rows: [SessionRow])] {
     let needle = filter.trimmingCharacters(in: .whitespaces).lowercased()
-    let shown = rows
-        .filter { needle.isEmpty || $0.title.lowercased().contains(needle) || ($0.project ?? "").lowercased().contains(needle) }
-        .sorted { $0.updatedAt > $1.updatedAt }
-    var sections: [(title: String, rows: [SessionRow])] = [("FISSATE", shown.filter { $0.pinned })]
-    let today = calendar.startOfDay(for: now)
-    let bands: [(String, Date)] = [
-        ("OGGI", today),
-        ("IERI", calendar.date(byAdding: .day, value: -1, to: today) ?? today),
-        ("ULTIMI 7 GIORNI", calendar.date(byAdding: .day, value: -7, to: today) ?? today),
-        ("PRECEDENTI", .distantPast),
-    ]
+    let matches = { (row: SessionRow) in
+        needle.isEmpty || row.title.lowercased().contains(needle) || (row.project ?? "").lowercased().contains(needle)
+    }
+    let ordered = { (rows: [SessionRow]) -> [SessionRow] in
+        switch options.order {
+        case .recent: return rows.sorted { $0.updatedAt > $1.updatedAt }
+        case .title: return rows.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        }
+    }
+    let shown = rows.filter { matches($0) && options.state.admits($0.state) }.sorted { $0.updatedAt > $1.updatedAt }
+    var sections: [(title: String, rows: [SessionRow])] = [("FISSATE", ordered(shown.filter { $0.pinned }))]
     var rest = shown.filter { !$0.pinned }
-    for (title, start) in bands {
-        let inBand = rest.filter { Date(timeIntervalSince1970: $0.updatedAt) >= start }
-        rest.removeAll { Date(timeIntervalSince1970: $0.updatedAt) >= start }
-        if !inBand.isEmpty { sections.append((title, inBand)) }
+    switch options.grouping {
+    case .date:
+        let today = calendar.startOfDay(for: now)
+        let bands: [(String, Date)] = [
+            ("OGGI", today),
+            ("IERI", calendar.date(byAdding: .day, value: -1, to: today) ?? today),
+            ("ULTIMI 7 GIORNI", calendar.date(byAdding: .day, value: -7, to: today) ?? today),
+            ("PRECEDENTI", .distantPast),
+        ]
+        for (title, start) in bands {
+            let inBand = rest.filter { Date(timeIntervalSince1970: $0.updatedAt) >= start }
+            rest.removeAll { Date(timeIntervalSince1970: $0.updatedAt) >= start }
+            if !inBand.isEmpty { sections.append((title, ordered(inBand))) }
+        }
+    case .project:
+        // Projects by their latest activity (rest is newest first), sessions without one last.
+        var names: [String] = []
+        for row in rest { if let name = row.project, !name.isEmpty, !names.contains(name) { names.append(name) } }
+        for name in names { sections.append((name.uppercased(), ordered(rest.filter { $0.project == name }))) }
+        let loose = rest.filter { ($0.project ?? "").isEmpty }
+        if !loose.isEmpty { sections.append(("SENZA PROGETTO", ordered(loose))) }
+    }
+    if options.showArchived {
+        sections.append(("ARCHIVIATE", ordered(archived.filter(matches))))
     }
     return sections
+}
+
+/// The sessions still marked unread, for "Segna tutte come lette".
+func unreadSessions(_ rows: [SessionRow]) -> [String] {
+    rows.filter { $0.state == "unread" }.map(\.chatID)
+}
+
+// MARK: - Session tabs
+
+/// The sessions open as tabs above the chat, left to right; one shows. A tab without a chat is a
+/// new session not yet sent. The page's address decides what shows (`follow`), so a tab, a sidebar
+/// row, a notification and Open WebUI's own links all end in the same place.
+struct SessionTabs: Equatable {
+    /// More than this and the leftmost tab not shown closes: the sidebar keeps the full list.
+    static let limit = 10
+    private(set) var chats: [String?] = [nil]
+    private(set) var active = 0
+
+    var activeChat: String? { chats[active] }
+
+    /// The page now shows `chat` (nil: a new session). The tab that has it comes forward; the shown
+    /// tab takes it when that tab is a new session; otherwise it opens in a tab after the shown one.
+    mutating func follow(_ chat: String?) {
+        if chats[active] == chat { return }
+        if let index = chats.firstIndex(of: chat) {
+            active = index
+            return
+        }
+        if chats[active] == nil, chat != nil {
+            chats[active] = chat
+            return
+        }
+        chats.insert(chat, at: active + 1)
+        active += 1
+        while chats.count > Self.limit, let oldest = chats.indices.first(where: { $0 != active }) {
+            chats.remove(at: oldest)
+            if oldest < active { active -= 1 }
+        }
+    }
+
+    /// "+": a new session's tab, the existing one if there is one.
+    mutating func openNew() { follow(nil) }
+
+    mutating func select(_ index: Int) {
+        guard chats.indices.contains(index) else { return }
+        active = index
+    }
+
+    /// The next (`step` 1) or previous (-1) tab, wrapping around.
+    mutating func cycle(_ step: Int) {
+        active = ((active + step) % chats.count + chats.count) % chats.count
+    }
+
+    /// Closes a tab. True when the shown tab changed, so the page must go to `activeChat`. Closing
+    /// the last tab leaves a new session's tab.
+    @discardableResult
+    mutating func close(_ index: Int) -> Bool {
+        guard chats.indices.contains(index) else { return false }
+        chats.remove(at: index)
+        if chats.isEmpty {
+            chats = [nil]
+            active = 0
+            return true
+        }
+        if index < active {
+            active -= 1
+            return false
+        }
+        if index == active {
+            active = min(index, chats.count - 1)
+            return true
+        }
+        return false
+    }
+}
+
+// MARK: - Column widths
+
+/// The widths of the sessions column and of the project panel, as the person dragged them, saved
+/// across launches. `fit` gives the widths that leave the chat at least `chatMin`: the panel gives
+/// way first, then the sidebar, neither below its minimum.
+struct PaneWidths {
+    static let sidebarKey = "EarendelSidebarWidth"
+    static let panelKey = "EarendelPanelWidth"
+    static let sidebarRange: ClosedRange<Double> = 200...420
+    static let panelRange: ClosedRange<Double> = 260...760
+    static let sidebarDefault: Double = 260
+    static let panelDefault: Double = 340
+    static let chatMin: Double = 380
+
+    var defaults: UserDefaults = .standard
+
+    var sidebar: Double {
+        get { Self.clamp(defaults.object(forKey: Self.sidebarKey) as? Double ?? Self.sidebarDefault, Self.sidebarRange) }
+        nonmutating set { defaults.set(Self.clamp(newValue, Self.sidebarRange), forKey: Self.sidebarKey) }
+    }
+    var panel: Double {
+        get { Self.clamp(defaults.object(forKey: Self.panelKey) as? Double ?? Self.panelDefault, Self.panelRange) }
+        nonmutating set { defaults.set(Self.clamp(newValue, Self.panelRange), forKey: Self.panelKey) }
+    }
+
+    static func clamp(_ value: Double, _ range: ClosedRange<Double>) -> Double {
+        value.isFinite ? min(max(value, range.lowerBound), range.upperBound) : range.lowerBound
+    }
+
+    /// The shown widths in a window `window` wide; nil for a column that is closed (width 0).
+    static func fit(sidebar: Double?, panel: Double?, window: Double) -> (sidebar: Double, panel: Double) {
+        var s = sidebar.map { clamp($0, sidebarRange) } ?? 0
+        var p = panel.map { clamp($0, panelRange) } ?? 0
+        var over = s + p + chatMin - window
+        if over > 0, panel != nil {
+            let give = min(over, p - panelRange.lowerBound)
+            p -= give
+            over -= give
+        }
+        if over > 0, sidebar != nil {
+            s -= min(over, s - sidebarRange.lowerBound)
+        }
+        return (s, p)
+    }
+
+    /// A drag of the sidebar's edge to `proposed`: within its range and leaving the chat its minimum.
+    static func dragSidebar(to proposed: Double, panel: Double, window: Double) -> Double {
+        clamp(min(proposed, window - panel - chatMin), sidebarRange)
+    }
+
+    /// A drag of the panel's edge to `proposed`, the same way.
+    static func dragPanel(to proposed: Double, sidebar: Double, window: Double) -> Double {
+        clamp(min(proposed, window - sidebar - chatMin), panelRange)
+    }
 }
 
 /// "ora", "5 min", "3 h", "2 g", then the date.

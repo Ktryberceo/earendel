@@ -11,6 +11,16 @@ cambiato, risultato misurato, prossimo passo.
 - Test mirati verdi (Rust host, filtro chat, Node). Nessuna inferenza.
 - Prossimo, al via: misurare dal vivo i quattro livelli su Light e Heavy (token di ragionamento, primo token, risposta giusta).
 
+## 2026-11-01 — Finestra di lavoro: tab, colonne ridimensionabili, file e terminale (Claude, sessione laterale, ai/ui-layout)
+
+- Tab delle sessioni nella barra del titolo (+, chiudi, ⌘W, ⌃⇥); la tab segue l'indirizzo della chat.
+- Sidebar, chat e pannello si allargano trascinando i bordi; larghezze salvate, minimi 200/380/260.
+- Pannello progetto (⌥⌘B, ora anche in Semplice): albero dei file della sessione in sola lettura; sotto, «Comandi di Arc» della sessione e shell vere nella cartella del progetto (con +), con Stop.
+- «Terminale» della sidebar diventa «Attività di Arc»: cronologia per progetto, passi in parole («Ha eseguito i test: 22 passati»), comando grezzo a richiesta, filtri, lavoro in corso in alto con Ferma.
+- Menu filtri delle sessioni: raggruppa, ordina, stato, archiviate, comprimi tutto, segna come lette; clic destro per fissare e archiviare. Fissate verificate nel codice di host e Open WebUI.
+- Check Swift verdi, compresa una shell vera in un pty. SwiftTerm non compilato: serve il permesso di Giuseppe.
+- Prossimo: prova dal vivo con Giuseppe sulla build firmata.
+
 ## 2026-10-30 — Modelli cloud, spenti finché non li accendi (Claude, sessione laterale, ai/cloud-models)
 
 - Il gate cloud è nel motore dei modelli (porta 11434). I nomi `cloud/anthropic/…` e `cloud/openai/…` sono modelli come gli altri; le chiavi stanno nel Portachiavi; c'è un budget giornaliero in dollari.

@@ -1,0 +1,267 @@
+import Cocoa
+
+/// Checks of the project panel (tests/test_project_panel.py compiles and runs it): the terminal
+/// screen fed with the sequences shells and programs write, a real /bin/sh in a pseudo-terminal in a
+/// temporary folder (its folder, Stop, hang-up), the file tree of a temporary project, the terminal
+/// tabs and Arc's page embedded. Laid out in windows never shown; no host, no model.
+@main
+enum ProjectPanelCheck {
+    static func expect(_ condition: Bool, _ message: String) {
+        if !condition {
+            FileHandle.standardError.write(Data("FAIL: \(message)\n".utf8))
+            exit(1)
+        }
+    }
+
+    /// Runs the main loop until `done` or the time is up.
+    static func wait(_ seconds: Double, until done: () -> Bool) {
+        let end = Date().addingTimeInterval(seconds)
+        while !done(), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    }
+
+    static func main() {
+        _ = NSApplication.shared
+        screen()
+        keys()
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("earendel-panel-check-\(getpid())", isDirectory: true)
+        try? FileManager.default.removeItem(at: folder)
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        shell(folder)
+        tree(folder)
+        dock(folder)
+        print("PASS")
+    }
+
+    // MARK: Screen
+
+    static func screen() {
+        var screen = TerminalScreen(columns: 10, rows: 4)
+        screen.feed("hello\r\nworld")
+        expect(screen.text(0) == "hello" && screen.text(1) == "world" && screen.cursorRow == 1 && screen.cursorColumn == 5, "plain text and CR LF")
+        // zsh's PROMPT_SP: "%", spaces to the last column, CR, space, CR. The deferred wrap keeps it on one line.
+        screen = TerminalScreen(columns: 10, rows: 4)
+        screen.feed("%         \r \r$ ")
+        expect(screen.text(0) == "$" && screen.cursorRow == 0 && screen.cursorColumn == 2, "the last column waits to wrap: \(screen.text(0)) row \(screen.cursorRow)")
+        screen.feed("0123456789AB")
+        expect(screen.text(0) == "$ 01234567" && screen.text(1) == "89AB", "long lines wrap: \(screen.text(0))|\(screen.text(1))")
+        screen.feed("\u{1b}[2J\u{1b}[H")
+        expect((0..<4).allSatisfy { screen.text($0).isEmpty } && screen.cursorRow == 0 && screen.cursorColumn == 0, "clear and home")
+        screen.feed("abc\u{1b}[2D\u{1b}[K")
+        expect(screen.text(0) == "a", "back two, erase to the end: \(screen.text(0))")
+        screen.feed("\u{1b}[3;4Hx")
+        expect(screen.text(2) == "   x", "absolute position: \(screen.text(2))")
+        screen.feed("\u{1b}[1;1Habcdef\u{1b}[1G\u{1b}[2P")
+        expect(screen.text(0) == "cdef", "delete characters: \(screen.text(0))")
+        screen.feed("\u{1b}[2@")
+        expect(screen.text(0) == "  cdef", "insert characters: \(screen.text(0))")
+        screen.feed("\u{1b}[1;1H\u{1b}[31mR\u{1b}[0m\u{1b}[38;5;208mX\u{1b}[38;2;1;2;3mY\u{1b}[1;4;7mZ")
+        expect(screen.lines[0][0].style.foreground == .indexed(1) && screen.lines[0][1].style.foreground == .indexed(208)
+               && screen.lines[0][2].style.foreground == .rgb(1, 2, 3), "colours: 16, 256, true colour")
+        let z = screen.lines[0][3].style
+        expect(z.bold && z.underline && z.inverse && z.foreground == .rgb(1, 2, 3), "bold, underline, inverse keep the colour")
+        // Scrolling: lines leave the top for the scrollback; a scroll region keeps the rest.
+        screen = TerminalScreen(columns: 10, rows: 3)
+        screen.feed("1\r\n2\r\n3\r\n4\r\n5")
+        expect(screen.scrollback.count == 2 && screen.text(0) == "3" && screen.text(2) == "5", "scrollback: \(screen.scrollback.count)")
+        expect(screen.allText() == "1\n2\n3\n4\n5", "all text for copying: \(screen.allText())")
+        screen.feed("\u{1b}[2;3r\u{1b}[3;1H\r\nnew")
+        expect(screen.text(0) == "3" && screen.text(1) == "5" && screen.text(2) == "new" && screen.scrollback.count == 2,
+               "a scroll region scrolls only itself: \(screen.text(0))|\(screen.text(1))|\(screen.text(2))")
+        // The alternate screen (less, vim, top): the shell's screen comes back untouched.
+        screen = TerminalScreen(columns: 10, rows: 3)
+        screen.feed("main")
+        screen.feed("\u{1b}[?1049h\u{1b}[HALT")
+        expect(screen.alternate && screen.text(0) == "ALT", "alternate screen")
+        screen.feed("\r\n\r\n\r\n\r\n")
+        expect(screen.scrollback.isEmpty, "the alternate screen keeps no scrollback")
+        screen.feed("\u{1b}[?1049l")
+        expect(!screen.alternate && screen.text(0) == "main" && screen.cursorColumn == 4, "back to the main screen: \(screen.text(0))")
+        // Questions the shell asks, and modes.
+        screen.feed("\u{1b}[6n\u{1b}[c")
+        expect(screen.replies == ["\u{1b}[1;5R", "\u{1b}[?1;2c"], "cursor position and device attributes: \(screen.replies)")
+        screen.feed("\u{1b}]0;Progetto orto\u{07}\u{1b}[?1h\u{1b}[?2004h\u{1b}[?25l")
+        expect(screen.title == "Progetto orto" && screen.applicationCursor && screen.bracketedPaste && !screen.cursorVisible, "title and modes")
+        screen.feed("\u{1b}]2;Altro\u{1b}\\x")
+        expect(screen.title == "Altro" && screen.text(0) == "mainx", "a title ended by ESC \\")
+        // UTF-8 split across two reads.
+        screen.feed(Data([0xc3]))
+        screen.feed(Data([0xa8]))
+        expect(screen.text(0) == "mainxè", "UTF-8 across reads: \(screen.text(0))")
+        // A smaller window keeps the cursor's line in sight.
+        screen = TerminalScreen(columns: 20, rows: 6)
+        screen.feed("a\r\nb\r\nc\r\nd\r\ne")
+        screen.resize(columns: 8, rows: 3)
+        expect(screen.rows == 3 && screen.columns == 8 && screen.text(2) == "e" && screen.cursorRow == 2 && screen.scrollback.count == 2,
+               "resize: \(screen.text(0))|\(screen.text(1))|\(screen.text(2)) cursor \(screen.cursorRow)")
+        screen.feed("\u{1b}c")
+        expect(screen.text(0).isEmpty && screen.rows == 3, "reset keeps the size")
+    }
+
+    static func keys() {
+        expect(TerminalKey.up.bytes(applicationCursor: false) == "\u{1b}[A" && TerminalKey.up.bytes(applicationCursor: true) == "\u{1b}OA", "arrows")
+        expect(TerminalKey.control("c") == "\u{03}" && TerminalKey.control("D") == "\u{04}" && TerminalKey.control("1") == nil, "control codes")
+        expect(TerminalKey.paste("a\nb", bracketed: true) == "\u{1b}[200~a\rb\u{1b}[201~" && TerminalKey.paste("a\r\nb", bracketed: false) == "a\rb", "paste")
+        let view = ShellTerminalView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        var sent: [String] = []
+        var size: (Int, Int)?
+        view.onInput = { sent.append($0) }
+        view.onResize = { size = ($0, $1) }
+        func key(_ code: UInt16, _ characters: String, _ plain: String, _ flags: NSEvent.ModifierFlags = []) {
+            view.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+                                                characters: characters, charactersIgnoringModifiers: plain, isARepeat: false, keyCode: code)!)
+        }
+        key(8, "\u{03}", "c", .control)
+        key(126, "\u{f700}", "\u{f700}")
+        key(36, "\r", "\r")
+        key(51, "\u{7f}", "\u{7f}")
+        key(0, "à", "à")
+        expect(sent == ["\u{03}", "\u{1b}[A", "\r", "\u{7f}", "à"], "keys: \(sent.map { $0.unicodeScalars.map { String($0.value, radix: 16) } })")
+        view.feed(Data("\u{1b}[6n".utf8))
+        expect(sent.last == "\u{1b}[1;1R", "the view answers the shell's question")
+        view.setFrameSize(NSSize(width: 600, height: 300))
+        expect(size != nil && size!.0 == view.screen.columns && size!.1 == view.screen.rows && view.screen.columns > 60, "a resize tells the shell: \(String(describing: size))")
+        view.feed(Data("riga uno\r\nriga due".utf8))
+        view.selectAll(nil)
+        expect(view.selectedText()?.hasPrefix("riga uno\nriga due") == true, "select all copies the text: \(view.selectedText() ?? "")")
+    }
+
+    // MARK: Shell
+
+    static func shell(_ folder: URL) {
+        let environment = ShellSession.environment(shell: "/bin/zsh", directory: folder, base: ["EARENDEL_TEST_ISOLATION": "1", "PATH": "/usr/bin:/bin", "HOME": "/Users/x"])
+        expect(environment.contains("TERM=xterm-256color") && environment.contains("PWD=\(folder.path)") && environment.contains("SHELL=/bin/zsh")
+               && !environment.contains { $0.hasPrefix("EARENDEL_") }, "the shell's environment: \(environment)")
+        expect(FileManager.default.isExecutableFile(atPath: ShellSession.loginShell()), "a login shell: \(ShellSession.loginShell())")
+        guard let session = ShellSession(shell: "/bin/sh", directory: folder, columns: 80, rows: 24) else { return expect(false, "a pseudo-terminal opens") }
+        var output = ""
+        var exited = false
+        session.onOutput = { output += String(decoding: $0, as: UTF8.self) }
+        session.onExit = { _ in exited = true }
+        session.write("echo DIR=$(pwd -P) COLS=$(tput cols 2>/dev/null || stty size)\n")
+        wait(10) { output.contains("DIR=/") && output.contains("COLS=") }
+        let real = folder.resolvingSymlinksInPath().path
+        expect(output.contains("DIR=" + real) || output.contains("DIR=/private" + folder.path), "the shell runs in the project folder: \(output.suffix(300))")
+        // Stop interrupts the running command and the shell carries on.
+        // Stop interrupts the running command and the shell carries on: AFTER comes back long
+        // before the 30 s sleep would end. The markers are computed by the shell, so the echoed
+        // command lines never match them.
+        session.write("echo START-$((3+4)); sleep 30\n")
+        wait(10) { output.contains("START-7") }
+        wait(0.3) { false }
+        let stopped = Date()
+        session.interrupt()
+        session.write("echo AFTER-$((2+3))\n")
+        wait(10) { output.contains("AFTER-5") }
+        expect(output.contains("AFTER-5") && Date().timeIntervalSince(stopped) < 10, "Stop interrupts the command: \(output.suffix(300))")
+        session.resize(columns: 100, rows: 30)
+        output = ""
+        session.write("stty size\n")
+        wait(10) { output.contains("30 100") }
+        expect(output.contains("30 100"), "a resize reaches the shell: \(output.suffix(200))")
+        // Closing the tab hangs the shell up.
+        session.terminate()
+        wait(10) { exited }
+        expect(exited && session.exited, "the shell ends when its tab closes")
+    }
+
+    // MARK: Tree
+
+    static func rows(_ outline: NSOutlineView) -> [String] {
+        (0..<outline.numberOfRows).compactMap { (outline.item(atRow: $0) as? ProjectNode)?.name }
+    }
+
+    static func tree(_ folder: URL) {
+        let manager = FileManager.default
+        let project = folder.appendingPathComponent("progetto-orto", isDirectory: true)
+        for path in ["src", ".earendel/journal", ".git", "docs/vuota"] {
+            try! manager.createDirectory(at: project.appendingPathComponent(path), withIntermediateDirectories: true)
+        }
+        for path in ["src/main.py", "README.md", ".env", ".DS_Store", ".git/HEAD", "Zeta.txt", "alfa.txt"] {
+            try! Data("x".utf8).write(to: project.appendingPathComponent(path))
+        }
+        try! manager.createSymbolicLink(at: project.appendingPathComponent("collegamento"), withDestinationURL: URL(fileURLWithPath: "/etc"))
+        let panel = ProjectPanelView(frame: .zero)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        WindowChrome.apply(window)
+        window.contentView = panel
+        panel.layoutSubtreeIfNeeded()
+        expect(panel.title.stringValue == "NESSUN PROGETTO" && !panel.empty.isHidden && panel.empty.stringValue.hasPrefix("Questa sessione non ha ancora")
+               && !panel.reveal.isEnabled, "no project: it says so")
+        panel.show(folder: project, name: "progetto-orto")
+        panel.layoutSubtreeIfNeeded()
+        expect(panel.title.stringValue == "PROGETTO-ORTO" && panel.title.toolTip == project.path && panel.empty.isHidden && panel.reveal.isEnabled, "the project's name")
+        let top = rows(panel.outline)
+        expect(top == ["docs", "src", ".env", "alfa.txt", "collegamento", "README.md", "Zeta.txt"],
+               "folders first, Finder's order, Earendel's and git's folders hidden: \(top)")
+        let link = panel.outline.item(atRow: top.firstIndex(of: "collegamento")!) as! ProjectNode
+        expect(!link.isFolder && !panel.outline.isExpandable(link), "a link out of the project is not followed")
+        let src = panel.outline.item(atRow: 1) as! ProjectNode
+        panel.outline.expandItem(src)
+        expect(rows(panel.outline).contains("main.py"), "a folder opens")
+        // A file Arc writes appears on refresh; open folders stay open, the selection stays.
+        panel.outline.selectRowIndexes([2], byExtendingSelection: false)
+        expect(panel.outline.selectedURL?.lastPathComponent == "main.py", "selection")
+        try! Data("y".utf8).write(to: project.appendingPathComponent("src/test_main.py"))
+        panel.reloadTree(nil)
+        expect(rows(panel.outline).contains("test_main.py") && panel.outline.selectedURL?.lastPathComponent == "main.py", "refresh keeps folders open: \(rows(panel.outline))")
+        let menu = panel.outline.menu(for: NSEvent.mouseEvent(with: .rightMouseDown, location: panel.outline.convert(panel.outline.rect(ofRow: 2).origin, to: nil),
+                                                              modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                              eventNumber: 0, clickCount: 1, pressure: 1)!)
+        // main.py is a program Arc wrote: shown in the Finder, never launched from here.
+        expect(menu?.items.map(\.title) == ["Anteprima", "Mostra nel Finder", "", "Copia il percorso"], "a program's menu: \(menu?.items.map(\.title) ?? [])")
+        expect(!ProjectNode.runnable(project.appendingPathComponent("README.md")) && ProjectNode.runnable(project.appendingPathComponent("src/main.py"))
+               && ProjectNode.runnable(URL(fileURLWithPath: "/bin/ls")), "programs, scripts and executables are recognised")
+        let empty = project.appendingPathComponent("docs/vuota")
+        panel.show(folder: empty, name: "vuota")
+        expect(panel.empty.stringValue == "La cartella del progetto è vuota." && rows(panel.outline).isEmpty, "an empty project")
+        expect(panel.terminals.folder == empty, "new shells start in the shown project")
+        panel.show(folder: nil, name: nil)
+        expect(rows(panel.outline).isEmpty && panel.terminals.folder == nil, "back to none")
+        withExtendedLifetime(window) {}
+    }
+
+    // MARK: Terminal tabs
+
+    static func dock(_ folder: URL) {
+        let panel = ProjectPanelView(frame: .zero)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 700), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        WindowChrome.apply(window)
+        window.contentView = panel
+        let arc = TerminalPresenter()
+        let page = arc.view
+        page.embed()
+        expect(page.embedded, "embedded")
+        let dock = panel.terminals
+        dock.arcView = page
+        panel.show(folder: folder, name: "prova")
+        panel.layoutSubtreeIfNeeded()
+        expect(page.superview != nil && !page.isHidden && page.close.keyEquivalent.isEmpty, "Arc's page sits in the panel without its way back")
+        expect(page.heading.superview?.isHidden == true && page.summary.isHidden, "no title in the panel")
+        var tabs = dock.tabsRow.arrangedSubviews.compactMap { $0 as? SessionTabView }
+        expect(tabs.map(\.title.stringValue) == ["Comandi di Arc"] && tabs[0].active && tabs[0].close.isHidden && !dock.stop.isEnabled, "Arc's tab first, no Stop")
+        var started: [URL] = []
+        dock.start = { directory, columns, rows in
+            started.append(directory)
+            return ShellSession(shell: "/bin/sh", directory: directory, columns: columns, rows: rows)
+        }
+        expect(dock.openShell(), "a shell opens")
+        let name = (ShellSession.loginShell() as NSString).lastPathComponent
+        tabs = dock.tabsRow.arrangedSubviews.compactMap { $0 as? SessionTabView }
+        expect(tabs.map(\.title.stringValue) == ["Comandi di Arc", "\(name) 1"] && tabs[1].active && page.isHidden && started == [folder] && dock.stop.isEnabled,
+               "the shell's tab, in the project folder: \(tabs.map(\.title.stringValue)) \(started)")
+        dock.openShell()
+        expect(dock.shells.count == 2 && dock.active == 2, "a second shell")
+        let first = dock.shells[0].session!
+        var exited = false
+        first.onExit = { _ in exited = true }
+        dock.closeShell(1)
+        wait(10) { exited }
+        tabs = dock.tabsRow.arrangedSubviews.compactMap { $0 as? SessionTabView }
+        expect(exited && tabs.count == 2 && dock.active == 1 && tabs[1].title.stringValue == "\(name) 2", "closing a tab hangs its shell up")
+        dock.select(0)
+        expect(!page.isHidden && dock.shells[0].view.isHidden && !dock.stop.isEnabled, "back to Arc's tab")
+        dock.shells.forEach { $0.session?.terminate() }
+        withExtendedLifetime((window, arc)) {}
+    }
+}

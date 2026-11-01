@@ -1,0 +1,523 @@
+import Cocoa
+import Quartz
+import UniformTypeIdentifiers
+
+/// The project panel at the window's right edge (⌥⌘B, the button at the title bar's right end):
+/// the session's project folder as a read-only tree above, terminals below. The first terminal tab
+/// is «Comandi di Arc» (TerminalPage.swift embedded: what Arc did in this session, with Ferma); the others are the person's
+/// shell in the project folder (ShellTerminal.swift), as many as wanted, each with Stop (Ctrl-C).
+/// The edge between tree and terminals drags and is remembered.
+
+// MARK: - The tree
+
+/// One file or folder of the project. Children are read when a folder opens, never through a link
+/// (a symbolic link shows as a file and is not followed out of the project).
+final class ProjectNode: NSObject {
+    let url: URL
+    let name: String
+    let isFolder: Bool
+    private var loaded: [ProjectNode]?
+    /// Names Earendel and git keep for themselves, and Finder's litter.
+    static let hidden: Set<String> = [".earendel", ".git", ".DS_Store"]
+    static let limit = 2_000
+
+    init(url: URL) {
+        self.url = url
+        name = url.lastPathComponent
+        let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        isFolder = values?.isDirectory == true && values?.isSymbolicLink != true
+    }
+
+    /// Folders first, then files, each in Finder's order; at most `limit`.
+    var children: [ProjectNode] {
+        if let loaded { return loaded }
+        let entries = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey])) ?? []
+        let nodes = entries.filter { !Self.hidden.contains($0.lastPathComponent) }.prefix(Self.limit).map(ProjectNode.init)
+        let sorted = nodes.sorted { a, b in
+            a.isFolder != b.isFolder ? a.isFolder : a.name.localizedStandardCompare(b.name) == .orderedAscending
+        }
+        loaded = sorted
+        return sorted
+    }
+
+    /// A file that would run if opened: executable bit, an app or script type, a bundle.
+    static func runnable(_ url: URL) -> Bool {
+        if FileManager.default.isExecutableFile(atPath: url.path) { return true }
+        let risky: Set<String> = ["app", "command", "tool", "sh", "zsh", "bash", "pkg", "mpkg", "workflow", "scpt", "applescript", "terminal", "webloc", "inetloc", "jar", "py", "rb", "pl", "js"]
+        if risky.contains(url.pathExtension.lowercased()) { return true }
+        guard let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType else { return false }
+        return type.conforms(to: .executable) || type.conforms(to: .application) || type.conforms(to: .script) || type.conforms(to: .applicationBundle)
+    }
+
+    /// Forgets the children read so far, so the next look reads the disk again.
+    func reload() { loaded = nil }
+}
+
+/// The tree view: Spazio or a double click previews a file with Quick Look, a double click opens
+/// or closes a folder; the right-click menu opens, reveals in the Finder or copies the path.
+final class ProjectOutlineView: NSOutlineView, QLPreviewPanelDataSource, QLPreviewPanelDelegate {
+    var selectedURL: URL? { (item(atRow: selectedRow) as? ProjectNode)?.url }
+
+    override func keyDown(with event: NSEvent) {
+        if event.charactersIgnoringModifiers == " " {
+            togglePreview()
+        } else {
+            super.keyDown(with: event)
+        }
+    }
+
+    func togglePreview() {
+        guard let panel = QLPreviewPanel.shared() else { return }
+        if QLPreviewPanel.sharedPreviewPanelExists() && panel.isVisible {
+            panel.orderOut(nil)
+        } else if selectedURL != nil {
+            panel.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = self
+        panel.delegate = self
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = nil
+        panel.delegate = nil
+    }
+
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { selectedURL == nil ? 0 : 1 }
+
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
+        selectedURL.map { $0 as NSURL }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let row = self.row(at: convert(event.locationInWindow, from: nil))
+        guard row >= 0, let node = item(atRow: row) as? ProjectNode else { return nil }
+        selectRowIndexes([row], byExtendingSelection: false)
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        if !node.isFolder {
+            menu.addItem(FilterMenuItem(title: "Anteprima") { [weak self] in self?.togglePreview() })
+        }
+        // Arc writes these files: a program, a script or an app is never launched from here, only
+        // shown in the Finder, where macOS's own checks apply.
+        if !node.isFolder, !ProjectNode.runnable(node.url) {
+            menu.addItem(FilterMenuItem(title: "Apri") { NSWorkspace.shared.open(node.url) })
+        }
+        menu.addItem(FilterMenuItem(title: "Mostra nel Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) })
+        menu.addItem(.separator())
+        menu.addItem(FilterMenuItem(title: "Copia il percorso") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(node.url.path, forType: .string)
+        })
+        return menu
+    }
+}
+
+// MARK: - The panel
+
+final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate, NSSplitViewDelegate {
+    let title = NSTextField(labelWithString: "")
+    let reveal = NSButton()
+    let refresh = NSButton()
+    let outline = ProjectOutlineView()
+    let empty = NSTextField(wrappingLabelWithString: "")
+    let split = NSSplitView()
+    let terminals = TerminalDockView(frame: .zero)
+    private let treeBox = NSView()
+    private(set) var folder: URL?
+    private var root: ProjectNode?
+    private var positioned = false
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        let background = NSVisualEffectView()
+        background.material = .sidebar
+        background.blendingMode = .behindWindow
+        let edge = NSBox()
+        edge.boxType = .separator
+        let ring = ParticleRing()
+        title.font = .systemFont(ofSize: 11, weight: .semibold)
+        title.textColor = EarendelPalette.accent
+        title.lineBreakMode = .byTruncatingMiddle
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        for (button, symbol, help, action) in [(reveal, "folder", "Mostra la cartella nel Finder", #selector(revealFolder(_:))),
+                                               (refresh, "arrow.clockwise", "Aggiorna l’elenco dei file", #selector(reloadTree(_:)))] {
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: help)
+            button.symbolConfiguration = .init(pointSize: 12, weight: .regular)
+            button.isBordered = false
+            button.imagePosition = .imageOnly
+            button.contentTintColor = SidebarPalette.quiet
+            button.toolTip = help
+            button.target = self
+            button.action = action
+        }
+        let column = NSTableColumn(identifier: .init("file"))
+        outline.addTableColumn(column)
+        outline.outlineTableColumn = column
+        outline.headerView = nil
+        outline.rowHeight = 24
+        outline.style = .sourceList
+        outline.backgroundColor = .clear
+        outline.indentationPerLevel = 14
+        outline.dataSource = self
+        outline.delegate = self
+        outline.target = self
+        outline.doubleAction = #selector(openItem(_:))
+        outline.setAccessibilityLabel("File del progetto")
+        let scroll = NSScrollView()
+        scroll.documentView = outline
+        scroll.drawsBackground = false
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        empty.font = .systemFont(ofSize: 12)
+        empty.textColor = .tertiaryLabelColor
+        empty.alignment = .center
+        [scroll, empty].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; treeBox.addSubview($0) }
+        split.isVertical = false
+        split.dividerStyle = .thin
+        split.delegate = self
+        split.addArrangedSubview(treeBox)
+        split.addArrangedSubview(terminals)
+        split.autosaveName = "EarendelPanelSplit"
+        [background, edge, ring, title, reveal, refresh, split].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        NSLayoutConstraint.activate([
+            background.topAnchor.constraint(equalTo: topAnchor),
+            background.bottomAnchor.constraint(equalTo: bottomAnchor),
+            background.leadingAnchor.constraint(equalTo: leadingAnchor),
+            background.trailingAnchor.constraint(equalTo: trailingAnchor),
+            edge.topAnchor.constraint(equalTo: topAnchor),
+            edge.bottomAnchor.constraint(equalTo: bottomAnchor),
+            edge.leadingAnchor.constraint(equalTo: leadingAnchor),
+            edge.widthAnchor.constraint(equalToConstant: 1),
+            ring.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            ring.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            title.leadingAnchor.constraint(equalTo: ring.trailingAnchor, constant: 7),
+            title.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 10),
+            title.trailingAnchor.constraint(lessThanOrEqualTo: reveal.leadingAnchor, constant: -8),
+            refresh.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            refresh.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            reveal.trailingAnchor.constraint(equalTo: refresh.leadingAnchor, constant: -8),
+            reveal.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            split.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 8),
+            split.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
+            split.trailingAnchor.constraint(equalTo: trailingAnchor),
+            split.bottomAnchor.constraint(equalTo: bottomAnchor),
+            scroll.topAnchor.constraint(equalTo: treeBox.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: treeBox.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: treeBox.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: treeBox.trailingAnchor),
+            empty.centerYAnchor.constraint(equalTo: treeBox.centerYAnchor),
+            empty.leadingAnchor.constraint(equalTo: treeBox.leadingAnchor, constant: 20),
+            empty.trailingAnchor.constraint(equalTo: treeBox.trailingAnchor, constant: -20),
+        ])
+        show(folder: nil, name: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    /// The tree takes a little more than half of the height the first time; afterwards the
+    /// person's own split, which NSSplitView saves.
+    override func layout() {
+        super.layout()
+        guard !positioned, split.bounds.height > 0 else { return }
+        positioned = true
+        if UserDefaults.standard.object(forKey: "NSSplitView Subview Frames EarendelPanelSplit") == nil {
+            split.setPosition((split.bounds.height * 0.55).rounded(), ofDividerAt: 0)
+        }
+    }
+
+    /// The session's project folder, or nil while it has none. New shells start there.
+    func show(folder: URL?, name: String?) {
+        let same = folder?.standardizedFileURL == self.folder?.standardizedFileURL && root != nil
+        self.folder = folder
+        terminals.folder = folder
+        title.attributedStringValue = NSAttributedString(string: (name ?? "Nessun progetto").uppercased(), attributes: [
+            .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .kern: 1.2, .foregroundColor: EarendelPalette.accent,
+        ])
+        title.toolTip = folder?.path
+        reveal.isEnabled = folder != nil
+        refresh.isEnabled = folder != nil
+        guard !same else { return }
+        root = folder.map(ProjectNode.init)
+        outline.reloadData()
+        describeEmpty()
+    }
+
+    private func describeEmpty() {
+        if folder == nil {
+            empty.stringValue = "Questa sessione non ha ancora una cartella di progetto. Quando Arc crea dei file, li vedi qui."
+        } else if root?.children.isEmpty == true {
+            empty.stringValue = "La cartella del progetto è vuota."
+        } else {
+            empty.stringValue = ""
+        }
+        empty.isHidden = empty.stringValue.isEmpty
+    }
+
+    /// Reads the disk again, keeping the open folders open.
+    @objc func reloadTree(_ sender: Any?) {
+        guard let root else { return }
+        let open = Set((0..<outline.numberOfRows).compactMap { row -> URL? in
+            guard let node = outline.item(atRow: row) as? ProjectNode, outline.isItemExpanded(node) else { return nil }
+            return node.url
+        })
+        let selected = outline.selectedURL
+        root.reload()
+        outline.reloadData()
+        var row = 0
+        while row < outline.numberOfRows {
+            if let node = outline.item(atRow: row) as? ProjectNode {
+                if node.isFolder, open.contains(node.url) { node.reload(); outline.expandItem(node) }
+                if node.url == selected { outline.selectRowIndexes([row], byExtendingSelection: false) }
+            }
+            row += 1
+        }
+        describeEmpty()
+    }
+
+    @objc private func revealFolder(_ sender: Any?) {
+        guard let folder else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([folder])
+    }
+
+    @objc private func openItem(_ sender: Any?) {
+        guard let node = outline.item(atRow: outline.clickedRow) as? ProjectNode else { return }
+        if node.isFolder {
+            if outline.isItemExpanded(node) { outline.collapseItem(node) } else { outline.expandItem(node) }
+        } else {
+            outline.togglePreview()
+        }
+    }
+
+    // MARK: Data source
+
+    func outlineView(_ outlineView: NSOutlineView, numberOfChildrenOfItem item: Any?) -> Int {
+        guard let node = (item as? ProjectNode) ?? root else { return 0 }
+        return node.isFolder ? node.children.count : 0
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, child index: Int, ofItem item: Any?) -> Any {
+        ((item as? ProjectNode) ?? root)!.children[index]
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, isItemExpandable item: Any) -> Bool {
+        (item as? ProjectNode)?.isFolder == true
+    }
+
+    func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
+        guard let node = item as? ProjectNode else { return nil }
+        let cell = outlineView.makeView(withIdentifier: .init("node"), owner: self) as? NSTableCellView ?? {
+            let cell = NSTableCellView()
+            cell.identifier = .init("node")
+            let icon = NSImageView()
+            let label = NSTextField(labelWithString: "")
+            label.font = .systemFont(ofSize: 13)
+            label.lineBreakMode = .byTruncatingMiddle
+            [icon, label].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; cell.addSubview($0) }
+            cell.imageView = icon
+            cell.textField = label
+            NSLayoutConstraint.activate([
+                icon.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
+                icon.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+                icon.widthAnchor.constraint(equalToConstant: 16),
+                icon.heightAnchor.constraint(equalToConstant: 16),
+                label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 6),
+                label.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
+                label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            ])
+            return cell
+        }()
+        cell.textField?.stringValue = node.name
+        cell.imageView?.image = NSImage(systemSymbolName: node.isFolder ? "folder" : "doc", accessibilityDescription: nil)
+        cell.imageView?.contentTintColor = node.isFolder ? EarendelPalette.accent : SidebarPalette.quiet
+        cell.toolTip = node.url.path
+        cell.setAccessibilityLabel(node.isFolder ? "Cartella \(node.name)" : node.name)
+        return cell
+    }
+
+    func outlineViewSelectionDidChange(_ notification: Notification) {
+        // An open Quick Look follows the selection.
+        if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible {
+            QLPreviewPanel.shared().reloadData()
+        }
+    }
+
+    // MARK: Split
+
+    func splitView(_ splitView: NSSplitView, constrainMinCoordinate proposedMinimumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        max(proposedMinimumPosition, 80)
+    }
+
+    func splitView(_ splitView: NSSplitView, constrainMaxCoordinate proposedMaximumPosition: CGFloat, ofSubviewAt dividerIndex: Int) -> CGFloat {
+        min(proposedMaximumPosition, splitView.bounds.height - 140)
+    }
+}
+
+// MARK: - Terminals
+
+/// The terminal tabs: Arc's first, then the person's shells; "+" opens a shell in the project
+/// folder, Stop interrupts the shown shell's command.
+final class TerminalDockView: NSView {
+    let label = NSTextField(labelWithString: "")
+    let tabsRow = NSStackView()
+    let add = NSButton()
+    let stop = NSButton()
+    private let content = NSView()
+    /// Where new shells start; nil: the home folder.
+    var folder: URL?
+    /// Arc's commands (TerminalPageView, embedded), set by the window.
+    var arcView: NSView? { didSet { oldValue?.removeFromSuperview(); place(arcView); render() } }
+    private(set) var shells: [(session: ShellSession?, view: ShellTerminalView, title: String)] = []
+    /// 0 is Arc's tab, 1… the shells.
+    private(set) var active = 0
+    private var counter = 0
+    /// Makes a shell: the real one by default, a stand-in in checks.
+    var start: (URL, Int, Int) -> ShellSession? = { folder, columns, rows in ShellSession(directory: folder, columns: columns, rows: rows) }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        label.attributedStringValue = NSAttributedString(string: "TERMINALE", attributes: [
+            .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .kern: 1.2, .foregroundColor: SidebarPalette.quiet,
+        ])
+        tabsRow.orientation = .horizontal
+        tabsRow.spacing = 0
+        tabsRow.distribution = .fill
+        add.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "Nuovo terminale")
+        add.symbolConfiguration = .init(pointSize: 12, weight: .regular)
+        add.isBordered = false
+        add.contentTintColor = SidebarPalette.quiet
+        add.toolTip = "Nuovo terminale nella cartella del progetto"
+        add.target = self
+        add.action = #selector(addShell(_:))
+        stop.title = "Stop"
+        stop.image = NSImage(systemSymbolName: "stop.fill", accessibilityDescription: nil)
+        stop.imagePosition = .imageLeading
+        stop.symbolConfiguration = .init(pointSize: 9, weight: .regular)
+        stop.bezelStyle = .rounded
+        stop.controlSize = .small
+        stop.target = self
+        stop.action = #selector(stopPressed(_:))
+        let rule = NSBox()
+        rule.boxType = .separator
+        [label, tabsRow, add, stop, rule, content].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        let tabsWidth = tabsRow.widthAnchor.constraint(equalToConstant: 0)
+        tabsWidth.priority = .fittingSizeCompression
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            label.centerYAnchor.constraint(equalTo: tabsRow.centerYAnchor),
+            tabsRow.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 10),
+            tabsRow.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            tabsRow.heightAnchor.constraint(equalToConstant: 28),
+            tabsWidth,
+            add.leadingAnchor.constraint(equalTo: tabsRow.trailingAnchor, constant: 2),
+            add.centerYAnchor.constraint(equalTo: tabsRow.centerYAnchor),
+            add.widthAnchor.constraint(equalToConstant: 24),
+            add.trailingAnchor.constraint(lessThanOrEqualTo: stop.leadingAnchor, constant: -8),
+            stop.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            stop.centerYAnchor.constraint(equalTo: tabsRow.centerYAnchor),
+            rule.topAnchor.constraint(equalTo: tabsRow.bottomAnchor, constant: 4),
+            rule.leadingAnchor.constraint(equalTo: leadingAnchor),
+            rule.trailingAnchor.constraint(equalTo: trailingAnchor),
+            content.topAnchor.constraint(equalTo: rule.bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor),
+            content.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        render()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    deinit {
+        shells.forEach { $0.session?.terminate() }
+    }
+
+    private func place(_ view: NSView?) {
+        guard let view else { return }
+        view.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: content.topAnchor), view.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            view.leadingAnchor.constraint(equalTo: content.leadingAnchor), view.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+        ])
+    }
+
+    /// The shown tab: Arc's, or a shell's.
+    func select(_ index: Int) {
+        active = min(max(0, index), shells.count)
+        render()
+        if active > 0 { window?.makeFirstResponder(shells[active - 1].view) }
+    }
+
+    /// The person's shell in the project folder (the home folder when the session has none).
+    @discardableResult
+    func openShell() -> Bool {
+        let directory = folder ?? FileManager.default.homeDirectoryForCurrentUser
+        let view = ShellTerminalView(frame: NSRect(x: 0, y: 0, width: max(content.bounds.width, 400), height: max(content.bounds.height, 200)))
+        let session = start(directory, view.screen.columns, view.screen.rows)
+        counter += 1
+        let name = "\((ShellSession.loginShell() as NSString).lastPathComponent) \(counter)"
+        place(view)
+        shells.append((session, view, name))
+        if let session {
+            view.onInput = { [weak session] text in session?.write(text) }
+            view.onResize = { [weak session] columns, rows in session?.resize(columns: columns, rows: rows) }
+            session.onOutput = { [weak view] data in view?.feed(data) }
+            session.onExit = { [weak self, weak view] _ in
+                view?.feed(Data("\r\n[Shell terminata. Chiudi la tab o aprine un’altra con +.]\r\n".utf8))
+                self?.render()
+            }
+            session.resize(columns: view.screen.columns, rows: view.screen.rows)
+        } else {
+            view.feed(Data("Non riesco ad aprire un terminale qui.\r\n".utf8))
+        }
+        view.toolTip = directory.path
+        select(shells.count)
+        return session != nil
+    }
+
+    /// Closes a shell's tab (1…), hanging the shell up.
+    func closeShell(_ index: Int) {
+        guard index >= 1, index <= shells.count else { return }
+        let shell = shells.remove(at: index - 1)
+        shell.session?.terminate()
+        shell.view.removeFromSuperview()
+        if active >= index { active = max(0, active - 1) }
+        render()
+    }
+
+    /// The shown shell, if a shell's tab shows.
+    var activeShell: ShellSession? { active > 0 ? shells[active - 1].session : nil }
+
+    private func render() {
+        tabsRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let titles = ["Comandi di Arc"] + shells.map { $0.session?.exited == true ? $0.title + " · terminata" : $0.title }
+        for (index, title) in titles.enumerated() {
+            let tab = SessionTabView(title: title, state: index == 0 ? "idle" : (shells[index - 1].session?.exited == false ? "working" : "done"))
+            tab.closable = index > 0
+            tab.active = index == active
+            tab.onSelect = { [weak self] in self?.select(index) }
+            tab.onClose = { [weak self] in self?.closeShell(index) }
+            tab.setAccessibilityHelp(index == 0 ? "Cosa ha fatto Arc in questa sessione" : "Terminale nella cartella del progetto")
+            tabsRow.addArrangedSubview(tab)
+            tab.widthAnchor.constraint(equalToConstant: index == 0 ? 132 : 96).isActive = true
+            tab.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        }
+        arcView?.isHidden = active != 0
+        for (index, shell) in shells.enumerated() { shell.view.isHidden = active != index + 1 }
+        let running = activeShell.map { !$0.exited } ?? false
+        stop.isEnabled = running
+        stop.toolTip = active == 0 ? "Per fermare Arc usa Ferma accanto al suo comando" : "Interrompe il comando in corso (Ctrl-C)"
+        stop.setAccessibilityLabel("Interrompi il comando del terminale")
+    }
+
+    @objc private func addShell(_ sender: Any?) { openShell() }
+
+    @objc private func stopPressed(_ sender: Any?) { activeShell?.interrupt() }
+}

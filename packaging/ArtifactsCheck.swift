@@ -130,7 +130,7 @@ enum ArtifactsCheck {
         let sidebar = SessionsSidebarView(frame: .zero)
         let chat = NSView()
         chat.translatesAutoresizingMaskIntoConstraints = false
-        let right = RightColumnView(frame: .zero)
+        let right = { let panel = NSView(); panel.translatesAutoresizingMaskIntoConstraints = false; return panel }()
         right.isHidden = true
         let layout = layoutWorkspace(root: root, sidebar: sidebar, chat: chat, right: right, status: StatusBarView(frame: .zero))
         root.addSubview(page, positioned: .above, relativeTo: chat)

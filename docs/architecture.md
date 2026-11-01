@@ -102,16 +102,46 @@ stays Open WebUI in a WKWebView; the app draws native panels around it
 (`packaging/WorkspaceViews.swift`, pure logic in `packaging/Workspace.swift`):
 
 ```
-┌ Conversazioni ┬──────────── chat (WKWebView) ────────────┬ File | Revisione ┐  Advanced only,
-│ dots by state │  … answer with folded steps …            │                  │  closed until
-│               │  [status stack, only while working]      ├ TERMINALE ───────┤  opened
-│               │  [composer]                               │                  │
+ ● ● ●  [⊟]      ● Spese  ○ Nuova sessione  +                                       [⊟]
+┌ Sessioni ⇔ ───┬──────────── chat (WKWebView) ────────────┬⇔ PROGETTO-…  ⌂ ↻ ┐  both views,
+│ Cerca… [≡]    │  … answer with folded steps …            │ ▸ src             │  closed until
+│ dots by state │  [status stack, only while working]      ├ TERMINALE Arc zsh 1 + Stop
+│               │  [composer]                               │ $ _               │
 └ Arc pronto · Heavy   [cartella] progetto-…          Scarico Heavy · 42%  ·  In corso da 1:05 ┘
 ```
 
+- **Title bar** (2026-11-01): the sidebar toggle, the open sessions as tabs above the chat (a tab
+  follows the page's address: a sidebar row, a notification or Open WebUI's own link opens or
+  brings forward its tab; `+`/⌘N a new session, ⌘W closes, ⌃⇥ cycles; at most 10, the oldest not
+  shown closes) and, at the right end, the project panel's toggle (⌥⌘B). Logic: `SessionTabs` in
+  `Workspace.swift`; drawing: `SessionTabsBar` in `WorkspaceViews.swift`.
+- **Column edges** drag (8 pt over each border, double click = default) and are saved in
+  UserDefaults (`EarendelSidebarWidth` 200–420, default 260; `EarendelPanelWidth` 260–760, default
+  340); in a narrow window the panel gives way first, then the sidebar, so the chat keeps 380 pt
+  (`PaneWidths`). The sidebar still collapses with its toggle (⌃⌘S).
+- **Sessions filter** (the button right of Cerca…): Raggruppa (per data, per progetto), Ordina
+  (ultima attività, titolo), Stato (tutte, in corso, da leggere, da guardare, concluse), Mostra le
+  archiviate (Open WebUI's `GET /api/v1/chats/archived`), Comprimi/Espandi tutto (a section header
+  click folds one), Segna tutte come lette (`/seen` per unread chat). Saved except folding. Right
+  click on a row: Apri, Fissa/Togli, Archivia/Ripristina (`POST /api/v1/chats/{id}/pin|archive`).
+- **Project panel** (`ProjectPanel.swift`): the session's project folder
+  (`Projects/<account>/<project>` from `/earendel/chat-files`, never outside the account's folder)
+  as a read-only tree (no `.earendel`, `.git`; links shown, not followed; Spazio/double click =
+  Quick Look, right click = Apri, Mostra nel Finder, Copia il percorso), refreshed every 10 s while
+  open. Below, the terminals: «Comandi di Arc» (the Attività view narrowed to the session's
+  project: its jobs in plain words, Ferma) and, only when the person presses `+` (never by itself:
+  the folder is Arc's), their login shell in a pseudo-terminal in the project folder
+  (`ShellTerminal.swift`, `forkpty`; the screen is `TerminalScreen.swift`, an xterm subset); Stop =
+  Ctrl-C, closing a tab hangs the shell up. «Apri» refuses programs, scripts and apps (Finder only).
+- **Attività di Arc** (sidebar, `TerminalPage.swift`, formerly «Terminale»): every session's jobs
+  from the journals, grouped by project with the session's title, newest first; per job the
+  request, state (in corso, finito, fermato, non riuscito), date, duration, helpers, «Apri la chat»,
+  and steps in plain words ("Ha eseguito i test: 22 passati", "Ha scritto 3 file"; raw command and
+  output under «comando»); the work in progress on top with Ferma; filters by state and project.
+
 - **Modes** (menu Vista, UserDefaults `EarendelViewMode`): Semplice (sidebar, stack with goal,
   requirements and step, status bar) and Avanzata (plus the project under each row, the stack's
-  detail line and check counts, the timer in the bar, and the right column). Nothing in the host
+  detail line and check counts, the timer in the bar). Nothing in the host
   depends on the mode. Appearance (Sistema, Chiaro, Scuro; dark by default) sets the window's
   appearance and Open WebUI follows it (`theme = system`). Open WebUI's own sidebar is hidden by
   injected CSS (`#sidebar`) while the native one shows; "Usa la barra laterale di Open WebUI"
@@ -134,11 +164,12 @@ Ownership: `stack` answers 404 unless Open WebUI shows that chat to the caller (
 - **Status bar** replaces the Heavy mark beside the model selector (S4 defect 3);
   `heavy-discovery.js` keeps only the guard against a stale link to a missing Heavy.
 
-### Right column: the interface expected from the journal (not wired yet)
+### Review: the interface expected from the journal (not wired yet)
 
-Files, Review and the terminal rail are placeholders until the action journal (J1, branch
-`ai/j1-journal-undo`, `host/crates/job/src/journal.rs`) is exposed. The app will ask per chat on
-screen, under the same auth, so it never needs a project id of its own:
+The project panel reads the files and runs the terminals itself; a Review (what the last job
+changed, restore) waits for the action journal (J1, branch `ai/j1-journal-undo`,
+`host/crates/job/src/journal.rs`) to be exposed. The app will ask per chat on screen, under the
+same auth, so it never needs a project id of its own:
 
 | Endpoint (expected) | Answer | Built from |
 |---|---|---|
@@ -148,8 +179,7 @@ screen, under the same auth, so it never needs a project id of its own:
 | `GET /earendel/sessions/{chat_id}/commands` | `[{stream, call_id, line, cwd, backend, started, ended, exit_code, timed_out}]` for the last job | journal `command` records |
 | `GET /earendel/sessions/{chat_id}/streams/{n}?from=<offset>` | `{bytes, next, done}` | the job's stream files (polled every 500 ms while a tab is open) |
 
-Empty states the app already shows: "Nessuna modifica nell'ultimo lavoro." (Review) and the
-terminal hint. Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends every
+Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends every
 `/earendel/sessions/*` there.
 
 ## The developer job (request → verified program)

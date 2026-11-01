@@ -47,7 +47,7 @@ class SidebarWiring(unittest.TestCase):
         self.assertIn('title: "Nuova sessione"', views)
         self.assertNotIn('Nuova conversazione', views + (PACKAGING / 'EarendelWindow.swift').read_text())
         # The list speaks of sessions too: no user-facing "conversazione" left in the sidebar strings.
-        sidebar = views[views.index('final class SessionsSidebarView'):views.index('// MARK: - Right column')]
+        sidebar = views[views.index('final class SessionsSidebarView'):views.index('// MARK: - Title bar')]
         self.assertNotRegex('\n'.join(l for l in sidebar.splitlines() if '"' in l and '//' not in l), r'[Cc]onversazion')
         self.assertIn('SidebarSearchField(placeholder: "Cerca…")', views)
         self.assertNotIn('NSSearchField()', views)

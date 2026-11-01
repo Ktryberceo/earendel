@@ -11,6 +11,22 @@
   collegate windows are gone: their pages are sections now.
 - "Usa il motore di sviluppo precedente" is "Sviluppo con un piano per giro" in Avanzate: the Rust host
   still runs that engine when developer-settings.json says "plan". Saving it keeps the file's other keys.
+### The work window: session tabs, resizable columns, files and terminal at hand
+- Open sessions are tabs above the chat, in the title bar: a click shows one, `+` or ⌘N opens a new
+  session, ⌘W closes the shown tab, ⌃⇥ moves between them. The sidebar keeps the full list.
+- The sidebar, the chat and the new project panel resize by dragging their edges; the widths are
+  remembered, and a narrow window shrinks the panel first, then the sidebar.
+- The project panel (button at the title bar's right end, ⌥⌘B, now in both views) shows the
+  session's project folder as a read-only tree (Quick Look, open, reveal in the Finder) and, below,
+  «Comandi di Arc» for this session, with Ferma, and real shells in the project folder (opened with
+  +) with Stop.
+- The sidebar's «Terminale» is now «Attività di Arc»: what Arc did in every session, grouped by
+  project, each job with its state, date, duration, helpers and steps in plain words ("Ha eseguito i
+  test: 22 passati"); the raw command opens on request, the work in progress is on top with Ferma,
+  and a job opens its chat.
+- The sessions list has a filter menu: group by date or by project, order by activity or title,
+  filter by state, show archived sessions, fold all, mark all as read. A right click on a session
+  pins, unpins, archives or restores it.
 
 ### Light and Heavy stay loaded together without swapping
 - One memory budget for every model loaded at the same time: 60 % of the Mac's memory, at least 16 GB

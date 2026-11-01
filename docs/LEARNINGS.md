@@ -774,6 +774,20 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   pass it at 1536 (120-192 s): not yet seen live. A higher level needs the silence limit derived from
   the level first.
 
+- **2026-11-01 — Open WebUI's chat list leaves pinned chats out; a native list must ask for them.**
+  `GET /api/v1/chats/?page=1` has `include_pinned=False` by default and its `ChatTitleIdResponse` has
+  no `pinned` field, so a list built only from it loses a chat the moment it is pinned. The host
+  already merges `GET /api/v1/chats/pinned` (`workspace.rs::chats`); keep it when touching the list.
+  Archived chats are left out too: `GET /api/v1/chats/archived?page=1` (same shape, 60 per page) and
+  `POST /api/v1/chats/{id}/archive` (a toggle, like `/pin`). Evidence: Open WebUI's `routers/chats.py`
+  in the bundled build, read 2026-11-01.
+- **2026-11-01 — A terminal in the app: three traps.** (1) In the `forkpty` child only `chdir`,
+  `execve` and `_exit` may run (the app is threaded; anything that allocates can deadlock): argv and
+  envp are built before the fork (`ShellSession`, checked by `test_project_panel.py`). (2) zsh's
+  PROMPT_SP prints `%`, spaces up to the last column, then CR: without xterm's deferred wrap every
+  prompt starts with an empty line. (3) A tty echoes the typed command, so a test that waits for a
+  marker must have the shell compute it (`echo AFTER-$((2+3))`), or the echo satisfies the wait.
+
 - **2026-10-30 — A target is a requirement only when code can meet it.** Live test: "impara a capire
   cosa lancerò fino a vincere nel 99%" was briefed as "puntando a un tasso di successo del 99%";
   against a player who plays at random no strategy wins more than about a third of the time. The
@@ -1043,6 +1057,13 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   `Workspace.copy_app_to` copies the sealed bundle to the Desktop under a free name.
 
 ## Process
+
+- **2026-11-01 — Compiling a downloaded open-source package needs the founder's own permission in
+  this harness.** SwiftTerm (MIT, allowed by the brief at a pinned version) was cloned at v1.9.0 for
+  the project panel's terminal, but building it was refused by the session's permission classifier
+  ("code from external"): a coordinator's brief does not count as the founder's approval. The
+  terminal shipped on a small in-house xterm subset (`TerminalScreen.swift`) behind one view, so
+  SwiftTerm can replace it once Giuseppe allows the build. Ask before planning around a download.
 
 - **2026-10-30 — A Rust-only tool change breaks the tool-text differential only after a merge.**
   Integrating 0.3.1, `jobs/texts_diff.py` reported 3 differences (TOOLS, NO_SHELL_TOOLS,
