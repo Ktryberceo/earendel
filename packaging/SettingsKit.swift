@@ -383,8 +383,9 @@ final class SettingsPageView: NSScrollView {
         document.translatesAutoresizingMaskIntoConstraints = false
         document.addSubview(stack)
         documentView = document
+        // A wish, below windowSizeStayPut: a narrow window narrows the page instead of growing.
         let width = stack.widthAnchor.constraint(equalToConstant: SettingsStyle.contentWidth)
-        width.priority = .defaultHigh
+        width.priority = .wish
         NSLayoutConstraint.activate([
             document.widthAnchor.constraint(equalTo: contentView.widthAnchor),
             stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 12),

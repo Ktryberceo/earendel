@@ -39,8 +39,10 @@ class SettingTests(unittest.TestCase):
         packaging = Path(__file__).resolve().parents[1] / 'packaging'
         sections = (packaging / 'SettingsSections.swift').read_text()
         settings = (packaging / 'SettingsWindow.swift').read_text()
-        self.assertIn('"Sviluppo con un piano per giro"', settings)
-        self.assertNotIn('Sviluppo sperimentale', settings)
+        # The row's title lives in the settings index (SettingsSections.swift), which the page reads.
+        self.assertIn('title: "Sviluppo con un piano per giro"', sections)
+        self.assertIn('SettingsRow("onePlan", control: onePlan)', settings)
+        self.assertNotIn('Sviluppo sperimentale', settings + sections)
         self.assertIn('return value["engine"] as? String == "plan"', sections)
         self.assertIn('value["engine"] = on ? "plan" : "tools"', sections)
 

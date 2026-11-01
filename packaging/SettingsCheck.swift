@@ -230,6 +230,29 @@ enum SettingsCheck {
         }
         expect(Set(settingsIndex.map(\.id)).count == settingsIndex.count, "row ids are unique")
         for item in settingsIndex { expect(item.section.subsections.indices.contains(item.sub), "\(item.id): its subsection exists") }
+        // The window never grows for its pages: squeezed at 501 (above windowSizeStayPut), no page
+        // needs more than the window's narrowest width leaves it.
+        let room = window.minSize.width - SettingsStyle.sidebarWidth - 1
+        for (section, views) in settings.pages {
+            for (index, view) in views.enumerated() {
+                let parent = view.superview
+                let box = NSView(frame: NSRect(x: 0, y: 0, width: 3_000, height: 900))
+                view.removeFromSuperview()
+                box.addSubview(view)
+                let zero = view.widthAnchor.constraint(equalToConstant: 0)
+                zero.priority = NSLayoutConstraint.Priority(501)
+                NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo: box.leadingAnchor), view.topAnchor.constraint(equalTo: box.topAnchor),
+                                             view.bottomAnchor.constraint(equalTo: box.bottomAnchor), zero])
+                box.layoutSubtreeIfNeeded()
+                expect(view.frame.width <= room, "\(section) page \(index) fits the narrowest window: \(view.frame.width) > \(room)")
+                view.removeFromSuperview()
+                if let parent {
+                    parent.addSubview(view)
+                    NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo: parent.leadingAnchor), view.trailingAnchor.constraint(equalTo: parent.trailingAnchor),
+                                                 view.topAnchor.constraint(equalTo: parent.topAnchor), view.bottomAnchor.constraint(equalTo: parent.bottomAnchor)])
+                }
+            }
+        }
         // Rows: at least 44 pt, text 16 pt from the left, the control 16 pt from the right, centred.
         settings.select(.general)
         window.contentView!.layoutSubtreeIfNeeded()
