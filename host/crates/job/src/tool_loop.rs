@@ -1447,7 +1447,7 @@ impl Job {
     pub async fn guarded_call(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Value, Option<Value>)> {
         let Some(journal) = self.journal() else {
             self.board().step(name, arguments, None);
-            return self.guarded_call_unjournaled(h, name, arguments, turn).await;
+            return self.guarded_call_unjournaled(h, name, arguments, turn, None).await;
         };
         // The action journal (journal.rs): the intent is durable before the tool runs; the files
         // it changed, the checks it ran and its result right after. The call itself is unchanged.
@@ -1457,7 +1457,9 @@ impl Job {
         let rows = self.st().history.len();
         let call = journal.intent(turn, name, arguments);
         self.board().step(name, arguments, Some(journal.last_seq()));
-        let outcome = self.guarded_call_unjournaled(h, name, arguments, turn).await;
+        // The live row's id: helpers' journals number their calls the same way.
+        let step_id = format!("{}:{}", journal.job_id(), call.call_id);
+        let outcome = self.guarded_call_unjournaled(h, name, arguments, turn, Some(&step_id)).await;
         let after = manifest();
         let added: Vec<Value> = self.st().history.iter().skip(rows).cloned().collect();
         for row in &added {
@@ -1467,11 +1469,16 @@ impl Job {
             Ok((result, _)) => result.clone(),
             Err(error) => dict(vec![("ok", json!(false)), ("reason", s(&format!("error:{}", error.type_name())))]),
         };
-        journal.result(&call, &shown, before.as_ref(), after.as_ref());
+        let changes = journal.result(&call, &shown, before.as_ref(), after.as_ref());
+        // The call's step in the chat gets its diff, from the journal's copies before and after.
+        if let (Some(sink), false) = (h.live_sink, changes.is_empty()) {
+            let files = journal.call_diff(&changes, STEP_DIFF_BYTES);
+            let _ = sink.call_sync(vec![s("diff"), json!({"call_id": step_id, "files": files})], Map::new());
+        }
         outcome
     }
 
-    async fn guarded_call_unjournaled(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Value, Option<Value>)> {
+    async fn guarded_call_unjournaled(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64, call_id: Option<&str>) -> JR<(Value, Option<Value>)> {
         let key = (name.to_string(), arguments_key(arguments)?);
         let state = self.source_state(h)?;
         let seen = self.st().tl.calls_seen.get(&key).cloned();
@@ -1507,7 +1514,10 @@ impl Job {
             }
         };
         if let Some(sink) = h.live_sink {
-            let row = dt::step_row(name, arguments, &result, monotonic() - started);
+            let mut row = dt::step_row(name, arguments, &result, monotonic() - started);
+            if let Some(call_id) = call_id {
+                py::set(&mut row, "call_id", s(call_id));
+            }
             let _ = sink.call_sync(vec![s("call"), row], Map::new());
         }
         let after = self.source_state(h)?;
@@ -3756,6 +3766,9 @@ fn render_state(t: &ToolState) -> Vec<Value> {
     }
     view
 }
+
+/// A step's diff in the chat is cut here; the whole one is in Rivedi o annulla.
+pub const STEP_DIFF_BYTES: usize = 3000;
 
 pub const PLAN_STATUSES: [&str; 3] = ["todo", "doing", "done"];
 

@@ -636,6 +636,10 @@ pub fn step_row(name: &str, arguments: &Value, result: &Value, seconds: f64) -> 
         "name": format!("{} \u{b7} {}", step_text(name, arguments, result).replace('`', ""), duration(seconds)),
         "arguments": Value::Object(shown),
         "output": text::tail(&kept, STEP_TAIL_CHARS),
+        // For the live view's clocks and its one-line summary (live.rs), never shown as such.
+        "tool": name,
+        "ok": py::truthy(get(result, "ok")),
+        "seconds": seconds.max(0.0),
     })
 }
 

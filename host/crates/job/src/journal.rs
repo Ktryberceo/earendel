@@ -316,17 +316,18 @@ impl Journal {
         call
     }
 
-    /// The call's `file` records (from the manifests before and after it) and its `result`.
-    pub fn result(&self, call: &Call, result: &Value, before: Option<&Manifest>, after: Option<&Manifest>) {
+    /// The call's `file` records (from the manifests before and after it) and its `result`; the
+    /// files it changed, each new version copied to the blob store so the call's diff can be shown.
+    pub fn result(&self, call: &Call, result: &Value, before: Option<&Manifest>, after: Option<&Manifest>) -> Vec<Change> {
         let mut w = self.lock();
-        let mut changed = false;
+        let mut changes = Vec::new();
         if let (Some(before), Some(after)) = (before, after) {
             for path in before.keys().chain(after.keys()).collect::<BTreeSet<_>>() {
                 let (b, a) = (before.get(path), after.get(path));
                 if b == a {
                     continue;
                 }
-                changed = true;
+                changes.push(Change { path: path.clone(), before: b.cloned(), after: a.cloned() });
                 let op = match (b, a) {
                     (None, _) => "create",
                     (_, None) => "delete",
@@ -339,7 +340,7 @@ impl Journal {
         let ok = py::truthy(py::get(result, "ok"));
         let effect_state = match call.effect {
             "none" => "none",
-            "files" if changed => "applied",
+            "files" if !changes.is_empty() => "applied",
             "files" => "not_applied",
             "process" if ok || !py::get(result, "exit_code").is_null() => "applied",
             "publish" if ok => "applied",
@@ -362,6 +363,37 @@ impl Journal {
         ]);
         self.append_locked(&mut w, "result", row, call.effect != "none");
         w.current = None;
+        drop(w);
+        for change in &changes {
+            if let Some(digest) = &change.after {
+                let _ = self.store_blob(&change.path, digest);
+            }
+        }
+        changes
+    }
+
+    /// One call's changes as unified diffs from the blob store (each file before and after the
+    /// call), each diff cut to `limit` bytes: what the chat shows in the call's step. A file whose
+    /// copy is missing or that is not text has no diff.
+    pub fn call_diff(&self, changes: &[Change], limit: usize) -> Vec<Value> {
+        let content = |digest: &Option<String>| match digest {
+            Some(digest) => blob(&self.fs, digest),
+            None => Some(Vec::new()),
+        };
+        changes
+            .iter()
+            .map(|change| {
+                let mut item = obj(vec![("path", json!(change.path)), ("op", json!(change.op()))]);
+                match (content(&change.before), content(&change.after)) {
+                    (Some(a), Some(b)) if !a.contains(&0) && !b.contains(&0) => {
+                        let (plus, minus, diff, truncated) = diff_of(&change.path, &a, &b, limit);
+                        item.extend(obj(vec![("plus", json!(plus)), ("minus", json!(minus)), ("diff", json!(diff)), ("diff_truncated", json!(truncated))]));
+                    }
+                    _ => item.extend(obj(vec![("plus", Value::Null), ("minus", Value::Null), ("diff", Value::Null), ("diff_truncated", json!(false))])),
+                }
+                Value::Object(item)
+            })
+            .collect()
     }
 
     /// A check, acceptance or review step of the job (a history row of a check phase).
@@ -776,12 +808,39 @@ impl Refusal {
     }
 }
 
-/// One file a job changed: its hash before the job and after it (None: absent).
-#[derive(Debug, Clone)]
-struct Change {
-    path: String,
-    before: Option<String>,
-    after: Option<String>,
+/// One file a job (or one call) changed: its hash before and after (None: absent).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Change {
+    pub path: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+impl Change {
+    /// As `review` names it: added, deleted or modified.
+    pub fn op(&self) -> &'static str {
+        match (&self.before, &self.after) {
+            (None, _) => "added",
+            (_, None) => "deleted",
+            _ => "modified",
+        }
+    }
+}
+
+/// The unified diff from `a` to `b` (`a/<path>`, `b/<path>`), its added and removed lines, cut to
+/// `limit` bytes.
+fn diff_of(path: &str, a: &[u8], b: &[u8], limit: usize) -> (usize, usize, String, bool) {
+    let (a, b) = (lines(&String::from_utf8_lossy(a)), lines(&String::from_utf8_lossy(b)));
+    let options = pycompat::difflib::UnifiedOptions { fromfile: &format!("a/{path}"), tofile: &format!("b/{path}"), ..Default::default() };
+    let diff = pycompat::difflib::unified_diff(&a, &b, &options);
+    let plus = diff.iter().skip(2).filter(|l| l.starts_with('+')).count();
+    let minus = diff.iter().skip(2).filter(|l| l.starts_with('-')).count();
+    let mut text: String = diff.concat();
+    let truncated = text.len() > limit;
+    if truncated {
+        text = pycompat::text::head(&text, limit).to_string();
+    }
+    (plus, minus, text, truncated)
 }
 
 struct JobView {
@@ -898,31 +957,16 @@ pub fn review(root: &Path) -> io::Result<Value> {
             None => Some(Vec::new()),
         };
         missing |= before.is_none();
-        let op = match (&change.before, &change.after) {
-            (None, _) => "added",
-            (_, None) => "deleted",
-            _ => "modified",
-        };
         let mut item = obj(vec![
             ("path", json!(change.path)),
-            ("op", json!(op)),
+            ("op", json!(change.op())),
             ("before_sha256", json!(change.before)),
             ("after_sha256", json!(change.after)),
             ("current_sha256", json!(now_sha)),
             ("changed_outside", json!(changed_outside)),
         ]);
-        let texts = (before.as_deref().map(String::from_utf8_lossy), now.as_ref().ok().map(|b| String::from_utf8_lossy(b.as_deref().unwrap_or_default())));
-        if let (Some(a), Some(b)) = texts {
-            let (a, b) = (lines(&a), lines(&b));
-            let options = pycompat::difflib::UnifiedOptions { fromfile: &format!("a/{}", change.path), tofile: &format!("b/{}", change.path), ..Default::default() };
-            let diff = pycompat::difflib::unified_diff(&a, &b, &options);
-            let plus = diff.iter().skip(2).filter(|l| l.starts_with('+')).count();
-            let minus = diff.iter().skip(2).filter(|l| l.starts_with('-')).count();
-            let mut text: String = diff.concat();
-            let truncated = text.len() > DIFF_LIMIT;
-            if truncated {
-                text = pycompat::text::head(&text, DIFF_LIMIT).to_string();
-            }
+        if let (Some(a), Ok(b)) = (before.as_deref(), now.as_ref()) {
+            let (plus, minus, text, truncated) = diff_of(&change.path, a, b.as_deref().unwrap_or_default(), DIFF_LIMIT);
             item.extend(obj(vec![("plus", json!(plus)), ("minus", json!(minus)), ("diff", json!(text)), ("diff_truncated", json!(truncated))]));
         } else {
             item.extend(obj(vec![("plus", Value::Null), ("minus", Value::Null), ("diff", Value::Null), ("diff_truncated", json!(false))]));
