@@ -27,6 +27,7 @@ pub mod facade;
 pub mod gguf;
 pub mod http;
 pub mod memory;
+pub mod model_search;
 pub mod offer_downloads;
 pub mod offers;
 pub mod preset;

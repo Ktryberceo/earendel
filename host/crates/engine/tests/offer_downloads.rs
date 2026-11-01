@@ -94,3 +94,29 @@ fn bytes_that_are_not_the_catalogs_are_discarded_and_a_cancel_stops() {
     assert_eq!(err, "annullato");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A model found on Hugging Face (not in the catalog): downloaded at its commit, checked by its
+/// SHA-256, then listed among the found models with its projector, ready for «Usa per».
+#[test]
+fn a_found_model_is_downloaded_checked_and_listed() {
+    let data: Vec<u8> = (0..30_000u32).map(|i| (i % 97) as u8).collect();
+    let (base, _) = serve(data.clone());
+    let models = scratch("found");
+    let downloads = Arc::new(earendel_engine::offer_downloads::OfferDownloads::default());
+    let spec = serde_json::json!({"repo": "org/Some-GGUF", "revision": "a".repeat(40), "file": "Q4/some-Q4_K_M.gguf", "size_bytes": data.len(), "sha256": sha(&data),
+                                  "mmproj": {"file": "mmproj-some.gguf", "size_bytes": data.len(), "sha256": sha(&data)}});
+    downloads.start_found(&spec, &models, &base).unwrap();
+    for _ in 0..100 {
+        if downloads.progress("org/Some-GGUF/Q4/some-Q4_K_M.gguf").is_some_and(|p| p.state == "installed") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let found = earendel_engine::offer_downloads::found(&models);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0]["repo"].clone(), found[0]["file"].clone()), (serde_json::json!("org/Some-GGUF"), serde_json::json!("some-Q4_K_M.gguf")));
+    assert!(found[0]["mmproj_path"].as_str().unwrap().ends_with("mmproj-some.gguf"));
+    let bad = serde_json::json!({"repo": "../x", "revision": "a".repeat(40), "file": "m.gguf", "size_bytes": 1, "sha256": "0".repeat(64)});
+    assert!(downloads.start_found(&bad, &models, &base).is_err(), "a bad repository name never reaches a URL");
+    let _ = std::fs::remove_dir_all(&models);
+}

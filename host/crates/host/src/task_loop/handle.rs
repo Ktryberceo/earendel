@@ -700,15 +700,16 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         writer.write(&reply_json(code, &text(&value))).await?;
         return Ok(());
     }
-    if method == "GET" && (route == "/earendel/machine" || route == "/earendel/models/catalog") {
+    if method == "GET" && ["/earendel/machine", "/earendel/models/catalog", "/earendel/models/search", "/earendel/models/files", "/earendel/models/found"].contains(&route.as_str()) {
         // Impostazioni › Fornitori › Arc: the engine's «Questo Mac» and its catalog, for the person signed in.
         if !authenticated(host, &headers).await? {
             writer.write(&reply_json(403, "{}")).await?;
             return Ok(());
         }
-        let url = format!("{}{}", crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into()), route);
+        // The query goes as it came (search words, a repository), only for these read-only routes.
+        let url = format!("{}{}", crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into()), path);
         let value = tokio::task::spawn_blocking(move || {
-            let request = crate::resident_model::io::HttpRequest::get(url, 3.0);
+            let request = crate::resident_model::io::HttpRequest::get(url, 25.0);
             crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok()
                 .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
         }).await.map_err(|e| Fail::new("RuntimeError", e.to_string()))?;

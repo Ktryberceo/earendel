@@ -35,6 +35,25 @@ pub fn folder(models: &Path, offer: &Offer) -> PathBuf {
 
 /// The model's and the projector's paths, when both are on disk with the catalog's size and the
 /// SHA-256 recorded at download time (`<file>.sha256`).
+/// Models found and downloaded from Hugging Face (not in the catalog): each verified `.gguf` under
+/// `<models>/offers/`, with a verified projector of the same folder when there is one.
+pub fn found(models: &Path) -> Vec<Value> {
+    let catalog: Vec<&str> = OFFERS.iter().flat_map(|o| std::iter::once(o.file).chain(o.mmproj.map(|m| m.0))).collect();
+    let mut out = Vec::new();
+    let Ok(dirs) = std::fs::read_dir(models.join("offers")) else { return out };
+    for dir in dirs.flatten().map(|d| d.path()).filter(|p| p.is_dir()) {
+        let verified = |p: &Path| p.extension().is_some_and(|e| e == "gguf") && p.with_extension("gguf.sha256").exists();
+        let files: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| verified(p)).collect();
+        let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let projector = files.iter().find(|p| name(p).to_ascii_lowercase().contains("mmproj")).cloned();
+        for f in files.iter().filter(|p| !name(p).to_ascii_lowercase().contains("mmproj") && !catalog.contains(&name(p).as_str())) {
+            let repo = dir.file_name().map(|n| n.to_string_lossy().replacen("--", "/", 1)).unwrap_or_default();
+            out.push(json!({"repo": repo, "file": name(f), "path": f, "mmproj_path": projector, "size_bytes": std::fs::metadata(f).map(|m| m.len()).unwrap_or(0)}));
+        }
+    }
+    out
+}
+
 pub fn installed(models: &Path, offer: &Offer) -> Option<(PathBuf, Option<PathBuf>)> {
     let dir = folder(models, offer);
     let ok = |file: &str, size: u64, sha: &str| {
@@ -133,32 +152,58 @@ impl OfferDownloads {
         }
     }
 
+    /// A model found on Hugging Face (model_search.rs), not in the catalog: `{repo, revision, file,
+    /// size_bytes, sha256, mmproj?: {file, size_bytes, sha256}}`, checked the same way.
+    pub fn start_found(self: &Arc<Self>, v: &Value, models: &Path, base: &str) -> Result<Value, String> {
+        let repo = v["repo"].as_str().filter(|r| crate::model_search::repo_ok(r)).ok_or("repository non valido")?;
+        let revision = v["revision"].as_str().filter(|s| s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit())).ok_or("commit non valido")?;
+        let part = |p: &Value| -> Option<(String, u64, String)> {
+            let file = p["file"].as_str().filter(|f| f.ends_with(".gguf") && !f.contains("..") && !f.starts_with('/'))?;
+            let sha = p["sha256"].as_str().filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()))?;
+            Some((file.to_string(), p["size_bytes"].as_u64().filter(|n| *n > 0)?, sha.to_ascii_lowercase()))
+        };
+        let model = part(v).ok_or("file, dimensione o impronta mancanti")?;
+        let mut parts = vec![model.clone()];
+        if v["mmproj"].is_object() {
+            parts.push(part(&v["mmproj"]).ok_or("il proiettore delle immagini non è valido")?);
+        }
+        let key = format!("{repo}/{}", model.0);
+        let dir = models.join("offers").join(repo.replace('/', "--"));
+        self.run(&key, dir, base, repo, revision, parts)
+    }
+
     /// Starts the offer named by its model `file`, from `base` (Hugging Face, or a fake in tests).
     pub fn start(self: &Arc<Self>, file: &str, models: &Path, base: &str) -> Result<Value, String> {
         let offer = OFFERS.iter().find(|o| o.file == file).ok_or("questo modello non è nel catalogo")?;
         if installed(models, offer).is_some() {
             return Ok(json!({"file": file, "state": "installed"}));
         }
+        let mut parts = vec![(offer.file.to_string(), offer.size_bytes, offer.sha256.to_string())];
+        if let Some((f, s, h)) = offer.mmproj {
+            parts.push((f.to_string(), s, h.to_string()));
+        }
+        self.run(file, folder(models, offer), base, offer.repo, offer.revision, parts)
+    }
+
+    fn run(self: &Arc<Self>, file: &str, dir: PathBuf, base: &str, repo: &str, revision: &str, parts: Vec<(String, u64, String)>) -> Result<Value, String> {
+        let total: u64 = parts.iter().map(|p| p.1).sum();
         let stop = Arc::new(AtomicBool::new(false));
         {
             let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
             if running.get(file).is_some_and(|(p, _)| p.state == "downloading" || p.state == "verifying") {
                 return Ok(json!({"file": file, "state": "downloading"}));
             }
-            running.insert(file.into(), (Progress { state: "downloading".into(), done: 0, total: offer.total_bytes(), error: None }, stop.clone()));
+            running.insert(file.into(), (Progress { state: "downloading".into(), done: 0, total, error: None }, stop.clone()));
         }
-        let (me, dir, base) = (self.clone(), folder(models, offer), base.trim_end_matches('/').to_string());
+        let (me, base, repo, revision) = (self.clone(), base.trim_end_matches('/').to_string(), repo.to_string(), revision.to_string());
         let answer = json!({"file": file, "state": "downloading"});
         let file = file.to_string();
         std::thread::spawn(move || {
-            let mut parts = vec![(offer.file, offer.size_bytes, offer.sha256)];
-            if let Some(m) = offer.mmproj {
-                parts.push(m);
-            }
             let mut before = 0u64;
             for (name, size, sha) in parts {
-                let url = format!("{base}/{}/resolve/{}/{name}", offer.repo, offer.revision);
-                let result = fetch(&url, &dir.join(name), size, sha, &mut |done| me.set(&file, |p| p.done = before + done), &stop);
+                let url = format!("{base}/{repo}/resolve/{revision}/{name}");
+                let local = dir.join(Path::new(&name).file_name().unwrap_or_default());
+                let result = fetch(&url, &local, size, &sha, &mut |done| me.set(&file, |p| p.done = before + done), &stop);
                 if let Err(why) = result {
                     let cancelled = stop.load(Ordering::SeqCst);
                     me.set(&file, |p| {

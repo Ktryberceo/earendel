@@ -2011,15 +2011,44 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             }
             Response::json(200, &v)
         }
+        ("GET", "/earendel/models/search") | ("GET", "/earendel/models/files") => {
+            let query: std::collections::HashMap<String, String> = req.target.split_once('?').map(|(_, q)| q).unwrap_or("").split('&')
+                .filter_map(|kv| kv.split_once('=')).map(|(k, v)| (k.to_string(), v.replace('+', " ").replace("%20", " ").replace("%2F", "/"))).collect();
+            let answer = if req.path().ends_with("/search") {
+                crate::model_search::search(&inner.cfg.offers_base, query.get("q").map(String::as_str).unwrap_or(""))
+            } else {
+                crate::model_search::files(&inner.cfg.offers_base, query.get("repo").map(String::as_str).unwrap_or(""))
+            };
+            match answer {
+                Ok(v) => Response::json(200, &v),
+                Err(e) => Response::error(400, &e),
+            }
+        }
+        ("GET", "/earendel/models/found") => Response::json(200, &json!({"found": crate::offer_downloads::found(&inner.cfg.store.own)})),
+        ("POST", "/earendel/models/inspect") => {
+            if !inner.cfg.cloud.as_ref().is_some_and(|c| c.admin(req.header(crate::cloud::ADMIN_HEADER))) {
+                return Response::error(403, "forbidden: Earendel's settings only");
+            }
+            match crate::model_search::inspect(&body, crate::settings::DEFAULT_KV_CACHE, inner.cfg.memory_bytes) {
+                Ok(v) => Response::json(200, &v),
+                Err(e) => Response::error(400, &e),
+            }
+        }
         ("POST", "/earendel/models/download") | ("POST", "/earendel/models/download/cancel") => {
             if !inner.cfg.cloud.as_ref().is_some_and(|c| c.admin(req.header(crate::cloud::ADMIN_HEADER))) {
                 return Response::error(403, "forbidden: Earendel's settings only");
             }
             let Some(file) = body["file"].as_str() else { return Response::error(400, "file required") };
+            let file = &if body["repo"].is_string() { format!("{}/{file}", body["repo"].as_str().unwrap_or("")) } else { file.to_string() };
             if req.path().ends_with("/cancel") {
                 return Response::json(200, &json!({"file": file, "cancelled": inner.offer_downloads.cancel(file)}));
             }
-            match inner.offer_downloads.start(file, &inner.cfg.store.own, &inner.cfg.offers_base) {
+            let started = if body["repo"].is_string() {
+                inner.offer_downloads.start_found(&body, &inner.cfg.store.own, &inner.cfg.offers_base)
+            } else {
+                inner.offer_downloads.start(file, &inner.cfg.store.own, &inner.cfg.offers_base)
+            };
+            match started {
                 Ok(v) => Response::json(200, &v),
                 Err(e) => Response::error(400, &e),
             }
