@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Impostazioni, ridisegnate con un sistema grafico scritto
+- One look for every section (rules in `docs/ui-settings.md`, parts in `SettingsKit.swift`): rows with
+  title and description on the left and one control on the right, switches for on/off, groups with a
+  header in a card, empty and error states with an icon, dangerous actions in red that ask first.
+- The sidebar shows the open section's subsections; a breadcrumb says where you are
+  (Impostazioni › Modelli › Nel cloud); ⌘F or ⌘K searches every setting and opens it, flashing the row.
+- Esporta, Importa and Ripristina i predefiniti at the bottom of the sidebar: a JSON of the app's own
+  choices, never keys or passwords; import and reset ask first.
+- Modelli cloud is rebuilt from the same rows; removing a key asks first.
+
 ### One Impostazioni window
 - Impostazioni (⌘, or the sidebar) is one window with seven sections: Generale (chat language,
   notifications, keep the Mac awake, avatars), Modelli (Light, Medium and Heavy with their state, Heavy's

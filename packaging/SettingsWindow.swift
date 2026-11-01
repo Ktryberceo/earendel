@@ -1,61 +1,70 @@
 import Cocoa
 import UniformTypeIdentifiers
 
-/// Impostazioni (⌘, or the sidebar's Impostazioni): one window with a list of sections on the left
-/// (SettingsSections.swift). Every entry of the Earendel menu opens its section here. The sections
-/// reuse the existing pages: the avatars, Modelli cloud (CloudSettingsView), Connettori
-/// (ConnectorsPresenter), App collegate (ConnectedAppsView) and Memoria (MemoryPresenter). Actions
-/// that need the work window (Heavy's download, Progetti locali, the checks, the backup) are the
-/// `on…` hooks it sets. The window has no grey title bar (WindowChrome).
+/// Impostazioni (⌘, or the sidebar's Impostazioni): one window, built from SettingsKit.swift by the
+/// rules in docs/ui-settings.md. Left: search (⌘F, ⌘K), the sections with their subsections, and
+/// at the bottom Esporta, Importa, Ripristina i predefiniti. Right: the breadcrumb, then the page.
+/// Every Earendel menu entry opens its section and subsection (SettingsSections.swift). The
+/// embedded pages stay theirs: Modelli cloud (CloudSettingsView), Connettori (ConnectorsPresenter),
+/// App collegate (ConnectedAppsView) and Memoria (MemoryPresenter). Actions that need the work
+/// window (Heavy's download, Progetti locali, the checks, the backup) are the `on…` hooks it sets.
 final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTextFieldDelegate {
     let prefs: AvatarPrefs
     let defaults: UserDefaults
 
     // Generale
-    let personPreview = AvatarView(.person, side: 56)
-    let arcPreview = AvatarView(.arc, side: 56)
+    let personPreview = AvatarView(.person, side: 40)
+    let arcPreview = AvatarView(.arc, side: 40)
     let personKind = NSSegmentedControl(labels: PersonAvatar.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
     let arcKind = NSSegmentedControl(labels: ArcAvatar.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
-    let nameField = NSTextField(string: "")
-    let initialsField = NSTextField(string: "")
-    let chooseImage = NSButton(title: "Scegli un’immagine…", target: nil, action: nil)
-    let removeImage = NSButton(title: "Rimuovi l’immagine", target: nil, action: nil)
-    let message = NSTextField(labelWithString: "")
-    let language = NSPopUpButton(frame: .zero, pullsDown: false)
-    let notify = NSButton(checkboxWithTitle: "Avvisa quando Arc finisce un lavoro", target: nil, action: nil)
-    let awake = NSButton(checkboxWithTitle: "Tieni sveglio il Mac mentre Arc lavora", target: nil, action: nil)
+    let nameField = SettingsControl.field("Il tuo nome")
+    let initialsField = SettingsControl.field("Iniziali", short: true)
+    let chooseImage = SettingsControl.button("Scegli…")
+    let removeImage = SettingsControl.button("Rimuovi", role: .danger)
+    let language = SettingsControl.popup(["Italiano", "English"], nil, nil)
+    let notify = SettingsControl.toggle(nil, nil)
+    let awake = SettingsControl.toggle(nil, nil)
+    private(set) var imageRow: SettingsRow!
 
     // Modelli
     let cloud: CloudSettingsView
-    let downloadHeavy = NSButton(title: "Scarica Arc Heavy…", target: nil, action: nil)
-    private let localList = NSStackView()
+    let downloadHeavy = SettingsControl.button("Scarica Arc Heavy…", role: .primary)
+    private let localGroupSlot = NSStackView()
     private(set) var localRows: [LocalModelRow] = []
 
     // Progetti
-    let openProjects = NSButton(title: "Apri Progetti locali…", target: nil, action: nil)
+    let openProjects = SettingsControl.button("Apri…")
 
     // Connessioni
-    let connectionTabs = NSSegmentedControl(labels: ["Connettori", "App collegate"], trackingMode: .selectOne, target: nil, action: nil)
     let connectors = ConnectorsPresenter()
     let connectedApps = ConnectedAppsView(token: "")
     private let connectorsSlot = NSView()
 
     // Memoria e copia
-    let memoryTabs = NSSegmentedControl(labels: ["Memoria", "Copia di sicurezza"], trackingMode: .selectOne, target: nil, action: nil)
     let memory = MemoryPresenter()
-    let backup = NSButton(title: "Fai una copia ora…", target: nil, action: nil)
-    let backupLine = NSTextField(wrappingLabelWithString: "")
+    let backup = SettingsControl.button("Fai una copia ora…", role: .primary)
+    private(set) var backupRow: SettingsRow!
     private let memorySlot = NSView()
-    private let backupPane = NSStackView()
 
     // Diagnostica
-    let verify = NSButton(title: "Verifica Earendel…", target: nil, action: nil)
-    let export = NSButton(title: "Esporta diagnostica runtime (24 ore)…", target: nil, action: nil)
+    let verify = SettingsControl.button("Verifica…")
+    let export = SettingsControl.button("Esporta…")
 
     // Avanzate
-    let onePlan = NSButton(checkboxWithTitle: "Sviluppo con un piano per giro", target: nil, action: nil)
-    let onePlanNote = NSTextField(wrappingLabelWithString: "")
+    let onePlan = SettingsControl.toggle(nil, nil)
+    private(set) var onePlanRow: SettingsRow!
     var engine = DeveloperEngineSetting()
+
+    // The left column
+    let search = SidebarSearchField(placeholder: "Cerca (⌘F)")
+    let exportSettings = NSButton()
+    let importSettings = NSButton()
+    let resetSettings = NSButton()
+    let footerStatus = SettingsText.label("", font: .systemFont(ofSize: 11), color: SettingsPalette.quiet, wraps: true)
+    let breadcrumb = SettingsBreadcrumb()
+    private let nav = NSStackView()
+    private(set) var results: [SettingsItem] = []
+    private var keyMonitor: Any?
 
     /// Set by the work window. Without a hook its button does nothing.
     var token: () -> String = { "" } {
@@ -79,22 +88,41 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         panel.prompt = "Usa questa immagine"
         panel.begin { done($0 == .OK ? panel.url : nil) }
     }
+    /// Where Esporta writes and Importa reads; the check answers without panels.
+    var pickExport: (@escaping (URL?) -> Void) -> Void = { done in
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "Impostazioni Earendel.json"
+        panel.message = "Le scelte di questa finestra, senza chiavi né password."
+        panel.begin { done($0 == .OK ? panel.url : nil) }
+    }
+    var pickImport: (@escaping (URL?) -> Void) -> Void = { done in
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Importa"
+        panel.begin { done($0 == .OK ? panel.url : nil) }
+    }
 
     private(set) var current: SettingsSection = .general
-    private(set) var rows: [SettingsSection: SettingsSectionRow] = [:]
+    private(set) var sub = 0
+    private(set) var rows: [SettingsSection: SettingsNavRow] = [:]
+    private(set) var subRows: [SettingsNavRow] = []
     private(set) var panes: [SettingsSection: NSView] = [:]
-    private let detail = SettingsPage()
+    /// The pages of a paged section, one per subsection; a plain section's single page.
+    private(set) var pages: [SettingsSection: [NSView]] = [:]
+    private let detail = SettingsSurface(SettingsPalette.page)
 
     init(prefs: AvatarPrefs = AvatarPrefs(), client: WorkspaceClient = WorkspaceClient(), defaults: UserDefaults = .standard) {
         self.prefs = prefs
         self.defaults = defaults
         cloud = CloudSettingsView(client: client)
-        let window = WindowChrome.window(NSRect(x: 0, y: 0, width: 860, height: 620),
+        let window = WindowChrome.window(NSRect(x: 0, y: 0, width: 900, height: 640),
                                          style: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
         window.title = "Impostazioni"
         window.isReleasedWhenClosed = false
-        window.backgroundColor = CapabilitiesPalette.page
-        window.minSize = NSSize(width: 760, height: 520)
+        window.backgroundColor = SettingsPalette.page
+        window.minSize = NSSize(width: 800, height: 540)
         window.setFrameAutosaveName("EarendelSettings")
         super.init(window: window)
         window.delegate = self
@@ -105,8 +133,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     required init?(coder: NSCoder) { nil }
 
-    /// Opens the window on `section` (the last one shown when nil); `pane` picks the tab of
-    /// Connessioni and Memoria e copia.
+    deinit {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+    }
+
+    /// Opens the window on `section` (the last one shown when nil); `pane` is its subsection.
     func show(_ section: SettingsSection? = nil, pane: Int? = nil) {
         load()
         select(section ?? current, pane: pane)
@@ -116,309 +147,365 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     func select(_ section: SettingsSection, pane: Int? = nil) {
+        let changed = section != current
         current = section
+        sub = min(max(0, pane ?? (changed ? 0 : sub)), section.subsections.count - 1)
         defaults.set(section.rawValue, forKey: SettingsSection.lastKey)
-        for (key, row) in rows { row.selected = key == section }
         for (key, view) in panes { view.isHidden = key != section }
-        if section != .connections { connectors.hide() }
-        switch section {
-        case .models:
-            cloud.reload()
-            refreshModels()
-        case .connections:
-            connectionTabs.selectedSegment = pane ?? max(0, connectionTabs.selectedSegment)
-            connectionTabChanged(nil)
-        case .memory:
-            memoryTabs.selectedSegment = pane ?? max(0, memoryTabs.selectedSegment)
-            memoryTabChanged(nil)
-        default:
-            break
+        if section.paged {
+            for (index, page) in (pages[section] ?? []).enumerated() { page.isHidden = index != sub }
+        } else if let page = pages[section]?.first as? SettingsPageView, page.groups.indices.contains(sub) {
+            if sub == 0 { page.reveal(page.stack) } else { page.reveal(page.groups[sub]) }
         }
+        breadcrumb.show(settingsBreadcrumb(section, sub: sub))
+        if !(section == .connections && sub == 0) { connectors.hide() }
+        if !(section == .memory && sub == 0) { memory.hide() }
+        switch (section, sub) {
+        case (.models, 0): refreshModels()
+        case (.models, 1): cloud.reload()
+        case (.connections, 0): connectors.show(over: connectorsSlot)
+        case (.connections, 1): connectedApps.reload(token: token())
+        case (.memory, 0): memory.show(over: memorySlot)
+        default: break
+        }
+        rebuildNav()
     }
 
     func windowWillClose(_ notification: Notification) {
         connectors.hide()
+        memory.hide()
     }
 
     // MARK: - Layout
 
-    private func label(_ text: String, size: CGFloat = 13, weight: NSFont.Weight = .regular, quiet: Bool = false) -> NSTextField {
-        let field = NSTextField(wrappingLabelWithString: text)
-        field.font = .systemFont(ofSize: size, weight: weight)
-        field.textColor = quiet ? CapabilitiesPalette.quiet : CapabilitiesPalette.text
-        field.isSelectable = false
-        field.preferredMaxLayoutWidth = 560
-        return field
-    }
-
-    private func column(_ views: [NSView], spacing: CGFloat = 8) -> NSStackView {
-        let stack = NSStackView(views: views)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = spacing
-        return stack
-    }
-
-    private func wire(_ button: NSButton, _ action: Selector) {
-        button.target = self
-        button.action = action
-    }
-
     private func build() {
         guard let content = window?.contentView else { return }
-        let sidebar = SettingsSidebar()
-        let list = column([], spacing: 2)
-        for section in SettingsSection.allCases {
-            let row = SettingsSectionRow(section)
-            row.target = self
-            row.action = #selector(rowClicked(_:))
-            rows[section] = row
-            list.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
+        let sidebar = SettingsSurface(SettingsPalette.sidebar)
+        let rule = SettingsSeparator()
+        let edge = NSBox()
+        edge.boxType = .custom
+        edge.borderWidth = 0
+        edge.fillColor = SettingsPalette.separator
+        nav.orientation = .vertical
+        nav.alignment = .leading
+        nav.spacing = 2
+        let navScroll = NSScrollView()
+        navScroll.drawsBackground = false
+        navScroll.hasVerticalScroller = true
+        navScroll.autohidesScrollers = true
+        let navDocument = SettingsNavDocument()
+        navDocument.translatesAutoresizingMaskIntoConstraints = false
+        nav.translatesAutoresizingMaskIntoConstraints = false
+        navDocument.addSubview(nav)
+        navScroll.documentView = navDocument
+        search.onChange = { [weak self] text in self?.searchChanged(text) }
+        search.onSubmit = { [weak self] in self?.openFirstResult() }
+        for (button, title, symbol, action, danger) in [
+            (exportSettings, "Esporta le impostazioni…", "square.and.arrow.up", #selector(exportPressed(_:)), false),
+            (importSettings, "Importa le impostazioni…", "square.and.arrow.down", #selector(importPressed(_:)), false),
+            (resetSettings, "Ripristina i predefiniti…", "arrow.counterclockwise", #selector(resetPressed(_:)), true),
+        ] {
+            button.isBordered = false
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            button.imagePosition = .imageLeading
+            button.symbolConfiguration = .init(pointSize: 11, weight: .regular)
+            button.contentTintColor = danger ? SettingsPalette.danger : SettingsPalette.quiet
+            button.attributedTitle = NSAttributedString(string: " " + title, attributes: [
+                .font: NSFont.systemFont(ofSize: 12), .foregroundColor: danger ? SettingsPalette.danger : SettingsPalette.quiet,
+            ])
+            button.target = self
+            button.action = action
+            button.setAccessibilityLabel(title.replacingOccurrences(of: "…", with: ""))
+            button.toolTip = settingsItem(["settingsExport", "settingsImport", "settingsReset"][[exportSettings, importSettings, resetSettings].firstIndex(of: button)!]).detail
         }
-        [sidebar, list, detail].forEach { $0.translatesAutoresizingMaskIntoConstraints = false }
-        detail.wantsLayer = true
-        sidebar.addSubview(list)
-        content.addSubview(sidebar)
-        content.addSubview(detail)
+        let footer = NSStackView(views: [exportSettings, importSettings, resetSettings, footerStatus])
+        footer.orientation = .vertical
+        footer.alignment = .leading
+        footer.spacing = 4
+        [sidebar, edge, detail].forEach { content.addSubview($0) }
+        edge.translatesAutoresizingMaskIntoConstraints = false
+        [search, navScroll, rule, footer].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; sidebar.addSubview($0) }
+        detail.addSubview(breadcrumb)
         NSLayoutConstraint.activate([
             sidebar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             sidebar.topAnchor.constraint(equalTo: content.topAnchor),
             sidebar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            sidebar.widthAnchor.constraint(equalToConstant: 210),
+            sidebar.widthAnchor.constraint(equalToConstant: SettingsStyle.sidebarWidth),
+            edge.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            edge.topAnchor.constraint(equalTo: content.topAnchor),
+            edge.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            edge.widthAnchor.constraint(equalToConstant: 1),
             // Under the transparent title bar: clear of the traffic lights.
-            list.topAnchor.constraint(equalTo: sidebar.topAnchor, constant: 52),
-            list.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 10),
-            list.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -10),
-            detail.leadingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            search.topAnchor.constraint(equalTo: sidebar.safeAreaLayoutGuide.topAnchor, constant: 12),
+            search.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 10),
+            search.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -10),
+            navScroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 10),
+            navScroll.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
+            navScroll.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            navScroll.bottomAnchor.constraint(equalTo: rule.topAnchor, constant: -6),
+            navDocument.leadingAnchor.constraint(equalTo: navScroll.contentView.leadingAnchor),
+            navDocument.trailingAnchor.constraint(equalTo: navScroll.contentView.trailingAnchor),
+            navDocument.topAnchor.constraint(equalTo: navScroll.contentView.topAnchor),
+            nav.topAnchor.constraint(equalTo: navDocument.topAnchor),
+            nav.bottomAnchor.constraint(equalTo: navDocument.bottomAnchor),
+            nav.leadingAnchor.constraint(equalTo: navDocument.leadingAnchor, constant: 10),
+            nav.trailingAnchor.constraint(equalTo: navDocument.trailingAnchor, constant: -10),
+            rule.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor),
+            rule.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor),
+            footer.topAnchor.constraint(equalTo: rule.bottomAnchor, constant: 8),
+            footer.leadingAnchor.constraint(equalTo: sidebar.leadingAnchor, constant: 14),
+            footer.trailingAnchor.constraint(equalTo: sidebar.trailingAnchor, constant: -14),
+            footer.bottomAnchor.constraint(equalTo: sidebar.bottomAnchor, constant: -12),
+            footerStatus.widthAnchor.constraint(lessThanOrEqualToConstant: SettingsStyle.sidebarWidth - 28),
+            detail.leadingAnchor.constraint(equalTo: edge.trailingAnchor),
             detail.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             detail.topAnchor.constraint(equalTo: content.topAnchor),
             detail.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            breadcrumb.topAnchor.constraint(equalTo: detail.safeAreaLayoutGuide.topAnchor, constant: 14),
+            breadcrumb.leadingAnchor.constraint(equalTo: detail.leadingAnchor, constant: SettingsStyle.pageInset),
         ])
-        add(.general, generalPane())
-        add(.models, modelsPane())
-        add(.projects, projectsPane())
-        add(.connections, connectionsPane())
-        add(.memory, memoryPane())
-        add(.diagnostics, diagnosticsPane())
-        add(.advanced, advancedPane())
-        for button in [chooseImage, removeImage, downloadHeavy, openProjects, backup, verify, export] { button.bezelStyle = .rounded }
+        footerStatus.isHidden = true
+        breadcrumb.onPick = { [weak self] part in
+            guard let self else { return }
+            self.select(part == 0 ? .general : self.current, pane: 0)
+        }
+        for section in SettingsSection.allCases {
+            let row = SettingsNavRow(section: section, sub: nil, title: section.title)
+            row.target = self
+            row.action = #selector(rowClicked(_:))
+            rows[section] = row
+        }
+        add(.general, [generalPage()])
+        add(.models, [modelsPage(), embedded(cloud)])
+        add(.projects, [projectsPage()])
+        add(.connections, [embedded(connectorsSlot), embedded(connectedApps, inset: true)])
+        add(.memory, [embedded(memorySlot), backupPage()])
+        add(.diagnostics, [diagnosticsPage()])
+        add(.advanced, [advancedPage()])
+        connectors.view.close.isHidden = true
+        connectors.view.close.keyEquivalent = ""
+        memory.view.close.isHidden = true
+        memory.view.close.keyEquivalent = ""
         _ = WindowChrome.addDragArea(to: content)
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.window === self.window, event.modifierFlags.contains(.command),
+                  ["f", "k"].contains(event.charactersIgnoringModifiers?.lowercased() ?? "") else { return event }
+            self.focusSearch()
+            return nil
+        }
     }
 
-    /// A pane fills the detail area. `scrolls` puts a long column in a scroll view; a pane that
-    /// already scrolls (cloud, connectors, memory) is laid out as it is.
-    private func add(_ section: SettingsSection, _ pane: NSView) {
+    /// The pane of a section under the breadcrumb: its pages stacked, one shown at a time.
+    private func add(_ section: SettingsSection, _ views: [NSView]) {
+        let pane = NSView()
         pane.translatesAutoresizingMaskIntoConstraints = false
         pane.isHidden = true
         detail.addSubview(pane)
         NSLayoutConstraint.activate([
             pane.leadingAnchor.constraint(equalTo: detail.leadingAnchor),
             pane.trailingAnchor.constraint(equalTo: detail.trailingAnchor),
-            pane.topAnchor.constraint(equalTo: detail.topAnchor),
+            pane.topAnchor.constraint(equalTo: breadcrumb.bottomAnchor, constant: 10),
             pane.bottomAnchor.constraint(equalTo: detail.bottomAnchor),
         ])
-        panes[section] = pane
-    }
-
-    /// A column of text and controls at the top of a pane, in a scroll view.
-    private func page(_ title: String, _ views: [NSView]) -> NSView {
-        let stack = column([label(title, size: 22, weight: .semibold)] + views, spacing: 8)
-        stack.setCustomSpacing(18, after: stack.arrangedSubviews[0])
-        stack.edgeInsets = NSEdgeInsets(top: 44, left: 32, bottom: 28, right: 32)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let document = SettingsFlipped()
-        document.translatesAutoresizingMaskIntoConstraints = false
-        document.addSubview(stack)
-        let scroll = NSScrollView()
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.documentView = document
-        NSLayoutConstraint.activate([
-            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            stack.topAnchor.constraint(equalTo: document.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: document.trailingAnchor),
-            stack.widthAnchor.constraint(lessThanOrEqualToConstant: 640),
-        ])
-        for view in stack.arrangedSubviews where view is NSTextField {
-            view.widthAnchor.constraint(lessThanOrEqualToConstant: 560).isActive = true
-        }
-        return scroll
-    }
-
-    private func group(_ title: String, _ hint: String?, _ views: [NSView]) -> NSStackView {
-        var all: [NSView] = [label(title, size: 15, weight: .semibold)]
-        if let hint { all.append(label(hint, quiet: true)) }
-        let stack = column(all + views, spacing: 8)
-        stack.setCustomSpacing(12, after: all[all.count - 1])
-        return stack
-    }
-
-    private func spacer(_ height: CGFloat) -> NSView {
-        let view = NSView()
-        view.translatesAutoresizingMaskIntoConstraints = false
-        view.heightAnchor.constraint(equalToConstant: height).isActive = true
-        return view
-    }
-
-    private func generalPane() -> NSView {
-        personPreview.prefs = prefs
-        arcPreview.prefs = prefs
-        language.addItems(withTitles: ["Italiano", "English"])
-        language.target = self
-        language.action = #selector(languageChanged(_:))
-        wire(notify, #selector(workSettingChanged(_:)))
-        wire(awake, #selector(workSettingChanged(_:)))
-        nameField.placeholderString = "Il tuo nome"
-        initialsField.placeholderString = "Iniziali"
-        [nameField, initialsField].forEach { $0.delegate = self; $0.translatesAutoresizingMaskIntoConstraints = false }
-        initialsField.widthAnchor.constraint(equalToConstant: 72).isActive = true
-        nameField.widthAnchor.constraint(equalToConstant: 220).isActive = true
-        personKind.target = self
-        personKind.action = #selector(personKindChanged(_:))
-        arcKind.target = self
-        arcKind.action = #selector(arcKindChanged(_:))
-        wire(chooseImage, #selector(choose(_:)))
-        wire(removeImage, #selector(remove(_:)))
-        message.textColor = CapabilitiesPalette.quiet
-        message.font = .systemFont(ofSize: 12)
-
-        let names = NSStackView(views: [nameField, initialsField])
-        names.spacing = 8
-        let images = NSStackView(views: [chooseImage, removeImage])
-        images.spacing = 8
-        let personRow = NSStackView(views: [personPreview, column([personKind, names, images, message], spacing: 10)])
-        personRow.alignment = .top
-        personRow.spacing = 16
-        let arcRow = NSStackView(views: [arcPreview, arcKind])
-        arcRow.alignment = .centerY
-        arcRow.spacing = 16
-        return page("Generale", [
-            group("Lingua della chat", "La lingua dei testi di Open WebUI. La chat si ricarica.", [language]),
-            spacer(14),
-            group("Mentre Arc lavora", nil, [notify, awake]),
-            spacer(14),
-            group("Il tuo avatar", "Compare accanto ai tuoi messaggi e in fondo alla barra laterale.", [personRow]),
-            spacer(14),
-            group("Avatar di Arc", "Compare accanto alle risposte di Arc e alla voce Agenti.", [arcRow]),
-        ])
-    }
-
-    private func modelsPane() -> NSView {
-        wire(downloadHeavy, #selector(downloadHeavyPressed(_:)))
-        localList.orientation = .vertical
-        localList.alignment = .leading
-        localList.spacing = 10
-        let top = column([label("Modelli", size: 22, weight: .semibold),
-                          label("Sul Mac", size: 15, weight: .semibold),
-                          label("Arc risponde con questi modelli, senza internet. Ognuno resta sul Mac.", quiet: true),
-                          localList, downloadHeavy,
-                          label("Nel cloud", size: 15, weight: .semibold)], spacing: 8)
-        top.setCustomSpacing(18, after: top.arrangedSubviews[0])
-        top.setCustomSpacing(12, after: top.arrangedSubviews[2])
-        top.setCustomSpacing(24, after: downloadHeavy)
-        let pane = NSView()
-        [top, cloud].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; pane.addSubview($0) }
-        NSLayoutConstraint.activate([
-            top.topAnchor.constraint(equalTo: pane.topAnchor, constant: 44),
-            top.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: 32),
-            top.trailingAnchor.constraint(lessThanOrEqualTo: pane.trailingAnchor, constant: -32),
-            // The cloud page has its own 24 pt margins.
-            cloud.topAnchor.constraint(equalTo: top.bottomAnchor, constant: -12),
-            cloud.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: 8),
-            cloud.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
-            cloud.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
-            localList.widthAnchor.constraint(lessThanOrEqualToConstant: 560),
-        ])
-        showModels(localModelRows(nil, heavy: nil))
-        return pane
-    }
-
-    private func projectsPane() -> NSView {
-        wire(openProjects, #selector(openProjectsPressed(_:)))
-        return page("Progetti", [
-            group("Progetti locali", "Le cartelle di questo Mac su cui Arc lavora: il loro stato, i controlli e l’anteprima. Si aprono in una finestra a parte, più grande.", [openProjects]),
-        ])
-    }
-
-    private func connectionsPane() -> NSView {
-        connectionTabs.target = self
-        connectionTabs.action = #selector(connectionTabChanged(_:))
-        connectionTabs.selectedSegment = 0
-        connectors.view.close.isHidden = true
-        connectors.view.close.keyEquivalent = ""
-        connectors.token = token
-        return tabbed(connectionTabs, [connectorsSlot, connectedApps], inset: [false, true])
-    }
-
-    private func memoryPane() -> NSView {
-        memoryTabs.target = self
-        memoryTabs.action = #selector(memoryTabChanged(_:))
-        memoryTabs.selectedSegment = 0
-        memory.view.close.isHidden = true
-        memory.view.close.keyEquivalent = ""
-        memory.token = token
-        wire(backup, #selector(backupPressed(_:)))
-        backupLine.font = .systemFont(ofSize: 12)
-        backupLine.textColor = CapabilitiesPalette.quiet
-        for view in [label("Copia di sicurezza", size: 22, weight: .semibold),
-                     label("Copio la chat, i progetti e le impostazioni in un archivio cifrato in Application Support/Earendel/backups. La chat resta aperta; i modelli restano dove sono.", quiet: true),
-                     backup, backupLine] { backupPane.addArrangedSubview(view) }
-        backupPane.orientation = .vertical
-        backupPane.alignment = .leading
-        backupPane.spacing = 12
-        backupPane.arrangedSubviews.forEach { if $0 is NSTextField { $0.widthAnchor.constraint(lessThanOrEqualToConstant: 560).isActive = true } }
-        return tabbed(memoryTabs, [memorySlot, backupPane], inset: [false, true])
-    }
-
-    /// The tabs at the top; under them one of `views` at a time. An inset view gets the page's
-    /// margins; the embedded pages (Connettori, Memoria) bring their own.
-    private func tabbed(_ tabs: NSSegmentedControl, _ views: [NSView], inset: [Bool]) -> NSView {
-        let pane = NSView()
-        tabs.translatesAutoresizingMaskIntoConstraints = false
-        pane.addSubview(tabs)
-        NSLayoutConstraint.activate([
-            tabs.topAnchor.constraint(equalTo: pane.topAnchor, constant: 40),
-            tabs.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: 32),
-        ])
-        for (view, inset) in zip(views, inset) {
+        for view in views {
             view.translatesAutoresizingMaskIntoConstraints = false
             pane.addSubview(view)
             NSLayoutConstraint.activate([
-                view.topAnchor.constraint(equalTo: tabs.bottomAnchor, constant: inset ? 20 : 0),
-                view.leadingAnchor.constraint(equalTo: pane.leadingAnchor, constant: inset ? 32 : 0),
-                view.trailingAnchor.constraint(equalTo: pane.trailingAnchor, constant: inset ? -32 : 0),
-                inset ? view.bottomAnchor.constraint(lessThanOrEqualTo: pane.bottomAnchor, constant: -24)
-                      : view.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
+                view.leadingAnchor.constraint(equalTo: pane.leadingAnchor),
+                view.trailingAnchor.constraint(equalTo: pane.trailingAnchor),
+                view.topAnchor.constraint(equalTo: pane.topAnchor),
+                view.bottomAnchor.constraint(equalTo: pane.bottomAnchor),
             ])
         }
-        return pane
+        panes[section] = pane
+        pages[section] = views
     }
 
-    private func diagnosticsPane() -> NSView {
-        wire(verify, #selector(verifyPressed(_:)))
-        wire(export, #selector(exportPressed(_:)))
-        return page("Diagnostica", [
-            group("Verifica Earendel", "Prova la chat, i modelli e i servizi di questo Mac e scrive un rapporto. Parte quando la chat è pronta.", [verify]),
-            spacer(14),
-            group("Diagnostica runtime", "Un archivio delle ultime 24 ore, incluse le richieste parziali o annullate. Senza conversazioni né documenti, e niente viene inviato: puoi guardarlo prima di condividerlo.", [export]),
+    /// An embedded page keeps its own layout; `inset` gives it the page's margins.
+    private func embedded(_ view: NSView, inset: Bool = false) -> NSView {
+        guard inset else { return view }
+        let holder = NSView()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        holder.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: SettingsStyle.pageInset),
+            view.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -SettingsStyle.pageInset),
+            view.topAnchor.constraint(equalTo: holder.topAnchor, constant: 12),
+            view.bottomAnchor.constraint(lessThanOrEqualTo: holder.bottomAnchor, constant: -24),
         ])
+        return holder
     }
 
-    private func advancedPane() -> NSView {
-        wire(onePlan, #selector(onePlanChanged(_:)))
-        onePlanNote.font = .systemFont(ofSize: 12)
-        onePlanNote.textColor = CapabilitiesPalette.quiet
-        return page("Avanzate", [
-            group("Motore dei progetti", "Di solito Arc lavora a un progetto con gli strumenti: legge, scrive, esegue i controlli, e una revisione controlla ogni requisito (la fa Arc Heavy se è installato). Build e test restano quelli di Earendel.", [
-                onePlan,
-                label("Il motore precedente: a ogni giro il modello scrive tutto il progetto in un unico piano, con la revisione precedente. Resta finché il banco di prova non mostra che non serve più. Le migrazioni e le verifiche senza modifiche lo usano sempre.", quiet: true),
-                onePlanNote,
+    private func wire(_ control: NSControl, _ action: Selector) {
+        control.target = self
+        control.action = action
+    }
+
+    private func generalPage() -> NSView {
+        wire(language, #selector(languageChanged(_:)))
+        wire(notify, #selector(workSettingChanged(_:)))
+        wire(awake, #selector(workSettingChanged(_:)))
+        wire(personKind, #selector(personKindChanged(_:)))
+        wire(arcKind, #selector(arcKindChanged(_:)))
+        wire(chooseImage, #selector(choose(_:)))
+        wire(removeImage, #selector(remove(_:)))
+        personPreview.prefs = prefs
+        arcPreview.prefs = prefs
+        [nameField, initialsField].forEach { $0.delegate = self }
+        let images = NSStackView(views: [chooseImage, removeImage])
+        images.spacing = 8
+        imageRow = SettingsRow("image", control: images)
+        return SettingsPageView(title: "Generale", summary: SettingsSection.general.summary, groups: [
+            SettingsGroup("Lingua", [SettingsRow("language", control: language)]),
+            SettingsGroup("Lavoro di Arc", [SettingsRow("notify", control: notify), SettingsRow("awake", control: awake)]),
+            SettingsGroup("Il tuo avatar", footnote: "Compare accanto ai tuoi messaggi e in fondo alla barra laterale.", [
+                SettingsRow(title: "Anteprima", detail: "Così compari in chat.", control: personPreview),
+                SettingsRow("personKind", control: personKind), SettingsRow("name", control: nameField),
+                SettingsRow("initials", control: initialsField), imageRow,
+            ]),
+            SettingsGroup("Avatar di Arc", [
+                SettingsRow(title: "Anteprima", detail: "Così compare Arc.", control: arcPreview), SettingsRow("arcKind", control: arcKind),
             ]),
         ])
+    }
+
+    private func modelsPage() -> NSView {
+        wire(downloadHeavy, #selector(downloadHeavyPressed(_:)))
+        localGroupSlot.orientation = .vertical
+        localGroupSlot.alignment = .leading
+        let page = SettingsPageView(title: "Modelli", summary: SettingsSection.models.summary, groups: [])
+        page.stack.addArrangedSubview(localGroupSlot)
+        localGroupSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
+        showModels(localModelRows(nil, heavy: nil))
+        return page
+    }
+
+    private func projectsPage() -> NSView {
+        wire(openProjects, #selector(openProjectsPressed(_:)))
+        return SettingsPageView(title: "Progetti", summary: SettingsSection.projects.summary, groups: [
+            SettingsGroup("Progetti locali", footnote: "Si aprono in una finestra a parte, più grande.", [SettingsRow("projects", control: openProjects)]),
+        ])
+    }
+
+    private func backupPage() -> NSView {
+        wire(backup, #selector(backupPressed(_:)))
+        backupRow = SettingsRow("backup", control: backup)
+        return SettingsPageView(title: "Copia di sicurezza", summary: "In Application Support/Earendel/backups. La chat resta aperta; i modelli restano dove sono.", groups: [
+            SettingsGroup("Copia di sicurezza", [backupRow]),
+        ])
+    }
+
+    private func diagnosticsPage() -> NSView {
+        wire(verify, #selector(verifyPressed(_:)))
+        wire(export, #selector(exportDiagnosticsPressed(_:)))
+        return SettingsPageView(title: "Diagnostica", summary: SettingsSection.diagnostics.summary, groups: [
+            SettingsGroup("Verifica", footnote: "Parte quando la chat è pronta.", [SettingsRow("verify", control: verify)]),
+            SettingsGroup("Diagnostica runtime", footnote: "Incluse le richieste parziali o annullate. Niente viene inviato: puoi guardarlo prima di condividerlo.",
+                          [SettingsRow("export", control: export)]),
+        ])
+    }
+
+    private func advancedPage() -> NSView {
+        wire(onePlan, #selector(onePlanChanged(_:)))
+        onePlanRow = SettingsRow("onePlan", control: onePlan)
+        return SettingsPageView(title: "Avanzate", summary: SettingsSection.advanced.summary, groups: [
+            SettingsGroup("Motore dei progetti",
+                          footnote: "Di solito Arc lavora con gli strumenti: legge, scrive, esegue i controlli, e una revisione controlla ogni requisito. Il motore precedente resta finché il banco di prova non mostra che non serve più; migrazioni e verifiche senza modifiche lo usano sempre.",
+                          [onePlanRow]),
+        ])
+    }
+
+    // MARK: - Sidebar: sections, subsections, search
+
+    private func rebuildNav() {
+        nav.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        subRows = []
+        if !search.stringValue.trimmingCharacters(in: .whitespaces).isEmpty {
+            if results.isEmpty {
+                let none = SettingsText.label("Nessuna impostazione trovata. Prova con un’altra parola.", font: .systemFont(ofSize: 12),
+                                              color: SettingsPalette.quiet, wraps: true)
+                nav.addArrangedSubview(none)
+                none.widthAnchor.constraint(lessThanOrEqualTo: nav.widthAnchor, constant: -10).isActive = true
+            }
+            for item in results {
+                let row = SettingsNavRow(section: item.section, sub: item.sub, title: item.title, place: item.place)
+                row.identifier = NSUserInterfaceItemIdentifier(item.id)
+                row.target = self
+                row.action = #selector(resultClicked(_:))
+                append(row)
+            }
+            return
+        }
+        for section in SettingsSection.allCases {
+            guard let row = rows[section] else { continue }
+            row.selected = section == current && section.subsections.count == 1
+            row.expanded = section == current
+            append(row)
+            guard section == current, section.subsections.count > 1 else { continue }
+            for (index, title) in section.subsections.enumerated() {
+                let child = SettingsNavRow(section: section, sub: index, title: title)
+                child.selected = index == sub
+                child.target = self
+                child.action = #selector(subClicked(_:))
+                subRows.append(child)
+                append(child)
+            }
+        }
+    }
+
+    private func append(_ row: NSView) {
+        nav.addArrangedSubview(row)
+        row.widthAnchor.constraint(equalTo: nav.widthAnchor).isActive = true
+    }
+
+    func focusSearch() {
+        window?.makeFirstResponder(search.text)
+    }
+
+    func searchChanged(_ text: String) {
+        results = searchSettings(text)
+        rebuildNav()
+    }
+
+    /// Invio: the first result.
+    func openFirstResult() {
+        guard let first = results.first else { return }
+        go(first)
+    }
+
+    /// Opens the row's section and subsection and makes the row flash; the footer's actions are
+    /// pointed at in the left column.
+    func go(_ item: SettingsItem) {
+        search.stringValue = ""
+        results = []
+        if let footer = ["settingsExport": exportSettings, "settingsImport": importSettings, "settingsReset": resetSettings][item.id] {
+            rebuildNav()
+            window?.makeFirstResponder(footer)
+            footer.highlight(true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { footer.highlight(false) }
+            return
+        }
+        select(item.section, pane: item.sub)
+        // An embedded page (cloud, connectors, apps, memory) has no row of ours: it just opens.
+        guard let page = pages[item.section]?[item.section.paged ? item.sub : 0] as? SettingsPageView,
+              let row = page.row(item.id) ?? page.documentView.flatMap({ find(item.id, in: $0) }) else { return }
+        page.reveal(row)
+        (row as? SettingsRow)?.flash()
+    }
+
+    /// A group with this id (Modelli's "Sul Mac").
+    private func find(_ id: String, in view: NSView) -> NSView? {
+        if view.identifier?.rawValue == id { return view }
+        for child in view.subviews { if let hit = find(id, in: child) { return hit } }
+        return nil
+    }
+
+    /// The row on screen for an id, for checks and for search.
+    func row(_ id: String) -> SettingsRow? {
+        for views in pages.values {
+            for case let page as SettingsPageView in views { if let row = page.row(id) { return row } }
+        }
+        return nil
     }
 
     // MARK: - State
@@ -439,10 +526,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         notify.state = defaults.bool(forKey: ArcWorkSettings.notifyKey) ? .on : .off
         awake.state = defaults.bool(forKey: ArcWorkSettings.awakeKey) ? .on : .off
         onePlan.state = engine.onePlanPerRound ? .on : .off
-        onePlanNote.stringValue = ""
-        let latest = latestBackup()
-        backupLine.stringValue = latest.map { "Ultima copia: \($0)" } ?? "Nessuna copia ancora."
+        onePlanRow?.say("")
+        backupRow?.say(latestBackup().map { "Ultima copia: \($0)" } ?? "Nessuna copia ancora.")
     }
+
+    /// The row's message after a change (an error in orange).
+    var onePlanNote: NSTextField { onePlanRow.detailLabel }
+    var backupLine: NSTextField { backupRow.detailLabel }
+    var message: NSTextField { imageRow.detailLabel }
 
     /// The chat's language: the one picked here, else the Mac's.
     static let localeKey = "chatLocale"
@@ -451,21 +542,28 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         return Locale.current.language.languageCode?.identifier == "it" ? "it-IT" : "en-US"
     }
 
-    private func showModels(_ rows: [LocalModelRow]) {
-        localRows = rows
-        localList.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for row in rows {
-            let words = column([label(row.title, weight: .medium), label(row.purpose, size: 12, quiet: true)], spacing: 2)
-            let state = label(row.status, size: 12, quiet: true)
+    /// The three local models, each a row with its state on the right, then Heavy's download.
+    private func showModels(_ models: [LocalModelRow]) {
+        localRows = models
+        localGroupSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        // Each model with its state on the right; Heavy's row also holds its download button.
+        var rowViews: [NSView] = models.map { model in
+            let state = SettingsText.label(model.status, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet)
             state.alignment = .right
-            let line = NSStackView(views: [words, state])
-            line.alignment = .top
-            line.spacing = 16
-            line.distribution = .fill
-            words.setContentHuggingPriority(.defaultLow, for: .horizontal)
-            localList.addArrangedSubview(line)
-            line.widthAnchor.constraint(equalToConstant: 520).isActive = true
+            guard model.role == "heavy" else { return SettingsRow(title: model.title, detail: model.purpose, control: state) }
+            let control = NSStackView(views: [state, downloadHeavy])
+            control.orientation = .vertical
+            control.alignment = .trailing
+            control.spacing = 6
+            return SettingsRow(title: model.title, detail: model.purpose, control: control, item: settingsItem("heavy"))
         }
+        if models.allSatisfy({ $0.status == "Stato non disponibile" }) {
+            rowViews.insert(settingsState("Il motore non ha risposto: lo stato dei modelli tornerà appena è pronto.", problem: true), at: 0)
+        }
+        let group = SettingsGroup("Sul Mac", footnote: "Arc risponde con questi modelli, senza internet. Ognuno resta sul Mac.", rowViews)
+        group.identifier = NSUserInterfaceItemIdentifier("localModels")
+        localGroupSlot.addArrangedSubview(group)
+        group.widthAnchor.constraint(equalTo: localGroupSlot.widthAnchor).isActive = true
     }
 
     /// The local models' state: the background downloads (`/earendel/status`) and Heavy's own.
@@ -474,33 +572,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             self?.fetch("/earendel/models/heavy") { code, heavy in
                 guard let self else { return }
                 let heavyText = code == 200 ? (heavy?["state"] as? String).map { heavyStateText($0, embedded: heavy?["engine"] as? String == "embedded") } : nil
-                self.showModels(localModelRows(DownloadsStatus(status: status), heavy: heavyText))
                 self.downloadHeavy.title = heavy?["installed"] as? Bool == true ? "Arc Heavy…" : "Scarica Arc Heavy…"
+                self.showModels(localModelRows(DownloadsStatus(status: status), heavy: heavyText))
             }
         }
     }
 
     // MARK: - Actions
 
-    @objc func rowClicked(_ sender: SettingsSectionRow) { select(sender.section) }
-
-    @objc func connectionTabChanged(_ sender: Any?) {
-        let apps = connectionTabs.selectedSegment == 1
-        connectedApps.isHidden = !apps
-        connectorsSlot.isHidden = true
-        if apps {
-            connectors.hide()
-            connectedApps.reload(token: token())
-        } else if current == .connections {
-            connectors.show(over: connectorsSlot)
-        }
-    }
-
-    @objc func memoryTabChanged(_ sender: Any?) {
-        let copy = memoryTabs.selectedSegment == 1
-        backupPane.isHidden = !copy
-        memorySlot.isHidden = true
-        if copy { memory.hide() } else if current == .memory { memory.show(over: memorySlot) }
+    @objc func rowClicked(_ sender: SettingsNavRow) { select(sender.section, pane: 0) }
+    @objc func subClicked(_ sender: SettingsNavRow) { select(sender.section, pane: sender.sub) }
+    @objc func resultClicked(_ sender: SettingsNavRow) {
+        guard let id = sender.identifier?.rawValue, let item = settingsIndex.first(where: { $0.id == id }) else { return }
+        go(item)
     }
 
     @objc func languageChanged(_ sender: Any?) {
@@ -519,19 +603,73 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let on = onePlan.state == .on
         guard engine.save(onePlanPerRound: on) else {
             onePlan.state = on ? .off : .on
-            onePlanNote.stringValue = "Impostazione non salvata: controlla i permessi di Application Support/Earendel."
+            onePlanRow.say("Impostazione non salvata: controlla i permessi di Application Support/Earendel.", problem: true)
             return
         }
-        onePlanNote.stringValue = on
-            ? "Attivo dalla prossima richiesta di progetto."
-            : "Spento: dalla prossima richiesta di progetto Arc lavora con gli strumenti."
+        onePlanRow.say(on ? "Attivo dalla prossima richiesta di progetto." : "Spento: dalla prossima richiesta di progetto Arc lavora con gli strumenti.")
     }
 
     @objc func downloadHeavyPressed(_ sender: Any?) { onDownloadHeavy?() }
     @objc func openProjectsPressed(_ sender: Any?) { onOpenProjects?() }
     @objc func backupPressed(_ sender: Any?) { onBackup?() }
     @objc func verifyPressed(_ sender: Any?) { if let window { onVerify?(window) } }
-    @objc func exportPressed(_ sender: Any?) { if let window { onExportDiagnostics?(window) } }
+    @objc func exportDiagnosticsPressed(_ sender: Any?) { if let window { onExportDiagnostics?(window) } }
+
+    private func say(_ text: String, problem: Bool = false) {
+        footerStatus.stringValue = text
+        footerStatus.textColor = problem ? SettingsPalette.warning : SettingsPalette.quiet
+        footerStatus.isHidden = text.isEmpty
+    }
+
+    @objc func exportPressed(_ sender: Any?) {
+        pickExport { [weak self] url in
+            guard let self, let url else { return }
+            do {
+                try SettingsArchive.export(self.defaults, engine: self.engine).write(to: url, options: .atomic)
+                self.say("Impostazioni esportate in \(url.lastPathComponent).")
+            } catch {
+                self.say("Esportazione non riuscita: controlla la cartella scelta.", problem: true)
+            }
+        }
+    }
+
+    @objc func importPressed(_ sender: Any?) {
+        pickImport { [weak self] url in
+            guard let self, let url else { return }
+            SettingsConfirm.ask(self.window, title: "Importare queste impostazioni?",
+                                text: "Le scelte del file prendono il posto di quelle attuali. Chiavi e password non sono nel file e restano come sono.",
+                                action: "Importa e sostituisci") {
+                guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count < 1_048_576 else {
+                    return self.say("Il file non si apre.", problem: true)
+                }
+                switch SettingsArchive.apply(data, to: self.defaults, engine: self.engine) {
+                case .applied(let count):
+                    self.say(count == 1 ? "1 impostazione importata." : "\(count) impostazioni importate. Pannelli e filtri valgono dalla prossima apertura.")
+                    self.changedEverywhere()
+                case .refused(let reason):
+                    self.say(reason, problem: true)
+                }
+            }
+        }
+    }
+
+    @objc func resetPressed(_ sender: Any?) {
+        SettingsConfirm.ask(window, title: "Ripristinare i predefiniti?",
+                            text: "Lingua, avvisi, avatar, vista, pannelli, filtri e motore dei progetti tornano alle scelte iniziali. Chat, progetti, memoria e chiavi restano.",
+                            action: "Ripristina") { [weak self] in
+            guard let self else { return }
+            SettingsArchive.reset(self.defaults, engine: self.engine)
+            self.say("Impostazioni riportate ai predefiniti.")
+            self.changedEverywhere()
+        }
+    }
+
+    /// After an import or a reset: this window, the avatars, the chat's language and Arc's work.
+    private func changedEverywhere() {
+        announce()
+        onLanguage?(SettingsWindowController.chatLocale(defaults))
+        onWorkSettingsChanged?()
+    }
 
     /// A choice changed: the previews, the sidebar and the chat redraw.
     private func announce() {
@@ -557,17 +695,21 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     @objc func choose(_ sender: Any?) {
         pickImage { [weak self] url in
             guard let self else { return }
-            if let url {
-                self.message.stringValue = self.prefs.savePersonImage(from: url) ? "" : "Questa immagine non si apre. Scegline un’altra."
-            }
+            var problem = false
+            if let url { problem = !self.prefs.savePersonImage(from: url) }
             self.announce()
+            self.imageRow.say(problem ? "Questa immagine non si apre. Scegline un’altra." : "", problem: problem)
         }
     }
 
     @objc func remove(_ sender: Any?) {
-        prefs.removePersonImage()
-        message.stringValue = ""
-        announce()
+        SettingsConfirm.ask(window, title: "Rimuovere l’immagine?", text: "Il tuo avatar torna alle iniziali. L’immagine non resta sul Mac.",
+                            action: "Rimuovi") { [weak self] in
+            guard let self else { return }
+            self.prefs.removePersonImage()
+            self.announce()
+            self.imageRow.say("")
+        }
     }
 
     func controlTextDidChange(_ notification: Notification) {
@@ -582,99 +724,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 }
 
-/// The left column: a quieter surface than the page, with a hairline on its right edge.
-private final class SettingsSidebar: NSView {
-    private let rule = NSBox()
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        rule.boxType = .custom
-        rule.borderWidth = 0
-        rule.fillColor = SidebarPalette.rule
-        rule.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(rule)
-        NSLayoutConstraint.activate([
-            rule.widthAnchor.constraint(equalToConstant: 1),
-            rule.trailingAnchor.constraint(equalTo: trailingAnchor),
-            rule.topAnchor.constraint(equalTo: topAnchor),
-            rule.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = CapabilitiesPalette.card.blended(withFraction: 0.45, of: CapabilitiesPalette.page)?.cgColor
-        }
-    }
-}
-
-/// One section in the left column: icon and title, the work window's sidebar look; the section
-/// shown is filled with the selection colour.
-final class SettingsSectionRow: NSControl {
-    let section: SettingsSection
-    let icon: NSImageView
-    let title: NSTextField
-    var selected = false { didSet { needsDisplay = true; title.font = .systemFont(ofSize: 13, weight: selected ? .medium : .regular); setAccessibilitySelected(selected) } }
-    private var hovered = false { didSet { needsDisplay = true } }
-
-    init(_ section: SettingsSection) {
-        self.section = section
-        icon = NSImageView(image: NSImage(systemSymbolName: section.symbol, accessibilityDescription: nil) ?? NSImage())
-        title = NSTextField(labelWithString: section.title)
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        icon.symbolConfiguration = .init(pointSize: 14, weight: .regular)
-        icon.contentTintColor = EarendelPalette.accent
-        title.font = .systemFont(ofSize: 13)
-        title.textColor = .labelColor
-        [icon, title].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
-        NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 32),
-            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
-            icon.widthAnchor.constraint(equalToConstant: 18),
-            title.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
-            title.centerYAnchor.constraint(equalTo: centerYAnchor),
-        ])
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        setAccessibilityLabel(section.title)
-    }
-
-    required init?(coder: NSCoder) { nil }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard selected || hovered else { return }
-        (selected ? SidebarPalette.selection : SidebarPalette.hover).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
-    }
-
-    override func mouseEntered(with event: NSEvent) { hovered = true }
-    override func mouseExited(with event: NSEvent) { hovered = false }
-    override func mouseDown(with event: NSEvent) { performClick(nil) }
-    override func performClick(_ sender: Any?) { sendAction(action, to: target) }
-    override func accessibilityPerformPress() -> Bool { performClick(nil); return true }
-}
-
-/// The right side: the page colour of Capacità, drawn by the view itself (also in a render).
-private final class SettingsPage: NSView {
-    override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() {
-        effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = CapabilitiesPalette.page.cgColor }
-    }
-}
-
-private final class SettingsFlipped: NSView {
+private final class SettingsNavDocument: NSView {
     override var isFlipped: Bool { true }
 }

@@ -191,6 +191,8 @@ final class SidebarSearchField: NSView, NSTextFieldDelegate {
     let text = SidebarSearchText(string: "")
     let clear = NSButton()
     var onChange: ((String) -> Void)?
+    /// Invio in the field (Impostazioni: open the first result).
+    var onSubmit: (() -> Void)?
     private(set) var focused = false { didSet { needsDisplay = true } }
 
     var stringValue: String {
@@ -266,6 +268,10 @@ final class SidebarSearchField: NSView, NSTextFieldDelegate {
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if selector == #selector(NSResponder.insertNewline(_:)), let onSubmit {
+            onSubmit()
+            return true
+        }
         guard selector == #selector(NSResponder.cancelOperation(_:)), !text.stringValue.isEmpty else { return false }
         clearSearch(nil)
         return true

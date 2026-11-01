@@ -39,10 +39,10 @@ enum SettingsCheck {
         let landing = Dictionary(uniqueKeysWithValues: settingsMenuEntries.map { ($0.italian, $0) })
         let expected: [(String, SettingsSection, Int)] = [
             ("Lingua", .general, 0), ("Copia di sicurezza", .memory, 1), ("Scarica Arc Heavy…", .models, 0),
-            ("Esporta diagnostica runtime (24 ore)…", .diagnostics, 0), ("Verifica Earendel…", .diagnostics, 0),
-            ("Modelli cloud…", .models, 0), ("Progetti locali…", .projects, 0), ("App collegate…", .connections, 1),
-            ("Sviluppo con un piano per giro…", .advanced, 0), ("Avvisa quando Arc finisce un lavoro…", .general, 0),
-            ("Tieni sveglio il Mac mentre Arc lavora…", .general, 0),
+            ("Esporta diagnostica runtime (24 ore)…", .diagnostics, 1), ("Verifica Earendel…", .diagnostics, 0),
+            ("Modelli cloud…", .models, 1), ("Progetti locali…", .projects, 0), ("App collegate…", .connections, 1),
+            ("Sviluppo con un piano per giro…", .advanced, 0), ("Avvisa quando Arc finisce un lavoro…", .general, 1),
+            ("Tieni sveglio il Mac mentre Arc lavora…", .general, 1),
         ]
         expect(settingsMenuEntries.map(\.italian) == expected.map(\.0), "menu order: \(settingsMenuEntries.map(\.italian))")
         for (title, section, pane) in expected {
@@ -64,22 +64,33 @@ enum SettingsCheck {
         expect(settings.window?.title == "Impostazioni" && settings.window?.titlebarAppearsTransparent == true, "Impostazioni, no grey title bar")
         expect(settings.rows.count == SettingsSection.allCases.count && settings.panes.count == SettingsSection.allCases.count, "a row and a pane per section")
 
-        // Each menu entry: the window shows that section only, its row selected, the right tab.
+        // Each menu entry: that section only, open in the sidebar with its subsection selected, the
+        // breadcrumb saying where, the subsection's page (paged sections) shown.
         for entry in settingsMenuEntries {
             settings.show(entry.section, pane: entry.pane)
-            expect(settings.current == entry.section, "\(entry.italian): \(settings.current)")
+            expect(settings.current == entry.section && settings.sub == entry.pane, "\(entry.italian): \(settings.current) \(settings.sub)")
             for (section, pane) in settings.panes { expect(pane.isHidden == (section != entry.section), "\(entry.italian): only \(entry.section) shown") }
-            for (section, row) in settings.rows { expect(row.selected == (section == entry.section), "\(entry.italian): row \(section)") }
-            if entry.section == .connections {
-                expect(settings.connectionTabs.selectedSegment == entry.pane && settings.connectedApps.isHidden == (entry.pane != 1), "\(entry.italian): tab")
+            expect(settings.rows[entry.section]!.expanded && settings.rows.filter { $0.value.expanded }.count == 1, "\(entry.italian): its section open")
+            if entry.section.subsections.count > 1 {
+                expect(settings.subRows.map(\.title.stringValue) == entry.section.subsections && settings.subRows[entry.pane].selected
+                       && settings.subRows.filter(\.selected).count == 1, "\(entry.italian): subsections \(settings.subRows.map(\.title.stringValue))")
             }
-            if entry.section == .memory {
-                expect(settings.memoryTabs.selectedSegment == entry.pane, "\(entry.italian): tab")
-                expect(settings.memory.view.isHidden == (entry.pane == 1), "\(entry.italian): Memoria page \(entry.pane == 0 ? "shown" : "hidden")")
+            expect(settings.breadcrumb.text == settingsBreadcrumb(entry.section, sub: entry.pane).joined(separator: " › "), "\(entry.italian): \(settings.breadcrumb.text)")
+            if entry.section.paged {
+                for (index, page) in settings.pages[entry.section]!.enumerated() { expect(page.isHidden == (index != entry.pane), "\(entry.italian): page \(index)") }
             }
+            if entry.section == .memory { expect(settings.memory.view.isHidden == (entry.pane == 1), "\(entry.italian): Memoria page \(entry.pane == 0 ? "shown" : "hidden")") }
             if entry.section != .connections { expect(!settings.connectors.isShown, "\(entry.italian): Connettori stops polling") }
         }
+        expect(settings.breadcrumb.text == "Impostazioni › Generale › Lavoro di Arc", "breadcrumb: \(settings.breadcrumb.text)")
+        settings.show(.models, pane: 1)
+        expect(settings.breadcrumb.text == "Impostazioni › Modelli › Nel cloud", "breadcrumb: \(settings.breadcrumb.text)")
+        settings.show(.projects)
+        expect(settings.breadcrumb.text == "Impostazioni › Progetti" && settings.subRows.isEmpty, "one subsection: no children, no third part")
         settings.show(.connections, pane: 0)
+        settings.subClicked(settings.subRows[1])
+        expect(settings.sub == 1 && !settings.connectors.isShown && !settings.pages[.connections]![1].isHidden, "a subsection click: App collegate")
+        settings.subClicked(settings.subRows[0])
         expect(settings.connectors.isShown && settings.connectors.view.superview != nil && settings.connectors.view.close.isHidden,
                "Connettori embedded, without its back button")
         settings.close()
@@ -122,6 +133,7 @@ enum SettingsCheck {
         expect(locale == "it-IT" && SettingsWindowController.chatLocale(defaults) == "it-IT", "Italiano")
         settings.notify.state = .off
         settings.workSettingChanged(nil)
+        expect(settings.notify is NSSwitch && settings.awake is NSSwitch && settings.onePlan is NSSwitch, "on/off is a switch")
         expect(defaults.bool(forKey: ArcWorkSettings.notifyKey) == false && defaults.bool(forKey: ArcWorkSettings.awakeKey) && workChanged == 1, "notify off, awake on")
         settings.load()
         expect(settings.notify.state == .off, "notify off shown again")
@@ -162,16 +174,19 @@ enum SettingsCheck {
         settings.onVerify = { called.append($0 === settings.window ? "verify" : "verify-elsewhere") }
         settings.onExportDiagnostics = { called.append($0 === settings.window ? "export" : "export-elsewhere") }
         for button in [settings.downloadHeavy, settings.openProjects, settings.backup, settings.verify, settings.export] { button.performClick(nil) }
+        expect(settings.downloadHeavy.identifier?.rawValue == "role-primary" && settings.removeImage.identifier?.rawValue == "role-danger", "button roles")
         expect(called == ["heavy", "projects", "backup", "verify", "export"], "hooks: \(called)")
         settings.latestBackup = { "1 novembre 2026, 10:00" }
         settings.load()
         expect(settings.backupLine.stringValue == "Ultima copia: 1 novembre 2026, 10:00", "latest backup: \(settings.backupLine.stringValue)")
 
         // Italian on every control the window adds.
-        for title in [settings.downloadHeavy.title, settings.openProjects.title, settings.backup.title, settings.verify.title, settings.export.title,
-                      settings.notify.title, settings.awake.title, settings.onePlan.title] + SettingsSection.allCases.map(\.title) {
+        for title in [settings.downloadHeavy.title, settings.openProjects.title, settings.backup.title, settings.verify.title, settings.export.title]
+                      + settingsIndex.flatMap { [$0.title, $0.detail] } + SettingsSection.allCases.flatMap { [$0.title, $0.summary] + $0.subsections } {
             expect(title.range(of: #"\b(the|download|open|settings|backup|verify|export|models|general)\b"#, options: [.regularExpression, .caseInsensitive]) == nil, "Italian: \(title)")
         }
+
+        design(settings, defaults: defaults, temp: temp)
 
         if let folder = ProcessInfo.processInfo.environment["EARENDEL_SETTINGS_RENDER"] {
             let window = settings.window!
@@ -179,11 +194,140 @@ enum SettingsCheck {
             for (look, suffix) in [(NSAppearance(named: .aqua)!, "chiaro"), (NSAppearance(named: .darkAqua)!, "scuro")] {
                 window.appearance = look
                 for section in SettingsSection.allCases {
-                    settings.select(section)
-                    render(window.contentView!, URL(fileURLWithPath: folder).appendingPathComponent("impostazioni-\(section.rawValue)-\(suffix).png"))
+                    for sub in section.paged ? Array(section.subsections.indices) : [0] {
+                        settings.select(section, pane: sub)
+                        render(window.contentView!, URL(fileURLWithPath: folder).appendingPathComponent("impostazioni-\(section.rawValue)\(section.paged ? "-\(sub)" : "")-\(suffix).png"))
+                    }
                 }
+                settings.search.stringValue = "budget"
+                settings.searchChanged("budget")
+                render(window.contentView!, URL(fileURLWithPath: folder).appendingPathComponent("impostazioni-ricerca-\(suffix).png"))
+                settings.search.stringValue = ""
+                settings.searchChanged("")
             }
         }
         print("PASS")
+    }
+
+    static func luminance(_ color: NSColor) -> Double {
+        let c = color.usingColorSpace(.sRGB)!
+        func channel(_ v: CGFloat) -> Double { let v = Double(v); return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * channel(c.redComponent) + 0.7152 * channel(c.greenComponent) + 0.0722 * channel(c.blueComponent)
+    }
+
+    static func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+
+    /// The design system: rows measured, every indexed row on its page, search, AA colours,
+    /// dangerous actions confirmed, export, import and reset.
+    static func design(_ settings: SettingsWindowController, defaults: UserDefaults, temp: URL) {
+        let window = settings.window!
+        window.setContentSize(NSSize(width: 900, height: 640))
+        // Every row the index names is on its page (the embedded pages and the footer are elsewhere).
+        let elsewhere: Set<String> = ["cloud", "connectors", "apps", "memory", "settingsExport", "settingsImport", "settingsReset", "localModels"]
+        for item in settingsIndex where !elsewhere.contains(item.id) {
+            settings.select(item.section, pane: item.sub)
+            expect(settings.row(item.id) != nil, "row \(item.id) on its page")
+        }
+        expect(Set(settingsIndex.map(\.id)).count == settingsIndex.count, "row ids are unique")
+        for item in settingsIndex { expect(item.section.subsections.indices.contains(item.sub), "\(item.id): its subsection exists") }
+        // Rows: at least 44 pt, text 16 pt from the left, the control 16 pt from the right, centred.
+        settings.select(.general)
+        window.contentView!.layoutSubtreeIfNeeded()
+        for id in ["language", "notify", "awake", "name", "initials", "image", "arcKind"] {
+            let row = settings.row(id)!
+            row.layoutSubtreeIfNeeded()
+            let control = row.control!.alignmentRect(forFrame: row.control!.frame)
+            let words = row.titleLabel.convert(row.titleLabel.bounds, to: row)
+            expect(row.frame.height >= SettingsStyle.rowMinHeight, "\(id): row height \(row.frame.height)")
+            // A label draws its text 2 pt inside its frame.
+            expect(abs(words.minX + 2 - 16) < 1 && abs(row.bounds.maxX - control.maxX - 16) < 1.5 && abs(control.midY - row.bounds.midY) < 1,
+                   "\(id): text at 16, control 16 from the right and centred: \(words) \(control) in \(row.bounds)")
+            expect(row.titleLabel.font == SettingsStyle.rowTitle && row.detailLabel.font == SettingsStyle.rowDetail, "\(id): fonts")
+        }
+        let groups = all(settings.pages[.general]![0]).compactMap { $0 as? SettingsGroup }
+        expect(groups.map(\.title) == SettingsSection.general.subsections, "Generale's groups are its subsections: \(groups.map(\.title))")
+        expect(groups.allSatisfy { $0.card.layer?.cornerRadius == SettingsStyle.cornerRadius }, "cards are rounded")
+        // Colours: AA in both appearances.
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let look = NSAppearance(named: name)!
+            for (label, fore, back) in SettingsPalette.pairs {
+                let ratio: Double = { var r = 0.0; look.performAsCurrentDrawingAppearance {
+                    let (a, b) = (luminance(fore.usingColorSpace(.sRGB)!), luminance(back.usingColorSpace(.sRGB)!))
+                    r = (max(a, b) + 0.05) / (min(a, b) + 0.05) }; return r }()
+                expect(ratio >= 4.5, "\(label) \(name.rawValue): \(ratio)")
+            }
+        }
+        // Search: words without accents or case, every word must match, titles first.
+        expect(searchSettings("budget").first?.id == "cloud", "budget → cloud")
+        expect(searchSettings("SVEGLIO").map(\.id) == ["awake"], "case: \(searchSettings("SVEGLIO").map(\.id))")
+        expect(searchSettings("attivita").isEmpty && searchSettings("diagnostica").first?.id == "export", "diagnostica: \(searchSettings("diagnostica").map(\.id))")
+        expect(searchSettings("avatar arc").first?.id == "arcKind", "two words: \(searchSettings("avatar arc").map(\.id))")
+        expect(searchSettings("lingua").first?.id == "language" && searchSettings("   ").isEmpty, "lingua")
+        expect(searchSettings("perche").isEmpty, "no match")
+        expect(settingsFold("Attività") == "attivita", "fold")
+        expect(settingsItem("cloud").place == "Modelli › Nel cloud" && settingsItem("projects").place == "Progetti", "place")
+        // In the window: typing replaces the sections with results; a result opens its row, which flashes.
+        settings.select(.advanced)
+        settings.search.stringValue = "iniziali"
+        settings.searchChanged("iniziali")
+        let found = all(settings.window!.contentView!).compactMap { $0 as? SettingsNavRow }.filter { !$0.isHiddenOrHasHiddenAncestor && $0.superview != nil }
+        expect(found.first?.title.stringValue == "Iniziali" && found.count == searchSettings("iniziali").count && found[0].detail.stringValue == "Generale › Il tuo avatar", "results: \(found.map(\.title.stringValue))")
+        settings.openFirstResult()
+        expect(settings.current == .general && settings.sub == 2 && settings.row("initials")!.isFlashing && settings.search.stringValue.isEmpty,
+               "Invio opens the row: \(settings.current) \(settings.sub)")
+        expect(settings.rows.count == SettingsSection.allCases.count && settings.subRows.count == 4, "the sections are back")
+        settings.search.stringValue = "zzz"
+        settings.searchChanged("zzz")
+        expect(all(settings.window!.contentView!).contains { ($0 as? NSTextField)?.stringValue.hasPrefix("Nessuna impostazione trovata") == true }, "an empty search says so")
+        settings.search.stringValue = "budget"
+        settings.searchChanged("budget")
+        settings.openFirstResult()
+        expect(settings.current == .models && settings.sub == 1, "an embedded page opens")
+        // ⌘F and ⌘K reach the field.
+        settings.focusSearch()
+        // Export: the listed keys only, never anything else in the defaults.
+        defaults.set("Giuseppe", forKey: AvatarPrefs.nameKey)
+        defaults.set(false, forKey: ArcWorkSettings.awakeKey)
+        defaults.set(333.0, forKey: PaneWidths.sidebarKey)
+        defaults.set("segreto", forKey: "cloudKeyAnthropic")
+        let file = temp.appendingPathComponent("esportate.json")
+        settings.pickExport = { $0(file) }
+        settings.exportSettings.performClick(nil)
+        let exported = try! JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
+        let values = exported["settings"] as! [String: Any]
+        expect(exported["format"] as? String == "earendel-impostazioni" && values["EarendelPersonName"] as? String == "Giuseppe"
+               && values["keepMacAwakeWhileArcWorks"] as? Bool == false && values["EarendelSidebarWidth"] as? Double == 333 && values["cloudKeyAnthropic"] == nil,
+               "export: \(values)")
+        expect(settings.footerStatus.stringValue == "Impostazioni esportate in esportate.json." && !settings.footerStatus.isHidden, "export said: \(settings.footerStatus.stringValue)")
+        // Reset asks first; "Annulla" keeps everything.
+        var asked: [String] = []
+        SettingsConfirm.answer = { asked.append($0); return false }
+        settings.resetSettings.performClick(nil)
+        expect(asked == ["Ripristinare i predefiniti?"] && defaults.string(forKey: AvatarPrefs.nameKey) == "Giuseppe", "reset asks first")
+        SettingsConfirm.answer = { asked.append($0); return true }
+        settings.resetSettings.performClick(nil)
+        expect(defaults.object(forKey: AvatarPrefs.nameKey) == nil && defaults.object(forKey: PaneWidths.sidebarKey) == nil
+               && defaults.string(forKey: "cloudKeyAnthropic") == "segreto" && settings.awake.state == .on, "reset: only the listed keys")
+        // Import: asks, applies the listed keys with the right type, refuses another file.
+        try! #"{"format":"earendel-impostazioni","version":1,"settings":{"EarendelPersonName":"Ada","keepMacAwakeWhileArcWorks":false,"EarendelSidebarWidth":"largo","cloudKeyAnthropic":"x","EarendelRightColumn":true}}"#
+            .write(to: file, atomically: true, encoding: .utf8)
+        settings.pickImport = { $0(file) }
+        settings.importSettings.performClick(nil)
+        expect(asked.last == "Importare queste impostazioni?" && defaults.string(forKey: AvatarPrefs.nameKey) == "Ada" && !defaults.bool(forKey: ArcWorkSettings.awakeKey)
+               && defaults.object(forKey: PaneWidths.sidebarKey) == nil && defaults.string(forKey: "cloudKeyAnthropic") == "segreto" && defaults.bool(forKey: "EarendelRightColumn"),
+               "import: listed keys, right types")
+        expect(settings.footerStatus.stringValue.hasPrefix("3 impostazioni importate") && settings.nameField.stringValue == "Ada", "import said: \(settings.footerStatus.stringValue)")
+        try! #"{"hello": 1}"#.write(to: file, atomically: true, encoding: .utf8)
+        settings.importSettings.performClick(nil)
+        expect(settings.footerStatus.stringValue == "Questo file non è un’esportazione delle impostazioni di Earendel.", "another file is refused")
+        // Removing the avatar's image asks first.
+        let before = asked.count
+        SettingsConfirm.answer = { asked.append($0); return false }
+        settings.removeImage.isEnabled = true
+        settings.removeImage.performClick(nil)
+        expect(asked.count == before + 1 && asked.last == "Rimuovere l’immagine?", "a dangerous action asks")
+        SettingsConfirm.answer = nil
+        // The footer: export and import quiet, reset red.
+        expect(settings.resetSettings.contentTintColor == SettingsPalette.danger && settings.exportSettings.contentTintColor == SettingsPalette.quiet, "reset in red")
     }
 }
