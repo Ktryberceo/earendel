@@ -1217,6 +1217,112 @@ fn opening_a_job_lifts_the_one_slot_cap() {
     request(w.port, "POST", "/earendel/job/close", None);
 }
 
+/// Fornitori › Arc's catalog: every verified offer with badges for this Mac's budget.
+#[test]
+fn the_catalog_of_equivalent_models_has_badges_for_this_mac() {
+    let w = world_with(vec![], |cfg| {
+        cfg.memory_budget_gb = Some(earendel_engine::catalog::models_budget_gb(64 * 1024 * 1024 * 1024));
+    });
+    let (status, body) = request(w.port, "GET", "/earendel/models/catalog", None);
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["verified_on"], "2026-11-01");
+    let offers = v["offers"].as_array().unwrap();
+    assert_eq!(offers.len(), earendel_engine::offers::OFFERS.len());
+    let heavy = offers.iter().find(|o| o["name"] == "Qwen3.6 35B-A3B").unwrap();
+    // The fake world's Heavy file is a few bytes, so the margin is the whole measure: it does not fit here.
+    assert_eq!((heavy["role"].clone(), heavy["fits"].clone()), (json!("heavy"), json!(false)), "{heavy}");
+    assert!(heavy["need_gb"].as_f64().unwrap() > 21.0 && heavy["badges"][0] == "Troppo grande per questo Mac");
+    assert!(heavy["source"].as_str().unwrap().starts_with("https://huggingface.co/ggml-org/Qwen3.6-35B-A3B-GGUF/blob/"));
+}
+
+/// «Usa per» through the engine: admin only, the file checked and its fit said before anything is
+/// saved, the choice in model-engine.json, «reset» back to Arc's own model. A free level changes at
+/// once: its model leaves memory and the preset follows the new catalog; during a job the change
+/// waits and is applied as soon as the job ends.
+#[test]
+fn a_level_takes_a_gguf_only_from_earendels_settings_and_only_when_it_fits() {
+    let dir = std::env::temp_dir().join(format!("use-for-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let settings = dir.join("model-engine.json");
+    let file = dir.join("m.gguf");
+    // A tiny GGUF: llama, 4096 tokens of context, a small attention.
+    let mut b = b"GGUF".to_vec();
+    b.extend(3u32.to_le_bytes());
+    b.extend(0u64.to_le_bytes());
+    let meta: [(&str, Option<&str>, u32); 5] = [("general.architecture", Some("llama"), 0), ("llama.context_length", None, 4096), ("llama.block_count", None, 4),
+                                                ("llama.attention.head_count_kv", None, 2), ("llama.attention.key_length", None, 64)];
+    b.extend((meta.len() as u64).to_le_bytes());
+    for (k, s, n) in meta {
+        b.extend((k.len() as u64).to_le_bytes());
+        b.extend(k.as_bytes());
+        match s {
+            Some(s) => { b.extend(8u32.to_le_bytes()); b.extend((s.len() as u64).to_le_bytes()); b.extend(s.as_bytes()); }
+            None => { b.extend(4u32.to_le_bytes()); b.extend(n.to_le_bytes()); }
+        }
+    }
+    std::fs::write(&file, b).unwrap();
+    let (s2, d2) = (settings.clone(), dir.clone());
+    let presets: Arc<Mutex<Vec<Option<std::path::PathBuf>>>> = Arc::new(Mutex::new(vec![]));
+    let record = presets.clone();
+    let w = world_with(vec![], move |cfg| {
+        cfg.on_catalog = Some(Arc::new(move |c: &Catalog| {
+            record.lock().unwrap().push(c.entries.iter().find(|e| e.role == Role::Heavy).and_then(|e| e.file.as_ref()).map(|f| f.gguf.clone()));
+        }));
+        cfg.settings_file = Some(s2.clone());
+        cfg.memory_bytes = Some(64 << 30);
+        cfg.cloud = Some(Arc::new(earendel_engine::cloud::Cloud::new(&d2, Box::new(earendel_engine::cloud::keys::MemoryKeys::default()), "admin-0123456789abcdef".into())));
+    });
+    let admin = [("X-Earendel-Admin", "admin-0123456789abcdef")];
+    let body = json!({"role": "heavy", "gguf": file});
+    assert_eq!(request_with(w.port, "POST", "/earendel/models/use", Some(body.clone()), &[]).0, 403, "admin only");
+    let (status, reply) = request_with(w.port, "POST", "/earendel/models/use", Some(body), &admin);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&reply));
+    let v: Value = serde_json::from_slice(&reply).unwrap();
+    assert_eq!((v["architecture"].clone(), v["ctx"].clone(), v["applied"].clone()), (json!("llama"), json!(4096), json!(true)));
+    let saved: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    assert_eq!(saved["roles"]["heavy"]["gguf"], json!(file));
+    assert_eq!(presets.lock().unwrap().as_slice(), [Some(file.clone())], "the preset follows at once");
+    let heavy_unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
+    assert_eq!(heavy_unloads(&w), 1, "the level's old model leaves memory");
+    let machine: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/machine", None).1).unwrap();
+    assert_eq!(machine["roles"][2]["file"], json!(file), "the engine counts the new file's memory: {machine}");
+    std::fs::write(dir.join("bad.gguf"), b"nope").unwrap();
+    let (status, reply) = request_with(w.port, "POST", "/earendel/models/use", Some(json!({"role": "heavy", "gguf": dir.join("bad.gguf")})), &admin);
+    assert!(status == 400 && String::from_utf8_lossy(&reply).contains("GGUF"), "{}", String::from_utf8_lossy(&reply));
+    request(w.port, "POST", "/earendel/job/open", None);
+    let (status, reply) = request_with(w.port, "POST", "/earendel/models/use", Some(json!({"role": "heavy", "reset": true})), &admin);
+    assert_eq!(status, 200);
+    assert_eq!(serde_json::from_slice::<Value>(&reply).unwrap()["applied"], json!(false), "a job is running: the change waits");
+    let saved: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    assert!(saved["roles"].get("heavy").is_none(), "back to Arc's own model: {saved}");
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(presets.lock().unwrap().len(), 1, "nothing changes under the job");
+    request(w.port, "POST", "/earendel/job/close", None);
+    let t = std::time::Instant::now();
+    while presets.lock().unwrap().len() < 2 && t.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(presets.lock().unwrap().last(), Some(&None), "applied when the job ends: Arc's own model");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// [`request`] with extra headers.
+fn request_with(port: u16, method: &str, path: &str, body: Option<Value>, headers: &[(&str, &str)]) -> (u16, Vec<u8>) {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let b = body.map(|b| b.to_string()).unwrap_or_default();
+    let extra: String = headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
+    write!(s, "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len()).unwrap();
+    let mut raw = vec![];
+    s.read_to_end(&mut raw).unwrap();
+    let text = String::from_utf8_lossy(&raw).to_string();
+    let status = text.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+    let body = raw.windows(4).position(|w| w == b"\r\n\r\n").map(|i| raw[i + 4..].to_vec()).unwrap_or_default();
+    (status, body)
+}
+
 /// final25: on the CPU an attached document of 17 thousand tokens took 3 minutes to index, and the
 /// answer went out with the whole document meanwhile. The documents model goes on the GPU when its
 /// room fits beside the loaded models without unloading any; otherwise it stays on the CPU.
@@ -1244,88 +1350,4 @@ fn the_documents_model_goes_on_the_gpu_only_when_it_fits_without_unloading_anyth
     let (tight, unloads) = placed(38.0);
     assert!(tight.is_empty(), "no room without unloading: it stays on the CPU, {tight:?}");
     assert_eq!(unloads, 0, "nothing is unloaded for it");
-}
-
-/// Fornitori › Arc's catalog: every verified offer with badges for this Mac's budget.
-#[test]
-fn the_catalog_of_equivalent_models_has_badges_for_this_mac() {
-    let w = world_with(vec![], |cfg| {
-        cfg.memory_budget_gb = Some(earendel_engine::catalog::models_budget_gb(64 * 1024 * 1024 * 1024));
-    });
-    let (status, body) = request(w.port, "GET", "/earendel/models/catalog", None);
-    assert_eq!(status, 200);
-    let v: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(v["verified_on"], "2026-11-01");
-    let offers = v["offers"].as_array().unwrap();
-    assert_eq!(offers.len(), earendel_engine::offers::OFFERS.len());
-    let heavy = offers.iter().find(|o| o["name"] == "Qwen3.6 35B-A3B").unwrap();
-    // The fake world's Heavy file is a few bytes, so the margin is the whole measure: it does not fit here.
-    assert_eq!((heavy["role"].clone(), heavy["fits"].clone()), (json!("heavy"), json!(false)), "{heavy}");
-    assert!(heavy["need_gb"].as_f64().unwrap() > 21.0 && heavy["badges"][0] == "Troppo grande per questo Mac");
-    assert!(heavy["source"].as_str().unwrap().starts_with("https://huggingface.co/ggml-org/Qwen3.6-35B-A3B-GGUF/blob/"));
-}
-
-/// «Usa per» through the engine: admin only, the file checked and its fit said before anything is
-/// saved, the choice in model-engine.json, «reset» back to Arc's own model.
-#[test]
-fn a_level_takes_a_gguf_only_from_earendels_settings_and_only_when_it_fits() {
-    let dir = std::env::temp_dir().join(format!("use-for-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let settings = dir.join("model-engine.json");
-    let file = dir.join("m.gguf");
-    // A tiny GGUF: llama, 4096 tokens of context, a small attention.
-    let mut b = b"GGUF".to_vec();
-    b.extend(3u32.to_le_bytes());
-    b.extend(0u64.to_le_bytes());
-    let meta: [(&str, Option<&str>, u32); 5] = [("general.architecture", Some("llama"), 0), ("llama.context_length", None, 4096), ("llama.block_count", None, 4),
-                                                ("llama.attention.head_count_kv", None, 2), ("llama.attention.key_length", None, 64)];
-    b.extend((meta.len() as u64).to_le_bytes());
-    for (k, s, n) in meta {
-        b.extend((k.len() as u64).to_le_bytes());
-        b.extend(k.as_bytes());
-        match s {
-            Some(s) => { b.extend(8u32.to_le_bytes()); b.extend((s.len() as u64).to_le_bytes()); b.extend(s.as_bytes()); }
-            None => { b.extend(4u32.to_le_bytes()); b.extend(n.to_le_bytes()); }
-        }
-    }
-    std::fs::write(&file, b).unwrap();
-    let (s2, d2) = (settings.clone(), dir.clone());
-    let w = world_with(vec![], move |cfg| {
-        cfg.settings_file = Some(s2.clone());
-        cfg.memory_bytes = Some(64 << 30);
-        cfg.cloud = Some(Arc::new(earendel_engine::cloud::Cloud::new(&d2, Box::new(earendel_engine::cloud::keys::MemoryKeys::default()), "admin-0123456789abcdef".into())));
-    });
-    let admin = [("X-Earendel-Admin", "admin-0123456789abcdef")];
-    let body = json!({"role": "heavy", "gguf": file});
-    assert_eq!(request_with(w.port, "POST", "/earendel/models/use", Some(body.clone()), &[]).0, 403, "admin only");
-    let (status, reply) = request_with(w.port, "POST", "/earendel/models/use", Some(body), &admin);
-    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&reply));
-    let v: Value = serde_json::from_slice(&reply).unwrap();
-    assert_eq!((v["architecture"].clone(), v["ctx"].clone(), v["restart"].clone()), (json!("llama"), json!(4096), json!(true)));
-    let saved: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
-    assert_eq!(saved["roles"]["heavy"]["gguf"], json!(file));
-    std::fs::write(dir.join("bad.gguf"), b"nope").unwrap();
-    let (status, reply) = request_with(w.port, "POST", "/earendel/models/use", Some(json!({"role": "heavy", "gguf": dir.join("bad.gguf")})), &admin);
-    assert!(status == 400 && String::from_utf8_lossy(&reply).contains("GGUF"), "{}", String::from_utf8_lossy(&reply));
-    let (status, _) = request_with(w.port, "POST", "/earendel/models/use", Some(json!({"role": "heavy", "reset": true})), &admin);
-    assert_eq!(status, 200);
-    let saved: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
-    assert!(saved["roles"].get("heavy").is_none(), "back to Arc's own model: {saved}");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// [`request`] with extra headers.
-fn request_with(port: u16, method: &str, path: &str, body: Option<Value>, headers: &[(&str, &str)]) -> (u16, Vec<u8>) {
-    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-    let b = body.map(|b| b.to_string()).unwrap_or_default();
-    let extra: String = headers.iter().map(|(k, v)| format!("{k}: {v}\r\n")).collect();
-    write!(s, "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len()).unwrap();
-    let mut raw = vec![];
-    s.read_to_end(&mut raw).unwrap();
-    let text = String::from_utf8_lossy(&raw).to_string();
-    let status = text.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
-    let body = raw.windows(4).position(|w| w == b"\r\n\r\n").map(|i| raw[i + 4..].to_vec()).unwrap_or_default();
-    (status, body)
 }

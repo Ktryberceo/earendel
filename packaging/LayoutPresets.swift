@@ -42,11 +42,8 @@ enum LayoutPreset: String, CaseIterable {
         defaults.set(!sessions, forKey: Self.sessionsHiddenKey)
     }
 
-    /// The keys a preset writes, as they are now (nil: not set), for putting them back (the terminal's
-    /// place too, since Sviluppo puts it at the bottom).
-    static var keys: [String] {
-        [WorkspacePrefs.modeKey, sessionsHiddenKey, WorkspacePrefs.rightColumnKey, WorkspacePrefs.terminalBottomKey, WorkspacePrefs.terminalShownKey]
-    }
+    /// The keys a preset writes, as they are now (nil: not set), for putting them back.
+    static var keys: [String] { [WorkspacePrefs.modeKey, sessionsHiddenKey, WorkspacePrefs.rightColumnKey, WorkspacePrefs.terminalBottomKey, WorkspacePrefs.terminalShownKey] }
 
     static func snapshot(_ defaults: UserDefaults = .standard) -> [String: Any?] {
         Dictionary(uniqueKeysWithValues: keys.map { ($0, defaults.object(forKey: $0)) })

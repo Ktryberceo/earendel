@@ -1,6 +1,7 @@
 //! «Usa per Light/Medium/Heavy» (Impostazioni › Fornitori › Arc, final26 point 46): a GGUF file on
 //! this Mac takes a level's place. `model-engine.json` keeps the choice (`"roles": {"heavy":
-//! {"gguf": path, "mmproj": path?}}`) and the engine applies it at start: the level's name stays
+//! {"gguf": path, "mmproj": path?}}`); the engine changes the level at once when it is free
+//! (facade.rs `use_for`), and applies the saved choice again at each start: the level's name stays
 //! (`qwen3.6:35b-coding`), so the chat, the jobs and the helpers reach it as before; its file, its
 //! context and the memory it takes come from the file itself, not from the measures of Arc's own
 //! models. A file that does not read as GGUF, or does not fit this Mac, is refused before it is saved.
@@ -85,7 +86,7 @@ pub fn apply(e: &mut Entry, file: &RoleFile, checked: &Checked) {
 }
 
 /// Writes the choice for `role` into `model-engine.json` (`file`), keeping every other key; `None`
-/// goes back to Arc's own model. The engine applies it at its next start.
+/// goes back to Arc's own model. A running engine changes the level itself; this is for its next start.
 pub fn save(path: &Path, role: Role, file: Option<&RoleFile>) -> std::io::Result<()> {
     let mut value: Value = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
     let mut roles: Map<String, Value> = value["roles"].as_object().cloned().unwrap_or_default();

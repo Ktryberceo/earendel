@@ -63,9 +63,17 @@ pub fn known(provider: Provider, id: &str) -> Option<&'static Known> {
     TABLE.iter().find(|k| k.provider == provider && k.id == id)
 }
 
-/// The provider's highest known prices, for a model the table does not know.
+/// The provider's highest known prices, for a model the table does not know. An endpoint of one's
+/// own counts as OpenAI's highest, unless it runs on this Mac ([`custom_price`]).
 pub fn prudent(provider: Provider) -> (f64, f64) {
+    let provider = if provider == Provider::Custom { Provider::OpenAI } else { provider };
     TABLE.iter().filter(|k| k.provider == provider).fold((0.0, 0.0), |(i, o), k| (f64::max(i, k.input), f64::max(o, k.output)))
+}
+
+/// An endpoint of one's own: free on this Mac (nothing is billed), else prudent.
+pub fn custom_price(base_url: &str) -> (f64, f64) {
+    let local = ["http://127.0.0.1", "http://localhost", "http://[::1]"].iter().any(|p| base_url.starts_with(p));
+    if local { (0.0, 0.0) } else { prudent(Provider::Custom) }
 }
 
 impl Known {
@@ -85,6 +93,8 @@ pub fn chat_model(provider: Provider, id: &str) -> bool {
         Provider::Anthropic => id.starts_with("claude-"),
         Provider::OpenAI => id.starts_with("gpt-") || (id.starts_with('o') && id[1..].starts_with(|c: char| c.is_ascii_digit())),
         Provider::XAI => id.starts_with("grok-"),
+        // An endpoint of one's own lists what it serves: every model, but the obvious non-chat ones.
+        Provider::Custom => true,
     };
     let other = ["embedding", "image", "audio", "tts", "whisper", "transcribe", "realtime", "moderation", "search", "dall-e", "vision", "imagine", "video", "codex"];
     starts && !other.iter().any(|w| id.contains(w))

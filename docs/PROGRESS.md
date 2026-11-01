@@ -23,7 +23,7 @@ cambiato, risultato misurato, prossimo passo.
 - Letti termini SIWC (29/09/2026), documentazione per sviluppatori, cookbook, guida e licenza del DevKit: Earendel rientra (open source, locale, gratuito); niente client secret né registrazione da parte di Formray. Il codice del DevKit non è usato (licenza non commerciale).
 - Motore: `cloud/chatgpt.rs` con PKCE su 127.0.0.1, registrazione dinamica, ID token verificato (RS256), token nel Portachiavi, rinnovo, revoca, `/v1/models`, Responses API; stesso gate, registro di uscita e ripiego locale, senza budget in $.
 - App: riga «ChatGPT (Plus/Pro)» con Continua/Scollega, righe Anthropic e xAI, modelli sotto «Nel cloud · ChatGPT», chip «Usa il tuo piano» e «Gestisci l’utilizzo».
-- Test: 8 test end-to-end con OpenAI finto, 5 dell'host, CloudCheck e compilazione dell'app verdi. Fallisce `runaway::a_model_whose_server_died…`, già rotto su ai/031-integration 9a6dce0f.
+- Test: 8 test end-to-end con OpenAI finto, 5 dell'host, CloudCheck e compilazione dell'app verdi. Unito l'ultimo ai/031-integration (abf30856): passa anche `runaway::a_model_whose_server_died…`, che falliva su 9a6dce0f.
 - Prossimo: prova dal vivo di Giuseppe con il suo account; strumenti (namespace) e marca delle richieste dell'host sono aperti (docs/chatgpt-sign-in.md).
 
 ## 2026-11-01 — La presentazione: il primo incontro con Arc (Claude, sessione laterale, ai/onboarding)
@@ -751,9 +751,22 @@ cambiato, risultato misurato, prossimo passo.
 - Verificato con test Rust (motore, host, job, setup) e Swift. Non provato dal vivo. Restano: «Usa questo modello» (serve il motore), il nuovo fissaggio dei modelli dopo «Collega», chat_id dall'host.
 
 
+
 ## 2026-11-01 — Impostazioni versione 2 e temi (Claude, sessione laterale)
 
 - Ramo `ai/settings-v2` da `ai/031-integration` (51d9b41a): punti 5, 6, 7, 8, 9, 13, 37, 38, 39 di final26.
 - Finestra fissa 920×640, una pagina per sottosezione, controlli propri (interruttore, pillole, menu, campo, campo numerico, pulsanti) e colonna fissa per i controlli; Quick Entry in due righe.
 - Galleria di 11 temi (4 di Earendel, 7 palette libere con licenza nel repository; Gruvbox escluso), chiaro e scuro, tutti AA; la chat e le pagine native seguono il tema.
 - Un solo «Ingrandisci», ⌘W chiude la finestra davanti, fuoco sulla ricerca, Esporta e Importa separati. Non provato nell'app avviata.
+
+## 2026-11-01 — final26: Fornitori e modelli locali come Hermes (Claude, sessione laterale)
+
+- Su `ai/final26-settings`: sezione Fornitori (Account con ProviderAccountsView di ai/chatgpt-signin, Chiavi API, Endpoint personalizzati, Arc).
+- Fornitori › Arc: «Questo Mac» (GET /earendel/machine), catalogo di 10 equivalenti verificati sull'API di Hugging Face (offers.rs), badge dal budget di memoria, Scarica con ripresa e SHA-256 (offer_downloads.rs), «Usa per» nel motore (role_files.rs: GGUF letto, memoria e contesto dal file, applicato al prossimo avvio), Trova altri modelli e file GGUF propri (model_search.rs, ModelSearch.swift).
+- Classificatore dei comandi fail-closed (sicuro solo per elenco). Test Rust e Swift verdi; runaway.rs fallisce per un difetto di ai/chatgpt-signin. Non provato dal vivo.
+
+## 2026-11-01 — final26: «Usa per» vale subito (Claude, sessione laterale)
+
+- Fuso ai/chatgpt-signin c10b7925 (con ai/031-integration abf30856) al posto di 6435e0ab: runaway.rs verde.
+- Il motore tiene un catalogo vivo: «Usa per» e «Torna al modello di Arc» cambiano il livello subito se nessun lavoro o turno è in corso su di esso (modello scaricato, slot salvati di quel modello cancellati, preset riscritto, ricarica con lo stesso controllo di memoria); altrimenti «si applica appena finisce il lavoro in corso» e il reaper lo applica alla fine. La scelta resta salvata per il prossimo avvio.
+- Test: motore (facade.rs, lavoro aperto → cambio in attesa → applicato alla chiusura), Swift (testi). Non provato dal vivo.

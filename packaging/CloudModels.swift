@@ -61,6 +61,8 @@ struct CloudProvider: Equatable {
     let enabled: Bool
     let hasKey: Bool
     let models: [CloudPrice]
+    /// Its address (an endpoint of one's own has none until given).
+    var baseURL: String = ""
 }
 
 struct CloudState: Equatable {
@@ -93,7 +95,7 @@ struct CloudState: Equatable {
         chatgpt = ChatGPTAccount(v["chatgpt"])
         chats = (v["chats"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
         let raw = v["providers"] as? [String: Any] ?? [:]
-        providers = ["anthropic", "openai", "xai"].compactMap { id in
+        providers = ["anthropic", "openai", "xai", "custom"].compactMap { id in
             guard let p = raw[id] as? [String: Any] else { return nil }
             let prices = (p["models"] as? [[String: Any]] ?? []).compactMap { m -> CloudPrice? in
                 guard let mid = m["id"] as? String else { return nil }
@@ -102,7 +104,7 @@ struct CloudState: Equatable {
                                   longFrom: (m["long_from_tokens"] as? NSNumber)?.intValue, longFactor: (m["long_factor"] as? NSNumber)?.doubleValue)
             }
             return CloudProvider(id: id, label: p["label"] as? String ?? id, enabled: p["enabled"] as? Bool ?? false,
-                                 hasKey: p["has_key"] as? Bool ?? false, models: prices)
+                                 hasKey: p["has_key"] as? Bool ?? false, models: prices, baseURL: p["base_url"] as? String ?? "")
         }
     }
 

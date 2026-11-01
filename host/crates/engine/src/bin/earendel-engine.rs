@@ -40,17 +40,7 @@ fn engine_dir() -> PathBuf {
 }
 
 fn catalog(s: &Settings) -> Catalog {
-    let mut c = Catalog::pinned();
-    for e in &mut c.entries {
-        if let Some(ctx) = s.ctx.get(&e.name) {
-            e.ctx = *ctx;
-        }
-        e.kv_cache = s.kv_cache_for(&e.name, e.embedding);
-        let chosen = std::env::var("EARENDEL_ENGINE_SLOTS").ok().and_then(|v| earendel_engine::catalog::slots_from(&v, e.role));
-        if !e.embedding {
-            e.slots = chosen.unwrap_or_else(|| earendel_engine::catalog::slots_for_memory(e.role, memory_bytes()));
-        }
-    }
+    let mut c = own_catalog(s);
     // «Usa per» (role_files.rs): a level's own GGUF, checked again at each start; one that no longer
     // reads or fits leaves Arc's own model in place, and says so in the log.
     for (role, file) in &s.roles {
@@ -63,6 +53,22 @@ fn catalog(s: &Settings) -> Catalog {
             }
             Ok(checked) => log(&format!("{}: {} needs {:.1} GB, more than this Mac allows; Arc's own model stays", e.name, file.gguf.display(), checked.gb)),
             Err(why) => log(&format!("{}: {why}; Arc's own model stays", e.name)),
+        }
+    }
+    c
+}
+
+/// Arc's own models with this Mac's settings (context, cache, slots), before «Usa per».
+fn own_catalog(s: &Settings) -> Catalog {
+    let mut c = Catalog::pinned();
+    for e in &mut c.entries {
+        if let Some(ctx) = s.ctx.get(&e.name) {
+            e.ctx = *ctx;
+        }
+        e.kv_cache = s.kv_cache_for(&e.name, e.embedding);
+        let chosen = std::env::var("EARENDEL_ENGINE_SLOTS").ok().and_then(|v| earendel_engine::catalog::slots_from(&v, e.role));
+        if !e.embedding {
+            e.slots = chosen.unwrap_or_else(|| earendel_engine::catalog::slots_for_memory(e.role, memory_bytes()));
         }
     }
     c
@@ -211,9 +217,11 @@ fn serve() -> i32 {
     // is rewritten and the router reloads it.
     let slots_now: Arc<Mutex<BTreeMap<String, u32>>> = Arc::new(Mutex::new(BTreeMap::new()));
     let on_cpu_now: Arc<Mutex<BTreeMap<String, bool>>> = Arc::new(Mutex::new(BTreeMap::new()));
-    let (rc, rs, rb, rp, rn, ro) = (c.clone(), store.clone(), bad.clone(), preset.clone(), slots_now.clone(), on_cpu_now.clone());
+    // The catalog as «Usa per» left it (the facade's `on_catalog`), which the preset follows.
+    let live = Arc::new(Mutex::new(c.clone()));
+    let (rc, rs, rb, rp, rn, ro) = (live.clone(), store.clone(), bad.clone(), preset.clone(), slots_now.clone(), on_cpu_now.clone());
     let refresh: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-        let mut c = rc.clone();
+        let mut c = rc.lock().unwrap().clone();
         for e in &mut c.entries {
             if let Some(n) = rn.lock().unwrap().get(&e.router_id()) {
                 e.slots = *n;
@@ -228,6 +236,12 @@ fn serve() -> i32 {
         }
     });
     cfg.on_models_changed = Some(refresh.clone());
+    cfg.catalog_base = Some(own_catalog(&s));
+    let (lc, lr) = (live.clone(), refresh.clone());
+    cfg.on_catalog = Some(Arc::new(move |now: &Catalog| {
+        *lc.lock().unwrap() = now.clone();
+        lr();
+    }));
     cfg.available_memory = Some(Arc::new(earendel_engine::memory::available_gb));
     cfg.pressure = Some(Arc::new(earendel_engine::memory::pressure_level));
     let (sn, sr) = (slots_now.clone(), refresh.clone());

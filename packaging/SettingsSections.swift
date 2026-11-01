@@ -87,7 +87,7 @@ struct SettingsMenuEntry: Equatable {
 let settingsMenuEntries: [SettingsMenuEntry] = [
     SettingsMenuEntry(italian: "Lingua", english: "Language", section: .general),
     SettingsMenuEntry(italian: "Copia di sicurezza", english: "Backup", section: .memory, pane: 1),
-    SettingsMenuEntry(italian: "Modelli di Arc…", english: "Arc's models…", section: .providers, pane: 2),
+    SettingsMenuEntry(italian: "Modelli di Arc…", english: "Arc's models…", section: .providers, pane: 3),
     SettingsMenuEntry(italian: "Esporta diagnostica runtime (24 ore)…", english: "Export runtime diagnostics (24 hours)…", section: .diagnostics, pane: 1),
     SettingsMenuEntry(italian: "Verifica Earendel…", english: "Verify Earendel…", section: .diagnostics),
     SettingsMenuEntry(italian: "Modelli cloud…", english: "Cloud models…", section: .providers, pane: 1),
@@ -230,7 +230,7 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "diffView", title: "Diff dei file", detail: "Le schede dei file cambiati da Arc: aperte, chiuse sul nome o nascoste.", keywords: "diff modifiche file cambiati schede righe codice nascondi mostra", section: .appearance, sub: 5),
     SettingsItem(id: "reduceMotion", title: "Riduci le animazioni", detail: "Anche quando è acceso Riduci movimento sul Mac.", keywords: "animazioni movimento riduci accessibilità transizioni", section: .appearance, sub: 6),
     SettingsItem(id: "layoutPreset", title: "Disposizione della finestra", detail: "Semplice, Sviluppo o Concentrato: sessioni, chat e pannello con file e terminale. Anche nella presentazione.", keywords: "disposizione layout finestra colonne pannello terminale sessioni barra laterale semplice sviluppo concentrato", section: .appearance, sub: 7),
-    SettingsItem(id: "localModels", title: "Modelli di Arc", detail: "Arc Light, Medium e Heavy rispondono senza internet: modello, file, contesto e stato.", keywords: "light medium heavy locale offline qwen modello quantizzazione contesto slot percorso scarica", section: .providers, sub: 2),
+    SettingsItem(id: "localModels", title: "Modelli di Arc", detail: "Arc Light, Medium e Heavy rispondono senza internet: modello, file, contesto e stato.", keywords: "light medium heavy locale offline qwen modello quantizzazione contesto slot percorso scarica", section: .providers, sub: 3),
     SettingsItem(id: "cloud", title: "Modelli cloud", detail: "Chiavi, budget giornaliero e registro di ciò che esce dal Mac.", keywords: "cloud anthropic openai xai grok claude gpt chiave budget", section: .providers, sub: 1),
     SettingsItem(id: "projects", title: "Progetti locali", detail: "Stato, controlli e anteprima delle cartelle su cui lavora Arc.", keywords: "progetti cartelle anteprima", section: .projects, sub: 0),
     SettingsItem(id: "connectors", title: "Connettori", detail: "I servizi da cui Arc legge.", keywords: "connettori servizi github google calendario posta", section: .connections, sub: 0),
@@ -375,7 +375,7 @@ struct ArcSectionInfo {
 func arcSection(_ section: SettingsSection) -> ArcSectionInfo {
     switch section {
     case .providers: return ArcSectionInfo(title: "Fornitori", symbol: "server.rack", summary: "Chi dà ad Arc i suoi modelli: il Mac, oppure il tuo account o la tua chiave di un fornitore.",
-                                           subsections: ["Account", "Chiavi API", "Arc"])
+                                           subsections: ["Account", "Chiavi API", "Endpoint personalizzati", "Arc"])
     case .notifications: return ArcSectionInfo(title: "Notifiche", symbol: "bell", summary: "Quando macOS ti avvisa di cosa fa Arc, una scelta per tipo.", subsections: ["Notifiche di macOS", "Per tipo"])
     case .shortcuts: return ArcSectionInfo(title: "Scorciatoie", symbol: "keyboard", summary: "Tutte le scorciatoie da tastiera di Earendel. Fai clic su una e premi la nuova combinazione.", subsections: ["Scorciatoie"])
     case .chat: return ArcSectionInfo(title: "Chat", symbol: "bubble.left.and.bubble.right", summary: "Come risponde Arc e che ora è per lui.", subsections: ["Personalità", "Fuso orario"])
@@ -413,6 +413,7 @@ let arcSettingsItems: [SettingsItem] = [
     SettingsItem(id: "allowedCommands", title: "Comandi sempre permessi", detail: "Quelli per cui hai scelto «Consenti sempre». Togline uno per farlo chiedere di nuovo.", keywords: "permessi sempre consenti allowlist comandi", section: .security, sub: 0),
     SettingsItem(id: "approvalTimeout", title: "Attesa dell’approvazione", detail: "Quanto aspetta un comando o una modifica a un servizio collegato prima di valere come no.", keywords: "approvazione attesa timeout scadenza conferma", section: .security, sub: 0),
     SettingsItem(id: "redactSecrets", title: "Oscura i segreti", detail: "Chiavi, token e password nei testi diventano [segreto] prima di arrivare al modello cloud.", keywords: "segreti oscura chiavi token password privacy", section: .security, sub: 1),
+    SettingsItem(id: "customEndpoint", title: "Endpoint personalizzati", detail: "Un server compatibile con OpenAI: LM Studio sul Mac o un proxy della tua azienda.", keywords: "endpoint personalizzato openai compatibile lm studio server proxy indirizzo", section: .providers, sub: 2),
     SettingsItem(id: "accounts", title: "Account con abbonamento", detail: "ChatGPT con il tuo piano; Anthropic e xAI solo con la chiave API, con il motivo.", keywords: "account abbonamento chatgpt openai plus pro accedi anthropic claude xai grok", section: .providers, sub: 0),
     SettingsItem(id: "fallbackModel", title: "Modello di riserva", detail: "Risponde quando un modello cloud non può: senza rete, budget finito, servizio fermo.", keywords: "riserva fallback modello principale non risponde", section: .models, sub: 1),
     SettingsItem(id: "maxHelpers", title: "Aiutanti in parallelo", detail: "Quanti aiutanti di Arc lavorano insieme. La memoria del Mac può permetterne meno.", keywords: "aiutanti subagenti paralleli delega", section: .models, sub: 0),
@@ -469,6 +470,18 @@ struct MachineInfo: Equatable {
 }
 
 /// One model of the engine's verified catalog (`GET /earendel/models/catalog`), with its badges.
+/// What «Usa per» (and «Torna al modello di Arc») says after the engine's answer: the level
+/// changes at once when it is free, after the running job or turn otherwise; an engine that does
+/// not say (`applied` missing) applies the saved choice at the next start.
+func levelChangeText(_ answer: [String: Any]?, level: String, model: String?) -> String {
+    let what = model.map { "Arc \(level) usa \($0)" } ?? "Arc \(level) torna al modello di Arc"
+    switch answer?["applied"] as? Bool {
+    case true?: return what + " da ora."
+    case false?: return what + ": si applica appena finisce il lavoro in corso."
+    case nil: return what + " dal prossimo avvio di Earendel."
+    }
+}
+
 struct ModelOffer: Equatable {
     var role: String
     var name: String
@@ -480,6 +493,15 @@ struct ModelOffer: Equatable {
     var fits: Bool?
     var badges: [String]
     var source: String
+    /// Downloaded and verified on this Mac (offer_downloads.rs), with its files for «Usa per».
+    var installed: Bool
+    var path: String?
+    var mmprojPath: String?
+    var inUse: Bool
+    /// downloading, verifying, failed, cancelled, installed; done and total bytes.
+    var download: (state: String, done: Int64, total: Int64, error: String?)?
+
+    static func == (a: ModelOffer, b: ModelOffer) -> Bool { a.file == b.file && a.installed == b.installed && a.inUse == b.inUse && a.download?.done == b.download?.done }
 
     init?(_ value: [String: Any]) {
         guard let role = value["role"] as? String, ["light", "medium", "heavy"].contains(role), let name = value["name"] as? String,
@@ -494,7 +516,33 @@ struct ModelOffer: Equatable {
         fits = value["fits"] as? Bool
         badges = value["badges"] as? [String] ?? []
         source = value["source"] as? String ?? ""
+        installed = value["installed"] as? Bool ?? false
+        path = value["path"] as? String
+        mmprojPath = value["mmproj_path"] as? String
+        inUse = value["in_use"] as? Bool ?? false
+        download = (value["download"] as? [String: Any]).map { d in
+            (d["state"] as? String ?? "", (d["done"] as? NSNumber)?.int64Value ?? 0, (d["total"] as? NSNumber)?.int64Value ?? 0, d["error"] as? String)
+        }
     }
+
+    var downloading: Bool { ["downloading", "verifying"].contains(download?.state ?? "") }
+
+    /// What the row says on the right: in use, ready, the download's percent, or its error.
+    var stateText: String {
+        if inUse { return "In uso" }
+        if installed { return "Scaricato e verificato" }
+        if let d = download {
+            switch d.state {
+            case "downloading", "verifying": return d.total > 0 ? "Scarico… \(Int(Double(d.done) / Double(d.total) * 100))%" : "Scarico…"
+            case "failed": return "Non riuscito: " + (d.error ?? "")
+            case "cancelled": return "Annullato"
+            default: break
+            }
+        }
+        return fits == false ? "Troppo grande" : fits == true ? "Ci sta" : ""
+    }
+
+    var roleTitle: String { ["light": "Light", "medium": "Medium", "heavy": "Heavy"][role] ?? role }
 
     static func list(_ value: [String: Any]?) -> [ModelOffer] {
         (value?["offers"] as? [[String: Any]] ?? []).compactMap(ModelOffer.init)

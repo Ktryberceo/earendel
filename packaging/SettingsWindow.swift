@@ -62,6 +62,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     let cloud: CloudSettingsView
     /// Fornitori › Account (ProviderAccounts.swift, ai/chatgpt-signin).
     let accounts: ProviderAccountsView
+    /// Fornitori › Endpoint personalizzati: the cloud page for a server of one's own.
+    let customCloud: CloudSettingsView
     private let localGroupSlot = NSStackView()
     /// Fornitori › Arc's «Questo Mac» (the engine's /earendel/machine).
     private let machineSlot = NSStackView()
@@ -69,6 +71,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// The engine's verified catalog of equivalents, one group per level.
     private let offersSlot = NSStackView()
     private(set) var offers: [ModelOffer] = []
+    /// «Trova altri modelli» and «I tuoi modelli» (ModelSearch.swift).
+    private(set) lazy var modelSearch = ModelSearchSection(defaults: defaults)
     private(set) var localRows: [LocalModelRow] = []
 
     // Progetti
@@ -160,6 +164,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         self.defaults = defaults
         cloud = CloudSettingsView(client: client)
         accounts = ProviderAccountsView(client: client)
+        customCloud = CloudSettingsView(client: client, custom: true)
         arc = ArcSettingsPages(defaults: defaults)
         let window = WindowChrome.window(NSRect(x: 0, y: 0, width: 900, height: 640),
                                          style: [.titled, .closable, .miniaturizable, .fullSizeContentView])
@@ -218,7 +223,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         if !(section == .memory && sub == 0) { memory.hide() }
         switch (section, sub) {
         case (.providers, 0): accounts.reload()
-        case (.providers, 2): refreshModels()
+        case (.providers, 2): customCloud.reload()
+        case (.providers, 3): refreshModels()
         case (.providers, 1): cloud.reload()
         case (.connections, 0): connectors.show(over: connectorsSlot)
         case (.connections, 1): connectedApps.reload(token: token())
@@ -345,7 +351,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         add(.workspace, [arc.workspacePage()])
         add(.security, [arc.securityPage()])
         add(.voice, [arc.voicePage()])
-        add(.providers, [embedded(accounts), embedded(cloud), modelsPage()])
+        add(.providers, [embedded(accounts), embedded(cloud), embedded(customCloud), modelsPage()])
         add(.models, [arc.helpersPage(), arc.reservePage()])
         add(.projects, [projectsPage()])
         add(.connections, [embedded(connectorsSlot), embedded(connectedApps, inset: true)])
@@ -601,6 +607,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         offersSlot.spacing = SettingsStyle.groupSpacing
         page.stack.addArrangedSubview(offersSlot)
         offersSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
+        modelSearch.request = { [weak self] method, path, body, done in self?.arc.request(method, path, body, done) ?? done(0, nil) }
+        page.stack.addArrangedSubview(modelSearch.view)
+        modelSearch.view.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         localGroupSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         showModels(localModelRows(nil))
         return page
@@ -808,18 +817,102 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         offers = list
         offersSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for (role, label) in [("light", "Arc Light"), ("medium", "Arc Medium"), ("heavy", "Arc Heavy")] {
-            let rows: [NSView] = list.filter { $0.role == role }.map { offer in
-                let verdict = SettingsText.label(offer.fits == true ? "Ci sta" : offer.fits == false ? "Troppo grande" : "",
-                                                 font: SettingsStyle.rowDetail, color: offer.fits == false ? SettingsPalette.warning : SettingsPalette.quiet)
+            var rows: [NSView] = list.filter { $0.role == role }.map { offer in
+                let verdict = SettingsText.label(offer.stateText, font: SettingsStyle.rowDetail,
+                                                 color: offer.fits == false || offer.download?.state == "failed" ? SettingsPalette.warning : SettingsPalette.quiet)
                 verdict.alignment = .right
-                let row = SettingsRow(title: offer.name, detail: offer.detail, control: verdict)
+                // One action: Usa per … once verified, Annulla while it downloads, Scarica when it fits.
+                var action: NSButton?
+                if offer.installed && !offer.inUse {
+                    action = SettingsControl.button("Usa per \(offer.roleTitle)", role: .primary, self, #selector(useOfferPressed(_:)))
+                } else if offer.downloading {
+                    action = SettingsControl.button("Annulla", self, #selector(cancelOfferPressed(_:)))
+                } else if !offer.installed && offer.fits != false {
+                    action = SettingsControl.button("Scarica", self, #selector(downloadOfferPressed(_:)))
+                }
+                action?.identifier = NSUserInterfaceItemIdentifier(offer.file)
+                let control = NSStackView(views: [verdict] + (action.map { [$0] } ?? []))
+                control.orientation = .vertical
+                control.alignment = .trailing
+                control.spacing = 6
+                let row = SettingsRow(title: offer.name, detail: offer.detail, control: control)
                 row.identifier = NSUserInterfaceItemIdentifier("offer-" + offer.file)
                 return row
+            }
+            if list.contains(where: { $0.role == role && $0.inUse }) {
+                let back = SettingsControl.button("Torna al modello di Arc", self, #selector(resetRolePressed(_:)))
+                back.identifier = NSUserInterfaceItemIdentifier(role)
+                rows.append(SettingsRow(title: "Modello di Arc per \(label)", detail: "Il modello che Arc usa di solito per questo livello.", control: back))
             }
             guard !rows.isEmpty else { continue }
             let group = SettingsGroup("Equivalenti di \(label)", footnote: "Modelli aperti verificati su Hugging Face: file, dimensione e impronta SHA-256 fissati. «Ci sta» viene dalla memoria di questo Mac.", rows)
             offersSlot.addArrangedSubview(group)
             group.widthAnchor.constraint(equalTo: offersSlot.widthAnchor).isActive = true
+        }
+    }
+
+    // MARK: - Catalog actions (engine: offer_downloads.rs, role_files.rs)
+
+    private func offer(_ sender: NSButton) -> ModelOffer? {
+        offers.first { $0.file == sender.identifier?.rawValue }
+    }
+
+    /// The row's message (an error in orange) after an action on an offer.
+    private func sayOffer(_ file: String, _ text: String, problem: Bool = false) {
+        row("offer-" + file)?.say(text, problem: problem)
+    }
+
+    @objc func downloadOfferPressed(_ sender: NSButton) {
+        guard let offer = offer(sender) else { return }
+        arc.request("POST", "/earendel/models/download", ["file": offer.file]) { [weak self] code, value in
+            guard let self else { return }
+            if code != 200 { return self.sayOffer(offer.file, "Non partito: \(value?["error"] as? String ?? "errore \(code)")", problem: true) }
+            self.followDownloads()
+        }
+    }
+
+    @objc func cancelOfferPressed(_ sender: NSButton) {
+        guard let offer = offer(sender) else { return }
+        arc.request("POST", "/earendel/models/download/cancel", ["file": offer.file]) { [weak self] _, _ in self?.refreshModels() }
+    }
+
+    /// «Usa per»: the engine checks the file and its fit, saves it and changes the level when it is free.
+    @objc func useOfferPressed(_ sender: NSButton) {
+        guard let offer = offer(sender), let path = offer.path else { return }
+        var body: [String: Any] = ["role": offer.role, "gguf": path]
+        if let mmproj = offer.mmprojPath { body["mmproj"] = mmproj }
+        arc.request("POST", "/earendel/models/use", body) { [weak self] code, value in
+            guard let self else { return }
+            if code == 200 {
+                self.sayOffer(offer.file, levelChangeText(value, level: offer.roleTitle, model: offer.name))
+            } else {
+                self.sayOffer(offer.file, "Non scelto: \(value?["error"] as? String ?? "errore \(code)")", problem: true)
+            }
+        }
+    }
+
+    @objc func resetRolePressed(_ sender: NSButton) {
+        guard let role = sender.identifier?.rawValue else { return }
+        arc.request("POST", "/earendel/models/use", ["role": role, "reset": true]) { [weak self] code, value in
+            guard let self else { return }
+            self.say(code == 200 ? levelChangeText(value, level: role.prefix(1).uppercased() + role.dropFirst(), model: nil) : "Non salvato: riprova.", problem: code != 200)
+            self.refreshModels()
+        }
+    }
+
+    /// While a download runs, the page reads the catalog every 2 s; it stops when none runs or the
+    /// window closes.
+    private var downloadsTimer: Timer?
+    private func followDownloads() {
+        refreshModels()
+        guard downloadsTimer == nil else { return }
+        downloadsTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] timer in
+            guard let self, self.window?.isVisible == true, self.offers.contains(where: \.downloading) else {
+                timer.invalidate()
+                self?.downloadsTimer = nil
+                return
+            }
+            self.refreshModels()
         }
     }
 
@@ -848,6 +941,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         fetch("/earendel/models/catalog") { [weak self] code, value in
             self?.showOffers(code == 200 ? ModelOffer.list(value) : [])
         }
+        modelSearch.refresh()
     }
 
     // MARK: - Actions

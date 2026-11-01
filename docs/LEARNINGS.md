@@ -1698,6 +1698,7 @@ host owns them). So the host must say it: `chat_id` in `job_start`. The app alre
   its first 16,000 characters and says so. Lesson: before tuning the engine for a slow document
   answer, count the tokens the chat actually sends and trace where they come from.
 
+
 ## 2026-11-01 — OpenAI's Sign in with ChatGPT: the protocol is public, the DevKit's code is not usable
 
 The SIWC developer docs (`developers.openai.com/siwc/llms-full.txt`) give every step needed for
@@ -1717,3 +1718,12 @@ host/crates/engine/tests/cloud.rs.
   token). Otherwise the answer opens with «Ho letto solo le parti pertinenti del documento.». The
   notes the filter adds are fixed words: a file's name is the uploader's text and never reaches the
   system message (security review of 79753532).
+
+
+## 2026-11-01 — A level that changes its file must drop its saved chat slots
+
+When «Usa per» gives a level another GGUF while the engine runs, the level keeps its name and
+router id. The slot cache keys its files by router id (`<id>-<key>.bin`), so a chat's KV cache
+saved from the old model would be restored into the new one. The swap (facade.rs `swap_level`)
+therefore unloads the model without saving its slots and deletes that id's slot files, and clears
+the GGUF metadata cache. Evidence: `a_level_takes_a_gguf_only_from_earendels_settings_and_only_when_it_fits`.

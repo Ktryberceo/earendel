@@ -3,6 +3,21 @@
 ## Unreleased
 
 ### Impostazioni for final26
+- Fornitori, as four pages: Account (sign-in with a subscription; Anthropic and xAI only by API key),
+  Chiavi API (Collega), Endpoint personalizzati (an OpenAI-compatible server, free on this Mac) and
+  Arc: «Questo Mac», a catalog of equivalents verified on Hugging Face (size, SHA-256, licence) with
+  badges from this Mac's memory, Scarica with resume and SHA-256 check, «Usa per Light/Medium/Heavy»
+  (the engine measures the file and changes the level at once when no job or turn runs on it, otherwise as soon as it ends; saved for the next start too), Trova altri modelli and your own GGUF.
+### Continua con ChatGPT
+- Impostazioni › Fornitori › Account (`ProviderAccountsView`, mounted by ai/final26-settings): «ChatGPT (Plus/Pro)» with Continua con
+  ChatGPT / Scollega and its state; Anthropic explains that Claude needs an API key; xAI is marked not
+  available. The chat's model menu lists the plan's models under «Nel cloud · ChatGPT».
+- OpenAI's documented flow for open-source local apps: PKCE in the system browser, callback on
+  127.0.0.1, dynamic client registration, ID token checked, tokens only in the Keychain through the
+  engine, refresh before expiry, revocation on Scollega, models from `/v1/models`, answers from the
+  Responses API. Same switch, egress record and local fallback as the API keys; the plan's limit
+  replaces the dollar budget. Requirements and how they are met: docs/chatgpt-sign-in.md.
+### Impostazioni for final26
 - Modelli di Arc: each local model as the engine has it (name, quantization, size, context, slots,
   file); the separate Arc Heavy window is gone, Heavy downloads like the others.
 - Aiutanti: helpers in parallel (never above the memory), steps, minutes and thinking per helper.

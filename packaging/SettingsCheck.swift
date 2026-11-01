@@ -39,7 +39,7 @@ enum SettingsCheck {
         // The menu keeps its entries, in the old order; each lands on the section that holds it.
         let landing = Dictionary(uniqueKeysWithValues: settingsMenuEntries.map { ($0.italian, $0) })
         let expected: [(String, SettingsSection, Int)] = [
-            ("Lingua", .general, 0), ("Copia di sicurezza", .memory, 1), ("Modelli di Arc…", .providers, 2),
+            ("Lingua", .general, 0), ("Copia di sicurezza", .memory, 1), ("Modelli di Arc…", .providers, 3),
             ("Esporta diagnostica runtime (24 ore)…", .diagnostics, 1), ("Verifica Earendel…", .diagnostics, 0),
             ("Modelli cloud…", .providers, 1), ("Progetti locali…", .projects, 0), ("App collegate…", .connections, 1),
             ("Sviluppo con un piano per giro…", .advanced, 0), ("Avvisa quando Arc finisce un lavoro…", .notifications, 0),
@@ -115,7 +115,7 @@ enum SettingsCheck {
 
         // Modelli di Arc: the three local models as the engine describes them; Heavy like the others.
         asked = []
-        settings.show(.providers, pane: 2)
+        settings.show(.providers, pane: 3)
         expect(asked == ["/earendel/status", "/earendel/machine", "/earendel/models/catalog"], "asked: \(asked)")
         expect(settings.offers.map(\.name) == ["Qwen3.6 35B-A3B", "Granite 4.2 8B"] && settings.offers[0].detail.contains("Ci sta sul tuo Mac · Contesto 256K pieno")
                && settings.offers[0].detail.contains("Apache 2.0") && settings.row("offer-granite-4.2-8b-Q4_K_M.gguf") != nil, "catalog: \(settings.offers.map(\.detail))")
@@ -414,11 +414,11 @@ enum SettingsCheck {
                 ["name": "qwen3.8:27b", "label": "Arc Medium", "role": "medium", "state": "paused", "usable": false, "percent": 40],
             ]]] : nil)
         }
-        settings.show(.providers, pane: 2)
+        settings.show(.providers, pane: 3)
         expect(settings.localRows.map(\.canDownload) == [false, true, false], "only the stopped Medium: \(settings.localRows.map(\.canDownload))")
-        let download = all(settings.pages[.providers]![2]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-medium" }
+        let download = all(settings.pages[.providers]![3]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-medium" }
         download?.performClick(nil)
-        expect(sent.last?.0 == "POST" && sent.last?.1 == "/earendel/downloads/resume", "download resumed: \(sent.last?.1 ?? "")")
+        expect(sent.contains { $0.0 == "POST" && $0.1 == "/earendel/downloads/resume" }, "download resumed: \(sent.map(\.1))")
 
         // Nel cloud (final26 point 25): key, then «Collega», the provider's models with the table's
         // prices, a first choice of the suggested one, a switch per model, the budget at a click.
@@ -455,6 +455,95 @@ enum SettingsCheck {
         cloud.budget.selectItem(at: 1)
         cloud.budgetChosen(nil)
         expect(cloudSent.last?.1?["daily_budget_usd"] as? Double == 5, "budget at a click")
+
+        // Fornitori › Arc's catalog: Scarica, Annulla while it downloads, Usa per once verified, back to Arc's model.
+        settings.fetch = { path, done in
+            switch path {
+            case "/earendel/models/catalog":
+                done(200, ["offers": [
+                    ["role": "heavy", "name": "Qwen3-Coder 30B-A3B", "file": "coder.gguf", "size_bytes": 18_000_000_000, "fits": true, "badges": [], "installed": false],
+                    ["role": "heavy", "name": "GLM-4.7-Flash", "file": "glm.gguf", "size_bytes": 18_000_000_000, "fits": true, "badges": [],
+                     "download": ["state": "downloading", "done": 9_000_000_000, "total": 18_000_000_000]],
+                    ["role": "medium", "name": "Qwen3.6 27B", "file": "q27.gguf", "size_bytes": 19_000_000_000, "fits": true, "badges": [], "installed": true,
+                     "path": "/m/q27.gguf", "mmproj_path": "/m/p.gguf"],
+                    ["role": "light", "name": "Granite 4.2 8B", "file": "g8.gguf", "size_bytes": 5_000_000_000, "fits": true, "badges": [], "installed": true,
+                     "path": "/m/g8.gguf", "in_use": true],
+                ]])
+            default: done(0, nil)
+            }
+        }
+        settings.show(.providers, pane: 3)
+        let page2 = settings.pages[.providers]![3]
+        let button = { (file: String) in all(page2).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == file } }
+        expect(settings.offers.map(\.stateText) == ["Ci sta", "Scarico… 50%", "Scaricato e verificato", "In uso"], "states: \(settings.offers.map(\.stateText))")
+        expect(button("coder.gguf")?.title == "Scarica" && button("glm.gguf")?.title == "Annulla" && button("q27.gguf")?.title == "Usa per Medium" && button("g8.gguf") == nil, "one action per offer")
+        button("coder.gguf")?.performClick(nil)
+        expect(sent.contains { $0.1 == "/earendel/models/download" && $0.2?["file"] as? String == "coder.gguf" }, "Scarica")
+        button("glm.gguf")?.performClick(nil)
+        expect(sent.contains { $0.1 == "/earendel/models/download/cancel" }, "Annulla")
+        answers["/earendel/models/use"] = (200, ["applied": true])
+        button("q27.gguf")?.performClick(nil)
+        let used = sent.last { $0.1 == "/earendel/models/use" }?.2
+        expect(used?["role"] as? String == "medium" && used?["gguf"] as? String == "/m/q27.gguf" && used?["mmproj"] as? String == "/m/p.gguf", "Usa per: \(used ?? [:])")
+        expect(settings.row("offer-q27.gguf")?.detailLabel.stringValue.contains("Arc Medium usa Qwen3.6 27B da ora.") == true, "a free level changes at once")
+        expect(levelChangeText(["applied": false], level: "Heavy", model: "m.gguf") == "Arc Heavy usa m.gguf: si applica appena finisce il lavoro in corso."
+               && levelChangeText(nil, level: "Light", model: nil) == "Arc Light torna al modello di Arc dal prossimo avvio di Earendel.", "during a job, and an engine that does not say")
+        all(page2).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "light" }?.performClick(nil)
+        expect(sent.contains { $0.1 == "/earendel/models/use" && $0.2?["reset"] as? Bool == true && $0.2?["role"] as? String == "light" }, "Torna al modello di Arc")
+
+        // Trova altri modelli and I tuoi modelli (ModelSearch.swift): search, a repository's files,
+        // Scarica with its size and SHA-256, a file added from the Mac measured, Usa per where it fits.
+        let search = settings.modelSearch
+        var searchSent: [(String, [String: Any]?)] = []
+        search.request = { _, path, body, done in
+            searchSent.append((path, body))
+            if path.hasPrefix("/earendel/models/search") { return done(200, ["repos": [["repo": "org/Some-GGUF", "license": "apache-2.0", "license_ok": true], ["repo": "org/Other-GGUF", "license": "llama3", "license_ok": false]]]) }
+            if path.hasPrefix("/earendel/models/files") { return done(200, ["repo": "org/Some-GGUF", "revision": String(repeating: "a", count: 40),
+                "files": [["file": "some-Q4_K_M.gguf", "size_bytes": 5_000_000_000, "sha256": String(repeating: "b", count: 64)]], "projectors": []]) }
+            if path == "/earendel/models/found" { return done(200, ["found": []]) }
+            if path == "/earendel/models/inspect" { return done(200, ["architecture": "llama", "gb": 9.5, "ctx": 131_072, "fits": ["light": true, "medium": true, "heavy": false]]) }
+            done(200, [:])
+        }
+        search.query.stringValue = "some model"
+        search.searchPressed(nil)
+        expect(searchSent.last?.0 == "/earendel/models/search?q=some%20model" && search.results.count == 2, "search: \(searchSent.last?.0 ?? "")")
+        let filesButton = all(search.view).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "org/Some-GGUF" }
+        filesButton?.performClick(nil)
+        expect(search.files?.list.count == 1, "files of a repository")
+        all(search.view).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "some-Q4_K_M.gguf" }?.performClick(nil)
+        let started = searchSent.last { $0.0 == "/earendel/models/download" }?.1
+        expect(started?["repo"] as? String == "org/Some-GGUF" && started?["sha256"] as? String == String(repeating: "b", count: 64), "Scarica a found model: \(started ?? [:])")
+        search.pickFile = { $0(URL(fileURLWithPath: "/Users/x/m.gguf")) }
+        search.addFile.performClick(nil)
+        expect(defaults.stringArray(forKey: ModelSearchSection.addedKey) == ["/Users/x/m.gguf"] && search.mine.first?["inspect"] != nil, "added and measured")
+        let useButtons = all(search.view).compactMap { $0 as? NSButton }.filter { $0.identifier?.rawValue.hasSuffix("|/Users/x/m.gguf") == true }
+        expect(useButtons.map(\.title) == ["Usa per Light", "Usa per Medium"], "Usa per only where it fits: \(useButtons.map(\.title))")
+        useButtons[1].performClick(nil)
+        expect(searchSent.last?.0 == "/earendel/models/use" && searchSent.last?.1?["role"] as? String == "medium", "Usa per Medium")
+
+        // Fornitori › Endpoint personalizzati: the address first, then Collega; no budget group here.
+        let custom = settings.customCloud
+        var customSent: [(String, [String: Any]?)] = []
+        var customState: [String: Any] = ["enabled": true, "daily_budget_usd": 2.0, "providers": ["custom": ["enabled": false, "has_key": false, "base_url": "", "models": []]]]
+        custom.request = { _, path, body, done in
+            customSent.append((path, body))
+            if path == "/earendel/cloud/config", let base = (body?["custom"] as? [String: Any])?["base_url"] {
+                customState["providers"] = ["custom": ["enabled": true, "has_key": true, "base_url": base, "models": []]]
+            }
+            done(200, path == "/earendel/cloud/connect" ? ["models": [["id": "local-q4", "label": "local-q4", "input_per_mtok": 0, "output_per_mtok": 0, "price_known": false]]] : customState)
+        }
+        settings.show(.providers, pane: 2)
+        custom.reload()
+        let endpoint = custom.sections["custom"]!
+        expect(!endpoint.connect.isEnabled && custom.addressRow != nil && custom.budgetRow == nil, "the address first, no budget here")
+        custom.address.stringValue = "http://example.com"
+        custom.saveAddressPressed(nil)
+        expect(!customSent.contains { $0.0 == "/earendel/cloud/config" } && custom.addressRow!.detailLabel.stringValue.contains("https://"), "plain http only on this Mac")
+        custom.address.stringValue = "http://127.0.0.1:1234"
+        custom.saveAddressPressed(nil)
+        expect((customSent.last?.1?["custom"] as? [String: Any])?["base_url"] as? String == "http://127.0.0.1:1234" && endpoint.connect.isEnabled, "address saved, Collega on")
+        endpoint.connect.performClick(nil)
+        expect(customSent.contains { $0.0 == "/earendel/cloud/connect" && $0.1?["provider"] as? String == "custom" } && endpoint.offers.map(\.id) == ["local-q4"], "Collega lists the endpoint's models")
 
         // Voce: saved where Quick Entry and the chat read it.
         var voice = 0
@@ -499,7 +588,7 @@ enum SettingsCheck {
     static func design(_ settings: SettingsWindowController, defaults: UserDefaults, temp: URL) {
         let window = settings.window!
         // Every row the index names is on its page (the embedded pages and the footer are elsewhere).
-        let elsewhere: Set<String> = ["cloud", "connectors", "apps", "memory", "settingsExport", "settingsImport", "settingsReset", "localModels", "archived", "accounts"]
+        let elsewhere: Set<String> = ["cloud", "connectors", "apps", "memory", "settingsExport", "settingsImport", "settingsReset", "localModels", "archived", "accounts", "customEndpoint"]
         for item in settingsIndex where !elsewhere.contains(item.id) {
             settings.select(item.section, pane: item.sub)
             expect(settings.row(item.id) != nil, "row \(item.id) on its page")
