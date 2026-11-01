@@ -333,13 +333,35 @@ final class StatusBarView: NSView {
         let menu = NSMenu()
         let current = cloud.choice(for: cloudChat)?.name
         for item in cloudMenuItems(cloud) {
+            if item.header {
+                menu.addItem(.separator())
+                // A section's title (macOS 13 has no NSMenuItem.sectionHeader): shown, not chosen.
+                let header = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
+                header.isEnabled = false
+                menu.addItem(header)
+                continue
+            }
             let entry = NSMenuItem(title: item.title, action: #selector(chooseCloud(_:)), keyEquivalent: "")
             entry.target = self
             entry.representedObject = item.name
             entry.state = item.name == current ? .on : .off
             menu.addItem(entry)
         }
+        // A chat on the ChatGPT plan: where to see and change the plan's limit (OpenAI's guidelines).
+        if let usage = cloud.chatgpt?.usageURL, cloud.choice(for: cloudChat)?.plan == true {
+            menu.addItem(.separator())
+            let manage = NSMenuItem(title: "Gestisci l’utilizzo di ChatGPT…", action: #selector(openCloudUsage(_:)), keyEquivalent: "")
+            manage.target = self
+            manage.representedObject = usage
+            menu.addItem(manage)
+        }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    @objc private func openCloudUsage(_ sender: NSMenuItem) {
+        if let url = sender.representedObject as? URL {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     @objc private func chooseCloud(_ sender: NSMenuItem) {

@@ -15,6 +15,8 @@ final class CloudSettingsView: NSView {
     private var masterRow: SettingsRow!
     private var budgetRow: SettingsRow!
     private(set) var sections: [String: ProviderSection] = [:]
+    /// «Account»: ChatGPT with the plan, and why Anthropic and xAI need a key (ProviderAccounts.swift).
+    private(set) var accounts: ProviderAccounts!
 
     /// One provider's controls and rows.
     final class ProviderSection {
@@ -63,6 +65,8 @@ final class CloudSettingsView: NSView {
         master.action = #selector(toggleMaster(_:))
         masterRow = SettingsRow(title: "Usa i modelli cloud", detail: "Spenti finché non li accendi.", control: master, item: settingsItem("cloud"))
         var groups = [SettingsGroup("Modelli cloud", footnote: "Quando una chat usa un modello cloud, i suoi messaggi escono dal Mac e vanno al fornitore scelto, che li tratta secondo le sue regole. I progetti e i loro file restano sempre sul Mac. Se il cloud non risponde, o il budget di oggi è finito, risponde Arc sul Mac e te lo dice.", [masterRow])]
+        accounts = ProviderAccounts(client: client, host: self) { [weak self] in self?.reload() }
+        groups += accounts.groups
         for (id, label, placeholder) in [("anthropic", "Anthropic", "sk-ant-…"), ("openai", "OpenAI", "sk-…"), ("xai", "xAI (Grok)", "xai-…")] {
             let s = ProviderSection(label: label)
             for (control, action) in [(s.enabled, #selector(toggleProvider(_:))), (s.save, #selector(saveKey(_:))), (s.remove, #selector(removeKey(_:)))] as [(NSControl, Selector)] {
@@ -106,7 +110,7 @@ final class CloudSettingsView: NSView {
         groups.append(SettingsGroup("Budget", footnote: "I fornitori fatturano in dollari. Arrivato al budget, le chat cloud rispondono con Arc sul Mac fino a domani.", [
             budgetRow, SettingsRow(title: "Speso oggi", detail: "", control: budgetBar),
         ]))
-        let page = SettingsPageView(title: "Nel cloud", summary: "Anthropic, OpenAI e xAI, con le tue chiavi e un tetto di spesa al giorno.", groups: groups)
+        let page = SettingsPageView(title: "Nel cloud", summary: "Il tuo piano ChatGPT, oppure Anthropic, OpenAI e xAI con le tue chiavi e un tetto di spesa al giorno.", groups: groups)
         addSubview(page)
         NSLayoutConstraint.activate([
             page.topAnchor.constraint(equalTo: topAnchor), page.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -131,6 +135,7 @@ final class CloudSettingsView: NSView {
 
     private func render() {
         let s = state
+        accounts.render(s)
         master.state = s?.enabled == true ? .on : .off
         master.isEnabled = s != nil
         for (id, section) in sections {

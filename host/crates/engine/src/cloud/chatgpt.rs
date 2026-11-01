@@ -362,6 +362,9 @@ pub fn system_browser() -> Opener {
     })
 }
 
+/// (slug, display name), in the server's order.
+type ModelList = Vec<(String, String)>;
+
 /// One attempt in progress.
 struct Pending {
     cancelled: Arc<AtomicBool>,
@@ -387,7 +390,7 @@ pub struct ChatGpt {
     phase: Mutex<Phase>,
     /// One refresh at a time (the refresh token rotates).
     refreshing: Mutex<()>,
-    models: Mutex<Option<(Instant, Vec<(String, String)>)>>,
+    models: Mutex<Option<(Instant, ModelList)>>,
     /// A background read of the model list is under way.
     listing: AtomicBool,
     /// After a usage-limit answer: when it came, so the row can say so.
@@ -826,10 +829,8 @@ impl ChatGpt {
             let mut s = Stream::new(&model_name, mode);
             let mut events = Events::default();
             loop {
-                let line = match up.readline() {
-                    Ok(l) => l,
-                    Err(_) => vec![],
-                };
+                // A read error ends the stream like its end: without `response.completed` it is interrupted.
+                let line = up.readline().unwrap_or_default();
                 if line.is_empty() {
                     break;
                 }

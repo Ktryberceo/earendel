@@ -76,6 +76,33 @@ enum CloudCheck {
         for (f, x) in [("1000", ""), ("", "2"), ("10", "2"), ("200000", "50")] {
             expect(!parseTier(f, x).ok, "refused: \(f) \(x)")
         }
+        // «Continua con ChatGPT»: the account row and the plan's models under their own heading.
+        var plan = on
+        plan["models"] = [["name": "cloud/anthropic/claude-sonnet-5-5", "label": "Claude Sonnet 5.5", "provider": "Anthropic"],
+                          ["name": "cloud/chatgpt/gpt-test", "label": "GPT Test", "provider": "ChatGPT", "plan": true]]
+        plan["chats"] = ["p": "cloud/chatgpt/gpt-test"]
+        plan["chatgpt"] = ["state": "connected", "email": "persona@example.com", "plan_usage": true, "usage_url": "https://chatgpt.com/settings/usage"]
+        let ps = CloudState(plan)!
+        expect(ps.chatgpt?.connected == true && ps.chatgpt?.email == "persona@example.com", "account parsed")
+        expect(ps.choice(for: "p")?.plan == true && ps.choice(for: "p")?.label == "GPT Test", "a plan choice")
+        expect(cloudChipText(ps, chat: "p") == "ChatGPT: GPT Test · Usa il tuo piano", "plan chip: \(cloudChipText(ps, chat: "p") ?? "nil")")
+        expect(cloudChipHelp(ps, chat: "p").contains("Utilizzo") && !cloudChipHelp(ps, chat: "p").contains("$"), "the plan's limit, not dollars")
+        let pm = cloudMenuItems(ps)
+        expect(pm.map(\.title) == ["Sul Mac (Arc, niente esce dal Mac)", "Claude Sonnet 5.5 · Anthropic (cloud, esce dal Mac)", "Nel cloud · ChatGPT", "GPT Test (con il tuo piano, esce dal Mac)"],
+               "menu: \(pm.map(\.title))")
+        expect(pm[2].header && pm[2].name == nil && !pm[3].header && pm[3].name == "cloud/chatgpt/gpt-test", "heading, then the plan's model")
+        expect(!cloudMenuItems(s).contains { $0.header }, "no ChatGPT heading without its models")
+        expect(chatgptButtonTitle(ps.chatgpt) == "Scollega" && chatgptButtonTitle(nil) == "Continua con ChatGPT", "button")
+        expect(chatgptRowText(ps.chatgpt, cloudOn: true).hasPrefix("Collegato come persona@example.com"), "row: \(chatgptRowText(ps.chatgpt, cloudOn: true))")
+        expect(chatgptRowText(ps.chatgpt, cloudOn: false).contains("Usa i modelli cloud"), "says the switch is off")
+        for (state, button) in [("disconnected", "Continua con ChatGPT"), ("connecting", "Riprova"), ("plan_disabled", "Ricollega"), ("needs_sign_in", "Ricollega")] {
+            let a = ChatGPTAccount(["state": state])
+            expect(chatgptButtonTitle(a) == button && !chatgptRowText(a, cloudOn: true).isEmpty, state)
+        }
+        let limited = ChatGPTAccount(["state": "connected", "plan_usage": true, "limit_reached_at": 1_800_000_000])
+        expect(chatgptRowText(limited, cloudOn: true).contains("Limite di utilizzo"), "limit reached")
+        expect(chatgptRowText(ChatGPTAccount(["state": "disconnected", "error": "nonce"]), cloudOn: true).contains("Ultimo tentativo: nonce"), "last error")
+        expect(ChatGPTAccount(["label": "x"]) == nil && CloudState(on)?.chatgpt == nil, "old engine: no row state")
         print("PASS: cloud logic")
     }
 }
