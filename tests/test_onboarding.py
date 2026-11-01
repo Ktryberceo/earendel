@@ -2,7 +2,8 @@
 OnboardingAppearance.swift). OnboardingCheck.swift drives it without the app and without a model:
 the first launch shows it and the second does not, Salta saves nothing, the answers reach the
 settings and the memory (a fake host answering like personal_memory.rs), Rifai edits the same
-entries, the voice step only with the voice package. Set EARENDEL_ONBOARDING_RENDER to a directory
+entries, the voice step only with the voice package, every layout sets its zones and stays after a
+restart, the Mac is looked at only after a yes and the grid holds only the host's connectors. Set EARENDEL_ONBOARDING_RENDER to a directory
 to also get PNGs of the steps. The wiring tests read the sources."""
 import os
 import re
@@ -16,8 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / 'packaging'
 SOURCES = ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift',
            'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'AgentsPanel.swift', 'Avatars.swift',
-           'WorkspaceLocal.swift', 'MemoryPage.swift', 'SettingsSections.swift', 'AppearanceSettings.swift', 'SettingsKit.swift',
-           'QuickEntry.swift', 'Onboarding.swift', 'OnboardingView.swift', 'OnboardingAppearance.swift', 'OnboardingCheck.swift')
+           'WorkspaceLocal.swift', 'MemoryPage.swift', 'ConnectorsPage.swift', 'SettingsSections.swift', 'AppearanceSettings.swift',
+           'SettingsKit.swift', 'QuickEntry.swift', 'LayoutPresets.swift', 'Onboarding.swift', 'OnboardingApps.swift',
+           'OnboardingView.swift', 'OnboardingAppearance.swift', 'OnboardingCheck.swift')
 
 
 @unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')
@@ -44,7 +46,8 @@ class Wiring(unittest.TestCase):
 
     def test_the_build_compiles_it(self):
         sources = re.findall(r'^\s+(packaging/\w+\.swift) \\$', (ROOT / 'scripts/build-mac-app.sh').read_text(), re.M)
-        for name in ('Onboarding.swift', 'OnboardingView.swift', 'OnboardingAppearance.swift', 'AppearanceSettings.swift'):
+        for name in ('LayoutPresets.swift', 'Onboarding.swift', 'OnboardingApps.swift', 'OnboardingView.swift',
+                     'OnboardingAppearance.swift', 'AppearanceSettings.swift'):
             self.assertIn('packaging/' + name, sources)
         self.assertNotIn('packaging/OnboardingCheck.swift', sources)  # its own @main
 
@@ -68,7 +71,7 @@ class Wiring(unittest.TestCase):
         # Every question is a fixed string; the model is asked only for the last line, and only
         # when it is already loaded.
         questions = self.model.split('var question: String {')[1].split('var label: String {')[0]
-        self.assertEqual(len(re.findall(r'case \.\w+: return "[^"\\]+"', questions)), 8)
+        self.assertEqual(len(re.findall(r'case \.\w+: return "[^"\\]+"', questions)), 10)
         self.assertEqual(self.model.count('api/chat'), 1)
         self.assertIn('guard loaded.contains(model) else { return finish(nil) }', self.model)
 
@@ -81,6 +84,21 @@ class Wiring(unittest.TestCase):
         developer = (PACKAGING / 'DeveloperWindow.swift').read_text()
         self.assertIn('UserDefaults.standard.string(forKey: "EarendelProjectsFolder")', developer)
         self.assertIn('static let projectsFolderKey = "EarendelProjectsFolder"', self.model)
+
+    def test_layout_uses_the_windows_own_state(self):
+        presets = (PACKAGING / 'LayoutPresets.swift').read_text()
+        self.assertIn('prefs.rightColumnOpen = panel', presets)
+        self.assertIn('static let sessionsHiddenKey = "EarendelSessionsHidden"', presets)
+        self.assertIn('forKey: "EarendelSessionsHidden"', self.window)  # the sidebar toggle's own key
+        self.assertIn('self.applyLayout(animated: true)', self.window.split('view.onLayout')[1][:300])
+
+    def test_apps_open_the_existing_connector_flow(self):
+        self.assertIn('self.onboardingConnectors.show(over: view)', self.window)
+        self.assertIn('"/earendel/connectors"', self.window.split('view.loadConnectors')[1][:300])
+        apps = (PACKAGING / 'OnboardingApps.swift').read_text()
+        # Names only: no file is opened or read, nothing goes out.
+        for gone in ('contentsOf:', 'Data(contentsOf', 'URLSession', 'Process(', 'String(contentsOf'):
+            self.assertNotIn(gone, apps)
 
     def test_new_settings_are_exported(self):
         sections = (PACKAGING / 'SettingsSections.swift').read_text()

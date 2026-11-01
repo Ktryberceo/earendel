@@ -8,7 +8,7 @@ import Foundation
 /// Design: docs/onboarding.md. Checked by OnboardingCheck.swift (tests/test_onboarding.py).
 
 enum OnboardingStep: String, CaseIterable {
-    case name, accent, theme, language, about, folder, voice, summary
+    case name, accent, theme, layout, apps, language, about, folder, voice, summary
 
     /// Arc's question, as it appears in the conversation.
     var question: String {
@@ -16,6 +16,8 @@ enum OnboardingStep: String, CaseIterable {
         case .name: return "Ciao, sono Arc. Lavoro su questo Mac, anche senza internet. Come ti chiami, e come vuoi che ti chiami?"
         case .accent: return "Scegli un colore: lo uso per pulsanti, link e selezione. Lo vedi subito."
         case .theme: return "Chiaro, scuro, o come il Mac?"
+        case .layout: return "Come vuoi la finestra? Puoi cambiarla quando vuoi dalla barra in alto."
+        case .apps: return "Vuoi collegare le app che usi? Posso dare un’occhiata alle app e agli strumenti installati su questo Mac per suggerirti cosa collegare. Leggo solo i nomi, e niente esce dal Mac."
         case .language: return "In che lingua ti rispondo?"
         case .about: return "Di cosa ti occupi, e cosa vuoi fare con Earendel? Una o due righe bastano."
         case .folder: return "Dove tieni i tuoi progetti? Parto da lì quando ne apri uno."
@@ -30,6 +32,8 @@ enum OnboardingStep: String, CaseIterable {
         case .name: return "Nome"
         case .accent: return "Colore"
         case .theme: return "Tema"
+        case .layout: return "Finestra"
+        case .apps: return "App collegate"
         case .language: return "Lingua"
         case .about: return "Di cosa ti occupi"
         case .folder: return "Cartella dei progetti"
@@ -74,6 +78,11 @@ struct OnboardingAnswers: Equatable {
     var about = ""
     var folder: String?
     var voice: Bool?
+    var layout: LayoutPreset = .simple
+    /// «Collega le tue app»: nil until asked, then the person's answer. Never saved.
+    var scanAllowed: Bool?
+    /// The connected services' titles, as the host last said (for the summary only).
+    var connected: [String] = []
 
     static let limit = 200
 
@@ -92,6 +101,8 @@ struct OnboardingAnswers: Equatable {
             return trimmedCallName.isEmpty || trimmedCallName == trimmedName ? trimmedName : "\(trimmedName), per Arc \(trimmedCallName)"
         case .accent: return accents.first { $0.id == accent }?.title ?? accent
         case .theme: return theme.title
+        case .layout: return layout.title
+        case .apps: return connected.isEmpty ? "Nessuna per ora" : connected.joined(separator: ", ")
         case .language: return language == "en-US" ? "Inglese" : "Italiano"
         case .about: return trimmedAbout.isEmpty ? "Non indicato" : trimmedAbout
         case .folder: return folder.map(displayPath) ?? "Non indicata"
@@ -201,6 +212,7 @@ struct OnboardingStore {
             answers.language = Locale.current.language.languageCode?.identifier == "it" ? "it-IT" : "en-US"
         }
         answers.about = defaults.string(forKey: Self.aboutKey) ?? ""
+        answers.layout = LayoutPreset.current(defaults) ?? .simple
         answers.folder = defaults.string(forKey: Self.projectsFolderKey)
         if defaults.object(forKey: Self.readAloudKey) != nil { answers.voice = defaults.bool(forKey: Self.readAloudKey) }
         return answers
@@ -214,6 +226,7 @@ struct OnboardingStore {
         defaults.set(answers.language, forKey: Self.localeKey)
         defaults.set(answers.trimmedAbout, forKey: Self.aboutKey)
         if let folder = answers.folder { defaults.set(folder, forKey: Self.projectsFolderKey) }
+        answers.layout.save(defaults)
         if voiceShown, let voice = answers.voice {
             defaults.set(voice, forKey: Self.readAloudKey)
             defaults.set(voice, forKey: Self.dictationKey)

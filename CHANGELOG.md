@@ -5,7 +5,11 @@
 ### La presentazione
 - A first meeting with Arc after the installation, as a conversation over the chat: name and how Arc
   calls you, accent (Aspetto's dots, applied at once), theme, Arc's language, what you do and want from
-  Earendel, your projects folder and, with the voice package, reading aloud and dictation. Continua on
+  Earendel, your projects folder and, with the voice package, reading aloud and dictation. After the
+  theme, the window layout (Semplice, Sviluppo, Concentrato, each drawn as a small window, applied to
+  the window's own columns and panel) and «Collega le tue app»: only after a yes, the names of the
+  installed apps and of git, gh and docker suggest which of Earendel's connectors to link; a tile opens
+  the existing Connettori flow. Continua on
   every step, Salta always visible, then an editable summary.
 - The questions are written by the app; the model only greets in one short line, and a fixed line
   stands in when no model is loaded. Salta saves nothing.

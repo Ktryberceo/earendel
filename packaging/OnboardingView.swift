@@ -49,6 +49,13 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     /// After Salva: the chat's language (it reloads), the voice in the chat, the end.
     var onLanguage: (String) -> Void = { _ in }
     var onVoice: (Bool) -> Void = { _ in }
+    /// The window's own layout, applied after Salva (LayoutPresets.swift).
+    var onLayout: (LayoutPreset) -> Void = { _ in }
+    /// «Collega le tue app»: the host's connectors (nil: no answer), the Mac's app and tool names
+    /// (only after a yes), and the Connettori page for one service.
+    var loadConnectors: (@escaping ([ConnectorRow]?) -> Void) -> Void = { $0(nil) }
+    var scanMac: () -> MacInventory = { MacInventory.read() }
+    var openConnector: (String) -> Void = { _ in }
     var onClose: () -> Void = {}
 
     private(set) var flow: OnboardingFlow
@@ -56,6 +63,10 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     private(set) var finished = false
     private(set) var greeting = ""
     private(set) var memoryFailures: [String] = []
+    /// What was found on the Mac: names only, held while the presentation is open, never saved.
+    private(set) var inventory: MacInventory?
+    private(set) var connectors: [ConnectorRow]?
+    private var connectorsAsked = false
 
     // The conversation
     let scroll = NSScrollView()
@@ -76,6 +87,11 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     let folderLabel = SettingsText.label("", font: .systemFont(ofSize: 13), color: OnboardingPalette.text, wraps: true)
     let chooseFolder = SettingsControl.button("Scegli…")
     let voiceChoice = NSSegmentedControl(labels: ["Sì", "No"], trackingMode: .selectOne, target: nil, action: nil)
+    let layoutPicker = LayoutPresetPicker(selected: nil)
+    let allowScan = SettingsControl.button("Sì, dai un’occhiata", role: .primary)
+    let denyScan = SettingsControl.button("No, mostrami tutto")
+    let appsGrid = OnboardingAppsView()
+    let scanNote = SettingsText.label("", font: .systemFont(ofSize: 12), color: OnboardingPalette.quiet, wraps: true)
     private(set) var editButtons: [OnboardingStep: NSButton] = [:]
 
     init(look: OnboardingLook, store: OnboardingStore, memory: OnboardingMemory, voice: Bool) {
@@ -158,6 +174,41 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         flow.answers.voice = voiceChoice.selectedSegment == 0
     }
 
+    /// Only after this yes the Mac is looked at: app names and three tools, nothing else.
+    @objc func allowScanPressed(_ sender: Any?) {
+        flow.answers.scanAllowed = true
+        let found = scanMac()
+        inventory = found
+        let count = found.apps.count + found.tools.count
+        let tools = found.tools.count == 1 ? "1 strumento" : "\(found.tools.count) strumenti"
+        scanNote.stringValue = count == 0 ? "Non ho trovato app da collegare." : "Ho guardato \(found.apps.count) app e \(tools); i nomi restano qui."
+        render()
+    }
+
+    @objc func denyScanPressed(_ sender: Any?) {
+        flow.answers.scanAllowed = false
+        inventory = nil
+        scanNote.stringValue = "Non guardo niente. Ecco tutti i servizi che posso collegare."
+        render()
+    }
+
+    /// The host's connectors again, after the Connettori page closes.
+    func reloadConnectors() {
+        connectorsAsked = true
+        loadConnectors { [weak self] rows in
+            guard let self else { return }
+            self.connectors = rows
+            self.flow.answers.connected = (rows ?? []).filter { $0.state == "connected" }.map(\.title)
+            self.showApps()
+        }
+    }
+
+    private func showApps() {
+        let rows = connectors ?? []
+        let suggested = inventory.map { ConnectorSuggestions.suggested(rows.map { (id: $0.id, title: $0.title) }, $0) } ?? []
+        appsGrid.show(connectors, suggested: suggested)
+    }
+
     @objc func chooseFolderPressed(_ sender: Any?) {
         pickFolder(flow.answers.folder ?? FileManager.default.homeDirectoryForCurrentUser.path) { [weak self] url in
             guard let self, let url, url.isFileURL else { return }
@@ -187,6 +238,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         let answers = flow.answers
         look.save(answers.accent, answers.theme)
         store.save(answers, voiceShown: voiceShown)
+        onLayout(answers.layout)
         NotificationCenter.default.post(name: AvatarPrefs.changed, object: nil)
         finished = true
         greeting = OnboardingGreeting.fixed(answers)
@@ -274,6 +326,10 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         languageChoice.target = self; languageChoice.action = #selector(languageChanged(_:))
         voiceChoice.target = self; voiceChoice.action = #selector(voiceChanged(_:))
         chooseFolder.target = self; chooseFolder.action = #selector(chooseFolderPressed(_:))
+        layoutPicker.onChange = { [weak self] preset in self?.flow.answers.layout = preset }
+        allowScan.target = self; allowScan.action = #selector(allowScanPressed(_:))
+        denyScan.target = self; denyScan.action = #selector(denyScanPressed(_:))
+        appsGrid.onOpen = { [weak self] id in self?.openConnector(id) }
 
         let width: CGFloat = 640
         NSLayoutConstraint.activate([
@@ -350,6 +406,13 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
             let row = NSStackView(views: dots)
             row.spacing = 12
             return stack([row, accentName], vertical: true)
+        case .layout:
+            layoutPicker.select(answers.layout)
+            return layoutPicker
+        case .apps:
+            if !connectorsAsked { reloadConnectors() } else { showApps() }
+            guard answers.scanAllowed != nil else { return stack([stack([allowScan, denyScan], vertical: false)], vertical: true) }
+            return stack([scanNote, appsGrid], vertical: true)
         case .theme:
             themeChoice.selectedSegment = OnboardingTheme.allCases.firstIndex(of: answers.theme) ?? 0
             return themeChoice

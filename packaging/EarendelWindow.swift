@@ -260,6 +260,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var profileSave: DispatchWorkItem?
     /// La presentazione over the chat, while it is shown (OnboardingView.swift).
     fileprivate var onboarding: OnboardingView?
+    /// Connettori opened from la presentazione's «Collega le tue app», above it.
+    fileprivate let onboardingConnectors = ConnectorsPresenter()
 
     @objc func showSettings(_ sender: Any?) {
         settings.show()
@@ -2375,8 +2377,31 @@ extension ChatWindow {
             self?.webView?.evaluateJavaScript("localStorage.setItem('locale', '\(jsString(locale))'); location.reload();")
         }
         view.onVoice = { [weak self] on in self?.applyVoice(on) }
+        view.onLayout = { [weak self] _ in
+            guard let self else { return }
+            self.applyLayout(animated: true)
+            self.refreshSessions()
+            if self.prefs.rightColumnOpen { self.pushProjectFiles() }
+        }
+        view.loadConnectors = { [weak self] done in
+            guard let self else { return done(nil) }
+            self.client.request("GET", "/earendel/connectors") { code, value in
+                done(code == 200 ? value.flatMap(ConnectorsListing.init)?.connectors : nil)
+            }
+        }
+        // The existing flow, whole: the Connettori page over the presentation; back returns to it.
+        onboardingConnectors.token = { [weak self] in self?.client.token ?? "" }
+        onboardingConnectors.view.onClose = { [weak self] in
+            self?.onboardingConnectors.hide()
+            self?.onboarding?.reloadConnectors()
+        }
+        view.openConnector = { [weak self, weak view] _ in
+            guard let self, let view else { return }
+            self.onboardingConnectors.show(over: view)
+        }
         view.onClose = { [weak self] in
             guard let self, let view = self.onboarding else { return }
+            self.onboardingConnectors.hide()
             view.removeFromSuperview()
             self.onboarding = nil
             self.window.makeFirstResponder(self.webView)

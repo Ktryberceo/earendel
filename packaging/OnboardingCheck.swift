@@ -93,9 +93,20 @@ enum OnboardingCheck {
         summaryEditReturnsToTheSummary()
         greetingWithoutAModel()
         theAppearanceIsAspettos()
+        layoutsApplyTheirZonesAndStay()
+        appsAskBeforeLooking()
         if let folder = ProcessInfo.processInfo.environment["EARENDEL_ONBOARDING_RENDER"] { render(to: URL(fileURLWithPath: folder)) }
         print(failures == 0 ? "PASS" : "FAIL \(failures)")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    static func go(_ view: OnboardingView, _ step: OnboardingStep) {
+        while view.flow.step != step && !view.flow.atSummary { view.continuePressed(nil) }
+    }
+
+    static let listing: [[String: Any]] = [("github", "GitHub"), ("linear", "Linear"), ("atlassian", "Jira e Confluence"),
+                                           ("sentry", "Sentry"), ("notion", "Notion")].map { id, title in
+        ["id": id, "title": title, "description": "\(title) per Arc", "state": id == "github" ? "connected" : "needs_auth"]
     }
 
     static func firstAndSecondLaunch() {
@@ -132,6 +143,10 @@ enum OnboardingCheck {
         view.themeChoice.selectedSegment = 1
         view.themeChanged(nil)
         view.continuePressed(nil)
+        view.continuePressed(nil)
+        view.layoutPicker.pick(view.layoutPicker.tiles[2])
+        view.continuePressed(nil)
+        view.continuePressed(nil)
         view.languageChoice.selectedSegment = 1
         view.languageChanged(nil)
         view.skipPressed(nil)
@@ -148,7 +163,8 @@ enum OnboardingCheck {
         let host = FakeMemoryHost()
         let log = LookLog()
         let view = make(defaults, host: host, log: log, voice: true, greeting: nil)
-        var language: String?, voice: Bool?
+        var language: String?, voice: Bool?, layout: LayoutPreset?
+        view.onLayout = { layout = $0 }
         view.onLanguage = { language = $0 }
         view.onVoice = { voice = $0 }
         expect(!view.primary.isEnabled, "Continua waits for a name")
@@ -161,6 +177,11 @@ enum OnboardingCheck {
         view.continuePressed(nil)
         view.dotPressed(view.dots[1]); view.continuePressed(nil)
         view.themeChoice.selectedSegment = 0; view.themeChanged(nil); view.continuePressed(nil)
+        expect(view.flow.step == .layout && view.layoutPicker.selected == .simple, "the layout follows the theme, from the saved one")
+        view.layoutPicker.pick(view.layoutPicker.tiles[1])
+        view.continuePressed(nil)
+        expect(view.flow.step == .apps, "then the apps")
+        view.continuePressed(nil)
         view.languageChoice.selectedSegment = 1; view.languageChanged(nil); view.continuePressed(nil)
         expect(view.flow.step == .about, "the fifth step is about the person")
         view.aboutField.stringValue = "Sviluppo app per il Mac.\nVoglio aiuto con i test."
@@ -178,6 +199,7 @@ enum OnboardingCheck {
         expect(defaults.string(forKey: OnboardingStore.aboutKey) == "Sviluppo app per il Mac. Voglio aiuto con i test.", "the about line")
         expect(defaults.string(forKey: OnboardingStore.projectsFolderKey) == "/Users/someone/Code", "the projects folder")
         expect(defaults.object(forKey: OnboardingStore.readAloudKey) as? Bool == false && !OnboardingStore.dictation(defaults) && voice == false, "voice off")
+        expect(layout == .develop && LayoutPreset.current(defaults) == .develop, "Salva applies the chosen layout to the window's own state")
         expect(log.saves.count == 1 && log.saves[0].0 == "sage" && log.saves[0].1 == .system, "accent and theme through Aspetto: \(log.saves)")
         expect(host.texts == ["Mi chiamo Giuseppe Albrizio. Chiamami Beppe.", "Rispondimi in inglese.",
                               "Di me e di Earendel: Sviluppo app per il Mac. Voglio aiuto con i test.",
@@ -195,7 +217,7 @@ enum OnboardingCheck {
         let host = FakeMemoryHost()
         let first = make(defaults, host: host, log: LookLog(), voice: false)
         first.nameField.stringValue = "Giuseppe"
-        first.continuePressed(nil); first.continuePressed(nil); first.continuePressed(nil); first.continuePressed(nil)
+        go(first, .about)
         first.aboutField.stringValue = "Faccio app."
         while !first.flow.atSummary { first.continuePressed(nil) }
         first.continuePressed(nil)
@@ -209,7 +231,7 @@ enum OnboardingCheck {
         expect(again.flow.answers.name == "Giuseppe" && again.flow.answers.about == "Faccio app.", "Rifai starts from the saved answers")
         expect(again.nameField.stringValue == "Giuseppe", "the name field shows it")
         again.nameField.stringValue = "Beppe"
-        again.continuePressed(nil); again.continuePressed(nil); again.continuePressed(nil); again.continuePressed(nil)
+        go(again, .about)
         again.aboutField.stringValue = ""
         while !again.flow.atSummary { again.continuePressed(nil) }
         again.continuePressed(nil)
@@ -227,7 +249,7 @@ enum OnboardingCheck {
         view.nameField.stringValue = "G"
         var seen: [OnboardingStep] = [view.flow.step]
         while !view.flow.atSummary { view.continuePressed(nil); seen.append(view.flow.step) }
-        expect(seen == [.name, .accent, .theme, .language, .about, .folder, .summary], "the steps without voice: \(seen)")
+        expect(seen == [.name, .accent, .theme, .layout, .apps, .language, .about, .folder, .summary], "the steps without voice: \(seen)")
         view.continuePressed(nil)
         expect(defaults.object(forKey: OnboardingStore.readAloudKey) == nil && OnboardingStore.dictation(defaults), "no voice step, voice settings untouched")
     }
@@ -241,7 +263,7 @@ enum OnboardingCheck {
         view.aboutField.stringValue = "Altro"
         view.continuePressed(nil)
         expect(view.flow.atSummary && view.flow.answers.about == "Altro", "Continua goes back to the summary")
-        expect(view.flow.progress == (7, 7), "seven questions with voice")
+        expect(view.flow.progress == (9, 9), "nine questions with voice")
     }
 
     /// PNGs of the steps in both appearances, for a person to look at.
@@ -250,6 +272,8 @@ enum OnboardingCheck {
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             let view = make(fresh("render-\(name)"), host: FakeMemoryHost(), log: LookLog(), voice: true)
             view.appearance = NSAppearance(named: appearance)
+            view.scanMac = { MacInventory(apps: ["Linear", "Notion"], tools: ["git"]) }
+            view.loadConnectors = { done in done(listing.compactMap(ConnectorRow.init)) }
             func shot(_ step: String) {
                 view.layoutSubtreeIfNeeded()
                 guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
@@ -262,14 +286,76 @@ enum OnboardingCheck {
             view.continuePressed(nil)
             view.dotPressed(view.dots[1])
             shot("2-accent")
-            view.continuePressed(nil); view.continuePressed(nil); view.continuePressed(nil)
+            view.continuePressed(nil)
+            view.continuePressed(nil)
+            shot("4-layout")
+            view.continuePressed(nil)
+            view.allowScanPressed(nil)
+            shot("5-apps")
+            go(view, .about)
             view.aboutField.stringValue = "Sviluppo app per il Mac e voglio aiuto con i test."
-            shot("5-about")
+            shot("7-about")
             while !view.flow.atSummary { view.continuePressed(nil) }
             shot("8-summary")
             view.continuePressed(nil)
             shot("9-done")
         }
+    }
+
+    static func layoutsApplyTheirZonesAndStay() {
+        let zones: [LayoutPreset: (ViewMode, Bool, Bool)] = [.simple: (.simple, true, false), .develop: (.advanced, true, true), .focus: (.simple, false, false)]
+        for preset in LayoutPreset.allCases {
+            let defaults = fresh("layout-\(preset.rawValue)")
+            preset.save(defaults)
+            let prefs = WorkspacePrefs(defaults: defaults)
+            let shown = (prefs.mode, !defaults.bool(forKey: "EarendelSessionsHidden"), prefs.rightColumnOpen)
+            expect(shown == zones[preset]!, "\(preset): mode, sessions, panel \(shown)")
+            // A restart: a new reader of the same saved state.
+            let again = UserDefaults(suiteName: "earendel.onboarding.check.layout-\(preset.rawValue)")!
+            expect(LayoutPreset.current(again) == preset, "\(preset) stays after a restart")
+        }
+        let custom = fresh("layout-custom")
+        LayoutPreset.develop.save(custom)
+        custom.set(true, forKey: "EarendelSessionsHidden")
+        expect(LayoutPreset.current(custom) == nil, "a layout changed by hand is none of the three")
+        expect(LayoutPreset.current(fresh("layout-default")) == .simple, "the window's defaults are Semplice")
+    }
+
+    static func appsAskBeforeLooking() {
+        let defaults = fresh("apps")
+        let view = make(defaults, host: FakeMemoryHost(), log: LookLog(), voice: false)
+        var scans = 0, opened: [String] = []
+        view.scanMac = { scans += 1; return MacInventory(apps: ["Linear", "Blender", "Notion Calendar", "Safari"], tools: ["git", "docker"]) }
+        view.loadConnectors = { done in done(listing.compactMap(ConnectorRow.init)) }
+        view.openConnector = { opened.append($0) }
+        view.nameField.stringValue = "G"
+        go(view, .apps)
+        expect(view.flow.step == .apps && view.flow.answers.scanAllowed == nil && !view.allowScan.isHidden, "the step asks first")
+        view.continuePressed(nil)
+        expect(view.flow.step == .language && scans == 0, "Continua without an answer: nothing is looked at")
+        view.backPressed(nil)
+        view.denyScanPressed(nil)
+        expect(scans == 0 && view.appsGrid.shownIDs.suggested.isEmpty, "No: nothing looked at, no suggestions")
+        expect(view.appsGrid.shownIDs.all == ["github", "linear", "atlassian", "sentry", "notion"], "the grid is the host's connectors: \(view.appsGrid.shownIDs.all)")
+        view.allowScanPressed(nil)
+        expect(scans == 1, "Sì: the Mac is looked at once")
+        expect(view.appsGrid.shownIDs.suggested == ["github", "linear", "notion"], "suggested from what was found: \(view.appsGrid.shownIDs.suggested)")
+        view.appsGrid.search.stringValue = "jira"
+        view.appsGrid.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
+        expect(view.appsGrid.shownIDs.all == ["atlassian"], "the search narrows the grid")
+        view.appsGrid.tiles.first?.press()
+        expect(opened == ["atlassian"], "a tile opens that connector's flow")
+        expect(view.flow.answers.connected == ["GitHub"], "the summary knows what is connected")
+        let found = ConnectorSuggestions.suggested([("blender", "Blender"), ("unity", "Unity"), ("github", "GitHub")],
+                                                   MacInventory(apps: ["Blender", "Unity Hub", "Docker"], tools: ["docker"]))
+        expect(found == ["blender", "unity"], "a new connector is suggested by its own name, docker by none: \(found)")
+        let none = make(fresh("apps-down"), host: FakeMemoryHost(), log: LookLog(), voice: false)
+        none.nameField.stringValue = "G"
+        go(none, .apps)
+        none.denyScanPressed(nil)
+        expect(none.appsGrid.tiles.isEmpty && none.appsGrid.shownIDs.all.isEmpty, "no host answer: no tiles invented")
+        none.continuePressed(nil)
+        expect(none.flow.step == .language, "Continua goes on anyway")
     }
 
     /// The app's look is Aspetto's: its accents, its keys, nothing saved before Salva.
