@@ -25,12 +25,12 @@ pub enum Risk {
 /// Builtins that start no program and change no file.
 const SHELL_WORDS: &[&str] = &[
     "cd", "export", "set", "unset", "read", "shift", "return", "exit", "local", "fi", "done", "esac", "}", "]]", ":", "wait", "type", "which",
-    "for", "in", "case", "function", "[", "[[",
+    "for", "in", "case", "[", "[[",
 ];
 /// Words before a command that are not its program: the command after them is what runs.
 const PREFIXES: &[&str] = &["if", "then", "else", "elif", "do", "while", "until", "!", "{", "time", "nice", "nohup", "env", "command", "builtin", "exec"];
 /// Builtins and programs that run other code given as text: never read further, always asked.
-const RUNS_TEXT: &[&str] = &["eval", "source", ".", "sh", "zsh", "bash", "alias", "trap"];
+const RUNS_TEXT: &[&str] = &["eval", "source", ".", "sh", "zsh", "bash", "alias", "trap", "function"];
 
 /// Code passed to python or node that removes files, as their standard libraries spell it.
 const CODE_DELETES: &[&str] = &[
@@ -71,12 +71,20 @@ fn combine(parts: Vec<Risk>) -> Risk {
 fn simple(words: &[String]) -> Risk {
     // Assignments, keywords and wrappers before the program: `if A=1 env time rm …`.
     let mut i = 0;
+    let mut wrapped = false;
     while i < words.len() && (is_assignment(&words[i]) || PREFIXES.contains(&words[i].as_str()) || PREFIXES.contains(&base(&words[i]))) {
+        wrapped |= !is_assignment(&words[i]);
         i += 1;
     }
     let Some(first) = words.get(i) else { return Risk::Safe };
-    // A program named by a variable or a substitution: what runs is not known here.
-    if first.contains('$') || first.contains('`') || first.contains('*') || first.contains('?') {
+    // Options of a wrapper (`nice -n 5`, `env -S …`, `exec -a x`): which program follows is not
+    // read here, so it is asked.
+    if wrapped && first.starts_with('-') {
+        return Risk::Risky("un comando che ne lancia un altro con opzioni".into());
+    }
+    // A program named by a variable, a substitution or a pattern: what runs is decided only then.
+    // Any character outside a plain program path is read the same way.
+    if !["[", "[["].contains(&first.as_str()) && !first.chars().all(|c| c.is_ascii_alphanumeric() || "._/+-".contains(c)) {
         return Risk::Risky("il programma da eseguire si decide solo al momento".into());
     }
     let program = base(first);
@@ -128,15 +136,18 @@ fn simple(words: &[String]) -> Risk {
             }
             if k < args.len() { simple(&args[k..]) } else { Risk::Safe }
         }
-        "awk" if args.iter().any(|a| a.contains("system(") || a.contains("| \"") || a.contains("|\"") || a.contains("print >") || a.contains("printf >")) => {
+        // awk is a language: a program that runs commands, reads from them or writes files is asked.
+        "awk" if args.iter().any(|a| a == "-f" || a.starts_with("-f") || ["system", "getline", "|", ">"].iter().any(|w| a.contains(w))) => {
             Risk::Risky("awk esegue comandi o scrive file".into())
         }
-        "python3" | "python" | "node" => {
-            let code = args.iter().position(|a| a == "-c" || a == "-e" || a == "--eval").and_then(|p| args.get(p + 1));
-            match code {
-                Some(code) if CODE_DELETES.iter().any(|w| code.contains(w)) => Risk::Risky("il codice cancella file".into()),
-                _ => Risk::Safe,
-            }
+        // sqlite3 changes the database, and its dot-commands run programs and write files: always
+        // asked, unless read-only with none of them.
+        "sqlite3" if !args.iter().any(|a| a == "-readonly") || args.iter().any(|a| a.contains(".shell") || a.contains(".system") || a.contains(".output") || a.contains(".once")) => {
+            Risk::Risky("modifica un database o esegue comandi".into())
+        }
+        // Any argument, not only the one after -c / -e: combined flags (-Bc, -pe) carry code too.
+        "python3" | "python" | "node" if args.iter().any(|a| CODE_DELETES.iter().any(|w| a.contains(w))) => {
+            Risk::Risky("il codice cancella file o lancia programmi".into())
         }
         _ => Risk::Safe,
     }
@@ -279,6 +290,7 @@ mod tests {
             "find . -name '*.py' -print", "sed -n '1,20p' file.txt", "tar -tzf pack.tgz", "unzip -l pack.zip", "gzip -c log > /dev/null",
             "echo hi >> log.txt", "python3 app.py 2>&1 | tail -5", "./build/app --help", "A=1 B=2 env python3 x.py", "cd src; ls",
             "tee -a log.txt < in", "grep -r 'rm -rf' docs", "echo 'rm file'", "sort a | uniq > /dev/null",
+            "awk '{print $1}' data.txt", "sqlite3 -readonly db.sqlite 'SELECT 1'", "[ -f x ] && cat x", "[[ -d out ]] || mkdir out",
         ] {
             assert_eq!(classify_shell(script), Risk::Safe, "{script}");
         }
@@ -303,6 +315,10 @@ mod tests {
             "eval 'rm -rf src'", "sh -c 'rm x'", ". ./clean.sh", "source clean.sh", "$CMD -rf src", "X=rm; $X src", "`echo rm` x",
             "awk 'BEGIN{system(\"rm x\")}'", "python3 -c 'import os; os.system(\"rm x\")'", "node -e \"require('child_process').execSync('rm x')\"",
             "find . -exec sh -c 'rm $0' {} \\;", "ls | xargs sh -c 'rm x'", "r? x",
+            "nice -n 5 rm x", "env -S 'rm -rf src'", "exec -a x rm y", "command -p rm x", "[r]m x", "{rm,ls} x", "~/bin/x",
+            "awk -f prog.awk", "awk '{ print | \"sh\" }'", "awk '{ \"date\" | getline d }'", "awk '{ print > \"out\" }'",
+            "sqlite3 db.sqlite 'DELETE FROM t'", "sqlite3 -readonly db '.shell rm x'", "function f { rm x; }",
+            "python3 -Bc 'import os; os.remove(\"a\")'", "node -pe \"require('fs').rmSync('x')\"",
         ] {
             assert!(risky(script), "{script}: {:?}", classify_shell(script));
         }
