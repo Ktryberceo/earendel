@@ -257,7 +257,7 @@ impl Generator for SubagentGenerator<'_> {
             kwargs.insert("num_predict".into(), json!(OUTPUT_TOKENS));
             kwargs.insert("num_ctx".into(), json!(num_ctx));
             kwargs.insert("model_sampling".into(), json!(true));
-            kwargs.insert("think_budget".into(), json!(THINK_BUDGET_BYTES));
+            kwargs.insert("think_budget".into(), json!(self.job.st().tl.cfg.subagent_think_bytes));
             match self.h.chat {
                 Some(chat) => chat.call(vec![model, messages, self.tools.clone()], kwargs, scope).await,
                 None => Err(JobError::raise("TypeError", "'NoneType' object is not callable")),
@@ -303,10 +303,14 @@ impl<'a> Subagent<'a> {
     }
 
     /// Turns, conversation bytes and wall clock: a builder writes a part, so it gets more.
-    fn budget(&self) -> (i64, usize, f64) {
+    pub(crate) fn budget(&self) -> (i64, usize, f64) {
         match self.part {
             Some(_) => (crate::developer_builder::BUILD_TURNS, crate::developer_builder::BUILD_CONTEXT_BYTES, crate::developer_builder::BUILD_WALL_S),
-            None => (MAX_TURNS, CONTEXT_BYTES, WALL_LIMIT_S),
+            // Impostazioni › Modelli › Aiutanti: steps and minutes the person chose (today's by default).
+            None => {
+                let cfg = &self.job.st().tl.cfg;
+                (cfg.subagent_turns, CONTEXT_BYTES, cfg.subagent_wall_s)
+            }
         }
     }
 
@@ -394,7 +398,9 @@ impl<'a> Subagent<'a> {
             }
             let forced = budget.is_some();
             // thinks and not forced
-            let think = if py::truthy(&thinks) { json!(!forced) } else { thinks.clone() };
+            // Aiutanti › Ragionamento «Spento» (no budget): the helper answers without thinking.
+            let off = job.st().tl.cfg.subagent_think_bytes == 0;
+            let think = if py::truthy(&thinks) { json!(!forced && !off) } else { thinks.clone() };
             let tools = if forced { json!([report().clone()]) } else { self.tools() };
             let generator = SubagentGenerator { job, h, tools, think };
             self.turns += 1;

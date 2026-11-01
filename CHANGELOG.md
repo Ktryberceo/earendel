@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Impostazioni for final26
+- Modelli di Arc: each local model as the engine has it (name, quantization, size, context, slots,
+  file); the separate Arc Heavy window is gone, Heavy downloads like the others.
+- Aiutanti: helpers in parallel (never above the memory), steps, minutes and thinking per helper.
+- Nel cloud: key, Collega, the provider's models with prices from a table verified on the official
+  pages (2026-11-01), a switch per model, budget 1 / 5 / 20 $ or another; no typed names or prices.
+- The chat's model selector: «Sul Mac» (Arc's models) and «Nel cloud» (provider, «esce dal Mac»).
+- One confirmation card for commands and connector writes, in the chat that asked, with a notification.
+- Prova notifica reads macOS's permission and says what blocks the notification.
+
 ### La presentazione
 - A first meeting with Arc after the installation, as a conversation over the chat: name and how Arc
   calls you, accent (Aspetto's dots, applied at once), theme, Arc's language, what you do and want from

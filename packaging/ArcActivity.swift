@@ -213,20 +213,12 @@ struct CommandRequest: Equatable {
     /// The longest command the card shows whole; a longer one can only be denied.
     static let shownLimit = 1500
 
-    var tooLong: Bool { command.count > Self.shownLimit }
+    /// Measured on the text as shown: codes for control characters make it longer than it came.
+    var tooLong: Bool { cardSafe(command).count > Self.shownLimit }
 
     /// The command as the card shows it: new lines as ⏎ and other control characters as their
     /// code, so a command can never draw text that looks like the card's own.
-    var shownCommand: String {
-        String(command.unicodeScalars.map { scalar -> String in
-            if scalar == "\n" { return " ⏎ " }
-            if scalar == "\t" { return "⇥" }
-            if CharacterSet.controlCharacters.contains(scalar) || (0x202A...0x202E).contains(scalar.value) || (0x2066...0x2069).contains(scalar.value) {
-                return String(format: "\\u{%04X}", scalar.value)
-            }
-            return String(scalar)
-        }.joined().prefix(Self.shownLimit))
-    }
+    var shownCommand: String { String(cardSafe(command).prefix(Self.shownLimit)) }
 
     /// The card: what Arc wants to run and why it asks.
     var card: (title: String, text: String) {
@@ -238,6 +230,22 @@ struct CommandRequest: Equatable {
         }
         return ("Arc vuole eseguire un comando", "\(shownCommand)\n\nPerché te lo chiedo: \(reason). Arc è fermo \(place) finché rispondi; tra \(minutes) min vale come Nega.")
     }
+}
+
+/// Text from the host as a card or a notification shows it: new lines as ⏎, tabs as ⇥, every other
+/// control character, line or paragraph separator and bidi override as its code, so nothing a
+/// command or a service sends can draw text that looks like the card's own.
+func cardSafe(_ text: String) -> String {
+    text.unicodeScalars.map { scalar -> String in
+        if scalar == "\n" { return " ⏎ " }
+        if scalar == "\t" { return "⇥" }
+        let v = scalar.value
+        if CharacterSet.controlCharacters.contains(scalar) || v == 0x2028 || v == 0x2029 || (0x202A...0x202E).contains(v) || (0x2066...0x2069).contains(v)
+            || v == 0x200E || v == 0x200F || v == 0x061C {
+            return String(format: "\\u{%04X}", v)
+        }
+        return String(scalar)
+    }.joined()
 }
 
 /// The person's answer to a card, as `POST /earendel/commands/<id>` takes it.
@@ -260,5 +268,107 @@ func commandAnswer(_ button: Int) -> CommandAnswer {
     case 1: return .allow
     case 2: return .allowAlways
     default: return .deny
+    }
+}
+
+// MARK: - Prova notifica
+
+/// What «Prova notifica» found: macOS's permission for Earendel, how alerts show, and whether the
+/// test reached the Notification Centre.
+enum TestNoticeResult: Equatable {
+    case shown
+    /// The person said no (now or before): only System Settings can change it.
+    case denied
+    /// Allowed, but macOS shows nothing on screen (alert style «Nessuno» or alerts off).
+    case silent
+    /// Allowed, added, but not in the Notification Centre a moment later (Focus, or macOS dropped it).
+    case notDelivered
+    case failed(String)
+
+    var text: String {
+        switch self {
+        case .shown: return "Inviata: la vedi in alto a destra e nel Centro Notifiche."
+        case .denied: return "macOS non permette le notifiche a Earendel. Accendile in Impostazioni di Sistema › Notifiche › Earendel."
+        case .silent: return "Permesse, ma con lo stile «Nessuno»: in Impostazioni di Sistema › Notifiche › Earendel scegli «Avvisi» o «Banner»."
+        case .notDelivered: return "macOS non l’ha mostrata: controlla Full immersion (Non disturbare) e Impostazioni di Sistema › Notifiche › Earendel."
+        case .failed(let why): return "Non inviata: \(why)"
+        }
+    }
+
+    var problem: Bool { self != .shown }
+}
+
+/// The verdict from macOS's settings: `status` and `alertStyle` are UNAuthorizationStatus and
+/// UNAlertStyle raw values (0 not determined, 1 denied, 2 authorized, 3 provisional; style 0 none).
+/// Nil while the test may still be sent.
+func testNoticeBlocker(status: Int, alertStyle: Int, alerts: Int) -> TestNoticeResult? {
+    if status == 1 { return .denied }
+    if status == 2 && (alertStyle == 0 || alerts == 1) { return .silent }
+    return nil
+}
+
+// MARK: - One confirmation card for commands and connectors (final26 points 33 and 40)
+
+/// Something Arc waits on the person for: a command (`GET /earendel/commands`) or a write to a
+/// connected service (`GET /earendel/connectors` → pending). One card for both, in the chat that
+/// asked when the host says which.
+struct Confirmation: Equatable {
+    enum Kind: String { case command, connector }
+    let kind: Kind
+    let id: String
+    let chatID: String?
+    let title: String
+    let text: String
+    let canAlways: Bool
+    /// Too long to show whole: it can only be denied.
+    let denyOnly: Bool
+
+    init(command: CommandRequest, chatID: String?) {
+        kind = .command
+        id = command.id
+        self.chatID = chatID.flatMap { validChatID($0) ? $0 : nil }
+        title = command.card.title
+        text = command.card.text
+        canAlways = command.canAlways && !command.tooLong
+        denyOnly = command.tooLong
+    }
+
+    /// A connector's pending write: `{id, tool, connector_title, arguments, chat_id?, seconds_left?}`.
+    init?(connector value: [String: Any]) {
+        guard let id = value["id"] as? String, !id.isEmpty, id.count <= 80, let rawTool = value["tool"] as? String else { return nil }
+        kind = .connector
+        self.id = id
+        chatID = (value["chat_id"] as? String).flatMap { validChatID($0) ? $0 : nil }
+        let service = String(cardSafe(value["connector_title"] as? String ?? value["connector"] as? String ?? "un servizio collegato").prefix(80))
+        let tool = String(cardSafe(rawTool).prefix(120))
+        let arguments = cardSafe(value["arguments"] as? String ?? "")
+        title = "Arc vuole modificare dati su \(service)"
+        let shown = arguments.count > CommandRequest.shownLimit ? String(arguments.prefix(CommandRequest.shownLimit)) + "…" : arguments
+        let minutes = (value["seconds_left"] as? Int).map { " Tra \(max(1, ($0 + 59) / 60)) min vale come Nega." } ?? ""
+        text = "Strumento «\(tool)»." + (shown.isEmpty ? "" : "\nDati: \(shown)") + "\n\nArc è fermo finché rispondi." + minutes
+        canAlways = false
+        denyOnly = arguments.count > CommandRequest.shownLimit
+    }
+
+    /// Where the answer goes, and its body.
+    func answer(_ answer: CommandAnswer) -> (path: String, body: [String: Any]) {
+        switch kind {
+        case .command: return ("/earendel/commands/\(id)", answer.body)
+        case .connector: return ("/earendel/connectors/pending/\(id)", ["allow": answer != .deny])
+        }
+    }
+
+    /// The card's buttons, Nega first (the default).
+    var buttons: [String] {
+        if denyOnly { return ["Nega"] }
+        return ["Nega", "Consenti"] + (canAlways ? ["Consenti sempre questo comando"] : [])
+    }
+
+    /// Commands from `/earendel/commands`, writes from `/earendel/connectors`.
+    static func list(commands: [String: Any]?, connectors: [String: Any]?) -> [Confirmation] {
+        let rows = (commands?["pending"] as? [[String: Any]]) ?? []
+        let fromCommands = rows.compactMap { row in CommandRequest(row).map { Confirmation(command: $0, chatID: row["chat_id"] as? String) } }
+        let fromConnectors = ((connectors?["pending"] as? [[String: Any]]) ?? []).compactMap { Confirmation(connector: $0) }
+        return fromCommands + fromConnectors
     }
 }

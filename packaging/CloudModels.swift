@@ -183,3 +183,50 @@ func cloudPricingURL(_ provider: String) -> URL? {
     default: return nil
     }
 }
+
+// MARK: - «Collega» (final26 point 25)
+
+/// One model a provider offers for the saved key (`POST /earendel/cloud/connect` → models): its
+/// readable name, a line about it and its price from Earendel's verified table. The person never
+/// types a name or a price.
+struct CloudOffer: Equatable {
+    let id: String
+    let label: String
+    let about: String
+    let input: Double
+    let output: Double
+    let priceKnown: Bool
+    let suggested: Bool
+    var chosen: Bool
+
+    init?(_ value: [String: Any]) {
+        guard let id = value["id"] as? String, cloudModelIDValid(id),
+              let input = (value["input_per_mtok"] as? NSNumber)?.doubleValue, let output = (value["output_per_mtok"] as? NSNumber)?.doubleValue else { return nil }
+        self.id = id
+        label = String((value["label"] as? String).flatMap { $0.isEmpty ? nil : $0 }?.prefix(80) ?? Substring(id))
+        about = String((value["about"] as? String ?? "").prefix(200))
+        self.input = input
+        self.output = output
+        priceKnown = value["price_known"] as? Bool ?? false
+        suggested = value["default"] as? Bool ?? false
+        chosen = value["chosen"] as? Bool ?? false
+    }
+
+    static func list(_ value: [String: Any]?) -> [CloudOffer]? {
+        (value?["models"] as? [[String: Any]]).map { $0.compactMap(CloudOffer.init) }
+    }
+
+    /// "$4 / $20 per milione di token · consigliato"
+    var priceLine: String {
+        let price = "\(dollarsText(input)) / \(dollarsText(output)) per milione di token (ingresso / uscita)"
+        return [about, price + (priceKnown ? "" : ", prezzo prudente"), suggested ? "Consigliato dal fornitore." : ""].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+}
+
+/// The models to save after a choice: only id and name; the engine prices them from its table.
+func cloudChoice(_ offers: [CloudOffer]) -> [[String: Any]] {
+    offers.filter(\.chosen).map { ["id": $0.id, "label": $0.label] }
+}
+
+/// The budget's quick choices, in dollars a day; anything else is «Altro».
+let cloudBudgetChoices: [Double] = [1, 5, 20]

@@ -207,23 +207,11 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private let root = NSView()
     private var navigationFailures = 0
     private var setupProcess: Process?
-    private var heavyProcess: Process?
-    private var heavyPanel: NSPanel?
-    private var heavyStatus: NSTextField?
-    private var heavyProgress: NSProgressIndicator?
-    private var heavyAction: NSButton?
     private var heavyToken = ""
+    /// The confirmation cards on screen now (showConfirmation).
+    private var confirmationsOnScreen: Set<String> = []
     /// The local account's token, once the chat has opened; empty before.
     var localToken: String { heavyToken }
-    private var heavyTimer: Timer?
-    private var heavyRefreshing = false
-    private var heavySnapshot: [String: Any] = [:]
-    private var heavyCancelling = false
-    private var heavyBusy = false
-    private var heavyComplete = false
-    private var heavySetupFailed = false
-    private var heavyReportURL: URL?
-    private var heavyReportButton: NSButton?
 
     private let prefs = WorkspacePrefs()
     private let client = WorkspaceClient()
@@ -328,7 +316,6 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         settings.onShortcutsChanged = { AppShortcuts.apply(to: NSApp.mainMenu) }
         settings.onVoiceChanged = { [weak self] in self?.webView?.evaluateJavaScript(VoiceSettings.chatScript()) }
         settings.onImportRepository = { [weak self] folder in self?.importProject(folder) }
-        settings.onDownloadHeavy = { [weak self] in self?.installHeavy(nil) }
         settings.onOpenProjects = { [weak self] in self?.openProjects(nil) }
         settings.onRedoOnboarding = { [weak self] in self?.startOnboarding() }
         settings.onLayout = { [weak self] _ in self?.applyLayoutPreset() }
@@ -340,7 +327,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     }
 
     @objc func openProjects(_ sender: Any?) {
-        guard setupProcess?.isRunning != true, heavyProcess?.isRunning != true else { return }
+        guard setupProcess?.isRunning != true else { return }
         Task {
             let session = await localSession()
             await MainActor.run {
@@ -349,30 +336,37 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         }
     }
 
-    /// Impostazioni › Sicurezza › Approvazione dei comandi: the card on the work window. Closing it
-    /// without a choice is Nega; the host's own wait ends it too.
-    func showCommandCard(_ command: CommandRequest, _ done: @escaping (CommandAnswer) -> Void) {
+    /// The one confirmation card (commands and connector writes, final26 points 33 and 40): the chat
+    /// that asked comes in front, then the card on the work window. Nega is the default (Invio); the
+    /// host's own wait ends an unanswered card as Nega.
+    func showConfirmation(_ card: Confirmation, _ done: @escaping (CommandAnswer) -> Void) {
+        // One card per request on screen, however many times it is asked for (Apri, the poll).
+        guard !confirmationsOnScreen.contains(card.id) else { return }
+        confirmationsOnScreen.insert(card.id)
+        let done: (CommandAnswer) -> Void = { [weak self] answer in
+            self?.confirmationsOnScreen.remove(card.id)
+            done(answer)
+        }
+        if let chat = card.chatID, chat != shownChat { openChat(chat) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = command.card.title
-        alert.informativeText = command.card.text
-        // Nega is the default (Invio): an answer given without reading never runs the command.
-        alert.addButton(withTitle: "Nega").keyEquivalent = "\r"
-        if !command.tooLong {
-            alert.addButton(withTitle: "Consenti").keyEquivalent = ""
-            if command.canAlways { alert.addButton(withTitle: "Consenti sempre questo comando") }
+        alert.messageText = card.title
+        alert.informativeText = card.text
+        for (index, title) in card.buttons.enumerated() {
+            alert.addButton(withTitle: title).keyEquivalent = index == 0 ? "\r" : ""
         }
         let answer: (NSApplication.ModalResponse) -> Void = { response in done(commandAnswer(response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue)) }
-        if window.isVisible && window.attachedSheet == nil {
+        if window.attachedSheet == nil {
             alert.beginSheetModal(for: window, completionHandler: answer)
         } else {
-            NSApp.activate(ignoringOtherApps: true)
             answer(alert.runModal())
         }
     }
 
     /// Impostazioni › Spazio di lavoro › Importa: a copy of that repository among Arc's projects.
     func importProject(_ folder: URL) {
-        guard setupProcess?.isRunning != true, heavyProcess?.isRunning != true else { return }
+        guard setupProcess?.isRunning != true else { return }
         Task {
             let session = await localSession()
             await MainActor.run {
@@ -387,7 +381,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     /// Impostazioni › Diagnostica; a sheet on `host`, the settings window.
     func verifyEarendel(over host: NSWindow) {
-        guard setupProcess?.isRunning != true, heavyProcess?.isRunning != true else {
+        guard setupProcess?.isRunning != true else {
             let alert = NSAlert()
             alert.messageText = "Attendi il termine della preparazione"
             alert.informativeText = "La verifica può partire quando la chat è pronta."
@@ -435,7 +429,6 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     func stopSetup() {
         if let process = setupProcess, process.isRunning { process.terminate() }
-        if let process = heavyProcess, process.isRunning { process.terminate() }
     }
 
     override init() {
@@ -445,9 +438,9 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         ChatWindow.current = self
         ArcWorkSettings.register()
         arcActivity.openChat = { [weak self] id in self?.openChat(id) }
-        arcActivity.openApprovals = { [weak self] in self?.settings.show(.connections, pane: 0) }
-        arcActivity.presentCommand = { [weak self] command, done in self?.showCommandCard(command, done) }
+        arcActivity.presentConfirmation = { [weak self] card, done in self?.showConfirmation(card, done) }
         UNUserNotificationCenter.current().delegate = arcActivity
+        ArcActivityWatcher.registerCategories()
         let look = AppearanceSettings(.standard)
         look.activate()
         NSApp.appearance = look.nsAppearance
@@ -501,18 +494,18 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     }
 
     private func runSetup() async -> Int32 {
-        await runPreparation(heavy: false)
+        await runPreparation()
     }
 
-    private func runPreparation(heavy: Bool) async -> Int32 {
+    private func runPreparation() async -> Int32 {
         guard let script = Bundle.main.url(forResource: "mac-setup", withExtension: "sh"),
               let resources = Bundle.main.resourceURL else { return 1 }
         let process = Process()
         // earendel-setup setup-runner (host/crates/setup/src/setup_runner.rs): no Python script runs
         // the setup; the bundled interpreter stays on PATH for the chat and Arc's programs.
         process.executableURL = resources.appendingPathComponent("earendel-setup")
-        process.arguments = ["setup-runner", script.path] + (heavy ? ["--install-heavy"] : [])
-        if heavy { heavyProcess = process } else { setupProcess = process }
+        process.arguments = ["setup-runner", script.path]
+        setupProcess = process
         var environment = ProcessInfo.processInfo.environment
         environment["EARENDEL_WINDOW"] = "1"
         environment["EARENDEL_APP_VERSION"] = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
@@ -530,7 +523,6 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
                     try process.run()
-                    if heavy && self.heavyCancelling { process.terminate() }
                     // Pipe reads can split both a JSON line and a UTF-8 character.
                     // Decode complete lines only, including the last unterminated one.
                     var pending = Data()
@@ -541,190 +533,26 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                         while let end = pending.firstIndex(of: 10) {
                             let line = String(decoding: pending[..<end], as: UTF8.self)
                             pending.removeSubrange(...end)
-                            DispatchQueue.main.async { self.preparationLine(line, heavy: heavy) }
+                            DispatchQueue.main.async { self.preparationLine(line) }
                         }
                     }
                     if !pending.isEmpty {
                         let line = String(decoding: pending, as: UTF8.self)
-                        DispatchQueue.main.async { self.preparationLine(line, heavy: heavy) }
+                        DispatchQueue.main.async { self.preparationLine(line) }
                     }
                     process.waitUntilExit()
                     continuation.resume(returning: process.terminationStatus)
                 } catch {
-                    DispatchQueue.main.async { self.preparationLine("Non riesco ad avviare la preparazione.", heavy: heavy) }
+                    DispatchQueue.main.async { self.preparationLine("Non riesco ad avviare la preparazione.") }
                     continuation.resume(returning: 1)
                 }
             }
         }
     }
 
-    private func preparationLine(_ line: String, heavy: Bool) {
-        if !heavy { setupView.receive(line); return }
-        let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
-        guard parts.count == 2, let data = parts[1].data(using: .utf8),
-              let event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            if !heavy { setupView.appendDetail(line) }
-            return
-        }
-        switch parts[0] {
-        case "EARENDEL_SETUP", "EARENDEL_MODEL":
-            if heavy {
-                if let message = event["message"] as? String {
-                    heavyStatus?.stringValue = message + "\n\n" + (event["detail"] as? String ?? "")
-                }
-                heavyProgress?.isIndeterminate = event["percent"] as? Double == nil
-                if let percent = event["percent"] as? Double {
-                    heavyProgress?.stopAnimation(nil); heavyProgress?.doubleValue = percent
-                } else { heavyProgress?.startAnimation(nil) }
-            } else { setupView.apply(event) }
-        case "EARENDEL_HEARTBEAT":
-            if !heavy { setupView.heartbeat(elapsed: event["elapsed_s"] as? Int ?? 0, quiet: event["quiet_s"] as? Int ?? 0) }
-        case "EARENDEL_DETAIL":
-            if !heavy { setupView.appendDetail(event["text"] as? String ?? "") }
-        case "EARENDEL_DIAGNOSTIC":
-            if let path = event["path"] as? String {
-                let url = URL(fileURLWithPath: path)
-                if heavy { heavyReportURL = url; heavyReportButton?.isHidden = false } else {
-                    setupView.setReport(url, uncompressed: event["uncompressed"] as? Bool ?? false)
-                }
-            }
-        default: break
-        }
-    }
-
-    @objc func installHeavy(_ sender: Any?) {
-        guard webView != nil else {
-            let alert = NSAlert()
-            alert.messageText = "Completa prima la preparazione di Earendel."
-            alert.runModal()
-            return
-        }
-        if heavyPanel == nil {
-            // Frames count from the bottom: everything stays below the transparent title bar.
-            let panel = WindowChrome.panel(NSRect(x: 0, y: 0, width: 560, height: 310), style: [.titled, .closable])
-            panel.title = "Arc Heavy"
-            panel.isReleasedWhenClosed = false
-            let label = NSTextField(wrappingLabelWithString: "Verifico la disponibilità di Arc Heavy…")
-            label.font = .systemFont(ofSize: 16)
-            label.frame = NSRect(x: 24, y: 95, width: 512, height: 185)
-            let bar = NSProgressIndicator(frame: NSRect(x: 24, y: 70, width: 512, height: 12))
-            bar.style = .bar
-            bar.isIndeterminate = false
-            let button = NSButton(title: "Scarica", target: self, action: #selector(heavyActionPressed(_:)))
-            button.frame = NSRect(x: 24, y: 20, width: 180, height: 32)
-            panel.contentView?.addSubview(label)
-            panel.contentView?.addSubview(bar)
-            panel.contentView?.addSubview(button)
-            let report = NSButton(title: "Mostra rapporto", target: self, action: #selector(showHeavyReport(_:)))
-            report.frame = NSRect(x: 220, y: 20, width: 180, height: 32)
-            report.isHidden = true
-            panel.contentView?.addSubview(report)
-            heavyReportButton = report
-            heavyPanel = panel; heavyStatus = label; heavyProgress = bar; heavyAction = button
-            panel.center()
-        }
-        heavyPanel?.makeKeyAndOrderFront(nil)
-        refreshHeavy(details: true)
-        if heavyTimer == nil {
-            heavyTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
-                guard let self, self.heavyPanel?.isVisible == true else { return }
-                self.refreshHeavy(details: false)
-            }
-        }
-    }
-
-    private func refreshHeavy(details: Bool) {
-        guard !heavyRefreshing else { return }
-        heavyRefreshing = true
-        Task {
-            var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/models/heavy" + (details ? "?details=1" : ""))!)
-            request.timeoutInterval = 22
-            request.setValue("Bearer " + heavyToken, forHTTPHeaderField: "Authorization")
-            var snapshot: [String: Any] = [:]
-            if let (data, response) = try? await URLSession.shared.data(for: request),
-               (response as? HTTPURLResponse)?.statusCode == 200,
-               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] { snapshot = json }
-            await MainActor.run {
-                heavyRefreshing = false
-                // Metadata is fetched only on open/retry, never by the periodic inventory read.
-                if !details {
-                    for key in ["download_bytes", "required_free_bytes", "size_error"] {
-                        if let value = heavySnapshot[key] { snapshot[key] = value }
-                    }
-                }
-                heavySnapshot = snapshot
-                heavyComplete = snapshot["installed"] as? Bool == true
-                guard !heavyBusy else { return }
-                let state = snapshot["state"] as? String ?? "unknown"
-                let external = snapshot["busy"] as? Bool == true
-                // The embedded engine never downloads from Ollama's catalogue (heavy_model.rs status).
-                let embedded = snapshot["engine"] as? String == "embedded"
-                var message = "Arc Heavy · " + heavyStateText(state, embedded: embedded)
-                if let bytes = snapshot["installed_bytes"] as? Double {
-                    message += String(format: "\nDimensione installata: %.2f GB.", bytes / 1e9)
-                } else if let bytes = snapshot["download_bytes"] as? Double,
-                          let required = snapshot["required_free_bytes"] as? Double {
-                    message += String(format: "\nDownload: %.2f GB (catalogo Ollama).\nSpazio libero richiesto: %.2f GB, incluso margine Earendel di 5 GB. I file parziali vengono riutilizzati.", bytes / 1e9, required / 1e9)
-                } else if !heavyComplete && !embedded {
-                    message += "\n" + (snapshot["size_error"] as? String ?? "Dimensione da verificare prima del download.")
-                }
-                if let detail = snapshot["detail"] as? String, !detail.isEmpty { message += "\n" + detail }
-                if heavyComplete && heavySetupFailed {
-                    message += "\nI file sono installati, ma la configurazione della chat non è terminata. Premi Completa configurazione."
-                }
-                message += embedded
-                    ? "\nPrepararlo non carica Heavy in memoria. Light e Medium restano utilizzabili."
-                    : "\nIl download non carica Heavy in memoria. Light e Medium restano utilizzabili."
-                heavyStatus?.stringValue = message
-                heavyAction?.isEnabled = !external && state != "unknown"
-                heavyAction?.title = heavyComplete ? (heavySetupFailed ? "Completa configurazione" : "Apri chat Heavy") : (state == "absent" ? (embedded ? "Prepara" : "Scarica") : "Riprova / Riprendi")
-                heavyProgress?.isIndeterminate = external && snapshot["percent"] as? Double == nil
-                if let percent = snapshot["percent"] as? Double, external {
-                    heavyProgress?.doubleValue = percent
-                } else { heavyProgress?.doubleValue = 0 }
-                if external { heavyProgress?.startAnimation(nil) } else { heavyProgress?.stopAnimation(nil) }
-            }
-        }
-    }
-
-    @objc private func showHeavyReport(_ sender: Any?) {
-        if let url = heavyReportURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-    }
-
-    @objc private func heavyActionPressed(_ sender: Any?) {
-        if heavyBusy {
-            heavyCancelling = true
-            heavyAction?.isEnabled = false
-            heavyAction?.title = "Interruzione…"
-            if heavyProcess?.isRunning == true { heavyProcess?.terminate() }
-            return
-        }
-        if heavyComplete && !heavySetupFailed {
-            webView?.load(URLRequest(url: URL(string: "http://127.0.0.1:47321/?model=qwen3.6:35b-coding")!))
-            heavyPanel?.close()
-            return
-        }
-        heavyReportURL = nil; heavyReportButton?.isHidden = true
-        heavyBusy = true
-        heavyCancelling = false
-        heavyAction?.title = "Interrompi"
-        heavyProgress?.isIndeterminate = true
-        heavyProgress?.startAnimation(nil)
-        Task {
-            let code = await runPreparation(heavy: true)
-            await MainActor.run {
-                heavyBusy = false
-                heavySetupFailed = code != 0
-                heavyComplete = false // Exit status alone never establishes inventory.
-                heavyAction?.isEnabled = true
-                heavyProgress?.stopAnimation(nil)
-                heavyAction?.title = "Verifico…"
-                refreshHeavy(details: true)
-                if code != 0 {
-                    heavyStatus?.stringValue += "\n\nOperazione non completata. Premi Riprova: i file scaricati vengono conservati."
-                }
-            }
-        }
+    /// Setup's progress lines go to the setup screen.
+    private func preparationLine(_ line: String) {
+        setupView.receive(line)
     }
 
     private func add(_ line: String) {
@@ -879,7 +707,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         let url = navigationAction.request.url
         if webView === self.webView, url?.host == "127.0.0.1", url?.port == 47321,
            url?.path == "/earendel/open-heavy" {
-            installHeavy(nil)
+            // The chat's Heavy link: Impostazioni › Modelli di Arc (the engine downloads Heavy itself).
+            settings.show(.models, pane: 0)
             decisionHandler(.cancel, preferences)
             return
         }
@@ -1280,6 +1109,12 @@ final class ClientApprovals {
 /// from `GET /earendel/jobs`, which needs the local login. Decisions live in ArcActivity.swift.
 /// The awake hold is a process activity: macOS drops it if the app quits or crashes.
 final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
+    /// The notification of a confirmation, with its «Apri» button.
+    static let confirmationCategory = "earendel.confirmation"
+    static func registerCategories() {
+        let open = UNNotificationAction(identifier: "open", title: "Apri", options: [.foreground])
+        UNUserNotificationCenter.current().setNotificationCategories([UNNotificationCategory(identifier: confirmationCategory, actions: [open], intentIdentifiers: [])])
+    }
     private var state = ArcActivity()
     private var timer: Timer?
     private var polling = false
@@ -1322,7 +1157,8 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
 
     private func apply(_ running: Int?) {
         if seenJob == nil, running != nil { readJobs(announce: false) }
-        if state.busy || running ?? 0 > 0 { readApprovals(); readCommands() } else { pendingSeen = nil }
+        // Confirmations at every poll, not only while turns run (final26 point 33: the card never came).
+        if running != nil { readConfirmations() }
         switch state.observe(running: running) {
         case .started?:
             if ArcWorkSettings.awake { hold() }
@@ -1377,64 +1213,61 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    /// Arc's commands waiting for a yes (Impostazioni › Sicurezza): each shown once as a card on the
-    /// work window, with a notification when the kind is on.
-    private var commandsShown: Set<String> = []
+    /// What Arc waits on the person for (commands, connector writes): each shown once as a card in
+    /// its chat, with the notification «Approvazione richiesta» (Apri brings the card back).
+    private var confirmationsShown: Set<String> = []
+    private var confirmationsPending: [String: Confirmation] = [:]
+    private var confirmationsReading = false
     /// Shows the card and calls back with the answer; the work window sets it.
-    var presentCommand: ((CommandRequest, @escaping (CommandAnswer) -> Void) -> Void)?
-    private func readCommands() {
-        guard !token.isEmpty, let present = presentCommand else { return }
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/commands")!)
-        request.timeoutInterval = 6
-        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
-            let value = (response as? HTTPURLResponse)?.statusCode == 200 ? data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } : nil
-            DispatchQueue.main.async {
-                guard let self, let list = CommandRequest.list(value) else { return }
-                for command in list where !self.commandsShown.contains(command.id) {
-                    self.commandsShown.insert(command.id)
-                    if ArcNotice.approval.allowed(.standard) {
-                        self.post((command.card.title, command.command), id: "arc-command-\(command.id)", chat: nil)
-                    }
-                    present(command) { [weak self] answer in self?.answerCommand(command.id, answer) }
+    var presentConfirmation: ((Confirmation, @escaping (CommandAnswer) -> Void) -> Void)?
+    private func readConfirmations() {
+        guard !token.isEmpty, presentConfirmation != nil, !confirmationsReading else { return }
+        confirmationsReading = true
+        let group = DispatchGroup()
+        var commands: [String: Any]?
+        var connectors: [String: Any]?
+        for (path, store) in [("/earendel/commands", 0), ("/earendel/connectors", 1)] {
+            group.enter()
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:47321" + path)!)
+            request.timeoutInterval = 6
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            URLSession.shared.dataTask(with: request) { data, response, _ in
+                let value = (response as? HTTPURLResponse)?.statusCode == 200 ? data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } : nil
+                DispatchQueue.main.async {
+                    if store == 0 { commands = value } else { connectors = value }
+                    group.leave()
                 }
+            }.resume()
+        }
+        group.notify(queue: .main) { [weak self] in
+            guard let self else { return }
+            self.confirmationsReading = false
+            let cards = Confirmation.list(commands: commands, connectors: connectors)
+            self.confirmationsPending = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            for card in cards where !self.confirmationsShown.contains(card.id) {
+                self.confirmationsShown.insert(card.id)
+                if ArcNotice.approval.allowed(.standard) {
+                    self.post((card.title, String(card.text.prefix(240))), id: "arc-confirm-\(card.id)", chat: card.chatID, confirmation: card.id)
+                }
+                self.present(card)
             }
-        }.resume()
+        }
     }
 
-    private func answerCommand(_ id: String, _ answer: CommandAnswer) {
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/commands/\(id)")!)
+    private func present(_ card: Confirmation) {
+        presentConfirmation?(card) { [weak self] answer in self?.answerConfirmation(card, answer) }
+    }
+
+    private func answerConfirmation(_ card: Confirmation, _ answer: CommandAnswer) {
+        let (path, body) = card.answer(answer)
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:47321" + path)!)
         request.httpMethod = "POST"
         request.timeoutInterval = 6
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: answer.body)
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
         URLSession.shared.dataTask(with: request).resume()
-    }
-
-    /// Connector writes waiting for a yes, read while Arc works; the first read tells nothing.
-    private var pendingSeen: Set<String>?
-    /// Opens Connettori, where the person answers; the work window sets it.
-    var openApprovals: (() -> Void)?
-    private func readApprovals() {
-        guard !token.isEmpty else { return }
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/connectors")!)
-        request.timeoutInterval = 6
-        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
-            let value = (response as? HTTPURLResponse)?.statusCode == 200 ? data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } : nil
-            let listing = value.flatMap(ConnectorsListing.init)
-            DispatchQueue.main.async {
-                guard let self, let listing else { return }
-                let ids = listing.pending.map(\.id)
-                let fresh = newApprovals(before: self.pendingSeen, now: ids)
-                self.pendingSeen = Set(ids)
-                guard ArcNotice.approval.allowed(.standard) else { return }
-                for pending in listing.pending where fresh.contains(pending.id) {
-                    self.post(("Arc aspetta un’approvazione", pending.text + " Apri Connettori per rispondere."), id: "arc-approval-\(pending.id)", chat: nil, approval: true)
-                }
-            }
-        }.resume()
+        confirmationsPending[card.id] = nil
     }
 
     /// A chat now waiting for the person (a question, an approval): one notification each time.
@@ -1449,20 +1282,50 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// «Prova notifica»: asks for permission if needed, then one notification; false if refused.
-    func postTest(_ done: @escaping (Bool) -> Void) {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
-            if granted { self.post(testNotice, id: "arc-test-\(UUID().uuidString)", chat: nil) }
-            DispatchQueue.main.async { done(granted) }
+    /// «Prova notifica»: asks macOS for the permission when it was never asked, reads how alerts
+    /// show, sends one and checks it reached the Notification Centre (final26: «Inviata» with
+    /// nothing on screen).
+    func postTest(_ done: @escaping (TestNoticeResult) -> Void) {
+        let center = UNUserNotificationCenter.current()
+        let finish = { (result: TestNoticeResult) in DispatchQueue.main.async { done(result) } }
+        center.requestAuthorization(options: [.alert, .sound]) { _, error in
+            center.getNotificationSettings { settings in
+                if let blocker = testNoticeBlocker(status: settings.authorizationStatus.rawValue, alertStyle: settings.alertStyle.rawValue,
+                                                   alerts: settings.alertSetting.rawValue) {
+                    return finish(blocker)
+                }
+                if settings.authorizationStatus == .notDetermined {
+                    return finish(.failed(error?.localizedDescription ?? "macOS non ha ancora risposto alla richiesta di permesso."))
+                }
+                let id = "arc-test-\(UUID().uuidString)"
+                let content = UNMutableNotificationContent()
+                content.title = testNotice.title
+                content.body = testNotice.body
+                content.sound = .default
+                center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { error in
+                    if let error { return finish(.failed(error.localizedDescription)) }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        center.getDeliveredNotifications { delivered in
+                            finish(delivered.contains { $0.request.identifier == id } ? .shown : .notDelivered)
+                        }
+                    }
+                }
+            }
         }
     }
 
-    private func post(_ notice: (title: String, body: String), id: String, chat: String?, approval: Bool = false) {
+    private func post(_ notice: (title: String, body: String), id: String, chat: String?, confirmation: String? = nil) {
         let content = UNMutableNotificationContent()
         content.title = notice.title
         content.body = notice.body
         content.sound = .default
-        if let chat { content.userInfo = ["chat_id": chat] }
-        if approval { content.userInfo = ["approval": true] }
+        var info: [String: Any] = [:]
+        if let chat { info["chat_id"] = chat }
+        if let confirmation {
+            info["confirmation"] = confirmation
+            content.categoryIdentifier = Self.confirmationCategory
+        }
+        content.userInfo = info
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 
@@ -1487,11 +1350,12 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let chat = response.notification.request.content.userInfo["chat_id"] as? String ?? ""
-        let approval = response.notification.request.content.userInfo["approval"] as? Bool == true
+        let confirmation = response.notification.request.content.userInfo["confirmation"] as? String
         DispatchQueue.main.async {
             NSApp.activate(ignoringOtherApps: true)
-            if approval { self.openApprovals?() }
             if validChatID(chat) { self.openChat?(chat) }
+            // «Apri» on a confirmation: its card again, if it still waits and none is on screen.
+            if let id = confirmation, let card = self.confirmationsPending[id] { self.present(card) }
             completionHandler()
         }
     }

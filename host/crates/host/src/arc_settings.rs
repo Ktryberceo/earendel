@@ -21,13 +21,19 @@ pub const PERSONALITIES: [(&str, &str); 4] = [
 ];
 
 /// (key, lowest, highest, today's value).
-pub const LIMITS: [(&str, i64, i64, i64); 5] = [
+pub const LIMITS: [(&str, i64, i64, i64); 7] = [
     ("max_turns", 20, 200, earendel_job::developer_tools::MAX_TURNS),
     ("generation_retries", 0, 3, earendel_job::developer_tools::GENERATION_RETRIES as i64),
     ("read_limit_kb", 8, 128, (earendel_job::developer_tools::READ_LIMIT_BYTES / 1024) as i64),
     ("output_excerpt_bytes", 1024, 16384, earendel_job::developer_tools::OUTPUT_EXCERPT_BYTES as i64),
     ("max_helpers", 1, 4, 4),
+    // Impostazioni › Modelli › Aiutanti: a helper's steps and minutes.
+    ("helper_turns", 4, 40, earendel_job::developer_subagent::MAX_TURNS),
+    ("helper_minutes", 5, 60, (earendel_job::developer_subagent::WALL_LIMIT_S / 60.0) as i64),
 ];
+
+/// A helper's thinking: "off" (none), "normal" (today's budget) or "deep" (four times it).
+pub const HELPER_EFFORTS: [(&str, i64); 3] = [("off", 0), ("normal", earendel_job::developer_subagent::THINK_BUDGET_BYTES), ("deep", 4 * earendel_job::developer_subagent::THINK_BUDGET_BYTES)];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArcSettings {
@@ -46,6 +52,10 @@ pub struct ArcSettings {
     pub read_limit_bytes: usize,
     pub output_excerpt_bytes: usize,
     pub max_helpers: usize,
+    pub helper_turns: i64,
+    pub helper_wall_s: f64,
+    /// Thinking bytes of a helper's turn (HELPER_EFFORTS); 0 is no thinking.
+    pub helper_think_bytes: i64,
 }
 
 impl Default for ArcSettings {
@@ -77,6 +87,10 @@ impl ArcSettings {
             read_limit_bytes: number("read_limit_kb") as usize * 1024,
             output_excerpt_bytes: number("output_excerpt_bytes") as usize,
             max_helpers: number("max_helpers") as usize,
+            helper_turns: number("helper_turns"),
+            helper_wall_s: number("helper_minutes") as f64 * 60.0,
+            helper_think_bytes: v.get("helper_effort").and_then(Value::as_str).and_then(|e| HELPER_EFFORTS.iter().find(|(id, _)| *id == e))
+                .map(|(_, bytes)| *bytes).unwrap_or(HELPER_EFFORTS[1].1),
         }
     }
 
@@ -121,6 +135,10 @@ mod tests {
         assert_eq!(today, ArcSettings::default());
         assert_eq!((today.max_turns, today.generation_retries, today.read_limit_bytes, today.output_excerpt_bytes), (80, 1, 32 * 1024, 3072));
         assert_eq!((today.max_helpers, today.approval_minutes, today.redact_secrets), (4, 30, false));
+        assert_eq!((today.helper_turns, today.helper_wall_s, today.helper_think_bytes), (10, 900.0, 8 * 1024));
+        let helpers = ArcSettings::from_value(&json!({"helper_turns": 99, "helper_minutes": 2, "helper_effort": "off"}));
+        assert_eq!((helpers.helper_turns, helpers.helper_wall_s, helpers.helper_think_bytes), (40, 300.0, 0));
+        assert_eq!(ArcSettings::from_value(&json!({"helper_effort": "deep"})).helper_think_bytes, 32 * 1024);
         assert!(today.personality_line().is_none() && today.time_zone.is_empty());
         let odd = ArcSettings::from_value(&json!({"personality": "un prompt lungo", "time_zone": "../../etc/passwd", "max_turns": 100000,
                                                   "generation_retries": -3, "read_limit_kb": "molto", "max_helpers": 0, "approval_minutes": 9999}));

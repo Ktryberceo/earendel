@@ -26,7 +26,14 @@ struct ArcHostSettings: Equatable {
         Limit(key: "read_limit_kb", title: "Lettura massima di un file (KB)", range: 8...128, standard: 32, step: 8),
         Limit(key: "output_excerpt_bytes", title: "Uscita di un comando mostrata ad Arc (byte)", range: 1024...16384, standard: 3072, step: 1024),
         Limit(key: "max_helpers", title: "Aiutanti in parallelo", range: 1...4, standard: 4, step: 1),
+        Limit(key: "helper_turns", title: "Passi massimi di un aiutante", range: 4...40, standard: 10, step: 2),
+        Limit(key: "helper_minutes", title: "Tempo massimo di un aiutante (minuti)", range: 5...60, standard: 15, step: 5),
     ]
+    /// The keys of Modelli › Aiutanti; the others are Avanzate › Limiti di Arc.
+    static let helperKeys: Set<String> = ["max_helpers", "helper_turns", "helper_minutes"]
+    /// A helper's thinking (arc_settings.rs HELPER_EFFORTS).
+    static let helperEfforts: [(id: String, title: String)] = [("normal", "Normale (come oggi)"), ("off", "Spento: risponde subito"), ("deep", "Profondo: pensa di più")]
+    var helperEffort = "normal"
 
     var personality = ""
     /// An IANA zone ("Europe/Rome"); "" is the Mac's.
@@ -67,6 +74,7 @@ struct ArcHostSettings: Equatable {
         if let text = value["personality"] as? String, Self.personalities.contains(where: { $0.id == text }) { personality = text }
         if let zone = value["time_zone"] as? String, zone.count <= 64, Self.validZone(zone) { timeZone = zone }
         if let on = value["redact_secrets"] as? NSNumber, CFGetTypeID(on) == CFBooleanGetTypeID() { redactSecrets = on.boolValue }
+        if let effort = value["helper_effort"] as? String, Self.helperEfforts.contains(where: { $0.id == effort }) { helperEffort = effort }
         if let mode = value["approval_mode"] as? String, Self.approvalModes.contains(where: { $0.id == mode }) { approvalMode = mode }
         if let list = value["allow_commands"] as? [String] { allowCommands = Array(list.filter { !$0.isEmpty && $0.count <= 300 }.prefix(100)) }
         if let n = value["approval_minutes"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() {
@@ -88,6 +96,7 @@ struct ArcHostSettings: Equatable {
         let minutes = min(max(approvalMinutes, Self.approvalRange.lowerBound), Self.approvalRange.upperBound)
         if minutes != 30 { value["approval_minutes"] = minutes }
         if approvalMode != "never" { value["approval_mode"] = approvalMode }
+        if helperEffort != "normal" { value["helper_effort"] = helperEffort }
         for limit in Self.limits where number(limit.key) != limit.standard { value[limit.key] = number(limit.key) }
         return value
     }
@@ -96,7 +105,7 @@ struct ArcHostSettings: Equatable {
     func save(to url: URL = ArcHostSettings.defaultURL) -> Bool {
         var value: [String: Any] = [:]
         if let data = try? Data(contentsOf: url), let old = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { value = old }
-        for key in ["personality", "time_zone", "redact_secrets", "approval_minutes", "approval_mode", "allow_commands"] + Self.limits.map(\.key) { value.removeValue(forKey: key) }
+        for key in ["personality", "time_zone", "redact_secrets", "approval_minutes", "approval_mode", "allow_commands", "helper_effort"] + Self.limits.map(\.key) { value.removeValue(forKey: key) }
         value.merge(json) { _, new in new }
         if !allowCommands.isEmpty { value["allow_commands"] = allowCommands }
         do {

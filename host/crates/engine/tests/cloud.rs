@@ -670,3 +670,57 @@ fn price_tiers_by_prompt_length_for_defaults_saved_lists_and_models_added_by_han
     let _ = std::fs::remove_dir_all(&dir);
     let _ = ModelPrice::new("x", "x", None, None);
 }
+
+/// final26 point 25, «Collega»: the engine asks the provider's own models list with the saved key,
+/// keeps the chat models, prices them from the verified table (an unknown one at the provider's
+/// highest price, said so) and saves nothing; admin only.
+#[test]
+fn connect_lists_the_keys_models_with_the_tables_prices() {
+    let (provider, log) = fake(|seen| {
+        assert_eq!(seen.path, "/v1/models?limit=1000");
+        Reply::Status(200, json!({"data": [{"id": "claude-opus-5-5", "display_name": "Claude Opus 5.5"}, {"id": "claude-haiku-5-5"},
+                                           {"id": "claude-new-7", "display_name": "Claude New 7"}, {"id": "text-embedding-x"}]}), vec![])
+    });
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
+    let ask = json!({"provider": "anthropic"});
+    assert_eq!(request(w.port, "POST", "/earendel/cloud/connect", Some(ask.clone()), &[]).0, 403);
+    let (status, body) = request(w.port, "POST", "/earendel/cloud/connect", Some(ask), &[("X-Earendel-Admin", ADMIN)]);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    assert!(!contains(&body, FAKE_KEY), "a key is never echoed");
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    let ids: Vec<&str> = v["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["claude-opus-5-5", "claude-haiku-5-5", "claude-new-7"], "chat models, known first");
+    let opus = &v["models"][0];
+    assert_eq!((opus["input_per_mtok"].as_f64(), opus["output_per_mtok"].as_f64(), opus["default"].clone(), opus["price_known"].clone()),
+               (Some(4.0), Some(20.0), json!(true), json!(true)));
+    assert_eq!(v["models"][1]["long_from_tokens"], 100_001);
+    let new = &v["models"][2];
+    assert_eq!((new["label"].clone(), new["price_known"].clone(), new["input_per_mtok"].as_f64()), (json!("Claude New 7"), json!(false), Some(10.0)), "prudent price");
+    let seen = log.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].headers.get("x-api-key").map(String::as_str), Some(FAKE_KEY));
+    // Nothing chosen yet: cloud.json is as it was.
+    assert!(!w.cloud.status()["providers"]["anthropic"]["models"].as_array().unwrap().iter().any(|m| m["id"] == "claude-new-7"));
+}
+
+#[test]
+fn connect_without_a_key_says_what_to_do() {
+    let w = world(Some(anthropic_on("http://127.0.0.1:9", 2.0)), &[]);
+    let (status, body) = request(w.port, "POST", "/earendel/cloud/connect", Some(json!({"provider": "anthropic"})), &[("X-Earendel-Admin", ADMIN)]);
+    assert_eq!(status, 400);
+    assert!(String::from_utf8_lossy(&body).contains("manca la chiave"), "{}", String::from_utf8_lossy(&body));
+}
+
+/// The prices saved are the table's, whatever the request says.
+#[test]
+fn saved_models_take_the_tables_prices() {
+    let w = world(Some(anthropic_on("http://127.0.0.1:9", 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
+    let cfg = json!({"anthropic": {"models": [{"id": "claude-sonnet-5-5", "label": "x", "input_per_mtok": 0.0001, "output_per_mtok": 0.0001},
+                                              {"id": "claude-new-7", "label": "Claude New 7", "input_per_mtok": 0.01, "output_per_mtok": 0.01}]}});
+    let (status, body) = request(w.port, "POST", "/earendel/cloud/config", Some(cfg), &[("X-Earendel-Admin", ADMIN)]);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let models = w.cloud.status()["providers"]["anthropic"]["models"].clone();
+    let price = |id: &str| models.as_array().unwrap().iter().find(|m| m["id"] == id).map(|m| (m["input_per_mtok"].as_f64(), m["output_per_mtok"].as_f64())).unwrap();
+    assert_eq!(price("claude-sonnet-5-5"), (Some(2.0), Some(10.0)));
+    assert_eq!(price("claude-new-7"), (Some(10.0), Some(50.0)));
+}

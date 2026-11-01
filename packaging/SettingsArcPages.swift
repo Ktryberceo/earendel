@@ -78,7 +78,11 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
 
     /// Hooks the work window sets; without one the control does nothing.
     var onNoticesChanged: (() -> Void)?
-    var onTestNotification: ((@escaping (Bool) -> Void) -> Void)?
+    var onTestNotification: ((@escaping (TestNoticeResult) -> Void) -> Void)?
+    /// Opens System Settings › Notifications on Earendel; the check replaces it.
+    var openNotificationSettings: () -> Void = {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=com.formray.earendel") { NSWorkspace.shared.open(url) }
+    }
     var onShortcutsChanged: (() -> Void)?
     var onVoiceChanged: (() -> Void)?
     var onImportRepository: ((URL) -> Void)?
@@ -263,20 +267,32 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         load()
     }
 
+    let helperEffort = SettingsControl.popup(ArcHostSettings.helperEfforts.map(\.title), nil, nil)
+
+    /// Modelli › Aiutanti: how many at once (never more than the memory allows), steps, minutes, thinking.
+    func helpersPage() -> NSView {
+        wire(helperEffort, #selector(hostChanged(_:)))
+        return SettingsPageView(title: "Aiutanti", summary: "Arc affida parti del lavoro ad aiutanti che leggono, cercano e scrivono per lui.", groups: [
+            SettingsGroup("Aiutanti", footnote: "Il motore li lancia insieme solo se la memoria libera basta; altrimenti uno alla volta. Valgono dal prossimo lavoro.", [
+                SettingsRow("maxHelpers", control: limitPopup("max_helpers")),
+                SettingsRow("limit.helper_turns", control: limitPopup("helper_turns")),
+                SettingsRow("limit.helper_minutes", control: limitPopup("helper_minutes")),
+                SettingsRow("helperEffort", control: helperEffort),
+            ]),
+        ])
+    }
+
     func reservePage() -> NSView {
         wire(fallbackModel, #selector(fallbackChanged(_:)))
         fallbackRow = SettingsRow("fallbackModel", control: fallbackModel)
-        let helpers = limitPopup("max_helpers")
-        return SettingsPageView(title: "Riserva e aiutanti", summary: "Chi risponde quando il modello scelto non può, e quanti aiutanti lavorano insieme.", groups: [
+        return SettingsPageView(title: "Riserva", summary: "Chi risponde quando un modello cloud non può.", groups: [
             SettingsGroup("Modello di riserva", footnote: "Sempre un modello sul Mac: con la riserva niente esce dal Mac.", [fallbackRow]),
-            SettingsGroup("Aiutanti", footnote: "Il motore li lancia insieme solo se la memoria libera basta; altrimenti uno alla volta.",
-                          [SettingsRow("maxHelpers", control: helpers)]),
         ])
     }
 
     /// Avanzate › Limiti di Arc: a group for the window's Avanzate page.
     func limitsGroup() -> SettingsGroup {
-        let rows = ArcHostSettings.limits.filter { $0.key != "max_helpers" }.map { SettingsRow("limit." + $0.key, control: limitPopup($0.key)) }
+        let rows = ArcHostSettings.limits.filter { !ArcHostSettings.helperKeys.contains($0.key) }.map { SettingsRow("limit." + $0.key, control: limitPopup($0.key)) }
         return SettingsGroup("Limiti di Arc", footnote: "Valgono dal prossimo lavoro. Più alti: lavori più lunghi e più memoria; i valori fuori dai limiti sicuri non si possono scegliere.", rows)
     }
 
@@ -323,6 +339,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         redactSecrets.state = host.redactSecrets ? .on : .off
         approvalTimeout.selectItem(at: Self.approvalChoices.firstIndex(of: host.approvalMinutes) ?? Self.approvalChoices.count - 1)
         approvalMode.selectItem(at: ArcHostSettings.approvalModes.firstIndex { $0.id == host.approvalMode } ?? 0)
+        helperEffort.selectItem(at: ArcHostSettings.helperEfforts.firstIndex { $0.id == host.helperEffort } ?? 0)
         showAllowed(host.allowCommands)
         for (key, popup) in limitPopups {
             popup.selectItem(at: max(0, popup.itemArray.firstIndex { $0.representedObject as? Int == host.number(key) } ?? 0))
@@ -351,6 +368,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         value.redactSecrets = redactSecrets.state == .on
         value.approvalMinutes = Self.approvalChoices[max(0, approvalTimeout.indexOfSelectedItem)]
         value.approvalMode = ArcHostSettings.approvalModes[max(0, approvalMode.indexOfSelectedItem)].id
+        value.helperEffort = ArcHostSettings.helperEfforts[max(0, helperEffort.indexOfSelectedItem)].id
         for (key, popup) in limitPopups { if let n = popup.selectedItem?.representedObject as? Int { value.numbers[key] = n } }
         return value
     }
@@ -368,9 +386,12 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
 
     @objc func testPressed(_ sender: Any?) {
         guard let onTestNotification else { return testRow.say("La prova parte quando la finestra di Earendel è aperta.", problem: true) }
-        onTestNotification { [weak self] granted in
-            self?.testRow.say(granted ? "Inviata. Se non la vedi, controlla Non disturbare." : "macOS non permette le notifiche a Earendel: accendile in Impostazioni di Sistema › Notifiche.",
-                              problem: !granted)
+        testRow.say("Controllo il permesso di macOS…")
+        onTestNotification { [weak self] result in
+            guard let self else { return }
+            self.testRow.say(result.text, problem: result.problem)
+            // Only System Settings can change a no or a silent style: it opens on Earendel.
+            if result == .denied || result == .silent { self.openNotificationSettings() }
         }
     }
 

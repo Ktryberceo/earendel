@@ -1582,6 +1582,9 @@ fn apply_limits(cfg: &mut earendel_job::developer_tools::ToolsConfig, arc: &crat
     cfg.generation_retries = arc.generation_retries;
     cfg.read_limit_bytes = arc.read_limit_bytes;
     cfg.output_excerpt_bytes = arc.output_excerpt_bytes;
+    cfg.subagent_turns = arc.helper_turns;
+    cfg.subagent_wall_s = arc.helper_wall_s;
+    cfg.subagent_think_bytes = arc.helper_think_bytes;
 }
 
 /// Settings of developer-settings.json that the native host applies to a new job: subagents for
@@ -1658,9 +1661,12 @@ mod delegate_tests {
         super::apply_limits(&mut cfg, &ArcSettings::default());
         let today = earendel_job::developer_tools::ToolsConfig::default();
         assert_eq!((cfg.generation_retries, cfg.read_limit_bytes, cfg.output_excerpt_bytes), (today.generation_retries, today.read_limit_bytes, today.output_excerpt_bytes));
-        let chosen = ArcSettings::from_value(&json!({"generation_retries": 3, "read_limit_kb": 64, "output_excerpt_bytes": 8192, "max_turns": 150, "max_helpers": 1}));
+        assert_eq!((cfg.subagent_turns, cfg.subagent_wall_s, cfg.subagent_think_bytes), (today.subagent_turns, today.subagent_wall_s, today.subagent_think_bytes));
+        let chosen = ArcSettings::from_value(&json!({"generation_retries": 3, "read_limit_kb": 64, "output_excerpt_bytes": 8192, "max_turns": 150, "max_helpers": 1,
+                                                     "helper_turns": 20, "helper_minutes": 30, "helper_effort": "off"}));
         super::apply_limits(&mut cfg, &chosen);
         assert_eq!((cfg.generation_retries, cfg.read_limit_bytes, cfg.output_excerpt_bytes), (3, 64 * 1024, 8192));
+        assert_eq!((cfg.subagent_turns, cfg.subagent_wall_s, cfg.subagent_think_bytes), (20, 1800.0, 0));
         assert_eq!((chosen.max_turns, chosen.max_helpers), (150, 1));
         // The tool loop counts its rounds from what init_tool_loop gets.
         let job = job(true);

@@ -39,7 +39,7 @@ enum SettingsCheck {
         // The menu keeps its entries, in the old order; each lands on the section that holds it.
         let landing = Dictionary(uniqueKeysWithValues: settingsMenuEntries.map { ($0.italian, $0) })
         let expected: [(String, SettingsSection, Int)] = [
-            ("Lingua", .general, 0), ("Copia di sicurezza", .memory, 1), ("Scarica Arc Heavy…", .models, 0),
+            ("Lingua", .general, 0), ("Copia di sicurezza", .memory, 1), ("Modelli di Arc…", .models, 0),
             ("Esporta diagnostica runtime (24 ore)…", .diagnostics, 1), ("Verifica Earendel…", .diagnostics, 0),
             ("Modelli cloud…", .models, 1), ("Progetti locali…", .projects, 0), ("App collegate…", .connections, 1),
             ("Sviluppo con un piano per giro…", .advanced, 0), ("Avvisa quando Arc finisce un lavoro…", .notifications, 0),
@@ -53,10 +53,11 @@ enum SettingsCheck {
 
         var fixtures: [String: (Int, [String: Any]?)] = [
             "/earendel/status": (200, ["downloads": ["downloads_on": true, "models": [
-                ["name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true],
+                ["name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true, "quant": "Q4_K_M", "ctx": 262_144,
+                 "slots": 1, "path": "/Users/x/Library/Application Support/Earendel/engine/models/qwen3.5-9b.gguf", "size_bytes": 5_680_000_000],
                 ["name": "qwen3.8:27b", "label": "Arc Medium", "role": "medium", "state": "downloaded", "usable": true],
+                ["name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "state": "paused", "usable": false, "quant": "Q4_K_M", "ctx": 262_144, "slots": 2],
             ]]]),
-            "/earendel/models/heavy": (200, ["state": "absent", "engine": "embedded", "installed": false]),
         ]
         var asked: [String] = []
         let settings = SettingsWindowController(prefs: prefs, defaults: defaults)
@@ -104,21 +105,19 @@ enum SettingsCheck {
         expect(settings.current == .diagnostics && SettingsSection.last(defaults) == .diagnostics, "row click; remembered")
         expect(SettingsWindowController(prefs: prefs, defaults: defaults).current == .diagnostics, "a new window opens on the last section")
 
-        // Modelli: the three local models with the host's states; Heavy from its own route.
+        // Modelli di Arc: the three local models as the engine describes them; Heavy like the others.
         asked = []
         settings.show(.models)
-        expect(asked == ["/earendel/status", "/earendel/models/heavy"], "asked: \(asked)")
+        expect(asked == ["/earendel/status"], "asked: \(asked)")
         expect(settings.localRows.map(\.title) == ["Arc Light", "Arc Medium", "Arc Heavy"], "rows: \(settings.localRows.map(\.title))")
-        expect(settings.localRows.map(\.status) == ["in memoria, pronto", "scaricato, pronto all’uso", "Non ancora su questo Mac"], "states: \(settings.localRows.map(\.status))")
-        expect(settings.downloadHeavy.title == "Scarica Arc Heavy…", "Heavy absent: the download button")
-        fixtures["/earendel/models/heavy"] = (200, ["state": "installed", "installed": true])
+        expect(settings.localRows[0].status == "in memoria, pronto" && settings.localRows[2].status.hasPrefix("in pausa"), "states: \(settings.localRows.map(\.status))")
+        expect(settings.localRows[0].facts.hasPrefix("qwen3.5:9b · Q4_K_M · 5") && settings.localRows[0].facts.hasSuffix("contesto 256K · 1 richiesta alla volta")
+               && settings.localRows[0].path?.hasSuffix("qwen3.5-9b.gguf") == true, "facts: \(settings.localRows[0].facts)")
+        expect(settings.localRows[2].facts == "qwen3.6:35b-coding · Q4_K_M · contesto 256K · 2 richieste insieme" && settings.localRows[2].canDownload, "Heavy stopped: download here")
+        expect(settings.row("model-light")?.detailLabel.stringValue.contains("~/Library/Application Support/Earendel/engine/models") == false, "the path is shown as written")
         fixtures["/earendel/status"] = (0, nil)
         settings.refreshModels()
-        expect(settings.localRows.map(\.status) == ["Stato non disponibile", "Stato non disponibile", "Installato"], "no downloads: \(settings.localRows.map(\.status))")
-        expect(settings.downloadHeavy.title == "Arc Heavy…", "installed: opens Heavy's panel")
-        fixtures["/earendel/models/heavy"] = (403, nil)
-        settings.refreshModels()
-        expect(settings.localRows[2].status == "Stato non disponibile", "Heavy not answering")
+        expect(settings.localRows.map(\.status) == ["Stato non disponibile", "Stato non disponibile", "Stato non disponibile"], "no downloads: \(settings.localRows.map(\.status))")
 
         // Generale: language and the two work settings, saved where the app reads them.
         var locale = ""
@@ -170,20 +169,19 @@ enum SettingsCheck {
 
         // The buttons reach the work window's hooks; the checks get this window for their sheets.
         var called: [String] = []
-        settings.onDownloadHeavy = { called.append("heavy") }
         settings.onOpenProjects = { called.append("projects") }
         settings.onBackup = { called.append("backup") }
         settings.onVerify = { called.append($0 === settings.window ? "verify" : "verify-elsewhere") }
         settings.onExportDiagnostics = { called.append($0 === settings.window ? "export" : "export-elsewhere") }
-        for button in [settings.downloadHeavy, settings.openProjects, settings.backup, settings.verify, settings.export] { button.performClick(nil) }
-        expect(settings.downloadHeavy.identifier?.rawValue == "role-primary" && settings.removeImage.identifier?.rawValue == "role-danger", "button roles")
-        expect(called == ["heavy", "projects", "backup", "verify", "export"], "hooks: \(called)")
+        for button in [settings.openProjects, settings.backup, settings.verify, settings.export] { button.performClick(nil) }
+        expect(settings.removeImage.identifier?.rawValue == "role-danger", "button roles")
+        expect(called == ["projects", "backup", "verify", "export"], "hooks: \(called)")
         settings.latestBackup = { "1 novembre 2026, 10:00" }
         settings.load()
         expect(settings.backupLine.stringValue == "Ultima copia: 1 novembre 2026, 10:00", "latest backup: \(settings.backupLine.stringValue)")
 
         // Italian on every control the window adds.
-        for title in [settings.downloadHeavy.title, settings.openProjects.title, settings.backup.title, settings.verify.title, settings.export.title]
+        for title in [settings.openProjects.title, settings.backup.title, settings.verify.title, settings.export.title]
                       + settingsIndex.flatMap { [$0.title, $0.detail] } + SettingsSection.allCases.flatMap { [$0.title, $0.summary] + $0.subsections } {
             expect(title.range(of: #"\b(the|download|open|settings|backup|verify|export|models|general)\b"#, options: [.regularExpression, .caseInsensitive]) == nil, "Italian: \(title)")
         }
@@ -239,10 +237,18 @@ enum SettingsCheck {
         settings.onTestNotification = nil
         arc.testNotice.performClick(nil)
         expect(arc.testRow.detailLabel.stringValue.contains("finestra di Earendel"), "no hook: \(arc.testRow.detailLabel.stringValue)")
-        settings.onTestNotification = { done in done(false) }
+        var opened = 0
+        arc.openNotificationSettings = { opened += 1 }
+        settings.onTestNotification = { done in done(.denied) }
         arc.testNotice.performClick(nil)
-        expect(arc.testRow.detailLabel.stringValue.contains("Impostazioni di Sistema"), "refused: \(arc.testRow.detailLabel.stringValue)")
-        settings.onTestNotification = { done in done(true) }
+        expect(arc.testRow.detailLabel.stringValue.contains("Impostazioni di Sistema") && opened == 1, "refused: \(arc.testRow.detailLabel.stringValue)")
+        settings.onTestNotification = { done in done(.silent) }
+        arc.testNotice.performClick(nil)
+        expect(arc.testRow.detailLabel.stringValue.contains("Nessuno") && opened == 2, "silent style")
+        settings.onTestNotification = { done in done(.notDelivered) }
+        arc.testNotice.performClick(nil)
+        expect(arc.testRow.detailLabel.stringValue.contains("non l’ha mostrata") && opened == 2, "not delivered")
+        settings.onTestNotification = { done in done(.shown) }
         arc.testNotice.performClick(nil)
         expect(arc.testRow.detailLabel.stringValue.hasPrefix("Inviata"), "sent")
 
@@ -333,7 +339,18 @@ enum SettingsCheck {
         expect(WorkspaceSettings.env(defaults) == ["LANGUAGE": "it"] && arc.terminalEnvRow.detailLabel.stringValue.contains("segreto"), "env saved, secret refused")
 
         // Modelli › Riserva: the engine's cloud configuration.
+        // Modelli › Aiutanti: steps, minutes and thinking in arc-settings.json, today's shown first.
         settings.show(.models, pane: 2)
+        expect(arc.limitPopups["helper_turns"]?.titleOfSelectedItem == "10 (predefinito)" && arc.limitPopups["helper_minutes"]?.titleOfSelectedItem == "15 (predefinito)"
+               && arc.helperEffort.indexOfSelectedItem == 0, "helpers as today")
+        let helperTurns = arc.limitPopups["helper_turns"]!
+        helperTurns.selectItem(at: helperTurns.itemArray.firstIndex { $0.representedObject as? Int == 20 }!)
+        arc.hostChanged(helperTurns)
+        arc.helperEffort.selectItem(at: 1)
+        arc.hostChanged(arc.helperEffort)
+        let helpersFile = try! JSONSerialization.jsonObject(with: Data(contentsOf: host)) as! [String: Any]
+        expect(helpersFile["helper_turns"] as? Int == 20 && helpersFile["helper_effort"] as? String == "off" && helpersFile["helper_minutes"] == nil, "helpers file: \(helpersFile)")
+        settings.show(.models, pane: 3)
         expect(arc.fallbackModel.indexOfSelectedItem == 1, "the engine's reserve shown")
         arc.fallbackModel.selectItem(at: 0)
         arc.fallbackChanged(nil)
@@ -354,6 +371,42 @@ enum SettingsCheck {
         let download = all(settings.pages[.models]![0]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-medium" }
         download?.performClick(nil)
         expect(sent.last?.0 == "POST" && sent.last?.1 == "/earendel/downloads/resume", "download resumed: \(sent.last?.1 ?? "")")
+
+        // Nel cloud (final26 point 25): key, then «Collega», the provider's models with the table's
+        // prices, a first choice of the suggested one, a switch per model, the budget at a click.
+        let cloud = settings.cloud
+        var cloudSent: [(String, [String: Any]?)] = []
+        var cloudState: [String: Any] = ["enabled": true, "daily_budget_usd": 2.0, "today": ["spent_usd": 0.0, "calls": 0],
+                                         "providers": ["anthropic": ["enabled": false, "has_key": true, "models": []], "openai": ["enabled": false, "has_key": false, "models": []],
+                                                       "xai": ["enabled": false, "has_key": false, "models": []]]]
+        cloud.request = { method, path, body, done in
+            cloudSent.append((path, body))
+            switch path {
+            case "/earendel/cloud/connect":
+                done(200, ["provider": "anthropic", "models": [
+                    ["id": "claude-opus-5-5", "label": "Claude Opus 5.5", "about": "Per la maggior parte dei lavori.", "input_per_mtok": 4, "output_per_mtok": 20, "price_known": true, "default": true],
+                    ["id": "claude-haiku-5-5", "label": "Claude Haiku 5.5", "about": "Il più rapido.", "input_per_mtok": 0.1, "output_per_mtok": 0.5, "price_known": true]]])
+            case "/earendel/cloud/config":
+                if let budget = body?["daily_budget_usd"] { cloudState["daily_budget_usd"] = budget }
+                done(200, cloudState)
+            default: done(200, cloudState)
+            }
+        }
+        settings.show(.models, pane: 1)
+        cloud.reload()
+        let anthropic = cloud.sections["anthropic"]!
+        expect(anthropic.connect.isEnabled && !cloud.sections["openai"]!.connect.isEnabled, "Collega needs the key")
+        anthropic.connect.performClick(nil)
+        expect(anthropic.offers.map(\.id) == ["claude-opus-5-5", "claude-haiku-5-5"] && anthropic.offerSwitches.map(\.state) == [.on, .off], "the suggested one first")
+        let firstSave = cloudSent.last { $0.0 == "/earendel/cloud/config" }?.1?["anthropic"] as? [String: Any]
+        expect((firstSave?["models"] as? [[String: Any]])?.map { $0["id"] as? String } == ["claude-opus-5-5"] && firstSave?["enabled"] as? Bool == true, "saved: \(firstSave ?? [:])")
+        anthropic.offerSwitches[1].state = .on
+        cloud.offerToggled(anthropic.offerSwitches[1])
+        let second = (cloudSent.last?.1?["anthropic"] as? [String: Any])?["models"] as? [[String: Any]]
+        expect(second?.count == 2 && second?.allSatisfy { $0["input_per_mtok"] == nil } == true, "no price typed or sent")
+        cloud.budget.selectItem(at: 1)
+        cloud.budgetChosen(nil)
+        expect(cloudSent.last?.1?["daily_budget_usd"] as? Double == 5, "budget at a click")
 
         // Voce: saved where Quick Entry and the chat read it.
         var voice = 0
