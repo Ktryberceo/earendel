@@ -80,6 +80,9 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private let refreshButton = NSButton(title: "Aggiorna", target: nil, action: nil)
     private let copyButton = NSButton(title: "Copia nome per la chat", target: nil, action: nil)
     private let recipeButton = NSButton(title: "Ricetta…", target: nil, action: nil)
+    private let undoButton = NSButton(title: "Annulla questo lavoro…", target: nil, action: nil)
+    /// Annulla questo lavoro: the files of Arc's last job, then their restore (UndoJob.swift).
+    private let undoFlow = UndoJobFlow()
     private let analyzeButton = NSButton(title: "Analizza staticamente…", target: nil, action: nil)
     private let previewButton = NSButton(title: "Avvia anteprima", target: nil, action: nil)
     private let stopButton = NSButton(title: "Stop anteprima", target: nil, action: nil)
@@ -140,7 +143,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         let introduction = NSTextField(wrappingLabelWithString: "Earendel lavora su copie locali: gli originali restano invariati. REA è sperimentale: le spiegazioni possono contenere errori o citazioni insufficienti; verifica le affermazioni sui sorgenti. Per analizzare una caratteristica JavaScript/Electron, prepara una richiesta statica e incollala in chat. L’anteprima è un’azione separata per frontend e API locale.")
         let projectRow = NSStackView(views: [projectsMenu, refreshButton, importButton])
         projectRow.orientation = .horizontal; projectRow.spacing = 10
-        let actionRow = NSStackView(views: [copyButton, recipeButton, previewButton, stopButton, activity])
+        let actionRow = NSStackView(views: [copyButton, recipeButton, undoButton, previewButton, stopButton, activity])
         actionRow.orientation = .horizontal; actionRow.spacing = 10
         let analysisHelp = NSTextField(wrappingLabelWithString: "Prepara una domanda sui sorgenti, senza avviare il progetto.")
         let analysisRow = NSStackView(views: [analyzeButton, analysisHelp])
@@ -169,13 +172,15 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             projectsMenu.widthAnchor.constraint(greaterThanOrEqualToConstant: 320)
         ])
         projectsMenu.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        for button in [importButton, refreshButton, copyButton, recipeButton, analyzeButton, previewButton, stopButton,
+        for button in [importButton, refreshButton, copyButton, recipeButton, undoButton, analyzeButton, previewButton, stopButton,
                        importDataButton, inspectDataButton, rollbackDataButton] { button.target = self }
         importButton.action = #selector(importProject)
         refreshButton.action = #selector(refreshProjects)
         copyButton.action = #selector(copyProjectName)
         recipeButton.action = #selector(showRecipe)
         recipeButton.setAccessibilityLabel("Mostra e modifica come Earendel costruisce e controlla il progetto")
+        undoButton.action = #selector(undoLastJob)
+        undoButton.setAccessibilityLabel("Mostra i file cambiati dall’ultimo lavoro di Arc e riportali come erano prima")
         analyzeButton.action = #selector(copyStaticAnalysisRequest)
         analyzeButton.setAccessibilityLabel("Prepara richiesta di analisi statica del progetto selezionato")
         previewButton.action = #selector(startPreview)
@@ -230,6 +235,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         projectsMenu.isEnabled = available && !previewActive
         copyButton.isEnabled = available && selectedProject != nil
         recipeButton.isEnabled = available && selectedProject != nil && !previewActive
+        undoButton.isEnabled = available && selectedProject != nil && !previewActive
         analyzeButton.isEnabled = available && selectedProject != nil && !previewActive
         previewButton.isEnabled = available && selectedProject != nil && !previewActive
         importDataButton.isEnabled = available && selectedProject != nil && !previewActive
@@ -400,6 +406,23 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             }
             self.presentRecipe(project: project, recipe: recipe, text: text)
         }
+    }
+
+    /// The project's last Arc job: its files and differences first, the restore only on confirmation.
+    @objc private func undoLastJob() {
+        guard !busy, !pickerOpen, !previewActive, !stopRequested, let project = selectedProject else { return }
+        pickerOpen = true
+        status.stringValue = "Lettura dell’ultimo lavoro di Arc…"
+        updateControls()
+        undoFlow.start(projectID: project.id, over: panel, send: { [weak self] suffix, body, completion in
+            guard let self else { return }
+            self.request(suffix, method: "POST", body: body, completion: completion)
+        }, report: { [weak self] text in
+            guard let self else { return }
+            self.pickerOpen = false
+            self.status.stringValue = text
+            self.updateControls()
+        })
     }
 
     private func presentRecipe(project: Project, recipe: [String: Any], text: String) {

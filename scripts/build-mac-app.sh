@@ -85,6 +85,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/SetupView.swift \
   packaging/VerificationWindow.swift \
   packaging/DeveloperWindow.swift \
+  packaging/UndoJob.swift \
   packaging/Workspace.swift \
   packaging/CloudModels.swift \
   packaging/CloudSettingsWindow.swift \

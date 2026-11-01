@@ -122,6 +122,8 @@ func dotStyle(for state: String) -> (color: NSColor, hollow: Bool, pulsing: Bool
 /// percentage, speed and time left, opens the full list, and offers Pausa/Riprendi.
 final class StatusBarView: NSView {
     var onDetails: (() -> Void)?
+    /// The chat's project was clicked: its menu (Annulla questo lavoro…), shown at that view.
+    var onProject: ((NSView) -> Void)?
     var onDownloads: (() -> Void)?
     /// true pauses, false resumes.
     var onPauseDownloads: ((Bool) -> Void)?
@@ -142,6 +144,8 @@ final class StatusBarView: NSView {
     private let line = NSTextField(labelWithString: "")
     private let folder = NSImageView()
     private let project = NSTextField(labelWithString: "")
+    /// Over the folder and the project's name, like the health button over the dot and the line.
+    private let projectButton = NSButton(title: "", target: nil, action: nil)
     private let right = NSTextField(labelWithString: "")
     private(set) var status: [String: Any]?
 
@@ -164,6 +168,12 @@ final class StatusBarView: NSView {
         health.isBordered = false
         health.translatesAutoresizingMaskIntoConstraints = false
         health.setAccessibilityLabel("Stato del motore")
+        projectButton.isBordered = false
+        projectButton.target = self
+        projectButton.action = #selector(projectMenu(_:))
+        projectButton.translatesAutoresizingMaskIntoConstraints = false
+        projectButton.toolTip = "Progetto della chat: annulla l’ultimo lavoro di Arc"
+        projectButton.setAccessibilityLabel("Progetto della chat: annulla l’ultimo lavoro di Arc")
         let separator = NSBox()
         separator.boxType = .separator
         separator.translatesAutoresizingMaskIntoConstraints = false
@@ -199,7 +209,7 @@ final class StatusBarView: NSView {
         trailing.setCustomSpacing(14, after: downloadsPause)
         trailing.detachesHiddenViews = true
         trailing.translatesAutoresizingMaskIntoConstraints = false
-        [separator, dot, line, health, folder, project, trailing].forEach(addSubview)
+        [separator, dot, line, health, folder, project, projectButton, trailing].forEach(addSubview)
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 24),
             separator.topAnchor.constraint(equalTo: topAnchor),
@@ -217,6 +227,10 @@ final class StatusBarView: NSView {
             folder.centerYAnchor.constraint(equalTo: centerYAnchor),
             project.leadingAnchor.constraint(equalTo: folder.trailingAnchor, constant: 4),
             project.centerYAnchor.constraint(equalTo: centerYAnchor),
+            projectButton.leadingAnchor.constraint(equalTo: folder.leadingAnchor, constant: -4),
+            projectButton.trailingAnchor.constraint(equalTo: project.trailingAnchor, constant: 4),
+            projectButton.topAnchor.constraint(equalTo: topAnchor),
+            projectButton.bottomAnchor.constraint(equalTo: bottomAnchor),
             trailing.leadingAnchor.constraint(greaterThanOrEqualTo: project.trailingAnchor, constant: 16),
             trailing.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             trailing.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -321,6 +335,11 @@ final class StatusBarView: NSView {
         project.stringValue = name ?? ""
         folder.isHidden = name == nil
         project.isHidden = name == nil
+        projectButton.isHidden = name == nil
+    }
+
+    @objc private func projectMenu(_ sender: NSButton) {
+        onProject?(sender)
     }
 
     @objc private func details(_ sender: Any?) {

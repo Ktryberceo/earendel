@@ -279,6 +279,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     private let verificationWindow = VerificationWindow()
     private let developerWindow = DeveloperWindow()
+    /// Annulla questo lavoro, from the chat's project (UndoJob.swift).
+    private let undoFlow = UndoJobFlow()
     private let agentsPanel = AgentsPanel()
     let arcActivity = ArcActivityWatcher()
     let clientApprovals = ClientApprovals()
@@ -1382,6 +1384,7 @@ extension ChatWindow: NSMenuItemValidation {
             self?.client.request("POST", "/api/v1/chats/\(chat)/pin") { _, _ in self?.refreshSessions() }
         }
         statusBar.onDetails = { [weak self] in self?.showStatusDetails() }
+        statusBar.onProject = { [weak self] view in self?.showProjectMenu(view) }
         statusBar.onDownloads = { [weak self] in self?.showDownloads() }
         statusBar.onPauseDownloads = { [weak self] pause in self?.pauseDownloads(pause) }
         statusBar.onChooseCloud = { [weak self] name in self?.chooseCloud(name) }
@@ -1418,6 +1421,31 @@ extension ChatWindow: NSMenuItemValidation {
 
     private func projectOfShownChat() -> String? {
         sidebar.rows.first(where: { $0.chatID == shownChat })?.project
+    }
+
+    /// The chat's project, clicked in the status bar: undo Arc's last job there, or open Progetti.
+    private func showProjectMenu(_ view: NSView) {
+        guard let project = projectOfShownChat() else { return }
+        let menu = NSMenu()
+        let undo = NSMenuItem(title: "Annulla questo lavoro…", action: #selector(undoShownJob(_:)), keyEquivalent: "")
+        undo.target = self
+        undo.representedObject = project
+        undo.isEnabled = !undoFlow.running
+        menu.addItem(undo)
+        let projects = NSMenuItem(title: "Apri Progetti", action: #selector(openProjects(_:)), keyEquivalent: "")
+        projects.target = self
+        menu.addItem(projects)
+        menu.autoenablesItems = false
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + 4), in: view)
+    }
+
+    /// Shows the files the project's last job changed, asks, then puts them back (UndoJob.swift).
+    @objc private func undoShownJob(_ sender: NSMenuItem) {
+        guard let project = sender.representedObject as? String, !client.token.isEmpty else { return }
+        let token = client.token
+        undoFlow.start(projectID: project, over: window, send: { suffix, body, completion in
+            projectsRequest(suffix, body: body, token: token, windowID: windowSessionID, completion: completion)
+        }, report: { _ in })
     }
 
     private func chatChanged(_ url: URL?) {
