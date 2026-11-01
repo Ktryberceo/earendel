@@ -935,3 +935,42 @@ fn requests_arriving_together_unload_a_model_once() {
     }
     assert_eq!(w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/models/unload").count(), 1);
 }
+
+/// final20 live test: Light and Heavy at two slots fit when Heavy loaded; then the helpers filled
+/// Heavy's cache, Docker and the apps grew, swap reached 39.9 GB and Heavy fell to 20-26 tok/s, and
+/// nothing looked again until a reload. macOS's memory pressure held at "warn" makes an idle Heavy
+/// with two slots unload; it comes back with one, and stays at one for the session.
+#[test]
+fn held_memory_pressure_brings_an_idle_heavy_down_to_one_slot() {
+    let pressure = Arc::new(Mutex::new(1u32));
+    let read = pressure.clone();
+    let set: Arc<Mutex<Vec<(String, u32)>>> = Arc::new(Mutex::new(vec![]));
+    let record = set.clone();
+    let w = world_with(vec![], move |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+            }
+        }
+        c.available_memory = Some(Arc::new(|| Some(80.0)));
+        c.pressure = Some(Arc::new(move || Some(*read.lock().unwrap())));
+        c.pressure_hold = Duration::from_millis(300);
+        c.on_slots = Some(Arc::new(move |id: &str, n: u32| record.lock().unwrap().push((id.to_string(), n))));
+    });
+    let unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(unloads(&w), 0, "normal pressure: nothing changes");
+    *pressure.lock().unwrap() = 2;
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while set.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(unloads(&w), 1, "held pressure unloads the idle Heavy once");
+    assert_eq!(*set.lock().unwrap(), vec![("qwen3.6-35b-coding".to_string(), 1)], "it comes back with one slot");
+    *pressure.lock().unwrap() = 1;
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": 0})));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    assert_eq!(slots_reply(w.port)["models"]["qwen3.6:35b-coding"], 1, "one slot for the rest of the session");
+    assert_eq!(slots_reply(w.port)["memory_limited"], json!(["qwen3.6:35b-coding"]));
+}

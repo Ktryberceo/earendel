@@ -74,6 +74,12 @@ pub struct FacadeConfig {
     pub embedding_idle: Duration,
     /// Dictation and voice conversation (`/v1/audio/*`); `None` when the app ships no voice.
     pub voice: Option<Arc<crate::voice::Voice>>,
+    /// macOS's memory pressure (`kern.memorystatus_vm_pressure_level`: 1 normal, 2 warn, 4
+    /// critical); `None` never looks.
+    pub pressure: Option<Arc<dyn Fn() -> Option<u32> + Send + Sync>>,
+    /// How long pressure at "warn" or worse must last before an idle Heavy with more than one slot
+    /// is unloaded to come back with one.
+    pub pressure_hold: Duration,
 }
 
 impl FacadeConfig {
@@ -105,6 +111,8 @@ impl FacadeConfig {
             // Two minutes: it is loaded for a document and stays out of the chat models' way.
             embedding_idle: Duration::from_secs(120),
             voice: None,
+            pressure: None,
+            pressure_hold: Duration::from_secs(30),
         }
     }
 }
@@ -133,6 +141,10 @@ struct Inner {
     room: Mutex<()>,
     /// Models this engine unloaded in the last seconds, which the router may still list as loaded.
     unloaded_at: Mutex<HashMap<String, Instant>>,
+    /// Since when macOS's memory pressure has been at "warn" or worse.
+    pressure_since: Mutex<Option<Instant>>,
+    /// Held pressure brought Heavy down: one slot for the rest of the session.
+    pressure_capped: AtomicBool,
     meta: Mutex<HashMap<std::path::PathBuf, Option<Map<String, Value>>>>,
 }
 
@@ -162,6 +174,8 @@ impl Facade {
             slots_now: Mutex::new(HashMap::new()),
             room: Mutex::new(()),
             unloaded_at: Mutex::new(HashMap::new()),
+            pressure_since: Mutex::new(None),
+            pressure_capped: AtomicBool::new(false),
             meta: Mutex::new(HashMap::new()),
         });
         let stop = Arc::new(AtomicBool::new(false));
@@ -175,6 +189,7 @@ impl Facade {
             while !s.load(Ordering::SeqCst) {
                 std::thread::sleep(interval);
                 reap(&reaper_inner);
+                relieve_pressure(&reaper_inner);
                 rewarm(&reaper_inner);
                 if let Some(v) = &reaper_inner.cfg.voice {
                     v.reap();
@@ -402,12 +417,14 @@ fn choose_slots(inner: &Inner, id: &str) {
             .filter_map(|m| memory_of(inner, &m))
             .sum()
     };
-    let n = crate::catalog::heavy_slots_available(e.slots.max(1), available, pending);
+    let cap = if inner.pressure_capped.load(Ordering::SeqCst) { 1 } else { e.slots.max(1) };
+    let n = crate::catalog::heavy_slots_available(cap, available, pending);
     let before = slots_of(inner, e);
+    // Every load says what it read, also when the slots stay (final20: no line to tell why two).
+    eprintln!("[earendel-engine] {id}: {n} slots for this load ({read_now:.1} GB read, {available:.1} GB within the budget, {pending:.1} GB for kept models still to load)");
     if n == before {
         return;
     }
-    eprintln!("[earendel-engine] {id}: {n} slots for this load ({available:.1} GB available, {pending:.1} GB for kept models still to load)");
     if let Some(set) = &inner.cfg.on_slots {
         set(id, n);
     }
@@ -487,6 +504,35 @@ fn make_room(inner: &Inner, id: &str) {
         unload(inner, &m);
         inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(m.clone(), Instant::now());
         freed += memory_of(inner, &m).unwrap_or(0.0);
+    }
+}
+
+/// macOS's memory pressure held at "warn" or worse for [`FacadeConfig::pressure_hold`]: an idle
+/// Heavy with more than one slot is unloaded, and [`rewarm`] brings it back with one, which it keeps
+/// for the session (final20: the helpers filled Heavy's cache after its load, Docker and the apps
+/// grew, swap reached 39.9 GB; the load-time decision never looked again).
+fn relieve_pressure(inner: &Inner) {
+    let Some(read) = &inner.cfg.pressure else { return };
+    let high = read().is_some_and(|level| level >= 2);
+    let mut since = inner.pressure_since.lock().unwrap_or_else(|e| e.into_inner());
+    if !high {
+        *since = None;
+        return;
+    }
+    let started = *since.get_or_insert_with(Instant::now);
+    if started.elapsed() < inner.cfg.pressure_hold {
+        return;
+    }
+    let Ok(models) = router_models(inner) else { return };
+    for e in inner.cfg.catalog.entries.iter().filter(|e| e.role == Role::Heavy && slots_of(inner, e) > 1) {
+        let id = e.router_id();
+        let idle = inner.keep.lock().unwrap_or_else(|e| e.into_inner()).get(&id).is_none_or(|k| k.inflight == 0);
+        if idle && models.iter().any(|(m, s)| *m == id && in_memory(s)) {
+            eprintln!("[earendel-engine] memory pressure held {:.0} s: {id} unloaded, back with one slot", started.elapsed().as_secs_f64());
+            inner.pressure_capped.store(true, Ordering::SeqCst);
+            unload(inner, &id);
+            *since = None;
+        }
     }
 }
 
