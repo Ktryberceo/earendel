@@ -636,6 +636,10 @@ pub fn step_row(name: &str, arguments: &Value, result: &Value, seconds: f64) -> 
         "name": format!("{} \u{b7} {}", step_text(name, arguments, result).replace('`', ""), duration(seconds)),
         "arguments": Value::Object(shown),
         "output": text::tail(&kept, STEP_TAIL_CHARS),
+        // For the live view's clocks and its one-line summary (live.rs), never shown as such.
+        "tool": name,
+        "ok": py::truthy(get(result, "ok")),
+        "seconds": seconds.max(0.0),
     })
 }
 
@@ -767,7 +771,9 @@ pub fn elided_call(call: &Value) -> JR<Value> {
     } else {
         Map::new()
     };
-    if let Some(arguments) = function.get("arguments").and_then(py::plain_dict) {
+    // A plan stays whole: the latest one is the model's own list of what is left (tool_loop's view).
+    let plan = function.get("name").and_then(Value::as_str) == Some("update_plan");
+    if let Some(arguments) = function.get("arguments").and_then(py::plain_dict).filter(|_| !plan) {
         let shortened: Map<String, Value> = arguments
             .iter()
             .map(|(key, value)| {

@@ -323,7 +323,9 @@ Design: `docs/design/journal-and-workspace-ui.md` §2 (branch `ai/journal-ui-des
   `<project>/.earendel/journal/<job_id>.jsonl` (`job_id` = `20261029T101500123Z-1a2b3c4d`, sorts
   by start). Command output in `<job_id>/streams/<n>.log`, ending with `[exit N]` (first 64 KB
   and last 192 KB kept). Every source file present at a job's start is copied once into
-  `.earendel/journal/blobs/<sha256>` (shared by the project's jobs). `.earendel/` is host-owned:
+  `.earendel/journal/blobs/<sha256>` (shared by the project's jobs), and so is each new version a
+  call writes, so every call's diff can be shown from the copies before and after it
+  (`Journal::call_diff`, the chat step's diff). `.earendel/` is host-owned:
   the sandbox cannot write it and it is never exported.
 - **Lines.** `{"v":1,"seq":n,"t":"…","kind":"…",…,"crc":"…"}`; `seq` gap-free, `crc` = first 16
   hex of SHA-256 of the line without `crc`. A torn last line is ignored, never repaired.

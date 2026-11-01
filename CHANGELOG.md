@@ -26,6 +26,17 @@
 - Esporta, Importa and Ripristina i predefiniti at the bottom of the sidebar: a JSON of the app's own
   choices, never keys or passwords; import and reset ask first.
 - Modelli cloud is rebuilt from the same rows; removing a key asks first.
+### The work shows in the chat: plan, diffs, clocks and the files changed
+- Arc's plan heads the message while it works (done, in progress, to do; one step in progress at a
+  time) and stays folded above the answer. It never leaves Arc's context: an update_plan call is not
+  shortened, and once its exchange is dropped the drop note carries the latest plan.
+- Each change's step shows its diff and its lines added and removed ("modifica main.py (+12 −3)"),
+  from the journal's copies of the file before and after the call (each new version is now copied to
+  the blob store too).
+- Each step row has its start and end; over the steps one line says what they did by kind ("Legge 3
+  file, esegue 5 comandi (1 fallito)"), in the past with the time taken once the work is done.
+- Under the answer a card counts the files the job changed with +/− and links to «Rivedi o
+  annulla», which opens the existing Annulla questo lavoro flow on the chat's project.
 
 ### One Impostazioni window
 - Impostazioni (⌘, or the sidebar) is one window with seven sections: Generale (chat language,

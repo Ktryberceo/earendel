@@ -600,3 +600,80 @@ fn the_plan_is_journaled_before_the_first_call() {
     assert!(row["parts_note"].as_str().unwrap().contains("Helpers build these pieces now"));
     assert!(read.invalid.is_none() && !read.torn);
 }
+
+/// The live view's events, in order.
+#[derive(Default)]
+struct Sink(std::sync::Mutex<Vec<(String, Value)>>);
+
+impl crate::jobs_host::Callable for Sink {
+    fn identity(&self) -> u64 {
+        7
+    }
+    fn call<'a>(&'a self, args: Vec<Value>, kwargs: serde_json::Map<String, Value>, _scope: crate::jobs_host::Scope) -> Fut<'a, JR<Value>> {
+        Box::pin(async move { self.call_sync(args, kwargs) })
+    }
+    fn call_sync(&self, args: Vec<Value>, _kwargs: serde_json::Map<String, Value>) -> JR<Value> {
+        self.0.lock().unwrap().push((args[0].as_str().unwrap_or("").to_string(), args[1].clone()));
+        Ok(Value::Null)
+    }
+}
+
+/// Hermes study 2026-11-01, point 2: each change's step carries its diff, and that diff is the one
+/// between the journal's own copies of the file before and after the call.
+#[test]
+fn each_changing_call_sends_the_diff_between_its_blobs() {
+    let tmp = Temp::new("call-diff");
+    let root = &tmp.0;
+    write(root, "main.py", "a = 1\nb = 2\nprint(a + b)\n");
+    let ws = RustWs::open(root, &config(), None, earendel_sandbox::exec::Event::new()).unwrap();
+    let cancel = Flag::default();
+    let sink = Sink::default();
+    let mut h = host(&ws, &cancel);
+    h.live_sink = Some(&sink);
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), json!({"request": "x", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600}), s("fixture-model"), Value::Null);
+    let opened = journal::begin(&ws, json!({"request": "x"})).expect("journal");
+    job.attach_journal(opened.clone());
+    crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let calls = [
+        ("apply_edit", json!({"path": "main.py", "old": "b = 2\n", "new": "b = 20\nc = 3\n"})),
+        ("read_file", json!({"path": "main.py"})),
+        ("write_file", json!({"path": "nuovo.py", "content": "x = 1\n"})),
+        ("apply_edit", json!({"path": "main.py", "old": "c = 3\n", "new": ""})),
+    ];
+    for (turn, (name, arguments)) in calls.iter().enumerate() {
+        let (result, _) = crate::bridge::block_on(job.guarded_call(&h, name, arguments, turn as i64 + 1)).unwrap();
+        assert_eq!(result["ok"], json!(true), "{name}: {result}");
+    }
+    let events = sink.0.lock().unwrap().clone();
+    let rows: Vec<&Value> = events.iter().filter(|(k, _)| k == "call").map(|(_, v)| v).collect();
+    let diffs: Vec<&Value> = events.iter().filter(|(k, _)| k == "diff").map(|(_, v)| v).collect();
+    assert_eq!((rows.len(), diffs.len()), (4, 3), "the read changes nothing: {events:?}");
+    // Each diff names its row, and comes right after it.
+    for (i, (kind, value)) in events.iter().enumerate().filter(|(_, (k, _))| k == "diff") {
+        assert_eq!(kind, "diff");
+        assert_eq!(events[i - 1].1["call_id"], value["call_id"]);
+    }
+    // The diff is the one between the blobs the journal keeps: before and after of every call.
+    let records = journal::read(opened.path()).unwrap().records;
+    let blobs = root.join(journal::DIR).join("blobs");
+    for diff in &diffs {
+        let call_id = diff["call_id"].as_str().unwrap().split(':').nth(1).unwrap().to_string();
+        let files = diff["files"].as_array().unwrap();
+        let recorded: Vec<&Value> = records.iter().filter(|r| r["kind"] == "file" && r["call_id"] == json!(call_id)).collect();
+        assert_eq!(files.len(), recorded.len());
+        for (file, record) in files.iter().zip(recorded) {
+            let text = |sha: &Value| sha.as_str().map(|d| std::fs::read_to_string(blobs.join(d)).expect("blob kept")).unwrap_or_default();
+            let (a, b) = (text(&record["before_sha256"]), text(&record["after_sha256"]));
+            let lines = |t: &str| t.split_inclusive('\n').map(str::to_string).collect::<Vec<_>>();
+            let path = file["path"].as_str().unwrap();
+            let options = pycompat::difflib::UnifiedOptions { fromfile: &format!("a/{path}"), tofile: &format!("b/{path}"), ..Default::default() };
+            let expected: String = pycompat::difflib::unified_diff(&lines(&a), &lines(&b), &options).concat();
+            assert_eq!(file["diff"], json!(expected), "{call_id} {path}");
+        }
+    }
+    assert_eq!(diffs[0]["files"][0]["diff"], json!("--- a/main.py\n+++ b/main.py\n@@ -1,3 +1,4 @@\n a = 1\n-b = 2\n+b = 20\n+c = 3\n print(a + b)\n"));
+    assert_eq!((diffs[0]["files"][0]["plus"].clone(), diffs[0]["files"][0]["minus"].clone()), (json!(2), json!(1)));
+    assert_eq!((diffs[1]["files"][0]["path"].clone(), diffs[1]["files"][0]["op"].clone(), diffs[1]["files"][0]["plus"].clone()), (json!("nuovo.py"), json!("added"), json!(1)));
+    assert_eq!(diffs[2]["files"][0]["diff"], json!("--- a/main.py\n+++ b/main.py\n@@ -1,4 +1,3 @@\n a = 1\n b = 20\n-c = 3\n print(a + b)\n"));
+}

@@ -670,6 +670,7 @@ impl NativeEnv {
                         let ran = if j.kind.tool_loop { j.run_tool_loop(h).await } else { j.run_plan(h).await };
                         if let Some(journal) = j.journal() {
                             earendel_job::journal::finish_job(&journal, &ran, h.workspace);
+                            send_changes(&journal, h);
                         }
                         end_board(j, &ran);
                         let mut result = ran?;
@@ -799,8 +800,26 @@ impl NativeEnv {
     }
 }
 
+/// The files the job changed, as Rivedi o annulla will list them (journal::review of the project,
+/// only when its last job is this one), to the live view for the card under the answer.
+fn send_changes(journal: &earendel_job::journal::Journal, h: &JobHost<'_>) {
+    let (Some(sink), Ok(Some(root))) = (h.live_sink, h.workspace.root()) else { return };
+    let Ok(review) = earendel_job::journal::review(std::path::Path::new(&root)) else { return };
+    if review["job_id"].as_str() != Some(journal.job_id()) {
+        return;
+    }
+    let files: Vec<Value> = review["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|f| json!({"path": f["path"], "op": f["op"], "plus": f["plus"], "minus": f["minus"]}))
+        .collect();
+    let _ = sink.call_sync(vec![json!("changes"), json!({"job_id": journal.job_id(), "files": files})], Map::new());
+}
+
 /// The LiveView methods that need no runtime: `note(name, text)` (the delivery's folded "Cosa avevo
-/// previsto" step), `blocks()` and `answer_blocks()`, as the test bridge's LiveView dispatches them.
+/// previsto" step), `blocks()`, `answer_blocks()` and `answer_card()`, as the test bridge's LiveView
+/// dispatches them.
 /// None for any other method.
 fn live_view_extra(view: &LiveView, method: &str, args: &[Value]) -> Option<Value> {
     let arg = |i: usize| args.get(i).cloned().unwrap_or(Value::Null);
@@ -811,6 +830,7 @@ fn live_view_extra(view: &LiveView, method: &str, args: &[Value]) -> Option<Valu
         }
         "blocks" => Some(json!(view.blocks())),
         "answer_blocks" => Some(json!(view.answer_blocks())),
+        "answer_card" => Some(json!(view.answer_card())),
         _ => None,
     }
 }

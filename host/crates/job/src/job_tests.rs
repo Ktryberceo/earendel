@@ -1960,3 +1960,54 @@ fn a_failed_host_started_builder_goes_back_to_arc() {
     assert!(rows.iter().all(|r| r["ok"] == json!(false)), "{rows:?}");
     assert!(chat.arc.lock().unwrap().is_empty(), "Arc took over in turn 2");
 }
+
+/// The plan survives the view's shortening (Hermes study, 2026-11-01): elision keeps the plan call
+/// whole, and once its exchange is dropped the drop note carries the latest plan.
+#[test]
+fn the_plan_stays_in_the_view_after_elision_and_dropping() {
+    let job = tool_job(json!({}));
+    job.init_tool_loop(80);
+    let steps = r#"[{"step": "scrivi il lettore dei dati", "status": "done"}, {"step": "aggiungi i test del totale", "status": "doing"}, {"step": "esegui sul file vero", "status": "todo"}]"#;
+    let (plan, note) = crate::tool_loop::checked_plan(&serde_json::from_str(steps).unwrap()).unwrap();
+    assert_eq!(note, None);
+    {
+        let mut st = job.st();
+        st.tl.cfg.actor_num_ctx = 0;
+        st.tl.opening = vec![json!({"role": "system", "content": "sys"}), json!({"role": "user", "content": "req"})];
+        let call = json!({"function": {"name": "update_plan", "arguments": {"steps": steps}}});
+        let assistant = json!({"role": "assistant", "content": "", "tool_calls": [call.clone()]});
+        let elided = json!({"role": "assistant", "content": "", "tool_calls": [crate::developer_tools::elided_call(&call).unwrap()]});
+        st.tl.exchanges.push(vec![(assistant, Some(elided)), (json!({"role": "tool", "content": "{\"ok\": true}"}), None)]);
+        st.tl.plan = plan;
+        st.tl.plan_exchange = 0;
+        for i in 0..12 {
+            let big = format!("{i} {}", "x".repeat(4000));
+            st.tl.exchanges.push(vec![(json!({"role": "tool", "content": big}), Some(json!({"role": "tool", "content": format!("{i} {}", "y".repeat(1500))})))]);
+        }
+    }
+    let shown = |job: &Job| serde_json::to_string(&job.view().unwrap()).unwrap();
+    // Elision alone fits: the plan call is never shortened.
+    job.st().tl.cfg.tool_context_bytes = 40_000;
+    let view = shown(&job);
+    assert!(job.st().tl.elided.contains(&0) && job.st().tl.dropped == 0);
+    assert!(view.contains("aggiungi i test del totale") && !view.contains("bytes elided"), "{view}");
+    // Over the hard budget the plan's exchange is dropped: the note carries the plan.
+    job.st().tl.cfg.tool_context_bytes = 30_000;
+    let view = shown(&job);
+    assert!(job.st().tl.dropped > 0, "the test needs a drop");
+    assert!(view.contains("earlier steps were omitted") && view.contains("- [doing] aggiungi i test del totale") && view.contains("- [todo] esegui sul file vero"), "{view}");
+    // A newer plan still in the view: the note does not repeat an old one.
+    job.st().tl.plan_exchange = 12;
+    assert!(!shown(&job).contains("Your current plan"));
+}
+
+#[test]
+fn a_plan_has_three_states_and_one_step_doing() {
+    use crate::tool_loop::checked_plan;
+    let (plan, note) = checked_plan(&json!([{"step": "a", "status": "doing"}, {"step": "b", "status": "doing"}, {"step": "c"}])).unwrap();
+    assert_eq!(plan, json!([{"step": "a", "status": "doing"}, {"step": "b", "status": "todo"}, {"step": "c", "status": "todo"}]));
+    assert!(note.is_some());
+    assert_eq!(checked_plan(&json!([{"step": "a", "status": "in_progress"}])), Err("status must be todo, doing or done"));
+    assert!(checked_plan(&json!([])).is_err() && checked_plan(&json!([{"status": "todo"}])).is_err());
+    assert!(checked_plan(&json!(vec![json!({"step": "a"}); 31])).is_err());
+}

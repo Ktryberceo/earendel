@@ -1414,3 +1414,16 @@ Heavy load's reading and watches kern.memorystatus_vm_pressure_level: at 2 (warn
 Heavy with two slots is unloaded and comes back with one for the session. The same log showed a defect of
 mine: the cap of four tool rounds (9a52938b) counted a developer job's tools, so seventeen job requests went
 out without tools; it now counts only the chat's web searches.
+
+## 2026-11-01 — The plan was lost only when exchanges were dropped; where a fixed block sits matters
+
+- Reading `tool_loop.rs`: elision keeps an update_plan call (a list of steps is never shortened), but a
+  string `steps` over 160 characters became "[N bytes elided]", and dropping an exchange removed the
+  plan entirely. Now the call is never shortened and the drop note carries the latest plan.
+- A plan block appended at the end of every view was rejected: Qwen's chat templates keep earlier
+  reasoning only after the last user message (a trailing note would drop it and change the cached
+  prefix every turn), and a note inside the last tool result would re-evaluate that whole result on
+  the next turn. The drop note changes only when the prefix breaks anyway. From the code and the
+  templates, not measured on the engine.
+- Tests: `job_tests::the_plan_stays_in_the_view_after_elision_and_dropping`,
+  `journal_tests::each_changing_call_sends_the_diff_between_its_blobs`.
