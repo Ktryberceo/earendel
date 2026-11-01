@@ -236,6 +236,15 @@ enum RoutinesCheck {
         let saving = RoutinesView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
         saving.show(routines: afterCreate, projects: [], running: nil)
         expect(saving.items.count == 1, "the page holds the saved routine")
+        // Typing a time updates the preview (final17: it stayed "alle 09:00").
+        let typing = RoutineEditorView(frame: .zero)
+        var previewed: RoutineFrequency?
+        typing.onPreview = { previewed = $0 }
+        typing.time.stringValue = "07:30"
+        typing.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: typing.time))
+        expect(previewed == .daily(minute: 450), "the preview follows the typed time: \(String(describing: previewed))")
+        // The list is never an earlier, cached answer (final17: not updated after Metti in pausa).
+        expect(!RoutinesClient().cachesAnswers, "the routines client keeps no cache")
         print("PASS")
     }
 }

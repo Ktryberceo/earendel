@@ -398,7 +398,7 @@ func routineMinute(_ text: String) -> Int? {
 
 // MARK: - The editor
 
-final class RoutineEditorView: NSView {
+final class RoutineEditorView: NSView, NSTextFieldDelegate {
     let heading = label("Nuova routine", size: 22, weight: .bold)
     let name = RoutineField()
     let request = NSTextView()
@@ -421,6 +421,8 @@ final class RoutineEditorView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
+        // Typing a time updates the preview (live test final17: it stayed "alle 09:00").
+        time.delegate = self
         name.placeholderString = "Per esempio: Test di ogni mattina"
         name.setAccessibilityLabel("Nome")
         let requestScroll = NSScrollView()
@@ -567,6 +569,12 @@ final class RoutineEditorView: NSView {
     @objc private func changed(_ sender: Any?) {
         hoursStepper.integerValue = min(168, max(1, hours.integerValue))
         refresh()
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        if (notification.object as? NSTextField) === time {
+            refresh()
+        }
     }
 
     private func refresh() {
@@ -783,8 +791,15 @@ final class RoutinesClient {
     private let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.connectionProxyDictionary = [:]
+        // Never an earlier answer: the list after Salva or Metti in pausa must be the host's own now
+        // (live test final17: the page kept the old list until it changed).
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: configuration)
     }()
+
+    /// The session's cache rules, for the check.
+    var cachesAnswers: Bool { session.configuration.urlCache != nil || session.configuration.requestCachePolicy != .reloadIgnoringLocalCacheData }
 
     func call(_ method: String, _ path: String, body: [String: Any]? = nil, completion: @escaping (Int, [String: Any]) -> Void) {
         guard !token.isEmpty else { DispatchQueue.main.async { completion(401, [:]) }; return }

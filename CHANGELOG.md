@@ -21,7 +21,9 @@
   three times their measured time): failing, Arc is told why and the job is not verified.
 - Builders write unittest tests in their check's folder; a check that finds no tests, or tries
   pytest, says so; the check's output tail stays in the journal.
-- The Routine page shows a saved routine at once.
+- The Routine page shows a saved routine at once, its list is never an earlier cached answer (after
+  Salva or Metti in pausa), and the preview follows the time typed.
+- A job that changed nothing (an answer about the project) is not held to a program's checks.
 - The documents model runs on the CPU, outside the GPU budget: it never makes Heavy unload again,
   and one decision about memory is taken at a time (a document's pieces unloaded Heavy nineteen
   times). A big kept model never unloads for a smaller one.
