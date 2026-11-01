@@ -71,6 +71,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// The engine's verified catalog of equivalents, one group per level.
     private let offersSlot = NSStackView()
     private(set) var offers: [ModelOffer] = []
+    /// «Trova altri modelli» and «I tuoi modelli» (ModelSearch.swift).
+    private(set) lazy var modelSearch = ModelSearchSection(defaults: defaults)
     private(set) var localRows: [LocalModelRow] = []
 
     // Progetti
@@ -605,6 +607,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         offersSlot.spacing = SettingsStyle.groupSpacing
         page.stack.addArrangedSubview(offersSlot)
         offersSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
+        modelSearch.request = { [weak self] method, path, body, done in self?.arc.request(method, path, body, done) ?? done(0, nil) }
+        page.stack.addArrangedSubview(modelSearch.view)
+        modelSearch.view.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         localGroupSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         showModels(localModelRows(nil))
         return page
@@ -936,6 +941,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         fetch("/earendel/models/catalog") { [weak self] code, value in
             self?.showOffers(code == 200 ? ModelOffer.list(value) : [])
         }
+        modelSearch.refresh()
     }
 
     // MARK: - Actions

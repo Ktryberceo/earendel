@@ -418,7 +418,7 @@ enum SettingsCheck {
         expect(settings.localRows.map(\.canDownload) == [false, true, false], "only the stopped Medium: \(settings.localRows.map(\.canDownload))")
         let download = all(settings.pages[.providers]![3]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-medium" }
         download?.performClick(nil)
-        expect(sent.last?.0 == "POST" && sent.last?.1 == "/earendel/downloads/resume", "download resumed: \(sent.last?.1 ?? "")")
+        expect(sent.contains { $0.0 == "POST" && $0.1 == "/earendel/downloads/resume" }, "download resumed: \(sent.map(\.1))")
 
         // Nel cloud (final26 point 25): key, then «Collega», the provider's models with the table's
         // prices, a first choice of the suggested one, a switch per model, the budget at a click.
@@ -486,7 +486,37 @@ enum SettingsCheck {
         expect(used?["role"] as? String == "medium" && used?["gguf"] as? String == "/m/q27.gguf" && used?["mmproj"] as? String == "/m/p.gguf", "Usa per: \(used ?? [:])")
         expect(settings.row("offer-q27.gguf")?.detailLabel.stringValue.contains("dal prossimo avvio") == true, "says when it applies")
         all(page2).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "light" }?.performClick(nil)
-        expect(sent.last?.1 == "/earendel/models/use" && sent.last?.2?["reset"] as? Bool == true && sent.last?.2?["role"] as? String == "light", "Torna al modello di Arc")
+        expect(sent.contains { $0.1 == "/earendel/models/use" && $0.2?["reset"] as? Bool == true && $0.2?["role"] as? String == "light" }, "Torna al modello di Arc")
+
+        // Trova altri modelli and I tuoi modelli (ModelSearch.swift): search, a repository's files,
+        // Scarica with its size and SHA-256, a file added from the Mac measured, Usa per where it fits.
+        let search = settings.modelSearch
+        var searchSent: [(String, [String: Any]?)] = []
+        search.request = { _, path, body, done in
+            searchSent.append((path, body))
+            if path.hasPrefix("/earendel/models/search") { return done(200, ["repos": [["repo": "org/Some-GGUF", "license": "apache-2.0", "license_ok": true], ["repo": "org/Other-GGUF", "license": "llama3", "license_ok": false]]]) }
+            if path.hasPrefix("/earendel/models/files") { return done(200, ["repo": "org/Some-GGUF", "revision": String(repeating: "a", count: 40),
+                "files": [["file": "some-Q4_K_M.gguf", "size_bytes": 5_000_000_000, "sha256": String(repeating: "b", count: 64)]], "projectors": []]) }
+            if path == "/earendel/models/found" { return done(200, ["found": []]) }
+            if path == "/earendel/models/inspect" { return done(200, ["architecture": "llama", "gb": 9.5, "ctx": 131_072, "fits": ["light": true, "medium": true, "heavy": false]]) }
+            done(200, [:])
+        }
+        search.query.stringValue = "some model"
+        search.searchPressed(nil)
+        expect(searchSent.last?.0 == "/earendel/models/search?q=some%20model" && search.results.count == 2, "search: \(searchSent.last?.0 ?? "")")
+        let filesButton = all(search.view).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "org/Some-GGUF" }
+        filesButton?.performClick(nil)
+        expect(search.files?.list.count == 1, "files of a repository")
+        all(search.view).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "some-Q4_K_M.gguf" }?.performClick(nil)
+        let started = searchSent.last { $0.0 == "/earendel/models/download" }?.1
+        expect(started?["repo"] as? String == "org/Some-GGUF" && started?["sha256"] as? String == String(repeating: "b", count: 64), "Scarica a found model: \(started ?? [:])")
+        search.pickFile = { $0(URL(fileURLWithPath: "/Users/x/m.gguf")) }
+        search.addFile.performClick(nil)
+        expect(defaults.stringArray(forKey: ModelSearchSection.addedKey) == ["/Users/x/m.gguf"] && search.mine.first?["inspect"] != nil, "added and measured")
+        let useButtons = all(search.view).compactMap { $0 as? NSButton }.filter { $0.identifier?.rawValue.hasSuffix("|/Users/x/m.gguf") == true }
+        expect(useButtons.map(\.title) == ["Usa per Light", "Usa per Medium"], "Usa per only where it fits: \(useButtons.map(\.title))")
+        useButtons[1].performClick(nil)
+        expect(searchSent.last?.0 == "/earendel/models/use" && searchSent.last?.1?["role"] as? String == "medium", "Usa per Medium")
 
         // Fornitori › Endpoint personalizzati: the address first, then Collega; no budget group here.
         let custom = settings.customCloud
