@@ -574,6 +574,35 @@ fn test_task_module_asks_the_model_only_for_authenticated_requests() {
     });
 }
 
+/// The composer's Ragionamento level (loader.js, X-Earendel-Thinking) reaches the chat filter in the
+/// body (context_budget.cap_chat_thinking turns it into the engine's budget); a client's own copy in
+/// the body never does, and a value that is not a plain word is dropped.
+#[test]
+fn the_composer_thinking_level_travels_in_the_body_from_its_header_only() {
+    let dir = scratch("thinking-level");
+    let mut services = quiet_services();
+    services.route_model = Box::new(Recording(Arc::new(Mutex::new(Vec::new()))));
+    let (host, _calls) = host_with(&dir, services, Box::new(|_| ok(404, b"{}")));
+    let raw = super::view::dumps(&json!({"user_message": "Ciao", "model": "qwen3.5:9b", "earendel_thinking": "alto"}));
+    run(&host, async {
+        let sent = |h: Headers| {
+            let host = host.clone();
+            let raw = raw.clone();
+            async move { serde_json::from_slice::<Value>(&route_entry(&host, &raw, &h, None).await.unwrap()).unwrap() }
+        };
+        let level = sent(headers(&[("authorization", "Bearer t"), ("x-earendel-thinking", " Medio ")])).await;
+        assert_eq!(level[crate::chat_agent::THINKING_KEY], json!("medio"));
+        let off = sent(headers(&[("x-earendel-thinking", "spento")])).await;
+        assert_eq!(off[crate::chat_agent::THINKING_KEY], json!("spento"), "no login needed: it only lowers the work");
+        let none = sent(headers(&[("authorization", "Bearer t")])).await;
+        assert!(none.get(crate::chat_agent::THINKING_KEY).is_none(), "the client's body copy is dropped");
+        for bad in ["9000", "alto; x", "", "unlivellomoltolungoperessereveroo"] {
+            let got = sent(headers(&[("x-earendel-thinking", bad)])).await;
+            assert!(got.get(crate::chat_agent::THINKING_KEY).is_none(), "{bad}");
+        }
+    });
+}
+
 struct Receipt;
 
 impl DeveloperRuntime for Receipt {

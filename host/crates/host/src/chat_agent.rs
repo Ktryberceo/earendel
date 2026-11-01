@@ -83,6 +83,10 @@ pub const TEXT_MAX_BYTES: usize = 64 * 1024;
 /// A command that only reads attachments this small is answered in the chat on their exact text.
 pub const READ_IN_CHAT_BYTES: usize = 4 * 1024;
 pub const PROJECT_HEADER: &str = "x-earendel-project";
+/// The composer's Ragionamento level for this chat (loader.js), copied into the body under
+/// THINKING_KEY for the chat filter (context_budget.cap_chat_thinking), which owns the levels.
+pub const THINKING_HEADER: &str = "x-earendel-thinking";
+pub const THINKING_KEY: &str = "earendel_thinking";
 pub const RUNTIMES: [&str; 3] = ["rust", "python", "node"];
 pub const FILE_FORMATS: [&str; 18] =
     ["pdf", "csv", "txt", "md", "json", "html", "docx", "xlsx", "py", "js", "ts", "css", "xml", "yaml", "yml", "sh", "swift", "rs"];
@@ -878,6 +882,12 @@ pub fn project_mode_requested(headers: &Value) -> Result<bool, Raise> {
     let value = dict_get(&headers, PROJECT_HEADER)?;
     let value = if value.is_null() && !headers.as_object().is_some_and(|h| h.contains_key(PROJECT_HEADER)) { json!("") } else { value.clone() };
     Ok(text::strip(&py_str(&value)) == "1")
+}
+
+/// The level named by THINKING_HEADER, lower-cased: one plain word of at most 16 letters, else None.
+pub fn thinking_level(headers: &Value) -> Option<String> {
+    let level = text::strip(headers.get(THINKING_HEADER)?.as_str()?).to_lowercase();
+    (!level.is_empty() && level.len() <= 16 && level.bytes().all(|b| b.is_ascii_lowercase())).then_some(level)
 }
 
 // ---- bridge (test tooling) -------------------------------------------------------------------

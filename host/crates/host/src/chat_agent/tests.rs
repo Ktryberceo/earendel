@@ -162,6 +162,10 @@ fn chat_agent_models_and_project_header() {
     assert!(project_mode_requested(&json!({"x-earendel-project": " 1 "})).unwrap());
     assert!(!project_mode_requested(&json!({"x-earendel-project": "yes"})).unwrap());
     assert!(!project_mode_requested(&Value::Null).unwrap());
+    assert_eq!(thinking_level(&json!({"x-earendel-thinking": " Basso "})).as_deref(), Some("basso"));
+    for bad in [json!({"x-earendel-thinking": "4096"}), json!({"x-earendel-thinking": "à"}), json!({"x-earendel-thinking": 1}), Value::Null] {
+        assert_eq!(thinking_level(&bad), None, "{bad}");
+    }
 }
 
 /// The HTTP transport against a local fake: urllib's request bytes, a chunked reply, and the
