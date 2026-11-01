@@ -1,0 +1,135 @@
+import Carbon.HIToolbox
+import Cocoa
+
+/// The effect of the settings ai/settings-complete adds, without the app (tests/test_arc_settings.py
+/// compiles and runs it): which notification goes out, the keys a menu gets, the file the host
+/// reads, the chats auto-archive picks, the terminal's environment, the repositories found, the voice.
+@main
+enum ArcSettingsCheck {
+    static func expect(_ condition: Bool, _ message: String) {
+        if !condition {
+            FileHandle.standardError.write(Data("FAIL: \(message)\n".utf8))
+            exit(1)
+        }
+    }
+
+    static func main() {
+        _ = NSApplication.shared
+        let defaults = UserDefaults(suiteName: "earendel-arc-settings-\(UUID().uuidString)")!
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("arc-settings-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temp) }
+
+        // 1. Notifications: today's three on, the two new ones off; the main switch rules them all.
+        defaults.register(defaults: ["notifyWhenArcFinishes": true])
+        expect(ArcNotice.of(result: "verified") == .background && ArcNotice.of(result: "reserved") == .background
+               && ArcNotice.of(result: "answered") == .replyReady && ArcNotice.of(result: "failed") == .failed && ArcNotice.of(result: "cancelled") == nil, "result → kind")
+        expect([ArcNotice.replyReady, .failed, .background].allSatisfy { $0.allowed(defaults) }, "today's notifications stay on")
+        expect(!ArcNotice.approval.allowed(defaults) && !ArcNotice.needsAnswer.allowed(defaults), "the new ones start off")
+        defaults.set(false, forKey: ArcNotice.failed.key)
+        expect(!ArcNotice.failed.allowed(defaults) && ArcNotice.replyReady.allowed(defaults), "one kind off, the others on")
+        defaults.set(true, forKey: ArcNotice.needsAnswer.key)
+        defaults.set(false, forKey: "notifyWhenArcFinishes")
+        expect(ArcNotice.allCases.allSatisfy { !$0.allowed(defaults) }, "the main switch off silences all")
+        defaults.set(true, forKey: "notifyWhenArcFinishes")
+        expect(sessionsAsking(before: nil, now: ["a": "needs_input"]).isEmpty, "the first list tells nothing")
+        let asking = sessionsAsking(before: ["a": "working", "b": "needs_input"], now: ["a": "needs_input", "b": "needs_input", "c": "done"])
+        expect(asking.map(\.chat) == ["a"] && asking.first?.kind == .needsAnswer, "only the chat that started waiting: \(asking)")
+        expect(newApprovals(before: nil, now: ["p1"]).isEmpty && newApprovals(before: ["p1"], now: ["p1", "p2"]) == ["p2"], "new approvals")
+        expect(askingNotice(.needsAnswer, title: "Sito").body.contains("«Sito»") && !testNotice.title.isEmpty, "notice texts")
+
+        // 2. Shortcuts: the menu gets the defaults, then the person's choice; none clears it.
+        let menu = NSMenu()
+        for id in ["newSession", "previousTab", "copy"] {
+            let item = menu.addItem(withTitle: id, action: nil, keyEquivalent: "")
+            item.identifier = NSUserInterfaceItemIdentifier(id)
+        }
+        AppShortcuts.apply(to: menu, defaults)
+        expect(menu.items[0].keyEquivalent == "n" && menu.items[0].keyEquivalentModifierMask == [.command], "⌘N by default")
+        expect(menu.items[1].keyEquivalent == "\u{19}" && menu.items[1].keyEquivalentModifierMask == [.control, .shift], "⌃⇧Tab as backtab")
+        let newKey = QuickEntryShortcut(keyCode: UInt32(kVK_ANSI_T), modifiers: [.command, .option])
+        AppShortcuts.set("newSession", newKey, defaults)
+        AppShortcuts.set("copy", nil, defaults)
+        AppShortcuts.apply(to: menu, defaults)
+        expect(menu.items[0].keyEquivalent == "t" && menu.items[0].keyEquivalentModifierMask == [.command, .option], "remapped: \(menu.items[0].keyEquivalent)")
+        expect(menu.items[2].keyEquivalent.isEmpty, "no shortcut")
+        let copyKey = QuickEntryShortcut(keyCode: UInt32(kVK_ANSI_C), modifiers: [.command])
+        expect(AppShortcuts.conflict("newSession", QuickEntryShortcut(keyCode: UInt32(kVK_ANSI_V), modifiers: [.command]), defaults: defaults, quickEntry: nil, system: [])?.contains("Incolla") == true, "app conflict")
+        expect(AppShortcuts.conflict("newSession", copyKey, defaults: defaults, quickEntry: nil, system: []) == nil, "⌘C is free once Copia has none")
+        expect(AppShortcuts.conflict("newSession", copyKey, defaults: defaults, quickEntry: copyKey, system: [])?.contains("Quick Entry") == true, "Quick Entry conflict")
+        expect(AppShortcuts.conflict("newSession", copyKey, defaults: defaults, quickEntry: nil, system: [copyKey])?.contains("macOS") == true, "macOS conflict")
+        expect(AppShortcuts.conflict("newSession", QuickEntryShortcut(keyCode: UInt32(kVK_ANSI_K), modifiers: [.shift]), defaults: defaults, quickEntry: nil, system: []) != nil, "needs ⌘, ⌃ or ⌥")
+        defaults.set(["closeTab": "command+\(kVK_ANSI_1)"], forKey: AppShortcuts.key)  // an import that doubles ⌘1
+        expect(AppShortcuts.duplicates(defaults) == ["closeTab", "simpleView"], "duplicates: \(AppShortcuts.duplicates(defaults))")
+        expect(AppShortcuts.search("tab", defaults).map(\.id) == ["closeTab", "nextTab", "previousTab"], "search: \(AppShortcuts.search("tab", defaults).map(\.id))")
+        expect(AppShortcuts.search("⌘N", defaults).map(\.id) == ["newSession"], "search by keys")
+        AppShortcuts.resetAll(defaults)
+        AppShortcuts.apply(to: menu, defaults)
+        expect(menu.items[0].keyEquivalent == "n" && menu.items[2].keyEquivalent == "c" && AppShortcuts.duplicates(defaults).isEmpty, "reset all")
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0, windowNumber: 0, context: nil,
+                                     characters: "d", charactersIgnoringModifiers: "d", isARepeat: false, keyCode: UInt16(kVK_ANSI_D))!
+        expect(AppShortcuts.isDictation(event, defaults), "⌘D dictates in Quick Entry")
+        AppShortcuts.set("dictation", nil, defaults)
+        expect(!AppShortcuts.isDictation(event, defaults), "dictation key off")
+
+        // 3, 5, 7. The host's file: only the changes, unknown keys kept, numbers clamped, owner only.
+        let file = temp.appendingPathComponent("arc-settings.json")
+        try! FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        expect(ArcHostSettings(url: file) == ArcHostSettings() && ArcHostSettings().json.isEmpty, "no file: today's behaviour")
+        try! #"{"future": 1, "max_turns": 80}"#.write(to: file, atomically: true, encoding: .utf8)
+        var host = ArcHostSettings(url: file)
+        host.personality = "concisa"
+        host.timeZone = "America/New_York"
+        host.redactSecrets = true
+        host.approvalMinutes = 5
+        host.numbers["max_turns"] = 999
+        host.numbers["read_limit_kb"] = 32
+        expect(host.save(to: file), "saved")
+        let written = try! JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
+        expect(written["future"] as? Int == 1 && written["personality"] as? String == "concisa" && written["time_zone"] as? String == "America/New_York"
+               && written["redact_secrets"] as? Bool == true && written["approval_minutes"] as? Int == 5 && written["max_turns"] as? Int == 200
+               && written["read_limit_kb"] == nil, "file: \(written)")
+        let mode = (try! FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as! NSNumber).intValue
+        expect(mode == 0o600, "owner only")
+        try! #"{"personality": "lunga storia", "time_zone": "Marte/Base", "max_helpers": 0, "redact_secrets": 1, "approval_minutes": 600}"#.write(to: file, atomically: true, encoding: .utf8)
+        let odd = ArcHostSettings(url: file)
+        expect(odd.personality == "" && odd.timeZone == "" && odd.number("max_helpers") == 1 && !odd.redactSecrets && odd.approvalMinutes == 30, "damaged values: \(odd)")
+
+        // 4. Auto-archive: old chats only, never pinned, working or waiting ones; 0 is off.
+        let now = Date(timeIntervalSince1970: 100 * 86_400)
+        let rows: [(chat: String, updatedAt: Double, pinned: Bool, state: String)] = [
+            ("old", 50 * 86_400, false, "idle"), ("pinned", 1, true, "idle"), ("fresh", 99 * 86_400, false, "done"),
+            ("busy", 1, false, "working"), ("asks", 1, false, "needs_input"), ("unknown", 0, false, "idle"),
+        ]
+        expect(SessionSettings.toArchive(rows, days: 30, now: now) == ["old"], "archive: \(SessionSettings.toArchive(rows, days: 30, now: now))")
+        expect(SessionSettings.toArchive(rows, days: 0, now: now).isEmpty && SessionSettings.archiveDays(defaults) == 0, "off by default")
+
+        // 6. The terminal's variables: names checked, secrets and Earendel's own refused; the shell keeps its own.
+        let parsed = WorkspaceSettings.parse("JAVA_HOME=/opt/java\n# nota\nPATH=/tmp\nAPI_KEY=x\n1BAD=y\nEDITOR=nano\nEARENDEL_X=1\nsenza uguale")
+        expect(parsed.env == ["JAVA_HOME": "/opt/java", "EDITOR": "nano"] && parsed.problems.count == 5, "parse: \(parsed)")
+        let environment = ShellSession.environment(shell: "/bin/zsh", directory: temp, base: ["PATH": "/usr/bin", "HOME": "/Users/x"],
+                                                   extra: ["JAVA_HOME": "/opt/java", "PATH": "/tmp", "TERM": "dumb"])
+        expect(environment.contains("JAVA_HOME=/opt/java") && environment.contains("PATH=/usr/bin") && environment.contains("TERM=xterm-256color"), "env: \(environment)")
+
+        // 6. Repositories: found under the roots, hidden and excluded folders skipped, no search inside a repository.
+        let roots = temp.appendingPathComponent("code")
+        for path in ["app/.git", "app/vendor/inner/.git", "node_modules/pkg/.git", "group/tool/.git", ".hidden/x/.git", "plain/src"] {
+            try! FileManager.default.createDirectory(at: roots.appendingPathComponent(path), withIntermediateDirectories: true)
+        }
+        let found = WorkspaceSettings.repositories(roots: [roots], excludes: ["node_modules"]).map(\.lastPathComponent)
+        expect(found == ["app", "tool"], "repositories: \(found)")
+
+        // 9. Voice: auto language and no time limit are today's; the chat script sets the choices.
+        VoiceSettings.register(defaults)
+        expect(VoiceSettings.language(defaults) == nil && VoiceSettings.maxSeconds(defaults) == nil && VoiceSettings.voice(defaults) == "it", "voice defaults")
+        defaults.set("en", forKey: VoiceSettings.languageKey)
+        defaults.set(60, forKey: VoiceSettings.maxSecondsKey)
+        defaults.set(true, forKey: VoiceSettings.readAloudKey)
+        defaults.set("im_nicola", forKey: VoiceSettings.voiceKey)
+        expect(VoiceSettings.language(defaults) == "en" && VoiceSettings.maxSeconds(defaults) == 60, "voice choices")
+        let script = VoiceSettings.chatScript(defaults)
+        expect(script.contains("ui.responseAutoPlayback = true") && script.contains("voice: 'im_nicola'") && script.contains("/api/v1/users/user/settings/update"), "chat script")
+        defaults.set("nobody", forKey: VoiceSettings.voiceKey)
+        expect(VoiceSettings.voice(defaults) == "it", "an unknown voice is the default")
+        print("PASS")
+    }
+}

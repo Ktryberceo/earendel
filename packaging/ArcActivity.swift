@@ -104,3 +104,82 @@ func arcJobNotice(_ result: String, italian: Bool) -> (title: String, body: Stri
         return nil
     }
 }
+
+// MARK: - Notifications by kind (Impostazioni › Notifiche)
+
+/// The kinds of notification, each with its own switch. All of them also need the main switch
+/// (`notifyWhenArcFinishes`). The three Arc already sent before these switches existed start on;
+/// the two new ones (approval, a question for you) start off, so nothing changes until you choose.
+enum ArcNotice: String, CaseIterable {
+    case approval, needsAnswer, replyReady, failed, background
+
+    var key: String { "EarendelNotify." + rawValue }
+    var standard: Bool { self == .replyReady || self == .failed || self == .background }
+
+    var title: String {
+        switch self {
+        case .approval: return "Approvazione richiesta"
+        case .needsAnswer: return "Arc ha bisogno di una risposta"
+        case .replyReady: return "Risposta pronta"
+        case .failed: return "Lavoro non riuscito"
+        case .background: return "Lavoro in background finito"
+        }
+    }
+
+    /// The kind of a job's result in `GET /earendel/jobs`: a delivered project is background work,
+    /// a job that only answered is a reply; nil when nothing is told (cancelled, unknown).
+    static func of(result: String) -> ArcNotice? {
+        switch result {
+        case "verified", "reserved": return .background
+        case "answered": return .replyReady
+        case "failed": return .failed
+        default: return nil
+        }
+    }
+
+    /// The new session states worth a notification (`GET /earendel/sessions` → state).
+    static func of(sessionState: String) -> ArcNotice? {
+        switch sessionState {
+        case "needs_input": return .needsAnswer
+        case "needs_approval": return .approval
+        default: return nil
+        }
+    }
+
+    static func register(_ defaults: UserDefaults) {
+        defaults.register(defaults: Dictionary(uniqueKeysWithValues: allCases.map { ($0.key, $0.standard) }))
+    }
+
+    /// The main switch and this kind's own.
+    func allowed(_ defaults: UserDefaults) -> Bool {
+        Self.register(defaults)
+        return defaults.bool(forKey: "notifyWhenArcFinishes") && defaults.bool(forKey: key)
+    }
+}
+
+/// Chats whose state became one that asks for the person (a question, an approval) since the last
+/// list: compared by chat, so a chat already waiting is told once. The first list tells nothing.
+func sessionsAsking(before: [String: String]?, now: [String: String]) -> [(chat: String, kind: ArcNotice)] {
+    guard let before else { return [] }
+    return now.keys.sorted().compactMap { chat in
+        guard let state = now[chat], let kind = ArcNotice.of(sessionState: state), before[chat] != state else { return nil }
+        return (chat, kind)
+    }
+}
+
+/// The text of a notification for a chat that asks for the person, and of «Prova notifica».
+func askingNotice(_ kind: ArcNotice, title: String) -> (title: String, body: String) {
+    switch kind {
+    case .approval: return ("Arc aspetta un’approvazione", "«\(title)»: apri la chat per approvare o rifiutare.")
+    default: return ("Arc ha una domanda per te", "«\(title)»: apri la chat per rispondere.")
+    }
+}
+
+let testNotice = (title: "Notifica di prova", body: "Le notifiche di Earendel arrivano così. Puoi scegliere quali in Impostazioni › Notifiche.")
+
+/// Connector writes waiting for the person's yes (`GET /earendel/connectors` → pending ids) that
+/// were not there at the last look; the first look tells nothing.
+func newApprovals(before: Set<String>?, now: [String]) -> [String] {
+    guard let before else { return [] }
+    return now.filter { !before.contains($0) }
+}

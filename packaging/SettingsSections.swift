@@ -3,7 +3,7 @@ import Foundation
 /// Impostazioni: the sections of the one settings window (SettingsWindow.swift) and the app menu's
 /// entries, each of which opens its section. Pure logic, checked by SettingsCheck.swift.
 enum SettingsSection: String, CaseIterable {
-    case general, models, projects, connections, memory, diagnostics, advanced
+    case general, notifications, shortcuts, chat, sessions, models, projects, workspace, security, connections, voice, memory, diagnostics, advanced
 
     var title: String {
         switch self {
@@ -14,6 +14,7 @@ enum SettingsSection: String, CaseIterable {
         case .memory: return "Memoria e copia"
         case .diagnostics: return "Diagnostica"
         case .advanced: return "Avanzate"
+        default: return arcSection(self).title
         }
     }
 
@@ -26,6 +27,7 @@ enum SettingsSection: String, CaseIterable {
         case .memory: return "brain.head.profile"
         case .diagnostics: return "stethoscope"
         case .advanced: return "slider.horizontal.3"
+        default: return arcSection(self).symbol
         }
     }
 
@@ -39,6 +41,7 @@ enum SettingsSection: String, CaseIterable {
         case .memory: return "Cosa Arc ricorda di te e la copia di sicurezza di tutto."
         case .diagnostics: return "Per capire cosa non va, senza mandare niente fuori dal Mac."
         case .advanced: return "Scelte per chi sa cosa cambiano."
+        default: return arcSection(self).summary
         }
     }
 
@@ -47,12 +50,13 @@ enum SettingsSection: String, CaseIterable {
     var subsections: [String] {
         switch self {
         case .general: return ["Lingua", "Lavoro di Arc", "Il tuo avatar", "Avatar di Arc", "Quick Entry"]
-        case .models: return ["Sul Mac", "Nel cloud"]
+        case .models: return ["Sul Mac", "Nel cloud", "Riserva e aiutanti"]
         case .projects: return ["Progetti locali"]
         case .connections: return ["Connettori", "App collegate"]
         case .memory: return ["Memoria", "Copia di sicurezza"]
         case .diagnostics: return ["Verifica", "Diagnostica runtime"]
-        case .advanced: return ["Motore dei progetti"]
+        case .advanced: return ["Motore dei progetti", "Limiti di Arc"]
+        default: return arcSection(self).subsections
         }
     }
 
@@ -85,7 +89,7 @@ let settingsMenuEntries: [SettingsMenuEntry] = [
     SettingsMenuEntry(italian: "Progetti locali…", english: "Local projects…", section: .projects),
     SettingsMenuEntry(italian: "App collegate…", english: "Connected apps…", section: .connections, pane: 1),
     SettingsMenuEntry(italian: "Sviluppo con un piano per giro…", english: "One-plan-per-round development…", section: .advanced),
-    SettingsMenuEntry(italian: "Avvisa quando Arc finisce un lavoro…", english: "Notify when Arc finishes a job…", section: .general, pane: 1),
+    SettingsMenuEntry(italian: "Avvisa quando Arc finisce un lavoro…", english: "Notify when Arc finishes a job…", section: .notifications),
     SettingsMenuEntry(italian: "Tieni sveglio il Mac mentre Arc lavora…", english: "Keep the Mac awake while Arc works…", section: .general, pane: 1),
 ]
 
@@ -148,6 +152,9 @@ struct LocalModelRow: Equatable {
     var title: String
     var purpose: String
     var status: String
+    /// Light or Medium not on the Mac yet and not downloading (paused, stopped, failed): the row
+    /// offers «Scarica e configura», which resumes the engine's download.
+    var canDownload = false
 }
 
 func localModelRows(_ downloads: DownloadsStatus?, heavy: String?) -> [LocalModelRow] {
@@ -159,7 +166,8 @@ func localModelRows(_ downloads: DownloadsStatus?, heavy: String?) -> [LocalMode
         // The download line without its leading label: "in memoria, pronto".
         let state = listed.map { String($0.line.dropFirst($0.label.count + 3)) }
         let status = (role == "heavy" ? heavy ?? state : state) ?? "Stato non disponibile"
-        return LocalModelRow(role: role, title: listed?.label ?? title, purpose: purpose, status: status)
+        let stopped = listed.map { !$0.usable && ["paused", "missing", "failed"].contains($0.state) } ?? false
+        return LocalModelRow(role: role, title: listed?.label ?? title, purpose: purpose, status: status, canDownload: role != "heavy" && stopped)
     }
 }
 
@@ -190,7 +198,6 @@ struct SettingsItem: Equatable {
 /// so search and window never disagree.
 let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "language", title: "Lingua della chat", detail: "La lingua dei menu e dei testi della chat, che si ricarica.", keywords: "italiano inglese english lingua locale", section: .general, sub: 0),
-    SettingsItem(id: "notify", title: "Avvisa quando Arc finisce", detail: "Una notifica di macOS alla fine di un lavoro.", keywords: "notifiche avviso fine lavoro", section: .general, sub: 1),
     SettingsItem(id: "awake", title: "Tieni sveglio il Mac", detail: "Il Mac non va in stop mentre Arc lavora.", keywords: "stop sonno sleep energia caffeina", section: .general, sub: 1),
     SettingsItem(id: "personKind", title: "Tipo di avatar", detail: "Iniziali, immagine o simbolo accanto ai tuoi messaggi.", keywords: "avatar profilo foto", section: .general, sub: 2),
     SettingsItem(id: "name", title: "Nome", detail: "Come ti chiama Arc; le iniziali vengono da qui.", keywords: "nome profilo utente", section: .general, sub: 2),
@@ -212,7 +219,7 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "settingsExport", title: "Esporta le impostazioni", detail: "Un file da usare su un altro Mac. Mai chiavi né password.", keywords: "esporta salva file", section: .general, sub: 0),
     SettingsItem(id: "settingsImport", title: "Importa le impostazioni", detail: "Da un file esportato da Earendel.", keywords: "importa carica file", section: .general, sub: 0),
     SettingsItem(id: "settingsReset", title: "Ripristina i predefiniti", detail: "Torna alle scelte iniziali di questa finestra.", keywords: "ripristina reset predefiniti azzera", section: .general, sub: 0),
-]
+] + arcSettingsItems
 
 func settingsItem(_ id: String) -> SettingsItem {
     settingsIndex.first { $0.id == id } ?? SettingsItem(id: id, title: id, detail: "", keywords: "", section: .general, sub: 0)
@@ -249,21 +256,30 @@ func searchSettings(_ query: String) -> [SettingsItem] {
 /// The app's own preferences that Esporta writes and Importa reads, with their type. Never keys,
 /// tokens or cloud secrets (those live in the Keychain), never the avatar's image file.
 enum SettingsArchive {
-    enum Kind { case string, bool, number }
+    enum Kind { case string, bool, number, strings, map }
     static let keys: [String: Kind] = [
         "EarendelArcAvatar": .string, "EarendelPersonAvatar": .string, "EarendelPersonName": .string, "EarendelPersonInitials": .string,
         "chatLocale": .string, "notifyWhenArcFinishes": .bool, "keepMacAwakeWhileArcWorks": .bool,
         "EarendelViewMode": .string, "EarendelAppearance": .string, "EarendelRightColumn": .bool, "EarendelWebSidebar": .bool,
         "EarendelSessionsHidden": .bool, "EarendelSidebarWidth": .number, "EarendelPanelWidth": .number,
         "EarendelSessionGrouping": .string, "EarendelSessionOrder": .string, "EarendelSessionState": .string, "EarendelSessionArchived": .bool,
-    ]
+    ].merging(arcArchiveKeys) { a, _ in a }
+    /// Notifiche, Scorciatoie, Sessioni, Spazio di lavoro, Voce (ai/settings-complete). The host's
+    /// choices travel as `arc` (arc-settings.json, ArcHostSettings).
+    static let arcArchiveKeys: [String: Kind] = Dictionary(uniqueKeysWithValues: ArcNotice.allCases.map { ($0.key, Kind.bool) }).merging([
+        AppShortcuts.key: .map, SessionSettings.archiveDaysKey: .number, SessionSettings.projectsFolderKey: .string,
+        WorkspaceSettings.folderKey: .string, WorkspaceSettings.rootsKey: .strings, WorkspaceSettings.excludesKey: .strings, WorkspaceSettings.envKey: .string,
+        VoiceSettings.dictationKey: .bool, VoiceSettings.languageKey: .string, VoiceSettings.readAloudKey: .bool, VoiceSettings.voiceKey: .string,
+        VoiceSettings.maxSecondsKey: .number,
+    ]) { a, _ in a }
     static let format = "earendel-impostazioni"
 
     /// The JSON file: `{"format", "version": 1, "settings": {...}, "one_plan_per_round": Bool}`.
-    static func export(_ defaults: UserDefaults, engine: DeveloperEngineSetting) -> Data {
+    static func export(_ defaults: UserDefaults, engine: DeveloperEngineSetting, host: URL = ArcHostSettings.defaultURL) -> Data {
         var settings: [String: Any] = [:]
         for key in keys.keys.sorted() { if let value = defaults.object(forKey: key) { settings[key] = value } }
-        let value: [String: Any] = ["format": format, "version": 1, "settings": settings, "one_plan_per_round": engine.onePlanPerRound]
+        let value: [String: Any] = ["format": format, "version": 1, "settings": settings, "one_plan_per_round": engine.onePlanPerRound,
+                                    "arc": ArcHostSettings(url: host).json]
         return (try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys])) ?? Data()
     }
 
@@ -273,7 +289,7 @@ enum SettingsArchive {
     }
 
     /// Applies the listed keys with the right type; anything else in the file is left out.
-    static func apply(_ data: Data, to defaults: UserDefaults, engine: DeveloperEngineSetting) -> ImportResult {
+    static func apply(_ data: Data, to defaults: UserDefaults, engine: DeveloperEngineSetting, host: URL = ArcHostSettings.defaultURL) -> ImportResult {
         guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any], value["format"] as? String == format,
               let settings = value["settings"] as? [String: Any] else {
             return .refused("Questo file non è un’esportazione delle impostazioni di Earendel.")
@@ -282,7 +298,9 @@ enum SettingsArchive {
         for (key, raw) in settings {
             guard let kind = keys[key] else { continue }
             switch (kind, raw) {
-            case (.string, let text as String) where text.count <= 200: defaults.set(text, forKey: key)
+            case (.string, let text as String) where text.count <= (key == WorkspaceSettings.envKey ? 8000 : 1000): defaults.set(text, forKey: key)
+            case (.strings, let list as [String]) where list.count <= 50 && list.allSatisfy({ $0.count <= 1000 }): defaults.set(list, forKey: key)
+            case (.map, let map as [String: String]) where map.count <= 100 && map.allSatisfy({ $0.key.count <= 64 && $0.value.count <= 64 }): defaults.set(map, forKey: key)
             case (.bool, let number as NSNumber) where CFGetTypeID(number) == CFBooleanGetTypeID(): defaults.set(number.boolValue, forKey: key)
             case (.number, let number as NSNumber) where CFGetTypeID(number) != CFBooleanGetTypeID() && number.doubleValue.isFinite: defaults.set(number.doubleValue, forKey: key)
             default: continue
@@ -290,13 +308,76 @@ enum SettingsArchive {
             applied += 1
         }
         if let plan = value["one_plan_per_round"] as? Bool, plan != engine.onePlanPerRound, engine.save(onePlanPerRound: plan) { applied += 1 }
+        // The host's choices: read with the same checks as the file itself, then saved whole.
+        if let arc = value["arc"] as? [String: Any] {
+            let chosen = ArcHostSettings(arc)
+            if chosen.save(to: host) { applied += chosen.json.count }
+        }
         return .applied(applied)
     }
 
     /// Back to the first choices: the listed keys and the project engine.
-    static func reset(_ defaults: UserDefaults, engine: DeveloperEngineSetting) {
+    static func reset(_ defaults: UserDefaults, engine: DeveloperEngineSetting, host: URL = ArcHostSettings.defaultURL) {
         keys.keys.forEach(defaults.removeObject(forKey:))
+        if FileManager.default.fileExists(atPath: host.path) { _ = ArcHostSettings().save(to: host) }
         defaults.removeObject(forKey: SettingsSection.lastKey)
         if engine.onePlanPerRound { _ = engine.save(onePlanPerRound: false) }
     }
 }
+
+// MARK: - Sections added by ai/settings-complete (SettingsArcPages.swift builds their pages)
+
+struct ArcSectionInfo {
+    var title: String
+    var symbol: String
+    var summary: String
+    var subsections: [String]
+}
+
+func arcSection(_ section: SettingsSection) -> ArcSectionInfo {
+    switch section {
+    case .notifications: return ArcSectionInfo(title: "Notifiche", symbol: "bell", summary: "Quando macOS ti avvisa di cosa fa Arc, una scelta per tipo.", subsections: ["Notifiche di macOS", "Per tipo"])
+    case .shortcuts: return ArcSectionInfo(title: "Scorciatoie", symbol: "keyboard", summary: "Tutte le scorciatoie da tastiera di Earendel. Fai clic su una e premi la nuova combinazione.", subsections: ["Scorciatoie"])
+    case .chat: return ArcSectionInfo(title: "Chat", symbol: "bubble.left.and.bubble.right", summary: "Come risponde Arc e che ora è per lui.", subsections: ["Personalità", "Fuso orario"])
+    case .sessions: return ArcSectionInfo(title: "Sessioni", symbol: "tray.full", summary: "Archivio delle chat e cartella dei progetti nuovi.", subsections: ["Archiviazione", "Archiviate", "Progetti nuovi"])
+    case .workspace: return ArcSectionInfo(title: "Spazio di lavoro", symbol: "terminal", summary: "Le cartelle in cui lavori e il terminale di Earendel.", subsections: ["Cartella di lavoro", "Repository", "Terminale"])
+    case .security: return ArcSectionInfo(title: "Sicurezza", symbol: "lock.shield", summary: "Cosa Arc può fare da solo e cosa vede il modello.", subsections: ["Comandi di Arc", "Segreti"])
+    case .voice: return ArcSectionInfo(title: "Voce", symbol: "waveform", summary: "Dettatura e lettura ad alta voce, sul Mac.", subsections: ["Dettatura", "Lettura ad alta voce"])
+    default: return ArcSectionInfo(title: section.rawValue, symbol: "gearshape", summary: "", subsections: [""])
+    }
+}
+
+let arcSettingsItems: [SettingsItem] = [
+    SettingsItem(id: "notify", title: "Notifiche di Earendel", detail: "Spento, nessuna notifica di Arc. Acceso, quelle scelte qui sotto.", keywords: "notifiche avvisi macos fine lavoro", section: .notifications, sub: 0),
+    SettingsItem(id: "testNotice", title: "Prova notifica", detail: "Ne manda una adesso, per vedere come arriva.", keywords: "prova test notifica permesso", section: .notifications, sub: 0),
+    SettingsItem(id: "notice.approval", title: "Approvazione richiesta", detail: "Arc vuole modificare dati su un servizio collegato e aspetta il tuo sì.", keywords: "approvazione conferma connettore permesso", section: .notifications, sub: 1),
+    SettingsItem(id: "notice.needsAnswer", title: "Arc ha bisogno di una risposta", detail: "Un progetto aspetta che rispondi alle sue domande.", keywords: "domanda risposta chiarimento attesa", section: .notifications, sub: 1),
+    SettingsItem(id: "notice.replyReady", title: "Risposta pronta", detail: "Arc ha risposto a una richiesta di lavoro.", keywords: "risposta pronta finita", section: .notifications, sub: 1),
+    SettingsItem(id: "notice.failed", title: "Lavoro non riuscito", detail: "Arc si è fermato senza consegnare.", keywords: "errore fallito non riuscito", section: .notifications, sub: 1),
+    SettingsItem(id: "notice.background", title: "Lavoro in background finito", detail: "Un progetto consegnato o un modello appena scaricato e pronto.", keywords: "background progetto consegnato modello scaricato pronto", section: .notifications, sub: 1),
+    SettingsItem(id: "shortcutSearch", title: "Cerca una scorciatoia", detail: "Per nome o per combinazione.", keywords: "scorciatoie tastiera tasti cerca", section: .shortcuts, sub: 0),
+    SettingsItem(id: "shortcutsReset", title: "Ripristina tutte le scorciatoie", detail: "Tornano le combinazioni iniziali; Quick Entry ha la sua.", keywords: "ripristina scorciatoie tastiera predefinite", section: .shortcuts, sub: 0),
+    SettingsItem(id: "personality", title: "Personalità di Arc", detail: "Il tono delle risposte, in chat e nei lavori.", keywords: "personalità tono stile carattere conciso caloroso", section: .chat, sub: 0),
+    SettingsItem(id: "timeZone", title: "Fuso orario", detail: "Che ora è per Arc. Di solito quello del Mac.", keywords: "fuso orario ora data zona", section: .chat, sub: 1),
+    SettingsItem(id: "autoArchive", title: "Archivia le chat inattive", detail: "Dopo questi giorni senza messaggi. Le fissate mai.", keywords: "archivia automatico inattive vecchie pulizia", section: .sessions, sub: 0),
+    SettingsItem(id: "archived", title: "Chat archiviate", detail: "Ripristina per riportarle tra le sessioni.", keywords: "archiviate archivio ripristina", section: .sessions, sub: 1),
+    SettingsItem(id: "projectsFolder", title: "Cartella dei progetti nuovi", detail: "Dove si apre la scelta della cartella quando importi un progetto.", keywords: "cartella progetti nuovi importa predefinita", section: .sessions, sub: 2),
+    SettingsItem(id: "workFolder", title: "Cartella di lavoro", detail: "Dove si apre il terminale quando non c’è un progetto.", keywords: "cartella lavoro predefinita terminale", section: .workspace, sub: 0),
+    SettingsItem(id: "repoRoots", title: "Cerca repository in", detail: "Le cartelle in cui Earendel cerca i repository git.", keywords: "git repository cerca cartelle radici", section: .workspace, sub: 1),
+    SettingsItem(id: "repoExcludes", title: "Escludi", detail: "Nomi di cartelle da saltare, separati da virgole.", keywords: "escludi esclusioni node_modules", section: .workspace, sub: 1),
+    SettingsItem(id: "repoList", title: "Repository trovati", detail: "Fai clic su Importa per farne un progetto di Arc.", keywords: "repository trovati importa", section: .workspace, sub: 1),
+    SettingsItem(id: "terminalEnv", title: "Variabili del terminale", detail: "Una per riga, NOME=valore. Mai chiavi o password.", keywords: "variabili ambiente env terminale shell", section: .workspace, sub: 2),
+    SettingsItem(id: "commandPolicy", title: "Comandi di Arc", detail: "Arc esegue i comandi solo nel suo spazio isolato, senza rete, e solo i programmi permessi.", keywords: "approvazione comandi sandbox sicurezza permessi", section: .security, sub: 0),
+    SettingsItem(id: "approvalTimeout", title: "Attesa dell’approvazione", detail: "Quanto aspetta una modifica a un servizio collegato prima di valere come no.", keywords: "approvazione attesa timeout scadenza conferma", section: .security, sub: 0),
+    SettingsItem(id: "redactSecrets", title: "Oscura i segreti", detail: "Chiavi, token e password nei testi diventano [segreto] prima di arrivare al modello cloud.", keywords: "segreti oscura chiavi token password privacy", section: .security, sub: 1),
+    SettingsItem(id: "fallbackModel", title: "Modello di riserva", detail: "Risponde quando un modello cloud non può: senza rete, budget finito, servizio fermo.", keywords: "riserva fallback modello principale non risponde", section: .models, sub: 2),
+    SettingsItem(id: "maxHelpers", title: "Aiutanti in parallelo", detail: "Quanti aiutanti di Arc lavorano insieme. La memoria del Mac può permetterne meno.", keywords: "aiutanti subagenti paralleli delega", section: .models, sub: 2),
+    SettingsItem(id: "dictationShortcut", title: "Scorciatoia della dettatura", detail: "In Quick Entry: avvia e ferma la dettatura.", keywords: "dettatura scorciatoia microfono", section: .voice, sub: 0),
+    SettingsItem(id: "voiceLanguage", title: "Lingua della dettatura", detail: "Automatica riconosce da sola italiano e inglese.", keywords: "lingua dettatura whisper italiano inglese", section: .voice, sub: 0),
+    SettingsItem(id: "voiceMax", title: "Durata massima della registrazione", detail: "Poi la dettatura si ferma da sola.", keywords: "durata registrazione massima secondi", section: .voice, sub: 0),
+    SettingsItem(id: "readAloud", title: "Leggi le risposte ad alta voce", detail: "Arc legge ogni risposta appena arriva.", keywords: "leggi alta voce sintesi kokoro", section: .voice, sub: 1),
+    SettingsItem(id: "voiceName", title: "Voce", detail: "La voce di Kokoro che legge le risposte.", keywords: "voce kokoro sara nicola", section: .voice, sub: 1),
+] + ArcHostSettings.limits.map { limit in
+    SettingsItem(id: "limit." + limit.key, title: limit.title, detail: "Da \(limit.range.lowerBound) a \(limit.range.upperBound). Di solito \(limit.standard).",
+                 keywords: "limiti passi tentativi lettura comandi", section: limit.key == "max_helpers" ? .models : .advanced, sub: limit.key == "max_helpers" ? 2 : 1)
+}.filter { $0.id != "limit.max_helpers" }

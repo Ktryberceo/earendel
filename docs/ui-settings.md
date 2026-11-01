@@ -48,6 +48,27 @@ checked in both appearances.
 ## Export, import, reset
 
 Esporta writes a JSON of the app's own preferences (a fixed list of keys: avatars except the image,
-language, notifications, view, panels, filters, the project engine). Never keys, tokens or cloud
-secrets. Importa reads only the listed keys with the right type and says how many it applied.
-Ripristina asks first, then removes those keys and the project engine choice.
+language, notifications, view, panels, filters, shortcuts, sessions, workspace, voice, the project
+engine) and, as `arc`, the host's choices of `arc-settings.json`. Never keys, tokens or cloud
+secrets; the terminal's variables refuse names that look like secrets. Importa reads only the listed
+keys with the right type (and `arc` with the host's own checks) and says how many it applied.
+Ripristina asks first, then removes those keys, empties `arc-settings.json` and the engine choice.
+
+## Where each setting acts
+
+App choices live in UserDefaults; the host's in `~/Library/Application Support/Earendel/arc-settings.json`
+(`packaging/ArcSettings.swift` writes only what differs from today; `host/crates/host/src/arc_settings.rs`
+reads it with the same ranges; the chat's filter `scripts/context_budget.py` reads the chat's two).
+A missing key is today's behaviour.
+
+| Page | Setting | Acts in |
+|---|---|---|
+| Notifiche | main switch, five kinds, Prova notifica | `ArcActivityWatcher` (EarendelWindow.swift): jobs by result, sessions waiting for an answer, connector writes waiting for a yes, models ready |
+| Scorciatoie | every menu key, dictation key, Ripristina tutte | `AppShortcuts.apply` on the main menu; Quick Entry's panel (dictation) |
+| Chat | personality, time zone | chat filter (`arc_system`), job context (`today_and_person`), file answers |
+| Sessioni | auto-archive, archived list, projects folder | `autoArchive` in refreshSessions; Open WebUI archive toggle; DeveloperWindow's import panel |
+| Spazio di lavoro | work folder, repository search, terminal variables | ProjectPanel's shell; `WorkspaceSettings.repositories` → DeveloperWindow import |
+| Sicurezza | approval wait, Oscura i segreti | connectors.rs `pending_ttl` (never above 30 min); engine `cloud/redact.rs` before a cloud request |
+| Modelli › Riserva e aiutanti | reserve model, helpers | engine `cloud.json` `fallback_model`; `tl.parallel` capped in runtime_env.rs |
+| Avanzate › Limiti di Arc | steps, retries, file read, command output | `construct_job` (`init_tool_loop`, `ToolsConfig`) |
+| Voce | dictation on/off, language, max length, read aloud, voice | QuickEntryDictation; Open WebUI user settings (`responseAutoPlayback`, `audio.tts.voice`) |

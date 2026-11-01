@@ -16,7 +16,8 @@ PACKAGING = ROOT / 'packaging'
 SOURCES = ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift',
            'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'AgentsPanel.swift', 'Avatars.swift',
            'WorkspaceLocal.swift', 'MemoryPage.swift', 'ConnectorsPage.swift', 'ConnectedApps.swift', 'ConnectedAppsView.swift',
-           'CloudSettingsView.swift', 'SettingsSections.swift', 'SettingsKit.swift', 'QuickEntry.swift', 'SettingsWindow.swift', 'SettingsCheck.swift')
+           'CloudSettingsView.swift', 'SettingsSections.swift', 'SettingsKit.swift', 'QuickEntry.swift', 'AppShortcuts.swift', 'ArcSettings.swift', 'ArcActivity.swift',
+           'SettingsArcPages.swift', 'SettingsWindow.swift', 'SettingsCheck.swift')
 
 
 @unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')

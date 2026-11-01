@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Cocoa
 
 /// Impostazioni without the app (tests/test_settings_window.py compiles and runs it): every Earendel
@@ -29,7 +30,7 @@ enum SettingsCheck {
         let prefs = AvatarPrefs(defaults: defaults, folder: temp.appendingPathComponent("support"))
 
         // The sections, in order, each with a title and a symbol that exists.
-        expect(SettingsSection.allCases.map(\.title) == ["Generale", "Modelli", "Progetti", "Connessioni", "Memoria e copia", "Diagnostica", "Avanzate"],
+        expect(SettingsSection.allCases.map(\.title) == ["Generale", "Notifiche", "Scorciatoie", "Chat", "Sessioni", "Modelli", "Progetti", "Spazio di lavoro", "Sicurezza", "Connessioni", "Voce", "Memoria e copia", "Diagnostica", "Avanzate"],
                "sections: \(SettingsSection.allCases.map(\.title))")
         for section in SettingsSection.allCases {
             expect(NSImage(systemSymbolName: section.symbol, accessibilityDescription: nil) != nil, "symbol of \(section): \(section.symbol)")
@@ -41,7 +42,7 @@ enum SettingsCheck {
             ("Lingua", .general, 0), ("Copia di sicurezza", .memory, 1), ("Scarica Arc Heavy…", .models, 0),
             ("Esporta diagnostica runtime (24 ore)…", .diagnostics, 1), ("Verifica Earendel…", .diagnostics, 0),
             ("Modelli cloud…", .models, 1), ("Progetti locali…", .projects, 0), ("App collegate…", .connections, 1),
-            ("Sviluppo con un piano per giro…", .advanced, 0), ("Avvisa quando Arc finisce un lavoro…", .general, 1),
+            ("Sviluppo con un piano per giro…", .advanced, 0), ("Avvisa quando Arc finisce un lavoro…", .notifications, 0),
             ("Tieni sveglio il Mac mentre Arc lavora…", .general, 1),
         ]
         expect(settingsMenuEntries.map(\.italian) == expected.map(\.0), "menu order: \(settingsMenuEntries.map(\.italian))")
@@ -60,6 +61,7 @@ enum SettingsCheck {
         var asked: [String] = []
         let settings = SettingsWindowController(prefs: prefs, defaults: defaults)
         settings.fetch = { path, done in asked.append(path); let answer = fixtures[path] ?? (0, nil); done(answer.0, answer.1) }
+        settings.arc.hostURL = temp.appendingPathComponent("support/arc-settings.json")
         expect(settings.current == .general, "a first open shows Generale")
         expect(settings.window?.title == "Impostazioni" && settings.window?.titlebarAppearsTransparent == true, "Impostazioni, no grey title bar")
         expect(settings.rows.count == SettingsSection.allCases.count && settings.panes.count == SettingsSection.allCases.count, "a row and a pane per section")
@@ -186,6 +188,7 @@ enum SettingsCheck {
             expect(title.range(of: #"\b(the|download|open|settings|backup|verify|export|models|general)\b"#, options: [.regularExpression, .caseInsensitive]) == nil, "Italian: \(title)")
         }
 
+        arcPages(settings, defaults: defaults, temp: temp)
         design(settings, defaults: defaults, temp: temp)
 
         if let folder = ProcessInfo.processInfo.environment["EARENDEL_SETTINGS_RENDER"] {
@@ -209,6 +212,163 @@ enum SettingsCheck {
         print("PASS")
     }
 
+    /// The pages of ai/settings-complete: each control saves where the app or the host reads it.
+    static func arcPages(_ settings: SettingsWindowController, defaults: UserDefaults, temp: URL) {
+        let arc = settings.arc
+        let host = arc.hostURL
+        var sent: [(String, String, [String: Any]?)] = []
+        var answers: [String: (Int, [String: Any]?)] = [
+            "/api/v1/chats/archived?page=1": (200, ["chats": [["id": "c-1", "title": "Vecchia chat"], ["id": "x y", "title": "rotta"]]]),
+            "/earendel/cloud": (200, ["config": ["fallback_model": "qwen3.8:27b"]]),
+            "/earendel/cloud/config": (200, [:]),
+        ]
+        arc.request = { method, path, body, done in sent.append((method, path, body)); let a = answers[path] ?? (200, nil); done(a.0, a.1) }
+
+        // Notifiche: the main switch greys the kinds; each kind saved; Prova notifica says what happened.
+        settings.show(.notifications)
+        expect(arc.notices.count == 5 && arc.notices[.replyReady]?.state == .on && arc.notices[.approval]?.state == .off, "kinds start as today")
+        arc.notify.state = .on
+        arc.notices[.approval]?.state = .on
+        arc.noticeChanged(nil)
+        expect(ArcNotice.approval.allowed(defaults), "approval on")
+        arc.notify.state = .off
+        arc.noticeChanged(nil)
+        expect(!ArcNotice.replyReady.allowed(defaults) && arc.notices.values.allSatisfy { !$0.isEnabled }, "main switch off")
+        arc.notify.state = .on
+        arc.noticeChanged(nil)
+        settings.onTestNotification = nil
+        arc.testNotice.performClick(nil)
+        expect(arc.testRow.detailLabel.stringValue.contains("finestra di Earendel"), "no hook: \(arc.testRow.detailLabel.stringValue)")
+        settings.onTestNotification = { done in done(false) }
+        arc.testNotice.performClick(nil)
+        expect(arc.testRow.detailLabel.stringValue.contains("Impostazioni di Sistema"), "refused: \(arc.testRow.detailLabel.stringValue)")
+        settings.onTestNotification = { done in done(true) }
+        arc.testNotice.performClick(nil)
+        expect(arc.testRow.detailLabel.stringValue.hasPrefix("Inviata"), "sent")
+
+        // Scorciatoie: record a new key, a conflict refused, search, reset after asking.
+        settings.show(.shortcuts)
+        var changed = 0
+        settings.onShortcutsChanged = { changed += 1 }
+        arc.systemShortcuts = { [] }
+        arc.quickEntryShortcut = { QuickEntryShortcut.standard }
+        expect(arc.shortcutRows.count == AppShortcuts.all.count && arc.shortcutButtons["newSession"]?.title == "⌘N", "every shortcut listed")
+        arc.startRecording("newSession")
+        expect(arc.shortcutButtons["newSession"]?.title == "Premi la combinazione…", "recording")
+        arc.pressed(QuickEntryShortcut(keyCode: UInt32(kVK_ANSI_T), modifiers: [.command, .option]))
+        expect(AppShortcuts.current("newSession", defaults)?.title == "⌥⌘T" && changed == 1 && arc.shortcutButtons["newSession"]?.title == "⌥⌘T", "remapped")
+        arc.startRecording("closeTab")
+        arc.pressed(QuickEntryShortcut(keyCode: UInt32(kVK_ANSI_V), modifiers: [.command]))
+        expect(AppShortcuts.current("closeTab", defaults)?.title == "⌘W" && arc.shortcutRows["closeTab"]!.detailLabel.stringValue.contains("Incolla") && changed == 1, "conflict refused")
+        arc.startRecording("closeTab")
+        arc.pressed(QuickEntryShortcut.standard)
+        expect(arc.shortcutRows["closeTab"]!.detailLabel.stringValue.contains("Quick Entry"), "Quick Entry's key refused")
+        arc.shortcutSearch.stringValue = "incolla"
+        arc.showShortcuts()
+        expect(arc.shortcutRows.keys.sorted() == ["paste"], "search: \(arc.shortcutRows.keys)")
+        arc.shortcutSearch.stringValue = ""
+        SettingsConfirm.answer = { _ in true }
+        arc.resetShortcuts.performClick(nil)
+        expect(AppShortcuts.current("newSession", defaults)?.title == "⌘N" && changed == 2, "reset all")
+        SettingsConfirm.answer = nil
+
+        // Chat and Avanzate › Limiti: arc-settings.json, only the changes.
+        settings.show(.chat)
+        arc.personality.selectItem(at: 1)
+        arc.hostChanged(arc.personality)
+        if let zone = arc.timeZone.itemArray.firstIndex(where: { $0.representedObject as? String == "Asia/Tokyo" }) { arc.timeZone.selectItem(at: zone) }
+        arc.hostChanged(arc.timeZone)
+        let turns = arc.limitPopups["max_turns"]!
+        turns.selectItem(at: turns.itemArray.firstIndex { $0.representedObject as? Int == 120 }!)
+        arc.hostChanged(turns)
+        arc.redactSecrets.state = .on
+        arc.hostChanged(arc.redactSecrets)
+        arc.approvalTimeout.selectItem(at: 1)
+        arc.hostChanged(arc.approvalTimeout)
+        var file = try! JSONSerialization.jsonObject(with: Data(contentsOf: host)) as! [String: Any]
+        expect(file["personality"] as? String == "concisa" && file["time_zone"] as? String == "Asia/Tokyo" && file["max_turns"] as? Int == 120
+               && file["redact_secrets"] as? Bool == true && file["approval_minutes"] as? Int == 5 && file["max_helpers"] == nil, "host file: \(file)")
+        expect(arc.limitPopups["max_helpers"]?.titleOfSelectedItem == "4 (predefinito)", "helpers default shown")
+        settings.load()
+        expect(arc.personality.indexOfSelectedItem == 1 && arc.limitPopups["max_turns"]?.selectedItem?.representedObject as? Int == 120, "shown again")
+
+        // Sessioni: the archived list with Ripristina; the days saved.
+        settings.show(.sessions)
+        expect(arc.archivedRows.map(\.titleLabel.stringValue) == ["Vecchia chat"], "archived: \(arc.archivedRows.map(\.titleLabel.stringValue))")
+        (arc.archivedRows[0].control as? NSButton)?.performClick(nil)
+        expect(sent.contains { $0.0 == "POST" && $0.1 == "/api/v1/chats/c-1/archive" }, "restore: \(sent.map(\.1))")
+        arc.autoArchive.selectItem(at: 3)
+        arc.sessionsChanged(nil)
+        expect(SessionSettings.archiveDays(defaults) == 30, "30 days")
+        arc.pickFolder = { _, done in done(temp) }
+        arc.projectsFolder.performClick(nil)
+        expect(defaults.string(forKey: SessionSettings.projectsFolderKey) == temp.path, "projects folder")
+
+        // Spazio di lavoro: a root, the repositories under it, Importa reaches the hook.
+        let repo = temp.appendingPathComponent("code/sito/.git")
+        try! FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        settings.show(.workspace)
+        arc.pickFolder = { _, done in done(temp.appendingPathComponent("code")) }
+        arc.repoRoots.performClick(nil)
+        var imported: URL?
+        settings.onImportRepository = { imported = $0 }
+        expect(arc.repoRows.map(\.titleLabel.stringValue) == ["sito"], "repos: \(arc.repoRows.map(\.titleLabel.stringValue))")
+        (arc.repoRows[0].control as? NSButton)?.performClick(nil)
+        expect(imported?.lastPathComponent == "sito", "import hook")
+        arc.terminalEnv.string = "EDITOR=nano\nGITHUB_TOKEN=x"
+        arc.saveTerminalEnv()
+        expect(WorkspaceSettings.env(defaults) == ["EDITOR": "nano"] && arc.terminalEnvRow.detailLabel.stringValue.contains("segreto"), "env saved, secret refused")
+
+        // Modelli › Riserva: the engine's cloud configuration.
+        settings.show(.models, pane: 2)
+        expect(arc.fallbackModel.indexOfSelectedItem == 1, "the engine's reserve shown")
+        arc.fallbackModel.selectItem(at: 0)
+        arc.fallbackChanged(nil)
+        expect(sent.last?.1 == "/earendel/cloud/config" && sent.last?.2?["fallback_model"] as? String == "qwen3.5:9b", "fallback sent")
+        answers["/earendel/cloud/config"] = (0, nil)
+        arc.fallbackChanged(nil)
+        expect(arc.fallbackRow.detailLabel.stringValue.contains("non ha risposto"), "engine down said")
+
+        // Modelli › Sul Mac: a stopped Medium offers «Scarica e configura», which resumes the download.
+        settings.fetch = { path, done in
+            done(path == "/earendel/status" ? 200 : 0, path == "/earendel/status" ? ["downloads": ["models": [
+                ["name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true],
+                ["name": "qwen3.8:27b", "label": "Arc Medium", "role": "medium", "state": "paused", "usable": false, "percent": 40],
+            ]]] : nil)
+        }
+        settings.show(.models, pane: 0)
+        expect(settings.localRows.map(\.canDownload) == [false, true, false], "only the stopped Medium: \(settings.localRows.map(\.canDownload))")
+        let download = all(settings.pages[.models]![0]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-medium" }
+        download?.performClick(nil)
+        expect(sent.last?.0 == "POST" && sent.last?.1 == "/earendel/downloads/resume", "download resumed: \(sent.last?.1 ?? "")")
+
+        // Voce: saved where Quick Entry and the chat read it.
+        var voice = 0
+        settings.onVoiceChanged = { voice += 1 }
+        settings.show(.voice)
+        arc.voiceLanguage.selectItem(at: 1)
+        arc.readAloud.state = .on
+        arc.voiceChanged(nil)
+        expect(VoiceSettings.language(defaults) == "it" && defaults.bool(forKey: VoiceSettings.readAloudKey) && voice == 1, "voice saved")
+        expect(arc.dictationShortcut.title == "⌘D", "dictation key: \(arc.dictationShortcut.title)")
+
+        // Esporta carries the new keys and the host's choices; Importa puts them back.
+        let out = temp.appendingPathComponent("tutte.json")
+        settings.pickExport = { $0(out) }
+        settings.exportSettings.performClick(nil)
+        let exported = try! JSONSerialization.jsonObject(with: Data(contentsOf: out)) as! [String: Any]
+        let values = exported["settings"] as! [String: Any]
+        expect((exported["arc"] as? [String: Any])?["max_turns"] as? Int == 120 && values[SessionSettings.archiveDaysKey] != nil
+               && values[VoiceSettings.languageKey] as? String == "it" && values[ArcNotice.approval.key] as? Bool == true, "export: \(exported["arc"] ?? "")")
+        try! "{}".write(to: host, atomically: true, encoding: .utf8)
+        SettingsConfirm.answer = { _ in true }
+        settings.pickImport = { $0(out) }
+        settings.importSettings.performClick(nil)
+        SettingsConfirm.answer = nil
+        file = try! JSONSerialization.jsonObject(with: Data(contentsOf: host)) as! [String: Any]
+        expect(file["max_turns"] as? Int == 120 && file["personality"] as? String == "concisa", "import: host file \(file)")
+    }
+
     static func luminance(_ color: NSColor) -> Double {
         let c = color.usingColorSpace(.sRGB)!
         func channel(_ v: CGFloat) -> Double { let v = Double(v); return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
@@ -223,7 +383,7 @@ enum SettingsCheck {
         let window = settings.window!
         window.setContentSize(NSSize(width: 900, height: 640))
         // Every row the index names is on its page (the embedded pages and the footer are elsewhere).
-        let elsewhere: Set<String> = ["cloud", "connectors", "apps", "memory", "settingsExport", "settingsImport", "settingsReset", "localModels"]
+        let elsewhere: Set<String> = ["cloud", "connectors", "apps", "memory", "settingsExport", "settingsImport", "settingsReset", "localModels", "archived"]
         for item in settingsIndex where !elsewhere.contains(item.id) {
             settings.select(item.section, pane: item.sub)
             expect(settings.row(item.id) != nil, "row \(item.id) on its page")
@@ -256,7 +416,7 @@ enum SettingsCheck {
         // Rows: at least 44 pt, text 16 pt from the left, the control 16 pt from the right, centred.
         settings.select(.general)
         window.contentView!.layoutSubtreeIfNeeded()
-        for id in ["language", "notify", "awake", "name", "initials", "image", "arcKind"] {
+        for id in ["language", "awake", "name", "initials", "image", "arcKind"] {
             let row = settings.row(id)!
             row.layoutSubtreeIfNeeded()
             let control = row.control!.alignmentRect(forFrame: row.control!.frame)

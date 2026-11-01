@@ -109,6 +109,9 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/ShellTerminal.swift \
   packaging/ProjectPanel.swift \
   packaging/QuickEntry.swift \
+  packaging/AppShortcuts.swift \
+  packaging/ArcSettings.swift \
+  packaging/SettingsArcPages.swift \
   packaging/EarendelWindow.swift \
   -framework Cocoa -framework WebKit -framework UserNotifications -framework Metal -framework MetalKit -framework Carbon
 
