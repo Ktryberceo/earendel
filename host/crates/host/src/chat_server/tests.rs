@@ -463,7 +463,10 @@ fn a_foreign_program_on_the_chat_port_is_never_used() {
     let stranger = std::net::TcpListener::bind(("127.0.0.1", spec.port)).unwrap();
     spec.port_wait = Duration::from_millis(50);
     let supervisor = Supervisor::start(spec.clone());
-    let deadline = Instant::now() + Duration::from_secs(5);
+    // How long to wait for the report, not what is checked: naming the holder runs lsof, which took
+    // over 5 s on a loaded Mac (a full run of 44 s instead of 8, 2026-11-01). The test ends as soon as
+    // the stranger is named.
+    let deadline = Instant::now() + Duration::from_secs(30);
     while supervisor.foreign().is_none() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -474,7 +477,7 @@ fn a_foreign_program_on_the_chat_port_is_never_used() {
     let log = std::fs::read_to_string(&spec.log).unwrap_or_default();
     assert!(log.contains(&spec.port.to_string()), "{log}");
     drop(stranger);
-    assert!(supervisor.wait_starts(1, Duration::from_secs(10)), "the chat starts once the port is free");
+    assert!(supervisor.wait_starts(1, Duration::from_secs(30)), "the chat starts once the port is free");
     assert_eq!(supervisor.foreign(), None);
     assert!(supervisor.stop(Duration::from_secs(5)));
 }
