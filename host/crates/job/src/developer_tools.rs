@@ -767,7 +767,9 @@ pub fn elided_call(call: &Value) -> JR<Value> {
     } else {
         Map::new()
     };
-    if let Some(arguments) = function.get("arguments").and_then(py::plain_dict) {
+    // A plan stays whole: the latest one is the model's own list of what is left (tool_loop's view).
+    let plan = function.get("name").and_then(Value::as_str) == Some("update_plan");
+    if let Some(arguments) = function.get("arguments").and_then(py::plain_dict).filter(|_| !plan) {
         let shortened: Map<String, Value> = arguments
             .iter()
             .map(|(key, value)| {
