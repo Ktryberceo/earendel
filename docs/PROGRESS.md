@@ -588,3 +588,12 @@ cambiato, risultato misurato, prossimo passo.
 - «Usa il motore di sviluppo precedente» resta: l'host Rust esegue ancora il motore "plan". Ora è «Sviluppo con un piano per giro» in Avanzate e salva senza perdere le altre chiavi del file.
 - Misurato: SettingsCheck verde (ogni voce di menu → sezione, impostazioni salvate, file del motore, pulsanti); 22 test Swift/sorgente mirati verdi. Non provato dal vivo.
 - Prossimo: aprire la finestra nell'app costruita e provare ogni sezione con la chat pronta.
+
+## 2026-11-01 — Strumenti dei connettori dietro una ricerca (Claude, sessione laterale)
+
+- Ramo `ai/deferred-tools`. La chat riceve solo i nomi dei servizi collegati, più due strumenti: `cerca_strumenti` (restituisce gli schemi adatti, al massimo 5) e `usa_strumento`. Carte di conferma e sandbox sono invariate.
+- Pagina Connettori: una spunta per ogni strumento, lettura accesa e scrittura spenta di default. Uno strumento spento non si cerca e non si esegue, né in chat né nei lavori.
+- Misurato senza inferenza, con il tokenizer e il template di Qwen3.8-27B e il server GitHub 2.0.3 (46 strumenti): +14.727 token per turno prima, +447 dopo (−97%). Una ricerca costa 180–1.730 token, solo nel turno in cui serve.
+- Test: 36 test Rust dei connettori verdi; ConnectorsCheck Swift verde.
+- Prossimo: nella prova dal vivo, contare le chiamate corrette passando da `cerca_strumenti` a `usa_strumento`.
+

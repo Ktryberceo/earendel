@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Connector tools behind a search, one tick per tool
+- The chat no longer receives every tool of the connected services. It gets their names and two
+  tools: `cerca_strumenti` answers with the schemas of the tools that fit, and `usa_strumento` runs
+  one of them. Confirmation cards, sandbox and egress journal are unchanged. With GitHub connected
+  (46 tools), every turn's prompt costs 447 tokens instead of 14 727 (Qwen tokenizer,
+  docs/measurements/deferred-connector-tools.md).
+- The Connettori page has a tick for each tool of a connected service. Reads start on and writes
+  start off. A tool that is off is never offered to the chat or to a job, and is never run.
+- A call that leaves out a required parameter gets the tool's schema back without reaching the
+  service.
+
 ### One Impostazioni window
 - Impostazioni (⌘, or the sidebar) is one window with seven sections: Generale (chat language,
   notifications, keep the Mac awake, avatars), Modelli (Light, Medium and Heavy with their state, Heavy's

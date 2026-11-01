@@ -1393,3 +1393,16 @@ saves only before another chat takes the slot, before an unload, or after ten id
 - Four host-started builders failed on "NO TESTS RAN" or `import pytest`; the journal kept no output.
   Builders are told to write unittest tests in the check's folder, failures name the cause, and the
   journal keeps the output tail.
+
+## 2026-11-01 — Open WebUI fixes the tool list for the whole turn
+
+- Open WebUI 0.11.4 asks an MCP server for `tools/list` once per chat request
+  (`connect_mcp_server` in `process_chat_payload`, `utils/middleware.py`). A tool that a search
+  "loads" in the middle of a turn cannot appear as a native tool in that turn. The deferred
+  connector tools therefore pair the search with a generic call (`usa_strumento`).
+- Listing every connector tool on every turn was expensive: GitHub's official server alone (46
+  tools) costs 14 727 prompt tokens with Qwen's chat template. Names plus a search cost 447
+  (docs/measurements/deferred-connector-tools.md).
+- github-mcp-server 2.0.3 answers `initialize` and `tools/list` with a dummy token and the
+  network denied, so its tool list can be measured offline.
+

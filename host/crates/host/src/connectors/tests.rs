@@ -115,6 +115,11 @@ fn tools_page(cursor: Option<&str>) -> Value {
 
 /// Answers MCP with `token` as the only credential; tools/call answers as SSE.
 fn mcp_service(token: &'static str) -> Fake {
+    mcp_service_listing(token, None)
+}
+
+/// [`mcp_service`] listing `tools` in one page instead of the three test tools.
+fn mcp_service_listing(token: &'static str, tools: Option<Vec<Value>>) -> Fake {
     Fake::start(move |request, _| {
         let expected = format!("Bearer {token}");
         if request.header("authorization") != Some(expected.as_str()) {
@@ -134,7 +139,13 @@ fn mcp_service(token: &'static str) -> Fake {
                 json!({"jsonrpc": "2.0", "id": id, "result": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "fake"}}}).to_string(),
             ),
             "notifications/initialized" => (202, Vec::new(), "application/json", String::new()),
-            "tools/list" => json_answer(json!({"jsonrpc": "2.0", "id": id, "result": tools_page(message["params"]["cursor"].as_str())})),
+            "tools/list" => {
+                let page = match &tools {
+                    Some(tools) => json!({"tools": tools}),
+                    None => tools_page(message["params"]["cursor"].as_str()),
+                };
+                json_answer(json!({"jsonrpc": "2.0", "id": id, "result": page}))
+            }
             "tools/call" => {
                 let name = message["params"]["name"].as_str().unwrap_or("");
                 let text = format!("{name} {}", message["params"]["arguments"]);
@@ -365,6 +376,16 @@ fn the_search_returns_the_schema_of_the_tool_that_fits() {
     assert_eq!(missing.reason, "missing_arguments");
     assert!(missing.detail.contains("id") && missing.detail.contains("\"required\""), "{}", missing.detail);
     assert_eq!(fake.seen().len(), calls);
+}
+
+#[test]
+fn among_equal_matches_the_name_closest_to_the_request_comes_first() {
+    let scratch = Scratch::new("closest");
+    let read = |name: &str| json!({"name": name, "description": "", "annotations": {"readOnlyHint": true}});
+    let fake = mcp_service_listing(TOKEN, Some(vec![read("list_issue_fields"), read("list_issue_types"), read("list_issues")]));
+    let (service, _) = service(&scratch.0, vec![token_connector(&format!("{}/mcp", fake.base))]);
+    service.set_token("tracker", TOKEN).unwrap();
+    assert_eq!(service.search_tools("list issues", None)["trovati"][0]["nome"], json!("tracker__list_issues"));
 }
 
 #[test]
@@ -767,3 +788,29 @@ fn a_sandboxed_server_writes_only_its_folder_and_reaches_only_the_proxy() {
     assert!(own.join("inside.txt").is_file() && !outside.exists());
     drop(other);
 }
+
+/// Not a check: writes what the chat receives for a real tool list, to count its tokens
+/// (docs/measurements/deferred-connector-tools.md). `EARENDEL_MEASURE_TOOLS` is a `tools/list`
+/// array, `EARENDEL_MEASURE_OUT` a directory.
+#[test]
+#[ignore]
+fn measure_what_the_chat_receives() {
+    let (Ok(input), Ok(out)) = (std::env::var("EARENDEL_MEASURE_TOOLS"), std::env::var("EARENDEL_MEASURE_OUT")) else { return };
+    let tools: Vec<Value> = serde_json::from_str(&std::fs::read_to_string(input).unwrap()).unwrap();
+    let scratch = Scratch::new("measure");
+    let fake = mcp_service_listing(TOKEN, Some(tools));
+    let mut connector = token_connector(&format!("{}/mcp", fake.base));
+    (connector.id, connector.title) = ("github".into(), "GitHub".into());
+    let (service, _) = service(&scratch.0, vec![connector]);
+    service.set_token("github", TOKEN).unwrap();
+    let out = Path::new(&out);
+    std::fs::write(out.join("after-tools.json"), Value::Array(service.chat_tools()).to_string()).unwrap();
+    let searches: Vec<Value> = ["list issues", "create pull request", "search code", "get file contents", "notifications"]
+        .iter()
+        .map(|q| json!({"cosa": q, "risultato": service.search_tools(q, None).to_string()}))
+        .collect();
+    std::fs::write(out.join("after-searches.json"), Value::Array(searches).to_string()).unwrap();
+    let on = service.listing()["connectors"][0]["tools"].clone();
+    std::fs::write(out.join("ticks.json"), on.to_string()).unwrap();
+}
+

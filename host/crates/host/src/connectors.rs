@@ -832,31 +832,34 @@ impl Service {
             offered = narrowed;
         }
         let exact = what.trim();
-        let mut scored: Vec<(usize, &str, &str, &Value)> = Vec::new();
+        // (score, name words the request does not mention, service, title, tool)
+        let mut scored: Vec<(usize, usize, &str, &str, &Value)> = Vec::new();
         for (id, title, tools) in &offered {
             for tool in tools {
                 let name = tool.get("name").and_then(Value::as_str).unwrap_or("");
+                let extra = words(name).iter().filter(|w| !asked.iter().any(|q| alike(q, w))).count();
                 let score = if exact == name || exact == format!("{id}{SEPARATOR}{name}") {
                     usize::MAX
                 } else {
                     let (in_name, in_text) = (words(name), words(tool.get("description").and_then(Value::as_str).unwrap_or("")));
                     asked.iter().map(|q| if in_name.iter().any(|w| alike(q, w)) { 3 } else if in_text.iter().any(|w| alike(q, w)) { 1 } else { 0 }).sum()
                 };
-                scored.push((score, id, title, tool));
+                scored.push((score, extra, id, title, tool));
             }
         }
         let full_name = |id: &str, tool: &Value| format!("{id}{SEPARATOR}{}", tool.get("name").and_then(Value::as_str).unwrap_or(""));
         if !scored.iter().any(|(score, ..)| *score > 0) {
-            let names: Vec<String> = scored.iter().take(SEARCH_NAMES).map(|(_, id, _, tool)| full_name(id, tool)).collect();
+            let names: Vec<String> = scored.iter().take(SEARCH_NAMES).map(|(_, _, id, _, tool)| full_name(id, tool)).collect();
             return json!({"trovati": [], "disponibili": names, "nota": "Nessuno strumento corrisponde: cerca di nuovo con uno di questi nomi."});
         }
         scored.retain(|(score, ..)| *score > 0);
-        // Highest score first; the services' own order among equals.
-        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        // Highest score first; among equals the name with fewer words beyond the request, then the
+        // services' own order.
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         let found: Vec<Value> = scored
             .iter()
             .take(SEARCH_SCHEMAS)
-            .map(|(_, id, title, tool)| {
+            .map(|(_, _, id, title, tool)| {
                 json!({
                     "nome": full_name(id, tool),
                     "servizio": title,
@@ -866,7 +869,7 @@ impl Service {
                 })
             })
             .collect();
-        let others: Vec<String> = scored.iter().skip(SEARCH_SCHEMAS).take(SEARCH_NAMES).map(|(_, id, _, tool)| full_name(id, tool)).collect();
+        let others: Vec<String> = scored.iter().skip(SEARCH_SCHEMAS).take(SEARCH_NAMES).map(|(_, _, id, _, tool)| full_name(id, tool)).collect();
         let mut out = json!({"trovati": found});
         if !others.is_empty() {
             out["altri"] = json!(others);
