@@ -1120,6 +1120,8 @@ final class SessionTabsBar: NSView, TitlebarControl {
     struct Tab: Equatable {
         var title: String
         var state: String
+        /// False for a tab that cannot close (the terminal's Comandi di Arc).
+        var closable = true
     }
 
     var onSelect: ((Int) -> Void)?
@@ -1130,6 +1132,11 @@ final class SessionTabsBar: NSView, TitlebarControl {
     private(set) var shown: (tabs: [Tab], active: Int) = ([], -1)
     static let maxTab: CGFloat = 200
     static let minTab: CGFloat = 84
+    var maxTab = SessionTabsBar.maxTab
+    var minTab = SessionTabsBar.minTab
+    /// Each tab as wide as its title (within min and max) instead of an equal share: the terminal's
+    /// tabs, whose titles differ ("Comandi di Arc", "zsh 1").
+    var fitsTitles = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -1158,6 +1165,7 @@ final class SessionTabsBar: NSView, TitlebarControl {
             tabViews.forEach { $0.removeFromSuperview() }
             tabViews = tabs.enumerated().map { index, tab in
                 let view = SessionTabView(title: tab.title, state: tab.state)
+                view.closable = tab.closable
                 view.translatesAutoresizingMaskIntoConstraints = true
                 view.onSelect = { [weak self] in self?.onSelect?(index) }
                 view.onClose = { [weak self] in self?.onClose?(index) }
@@ -1176,20 +1184,36 @@ final class SessionTabsBar: NSView, TitlebarControl {
     override func layout() {
         super.layout()
         let plus: CGFloat = 28
-        let count = CGFloat(max(tabViews.count, 1))
-        let width = min(Self.maxTab, max(Self.minTab, (bounds.width - plus) / count))
-        let total = width * CGFloat(tabViews.count)
+        let widths = tabWidths(room: bounds.width - plus)
+        let total = widths.reduce(0, +)
         var offset: CGFloat = 0
-        if total + plus > bounds.width, shown.active >= 0 {
-            let right = width * CGFloat(shown.active + 1) + plus
+        if total + plus > bounds.width, shown.active >= 0, shown.active < widths.count {
+            let right = widths[...shown.active].reduce(0, +) + plus
             offset = min(0, bounds.width - right)
         }
+        var x = offset
         for (index, view) in tabViews.enumerated() {
-            view.frame = NSRect(x: offset + width * CGFloat(index), y: 0, width: width, height: bounds.height)
+            view.frame = NSRect(x: x, y: 0, width: widths[index], height: bounds.height)
+            x += widths[index]
             // A tab slid out of sight is hidden, not just clipped: nothing of it reaches the lights.
             view.isHidden = view.frame.minX < -0.5 || view.frame.maxX > bounds.width - plus + 0.5
         }
         newTab.frame = NSRect(x: min(offset + total, bounds.width - plus), y: 0, width: plus, height: bounds.height)
+    }
+
+    /// Each tab's width: an equal share, or (fitsTitles) its title's, both within min and max;
+    /// when they do not fit `room` they shrink together, never below the minimum.
+    func tabWidths(room: CGFloat) -> [CGFloat] {
+        guard !tabViews.isEmpty else { return [] }
+        guard fitsTitles else {
+            let width = min(maxTab, max(minTab, room / CGFloat(tabViews.count)))
+            return Array(repeating: width, count: tabViews.count)
+        }
+        // Dot, gaps and the close button around the title (SessionTabView's layout).
+        let wanted = tabViews.map { min(maxTab, max(minTab, ceil($0.title.intrinsicContentSize.width) + 10 + 6 + 7 + 4 + 16 + 6)) }
+        let total = wanted.reduce(0, +)
+        guard total > room, total > 0 else { return wanted }
+        return wanted.map { max(minTab, floor($0 * room / total)) }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {

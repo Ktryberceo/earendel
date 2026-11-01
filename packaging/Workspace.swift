@@ -286,9 +286,9 @@ struct PaneWidths {
     static let sidebarKey = "EarendelSidebarWidth"
     static let panelKey = "EarendelPanelWidth"
     static let sidebarRange: ClosedRange<Double> = 200...420
-    static let panelRange: ClosedRange<Double> = 260...760
+    static let panelRange: ClosedRange<Double> = 240...760
     static let sidebarDefault: Double = 260
-    static let panelDefault: Double = 340
+    static let panelDefault: Double = 280
     static let chatMin: Double = 380
 
     var defaults: UserDefaults = .standard

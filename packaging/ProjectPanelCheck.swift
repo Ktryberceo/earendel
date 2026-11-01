@@ -256,7 +256,7 @@ enum ProjectPanelCheck {
         panel.layoutSubtreeIfNeeded()
         expect(page.superview != nil && !page.isHidden && page.close.keyEquivalent.isEmpty, "Arc's page sits in the panel without its way back")
         expect(page.heading.window == nil && page.summary.superview == nil, "no title in the panel")
-        var tabs = dock.tabsRow.arrangedSubviews.compactMap { $0 as? SessionTabView }
+        var tabs = dock.tabsBar.tabViews
         expect(tabs.map(\.title.stringValue) == ["Comandi di Arc"] && tabs[0].active && tabs[0].close.isHidden && !dock.stop.isEnabled, "Arc's tab first, no Stop")
         var started: [URL] = []
         dock.start = { directory, columns, rows in
@@ -265,7 +265,7 @@ enum ProjectPanelCheck {
         }
         expect(dock.openShell(), "a shell opens")
         let name = (ShellSession.loginShell() as NSString).lastPathComponent
-        tabs = dock.tabsRow.arrangedSubviews.compactMap { $0 as? SessionTabView }
+        tabs = dock.tabsBar.tabViews
         expect(tabs.map(\.title.stringValue) == ["Comandi di Arc", "\(name) 1"] && tabs[1].active && page.isHidden && started == [folder] && dock.stop.isEnabled,
                "the shell's tab, in the project folder: \(tabs.map(\.title.stringValue)) \(started)")
         dock.openShell()
@@ -275,11 +275,12 @@ enum ProjectPanelCheck {
         first.onExit = { _ in exited = true }
         dock.closeShell(1)
         wait(10) { exited }
-        tabs = dock.tabsRow.arrangedSubviews.compactMap { $0 as? SessionTabView }
+        tabs = dock.tabsBar.tabViews
         expect(exited && tabs.count == 2 && dock.active == 1 && tabs[1].title.stringValue == "\(name) 2", "closing a tab hangs its shell up")
         dock.select(0)
         expect(!page.isHidden && dock.shells[0].view.isHidden && !dock.stop.isEnabled, "back to Arc's tab")
         dock.shells.forEach { $0.session?.terminate() }
+        tabBar()
         withExtendedLifetime((window, arc)) {}
     }
 
@@ -361,5 +362,35 @@ enum ProjectPanelCheck {
         settle()
         expect(window.frame.width == 760, "a narrow window stays narrow: \(window.frame.width)")
         expect(root.fittingSize.width <= 760, "nothing inside asks for more width: \(root.fittingSize.width)")
+    }
+
+    /// The terminal's tab bar (final25: "zsh 1", "+", "Stop" and "×" drew over one another and
+    /// "Comandi di…" was cut): at the panel's narrowest and at a roomy width, nothing overlaps,
+    /// Stop stays whole, and with room the titles are whole.
+    static func tabBar() {
+        for (width, shells) in [(CGFloat(PaneWidths.panelRange.lowerBound), 3), (CGFloat(280), 1), (CGFloat(700), 3)] {
+            let dock = TerminalDockView(frame: .zero)
+            dock.start = { _, _, _ in nil }
+            for _ in 0..<shells { dock.openShell() }
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+            window.contentView = dock
+            dock.layoutSubtreeIfNeeded()
+            dock.tabsBar.layoutSubtreeIfNeeded()
+            let shown = dock.tabsBar.tabViews.filter { !$0.isHidden }.map { $0.convert($0.bounds, to: nil) }
+            let plus = dock.add.convert(dock.add.bounds, to: nil), stop = dock.stop.convert(dock.stop.bounds, to: nil)
+            let parts = shown + [plus, stop]
+            for (i, a) in parts.enumerated() {
+                for b in parts[(i + 1)...] { expect(!a.insetBy(dx: 0.5, dy: 0.5).intersects(b.insetBy(dx: 0.5, dy: 0.5)), "\(width) pt: nothing overlaps: \(a) \(b)") }
+            }
+            expect(stop.maxX <= width && stop.width >= dock.stop.intrinsicContentSize.width - 1 && dock.tabsBar.tabViews[dock.active].isHidden == false,
+                   "\(width) pt: Stop whole, the shown tab in sight: \(stop)")
+            if width >= 700 {
+                for tab in dock.tabsBar.tabViews {
+                    expect(tab.title.frame.width >= tab.title.intrinsicContentSize.width - 1, "with room the title is whole: \(tab.title.stringValue) \(tab.title.frame.width)")
+                }
+            }
+            expect(dock.tabsBar.tabViews[0].title.stringValue == "Comandi di Arc" && dock.tabsBar.tabViews[0].close.isHidden, "Comandi di Arc cannot close")
+            withExtendedLifetime(window) {}
+        }
     }
 }

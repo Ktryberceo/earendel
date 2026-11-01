@@ -167,7 +167,7 @@ enum WorkspaceCheck {
     static func widthChecks() {
         let defaults = UserDefaults(suiteName: "earendel-widths-check-\(UUID().uuidString)")!
         let widths = PaneWidths(defaults: defaults)
-        expect(widths.sidebar == 260 && widths.panel == 340, "defaults")
+        expect(widths.sidebar == 260 && widths.panel == 280, "defaults: a narrower panel (final26)")
         widths.sidebar = 333
         widths.panel = 1_000
         expect(PaneWidths(defaults: defaults).sidebar == 333 && PaneWidths(defaults: defaults).panel == 760, "saved, within range")
@@ -180,7 +180,7 @@ enum WorkspaceCheck {
         fit = PaneWidths.fit(sidebar: 300, panel: 400, window: 1000)
         expect(fit == (300, 320), "the panel gives way first: \(fit)")
         fit = PaneWidths.fit(sidebar: 300, panel: 400, window: 900)
-        expect(fit == (260, 260), "then the sidebar, neither below its minimum: \(fit)")
+        expect(fit == (280, 240), "then the sidebar, neither below its minimum: \(fit)")
         fit = PaneWidths.fit(sidebar: 300, panel: 400, window: 800)
         expect(fit == (300, 0), "when even the minimums do not fit, the panel steps aside: \(fit)")
         expect(PaneWidths.fit(sidebar: nil, panel: 400, window: 700) == (0, 320), "without the sidebar the panel still fits")
@@ -190,7 +190,7 @@ enum WorkspaceCheck {
         expect(fit == (220, 0), "a closed panel takes nothing: \(fit)")
         expect(PaneWidths.dragSidebar(to: 900, panel: 340, window: 1200) == 420, "drag stops at the maximum")
         expect(PaneWidths.dragSidebar(to: 400, panel: 500, window: 1200) == 320, "drag stops where the chat would get too narrow")
-        expect(PaneWidths.dragPanel(to: 120, sidebar: 260, window: 1200) == 260, "the panel keeps its minimum")
+        expect(PaneWidths.dragPanel(to: 120, sidebar: 260, window: 1200) == 240, "the panel keeps its minimum")
         expect(PaneWidths.dragPanel(to: 700, sidebar: 260, window: 1200) == 560, "the panel leaves the chat its minimum")
     }
 
