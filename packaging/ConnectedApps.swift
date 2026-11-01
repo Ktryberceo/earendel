@@ -35,7 +35,7 @@ func clientPrompt(_ client: PendingClient) -> (title: String, detail: String) {
     return (title, lines.joined(separator: "\n\n"))
 }
 
-// Impostazioni › App collegate (ConnectedAppsWindow.swift): every client of this account.
+// Impostazioni › App collegate (ConnectedAppsView.swift): every client of this account.
 
 /// One row of `GET /earendel/clients`. Times are the host's epoch seconds.
 struct ConnectedClient: Equatable {

@@ -337,7 +337,7 @@ reserved for another project). The first `cargo test` and the app run are the ch
 | Cloud gate: config (off by default), Keychain keys, Anthropic Messages and OpenAI adapters, daily budget, egress record, status | `host/crates/engine/src/cloud/` |
 | Gate in the model port: cloud names in `/api/tags` and `/api/show`; `/api/chat` and `/api/generate` through the gate, local fallback with the reason; `GET /earendel/cloud`, admin-only `POST /earendel/cloud/config` and `/earendel/cloud/key` | `host/crates/engine/src/facade.rs` |
 | Per-chat choice (`cloud-chats.json`), settings proxy with the engine's admin token, status bar state | `host/crates/host/src/cloud_gate.rs`, `task_loop/{handle,completion,workspace,services}.rs` |
-| Settings window (Modelli cloud…), status-bar chip with the per-chat menu and "Dati in uscita dal Mac" | `packaging/CloudModels.swift`, `packaging/CloudSettingsWindow.swift`, `packaging/WorkspaceViews.swift`, `packaging/EarendelWindow.swift` |
+| Impostazioni › Modelli (Modelli cloud…), status-bar chip with the per-chat menu and "Dati in uscita dal Mac" | `packaging/CloudModels.swift`, `packaging/CloudSettingsView.swift`, `packaging/SettingsWindow.swift`, `packaging/WorkspaceViews.swift`, `packaging/EarendelWindow.swift` |
 | Tests with fake providers | `host/crates/engine/tests/cloud.rs`, unit tests in the cloud modules and `cloud_gate.rs`, `tests/test_cloud_swift.py` + `packaging/CloudCheck.swift` |
 
 Choices made while building, with reasons:

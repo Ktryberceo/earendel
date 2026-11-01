@@ -61,83 +61,21 @@ private func focusExistingCopy() -> Bool {
     return true
 }
 
-/// Opt-in developer engine read by developer_settings.py at the start of each job.
-/// Anything but "tools" (including a missing or damaged file) is the current engine.
-private func developerSettingsURL() -> URL {
-    FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/Earendel/developer-settings.json")
-}
-
-private func developerEngine() -> String {
-    guard let data = try? Data(contentsOf: developerSettingsURL()),
-          let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let engine = value["engine"] as? String else { return "tools" }
-    // M1.3: the tool loop is the default; only an explicit "plan" selects the previous engine.
-    return engine == "plan" ? "plan" : "tools"
-}
-
-private func saveDeveloperEngine(_ engine: String) -> Bool {
-    let url = developerSettingsURL()
-    do {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let data = try JSONSerialization.data(withJSONObject: ["engine": engine])
-        try data.write(to: url, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-        return true
-    } catch {
-        return false
-    }
-}
-
 private func installMenus() {
     let italian = Locale.current.language.languageCode?.identifier == "it"
     let main = NSMenu()
     let appItem = NSMenuItem()
     main.addItem(appItem)
     let appMenu = NSMenu()
-    let languageItem = NSMenuItem(title: italian ? "Lingua" : "Language", action: nil, keyEquivalent: "")
-    let languageMenu = NSMenu()
-    languageMenu.addItem(withTitle: "English", action: #selector(ChatWindow.useEnglish(_:)), keyEquivalent: "")
-        .target = ChatWindow.current
-    languageMenu.addItem(withTitle: "Italiano", action: #selector(ChatWindow.useItalian(_:)), keyEquivalent: "")
-        .target = ChatWindow.current
-    languageItem.submenu = languageMenu
     appMenu.addItem(withTitle: italian ? "Impostazioni…" : "Settings…", action: #selector(ChatWindow.showSettings(_:)), keyEquivalent: ",").target = ChatWindow.current
     appMenu.addItem(NSMenuItem.separator())
-    appMenu.addItem(languageItem)
-    appMenu.addItem(
-        withTitle: italian ? "Copia di sicurezza" : "Backup",
-        action: #selector(ChatWindow.makeBackup(_:)),
-        keyEquivalent: ""
-    ).target = ChatWindow.current
-    appMenu.addItem(withTitle: italian ? "Scarica Arc Heavy…" : "Download Arc Heavy…",
-        action: #selector(ChatWindow.installHeavy(_:)), keyEquivalent: "").target = ChatWindow.current
-    appMenu.addItem(withTitle: italian ? "Esporta diagnostica runtime (24 ore)…" : "Export runtime diagnostics (24 hours)…",
-                    action: #selector(ChatWindow.exportRuntimeDiagnostics(_:)), keyEquivalent: "")
-    appMenu.items.last?.target = ChatWindow.current
-    appMenu.addItem(withTitle: "Verifica Earendel…", action: #selector(ChatWindow.verifyEarendel(_:)), keyEquivalent: "").target = ChatWindow.current
-    appMenu.addItem(withTitle: italian ? "Modelli cloud…" : "Cloud models…",
-                    action: #selector(ChatWindow.openCloudSettings(_:)), keyEquivalent: "").target = ChatWindow.current
-    appMenu.addItem(withTitle: italian ? "Progetti locali…" : "Local projects…",
-                   action: #selector(ChatWindow.openProjects(_:)), keyEquivalent: "").target = ChatWindow.current
-    appMenu.addItem(withTitle: italian ? "App collegate…" : "Connected apps…",
-                   action: #selector(ChatWindow.openConnectedApps(_:)), keyEquivalent: "").target = ChatWindow.current
-    let engineItem = NSMenuItem(title: italian ? "Usa il motore di sviluppo precedente" : "Use the previous development engine",
-                                action: #selector(ChatWindow.toggleDeveloperEngine(_:)), keyEquivalent: "")
-    engineItem.target = ChatWindow.current
-    engineItem.state = developerEngine() == "plan" ? .on : .off
-    appMenu.addItem(engineItem)
-    ArcWorkSettings.register()
-    let notifyItem = NSMenuItem(title: italian ? "Avvisa quando Arc finisce un lavoro" : "Notify when Arc finishes a job",
-                                action: #selector(ChatWindow.toggleArcNotifications(_:)), keyEquivalent: "")
-    notifyItem.target = ChatWindow.current
-    notifyItem.state = ArcWorkSettings.notify ? .on : .off
-    appMenu.addItem(notifyItem)
-    let awakeItem = NSMenuItem(title: italian ? "Tieni sveglio il Mac mentre Arc lavora" : "Keep the Mac awake while Arc works",
-                               action: #selector(ChatWindow.toggleKeepAwake(_:)), keyEquivalent: "")
-    awakeItem.target = ChatWindow.current
-    awakeItem.state = ArcWorkSettings.awake ? .on : .off
-    appMenu.addItem(awakeItem)
+    // Every entry opens its section of Impostazioni (SettingsSections.swift); the settings live there.
+    for (index, entry) in settingsMenuEntries.enumerated() {
+        let item = NSMenuItem(title: italian ? entry.italian : entry.english, action: #selector(ChatWindow.showSettingsSection(_:)), keyEquivalent: "")
+        item.tag = index
+        item.target = ChatWindow.current
+        appMenu.addItem(item)
+    }
     appMenu.addItem(NSMenuItem.separator())
     appMenu.addItem(withTitle: italian ? "Nascondi Earendel" : "Hide Earendel", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
     appMenu.addItem(NSMenuItem.separator())
@@ -290,8 +228,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     /// Memoria and Terminale take the chat's place like Capacità (MemoryPage.swift, TerminalPage.swift).
     private let memory = MemoryPresenter()
     private let terminal = TerminalPresenter()
-    /// Impostazioni: the two avatars (SettingsWindow.swift).
-    private lazy var settings = SettingsWindowController()
+    /// Impostazioni: one window, a section for each group of settings (SettingsWindow.swift).
+    private lazy var settings: SettingsWindowController = makeSettings()
     private var avatarObserver: NSObjectProtocol?
     private var profileSave: DispatchWorkItem?
 
@@ -299,12 +237,31 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         settings.show()
     }
 
-    /// Impostazioni › App collegate: approved MCP apps and ACP editors, revoke, pending requests.
-    @objc func openConnectedApps(_ sender: Any?) {
-        Task {
-            let session = await localSession()
-            await MainActor.run { ConnectedAppsWindow.show(token: session?.token ?? "") }
+    /// An Earendel menu entry: its section of Impostazioni (`tag` indexes settingsMenuEntries).
+    @objc func showSettingsSection(_ sender: NSMenuItem) {
+        guard settingsMenuEntries.indices.contains(sender.tag) else { return settings.show() }
+        let entry = settingsMenuEntries[sender.tag]
+        settings.show(entry.section, pane: entry.pane)
+    }
+
+    private func makeSettings() -> SettingsWindowController {
+        let settings = SettingsWindowController(client: client)
+        settings.token = { [weak self] in self?.client.token ?? "" }
+        settings.fetch = { [weak self] path, done in
+            guard let self else { return done(0, nil) }
+            self.client.request("GET", path, completion: done)
         }
+        settings.onLanguage = { [weak self] locale in
+            self?.webView?.evaluateJavaScript("localStorage.setItem('locale', '\(jsString(locale))'); location.reload();")
+        }
+        settings.onWorkSettingsChanged = { [weak self] in self?.arcActivity.settingsChanged() }
+        settings.onDownloadHeavy = { [weak self] in self?.installHeavy(nil) }
+        settings.onOpenProjects = { [weak self] in self?.openProjects(nil) }
+        settings.onVerify = { [weak self] host in self?.verifyEarendel(over: host) }
+        settings.onExportDiagnostics = { [weak self] host in self?.exportRuntimeDiagnostics(over: host) }
+        settings.onBackup = { [weak self] in self?.makeBackup(nil) }
+        settings.latestBackup = { latestBackup() }
+        return settings
     }
 
     @objc func openProjects(_ sender: Any?) {
@@ -321,12 +278,13 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         developerWindow.stop(completion: completion)
     }
 
-    @objc func verifyEarendel(_ sender: Any?) {
+    /// Impostazioni › Diagnostica; a sheet on `host`, the settings window.
+    func verifyEarendel(over host: NSWindow) {
         guard setupProcess?.isRunning != true, heavyProcess?.isRunning != true else {
             let alert = NSAlert()
             alert.messageText = "Attendi il termine della preparazione"
             alert.informativeText = "La verifica può partire quando la chat è pronta."
-            alert.beginSheetModal(for: window)
+            alert.beginSheetModal(for: host)
             return
         }
         Task {
@@ -337,7 +295,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     private var diagnosticsExporting = false
 
-    @objc func exportRuntimeDiagnostics(_ sender: Any?) {
+    /// Impostazioni › Diagnostica; the save panel and the result are sheets on `host`.
+    func exportRuntimeDiagnostics(over host: NSWindow) {
         guard !diagnosticsExporting else { return }
         let italian = Locale.current.language.languageCode?.identifier == "it"
         let panel = NSSavePanel()
@@ -347,7 +306,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             : "Last 24 hours, including partial or cancelled requests. No conversations or documents. No automatic upload."
         panel.nameFieldStringValue = "Earendel-runtime-\(ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-" )).zip"
         panel.canCreateDirectories = true
-        panel.beginSheetModal(for: window) { [weak self] result in
+        panel.beginSheetModal(for: host) { [weak self] result in
             guard result == .OK, let destination = panel.url, let self = self else { return }
             self.diagnosticsExporting = true
             DispatchQueue.global(qos: .utility).async {
@@ -361,7 +320,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                     alert.informativeText = success
                         ? (italian ? "Archivio locale salvato. Puoi ispezionarlo prima di condividerlo." : "Local archive saved. You can inspect it before sharing.")
                         : (italian ? "Controlla lo spazio e i permessi della cartella, poi riprova. Il file precedente non è stato sostituito." : "Check free space and folder permissions, then retry. The previous file was not replaced.")
-                    alert.beginSheetModal(for: self.window)
+                    alert.beginSheetModal(for: host)
                 }
             }
         }
@@ -586,10 +545,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                 let external = snapshot["busy"] as? Bool == true
                 // The embedded engine never downloads from Ollama's catalogue (heavy_model.rs status).
                 let embedded = snapshot["engine"] as? String == "embedded"
-                let labels = ["unknown": "Disponibilità non verificata", "absent": embedded ? "Non ancora su questo Mac" : "Da scaricare",
-                              "downloading": "Download in corso in un’altra finestra", "interrupted": "Download interrotto",
-                              "error": "Download non riuscito", "installed": "Installato", "ready": "Pronto in memoria"]
-                var message = "Arc Heavy · " + (labels[state] ?? labels["unknown"]!)
+                var message = "Arc Heavy · " + heavyStateText(state, embedded: embedded)
                 if let bytes = snapshot["installed_bytes"] as? Double {
                     message += String(format: "\nDimensione installata: %.2f GB.", bytes / 1e9)
                 } else if let bytes = snapshot["download_bytes"] as? Double,
@@ -1015,52 +971,11 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         }
     }
 
-    @objc func useEnglish(_ sender: Any?) {
-        webView?.evaluateJavaScript("localStorage.setItem('locale', 'en-US'); location.reload();")
-    }
-
-    @objc func toggleDeveloperEngine(_ sender: NSMenuItem) {
-        let italian = Locale.current.language.languageCode?.identifier == "it"
-        let previous = developerEngine() != "plan"
-        guard saveDeveloperEngine(previous ? "plan" : "tools") else {
-            let alert = NSAlert()
-            alert.messageText = italian ? "Impostazione non salvata." : "Setting not saved."
-            alert.runModal()
-            return
-        }
-        sender.state = previous ? .on : .off
-        let alert = NSAlert()
-        alert.messageText = previous
-            ? (italian ? "Motore di sviluppo precedente attivo." : "Previous development engine on.")
-            : (italian ? "Motore di sviluppo attuale attivo." : "Current development engine on.")
-        alert.informativeText = previous
-            ? (italian ? "Dalla prossima richiesta di progetto il modello scrive il progetto in un unico piano per giro, con la revisione precedente. Resta disponibile finché il banco di prova non mostra che non serve più."
-                       : "From the next project request the model writes the project as one plan per round, with the previous review. It stays available until the bench shows it is no longer needed.")
-            : (italian ? "Dalla prossima richiesta di progetto il modello lavora con strumenti (legge, scrive, esegue i controlli) e una revisione requisito per requisito, fatta da Arc Heavy se è installato. Build e test restano quelli di Earendel. Migrazioni e verifiche senza modifiche usano sempre il motore precedente."
-                       : "From the next project request the model works with tools (reads, writes, runs the checks) and a requirement-by-requirement review, done by Arc Heavy when installed. Build and tests stay Earendel's. Migrations and read-only verification always use the previous engine.")
-        alert.runModal()
-    }
-
     /// A notification was clicked: show that chat (the id was checked by validChatID).
     private func openChat(_ id: String) {
         window.makeKeyAndOrderFront(nil)
         guard let webView, let url = URL(string: "/c/\(id)", relativeTo: chatURL) else { return }
         webView.load(URLRequest(url: url))
-    }
-
-    @objc func toggleArcNotifications(_ sender: NSMenuItem) {
-        UserDefaults.standard.set(!ArcWorkSettings.notify, forKey: ArcWorkSettings.notifyKey)
-        sender.state = ArcWorkSettings.notify ? .on : .off
-    }
-
-    @objc func toggleKeepAwake(_ sender: NSMenuItem) {
-        UserDefaults.standard.set(!ArcWorkSettings.awake, forKey: ArcWorkSettings.awakeKey)
-        sender.state = ArcWorkSettings.awake ? .on : .off
-        arcActivity.settingsChanged()
-    }
-
-    @objc func useItalian(_ sender: Any?) {
-        webView?.evaluateJavaScript("localStorage.setItem('locale', 'it-IT'); location.reload();")
     }
 
     @objc func makeBackup(_ sender: Any?) {
@@ -1151,15 +1066,6 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         alert.addButton(withTitle: "Annulla")
         completionHandler(alert.runModal() == .alertFirstButtonReturn)
     }
-}
-
-/// App settings for Arc's work, both on unless the person turns them off in the Earendel menu.
-enum ArcWorkSettings {
-    static let notifyKey = "notifyWhenArcFinishes"
-    static let awakeKey = "keepMacAwakeWhileArcWorks"
-    static func register() { UserDefaults.standard.register(defaults: [notifyKey: true, awakeKey: true]) }
-    static var notify: Bool { UserDefaults.standard.bool(forKey: notifyKey) }
-    static var awake: Bool { UserDefaults.standard.bool(forKey: awakeKey) }
 }
 
 /// Asks the person, the first time, whether an external client (an MCP app, an ACP editor) may
@@ -1375,7 +1281,6 @@ extension ChatWindow: NSMenuItemValidation {
             .connectors: { [weak self] in if let self, let chat = self.webView { self.connectors.show(over: chat) } },
         ], agents: { [weak self] in self.map { $0.agentsPanel.show(token: $0.client.token) } })
         sidebar.onSettings = { [weak self] in self?.showSettings(nil) }
-        settings.onConnectedApps = { [weak self] in ConnectedAppsWindow.show(token: self?.client.token ?? "") }
         avatarObserver = NotificationCenter.default.addObserver(forName: AvatarPrefs.changed, object: nil, queue: .main) { [weak self] _ in
             self?.pushAvatars(profile: true)
         }
@@ -1537,10 +1442,6 @@ extension ChatWindow: NSMenuItemValidation {
         alert.messageText = "Scelta del modello non salvata"
         alert.informativeText = "Il motore non ha accettato la scelta (\(code)). La chat resta sul Mac."
         alert.runModal()
-    }
-
-    @objc func openCloudSettings(_ sender: Any?) {
-        CloudSettingsWindow.show(client: client)
     }
 
     private func markSeen() {

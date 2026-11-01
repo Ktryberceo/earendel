@@ -4,7 +4,7 @@ import Cocoa
 /// when they were connected and last used, with Revoca; requests still waiting show their code, with
 /// Consenti and Non consentire. Reads and writes only `/earendel/clients…` on the host
 /// (host/crates/host/src/external/clients.rs); the list logic is in ConnectedApps.swift.
-/// `ConnectedAppsView` can sit inside another window (Impostazioni); `ConnectedAppsWindow` hosts it.
+/// Impostazioni › Connessioni hosts it (SettingsWindow.swift).
 final class ConnectedAppsView: NSView {
     private var token: String
     private let list = NSStackView()
@@ -161,41 +161,4 @@ final class ConnectedAppsView: NSView {
             DispatchQueue.main.async { completion(status, data) }
         }.resume()
     }
-}
-
-/// The window that hosts `ConnectedAppsView` (app menu › App collegate…, or Impostazioni).
-final class ConnectedAppsWindow: NSWindowController {
-    private static var shown: ConnectedAppsWindow?
-    private let view: ConnectedAppsView
-
-    static func show(token: String) {
-        let controller = shown ?? ConnectedAppsWindow(token: token)
-        shown = controller
-        controller.view.reload(token: token)
-        controller.window?.center()
-        controller.showWindow(nil)
-        controller.window?.makeKeyAndOrderFront(nil)
-    }
-
-    private init(token: String) {
-        view = ConnectedAppsView(token: token)
-        let window = WindowChrome.window(NSRect(x: 0, y: 0, width: 560, height: 440), style: [.titled, .closable, .resizable, .fullSizeContentView])
-        window.title = "App collegate"
-        window.isReleasedWhenClosed = false
-        window.backgroundColor = CapabilitiesPalette.page
-        super.init(window: window)
-        guard let content = window.contentView else { return }
-        view.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(view)
-        _ = WindowChrome.addDragArea(to: content)
-        NSLayoutConstraint.activate([
-            // Under the transparent title bar: clear of the traffic lights.
-            view.topAnchor.constraint(equalTo: content.topAnchor, constant: 44),
-            view.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 32),
-            view.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -32),
-            view.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -24),
-        ])
-    }
-
-    required init?(coder: NSCoder) { nil }
 }

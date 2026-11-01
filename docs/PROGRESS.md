@@ -562,3 +562,11 @@ cambiato, risultato misurato, prossimo passo.
 - La condivisione community è spenta.
 - Whisper: c'è il modello fissato, ma il PyAV 19 del pacchetto rompe faster-whisper. Microfono nascosto finché non si fissa `av==18.1.0`.
 - Prossimo: verificare `av==18.1.0` (eseguire la wheel richiede l'ok), poi la prova nell'app costruita.
+
+## 2026-11-01 — 0.3.1: una sola finestra Impostazioni (Claude, sessione laterale)
+
+- Ramo `ai/settings-window` da `ai/031-integration`. ⌘, e «Impostazioni» nella barra laterale aprono una finestra con sette sezioni: Generale, Modelli, Progetti, Connessioni, Memoria e copia, Diagnostica, Avanzate.
+- Il menu Earendel tiene le sue voci; ognuna apre la sua sezione (e la scheda giusta). Le finestre separate Modelli cloud e App collegate diventano sezioni.
+- «Usa il motore di sviluppo precedente» resta: l'host Rust esegue ancora il motore "plan". Ora è «Sviluppo con un piano per giro» in Avanzate e salva senza perdere le altre chiavi del file.
+- Misurato: SettingsCheck verde (ogni voce di menu → sezione, impostazioni salvate, file del motore, pulsanti); 22 test Swift/sorgente mirati verdi. Non provato dal vivo.
+- Prossimo: aprire la finestra nell'app costruita e provare ogni sezione con la chat pronta.

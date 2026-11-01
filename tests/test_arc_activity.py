@@ -36,10 +36,13 @@ class ArcActivityTests(unittest.TestCase):
         self.assertIn('.idleSystemSleepDisabled', swift)
         self.assertIn('endActivity', swift)
         self.assertIn('UNUserNotificationCenter.current().delegate = arcActivity', swift)
-        # Both settings exist in the menu and are on unless the person turns them off.
-        self.assertIn('[notifyKey: true, awakeKey: true]', swift)
-        self.assertIn('ChatWindow.toggleArcNotifications', swift)
-        self.assertIn('ChatWindow.toggleKeepAwake', swift)
+        # Both settings live in Impostazioni › Generale and are on unless the person turns them off.
+        sections = (PACKAGING / 'SettingsSections.swift').read_text()
+        settings = (PACKAGING / 'SettingsWindow.swift').read_text()
+        self.assertIn('[notifyKey: true, awakeKey: true]', sections)
+        self.assertIn('ArcWorkSettings.notifyKey', settings)
+        self.assertIn('ArcWorkSettings.awakeKey', settings)
+        self.assertIn('settings.onWorkSettingsChanged = { [weak self] in self?.arcActivity.settingsChanged() }', swift)
 
 
 if __name__ == '__main__':
