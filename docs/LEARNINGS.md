@@ -801,6 +801,14 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-01 — Rich content in Open WebUI's chat: standard Markdown from the host, drawing in
+  loader.js.** For the diff cards the host writes plain ```diff blocks (Open WebUI 0.11.4 wraps a code
+  block and its code in `language-<lang>` and a Copy bar) and loader.js puts a card before each, hiding
+  the block: Open WebUI's re-rendering stays untouched, any other client still sees a highlighted diff,
+  and no patch of the bundle is needed. Draw from text with `textContent`, never `innerHTML`: a diff is
+  the text of files Arc wrote. Node tests that slice loader.js "to the end" must stop at the next
+  section, or a new section breaks them.
+
 - **2026-11-01 — A button laid over a label can squeeze it to nothing.** The status bar's project name
   was there on final22 but 4 pt wide: the transparent button over it hugs its own (empty) width at 250,
   the label resists compression at 250, and the tie went to the button. An overlay button gets hugging
@@ -1553,3 +1561,12 @@ out without tools; it now counts only the chat's web searches.
   off. Tests: `tests/test_open_webui_patch.py` reproduces the KeyError on the original code. A first
   reading blamed the `message` loop variable in `background_tasks_handler`. The full traceback showed
   otherwise: read the last frame, not the first plausible line.
+
+## 2026-11-01 — A tiny transition duration turns every later style change into a transition
+
+Reduced motion in the chat was first `*{transition-duration:.01ms!important}`, the common trick. In
+AppearanceCheck the next change of the injected sheet (text size 17 → 19 px) still read 17 px: the
+default `transition-property` is `all`, so the new duration made the root font size itself
+transition, and `getComputedStyle` read the start value. Evidence: the rule was in `cssRules`, other
+rules applied, and removing the motion rule fixed it. Transitions are now `0s` (animations keep
+`.01ms`, so their end events still fire). Regression: `tests/test_appearance.py`.

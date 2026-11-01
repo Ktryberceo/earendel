@@ -141,8 +141,14 @@ class SetupScreenWiring(unittest.TestCase):
             return (high + 0.05) / (low + 0.05)
 
         palette = (PACKAGING / 'Palette.swift').read_text()
-        pairs = re.findall(r'dynamic\(light: 0x([0-9a-f]{6}), dark: 0x([0-9a-f]{6})\)', palette)
-        self.assertEqual(len(pairs), 2)
+        # Accent and fill are Impostazioni › Aspetto's choices (AccentChoice); Earendel's are the
+        # default and are chat.css's own. Every other accent is measured by AppearanceCheck.swift.
+        def value(name, case='earendel'):
+            block = palette[palette.index(f'var {name}: Int {{'):]
+            return re.search(rf'case \.{case}: return 0x([0-9a-f]{{6}})', block).group(1)
+        self.assertIn('var fillLight: Int { self == .earendel ? 0x081321 : light }', palette)
+        pairs = [(value('light'), value('dark')), ('081321', value('dark'))]
+        self.assertEqual(pairs, [('1f5f7a', 'c7e6f3'), ('081321', 'c7e6f3')])
         css = (PACKAGING / 'brand/chat.css').read_text()
         for light, dark in pairs:
             self.assertIn(f'#{light}', css + (PACKAGING / 'loader.js').read_text())

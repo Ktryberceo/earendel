@@ -104,8 +104,8 @@ enum ArcSettingsCheck {
         expect(SessionSettings.toArchive(rows, days: 0, now: now).isEmpty && SessionSettings.archiveDays(defaults) == 0, "off by default")
 
         // 6. The terminal's variables: names checked, secrets and Earendel's own refused; the shell keeps its own.
-        let parsed = WorkspaceSettings.parse("JAVA_HOME=/opt/java\n# nota\nPATH=/tmp\nAPI_KEY=x\n1BAD=y\nEDITOR=nano\nEARENDEL_X=1\nsenza uguale")
-        expect(parsed.env == ["JAVA_HOME": "/opt/java", "EDITOR": "nano"] && parsed.problems.count == 5, "parse: \(parsed)")
+        let parsed = WorkspaceSettings.parse("JAVA_HOME=/opt/java\n# nota\nPATH=/tmp\nAPI_KEY=x\n1BAD=y\nLANGUAGE=it\nEARENDEL_X=1\nsenza uguale\nDYLD_INSERT_LIBRARIES=/tmp/x.dylib\nZDOTDIR=/tmp\nEDITOR=/tmp/x\nNODE_OPTIONS=--require x\nGIT_SSH_COMMAND=x")
+        expect(parsed.env == ["JAVA_HOME": "/opt/java", "LANGUAGE": "it"] && parsed.problems.count == 10, "parse: \(parsed)")
         let environment = ShellSession.environment(shell: "/bin/zsh", directory: temp, base: ["PATH": "/usr/bin", "HOME": "/Users/x"],
                                                    extra: ["JAVA_HOME": "/opt/java", "PATH": "/tmp", "TERM": "dumb"])
         expect(environment.contains("JAVA_HOME=/opt/java") && environment.contains("PATH=/usr/bin") && environment.contains("TERM=xterm-256color"), "env: \(environment)")

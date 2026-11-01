@@ -147,12 +147,22 @@ enum WorkspaceSettings {
             let value = String(line[line.index(after: eq)...])
             guard name.range(of: #"^[A-Za-z_][A-Za-z0-9_]{0,63}$"#, options: .regularExpression) != nil else { problems.append("«\(name)» non è un nome di variabile."); continue }
             if reserved.contains(name) || name.hasPrefix("EARENDEL_") { problems.append("\(name) lo imposta Earendel."); continue }
+            if runsCode(name) { problems.append("\(name) fa eseguire programmi alla shell: impostala nel tuo .zshrc se ti serve."); continue }
             if name.range(of: #"(KEY|TOKEN|SECRET|PASSWORD|PASSWD)"#, options: [.regularExpression, .caseInsensitive]) != nil {
                 problems.append("\(name) sembra un segreto: le chiavi non si salvano qui."); continue
             }
             env[name] = String(value.prefix(1000))
         }
         return (env, problems)
+    }
+
+    /// Variables that make the shell or a program load and run code (a library, a startup file, an
+    /// interpreter's options): never from a preference.
+    static func runsCode(_ name: String) -> Bool {
+        let upper = name.uppercased()
+        return ["DYLD_", "LD_", "PYTHON", "PERL", "RUBY", "NODE_", "GIT_", "BASH_", "ZDOTDIR", "PROMPT_COMMAND", "PS4"].contains { upper.hasPrefix($0) }
+            || ["ENV", "PAGER", "MANPAGER", "EDITOR", "VISUAL", "SHELLOPTS", "IFS", "FPATH", "LESSOPEN", "LESSCLOSE"].contains(upper)
+            || upper.hasSuffix("_PAGER") || upper.hasSuffix("_EDITOR")
     }
 
     static func env(_ defaults: UserDefaults = .standard) -> [String: String] { parse(defaults.string(forKey: envKey) ?? "").env }

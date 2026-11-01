@@ -3,11 +3,12 @@ import Foundation
 /// Impostazioni: the sections of the one settings window (SettingsWindow.swift) and the app menu's
 /// entries, each of which opens its section. Pure logic, checked by SettingsCheck.swift.
 enum SettingsSection: String, CaseIterable {
-    case general, notifications, shortcuts, chat, sessions, models, projects, workspace, security, connections, voice, memory, diagnostics, advanced
+    case general, appearance, notifications, shortcuts, chat, sessions, models, projects, workspace, security, connections, voice, memory, diagnostics, advanced
 
     var title: String {
         switch self {
         case .general: return "Generale"
+        case .appearance: return "Aspetto"
         case .models: return "Modelli"
         case .projects: return "Progetti"
         case .connections: return "Connessioni"
@@ -21,6 +22,7 @@ enum SettingsSection: String, CaseIterable {
     var symbol: String {
         switch self {
         case .general: return "gearshape"
+        case .appearance: return "paintpalette"
         case .models: return "cpu"
         case .projects: return "folder"
         case .connections: return "link"
@@ -35,6 +37,7 @@ enum SettingsSection: String, CaseIterable {
     var summary: String {
         switch self {
         case .general: return "La lingua, il lavoro di Arc e come vi vedete in chat."
+        case .appearance: return "Tema, colore, caratteri e spazi: valgono subito per l’app e per la chat."
         case .models: return "I modelli che usa Arc: sul Mac, senza internet, o nel cloud se lo scegli tu."
         case .projects: return "Le cartelle di questo Mac su cui Arc lavora."
         case .connections: return "I servizi da cui Arc legge e le app che possono usare Arc."
@@ -50,6 +53,7 @@ enum SettingsSection: String, CaseIterable {
     var subsections: [String] {
         switch self {
         case .general: return ["Lingua", "Lavoro di Arc", "Il tuo avatar", "Avatar di Arc", "Quick Entry"]
+        case .appearance: return ["Anteprima", "Tema e colore", "Testo", "Codice", "Densità", "Chat", "Movimento"]
         case .models: return ["Sul Mac", "Nel cloud", "Riserva e aiutanti"]
         case .projects: return ["Progetti locali"]
         case .connections: return ["Connettori", "App collegate"]
@@ -205,6 +209,19 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "image", title: "Immagine", detail: "Una foto per il tuo avatar.", keywords: "foto immagine avatar", section: .general, sub: 2),
     SettingsItem(id: "arcKind", title: "Avatar di Arc", detail: "Accanto alle risposte di Arc e alla voce Agenti.", keywords: "arc avatar simbolo", section: .general, sub: 3),
     SettingsItem(id: "quickEntry", title: "Scorciatoia della Quick Entry", detail: "Apre il pannello per scrivere ad Arc sopra qualunque app.", keywords: "quick entry scorciatoia tastiera pannello globale", section: .general, sub: 4),
+    SettingsItem(id: "appearancePreview", title: "Anteprima dell’aspetto", detail: "Barra laterale, messaggio e codice con le scelte di questa pagina.", keywords: "anteprima esempio prova aspetto", section: .appearance, sub: 0),
+    SettingsItem(id: "theme", title: "Tema", detail: "Sistema segue il Mac; Chiaro e Scuro restano fissi.", keywords: "tema chiaro scuro dark light sistema notte modalità", section: .appearance, sub: 1),
+    SettingsItem(id: "accent", title: "Colore d’accento", detail: "Link, pulsanti, icone e intestazioni. Tutti leggibili in chiaro e in scuro.", keywords: "colore accento tinta blu indaco salvia verde prugna viola grafite grigio", section: .appearance, sub: 1),
+    SettingsItem(id: "interfaceFont", title: "Carattere dell’interfaccia", detail: "Per la chat e la barra laterale.", keywords: "carattere font tipografia serif arrotondato avenir charter", section: .appearance, sub: 2),
+    SettingsItem(id: "interfaceScale", title: "Scala dell’interfaccia", detail: "Tutta la chat e la barra laterale. ⌘+ ingrandisce, ⌘− rimpicciolisce, ⌘0 torna al 100 %.", keywords: "scala zoom ingrandisci rimpicciolisci percentuale dimensione interfaccia grande piccolo", section: .appearance, sub: 2),
+    SettingsItem(id: "chatText", title: "Testo della chat", detail: "Solo i messaggi, sopra la scala dell’interfaccia.", keywords: "dimensione testo messaggi chat grande piccolo leggibilità corpo percentuale", section: .appearance, sub: 2),
+    SettingsItem(id: "lineSpacing", title: "Interlinea della chat", detail: "Lo spazio tra le righe dei messaggi.", keywords: "interlinea righe spazio altezza riga", section: .appearance, sub: 2),
+    SettingsItem(id: "codeFont", title: "Carattere del codice", detail: "Monospaziato, per i blocchi di codice e i comandi.", keywords: "codice monospaziato mono font menlo monaco sf mono courier", section: .appearance, sub: 3),
+    SettingsItem(id: "codeSize", title: "Dimensione del codice", detail: "In punti, solo per i blocchi di codice.", keywords: "codice dimensione grandezza punti", section: .appearance, sub: 3),
+    SettingsItem(id: "density", title: "Densità", detail: "Compatta stringe righe, barra laterale e schede.", keywords: "densità compatta comoda spazio spaziature righe", section: .appearance, sub: 4),
+    SettingsItem(id: "chatWidth", title: "Larghezza dei messaggi", detail: "Quanto si allargano i messaggi nella chat.", keywords: "larghezza messaggi colonna stretta media piena", section: .appearance, sub: 5),
+    SettingsItem(id: "reasoningOpen", title: "Mostra il ragionamento aperto", detail: "Ragionamento e passi di Arc si aprono da soli; se spento restano chiusi, un clic li apre.", keywords: "ragionamento pensiero dettagli espandi apri chiudi", section: .appearance, sub: 5),
+    SettingsItem(id: "reduceMotion", title: "Riduci le animazioni", detail: "Anche quando è acceso Riduci movimento sul Mac.", keywords: "animazioni movimento riduci accessibilità transizioni", section: .appearance, sub: 6),
     SettingsItem(id: "localModels", title: "Modelli sul Mac", detail: "Arc Light, Medium e Heavy rispondono senza internet.", keywords: "light medium heavy locale offline qwen modello", section: .models, sub: 0),
     SettingsItem(id: "heavy", title: "Arc Heavy", detail: "Il più capace: scrive e rivede il codice. Va scaricato a parte.", keywords: "heavy scarica download modello", section: .models, sub: 0),
     SettingsItem(id: "cloud", title: "Modelli cloud", detail: "Chiavi, budget giornaliero e registro di ciò che esce dal Mac.", keywords: "cloud anthropic openai xai grok claude gpt chiave budget", section: .models, sub: 1),
@@ -263,12 +280,17 @@ enum SettingsArchive {
         "EarendelViewMode": .string, "EarendelAppearance": .string, "EarendelRightColumn": .bool, "EarendelWebSidebar": .bool,
         "EarendelSessionsHidden": .bool, "EarendelSidebarWidth": .number, "EarendelPanelWidth": .number,
         "EarendelSessionGrouping": .string, "EarendelSessionOrder": .string, "EarendelSessionState": .string, "EarendelSessionArchived": .bool,
+        // Impostazioni › Aspetto (AppearanceSettings.archiveKeys; the theme is EarendelAppearance above).
+        "EarendelAccent": .string, "EarendelInterfaceFont": .string, "EarendelInterfaceScale": .number, "EarendelChatTextSize": .number, "EarendelCodeFont": .string,
+        "EarendelCodeSize": .number, "EarendelLineSpacing": .string, "EarendelDensity": .string, "EarendelChatWidth": .string,
+        "EarendelReasoningOpen": .bool, "EarendelReduceMotion": .bool,
     ].merging(arcArchiveKeys) { a, _ in a }
     /// Notifiche, Scorciatoie, Sessioni, Spazio di lavoro, Voce (ai/settings-complete). The host's
-    /// choices travel as `arc` (arc-settings.json, ArcHostSettings).
+    /// choices travel as `arc` (arc-settings.json, ArcHostSettings). The terminal's variables never
+    /// travel: a file from elsewhere must not choose what the person's shell runs.
     static let arcArchiveKeys: [String: Kind] = Dictionary(uniqueKeysWithValues: ArcNotice.allCases.map { ($0.key, Kind.bool) }).merging([
         AppShortcuts.key: .map, SessionSettings.archiveDaysKey: .number, SessionSettings.projectsFolderKey: .string,
-        WorkspaceSettings.folderKey: .string, WorkspaceSettings.rootsKey: .strings, WorkspaceSettings.excludesKey: .strings, WorkspaceSettings.envKey: .string,
+        WorkspaceSettings.folderKey: .string, WorkspaceSettings.rootsKey: .strings, WorkspaceSettings.excludesKey: .strings,
         VoiceSettings.dictationKey: .bool, VoiceSettings.languageKey: .string, VoiceSettings.readAloudKey: .bool, VoiceSettings.voiceKey: .string,
         VoiceSettings.maxSecondsKey: .number,
     ]) { a, _ in a }
@@ -298,7 +320,7 @@ enum SettingsArchive {
         for (key, raw) in settings {
             guard let kind = keys[key] else { continue }
             switch (kind, raw) {
-            case (.string, let text as String) where text.count <= (key == WorkspaceSettings.envKey ? 8000 : 1000): defaults.set(text, forKey: key)
+            case (.string, let text as String) where text.count <= 1000: defaults.set(text, forKey: key)
             case (.strings, let list as [String]) where list.count <= 50 && list.allSatisfy({ $0.count <= 1000 }): defaults.set(list, forKey: key)
             case (.map, let map as [String: String]) where map.count <= 100 && map.allSatisfy({ $0.key.count <= 64 && $0.value.count <= 64 }): defaults.set(map, forKey: key)
             case (.bool, let number as NSNumber) where CFGetTypeID(number) == CFBooleanGetTypeID(): defaults.set(number.boolValue, forKey: key)

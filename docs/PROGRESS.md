@@ -3,6 +3,13 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-01 — Una scheda per file cambiato nella chat (Claude, sessione laterale, ai/diff-cards)
+
+- Strada scelta: l'host scrive un blocco ```diff per file (`files_block` in live.rs: ultimo diff della modifica mentre Arc lavora, diff dell'intero lavoro dal journal alla fine); `loader.js` lo trasforma nella scheda. Senza l'app resta un diff evidenziato.
+- Scheda: nome, +N −M colorati, apri/chiudi, righe tolte su rosso e aggiunte su verde, numeri di riga, «Mostra tutto» oltre 14 righe; massimo 12 schede e 40.000 caratteri per messaggio.
+- Test: 2 Rust sul formato (446 verdi), `test_diff_cards.cjs` su lettura, nodi, contrasto AA e pagina simulata. Il verde chiaro era 4,44:1 sul suo fondo: scurito.
+- Da vedere dal vivo: la scheda durante lo streaming e in un messaggio vecchio.
+
 ## 2026-11-01 — Difetti di interfaccia di final22 (Claude, sessione laterale, ai/ui-final23)
 
 - Barra di stato: il nome c'era ma largo 4 px, schiacciato dal pulsante trasparente sopra (stessa priorità); ora il pulsante non lo stringe più e il progetto viene anche da `/earendel/chat-files`. Il clic apre «Annulla questo lavoro…».
@@ -651,3 +658,10 @@ cambiato, risultato misurato, prossimo passo.
 - Misurato: whisper q5_0 con encoder Core ML 0,62 s a frase, WER italiano 1,9 % (solo CPU: 6,1 s); Kokoro fp32 0,9 s alla prima frase, riletto WER 2,1 %. Cartella vocale firmata 2,1 GB, verificata end-to-end.
 - Prossimo: prova dal vivo (dettatura, conversazione con interruzione, permesso microfono, pronuncia di "Arc").
 
+
+## 2026-11-01 — Impostazioni › Aspetto (Claude, sessione laterale)
+
+- Ramo `ai/appearance` da `ai/031-integration` (021953a6). Nuova sezione Aspetto con anteprima dal vivo: tema, accento (5, tutti AA in chiaro e scuro), carattere, scala dell'interfaccia 90–175 % (⌘+ ⌘− ⌘0, zoom della pagina) e testo della chat in percentuale, interlinea, carattere e dimensione del codice, densità, larghezza dei messaggi, ragionamento aperto, riduci animazioni.
+- Ogni scelta vale subito: app nativa (accento, barra laterale, animazioni) e chat (stile iniettato dall'app, senza ricaricare e senza toccare il bundle di Open WebUI). Esporta/Importa/Ripristina includono le chiavi; tutte le voci sono nella ricerca.
+- Verificato da AppearanceCheck in una WKWebView vera con chat.css: dimensioni, caratteri, interlinea, larghezza, accento chiaro/scuro, passaggio a scuro senza ricaricare. Non provato nell'app avviata (il Mac era occupato).
+- Prossimo: prova dal vivo nella build di oggi, in particolare il ragionamento aperto (impostazione di Open WebUI, ricarica una volta) e i selettori sul DOM reale.

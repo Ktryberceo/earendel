@@ -30,6 +30,27 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// Notifiche, Scorciatoie, Chat, Sessioni, Spazio di lavoro, Sicurezza, Voce, Riserva, Limiti.
     let arc: ArcSettingsPages
 
+    // Aspetto
+    let appearancePreview = AppearancePreview()
+    let theme = SettingsControl.popup(["Sistema", "Chiaro", "Scuro"], nil, nil)
+    let accent = SettingsControl.popup(AccentChoice.allCases.map(\.title), nil, nil)
+    let interfaceFont = SettingsControl.popup(InterfaceFont.allCases.map(\.title), nil, nil)
+    let interfaceScale = SettingsControl.popup(AppearanceSettings.interfaceScales.map { "\($0) %" }, nil, nil)
+    let chatText = SettingsControl.popup(AppearanceSettings.chatTextSizes.map { "\($0) %" }, nil, nil)
+    private var appearanceObserver: NSObjectProtocol?
+    let lineSpacing = NSSegmentedControl(labels: LineSpacing.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
+    let codeFont = SettingsControl.popup(CodeFont.allCases.map(\.title), nil, nil)
+    let codeSize = SettingsControl.popup(AppearanceSettings.codeSizes.map { "\($0) pt" }, nil, nil)
+    let density = NSSegmentedControl(labels: Density.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
+    let chatWidth = NSSegmentedControl(labels: ChatWidth.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
+    let reasoningOpen = SettingsControl.toggle(nil, nil)
+    let reduceMotion = SettingsControl.toggle(nil, nil)
+    private(set) var reduceMotionRow: SettingsRow!
+    /// The Mac's Reduce motion; the check replaces it.
+    var systemReduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    /// Applies the choices to the app and the chat (AppearanceSettings.swift); the check replaces it.
+    var applyAppearance: (AppearanceSettings, Bool) -> Void = { settings, syncReasoning in applyEverywhere(settings, syncReasoning: syncReasoning) }
+
     // Modelli
     let cloud: CloudSettingsView
     let downloadHeavy = SettingsControl.button("Scarica Arc Heavy…", role: .primary)
@@ -285,6 +306,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             rows[section] = row
         }
         add(.general, [generalPage()])
+        add(.appearance, [appearancePage()])
         add(.notifications, [arc.notificationsPage()])
         add(.shortcuts, [arc.shortcutsPage()])
         add(.chat, [arc.chatPage()])
@@ -386,6 +408,89 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 SettingsRow("quickEntry", control: QuickEntryShortcutControl()),
             ]),
         ])
+    }
+
+    private func appearancePage() -> NSView {
+        for control in [theme, accent, interfaceFont, interfaceScale, chatText, codeFont, codeSize] as [NSControl] { wire(control, #selector(appearanceChanged(_:))) }
+        for control in [lineSpacing, density, chatWidth] { wire(control, #selector(appearanceChanged(_:))) }
+        // ⌘+, ⌘− and ⌘0 change the scale from the View menu: the page shows it.
+        appearanceObserver = NotificationCenter.default.addObserver(forName: EarendelLook.changed, object: nil, queue: .main) { [weak self] _ in
+            self?.loadAppearance()
+        }
+        wire(reasoningOpen, #selector(reasoningChanged(_:)))
+        wire(reduceMotion, #selector(appearanceChanged(_:)))
+        reduceMotionRow = SettingsRow("reduceMotion", control: reduceMotion)
+        let preview = SettingsRow(title: "", detail: "", control: nil)
+        preview.identifier = NSUserInterfaceItemIdentifier("appearancePreview")
+        preview.titleLabel.isHidden = true
+        preview.addSubview(appearancePreview)
+        NSLayoutConstraint.activate([
+            appearancePreview.leadingAnchor.constraint(equalTo: preview.leadingAnchor, constant: 12),
+            appearancePreview.trailingAnchor.constraint(equalTo: preview.trailingAnchor, constant: -12),
+            appearancePreview.topAnchor.constraint(equalTo: preview.topAnchor, constant: 12),
+            appearancePreview.bottomAnchor.constraint(equalTo: preview.bottomAnchor, constant: -12),
+        ])
+        return SettingsPageView(title: "Aspetto", summary: SettingsSection.appearance.summary, groups: [
+            SettingsGroup("Anteprima", footnote: "Cambia mentre scegli. La chat aperta si aggiorna subito.", [preview]),
+            SettingsGroup("Tema e colore", [SettingsRow("theme", control: theme), SettingsRow("accent", control: accent)]),
+            SettingsGroup("Testo", footnote: "Questa finestra resta nel carattere di sistema, perché resti sempre leggibile.", [
+                SettingsRow("interfaceFont", control: interfaceFont), SettingsRow("interfaceScale", control: interfaceScale),
+                SettingsRow("chatText", control: chatText),
+                SettingsRow("lineSpacing", control: lineSpacing),
+            ]),
+            SettingsGroup("Codice", [SettingsRow("codeFont", control: codeFont), SettingsRow("codeSize", control: codeSize)]),
+            SettingsGroup("Densità", [SettingsRow("density", control: density)]),
+            SettingsGroup("Chat", [SettingsRow("chatWidth", control: chatWidth), SettingsRow("reasoningOpen", control: reasoningOpen)]),
+            SettingsGroup("Movimento", [reduceMotionRow]),
+        ])
+    }
+
+    /// The choices on the Aspetto page, as the controls show them.
+    var appearanceChoice: AppearanceSettings {
+        var value = AppearanceSettings()
+        value.theme = [Appearance.system, .light, .dark][max(0, theme.indexOfSelectedItem)]
+        value.accent = AccentChoice.allCases[max(0, accent.indexOfSelectedItem)]
+        value.font = InterfaceFont.allCases[max(0, interfaceFont.indexOfSelectedItem)]
+        value.interfaceScale = AppearanceSettings.interfaceScales[max(0, interfaceScale.indexOfSelectedItem)]
+        value.chatText = AppearanceSettings.chatTextSizes[max(0, chatText.indexOfSelectedItem)]
+        value.lineSpacing = LineSpacing.allCases[max(0, lineSpacing.selectedSegment)]
+        value.codeFont = CodeFont.allCases[max(0, codeFont.indexOfSelectedItem)]
+        value.codeSize = AppearanceSettings.codeSizes[max(0, codeSize.indexOfSelectedItem)]
+        value.density = Density.allCases[max(0, density.selectedSegment)]
+        value.chatWidth = ChatWidth.allCases[max(0, chatWidth.selectedSegment)]
+        value.reasoningOpen = reasoningOpen.state == .on
+        value.reduceMotion = reduceMotion.state == .on
+        return value
+    }
+
+    private func loadAppearance() {
+        let saved = AppearanceSettings(defaults)
+        theme.selectItem(at: [Appearance.system, .light, .dark].firstIndex(of: saved.theme) ?? 2)
+        accent.selectItem(at: AccentChoice.allCases.firstIndex(of: saved.accent) ?? 0)
+        interfaceFont.selectItem(at: InterfaceFont.allCases.firstIndex(of: saved.font) ?? 0)
+        interfaceScale.selectItem(at: AppearanceSettings.interfaceScales.firstIndex(of: saved.interfaceScale) ?? 1)
+        chatText.selectItem(at: AppearanceSettings.chatTextSizes.firstIndex(of: saved.chatText) ?? 1)
+        lineSpacing.selectedSegment = LineSpacing.allCases.firstIndex(of: saved.lineSpacing) ?? 1
+        codeFont.selectItem(at: CodeFont.allCases.firstIndex(of: saved.codeFont) ?? 0)
+        codeSize.selectItem(at: AppearanceSettings.codeSizes.firstIndex(of: saved.codeSize) ?? 2)
+        density.selectedSegment = Density.allCases.firstIndex(of: saved.density) ?? 0
+        chatWidth.selectedSegment = ChatWidth.allCases.firstIndex(of: saved.chatWidth) ?? 1
+        reasoningOpen.state = saved.reasoningOpen ? .on : .off
+        reduceMotion.state = saved.reduceMotion ? .on : .off
+        appearancePreview.settings = saved
+        let system = systemReduceMotion()
+        reduceMotionRow?.say(system ? "Riduci movimento è acceso sul Mac: le animazioni sono già ridotte." : "")
+    }
+
+    /// A choice changed: saved, then applied to the app and the chat at once.
+    @objc func appearanceChanged(_ sender: Any?) { appearanceSaved(syncReasoning: false) }
+    @objc func reasoningChanged(_ sender: Any?) { appearanceSaved(syncReasoning: true) }
+
+    private func appearanceSaved(syncReasoning: Bool) {
+        let value = appearanceChoice
+        value.save(defaults)
+        appearancePreview.settings = value
+        applyAppearance(value, syncReasoning)
     }
 
     private func modelsPage() -> NSView {
@@ -549,6 +654,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         onePlanRow?.say("")
         backupRow?.say(latestBackup().map { "Ultima copia: \($0)" } ?? "Nessuna copia ancora.")
         arc.load()
+        loadAppearance()
     }
 
     /// The row's message after a change (an error in orange).
@@ -691,7 +797,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     @objc func resetPressed(_ sender: Any?) {
         SettingsConfirm.ask(window, title: "Ripristinare i predefiniti?",
-                            text: "Lingua, avvisi, avatar, vista, pannelli, filtri, scorciatoie, voce, scelte di Arc e motore dei progetti tornano alle scelte iniziali. Chat, progetti, memoria e chiavi restano.",
+                            text: "Lingua, avvisi, avatar, aspetto, vista, pannelli, filtri, scorciatoie, voce, scelte di Arc e motore dei progetti tornano alle scelte iniziali. Chat, progetti, memoria e chiavi restano.",
                             action: "Ripristina") { [weak self] in
             guard let self else { return }
             SettingsArchive.reset(self.defaults, engine: self.engine, host: self.arc.hostURL)
@@ -703,6 +809,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// After an import or a reset: this window, the avatars, the chat's language and Arc's work.
     private func changedEverywhere() {
         announce()
+        applyAppearance(AppearanceSettings(defaults), true)
         onLanguage?(SettingsWindowController.chatLocale(defaults))
         onWorkSettingsChanged?()
     }

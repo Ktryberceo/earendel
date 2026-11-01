@@ -30,7 +30,7 @@ enum SettingsCheck {
         let prefs = AvatarPrefs(defaults: defaults, folder: temp.appendingPathComponent("support"))
 
         // The sections, in order, each with a title and a symbol that exists.
-        expect(SettingsSection.allCases.map(\.title) == ["Generale", "Notifiche", "Scorciatoie", "Chat", "Sessioni", "Modelli", "Progetti", "Spazio di lavoro", "Sicurezza", "Connessioni", "Voce", "Memoria e copia", "Diagnostica", "Avanzate"],
+        expect(SettingsSection.allCases.map(\.title) == ["Generale", "Aspetto", "Notifiche", "Scorciatoie", "Chat", "Sessioni", "Modelli", "Progetti", "Spazio di lavoro", "Sicurezza", "Connessioni", "Voce", "Memoria e copia", "Diagnostica", "Avanzate"],
                "sections: \(SettingsSection.allCases.map(\.title))")
         for section in SettingsSection.allCases {
             expect(NSImage(systemSymbolName: section.symbol, accessibilityDescription: nil) != nil, "symbol of \(section): \(section.symbol)")
@@ -315,9 +315,9 @@ enum SettingsCheck {
         expect(arc.repoRows.map(\.titleLabel.stringValue) == ["sito"], "repos: \(arc.repoRows.map(\.titleLabel.stringValue))")
         (arc.repoRows[0].control as? NSButton)?.performClick(nil)
         expect(imported?.lastPathComponent == "sito", "import hook")
-        arc.terminalEnv.string = "EDITOR=nano\nGITHUB_TOKEN=x"
+        arc.terminalEnv.string = "LANGUAGE=it\nGITHUB_TOKEN=x"
         arc.saveTerminalEnv()
-        expect(WorkspaceSettings.env(defaults) == ["EDITOR": "nano"] && arc.terminalEnvRow.detailLabel.stringValue.contains("segreto"), "env saved, secret refused")
+        expect(WorkspaceSettings.env(defaults) == ["LANGUAGE": "it"] && arc.terminalEnvRow.detailLabel.stringValue.contains("segreto"), "env saved, secret refused")
 
         // Modelli › Riserva: the engine's cloud configuration.
         settings.show(.models, pane: 2)
@@ -359,7 +359,8 @@ enum SettingsCheck {
         let exported = try! JSONSerialization.jsonObject(with: Data(contentsOf: out)) as! [String: Any]
         let values = exported["settings"] as! [String: Any]
         expect((exported["arc"] as? [String: Any])?["max_turns"] as? Int == 120 && values[SessionSettings.archiveDaysKey] != nil
-               && values[VoiceSettings.languageKey] as? String == "it" && values[ArcNotice.approval.key] as? Bool == true, "export: \(exported["arc"] ?? "")")
+               && values[VoiceSettings.languageKey] as? String == "it" && values[ArcNotice.approval.key] as? Bool == true
+               && values[WorkspaceSettings.envKey] == nil, "export: \(exported["arc"] ?? "")")
         try! "{}".write(to: host, atomically: true, encoding: .utf8)
         SettingsConfirm.answer = { _ in true }
         settings.pickImport = { $0(out) }

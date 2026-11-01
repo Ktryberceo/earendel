@@ -1,0 +1,369 @@
+import Cocoa
+
+/// Impostazioni › Aspetto: the choices, where they are saved, the CSS the chat gets and what the
+/// native views read (EarendelLook in Palette.swift). Pure logic; AppearanceCheck.swift measures
+/// it (contrast of every theme and accent, the CSS in a real WKWebView). Rules: docs/ui-settings.md.
+
+enum InterfaceFont: String, CaseIterable {
+    case system, rounded, serif, avenir, charter
+
+    var title: String {
+        switch self {
+        case .system: return "Sistema (SF Pro)"
+        case .rounded: return "Arrotondato (SF Pro Rounded)"
+        case .serif: return "Serif (New York)"
+        case .avenir: return "Avenir Next"
+        case .charter: return "Charter"
+        }
+    }
+
+    /// The CSS stack; every family is installed with macOS, the generic name closes the stack.
+    var css: String {
+        switch self {
+        case .system: return "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Helvetica Neue\", sans-serif"
+        case .rounded: return "ui-rounded, \"SF Pro Rounded\", -apple-system, sans-serif"
+        case .serif: return "ui-serif, \"New York\", Georgia, serif"
+        case .avenir: return "\"Avenir Next\", Avenir, -apple-system, sans-serif"
+        case .charter: return "Charter, \"Iowan Old Style\", Georgia, serif"
+        }
+    }
+
+    func font(_ size: CGFloat, _ weight: NSFont.Weight) -> NSFont {
+        let system = NSFont.systemFont(ofSize: size, weight: weight)
+        let descriptor: NSFontDescriptor?
+        switch self {
+        case .system: return system
+        case .rounded: descriptor = system.fontDescriptor.withDesign(.rounded)
+        case .serif: descriptor = system.fontDescriptor.withDesign(.serif)
+        case .avenir, .charter:
+            descriptor = NSFontDescriptor(fontAttributes: [.family: self == .avenir ? "Avenir Next" : "Charter",
+                                                           .traits: [NSFontDescriptor.TraitKey.weight: weight]])
+        }
+        return descriptor.flatMap { NSFont(descriptor: $0, size: size) } ?? system
+    }
+}
+
+enum CodeFont: String, CaseIterable {
+    case sfMono, menlo, monaco, courier
+
+    var title: String {
+        switch self {
+        case .sfMono: return "SF Mono"
+        case .menlo: return "Menlo"
+        case .monaco: return "Monaco"
+        case .courier: return "Courier New"
+        }
+    }
+
+    var css: String {
+        switch self {
+        case .sfMono: return "ui-monospace, \"SF Mono\", Menlo, monospace"
+        case .menlo: return "Menlo, monospace"
+        case .monaco: return "Monaco, monospace"
+        case .courier: return "\"Courier New\", Courier, monospace"
+        }
+    }
+
+    func font(_ size: CGFloat) -> NSFont {
+        switch self {
+        case .sfMono: return NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        case .menlo: return NSFont(name: "Menlo-Regular", size: size) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
+        case .monaco: return NSFont(name: "Monaco", size: size) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
+        case .courier: return NSFont(name: "CourierNewPSMT", size: size) ?? .monospacedSystemFont(ofSize: size, weight: .regular)
+        }
+    }
+}
+
+enum LineSpacing: String, CaseIterable {
+    case tight, normal, airy
+
+    var title: String {
+        switch self {
+        case .tight: return "Stretta"
+        case .normal: return "Normale"
+        case .airy: return "Ariosa"
+        }
+    }
+
+    /// Normal is the chat's own (the prose style's 1.75).
+    var value: Double {
+        switch self {
+        case .tight: return 1.5
+        case .normal: return 1.75
+        case .airy: return 2.0
+        }
+    }
+}
+
+enum Density: String, CaseIterable {
+    case comfortable, compact
+
+    var title: String { self == .compact ? "Compatta" : "Comoda" }
+}
+
+enum ChatWidth: String, CaseIterable {
+    case narrow, medium, full
+
+    var title: String {
+        switch self {
+        case .narrow: return "Stretta"
+        case .medium: return "Media"
+        case .full: return "Piena"
+        }
+    }
+
+    /// Open WebUI's message column is `max-w-[58rem]`, or full width in its wide mode.
+    var css: String {
+        switch self {
+        case .narrow: return "44rem"
+        case .medium: return "58rem"
+        case .full: return "100%"
+        }
+    }
+}
+
+/// The saved choices. The theme keeps its key (EarendelAppearance, also the View › Aspetto menu);
+/// every other key is new and listed in SettingsArchive for Esporta and Importa.
+struct AppearanceSettings: Equatable {
+    static let changed = EarendelLook.changed
+    static let codeSizes = [12, 13, 14, 15, 16, 18]
+    /// The interface scale in per cent: the whole chat page (WKWebView.pageZoom) and the native
+    /// sidebar's type. ⌘+, ⌘− and ⌘0 step through it (View menu).
+    static let interfaceScales = [90, 100, 110, 125, 150, 175]
+    /// The chat's message text in per cent, on top of the interface scale.
+    static let chatTextSizes = [85, 100, 115, 130, 150]
+
+    static let accentKey = "EarendelAccent"
+    static let fontKey = "EarendelInterfaceFont"
+    static let interfaceScaleKey = "EarendelInterfaceScale"
+    static let chatTextKey = "EarendelChatTextSize"
+    static let codeFontKey = "EarendelCodeFont"
+    static let codeSizeKey = "EarendelCodeSize"
+    static let lineSpacingKey = "EarendelLineSpacing"
+    static let densityKey = "EarendelDensity"
+    static let chatWidthKey = "EarendelChatWidth"
+    static let reasoningKey = "EarendelReasoningOpen"
+    static let reduceMotionKey = "EarendelReduceMotion"
+
+    /// For SettingsArchive: every key of the section with its type.
+    static let archiveKeys: [String: SettingsArchive.Kind] = [
+        accentKey: .string, fontKey: .string, interfaceScaleKey: .number, chatTextKey: .number, codeFontKey: .string, codeSizeKey: .number,
+        lineSpacingKey: .string, densityKey: .string, chatWidthKey: .string, reasoningKey: .bool, reduceMotionKey: .bool,
+    ]
+
+    var theme: Appearance = .dark
+    var accent: AccentChoice = .earendel
+    var font: InterfaceFont = .system
+    var interfaceScale = 100
+    var chatText = 100
+    var codeFont: CodeFont = .sfMono
+    var codeSize = 14
+    var lineSpacing: LineSpacing = .normal
+    var density: Density = .comfortable
+    var chatWidth: ChatWidth = .medium
+    var reasoningOpen = false
+    var reduceMotion = false
+
+    init() {}
+
+    init(_ defaults: UserDefaults) {
+        func pick<T: RawRepresentable>(_ key: String, _ fallback: T) -> T where T.RawValue == String {
+            defaults.string(forKey: key).flatMap(T.init(rawValue:)) ?? fallback
+        }
+        theme = pick(WorkspacePrefs.appearanceKey, .dark)
+        accent = pick(Self.accentKey, .earendel)
+        font = pick(Self.fontKey, .system)
+        let scale = defaults.integer(forKey: Self.interfaceScaleKey)
+        interfaceScale = Self.interfaceScales.contains(scale) ? scale : 100
+        let text = defaults.integer(forKey: Self.chatTextKey)
+        chatText = Self.chatTextSizes.contains(text) ? text : 100
+        codeFont = pick(Self.codeFontKey, .sfMono)
+        let size = defaults.integer(forKey: Self.codeSizeKey)
+        codeSize = Self.codeSizes.contains(size) ? size : 14
+        lineSpacing = pick(Self.lineSpacingKey, .normal)
+        density = pick(Self.densityKey, .comfortable)
+        chatWidth = pick(Self.chatWidthKey, .medium)
+        reasoningOpen = defaults.bool(forKey: Self.reasoningKey)
+        reduceMotion = defaults.bool(forKey: Self.reduceMotionKey)
+    }
+
+    func save(_ defaults: UserDefaults) {
+        defaults.set(theme.rawValue, forKey: WorkspacePrefs.appearanceKey)
+        defaults.set(accent.rawValue, forKey: Self.accentKey)
+        defaults.set(font.rawValue, forKey: Self.fontKey)
+        defaults.set(interfaceScale, forKey: Self.interfaceScaleKey)
+        defaults.set(chatText, forKey: Self.chatTextKey)
+        defaults.set(codeFont.rawValue, forKey: Self.codeFontKey)
+        defaults.set(codeSize, forKey: Self.codeSizeKey)
+        defaults.set(lineSpacing.rawValue, forKey: Self.lineSpacingKey)
+        defaults.set(density.rawValue, forKey: Self.densityKey)
+        defaults.set(chatWidth.rawValue, forKey: Self.chatWidthKey)
+        defaults.set(reasoningOpen, forKey: Self.reasoningKey)
+        defaults.set(reduceMotion, forKey: Self.reduceMotionKey)
+    }
+
+    /// One step of ⌘+ (up), ⌘− (down) from `scale`; nil at either end.
+    static func steppedScale(_ scale: Int, up: Bool) -> Int? {
+        let list = interfaceScales
+        if up { return list.first { $0 > scale } }
+        return list.last { $0 < scale }
+    }
+
+    /// The window appearance for the theme: nil follows the Mac.
+    var nsAppearance: NSAppearance? {
+        switch theme {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+
+    /// The native views' look (Palette.swift). The settings window itself keeps its fixed type.
+    func activate() {
+        EarendelLook.accent = accent
+        let (font, scale) = (self.font, CGFloat(interfaceScale) / 100)
+        EarendelLook.font = { size, weight in font.font((size * scale).rounded(), weight) }
+        EarendelLook.rowPadding = density == .compact ? 4 : 8
+        EarendelLook.reduceMotion = reduceMotion
+    }
+
+    /// Reduced motion: this choice or the Mac's.
+    func reducesMotion(system: Bool) -> Bool { reduceMotion || system }
+
+    // MARK: - The chat
+
+    /// The chat's style, after chat.css: variables and a few rules on Open WebUI's own classes,
+    /// never its bundle. `!important` on the variables wins over chat.css; the dark block is more
+    /// specific than the light one, so each theme gets its own value.
+    func chatCSS(systemReduceMotion: Bool) -> String {
+        func hex(_ value: Int) -> String { String(format: "#%06x", value) }
+        var css = """
+        :root{--earendel-accent:\(hex(accent.light))!important;--earendel-fill:\(hex(accent.fillLight))!important;\
+        --earendel-on-fill:\(hex(AccentChoice.onFillLight))!important;--earendel-font:\(font.css);--earendel-mono:\(codeFont.css);\
+        --earendel-code-size:\(codeSize)px;--earendel-line:\(lineSpacing.value);--earendel-chat-width:\(chatWidth.css)}
+        html.dark:root{--earendel-accent:\(hex(accent.dark))!important;--earendel-fill:\(hex(accent.fillDark))!important;\
+        --earendel-on-fill:\(hex(AccentChoice.onFillDark))!important}
+        html,body,button,input,textarea,select{font-family:var(--earendel-font)!important}
+        pre,code,kbd,samp,.font-mono,.cm-editor,.cm-scroller,.cm-content{font-family:var(--earendel-mono)!important}
+        pre,pre code,.cm-editor,.cm-scroller,.cm-content{font-size:var(--earendel-code-size)!important}
+        .markdown-prose,.markdown-prose p,.markdown-prose li{line-height:var(--earendel-line)!important}
+        .max-w-\\[58rem\\]{max-width:var(--earendel-chat-width)!important}
+        #earendel-thinking,#earendel-stack{--accent:var(--earendel-accent)!important}
+        """
+        // The chat's text, only when it is not 100 %: messages (Open WebUI's prose and the person's
+        // own text); the rest of the page follows the interface scale (pageZoom).
+        if chatText != 100 {
+            css += """
+
+            #messages-container .markdown-prose,#messages-container .whitespace-pre-wrap{font-size:\(Double(chatText) / 100)rem!important}
+            """
+        }
+        if density == .compact {
+            css += """
+
+            .message-listitem{margin-bottom:.25rem!important}
+            .markdown-prose p,.markdown-prose ul,.markdown-prose ol{margin-top:.3em!important;margin-bottom:.3em!important}
+            #sidebar a,#sidebar button{padding-top:.25rem!important;padding-bottom:.25rem!important}
+            .rounded-3xl{border-radius:1rem!important}
+            """
+        }
+        // Animations end at once (their end events still fire); transitions are off, since a tiny
+        // duration would turn every later style change, this sheet's own included, into one.
+        if reducesMotion(system: systemReduceMotion) {
+            css += """
+
+            *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;\
+            transition-duration:0s!important;transition-delay:0s!important;scroll-behavior:auto!important}
+            """
+        }
+        return css
+    }
+
+    /// Run in the chat page: puts the style (replacing an earlier one), keeps Open WebUI's dark class
+    /// on the window's appearance, and, when asked, saves "expand details" in the person's Open WebUI
+    /// settings (its own route) and reloads once so the open messages follow.
+    func pageScript(systemReduceMotion: Bool, syncReasoning: Bool) -> String {
+        let css = (try? JSONSerialization.data(withJSONObject: [chatCSS(systemReduceMotion: systemReduceMotion)]))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
+        return """
+        (function() {
+          var css = \(css)[0];
+          var style = document.getElementById('earendel-appearance');
+          if (!style) {
+            style = document.createElement('style');
+            style.id = 'earendel-appearance';
+            (document.head || document.documentElement).appendChild(style);
+          } else if (style.parentNode) {
+            style.parentNode.appendChild(style);
+          }
+          style.textContent = css;
+          var dark = window.matchMedia('(prefers-color-scheme: dark)');
+          var follow = function() { document.documentElement.classList.toggle('dark', dark.matches); document.documentElement.classList.toggle('light', !dark.matches); };
+          follow();
+          if (!window.__earendelThemeFollow) { window.__earendelThemeFollow = true; dark.addEventListener('change', follow); }
+          \(syncReasoning ? reasoningScript : "")
+        })();
+        """
+    }
+
+    private var reasoningScript: String {
+        """
+        (function(want) {
+          var token = '';
+          try { token = localStorage.getItem('token') || ''; } catch (e) {}
+          if (!token) return;
+          var headers = { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' };
+          fetch('/api/v1/users/user/settings?raw=true', { headers: headers }).then(function(r) { return r.ok ? r.json() : null; }).then(function(saved) {
+            var settings = saved || {};
+            var ui = settings.ui || {};
+            if ((ui.expandDetails === true) === want) return;
+            ui.expandDetails = want;
+            settings.ui = ui;
+            return fetch('/api/v1/users/user/settings/update', { method: 'POST', headers: headers, body: JSON.stringify(settings) })
+              .then(function(r) { if (r.ok) location.reload(); });
+          }).catch(function() {});
+        })(\(reasoningOpen ? "true" : "false"));
+        """
+    }
+}
+
+// MARK: - Contrast
+
+/// WCAG 2 contrast ratio of two sRGB colours (0xRRGGBB).
+func contrastRatio(_ a: Int, _ b: Int) -> Double {
+    func luminance(_ value: Int) -> Double {
+        let channels = [16, 8, 0].map { Double((value >> $0) & 0xff) / 255 }
+            .map { $0 <= 0.03928 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+    }
+    let (x, y) = (luminance(a), luminance(b))
+    return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+}
+
+/// The surfaces an accent sits on: the chat's and the native views' (Palette.swift, SettingsKit).
+let lightSurfaces = [0xffffff, 0xf5f5f7, 0xececee, 0xf2f5f7]
+let darkSurfaces = [0x171717, 0x1c1c1e, 0x262626, 0x081321, 0x0f2236]
+
+// MARK: - Applying
+
+/// Applies the choices now: the native look (EarendelLook), the app's theme (windows without one
+/// of their own follow it; the work window sets its own on `changed`), a redraw of
+/// every view (the colours are resolved while drawing), then `changed` for the work window, which
+/// sends the style to the chat and rebuilds the sidebar. `syncReasoning` also saves "expand
+/// details" in Open WebUI, once, when that choice changed.
+func applyEverywhere(_ settings: AppearanceSettings, syncReasoning: Bool) {
+    settings.activate()
+    NSApp.appearance = settings.nsAppearance
+    for window in NSApp.windows {
+        window.contentView.map(redrawAll)
+        window.contentView?.superview.map(redrawAll)
+    }
+    NotificationCenter.default.post(name: AppearanceSettings.changed, object: nil, userInfo: ["syncReasoning": syncReasoning])
+}
+
+/// Every view draws again, layer-backed ones through updateLayer.
+func redrawAll(_ view: NSView) {
+    view.needsDisplay = true
+    view.needsLayout = true
+    view.subviews.forEach(redrawAll)
+}
