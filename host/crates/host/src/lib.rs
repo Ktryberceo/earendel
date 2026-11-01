@@ -27,5 +27,6 @@ pub mod rea_adapter;
 pub mod resident_model;
 pub mod routines;
 pub mod runtime_diagnostics;
+pub mod session_search;
 pub mod task_loop;
 pub mod web_search;

@@ -1,0 +1,386 @@
+use super::*;
+use earendel_job::journal::{self, Journal, Manifest};
+use rusqlite::Connection;
+use std::time::Instant;
+
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch(name: &str) -> Scratch {
+    let dir = std::env::temp_dir().join(format!("earendel-session-search-{name}-{}-{:?}", std::process::id(), std::thread::current().id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    Scratch(dir)
+}
+
+const ANNA: &str = "user-anna";
+const BRUNO: &str = "user-bruno";
+
+/// A `webui.db` with Open WebUI's chat columns, in WAL mode as Open WebUI keeps it.
+fn webui(dir: &Path) -> Connection {
+    let db = Connection::open(dir.join("webui.db")).unwrap();
+    db.pragma_update(None, "journal_mode", "WAL").unwrap();
+    db.execute_batch(
+        "CREATE TABLE chat (id VARCHAR NOT NULL, user_id VARCHAR, title TEXT, created_at BIGINT, updated_at BIGINT,
+            share_id TEXT, archived BOOLEAN, chat JSON, pinned BOOLEAN, meta JSON DEFAULT '{}' NOT NULL, folder_id TEXT,
+            PRIMARY KEY (id));
+         CREATE INDEX user_id_updated_at_id_idx ON chat (user_id, updated_at DESC, id);",
+    )
+    .unwrap();
+    db
+}
+
+fn messages(texts: &[&str]) -> String {
+    let list: Vec<Value> = texts
+        .iter()
+        .enumerate()
+        .map(|(i, t)| json!({"id": format!("m{i}"), "role": if i % 2 == 0 { "user" } else { "assistant" }, "content": t, "timestamp": i}))
+        .collect();
+    json!({"messages": list}).to_string()
+}
+
+fn put_chat(db: &Connection, id: &str, user: &str, title: &str, updated: i64, texts: &[&str]) {
+    db.execute(
+        "INSERT OR REPLACE INTO chat (id, user_id, title, created_at, updated_at, archived, chat) VALUES (?1, ?2, ?3, ?4, ?4, 0, ?5)",
+        params![id, user, title, updated, messages(texts)],
+    )
+    .unwrap();
+}
+
+fn sources(dir: &Path) -> Sources {
+    Sources { webui_db: dir.join("webui.db"), projects: dir.join("Projects") }
+}
+
+fn project(dir: &Path, user: &str, name: &str) -> PathBuf {
+    let path = dir.join("Projects").join(account_of(user)).join(name);
+    std::fs::create_dir_all(&path).unwrap();
+    path
+}
+
+fn receipt(dir: &Path, user: &str, project: &str, chat: &str) {
+    let jobs = dir.join("Projects").join(account_of(user)).join(".earendel-jobs");
+    std::fs::create_dir_all(&jobs).unwrap();
+    let name = format!("{}.json", pycompat::text::sha256_hex(project.as_bytes()));
+    std::fs::write(jobs.join(name), json!({"workspace_slug": project, "chat_id": chat, "state": "verified_build"}).to_string()).unwrap();
+}
+
+fn job(root: &Path, request: &str, goal: &str) -> Journal {
+    let journal = Journal::start(root, &journal::new_job_id(), json!({"route": "developer", "request": request}), &Manifest::new()).unwrap();
+    journal.plan(&json!({"goal": goal, "parts": []}), None, false);
+    journal
+}
+
+fn titles(hits: &[Hit]) -> Vec<&str> {
+    hits.iter().map(|h| h.title.as_str()).collect()
+}
+
+#[test]
+fn the_sqlite_build_has_fts5_with_bm25_and_diacritics_folding() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE VIRTUAL TABLE t USING fts5(body, tokenize='unicode61 remove_diacritics 2'); INSERT INTO t VALUES ('Perché il parser CSV fallisce');").unwrap();
+    let found: i64 = db.query_row("SELECT count(*) FROM t WHERE t MATCH '\"perche\" AND \"pars\"*' ORDER BY bm25(t)", [], |r| r.get(0)).unwrap();
+    assert_eq!(found, 1);
+    let options: Vec<String> = db.prepare("PRAGMA compile_options").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    assert!(options.iter().any(|o| o == "ENABLE_FTS5"), "{options:?}");
+}
+
+#[test]
+fn known_text_is_found_in_chats_and_jobs_and_only_for_their_owner() {
+    let dir = scratch("known");
+    let chats = webui(&dir.0);
+    put_chat(&chats, "c1", ANNA, "Spese di ottobre", 100, &["Leggi scontrini.csv e somma gli importi", "Il totale è 312,40 euro"]);
+    put_chat(&chats, "c2", ANNA, "Viaggio a Lisbona", 200, &["Che tempo fa a Lisbona a novembre?", "Mite, intorno ai 17 gradi"]);
+    put_chat(&chats, "c3", BRUNO, "Scontrini di Bruno", 300, &["scontrini e importi di Bruno"]);
+    let root = project(&dir.0, ANNA, "progetto-0123456789ab");
+    let j = job(&root, "Scrivi un parser per i file GPX delle passeggiate", "Parser GPX con test");
+    j.end("verified_build", &json!("tutti i test passano"), None);
+    receipt(&dir.0, ANNA, "progetto-0123456789ab", "c9");
+
+    let mut index = Index::open(&dir.0.join("index.sqlite3")).unwrap();
+    let done = index.refresh(&sources(&dir.0), ANNA).unwrap();
+    assert_eq!(done, Refreshed { chats: 2, jobs: 1, removed: 0 });
+
+    let hits = index.search(ANNA, "importi scontrini", 3, true, None).unwrap();
+    assert_eq!(titles(&hits), ["Spese di ottobre"], "Bruno's chat stays Bruno's");
+    assert_eq!(hits[0].id, "c1");
+    assert!(hits[0].snippets[0].contains("[scontrini]"), "{:?}", hits[0].snippets);
+
+    // Accents and word beginnings, as a person types them; the title alone is enough.
+    assert_eq!(titles(&index.search(ANNA, "totale e", 3, true, None).unwrap()), ["Spese di ottobre"]);
+    assert_eq!(titles(&index.search(ANNA, "lisb", 3, false, None).unwrap()), ["Viaggio a Lisbona"]);
+    let jobs = index.search(ANNA, "passeggiate GPX", 3, true, None).unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!((jobs[0].kind.as_str(), jobs[0].chat_id.as_deref(), jobs[0].project.as_deref()), ("job", Some("c9"), Some("progetto-0123456789ab")));
+    assert!(index.search(ANNA, "giraffa", 3, true, None).unwrap().is_empty());
+
+    // Bruno, refreshed in the same index, sees only his.
+    index.refresh(&sources(&dir.0), BRUNO).unwrap();
+    assert_eq!(titles(&index.search(BRUNO, "scontrini", 3, true, None).unwrap()), ["Scontrini di Bruno"]);
+    assert!(index.session(BRUNO, "c1").unwrap().is_none(), "another person's session is not read");
+}
+
+#[test]
+fn the_index_follows_its_sources_incrementally() {
+    let dir = scratch("incremental");
+    let chats = webui(&dir.0);
+    put_chat(&chats, "c1", ANNA, "Uno", 100, &["la parola gelsomino"]);
+    put_chat(&chats, "c2", ANNA, "Due", 100, &["la parola ortensia"]);
+    let root = project(&dir.0, ANNA, "progetto-aaaaaaaaaaaa");
+    let j = job(&root, "Costruisci il convertitore di unità", "Convertitore");
+    let s = sources(&dir.0);
+    let mut index = Index::open(&dir.0.join("index.sqlite3")).unwrap();
+    assert_eq!(index.refresh(&s, ANNA).unwrap(), Refreshed { chats: 2, jobs: 1, removed: 0 });
+    assert_eq!(index.refresh(&s, ANNA).unwrap(), Refreshed::default(), "nothing changed, nothing read");
+
+    // One chat changes: only it is read again, and its old words leave the index.
+    put_chat(&chats, "c1", ANNA, "Uno", 101, &["la parola tulipano"]);
+    assert_eq!(index.refresh(&s, ANNA).unwrap(), Refreshed { chats: 1, jobs: 0, removed: 0 });
+    assert!(index.search(ANNA, "gelsomino", 3, true, None).unwrap().is_empty());
+    assert_eq!(titles(&index.search(ANNA, "tulipano", 3, true, None).unwrap()), ["Uno"]);
+
+    // The journal grows: only that job is read again.
+    j.end("failed", &json!("errore di compilazione nel modulo pollici"), None);
+    assert_eq!(index.refresh(&s, ANNA).unwrap(), Refreshed { chats: 0, jobs: 1, removed: 0 });
+    assert_eq!(index.search(ANNA, "pollici", 3, true, None).unwrap().len(), 1);
+
+    // Deleted in Open WebUI, deleted from the index.
+    chats.execute("DELETE FROM chat WHERE id = 'c2'", []).unwrap();
+    assert_eq!(index.refresh(&s, ANNA).unwrap(), Refreshed { chats: 0, jobs: 0, removed: 1 });
+    assert!(index.search(ANNA, "ortensia", 3, true, None).unwrap().is_empty());
+    assert_eq!(index.count(ANNA).unwrap(), 2);
+
+    // A reopened index keeps what it read.
+    drop(index);
+    let mut again = Index::open(&dir.0.join("index.sqlite3")).unwrap();
+    assert_eq!(again.refresh(&s, ANNA).unwrap(), Refreshed::default());
+}
+
+#[test]
+fn the_chat_database_is_only_read() {
+    let dir = scratch("readonly");
+    let chats = webui(&dir.0);
+    put_chat(&chats, "c1", ANNA, "Uno", 100, &["testo da cercare"]);
+    drop(chats);
+    let files = |dir: &Path| -> Vec<(String, Vec<u8>)> {
+        let mut out: Vec<(String, Vec<u8>)> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("webui.db"))
+            .map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap()))
+            .collect();
+        out.sort();
+        out
+    };
+    let before = files(&dir.0);
+    let mut index = Index::open(&dir.0.join("index").join("index.sqlite3")).unwrap();
+    index.refresh(&sources(&dir.0), ANNA).unwrap();
+    assert_eq!(index.search(ANNA, "cercare", 3, true, None).unwrap().len(), 1);
+    // A WAL reader may make the shared-memory file and an empty log (SQLite's own reader state);
+    // the database bytes stay the same and no frame is written to the log.
+    let after = files(&dir.0);
+    assert_eq!(after.iter().find(|(n, _)| n == "webui.db"), before.iter().find(|(n, _)| n == "webui.db"), "webui.db is byte for byte the same");
+    assert!(after.iter().filter(|(n, _)| n == "webui.db-wal").all(|(_, b)| b.is_empty()), "nothing was logged to write");
+    let opened = open_chats(&dir.0.join("webui.db")).unwrap().unwrap();
+    assert!(opened.execute("DELETE FROM chat", []).is_err(), "the connection cannot write");
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(dir.0.join("index").join("index.sqlite3")).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600, "the index copy is the person's only");
+}
+
+#[test]
+fn routine_sessions_come_last() {
+    let dir = scratch("routines");
+    let chats = webui(&dir.0);
+    // The routine's chat says the word many times; the person's once.
+    put_chat(&chats, "routine-chat", ANNA, "Controllo backup", 900, &["backup backup backup verificato", "backup ok backup"]);
+    put_chat(&chats, "mine", ANNA, "Come configuro il disco", 100, &["voglio un backup del disco esterno"]);
+    let root = project(&dir.0, ANNA, "progetto-bbbbbbbbbbbb");
+    let routine = json!({"format": 1, "routines": [{
+        "id": "r1", "name": "Backup", "request": "controlla il backup", "project_id": "progetto-bbbbbbbbbbbb",
+        "schedule": {"kind": "daily", "time": "09:00"}, "enabled": true, "created": 1, "next_run": 2,
+        "last_run": {"due": 1, "started": 1, "manual": false, "late": false, "session_id": "routine-chat", "outcome": "answered", "finished": 2, "detail": null},
+        "history": [], "pending": null}]});
+    std::fs::create_dir_all(root.join(".earendel")).unwrap();
+    std::fs::write(root.join(crate::routines::store::FILE), routine.to_string()).unwrap();
+    let mut index = Index::open(&dir.0.join("index.sqlite3")).unwrap();
+    index.refresh(&sources(&dir.0), ANNA).unwrap();
+    let hits = index.search(ANNA, "backup", 3, true, None).unwrap();
+    assert_eq!(titles(&hits), ["Come configuro il disco", "Controllo backup"]);
+    assert!(hits[1].routine && !hits[0].routine);
+    assert!(results_text("backup", &hits).contains("routine"));
+}
+
+#[test]
+fn a_session_is_read_whole_only_by_id_and_cut() {
+    let dir = scratch("session");
+    let chats = webui(&dir.0);
+    let long = "parola ".repeat(1000);
+    let texts: Vec<&str> = std::iter::repeat_n(long.as_str(), 12).collect();
+    put_chat(&chats, "lunga", ANNA, "Chat lunga", 100, &texts);
+    put_chat(&chats, "corta", ANNA, "Chat corta", 100, &["domanda breve", "risposta breve"]);
+    let mut index = Index::open(&dir.0.join("index.sqlite3")).unwrap();
+    index.refresh(&sources(&dir.0), ANNA).unwrap();
+
+    let short = index.session(ANNA, "corta").unwrap().unwrap();
+    assert_eq!(short.parts, [("persona".to_string(), "domanda breve".to_string()), ("arc".to_string(), "risposta breve".to_string())]);
+    assert!(!short.cut);
+    let whole = index.session(ANNA, "lunga").unwrap().unwrap();
+    assert!(whole.cut);
+    assert!(whole.parts.iter().all(|(_, b)| b.chars().count() <= MESSAGE_CHARS + 1));
+    assert!(session_text(&whole).chars().count() < SESSION_CHARS + 500);
+
+    // A search gives snippets, never a whole session.
+    let found = index.search(ANNA, "parola", 3, true, None).unwrap();
+    let text = results_text("parola", &found);
+    assert!(text.chars().count() < 1000, "{} chars", text.chars().count());
+    assert!(found.iter().all(|h| h.snippets.iter().all(|s| s.chars().count() <= SNIPPET_CHARS + 1)));
+}
+
+#[test]
+fn chat_parts_read_both_message_forms_and_leave_out_reasoning() {
+    let history = json!({"history": {"messages": {
+        "b": {"role": "assistant", "timestamp": 2, "content": "<details type=\"reasoning\">penso <details>dentro</details> ancora</details>Ecco la risposta"},
+        "a": {"role": "user", "timestamp": 1, "content": [{"type": "text", "text": "Una domanda"}, {"type": "image_url"}]},
+        "s": {"role": "system", "timestamp": 0, "content": "istruzioni"}
+    }}});
+    assert_eq!(chat_parts(&history.to_string()), [("persona".into(), "Una domanda".into()), ("arc".into(), "Ecco la risposta".into())]);
+    assert!(chat_parts("not json").is_empty());
+}
+
+#[test]
+fn query_words_become_safe_prefix_terms() {
+    assert_eq!(words_of("Dove abbiamo parlato del parser \"CSV\"? (ottobre) OR *"), ["dove", "abbiamo", "parlato", "del", "parser", "csv", "ottobre", "or"]);
+    assert_eq!(words_of("a"), ["a"]);
+    assert!(words_of("  ?!  ").is_empty());
+    let dir = scratch("words");
+    let index = Index::open(&dir.0.join("index.sqlite3")).unwrap();
+    for query in ["\"", "NEAR(", "a*b", "-x", "col:valore", "AND OR NOT"] {
+        assert!(index.search(ANNA, query, 3, true, None).is_ok(), "{query}");
+    }
+}
+
+#[test]
+fn the_mcp_endpoint_lists_the_tool_and_answers_for_the_asker() {
+    let dir = scratch("mcp");
+    std::env::set_var("EARENDEL_SESSION_INDEX", dir.0.join("index.sqlite3"));
+    let chats = webui(&dir.0);
+    put_chat(&chats, "c1", ANNA, "Ricetta del pane", 100, &["Come faccio il lievito madre?", "Farina e acqua, rinfrescato ogni giorno"]);
+    put_chat(&chats, "c-now", ANNA, "Chat di adesso", 200, &["dove avevo scritto del lievito?"]);
+    let s = sources(&dir.0);
+    let rpc = |body: Value, user: Option<&str>| {
+        let (code, text) = mcp(&s, "POST", body.to_string().as_bytes(), user, Some("c-now"));
+        assert_eq!(code, 200);
+        serde_json::from_str::<Value>(&text).unwrap()
+    };
+    let init = rpc(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}), None);
+    assert_eq!(init["result"]["serverInfo"]["name"], json!(OPEN_WEBUI_ID));
+    let listed = rpc(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}), None);
+    assert_eq!(listed["result"]["tools"][0]["name"], json!(TOOL));
+    let found = rpc(json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": TOOL, "arguments": {"query": "lievito"}}}), Some(ANNA));
+    let text = found["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("Ricetta del pane") && text.contains("id: c1"), "{text}");
+    assert!(!text.contains("Chat di adesso"), "the asking chat is left out: {text}");
+    let read = rpc(json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": TOOL, "arguments": {"sessione": "c1"}}}), Some(ANNA));
+    assert!(read["result"]["content"][0]["text"].as_str().unwrap().contains("rinfrescato ogni giorno"));
+    let anonymous = rpc(json!({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": TOOL, "arguments": {"query": "lievito"}}}), None);
+    assert_eq!(anonymous["result"]["isError"], json!(true));
+    assert_eq!(mcp(&s, "POST", br#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, None, None).0, 202);
+    assert_eq!(mcp(&s, "GET", b"", None, None).0, 405);
+
+    let sidebar = sidebar(&s, ANNA, "lievito").unwrap();
+    let ids: Vec<&str> = sidebar["results"].as_array().unwrap().iter().map(|r| r["chat_id"].as_str().unwrap()).collect();
+    assert_eq!(ids.len(), 2, "the sidebar keeps the open chat: {sidebar}");
+    std::env::remove_var("EARENDEL_SESSION_INDEX");
+}
+
+#[test]
+fn the_connection_carries_who_asks_and_from_which_chat() {
+    let entry = open_webui_connection(47321, "k");
+    assert_eq!(entry["url"], json!("http://127.0.0.1:47321/earendel/mcp/sessions"));
+    assert_eq!(entry["headers"]["X-Earendel-User"], json!("{{USER_ID}}"));
+    assert_eq!(entry["info"]["id"], json!(OPEN_WEBUI_ID));
+    assert_eq!(id_of(" 3f2a-b_c "), Some("3f2a-b_c"));
+    assert_eq!(id_of("../x"), None);
+    assert_eq!(id_of("{{USER_ID}}"), None);
+}
+
+/// A large index: 3000 chats of 20 messages (≈ 60 000 messages) and 300 jobs. Prints the times.
+#[test]
+fn a_large_index_answers_quickly_and_refreshes_without_rereading() {
+    let dir = scratch("large");
+    let chats = webui(&dir.0);
+    // 5000 words drawn about as often as in real text (Zipf: the 10 commonest are in most
+    // messages, most words are rare), from syllables so that none is a real word by chance.
+    let syllables = ["ba", "ce", "di", "fo", "gu", "la", "me", "ni", "po", "ru", "sa", "te", "vi", "zo", "pra", "stri"];
+    let vocabulary: Vec<String> = (0..5000).map(|n: usize| {
+        let (a, b, c) = (n % 16, (n / 16) % 16, n / 256);
+        format!("{}{}{}", syllables[a], syllables[b], if c == 0 { String::new() } else { syllables[c % 16].to_string() + &c.to_string() })
+    }).collect();
+    let mut seed = 7u64;
+    let mut word = || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let u = (seed >> 11) as f64 / (1u64 << 53) as f64;
+        vocabulary[((vocabulary.len() as f64).powf(u) as usize).saturating_sub(1).min(vocabulary.len() - 1)].clone()
+    };
+    let started = Instant::now();
+    let tx = chats.unchecked_transaction().unwrap();
+    for c in 0..3000 {
+        let texts: Vec<String> = (0..20).map(|_| (0..60).map(|_| word()).collect::<Vec<_>>().join(" ")).collect();
+        let refs: Vec<&str> = texts.iter().map(String::as_str).collect();
+        put_chat(&tx, &format!("chat-{c}"), ANNA, &format!("Sessione {c}"), 1000 + c, &refs);
+    }
+    put_chat(&tx, "needle", ANNA, "Il bug del semaforo", 5000, &["il semaforo lampeggia giallo", "colpa del timer zebrato"]);
+    tx.commit().unwrap();
+    for p in 0..30 {
+        let root = project(&dir.0, ANNA, &format!("progetto-{p:012x}"));
+        for _ in 0..10 {
+            let request = (0..30).map(|_| word()).collect::<Vec<_>>().join(" ");
+            job(&root, &request, "obiettivo").end("verified_build", &json!("ok"), None);
+        }
+    }
+    let made = started.elapsed();
+    let s = sources(&dir.0);
+    let mut index = Index::open(&dir.0.join("index.sqlite3")).unwrap();
+    let t = Instant::now();
+    let first = index.refresh(&s, ANNA).unwrap();
+    let build = t.elapsed();
+    assert_eq!((first.chats, first.jobs), (3001, 300));
+    let t = Instant::now();
+    assert_eq!(index.refresh(&s, ANNA).unwrap(), Refreshed::default());
+    let unchanged = t.elapsed();
+    put_chat(&chats, "chat-5", ANNA, "Sessione 5", 9999, &["ora parla di un ornitorinco"]);
+    let t = Instant::now();
+    assert_eq!(index.refresh(&s, ANNA).unwrap().chats, 1);
+    let one_changed = t.elapsed();
+
+    let mut times = Vec::new();
+    // Rare words, the commonest words (in most messages: the slowest case), and a mix.
+    let common = format!("{} {}", vocabulary[0], vocabulary[1]);
+    let mixed = format!("{} {} {}", vocabulary[2], vocabulary[400], vocabulary[3000]);
+    let rare = format!("{} {}", vocabulary[1500], vocabulary[4200]);
+    for query in ["semaforo zebrato", "ornitorinco", common.as_str(), mixed.as_str(), rare.as_str(), vocabulary[5].as_str()] {
+        let t = Instant::now();
+        let hits = index.search(ANNA, query, 3, true, None).unwrap();
+        times.push(t.elapsed());
+        assert!(!hits.is_empty(), "{query}");
+    }
+    assert_eq!(index.search(ANNA, "semaforo zebrato", 3, true, None).unwrap()[0].id, "needle");
+    times.sort();
+    let slowest = *times.last().unwrap();
+    let size = std::fs::metadata(dir.0.join("index.sqlite3")).unwrap().len() + std::fs::metadata(dir.0.join("index.sqlite3-wal")).map(|m| m.len()).unwrap_or(0);
+    eprintln!(
+        "session search, 3001 chats (60k messages) + 300 jobs: sources {made:?}; first build {build:?}; refresh, nothing changed {unchanged:?}; \
+         one chat changed {one_changed:?}; search median {:?}, slowest {slowest:?}; index {} MB",
+        times[times.len() / 2],
+        size / 1_000_000
+    );
+    // The bound is the release build's (the app's); a debug build's SQLite is unoptimised C.
+    let bound = if cfg!(debug_assertions) { 1500 } else { 150 };
+    assert!(slowest < Duration::from_millis(bound), "search took {slowest:?}");
+    assert!(unchanged < Duration::from_millis(500), "a refresh with nothing new took {unchanged:?}");
+}
