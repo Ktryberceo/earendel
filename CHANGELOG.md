@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Search in past sessions
+- Arc can look up what was said or done in another session: the `cerca_sessioni` tool searches the
+  person's past chats and job journals word by word (SQLite FTS5 with BM25, no model). It gives at most
+  three sessions with short passages, routine sessions last, and reads one session whole only when asked
+  for by its id. The chat it is asked from is left out.
+- The sidebar's search finds sessions by what was said in them, not only by title or project; the passage
+  that matched shows on hover.
+- The index is its own file (`session-index.sqlite3`, 0600) and follows its sources incrementally: a chat
+  is read again only when Open WebUI changed it, a journal only when it grew. Open WebUI's database is
+  opened read-only. Measured on 3001 chats (60 000 messages) and 300 jobs, release build: search 38 ms
+  median, 68 ms slowest; a refresh with nothing new 6 ms; first build 2.6 s.
+
 ### Quick Entry
 - A small panel over any app, opened by a global shortcut (⌃⌥Spazio by default): a field, the session
   to write to (a new one or one of the eight most recent) and Invio. The text goes through the chat
