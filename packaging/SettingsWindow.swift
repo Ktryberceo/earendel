@@ -840,12 +840,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     @objc func resetPressed(_ sender: Any?) {
-        SettingsConfirm.ask(window, title: "Ripristinare i predefiniti?",
-                            text: "Lingua, avvisi, avatar, aspetto, vista, pannelli, filtri, scorciatoie, voce, scelte di Arc e motore dei progetti tornano alle scelte iniziali. Chat, progetti, memoria e chiavi restano.",
-                            action: "Ripristina") { [weak self] in
+        // «Comandi sempre permessi» are the person's own answers: they go only when chosen apart.
+        let allowed = ArcHostSettings(url: arc.hostURL).allowCommands.count
+        SettingsConfirm.choose(window, title: "Ripristinare i predefiniti?",
+                               text: "Lingua, avvisi, avatar, aspetto, vista, pannelli, filtri, scorciatoie, voce, scelte di Arc e motore dei progetti tornano alle scelte iniziali. Chat, progetti, memoria e chiavi restano."
+                                   + (allowed > 0 ? " I comandi sempre permessi (\(allowed)) restano, a meno che tu scelga di toglierli." : ""),
+                               actions: allowed > 0 ? ["Ripristina", "Ripristina e togli i comandi permessi"] : ["Ripristina"]) { [weak self] index in
             guard let self else { return }
-            SettingsArchive.reset(self.defaults, engine: self.engine, host: self.arc.hostURL)
-            self.say("Impostazioni riportate ai predefiniti.")
+            SettingsArchive.reset(self.defaults, engine: self.engine, host: self.arc.hostURL, keepAllowedCommands: index == 0)
+            self.say(index == 0 && allowed > 0 ? "Impostazioni riportate ai predefiniti. I comandi sempre permessi restano." : "Impostazioni riportate ai predefiniti.")
             self.changedEverywhere()
         }
     }

@@ -153,6 +153,30 @@ enum SettingsConfirm {
         }
         alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { run() } }
     }
+
+    /// Replaced by checks: the index of the action chosen, nil for Annulla.
+    static var choice: ((String) -> Int?)?
+
+    /// A dangerous action with more than one way to do it: `actions` in order (the first is the
+    /// default), then Annulla; `run` gets the index chosen.
+    static func choose(_ window: NSWindow?, title: String, text: String, actions: [String], then run: @escaping (Int) -> Void) {
+        if let choice {
+            if let index = choice(title), actions.indices.contains(index) { run(index) }
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.alertStyle = .warning
+        for action in actions { alert.addButton(withTitle: action).hasDestructiveAction = true }
+        alert.addButton(withTitle: "Annulla").keyEquivalent = "\u{1b}"
+        let picked = { (response: NSApplication.ModalResponse) in
+            let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+            if actions.indices.contains(index) { run(index) }
+        }
+        guard let window else { return picked(alert.runModal()) }
+        alert.beginSheetModal(for: window, completionHandler: picked)
+    }
 }
 
 // MARK: - Rows, groups, pages

@@ -190,6 +190,12 @@ enum WorkspaceExtrasCheck {
         memory.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: memory.newEntry))
         memory.addButton.performClick(nil)
         memory.rows[0].primary.performClick(nil)
+        // Elimina asks first (final26 point 45): a no sends nothing, a yes deletes.
+        var askedDelete: [String] = []
+        memory.confirm = { title, _, _ in askedDelete.append(title); return false }
+        memory.rows[2].secondary.performClick(nil)
+        expect(askedDelete == ["Eliminare questo ricordo?"] && !sent.contains { $0.0 == "DELETE" }, "a no keeps the memory")
+        memory.confirm = { _, _, _ in true }
         memory.rows[2].secondary.performClick(nil)
         memory.rows[1].primary.performClick(nil)
         expect(memory.rows[1].editing && memory.rows[1].primary.title == "Salva", "Modifica opens the entry")

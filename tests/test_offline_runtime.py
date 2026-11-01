@@ -34,7 +34,7 @@ class Window(unittest.TestCase):
     def test_the_old_heavy_panel_is_gone_and_heavy_downloads_like_the_others(self):
         # final26 point 10: no separate Heavy window; the engine downloads Heavy in the background and
         # Impostazioni › Modelli di Arc offers «Scarica e configura» where it stopped.
-        for gone in ('installHeavy', 'refreshHeavy', 'heavyActionPressed', '--install-heavy', 'Apri chat Heavy'):
+        for gone in ('installHeavy', 'refreshHeavy', 'heavyActionPressed', '--install-heavy', 'Apri chat Heavy', 'heavyTimer', 'scheduledTimer(withTimeInterval: 3'):
             self.assertNotIn(gone, WINDOW)
         self.assertIn('settings.show(.models, pane: 0)', WINDOW)
 
