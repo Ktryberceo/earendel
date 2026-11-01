@@ -26,6 +26,8 @@ earendel-setup = { path = "../setup" }
 # log_rotation: the previous runs' llama-server.log is kept (already linked through earendel-setup).
 earendel-host = { path = "../host" }
 serde_json.workspace = true
+# Oscura i segreti (cloud/redact.rs): the same pinned regex engine as pycompat.
+fancy-regex.workspace = true
 sha2.workspace = true
 libc.workspace = true
 # The cloud gate's keys: the login Keychain through SecItem (MIT OR Apache-2.0; the same 3.7.0

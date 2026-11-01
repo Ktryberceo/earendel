@@ -15,6 +15,7 @@ pub mod config;
 pub mod egress;
 pub mod keys;
 pub mod openai;
+pub mod redact;
 pub mod usage;
 
 use crate::http::Response;
@@ -317,6 +318,16 @@ impl Cloud {
         }
         let price = pc.model(&model_id).filter(|m| m.priced()).cloned().ok_or_else(|| format!("{model_id} non ha un prezzo nelle Impostazioni"))?;
         let key = self.keys.get(provider).ok_or_else(|| format!("manca la chiave di {}", provider.label()))?;
+        // Impostazioni › Sicurezza › Oscura i segreti (redact.rs), before anything is converted.
+        let redacted;
+        let body = if redact::enabled(&self.dir) {
+            let mut copy = body.clone();
+            redact::request(&mut copy);
+            redacted = copy;
+            &redacted
+        } else {
+            body
+        };
         let mut payload = match provider {
             Provider::Anthropic => anthropic::request(body, &model_id),
             Provider::OpenAI => openai::request(body, &model_id),
