@@ -264,9 +264,14 @@ final class MemoryPageView: NSView, NSTextFieldDelegate {
         cloudRow.spacing = 8
         let footer = NSStackView(views: [usage, NSView(), cloudRow])
         footer.spacing = 12
+        // In a narrow chat column these truncate rather than widen the window (live on final20).
+        for label in [heading, usage, cloudLabel] {
+            label.lineBreakMode = .byTruncatingTail
+            label.setContentCompressionResistancePriority(.wish, for: .horizontal)
+        }
         [top, summary, adding, status, scroll, footer].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         let width = list.widthAnchor.constraint(equalToConstant: 720)
-        width.priority = .defaultHigh
+        width.priority = .wish
         NSLayoutConstraint.activate([
             top.topAnchor.constraint(equalTo: topAnchor, constant: 24),
             top.leadingAnchor.constraint(equalTo: list.leadingAnchor),

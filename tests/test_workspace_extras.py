@@ -22,7 +22,7 @@ class WorkspaceExtras(unittest.TestCase):
     def test_avatars_settings_memory_and_terminal(self):
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift',
-                    'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'AgentsPanel.swift', 'SettingsSections.swift',
+                    'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'AgentsPanel.swift', 'SettingsSections.swift', 'SettingsKit.swift',
                     'CloudSettingsView.swift', 'ConnectedApps.swift', 'ConnectedAppsView.swift', 'ConnectorsPage.swift', *NEW, 'WorkspaceExtrasCheck.swift')]
         render = os.environ.get('EARENDEL_EXTRAS_RENDER')
         with tempfile.TemporaryDirectory() as directory:

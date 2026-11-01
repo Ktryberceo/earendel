@@ -30,6 +30,7 @@ enum ProjectPanelCheck {
         shell(folder)
         tree(folder)
         dock(folder)
+        limits()
         print("PASS")
     }
 
@@ -254,7 +255,7 @@ enum ProjectPanelCheck {
         panel.show(folder: folder, name: "prova")
         panel.layoutSubtreeIfNeeded()
         expect(page.superview != nil && !page.isHidden && page.close.keyEquivalent.isEmpty, "Arc's page sits in the panel without its way back")
-        expect(page.heading.superview?.isHidden == true && page.summary.isHidden, "no title in the panel")
+        expect(page.heading.window == nil && page.summary.superview == nil, "no title in the panel")
         var tabs = dock.tabsRow.arrangedSubviews.compactMap { $0 as? SessionTabView }
         expect(tabs.map(\.title.stringValue) == ["Comandi di Arc"] && tabs[0].active && tabs[0].close.isHidden && !dock.stop.isEnabled, "Arc's tab first, no Stop")
         var started: [URL] = []
@@ -280,5 +281,85 @@ enum ProjectPanelCheck {
         expect(!page.isHidden && dock.shells[0].view.isHidden && !dock.stop.isEnabled, "back to Arc's tab")
         dock.shells.forEach { $0.session?.terminate() }
         withExtendedLifetime((window, arc)) {}
+    }
+
+    // MARK: The window never grows
+
+    /// The width `view` keeps when something at priority 501 asks for zero: what a window must give it.
+    static func squeezed(_ view: NSView) -> CGFloat {
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 3_000, height: 900))
+        view.removeFromSuperview()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(view)
+        let zero = view.widthAnchor.constraint(equalToConstant: 0)
+        zero.priority = NSLayoutConstraint.Priority(501)
+        NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo: box.leadingAnchor), view.topAnchor.constraint(equalTo: box.topAnchor),
+                                     view.bottomAnchor.constraint(equalTo: box.bottomAnchor), zero])
+        box.layoutSubtreeIfNeeded()
+        let width = view.frame.width
+        view.removeFromSuperview()
+        return width
+    }
+
+    /// Live on final20: dragging a column edge grew the window to 1646 pt, past the screen, and it
+    /// never came back. Dragging only shares the window's width; the window keeps its size whatever
+    /// the panel holds (three terminals) and wherever the edges are dragged.
+    static func limits() {
+        let defaults = UserDefaults(suiteName: "earendel-limits-\(getpid())")!
+        defer { defaults.removePersistentDomain(forName: "earendel-limits-\(getpid())") }
+        let root = NSView()
+        let sidebar = SessionsSidebarView(frame: .zero)
+        let chat = NSView()
+        chat.translatesAutoresizingMaskIntoConstraints = false
+        let panel = ProjectPanelView(frame: .zero)
+        let layout = layoutWorkspace(root: root, sidebar: sidebar, chat: chat, right: panel, status: StatusBarView(frame: .zero),
+                                     widths: PaneWidths(defaults: defaults))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: false)
+        WindowChrome.apply(window)
+        window.minSize = NSSize(width: 760, height: 650)
+        window.contentView = root
+        layout.showSidebar(true, sidebar, animated: false)
+        layout.showPanel(true)
+        panel.terminals.start = { _, _, _ in nil }
+        for _ in 0..<3 { panel.terminals.openShell() }
+        layout.tabs.show((0..<10).map { .init(title: "Sessione con un titolo lungo \($0)", state: "idle") }, active: 9)
+        root.layoutSubtreeIfNeeded()
+        let width = window.frame.width
+        expect(width == 1280, "the window starts at 1280: \(width)")
+        func settle() { window.layoutIfNeeded(); root.layoutSubtreeIfNeeded() }
+        for _ in 0..<20 {
+            layout.panelEdge.onDrag?(0)
+            settle()
+            layout.sidebarEdge.onDrag?(5_000)
+            settle()
+        }
+        expect(window.frame.width == width && root.bounds.width == width, "dragging never grows the window: \(window.frame.width)")
+        // On screen a window grows for any width its content holds at priority 500
+        // (windowSizeStayPut) or more. Squeezed just above that, nothing may need more than the
+        // narrowest column or window.
+        let crowded = ProjectPanelView(frame: .zero)
+        crowded.terminals.start = { _, _, _ in nil }
+        for _ in 0..<3 { crowded.terminals.openShell() }
+        crowded.terminals.arcView = { let page = TerminalPageView(); page.embed(); return page }()
+        expect(squeezed(crowded) <= CGFloat(PaneWidths.panelRange.lowerBound) + 0.5, "the panel with three terminals fits its narrowest width: \(squeezed(crowded))")
+        let arc = TerminalPageView()
+        arc.embed()
+        expect(squeezed(arc) <= CGFloat(PaneWidths.panelRange.lowerBound), "Comandi di Arc fits the panel: \(squeezed(arc))")
+        for (name, page) in [("Attività di Arc", TerminalPageView()), ("Capacità", CapabilitiesPresenter().view), ("Memoria", MemoryPresenter().view)] as [(String, NSView)] {
+            expect(squeezed(page) <= CGFloat(PaneWidths.chatMin), "\(name) fits the narrowest chat: \(squeezed(page))")
+        }
+        expect(squeezed(SessionsSidebarView(frame: .zero)) <= CGFloat(PaneWidths.sidebarRange.lowerBound), "the sidebar fits its narrowest width")
+        let chatFrame = chat.convert(chat.bounds, to: nil)
+        expect(chatFrame.width >= CGFloat(PaneWidths.chatMin) - 0.5, "the chat keeps its minimum: \(chatFrame.width)")
+        expect(panel.frame.width == layout.rightWidth.constant && sidebar.frame.width == layout.sidebarInner.constant,
+               "each column is as wide as its constraint, its content fits inside: panel \(panel.frame.width)/\(layout.rightWidth.constant)")
+        // The narrowest window: everything at its minimum, still no growth.
+        window.setFrame(NSRect(x: 0, y: 0, width: 760, height: 800), display: false)
+        layout.refit()
+        settle()
+        layout.panelEdge.onDrag?(0)
+        settle()
+        expect(window.frame.width == 760, "a narrow window stays narrow: \(window.frame.width)")
+        expect(root.fittingSize.width <= 760, "nothing inside asks for more width: \(root.fittingSize.width)")
     }
 }

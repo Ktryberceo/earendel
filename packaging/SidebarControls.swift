@@ -21,6 +21,13 @@ enum SidebarPalette {
     static let keycapFill = NSColor(name: nil) { $0.isDark ? NSColor(white: 1, alpha: 0.08) : NSColor(white: 1, alpha: 0.7) }
 }
 
+extension NSLayoutConstraint.Priority {
+    /// A width a view would like but gives up before the window grows: below
+    /// `windowSizeStayPut` (500), so a narrow window shrinks the view instead (live on final20,
+    /// widths at `defaultHigh` grew the window to 1646 pt while a column edge was dragged).
+    static let wish = NSLayoutConstraint.Priority(490)
+}
+
 extension NSAppearance {
     var isDark: Bool { bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
 }
@@ -191,6 +198,8 @@ final class SidebarSearchField: NSView, NSTextFieldDelegate {
     let text = SidebarSearchText(string: "")
     let clear = NSButton()
     var onChange: ((String) -> Void)?
+    /// Invio in the field (Impostazioni: open the first result).
+    var onSubmit: (() -> Void)?
     private(set) var focused = false { didSet { needsDisplay = true } }
 
     var stringValue: String {
@@ -266,6 +275,10 @@ final class SidebarSearchField: NSView, NSTextFieldDelegate {
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if selector == #selector(NSResponder.insertNewline(_:)), let onSubmit {
+            onSubmit()
+            return true
+        }
         guard selector == #selector(NSResponder.cancelOperation(_:)), !text.stringValue.isEmpty else { return false }
         clearSearch(nil)
         return true

@@ -1,0 +1,569 @@
+import Cocoa
+
+/// The parts every section of Impostazioni is built from (rules: docs/ui-settings.md). A section
+/// never sets a font, a colour or a spacing itself: it makes pages, groups and rows from here.
+
+// MARK: - Measures and colours
+
+enum SettingsStyle {
+    static let sidebarWidth: CGFloat = 232
+    static let pageInset: CGFloat = 32
+    static let contentWidth: CGFloat = 640
+    static let groupSpacing: CGFloat = 24
+    static let rowMinHeight: CGFloat = 44
+    static let rowInset = NSEdgeInsets(top: 10, left: 16, bottom: 10, right: 16)
+    static let controlGap: CGFloat = 16
+    static let cornerRadius: CGFloat = 10
+    static let separatorInset: CGFloat = 16
+    static let fieldWidth: CGFloat = 220
+    static let shortFieldWidth: CGFloat = 72
+
+    static let pageTitle = NSFont.systemFont(ofSize: 22, weight: .semibold)
+    static let pageSummary = NSFont.systemFont(ofSize: 13)
+    static let header = NSFont.systemFont(ofSize: 11, weight: .semibold)
+    static let rowTitle = NSFont.systemFont(ofSize: 13, weight: .medium)
+    static let rowDetail = NSFont.systemFont(ofSize: 12)
+    static let crumb = NSFont.systemFont(ofSize: 12, weight: .medium)
+}
+
+/// Earendel's palette for Impostazioni, light and dark (Palette.swift, CapabilitiesPalette).
+enum SettingsPalette {
+    static let page = CapabilitiesPalette.page
+    static let card = CapabilitiesPalette.card
+    static let edge = CapabilitiesPalette.cardEdge
+    static let text = CapabilitiesPalette.text
+    static let quiet = CapabilitiesPalette.quiet
+    static let accent = EarendelPalette.accent
+    static let selection = SidebarPalette.selection
+    static let hover = SidebarPalette.hover
+    static let separator = SidebarPalette.rule
+    static let danger = EarendelPalette.dynamic(light: 0xb3261e, dark: 0xff8a80)
+    static let warning = EarendelPalette.dynamic(light: 0x8a5300, dark: 0xffc46b)
+    static let sidebar = NSColor(name: nil) { appearance in
+        var color = NSColor.clear
+        appearance.performAsCurrentDrawingAppearance {
+            color = CapabilitiesPalette.card.blended(withFraction: 0.45, of: CapabilitiesPalette.page) ?? CapabilitiesPalette.card
+        }
+        return color
+    }
+    /// Text pairs the check measures (AA, ≥ 4.5:1) in both appearances.
+    static let pairs: [(String, NSColor, NSColor)] = [
+        ("testo su scheda", text, card), ("descrizione su scheda", quiet, card), ("intestazione su pagina", accent, page),
+        ("rosso su scheda", danger, card), ("descrizione su pagina", quiet, page), ("avviso su scheda", warning, card),
+    ]
+}
+
+// MARK: - Text
+
+enum SettingsText {
+    static func label(_ text: String, font: NSFont, color: NSColor, wraps: Bool = false) -> NSTextField {
+        let field = wraps ? NSTextField(wrappingLabelWithString: text) : NSTextField(labelWithString: text)
+        field.font = font
+        field.textColor = color
+        field.isSelectable = false
+        field.translatesAutoresizingMaskIntoConstraints = false
+        return field
+    }
+
+    /// The small-caps header of a group.
+    static func header(_ text: String) -> NSTextField {
+        let field = label("", font: SettingsStyle.header, color: SettingsPalette.accent)
+        field.attributedStringValue = NSAttributedString(string: text.uppercased(), attributes: [
+            .font: SettingsStyle.header, .kern: 1.2, .foregroundColor: SettingsPalette.accent,
+        ])
+        field.setAccessibilityLabel(text)
+        return field
+    }
+}
+
+// MARK: - Controls
+
+enum SettingsButtonRole { case normal, primary, danger }
+
+enum SettingsControl {
+    static func toggle(_ target: AnyObject?, _ action: Selector?) -> NSSwitch {
+        let control = NSSwitch()
+        control.controlSize = .small
+        control.target = target
+        control.action = action
+        return control
+    }
+
+    static func popup(_ titles: [String], _ target: AnyObject?, _ action: Selector?) -> NSPopUpButton {
+        let control = NSPopUpButton(frame: .zero, pullsDown: false)
+        control.addItems(withTitles: titles)
+        control.target = target
+        control.action = action
+        return control
+    }
+
+    static func field(_ placeholder: String, short: Bool = false) -> NSTextField {
+        let field = NSTextField(string: "")
+        field.placeholderString = placeholder
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.widthAnchor.constraint(equalToConstant: short ? SettingsStyle.shortFieldWidth : SettingsStyle.fieldWidth).isActive = true
+        return field
+    }
+
+    /// A rounded button; primary in the accent, danger in red text.
+    static func button(_ title: String, role: SettingsButtonRole = .normal, _ target: AnyObject? = nil, _ action: Selector? = nil) -> NSButton {
+        let button = NSButton(title: title, target: target, action: action)
+        style(button, role: role)
+        return button
+    }
+
+    static func style(_ button: NSButton, role: SettingsButtonRole) {
+        button.bezelStyle = .rounded
+        button.controlSize = .regular
+        switch role {
+        case .normal: break
+        case .primary:
+            button.bezelColor = SettingsPalette.accent
+            button.keyEquivalent = ""
+        case .danger:
+            button.attributedTitle = NSAttributedString(string: button.title, attributes: [
+                .foregroundColor: SettingsPalette.danger, .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
+            ])
+            button.setAccessibilityHelp("Azione da confermare")
+        }
+        button.identifier = NSUserInterfaceItemIdentifier("role-\(role)")
+    }
+}
+
+/// Dangerous actions ask first: one sentence on the consequence and a red button named for it.
+enum SettingsConfirm {
+    /// Replaced by checks: answers without showing a sheet.
+    static var answer: ((String) -> Bool)?
+
+    static func ask(_ window: NSWindow?, title: String, text: String, action: String, then run: @escaping () -> Void) {
+        if let answer {
+            if answer(title) { run() }
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.alertStyle = .warning
+        let go = alert.addButton(withTitle: action)
+        go.hasDestructiveAction = true
+        alert.addButton(withTitle: "Annulla").keyEquivalent = "\u{1b}"
+        guard let window else {
+            if alert.runModal() == .alertFirstButtonReturn { run() }
+            return
+        }
+        alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { run() } }
+    }
+}
+
+// MARK: - Rows, groups, pages
+
+/// One setting: title and description on the left, its control on the right.
+final class SettingsRow: NSView {
+    let item: SettingsItem?
+    let titleLabel: NSTextField
+    let detailLabel: NSTextField
+    let control: NSView?
+    private var flashing = false { didSet { needsDisplay = true } }
+
+    convenience init(_ id: String, control: NSView?) {
+        let item = settingsItem(id)
+        self.init(title: item.title, detail: item.detail, control: control, item: item)
+    }
+
+    init(title: String, detail: String, control: NSView?, item: SettingsItem? = nil, icon: String? = nil, tint: NSColor? = nil) {
+        self.item = item
+        self.control = control
+        titleLabel = SettingsText.label(title, font: SettingsStyle.rowTitle, color: SettingsPalette.text, wraps: true)
+        detailLabel = SettingsText.label(detail, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet, wraps: true)
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        identifier = item.map { NSUserInterfaceItemIdentifier($0.id) }
+        let words = NSStackView(views: [titleLabel, detailLabel])
+        words.orientation = .vertical
+        words.alignment = .leading
+        words.spacing = 2
+        words.translatesAutoresizingMaskIntoConstraints = false
+        detailLabel.isHidden = detail.isEmpty
+        var leading = leadingAnchor
+        var leadingGap = SettingsStyle.rowInset.left
+        if let icon {
+            let mark = NSImageView(image: NSImage(systemSymbolName: icon, accessibilityDescription: nil) ?? NSImage())
+            mark.symbolConfiguration = .init(pointSize: 14, weight: .regular)
+            mark.contentTintColor = tint ?? SettingsPalette.quiet
+            mark.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(mark)
+            NSLayoutConstraint.activate([
+                mark.leadingAnchor.constraint(equalTo: leadingAnchor, constant: SettingsStyle.rowInset.left),
+                mark.centerYAnchor.constraint(equalTo: centerYAnchor),
+                mark.widthAnchor.constraint(equalToConstant: 18),
+            ])
+            leading = mark.trailingAnchor
+            leadingGap = 10
+        }
+        addSubview(words)
+        var constraints = [
+            heightAnchor.constraint(greaterThanOrEqualToConstant: SettingsStyle.rowMinHeight),
+            words.leadingAnchor.constraint(equalTo: leading, constant: leadingGap),
+            words.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: SettingsStyle.rowInset.top),
+            words.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -SettingsStyle.rowInset.bottom),
+            words.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ]
+        if let control {
+            control.translatesAutoresizingMaskIntoConstraints = false
+            control.setContentHuggingPriority(.required, for: .horizontal)
+            control.setContentCompressionResistancePriority(.required, for: .horizontal)
+            addSubview(control)
+            constraints += [
+                control.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SettingsStyle.rowInset.right),
+                control.centerYAnchor.constraint(equalTo: centerYAnchor),
+                control.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: SettingsStyle.rowInset.top),
+                control.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -SettingsStyle.rowInset.bottom),
+                words.trailingAnchor.constraint(lessThanOrEqualTo: control.leadingAnchor, constant: -SettingsStyle.controlGap),
+            ]
+            control.setAccessibilityLabel(title)
+        } else {
+            constraints.append(words.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -SettingsStyle.rowInset.right))
+        }
+        NSLayoutConstraint.activate(constraints)
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    /// A message after an action, in the description's place (errors in orange).
+    func say(_ text: String, problem: Bool = false) {
+        detailLabel.stringValue = text.isEmpty ? (item?.detail ?? "") : text
+        detailLabel.textColor = problem ? SettingsPalette.warning : SettingsPalette.quiet
+        detailLabel.isHidden = detailLabel.stringValue.isEmpty
+    }
+
+    /// Search landed here: a short wash of the selection colour.
+    func flash() {
+        flashing = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.flashing = false }
+    }
+
+    var isFlashing: Bool { flashing }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard flashing else { return }
+        SettingsPalette.selection.setFill()
+        bounds.fill()
+    }
+}
+
+/// An empty or error state: an icon and the sentence that says what to do.
+func settingsState(_ text: String, problem: Bool = false) -> SettingsRow {
+    SettingsRow(title: text, detail: "", control: nil, icon: problem ? "exclamationmark.triangle" : "info.circle",
+                tint: problem ? SettingsPalette.warning : SettingsPalette.quiet)
+}
+
+/// The card that holds a group's rows, with hairlines between them.
+final class SettingsCard: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = SettingsPalette.card.cgColor
+            layer?.borderColor = SettingsPalette.edge.cgColor
+            layer?.borderWidth = 1
+            layer?.cornerRadius = SettingsStyle.cornerRadius
+        }
+    }
+}
+
+/// A hairline between two rows, inset from the left.
+final class SettingsSeparator: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 1).isActive = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        SettingsPalette.separator.setFill()
+        NSRect(x: SettingsStyle.separatorInset, y: 0, width: bounds.width - SettingsStyle.separatorInset, height: 1).fill()
+    }
+}
+
+/// A group: its header, the rows in a card, an optional footnote. `views` may hold rows or any
+/// view that brings its own layout (the avatar previews).
+final class SettingsGroup: NSStackView {
+    let title: String
+    let card = SettingsCard()
+    let rows: [NSView]
+
+    init(_ title: String, footnote: String? = nil, _ rows: [NSView]) {
+        self.title = title
+        self.rows = rows
+        super.init(frame: .zero)
+        orientation = .vertical
+        alignment = .leading
+        spacing = 8
+        translatesAutoresizingMaskIntoConstraints = false
+        let header = SettingsText.header(title)
+        let column = NSStackView()
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 0
+        column.translatesAutoresizingMaskIntoConstraints = false
+        for (index, row) in rows.enumerated() {
+            if index > 0 {
+                let line = SettingsSeparator()
+                column.addArrangedSubview(line)
+                line.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+            }
+            column.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+        }
+        card.addSubview(column)
+        NSLayoutConstraint.activate([
+            column.topAnchor.constraint(equalTo: card.topAnchor),
+            column.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            column.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+            column.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+        ])
+        addArrangedSubview(header)
+        addArrangedSubview(card)
+        card.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        if let footnote {
+            let note = SettingsText.label(footnote, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet, wraps: true)
+            addArrangedSubview(note)
+            note.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor).isActive = true
+        }
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(title)
+    }
+
+    required init?(coder: NSCoder) { nil }
+}
+
+private final class SettingsFlipped: NSView {
+    override var isFlipped: Bool { true }
+}
+
+/// A page: its title and summary, then groups, in a scroll view, at most 640 pt wide.
+final class SettingsPageView: NSScrollView {
+    let stack = NSStackView()
+    private(set) var groups: [SettingsGroup] = []
+
+    init(title: String, summary: String, groups: [SettingsGroup]) {
+        super.init(frame: .zero)
+        self.groups = groups
+        translatesAutoresizingMaskIntoConstraints = false
+        drawsBackground = false
+        hasVerticalScroller = true
+        autohidesScrollers = true
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = SettingsStyle.groupSpacing
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let heading = SettingsText.label(title, font: SettingsStyle.pageTitle, color: SettingsPalette.text)
+        let about = SettingsText.label(summary, font: SettingsStyle.pageSummary, color: SettingsPalette.quiet, wraps: true)
+        let top = NSStackView(views: [heading, about])
+        top.orientation = .vertical
+        top.alignment = .leading
+        top.spacing = 4
+        stack.addArrangedSubview(top)
+        for group in groups {
+            stack.addArrangedSubview(group)
+            group.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        let document = SettingsFlipped()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        document.addSubview(stack)
+        documentView = document
+        // A wish, below windowSizeStayPut: a narrow window narrows the page instead of growing.
+        let width = stack.widthAnchor.constraint(equalToConstant: SettingsStyle.contentWidth)
+        width.priority = .wish
+        NSLayoutConstraint.activate([
+            document.widthAnchor.constraint(equalTo: contentView.widthAnchor),
+            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 12),
+            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -SettingsStyle.pageInset),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: SettingsStyle.pageInset),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: document.trailingAnchor, constant: -SettingsStyle.pageInset),
+            width,
+            about.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    /// Scrolls so `view` (a group or a row) is at the top.
+    func reveal(_ view: NSView) {
+        guard let document = documentView else { return }
+        layoutSubtreeIfNeeded()
+        let frame = view.convert(view.bounds, to: document)
+        contentView.scroll(to: NSPoint(x: 0, y: max(0, min(frame.minY - 12, document.bounds.height - contentView.bounds.height))))
+        reflectScrolledClipView(contentView)
+    }
+
+    /// The row with this id on the page.
+    func row(_ id: String) -> SettingsRow? {
+        func find(_ view: NSView) -> SettingsRow? {
+            if let row = view as? SettingsRow, row.identifier?.rawValue == id { return row }
+            for child in view.subviews { if let hit = find(child) { return hit } }
+            return nil
+        }
+        return documentView.flatMap(find)
+    }
+}
+
+// MARK: - Breadcrumb
+
+/// "Impostazioni › Modelli › Nel cloud": earlier parts are quiet links, the last one is text.
+final class SettingsBreadcrumb: NSStackView {
+    /// The part clicked: 0 Impostazioni, 1 the section.
+    var onPick: ((Int) -> Void)?
+    private(set) var parts: [String] = []
+
+    init() {
+        super.init(frame: .zero)
+        orientation = .horizontal
+        spacing = 6
+        translatesAutoresizingMaskIntoConstraints = false
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Percorso")
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func show(_ parts: [String]) {
+        self.parts = parts
+        arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (index, part) in parts.enumerated() {
+            if index > 0 { addArrangedSubview(SettingsText.label("›", font: SettingsStyle.crumb, color: SettingsPalette.quiet)) }
+            if index == parts.count - 1 {
+                addArrangedSubview(SettingsText.label(part, font: SettingsStyle.crumb, color: SettingsPalette.text))
+            } else {
+                let link = NSButton(title: part, target: self, action: #selector(picked(_:)))
+                link.isBordered = false
+                link.tag = index
+                link.attributedTitle = NSAttributedString(string: part, attributes: [.font: SettingsStyle.crumb, .foregroundColor: SettingsPalette.quiet])
+                addArrangedSubview(link)
+            }
+        }
+        setAccessibilityValue(parts.joined(separator: " › "))
+    }
+
+    var text: String { parts.joined(separator: " › ") }
+
+    @objc private func picked(_ sender: NSButton) { onPick?(sender.tag) }
+}
+
+// MARK: - Sidebar rows
+
+/// A section or a subsection in the left column; a section shows a chevron, open or closed.
+final class SettingsNavRow: NSControl {
+    let section: SettingsSection
+    let sub: Int?
+    let icon = NSImageView()
+    let title: NSTextField
+    let detail: NSTextField
+    private let chevron = NSImageView()
+    var selected = false { didSet { restyle() } }
+    var expanded = false { didSet { restyle() } }
+    private var hovered = false { didSet { needsDisplay = true } }
+
+    /// A section (`sub` nil), a subsection, or a search result (`place` set: its section › subsection below).
+    init(section: SettingsSection, sub: Int?, title text: String, place: String? = nil) {
+        self.section = section
+        self.sub = sub
+        title = SettingsText.label(text, font: .systemFont(ofSize: 13), color: SettingsPalette.text)
+        detail = SettingsText.label(place ?? "", font: .systemFont(ofSize: 11), color: SettingsPalette.quiet)
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        title.lineBreakMode = .byTruncatingTail
+        detail.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let isSection = sub == nil && place == nil
+        icon.image = NSImage(systemSymbolName: place != nil ? "magnifyingglass" : section.symbol, accessibilityDescription: nil)
+        icon.symbolConfiguration = .init(pointSize: 13, weight: .regular)
+        icon.contentTintColor = SettingsPalette.accent
+        icon.isHidden = !isSection && place == nil
+        chevron.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
+        chevron.contentTintColor = SettingsPalette.quiet
+        chevron.isHidden = !(isSection && section.subsections.count > 1)
+        let words = NSStackView(views: [title, detail])
+        words.orientation = .vertical
+        words.alignment = .leading
+        words.spacing = 0
+        detail.isHidden = place == nil
+        [icon, words, chevron].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        let indent: CGFloat = isSection || place != nil ? 10 : 38
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: place != nil ? 40 : (isSection ? 32 : 28)),
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 18),
+            words.leadingAnchor.constraint(equalTo: leadingAnchor, constant: indent + (icon.isHidden ? 0 : 26)),
+            words.centerYAnchor.constraint(equalTo: centerYAnchor),
+            words.trailingAnchor.constraint(lessThanOrEqualTo: chevron.leadingAnchor, constant: -6),
+            chevron.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            chevron.centerYAnchor.constraint(equalTo: centerYAnchor),
+            chevron.widthAnchor.constraint(equalToConstant: 10),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(place.map { "\(text), \($0)" } ?? text)
+        restyle()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private func restyle() {
+        title.font = .systemFont(ofSize: sub == nil ? 13 : 12.5, weight: selected ? .semibold : .regular)
+        title.textColor = sub != nil && !selected ? SettingsPalette.quiet : SettingsPalette.text
+        chevron.image = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)
+        setAccessibilitySelected(selected)
+        if !chevron.isHidden { setAccessibilityValue(expanded ? "aperta" : "chiusa") }
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard selected || hovered else { return }
+        (selected ? SettingsPalette.selection : SettingsPalette.hover).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+    override func mouseDown(with event: NSEvent) { performClick(nil) }
+    override func performClick(_ sender: Any?) { sendAction(action, to: target) }
+    override func accessibilityPerformPress() -> Bool { performClick(nil); return true }
+}
+
+/// A coloured surface: the sidebar's or the page's.
+final class SettingsSurface: NSView {
+    let color: NSColor
+    init(_ color: NSColor) {
+        self.color = color
+        super.init(frame: .zero)
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = color.cgColor }
+    }
+}

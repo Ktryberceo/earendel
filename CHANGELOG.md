@@ -13,6 +13,19 @@
   (read from the system's shortcuts), when an Earendel menu command uses it, or when another app has
   registered it; the previous one stays active.
 - The panel has a hidden microphone and a `dictate` hook for the dictation of `ai/voice`.
+### Fixed
+- Dragging a column edge no longer grows the window past the screen: the project panel, the
+  terminal tabs, Comandi di Arc, Attività di Arc, Capacità and Memoria give way in a narrow column.
+
+### Impostazioni, ridisegnate con un sistema grafico scritto
+- One look for every section (rules in `docs/ui-settings.md`, parts in `SettingsKit.swift`): rows with
+  title and description on the left and one control on the right, switches for on/off, groups with a
+  header in a card, empty and error states with an icon, dangerous actions in red that ask first.
+- The sidebar shows the open section's subsections; a breadcrumb says where you are
+  (Impostazioni › Modelli › Nel cloud); ⌘F or ⌘K searches every setting and opens it, flashing the row.
+- Esporta, Importa and Ripristina i predefiniti at the bottom of the sidebar: a JSON of the app's own
+  choices, never keys or passwords; import and reset ask first.
+- Modelli cloud is rebuilt from the same rows; removing a key asks first.
 
 ### One Impostazioni window
 - Impostazioni (⌘, or the sidebar) is one window with seven sections: Generale (chat language,

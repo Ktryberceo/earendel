@@ -10,6 +10,14 @@ cambiato, risultato misurato, prossimo passo.
 - Microfono predisposto (`dictate`, nascosto): lo collega la sessione voce.
 - Verifica: `tests/test_quick_entry.py` (QuickEntryCheck senza app) e i test Swift toccati; build firmata non avviata. Da provare dal vivo: la scorciatoia sopra un'altra app e l'invio in una sessione nuova e in una recente.
 
+## 2026-11-01 — Impostazioni ridisegnate (Claude, sessione laterale, ai/settings-design)
+
+- Regole scritte in `docs/ui-settings.md` e realizzate in `SettingsKit.swift`: riga standard, gruppi in schede, interruttori, stati vuoti ed errori, azioni pericolose in rosso con conferma.
+- Sidebar con sottosezioni, breadcrumb, ricerca ⌘F/⌘K su ogni voce (porta alla riga e la evidenzia).
+- In fondo alla sidebar: esporta, importa (con conferma), ripristina i predefiniti (rosso, con conferma); mai chiavi nel file.
+- Modelli cloud rifatto con le stesse righe. SettingsCheck verde: righe misurate, contrasto AA chiaro e scuro, ricerca, export/import/ripristino.
+- Prossimo: guardarla dal vivo; Connettori, App collegate e Memoria hanno ancora il loro disegno.
+
 ## 2026-11-01 — Ragionamento nel composer e requisito doppio (Claude, sessione laterale, ai/composer)
 
 - Composer: accanto al modello, interruttore «Ragionamento» e livelli Minimo, Basso, Medio, Alto (128, 384, 768, 1536 token), salvati per chat. Il livello arriva al motore come `thinking_budget_tokens`; «Spento» manda `think=false`.

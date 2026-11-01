@@ -8,31 +8,29 @@ final class CloudSettingsView: NSView {
     private let client: WorkspaceClient
     private var state: CloudState?
 
-    private let master = NSButton(checkboxWithTitle: "Usa i modelli cloud", target: nil, action: nil)
-    private let budgetField = NSTextField(string: "")
-    private let budgetSave = NSButton(title: "Salva budget", target: nil, action: nil)
-    private let budgetLine = NSTextField(labelWithString: "")
+    let master = SettingsControl.toggle(nil, nil)
+    private let budgetField = SettingsControl.field("2,00", short: true)
+    private let budgetSave = SettingsControl.button("Salva", role: .primary)
     private let budgetBar = NSProgressIndicator()
-    private let message = NSTextField(wrappingLabelWithString: "")
-    private var sections: [String: ProviderSection] = [:]
+    private var masterRow: SettingsRow!
+    private var budgetRow: SettingsRow!
+    private(set) var sections: [String: ProviderSection] = [:]
 
-    /// One provider's controls.
-    private final class ProviderSection {
-        let enabled: NSButton
-        let keyState = NSTextField(labelWithString: "")
+    /// One provider's controls and rows.
+    final class ProviderSection {
+        let enabled = SettingsControl.toggle(nil, nil)
         let key = NSSecureTextField(string: "")
-        let save = NSButton(title: "Salva chiave", target: nil, action: nil)
-        let remove = NSButton(title: "Rimuovi chiave", target: nil, action: nil)
-        let models = NSTextField(wrappingLabelWithString: "")
+        let save = SettingsControl.button("Salva chiave", role: .primary)
+        let remove = SettingsControl.button("Rimuovi", role: .danger)
         let addID = NSTextField(string: "")
         let addInput = NSTextField(string: "")
         let addOutput = NSTextField(string: "")
         let addFrom = NSTextField(string: "")
         let addFactor = NSTextField(string: "")
-
-        init(label: String) {
-            enabled = NSButton(checkboxWithTitle: "\(label) attivo", target: nil, action: nil)
-        }
+        var keyRow: SettingsRow!
+        var modelsRow: SettingsRow!
+        let label: String
+        init(label: String) { self.label = label }
     }
 
     init(client: WorkspaceClient) {
@@ -43,30 +41,16 @@ final class CloudSettingsView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
-    // MARK: - Layout
+    // MARK: - Layout (SettingsKit.swift: the same rows as every other section)
 
-    private func heading(_ text: String) -> NSTextField {
-        let label = NSTextField(labelWithString: "")
-        label.attributedStringValue = NSAttributedString(string: text.uppercased(), attributes: [
-            .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .kern: 1.2, .foregroundColor: EarendelPalette.accent,
-        ])
-        return label
+    private func sized(_ field: NSTextField, _ width: CGFloat, _ placeholder: String) -> NSTextField {
+        field.placeholderString = placeholder
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.widthAnchor.constraint(equalToConstant: width).isActive = true
+        return field
     }
 
-    private func note(_ text: String) -> NSTextField {
-        let label = NSTextField(wrappingLabelWithString: text)
-        label.font = .systemFont(ofSize: 12)
-        label.textColor = .secondaryLabelColor
-        return label
-    }
-
-    private func primary(_ button: NSButton) -> NSButton {
-        button.bezelStyle = .rounded
-        button.bezelColor = EarendelPalette.fill
-        return button
-    }
-
-    private func row(_ views: [NSView]) -> NSStackView {
+    private func line(_ views: [NSView]) -> NSStackView {
         let r = NSStackView(views: views)
         r.orientation = .horizontal
         r.spacing = 8
@@ -75,59 +59,40 @@ final class CloudSettingsView: NSView {
     }
 
     private func build() {
-        let content = self
-        let intro = note("Spenti finché non li accendi. Quando una chat usa un modello cloud, i suoi messaggi escono dal Mac e vanno al fornitore scelto, che li tratta secondo le sue regole. I progetti e i loro file restano sempre sul Mac. Se il cloud non risponde, o il budget di oggi è finito, risponde Arc sul Mac e te lo dice.")
         master.target = self
         master.action = #selector(toggleMaster(_:))
-
-        var views: [NSView] = [intro, master]
-        for (id, label, placeholder) in [("anthropic", "Anthropic", "Incolla la chiave API di Anthropic (sk-ant-…)"), ("openai", "OpenAI", "Incolla la chiave API di OpenAI (sk-…)"),
-                                         ("xai", "xAI (Grok)", "Incolla la chiave API di xAI (xai-…)")] {
+        masterRow = SettingsRow(title: "Usa i modelli cloud", detail: "Spenti finché non li accendi.", control: master, item: settingsItem("cloud"))
+        var groups = [SettingsGroup("Modelli cloud", footnote: "Quando una chat usa un modello cloud, i suoi messaggi escono dal Mac e vanno al fornitore scelto, che li tratta secondo le sue regole. I progetti e i loro file restano sempre sul Mac. Se il cloud non risponde, o il budget di oggi è finito, risponde Arc sul Mac e te lo dice.", [masterRow])]
+        for (id, label, placeholder) in [("anthropic", "Anthropic", "sk-ant-…"), ("openai", "OpenAI", "sk-…"), ("xai", "xAI (Grok)", "xai-…")] {
             let s = ProviderSection(label: label)
-            s.enabled.target = self
-            s.enabled.action = #selector(toggleProvider(_:))
-            s.enabled.identifier = NSUserInterfaceItemIdentifier(id)
-            s.key.placeholderString = placeholder
-            s.key.translatesAutoresizingMaskIntoConstraints = false
-            s.key.widthAnchor.constraint(equalToConstant: 300).isActive = true
-            s.save.target = self
-            s.save.action = #selector(saveKey(_:))
-            s.save.identifier = NSUserInterfaceItemIdentifier(id)
-            s.remove.target = self
-            s.remove.action = #selector(removeKey(_:))
-            s.remove.identifier = NSUserInterfaceItemIdentifier(id)
-            s.keyState.font = .systemFont(ofSize: 12)
-            s.models.font = .systemFont(ofSize: 12)
-            s.models.textColor = .secondaryLabelColor
-            sections[id] = s
-            views += [heading(label), s.enabled, row([s.key, primary(s.save)]), row([s.keyState, s.remove]), s.models]
-            // Any provider's models are added by hand, names and prices copied from its own page.
-            s.addID.placeholderString = "Modello (es. \(id == "anthropic" ? "claude-…" : id == "xai" ? "grok-…" : "gpt-…"))"
-            s.addInput.placeholderString = "$ / M ingresso"
-            s.addOutput.placeholderString = "$ / M uscita"
-            s.addFrom.placeholderString = "da token (facoltativo)"
-            s.addFactor.placeholderString = "× prezzo"
-            s.addFrom.translatesAutoresizingMaskIntoConstraints = false
-            s.addFrom.widthAnchor.constraint(equalToConstant: 160).isActive = true
-            for f in [s.addInput, s.addOutput, s.addFactor] {
-                f.translatesAutoresizingMaskIntoConstraints = false
-                f.widthAnchor.constraint(equalToConstant: 100).isActive = true
+            for (control, action) in [(s.enabled, #selector(toggleProvider(_:))), (s.save, #selector(saveKey(_:))), (s.remove, #selector(removeKey(_:)))] as [(NSControl, Selector)] {
+                control.target = self
+                control.action = action
+                control.identifier = NSUserInterfaceItemIdentifier(id)
             }
-            s.addID.translatesAutoresizingMaskIntoConstraints = false
-            s.addID.widthAnchor.constraint(equalToConstant: 160).isActive = true
-            let add = NSButton(title: "Aggiungi modello", target: self, action: #selector(addModel(_:)))
-            add.identifier = NSUserInterfaceItemIdentifier(id)
-            let prices = NSButton(title: "Prezzi ufficiali di \(label)", target: self, action: #selector(openPrices(_:)))
+            _ = sized(s.key, SettingsStyle.fieldWidth, "Incolla la chiave (\(placeholder))")
+            s.keyRow = SettingsRow(title: "Chiave API", detail: "Nessuna chiave", control: line([s.key, s.save, s.remove]))
+            let prices = NSButton(title: "Prezzi ufficiali", target: self, action: #selector(openPrices(_:)))
             prices.bezelStyle = .inline
             prices.identifier = NSUserInterfaceItemIdentifier(id)
             prices.toolTip = cloudPricingURL(id)?.absoluteString
-            views.append(row([s.addID, s.addInput, s.addOutput, add]))
-            views.append(row([s.addFrom, s.addFactor, prices]))
+            s.modelsRow = SettingsRow(title: "Modelli", detail: "", control: prices)
+            let add = SettingsControl.button("Aggiungi", self, #selector(addModel(_:)))
+            add.identifier = NSUserInterfaceItemIdentifier(id)
+            let entry = NSStackView(views: [
+                line([sized(s.addID, 150, id == "anthropic" ? "claude-…" : id == "xai" ? "grok-…" : "gpt-…"), sized(s.addInput, 96, "$ / M ingresso"), sized(s.addOutput, 96, "$ / M uscita")]),
+                line([sized(s.addFrom, 150, "da token (facoltativo)"), sized(s.addFactor, 96, "× prezzo"), add]),
+            ])
+            entry.orientation = .vertical
+            entry.alignment = .trailing
+            entry.spacing = 6
+            sections[id] = s
+            groups.append(SettingsGroup(label, [
+                SettingsRow(title: "Attivo", detail: "Le chat possono scegliere i modelli di \(label).", control: s.enabled),
+                s.keyRow, s.modelsRow,
+                SettingsRow(title: "Aggiungi un modello", detail: "Nome e prezzi in dollari per milione di token, dalla pagina del fornitore. Senza i due prezzi un modello non viene mai usato.", control: entry),
+            ]))
         }
-        views.append(note("Un modello senza i due prezzi non viene mai usato: servono per tenere il budget."))
-        budgetField.placeholderString = "2,00"
-        budgetField.translatesAutoresizingMaskIntoConstraints = false
-        budgetField.widthAnchor.constraint(equalToConstant: 90).isActive = true
         budgetSave.target = self
         budgetSave.action = #selector(saveBudget(_:))
         budgetBar.isIndeterminate = false
@@ -135,46 +100,19 @@ final class CloudSettingsView: NSView {
         budgetBar.maxValue = 1
         budgetBar.style = .bar
         budgetBar.translatesAutoresizingMaskIntoConstraints = false
-        budgetBar.widthAnchor.constraint(equalToConstant: 300).isActive = true
-        budgetLine.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        views += [heading("Budget giornaliero"), row([budgetField, NSTextField(labelWithString: "$ al giorno"), primary(budgetSave)]), budgetLine, budgetBar,
-                  note("I fornitori fatturano in dollari. Arrivato al budget, le chat cloud rispondono con Arc sul Mac fino a domani."),
-                  message]
-        message.font = .systemFont(ofSize: 12)
-
-        let stack = NSStackView(views: views)
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 10
-        stack.edgeInsets = NSEdgeInsets(top: 20, left: 24, bottom: 20, right: 24)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let scroll = NSScrollView()
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        let document = FlippedView()
-        document.translatesAutoresizingMaskIntoConstraints = false
-        document.addSubview(stack)
-        scroll.documentView = document
-        content.addSubview(scroll)
+        budgetBar.widthAnchor.constraint(equalToConstant: 160).isActive = true
+        let dollars = SettingsText.label("$ al giorno", font: SettingsStyle.rowDetail, color: SettingsPalette.quiet)
+        budgetRow = SettingsRow(title: "Budget giornaliero", detail: "", control: line([budgetField, dollars, budgetSave]))
+        groups.append(SettingsGroup("Budget", footnote: "I fornitori fatturano in dollari. Arrivato al budget, le chat cloud rispondono con Arc sul Mac fino a domani.", [
+            budgetRow, SettingsRow(title: "Speso oggi", detail: "", control: budgetBar),
+        ]))
+        let page = SettingsPageView(title: "Nel cloud", summary: "Anthropic, OpenAI e xAI, con le tue chiavi e un tetto di spesa al giorno.", groups: groups)
+        addSubview(page)
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: content.topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            stack.topAnchor.constraint(equalTo: document.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
-            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
-            intro.widthAnchor.constraint(lessThanOrEqualToConstant: 510),
-            message.widthAnchor.constraint(lessThanOrEqualToConstant: 510),
+            page.topAnchor.constraint(equalTo: topAnchor), page.bottomAnchor.constraint(equalTo: bottomAnchor),
+            page.leadingAnchor.constraint(equalTo: leadingAnchor), page.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
         render()
-    }
-
-    private final class FlippedView: NSView {
-        override var isFlipped: Bool { true }
     }
 
     // MARK: - State
@@ -199,25 +137,26 @@ final class CloudSettingsView: NSView {
             let p = s?.providers.first { $0.id == id }
             section.enabled.state = p?.enabled == true ? .on : .off
             section.enabled.isEnabled = s?.enabled == true
-            section.keyState.stringValue = p?.hasKey == true ? "Chiave salvata nel Portachiavi di macOS" : "Nessuna chiave"
-            section.keyState.textColor = p?.hasKey == true ? EarendelPalette.accent : .secondaryLabelColor
+            section.keyRow.say(p?.hasKey == true ? "Salvata nel Portachiavi di macOS: non si vede più." : "Nessuna chiave")
             section.remove.isHidden = p?.hasKey != true
             let lines = (p?.models ?? []).map { "\($0.label): \(cloudPriceText($0))" }
-            section.models.stringValue = lines.isEmpty ? "Nessun modello: aggiungine uno qui sotto." : lines.joined(separator: "\n")
+            section.modelsRow.say(lines.isEmpty ? "Nessun modello: aggiungine uno qui sotto." : lines.joined(separator: "\n"))
         }
         if let s {
             if window?.firstResponder !== budgetField.currentEditor() {
                 budgetField.stringValue = dollarsText(s.budget).replacingOccurrences(of: " $", with: "")
             }
-            budgetLine.stringValue = "\(cloudBudgetText(s)) · \(s.calls) richieste"
+            budgetRow.say("\(cloudBudgetText(s)) · \(s.calls) richieste")
             budgetBar.doubleValue = cloudBudgetFraction(s)
         }
     }
 
+    /// The outcome of the last action, in the first row's description (an error in orange).
     private func say(_ text: String, error: Bool = false) {
-        message.stringValue = text
-        message.textColor = error ? .systemRed : .secondaryLabelColor
+        masterRow.say(text, problem: error)
     }
+
+    var message: String { masterRow.detailLabel.stringValue }
 
     private func post(_ path: String, _ body: [String: Any], done: String) {
         client.send("POST", path, body: body) { [weak self] code, value in
@@ -236,12 +175,12 @@ final class CloudSettingsView: NSView {
 
     // MARK: - Actions
 
-    @objc private func toggleMaster(_ sender: NSButton) {
+    @objc private func toggleMaster(_ sender: NSSwitch) {
         let on = sender.state == .on
         post("/earendel/cloud/config", ["enabled": on], done: on ? "Modelli cloud accesi: scegli il modello di ogni chat dalla barra in basso." : "Modelli cloud spenti: tutto resta sul Mac.")
     }
 
-    @objc private func toggleProvider(_ sender: NSButton) {
+    @objc private func toggleProvider(_ sender: NSSwitch) {
         guard let id = sender.identifier?.rawValue else { return }
         post("/earendel/cloud/config", [id: ["enabled": sender.state == .on]], done: "Salvato.")
     }
@@ -257,7 +196,11 @@ final class CloudSettingsView: NSView {
 
     @objc private func removeKey(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue else { return }
-        post("/earendel/cloud/key", ["provider": id, "remove": true], done: "Chiave rimossa dal Portachiavi.")
+        let label = sections[id]?.label ?? id
+        SettingsConfirm.ask(window, title: "Rimuovere la chiave di \(label)?",
+                            text: "Le chat che usano \(label) risponderanno con Arc sul Mac finché non ne salvi un’altra.", action: "Rimuovi la chiave") { [weak self] in
+            self?.post("/earendel/cloud/key", ["provider": id, "remove": true], done: "Chiave rimossa dal Portachiavi.")
+        }
     }
 
     @objc private func saveBudget(_ sender: Any?) {

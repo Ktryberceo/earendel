@@ -302,7 +302,7 @@ final class CapabilitiesView: NSView {
         ])
         [top, summary, scroll].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         let width = list.widthAnchor.constraint(equalToConstant: 720)
-        width.priority = .defaultHigh
+        width.priority = .wish
         NSLayoutConstraint.activate([
             top.topAnchor.constraint(equalTo: topAnchor, constant: 24),
             top.leadingAnchor.constraint(equalTo: list.leadingAnchor),

@@ -39,7 +39,7 @@ class QuickEntryWiring(unittest.TestCase):
 
     def test_generale_has_the_setting(self):
         settings = (PACKAGING / 'SettingsWindow.swift').read_text()
-        general = settings[settings.index('private func generalPane()'):settings.index('private func modelsPane()')]
+        general = settings[settings.index('private func generalPage()'):settings.index('private func modelsPage()')]
         self.assertIn('QuickEntryShortcutControl()', general)
 
     def test_the_app_registers_the_shortcut_and_sends_through_the_chat(self):

@@ -149,7 +149,10 @@ enum WorkspaceExtrasCheck {
         settings.personKind.selectedSegment = 1
         settings.personKindChanged(nil)
         expect(prefs.person == .image && settings.removeImage.isEnabled, "Immagine asks for a file and uses it")
+        // Rimuovi asks first (SettingsKit): answered yes here.
+        SettingsConfirm.answer = { _ in true }
         settings.remove(nil)
+        SettingsConfirm.answer = nil
         expect(prefs.person == .initials && !settings.removeImage.isEnabled, "Rimuovi l’immagine")
         NotificationCenter.default.removeObserver(observer)
         for title in [settings.chooseImage.title, settings.removeImage.title] + PersonAvatar.allCases.map(\.title) + ArcAvatar.allCases.map(\.title) {
