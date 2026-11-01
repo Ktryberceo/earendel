@@ -57,6 +57,20 @@ class Wiring(unittest.TestCase):
                      'Usa il motore di sviluppo precedente'):
             self.assertNotIn(gone, self.window)
 
+    def test_the_chats_heavy_link_opens_where_the_menus_arc_models_goes(self):
+        """final26 inventory: the chat's /earendel/open-heavy link opened Modelli, page 0, which after
+        the Fornitori rework is Aiutanti; it must open Arc's models, as the menu item does."""
+        block = self.window.split('url?.path == "/earendel/open-heavy"', 1)[1][:600]
+        shown = re.search(r'settings\.show\(\.(\w+), pane: (\d+)\)', block)
+        self.assertIsNotNone(shown, block)
+        sections = (PACKAGING / 'SettingsSections.swift').read_text()
+        entry = re.search(r'SettingsMenuEntry\(italian: "Modelli di Arc…"[^\n]*section: \.(\w+), pane: (\d+)\)', sections)
+        self.assertEqual(shown.groups(), entry.groups(), "the link and the menu item open the same page")
+        section, pane = shown.group(1), int(shown.group(2))
+        pages = re.search(rf'case \.{section}: return ArcSectionInfo\(.*?subsections: \[([^\]]*)\]', sections, re.S)
+        names = [n.strip().strip('"') for n in pages.group(1).split(',')]
+        self.assertEqual(names[pane], "Arc", names)
+
     def test_the_settings_window_gets_the_work_windows_actions(self):
         for hook in (                     'settings.onOpenProjects = { [weak self] in self?.openProjects(nil) }',
                      'settings.onVerify = { [weak self] host in self?.verifyEarendel(over: host) }',
