@@ -75,6 +75,9 @@ class VoiceNativeTests(unittest.TestCase):
         # The speech servers keep off the GPU, and every Mach-O is signed with the hardened runtime.
         self.assertIn('-DGGML_METAL=OFF', script)
         self.assertIn('"-ng"', script)
+        # No speech, no text (whisper alone wrote "Thank you." for silence); Arc's name as a hint.
+        self.assertIn('"--vad", "-vm"', script)
+        self.assertIn('"--prompt", "Ciao Arc.', script)
         self.assertIn('codesign --force --timestamp --options runtime', script)
 
 

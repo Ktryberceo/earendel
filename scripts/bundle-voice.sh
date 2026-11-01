@@ -47,6 +47,11 @@ fetch "$whisper_model" "https://huggingface.co/ggerganov/whisper.cpp/resolve/${w
 encoder="ggml-large-v3-turbo-encoder.mlmodelc"
 fetch "${encoder}.zip" "https://huggingface.co/ggerganov/whisper.cpp/resolve/${whisper_model_rev}/${encoder}.zip" \
   "84bedfe895bd7b5de6e8e89a0803dfc5addf8c0c5bc4c937451716bf7cf7988a"
+# Silero VAD for whisper.cpp (MIT): no speech, no text. Without it, 3 s of silence came back as
+# "Thank you." (measured 2026-11-01, docs/voice-comparison.md).
+vad_model="ggml-silero-v6.2.0.bin"
+fetch "$vad_model" "https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/${vad_model}" \
+  "2aa269b785eeb53a82983a20501ddf7c1d9c48e33ab63a41391ac6c9f7fb6987"
 src="${cache}/whisper.cpp-${whisper_tag}"
 if [ ! -x "${src}/build-coreml/bin/whisper-server" ]; then
   rm -rf "$src"
@@ -63,6 +68,7 @@ if [ ! -x "${src}/build-coreml/bin/whisper-server" ]; then
 fi
 cp "${src}/build-coreml/bin/whisper-server" "${out}/bin/whisper-server"
 cp "${cache}/${whisper_model}" "${out}/${whisper_model}"
+cp "${cache}/${vad_model}" "${out}/${vad_model}"
 unzip -q "${cache}/${encoder}.zip" -x "__MACOSX/*" -d "$out"
 cp "${src}/LICENSE" "${licenses}/whisper.cpp-MIT.txt"
 
@@ -98,6 +104,7 @@ cp "${kokoro}/LICENSE" "${licenses}/kokoro-Apache-2.0.txt"
 cat > "${licenses}/voice-NOTICE.txt" <<'EOF'
 Earendel's voice (dictation and voice conversation), all on this Mac:
 - whisper.cpp v1.9.5 (MIT), https://github.com/ggml-org/whisper.cpp
+- Silero VAD v6.2.0 for whisper.cpp (MIT), https://huggingface.co/ggml-org/whisper-vad
 - OpenAI Whisper large-v3-turbo weights, ggml q5_0 and its Core ML encoder (MIT), https://huggingface.co/ggerganov/whisper.cpp
 - sherpa-onnx v1.13.8 (Apache-2.0), https://github.com/k2-fsa/sherpa-onnx
 - ONNX Runtime 1.28.2 (MIT), https://github.com/microsoft/onnxruntime
@@ -111,7 +118,8 @@ cat > "${out}/voice.json" <<EOF
 {
   "idle_seconds": 300,
   "stt": {"name": "whisper.cpp ${whisper_tag} large-v3-turbo q5_0 (Core ML encoder, CPU decoder)", "program": "bin/whisper-server",
-          "args": ["-m", "{dir}/${whisper_model}", "--host", "127.0.0.1", "--port", "{port}", "-ng", "-t", "8", "-nt"],
+          "args": ["-m", "{dir}/${whisper_model}", "--host", "127.0.0.1", "--port", "{port}", "-ng", "-t", "8", "-nt",
+                   "--vad", "-vm", "{dir}/${vad_model}", "--prompt", "Ciao Arc. Arc è l'assistente di Earendel."],
           "ready": "/", "need_gb": 1.5, "start_timeout_s": 300},
   "tts": {"name": "Kokoro-82M v1.0 fp32 (sherpa-onnx ${sherpa_tag}, CPU)", "program": "bin/earendel-tts",
           "args": ["--port", "{port}", "--lib", "{dir}/lib/libsherpa-onnx-c-api.dylib", "--model", "{dir}/kokoro", "--threads", "4"],
