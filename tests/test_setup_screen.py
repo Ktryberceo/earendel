@@ -214,5 +214,52 @@ class SetupScreenWiring(unittest.TestCase):
         self.assertNotIn('task_host', function)
 
 
+class FirstLogin(unittest.TestCase):
+    """final26: «set password to …» is an AppleScript error (password is a reserved word), whose text,
+    the admin password in it, went into the setup diagnostics that promise no credentials."""
+    SECRET = '8a26823cb251b54780228634150b6d705b35'
+
+    def show_login(self, window):
+        script = (ROOT / 'scripts/mac-setup.sh').read_text()
+        function = re.search(r'^show_login\(\) \{\n.*?^\}\n', script, re.M | re.S).group(0)
+        with tempfile.TemporaryDirectory() as directory:
+            calls = Path(directory) / 'calls'
+            fake = Path(directory) / 'osascript'
+            # As the real error did: the values it was given, on stderr, and a failure.
+            fake.write_text(f'#!/bin/bash\ncat > "{directory}/script.applescript"\necho called >> "{calls}"\n'
+                            'for value in "$@"; do echo "execution error: Can\u2019t set password to \\"$value\\". (-10006)" >&2; done\nexit 1\n')
+            fake.chmod(0o755)
+            harness = ('note() { printf "%s\\n" "$1"; }\n' + function
+                       + f'ROOT="{directory}"; email=a@earendel.local; admin={self.SECRET}; show_login\n')
+            env = {**os.environ, 'PATH': f'{directory}:/usr/bin:/bin'}
+            env.pop('EARENDEL_WINDOW', None)
+            if window:
+                env['EARENDEL_WINDOW'] = '1'
+            out = subprocess.run(['/bin/bash', '-c', harness], capture_output=True, text=True, timeout=30, env=env)
+            applescript = (Path(directory) / 'script.applescript').read_text() if (Path(directory) / 'script.applescript').exists() else ''
+            return out, calls.exists(), (Path(directory) / 'primo-accesso.txt').read_text(), applescript
+
+    def test_the_password_never_reaches_the_output(self):
+        for window in (False, True):
+            out, _, saved, _ = self.show_login(window)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertNotIn(self.SECRET, out.stdout + out.stderr)
+            self.assertIn(self.SECRET, saved)  # the file alone keeps it
+
+    def test_the_app_window_gets_no_macos_dialog(self):
+        self.assertFalse(self.show_login(window=True)[1])
+        self.assertTrue(self.show_login(window=False)[1])
+
+    @unittest.skipUnless(shutil.which('osacompile'), 'osacompile not installed')
+    def test_the_dialog_script_compiles_without_the_reserved_word(self):
+        applescript = self.show_login(window=False)[3]
+        self.assertNotRegex(applescript, r'set password to')
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'login.applescript'
+            source.write_text(applescript)
+            built = subprocess.run(['osacompile', '-o', str(Path(directory) / 'login.scpt'), str(source)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(built.returncode, 0, built.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()

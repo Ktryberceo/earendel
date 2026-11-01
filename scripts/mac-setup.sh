@@ -564,14 +564,19 @@ Email: ${email}
 Password: ${admin}
 EOF
   chmod 600 "${ROOT}/primo-accesso.txt"
-  osascript - "$email" "$admin" "${ROOT}/primo-accesso.txt" <<'EOF' || true
+  # The app's window signs in by itself: no macOS dialog over it. Elsewhere the dialog's errors stay
+  # out of the log, which must never hold a credential (final26: «password» is an AppleScript word,
+  # so «set password to …» failed and its message carried the password into the diagnostics).
+  if [ -z "${EARENDEL_WINDOW:-}" ]; then
+    osascript - "$email" "$admin" "${ROOT}/primo-accesso.txt" >/dev/null 2>&1 <<'EOF' || true
 on run argv
-  set email to item 1 of argv
-  set password to item 2 of argv
+  set accountEmail to item 1 of argv
+  set accountSecret to item 2 of argv
   set pathNote to item 3 of argv
-  display dialog "La chat è pronta." & return & return & "Per entrare:" & return & email & return & password & return & return & "L'ho salvata anche qui:" & return & pathNote buttons {"Apri la chat"} default button "Apri la chat" with title "Earendel"
+  display dialog "La chat è pronta." & return & return & "Per entrare:" & return & accountEmail & return & accountSecret & return & return & "L'ho salvata anche qui:" & return & pathNote buttons {"Apri la chat"} default button "Apri la chat" with title "Earendel"
 end run
 EOF
+  fi
   note "Email e password sono in questo file:"
   note "${ROOT}/primo-accesso.txt"
 }
