@@ -236,7 +236,7 @@ enum ProjectPanelCheck {
         expect(page.superview != nil && !page.isHidden && page.close.keyEquivalent.isEmpty, "Arc's page sits in the panel without its way back")
         expect(page.heading.superview?.isHidden == true && page.summary.isHidden, "no title in the panel")
         var tabs = dock.tabsRow.arrangedSubviews.compactMap { $0 as? SessionTabView }
-        expect(tabs.map(\.title.stringValue) == ["Arc"] && tabs[0].active && tabs[0].close.isHidden && !dock.stop.isEnabled, "Arc's tab first, no Stop")
+        expect(tabs.map(\.title.stringValue) == ["Comandi di Arc"] && tabs[0].active && tabs[0].close.isHidden && !dock.stop.isEnabled, "Arc's tab first, no Stop")
         var started: [URL] = []
         dock.start = { directory, columns, rows in
             started.append(directory)
@@ -245,7 +245,7 @@ enum ProjectPanelCheck {
         expect(dock.openShell(), "a shell opens")
         let name = (ShellSession.loginShell() as NSString).lastPathComponent
         tabs = dock.tabsRow.arrangedSubviews.compactMap { $0 as? SessionTabView }
-        expect(tabs.map(\.title.stringValue) == ["Arc", "\(name) 1"] && tabs[1].active && page.isHidden && started == [folder] && dock.stop.isEnabled,
+        expect(tabs.map(\.title.stringValue) == ["Comandi di Arc", "\(name) 1"] && tabs[1].active && page.isHidden && started == [folder] && dock.stop.isEnabled,
                "the shell's tab, in the project folder: \(tabs.map(\.title.stringValue)) \(started)")
         dock.openShell()
         expect(dock.shells.count == 2 && dock.active == 2, "a second shell")

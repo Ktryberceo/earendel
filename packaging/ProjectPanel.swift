@@ -1,9 +1,10 @@
 import Cocoa
 import Quartz
+import UniformTypeIdentifiers
 
 /// The project panel at the window's right edge (⌥⌘B, the button at the title bar's right end):
 /// the session's project folder as a read-only tree above, terminals below. The first terminal tab
-/// is Arc's (TerminalPage.swift: the commands Arc runs, with Ferma); the others are the person's
+/// is «Comandi di Arc» (TerminalPage.swift embedded: what Arc did in this session, with Ferma); the others are the person's
 /// shell in the project folder (ShellTerminal.swift), as many as wanted, each with Stop (Ctrl-C).
 /// The edge between tree and terminals drags and is remembered.
 
@@ -37,6 +38,15 @@ final class ProjectNode: NSObject {
         }
         loaded = sorted
         return sorted
+    }
+
+    /// A file that would run if opened: executable bit, an app or script type, a bundle.
+    static func runnable(_ url: URL) -> Bool {
+        if FileManager.default.isExecutableFile(atPath: url.path) { return true }
+        let risky: Set<String> = ["app", "command", "tool", "sh", "zsh", "bash", "pkg", "mpkg", "workflow", "scpt", "applescript", "terminal", "webloc", "inetloc", "jar", "py", "rb", "pl", "js"]
+        if risky.contains(url.pathExtension.lowercased()) { return true }
+        guard let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType else { return false }
+        return type.conforms(to: .executable) || type.conforms(to: .application) || type.conforms(to: .script) || type.conforms(to: .applicationBundle)
     }
 
     /// Forgets the children read so far, so the next look reads the disk again.
@@ -92,7 +102,11 @@ final class ProjectOutlineView: NSOutlineView, QLPreviewPanelDataSource, QLPrevi
         if !node.isFolder {
             menu.addItem(FilterMenuItem(title: "Anteprima") { [weak self] in self?.togglePreview() })
         }
-        menu.addItem(FilterMenuItem(title: "Apri") { NSWorkspace.shared.open(node.url) })
+        // Arc writes these files: a program, a script or an app is never launched from here, only
+        // shown in the Finder, where macOS's own checks apply.
+        if !node.isFolder, !ProjectNode.runnable(node.url) {
+            menu.addItem(FilterMenuItem(title: "Apri") { NSWorkspace.shared.open(node.url) })
+        }
         menu.addItem(FilterMenuItem(title: "Mostra nel Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) })
         menu.addItem(.separator())
         menu.addItem(FilterMenuItem(title: "Copia il percorso") {
@@ -483,16 +497,16 @@ final class TerminalDockView: NSView {
 
     private func render() {
         tabsRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let titles = ["Arc"] + shells.map { $0.session?.exited == true ? $0.title + " · terminata" : $0.title }
+        let titles = ["Comandi di Arc"] + shells.map { $0.session?.exited == true ? $0.title + " · terminata" : $0.title }
         for (index, title) in titles.enumerated() {
             let tab = SessionTabView(title: title, state: index == 0 ? "idle" : (shells[index - 1].session?.exited == false ? "working" : "done"))
             tab.closable = index > 0
             tab.active = index == active
             tab.onSelect = { [weak self] in self?.select(index) }
             tab.onClose = { [weak self] in self?.closeShell(index) }
-            tab.setAccessibilityHelp(index == 0 ? "I comandi che Arc esegue" : "Terminale nella cartella del progetto")
+            tab.setAccessibilityHelp(index == 0 ? "Cosa ha fatto Arc in questa sessione" : "Terminale nella cartella del progetto")
             tabsRow.addArrangedSubview(tab)
-            tab.widthAnchor.constraint(equalToConstant: index == 0 ? 64 : 104).isActive = true
+            tab.widthAnchor.constraint(equalToConstant: index == 0 ? 132 : 96).isActive = true
             tab.heightAnchor.constraint(equalToConstant: 28).isActive = true
         }
         arcView?.isHidden = active != 0

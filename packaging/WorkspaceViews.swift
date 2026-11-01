@@ -547,8 +547,8 @@ final class SessionsSidebarView: NSView {
     let routinesRow = SidebarActionRow(symbol: "clock.arrow.circlepath", title: "Routine", keys: [])
     /// The personal profile Arc keeps (MemoryPage.swift).
     let memoryRow = SidebarActionRow(symbol: "brain.head.profile", title: "Memoria", keys: [])
-    /// The commands Arc runs and its background work (TerminalPage.swift).
-    let terminalRow = SidebarActionRow(symbol: "terminal", title: "Terminale", keys: [])
+    /// What Arc did in every session, with its work in progress (TerminalPage.swift).
+    let terminalRow = SidebarActionRow(symbol: "list.bullet.clipboard", title: "Attività di Arc", keys: [])
     /// At the bottom: the person's avatar and Impostazioni (SettingsWindow.swift).
     let settingsRow = SidebarActionRow(symbol: "gearshape", title: "Impostazioni", keys: ["⌘", ","])
     var avatars = AvatarPrefs() { didSet { showAvatars() } }

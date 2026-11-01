@@ -26,11 +26,11 @@ enum WorkspaceLocal {
         return root.appendingPathComponent(String(digest.prefix(24)), isDirectory: true)
     }
 
-    /// The account's newest job journals, newest first.
-    static func journals(account: URL, limit: Int = 5) -> [URL] {
+    /// The account's newest job journals, newest first; only one project's when `project` is set.
+    static func journals(account: URL, limit: Int = 5, project name: String? = nil) -> [URL] {
         var all: [(url: URL, modified: Date, size: Int)] = []
         for project in (try? FileManager.default.contentsOfDirectory(at: account, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
-        where isPlainDirectory(project) {
+        where isPlainDirectory(project) && (name == nil || project.lastPathComponent == name) {
             let folder = project.appendingPathComponent(".earendel/journal", isDirectory: true)
             all += regularFiles(in: folder).filter { $0.url.pathExtension == "jsonl" }
         }
@@ -68,6 +68,9 @@ struct TerminalCommand: Equatable {
     var running: Bool
     /// `<project>/.earendel/journal/<job_id>/streams/<n>.log`, once the command has ended.
     var stream: URL?
+    /// A host check's profile (`diagnose`, `python_test`…) and the path it looked at.
+    var profile: String? = nil
+    var path: String? = nil
 
     /// "In corso", "Uscita 0", "Scaduto", "Interrotto", "Uscita 2".
     var stateText: String {
@@ -79,13 +82,25 @@ struct TerminalCommand: Equatable {
     }
 }
 
-/// One job's commands, oldest first.
+/// One job's commands, oldest first, with what the Attività page says about it.
 struct TerminalJob: Equatable {
     var jobID: String
     var project: String
     var request: String
     var ended: Bool
     var commands: [TerminalCommand]
+    var started: Date? = nil
+    /// The `end` record's time and outcome (`delivered`, `cancelled`, `failed`…).
+    var finished: Date? = nil
+    var outcome: String? = nil
+    /// The last record's time: how long an unfinished job has gone on.
+    var lastSeen: Date? = nil
+    /// Helpers Arc started (`delegate` calls).
+    var helpers = 0
+    /// Files written: created, changed, removed.
+    var created = 0
+    var modified = 0
+    var deleted = 0
 }
 
 enum JournalReader {
@@ -108,6 +123,8 @@ enum JournalReader {
     static func parse(_ text: String, jobID: String, project: String, streams: URL?) -> TerminalJob {
         var request = ""
         var ended = false
+        var started: Date?, finished: Date?, lastSeen: Date?, outcome: String?
+        var helpers = 0, created = 0, modified = 0, deleted = 0
         var commands: [TerminalCommand] = []
         var open: [String: TerminalCommand] = [:]
         var order: [String] = []
@@ -117,7 +134,18 @@ enum JournalReader {
                   let row = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let kind = row["kind"] as? String else { continue }
             let call = row["call_id"] as? String ?? ""
+            if let t = date(row["t"]) { lastSeen = t }
             switch kind {
+            case "job_start":
+                started = date(row["t"])
+            case "file":
+                switch row["op"] as? String {
+                case "create": created += 1
+                case "delete": deleted += 1
+                default: modified += 1
+                }
+            case "intent" where row["tool"] as? String == "delegate":
+                helpers += 1
             case "request":
                 request = row["text"] as? String ?? request
             case "intent" where row["effect"] as? String == "process":
@@ -125,7 +153,8 @@ enum JournalReader {
                 let tool = row["tool"] as? String ?? ""
                 open[call] = TerminalCommand(jobID: jobID, callID: call, line: shownLine(tool: tool, args: args),
                                              started: date(row["t"]), ended: nil, exitCode: nil, timedOut: false,
-                                             cancelled: false, running: true, stream: nil)
+                                             cancelled: false, running: true, stream: nil,
+                                             profile: args["profile"] as? String, path: args["path"] as? String)
                 order.append(call)
             case "command":
                 var line = row["line"] as? String ?? ""
@@ -136,13 +165,16 @@ enum JournalReader {
                     jobID: jobID, callID: call, line: line, started: date(row["started"]), ended: date(row["ended"]),
                     exitCode: (row["exit_code"] as? NSNumber)?.intValue, timedOut: row["timed_out"] as? Bool ?? false,
                     cancelled: row["cancelled"] as? Bool ?? false, running: false,
-                    stream: (row["stream_saved"] as? Bool ?? false) ? n.flatMap { streams?.appendingPathComponent("\($0).log") } : nil))
+                    stream: (row["stream_saved"] as? Bool ?? false) ? n.flatMap { streams?.appendingPathComponent("\($0).log") } : nil,
+                    profile: row["profile"] as? String, path: row["path"] as? String))
                 open[call] = nil
             case "result":
                 // A process tool that ran no command (refused, or a web tool) ends here.
                 open[call] = nil
             case "end":
                 ended = true
+                finished = date(row["t"])
+                outcome = row["outcome"] as? String
             default:
                 break
             }
@@ -150,7 +182,9 @@ enum JournalReader {
         if !ended {
             commands += order.compactMap { open[$0] }
         }
-        return TerminalJob(jobID: jobID, project: project, request: request, ended: ended, commands: commands)
+        return TerminalJob(jobID: jobID, project: project, request: request, ended: ended, commands: commands,
+                           started: started, finished: finished, outcome: outcome, lastSeen: lastSeen,
+                           helpers: helpers, created: created, modified: modified, deleted: deleted)
     }
 
     /// The last `limit` bytes of a command's output.
@@ -177,4 +211,153 @@ enum JournalReader {
         format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return format.date(from: text)
     }
+}
+
+// MARK: - Attività di Arc: the history in plain words
+
+/// Where a job stands, as the Attività page shows it.
+enum ActivityState: String, CaseIterable {
+    case running, done, stopped, failed
+
+    var title: String {
+        switch self {
+        case .running: return "In corso"
+        case .done: return "Finito"
+        case .stopped: return "Fermato"
+        case .failed: return "Non riuscito"
+        }
+    }
+
+    /// The filter menu's plural.
+    var filterTitle: String {
+        switch self {
+        case .running: return "In corso"
+        case .done: return "Finiti"
+        case .stopped: return "Fermati"
+        case .failed: return "Non riusciti"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .running: return "circle.dotted"
+        case .done: return "checkmark.circle.fill"
+        case .stopped: return "stop.circle"
+        case .failed: return "xmark.octagon.fill"
+        }
+    }
+}
+
+/// A job's state: its `end` outcome; without one, running while a command runs, the host lists it
+/// as working, or its journal moved in the last two minutes; otherwise it stopped.
+func activityState(_ job: TerminalJob, working: Set<String>, now: Date) -> ActivityState {
+    if let outcome = job.outcome ?? (job.ended ? "" : nil) {
+        if outcome == "delivered" || outcome == "done" || outcome == "ok" { return .done }
+        if outcome.contains("cancel") || outcome.contains("stop") || outcome == "interrupted" { return .stopped }
+        return .failed
+    }
+    if working.contains(job.jobID) || job.commands.contains(where: \.running) { return .running }
+    if let seen = job.lastSeen, now.timeIntervalSince(seen) < 120 { return .running }
+    return .stopped
+}
+
+/// How long the job took, or has been going.
+func activityDuration(_ job: TerminalJob, state: ActivityState, now: Date) -> String {
+    guard let started = job.started else { return "" }
+    let end = state == .running ? now : (job.finished ?? job.lastSeen ?? started)
+    return agentElapsedText(Int(max(0, end.timeIntervalSince(started)) * 1000))
+}
+
+/// Tests passed and failed in a test run's output: unittest, pytest, cargo, go, swift, node.
+func testCounts(_ output: String) -> (passed: Int, failed: Int)? {
+    func numbers(_ pattern: String) -> [Int] {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        return regex.matches(in: output, range: NSRange(output.startIndex..., in: output)).compactMap { match in
+            Range(match.range(at: 1), in: output).flatMap { Int(output[$0]) }
+        }
+    }
+    let sum = { (pattern: String) in numbers(pattern).reduce(0, +) }
+    // cargo: "test result: ok. 12 passed; 0 failed"
+    if output.contains("test result:") {
+        return (sum(#"test result: \w+\. (\d+) passed"#), sum(#"(\d+) failed;"#))
+    }
+    // unittest: "Ran 37 tests" and "FAILED (failures=2, errors=1)"
+    if let ran = numbers(#"Ran (\d+) tests?"#).last {
+        let failed = (numbers(#"failures=(\d+)"#).last ?? 0) + (numbers(#"errors=(\d+)"#).last ?? 0)
+        return (max(0, ran - failed), failed)
+    }
+    // pytest: "22 passed, 2 failed, 1 error"; node: "# pass 5" / "# fail 0"
+    let passed = sum(#"(\d+) passed"#) + sum(#"# pass (\d+)"#)
+    let failed = sum(#"(\d+) failed"#) + sum(#"(\d+) errors?\b"#) + sum(#"# fail (\d+)"#)
+    return passed + failed > 0 ? (passed, failed) : nil
+}
+
+/// One step of a job in plain words, its raw command kept for who asks.
+struct ActivityStep: Equatable {
+    var text: String
+    /// nil while running or when nothing says.
+    var ok: Bool?
+    var command: TerminalCommand?
+    /// Repeats folded into one line ("3 volte").
+    var times = 1
+}
+
+/// "Ha eseguito i test: 22 passati", "Ha controllato main.py", "Ha compilato il progetto"…
+/// `output` reads a finished command's saved output (for the test counts).
+func activityText(_ command: TerminalCommand, output: (URL) -> String) -> (text: String, ok: Bool?) {
+    let line = command.line.lowercased()
+    let profile = (command.profile ?? "").lowercased()
+    let has = { (words: [String]) in words.contains { line.contains($0) } }
+    let verb: (done: String, doing: String)
+    var counts: (passed: Int, failed: Int)?
+    if profile == "diagnose" {
+        let what = command.path.map { $0.isEmpty ? "il codice" : $0 } ?? "il codice"
+        verb = ("Ha controllato " + what, "Sta controllando " + what)
+    } else if profile.contains("test") || has(["unittest", "pytest", "cargo test", "npm test", "go test", "swift test", "ctest", "make test", "node --test"]) {
+        verb = ("Ha eseguito i test", "Sta eseguendo i test")
+        if !command.running, let stream = command.stream { counts = testCounts(output(stream)) }
+    } else if !profile.isEmpty {
+        verb = ("Ha verificato il programma", "Sta verificando il programma")
+    } else if has(["pip install", "npm install", "npm ci", "cargo fetch", "cargo add", "brew install", "installa ", "uv add", "uv sync"]) {
+        verb = ("Ha installato le dipendenze", "Sta installando le dipendenze")
+    } else if has(["cargo build", "swift build", "swiftc", "go build", "npm run build", "make", "cmake", "clang", "gcc", "tsc", "xcodebuild"]) {
+        verb = ("Ha compilato il progetto", "Sta compilando il progetto")
+    } else if has(["python", "node ", "./", "cargo run", "go run", "swift run"]) {
+        verb = ("Ha avviato il programma", "Sta avviando il programma")
+    } else {
+        verb = ("Ha eseguito un comando", "Sta eseguendo un comando")
+    }
+    if command.running { return (verb.doing, nil) }
+    if command.timedOut { return (verb.done + ": tempo scaduto", false) }
+    if command.cancelled { return (verb.done + ": interrotto", false) }
+    if let counts {
+        let total = counts.passed + counts.failed
+        if counts.failed == 0 { return (verb.done + ": \(counts.passed) " + (counts.passed == 1 ? "passato" : "passati"), true) }
+        return (verb.done + ": \(counts.failed) " + (counts.failed == 1 ? "fallito" : "falliti") + " su \(total)", false)
+    }
+    guard let code = command.exitCode else { return (verb.done, nil) }
+    return code == 0 ? (verb.done, true) : (verb.done + ": non riuscito", false)
+}
+
+/// The job's steps: its commands in order, the same line in a row folded, then what it wrote.
+func activitySteps(_ job: TerminalJob, output: (URL) -> String = { JournalReader.output($0) }) -> [ActivityStep] {
+    var steps: [ActivityStep] = []
+    for command in job.commands {
+        let said = activityText(command, output: output)
+        if let last = steps.last, last.text == said.text, last.ok == said.ok {
+            steps[steps.count - 1].times += 1
+            steps[steps.count - 1].command = command
+        } else {
+            steps.append(ActivityStep(text: said.text, ok: said.ok, command: command))
+        }
+    }
+    var wrote: [String] = []
+    if job.created > 0 { wrote.append(job.created == 1 ? "ha scritto 1 file" : "ha scritto \(job.created) file") }
+    if job.modified > 0 { wrote.append(job.modified == 1 ? "ha modificato 1 file" : "ha modificato \(job.modified) file") }
+    if job.deleted > 0 { wrote.append(job.deleted == 1 ? "ha tolto 1 file" : "ha tolto \(job.deleted) file") }
+    if !wrote.isEmpty {
+        let text = wrote.joined(separator: ", ")
+        steps.append(ActivityStep(text: text.prefix(1).uppercased() + text.dropFirst(), ok: true, command: nil))
+    }
+    return steps
 }

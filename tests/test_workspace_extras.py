@@ -50,7 +50,7 @@ class Wiring(unittest.TestCase):
 
     def test_the_sidebar_has_memoria_terminale_and_the_settings_row(self):
         self.assertIn('SidebarActionRow(symbol: "brain.head.profile", title: "Memoria", keys: [])', self.views)
-        self.assertIn('SidebarActionRow(symbol: "terminal", title: "Terminale", keys: [])', self.views)
+        self.assertIn('SidebarActionRow(symbol: "list.bullet.clipboard", title: "Attività di Arc", keys: [])', self.views)
         self.assertIn('SidebarActionRow(symbol: "gearshape", title: "Impostazioni", keys: ["⌘", ","])', self.views)
         # Arc's avatar on Agenti, the person's on Impostazioni, both following the saved choice.
         self.assertIn('(agentsRow, AvatarArt.arc(avatars.arc, side: 20))', self.views)

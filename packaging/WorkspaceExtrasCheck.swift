@@ -250,6 +250,7 @@ enum WorkspaceExtrasCheck {
         expect(terminal.opened == [doneKey], "the output opens")
         terminal.layoutSubtreeIfNeeded()
         render(terminal, "terminale", into: renders)
+        activity(job: job, done: done, terminal: terminal, agents: agents, background: background, renders: renders)
         terminal.show(TerminalState(background: [], jobs: [], agentsKnown: false), trees: [])
         expect(terminal.stopButtons.isEmpty, "nothing to stop when the host does not answer")
 
@@ -270,5 +271,108 @@ enum WorkspaceExtrasCheck {
             try? squarePNG(AvatarArt.initials("AL", side: 128), side: 128)?.write(to: URL(fileURLWithPath: renders).appendingPathComponent("persona-iniziali.png"))
         }
         print("PASS")
+    }
+}
+
+extension WorkspaceExtrasCheck {
+    static func texts(_ view: NSView) -> [String] {
+        ([view] + view.subviews.flatMap { all($0) }).compactMap { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSButton)?.title }
+    }
+
+    static func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+
+    /// Attività di Arc: plain-words steps, job states, the history page and the panel's tab.
+    static func activity(job: TerminalJob, done: TerminalCommand, terminal: TerminalPageView, agents: AgentsState,
+                         background: [AgentRowModel], renders: String?) {
+        // Test counts from the runners' own summaries.
+        expect(testCounts("Ran 37 tests in 0.05s\n\nOK")! == (37, 0), "unittest ok")
+        expect(testCounts("Ran 10 tests in 0.1s\nFAILED (failures=2, errors=1)")! == (7, 3), "unittest failed")
+        expect(testCounts("===== 22 passed, 2 failed in 1.2s =====")! == (22, 2), "pytest")
+        expect(testCounts("test result: ok. 5 passed; 0 failed; 0 ignored\ntest result: ok. 3 passed; 1 failed;")! == (8, 1), "cargo, two crates")
+        expect(testCounts("hello") == nil, "nothing to count")
+        // Plain words for each kind of command; the raw command stays behind.
+        func command(_ line: String, profile: String? = nil, path: String? = nil, exit: Int? = 0, running: Bool = false, output: String? = nil) -> TerminalCommand {
+            TerminalCommand(jobID: "j", callID: line, line: line, started: nil, ended: nil, exitCode: exit, timedOut: false, cancelled: false,
+                            running: running, stream: output.map { _ in URL(fileURLWithPath: "/x/" + line) }, profile: profile, path: path)
+        }
+        let outputs = ["/x/python_test": "Ran 22 tests in 0.1s\n\nOK", "/x/pytest -q": "1 passed, 2 failed"]
+        let read = { (url: URL) in outputs[url.path] ?? "" }
+        for (cmd, expected, ok) in [
+            (command("python_test", profile: "python_test", output: ""), "Ha eseguito i test: 22 passati", true as Bool?),
+            (command("pytest -q", exit: 1, output: ""), "Ha eseguito i test: 2 falliti su 3", false),
+            (command("verifica diagnose", profile: "diagnose", path: "main.py"), "Ha controllato main.py", true),
+            (command("cargo build", exit: 101), "Ha compilato il progetto: non riuscito", false),
+            (command("pip install requests"), "Ha installato le dipendenze", true),
+            (command("python3 main.py dati.csv"), "Ha avviato il programma", true),
+            (command("ls -la"), "Ha eseguito un comando", true),
+            (command("cargo test", exit: nil, running: true), "Sta eseguendo i test", nil),
+        ] {
+            let said = activityText(cmd, output: read)
+            expect(said.text == expected && said.ok == ok, "\(cmd.line): \(said)")
+        }
+        var folded = TerminalJob(jobID: "j", project: "p", request: "r", ended: true,
+                                 commands: [command("a", profile: "diagnose", path: "x.py"), command("b", profile: "diagnose", path: "x.py"), command("ls")],
+                                 created: 3, modified: 1)
+        let steps = activitySteps(folded, output: read)
+        expect(steps.map(\.text) == ["Ha controllato x.py", "Ha eseguito un comando", "Ha scritto 3 file, ha modificato 1 file"] && steps[0].times == 2,
+               "steps folded, files last: \(steps.map(\.text))")
+        // States: the end record decides; without one, running or stopped.
+        let now = Date()
+        folded.outcome = "delivered"
+        expect(activityState(folded, working: [], now: now) == .done, "delivered is done")
+        folded.outcome = "cancelled"
+        expect(activityState(folded, working: [], now: now) == .stopped, "cancelled is stopped")
+        folded.outcome = "failed"
+        expect(activityState(folded, working: [], now: now) == .failed, "failed")
+        folded.outcome = nil
+        folded.ended = false
+        folded.lastSeen = now.addingTimeInterval(-600)
+        expect(activityState(folded, working: [], now: now) == .stopped && activityState(folded, working: ["j"], now: now) == .running,
+               "no end: running only while the host says so or it moved lately")
+        expect(activityState(job, working: [], now: now) == .running, "a running command makes the job run")
+        expect(job.started != nil && job.helpers == 0, "the job's start is read")
+
+        // The page: grouped by project with its session, plain steps, raw command on request.
+        let session = SessionRow(["chat_id": "chat-1", "title": "Spese di casa", "updated_at": now.timeIntervalSince1970, "project": "progetto-1"])!
+        var opened: [String] = []
+        terminal.onOpenChat = { opened.append($0) }
+        terminal.sessions = [session]
+        terminal.layoutSubtreeIfNeeded()
+        var shown = texts(terminal)
+        expect(shown.contains("IN CORSO") && shown.contains("PROGETTO-1 · Spese di casa") && shown.contains("Somma le spese del CSV"),
+               "history: \(shown)")
+        expect(shown.contains("Ha avviato il programma") && shown.contains("Sta eseguendo i test") && shown.contains("$ python3 main.py\n1\n[exit 0]\n"),
+               "plain steps; the opened step shows its raw command: \(shown)")
+        let open = all(terminal).compactMap { $0 as? NSButton }.first { $0.title == "Apri la chat" }
+        open?.performClick(nil)
+        expect(opened == ["chat-1"], "a job opens its session's chat")
+        terminal.toggle(done.jobID + "/" + done.callID)
+        shown = texts(terminal)
+        expect(!shown.contains { $0.hasPrefix("$ python3 main.py") }, "the raw command closes again")
+        // Filters: by state and by project.
+        expect(terminal.statePopup.itemTitles == ["Tutti gli stati", "In corso", "Finiti", "Fermati", "Non riusciti"], "state filter: \(terminal.statePopup.itemTitles)")
+        expect(terminal.projectPopup.itemTitles == ["Tutti i progetti", "progetto-1"], "project filter")
+        terminal.stateFilter = .done
+        shown = texts(terminal)
+        expect(!shown.contains("Somma le spese del CSV") && shown.contains("Nessun lavoro con questi filtri.") && !shown.contains("IN CORSO"),
+               "a running job is not finished: \(shown)")
+        terminal.stateFilter = nil
+        terminal.layoutSubtreeIfNeeded()
+        render(terminal, "attivita", into: renders)
+        // The panel's tab: one project, no filters, no way back.
+        let tab = TerminalPageView()
+        tab.frame = NSRect(x: 0, y: 0, width: 340, height: 400)
+        tab.embed()
+        tab.projectFilter = "altro"
+        tab.show(TerminalState(background: background, jobs: [job], agentsKnown: true), trees: agents.trees)
+        shown = texts(tab)
+        expect(!shown.contains("Somma le spese del CSV") && !shown.contains("Tutti gli stati") && tab.stopButtons.isEmpty,
+               "another project's work stays out of the tab, its Ferma too: \(shown)")
+        tab.projectFilter = "progetto-1"
+        shown = texts(tab)
+        expect(shown.contains("LAVORI DI QUESTA SESSIONE") && shown.contains("Somma le spese del CSV") && !shown.contains("Apri la chat")
+               && tab.stopButtons.keys.contains("agent:20261030T101500123Z-1a2b3c4d"), "this session's work: \(shown)")
+        tab.projectFilter = nil
+        expect(texts(tab).contains("Questa sessione non ha ancora un progetto: i lavori di Arc compaiono qui."), "a session without a project")
     }
 }

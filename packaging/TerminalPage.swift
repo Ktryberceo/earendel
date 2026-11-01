@@ -1,7 +1,10 @@
 import Cocoa
 
-/// Terminale: the commands Arc runs and the work it has in the background, live, with Ferma.
-/// Sources, both existing: the jobs' journals in the account's folder (WorkspaceLocal.swift), read
+/// Attività di Arc: what Arc did in every session, as a readable history grouped by project, with
+/// the work in progress on top and Ferma; the same view, embedded and narrowed to one project, is the
+/// project panel's «Comandi di Arc» tab. Each job: its request, state, date, duration, helpers, and
+/// its steps in plain words ("Ha eseguito i test: 22 passati"); the raw command and its output open
+/// only on request. Sources, both existing: the jobs' journals in the account's folder (WorkspaceLocal.swift), read
 /// every second while the page shows, and `GET /earendel/agents` for the running job and its
 /// helpers, stopped through `POST /earendel/agents/{id}/stop` as in the Agenti panel. A running
 /// command has no output yet: the journal writes it when the command ends.
@@ -33,12 +36,36 @@ func terminalDuration(_ command: TerminalCommand, now: Date) -> String {
 }
 
 final class TerminalPageView: NSView {
-    let heading = NSTextField(labelWithString: "Terminale")
-    let summary = NSTextField(wrappingLabelWithString: "I comandi che Arc esegue e il lavoro che ha in background, aggiornati dal vivo.")
+    let heading = NSTextField(labelWithString: "Attività di Arc")
+    let summary = NSTextField(wrappingLabelWithString: "Cosa ha fatto Arc in tutte le sessioni, per progetto, con il lavoro in corso in alto.")
     let close = NSButton(title: "Torna alla conversazione", target: nil, action: nil)
     var onClose: (() -> Void)?
     var onStop: ((String) -> Void)?
     var output: (URL) -> String = { JournalReader.output($0) }
+    /// Opens a session's chat (a job's «Apri la chat»).
+    var onOpenChat: ((String) -> Void)?
+    /// The sidebar's sessions: which chat a project belongs to.
+    var sessions: [SessionRow] = [] { didSet { if sessions != oldValue { redraw() } } }
+    /// Only this project's work (the panel's tab sets it; the page's filter too).
+    var projectFilter: String? { didSet { if projectFilter != oldValue { redraw() } } }
+    var stateFilter: ActivityState? { didSet { if stateFilter != oldValue { redraw() } } }
+    let statePopup = NSPopUpButton()
+    let projectPopup = NSPopUpButton()
+    private lazy var filters: NSStackView = {
+        let label = NSTextField(labelWithString: "Mostra")
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = CapabilitiesPalette.quiet
+        for popup in [statePopup, projectPopup] {
+            popup.controlSize = .small
+            popup.font = .systemFont(ofSize: 12)
+            popup.target = self
+            popup.action = #selector(filterChosen(_:))
+        }
+        statePopup.setAccessibilityLabel("Filtra per stato")
+        projectPopup.setAccessibilityLabel("Filtra per progetto")
+        return NSStackView(views: [label, statePopup, projectPopup])
+    }()
+    private var now = Date()
     private let list = NSStackView()
     private(set) var shown: TerminalState?
     private(set) var opened: Set<String> = []
@@ -140,51 +167,232 @@ final class TerminalPageView: NSView {
         add(quiet(text))
     }
 
-    /// Redraws only when something changed, except the running durations, which tick.
+    /// Redraws only when something changed, except while something runs (durations tick).
     func show(_ state: TerminalState, trees: [AgentTree], now: Date = Date()) {
-        let running = state.jobs.contains { $0.commands.contains(where: \.running) }
-        guard state != shown || running else { return }
+        let working = Set(trees.filter { $0.job.status == "working" || $0.job.status == "queued" }.map(\.job.id))
+        let running = state.jobs.contains { activityState($0, working: working, now: now) == .running }
+        guard state != shown || running || trees != self.trees else { return }
         shown = state
         self.trees = trees
+        self.now = now
+        render()
+    }
+
+    private func redraw() {
+        guard shown != nil else { return }
+        render()
+    }
+
+    private func render() {
+        guard let state = shown else { return }
         clear()
-        add(sectionTitle("IN BACKGROUND"))
-        if !state.agentsKnown {
-            add(quiet("Il modulo locale non risponde: lavori in background non disponibili."))
-        } else if state.background.isEmpty {
-            add(quiet("Nessun lavoro in background."))
+        let working = Set(trees.filter { $0.job.status == "working" || $0.job.status == "queued" }.map(\.job.id))
+        // In the panel a session without a project has no work of Arc's yet.
+        let scoped = embedded && projectFilter == nil ? [] : state.jobs
+        var jobs = scoped.filter { projectFilter == nil || $0.project == projectFilter }
+        if !embedded {
+            fillFilters(projects: orderedProjects(state.jobs))
+            add(filters)
         }
-        for row in state.background {
-            add(card(title: row.roleText.isEmpty ? "Arc" : row.roleText, detail: [row.goal, row.lastStep].filter { !$0.isEmpty }.joined(separator: " · "),
-                     state: [row.statusText, agentElapsedText(row.elapsedMS)].filter { !$0.isEmpty }.joined(separator: " · "),
-                     stop: row.stoppable ? row.id : nil, key: "agent:" + row.id))
+        if let stateFilter { jobs = jobs.filter { activityState($0, working: working, now: now) == stateFilter } }
+        // The work in progress, on top, with Ferma (in the panel: this project's only).
+        let ids = Set(jobs.map(\.jobID))
+        let background = embedded
+            ? state.background.filter { row in trees.contains { tree in ids.contains(tree.job.id) && ([tree.job] + tree.agents).contains(row) } }
+            : state.background
+        if stateFilter == nil || stateFilter == .running {
+            add(sectionTitle("IN CORSO"))
+            if !state.agentsKnown {
+                add(quiet("Il modulo locale non risponde: lavori in corso non disponibili."))
+            } else if background.isEmpty {
+                add(quiet("Arc non sta lavorando."))
+            }
+            for row in background {
+                add(card(title: row.roleText.isEmpty ? "Arc" : row.roleText, detail: [row.goal, row.lastStep].filter { !$0.isEmpty }.joined(separator: " · "),
+                         state: [row.statusText, agentElapsedText(row.elapsedMS)].filter { !$0.isEmpty }.joined(separator: " · "),
+                         stop: row.stoppable ? row.id : nil, key: "agent:" + row.id))
+            }
         }
-        add(sectionTitle("COMANDI"))
-        if state.jobs.allSatisfy({ $0.commands.isEmpty }) {
-            add(quiet("Arc non ha ancora eseguito comandi."))
+        if jobs.isEmpty {
+            add(sectionTitle(embedded ? "LAVORI DI QUESTA SESSIONE" : "CRONOLOGIA"))
+            add(quiet(embedded && projectFilter == nil ? "Questa sessione non ha ancora un progetto: i lavori di Arc compaiono qui."
+                      : stateFilter != nil || projectFilter != nil ? "Nessun lavoro con questi filtri." : "Arc non ha ancora lavorato a un progetto."))
+            return
         }
-        for job in state.jobs where !job.commands.isEmpty {
-            let request = job.request.split(separator: "\n").first.map(String.init) ?? ""
-            add(quiet([job.project, request].filter { !$0.isEmpty }.joined(separator: " · "), size: 12, weight: .semibold))
-            for command in job.commands.reversed() {
-                let key = command.jobID + "/" + command.callID
-                let progress = [command.stateText, terminalDuration(command, now: now)].filter { !$0.isEmpty }.joined(separator: " · ")
-                add(card(title: "$ " + command.line, detail: "", state: progress, mono: true,
-                         stop: terminalStopID(for: command, jobs: trees), key: key,
-                         toggles: command.stream != nil))
-                if opened.contains(key), let stream = command.stream {
-                    add(outputView(output(stream)))
-                }
+        if embedded {
+            add(sectionTitle("LAVORI DI QUESTA SESSIONE"))
+            for job in jobs.sorted(by: newestFirst) { add(jobCard(job, state: activityState(job, working: working, now: now))) }
+            return
+        }
+        for project in orderedProjects(jobs) {
+            let title = sessionTitle(project).map { project.uppercased() + " · " + $0 } ?? project.uppercased()
+            add(sectionTitle(title))
+            for job in jobs.filter({ $0.project == project }).sorted(by: newestFirst) {
+                add(jobCard(job, state: activityState(job, working: working, now: now)))
             }
         }
     }
 
-    /// Opens or closes a finished command's output.
+    private func newestFirst(_ a: TerminalJob, _ b: TerminalJob) -> Bool {
+        (a.started ?? a.lastSeen ?? .distantPast) > (b.started ?? b.lastSeen ?? .distantPast)
+    }
+
+    /// Projects by their newest job.
+    private func orderedProjects(_ jobs: [TerminalJob]) -> [String] {
+        var names: [String] = []
+        for job in jobs.sorted(by: newestFirst) where !names.contains(job.project) { names.append(job.project) }
+        return names
+    }
+
+    /// The newest session working on `project`, the one a click opens.
+    private func session(_ project: String) -> SessionRow? {
+        sessions.filter { $0.project == project }.max { $0.updatedAt < $1.updatedAt }
+    }
+
+    private func sessionTitle(_ project: String) -> String? { session(project)?.title }
+
+    private func fillFilters(projects: [String]) {
+        statePopup.removeAllItems()
+        statePopup.addItem(withTitle: "Tutti gli stati")
+        ActivityState.allCases.forEach { statePopup.addItem(withTitle: $0.filterTitle) }
+        statePopup.selectItem(at: stateFilter.flatMap { ActivityState.allCases.firstIndex(of: $0) }.map { $0 + 1 } ?? 0)
+        projectPopup.removeAllItems()
+        projectPopup.addItem(withTitle: "Tutti i progetti")
+        projectPopup.addItems(withTitles: projects)
+        if let projectFilter, projects.contains(projectFilter) { projectPopup.selectItem(withTitle: projectFilter) }
+    }
+
+    @objc private func filterChosen(_ sender: NSPopUpButton) {
+        if sender === statePopup {
+            stateFilter = sender.indexOfSelectedItem > 0 ? ActivityState.allCases[sender.indexOfSelectedItem - 1] : nil
+        } else {
+            projectFilter = sender.indexOfSelectedItem > 0 ? sender.titleOfSelectedItem : nil
+        }
+    }
+
+    private static let when: DateFormatter = {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "it_IT")
+        format.dateFormat = "d MMM, HH:mm"
+        return format
+    }()
+
+    /// One job: state icon, request, «Apri la chat»; state, date, duration, helpers; its steps.
+    private func jobCard(_ job: TerminalJob, state: ActivityState) -> NSView {
+        let card = TerminalCard()
+        card.key = "job:" + job.jobID
+        let icon = NSImageView(image: NSImage(systemSymbolName: state.symbol, accessibilityDescription: state.title) ?? NSImage())
+        icon.symbolConfiguration = .init(pointSize: 13, weight: .semibold)
+        icon.contentTintColor = [.running: EarendelPalette.accent, .done: NSColor.systemGreen, .stopped: CapabilitiesPalette.quiet, .failed: NSColor.systemRed][state]
+        let request = job.request.split(separator: "\n").first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? ""
+        let title = NSTextField(labelWithString: request.isEmpty ? "Lavoro senza richiesta" : request)
+        title.font = .systemFont(ofSize: 13, weight: .semibold)
+        title.textColor = CapabilitiesPalette.text
+        title.lineBreakMode = .byTruncatingTail
+        title.toolTip = job.request
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        var top: [NSView] = [icon, title]
+        if !embedded, let chat = session(job.project) {
+            let open = NSButton(title: "Apri la chat", target: card, action: #selector(TerminalCard.openPressed(_:)))
+            open.bezelStyle = .rounded
+            open.controlSize = .small
+            open.setAccessibilityLabel("Apri la chat " + chat.title)
+            card.onOpen = { [weak self] in self?.onOpenChat?(chat.chatID) }
+            top.append(open)
+        }
+        let row = NSStackView(views: top)
+        row.spacing = 8
+        row.alignment = .centerY
+        var meta = [state.title]
+        if let started = job.started { meta.append(Self.when.string(from: started)) }
+        let duration = activityDuration(job, state: state, now: now)
+        if !duration.isEmpty { meta.append(duration) }
+        if job.helpers > 0 { meta.append(job.helpers == 1 ? "1 aiutante" : "\(job.helpers) aiutanti") }
+        var views: [NSView] = [row, quiet(meta.joined(separator: " · "), size: 12)]
+        let steps = activitySteps(job, output: output)
+        let shownSteps = steps.suffix(8)
+        if steps.count > shownSteps.count {
+            views.append(quiet("\(steps.count - shownSteps.count) passi prima di questi", size: 11))
+        }
+        for step in shownSteps { views += stepViews(step) }
+        let column = NSStackView(views: views)
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = 3
+        column.setCustomSpacing(6, after: views[1])
+        column.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(column)
+        NSLayoutConstraint.activate([
+            column.topAnchor.constraint(equalTo: card.topAnchor, constant: 10),
+            column.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10),
+            column.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
+            column.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
+            row.widthAnchor.constraint(equalTo: column.widthAnchor),
+        ])
+        card.setAccessibilityElement(true)
+        card.setAccessibilityRole(.group)
+        card.setAccessibilityLabel([request, meta.joined(separator: ", ")].joined(separator: ". "))
+        return card
+    }
+
+    /// A step: its mark and words, «comando» to see the raw command and its output, Ferma while
+    /// it runs.
+    private func stepViews(_ step: ActivityStep) -> [NSView] {
+        let mark = NSImageView(image: NSImage(systemSymbolName: step.ok == true ? "checkmark" : step.ok == false ? "xmark" : "circle.fill",
+                                              accessibilityDescription: nil) ?? NSImage())
+        mark.symbolConfiguration = .init(pointSize: step.ok == nil ? 5 : 10, weight: .semibold)
+        mark.contentTintColor = step.ok == true ? .systemGreen : step.ok == false ? .systemRed : CapabilitiesPalette.quiet
+        mark.widthAnchor.constraint(equalToConstant: 14).isActive = true
+        let words = NSTextField(labelWithString: step.times > 1 ? step.text + " (\(step.times) volte)" : step.text)
+        words.font = .systemFont(ofSize: 12)
+        words.textColor = CapabilitiesPalette.text
+        words.lineBreakMode = .byTruncatingTail
+        words.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        var row: [NSView] = [mark, words]
+        var below: [NSView] = []
+        if let command = step.command {
+            let key = command.jobID + "/" + command.callID
+            let raw = NSButton(title: opened.contains(key) ? "nascondi comando" : "comando", target: nil, action: nil)
+            raw.isBordered = false
+            raw.font = .systemFont(ofSize: 11)
+            raw.contentTintColor = EarendelPalette.accent
+            raw.setAccessibilityLabel("Mostra il comando di: " + step.text)
+            let holder = TerminalCard()
+            holder.onClick = { [weak self] in self?.toggle(key) }
+            raw.target = holder
+            raw.action = #selector(TerminalCard.clickPressed(_:))
+            objc_setAssociatedObject(raw, &Self.holderKey, holder, .OBJC_ASSOCIATION_RETAIN)
+            row.append(raw)
+            if let stop = terminalStopID(for: command, jobs: trees) {
+                let button = NSButton(title: "Ferma", target: holder, action: #selector(TerminalCard.stopPressed(_:)))
+                button.bezelStyle = .rounded
+                button.controlSize = .small
+                button.setAccessibilityLabel("Ferma " + step.text)
+                button.toolTip = "Ferma il lavoro di Arc che esegue questo comando"
+                holder.onStop = { [weak self, weak button] in
+                    button?.isEnabled = false
+                    self?.onStop?(stop)
+                }
+                stopButtons[key] = button
+                row.append(button)
+            }
+            if opened.contains(key) {
+                // The saved output starts with its own "$ command" line.
+                below.append(outputView(command.stream.map(output) ?? "$ " + command.line))
+            }
+        }
+        let line = NSStackView(views: row)
+        line.spacing = 6
+        line.alignment = .centerY
+        return [line] + below
+    }
+
+    private static var holderKey = 0
+
+    /// Opens or closes a step's raw command and output.
     func toggle(_ key: String) {
         if opened.contains(key) { opened.remove(key) } else { opened.insert(key) }
-        if let state = shown {
-            shown = nil
-            show(state, trees: trees)
-        }
+        redraw()
     }
 
     private func clear() {
@@ -296,6 +504,7 @@ final class TerminalCard: NSView {
     var inset = false
     var onClick: (() -> Void)?
     var onStop: (() -> Void)?
+    var onOpen: (() -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -324,6 +533,8 @@ final class TerminalCard: NSView {
     }
 
     @objc func stopPressed(_ sender: Any?) { onStop?() }
+    @objc func openPressed(_ sender: Any?) { onOpen?() }
+    @objc func clickPressed(_ sender: Any?) { onClick?() }
 }
 
 /// Puts the page over the chat and refreshes it every second while it shows.
@@ -335,6 +546,16 @@ final class TerminalPresenter {
     private var agents: AgentsState?
     private var agentsAnswered = false
     private let disk = DispatchQueue(label: "earendel.terminal", qos: .utility)
+
+    /// The panel's tab: the session's project (nil while it has none).
+    var project: String? {
+        get { view.projectFilter }
+        set {
+            guard newValue != view.projectFilter else { return }
+            view.projectFilter = newValue
+            if !view.isHiddenOrHasHiddenAncestor { refresh() }
+        }
+    }
 
     init() {
         view.onClose = { [weak self] in self?.hide() }
@@ -397,8 +618,15 @@ final class TerminalPresenter {
             }
             return
         }
+        // The panel's tab reads its project's journals; the page reads them all and filters itself.
+        let project = view.embedded ? view.projectFilter : nil
+        if view.embedded && project == nil {
+            view.show(TerminalState(background: terminalBackground(agents), jobs: [], agentsKnown: agentsAnswered), trees: agents?.trees ?? [])
+            return
+        }
+        let limit = view.embedded ? 10 : 40
         disk.async { [weak self] in
-            let jobs = WorkspaceLocal.journals(account: account).compactMap(JournalReader.job(at:))
+            let jobs = WorkspaceLocal.journals(account: account, limit: limit, project: project).compactMap(JournalReader.job(at:))
             DispatchQueue.main.async {
                 guard let self else { return }
                 let state = TerminalState(background: terminalBackground(self.agents), jobs: jobs, agentsKnown: self.agentsAnswered)

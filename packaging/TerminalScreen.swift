@@ -105,6 +105,12 @@ struct TerminalScreen {
         } else if height > rows {
             lines += Array(repeating: Self.blank(width), count: height - rows)
         }
+        if alternate {
+            // The shell's screen, kept behind the alternate one, takes the new size too.
+            mainLines = Array(mainLines.map { line in line.count >= width ? Array(line.prefix(width)) : line + Self.blank(width - line.count) }.suffix(height))
+            mainLines += Array(repeating: Self.blank(width), count: max(0, height - mainLines.count))
+            mainCursor = (min(mainCursor.row, height - 1), min(mainCursor.column, width - 1))
+        }
         columns = width
         rows = height
         top = 0
@@ -130,7 +136,7 @@ struct TerminalScreen {
             escape(byte)
         case .csi:
             if (0x30...0x3f).contains(byte) {
-                parameters.append(Character(UnicodeScalar(byte)))
+                if parameters.utf8.count < 256 { parameters.append(Character(UnicodeScalar(byte))) }
             } else if (0x20...0x2f).contains(byte) {
                 intermediate.append(Character(UnicodeScalar(byte)))
             } else if (0x40...0x7e).contains(byte) {
@@ -280,7 +286,8 @@ struct TerminalScreen {
     private mutating func csi(_ final: Character) {
         let privateMode = parameters.hasPrefix("?")
         let raw = parameters.trimmingCharacters(in: CharacterSet(charactersIn: "?>=<"))
-        let values = raw.split(separator: ";", omittingEmptySubsequences: false).map { Int($0) ?? 0 }
+        // Capped as xterm does, so no parameter can overflow the arithmetic below.
+        let values = raw.split(separator: ";", omittingEmptySubsequences: false).map { min(Int($0) ?? 0, 9_999) }
         func value(_ index: Int, _ fallback: Int = 1) -> Int {
             index < values.count && values[index] > 0 ? values[index] : fallback
         }

@@ -277,6 +277,10 @@ final class SidebarSearchField: NSView, NSTextFieldDelegate {
     }
 }
 
+/// A control meant for the title bar (the sidebar and panel toggles, the session tabs): it, and
+/// everything inside it, may sit in the bar, clear of the traffic lights (WindowChromeCheck).
+protocol TitlebarControl: NSView {}
+
 /// The button beside the traffic lights that hides and shows the sessions column (⌃⌘S, Vista >
 /// Nascondi/Mostra barra laterale). A title bar control (WindowChromeCheck).
 final class SidebarToggleButton: NSButton, TitlebarControl {

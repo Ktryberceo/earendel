@@ -57,9 +57,13 @@ class Wiring(unittest.TestCase):
         self.assertNotIn('advanced', toggle)
         self.assertIn('layout.panelToggle.action = #selector(toggleRightColumn(_:))', self.window)
         self.assertIn('workspaceLayout?.showPanel(prefs.rightColumnOpen)', self.window)
-        # The sidebar's Terminale opens the panel on Arc's tab.
-        self.assertIn('.terminal: { [weak self] in self?.showTerminals(arc: true) }', self.window)
+        # The panel's «Comandi di Arc» tab follows the session's project; the sidebar's «Attività di
+        # Arc» page keeps every session's history and opens a job's chat.
         self.assertIn('rightColumn.terminals.arcView = panelArc.embed(token: client.token)', self.window)
+        self.assertIn('panelArc.project = project', self.window)
+        self.assertIn('terminal.view.onOpenChat = { [weak self] chat in self?.navigate(to: "/c/" + chat) }', self.window)
+        # No shell starts by itself in Arc's folder: only "+" opens one (security review 2026-11-01).
+        self.assertNotIn('openShell()', self.window)
         # The page's address decides the shown tab; ⌘W closes it, ⌘N opens one.
         self.assertIn('tabs.follow(chat)', self.window[self.window.index('private func chatChanged'):])
         self.assertIn('action: #selector(ChatWindow.closeTab(_:)), keyEquivalent: "w"', self.window)

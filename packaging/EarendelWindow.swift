@@ -273,8 +273,6 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     /// The account's projects folder, once the signed-in person is known.
     private var accountFolder: URL?
     private var resizeObserver: NSObjectProtocol?
-    /// A shell waits for the session's folder before it opens, so it starts there.
-    private var shellWanted = false
     private var artifactsPage: ArtifactsPageView?
     private var livePreview: LivePreviewWindow?
     private var workspaceLayout: WorkspaceLayout?
@@ -1390,8 +1388,7 @@ extension ChatWindow: NSMenuItemValidation {
             .capabilities: { [weak self] in if let self, let chat = self.webView { self.capabilities.show(over: chat) } },
             .routines: { [weak self] in self?.showRoutines() },
             .memory: { [weak self] in if let self, let chat = self.webView { self.memory.show(over: chat) } },
-            // Terminale opens the project panel on Arc's tab: the terminals live there, at hand.
-            .terminal: { [weak self] in self?.showTerminals(arc: true) },
+            .terminal: { [weak self] in if let self, let chat = self.webView { self.terminal.show(over: chat, token: self.client.token) } },
             .connectors: { [weak self] in if let self, let chat = self.webView { self.connectors.show(over: chat) } },
         ], agents: { [weak self] in self.map { $0.agentsPanel.show(token: $0.client.token) } })
         sidebar.onSettings = { [weak self] in self?.showSettings(nil) }
@@ -1421,6 +1418,7 @@ extension ChatWindow: NSMenuItemValidation {
         }
         sidebar.onFilterChange = { [weak self] filter in if filter.showArchived { self?.refreshArchived() } }
         rightColumn.terminals.arcView = panelArc.embed(token: client.token)
+        terminal.view.onOpenChat = { [weak self] chat in self?.navigate(to: "/c/" + chat) }
         statusBar.onDetails = { [weak self] in self?.showStatusDetails() }
         statusBar.onDownloads = { [weak self] in self?.showDownloads() }
         statusBar.onPauseDownloads = { [weak self] pause in self?.pauseDownloads(pause) }
@@ -1581,6 +1579,7 @@ extension ChatWindow: NSMenuItemValidation {
             }
             self.sidebar.select(self.shownChat)
             self.renderTabs()
+            self.terminal.view.sessions = self.sidebar.rows
             self.statusBar.update(status: self.statusBar.status, mode: self.prefs.mode, chat: self.shownChat, project: self.projectOfShownChat())
         }
     }
@@ -1763,26 +1762,12 @@ extension ChatWindow: NSMenuItemValidation {
 
     // MARK: Project panel
 
-    /// Opens the panel on its terminals: Arc's tab, or the person's shell (opened if none yet).
-    private func showTerminals(arc: Bool) {
-        if !prefs.rightColumnOpen {
-            prefs.rightColumnOpen = true
-            applyLayout()
-        }
-        if arc {
-            rightColumn.terminals.select(0)
-        } else if rightColumn.terminals.shells.isEmpty {
-            shellWanted = true
-        }
-        pushProjectFiles()
-    }
-
-    /// The shown session's project folder in the panel (nil: none yet). The first time the panel
-    /// shows a folder with no shell open, a shell opens there.
+    /// The shown session's project folder in the panel (nil: none yet), and the session's project
+    /// for the Comandi di Arc tab.
     private func showPanelProject(_ project: String?) {
         guard let project else {
             rightColumn.show(folder: nil, name: nil)
-            openWantedShell()
+            panelArc.project = nil
             return
         }
         guard let account = accountFolder else {
@@ -1799,17 +1784,11 @@ extension ChatWindow: NSMenuItemValidation {
         guard folder.standardizedFileURL.path.hasPrefix(account.standardizedFileURL.path + "/"),
               FileManager.default.fileExists(atPath: folder.path) else {
             rightColumn.show(folder: nil, name: nil)
-            openWantedShell()
+            panelArc.project = nil
             return
         }
         rightColumn.show(folder: folder, name: project)
-        openWantedShell()
-    }
-
-    private func openWantedShell() {
-        guard shellWanted else { return }
-        shellWanted = false
-        if rightColumn.terminals.shells.isEmpty { rightColumn.terminals.openShell() }
+        panelArc.project = project
     }
 
     /// Open WebUI's archived chats, for the sidebar's ARCHIVIATE section.
@@ -1838,9 +1817,9 @@ extension ChatWindow: NSMenuItemValidation {
     @objc func toggleRightColumn(_ sender: Any?) {
         prefs.rightColumnOpen.toggle()
         applyLayout()
-        if prefs.rightColumnOpen {
-            if rightColumn.terminals.shells.isEmpty { showTerminals(arc: false) } else { pushProjectFiles() }
-        }
+        // No shell starts on its own: the folder is Arc's, and a prompt that runs git there would
+        // read Arc's .git/config. The person opens one with + (security review 2026-11-01).
+        if prefs.rightColumnOpen { pushProjectFiles() }
     }
 
     @objc func toggleSessions(_ sender: Any?) {

@@ -47,10 +47,6 @@ enum WindowChrome {
     }
 }
 
-/// A control meant for the title bar (the sidebar and panel toggles, the session tabs): it, and
-/// everything inside it, may sit in the bar, clear of the traffic lights (WindowChromeCheck).
-protocol TitlebarControl: NSView {}
-
 final class TitlebarDragArea: NSView {
     override var mouseDownCanMoveWindow: Bool { true }
 
