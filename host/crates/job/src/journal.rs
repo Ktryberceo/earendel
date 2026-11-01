@@ -346,7 +346,9 @@ impl Journal {
             _ => "not_applied",
         };
         let mut summary = Map::new();
-        for key in ["ok", "reason", "exit_code"] {
+        // A failed part check keeps the tail of its output, so its cause can be read afterwards (live
+        // test final17: four "NO TESTS RAN" nobody could read).
+        for key in ["ok", "reason", "exit_code", "output"] {
             if let Some(v) = result.get(key) {
                 summary.insert(key.into(), v.clone());
             }

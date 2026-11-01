@@ -237,3 +237,21 @@ fn existing_tests_are_found_and_timed_from_their_first_run() {
     assert_eq!(existing_tests_limit(500.0), 300.0);
 }
 
+
+/// Live test final17: four parts failed their check on "NO TESTS RAN" or `import pytest`, causes a
+/// builder cannot guess from "it failed". The part says to write unittest tests in the check's
+/// folder, and a failure on either cause says what to do.
+#[test]
+fn a_part_check_with_no_tests_or_pytest_says_what_to_write() {
+    use crate::developer_builder::{check_detail, Part};
+    let part = Part::of(&json!({"files": ["soci.py", "tests/test_soci.py"], "check": {"profile": "python_test", "path": "tests"}})).unwrap();
+    let opening = part.opening();
+    assert!(opening.contains("unittest (pytest is not installed)") && opening.contains("test_*.py files in tests/"), "{opening}");
+    let none = check_detail(&part, "----------------------------------------------------------------------\nRan 0 tests in 0.000s\n\nNO TESTS RAN");
+    assert!(none.contains("found no tests") && none.contains("tests/"), "{none}");
+    let pytest = check_detail(&part, "ModuleNotFoundError: No module named 'pytest'");
+    assert!(pytest.contains("pytest is not installed") && pytest.contains("unittest"), "{pytest}");
+    assert!(check_detail(&part, "AssertionError: 2 != 3").contains("Fix your part's files"));
+    let command = Part::of(&json!({"files": ["a.js"], "check": "node a.js"})).unwrap();
+    assert!(!command.opening().contains("unittest"), "only for Python test checks");
+}
