@@ -9,13 +9,20 @@
   theme, the window layout (Semplice, Sviluppo, Concentrato, each drawn as a small window, applied to
   the window's own columns and panel) and «Collega le tue app»: only after a yes, the names of the
   installed apps and of git, gh and docker suggest which of Earendel's connectors to link; a tile opens
-  the existing Connettori flow. Continua on
-  every step, Salta always visible, then an editable summary.
+  the existing Connettori flow. Continua on every step, Salta always visible, then an editable summary.
 - The questions are written by the app; the model only greets in one short line, and a fixed line
   stands in when no model is loaded. Salta saves nothing.
 - The answers go to the settings and to the personal memory as confirmed entries; Impostazioni ›
   Generale › Rifai la presentazione edits the same entries. The projects folder is where Progetti
   locali opens its import picker. Docs: docs/onboarding.md.
+
+### Each changed file as a card in the chat
+- Under Arc's answer (and while it works) every file it changed has a card: the file's name, +N −M in
+  green and red, a button to open and close it, removed lines on red, added on green, context around
+  them, old and new line numbers; a long diff shows its first lines and "Mostra tutto". The card
+  "N file cambiati · Rivedi o annulla" stays as it was, under the cards.
+- The host writes one ```diff block per file (still a highlighted diff anywhere Open WebUI shows it);
+  the app's page script draws the card, from text only, never markup.
 
 ### Impostazioni › Aspetto
 - A new section with a live preview (sidebar, Arc's message, code block, filled button): theme
@@ -28,14 +35,6 @@
   reload); the reasoning choice is Open WebUI's own "expand details", saved through its route.
 - View › Aspetto now applies the theme without reloading the chat.
 - Esporta, Importa and Ripristina carry the new keys; every row is in the settings search.
-
-### Each changed file as a card in the chat
-- Under Arc's answer (and while it works) every file it changed has a card: the file's name, +N −M in
-  green and red, a button to open and close it, removed lines on red, added on green, context around
-  them, old and new line numbers; a long diff shows its first lines and "Mostra tutto". The card
-  "N file cambiati · Rivedi o annulla" stays as it was, under the cards.
-- The host writes one ```diff block per file (still a highlighted diff anywhere Open WebUI shows it);
-  the app's page script draws the card, from text only, never markup.
 
 ### Search in past sessions
 - Arc can look up what was said or done in another session: the `cerca_sessioni` tool searches the
