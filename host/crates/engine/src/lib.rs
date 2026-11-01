@@ -34,6 +34,7 @@ pub mod slots;
 pub mod store;
 pub mod supervisor;
 pub mod translate;
+pub mod tts;
 pub mod voice;
 
 /// The bundled llama.cpp release (MIT). `scripts/bundle-llama-cpp.sh` pins the same archive.

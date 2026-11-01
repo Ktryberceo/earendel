@@ -272,3 +272,63 @@ fn the_bundled_manifest_names_each_side() {
     assert!((cfg.stt.unwrap().launch)().is_err());
     assert!(voice::from_manifest(&scratch("voice-none"), dir.join("work"), &dir).is_none());
 }
+
+/// The real servers through the facade, when their files are on this Mac (otherwise skipped):
+/// `EARENDEL_VOICE_TEST_WHISPER` = whisper.cpp's whisper-server, `EARENDEL_VOICE_TEST_WHISPER_MODEL`
+/// = a ggml model; `EARENDEL_VOICE_TEST_SHERPA` = libsherpa-onnx-c-api.dylib,
+/// `EARENDEL_VOICE_TEST_KOKORO` = a Kokoro v1.0 folder. Each test loads a model: run them alone.
+fn real(key: &str) -> Option<std::path::PathBuf> {
+    std::env::var(key).ok().map(std::path::PathBuf::from).filter(|p| p.exists())
+}
+
+fn real_world(stt: Option<Service>, tts: Option<Service>) -> (u16, Facade) {
+    let dir = scratch("voice-real");
+    let mut vc = VoiceConfig::new(dir.join("work"));
+    vc.stt = stt;
+    vc.tts = tts;
+    let mut cfg = FacadeConfig::new(Catalog::new(vec![]), Store::new(dir.join("own"), None), 1);
+    cfg.listen_port = 0;
+    cfg.registry = String::new();
+    cfg.voice = Some(Arc::new(Voice::new(vc)));
+    let facade = Facade::start(cfg).unwrap();
+    (facade.port(), facade)
+}
+
+fn child(program: std::path::PathBuf, args: Vec<String>, log: std::path::PathBuf) -> voice::Launch {
+    Arc::new(move || voice::ChildServer::spawn(&program, &args, "/", &log, Duration::from_secs(300)).map(|c| Box::new(c) as Box<dyn Running>))
+}
+
+#[test]
+fn kokoro_speaks_an_italian_sentence() {
+    let (Some(lib), Some(model)) = (real("EARENDEL_VOICE_TEST_SHERPA"), real("EARENDEL_VOICE_TEST_KOKORO")) else { return eprintln!("skipped: no Kokoro on this Mac") };
+    let args = vec!["--port".into(), "{port}".into(), "--lib".into(), lib.display().to_string(), "--model".into(), model.display().to_string()];
+    let tts = Service { name: "speech", need_gb: 0.5, launch: child(env!("CARGO_BIN_EXE_earendel-tts").into(), args, scratch("tts-log").join("tts.log")) };
+    let (port, _f) = real_world(None, Some(tts));
+    let body = json!({"input": "Ho letto il file e ho trovato tre errori.", "voice": "it"}).to_string();
+    let (status, ctype, audio) = post(port, "/v1/audio/speech", "application/json", body.as_bytes());
+    assert_eq!((status, ctype.as_str()), (200, "audio/wav"));
+    let rate = u32::from_le_bytes([audio[24], audio[25], audio[26], audio[27]]);
+    let seconds = (audio.len() - 44) as f64 / 2.0 / rate as f64;
+    assert!((1.5..8.0).contains(&seconds), "{seconds} s for a nine-word sentence");
+}
+
+#[test]
+fn whisper_transcribes_a_known_italian_recording() {
+    let (Some(server), Some(model)) = (real("EARENDEL_VOICE_TEST_WHISPER"), real("EARENDEL_VOICE_TEST_WHISPER_MODEL")) else { return eprintln!("skipped: no whisper.cpp on this Mac") };
+    // A known sentence spoken by macOS's Italian voice, as WebKit would send it (AAC in MP4).
+    let dir = scratch("voice-known");
+    let sentence = "Domani alle nove c'è la riunione con il fornitore.";
+    assert!(std::process::Command::new("/usr/bin/say").args(["-v", "Alice", "-o"]).arg(dir.join("s.aiff")).arg(sentence).status().unwrap().success());
+    assert!(std::process::Command::new("/usr/bin/afconvert").args(["-f", "m4af", "-d", "aac"]).arg(dir.join("s.aiff")).arg(dir.join("s.m4a")).status().unwrap().success());
+    let args = vec!["-m".into(), model.display().to_string(), "--port".into(), "{port}".into(), "-ng".into(), "-t".into(), "4".into()];
+    let stt = Service { name: "transcription", need_gb: 1.5, launch: child(server, args, dir.join("stt.log")) };
+    let (port, _f) = real_world(Some(stt), None);
+    let (ctype, body) = multipart(&[("file", Some("recording.wav"), &std::fs::read(dir.join("s.m4a")).unwrap()), ("language", None, b"it")]);
+    let (status, _, out) = post(port, "/v1/audio/transcriptions", &ctype, &body);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&out));
+    let text = serde_json::from_slice::<Value>(&out).unwrap()["text"].as_str().unwrap().to_lowercase();
+    for word in ["domani", "riunione", "fornitore"] {
+        assert!(text.contains(word), "{word} missing from {text:?}");
+    }
+    assert!(text.contains("nove") || text.contains('9'), "the hour is missing from {text:?}");
+}
