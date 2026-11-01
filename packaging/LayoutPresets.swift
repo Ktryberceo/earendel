@@ -38,6 +38,19 @@ enum LayoutPreset: String, CaseIterable {
         defaults.set(!sessions, forKey: Self.sessionsHiddenKey)
     }
 
+    /// The keys a preset writes, as they are now (nil: not set), for putting them back.
+    static var keys: [String] { [WorkspacePrefs.modeKey, sessionsHiddenKey, WorkspacePrefs.rightColumnKey] }
+
+    static func snapshot(_ defaults: UserDefaults = .standard) -> [String: Any?] {
+        Dictionary(uniqueKeysWithValues: keys.map { ($0, defaults.object(forKey: $0)) })
+    }
+
+    static func restore(_ snapshot: [String: Any?], _ defaults: UserDefaults = .standard) {
+        for (key, value) in snapshot {
+            if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+        }
+    }
+
     /// The preset the saved state matches, nil when arranged by hand.
     static func current(_ defaults: UserDefaults = .standard) -> LayoutPreset? {
         let prefs = WorkspacePrefs(defaults: defaults)
