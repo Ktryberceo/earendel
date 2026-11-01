@@ -28,6 +28,24 @@ class VoiceNativeTests(unittest.TestCase):
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertEqual(ran.stdout.strip(), 'ok')
 
+    def test_native_dictation_checks_pass(self):
+        swiftc = shutil.which('swiftc')
+        if not swiftc:
+            self.skipTest('swiftc missing')
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'dictation-check'
+            built = subprocess.run(
+                [swiftc, '-parse-as-library', str(PACKAGING / 'Dictation.swift'),
+                 str(PACKAGING / 'DictationCheck.swift'), '-o', str(binary)],
+                capture_output=True, text=True, timeout=300)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout.strip(), 'ok')
+        build = (ROOT / 'scripts/build-mac-app.sh').read_text()
+        self.assertIn('packaging/Dictation.swift', build)
+        self.assertNotIn('packaging/DictationCheck.swift', build)  # its own @main
+
     def test_the_app_asks_for_the_microphone_and_is_signed_to_use_it(self):
         info = plistlib.loads((PACKAGING / 'Info.plist').read_bytes())
         self.assertIn('microfono', info['NSMicrophoneUsageDescription'])

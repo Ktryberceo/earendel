@@ -360,3 +360,20 @@ fn the_bundled_voice_listens_and_speaks() {
     assert_eq!((status, ctype.as_str()), (200, "audio/wav"));
     assert!(audio.len() > 48_000, "{} bytes", audio.len());
 }
+
+#[test]
+fn a_native_float_recording_is_decoded_too() {
+    // Quick Entry records the microphone's own format: 32-bit float WAV at 48 kHz.
+    let w = world(40.0, Duration::from_secs(300));
+    let dir = scratch("voice-float");
+    std::fs::write(dir.join("tone.wav"), wav(48000, 1, 48000)).unwrap();
+    let ok = std::process::Command::new("/usr/bin/afconvert").args(["-f", "WAVE", "-d", "LEF32@48000"]).arg(dir.join("tone.wav")).arg(dir.join("float.wav")).status().unwrap();
+    assert!(ok.success());
+    let (status, v) = transcribe(&w, &std::fs::read(dir.join("float.wav")).unwrap(), "");
+    assert_eq!(status, 200, "{v}");
+    let seen = w.stt.seen.lock().unwrap();
+    let fields = voice::multipart(seen[0].header("content-type").unwrap(), &seen[0].body).unwrap();
+    let file = &fields.iter().find(|f| f.name == "file").unwrap().data;
+    assert_eq!(u32::from_le_bytes([file[24], file[25], file[26], file[27]]), 16000);
+    assert_eq!(u16::from_le_bytes([file[34], file[35]]), 16, "16-bit samples");
+}
