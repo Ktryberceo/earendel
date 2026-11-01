@@ -52,8 +52,10 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     /// The window's own layout, applied after Salva (LayoutPresets.swift).
     var onLayout: (LayoutPreset) -> Void = { _ in }
     /// «Collega le tue app»: the host's connectors (nil: no answer), the Mac's app and tool names
-    /// (only after a yes), and the Connettori page for one service.
-    var loadConnectors: (@escaping ([ConnectorRow]?) -> Void) -> Void = { $0(nil) }
+    /// (only after a yes), and the Connettori page for one service. The host's list itself looks
+    /// for installed desktop apps, so it is asked only after the answer; `true` keeps the desktop
+    /// apps (only after a yes).
+    var loadConnectors: (Bool, @escaping ([ConnectorRow]?) -> Void) -> Void = { $1(nil) }
     var scanMac: () -> MacInventory = { MacInventory.read() }
     var openConnector: (String) -> Void = { _ in }
     var onClose: () -> Void = {}
@@ -182,6 +184,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         let count = found.apps.count + found.tools.count
         let tools = found.tools.count == 1 ? "1 strumento" : "\(found.tools.count) strumenti"
         scanNote.stringValue = count == 0 ? "Non ho trovato app da collegare." : "Ho guardato \(found.apps.count) app e \(tools); i nomi restano qui."
+        connectorsAsked = false
         render()
     }
 
@@ -189,13 +192,15 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         flow.answers.scanAllowed = false
         inventory = nil
         scanNote.stringValue = "Non guardo niente. Ecco tutti i servizi che posso collegare."
+        connectorsAsked = false
         render()
     }
 
     /// The host's connectors again, after the Connettori page closes.
     func reloadConnectors() {
+        guard let allowed = flow.answers.scanAllowed else { return }
         connectorsAsked = true
-        loadConnectors { [weak self] rows in
+        loadConnectors(allowed) { [weak self] rows in
             guard let self else { return }
             self.connectors = rows
             self.flow.answers.connected = (rows ?? []).filter { $0.state == "connected" }.map(\.title)
@@ -410,8 +415,8 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
             layoutPicker.select(answers.layout)
             return layoutPicker
         case .apps:
-            if !connectorsAsked { reloadConnectors() } else { showApps() }
             guard answers.scanAllowed != nil else { return stack([stack([allowScan, denyScan], vertical: false)], vertical: true) }
+            if !connectorsAsked { reloadConnectors() } else { showApps() }
             return stack([scanNote, appsGrid], vertical: true)
         case .theme:
             themeChoice.selectedSegment = OnboardingTheme.allCases.firstIndex(of: answers.theme) ?? 0

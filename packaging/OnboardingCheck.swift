@@ -273,7 +273,7 @@ enum OnboardingCheck {
             let view = make(fresh("render-\(name)"), host: FakeMemoryHost(), log: LookLog(), voice: true)
             view.appearance = NSAppearance(named: appearance)
             view.scanMac = { MacInventory(apps: ["Linear", "Notion"], tools: ["git"]) }
-            view.loadConnectors = { done in done(listing.compactMap(ConnectorRow.init)) }
+            view.loadConnectors = { _, done in done(listing.compactMap(ConnectorRow.init)) }
             func shot(_ step: String) {
                 view.layoutSubtreeIfNeeded()
                 guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
@@ -324,21 +324,22 @@ enum OnboardingCheck {
     static func appsAskBeforeLooking() {
         let defaults = fresh("apps")
         let view = make(defaults, host: FakeMemoryHost(), log: LookLog(), voice: false)
-        var scans = 0, opened: [String] = []
+        var scans = 0, opened: [String] = [], asked: [Bool] = []
         view.scanMac = { scans += 1; return MacInventory(apps: ["Linear", "Blender", "Notion Calendar", "Safari"], tools: ["git", "docker"]) }
-        view.loadConnectors = { done in done(listing.compactMap(ConnectorRow.init)) }
+        view.loadConnectors = { desktop, done in asked.append(desktop); done(listing.compactMap(ConnectorRow.init)) }
         view.openConnector = { opened.append($0) }
         view.nameField.stringValue = "G"
         go(view, .apps)
         expect(view.flow.step == .apps && view.flow.answers.scanAllowed == nil && !view.allowScan.isHidden, "the step asks first")
         view.continuePressed(nil)
-        expect(view.flow.step == .language && scans == 0, "Continua without an answer: nothing is looked at")
+        expect(view.flow.step == .language && scans == 0 && asked.isEmpty, "Continua without an answer: nothing is looked at, not even by the host")
         view.backPressed(nil)
         view.denyScanPressed(nil)
         expect(scans == 0 && view.appsGrid.shownIDs.suggested.isEmpty, "No: nothing looked at, no suggestions")
+        expect(asked == [false], "No: the host's list without desktop apps: \(asked)")
         expect(view.appsGrid.shownIDs.all == ["github", "linear", "atlassian", "sentry", "notion"], "the grid is the host's connectors: \(view.appsGrid.shownIDs.all)")
         view.allowScanPressed(nil)
-        expect(scans == 1, "Sì: the Mac is looked at once")
+        expect(scans == 1 && asked == [false, true], "Sì: the Mac is looked at once, desktop apps included")
         expect(view.appsGrid.shownIDs.suggested == ["github", "linear", "notion"], "suggested from what was found: \(view.appsGrid.shownIDs.suggested)")
         view.appsGrid.search.stringValue = "jira"
         view.appsGrid.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))

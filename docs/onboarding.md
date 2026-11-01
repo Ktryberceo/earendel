@@ -46,6 +46,8 @@ names stay in memory while the presentation is open, and nothing leaves the Mac.
 suggested when a found name matches its id, a word of its title, or an alias (`ConnectorSuggestions`:
 git, gh and GitHub Desktop for GitHub; Jira, Confluence and Sourcetree for Atlassian). The grid holds
 only what `GET /earendel/connectors` lists; with no answer from the host it shows a line and no tiles.
+The host's list itself looks for installed desktop apps (Blender, from ai/desktop-connectors), so it
+is asked only after the answer, and its desktop rows (`"kind": "desktop"`) are shown only after a yes.
 Continua goes on without connecting anything.
 
 ## Why native

@@ -2379,10 +2379,14 @@ extension ChatWindow {
         }
         view.onVoice = { [weak self] on in self?.applyVoice(on) }
         view.onLayout = { [weak self] _ in self?.applyLayoutPreset() }
-        view.loadConnectors = { [weak self] done in
+        // The host's list also looks for installed desktop apps (Blender…): asked only after the
+        // person's answer, and their rows shown only after a yes.
+        view.loadConnectors = { [weak self] desktop, done in
             guard let self else { return done(nil) }
             self.client.request("GET", "/earendel/connectors") { code, value in
-                done(code == 200 ? value.flatMap(ConnectorsListing.init)?.connectors : nil)
+                guard code == 200, var value else { return done(nil) }
+                if !desktop { value["connectors"] = (value["connectors"] as? [[String: Any]] ?? []).filter { $0["kind"] as? String != "desktop" } }
+                done(ConnectorsListing(value)?.connectors)
             }
         }
         // The existing flow, whole: the Connettori page over the presentation; back returns to it.
