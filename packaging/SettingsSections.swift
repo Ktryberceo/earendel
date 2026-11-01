@@ -467,3 +467,42 @@ struct MachineInfo: Equatable {
         return out
     }
 }
+
+/// One model of the engine's verified catalog (`GET /earendel/models/catalog`), with its badges.
+struct ModelOffer: Equatable {
+    var role: String
+    var name: String
+    var about: String
+    var file: String
+    var size: Int64
+    var license: String
+    var params: String
+    var fits: Bool?
+    var badges: [String]
+    var source: String
+
+    init?(_ value: [String: Any]) {
+        guard let role = value["role"] as? String, ["light", "medium", "heavy"].contains(role), let name = value["name"] as? String,
+              let file = value["file"] as? String else { return nil }
+        self.role = role
+        self.name = name
+        about = value["about"] as? String ?? ""
+        self.file = file
+        size = (value["size_bytes"] as? NSNumber)?.int64Value ?? 0
+        license = (value["license"] as? String ?? "").uppercased().replacingOccurrences(of: "APACHE-2.0", with: "Apache 2.0")
+        params = value["params"] as? String ?? ""
+        fits = value["fits"] as? Bool
+        badges = value["badges"] as? [String] ?? []
+        source = value["source"] as? String ?? ""
+    }
+
+    static func list(_ value: [String: Any]?) -> [ModelOffer] {
+        (value?["offers"] as? [[String: Any]] ?? []).compactMap(ModelOffer.init)
+    }
+
+    /// "Di Mistral: veloce… \n Ci sta sul tuo Mac · Contesto 256K pieno \n 6,1 GB · 8,9 miliardi · Apache 2.0"
+    var detail: String {
+        let facts = [ByteCountFormatter.string(fromByteCount: size, countStyle: .file), params, license].filter { !$0.isEmpty }.joined(separator: " · ")
+        return [about, badges.joined(separator: " · "), facts].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+}

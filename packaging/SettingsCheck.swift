@@ -52,6 +52,12 @@ enum SettingsCheck {
         expect(!settingsMenuEntries.contains { $0.italian.contains("precedente") || $0.english.isEmpty }, "the engine entry says what it does; English titles")
 
         var fixtures: [String: (Int, [String: Any]?)] = [
+            "/earendel/models/catalog": (200, ["verified_on": "2026-11-01", "offers": [
+                ["role": "heavy", "name": "Qwen3.6 35B-A3B", "about": "La base di Arc Heavy.", "file": "Qwen3.6-35B-A3B-Q4_K_M.gguf", "size_bytes": 21_033_759_872,
+                 "license": "apache-2.0", "params": "36 miliardi, 3 attivi", "fits": true, "badges": ["Ci sta sul tuo Mac", "Contesto 256K pieno", "Consigliato"], "source": "https://huggingface.co/x"],
+                ["role": "light", "name": "Granite 4.2 8B", "file": "granite-4.2-8b-Q4_K_M.gguf", "size_bytes": 5_347_917_952, "license": "apache-2.0", "fits": false,
+                 "badges": ["Troppo grande per questo Mac"]],
+            ]]),
             "/earendel/machine": (200, ["memory_gb": 68.72, "budget_gb": 41.23, "available_gb": 30.0, "used_gb": 11.09,
                                         "loaded": [["name": "qwen3.5:9b", "label": "Arc Light", "gb": 11.09]], "roles": []]),
             "/earendel/status": (200, ["downloads": ["downloads_on": true, "models": [
@@ -110,7 +116,9 @@ enum SettingsCheck {
         // Modelli di Arc: the three local models as the engine describes them; Heavy like the others.
         asked = []
         settings.show(.providers, pane: 2)
-        expect(asked == ["/earendel/status", "/earendel/machine"], "asked: \(asked)")
+        expect(asked == ["/earendel/status", "/earendel/machine", "/earendel/models/catalog"], "asked: \(asked)")
+        expect(settings.offers.map(\.name) == ["Qwen3.6 35B-A3B", "Granite 4.2 8B"] && settings.offers[0].detail.contains("Ci sta sul tuo Mac · Contesto 256K pieno")
+               && settings.offers[0].detail.contains("Apache 2.0") && settings.row("offer-granite-4.2-8b-Q4_K_M.gguf") != nil, "catalog: \(settings.offers.map(\.detail))")
         expect(settings.localRows.map(\.title) == ["Arc Light", "Arc Medium", "Arc Heavy"], "rows: \(settings.localRows.map(\.title))")
         expect(settings.localRows[0].status == "in memoria, pronto" && settings.localRows[2].status.hasPrefix("in pausa"), "states: \(settings.localRows.map(\.status))")
         expect(settings.localRows[0].facts.hasPrefix("qwen3.5:9b · Q4_K_M · 5") && settings.localRows[0].facts.hasSuffix("contesto 256K · 1 richiesta alla volta")

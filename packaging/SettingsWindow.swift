@@ -66,6 +66,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// Fornitori › Arc's «Questo Mac» (the engine's /earendel/machine).
     private let machineSlot = NSStackView()
     private(set) var machine: MachineInfo?
+    /// The engine's verified catalog of equivalents, one group per level.
+    private let offersSlot = NSStackView()
+    private(set) var offers: [ModelOffer] = []
     private(set) var localRows: [LocalModelRow] = []
 
     // Progetti
@@ -593,6 +596,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         page.stack.addArrangedSubview(machineSlot)
         machineSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         page.stack.addArrangedSubview(localGroupSlot)
+        offersSlot.orientation = .vertical
+        offersSlot.alignment = .leading
+        offersSlot.spacing = SettingsStyle.groupSpacing
+        page.stack.addArrangedSubview(offersSlot)
+        offersSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         localGroupSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         showModels(localModelRows(nil))
         return page
@@ -796,6 +804,25 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         group.widthAnchor.constraint(equalTo: localGroupSlot.widthAnchor).isActive = true
     }
 
+    private func showOffers(_ list: [ModelOffer]) {
+        offers = list
+        offersSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (role, label) in [("light", "Arc Light"), ("medium", "Arc Medium"), ("heavy", "Arc Heavy")] {
+            let rows: [NSView] = list.filter { $0.role == role }.map { offer in
+                let verdict = SettingsText.label(offer.fits == true ? "Ci sta" : offer.fits == false ? "Troppo grande" : "",
+                                                 font: SettingsStyle.rowDetail, color: offer.fits == false ? SettingsPalette.warning : SettingsPalette.quiet)
+                verdict.alignment = .right
+                let row = SettingsRow(title: offer.name, detail: offer.detail, control: verdict)
+                row.identifier = NSUserInterfaceItemIdentifier("offer-" + offer.file)
+                return row
+            }
+            guard !rows.isEmpty else { continue }
+            let group = SettingsGroup("Equivalenti di \(label)", footnote: "Modelli aperti verificati su Hugging Face: file, dimensione e impronta SHA-256 fissati. «Ci sta» viene dalla memoria di questo Mac.", rows)
+            offersSlot.addArrangedSubview(group)
+            group.widthAnchor.constraint(equalTo: offersSlot.widthAnchor).isActive = true
+        }
+    }
+
     private func showMachine(_ info: MachineInfo?) {
         machine = info
         machineSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -817,6 +844,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         }
         fetch("/earendel/machine") { [weak self] code, value in
             self?.showMachine(code == 200 ? MachineInfo(value) : nil)
+        }
+        fetch("/earendel/models/catalog") { [weak self] code, value in
+            self?.showOffers(code == 200 ? ModelOffer.list(value) : [])
         }
     }
 
