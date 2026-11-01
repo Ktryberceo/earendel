@@ -1346,3 +1346,16 @@ saves only before another chat takes the slot, before an unload, or after ten id
   own memory tools (add_memory embeds what it keeps), which also made the chat say "Ho memorizzato".
   Open WebUI's memories are off now; search_document never used the embedding (it reads the files).
 - Open WebUI's page reverses its own escaping (`&#39;`), not Python's `&#x27;`.
+
+## 2026-11-01 — A routine's question rewrote a project; existing tests were never run
+
+- A routine's text ends with "(Routine «…» sul progetto progetto-…)"; naming an existing project forced
+  project mode (start_project only), so a chat question became a job that rewrote main.py. The routine
+  suffix is now context only.
+- That job's delivery said "verificato" while the project's root test_main.py failed on an ImportError:
+  python_test only looks in tests/. The project's own Python tests are measured before the job and run
+  again at finish (3x their time + 10 s, 20 s to 5 min); the sandbox's run_command runs below the root
+  and refuses an absolute path argument, so the runner finds the root by walking up to the first file.
+- Four host-started builders failed on "NO TESTS RAN" or `import pytest`; the journal kept no output.
+  Builders are told to write unittest tests in the check's folder, failures name the cause, and the
+  journal keeps the output tail.

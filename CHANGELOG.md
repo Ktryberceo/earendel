@@ -15,6 +15,13 @@
 - Cloud models: xAI (Grok) beside Anthropic and OpenAI, with the same gate (key in the macOS
   Keychain, daily budget, outgoing log, local fallback). Grok 4.7 and Grok 4.3 come priced; prompts
   of 200k tokens or more count at xAI's double rate.
+- A routine's text names its project as context: a question in a routine is answered in the chat
+  and never becomes a job on the project.
+- A job on an existing project runs the tests the project already had before and at finish (within
+  three times their measured time): failing, Arc is told why and the job is not verified.
+- Builders write unittest tests in their check's folder; a check that finds no tests, or tries
+  pytest, says so; the check's output tail stays in the journal.
+- The Routine page shows a saved routine at once.
 - The documents model runs on the CPU, outside the GPU budget: it never makes Heavy unload again,
   and one decision about memory is taken at a time (a document's pieces unloaded Heavy nineteen
   times). A big kept model never unloads for a smaller one.
