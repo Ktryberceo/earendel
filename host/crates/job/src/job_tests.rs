@@ -2011,3 +2011,25 @@ fn a_plan_has_three_states_and_one_step_doing() {
     assert!(checked_plan(&json!([])).is_err() && checked_plan(&json!([{"status": "todo"}])).is_err());
     assert!(checked_plan(&json!(vec![json!({"step": "a"}); 31])).is_err());
 }
+
+/// final22 gym: parts that waited for one another give the job back the time they waited, never past
+/// the room the chat turn has (the first limit stretched once), and the slow-model stretch keeps the
+/// same ceiling after an extension.
+#[test]
+fn waiting_parts_extend_the_deadline_up_to_the_turns_room() {
+    let job = tool_job(contract("python"));
+    let started = job.st().started;
+    job.st().deadline = started + 3600.0;
+    job.extend_deadline(720.0);
+    assert_eq!(job.st().deadline, started + 4320.0);
+    let row = job.st().history.last().cloned().unwrap();
+    assert_eq!(row, json!({"phase": "deadline_extended", "waited_s": 720, "limit_s": 4320}));
+    job.extend_deadline(5000.0);
+    assert_eq!(job.st().deadline, started + 5400.0, "capped at 3600 x 1.5");
+    let rows = job.st().history.len();
+    job.extend_deadline(10.0);
+    assert_eq!(job.st().history.len(), rows, "nothing gained, nothing recorded");
+    job.st().tl.speeds = vec![8.0, 9.0];
+    job.stretch_deadline();
+    assert_eq!(job.st().deadline, started + 5400.0, "the stretch reaches the same ceiling, not 5400 x 1.5");
+}

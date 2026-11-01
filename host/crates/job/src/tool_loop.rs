@@ -102,6 +102,8 @@ pub struct ToolState {
     pub phase_seconds: std::collections::BTreeMap<String, f64>,
     /// `_stretched`: the deadline was stretched once.
     pub stretched: bool,
+    /// The job's first limit in seconds, kept when the deadline first moves (stretch or extension).
+    pub base_limit: Option<f64>,
     /// Diagnostics after a write (Rust host only): checks over budget in a row, per language.
     pub diagnose_over_budget: HashMap<String, i64>,
     /// `_delegations`: delegate calls this job made (developer_subagent).
@@ -1437,7 +1439,13 @@ impl Job {
         }
         let futures: Vec<Fut<'_, JR<(Value, Option<Value>)>>> =
             parts.iter().map(|(_, arguments)| self.guarded_call(h, "delegate", arguments, turn)).map(|f| Box::pin(f) as Fut<'_, _>).collect();
-        let results = crate::developer_builder::run_bounded(futures, cap).await;
+        let started = monotonic();
+        let timed = crate::developer_builder::run_bounded_timed(futures, cap).await;
+        let ran: Vec<f64> = timed.iter().map(|(_, seconds)| *seconds).collect();
+        if let Some(waited) = crate::developer_builder::waiting_seconds(monotonic() - started, &ran, cap) {
+            self.extend_deadline(waited);
+        }
+        let results = timed.into_iter().map(|(result, _)| result);
         parts.into_iter().map(|(index, _)| index).zip(results).collect()
     }
 
@@ -3037,6 +3045,33 @@ impl Job {
         self.tl(|t| *t.phase_seconds.entry(phase.to_string()).or_insert(0.0) += now - since);
     }
 
+    /// The latest deadline the job may reach: its first limit stretched once (DEADLINE_STRETCH), the
+    /// room developer_runtime gives the chat turn.
+    fn deadline_ceiling(st: &mut crate::developer_job::State) -> f64 {
+        let base = *st.tl.base_limit.get_or_insert(st.deadline - st.started);
+        st.started + base * dt::DEADLINE_STRETCH
+    }
+
+    /// Builder parts that ran one after another for memory give the job back the time they waited,
+    /// up to [`Self::deadline_ceiling`]. final22 gym: four parts in series took 30 of the 60 minutes
+    /// (the longest 18), and the job ran out of time with a program right on all four modules.
+    pub fn extend_deadline(&self, waited: f64) {
+        let mut st = self.st();
+        let ceiling = Self::deadline_ceiling(&mut st);
+        let extended = (st.deadline + waited).min(ceiling);
+        if extended <= st.deadline {
+            return;
+        }
+        let gained = extended - st.deadline;
+        st.deadline = extended;
+        let limit = (st.deadline - st.started).round_ties_even();
+        st.history.push(dict(vec![
+            ("phase", s("deadline_extended")),
+            ("waited_s", json!(gained.round_ties_even() as i64)),
+            ("limit_s", json!(limit as i64)),
+        ]));
+    }
+
     /// Once, when every measured turn so far was slower than SLOW_ACTOR_TOKENS_PER_S.
     pub fn stretch_deadline(&self) {
         let mut st = self.st();
@@ -3046,8 +3081,7 @@ impl Job {
             return;
         }
         st.tl.stretched = true;
-        let before = st.deadline - st.started;
-        st.deadline = st.started + before * dt::DEADLINE_STRETCH;
+        st.deadline = Self::deadline_ceiling(&mut st);
         let limit = (st.deadline - st.started).round_ties_even();
         st.history.push(dict(vec![
             ("phase", s("deadline_stretched")),

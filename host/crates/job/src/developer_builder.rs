@@ -507,18 +507,33 @@ async fn build_in_copy(
 /// Run `futures` with at most `cap` at a time, results in their order. The job's runtime has one
 /// thread: the futures interleave while they wait on the model or on a sandbox run.
 pub async fn run_bounded<'a, T: 'a>(futures: Vec<Pin<Box<dyn Future<Output = T> + 'a>>>, cap: usize) -> Vec<T> {
+    run_bounded_timed(futures, cap).await.into_iter().map(|(value, _)| value).collect()
+}
+
+/// [`run_bounded`] with the seconds each future ran once admitted, its wait for a place left out.
+pub async fn run_bounded_timed<'a, T: 'a>(futures: Vec<Pin<Box<dyn Future<Output = T> + 'a>>>, cap: usize) -> Vec<(T, f64)> {
     let gate = std::rc::Rc::new(tokio::sync::Semaphore::new(cap.max(1)));
-    let gated: Vec<Pin<Box<dyn Future<Output = T> + 'a>>> = futures
+    let gated: Vec<Pin<Box<dyn Future<Output = (T, f64)> + 'a>>> = futures
         .into_iter()
         .map(|future| {
             let gate = gate.clone();
             Box::pin(async move {
                 let _permit = gate.acquire().await;
-                future.await
-            }) as Pin<Box<dyn Future<Output = T> + 'a>>
+                let started = crate::jobs_host::monotonic();
+                let value = future.await;
+                (value, crate::jobs_host::monotonic() - started)
+            }) as Pin<Box<dyn Future<Output = (T, f64)> + 'a>>
         })
         .collect();
     join_all(gated).await
+}
+
+/// Seconds the job's deadline gains when its parts had to wait for one another: the batch's wall
+/// time beyond its longest part, the time a person would not have spent had the parts run together.
+/// None when they did run together (one wave).
+pub fn waiting_seconds(wall: f64, ran: &[f64], cap: usize) -> Option<f64> {
+    let longest = ran.iter().copied().fold(0.0, f64::max);
+    (ran.len() > cap.max(1) && wall > longest).then_some(wall - longest)
 }
 
 async fn join_all<'a, T: 'a>(futures: Vec<Pin<Box<dyn Future<Output = T> + 'a>>>) -> Vec<T> {
@@ -554,6 +569,30 @@ fn unavailable(error: &JobError) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// final22 gym: four parts of 4, 3.3, 4.3 and 18 minutes ran one at a time (Heavy at 1 slot).
+    #[test]
+    fn parts_that_waited_for_one_another_give_back_the_time_beyond_the_longest() {
+        let ran = [240.0, 198.0, 258.0, 1080.0];
+        assert_eq!(waiting_seconds(1800.0, &ran, 1), Some(720.0));
+        assert_eq!(waiting_seconds(1100.0, &ran, 4), None, "all four together: nothing waited");
+        assert_eq!(waiting_seconds(1080.0, &[1080.0], 1), None, "one part");
+        assert_eq!(waiting_seconds(1300.0, &ran, 2), Some(220.0));
+    }
+
+    #[test]
+    fn the_timed_runner_counts_each_part_from_when_it_gets_its_place() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let futures: Vec<Pin<Box<dyn Future<Output = usize>>>> = (0..3usize)
+            .map(|i| Box::pin(async move { tokio::time::sleep(std::time::Duration::from_millis(60)).await; i }) as Pin<Box<dyn Future<Output = usize>>>)
+            .collect();
+        let started = crate::jobs_host::monotonic();
+        let timed = rt.block_on(run_bounded_timed(futures, 1));
+        let wall = crate::jobs_host::monotonic() - started;
+        assert_eq!(timed.iter().map(|(i, _)| *i).collect::<Vec<_>>(), vec![0, 1, 2]);
+        assert!(timed.iter().all(|(_, s)| *s >= 0.05 && *s < 0.15), "each about 60 ms, not its wait: {timed:?}");
+        assert!(wall >= 0.17, "one at a time: {wall}");
+    }
 
     #[test]
     fn python_test_commands_run_as_the_sandbox_runs_tests() {
