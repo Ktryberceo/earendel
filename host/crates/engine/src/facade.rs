@@ -1098,20 +1098,17 @@ fn child_gone(status: u16, body: &[u8]) -> bool {
 
 /// Unloads and loads `id` again, at most [`MAX_RELOADS`] times per [`RELOAD_WINDOW`]. True when
 /// the model is loaded again.
-fn revive(inner: &Inner, id: &str) -> bool {
+fn revive(inner: &Inner, id: &str, sent: Instant) -> bool {
     // Requests that saw the same failure together reload it once: the others wait here and find it
-    // reloaded a moment ago (final25: three requests at once, three reloads, the last one killed).
+    // reloaded after they were sent (final25: three requests at once, three reloads, the last killed).
     let mut revived = inner.revived.lock().unwrap_or_else(|e| e.into_inner());
-    if revived.get(id).is_some_and(|t| t.elapsed() < REVIVED_RECENTLY) {
+    if revived.get(id).is_some_and(|t| *t > sent) {
         return true;
     }
     let again = revive_once(inner, id);
     revived.insert(id.to_string(), Instant::now());
     again
 }
-
-/// A model reloaded this recently is not reloaded again for a request that saw it fail.
-const REVIVED_RECENTLY: Duration = Duration::from_secs(30);
 
 fn revive_once(inner: &Inner, id: &str) -> bool {
     {
@@ -1304,6 +1301,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     let payload = request.to_string();
     let mut revived = false;
     let (watch, mut up) = loop {
+        let asked = Instant::now();
         let sent = match router_send(inner, "POST", "/v1/chat/completions", Some(payload.as_bytes())) {
             Ok(s) => s,
             Err(e) => return Response::error(500, &format!("llama-server: {e}")),
@@ -1334,7 +1332,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             let b = up.read_all().unwrap_or_default();
             if child_gone(status, &b) {
                 // Once per request: the model's server died; load it again and ask again.
-                if !revived && revive(inner, &id) {
+                if !revived && revive(inner, &id, asked) {
                     revived = true;
                     continue;
                 }
@@ -1520,6 +1518,8 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
     let within = inner.cfg.answer_time_limit;
     // One at a time: on the CPU nothing is gained by more, and Open WebUI's dozens of requests at once
     // were refused by the model's server, which the engine then took for dead (final25, 59:25).
+    // When it arrived, before waiting its turn: a reload done meanwhile by another request counts.
+    let sent = Instant::now();
     let _one = inner.embedding.lock().unwrap_or_else(|e| e.into_inner());
     let mut answer = router_post_within(inner, "/v1/embeddings", &request, within);
     if matches!(&answer, Ok((status, b)) if child_gone(*status, b)) {
@@ -1528,7 +1528,7 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
         answer = router_post_within(inner, "/v1/embeddings", &request, within);
     }
     if matches!(&answer, Ok((status, b)) if child_gone(*status, b)) {
-        if !revive(inner, &id) {
+        if !revive(inner, &id, sent) {
             return dead_model_error(name);
         }
         answer = router_post_within(inner, "/v1/embeddings", &request, within);
