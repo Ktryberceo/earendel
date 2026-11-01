@@ -51,6 +51,8 @@ const context = {
     getElementById: (id) => (id === 'message-input-container' ? container : head.children.find((c) => c.id === id) || null),
     addEventListener(name, callback) { documentListeners[name] = callback; }},
   setInterval(callback) { timers.push(callback); },
+  innerWidth: 1280, innerHeight: 400,
+  addEventListener(name, callback) { documentListeners['window:' + name] = callback; },
   URL, Request, Headers, JSON,
 };
 context.window = context;
@@ -126,5 +128,34 @@ const chat = 'http://127.0.0.1:47321/api/chat/completions';
   click(trigger);
   documentListeners.keydown({key: 'Escape'});
   assert.equal(menu.getAttribute('hidden'), '');
+  // The menu stays inside the window (final22: it opened past its edge): above the button when there
+  // is room, else below, moved left from the right edge, scrolling when the window is too short.
+  const spot = context.window.__earendelThinkingSpot;
+  const view = {width: 1280, height: 800};
+  let at = spot({left: 900, right: 990, top: 700, bottom: 724}, {width: 232, height: 300}, view);
+  assert.deepEqual([at.left, at.top, at.scrolls], [758, 392, false], 'above the button, right edges aligned');
+  at = spot({left: 1220, right: 1300, top: 700, bottom: 724}, {width: 232, height: 300}, view);
+  assert.equal(at.left, 1280 - 232 - 8, 'moved left from the window edge');
+  at = spot({left: 900, right: 990, top: 40, bottom: 64}, {width: 232, height: 300}, view);
+  assert.equal(at.top, 72, 'no room above: below the button');
+  at = spot({left: 900, right: 990, top: 150, bottom: 174}, {width: 232, height: 300}, {width: 1280, height: 320});
+  assert.ok(at.top >= 8 && at.top + at.maxHeight <= 312, 'no room above or below: inside the window ' + JSON.stringify(at));
+  at = spot({left: 10, right: 60, top: 100, bottom: 124}, {width: 232, height: 600}, {width: 200, height: 300});
+  assert.ok(at.left >= 8 && at.maxHeight === 284 && at.scrolls && at.top === 8, 'a tiny window: it scrolls ' + JSON.stringify(at));
+  for (let i = 0; i < 200; i++) {
+    const w = 200 + (i * 37) % 1400, h = 200 + (i * 53) % 900;
+    const x = (i * 97) % w, y = (i * 71) % h;
+    const s = spot({left: x, right: x + 60, top: y, bottom: y + 24}, {width: 232, height: 300}, {width: w, height: h});
+    assert.ok(s.left >= 8 && s.top >= 8 && s.top + s.maxHeight <= h - 8 + 0.001, 'inside ' + JSON.stringify([w, h, x, y, s]));
+  }
+  // Opening places it, as a fixed layer at the computed spot; a resize places it again.
+  trigger.getBoundingClientRect = () => ({left: 1180, right: 1270, top: 40, bottom: 64});
+  menu.offsetWidth = 232;
+  menu.scrollHeight = 300;
+  click(trigger);
+  assert.deepEqual([menu.style.position, menu.style.left, menu.style.top], ['fixed', '1038px', '72px'], 'below the button, inside');
+  context.innerHeight = 300;
+  documentListeners['window:resize']();
+  assert.deepEqual([menu.style.top, menu.style.maxHeight, menu.style.overflowY], ['8px', '284px', 'auto'], 'a shorter window: it scrolls');
   console.log('ok');
 })().catch((error) => { console.error(error); process.exit(1); });

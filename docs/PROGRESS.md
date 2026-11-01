@@ -3,6 +3,13 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-01 — Difetti di interfaccia di final22 (Claude, sessione laterale, ai/ui-final23)
+
+- Barra di stato: il nome c'era ma largo 4 px, schiacciato dal pulsante trasparente sopra (stessa priorità); ora il pulsante non lo stringe più e il progetto viene anche da `/earendel/chat-files`. Il clic apre «Annulla questo lavoro…».
+- Menu Ragionamento: posizione calcolata dentro la finestra (sopra, sotto o con scorrimento), test Node con 200 finestre casuali.
+- Riaprire la sidebar ridistribuisce lo spazio col pannello; titoli su una riga con i puntini anche se contengono a capo.
+- Check: WindowChromeCheck, SidebarCheck, WorkspaceCheck, WindowLimitsCheck, test_composer_thinking.cjs. Niente app né build.
+
 ## 2026-11-01 — La finestra di lavoro sta nello schermo (Claude, sessione laterale, ai/window-frame-fix)
 
 - Difetto dal vivo su final22: finestra riaperta a 1646 px su uno schermo da 1280, non scendeva sotto 1459.

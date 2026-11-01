@@ -221,6 +221,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var statusPending = false
     private var urlObservation: NSKeyValueObservation?
     private var shownChat: String?
+    /// The shown chat's project as the host reads it for the turn (`/earendel/chat-files`).
+    private var shownProject: String?
     /// A cloud choice made on the new chat (no id yet) and the chats that existed then: the first
     /// chat that appears and was not among them is that new chat, and the choice moves to it.
     private var pendingCloud: (model: String, known: Set<String>)?
@@ -1403,8 +1405,11 @@ extension ChatWindow: NSMenuItemValidation {
         webView?.evaluateJavaScript("try{localStorage.setItem('earendel-view-mode','\(mode.rawValue)')}catch(e){}")
     }
 
+    /// The shown chat's project: the host's answer for this chat, else its sidebar row's receipt.
+    /// Live on final22 the bar never showed it: the row's receipt is only a job's, not a project the
+    /// chat continued or received (chat-files follows the same rule as the turn).
     private func projectOfShownChat() -> String? {
-        sidebar.rows.first(where: { $0.chatID == shownChat })?.project
+        statusProject(files: shownProject, row: sidebar.rows.first(where: { $0.chatID == shownChat })?.project)
     }
 
     /// The chat's project, clicked in the status bar: undo Arc's last job there, or open Progetti.
@@ -1447,6 +1452,7 @@ extension ChatWindow: NSMenuItemValidation {
         let chat = url.flatMap { chatID(fromPath: $0.path) }
         guard chat != shownChat else { return }
         shownChat = chat
+        shownProject = nil
         if let chat, let pending = pendingCloud {
             pendingCloud = nil
             if pending.known.contains(chat) {
@@ -1513,6 +1519,11 @@ extension ChatWindow: NSMenuItemValidation {
             let files = code == 200 ? (value?["files"] as? [String] ?? []) : []
             let project = value?["project"] as? String ?? ""
             self.showPanelProject(code == 200 && !project.isEmpty ? project : nil)
+            let known = code == 200 && !project.isEmpty ? project : nil
+            if known != self.shownProject {
+                self.shownProject = known
+                self.statusBar.update(status: self.statusBar.status, mode: self.prefs.mode, chat: chat, project: self.projectOfShownChat())
+            }
             let payload: [String: Any] = ["chat": chat, "project": project, "files": files]
             guard let data = try? JSONSerialization.data(withJSONObject: payload), let json = String(data: data, encoding: .utf8) else { return }
             self.webView?.evaluateJavaScript("window.__earendelProjectFiles=\(json);")

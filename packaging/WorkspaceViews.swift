@@ -159,9 +159,9 @@ final class StatusBarView: NSView {
     private let dot = DotView(size: 8)
     private let line = NSTextField(labelWithString: "")
     private let folder = NSImageView()
-    private let project = NSTextField(labelWithString: "")
+    let project = NSTextField(labelWithString: "")
     /// Over the folder and the project's name, like the health button over the dot and the line.
-    private let projectButton = NSButton(title: "", target: nil, action: nil)
+    let projectButton = NSButton(title: "", target: nil, action: nil)
     private let right = NSTextField(labelWithString: "")
     private(set) var status: [String: Any]?
 
@@ -188,6 +188,10 @@ final class StatusBarView: NSView {
         projectButton.target = self
         projectButton.action = #selector(projectMenu(_:))
         projectButton.translatesAutoresizingMaskIntoConstraints = false
+        // The button only covers the folder and the name: it must never pull the name to its own
+        // empty size (final22: hugging at 250 tied with the label's resistance, the name was 4 pt).
+        projectButton.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
+        projectButton.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
         projectButton.toolTip = "Progetto della chat: annulla l’ultimo lavoro di Arc"
         projectButton.setAccessibilityLabel("Progetto della chat: annulla l’ultimo lavoro di Arc")
         let separator = NSBox()
@@ -405,10 +409,12 @@ private final class SessionRowView: NSView {
         dot.color = style.color
         dot.hollow = style.hollow
         dot.pulsing = style.pulsing
-        let title = NSTextField(labelWithString: row.title)
+        let title = NSTextField(labelWithString: oneLine(row.title))
         title.font = .systemFont(ofSize: 14, weight: row.state == "unread" ? .semibold : .regular)
         title.textColor = .labelColor
         title.lineBreakMode = .byTruncatingTail
+        title.maximumNumberOfLines = 1
+        title.usesSingleLineMode = true
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let age = NSTextField(labelWithString: relativeAge(row.updatedAt, now: now))
         age.font = .systemFont(ofSize: 12)
@@ -1012,9 +1018,11 @@ final class SessionTabView: NSView {
         dot.color = style.color
         dot.hollow = style.hollow
         dot.pulsing = style.pulsing
-        title.stringValue = text
+        title.stringValue = oneLine(text)
         title.font = .systemFont(ofSize: 12, weight: .medium)
         title.lineBreakMode = .byTruncatingTail
+        title.maximumNumberOfLines = 1
+        title.usesSingleLineMode = true
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Chiudi la tab")
         close.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
@@ -1340,9 +1348,13 @@ final class WorkspaceLayout {
     func showSidebar(_ shown: Bool, _ sidebar: NSView, animated: Bool) {
         toggle.shown = shown
         sidebarShown = shown
-        let width = shown ? fitted().sidebar : 0
+        let fit = fitted()
+        let width = shown ? fit.sidebar : 0
         if shown { sidebarInner.constant = width }
         sidebarEdge.isHidden = !shown
+        // The panel shares the window with the sidebar: it gives back what the sidebar takes, so
+        // reopening the sidebar never asks the window for more (final22).
+        if panelShown { rightWidth.constant = fit.panel }
         guard animated, sidebar.window != nil, sidebarWidth.constant != width else {
             sidebarWidth.constant = width
             sidebar.isHidden = !shown
