@@ -814,3 +814,31 @@ fn measure_what_the_chat_receives() {
     std::fs::write(out.join("ticks.json"), on.to_string()).unwrap();
 }
 
+
+/// final22: GitHub not connected and a question about a repository; Arc searched the web and nobody
+/// said a connector existed. The chat's filter reads, for each connector not usable yet, the words
+/// that name it and what the person does about it; a connected one is not in it.
+#[test]
+fn the_chat_learns_which_connectors_are_not_usable_yet_and_how_to_turn_them_on() {
+    let scratch = Scratch::new("chat-state");
+    let (all, _) = service(&scratch.0, catalog(&scratch.0));
+    all.publish_chat_state();
+    let written: Value = serde_json::from_str(&file_text(&chat_state_path(&scratch.0))).unwrap();
+    let rows = written["connectors"].as_array().unwrap();
+    assert_eq!(rows.len(), 5, "all off: {written}");
+    let github = rows.iter().find(|r| r["id"] == "github").unwrap();
+    assert_eq!(github["state"], "off");
+    assert_eq!(github["words"], json!(["github"]));
+    assert!(github["how"].as_str().unwrap().contains("accendilo in Impostazioni › Connessioni › Connettori"), "{github}");
+    let atlassian = rows.iter().find(|r| r["id"] == "atlassian").unwrap();
+    assert_eq!(atlassian["words"], json!(["atlassian", "jira", "confluence"]));
+
+    let fake = mcp_service(TOKEN);
+    let (connected, _) = service(&scratch.0, vec![token_connector(&format!("{}/mcp", fake.base))]);
+    connected.set_enabled("tracker", true).unwrap();
+    let on: Value = serde_json::from_str(&file_text(&chat_state_path(&scratch.0))).unwrap();
+    assert!(on["connectors"][0]["how"].as_str().unwrap().contains("acceso ma non collegato"), "{on}");
+    connected.set_token("tracker", TOKEN).unwrap();
+    let done: Value = serde_json::from_str(&file_text(&chat_state_path(&scratch.0))).unwrap();
+    assert_eq!(done["connectors"], json!([]), "connected: nothing to say");
+}

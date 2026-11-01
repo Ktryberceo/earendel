@@ -251,6 +251,8 @@ impl Config {
         }
         // Memoria (personal_memory.rs): the chat's filter adds its saved profile to the system message.
         set(crate::personal_memory::ENV, &crate::personal_memory::dir().display().to_string());
+        // The connectors not usable yet, so the chat says how to turn on the one a question names.
+        set(crate::connectors::CHAT_STATE_ENV, &crate::connectors::chat_state_path(&crate::connectors::support_dir()).display().to_string());
         // The connectors the person turns on in the app reach the chat through one MCP server on the
         // task module; it lists nothing until a service is connected (connectors.rs).
         let servers = self.tool_servers();

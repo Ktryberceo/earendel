@@ -296,6 +296,7 @@ impl Service {
         }
         entry.as_object_mut().expect("object").insert(tool.to_string(), json!(on));
         write_private(&self.settings_path(), settings.to_string().as_bytes()).map_err(|e| Refusal::new("write_failed", e))?;
+        self.publish_chat_state();
         Ok(self.row(&connector))
     }
 
@@ -335,6 +336,37 @@ impl Service {
         }
     }
 
+    /// The connectors the chat cannot use yet, with what the person does about each: the chat's filter
+    /// adds that sentence when a question names the service (final22: with GitHub not connected, a
+    /// question about a repository went to the web search and nobody said a connector existed).
+    pub fn chat_state(&self) -> Value {
+        let rows: Vec<Value> = self
+            .catalog
+            .iter()
+            .filter_map(|c| {
+                let (state, reason) = self.state_of(c);
+                let place = "Impostazioni › Connessioni › Connettori";
+                let how = match state {
+                    "connected" => return None,
+                    "off" => format!("{} ha un connettore in Earendel, ora spento: accendilo in {place} e potrò leggere da {} in questa chat.", c.title, c.title),
+                    "needs_auth" => format!("Il connettore {} è acceso ma non collegato: collegalo in {place}.", c.title),
+                    _ => format!("Il connettore {} non è disponibile ora: {}", c.title, reason.unwrap_or_else(|| format!("controlla {place}."))),
+                };
+                let mut names = vec![c.id.clone()];
+                names.extend(words(&c.title).into_iter().filter(|w| w.chars().count() >= 3));
+                names.dedup();
+                Some(json!({"id": c.id, "title": c.title, "state": state, "words": names, "how": how}))
+            })
+            .collect();
+        json!({"connectors": rows})
+    }
+
+    /// Writes [`Self::chat_state`] where the chat reads it ([`chat_state_path`]).
+    pub fn publish_chat_state(&self) {
+        let path = chat_state_path(&self.support);
+        let _ = write_private(&path, self.chat_state().to_string().as_bytes());
+    }
+
     fn connected(&self, connector: &Connector) -> bool {
         self.enabled(&connector.id) && self.installed(connector) && self.credential(&connector.id).is_some()
     }
@@ -344,6 +376,7 @@ impl Service {
 
     /// `GET /earendel/connectors`.
     pub fn listing(&self) -> Value {
+        self.publish_chat_state();
         let rows: Vec<Value> = self.catalog.iter().map(|c| self.row(c)).collect();
         let now = Instant::now();
         let mut state = self.lock();
@@ -412,6 +445,7 @@ impl Service {
         install::install(pin, bin, fetch).map_err(|e| Refusal::new("install_failed", format!("Installazione non riuscita: {e}")))?;
         self.drop_client(id);
         self.lock().errors.remove(id);
+        self.publish_chat_state();
         Ok(self.row(&connector))
     }
 
@@ -421,12 +455,14 @@ impl Service {
         if !on {
             self.drop_client(id);
         }
+        self.publish_chat_state();
         Ok(self.row(&connector))
     }
 
     pub fn set_writes(&self, id: &str, on: bool) -> Result<Value, Refusal> {
         let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
         self.set_flag("writes", id, on).map_err(|e| Refusal::new("write_failed", e))?;
+        self.publish_chat_state();
         Ok(self.row(&connector))
     }
 
@@ -445,6 +481,7 @@ impl Service {
         self.drop_client(id);
         self.lock().errors.remove(id);
         let _ = self.tools(id);
+        self.publish_chat_state();
         Ok(self.row(&connector))
     }
 
@@ -457,6 +494,7 @@ impl Service {
         state.tools.remove(id);
         state.errors.remove(id);
         drop(state);
+        self.publish_chat_state();
         Ok(self.row(&connector))
     }
 
@@ -525,6 +563,7 @@ impl Service {
         self.drop_client(&flow.connector);
         self.lock().errors.remove(&flow.connector);
         let _ = self.tools(&flow.connector);
+        self.publish_chat_state();
         Ok(self.connector(&flow.connector).map(|c| c.title.clone()).unwrap_or_default())
     }
 
@@ -1012,8 +1051,18 @@ pub fn shared() -> &'static Service {
     SERVICE.get_or_init(|| {
         let support = support_dir();
         let redirect = format!("http://127.0.0.1:{}{CALLBACK_PATH}", task_port());
-        Service::new(&support, Box::new(keychain::Keychain), catalog(&support), &redirect, true)
+        let service = Service::new(&support, Box::new(keychain::Keychain), catalog(&support), &redirect, true);
+        service.publish_chat_state();
+        service
     })
+}
+
+/// The chat's environment names [`chat_state_path`] in this variable (chat_server).
+pub const CHAT_STATE_ENV: &str = "EARENDEL_CONNECTORS_STATE";
+
+/// Where [`Service::publish_chat_state`] writes, under Earendel's Application Support.
+pub fn chat_state_path(support: &Path) -> PathBuf {
+    support.join("connectors-chat.json")
 }
 
 /// What the app's jobs get: the shared service (it offers nothing until a service is connected).
