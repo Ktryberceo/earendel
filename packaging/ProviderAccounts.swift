@@ -120,3 +120,36 @@ final class ProviderAccounts: NSObject {
         NSWorkspace.shared.open(state?.chatgpt?.usageURL ?? URL(string: "https://chatgpt.com/settings/usage")!)
     }
 }
+
+/// Impostazioni › Fornitori › Account as a page of its own: the same rows, read from
+/// `/earendel/cloud`. The section that hosts it calls `reload()` when the page opens.
+final class ProviderAccountsView: NSView {
+    private let client: WorkspaceClient
+    private(set) var accounts: ProviderAccounts!
+
+    init(client: WorkspaceClient) {
+        self.client = client
+        super.init(frame: .zero)
+        accounts = ProviderAccounts(client: client, host: self) { [weak self] in self?.reload() }
+        let page = SettingsPageView(title: "Account", summary: "Accedi con l’abbonamento dove il fornitore lo consente.", groups: accounts.groups)
+        addSubview(page)
+        NSLayoutConstraint.activate([
+            page.topAnchor.constraint(equalTo: topAnchor), page.bottomAnchor.constraint(equalTo: bottomAnchor),
+            page.leadingAnchor.constraint(equalTo: leadingAnchor), page.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func reload() {
+        client.request("GET", "/earendel/cloud") { [weak self] code, value in
+            guard let self else { return }
+            if code == 200, let s = CloudState(value) {
+                self.accounts.render(s)
+            } else {
+                self.accounts.render(nil)
+                self.accounts.chatgptRow.say(code == 404 ? "Il motore dei modelli in uso non ha il cloud (serve il motore integrato di Earendel)." : "Account non disponibili (\(code)).", problem: true)
+            }
+        }
+    }
+}
