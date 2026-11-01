@@ -974,3 +974,81 @@ fn held_memory_pressure_brings_an_idle_heavy_down_to_one_slot() {
     assert_eq!(slots_reply(w.port)["models"]["qwen3.6:35b-coding"], 1, "one slot for the rest of the session");
     assert_eq!(slots_reply(w.port)["memory_limited"], json!(["qwen3.6:35b-coding"]));
 }
+
+/// final22 gym: during a developer job Light (11 GB) stayed loaded, serving nothing, while Heavy had
+/// one slot and four helpers waited in turn. When the job opens with Heavy at one slot, Light is
+/// unloaded and kept out, Heavy loads again with two, a chat message still loads Light on request,
+/// and once the job closes Light may come back.
+#[test]
+fn a_developer_job_keeps_light_out_so_heavy_gets_its_second_slot() {
+    // A 38 GB budget: Heavy gets one slot beside Light (38 - 11.09 < 28.96), two without it.
+    let set: Arc<Mutex<Vec<(String, u32)>>> = Arc::new(Mutex::new(vec![]));
+    let record = set.clone();
+    let w = world_with(vec![], move |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+            }
+        }
+        c.memory_budget_gb = Some(38.0);
+        c.available_memory = Some(Arc::new(|| Some(80.0)));
+        c.on_slots = Some(Arc::new(move |id: &str, n: u32| record.lock().unwrap().push((id.to_string(), n))));
+    });
+    let count = |w: &World, path: &str, model: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == path && b["model"] == model).count();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    assert_eq!(*set.lock().unwrap(), vec![("qwen3.6-35b-coding".to_string(), 1)], "one slot beside Light");
+    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    assert_eq!(opened["light_held"], json!(true), "{opened}");
+    assert_eq!(opened["jobs"], json!(1));
+    assert_eq!(opened["models"]["qwen3.6:35b-coding"], json!(2), "the reply counts the slots Heavy will load with: {opened}");
+    assert_eq!(opened["memory_limited"], json!([]));
+    assert_eq!(count(&w, "/models/unload", "qwen3.5-9b"), 1, "Light unloaded for the job");
+    assert_eq!(count(&w, "/models/unload", "qwen3.6-35b-coding"), 1, "the idle Heavy unloaded to load again");
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    assert_eq!(set.lock().unwrap().last(), Some(&("qwen3.6-35b-coding".to_string(), 2)), "two slots without Light");
+    let light_loads = count(&w, "/models/load", "qwen3.5-9b");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(count(&w, "/models/load", "qwen3.5-9b"), light_loads, "kept out: no rewarm while the job runs");
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
+    assert_eq!(status, 200, "a chat message during the job is answered by Light");
+    let closed: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/close", None).1).unwrap();
+    assert_eq!(closed["light_held"], json!(false), "{closed}");
+    assert_eq!(closed["jobs"], json!(0));
+}
+
+/// When the job closes and Light no longer fits beside Heavy at two slots, the idle Heavy is unloaded
+/// so both load again side by side, Light first, as before the job.
+#[test]
+fn closing_the_job_makes_room_for_light_again() {
+    let w = world_with(vec![], |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+            }
+        }
+        c.memory_budget_gb = Some(38.0);
+        c.available_memory = Some(Arc::new(|| Some(80.0)));
+        c.pressure = Some(Arc::new(|| Some(2)));
+        c.pressure_hold = Duration::from_secs(3600);
+    });
+    let heavy_unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
+    request(w.port, "POST", "/earendel/job/open", None);
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    assert_eq!(slots_reply(w.port)["models"]["qwen3.6:35b-coding"], 2);
+    let before = heavy_unloads(&w);
+    request(w.port, "POST", "/earendel/job/close", None);
+    assert_eq!(heavy_unloads(&w), before + 1, "Heavy makes room so Light fits again");
+}
+
+/// A job that opens with Heavy at its full slots and normal pressure leaves Light where it is.
+#[test]
+fn a_job_with_room_to_spare_leaves_light_loaded() {
+    let (w, _) = world_with_memory(80.0);
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    assert_eq!(opened["light_held"], json!(false));
+    assert_eq!(w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/models/unload").count(), 0);
+    request(w.port, "POST", "/earendel/job/close", None);
+}

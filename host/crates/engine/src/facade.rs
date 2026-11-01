@@ -145,6 +145,10 @@ struct Inner {
     pressure_since: Mutex<Option<Instant>>,
     /// Held pressure brought Heavy down: one slot for the rest of the session.
     pressure_capped: AtomicBool,
+    /// Developer jobs open now (`POST /earendel/job/open`), when each opened.
+    jobs: Mutex<Vec<Instant>>,
+    /// Light is kept out while the jobs run ([`job_open`]): not reloaded, not counted beside Heavy.
+    light_held: AtomicBool,
     meta: Mutex<HashMap<std::path::PathBuf, Option<Map<String, Value>>>>,
 }
 
@@ -176,6 +180,8 @@ impl Facade {
             unloaded_at: Mutex::new(HashMap::new()),
             pressure_since: Mutex::new(None),
             pressure_capped: AtomicBool::new(false),
+            jobs: Mutex::new(Vec::new()),
+            light_held: AtomicBool::new(false),
             meta: Mutex::new(HashMap::new()),
         });
         let stop = Arc::new(AtomicBool::new(false));
@@ -388,37 +394,15 @@ fn slots_of(inner: &Inner, e: &Entry) -> u32 {
 /// already loaded and the kept ones still to load (2026-10-31: a fixed reserve cannot know Docker's
 /// VM or the apps). A loaded Heavy keeps its slots until it loads again.
 fn choose_slots(inner: &Inner, id: &str) {
-    let Some(read) = &inner.cfg.available_memory else { return };
+    if inner.cfg.available_memory.is_none() {
+        return;
+    }
     let Some(e) = inner.cfg.catalog.entries.iter().find(|e| e.router_id() == id && e.role == Role::Heavy) else { return };
     let Ok(models) = router_models(inner) else { return };
     if models.iter().any(|(m, s)| m == id && in_memory(s)) {
         return;
     }
-    let Some(read_now) = read() else { return };
-    // The fixed budget is a ceiling too: what it leaves beside the models already loaded.
-    let loaded_now: f64 = models.iter().filter(|(m, s)| m != id && in_memory(s)).filter_map(|(m, _)| memory_of(inner, m)).sum();
-    let available = match inner.cfg.memory_budget_gb {
-        Some(budget) => read_now.min(budget - loaded_now + crate::catalog::AVAILABLE_MARGIN_GB),
-        None => read_now,
-    };
-    // Kept models not loaded yet, and Light whether or not a request kept it yet: it always stays
-    // beside Heavy (2026-11-01: Heavy loaded first took Light's room, then Light unloaded it).
-    let pending: f64 = {
-        let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
-        let loaded = |m: &str| models.iter().any(|(l, s)| l == m && in_memory(s));
-        inner
-            .cfg
-            .catalog
-            .entries
-            .iter()
-            .map(|e| e.router_id())
-            .filter(|m| m != id && !loaded(m))
-            .filter(|m| keep.get(m).is_some_and(|k| k.forever) || inner.cfg.catalog.entries.iter().any(|e| e.router_id() == *m && e.role == Role::Light))
-            .filter_map(|m| memory_of(inner, &m))
-            .sum()
-    };
-    let cap = if inner.pressure_capped.load(Ordering::SeqCst) { 1 } else { e.slots.max(1) };
-    let n = crate::catalog::heavy_slots_available(cap, available, pending);
+    let Some((n, read_now, available, pending)) = planned_slots(inner, e, &models) else { return };
     let before = slots_of(inner, e);
     // Every load says what it read, also when the slots stay (final20: no line to tell why two).
     eprintln!("[earendel-engine] {id}: {n} slots for this load ({read_now:.1} GB read, {available:.1} GB within the budget, {pending:.1} GB for kept models still to load)");
@@ -432,6 +416,40 @@ fn choose_slots(inner: &Inner, id: &str) {
     if let Some(c) = &inner.cfg.slots {
         c.set_slots(id, n as usize);
     }
+}
+
+/// The slots Heavy (`e`) would load with now, and what they come from: GB read, GB within the
+/// budget, GB for kept models still to load. None when the memory cannot be read.
+fn planned_slots(inner: &Inner, e: &Entry, models: &[(String, String)]) -> Option<(u32, f64, f64, f64)> {
+    let id = &e.router_id();
+    let read = inner.cfg.available_memory.as_ref()?;
+    let read_now = read()?;
+    // The fixed budget is a ceiling too: what it leaves beside the models already loaded.
+    let loaded_now: f64 = models.iter().filter(|(m, s)| m != id && in_memory(s)).filter_map(|(m, _)| memory_of(inner, m)).sum();
+    let available = match inner.cfg.memory_budget_gb {
+        Some(budget) => read_now.min(budget - loaded_now + crate::catalog::AVAILABLE_MARGIN_GB),
+        None => read_now,
+    };
+    // Kept models not loaded yet, and Light whether or not a request kept it yet: it always stays
+    // beside Heavy (2026-11-01: Heavy loaded first took Light's room, then Light unloaded it).
+    let held = inner.light_held.load(Ordering::SeqCst);
+    let pending: f64 = {
+        let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+        let loaded = |m: &str| models.iter().any(|(l, s)| l == m && in_memory(s));
+        inner
+            .cfg
+            .catalog
+            .entries
+            .iter()
+            .map(|e| e.router_id())
+            .filter(|m| m != id && !loaded(m))
+            .filter(|m| keep.get(m).is_some_and(|k| k.forever) || inner.cfg.catalog.entries.iter().any(|e| e.router_id() == *m && e.role == Role::Light))
+            .filter(|m| !(held && is_light(inner, m)))
+            .filter_map(|m| memory_of(inner, &m))
+            .sum()
+    };
+    let cap = if inner.pressure_capped.load(Ordering::SeqCst) { 1 } else { e.slots.max(1) };
+    Some((crate::catalog::heavy_slots_available(cap, available, pending), read_now, available, pending))
 }
 
 fn in_memory(status: &str) -> bool {
@@ -470,6 +488,9 @@ fn make_room(inner: &Inner, id: &str) {
     let Ok(models) = router_models(inner) else { return };
     if models.iter().any(|(m, s)| m == id && in_memory(s)) {
         return;
+    }
+    if inner.light_held.load(Ordering::SeqCst) && is_light(inner, id) {
+        eprintln!("[earendel-engine] {id} loaded on request during a job (a chat message)");
     }
     let recent = |m: &str| inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).get(m).is_some_and(|t| t.elapsed() < Duration::from_secs(30));
     let loaded: Vec<&String> = models.iter().filter(|(m, s)| m != id && in_memory(s) && !recent(m)).map(|(m, _)| m).collect();
@@ -536,6 +557,124 @@ fn relieve_pressure(inner: &Inner) {
     }
 }
 
+/// A developer job open longer than this no longer holds Light out (a host that never closed it).
+const JOB_HOLD_MAX: Duration = Duration::from_secs(3 * 3600);
+
+fn is_light(inner: &Inner, id: &str) -> bool {
+    inner.cfg.catalog.entries.iter().any(|e| e.router_id() == id && e.role == Role::Light)
+}
+
+/// Whether Light is still kept out for open jobs; holds older than [`JOB_HOLD_MAX`] are dropped.
+fn light_still_held(inner: &Inner) -> bool {
+    if !inner.light_held.load(Ordering::SeqCst) {
+        return false;
+    }
+    let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
+    jobs.retain(|opened| opened.elapsed() < JOB_HOLD_MAX);
+    if jobs.is_empty() {
+        inner.light_held.store(false, Ordering::SeqCst);
+        eprintln!("[earendel-engine] job hold expired: Light may load again");
+        return false;
+    }
+    true
+}
+
+/// A developer job opens (the host, before its first model call). Light only serves the chat, so
+/// when macOS's memory pressure is at "warn" or worse, or Heavy has fewer slots than the Mac's size
+/// allows (one, on final22), Light is unloaded and kept out until the last job closes, and an idle
+/// Heavy that would get more slots without Light beside it is unloaded to load again with them
+/// (final22: Light's 11 GB stayed loaded, unused, while four helpers waited for Heavy's one slot).
+/// A chat message during the job loads Light on request, as always.
+fn job_open(inner: &Inner) {
+    let open = {
+        let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        jobs.push(Instant::now());
+        jobs.len()
+    };
+    if inner.light_held.load(Ordering::SeqCst) {
+        eprintln!("[earendel-engine] job opened ({open} open): Light already kept out");
+        return;
+    }
+    let Some(heavy) = inner.cfg.catalog.entries.iter().find(|e| e.role == Role::Heavy) else { return };
+    let Some(light) = inner.cfg.catalog.entries.iter().find(|e| e.role == Role::Light) else { return };
+    let pressure = inner.cfg.pressure.as_ref().and_then(|read| read());
+    let slots = slots_of(inner, heavy);
+    let limited = pressure.is_some_and(|p| p >= 2) || slots <= 1 || slots < heavy.slots.max(1);
+    let level = pressure.map_or("?".to_string(), |p| p.to_string());
+    if !limited {
+        eprintln!("[earendel-engine] job opened ({open} open): Light stays (pressure {level}, {} has {slots} slots)", heavy.router_id());
+        return;
+    }
+    inner.light_held.store(true, Ordering::SeqCst);
+    let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(models) = router_models(inner) else { return };
+    let loaded = |id: &str| models.iter().any(|(m, s)| m == id && in_memory(s));
+    let idle = |id: &str| inner.keep.lock().unwrap_or_else(|e| e.into_inner()).get(id).is_none_or(|k| k.inflight == 0);
+    let light_id = light.router_id();
+    if loaded(&light_id) && idle(&light_id) {
+        eprintln!("[earendel-engine] job opened ({open} open): {light_id} unloaded for the job (pressure {level}, {} has {slots} slots)", heavy.router_id());
+        unload(inner, &light_id);
+        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(light_id.clone(), Instant::now());
+    } else {
+        eprintln!("[earendel-engine] job opened ({open} open): {light_id} kept out for the job, {} (pressure {level}, {} has {slots} slots)",
+            if loaded(&light_id) { "unloaded once idle" } else { "not loaded" }, heavy.router_id());
+    }
+    let heavy_id = heavy.router_id();
+    if loaded(&heavy_id) && idle(&heavy_id) && slots < heavy.slots.max(1) && !inner.pressure_capped.load(Ordering::SeqCst) {
+        eprintln!("[earendel-engine] {heavy_id} unloaded to load again with the room Light left ({slots} slots now)");
+        unload(inner, &heavy_id);
+        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(heavy_id, Instant::now());
+    }
+}
+
+/// A developer job closes. With the last one, Light may load again: [`rewarm`] brings it back when
+/// it fits, and an idle Heavy loaded with Light's room is unloaded so both load again side by side.
+fn job_close(inner: &Inner) {
+    let open = {
+        let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        jobs.pop();
+        jobs.len()
+    };
+    if open > 0 || !inner.light_held.swap(false, Ordering::SeqCst) {
+        eprintln!("[earendel-engine] job closed ({open} open)");
+        return;
+    }
+    let (Some(heavy), Some(light)) = (inner.cfg.catalog.entries.iter().find(|e| e.role == Role::Heavy), inner.cfg.catalog.entries.iter().find(|e| e.role == Role::Light)) else { return };
+    let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(models) = router_models(inner) else { return };
+    let loaded = |id: &str| models.iter().any(|(m, s)| m == id && in_memory(s));
+    let (light_id, heavy_id) = (light.router_id(), heavy.router_id());
+    let used: f64 = models.iter().filter(|(_, s)| in_memory(s)).filter_map(|(m, _)| memory_of(inner, m)).sum();
+    let need = crate::catalog::memory_gb(Role::Light, 1);
+    let heavy_idle = inner.keep.lock().unwrap_or_else(|e| e.into_inner()).get(&heavy_id).is_none_or(|k| k.inflight == 0);
+    if !loaded(&light_id) && loaded(&heavy_id) && heavy_idle && fits(inner, available_now(inner), need, used, 0.0) == Some(false) && slots_of(inner, heavy) > 1 {
+        eprintln!("[earendel-engine] job closed: {heavy_id} unloaded so {light_id} fits again; both load again");
+        unload(inner, &heavy_id);
+        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(heavy_id, Instant::now());
+    } else {
+        eprintln!("[earendel-engine] job closed: {light_id} may load again");
+    }
+}
+
+/// The jobs open, whether Light is kept out, and each model's slots as the job will find them: a
+/// Heavy not loaded now counts the slots it will load with.
+fn job_reply(inner: &Inner) -> Response {
+    let loaded = router_models(inner).unwrap_or_default();
+    let slots = |e: &Entry| -> u32 {
+        let id = e.router_id();
+        if e.role == Role::Heavy && !loaded.iter().any(|(m, s)| *m == id && in_memory(s)) {
+            if let Some((n, ..)) = planned_slots(inner, e, &loaded) {
+                return n;
+            }
+        }
+        slots_of(inner, e)
+    };
+    let models: serde_json::Map<String, Value> = inner.cfg.catalog.entries.iter().map(|e| (e.name.clone(), json!(slots(e)))).collect();
+    let limited: Vec<&str> = inner.cfg.catalog.entries.iter().filter(|e| slots(e) < e.slots.max(1)).map(|e| e.name.as_str()).collect();
+    let open = inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).len();
+    Response::json(200, &json!({"jobs": open, "light_held": inner.light_held.load(Ordering::SeqCst), "models": models, "memory_limited": limited}))
+}
+
 /// Kept models (`keep_alive` forever: Light and Heavy) that were unloaded to make room are loaded
 /// again, Light first, once no request is running and they fit the budget. A timer never loads
 /// while a request runs: the load would queue behind it.
@@ -555,7 +694,8 @@ fn rewarm(inner: &Inner) {
     }
     let Ok(models) = router_models(inner) else { return };
     let mut used: f64 = models.iter().filter(|(_, s)| in_memory(s)).filter_map(|(m, _)| memory_of(inner, m)).sum();
-    let mut order: Vec<&Entry> = inner.cfg.catalog.entries.iter().filter(|e| kept.contains(&e.router_id())).collect();
+    let held = light_still_held(inner);
+    let mut order: Vec<&Entry> = inner.cfg.catalog.entries.iter().filter(|e| kept.contains(&e.router_id()) && !(held && e.role == Role::Light)).collect();
     order.sort_by_key(|e| e.role != Role::Light);
     for e in order {
         let id = e.router_id();
@@ -1656,6 +1796,14 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             // Fewer slots than the Mac's size allows because its memory is taken: helpers wait in turn.
             let limited: Vec<&str> = inner.cfg.catalog.entries.iter().filter(|e| slots_of(inner, e) < e.slots.max(1)).map(|e| e.name.as_str()).collect();
             Response::json(200, &json!({"models": models, "memory_limited": limited}))
+        }
+        ("POST", "/earendel/job/open") => {
+            job_open(inner);
+            job_reply(inner)
+        }
+        ("POST", "/earendel/job/close") => {
+            job_close(inner);
+            job_reply(inner)
         }
         ("GET", "/earendel/cloud") => match &inner.cfg.cloud {
             Some(c) => Response::json(200, &c.status()),

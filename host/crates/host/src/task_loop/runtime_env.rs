@@ -661,6 +661,18 @@ impl NativeEnv {
     fn run_job(&self, job: &Arc<NativeJob>, scope: Option<f64>) -> R<Value> {
         job.job.open_journal(&job.workspace.rust);
         begin_board(job);
+        // The engine may unload Light while the job runs (it serves only the chat), so Heavy gets back
+        // the slots Light's memory held; its slots are read again after (final22).
+        let _engine_job = job.job.kind.tool_loop.then(|| {
+            let model = earendel_job::jobs_py::str_of(&job.job.st().model);
+            let reply = engine_job("open");
+            if reply.is_some() {
+                let mut st = job.job.st();
+                st.tl.parallel = slots_in(reply.as_deref(), &model);
+                st.tl.memory_limited = memory_limited_in(reply.as_deref(), &model);
+            }
+            EngineJob
+        });
         let job2 = job.clone();
         let env = self.clone();
         self.await_job(
@@ -1576,6 +1588,30 @@ fn engine_slots(model: &str) -> (usize, bool) {
     let request = crate::resident_model::io::HttpRequest::get(format!("{base}/earendel/slots"), 1.0);
     let reply = crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok();
     (slots_in(reply.as_deref(), model), memory_limited_in(reply.as_deref(), model))
+}
+
+/// `POST /earendel/job/{what}` on the model port ("open", "close"): the engine's reply, or None
+/// when it does not serve it (Ollama, an older engine). Never from the tests: the app's engine may be
+/// running on this Mac, and a test job must not unload its Light (the engine's own tests cover it).
+fn engine_job(what: &str) -> Option<Vec<u8>> {
+    if cfg!(test) {
+        return None;
+    }
+    let base = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+    let mut request = crate::resident_model::io::HttpRequest::get(format!("{base}/earendel/job/{what}"), 30.0);
+    request.method = Some("POST".into());
+    request.data = Some(b"{}".to_vec());
+    request.headers.push(("Content-Type".into(), "application/json".into()));
+    crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok()
+}
+
+/// Closes the engine's job however the run ends.
+struct EngineJob;
+
+impl Drop for EngineJob {
+    fn drop(&mut self) {
+        let _ = engine_job("close");
+    }
 }
 
 /// `model` is in the engine's `memory_limited` list.

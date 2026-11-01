@@ -1489,3 +1489,26 @@ out without tools; it now counts only the chat's web searches.
 - github-mcp-server 2.0.3 answers `initialize` and `tools/list` with a dummy token and the
   network denied, so its tool list can be measured offline.
 
+
+## 2026-11-01 — no_output came from the checker's guessed command, not from the program
+
+- Gym test on final22 (owui-native; project progetto-d52d554bb406, journal
+  `20261101T104315776Z-38c8c7d3.jsonl`, contract in `.earendel-jobs/d52d…-evidence.json`). The
+  checker refused a correct delivery twice as `no_output`. Arc had delivered `main.py` with the
+  subcommands `iscritti|presenze|corsi|incasso`, on top of modules without `if __name__ == "__main__"`.
+  The checker's contract is written from the request before any code. It had guessed `python3 iscritti.py`,
+  and two checks named another module as their first argument (`presenze.py presenze.json`).
+  Every run was `python3 iscritti.py …`, which imports a module, exits 0 and prints nothing.
+- How to tell: an exit code of 0 with empty stdout and stderr on every check and every perturbation
+  means the command never reached the program. It is not a program that ignores its input. Compare
+  the checker rows' `argv` (journal `command` records) with the CLI that Arc's finish summary states.
+- Cost: about 13 minutes of repair rounds per refusal. The job then hit its one-hour limit with a
+  program correct on all four modules. Without the refusals it would have delivered at minute 44.
+- Fix (3c3d83d9): the command keeps only the interpreter. Each check starts with its own script. A
+  Python script with no `__main__` runs as `main.py <name>` when main.py has `__main__` and names it.
+  Tests: `developer_checker::tests::a_module_without_an_entry_point_runs_through_the_main_that_dispatches_it`
+  (the real contract) and `each_check_runs_its_own_script_and_a_script_with_an_entry_point_stays`.
+- Same day, same run: the four parts ran in series because Heavy had one slot, while Light's 11 GB
+  stayed loaded and served nothing. From final23 the job gets back the time its parts waited
+  (d00e4ad4). The engine also keeps Light out while a job runs under memory pressure or with Heavy at
+  one slot ("job opened … unloaded for the job" in engine.log). Not yet measured live.
