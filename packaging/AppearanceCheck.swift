@@ -122,6 +122,16 @@ enum AppearanceCheck {
         expect(resolved(EarendelPalette.fill, .aqua) == AccentChoice.sage.light, "native fill follows the choice")
         expect(EarendelLook.font(14, .regular).pointSize == 18 && EarendelLook.rowPadding == 4 && EarendelLook.reducesMotion,
                "native type, density, motion")
+        // The sessions sidebar and the native pages follow a theme; Earendel's keeps the system's text.
+        var nordLook = AppearanceSettings()
+        nordLook.palette = .nord
+        nordLook.activate()
+        let nordDark = ThemeChoice.nord.colors(dark: true)
+        expect(resolved(SidebarPalette.text, .darkAqua) == nordDark.text && resolved(SidebarPalette.background, .darkAqua) == nordDark.side
+               && resolved(SidebarPalette.secondary, .darkAqua) == nordDark.muted && resolved(CapabilitiesPalette.page, .darkAqua) == nordDark.panel
+               && resolved(EarendelPalette.page, .darkAqua) == nordDark.page, "sidebar and pages in Nord")
+        AppearanceSettings().activate()
+        expect(resolved(SidebarPalette.text, .aqua) == resolved(NSColor.labelColor, .aqua), "Earendel's sidebar keeps the system's text")
         AppearanceSettings().activate()
         expect(resolved(EarendelPalette.accent, .aqua) == 0x1f5f7a && EarendelLook.font(14, .regular) == NSFont.systemFont(ofSize: 14) && EarendelLook.rowPadding == 8,
                "the first look again")

@@ -10,11 +10,28 @@ enum SidebarPalette {
     static let pressed = NSColor(name: nil) { $0.isDark ? NSColor(white: 1, alpha: 0.12) : NSColor(white: 0, alpha: 0.09) }
     static let field = NSColor(name: nil) { $0.isDark ? NSColor(white: 1, alpha: 0.06) : NSColor(white: 1, alpha: 0.55) }
     static let fieldEdge = NSColor(name: nil) { $0.isDark ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.10) }
-    /// Placeholder and icons: AA (≥ 4.5:1) on the sidebar in both appearances (SidebarCheck.swift).
-    static let quiet = EarendelPalette.dynamic(light: 0x5a5550, dark: 0xb8b2ac)
-    /// The selected conversation: a soft wash of the logo's Ice.
+    /// Placeholder and icons: AA (≥ 4.5:1) on the sidebar in both appearances (SidebarCheck.swift);
+    /// on a theme from Impostazioni › Aspetto, the theme's quiet text (AA on its side, AppearanceCheck).
+    static let quiet = NSColor(name: nil) { appearance in
+        EarendelLook.theme == .earendel ? EarendelPalette.rgb(appearance.isDark ? 0xb8b2ac : 0x5a5550)
+            : EarendelPalette.rgb(EarendelLook.colors(dark: appearance.isDark).muted)
+    }
+    /// A row's text and its secondary words: the system's on Earendel's theme (the look it had), the
+    /// theme's text and quiet text on another.
+    static let text = NSColor(name: nil) { appearance in
+        EarendelLook.theme == .earendel ? NSColor.labelColor.resolved(for: appearance)
+            : EarendelPalette.rgb(EarendelLook.colors(dark: appearance.isDark).text)
+    }
+    static let secondary = NSColor(name: nil) { appearance in
+        EarendelLook.theme == .earendel ? NSColor.tertiaryLabelColor.resolved(for: appearance)
+            : EarendelPalette.rgb(EarendelLook.colors(dark: appearance.isDark).muted)
+    }
+    /// The sidebar's own fill on a theme other than Earendel's (Earendel's is macOS's sidebar material).
+    static let background = NSColor(name: nil) { EarendelPalette.rgb(EarendelLook.colors(dark: $0.isDark).side) }
+    /// The selected conversation: a soft wash of the logo's Ice; of the theme's accent on another theme.
     static let selection = NSColor(name: nil) { appearance in
-        EarendelPalette.ice.withAlphaComponent(appearance.isDark ? 0.16 : 0.62)
+        EarendelLook.theme == .earendel ? EarendelPalette.ice.withAlphaComponent(appearance.isDark ? 0.16 : 0.62)
+            : EarendelPalette.rgb(EarendelLook.resolved(dark: appearance.isDark).accent).withAlphaComponent(appearance.isDark ? 0.22 : 0.16)
     }
     /// The rule after a section label.
     static let rule = NSColor(name: nil) { $0.isDark ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.09) }
@@ -124,7 +141,7 @@ final class SidebarActionRow: NSControl {
         icon.symbolConfiguration = .init(pointSize: 16, weight: .regular)
         icon.contentTintColor = prominent ? EarendelPalette.accent : SidebarPalette.quiet
         title.font = .systemFont(ofSize: 14, weight: prominent ? .medium : .regular)
-        title.textColor = .labelColor
+        title.textColor = SidebarPalette.text
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         keycaps.forEach(caps.addArrangedSubview)
@@ -415,5 +432,20 @@ final class ParticleRing: NSView {
             let d = particle.diameter
             NSBezierPath(ovalIn: NSRect(x: particle.center.x - d / 2, y: particle.center.y - d / 2, width: d, height: d)).fill()
         }
+    }
+}
+
+/// The sessions sidebar's fill on a theme other than Earendel's: SidebarPalette.background.
+final class SidebarFill: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = SidebarPalette.background.cgColor }
     }
 }

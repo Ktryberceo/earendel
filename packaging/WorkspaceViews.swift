@@ -66,7 +66,7 @@ final class WorkspaceClient {
 
 // MARK: - Shared drawing
 
-private func smallCaps(_ text: String, color: NSColor = .secondaryLabelColor) -> NSTextField {
+private func smallCaps(_ text: String, color: NSColor = SidebarPalette.quiet) -> NSTextField {
     let label = NSTextField(labelWithString: "")
     label.attributedStringValue = NSAttributedString(string: text, attributes: [
         .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
@@ -411,14 +411,14 @@ private final class SessionRowView: NSView {
         dot.pulsing = style.pulsing
         let title = NSTextField(labelWithString: oneLine(row.title))
         title.font = EarendelLook.font(14, row.state == "unread" ? .semibold : .regular)
-        title.textColor = .labelColor
+        title.textColor = SidebarPalette.text
         title.lineBreakMode = .byTruncatingTail
         title.maximumNumberOfLines = 1
         title.usesSingleLineMode = true
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let age = NSTextField(labelWithString: relativeAge(row.updatedAt, now: now))
         age.font = EarendelLook.font(12, .regular)
-        age.textColor = .tertiaryLabelColor
+        age.textColor = SidebarPalette.secondary
         age.setContentCompressionResistancePriority(.required, for: .horizontal)
         [dot, title, age].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         var constraints = [
@@ -433,7 +433,7 @@ private final class SessionRowView: NSView {
         if mode == .advanced, let project = row.project {
             let label = NSTextField(labelWithString: project)
             label.font = .systemFont(ofSize: 12)
-            label.textColor = .tertiaryLabelColor
+            label.textColor = SidebarPalette.secondary
             label.lineBreakMode = .byTruncatingTail
             label.translatesAutoresizingMaskIntoConstraints = false
             addSubview(label)
@@ -589,6 +589,8 @@ final class SessionsSidebarView: NSView {
     var avatars = AvatarPrefs() { didSet { showAvatars() } }
     private var avatarObserver: NSObjectProtocol?
     private var appearanceObserver: NSObjectProtocol?
+    /// The theme's sidebar colour (SidebarPalette.background), hidden on Earendel's theme.
+    let themeFill = SidebarFill()
     /// The services Arc reads from (ConnectorsPage.swift).
     let connectorsRow = SidebarActionRow(symbol: "link", title: "Connettori", keys: [])
     let search = SidebarSearchField(placeholder: "Cerca…")
@@ -601,6 +603,10 @@ final class SessionsSidebarView: NSView {
         background.blendingMode = .behindWindow
         background.translatesAutoresizingMaskIntoConstraints = false
         addSubview(background)
+        // A theme other than Earendel's paints the sidebar its own colour over the material.
+        themeFill.translatesAutoresizingMaskIntoConstraints = false
+        themeFill.isHidden = EarendelLook.theme == .earendel
+        addSubview(themeFill)
 
         newRow.target = self
         newRow.action = #selector(newChat(_:))
@@ -659,6 +665,10 @@ final class SessionsSidebarView: NSView {
             background.bottomAnchor.constraint(equalTo: bottomAnchor),
             background.leadingAnchor.constraint(equalTo: leadingAnchor),
             background.trailingAnchor.constraint(equalTo: trailingAnchor),
+            themeFill.topAnchor.constraint(equalTo: topAnchor),
+            themeFill.bottomAnchor.constraint(equalTo: bottomAnchor),
+            themeFill.leadingAnchor.constraint(equalTo: leadingAnchor),
+            themeFill.trailingAnchor.constraint(equalTo: trailingAnchor),
             actions.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 8),
             actions.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             actions.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
@@ -697,6 +707,8 @@ final class SessionsSidebarView: NSView {
         }
         // Impostazioni › Aspetto: the rows again, in the new type and density.
         appearanceObserver = NotificationCenter.default.addObserver(forName: EarendelLook.changed, object: nil, queue: .main) { [weak self] _ in
+            self?.themeFill.isHidden = EarendelLook.theme == .earendel
+            self?.themeFill.needsDisplay = true
             self?.rebuild()
         }
         describeFilter()
