@@ -1655,3 +1655,15 @@ rules applied, and removing the motion rule fixed it. Transitions are now `0s` (
   whether its 3.8 GB fit beside the loaded models without unloading any (budget and macOS's reading).
   If so it goes on the GPU, otherwise on the CPU with four threads. Not yet measured live: the
   indexing time on the GPU and how often it fits beside Heavy and Light.
+
+## 2026-11-01 — Approvazione dei comandi: sicuro per elenco, mai per esclusione
+
+Il classificatore dei comandi (`earendel-sandbox/src/command_risk.rs`) è passato da sei revisioni di
+sicurezza di fila, e ognuna ha trovato una forma pericolosa che l'elenco dei «rischiosi» non conosceva:
+sostituzioni tra virgolette, `>&file`, opzioni prima dello script, `/dev/stdin`, `sort -o`,
+`find -fprint`, `sed w`, `tar` in creazione. Inseguire i casi non finisce mai. Ora la regola è
+fail-closed: è sicuro solo un elenco esplicito di programmi e forme (lettura, `find` senza azioni,
+`python3 file.py`, `-m pytest/unittest`, `node file.js` relativi, `echo`/`printf` senza redirezione);
+ogni redirezione verso file, ogni opzione o programma fuori elenco è rischioso. Vale per ogni
+validatore di sicurezza: si elenca cosa è permesso, non cosa è vietato. Prova: i test
+`each_listed_program_has_a_safe_form_and_a_risky_variant` e `programs_off_the_list_are_asked`.
