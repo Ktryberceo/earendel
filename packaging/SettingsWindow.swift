@@ -35,7 +35,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     // Aspetto
     let appearancePreview = AppearancePreview()
-    let theme = ThemeGallery()
+    /// Light, dark or the Mac's, above the gallery (final26 #9).
+    let theme = SettingsControl.pills(["Sistema", "Chiaro", "Scuro"])
+    let gallery = ThemeGallery()
     let accent = SettingsControl.popup(AccentChoice.allCases.map(\.title), nil, nil)
     let interfaceFont = SettingsControl.popup(InterfaceFont.allCases.map(\.title), nil, nil)
     let interfaceScale = SettingsControl.popup(AppearanceSettings.interfaceScales.map { "\($0) %" }, nil, nil)
@@ -453,7 +455,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     private func appearancePage() -> NSView {
-        for control in [theme, accent, interfaceFont, interfaceScale, chatText, codeFont, codeSize] as [NSControl] { wire(control, #selector(appearanceChanged(_:))) }
+        for control in [theme, gallery, accent, interfaceFont, interfaceScale, chatText, codeFont, codeSize] as [NSControl] { wire(control, #selector(appearanceChanged(_:))) }
         for control in [lineSpacing, density, chatWidth, toolView, diffView] { wire(control, #selector(appearanceChanged(_:))) }
         // ⌘+, ⌘− and ⌘0 change the scale from the View menu: the page shows it.
         appearanceObserver = NotificationCenter.default.addObserver(forName: EarendelLook.changed, object: nil, queue: .main) { [weak self] _ in
@@ -462,11 +464,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         wire(reasoningOpen, #selector(reasoningChanged(_:)))
         wire(reduceMotion, #selector(appearanceChanged(_:)))
         reduceMotionRow = SettingsRow("reduceMotion", control: reduceMotion)
-        let themeRow = SettingsRow(title: settingsItem("theme").title, detail: settingsItem("theme").detail, control: nil)
-        themeRow.identifier = NSUserInterfaceItemIdentifier("theme")
-        themeRow.addSubview(theme)
+        let themeRow = SettingsRow(title: settingsItem("palette").title, detail: settingsItem("palette").detail, control: nil)
+        themeRow.identifier = NSUserInterfaceItemIdentifier("palette")
+        themeRow.addSubview(gallery)
         themeRow.centering.isActive = false
         themeRow.titleLabel.topAnchor.constraint(equalTo: themeRow.topAnchor, constant: SettingsStyle.rowInset.top).isActive = true
+        let theme = self.gallery
         NSLayoutConstraint.activate([
             theme.leadingAnchor.constraint(equalTo: themeRow.leadingAnchor, constant: SettingsStyle.rowInset.left),
             theme.trailingAnchor.constraint(equalTo: themeRow.trailingAnchor, constant: -SettingsStyle.rowInset.right),
@@ -485,7 +488,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         ])
         return SettingsPageView(title: "Aspetto", summary: SettingsSection.appearance.summary, groups: [
             SettingsGroup("Anteprima", footnote: "Cambia mentre scegli. La chat aperta si aggiorna subito.", [preview]),
-            SettingsGroup("Tema e colore", [themeRow, SettingsRow("accent", control: accent)]),
+            SettingsGroup("Tema e colore", [SettingsRow("theme", control: self.theme), SettingsRow("accent", control: accent), themeRow]),
             SettingsGroup("Testo", footnote: "Questa finestra resta nel carattere di sistema, perché resti sempre leggibile.", [
                 SettingsRow("interfaceFont", control: interfaceFont), SettingsRow("interfaceScale", control: interfaceScale),
                 SettingsRow("chatText", control: chatText),
@@ -503,7 +506,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// The choices on the Aspetto page, as the controls show them.
     var appearanceChoice: AppearanceSettings {
         var value = AppearanceSettings()
-        value.theme = [Appearance.system, .light, .dark][max(0, theme.indexOfSelectedItem)]
+        value.theme = [Appearance.system, .light, .dark][max(0, theme.selectedSegment)]
+        value.palette = gallery.selected
         value.accent = AccentChoice.allCases[max(0, accent.indexOfSelectedItem)]
         value.font = InterfaceFont.allCases[max(0, interfaceFont.indexOfSelectedItem)]
         value.interfaceScale = AppearanceSettings.interfaceScales[max(0, interfaceScale.indexOfSelectedItem)]
@@ -539,7 +543,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private func loadAppearance() {
         let saved = AppearanceSettings(defaults)
         layoutPicker.select(LayoutPreset.current(defaults))
-        theme.selectItem(at: [Appearance.system, .light, .dark].firstIndex(of: saved.theme) ?? 2)
+        theme.selectedSegment = [Appearance.system, .light, .dark].firstIndex(of: saved.theme) ?? 2
+        gallery.selectItem(at: ThemeChoice.allCases.firstIndex(of: saved.palette) ?? 0)
         accent.selectItem(at: AccentChoice.allCases.firstIndex(of: saved.accent) ?? 0)
         interfaceFont.selectItem(at: InterfaceFont.allCases.firstIndex(of: saved.font) ?? 0)
         interfaceScale.selectItem(at: AppearanceSettings.interfaceScales.firstIndex(of: saved.interfaceScale) ?? 1)
@@ -554,7 +559,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         toolView.selectedSegment = ToolView.allCases.firstIndex(of: saved.toolView) ?? 0
         diffView.selectedSegment = DiffView.allCases.firstIndex(of: saved.diffView) ?? 0
         appearancePreview.settings = saved
-        theme.accent = saved.accent
+        gallery.accent = saved.accent
+        accent.item(at: 0)?.title = saved.palette == .earendel ? AccentChoice.earendel.title : "Del tema"
         let system = systemReduceMotion()
         reduceMotionRow?.say(system ? "Riduci movimento è acceso sul Mac: le animazioni sono già ridotte." : "")
     }
@@ -567,7 +573,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let value = appearanceChoice
         value.save(defaults)
         appearancePreview.settings = value
-        theme.accent = value.accent
+        gallery.accent = value.accent
+        accent.item(at: 0)?.title = value.palette == .earendel ? AccentChoice.earendel.title : "Del tema"
         applyAppearance(value, syncReasoning)
     }
 

@@ -156,6 +156,7 @@ struct AppearanceSettings: Equatable {
     static let chatTextSizes = [85, 100, 115, 130, 150]
 
     static let accentKey = "EarendelAccent"
+    static let paletteKey = "EarendelTheme"
     static let fontKey = "EarendelInterfaceFont"
     static let interfaceScaleKey = "EarendelInterfaceScale"
     static let chatTextKey = "EarendelChatTextSize"
@@ -171,12 +172,14 @@ struct AppearanceSettings: Equatable {
 
     /// For SettingsArchive: every key of the section with its type.
     static let archiveKeys: [String: SettingsArchive.Kind] = [
-        accentKey: .string, fontKey: .string, interfaceScaleKey: .number, chatTextKey: .number, codeFontKey: .string, codeSizeKey: .number,
+        accentKey: .string, paletteKey: .string, fontKey: .string, interfaceScaleKey: .number, chatTextKey: .number, codeFontKey: .string, codeSizeKey: .number,
         lineSpacingKey: .string, densityKey: .string, chatWidthKey: .string, reasoningKey: .bool, reduceMotionKey: .bool,
         toolViewKey: .string, diffViewKey: .string,
     ]
 
     var theme: Appearance = .dark
+    /// The palette from the gallery; `theme` above is light, dark or the Mac's.
+    var palette: ThemeChoice = .earendel
     var accent: AccentChoice = .earendel
     var font: InterfaceFont = .system
     var interfaceScale = 100
@@ -199,6 +202,7 @@ struct AppearanceSettings: Equatable {
         }
         theme = pick(WorkspacePrefs.appearanceKey, .dark)
         accent = pick(Self.accentKey, .earendel)
+        palette = pick(Self.paletteKey, .earendel)
         font = pick(Self.fontKey, .system)
         let scale = defaults.integer(forKey: Self.interfaceScaleKey)
         interfaceScale = Self.interfaceScales.contains(scale) ? scale : 100
@@ -219,6 +223,7 @@ struct AppearanceSettings: Equatable {
     func save(_ defaults: UserDefaults) {
         defaults.set(theme.rawValue, forKey: WorkspacePrefs.appearanceKey)
         defaults.set(accent.rawValue, forKey: Self.accentKey)
+        defaults.set(palette.rawValue, forKey: Self.paletteKey)
         defaults.set(font.rawValue, forKey: Self.fontKey)
         defaults.set(interfaceScale, forKey: Self.interfaceScaleKey)
         defaults.set(chatText, forKey: Self.chatTextKey)
@@ -252,6 +257,7 @@ struct AppearanceSettings: Equatable {
     /// The native views' look (Palette.swift). The settings window itself keeps its fixed type.
     func activate() {
         EarendelLook.accent = accent
+        EarendelLook.theme = palette
         let (font, scale) = (self.font, CGFloat(interfaceScale) / 100)
         EarendelLook.font = { size, weight in font.font((size * scale).rounded(), weight) }
         EarendelLook.rowPadding = density == .compact ? 4 : 8
@@ -268,12 +274,13 @@ struct AppearanceSettings: Equatable {
     /// specific than the light one, so each theme gets its own value.
     func chatCSS(systemReduceMotion: Bool) -> String {
         func hex(_ value: Int) -> String { String(format: "#%06x", value) }
+        let (light, dark) = (EarendelLook.resolve(theme: palette, accent: accent, dark: false), EarendelLook.resolve(theme: palette, accent: accent, dark: true))
         var css = """
-        :root{--earendel-accent:\(hex(accent.light))!important;--earendel-fill:\(hex(accent.fillLight))!important;\
-        --earendel-on-fill:\(hex(AccentChoice.onFillLight))!important;--earendel-font:\(font.css);--earendel-mono:\(codeFont.css);\
+        :root{--earendel-accent:\(hex(light.accent))!important;--earendel-fill:\(hex(light.fill))!important;\
+        --earendel-on-fill:\(hex(light.onFill))!important;--earendel-font:\(font.css);--earendel-mono:\(codeFont.css);\
         --earendel-code-size:\(codeSize)px;--earendel-line:\(lineSpacing.value);--earendel-chat-width:\(chatWidth.css)}
-        html.dark:root{--earendel-accent:\(hex(accent.dark))!important;--earendel-fill:\(hex(accent.fillDark))!important;\
-        --earendel-on-fill:\(hex(AccentChoice.onFillDark))!important}
+        html.dark:root{--earendel-accent:\(hex(dark.accent))!important;--earendel-fill:\(hex(dark.fill))!important;\
+        --earendel-on-fill:\(hex(dark.onFill))!important}
         html,body,button,input,textarea,select{font-family:var(--earendel-font)!important}
         pre,code,kbd,samp,.font-mono,.cm-editor,.cm-scroller,.cm-content{font-family:var(--earendel-mono)!important}
         pre,pre code,.cm-editor,.cm-scroller,.cm-content{font-size:var(--earendel-code-size)!important}
@@ -281,6 +288,19 @@ struct AppearanceSettings: Equatable {
         .max-w-\\[58rem\\]{max-width:var(--earendel-chat-width)!important}
         #earendel-thinking,#earendel-stack{--accent:var(--earendel-accent)!important}
         """
+        // A theme other than Earendel's: Open WebUI's whole grey scale (its own variables) moves to the
+        // theme, from its page to its text, and chat.css's page colour follows.
+        if palette != .earendel {
+            func ramp(_ colors: ThemeColors, dark: Bool) -> String {
+                Self.ramp(colors, dark: dark).map { "--color-\($0.0):\(hex($0.1))!important" }.joined(separator: ";")
+                    + ";--earendel-page:\(hex(colors.page))!important"
+            }
+            css += """
+
+            :root{\(ramp(palette.colors(dark: false), dark: false))}
+            html.dark:root{\(ramp(palette.colors(dark: true), dark: true))}
+            """
+        }
         // The chat's text, only when it is not 100 %: messages (Open WebUI's prose and the person's
         // own text); the rest of the page follows the interface scale (pageZoom).
         if chatText != 100 {
@@ -308,6 +328,27 @@ struct AppearanceSettings: Equatable {
             """
         }
         return css
+    }
+
+    /// Open WebUI's grey scale for a theme. In light, white is the page and the steps go toward the
+    /// text; in dark, gray-900 (Open WebUI's dark page) is the page, the lighter steps go toward the
+    /// text and white is the text. The fractions follow the lightness of Open WebUI's own steps.
+    static func ramp(_ colors: ThemeColors, dark: Bool) -> [(String, Int)] {
+        func mix(_ a: Int, _ b: Int, _ t: Double) -> Int {
+            [16, 8, 0].reduce(0) { value, shift in
+                let (x, y) = (Double((a >> shift) & 0xff), Double((b >> shift) & 0xff))
+                return value | (Int((x + (y - x) * t).rounded()) << shift)
+            }
+        }
+        if dark {
+            let steps: [(String, Double)] = [("gray-50", 0.97), ("gray-100", 0.92), ("gray-200", 0.86), ("gray-300", 0.76), ("gray-400", 0.64),
+                                              ("gray-500", 0.5), ("gray-600", 0.36), ("gray-700", 0.24), ("gray-800", 0.13), ("gray-850", 0.07)]
+            return [("white", colors.text)] + steps.map { ($0.0, mix(colors.page, colors.text, $0.1)) }
+                + [("gray-900", colors.page), ("gray-950", mix(colors.page, 0x000000, 0.25))]
+        }
+        let steps: [(String, Double)] = [("gray-100", 0.06), ("gray-200", 0.09), ("gray-300", 0.16), ("gray-400", 0.27), ("gray-500", 0.38),
+                                          ("gray-600", 0.55), ("gray-700", 0.66), ("gray-800", 0.76), ("gray-850", 0.82), ("gray-900", 0.88), ("gray-950", 0.93)]
+        return [("white", colors.page), ("gray-50", colors.side)] + steps.map { ($0.0, mix(colors.page, colors.text, $0.1)) }
     }
 
     /// Run in the chat page: puts the style (replacing an earlier one), keeps Open WebUI's dark class
@@ -362,17 +403,6 @@ struct AppearanceSettings: Equatable {
 }
 
 // MARK: - Contrast
-
-/// WCAG 2 contrast ratio of two sRGB colours (0xRRGGBB).
-func contrastRatio(_ a: Int, _ b: Int) -> Double {
-    func luminance(_ value: Int) -> Double {
-        let channels = [16, 8, 0].map { Double((value >> $0) & 0xff) / 255 }
-            .map { $0 <= 0.03928 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
-        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
-    }
-    let (x, y) = (luminance(a), luminance(b))
-    return (max(x, y) + 0.05) / (min(x, y) + 0.05)
-}
 
 /// The surfaces an accent sits on: the chat's and the native views' (Palette.swift, SettingsKit).
 let lightSurfaces = [0xffffff, 0xf5f5f7, 0xececee, 0xf2f5f7]

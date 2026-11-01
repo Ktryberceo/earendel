@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Impostazioni v2
+- A fixed-size window with one page per subsection, Impostazioni's own controls (switch, pills, menu,
+  field, pill buttons) instead of macOS's, and rows whose control sits in a fixed column so the words
+  wrap in one place. Quick Entry is two rows. The search field has the focus when the window opens.
+- Tema: Sistema, Chiaro or Scuro above a gallery of 11 themes with a preview: Earendel, Notte, Carta,
+  Ardesia, and free palettes with a licence file (Catppuccin, Solarized, Everforest, Nord, Rosé Pine,
+  Tokyo Night, One), each light and dark, AA everywhere; the chat's whole grey scale and the native
+  pages follow the theme.
+- One «Ingrandisci» in the View menu; ⌘W closes the window in front, not a chat tab under
+  Impostazioni; Esporta and Importa are no longer side by side at 4 pt.
+
 ### La presentazione
 - A first meeting with Arc after the installation, as a conversation over the chat: name and how Arc
   calls you, accent (Aspetto's dots, applied at once), theme, Arc's language, what you do and want from
