@@ -553,6 +553,79 @@ async def _show(emitter, content):
         await result
 
 
+# Live test final26 (docs/measurements/2026-11-final26-web-timing.md): a web answer showed nothing
+# for 95-109 s. Each search and each page read gets a fixed line the moment the model asks for it
+# (the stream hook sees the call just before Open WebUI runs it). Never the query, the address or
+# the page: only counts.
+WEB_SEARCH, WEB_PAGE = "search_web", "fetch_url"
+WEB_STATE = "earendel_web_progress"
+
+
+def _turn_web_calls(body):
+    """(searches, pages) the model already asked for since the person's last message."""
+    messages = body.get("messages") if isinstance(body, dict) else None
+    if not isinstance(messages, list):
+        return 0, 0
+    start = 0
+    for i, message in enumerate(messages):
+        if isinstance(message, dict) and message.get("role") == "user":
+            start = i + 1
+    searches = pages = 0
+    for message in messages[start:]:
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            continue
+        for call in message.get("tool_calls") or []:
+            name = (call.get("function") or {}).get("name") if isinstance(call, dict) else None
+            searches += name == WEB_SEARCH
+            pages += name == WEB_PAGE
+    return searches, pages
+
+
+def web_line(searches, pages, name):
+    if name == WEB_PAGE:
+        return "Leggo 1 pagina…" if pages == 1 else f"Leggo {pages} pagine…"
+    return "Cerco in rete…" if searches == 1 else f"Cerco in rete: {searches} ricerche…"
+
+
+def web_done_line(pages):
+    if not pages:
+        return "Ho cercato in rete."
+    return "Ho letto 1 pagina." if pages == 1 else f"Ho letto {pages} pagine."
+
+
+async def show_web_progress(event, body, metadata, emitter):
+    """Status lines for the web calls in one streamed chunk; closes them when the answer starts."""
+    if emitter is None or not isinstance(event, dict):
+        return
+    state = metadata if isinstance(metadata, dict) else {}
+    searches, pages = _turn_web_calls(body)
+    lines = []
+    answering = False
+    for choice in event.get("choices") or []:
+        delta = choice.get("delta") if isinstance(choice, dict) else None
+        if not isinstance(delta, dict):
+            continue
+        for call in delta.get("tool_calls") or []:
+            # A streamed call names its function once, in its first piece.
+            name = (call.get("function") or {}).get("name") if isinstance(call, dict) else None
+            if name not in (WEB_SEARCH, WEB_PAGE):
+                continue
+            searches += name == WEB_SEARCH
+            pages += name == WEB_PAGE
+            lines.append((web_line(searches, pages, name), False))
+        if isinstance(delta.get("content"), str) and delta["content"].strip():
+            answering = True
+    if lines:
+        state[WEB_STATE] = "open"
+    elif answering and state.get(WEB_STATE) == "open":
+        state[WEB_STATE] = "closed"
+        lines.append((web_done_line(pages), True))
+    for description, done in lines:
+        result = emitter({"type": "status", "data": {"description": description, "done": done}})
+        if hasattr(result, "__await__"):
+            await result
+
+
 class Filter:
     async def request(self, body, __metadata__=None):
         """Narrow the resolved native schema after Open WebUI loads tools.
@@ -607,7 +680,8 @@ class Filter:
         }}]
         return body
 
-    async def stream(self, event, __body__=None, __metadata__=None):
+    async def stream(self, event, __body__=None, __metadata__=None, __event_emitter__=None):
+        await show_web_progress(event, __body__ or {}, __metadata__, __event_emitter__)
         # Tool arguments/results still flow. Only the module can conclude a file action.
         if developer_request(__body__ or {}) or requested_file(__body__ or {}):
             for choice in event.get('choices') or []:
