@@ -328,6 +328,19 @@ extension WorkspaceExtrasCheck {
         expect(activityState(folded, working: [], now: now) == .stopped && activityState(folded, working: ["j"], now: now) == .running,
                "no end: running only while the host says so or it moved lately")
         expect(activityState(job, working: [], now: now) == .running, "a running command makes the job run")
+        // Undone with Annulla questo lavoro: "Annullato", whatever its end said (final20).
+        var undone = folded
+        undone.outcome = "delivered"
+        undone.ended = true
+        undone.undone = true
+        expect(activityState(undone, working: [], now: now) == .undone && ActivityState.undone.title == "Annullato", "an undone job reads Annullato")
+        let journalDir = FileManager.default.temporaryDirectory.appendingPathComponent("earendel-undone-\(ProcessInfo.processInfo.processIdentifier)/progetto-aaaaaaaaaaaa/.earendel/journal")
+        try? FileManager.default.createDirectory(at: journalDir, withIntermediateDirectories: true)
+        let journalFile = journalDir.appendingPathComponent("job-1.jsonl")
+        try! Data("{\"v\":1,\"seq\":1,\"kind\":\"end\",\"outcome\":\"delivered\"}\n".utf8).write(to: journalFile)
+        expect(JournalReader.job(at: journalFile)?.undone == false, "not undone without the host's marker")
+        try! Data("{}".utf8).write(to: journalDir.appendingPathComponent("job-1.restored.json"))
+        expect(JournalReader.job(at: journalFile)?.undone == true, "the host's restored marker makes it undone")
         expect(job.started != nil && job.helpers == 0, "the job's start is read")
 
         // The page: grouped by project with its session, plain steps, raw command on request.
@@ -348,7 +361,7 @@ extension WorkspaceExtrasCheck {
         shown = texts(terminal)
         expect(!shown.contains { $0.hasPrefix("$ python3 main.py") }, "the raw command closes again")
         // Filters: by state and by project.
-        expect(terminal.statePopup.itemTitles == ["Tutti gli stati", "In corso", "Finiti", "Fermati", "Non riusciti"], "state filter: \(terminal.statePopup.itemTitles)")
+        expect(terminal.statePopup.itemTitles == ["Tutti gli stati", "In corso", "Finiti", "Fermati", "Non riusciti", "Annullati"], "state filter: \(terminal.statePopup.itemTitles)")
         expect(terminal.projectPopup.itemTitles == ["Tutti i progetti", "progetto-1"], "project filter")
         terminal.stateFilter = .done
         shown = texts(terminal)

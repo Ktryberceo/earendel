@@ -430,7 +430,7 @@ fn a_ban_on_code_and_a_latest_release_question_never_reach_run_command() {
 #[test]
 fn a_routine_naming_its_project_does_not_force_project_mode() {
     use crate::routines::service::is_routine_text;
-    let routine = "In una riga: quanti giorni mancano a Natale?\n\n(Routine «Natale» sul progetto progetto-10387a89a3cc)";
+    let routine = "In una riga: quanti giorni mancano a Natale? (Routine «Natale» sul progetto progetto-10387a89a3cc)";
     assert!(is_routine_text(routine));
     assert!(!names_existing_project(routine, &|_| true));
     // A person naming the project in a message still asks for that project.

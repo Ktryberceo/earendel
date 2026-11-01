@@ -245,6 +245,17 @@ enum RoutinesCheck {
         expect(previewed == .daily(minute: 450), "the preview follows the typed time: \(String(describing: previewed))")
         // The list is never an earlier, cached answer (final17: not updated after Metti in pausa).
         expect(!RoutinesClient().cachesAnswers, "the routines client keeps no cache")
+        // The request is sent as typed: no smart substitutions (final20: "--" became "—").
+        let field = RoutineEditorView(frame: .zero).request
+        expect(!field.isAutomaticQuoteSubstitutionEnabled && !field.isAutomaticDashSubstitutionEnabled
+               && !field.isAutomaticTextReplacementEnabled && !field.isAutomaticSpellingCorrectionEnabled, "no smart substitutions in the request")
+        // The cards follow a run until it ends (final20: "In coda" after the end).
+        expect(routinesNeedWatch(items, running: "routine-a", starting: nil), "a running routine is watched")
+        expect(routinesNeedWatch([], running: nil, starting: "routine-b"), "a starting one too")
+        var runningRow = rows[2]
+        runningRow["last_run"] = ["due": at(2026, 10, 30, 8, 0), "started": at(2026, 10, 30, 8, 0), "manual": false, "late": false, "outcome": "running"]
+        expect(routinesNeedWatch([RoutineItem(runningRow)!], running: nil, starting: nil), "a last run still running is watched")
+        expect(!routinesNeedWatch(items, running: nil, starting: nil), "nothing under way: no more looks")
         print("PASS")
     }
 }

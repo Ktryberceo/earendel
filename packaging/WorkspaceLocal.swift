@@ -101,6 +101,8 @@ struct TerminalJob: Equatable {
     var created = 0
     var modified = 0
     var deleted = 0
+    /// Undone with "Annulla questo lavoro": the host left `<job>.restored.json` beside its journal.
+    var undone = false
 }
 
 enum JournalReader {
@@ -117,7 +119,9 @@ enum JournalReader {
         let jobID = journal.deletingPathExtension().lastPathComponent
         let folder = journal.deletingLastPathComponent()
         let project = folder.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent
-        return parse(text, jobID: jobID, project: project, streams: folder.appendingPathComponent(jobID).appendingPathComponent("streams"))
+        var job = parse(text, jobID: jobID, project: project, streams: folder.appendingPathComponent(jobID).appendingPathComponent("streams"))
+        job.undone = FileManager.default.fileExists(atPath: folder.appendingPathComponent("\(jobID).restored.json").path)
+        return job
     }
 
     static func parse(_ text: String, jobID: String, project: String, streams: URL?) -> TerminalJob {
@@ -217,7 +221,7 @@ enum JournalReader {
 
 /// Where a job stands, as the Attività page shows it.
 enum ActivityState: String, CaseIterable {
-    case running, done, stopped, failed
+    case running, done, stopped, failed, undone
 
     var title: String {
         switch self {
@@ -225,6 +229,7 @@ enum ActivityState: String, CaseIterable {
         case .done: return "Finito"
         case .stopped: return "Fermato"
         case .failed: return "Non riuscito"
+        case .undone: return "Annullato"
         }
     }
 
@@ -235,6 +240,7 @@ enum ActivityState: String, CaseIterable {
         case .done: return "Finiti"
         case .stopped: return "Fermati"
         case .failed: return "Non riusciti"
+        case .undone: return "Annullati"
         }
     }
 
@@ -244,6 +250,7 @@ enum ActivityState: String, CaseIterable {
         case .done: return "checkmark.circle.fill"
         case .stopped: return "stop.circle"
         case .failed: return "xmark.octagon.fill"
+        case .undone: return "arrow.uturn.backward.circle"
         }
     }
 }
@@ -251,6 +258,8 @@ enum ActivityState: String, CaseIterable {
 /// A job's state: its `end` outcome; without one, running while a command runs, the host lists it
 /// as working, or its journal moved in the last two minutes; otherwise it stopped.
 func activityState(_ job: TerminalJob, working: Set<String>, now: Date) -> ActivityState {
+    // Undone wins over how it ended (live test final20: an undone job still read "Finito").
+    if job.undone { return .undone }
     if let outcome = job.outcome ?? (job.ended ? "" : nil) {
         if outcome == "delivered" || outcome == "done" || outcome == "ok" { return .done }
         if outcome.contains("cancel") || outcome.contains("stop") || outcome == "interrupted" { return .stopped }
