@@ -15,6 +15,15 @@
 - The answers go to the settings and to the personal memory as confirmed entries; Impostazioni ›
   Generale › Rifai la presentazione edits the same entries. The projects folder is where Progetti
   locali opens its import picker. Docs: docs/onboarding.md.
+### Impostazioni complete
+- New sections: Notifiche (five kinds, each with its switch, and Prova notifica), Scorciatoie (every
+  menu key remappable, with search, conflicts and Ripristina tutte), Chat (Arc's tone, time zone),
+  Sessioni (auto-archive of idle chats, archived list with Ripristina, folder for new projects),
+  Spazio di lavoro (work folder, git repositories to import, terminal variables), Sicurezza (approval
+  wait for connector writes, Oscura i segreti before cloud models), Voce (dictation on/off, key,
+  language, maximum length, read aloud, Kokoro voice); Modelli › Riserva e aiutanti; Avanzate ›
+  Limiti di Arc (steps, retries, file read, command output).
+- The host reads `arc-settings.json` per job and request; without it nothing changes.
 
 ### Each changed file as a card in the chat
 - Under Arc's answer (and while it works) every file it changed has a card: the file's name, +N −M in

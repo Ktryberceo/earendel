@@ -58,6 +58,20 @@ pub const CALL_TIMEOUT: Duration = Duration::from_secs(45);
 pub const JOB_RESULT_CHARS: usize = 20_000;
 /// A confirmation waits this long for the person.
 const PENDING_TTL: Duration = Duration::from_secs(30 * 60);
+
+/// How long a write waits for the person's answer: [`PENDING_TTL`], or less when the person chose
+/// (Impostazioni › Sicurezza › Attesa dell'approvazione, 2 to 30 minutes). Never longer: an
+/// unanswered request is a no. The tests keep the constant, whatever this Mac chose.
+fn pending_ttl() -> Duration {
+    if cfg!(test) {
+        return PENDING_TTL;
+    }
+    pending_ttl_for(&crate::arc_settings::ArcSettings::current())
+}
+
+fn pending_ttl_for(settings: &crate::arc_settings::ArcSettings) -> Duration {
+    PENDING_TTL.min(Duration::from_secs(settings.approval_minutes * 60))
+}
 /// An authorization started on the page must come back within this.
 const FLOW_TTL: Duration = Duration::from_secs(15 * 60);
 
@@ -380,7 +394,7 @@ impl Service {
         let rows: Vec<Value> = self.catalog.iter().map(|c| self.row(c)).collect();
         let now = Instant::now();
         let mut state = self.lock();
-        state.pending.retain(|p| now.duration_since(p.at) < PENDING_TTL);
+        state.pending.retain(|p| now.duration_since(p.at) < pending_ttl());
         let pending: Vec<Value> = state
             .pending
             .iter()
@@ -503,7 +517,7 @@ impl Service {
     pub fn answer_pending(&self, pending: &str, allow: bool) -> Result<Value, Refusal> {
         let mut state = self.lock();
         let now = Instant::now();
-        state.pending.retain(|p| now.duration_since(p.at) < PENDING_TTL);
+        state.pending.retain(|p| now.duration_since(p.at) < pending_ttl());
         let index = state.pending.iter().position(|p| p.id == pending).ok_or_else(|| Refusal::new("not_found", "La richiesta non c'è più."))?;
         let found = state.pending.remove(index);
         if allow {
@@ -755,7 +769,7 @@ impl Service {
         let hash = arguments_hash(arguments);
         let mut state = self.lock();
         let now = Instant::now();
-        state.pending.retain(|p| now.duration_since(p.at) < PENDING_TTL);
+        state.pending.retain(|p| now.duration_since(p.at) < pending_ttl());
         if let Some(existing) = state.pending.iter().find(|p| p.connector == connector && p.tool == tool && p.arguments_hash == hash) {
             return existing.id.clone();
         }

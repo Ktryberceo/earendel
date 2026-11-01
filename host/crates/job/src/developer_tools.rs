@@ -110,6 +110,8 @@ pub fn prefill_allowance_s(context_bytes: usize) -> i64 {
 pub const ELIDE_TARGET: f64 = 0.6;
 pub const KEEP_RECENT_EXCHANGES: usize = 6;
 pub const READ_LIMIT_BYTES: usize = 32 * 1024;
+/// A generation the engine cut is retried this many times, after the engine answers again.
+pub const GENERATION_RETRIES: usize = 1;
 pub const OUTPUT_EXCERPT_BYTES: usize = 3072;
 pub const NO_TOOL_STREAK_LIMIT: i64 = 3;
 pub const TOOL_PROFILES: [&str; 6] = ["node_check", "node_test", "python_check", "python_test", "rust_build", "rust_test"];
@@ -253,6 +255,77 @@ pub fn today_line() -> String {
     today_text(tm.tm_year as i64 + 1900, tm.tm_mon as u32 + 1, tm.tm_mday as u32, tm.tm_wday as u32, tm.tm_hour as u32, tm.tm_min as u32, &zone)
 }
 
+/// [`today_text`] for this moment in `zone` (Impostazioni › Chat › Fuso orario); "" or a zone this
+/// Mac does not know is the Mac's own, as [`today_line`].
+pub fn today_line_in(zone: &str) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    match zone_offset(zone, now) {
+        Some(offset) => {
+            let (year, month, day, weekday, hour, minute) = civil(now + offset);
+            today_text(year, month, day, weekday, hour, minute, zone)
+        }
+        None => today_line(),
+    }
+}
+
+/// Seconds east of UTC in `zone` at `at` (Unix seconds), from the zone's TZif file in
+/// /usr/share/zoneinfo (the 64-bit block of version 2 and later). None for "", a name that is not a
+/// zone name, or a file that does not read as TZif.
+pub fn zone_offset(zone: &str, at: i64) -> Option<i64> {
+    let valid = !zone.is_empty() && zone.len() <= 64 && !zone.contains("..") && !zone.starts_with('/')
+        && zone.chars().all(|c| c.is_ascii_alphanumeric() || "/_+-".contains(c));
+    if !valid {
+        return None;
+    }
+    let data = std::fs::read(std::path::Path::new("/usr/share/zoneinfo").join(zone)).ok()?;
+    let be32 = |b: &[u8], i: usize| -> Option<i64> { Some(i32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?) as i64) };
+    let counts = |b: &[u8], at: usize| -> Option<[usize; 6]> {
+        if b.get(at..at + 4)? != b"TZif" {
+            return None;
+        }
+        let mut c = [0usize; 6];
+        for (k, n) in c.iter_mut().enumerate() {
+            *n = usize::try_from(be32(b, at + 20 + 4 * k)?).ok()?;
+        }
+        Some(c)
+    };
+    let [isut, isstd, leap, times, types, chars] = counts(&data, 0)?;
+    let version = *data.get(4)?;
+    let (start, wide, [_, _, _, times, types, _]) = if version >= b'2' {
+        let second = 44 + times * 5 + types * 6 + chars + leap * 8 + isstd + isut;
+        (second + 44, 8, counts(&data, second)?)
+    } else {
+        (44, 4, [isut, isstd, leap, times, types, chars])
+    };
+    let time = |k: usize| -> Option<i64> {
+        let i = start + k * wide;
+        if wide == 8 { Some(i64::from_be_bytes(data.get(i..i + 8)?.try_into().ok()?)) } else { be32(&data, i) }
+    };
+    let index_at = start + times * wide;
+    let kind = (0..times).rev().find(|&k| time(k).is_some_and(|t| t <= at)).map(|k| data.get(index_at + k).copied()).unwrap_or(Some(0))? as usize;
+    if kind >= types {
+        return None;
+    }
+    be32(&data, index_at + times + kind * 6)
+}
+
+/// Year, month, day, weekday (Sunday = 0), hour and minute of local seconds `t` (days from civil,
+/// H. Hinnant's algorithm).
+fn civil(t: i64) -> (i64, u32, u32, u32, u32, u32) {
+    let days = t.div_euclid(86_400);
+    let secs = t.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    (year, month, day, (days + 4).rem_euclid(7) as u32, (secs / 3600) as u32, ((secs % 3600) / 60) as u32)
+}
+
 /// The tools a job offers: every one, `delegate` only when it is on.
 pub fn tool_names(delegate: bool) -> Value {
     Value::Array(TOOL_ARGUMENTS.iter().filter(|(n, _, _)| *n != "delegate" || delegate).map(|(n, _, _)| s(n)).collect())
@@ -283,6 +356,8 @@ pub struct ToolsConfig {
     pub change_words: usize,
     /// `developer_jobs.MAX_PLAN_BYTES` as developer_tools imported it.
     pub max_plan_bytes: usize,
+    /// Retries of a generation the engine cut (Impostazioni › Avanzate › Limiti di Arc; 1 before).
+    pub generation_retries: usize,
 }
 
 impl Default for ToolsConfig {
@@ -308,6 +383,7 @@ impl Default for ToolsConfig {
             change_lines: CHANGE_LINES,
             change_words: CHANGE_WORDS,
             max_plan_bytes: crate::developer_jobs::MAX_PLAN_BYTES,
+            generation_retries: GENERATION_RETRIES,
         }
     }
 }

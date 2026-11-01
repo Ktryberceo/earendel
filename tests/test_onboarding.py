@@ -18,7 +18,7 @@ PACKAGING = ROOT / 'packaging'
 SOURCES = ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift',
            'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'AgentsPanel.swift', 'Avatars.swift',
            'WorkspaceLocal.swift', 'MemoryPage.swift', 'ConnectorsPage.swift', 'SettingsSections.swift', 'AppearanceSettings.swift',
-           'SettingsKit.swift', 'QuickEntry.swift', 'LayoutPresets.swift', 'Onboarding.swift', 'OnboardingApps.swift',
+           'SettingsKit.swift', 'QuickEntry.swift', 'LayoutPresets.swift', 'AppShortcuts.swift', 'ArcSettings.swift', 'ArcActivity.swift', 'SettingsArcPages.swift', 'Onboarding.swift', 'OnboardingApps.swift',
            'OnboardingView.swift', 'OnboardingAppearance.swift', 'OnboardingCheck.swift')
 
 
@@ -82,7 +82,9 @@ class Wiring(unittest.TestCase):
 
     def test_the_projects_folder_opens_the_import_picker(self):
         developer = (PACKAGING / 'DeveloperWindow.swift').read_text()
-        self.assertIn('UserDefaults.standard.string(forKey: "EarendelProjectsFolder")', developer)
+        # Impostazioni › Sessioni (ai/settings-complete) names the same key the presentation writes.
+        self.assertIn('UserDefaults.standard.string(forKey: SessionSettings.projectsFolderKey)', developer)
+        self.assertIn('static let projectsFolderKey = "EarendelProjectsFolder"', (PACKAGING / 'ArcSettings.swift').read_text())
         self.assertIn('static let projectsFolderKey = "EarendelProjectsFolder"', self.model)
 
     def test_layout_uses_the_windows_own_state(self):

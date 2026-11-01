@@ -22,12 +22,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     let chooseImage = SettingsControl.button("Scegli…")
     let removeImage = SettingsControl.button("Rimuovi", role: .danger)
     let language = SettingsControl.popup(["Italiano", "English"], nil, nil)
-    let notify = SettingsControl.toggle(nil, nil)
+    /// Impostazioni › Notifiche holds it now (SettingsArcPages.swift).
+    var notify: NSSwitch { arc.notify }
     let awake = SettingsControl.toggle(nil, nil)
     let redoOnboarding = SettingsControl.button("Rifai…")
     /// Aspetto › Finestra: the same three layouts as la presentazione (LayoutPresets.swift).
     let layoutPicker = LayoutPresetPicker(selected: nil, compact: true)
     private(set) var imageRow: SettingsRow!
+
+    /// Notifiche, Scorciatoie, Chat, Sessioni, Spazio di lavoro, Sicurezza, Voce, Riserva, Limiti.
+    let arc: ArcSettingsPages
 
     // Aspetto
     let appearancePreview = AppearancePreview()
@@ -147,6 +151,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         self.prefs = prefs
         self.defaults = defaults
         cloud = CloudSettingsView(client: client)
+        arc = ArcSettingsPages(defaults: defaults)
         let window = WindowChrome.window(NSRect(x: 0, y: 0, width: 900, height: 640),
                                          style: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView])
         window.title = "Impostazioni"
@@ -156,6 +161,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         window.setFrameAutosaveName("EarendelSettings")
         super.init(window: window)
         window.delegate = self
+        arc.window = window
+        arc.onNoticesChanged = { [weak self] in self?.onWorkSettingsChanged?() }
         build()
         load()
         select(SettingsSection.last(defaults))
@@ -196,6 +203,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         case (.connections, 0): connectors.show(over: connectorsSlot)
         case (.connections, 1): connectedApps.reload(token: token())
         case (.memory, 0): memory.show(over: memorySlot)
+        case (.models, 2): arc.loadFallback()
+        case (.sessions, _): arc.refreshArchived()
         default: break
         }
         rebuildNav()
@@ -307,7 +316,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         }
         add(.general, [generalPage()])
         add(.appearance, [appearancePage()])
-        add(.models, [modelsPage(), embedded(cloud)])
+        add(.notifications, [arc.notificationsPage()])
+        add(.shortcuts, [arc.shortcutsPage()])
+        add(.chat, [arc.chatPage()])
+        add(.sessions, [arc.sessionsPage()])
+        add(.workspace, [arc.workspacePage()])
+        add(.security, [arc.securityPage()])
+        add(.voice, [arc.voicePage()])
+        add(.models, [modelsPage(), embedded(cloud), arc.reservePage()])
         add(.projects, [projectsPage()])
         add(.connections, [embedded(connectorsSlot), embedded(connectedApps, inset: true)])
         add(.memory, [embedded(memorySlot), backupPage()])
@@ -374,7 +390,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     private func generalPage() -> NSView {
         wire(language, #selector(languageChanged(_:)))
-        wire(notify, #selector(workSettingChanged(_:)))
         wire(awake, #selector(workSettingChanged(_:)))
         wire(personKind, #selector(personKindChanged(_:)))
         wire(arcKind, #selector(arcKindChanged(_:)))
@@ -389,7 +404,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         imageRow = SettingsRow("image", control: images)
         return SettingsPageView(title: "Generale", summary: SettingsSection.general.summary, groups: [
             SettingsGroup("Lingua", [SettingsRow("language", control: language)]),
-            SettingsGroup("Lavoro di Arc", [SettingsRow("notify", control: notify), SettingsRow("awake", control: awake)]),
+            SettingsGroup("Lavoro di Arc", [SettingsRow("awake", control: awake)]),
             SettingsGroup("Il tuo avatar", footnote: "Compare accanto ai tuoi messaggi e in fondo alla barra laterale.", [
                 SettingsRow(title: "Anteprima", detail: "Così compari in chat.", control: personPreview),
                 SettingsRow("personKind", control: personKind), SettingsRow("name", control: nameField),
@@ -570,6 +585,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             SettingsGroup("Motore dei progetti",
                           footnote: "Di solito Arc lavora con gli strumenti: legge, scrive, esegue i controlli, e una revisione controlla ogni requisito. Il motore precedente resta finché il banco di prova non mostra che non serve più; migrazioni e verifiche senza modifiche lo usano sempre.",
                           [onePlanRow]),
+            arc.limitsGroup(),
         ])
     }
 
@@ -686,6 +702,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         onePlan.state = engine.onePlanPerRound ? .on : .off
         onePlanRow?.say("")
         backupRow?.say(latestBackup().map { "Ultima copia: \($0)" } ?? "Nessuna copia ancora.")
+        arc.load()
         loadAppearance()
     }
 
@@ -709,6 +726,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         var rowViews: [NSView] = models.map { model in
             let state = SettingsText.label(model.status, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet)
             state.alignment = .right
+            if model.canDownload {
+                let button = SettingsControl.button("Scarica e configura", role: .primary, self, #selector(downloadModelPressed(_:)))
+                button.identifier = NSUserInterfaceItemIdentifier("download-" + model.role)
+                let control = NSStackView(views: [state, button])
+                control.orientation = .vertical
+                control.alignment = .trailing
+                control.spacing = 6
+                return SettingsRow(title: model.title, detail: model.purpose, control: control)
+            }
             guard model.role == "heavy" else { return SettingsRow(title: model.title, detail: model.purpose, control: state) }
             let control = NSStackView(views: [state, downloadHeavy])
             control.orientation = .vertical
@@ -773,6 +799,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     @objc func downloadHeavyPressed(_ sender: Any?) { onDownloadHeavy?() }
+
+    /// «Scarica e configura» on Light or Medium: the engine resumes its download, which configures
+    /// the model when it ends; the row shows the new state.
+    @objc func downloadModelPressed(_ sender: Any?) {
+        arc.request("POST", "/earendel/downloads/resume", [:]) { [weak self] _, _ in self?.refreshModels() }
+    }
     @objc func openProjectsPressed(_ sender: Any?) { onOpenProjects?() }
     @objc func backupPressed(_ sender: Any?) { onBackup?() }
     @objc func verifyPressed(_ sender: Any?) { if let window { onVerify?(window) } }
@@ -788,7 +820,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         pickExport { [weak self] url in
             guard let self, let url else { return }
             do {
-                try SettingsArchive.export(self.defaults, engine: self.engine).write(to: url, options: .atomic)
+                try SettingsArchive.export(self.defaults, engine: self.engine, host: self.arc.hostURL).write(to: url, options: .atomic)
                 self.say("Impostazioni esportate in \(url.lastPathComponent).")
             } catch {
                 self.say("Esportazione non riuscita: controlla la cartella scelta.", problem: true)
@@ -805,7 +837,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count < 1_048_576 else {
                     return self.say("Il file non si apre.", problem: true)
                 }
-                switch SettingsArchive.apply(data, to: self.defaults, engine: self.engine) {
+                switch SettingsArchive.apply(data, to: self.defaults, engine: self.engine, host: self.arc.hostURL) {
                 case .applied(let count):
                     self.say(count == 1 ? "1 impostazione importata." : "\(count) impostazioni importate. Pannelli e filtri valgono dalla prossima apertura.")
                     self.changedEverywhere()
@@ -818,10 +850,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     @objc func resetPressed(_ sender: Any?) {
         SettingsConfirm.ask(window, title: "Ripristinare i predefiniti?",
-                            text: "Lingua, avvisi, avatar, aspetto, vista, pannelli, filtri e motore dei progetti tornano alle scelte iniziali. Chat, progetti, memoria e chiavi restano.",
+                            text: "Lingua, avvisi, avatar, aspetto, vista, pannelli, filtri, scorciatoie, voce, scelte di Arc e motore dei progetti tornano alle scelte iniziali. Chat, progetti, memoria e chiavi restano.",
                             action: "Ripristina") { [weak self] in
             guard let self else { return }
-            SettingsArchive.reset(self.defaults, engine: self.engine)
+            SettingsArchive.reset(self.defaults, engine: self.engine, host: self.arc.hostURL)
             self.say("Impostazioni riportate ai predefiniti.")
             self.changedEverywhere()
         }
@@ -890,4 +922,24 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
 private final class SettingsNavDocument: NSView {
     override var isFlipped: Bool { true }
+}
+
+/// The hooks of the added pages, set by the work window like the others.
+extension SettingsWindowController {
+    var onTestNotification: ((@escaping (Bool) -> Void) -> Void)? {
+        get { arc.onTestNotification }
+        set { arc.onTestNotification = newValue }
+    }
+    var onShortcutsChanged: (() -> Void)? {
+        get { arc.onShortcutsChanged }
+        set { arc.onShortcutsChanged = newValue }
+    }
+    var onVoiceChanged: (() -> Void)? {
+        get { arc.onVoiceChanged }
+        set { arc.onVoiceChanged = newValue }
+    }
+    var onImportRepository: ((URL) -> Void)? {
+        get { arc.onImportRepository }
+        set { arc.onImportRepository = newValue }
+    }
 }

@@ -842,3 +842,15 @@ fn the_chat_learns_which_connectors_are_not_usable_yet_and_how_to_turn_them_on()
     let done: Value = serde_json::from_str(&file_text(&chat_state_path(&scratch.0))).unwrap();
     assert_eq!(done["connectors"], json!([]), "connected: nothing to say");
 }
+
+/// Impostazioni › Sicurezza › Attesa dell'approvazione: shorter than the 30 minutes on request,
+/// never longer; no choice is today's 30 minutes.
+#[test]
+fn a_write_waits_for_the_chosen_minutes_never_more_than_thirty() {
+    use crate::arc_settings::ArcSettings;
+    let minutes = |v: serde_json::Value| super::pending_ttl_for(&ArcSettings::from_value(&v)).as_secs() / 60;
+    assert_eq!(minutes(serde_json::json!({})), 30);
+    assert_eq!(minutes(serde_json::json!({"approval_minutes": 5})), 5);
+    assert_eq!(minutes(serde_json::json!({"approval_minutes": 600})), 30);
+    assert_eq!(minutes(serde_json::json!({"approval_minutes": 0})), 2);
+}

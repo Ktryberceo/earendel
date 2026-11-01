@@ -376,8 +376,14 @@ enum QuickEntrySend {
 /// active); Esc closes it.
 final class QuickEntryWindow: NSPanel {
     var onCancel: (() -> Void)?
+    /// Impostazioni › Scorciatoie › Detta in Quick Entry (AppShortcuts "dictation").
+    var onDictationKey: (() -> Void)?
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { onCancel?() }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if let onDictationKey, AppShortcuts.isDictation(event) { onDictationKey(); return true }
+        return super.performKeyEquivalent(with: event)
+    }
 }
 
 final class QuickEntryPanel: NSObject, NSTextFieldDelegate {

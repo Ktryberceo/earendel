@@ -835,11 +835,16 @@ impl Job {
 
     pub async fn generation(&self, h: &Host<'_>, generator: &dyn Generator, messages: Value) -> JR<Value> {
         // A stream cut by an engine restart (0.2.10 native chat: Ollama updated itself during the
-        // review of a correct program) is retried once, after the engine answers again.
+        // review of a correct program) is retried, after the engine answers again: once by default,
+        // `generation_retries` times when the person chose (Limiti di Arc).
+        let retries = self.st().tl.cfg.generation_retries;
+        let mut attempt = 0;
+        loop {
         match self.generation_once(h, generator, messages.clone()).await {
             Ok(value) => return Ok(value),
             // TimeoutError is an OSError subclass, with its own handling (act-now turn, deadline).
             Err(error) if error.is("TimeoutError") => return Err(error),
+            Err(error) if attempt >= retries => return Err(error),
             Err(error) if error.is("ValueError") || error.is("OSError") => {
                 let reason = if error.is("ValueError") { error.message().to_string() } else { "local_model_unreachable".into() };
                 if !["local_model_truncated", "local_model_incomplete", "local_model_failed", "local_model_unreachable"].contains(&reason.as_str()) {
@@ -861,7 +866,8 @@ impl Job {
             }
             Err(error) => return Err(error),
         }
-        self.generation_once(h, generator, messages).await
+        attempt += 1;
+        }
     }
 
     async fn generation_once(&self, h: &Host<'_>, generator: &dyn Generator, messages: Value) -> JR<Value> {

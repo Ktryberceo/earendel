@@ -680,3 +680,11 @@ cambiato, risultato misurato, prossimo passo.
 - Chiamate degli strumenti Prodotto/Tecnica e diff Aperti/Chiusi/Nascosti, letti davvero da loader.js (attributi su `<html>` ed evento `earendel-appearance`); tema come galleria di tre schede con anteprima.
 - Verificato in una WKWebView con i template reali di Open WebUI 0.11.4 e loader.js. Non provato nell'app avviata.
 - Prossimo: prova dal vivo su una chat con strumenti e file cambiati.
+
+## 2026-11-01 — Impostazioni complete (Claude, sessione laterale)
+
+- Ramo `ai/settings-complete` da `ai/031-integration`, con l'ultimo `ai/031-integration` (Aspetto) già dentro. Sezioni nuove: Notifiche, Scorciatoie, Chat, Sessioni, Spazio di lavoro, Sicurezza, Voce; Modelli › Riserva e aiutanti; Avanzate › Limiti di Arc.
+- L'host legge `arc-settings.json` (nuovo `arc_settings.rs`): personalità e fuso in chat e nei lavori, passi, tentativi, letture, uscita dei comandi, aiutanti; attesa delle approvazioni dei connettori (mai oltre 30 min); il motore oscura i segreti prima del cloud. Senza file, tutto come prima.
+- L'app: notifiche per tipo con «Prova notifica», scorciatoie dei menu rimappabili con conflitti, archiviazione automatica, variabili del terminale (mai da Importa, mai quelle che eseguono codice), repository git da importare, lingua e durata della dettatura, voce di Kokoro.
+- Verificato: test Rust (job 223, host 449, motore), ArcSettingsCheck e SettingsCheck (effetto di ogni impostazione), test Python della chat. Non provato nell'app avviata (il Mac era occupato).
+- Resta: approvazione dei comandi di Arc (Sempre/Solo rischiosi/Mai) e allowlist: oggi non esistono carte di conferma per i comandi, solo la sandbox; modello di riserva quando un modello locale non risponde.

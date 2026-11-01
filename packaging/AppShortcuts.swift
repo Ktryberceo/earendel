@@ -1,0 +1,145 @@
+import Carbon.HIToolbox
+import Cocoa
+
+/// Impostazioni › Scorciatoie: every keyboard shortcut of the app's menus, plus the dictation key of
+/// Quick Entry, each remappable. A choice is saved in `EarendelShortcuts` ([id: "command+45"], ""
+/// for none); a missing id means the default, so nothing changes until the person picks. The menus
+/// are built with each item's id (installMenus) and take their keys from `AppShortcuts.apply`.
+/// The global Quick Entry shortcut keeps its own store (QuickEntryHotKeyCenter) and its row.
+struct AppShortcut: Equatable {
+    var id: String
+    var title: String
+    var group: String
+    var standard: QuickEntryShortcut?
+
+    init(_ id: String, _ title: String, _ group: String, _ key: Int?, _ modifiers: NSEvent.ModifierFlags = [.command]) {
+        self.id = id
+        self.title = title
+        self.group = group
+        standard = key.map { QuickEntryShortcut(keyCode: UInt32($0), modifiers: modifiers) }
+    }
+}
+
+enum AppShortcuts {
+    static let key = "EarendelShortcuts"
+
+    /// In the order of the menus; the defaults are the keys the app had before this page.
+    static let all: [AppShortcut] = [
+        AppShortcut("settings", "Impostazioni", "Earendel", kVK_ANSI_Comma),
+        AppShortcut("hide", "Nascondi Earendel", "Earendel", kVK_ANSI_H),
+        AppShortcut("quit", "Esci da Earendel", "Earendel", kVK_ANSI_Q),
+        AppShortcut("undo", "Annulla", "Modifica", kVK_ANSI_Z),
+        AppShortcut("redo", "Ripristina", "Modifica", kVK_ANSI_Z, [.command, .shift]),
+        AppShortcut("cut", "Taglia", "Modifica", kVK_ANSI_X),
+        AppShortcut("copy", "Copia", "Modifica", kVK_ANSI_C),
+        AppShortcut("paste", "Incolla", "Modifica", kVK_ANSI_V),
+        AppShortcut("selectAll", "Seleziona tutto", "Modifica", kVK_ANSI_A),
+        AppShortcut("newSession", "Nuova sessione", "Vista", kVK_ANSI_N),
+        AppShortcut("closeTab", "Chiudi tab", "Vista", kVK_ANSI_W),
+        AppShortcut("nextTab", "Tab successiva", "Vista", kVK_Tab, [.control]),
+        AppShortcut("previousTab", "Tab precedente", "Vista", kVK_Tab, [.control, .shift]),
+        AppShortcut("simpleView", "Vista semplice", "Vista", kVK_ANSI_1),
+        AppShortcut("advancedView", "Vista avanzata", "Vista", kVK_ANSI_2),
+        AppShortcut("toggleSessions", "Mostra o nascondi le sessioni", "Vista", kVK_ANSI_S, [.command, .control]),
+        AppShortcut("toggleRightColumn", "Mostra o nascondi il pannello", "Vista", kVK_ANSI_B, [.command, .option]),
+        // Aspetto's interface scale; ⌘+ stays beside the chosen key for Ingrandisci.
+        AppShortcut("zoomIn", "Ingrandisci", "Vista", kVK_ANSI_Equal),
+        AppShortcut("zoomOut", "Rimpicciolisci", "Vista", kVK_ANSI_Minus),
+        AppShortcut("zoomReset", "Dimensione reale", "Vista", kVK_ANSI_0),
+        AppShortcut("dictation", "Detta in Quick Entry", "Quick Entry", kVK_ANSI_D),
+    ]
+
+    static func item(_ id: String) -> AppShortcut? { all.first { $0.id == id } }
+
+    /// The saved choices: an entry per changed shortcut, "" for none.
+    static func saved(_ defaults: UserDefaults) -> [String: String] {
+        (defaults.dictionary(forKey: key) as? [String: String]) ?? [:]
+    }
+
+    /// The shortcut in use for `id`: the saved one, nil when turned off, else the default.
+    static func current(_ id: String, _ defaults: UserDefaults = .standard) -> QuickEntryShortcut? {
+        guard let stored = saved(defaults)[id] else { return item(id)?.standard }
+        return QuickEntryShortcut(stored: stored)
+    }
+
+    /// Saves a choice (nil: no shortcut); the default removes the entry.
+    static func set(_ id: String, _ shortcut: QuickEntryShortcut?, _ defaults: UserDefaults = .standard) {
+        var choices = saved(defaults)
+        choices[id] = shortcut == item(id)?.standard ? nil : (shortcut?.stored ?? "")
+        if choices.isEmpty { defaults.removeObject(forKey: key) } else { defaults.set(choices, forKey: key) }
+    }
+
+    static func resetAll(_ defaults: UserDefaults = .standard) { defaults.removeObject(forKey: key) }
+
+    /// Why `shortcut` cannot go to `id`, or nil: another of the app's shortcuts, the global Quick
+    /// Entry shortcut, or one of macOS. Without ⌘, ⌃ or ⌥ a key would be typed, not obeyed.
+    static func conflict(_ id: String, _ shortcut: QuickEntryShortcut, defaults: UserDefaults = .standard,
+                         quickEntry: QuickEntryShortcut?, system: [QuickEntryShortcut]) -> String? {
+        if shortcut.modifiers.intersection([.command, .control, .option]).isEmpty {
+            return "Usa almeno ⌘, ⌃ o ⌥: senza, il tasto si scriverebbe nel testo."
+        }
+        if character(shortcut.keyCode) == nil { return "\(QuickEntryShortcut.keyName(shortcut.keyCode)) non può essere una scorciatoia di un menu." }
+        if let other = all.first(where: { $0.id != id && current($0.id, defaults) == shortcut }) {
+            return "\(shortcut.title) è già «\(other.title)». Cambia prima quella."
+        }
+        if shortcut == quickEntry { return "\(shortcut.title) apre già Quick Entry da qualunque app." }
+        if system.contains(shortcut) { return "\(shortcut.title) è già una scorciatoia di macOS (Impostazioni di Sistema › Tastiera › Abbreviazioni)." }
+        return nil
+    }
+
+    /// The shortcuts in use more than once (an import, an older choice): their ids.
+    static func duplicates(_ defaults: UserDefaults = .standard) -> Set<String> {
+        var seen: [String: [String]] = [:]
+        for shortcut in all { if let key = current(shortcut.id, defaults) { seen[key.stored, default: []].append(shortcut.id) } }
+        return Set(seen.values.filter { $0.count > 1 }.flatMap { $0 })
+    }
+
+    /// The rows the page shows for `query`: title or group, without accents or case.
+    static func search(_ query: String, _ defaults: UserDefaults = .standard) -> [AppShortcut] {
+        func fold(_ text: String) -> String { text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "it_IT")) }
+        let words = fold(query).split(separator: " ").map(String.init)
+        return all.filter { shortcut in
+            let text = fold(shortcut.title + " " + shortcut.group + " " + (current(shortcut.id, defaults)?.title ?? ""))
+            return words.allSatisfy(text.contains)
+        }
+    }
+
+    /// The character a menu item takes for a key code (menus speak characters, not codes).
+    static func character(_ code: UInt32) -> String? {
+        switch Int(code) {
+        case kVK_Space: return " "
+        case kVK_Tab: return "\t"
+        case kVK_Return: return "\r"
+        case kVK_LeftArrow: return String(Character(UnicodeScalar(NSLeftArrowFunctionKey)!))
+        case kVK_RightArrow: return String(Character(UnicodeScalar(NSRightArrowFunctionKey)!))
+        case kVK_UpArrow: return String(Character(UnicodeScalar(NSUpArrowFunctionKey)!))
+        case kVK_DownArrow: return String(Character(UnicodeScalar(NSDownArrowFunctionKey)!))
+        default:
+            let name = QuickEntryShortcut.keyName(code)
+            return name.count == 1 ? name.lowercased() : nil
+        }
+    }
+
+    /// Gives every menu item with a shortcut id its key: the person's choice or the default.
+    static func apply(to menu: NSMenu?, _ defaults: UserDefaults = .standard) {
+        for item in menu?.items ?? [] {
+            apply(to: item.submenu, defaults)
+            guard let id = item.identifier?.rawValue, self.item(id) != nil else { continue }
+            guard let shortcut = current(id, defaults), var character = character(shortcut.keyCode) else {
+                item.keyEquivalent = ""
+                item.keyEquivalentModifierMask = []
+                continue
+            }
+            // ⇧Tab arrives as backtab.
+            if character == "\t" && shortcut.modifiers.contains(.shift) { character = "\u{19}" }
+            item.keyEquivalent = character
+            item.keyEquivalentModifierMask = shortcut.modifiers
+        }
+    }
+
+    /// The dictation key pressed in Quick Entry's field.
+    static func isDictation(_ event: NSEvent, _ defaults: UserDefaults = .standard) -> Bool {
+        guard let shortcut = current("dictation", defaults) else { return false }
+        return QuickEntryShortcut(event: event) == shortcut
+    }
+}

@@ -69,6 +69,7 @@ private func installMenus() {
     main.addItem(appItem)
     let appMenu = NSMenu()
     appMenu.addItem(withTitle: italian ? "Impostazioni…" : "Settings…", action: #selector(ChatWindow.showSettings(_:)), keyEquivalent: ",").target = ChatWindow.current
+    appMenu.items.last?.identifier = NSUserInterfaceItemIdentifier("settings")
     appMenu.addItem(NSMenuItem.separator())
     // Every entry opens its section of Impostazioni (SettingsSections.swift); the settings live there.
     for (index, entry) in settingsMenuEntries.enumerated() {
@@ -79,20 +80,28 @@ private func installMenus() {
     }
     appMenu.addItem(NSMenuItem.separator())
     appMenu.addItem(withTitle: italian ? "Nascondi Earendel" : "Hide Earendel", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+    appMenu.items.last?.identifier = NSUserInterfaceItemIdentifier("hide")
     appMenu.addItem(NSMenuItem.separator())
     appMenu.addItem(withTitle: italian ? "Esci da Earendel" : "Quit Earendel", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    appMenu.items.last?.identifier = NSUserInterfaceItemIdentifier("quit")
     appItem.submenu = appMenu
 
     let editItem = NSMenuItem()
     main.addItem(editItem)
     let edit = NSMenu(title: "Modifica")
     edit.addItem(withTitle: "Annulla", action: Selector(("undo:")), keyEquivalent: "z")
+    edit.items.last?.identifier = NSUserInterfaceItemIdentifier("undo")
     edit.addItem(withTitle: "Ripristina", action: Selector(("redo:")), keyEquivalent: "Z")
+    edit.items.last?.identifier = NSUserInterfaceItemIdentifier("redo")
     edit.addItem(NSMenuItem.separator())
     edit.addItem(withTitle: "Taglia", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    edit.items.last?.identifier = NSUserInterfaceItemIdentifier("cut")
     edit.addItem(withTitle: "Copia", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    edit.items.last?.identifier = NSUserInterfaceItemIdentifier("copy")
     edit.addItem(withTitle: "Incolla", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    edit.items.last?.identifier = NSUserInterfaceItemIdentifier("paste")
     edit.addItem(withTitle: "Seleziona tutto", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    edit.items.last?.identifier = NSUserInterfaceItemIdentifier("selectAll")
     editItem.submenu = edit
 
     let viewItem = NSMenuItem()
@@ -100,21 +109,29 @@ private func installMenus() {
     let view = NSMenu(title: "Vista")
     let target = ChatWindow.current
     view.addItem(withTitle: "Nuova sessione", action: #selector(ChatWindow.newConversation(_:)), keyEquivalent: "n").target = target
+    view.items.last?.identifier = NSUserInterfaceItemIdentifier("newSession")
     view.addItem(withTitle: "Chiudi tab", action: #selector(ChatWindow.closeTab(_:)), keyEquivalent: "w").target = target
+    view.items.last?.identifier = NSUserInterfaceItemIdentifier("closeTab")
     view.addItem(withTitle: "Tab successiva", action: #selector(ChatWindow.nextTab(_:)), keyEquivalent: "\t").keyEquivalentModifierMask = [.control]
+    view.items.last?.identifier = NSUserInterfaceItemIdentifier("nextTab")
     view.items.last?.target = target
     view.addItem(withTitle: "Tab precedente", action: #selector(ChatWindow.previousTab(_:)), keyEquivalent: "\u{19}").keyEquivalentModifierMask = [.control, .shift]
+    view.items.last?.identifier = NSUserInterfaceItemIdentifier("previousTab")
     view.items.last?.target = target
     view.addItem(NSMenuItem.separator())
     let modes = NSMenuItem(title: "Cambia cosa vedi, non cosa sa fare Arc", action: nil, keyEquivalent: "")
     modes.isEnabled = false
     view.addItem(modes)
     view.addItem(withTitle: "Semplice", action: #selector(ChatWindow.useSimpleView(_:)), keyEquivalent: "1").target = target
+    view.items.last?.identifier = NSUserInterfaceItemIdentifier("simpleView")
     view.addItem(withTitle: "Avanzata", action: #selector(ChatWindow.useAdvancedView(_:)), keyEquivalent: "2").target = target
+    view.items.last?.identifier = NSUserInterfaceItemIdentifier("advancedView")
     view.addItem(NSMenuItem.separator())
     view.addItem(withTitle: SidebarToggleButton.title(shown: true), action: #selector(ChatWindow.toggleSessions(_:)), keyEquivalent: "s").keyEquivalentModifierMask = [.command, .control]
+    view.items.last?.identifier = NSUserInterfaceItemIdentifier("toggleSessions")
     view.items.last?.target = target
     view.addItem(withTitle: PanelToggleButton.title(shown: false), action: #selector(ChatWindow.toggleRightColumn(_:)), keyEquivalent: "b").keyEquivalentModifierMask = [.command, .option]
+    view.items.last?.identifier = NSUserInterfaceItemIdentifier("toggleRightColumn")
     view.items.last?.target = target
     view.addItem(NSMenuItem.separator())
     let appearanceItem = NSMenuItem(title: "Aspetto", action: nil, keyEquivalent: "")
@@ -133,12 +150,17 @@ private func installMenus() {
     zoomIn.target = target
     zoomIn.isAlternate = true
     zoomIn.keyEquivalentModifierMask = [.command]
+    zoomIn.identifier = NSUserInterfaceItemIdentifier("zoomIn")
     view.addItem(withTitle: "Rimpicciolisci", action: #selector(ChatWindow.zoomInterface(_:)), keyEquivalent: "-").target = target
+    view.items.last?.identifier = NSUserInterfaceItemIdentifier("zoomOut")
     view.addItem(withTitle: "Dimensione reale", action: #selector(ChatWindow.zoomInterface(_:)), keyEquivalent: "0").target = target
+    view.items.last?.identifier = NSUserInterfaceItemIdentifier("zoomReset")
     view.addItem(NSMenuItem.separator())
     view.addItem(withTitle: "Usa la barra laterale di Open WebUI", action: #selector(ChatWindow.toggleWebSidebar(_:)), keyEquivalent: "").target = target
     viewItem.submenu = view
 
+    // Impostazioni › Scorciatoie: the person's keys in place of the defaults above.
+    AppShortcuts.apply(to: main)
     NSApp.mainMenu = main
 }
 
@@ -226,6 +248,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var workspaceTimer: Timer?
     private var workspaceTicks = 0
     private var sessionsPending = false
+    /// The last automatic archiving (Impostazioni › Sessioni), at most once a minute.
+    fileprivate var lastAutoArchive = Date.distantPast
     private var statusPending = false
     private var urlObservation: NSKeyValueObservation?
     private var shownChat: String?
@@ -285,6 +309,23 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             self?.webView?.evaluateJavaScript("localStorage.setItem('locale', '\(jsString(locale))'); location.reload();")
         }
         settings.onWorkSettingsChanged = { [weak self] in self?.arcActivity.settingsChanged() }
+        settings.onTestNotification = { [weak self] done in self?.arcActivity.postTest(done) }
+        settings.arc.request = { [weak self] method, path, body, done in
+            guard let self else { return done(0, nil) }
+            if path.hasPrefix("/api/v1/chats/archived") {
+                self.client.requestList(method, path) { code, list in done(code, list.map { ["chats": $0] }) }
+            } else if let body {
+                self.client.send(method, path, body: body, completion: done)
+            } else {
+                self.client.request(method, path) { code, value in
+                    if path.contains("/archive") { self.refreshSessions(); self.refreshArchived() }
+                    done(code, value)
+                }
+            }
+        }
+        settings.onShortcutsChanged = { AppShortcuts.apply(to: NSApp.mainMenu) }
+        settings.onVoiceChanged = { [weak self] in self?.webView?.evaluateJavaScript(VoiceSettings.chatScript()) }
+        settings.onImportRepository = { [weak self] folder in self?.importProject(folder) }
         settings.onDownloadHeavy = { [weak self] in self?.installHeavy(nil) }
         settings.onOpenProjects = { [weak self] in self?.openProjects(nil) }
         settings.onRedoOnboarding = { [weak self] in self?.startOnboarding() }
@@ -302,6 +343,17 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             let session = await localSession()
             await MainActor.run {
                 developerWindow.show(token: session?.token ?? "", windowID: windowSessionID)
+            }
+        }
+    }
+
+    /// Impostazioni › Spazio di lavoro › Importa: a copy of that repository among Arc's projects.
+    func importProject(_ folder: URL) {
+        guard setupProcess?.isRunning != true, heavyProcess?.isRunning != true else { return }
+        Task {
+            let session = await localSession()
+            await MainActor.run {
+                developerWindow.importFolder(folder, token: session?.token ?? "", windowID: windowSessionID)
             }
         }
     }
@@ -370,6 +422,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         ChatWindow.current = self
         ArcWorkSettings.register()
         arcActivity.openChat = { [weak self] id in self?.openChat(id) }
+        arcActivity.openApprovals = { [weak self] in self?.settings.show(.connections, pane: 0) }
         UNUserNotificationCenter.current().delegate = arcActivity
         let look = AppearanceSettings(.standard)
         look.activate()
@@ -1245,6 +1298,7 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
 
     private func apply(_ running: Int?) {
         if seenJob == nil, running != nil { readJobs(announce: false) }
+        if state.busy || running ?? 0 > 0 { readApprovals() } else { pendingSeen = nil }
         switch state.observe(running: running) {
         case .started?:
             if ArcWorkSettings.awake { hold() }
@@ -1287,7 +1341,7 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
                 }
                 let (fresh, newest) = newArcJobs(jobs, after: seen)
                 self.seenJob = newest
-                if announce && ArcWorkSettings.notify { fresh.forEach(self.announce) }
+                if announce { fresh.filter { ArcNotice.of(result: $0.result)?.allowed(.standard) == true }.forEach(self.announce) }
             }
         }.resume()
     }
@@ -1297,6 +1351,60 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
         guard !permissionAsked, ArcWorkSettings.notify else { return }
         permissionAsked = true
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    /// Connector writes waiting for a yes, read while Arc works; the first read tells nothing.
+    private var pendingSeen: Set<String>?
+    /// Opens Connettori, where the person answers; the work window sets it.
+    var openApprovals: (() -> Void)?
+    private func readApprovals() {
+        guard !token.isEmpty else { return }
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/connectors")!)
+        request.timeoutInterval = 6
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+            let value = (response as? HTTPURLResponse)?.statusCode == 200 ? data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } : nil
+            let listing = value.flatMap(ConnectorsListing.init)
+            DispatchQueue.main.async {
+                guard let self, let listing else { return }
+                let ids = listing.pending.map(\.id)
+                let fresh = newApprovals(before: self.pendingSeen, now: ids)
+                self.pendingSeen = Set(ids)
+                guard ArcNotice.approval.allowed(.standard) else { return }
+                for pending in listing.pending where fresh.contains(pending.id) {
+                    self.post(("Arc aspetta un’approvazione", pending.text + " Apri Connettori per rispondere."), id: "arc-approval-\(pending.id)", chat: nil, approval: true)
+                }
+            }
+        }.resume()
+    }
+
+    /// A chat now waiting for the person (a question, an approval): one notification each time.
+    private var sessionStates: [String: String]?
+    func sessionsChanged(_ rows: [SessionRow]) {
+        let now = Dictionary(rows.map { ($0.chatID, $0.state) }, uniquingKeysWith: { a, _ in a })
+        defer { sessionStates = now }
+        for (chat, kind) in sessionsAsking(before: sessionStates, now: now) where kind.allowed(.standard) && validChatID(chat) {
+            let title = rows.first { $0.chatID == chat }?.title ?? ""
+            post(askingNotice(kind, title: title), id: "arc-\(kind.rawValue)-\(chat)-\(Int(Date().timeIntervalSince1970))", chat: chat)
+        }
+    }
+
+    /// «Prova notifica»: asks for permission if needed, then one notification; false if refused.
+    func postTest(_ done: @escaping (Bool) -> Void) {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            if granted { self.post(testNotice, id: "arc-test-\(UUID().uuidString)", chat: nil) }
+            DispatchQueue.main.async { done(granted) }
+        }
+    }
+
+    private func post(_ notice: (title: String, body: String), id: String, chat: String?, approval: Bool = false) {
+        let content = UNMutableNotificationContent()
+        content.title = notice.title
+        content.body = notice.body
+        content.sound = .default
+        if let chat { content.userInfo = ["chat_id": chat] }
+        if approval { content.userInfo = ["approval": true] }
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 
     private func announce(_ job: FinishedArcJob) {
@@ -1320,8 +1428,10 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let chat = response.notification.request.content.userInfo["chat_id"] as? String ?? ""
+        let approval = response.notification.request.content.userInfo["approval"] as? Bool == true
         DispatchQueue.main.async {
             NSApp.activate(ignoringOtherApps: true)
+            if approval { self.openApprovals?() }
             if validChatID(chat) { self.openChat?(chat) }
             completionHandler()
         }
@@ -1586,6 +1696,18 @@ extension ChatWindow: NSMenuItemValidation {
         client.request("POST", "/earendel/sessions/\(chat)/seen") { _, _ in }
     }
 
+    /// Impostazioni › Sessioni: chats untouched for the chosen days go to the archive (never the
+    /// pinned ones, never the one on screen). At most once a minute, a few at a time.
+    private func autoArchive(_ rows: [SessionRow]) {
+        let days = SessionSettings.archiveDays()
+        guard days > 0, Date().timeIntervalSince(lastAutoArchive) > 60 else { return }
+        lastAutoArchive = Date()
+        let old = SessionSettings.toArchive(rows.map { ($0.chatID, $0.updatedAt, $0.pinned, $0.state) }, days: days).filter { $0 != shownChat && validChatID($0) }
+        for chat in old.prefix(10) {
+            client.request("POST", "/api/v1/chats/\(chat)/archive") { [weak self] _, _ in self?.refreshSessions() }
+        }
+    }
+
     fileprivate func refreshSessions() {
         guard sessionsShown, !sessionsPending, !client.token.isEmpty else { return }
         sessionsPending = true
@@ -1595,7 +1717,10 @@ extension ChatWindow: NSMenuItemValidation {
             guard let self else { return }
             self.sessionsPending = false
             if code == 200, let list = value?["sessions"] as? [[String: Any]] {
-                self.sidebar.show(rows: list.compactMap(SessionRow.init))
+                let rows = list.compactMap(SessionRow.init)
+                self.arcActivity.sessionsChanged(rows)
+                self.autoArchive(rows)
+                self.sidebar.show(rows: rows)
             } else if code == 404 {
                 self.sidebar.show(rows: nil)
             }
@@ -1622,7 +1747,7 @@ extension ChatWindow: NSMenuItemValidation {
 
     /// One notification when a background model becomes usable (the engine loads Heavy itself).
     private func announceReady(_ model: ModelDownload) {
-        guard ArcWorkSettings.notify else { return }
+        guard ArcNotice.background.allowed(.standard) else { return }
         let notice = readyNotice(model)
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound]) { granted, _ in

@@ -146,6 +146,50 @@ MONTHS = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio"
           "settembre", "ottobre", "novembre", "dicembre")
 
 
+# Impostazioni › Chat (host/crates/host/src/arc_settings.rs writes the file's path here): one short
+# line of tone and the time zone. The same lines as the host's PERSONALITIES.
+ARC_SETTINGS_ENV = "EARENDEL_ARC_SETTINGS"
+PERSONALITIES = {
+    "concisa": "Tono: conciso, frasi brevi, solo l'essenziale.",
+    "calorosa": "Tono: caloroso e incoraggiante, sempre preciso.",
+    "didattica": "Tono: didattico, spiega il perché passo per passo.",
+    "tecnica": "Tono: tecnico e diretto, con i termini esatti.",
+}
+
+
+def arc_choices():
+    """The person's choices in arc-settings.json, {} without the file or with a damaged one."""
+    path = os.environ.get(ARC_SETTINGS_ENV)
+    if not path:
+        return {}
+    try:
+        with open(path, encoding="utf-8") as handle:
+            saved = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return saved if isinstance(saved, dict) else {}
+
+
+def personality_line(choices=None):
+    """The tone line the person chose, "" for Arc as it is."""
+    choices = arc_choices() if choices is None else choices
+    return PERSONALITIES.get(choices.get("personality"), "")
+
+
+def chosen_zone(choices=None):
+    """The zone the person chose, None for the Mac's (or a zone this Mac does not know)."""
+    choices = arc_choices() if choices is None else choices
+    zone = choices.get("time_zone")
+    if not isinstance(zone, str) or not zone or ".." in zone or len(zone) > 64:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        ZoneInfo(zone)
+    except Exception:
+        return None
+    return zone
+
+
 def local_zone():
     """The Mac's time zone name, from /etc/localtime; Europe/Rome when it cannot be read."""
     try:
@@ -157,7 +201,7 @@ def local_zone():
 
 def today_line(now=None, zone=None):
     """Today's date for the model. No time: the line would change the prompt every minute."""
-    zone = zone or local_zone()
+    zone = zone or chosen_zone() or local_zone()
     if now is None:
         try:
             from zoneinfo import ZoneInfo
@@ -293,7 +337,7 @@ def arc_system(body, now=None, zone=None, user=None):
     messages = body.get("messages")
     if not isinstance(messages, list):
         return False
-    head = "\n".join(part for part in (ARC_SYSTEM, today_line(now, zone), person_line(user, body.get("model"))) if part)
+    head = "\n".join(part for part in (ARC_SYSTEM, personality_line(), today_line(now, zone), person_line(user, body.get("model"))) if part)
     first = messages[0] if messages else None
     if isinstance(first, dict) and first.get("role") == "system":
         content = first.get("content")
