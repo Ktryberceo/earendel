@@ -61,6 +61,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     // Modelli
     let cloud: CloudSettingsView
     private let localGroupSlot = NSStackView()
+    /// Fornitori › Arc's «Questo Mac» (the engine's /earendel/machine).
+    private let machineSlot = NSStackView()
+    private(set) var machine: MachineInfo?
     private(set) var localRows: [LocalModelRow] = []
 
     // Progetti
@@ -580,7 +583,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private func modelsPage() -> NSView {
         localGroupSlot.orientation = .vertical
         localGroupSlot.alignment = .leading
-        let page = SettingsPageView(title: "Modelli", summary: SettingsSection.models.summary, groups: [])
+        machineSlot.orientation = .vertical
+        machineSlot.alignment = .leading
+        let page = SettingsPageView(title: "Arc", summary: "I modelli che usa Arc sul Mac, senza internet, e quanto ne regge questo Mac.", groups: [])
+        page.stack.addArrangedSubview(machineSlot)
+        machineSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         page.stack.addArrangedSubview(localGroupSlot)
         localGroupSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         showModels(localModelRows(nil))
@@ -785,10 +792,27 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         group.widthAnchor.constraint(equalTo: localGroupSlot.widthAnchor).isActive = true
     }
 
+    private func showMachine(_ info: MachineInfo?) {
+        machine = info
+        machineSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let rows: [NSView] = info.map { $0.rows.map { title, text in
+            let value = SettingsText.label(text, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet, wraps: true)
+            value.alignment = .right
+            value.preferredMaxLayoutWidth = 230
+            return SettingsRow(title: title, detail: "", control: value)
+        } } ?? [settingsState("Il motore non ha detto quanta memoria ha questo Mac: riprova quando è pronto.")]
+        let group = SettingsGroup("Questo Mac", rows)
+        machineSlot.addArrangedSubview(group)
+        group.widthAnchor.constraint(equalTo: machineSlot.widthAnchor).isActive = true
+    }
+
     /// The local models' state: the engine's models and downloads (`/earendel/status`).
     func refreshModels() {
         fetch("/earendel/status") { [weak self] _, status in
             self?.showModels(localModelRows(DownloadsStatus(status: status)))
+        }
+        fetch("/earendel/machine") { [weak self] code, value in
+            self?.showMachine(code == 200 ? MachineInfo(value) : nil)
         }
     }
 

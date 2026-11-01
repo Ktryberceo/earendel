@@ -429,3 +429,43 @@ let arcSettingsItems: [SettingsItem] = [
                  keywords: ArcHostSettings.helperKeys.contains(limit.key) ? "aiutanti subagenti passi tempo minuti" : "limiti passi tentativi lettura comandi",
                  section: ArcHostSettings.helperKeys.contains(limit.key) ? .models : .advanced, sub: ArcHostSettings.helperKeys.contains(limit.key) ? 0 : 1)
 }.filter { $0.id != "limit.max_helpers" }
+
+// MARK: - «Questo Mac» (Fornitori › Arc, final26 point 46)
+
+/// The engine's `GET /earendel/machine` in words: the Mac's memory, what all models together may
+/// take, what is free now and what the loaded models take.
+struct MachineInfo: Equatable {
+    var memoryGB: Double?
+    var budgetGB: Double?
+    var availableGB: Double?
+    var usedGB: Double
+    var loaded: [(label: String, gb: Double)]
+
+    static func == (a: MachineInfo, b: MachineInfo) -> Bool {
+        a.memoryGB == b.memoryGB && a.budgetGB == b.budgetGB && a.availableGB == b.availableGB && a.usedGB == b.usedGB && a.loaded.map(\.label) == b.loaded.map(\.label)
+    }
+
+    init?(_ value: [String: Any]?) {
+        guard let value, value["roles"] != nil || value["memory_gb"] != nil else { return nil }
+        memoryGB = (value["memory_gb"] as? NSNumber)?.doubleValue
+        budgetGB = (value["budget_gb"] as? NSNumber)?.doubleValue
+        availableGB = (value["available_gb"] as? NSNumber)?.doubleValue
+        usedGB = (value["used_gb"] as? NSNumber)?.doubleValue ?? 0
+        loaded = (value["loaded"] as? [[String: Any]] ?? []).compactMap { row in
+            guard let label = row["label"] as? String else { return nil }
+            return (label, (row["gb"] as? NSNumber)?.doubleValue ?? 0)
+        }
+    }
+
+    static func gb(_ value: Double) -> String { String(format: "%.1f GB", value).replacingOccurrences(of: ".", with: ",") }
+
+    /// The rows of «Questo Mac»: (title, what it says).
+    var rows: [(String, String)] {
+        var out: [(String, String)] = []
+        if let memoryGB { out.append(("Memoria unificata", Self.gb(memoryGB))) }
+        if let budgetGB { out.append(("Per i modelli di Arc", "Fino a \(Self.gb(budgetGB)) insieme: il resto resta a macOS e alle tue app.")) }
+        if let availableGB { out.append(("Libera adesso", Self.gb(availableGB))) }
+        out.append(("In uso dai modelli", loaded.isEmpty ? "Nessun modello caricato." : Self.gb(usedGB) + ": " + loaded.map { "\($0.label) \(Self.gb($0.gb))" }.joined(separator: ", ")))
+        return out
+    }
+}

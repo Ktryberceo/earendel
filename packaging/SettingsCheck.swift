@@ -52,6 +52,8 @@ enum SettingsCheck {
         expect(!settingsMenuEntries.contains { $0.italian.contains("precedente") || $0.english.isEmpty }, "the engine entry says what it does; English titles")
 
         var fixtures: [String: (Int, [String: Any]?)] = [
+            "/earendel/machine": (200, ["memory_gb": 68.72, "budget_gb": 41.23, "available_gb": 30.0, "used_gb": 11.09,
+                                        "loaded": [["name": "qwen3.5:9b", "label": "Arc Light", "gb": 11.09]], "roles": []]),
             "/earendel/status": (200, ["downloads": ["downloads_on": true, "models": [
                 ["name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true, "quant": "Q4_K_M", "ctx": 262_144,
                  "slots": 1, "path": "/Users/x/Library/Application Support/Earendel/engine/models/qwen3.5-9b.gguf", "size_bytes": 5_680_000_000],
@@ -108,13 +110,15 @@ enum SettingsCheck {
         // Modelli di Arc: the three local models as the engine describes them; Heavy like the others.
         asked = []
         settings.show(.providers, pane: 2)
-        expect(asked == ["/earendel/status"], "asked: \(asked)")
+        expect(asked == ["/earendel/status", "/earendel/machine"], "asked: \(asked)")
         expect(settings.localRows.map(\.title) == ["Arc Light", "Arc Medium", "Arc Heavy"], "rows: \(settings.localRows.map(\.title))")
         expect(settings.localRows[0].status == "in memoria, pronto" && settings.localRows[2].status.hasPrefix("in pausa"), "states: \(settings.localRows.map(\.status))")
         expect(settings.localRows[0].facts.hasPrefix("qwen3.5:9b · Q4_K_M · 5") && settings.localRows[0].facts.hasSuffix("contesto 256K · 1 richiesta alla volta")
                && settings.localRows[0].path?.hasSuffix("qwen3.5-9b.gguf") == true, "facts: \(settings.localRows[0].facts)")
         expect(settings.localRows[2].facts == "qwen3.6:35b-coding · Q4_K_M · contesto 256K · 2 richieste insieme" && settings.localRows[2].canDownload, "Heavy stopped: download here")
         expect(settings.row("model-light")?.detailLabel.stringValue.contains("~/Library/Application Support/Earendel/engine/models") == false, "the path is shown as written")
+        expect(settings.machine?.rows.map(\.0) == ["Memoria unificata", "Per i modelli di Arc", "Libera adesso", "In uso dai modelli"]
+               && settings.machine?.rows[3].1 == "11,1 GB: Arc Light 11,1 GB", "Questo Mac: \(settings.machine?.rows ?? [])")
         fixtures["/earendel/status"] = (0, nil)
         settings.refreshModels()
         expect(settings.localRows.map(\.status) == ["Stato non disponibile", "Stato non disponibile", "Stato non disponibile"], "no downloads: \(settings.localRows.map(\.status))")
