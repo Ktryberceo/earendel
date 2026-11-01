@@ -33,6 +33,8 @@ if [ ! -f "${site}/open_webui/__init__.py" ] || [ ! -d "$static" ]; then
   echo "Open WebUI is incomplete in ${site}." >&2
   exit 1
 fi
+# Earendel's fixes to the pinned version (scripts/patch_open_webui.py); a mismatch stops the build.
+"$python" -I -B scripts/patch_open_webui.py "$site"
 cp packaging/loader.js "${static}/loader.js"
 cp packaging/brand/chat.css "${static}/custom.css"
 for name in favicon.png favicon.svg favicon-96x96.png splash.png splash-dark.png logo.png \

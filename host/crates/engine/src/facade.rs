@@ -70,7 +70,9 @@ pub struct FacadeConfig {
     /// Called before a load whose slots change (router id, slots): the preset is rewritten and the
     /// router reloads it.
     pub on_slots: Option<Arc<dyn Fn(&str, u32) + Send + Sync>>,
-    /// The documents model is unloaded this long after its last request, whatever its keep_alive.
+    /// The documents model is unloaded this long after its last request, whatever its keep_alive:
+    /// long enough for the next question about the same document (each one embeds the question)
+    /// to find it loaded. It runs on the CPU, so it takes no GPU room while it waits.
     pub embedding_idle: Duration,
     /// Dictation and voice conversation (`/v1/audio/*`); `None` when the app ships no voice.
     pub voice: Option<Arc<crate::voice::Voice>>,
@@ -113,7 +115,8 @@ impl FacadeConfig {
             available_memory: None,
             on_slots: None,
             // Two minutes: it is loaded for a document and stays out of the chat models' way.
-            embedding_idle: Duration::from_secs(120),
+            // Ten minutes: two minutes reloaded it cold for a follow-up question (final22).
+            embedding_idle: Duration::from_secs(600),
             voice: None,
             pressure: None,
             pressure_hold: Duration::from_secs(30),

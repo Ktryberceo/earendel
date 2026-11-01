@@ -1512,3 +1512,35 @@ out without tools; it now counts only the chat's web searches.
   stayed loaded and served nothing. From final23 the job gets back the time its parts waited
   (d00e4ad4). The engine also keeps Light out while a job runs under memory pressure or with Heavy at
   one slot ("job opened … unloaded for the job" in engine.log). Not yet measured live.
+
+## 2026-11-01 — Documents in the chat: a command's timeout, a slot saved into itself, a title from the fallback
+
+- **The attached document was never indexed** (final22, open-webui.log 12:57:33). The engine sent the
+  embeddings to llama-server through `router_post`, whose read timeout is 30 s, meant for short commands
+  (load, unload, slots). The embedding model runs on the CPU and loads on request, so a whole document
+  took longer. Open WebUI got `llama-server: Resource temporarily unavailable (os error 35)` after exactly
+  30 s, twice, and answered without the document. On macOS "os error 35" is EAGAIN: a socket read that
+  timed out, not a llama-server failure. Embeddings now have the answer's time limit (37fb4b0d;
+  `facade::a_slow_embedding_is_not_cut_at_the_command_time_limit`). The documents model now stays
+  loaded 10 minutes instead of 2, so a follow-up question finds it warm. It runs on the CPU, so it takes
+  no GPU room. How long the CPU embedding takes is not yet measured live.
+- **Every question on a long document saved the slot and restored the file it had just written**
+  (engine.log: `save X …; restore X …`, both 65,163 tokens; 2.5–3.3 s per question). A request that
+  ended without an answer (`SlotGuard` → `abandon`) dropped what the slot held but kept it marked
+  "unsaved" for the same chat. The next request saw a slot holding nothing it knew, saved it as that
+  chat and restored it. That slot now counts as holding the chat (37fb4b0d;
+  `slots::a_chat_whose_request_ended_without_an_answer_is_not_saved_and_restored_into_itself`). To tell
+  this case apart: a `save` and a `restore` of the same file in one line.
+- **Pressure right after a load is the load's own.** At start, Heavy loaded with two slots, macOS went
+  to "warn" while mapping 29 GB, and the 30 s pressure watch unloaded the model it had just loaded,
+  twice. Pressure within 60 s of a load no longer counts (37fb4b0d).
+- **Long chat titles came from Open WebUI's fallback, not from the KeyError.** Every new chat also logs
+  "Error generating initial chat title", KeyError 'model'. The traceback ends at middleware.py
+  `review_memory_after_turn(model=ctx['model'])`, after the title is saved: the initial title's context
+  (main.py) has no model. The long title has a different cause. When Open WebUI cannot read a JSON title
+  from the model's answer, it uses the whole first message. A build-time patch of the pinned 0.11.4
+  (scripts/patch_open_webui.py, exact anchors, a mismatch stops the build) keeps the first line, at
+  most 80 characters, and skips the memory review without a model. Earendel keeps Open WebUI's memories
+  off. Tests: `tests/test_open_webui_patch.py` reproduces the KeyError on the original code. A first
+  reading blamed the `message` loop variable in `background_tasks_handler`. The full traceback showed
+  otherwise: read the last frame, not the first plausible line.

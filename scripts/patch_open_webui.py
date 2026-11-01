@@ -1,0 +1,78 @@
+"""Earendel's changes to the pinned Open WebUI 0.11.4, applied by bundle-open-webui.sh after the
+install. Each is an exact replacement that must match once: a different Open WebUI stops the build
+instead of shipping an unpatched chat.
+
+  python3 patch_open_webui.py <site-packages>
+"""
+import sys
+from pathlib import Path
+
+MIDDLEWARE = 'open_webui/utils/middleware.py'
+
+# Final22 live test. A title Open WebUI could not read from the model's answer fell back to the
+# whole first message: a routine's chat was titled with a full `ls` listing. The fallback keeps the
+# message's first line, at most 80 characters, and the event sends the title it saved.
+FIRST_LINE = "(lambda t: (t.strip().splitlines() or [''])[0][:80])"
+PATCHES = [
+    (MIDDLEWARE,
+     "                            if not title:\n"
+     "                                title = messages[0].get('content', user_message)\n",
+     "                            if not title:\n"
+     f"                                title = {FIRST_LINE}(messages[0].get('content', user_message) or '')\n"),
+    (MIDDLEWARE,
+     "                    if title == None and len(messages) == 2 and (not messages_map or len(messages_map) <= 2):\n"
+     "                        title = messages[0].get('content', user_message)\n",
+     "                    if title == None and len(messages) == 2 and (not messages_map or len(messages_map) <= 2):\n"
+     f"                        title = {FIRST_LINE}(messages[0].get('content', user_message) or '')\n"),
+    (MIDDLEWARE,
+     "                                'type': 'chat:title',\n"
+     "                                'data': message.get('content', user_message),\n",
+     "                                'type': 'chat:title',\n"
+     "                                'data': title,\n"),
+    # Final22: every new chat logged "Error generating initial chat title", KeyError 'model': the
+    # initial title's context (main.py) has no model, and the memory review at the end of the
+    # handler read ctx['model']. Without a model there is nothing to review (Earendel keeps
+    # Open WebUI's memories off).
+    (MIDDLEWARE,
+     "        if messages:\n"
+     "            await review_memory_after_turn(\n"
+     "                request=request,\n"
+     "                user=user,\n"
+     "                model=ctx['model'],\n",
+     "        if messages and 'model' in ctx:\n"
+     "            await review_memory_after_turn(\n"
+     "                request=request,\n"
+     "                user=user,\n"
+     "                model=ctx['model'],\n"),
+]
+
+
+def apply(site):
+    """Applies PATCHES under `site`; a list of problems, empty when every one matched once."""
+    problems = []
+    texts = {}
+    for name, old, new in PATCHES:
+        path = Path(site) / name
+        text = texts.get(name)
+        if text is None:
+            try:
+                text = path.read_text(encoding='utf-8')
+            except OSError as error:
+                problems.append(f'{name}: {error}')
+                continue
+        found = text.count(old)
+        if found != 1:
+            problems.append(f'{name}: expected one match, found {found}: {old.splitlines()[0].strip()}')
+            continue
+        texts[name] = text.replace(old, new)
+    if not problems:
+        for name, text in texts.items():
+            (Path(site) / name).write_text(text, encoding='utf-8')
+    return problems
+
+
+if __name__ == '__main__':
+    trouble = apply(sys.argv[1])
+    for line in trouble:
+        print(f'patch_open_webui: {line}', file=sys.stderr)
+    sys.exit(1 if trouble else 0)

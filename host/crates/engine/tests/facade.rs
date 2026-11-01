@@ -852,9 +852,12 @@ fn heavy_slots_never_pass_the_fixed_budget() {
     assert_eq!(*set.lock().unwrap(), vec![("qwen3.6-35b-coding".to_string(), 1)], "28.96 + Light 11.09 > 39");
 }
 
-/// The documents model is unloaded after a short idle time, whatever keep_alive the chat sent.
+/// The documents model is unloaded after an idle time, whatever keep_alive the chat sent; a follow-up
+/// question within ten minutes finds it loaded (final22: two minutes reloaded it cold).
 #[test]
 fn the_documents_model_is_unloaded_soon_after_its_last_use() {
+    let defaults = FacadeConfig::new(Catalog::new(vec![]), Store::new(scratch("idle").join("own"), None), 1);
+    assert_eq!(defaults.embedding_idle, Duration::from_secs(600));
     let w = world_with(vec![], |c| c.embedding_idle = Duration::from_millis(200));
     request(w.port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": "x", "keep_alive": -1})));
     std::thread::sleep(Duration::from_millis(1000));
