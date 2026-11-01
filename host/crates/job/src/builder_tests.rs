@@ -183,3 +183,57 @@ fn two_parts_build_in_real_copies_run_their_checks_and_merge() {
     let listed: Vec<String> = py::list(&ws.list_files().unwrap()).iter().map(|r| py::str_of(&r["path"])).collect();
     assert!(listed.iter().all(|p| !p.starts_with(".earendel")), "{listed:?}");
 }
+
+/// Live test final17: a job on a project that already had main.py (load_books) and test_main.py
+/// rewrote main.py as one line; test_main.py then failed on an ImportError and the delivery said
+/// "verificato". The tests the project had, which passed before the job, are run again at finish:
+/// failing, they go back to Arc and the job is not verified; restored, finish goes on.
+#[test]
+fn tests_the_project_already_had_must_still_pass_at_finish() {
+    let root = std::env::temp_dir().join(format!("earendel-existing-{}-{}", std::process::id(), crate::journal::new_job_id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = Temp(root.canonicalize().unwrap());
+    let main = "def load_books(rows):\n    return [r for r in rows if r]\n";
+    std::fs::write(root.0.join("main.py"), main).unwrap();
+    std::fs::write(root.0.join("test_main.py"), "import unittest\nfrom main import load_books\n\nclass T(unittest.TestCase):\n    def test_it(self):\n        self.assertEqual(load_books(['a', '']), ['a'])\n").unwrap();
+    let finish = call("finish", json!({"summary": "Fatto."}));
+    let model = Model {
+        arc: Mutex::new(vec![
+            turn(vec![call("write_file", json!({"path": "main.py", "content": "print(365)\n"})), finish.clone()]),
+            turn(vec![call("write_file", json!({"path": "main.py", "content": format!("{main}\nprint(365)\n")})), finish]),
+        ]),
+        parts: Mutex::new(vec![]),
+    };
+    let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
+    let ws = RustWs::open(&root.0, &config, None, earendel_sandbox::exec::Event::new()).unwrap();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, &model);
+    let contract = json!({"request": "Quanti giorni mancano a Natale?", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), contract, s("fixture-model"), Value::Null);
+    crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    let _ = crate::bridge::block_on(job.run_tool_loop(&h));
+    assert!(job.st().tl.opening.iter().any(|m| m.to_string().contains("<existing_tests>The project already has tests that pass now: test_main.py")), "Arc is told at the start");
+    let rows: Vec<Value> = job.history().into_iter().filter(|r| r["phase"] == "existing_tests").collect();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!((rows[0]["ok"].clone(), rows[0]["files"].clone()), (json!(true), json!(["test_main.py"])), "measured before the job");
+    assert_eq!(rows[1]["ok"], json!(false));
+    assert!(rows[1]["output"].as_str().unwrap().contains("load_books"), "the reason reaches Arc: {}", rows[1]);
+    // Restored in the second turn: no third existing-tests failure, the finish went on.
+    assert!(job.history().iter().any(|r| r["phase"] == "check" && r["origin"] == "finish"), "{:?}", job.history());
+}
+
+#[test]
+fn existing_tests_are_found_and_timed_from_their_first_run() {
+    use crate::tool_loop::{existing_tests_limit, is_existing_test};
+    for yes in ["test_main.py", "tests/test_soci.py", "lib/stats_test.py"] {
+        assert!(is_existing_test(yes), "{yes}");
+    }
+    for no in ["main.py", "build/test_x.py", ".earendel/parts/a/test_x.py", "test_data.json", "tests/__pycache__/test_x.py"] {
+        assert!(!is_existing_test(no), "{no}");
+    }
+    assert_eq!(existing_tests_limit(0.4), 20.0);
+    assert_eq!(existing_tests_limit(10.0), 40.0);
+    assert_eq!(existing_tests_limit(500.0), 300.0);
+}
+

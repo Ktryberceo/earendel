@@ -110,6 +110,29 @@ pub struct ToolState {
     pub memory_limited: bool,
     /// The build calls the host starts itself in the first turn (developer_builder::host_build_calls).
     pub host_parts: Vec<Value>,
+    /// The project's own tests that passed before the job, and how long they took (seconds).
+    pub existing_tests: Option<(Vec<String>, f64)>,
+    /// The existing tests were looked for once.
+    pub existing_measured: bool,
+}
+
+/// Runs the project's test files (paths from the project's root), each discovered in its own
+/// folder. The command runs below the root (the sandbox refuses an absolute path as an argument), so
+/// the root is the nearest folder upward that holds the first file.
+const EXISTING_TESTS_CODE: &str = "import os,sys,unittest\nroot=os.getcwd()\nwhile not os.path.isfile(os.path.join(root,sys.argv[1])) and os.path.dirname(root)!=root:\n    root=os.path.dirname(root)\nsys.path.insert(0,root)\nos.chdir(root)\nsuite=unittest.TestSuite()\nfor f in sys.argv[1:]:\n    d=os.path.join(root,os.path.dirname(f))\n    suite.addTests(unittest.defaultTestLoader.discover(d,pattern=os.path.basename(f),top_level_dir=d))\nn=suite.countTestCases()\nr=unittest.TextTestRunner(verbosity=1).run(suite)\nsys.exit(0 if n and r.wasSuccessful() else 1)";
+
+/// A Python test file the project already has (`test_x.py`, `x_test.py`), outside build/ and the
+/// host's folders.
+pub fn is_existing_test(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let hidden = path.split('/').any(|p| p.starts_with('.') || p == "build" || p == "__pycache__");
+    !hidden && name.ends_with(".py") && (name.starts_with("test_") || name.ends_with("_test.py"))
+}
+
+/// The time the existing tests get at finish: three times what they took at the start, plus 10 s,
+/// between 20 s and 5 minutes.
+pub fn existing_tests_limit(seconds: f64) -> f64 {
+    (3.0 * seconds + 10.0).clamp(20.0, 300.0)
 }
 
 /// The Agenti panel's line when build parts wait in turn because the Mac's memory is taken.
@@ -1047,6 +1070,13 @@ impl Job {
         parts.push(format!("<commands>installed: {}; not installed: {}</commands>", or_none(installed), or_none(missing)));
         if let Some(today) = &h.today {
             parts.push(today.clone());
+        }
+        if let Some((files, _)) = self.st().tl.existing_tests.clone() {
+            // The project's own tests pass now and are run again at finish (live test final17).
+            parts.push(format!(
+                "<existing_tests>The project already has tests that pass now: {}. They must still pass when you finish. Keep the functions, names and files they and the existing code use unless the request asks to remove them.</existing_tests>",
+                files.join(", ")
+            ));
         }
         if self.a().delegate {
             // Builder subagents (2026-10-30, founder): a general rule, never a task's content; and the
@@ -2537,6 +2567,65 @@ impl Job {
         Ok(failures)
     }
 
+    /// The project's own Python tests, run as they are: each file loaded from its folder with the
+    /// project on the import path, as the `python_test` profile does (run_command runs in build/).
+    /// (passed, seconds, output tail); `None` when they cannot be run here.
+    async fn run_existing_tests(&self, h: &Host<'_>, files: &[String], limit: f64) -> Option<(bool, f64, String)> {
+        let mut argv = vec![s("python3"), s("-B"), s("-c"), s(EXISTING_TESTS_CODE)];
+        argv.extend(files.iter().map(|f| s(f)));
+        let started = monotonic();
+        let result = h.workspace.run_command(Value::Array(argv), Some(Value::Null), json!(limit), None).await.ok()?;
+        if get(&result, "exit_code").is_null() && !py::truthy(get(&result, "timed_out")) {
+            return None;
+        }
+        let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
+        Some((get(&result, "exit_code") == &json!(0), monotonic() - started, text::tail(output.trim(), 1500).to_string()))
+    }
+
+    /// Once, before the job changes anything: the project's existing Python tests and whether they
+    /// pass (live test final17: a job rewrote main.py, the project's test_main.py then failed on an
+    /// ImportError, and the delivery said "verificato"). Only tests that pass now are held to it.
+    pub async fn measure_existing_tests(&self, h: &Host<'_>) {
+        if self.st().tl.existing_measured || self.contract_get("runtime").as_str() != Some("python") {
+            return;
+        }
+        self.tl(|t| t.existing_measured = true);
+        let files: Vec<String> = match h.workspace.list_files() {
+            Ok(list) => py::list(&list).iter().map(|r| py::str_of(if py::is_dict(r) { get(r, "path") } else { r })).filter(|p| is_existing_test(p)).collect(),
+            Err(_) => return,
+        };
+        if files.is_empty() {
+            return;
+        }
+        if let Some((true, seconds, _)) = self.run_existing_tests(h, &files, 300.0).await {
+            self.history_push(dict(vec![("phase", s("existing_tests")), ("ok", json!(true)), ("files", json!(files)), ("seconds", py::float(dt::round1(seconds)))]));
+            self.tl(|t| t.existing_tests = Some((files, seconds)));
+        }
+    }
+
+    /// At finish: the existing tests that passed at the start must still pass; otherwise the reason
+    /// goes back to Arc and the job is not verified.
+    async fn existing_tests_problem(&self, h: &Host<'_>, turn: i64) -> JR<Option<Value>> {
+        let Some((files, seconds)) = self.st().tl.existing_tests.clone() else { return Ok(None) };
+        let still: Vec<String> = files.into_iter().filter(|f| h.workspace.read_file(&s(f)).is_ok()).collect();
+        let outcome = self.run_existing_tests(h, &still, existing_tests_limit(seconds)).await;
+        let (passed, output) = match outcome {
+            Some((ok, _, output)) => (ok && still.len() == self.st().tl.existing_tests.as_ref().map_or(0, |e| e.0.len()), output),
+            None => (false, "the existing tests could not be run".to_string()),
+        };
+        if passed {
+            return Ok(None);
+        }
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("existing_tests")), ("ok", json!(false)), ("output", s(&output))]));
+        Ok(Some(dict(vec![
+            ("ok", json!(false)),
+            ("verified", json!(false)),
+            ("stage", s("existing_tests")),
+            ("output", s(&output)),
+            ("note", s("Tests the project already had passed before this job and fail now (or one was removed). Restore what they use (functions, names, files) unless the request asked to remove it, then finish.")),
+        ])))
+    }
+
     pub async fn finish(&self, h: &Host<'_>, summary: &Value, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
         let chars = pyobj::py_str(summary).map(|t| t.units().len()).unwrap_or(0);
         if chars > dt::SUMMARY_MAX_CHARS {
@@ -2595,6 +2684,9 @@ impl Job {
                 checks.push(self.check_feedback(h, row, row)?);
             }
             return Ok((Some(dict(vec![("ok", json!(false)), ("verified", json!(false)), ("stage", s("mandatory_checks")), ("checks", Value::Array(checks))])), None));
+        }
+        if let Some(problem) = self.existing_tests_problem(h, turn).await? {
+            return Ok((Some(problem), None));
         }
         // Qwen sometimes writes a comment in Chinese (rc1 trial row 37: "# Se il nuovo nome è uguale
         // al vecchio,跳过"): the person's language is the request's.
@@ -3334,6 +3426,7 @@ impl Job {
         self.load_memory(h)?;
         self.load_preferences()?;
         self.capture_previous_output(h).await?;
+        self.measure_existing_tests(h).await;
         if self.a().brief_first && self.st().tl.brief.is_null() {
             if let Some(stopped) = self.make_brief(h).await? {
                 return Ok(stopped);
