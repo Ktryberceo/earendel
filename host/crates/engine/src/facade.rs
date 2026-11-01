@@ -79,6 +79,8 @@ pub struct FacadeConfig {
     /// GB macOS has available now ([`crate::memory::available_gb`]): Heavy's slots are chosen from
     /// it before each load ([`crate::catalog::heavy_slots_available`]). `None` keeps the catalog's.
     pub available_memory: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
+    /// Swap (used, total) in GB ([`crate::memory::swap_gb`]) for «Questo Mac»; `None` never looks.
+    pub swap: Option<Arc<dyn Fn() -> Option<(f64, f64)> + Send + Sync>>,
     /// Called before a load whose slots change (router id, slots): the preset is rewritten and the
     /// router reloads it.
     pub on_slots: Option<Arc<dyn Fn(&str, u32) + Send + Sync>>,
@@ -138,6 +140,7 @@ impl FacadeConfig {
             on_catalog: None,
             offers_base: crate::offer_downloads::HUGGING_FACE.to_string(),
             available_memory: None,
+            swap: None,
             on_slots: None,
             on_placement: None,
             // Two minutes: it is loaded for a document and stays out of the chat models' way.
@@ -1880,6 +1883,8 @@ fn machine(inner: &Inner) -> Value {
         .map(|e| json!({"name": e.name, "label": e.role.label(), "gb": if e.on_cpu { 0.0 } else { crate::catalog::entry_memory_gb(e, slots_of(inner, e)) }, "on_cpu": e.on_cpu}))
         .collect();
     let used: f64 = rows.iter().filter_map(|r| r["gb"].as_f64()).sum();
+    let memory_gb = inner.cfg.memory_bytes.map(|b| b as f64 / 1e9);
+    let swap = inner.cfg.swap.as_ref().and_then(|read| read());
     let roles: Vec<Value> = [Role::Light, Role::Medium, Role::Heavy].iter().map(|r| {
         let cat = catalog_now(inner);
         let entry = cat.entries.iter().find(|e| e.role == *r);
@@ -1888,10 +1893,15 @@ fn machine(inner: &Inner) -> Value {
         json!({"role": r.as_str(), "label": r.label(), "gb": gb, "slots": slots, "file": entry.and_then(|e| e.file.as_ref()).map(|f| f.gguf.clone())})
     }).collect();
     json!({
-        "memory_gb": inner.cfg.memory_bytes.map(|b| b as f64 / 1e9),
+        "memory_gb": memory_gb,
         "budget_gb": inner.cfg.memory_budget_gb,
-        "available_gb": available_now(inner),
+        // The engine's own reading (the counters its budget uses), less what the loaded models take
+        // back: free and used never add up past the Mac (final26).
+        "available_gb": crate::memory::free_beside_models(available_now(inner), memory_gb, used),
         "used_gb": used,
+        "swap_used_gb": swap.map(|s| s.0),
+        "swap_total_gb": swap.map(|s| s.1),
+        "swap_almost_full": crate::memory::swap_almost_full(swap),
         "loaded": rows,
         "roles": roles,
     })
@@ -1908,9 +1918,8 @@ pub fn quantization(tag: &str) -> String {
 fn downloads_status(inner: &Inner) -> Response {
     let loaded: Vec<String> = router_models(inner).unwrap_or_default().into_iter().filter(|(_, st)| st == "loaded").map(|(id, _)| id).collect();
     let on = !inner.cfg.registry.is_empty();
-    let models: Vec<Value> = inner
-        .cfg
-        .catalog
+    let cat = catalog_now(inner);
+    let models: Vec<Value> = cat
         .entries
         .iter()
         .map(|e| {
@@ -1933,8 +1942,14 @@ fn downloads_status(inner: &Inner) -> Response {
                 }
             };
             row["usable"] = json!(on_disk.is_some());
+            // The model the level uses now: Arc's own, or the file «Usa per» chose (a catalog
+            // offer's name, else the file's name).
+            row["model"] = json!(level_model_name(e));
             // Impostazioni › Modelli di Arc: the model itself, not only its download.
-            row["quant"] = json!(quantization(&e.tag));
+            row["quant"] = json!(match &e.file {
+                Some(f) => quantization(f.gguf.file_stem().and_then(|s| s.to_str()).unwrap_or("")),
+                None => quantization(&e.tag),
+            });
             row["ctx"] = json!(e.ctx);
             row["slots"] = json!(slots_of(inner, e));
             row["path"] = json!(on_disk.as_ref().map(|r| r.model.display().to_string()));
@@ -1945,6 +1960,41 @@ fn downloads_status(inner: &Inner) -> Response {
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
     Response::json(200, &json!({"downloads_on": on, "paused": inner.cfg.downloads.paused(), "updated_at": now, "active": inner.cfg.downloads.active(), "models": models}))
 }
+
+/// What a level's card calls its model: the catalog name, or for a file chosen with «Usa per» the
+/// verified offer it came from, else the file's name without `.gguf`.
+fn level_model_name(e: &Entry) -> String {
+    let Some(f) = &e.file else { return e.name.clone() };
+    let file = f.gguf.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    match crate::offers::OFFERS.iter().find(|o| o.file == file) {
+        Some(o) => o.name.to_string(),
+        None => f.gguf.file_stem().and_then(|s| s.to_str()).unwrap_or(&e.name).to_string(),
+    }
+}
+
+/// `POST /earendel/models/unload-idle`: every loaded model without a running request leaves memory
+/// (Verifica Earendel's «Libera memoria», when it found too little free). Kept models come back on
+/// their next request, not before [`UNLOAD_IDLE_HOLD`].
+fn unload_idle(inner: &Inner) -> Value {
+    let Ok(models) = router_models(inner) else { return json!({"unloaded": [], "freed_gb": 0.0}) };
+    let idle: Vec<String> = {
+        let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+        models.iter().filter(|(_, s)| s == "loaded").map(|(m, _)| m.clone()).filter(|m| keep.get(m).is_none_or(|k| k.inflight == 0)).collect()
+    };
+    let mut freed = 0.0;
+    let mut names = vec![];
+    for id in &idle {
+        freed += memory_of(inner, id).unwrap_or(0.0);
+        eprintln!("[earendel-engine] {id} unloaded on request: memory for the person's work");
+        unload(inner, id);
+        inner.rewarm_after.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), Instant::now() + UNLOAD_IDLE_HOLD);
+        names.push(catalog_now(inner).entries.iter().find(|e| e.router_id() == *id).map(|e| e.role.label().to_string()).unwrap_or_else(|| id.clone()));
+    }
+    json!({"unloaded": names, "freed_gb": (freed * 10.0_f64).round() / 10.0})
+}
+
+/// After «Libera memoria», kept models wait this long (or a request) before they load again.
+const UNLOAD_IDLE_HOLD: Duration = Duration::from_secs(15 * 60);
 
 /// `/v1/*` (OpenAI-compatible clients): the model name rewritten to the router's id.
 fn passthrough(inner: &Inner, req: &Request) -> Response {
@@ -2183,6 +2233,7 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             }
         }
         ("GET", "/earendel/models/found") => Response::json(200, &json!({"found": crate::offer_downloads::found(&inner.cfg.store.own)})),
+        ("POST", "/earendel/models/unload-idle") => Response::json(200, &unload_idle(inner)),
         ("POST", "/earendel/models/inspect") => {
             if !inner.cfg.cloud.as_ref().is_some_and(|c| c.admin(req.header(crate::cloud::ADMIN_HEADER))) {
                 return Response::error(403, "forbidden: Earendel's settings only");

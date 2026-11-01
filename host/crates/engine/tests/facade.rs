@@ -680,6 +680,7 @@ fn download_status_lists_every_model_for_the_bar() {
     let light = m("qwen3.5:9b");
     assert_eq!((light["quant"].clone(), light["ctx"].clone(), light["slots"].clone()), (json!("Q4_K_M"), json!(262_144), json!(1)), "{light}");
     assert!(light["path"].as_str().is_some_and(|p| !p.is_empty()) && light["size_bytes"].as_u64().is_some(), "{light}");
+    assert_eq!(light["model"], json!("qwen3.5:9b"), "Arc's own model keeps its name: {light}");
     let heavy = m("qwen3.6:35b-coding");
     assert_eq!((heavy["path"].clone(), heavy["size_bytes"].clone(), heavy["quant"].clone()), (Value::Null, Value::Null, json!("Q4_K_M")), "not on disk yet");
     assert_eq!(earendel_engine::facade::quantization("9b"), "");
@@ -1134,6 +1135,44 @@ fn the_engine_describes_this_mac_for_the_models_page() {
     assert!(v["loaded"].is_array() && v["used_gb"].as_f64().is_some(), "{v}");
 }
 
+/// final26: «Libera adesso 48,8 GB» and «In uso dai modelli 36,4 GB» together on a 68.7 GB Mac
+/// (macOS had paged the models out), and swap almost full with no word about it. Free and used
+/// together never exceed the Mac; the page learns when swap is almost full.
+#[test]
+fn this_macs_free_and_used_memory_add_up_and_a_full_swap_is_said() {
+    let w = world_with(vec!["qwen3.6-35b-coding"], |cfg| {
+        cfg.memory_bytes = Some(64 * 1024 * 1024 * 1024);
+        cfg.available_memory = Some(Arc::new(|| Some(60.0)));
+        cfg.swap = Some(Arc::new(|| Some((37.74, 38.65))));
+    });
+    let v: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/machine", None).1).unwrap();
+    let (memory, free, used) = (v["memory_gb"].as_f64().unwrap(), v["available_gb"].as_f64().unwrap(), v["used_gb"].as_f64().unwrap());
+    assert!(used > 10.0, "Heavy is loaded: {v}");
+    assert!(free + used <= memory + 1e-9, "free {free} + used {used} > the Mac's {memory}: {v}");
+    assert!((free - (memory - used)).abs() < 1e-9, "{v}");
+    assert_eq!((v["swap_used_gb"].clone(), v["swap_total_gb"].clone(), v["swap_almost_full"].clone()), (json!(37.74), json!(38.65), json!(true)), "{v}");
+    let calm = world_with(vec![], |cfg| {
+        cfg.memory_bytes = Some(64 * 1024 * 1024 * 1024);
+        cfg.available_memory = Some(Arc::new(|| Some(30.0)));
+        cfg.swap = Some(Arc::new(|| Some((1.0, 4.0))));
+    });
+    let v: Value = serde_json::from_slice(&request(calm.port, "GET", "/earendel/machine", None).1).unwrap();
+    assert_eq!((v["available_gb"].clone(), v["swap_almost_full"].clone()), (json!(30.0), json!(false)), "{v}");
+}
+
+/// final26: Verifica Earendel refused for lack of memory and offered nothing to do about it. «Libera
+/// memoria» unloads the models no request is using.
+#[test]
+fn idle_models_leave_memory_on_request() {
+    let w = world_with(vec!["qwen3.5-9b"], |_| {});
+    let (status, body) = request(w.port, "POST", "/earendel/models/unload-idle", None);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["unloaded"], json!(["Arc Light"]), "{v}");
+    assert!(v["freed_gb"].as_f64().is_some_and(|g| g > 0.0), "{v}");
+    assert_eq!(w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.5-9b").count(), 1);
+}
+
 /// final25, 59:25: Open WebUI's dozens of embedding requests at once were refused by the CPU server,
 /// the engine took it for dead and reloaded it three times (the router killed it). A refused
 /// connection is asked again before any reload, and requests that fail together reload it once.
@@ -1288,6 +1327,13 @@ fn a_level_takes_a_gguf_only_from_earendels_settings_and_only_when_it_fits() {
     assert_eq!(heavy_unloads(&w), 1, "the level's old model leaves memory");
     let machine: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/machine", None).1).unwrap();
     assert_eq!(machine["roles"][2]["file"], json!(file), "the engine counts the new file's memory: {machine}");
+    // final26: the Arc Heavy card (Modelli di Arc, from /earendel/downloads) still named the old
+    // model and its file after «Usa per»: it follows the level's model now, keeping its catalog name.
+    let downloads: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/downloads", None).1).unwrap();
+    let heavy = downloads["models"].as_array().unwrap().iter().find(|m| m["role"] == "heavy").cloned().unwrap();
+    assert_eq!((heavy["name"].clone(), heavy["model"].clone(), heavy["path"].clone(), heavy["ctx"].clone()),
+               (json!("qwen3.6:35b-coding"), json!("m"), json!(file), json!(4096)), "{heavy}");
+    assert_eq!(heavy["usable"], json!(true), "{heavy}");
     std::fs::write(dir.join("bad.gguf"), b"nope").unwrap();
     let (status, reply) = request_with(w.port, "POST", "/earendel/models/use", Some(json!({"role": "heavy", "gguf": dir.join("bad.gguf")})), &admin);
     assert!(status == 400 && String::from_utf8_lossy(&reply).contains("GGUF"), "{}", String::from_utf8_lossy(&reply));
