@@ -72,7 +72,9 @@ class SidebarWiring(unittest.TestCase):
         self.assertIn('UserDefaults.standard.set(!hidden, forKey: "EarendelSessionsHidden")', toggle)
         self.assertIn('applyLayout(animated: true)', toggle)
         self.assertIn('!UserDefaults.standard.bool(forKey: "EarendelSessionsHidden")', window)
-        self.assertIn('animated: animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion', window)
+        self.assertIn('animated: animated && !EarendelLook.reducesMotion', window)
+        # Impostazioni › Aspetto's choice or the Mac's own Reduce motion.
+        self.assertIn('reduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion', (PACKAGING / 'Palette.swift').read_text())
 
 
 if __name__ == '__main__':

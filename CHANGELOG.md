@@ -9,6 +9,17 @@
   "N file cambiati · Rivedi o annulla" stays as it was, under the cards.
 - The host writes one ```diff block per file (still a highlighted diff anywhere Open WebUI shows it);
   the app's page script draws the card, from text only, never markup.
+### Impostazioni › Aspetto
+- A new section with a live preview (sidebar, Arc's message, code block, filled button): theme
+  (Sistema, Chiaro, Scuro), accent (Earendel, Indaco, Salvia, Prugna, Grafite, all AA in both themes),
+  interface font (SF Pro, SF Pro Rounded, New York, Avenir Next, Charter), interface scale (90–175 %,
+  ⌘+ ⌘− ⌘0 in View) and chat text size (85–150 %),
+  chat line spacing, code font and size, density, message width, reasoning open by default, reduced
+  motion (also following the Mac's setting). Every choice applies at once to the native views and to
+  the open chat, through a style element the app injects (no change to Open WebUI's bundle, no
+  reload); the reasoning choice is Open WebUI's own "expand details", saved through its route.
+- View › Aspetto now applies the theme without reloading the chat.
+- Esporta, Importa and Ripristina carry the new keys; every row is in the settings search.
 
 ### Search in past sessions
 - Arc can look up what was said or done in another session: the `cerca_sessioni` tool searches the
