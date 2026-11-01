@@ -55,6 +55,14 @@ for id in $($M/voicebench voices it); do
   $PY $M/tts.py apple-$id $S/data/tts-it.jsonl $T/it-apple-$id apple $M/voicebench $id
 done
 
+log "TTS it: earendel-tts (the app's server), model loaded once"
+TTSB=$S/earendel-tts   # cargo build --release -p earendel-engine --bin earendel-tts, copied here
+LIB=$S/x/sherpa-onnx-v1.13.8-osx-arm64-shared/lib/libsherpa-onnx-c-api.dylib
+for variant in "int8 $K8 cpu 4" "int8 $K8 cpu 8" "fp32 $K cpu 4" "int8 $K8 coreml 4"; do
+  set -- $variant
+  $PY $M/tts_server.py server-$1-$3-$4 $TTSB $LIB $2 $3 $4 $S/data/tts-it.jsonl it $T/it-server-$1-$3-$4
+done
+
 log "TTS en"
 $PY $M/tts.py kokoro-heart-fp32 $S/data/tts-en.jsonl $T/en-kokoro-heart sherpa $SH/sherpa-onnx-offline-tts --kokoro-model=$K/model.onnx $KARGS --kokoro-lang=en-us --sid=3
 $PY $M/tts.py apple-samantha-compact $S/data/tts-en.jsonl $T/en-apple-samantha apple $M/voicebench com.apple.voice.compact.en-US.Samantha
