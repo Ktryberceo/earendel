@@ -823,7 +823,7 @@ func attachArtifactsPage(root: NSView, over chat: NSView, client: WorkspaceClien
     root.addSubview(page, positioned: .above, relativeTo: chat)
     NSLayoutConstraint.activate([
         page.leadingAnchor.constraint(equalTo: chat.leadingAnchor),
-        page.trailingAnchor.constraint(equalTo: chat.trailingAnchor),
+        pageTrailing(page, on: chat),
         page.topAnchor.constraint(equalTo: root.topAnchor),
         page.bottomAnchor.constraint(equalTo: chat.bottomAnchor),
     ])

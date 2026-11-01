@@ -68,6 +68,7 @@ enum WorkspaceCheck {
         filterChecks(rows: rows, now: now, calendar: calendar)
         tabChecks()
         widthChecks()
+        frameChecks()
         print("PASS: workspace logic")
     }
 
@@ -171,8 +172,11 @@ enum WorkspaceCheck {
         expect(fit == (300, 400), "room for all: \(fit)")
         fit = PaneWidths.fit(sidebar: 300, panel: 400, window: 1000)
         expect(fit == (300, 320), "the panel gives way first: \(fit)")
+        fit = PaneWidths.fit(sidebar: 300, panel: 400, window: 900)
+        expect(fit == (260, 260), "then the sidebar, neither below its minimum: \(fit)")
         fit = PaneWidths.fit(sidebar: 300, panel: 400, window: 800)
-        expect(fit == (200, 260), "then the sidebar, neither below its minimum: \(fit)")
+        expect(fit == (300, 0), "when even the minimums do not fit, the panel steps aside: \(fit)")
+        expect(PaneWidths.fit(sidebar: nil, panel: 400, window: 700) == (0, 320), "without the sidebar the panel still fits")
         fit = PaneWidths.fit(sidebar: nil, panel: 400, window: 700)
         expect(fit == (0, 320), "a closed sidebar takes nothing: \(fit)")
         fit = PaneWidths.fit(sidebar: 260, panel: nil, window: 600)
@@ -181,5 +185,22 @@ enum WorkspaceCheck {
         expect(PaneWidths.dragSidebar(to: 400, panel: 500, window: 1200) == 320, "drag stops where the chat would get too narrow")
         expect(PaneWidths.dragPanel(to: 120, sidebar: 260, window: 1200) == 260, "the panel keeps its minimum")
         expect(PaneWidths.dragPanel(to: 700, sidebar: 260, window: 1200) == 560, "the panel leaves the chat its minimum")
+    }
+
+    /// A saved frame larger than the screen comes back inside it (final22: 1646 pt on 1280).
+    static func frameChecks() {
+        let screen = CGRect(x: 0, y: 25, width: 1280, height: 775)
+        let minimum = CGSize(width: 760, height: 650)
+        var fitted = fitWindowFrame(CGRect(x: 120, y: 40, width: 1646, height: 900), visible: screen, minimum: minimum)
+        expect(fitted == CGRect(x: 0, y: 25, width: 1280, height: 775), "too large: shrinks into the screen: \(fitted)")
+        fitted = fitWindowFrame(CGRect(x: 900, y: 500, width: 1000, height: 700), visible: screen, minimum: minimum)
+        expect(fitted == CGRect(x: 280, y: 100, width: 1000, height: 700), "off the edge: moves in, keeps its size: \(fitted)")
+        let inside = CGRect(x: 100, y: 60, width: 1100, height: 700)
+        expect(fitWindowFrame(inside, visible: screen, minimum: minimum) == inside, "a frame that fits stays as it is")
+        fitted = fitWindowFrame(CGRect(x: 3000, y: 2000, width: 1646, height: 900), visible: screen, minimum: minimum)
+        expect(screen.contains(fitted) && fitted.width == 1280, "a frame on a screen that is gone comes back: \(fitted)")
+        fitted = fitWindowFrame(CGRect(x: 0, y: 0, width: 400, height: 300), visible: screen, minimum: minimum)
+        expect(fitted.width == 760 && fitted.height == 650, "never below the minimum: \(fitted)")
+        expect(fitWindowFrame(inside, visible: nil, minimum: minimum) == inside, "no screen known: unchanged")
     }
 }

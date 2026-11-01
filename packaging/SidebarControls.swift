@@ -26,6 +26,19 @@ extension NSLayoutConstraint.Priority {
     /// `windowSizeStayPut` (500), so a narrow window shrinks the view instead (live on final20,
     /// widths at `defaultHigh` grew the window to 1646 pt while a column edge was dragged).
     static let wish = NSLayoutConstraint.Priority(490)
+    /// A page over the chat keeps the chat's right edge unless its content cannot fit: then it runs
+    /// past it (clipped by the window) instead of making the chat, and the window, wider (final22).
+    static let giveWay = NSLayoutConstraint.Priority(494)
+    /// The sidebar's and the panel's widths: above every wish, still below windowSizeStayPut, so a
+    /// person can always make the window narrower; the layout then refits the columns (PaneWidths).
+    static let column = NSLayoutConstraint.Priority(495)
+}
+
+/// A page over the chat column: its right edge on the chat's, giving way (`.giveWay`).
+func pageTrailing(_ page: NSView, on chat: NSView) -> NSLayoutConstraint {
+    let edge = page.trailingAnchor.constraint(equalTo: chat.trailingAnchor)
+    edge.priority = .giveWay
+    return edge
 }
 
 extension NSAppearance {

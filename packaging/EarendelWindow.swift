@@ -359,6 +359,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 760, height: 650)
         window.setFrameAutosaveName("EarendelChat")
+        // A frame saved larger than the screen (final22: 1646 pt on 1280) comes back inside it.
+        window.setFrame(fitWindowFrame(window.frame, visible: (window.screen ?? NSScreen.main)?.visibleFrame, minimum: window.minSize), display: false)
         window.center()
         setupView.onRetry = { [weak self] in self?.retrySetup(nil) }
         window.contentView = setupView

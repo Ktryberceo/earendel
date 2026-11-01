@@ -782,6 +782,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-01 — Required column widths and page edges set the window's minimum; a saved frame is
+  restored as it is.** Live on final22 the work window reopened at 1646 pt on a 1280 pt screen and
+  would not go below 1459. Three causes: the sidebar's and the panel's widths were required constants;
+  the pages over the chat (Artefatti 636 pt, Routine 632, Connettori 386 at their narrowest) were pinned
+  to both chat edges, so their minimum became the chat's; and AppKit restores an autosaved frame even
+  when it no longer fits the screen. Now the columns' widths are `.column` (495), a page's right edge
+  `.giveWay` (494), the restored frame goes through `fitWindowFrame`, and when the narrowest columns do
+  not fit the panel steps aside. `WindowLimitsCheck.swift` builds the whole window offscreen and
+  squeezes it: 1816 pt needed before the fix, at most the 760 pt minimum after.
 - **2026-11-01 — A window grows for any width its content holds at priority 500 or more.** Live on
   final20: dragging a column edge grew the work window to 1646 pt, past the screen. AppKit keeps a
   window's size only against constraints below `windowSizeStayPut` (500); "preferred" widths at

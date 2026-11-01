@@ -1396,10 +1396,13 @@ func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView,
     clip.addSubview(sidebar)
     [clip, chat, right, status].forEach(root.addSubview)
     let toggle = SidebarToggleButton()
+    // The columns' widths yield to the window (`.column`): it can always be made narrower, and
+    // refit then shares the new width (final22: required widths held the window at 1459 pt).
+    let columnWidth = { (constraint: NSLayoutConstraint) -> NSLayoutConstraint in constraint.priority = .column; return constraint }
     let layout = WorkspaceLayout(chatAtEdge: chat.trailingAnchor.constraint(equalTo: right.leadingAnchor),
-                                 sidebarWidth: clip.widthAnchor.constraint(equalToConstant: 0),
-                                 sidebarInner: sidebar.widthAnchor.constraint(equalToConstant: CGFloat(widths.sidebar)),
-                                 rightWidth: right.widthAnchor.constraint(equalToConstant: 0),
+                                 sidebarWidth: columnWidth(clip.widthAnchor.constraint(equalToConstant: 0)),
+                                 sidebarInner: columnWidth(sidebar.widthAnchor.constraint(equalToConstant: CGFloat(widths.sidebar))),
+                                 rightWidth: columnWidth(right.widthAnchor.constraint(equalToConstant: 0)),
                                  toggle: toggle, toggleLeading: toggle.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 78),
                                  widths: widths, root: root, sidebar: sidebar, panel: right)
     NSLayoutConstraint.activate([
@@ -1448,9 +1451,10 @@ func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView,
     let tabs = layout.tabs, panelToggle = layout.panelToggle
     [toggle, panelToggle, tabs].forEach { root.addSubview($0) }
     let tabsAtChat = tabs.leadingAnchor.constraint(equalTo: chat.leadingAnchor, constant: 8)
-    tabsAtChat.priority = .defaultHigh
+    // Wishes: the tabs follow the chat, never move it (the columns are `.column`).
+    tabsAtChat.priority = .wish
     let tabsToEnd = tabs.trailingAnchor.constraint(equalTo: chat.trailingAnchor, constant: -8)
-    tabsToEnd.priority = .defaultHigh
+    tabsToEnd.priority = .wish
     NSLayoutConstraint.activate([
         layout.toggleLeading,
         toggle.topAnchor.constraint(equalTo: root.topAnchor),

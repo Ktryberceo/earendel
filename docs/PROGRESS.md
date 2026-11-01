@@ -3,6 +3,13 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-01 — La finestra di lavoro sta nello schermo (Claude, sessione laterale, ai/window-frame-fix)
+
+- Difetto dal vivo su final22: finestra riaperta a 1646 px su uno schermo da 1280, non scendeva sotto 1459.
+- Cause: larghezze delle colonne obbligatorie, pagine sopra la chat (Artefatti 636, Routine 632, Connettori 386) legate ai due bordi, cornice salvata ripristinata così com'era.
+- Ora: colonne a priorità 495, pagine che cedono (494), cornice riportata nello schermo visibile, pannello che si fa da parte se i minimi non entrano.
+- Check `WindowLimitsCheck`: finestra intera ricostruita e compressa, 1816 px prima, al massimo 760 dopo.
+
 ## 2026-11-01 — Quick Entry (Claude, sessione laterale, ai/quick-entry)
 - Pannello `NSPanel` non attivante con scorciatoia globale (⌃⌥Spazio, Carbon `RegisterEventHotKey`): campo, sessione (nuova o una delle 8 recenti), Invio; Esc chiude.
 - L'invio passa dalla finestra della chat come farebbe una persona: apre la sessione e usa il riquadro e il pulsante d'invio della pagina. Una bozza già presente non viene toccata; un errore riapre il pannello con il testo.

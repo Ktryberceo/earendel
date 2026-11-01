@@ -591,7 +591,7 @@ final class ConnectorsPresenter {
         if view.superview == nil, let parent = chat.superview {
             parent.addSubview(view, positioned: .above, relativeTo: chat)
             NSLayoutConstraint.activate([
-                view.leadingAnchor.constraint(equalTo: chat.leadingAnchor), view.trailingAnchor.constraint(equalTo: chat.trailingAnchor),
+                view.leadingAnchor.constraint(equalTo: chat.leadingAnchor), pageTrailing(view, on: chat),
                 view.topAnchor.constraint(equalTo: chat.topAnchor), view.bottomAnchor.constraint(equalTo: chat.bottomAnchor),
             ])
         }
