@@ -98,7 +98,7 @@ impl Server {
         let (lang_c, cpu) = (CString::new(lang).unwrap(), CString::new(self.provider.as_str()).unwrap_or_default());
         // SAFETY: every field is a pointer, int or float, for which zero is "unset" in sherpa-onnx.
         let mut cfg: TtsConfig = unsafe { std::mem::zeroed() };
-        cfg.model.kokoro = Kokoro { model: model.as_ptr(), voices: voices.as_ptr(), tokens: tokens.as_ptr(), data_dir: data.as_ptr(), length_scale: 1.0, dict_dir: dict.as_ptr(), lexicon: lexicon.as_ptr(), lang: lang_c.as_ptr() };
+        cfg.model.kokoro = Kokoro { model: model.as_ptr(), voices: voices.as_ptr(), tokens: tokens.as_ptr(), data_dir: data.as_ptr(), length_scale: 1.0, dict_dir: if d.join("dict").is_dir() { dict.as_ptr() } else { std::ptr::null() }, lexicon: if d.join("lexicon-us-en.txt").is_file() { lexicon.as_ptr() } else { std::ptr::null() }, lang: lang_c.as_ptr() };
         cfg.model.num_threads = self.threads;
         cfg.model.provider = cpu.as_ptr();
         cfg.max_num_sentences = 1;

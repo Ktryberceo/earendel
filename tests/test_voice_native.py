@@ -39,6 +39,24 @@ class VoiceNativeTests(unittest.TestCase):
         self.assertIn('requestMediaCapturePermissionFor', swift)
         self.assertIn('chatMicrophoneDecision(', swift)
 
+    def test_the_build_bundles_the_pinned_voice(self):
+        build = (ROOT / 'scripts/build-mac-app.sh').read_text()
+        self.assertIn('bash scripts/bundle-voice.sh "${APP}/Contents/Resources" "$IDENTITY" "${HOST_BIN_DIR}/earendel-tts"', build)
+        self.assertIn('--bin earendel-tts', build)
+        self.assertNotIn('prepare_whisper_model', build)
+        for path in ('voice/voice.json', 'voice/bin/whisper-server', 'voice/bin/earendel-tts', 'licenses/voice-NOTICE.txt'):
+            self.assertIn(f'  {path}\n', build)
+        script = (ROOT / 'scripts/bundle-voice.sh').read_text()
+        # Every download is pinned by SHA-256 and the source by its tagged commit.
+        fetches = [line for line in script.splitlines() if line.startswith('fetch ')]
+        self.assertGreaterEqual(len(fetches), 3)
+        self.assertIn('d1be6fde11ac6e0407606b4e42fe72d34add8037', script)
+        self.assertEqual(script.count('fetch "$'), len(fetches))
+        # The speech servers keep off the GPU, and every Mach-O is signed with the hardened runtime.
+        self.assertIn('-DGGML_METAL=OFF', script)
+        self.assertIn('"-ng"', script)
+        self.assertIn('codesign --force --timestamp --options runtime', script)
+
 
 if __name__ == '__main__':
     unittest.main()

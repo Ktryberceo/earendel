@@ -332,3 +332,31 @@ fn whisper_transcribes_a_known_italian_recording() {
     }
     assert!(text.contains("nove") || text.contains('9'), "the hour is missing from {text:?}");
 }
+
+/// The app's own `voice/` folder (`EARENDEL_VOICE_TEST_BUNDLE`, made by scripts/bundle-voice.sh):
+/// its manifest starts both servers, a known Italian recording is transcribed and Arc's reply is
+/// spoken. Loads two models: run it alone.
+#[test]
+fn the_bundled_voice_listens_and_speaks() {
+    let Some(dir) = real("EARENDEL_VOICE_TEST_BUNDLE") else { return eprintln!("skipped: no bundled voice") };
+    let logs = scratch("voice-bundle");
+    let vc = voice::from_manifest(&dir, logs.join("work"), &logs).expect("voice.json");
+    let mut cfg = FacadeConfig::new(Catalog::new(vec![]), Store::new(logs.join("own"), None), 1);
+    cfg.listen_port = 0;
+    cfg.registry = String::new();
+    cfg.voice = Some(Arc::new(Voice::new(vc)));
+    let facade = Facade::start(cfg).unwrap();
+    let port = facade.port();
+    let sentence = "Domani alle nove c'è la riunione con il fornitore.";
+    assert!(std::process::Command::new("/usr/bin/say").args(["-v", "Alice", "-o"]).arg(logs.join("s.aiff")).arg(sentence).status().unwrap().success());
+    assert!(std::process::Command::new("/usr/bin/afconvert").args(["-f", "m4af", "-d", "aac"]).arg(logs.join("s.aiff")).arg(logs.join("s.m4a")).status().unwrap().success());
+    let (ctype, body) = multipart(&[("file", Some("recording.wav"), &std::fs::read(logs.join("s.m4a")).unwrap())]);
+    let (status, _, out) = post(port, "/v1/audio/transcriptions", &ctype, &body);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&out));
+    let text = serde_json::from_slice::<Value>(&out).unwrap()["text"].as_str().unwrap().to_lowercase();
+    assert!(text.contains("riunione") && text.contains("fornitore"), "no language given, Italian detected: {text:?}");
+    let body = json!({"input": "Va bene, ho segnato la riunione di domani.", "voice": "it"}).to_string();
+    let (status, ctype, audio) = post(port, "/v1/audio/speech", "application/json", body.as_bytes());
+    assert_eq!((status, ctype.as_str()), (200, "audio/wav"));
+    assert!(audio.len() > 48_000, "{} bytes", audio.len());
+}
