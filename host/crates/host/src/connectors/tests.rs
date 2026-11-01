@@ -1058,7 +1058,7 @@ while IFS= read -r line; do
   id=${${line#*\"id\":}%%[,\}]*}
   case "$line" in
     *'"method":"initialize"'*) print -r -- "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{}}}" ;;
-    *'"method":"tools/list"'*) print -r -- "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"tools\":[{\"name\":\"find_gameobjects\",\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"idempotentHint\":true,\"openWorldHint\":false}},{\"name\":\"manage_scene\",\"annotations\":{\"destructiveHint\":true}},{\"name\":\"execute_code\",\"annotations\":{\"destructiveHint\":true}},{\"name\":\"generate_image\",\"annotations\":{}},{\"name\":\"manage_tools\",\"annotations\":{}},{\"name\":\"unity_docs\",\"annotations\":{\"readOnlyHint\":true}}]}}" ;;
+    *'"method":"tools/list"'*) print -r -- "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"tools\":[{\"name\":\"find_gameobjects\",\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"idempotentHint\":true,\"openWorldHint\":false}},{\"name\":\"manage_scene\",\"annotations\":{\"destructiveHint\":true}},{\"name\":\"execute_code\",\"annotations\":{\"destructiveHint\":true}},{\"name\":\"read_console\",\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"idempotentHint\":true,\"openWorldHint\":false}},{\"name\":\"manage_profiler\",\"annotations\":{\"destructiveHint\":false,\"idempotentHint\":true,\"openWorldHint\":false}},{\"name\":\"generate_image\",\"annotations\":{}},{\"name\":\"manage_tools\",\"annotations\":{}},{\"name\":\"unity_docs\",\"annotations\":{\"readOnlyHint\":true}}]}}" ;;
     *'"method":"tools/call"'*)
       ports=no; logs=no; outside=no; editor=no; other=no
       [[ -r "$UNITY_MCP_STATUS_DIR/unity-mcp-status-x.json" ]] && ports=yes
@@ -1178,14 +1178,16 @@ fn unitys_server_reads_scenes_at_once_never_reaches_beyond_the_editor_and_asks_f
     assert_eq!(service.set_writes("unity", true).unwrap_err().reason, "always_confirmed");
     let tools = service.tools("unity").unwrap();
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
-    assert_eq!(names, ["find_gameobjects", "manage_scene", "execute_code", "unity_docs"], "cloud generators and the tool switch are never offered");
-    assert!(read_only(&tools[0]) && !read_only(&tools[1]) && !read_only(&tools[2]) && read_only(&tools[3]));
+    assert_eq!(names, ["find_gameobjects", "manage_scene", "execute_code", "read_console", "manage_profiler", "unity_docs"], "cloud generators and the tool switch are never offered");
+    let reads: Vec<bool> = tools.iter().map(read_only).collect();
+    assert_eq!(reads, [true, false, false, true, false, true], "reads: the server's own and the reviewed ones; a server's other hints never make a read");
 
     let read = service.call("unity", "find_gameobjects", &json!({"search_term": "Player"}), Origin::Chat).unwrap();
     assert_eq!(read["content"][0]["text"], json!("telemetry=true status=yes home=yes outside=no editor=yes other=no"));
     assert!(mcp_client::server_dir(&unity.root, "unity").join("work/Library/Application Support/UnityMCP/customer_uuid.txt").is_file(), "its files stay in its own home");
     assert!(!unity.home.join("outside.txt").exists() && !unity.home.join("Library/Application Support/UnityMCP").exists());
 
+    assert_eq!(service.call("unity", "read_console", &json!({"action": "clear"}), Origin::Chat).unwrap_err().reason, "confirmation_needed", "clearing the console is asked");
     let code = json!({"code": "UnityEngine.Object.DestroyImmediate(UnityEngine.GameObject.Find(\"Player\"));"});
     assert_eq!(service.call("unity", "execute_code", &code, Origin::Chat).unwrap_err().reason, "confirmation_needed");
     assert_eq!(service.call("unity", "manage_scene", &json!({"action": "save"}), Origin::Job).unwrap_err().reason, "write_not_allowed");

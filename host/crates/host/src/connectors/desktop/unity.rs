@@ -38,6 +38,11 @@ pub const PORTS: std::ops::RangeInclusive<u16> = 6400..=6499;
 /// which tools the server shows.
 pub const HIDDEN: &[&str] = &["generate_audio", "generate_image", "generate_model", "import_model", "blender_bridge", "manage_tools"];
 
+/// Tools the server does not call read-only that Earendel runs at once, after reading them at the
+/// tag: `find_gameobjects` only searches (its preflight may make Unity refresh assets);
+/// `read_console` reads, unless `action` is `clear`, which then waits for the person's yes.
+pub const REVIEWED_READS: &[(&str, Option<(&str, &str)>)] = &[("find_gameobjects", None), ("read_console", Some(("action", "clear")))];
+
 /// One wheel or archive Earendel downloads, with its digest.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wheel {
@@ -143,8 +148,9 @@ pub fn project(path: &Path) -> Result<Project, String> {
         return Err("Non è un progetto Unity: manca la cartella Assets.".into());
     }
     let manifest = path.join("Packages/manifest.json");
-    if !std::fs::symlink_metadata(&manifest).map(|m| m.file_type().is_file()).unwrap_or(false) {
-        return Err("Il progetto non ha Packages/manifest.json.".into());
+    let packages_real = std::fs::symlink_metadata(path.join("Packages")).map(|m| m.file_type().is_dir()).unwrap_or(false);
+    if !packages_real || !std::fs::symlink_metadata(&manifest).map(|m| m.file_type().is_file()).unwrap_or(false) {
+        return Err("Il progetto non ha Packages/manifest.json come file normale.".into());
     }
     let editor = version.lines().find_map(|l| l.strip_prefix("m_EditorVersion:")).map(|v| v.trim().to_string()).unwrap_or_default();
     let numbers: Vec<u32> = editor.split(|c: char| !c.is_ascii_digit()).filter_map(|p| p.parse().ok()).take(2).collect();
@@ -323,11 +329,37 @@ pub fn remove_from_project(layout: &Layout, project: &Path) -> Result<(), String
 }
 
 /// Written as Unity writes it: two spaces, keys in their order, a final newline; whole or not at all.
+/// Never through a link: `Packages` must be a real folder and the manifest a real file inside the
+/// project, checked again just before the rename; the temporary file is new, with a random name.
 fn write_manifest(path: &Path, value: &Value) -> Result<(), String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let real = |p: &Path, dir: bool| std::fs::symlink_metadata(p).map(|m| if dir { m.file_type().is_dir() } else { m.file_type().is_file() }).unwrap_or(false);
+    let packages = path.parent().ok_or("manifest senza cartella")?;
+    if !real(packages, true) || !real(path, false) {
+        return Err(format!("{} non è un file normale in una cartella normale: Earendel non lo modifica.", path.display()));
+    }
     let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())? + "\n";
-    let temp = path.with_extension("json.earendel-tmp");
-    std::fs::write(&temp, text).map_err(|e| e.to_string())?;
-    std::fs::rename(&temp, path).map_err(|e| e.to_string())
+    let temp = packages.join(format!(".manifest.json.earendel-{}", super::super::oauth::random_token(8)));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o644).custom_flags(libc_nofollow()).open(&temp).map_err(|e| e.to_string())?;
+    let written = file.write_all(text.as_bytes()).and_then(|()| file.sync_all());
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&temp);
+        return Err(e.to_string());
+    }
+    if !real(packages, true) || !real(path, false) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("{} è cambiato durante la scrittura: Earendel non lo modifica.", path.display()));
+    }
+    std::fs::rename(&temp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&temp);
+        e.to_string()
+    })
+}
+
+/// `O_NOFOLLOW` on macOS.
+const fn libc_nofollow() -> i32 {
+    0x0100
 }
 
 /// Installs the server (if not there yet) and adds the package to `project`.
@@ -478,6 +510,27 @@ pub(crate) mod tests {
         uninstall(&layout).unwrap();
         assert_eq!(std::fs::read_to_string(game.manifest()).unwrap(), MANIFEST, "the line out, the rest as it was");
         assert!(!layout.root.exists());
+    }
+
+    #[test]
+    fn a_manifest_or_packages_folder_that_is_a_link_is_never_written() {
+        let dir = scratch("links");
+        let layout = Layout { root: dir.0.join("connectors/unity") };
+        let game = fake_project(&dir.0, "Gioco", "6000.2.1f1", MANIFEST);
+        let elsewhere = dir.0.join("elsewhere.json");
+        std::fs::write(&elsewhere, MANIFEST).unwrap();
+        std::fs::remove_file(game.join("Packages/manifest.json")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, game.join("Packages/manifest.json")).unwrap();
+        assert!(project(&game).unwrap_err().contains("file normale"));
+        // Checked again when writing, if it became a link after the choice.
+        let other = fake_project(&dir.0, "Altro", "6000.2.1f1", MANIFEST);
+        let chosen = project(&other).unwrap();
+        std::fs::remove_file(other.join("Packages/manifest.json")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, other.join("Packages/manifest.json")).unwrap();
+        assert!(add_to_project(&layout, &chosen).unwrap_err().contains("non è un file normale"));
+        assert_eq!(std::fs::read_to_string(&elsewhere).unwrap(), MANIFEST, "the link's target untouched");
+        let names: Vec<String> = std::fs::read_dir(other.join("Packages")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["manifest.json"], "no temporary file left");
     }
 
     #[test]
