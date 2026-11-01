@@ -248,6 +248,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     /// Impostazioni: one window, a section for each group of settings (SettingsWindow.swift).
     private lazy var settings: SettingsWindowController = makeSettings()
     private var avatarObserver: NSObjectProtocol?
+    private var appearanceObserver: NSObjectProtocol?
     private var profileSave: DispatchWorkItem?
 
     @objc func showSettings(_ sender: Any?) {
@@ -356,6 +357,9 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         ArcWorkSettings.register()
         arcActivity.openChat = { [weak self] id in self?.openChat(id) }
         UNUserNotificationCenter.current().delegate = arcActivity
+        let look = AppearanceSettings(.standard)
+        look.activate()
+        NSApp.appearance = look.nsAppearance
         window.appearance = windowAppearance(prefs.appearance)
         window.title = "Earendel"
         window.isReleasedWhenClosed = false
@@ -1337,6 +1341,16 @@ extension ChatWindow: NSMenuItemValidation {
             self?.pushAvatars(profile: true)
         }
         pushAvatars(profile: false)
+        // Impostazioni › Aspetto: the window's theme, the chat's style at once (no reload), Open
+        // WebUI's "expand details" when that choice changed, the sidebar in the new type.
+        appearanceObserver = NotificationCenter.default.addObserver(forName: AppearanceSettings.changed, object: nil, queue: .main) { [weak self] note in
+            guard let self else { return }
+            let look = AppearanceSettings(.standard)
+            self.window.appearance = windowAppearance(look.theme)
+            self.webView?.evaluateJavaScript(look.pageScript(systemReduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                                                             syncReasoning: note.userInfo?["syncReasoning"] as? Bool == true))
+            self.reloadWithWorkspaceScript(reload: false)
+        }
         sidebar.onPin = { [weak self] chat in
             self?.client.request("POST", "/api/v1/chats/\(chat)/pin") { _, _ in self?.refreshSessions() }
         }
@@ -1398,7 +1412,7 @@ extension ChatWindow: NSMenuItemValidation {
         let mode = prefs.mode
         sidebar.mode = mode
         workspaceLayout?.showSidebar(sessionsShown, sidebar,
-                                     animated: animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+                                     animated: animated && !EarendelLook.reducesMotion)
         workspaceLayout?.toggle.isHidden = prefs.webSidebar
         workspaceLayout?.showPanel(prefs.rightColumnOpen)
         statusBar.update(status: statusBar.status, mode: mode, chat: shownChat, project: projectOfShownChat())
@@ -1825,21 +1839,23 @@ extension ChatWindow: NSMenuItemValidation {
         reloadWithWorkspaceScript()
     }
 
+    /// View › Aspetto: the same theme as Impostazioni › Aspetto, applied the same way (no reload).
     @objc func chooseAppearance(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let value = Appearance(rawValue: raw) else { return }
         prefs.appearance = value
-        window.appearance = windowAppearance(value)
-        reloadWithWorkspaceScript()
+        applyEverywhere(AppearanceSettings(.standard), syncReasoning: false)
     }
 
-    private func reloadWithWorkspaceScript() {
+    /// Puts the workspace script back with the current choices; `reload` shows them in the page now,
+    /// otherwise the next page load picks them up (the appearance style is pushed live instead).
+    private func reloadWithWorkspaceScript(reload: Bool = true) {
         guard let view = webView else { return }
         let controller = view.configuration.userContentController
         let scripts = controller.userScripts.filter { !$0.source.contains("earendel-workspace-style") }
         controller.removeAllUserScripts()
         scripts.forEach(controller.addUserScript)
         controller.addUserScript(workspaceScript())
-        view.reload()
+        if reload { view.reload() }
     }
 
     /// At document start: Open WebUI follows the window's appearance, its sidebar stays closed
@@ -1859,6 +1875,7 @@ extension ChatWindow: NSMenuItemValidation {
           (document.head || document.documentElement).appendChild(style);
         })();
         \(avatarScript())
+        \(AppearanceSettings(.standard).pageScript(systemReduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, syncReasoning: false))
         """
         return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
     }
