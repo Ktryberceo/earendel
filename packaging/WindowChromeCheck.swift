@@ -61,18 +61,22 @@ enum WindowChromeCheck {
                "\(name): the strip covers the title bar: \(strip)")
         expect(drag[0].mouseDownCanMoveWindow && !drag[0].isAccessibilityElement(), "\(name): the strip moves the window, silently")
         let middle = NSPoint(x: full.midX, y: full.maxY - bar / 2)
-        expect(content.hitTest(content.convert(middle, from: nil)) === drag[0], "\(name): a click in the bar reaches the strip")
+        // Unless a control meant for the bar (a session tab) is there.
+        let reached = content.hitTest(content.convert(middle, from: nil))
+        expect(reached === drag[0] || sequence(first: reached, next: { $0?.superview }).contains { $0 is TitlebarControl },
+               "\(name): a click in the bar reaches the strip")
         let lights = trafficLights(window)
         expect(lights.count == 3 && lights.allSatisfy { $0.minY >= safeTop - 1 }, "\(name): traffic lights in the bar: \(lights)")
         for view in descendants(content) where !view.isHiddenOrHasHiddenAncestor && view.frame.height > 0 && view.frame.width > 0 {
             guard view is NSControl || view is NSSearchField else { continue }
             let frame = inWindow(view)
-            // The sidebar toggle is the one control meant for the bar: inside it, clear of the lights.
-            if view is SidebarToggleButton {
+            // The controls meant for the bar (sidebar and panel toggles, session tabs): inside it,
+            // clear of the lights.
+            if sequence(first: view, next: { $0.superview }).contains(where: { $0 is TitlebarControl }) {
                 let frame = view.superview!.convert(view.alignmentRect(forFrame: view.frame), to: nil)
-                expect(frame.minY >= safeTop - 0.5 && frame.maxY <= full.maxY + 0.5, "\(name): the sidebar toggle sits in the bar: \(frame)")
+                expect(frame.minY >= safeTop - 0.5 && frame.maxY <= full.maxY + 0.5, "\(name): \(type(of: view)) sits in the bar: \(frame)")
                 expect(!lights.contains { $0.intersects(frame) } && frame.minX >= (lights.map(\.maxX).max() ?? 0) + 4,
-                       "\(name): the sidebar toggle is clear of the traffic lights: \(frame) \(lights)")
+                       "\(name): \(type(of: view)) is clear of the traffic lights: \(frame) \(lights)")
                 continue
             }
             expect(frame.maxY <= safeTop + 0.5, "\(name): \(type(of: view)) \"\((view as? NSTextField)?.stringValue ?? "")\" sits in the title bar: \(frame)")
@@ -98,9 +102,9 @@ enum WindowChromeCheck {
         let sidebar = SessionsSidebarView(frame: .zero)
         let chat = NSView()
         chat.translatesAutoresizingMaskIntoConstraints = false
-        let right = RightColumnView(frame: .zero)
+        let right = { let panel = NSView(); panel.translatesAutoresizingMaskIntoConstraints = false; return panel }()
         let status = StatusBarView(frame: .zero)
-        let layout = layoutWorkspace(root: root, sidebar: sidebar, chat: chat, right: right, status: status)
+        let layout = layoutWorkspace(root: root, sidebar: sidebar, chat: chat, right: right, status: status, widths: PaneWidths(defaults: defaults))
         layout.showSidebar(true, sidebar, animated: false)
         layout.rightWidth.constant = 300
         let workWindow = window(root)
@@ -148,6 +152,7 @@ enum WindowChromeCheck {
         root.layoutSubtreeIfNeeded()
         chrome(workWindow, root, "work, simple view")
         expect(!trafficLights(workWindow).contains { $0.intersects(inWindow(chat)) }, "work: the chat page is clear of the traffic lights")
+        tabsAndEdges(layout, root: root, chat: chat, sidebar: sidebar, right: right, window: workWindow, defaults: defaults)
         // The status bar's downloads chip (EAR-132), on the host's fixture.
         let fixture = #"{"downloads_on": true, "active": "qwen3.6:35b-coding", "models": [{"name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true, "done_bytes": 6550000000, "total_bytes": 6550000000, "speed_bps": 0, "eta_s": null, "error": null}, {"name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "state": "downloading", "usable": false, "done_bytes": 10180000000, "total_bytes": 22620000000, "speed_bps": 41000000, "eta_s": 303, "error": null}]}"#
         var hostStatus: [String: Any] = ["line": "Arc pronto · Light", "tone": "ready",
@@ -185,6 +190,97 @@ enum WindowChromeCheck {
         }
         withExtendedLifetime((developer, verification)) {}
         print("PASS")
+    }
+}
+
+extension WindowChromeCheck {
+    /// The session tabs and the panel toggle in the bar; the two edges that resize the columns.
+    static func tabsAndEdges(_ layout: WorkspaceLayout, root: NSView, chat: NSView, sidebar: NSView, right: NSView, window: NSWindow, defaults: UserDefaults) {
+        layout.showSidebar(true, sidebar, animated: false)
+        layout.showPanel(true)
+        let tabs = layout.tabs
+        tabs.show([.init(title: "Spese di ottobre", state: "working"), .init(title: "Nuova sessione", state: "idle")], active: 1)
+        root.layoutSubtreeIfNeeded()
+        chrome(window, root, "work, tabs and panel")
+        expect(tabs.tabViews.count == 2 && !tabs.tabViews[0].active && tabs.tabViews[1].active, "two tabs, the second shown")
+        let first = inWindow(tabs.tabViews[0]), panelToggle = inWindow(layout.panelToggle)
+        expect(first.minX >= inWindow(chat).minX && inWindow(tabs).maxX <= inWindow(chat).maxX && inWindow(tabs).maxX <= panelToggle.minX,
+               "the tabs stay over the chat, left of the panel toggle: \(inWindow(tabs)) chat \(inWindow(chat)) toggle \(panelToggle)")
+        expect(panelToggle.maxX <= root.bounds.maxX && layout.panelToggle.toolTip == "Nascondi file e terminale (⌥⌘B)", "the panel toggle: \(layout.panelToggle.toolTip ?? "")")
+        var selected: Int?, closed: Int?, added = 0
+        tabs.onSelect = { selected = $0 }
+        tabs.onClose = { closed = $0 }
+        tabs.onNew = { added += 1 }
+        let middle = NSPoint(x: first.midX - 20, y: first.midY)
+        expect(root.hitTest(root.convert(middle, from: nil)) === tabs.tabViews[0], "a click on a tab reaches the tab, not its label or the drag strip")
+        _ = tabs.tabViews[0].accessibilityPerformPress()
+        expect(selected == 0, "a tab shows its session")
+        tabs.tabViews[1].close.performClick(nil)
+        expect(closed == 1, "the shown tab's close button closes it")
+        expect(tabs.tabViews[0].close.isHidden && !tabs.tabViews[1].close.isHidden, "close shows on the shown tab, the others on hover")
+        tabs.newTab.performClick(nil)
+        expect(added == 1, "+ opens a new session")
+        let empty = NSPoint(x: inWindow(tabs).maxX - 4, y: first.midY)
+        expect(inWindow(tabs.newTab).maxX < empty.x, "room after +")
+        expect(root.hitTest(root.convert(empty, from: nil)) is TitlebarDragArea, "an empty part of the tab bar moves the window")
+        // Many tabs: they shrink to their minimum and the shown one stays in sight.
+        tabs.show((0..<10).map { .init(title: "Sessione \($0)", state: "idle") }, active: 9)
+        root.layoutSubtreeIfNeeded()
+        let last = inWindow(tabs.tabViews[9])
+        expect(last.width >= SessionTabsBar.minTab - 0.5 && last.maxX <= inWindow(tabs).maxX + 0.5, "the shown tab stays visible: \(last) in \(inWindow(tabs))")
+        // Collapsed sidebar: the tabs start after the sidebar toggle, clear of the traffic lights.
+        layout.showSidebar(false, sidebar, animated: false)
+        root.layoutSubtreeIfNeeded()
+        expect(inWindow(tabs).minX >= inWindow(layout.toggle).maxX + 7.5, "collapsed: the tabs start after the toggle: \(inWindow(tabs)) \(inWindow(layout.toggle))")
+        expect(layout.sidebarEdge.isHidden, "no edge to drag while the sidebar is hidden")
+        chrome(window, root, "work, tabs, sidebar collapsed")
+        layout.showSidebar(true, sidebar, animated: false)
+        root.layoutSubtreeIfNeeded()
+        // The edges: dragging resizes and saves, within the limits, the chat keeps its minimum.
+        let edge = inWindow(layout.sidebarEdge)
+        expect(abs(edge.midX - inWindow(sidebar).maxX) < 0.5 && edge.width == 8 && !layout.sidebarEdge.isHidden, "the sidebar edge sits on its border: \(edge)")
+        expect(abs(inWindow(layout.panelEdge).midX - inWindow(right).minX) < 0.5, "the panel edge sits on its border")
+        expect(inWindow(right).width == 340 && !right.isHidden, "the panel opens at its default width: \(inWindow(right))")
+        layout.sidebarEdge.onDrag?(310)
+        root.layoutSubtreeIfNeeded()
+        expect(inWindow(sidebar).width == 310 && inWindow(chat).minX == 310, "the sidebar follows the drag: \(inWindow(sidebar))")
+        layout.sidebarEdge.onDrag?(20)
+        root.layoutSubtreeIfNeeded()
+        expect(inWindow(sidebar).width == 200, "not below its minimum")
+        layout.panelEdge.onDrag?(root.bounds.width - 420)
+        root.layoutSubtreeIfNeeded()
+        expect(inWindow(right).width == 420 && inWindow(chat).maxX == inWindow(right).minX, "the panel follows the drag: \(inWindow(right))")
+        layout.panelEdge.onDrag?(0)
+        root.layoutSubtreeIfNeeded()
+        expect(inWindow(chat).width >= CGFloat(PaneWidths.chatMin) - 0.5, "the chat keeps its minimum: \(inWindow(chat))")
+        let saved = PaneWidths(defaults: defaults)
+        expect(saved.sidebar == 200 && abs(saved.panel - Double(inWindow(right).width)) < 0.5, "both widths saved: \(saved.sidebar) \(saved.panel)")
+        layout.panelEdge.onReset?()
+        layout.sidebarEdge.onReset?()
+        root.layoutSubtreeIfNeeded()
+        expect(inWindow(sidebar).width == 260 && inWindow(right).width == 340, "a double click goes back to the defaults")
+        // A narrow window: the panel gives way first, then the sidebar; the saved widths stay.
+        saved.sidebar = 400
+        saved.panel = 600
+        var frame = window.frame
+        frame.size.width = 900
+        window.setFrame(frame, display: false)
+        layout.refit()
+        root.layoutSubtreeIfNeeded()
+        expect(inWindow(right).width == 260 && inWindow(sidebar).width == 260 && inWindow(chat).width == 380,
+               "narrow: \(inWindow(sidebar).width) | \(inWindow(chat).width) | \(inWindow(right).width)")
+        expect(PaneWidths(defaults: defaults).sidebar == 400, "fitting does not overwrite the person's width")
+        frame.size.width = 1100
+        window.setFrame(frame, display: false)
+        layout.refit()
+        layout.showPanel(false)
+        root.layoutSubtreeIfNeeded()
+        expect(right.isHidden && inWindow(chat).maxX == root.bounds.maxX && layout.panelEdge.isHidden && layout.panelToggle.toolTip == "Mostra file e terminale (⌥⌘B)",
+               "closed panel: the chat runs to the edge")
+        saved.sidebar = 260
+        layout.refit()
+        tabs.show([], active: -1)
+        root.layoutSubtreeIfNeeded()
     }
 }
 

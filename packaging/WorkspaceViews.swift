@@ -356,6 +356,8 @@ private final class FlippedView: NSView {
 private final class SessionRowView: NSView {
     let row: SessionRow
     var onClick: ((SessionRow, Bool) -> Void)?
+    /// Right click: Fissa, Archivia… (SessionsSidebarView.rowMenu).
+    var onMenu: ((SessionRow) -> NSMenu?)?
     var selected = false { didSet { needsDisplay = true } }
     private var hovered = false { didSet { needsDisplay = true } }
 
@@ -438,6 +440,24 @@ private final class SessionRowView: NSView {
         onClick?(row, false)
         return true
     }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        onMenu?(row)
+    }
+}
+
+/// A section's label row: a click folds or unfolds its sessions.
+private final class SectionHeaderView: NSStackView {
+    var onToggle: (() -> Void)?
+
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) { onToggle?() }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onToggle?()
+        return onToggle != nil
+    }
 }
 
 /// The hairline after a sidebar section label.
@@ -458,6 +478,21 @@ final class SectionRule: NSView {
     }
 }
 
+/// A menu item that runs a closure (the filter menu and the rows' right-click menu).
+final class FilterMenuItem: NSMenuItem {
+    private let run: () -> Void
+
+    init(title: String, run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(fire(_:)), keyEquivalent: "")
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError("not used") }
+
+    @objc private func fire(_ sender: Any?) { run() }
+}
+
 /// Conversations with the host's state dot, pinned first, then by recency (design §3.2).
 final class SessionsSidebarView: NSView {
     var onOpen: ((String) -> Void)?
@@ -471,8 +506,20 @@ final class SessionsSidebarView: NSView {
     var onTerminal: (() -> Void)?
     var onSettings: (() -> Void)?
     var onConnectors: (() -> Void)?
+    /// Archivia or Ripristina (Open WebUI's archive toggles).
+    var onArchive: ((String) -> Void)?
+    /// Segna tutte come lette: the chats to mark.
+    var onMarkRead: (([String]) -> Void)?
+    /// The filter changed; the window fetches the archived sessions when they are to show.
+    var onFilterChange: ((SessionFilter) -> Void)?
     var mode: ViewMode = .simple { didSet { if mode != oldValue { rebuild() } } }
     private(set) var rows: [SessionRow] = []
+    /// Open WebUI's archived chats, shown last while the filter asks for them.
+    private(set) var archived: [SessionRow] = []
+    private(set) var filter = SessionFilter.load()
+    /// The menu beside the search field: grouping, order, state, archived, fold, read.
+    let filterButton = NSButton()
+    private var defaults: UserDefaults = .standard
     private var available = true
     private var selectedChat: String?
     private let list = NSStackView()
@@ -522,6 +569,13 @@ final class SessionsSidebarView: NSView {
         connectorsRow.target = self
         connectorsRow.action = #selector(openConnectors(_:))
         search.onChange = { [weak self] _ in self?.rebuild() }
+        filterButton.image = NSImage(systemSymbolName: "line.3.horizontal.decrease", accessibilityDescription: nil)
+        filterButton.symbolConfiguration = .init(pointSize: 13, weight: .medium)
+        filterButton.isBordered = false
+        filterButton.imagePosition = .imageOnly
+        filterButton.target = self
+        filterButton.action = #selector(showFilterMenu(_:))
+        filterButton.setAccessibilityLabel("Raggruppa e filtra le sessioni")
         list.orientation = .vertical
         list.alignment = .leading
         list.spacing = 0
@@ -547,7 +601,7 @@ final class SessionsSidebarView: NSView {
         actions.setHuggingPriority(.defaultHigh - 1, for: .vertical)
         let footerRule = NSBox()
         footerRule.boxType = .separator
-        [actions, search, scroll, footerRule, settingsRow, separator].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        [actions, search, filterButton, scroll, footerRule, settingsRow, separator].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         NSLayoutConstraint.activate([
             background.topAnchor.constraint(equalTo: topAnchor),
             background.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -558,7 +612,11 @@ final class SessionsSidebarView: NSView {
             actions.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             search.topAnchor.constraint(equalTo: actions.bottomAnchor, constant: 8),
             search.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            search.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            search.trailingAnchor.constraint(equalTo: filterButton.leadingAnchor, constant: -4),
+            filterButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            filterButton.centerYAnchor.constraint(equalTo: search.centerYAnchor),
+            filterButton.widthAnchor.constraint(equalToConstant: 28),
+            filterButton.heightAnchor.constraint(equalToConstant: 28),
             scroll.topAnchor.constraint(equalTo: search.bottomAnchor, constant: 8),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -585,6 +643,15 @@ final class SessionsSidebarView: NSView {
         avatarObserver = NotificationCenter.default.addObserver(forName: AvatarPrefs.changed, object: nil, queue: .main) { [weak self] _ in
             self?.showAvatars()
         }
+        describeFilter()
+        rebuild()
+    }
+
+    /// For checks: the filter read from and saved to `defaults`.
+    func useDefaults(_ defaults: UserDefaults) {
+        self.defaults = defaults
+        filter = SessionFilter.load(defaults)
+        describeFilter()
         rebuild()
     }
 
@@ -615,6 +682,116 @@ final class SessionsSidebarView: NSView {
         self.rows = next
         available = nowAvailable
         rebuild()
+    }
+
+    func show(archived rows: [SessionRow]) {
+        guard rows != archived else { return }
+        archived = rows
+        if filter.showArchived { rebuild() }
+    }
+
+    /// Changes the filter, saves it and redraws the list.
+    func apply(_ next: SessionFilter) {
+        let changed = next != filter
+        filter = next
+        filter.save(defaults)
+        describeFilter()
+        if changed { rebuild() }
+        onFilterChange?(filter)
+    }
+
+    /// The section titles the list shows now, for Comprimi tutto.
+    var sectionTitles: [String] {
+        sessionSections(rows, now: Date(), filter: search.stringValue, options: filter, archived: archived).map(\.title)
+    }
+
+    private func describeFilter() {
+        filterButton.contentTintColor = filter.isCustom ? EarendelPalette.accent : SidebarPalette.quiet
+        filterButton.toolTip = filter.isCustom ? "Raggruppa e filtra le sessioni (filtro attivo)" : "Raggruppa e filtra le sessioni"
+    }
+
+    /// The menu, built each time from the current filter.
+    func filterMenu() -> NSMenu {
+        let menu = NSMenu()
+        func submenu(_ title: String, current: String, _ items: [(title: String, apply: (inout SessionFilter) -> Void, on: Bool)]) {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            for entry in items {
+                let choice = FilterMenuItem(title: entry.title) { [weak self] in
+                    guard let self else { return }
+                    var next = self.filter
+                    entry.apply(&next)
+                    self.apply(next)
+                }
+                choice.state = entry.on ? .on : .off
+                sub.addItem(choice)
+            }
+            item.submenu = sub
+            let detail = NSMutableAttributedString(string: title)
+            detail.append(NSAttributedString(string: "  " + current, attributes: [.foregroundColor: NSColor.secondaryLabelColor]))
+            item.attributedTitle = detail
+            menu.addItem(item)
+        }
+        submenu("Raggruppa", current: filter.grouping.title, SessionGrouping.allCases.map { value in
+            (value.title, { $0.grouping = value }, filter.grouping == value) })
+        submenu("Ordina", current: filter.order.title, SessionOrder.allCases.map { value in
+            (value.title, { $0.order = value }, filter.order == value) })
+        submenu("Stato", current: filter.state.title, SessionStateFilter.allCases.map { value in
+            (value.title, { $0.state = value }, filter.state == value) })
+        let archivedItem = FilterMenuItem(title: "Mostra le archiviate") { [weak self] in
+            guard let self else { return }
+            var next = self.filter
+            next.showArchived.toggle()
+            self.apply(next)
+        }
+        archivedItem.state = filter.showArchived ? .on : .off
+        menu.addItem(archivedItem)
+        menu.addItem(.separator())
+        let titles = sectionTitles
+        let allFolded = !titles.isEmpty && titles.allSatisfy(filter.collapsed.contains)
+        menu.addItem(FilterMenuItem(title: allFolded ? "Espandi tutto" : "Comprimi tutto") { [weak self] in
+            guard let self else { return }
+            var next = self.filter
+            next.collapsed = allFolded ? [] : Set(self.sectionTitles)
+            self.apply(next)
+        })
+        let unread = unreadSessions(rows)
+        let read = FilterMenuItem(title: "Segna tutte come lette") { [weak self] in self?.onMarkRead?(unread) }
+        read.isEnabled = !unread.isEmpty
+        menu.addItem(read)
+        if filter.isCustom {
+            menu.addItem(.separator())
+            menu.addItem(FilterMenuItem(title: "Ripristina i filtri") { [weak self] in
+                guard let self else { return }
+                var next = SessionFilter()
+                next.collapsed = self.filter.collapsed
+                self.apply(next)
+            })
+        }
+        menu.autoenablesItems = false
+        return menu
+    }
+
+    @objc private func showFilterMenu(_ sender: NSButton) {
+        filterMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    /// A row's right-click menu.
+    private func rowMenu(_ row: SessionRow, archived: Bool) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        menu.addItem(FilterMenuItem(title: "Apri") { [weak self] in self?.onOpen?(row.chatID) })
+        if !archived {
+            menu.addItem(FilterMenuItem(title: row.pinned ? "Togli dalle fissate" : "Fissa in alto") { [weak self] in self?.onPin?(row.chatID) })
+        }
+        menu.addItem(FilterMenuItem(title: archived ? "Ripristina dall’archivio" : "Archivia") { [weak self] in self?.onArchive?(row.chatID) })
+        return menu
+    }
+
+    private func toggleSection(_ title: String) {
+        var next = filter
+        if next.collapsed.contains(title) { next.collapsed.remove(title) } else { next.collapsed.insert(title) }
+        apply(next)
     }
 
     func select(_ chat: String?) {
@@ -667,9 +844,10 @@ final class SessionsSidebarView: NSView {
             return
         }
         let now = Date()
-        let sections = sessionSections(rows, now: now, filter: search.stringValue)
+        let sections = sessionSections(rows, now: now, filter: search.stringValue, options: filter, archived: archived)
         for (index, section) in sections.enumerated() {
-            let header = NSStackView()
+            let header = SectionHeaderView()
+            let folded = filter.collapsed.contains(section.title)
             header.orientation = .horizontal
             header.spacing = 6
             header.edgeInsets = NSEdgeInsets(top: index == 0 ? 10 : 18, left: 18, bottom: 6, right: 18)
@@ -687,23 +865,43 @@ final class SessionsSidebarView: NSView {
             header.addArrangedSubview(rule)
             rule.centerYAnchor.constraint(equalTo: label.centerYAnchor).isActive = true
             ring.centerYAnchor.constraint(equalTo: label.centerYAnchor).isActive = true
+            // Folded: a chevron and how many sessions it holds.
+            let fold = NSImageView(image: NSImage(systemSymbolName: folded ? "chevron.right" : "chevron.down", accessibilityDescription: nil) ?? NSImage())
+            fold.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
+            fold.contentTintColor = SidebarPalette.quiet
+            if folded, !section.rows.isEmpty {
+                let count = smallCaps("\(section.rows.count)", color: SidebarPalette.quiet)
+                header.addArrangedSubview(count)
+            }
+            header.addArrangedSubview(fold)
+            header.onToggle = { [weak self] in self?.toggleSection(section.title) }
+            header.setAccessibilityElement(true)
+            header.setAccessibilityRole(.button)
+            header.setAccessibilityLabel(section.title.capitalized + (folded ? ", compressa" : ", espansa"))
             add(header)
+            if folded { continue }
+            let isArchive = section.title == "ARCHIVIATE" && index == sections.count - 1 && filter.showArchived
             if section.rows.isEmpty, section.title == "FISSATE" {
-                add(hint(search.stringValue.isEmpty ? "Tieni premuto ⇧ e fai clic su una sessione per fissarla." : "Nessuna sessione fissata trovata."))
+                add(hint(search.stringValue.isEmpty && filter.state == .all
+                         ? "Tieni premuto ⇧ e fai clic su una sessione per fissarla, o usa il menu del clic destro."
+                         : "Nessuna sessione fissata trovata."))
+            } else if section.rows.isEmpty, isArchive {
+                add(hint("Nessuna sessione archiviata."))
             }
             for row in section.rows {
                 let view = SessionRowView(row: row, mode: mode, now: now)
                 view.selected = row.chatID == selectedChat
                 view.onClick = { [weak self] row, shift in
-                    if shift { self?.onPin?(row.chatID) } else { self?.onOpen?(row.chatID) }
+                    if shift, !isArchive { self?.onPin?(row.chatID) } else { self?.onOpen?(row.chatID) }
                 }
+                view.onMenu = { [weak self] row in self?.rowMenu(row, archived: isArchive) }
                 add(view)
             }
         }
         if rows.isEmpty {
             add(hint("Nessuna sessione. Scrivi un messaggio per iniziare."))
-        } else if sections.count == 1 && sections[0].rows.isEmpty {
-            add(hint("Nessuna sessione trovata."))
+        } else if sections.allSatisfy({ $0.rows.isEmpty }) {
+            add(hint(filter.state == .all ? "Nessuna sessione trovata." : "Nessuna sessione con questo stato."))
         }
     }
 
@@ -723,80 +921,320 @@ final class SessionsSidebarView: NSView {
     }
 }
 
-// MARK: - Right column (Advanced)
+// MARK: - Title bar: session tabs and the panel toggle
 
-/// Files and Review with the terminal rail below (Hermes's Default layout, design §3.4–3.5),
-/// closed until opened. Placeholders for now: they get their data from the journal endpoints
-/// documented in docs/architecture.md ("Workspace panels").
-final class RightColumnView: NSView {
-    private let tabs = NSSegmentedControl(labels: ["File", "Revisione"], trackingMode: .selectOne, target: nil, action: nil)
-    private let body = NSTextField(wrappingLabelWithString: "")
+/// One session's tab: its state dot, its title, a close button while hovered or shown. A click
+/// shows it; the shown tab is underlined in the accent.
+final class SessionTabView: NSView {
+    let title = NSTextField(labelWithString: "")
+    let close = NSButton()
+    private let dot = DotView(size: 6)
+    var onSelect: (() -> Void)?
+    var onClose: (() -> Void)?
+    var active = false { didSet { restyle() } }
+    private var hovered = false { didSet { restyle() } }
+
+    init(title text: String, state: String) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        let style = dotStyle(for: state)
+        dot.color = style.color
+        dot.hollow = style.hollow
+        dot.pulsing = style.pulsing
+        title.stringValue = text
+        title.font = .systemFont(ofSize: 12, weight: .medium)
+        title.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Chiudi la tab")
+        close.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
+        close.isBordered = false
+        close.imagePosition = .imageOnly
+        close.contentTintColor = SidebarPalette.quiet
+        close.toolTip = "Chiudi la tab (⌘W)"
+        close.target = self
+        close.action = #selector(closePressed(_:))
+        [dot, title, close].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        NSLayoutConstraint.activate([
+            dot.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            dot.centerYAnchor.constraint(equalTo: centerYAnchor),
+            title.leadingAnchor.constraint(equalTo: dot.trailingAnchor, constant: 7),
+            title.centerYAnchor.constraint(equalTo: centerYAnchor),
+            close.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 4),
+            close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            close.centerYAnchor.constraint(equalTo: centerYAnchor),
+            close.widthAnchor.constraint(equalToConstant: 16),
+            close.heightAnchor.constraint(equalToConstant: 16),
+        ])
+        toolTip = text
+        setAccessibilityElement(true)
+        setAccessibilityRole(.radioButton)
+        setAccessibilityLabel(text)
+        restyle()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private func restyle() {
+        title.textColor = active ? .labelColor : .secondaryLabelColor
+        close.isHidden = !(active || hovered)
+        setAccessibilityValue(active ? 1 : 0)
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if hovered && !active {
+            SidebarPalette.hover.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 3), xRadius: 6, yRadius: 6).fill()
+        }
+        if active {
+            EarendelPalette.accent.setFill()
+            NSRect(x: 8, y: 0, width: bounds.width - 16, height: 2).fill()
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+
+    /// The whole tab answers a click, except its close button.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return hit === close || hit.isDescendant(of: close) ? hit : self
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        // The middle of a tab moves nothing: a click shows it.
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        onSelect?()
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        // The middle button closes a tab, as in a browser.
+        if event.buttonNumber == 2 { onClose?() }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onSelect?()
+        return true
+    }
+
+    @objc private func closePressed(_ sender: Any?) { onClose?() }
+}
+
+/// The open sessions as tabs in the title bar above the chat, then "+" for a new one (⌘N). The
+/// sidebar keeps the full list; the tabs are the few the person is working in. Empty parts of the
+/// bar still move the window (hit testing passes through to the drag strip).
+final class SessionTabsBar: NSView, TitlebarControl {
+    struct Tab: Equatable {
+        var title: String
+        var state: String
+    }
+
+    var onSelect: ((Int) -> Void)?
+    var onClose: ((Int) -> Void)?
+    var onNew: (() -> Void)?
+    let newTab = NSButton()
+    private(set) var tabViews: [SessionTabView] = []
+    private(set) var shown: (tabs: [Tab], active: Int) = ([], -1)
+    static let maxTab: CGFloat = 200
+    static let minTab: CGFloat = 84
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        tabs.selectedSegment = 0
-        tabs.target = self
-        tabs.action = #selector(switchTab(_:))
-        tabs.segmentStyle = .automatic
-        tabs.controlSize = .small
-        body.font = .systemFont(ofSize: 13)
-        body.textColor = .secondaryLabelColor
-        body.alignment = .center
-        let terminalTitle = smallCaps("TERMINALE")
-        let terminalBody = NSTextField(wrappingLabelWithString: "Qui vedrai i comandi lanciati da Arc in questo lavoro, con il loro esito. Solo da guardare.")
-        terminalBody.font = .systemFont(ofSize: 12)
-        terminalBody.textColor = .tertiaryLabelColor
-        let edge = NSBox()
-        edge.boxType = .separator
-        let middle = NSBox()
-        middle.boxType = .separator
-        [tabs, body, middle, terminalTitle, terminalBody, edge].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
-        NSLayoutConstraint.activate([
-            edge.topAnchor.constraint(equalTo: topAnchor),
-            edge.bottomAnchor.constraint(equalTo: bottomAnchor),
-            edge.leadingAnchor.constraint(equalTo: leadingAnchor),
-            edge.widthAnchor.constraint(equalToConstant: 1),
-            tabs.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor, constant: 10),
-            tabs.centerXAnchor.constraint(equalTo: centerXAnchor),
-            body.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
-            body.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
-            body.centerYAnchor.constraint(equalTo: tabs.bottomAnchor, constant: 120),
-            middle.leadingAnchor.constraint(equalTo: leadingAnchor),
-            middle.trailingAnchor.constraint(equalTo: trailingAnchor),
-            // Hermes's terminal takes about a fifth of the column's height.
-            NSLayoutConstraint(item: middle, attribute: .top, relatedBy: .equal, toItem: self, attribute: .bottom, multiplier: 0.78, constant: 0),
-            terminalTitle.topAnchor.constraint(equalTo: middle.bottomAnchor, constant: 10),
-            terminalTitle.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            terminalBody.topAnchor.constraint(equalTo: terminalTitle.bottomAnchor, constant: 6),
-            terminalBody.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            terminalBody.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -14),
-        ])
-        switchTab(nil)
+        layer?.masksToBounds = true
+        newTab.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "Nuova sessione")
+        newTab.symbolConfiguration = .init(pointSize: 12, weight: .regular)
+        newTab.isBordered = false
+        newTab.imagePosition = .imageOnly
+        newTab.contentTintColor = SidebarPalette.quiet
+        newTab.toolTip = "Nuova sessione (⌘N)"
+        newTab.target = self
+        newTab.action = #selector(newPressed(_:))
+        addSubview(newTab)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.tabGroup)
+        setAccessibilityLabel("Sessioni aperte")
     }
 
     required init?(coder: NSCoder) { nil }
 
-    @objc private func switchTab(_ sender: Any?) {
-        body.stringValue = tabs.selectedSegment == 0
-            ? "Qui vedrai i file del progetto di questa sessione."
-            : "Nessuna modifica nell’ultimo lavoro.\nQuando Arc cambia dei file, qui vedrai cosa è cambiato, riga per riga."
+    func show(_ tabs: [Tab], active: Int) {
+        guard tabs != shown.tabs || active != shown.active else { return }
+        if tabs != shown.tabs {
+            tabViews.forEach { $0.removeFromSuperview() }
+            tabViews = tabs.enumerated().map { index, tab in
+                let view = SessionTabView(title: tab.title, state: tab.state)
+                view.translatesAutoresizingMaskIntoConstraints = true
+                view.onSelect = { [weak self] in self?.onSelect?(index) }
+                view.onClose = { [weak self] in self?.onClose?(index) }
+                view.setAccessibilityHelp("Tab \(index + 1) di \(tabs.count)")
+                addSubview(view)
+                return view
+            }
+        }
+        shown = (tabs, active)
+        for (index, view) in tabViews.enumerated() { view.active = index == active }
+        needsLayout = true
+    }
+
+    /// Tabs share the width between their minimum and maximum; when even the minimum is too wide
+    /// the row slides so the shown tab stays in sight.
+    override func layout() {
+        super.layout()
+        let plus: CGFloat = 28
+        let count = CGFloat(max(tabViews.count, 1))
+        let width = min(Self.maxTab, max(Self.minTab, (bounds.width - plus) / count))
+        let total = width * CGFloat(tabViews.count)
+        var offset: CGFloat = 0
+        if total + plus > bounds.width, shown.active >= 0 {
+            let right = width * CGFloat(shown.active + 1) + plus
+            offset = min(0, bounds.width - right)
+        }
+        for (index, view) in tabViews.enumerated() {
+            view.frame = NSRect(x: offset + width * CGFloat(index), y: 0, width: width, height: bounds.height)
+            // A tab slid out of sight is hidden, not just clipped: nothing of it reaches the lights.
+            view.isHidden = view.frame.minX < -0.5 || view.frame.maxX > bounds.width - plus + 0.5
+        }
+        newTab.frame = NSRect(x: min(offset + total, bounds.width - plus), y: 0, width: plus, height: bounds.height)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
+    }
+
+    @objc private func newPressed(_ sender: Any?) { onNew?() }
+}
+
+/// The button at the title bar's right end that opens and closes the project panel (⌥⌘B).
+final class PanelToggleButton: NSButton, TitlebarControl {
+    var shown = false { didSet { describe() } }
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        image = NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: nil)
+        symbolConfiguration = .init(pointSize: 14, weight: .regular)
+        imagePosition = .imageOnly
+        isBordered = false
+        setButtonType(.momentaryChange)
+        describe()
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    static func title(shown: Bool) -> String { shown ? "Nascondi file e terminale" : "Mostra file e terminale" }
+
+    private func describe() {
+        let title = Self.title(shown: shown)
+        toolTip = "\(title) (⌥⌘B)"
+        setAccessibilityLabel(title)
+        contentTintColor = shown ? EarendelPalette.accent : SidebarPalette.quiet
     }
 }
 
-/// The work window's columns: sessions | chat | right column, over the status bar (design §3.1).
-/// The window has no visible title bar (WindowChrome): the sidebar and the right column run to the
-/// top edge and keep their controls below the title bar; the chat page starts below it, so the
-/// web content never sits under the traffic lights.
-struct WorkspaceLayout {
+/// The edge between two columns: drag it to resize them (the cursor says so), double-click it to
+/// go back to the default width. Draws nothing: the columns draw their own separators.
+final class PaneDivider: NSView {
+    /// The pointer's x in the superview's coordinates, while dragging.
+    var onDrag: ((CGFloat) -> Void)?
+    var onEnd: (() -> Void)?
+    var onReset: (() -> Void)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        setAccessibilityElement(true)
+        setAccessibilityRole(.splitter)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .resizeLeftRight)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            onReset?()
+            return
+        }
+        while let next = window?.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
+            if let parent = superview { onDrag?(parent.convert(next.locationInWindow, from: nil).x) }
+            if next.type == .leftMouseUp { break }
+        }
+        onEnd?()
+    }
+}
+
+/// The work window's columns: sessions | chat | project panel, over the status bar (design §3.1).
+/// The window has no visible title bar (WindowChrome): the sidebar and the panel run to the top
+/// edge and keep their controls below the title bar; the chat page starts below it, so the web
+/// content never sits under the traffic lights. In the bar: the sidebar toggle, the session tabs
+/// above the chat and the panel toggle at the right end. The two inner edges drag; the widths are
+/// saved (PaneWidths) and refitted when the window changes size.
+final class WorkspaceLayout {
     let chatAtEdge: NSLayoutConstraint
+    /// The clipping strip's width: the sidebar's width while shown, 0 while hidden.
     let sidebarWidth: NSLayoutConstraint
+    /// The sidebar's own width (it slides out of the strip instead of squeezing).
+    let sidebarInner: NSLayoutConstraint
     let rightWidth: NSLayoutConstraint
     /// sidebar.left in the title bar, beside the traffic lights (alignToggle places it).
     let toggle: SidebarToggleButton
     let toggleLeading: NSLayoutConstraint
+    let panelToggle = PanelToggleButton()
+    let tabs = SessionTabsBar(frame: .zero)
+    let sidebarEdge = PaneDivider(frame: .zero)
+    let panelEdge = PaneDivider(frame: .zero)
+    /// The default sidebar width (PaneWidths.sidebarDefault).
     static let sidebarWidth: CGFloat = 260
+    let widths: PaneWidths
+    private(set) var sidebarShown = false
+    private(set) var panelShown = false
+    private weak var root: NSView?
+    private weak var sidebar: NSView?
+    private weak var panel: NSView?
+
+    init(chatAtEdge: NSLayoutConstraint, sidebarWidth: NSLayoutConstraint, sidebarInner: NSLayoutConstraint, rightWidth: NSLayoutConstraint,
+         toggle: SidebarToggleButton, toggleLeading: NSLayoutConstraint, widths: PaneWidths, root: NSView, sidebar: NSView, panel: NSView) {
+        self.chatAtEdge = chatAtEdge
+        self.sidebarWidth = sidebarWidth
+        self.sidebarInner = sidebarInner
+        self.rightWidth = rightWidth
+        self.toggle = toggle
+        self.toggleLeading = toggleLeading
+        self.widths = widths
+        self.root = root
+        self.sidebar = sidebar
+        self.panel = panel
+        sidebarEdge.onDrag = { [weak self] x in
+            guard let self, let root = self.root else { return }
+            self.widths.sidebar = PaneWidths.dragSidebar(to: Double(x), panel: self.panelShown ? Double(self.rightWidth.constant) : 0,
+                                                          window: Double(root.bounds.width))
+            self.refit()
+        }
+        sidebarEdge.onReset = { [weak self] in self?.widths.sidebar = PaneWidths.sidebarDefault; self?.refit() }
+        panelEdge.onDrag = { [weak self] x in
+            guard let self, let root = self.root else { return }
+            self.widths.panel = PaneWidths.dragPanel(to: Double(root.bounds.width - x), sidebar: self.sidebarShown ? Double(self.sidebarWidth.constant) : 0,
+                                                      window: Double(root.bounds.width))
+            self.refit()
+        }
+        panelEdge.onReset = { [weak self] in self?.widths.panel = PaneWidths.panelDefault; self?.refit() }
+        sidebarEdge.setAccessibilityLabel("Bordo della barra laterale")
+        panelEdge.setAccessibilityLabel("Bordo del pannello file e terminale")
+    }
 
     /// Puts the toggle 8 pt after the zoom button, once the window holds the root view.
     func alignToggle(in window: NSWindow) {
@@ -804,11 +1242,36 @@ struct WorkspaceLayout {
         toggleLeading.constant = zoom.convert(zoom.bounds, to: root).maxX + 8
     }
 
+    /// The widths that fit now: the saved ones, or less in a narrow window. Before the first
+    /// layout (no width yet) the saved ones.
+    private func fitted() -> (sidebar: CGFloat, panel: CGFloat) {
+        let window = Double(root?.bounds.width ?? 0)
+        let wanted = (sidebar: sidebarShown ? widths.sidebar : nil, panel: panelShown ? widths.panel : nil)
+        guard window > 0 else { return (CGFloat(wanted.sidebar ?? 0), CGFloat(wanted.panel ?? 0)) }
+        let fit = PaneWidths.fit(sidebar: wanted.sidebar, panel: wanted.panel, window: window)
+        return (CGFloat(fit.sidebar), CGFloat(fit.panel))
+    }
+
+    /// Applies the fitted widths without animation (a drag, a window resize, a panel toggle).
+    func refit() {
+        let fit = fitted()
+        if sidebarShown {
+            sidebarInner.constant = fit.sidebar
+            sidebarWidth.constant = fit.sidebar
+        }
+        rightWidth.constant = panelShown ? fit.panel : 0
+        sidebarEdge.isHidden = !sidebarShown
+        panelEdge.isHidden = !panelShown
+    }
+
     /// Shows or hides the sessions column; the chat takes the freed width. Animated (0.22 s)
     /// unless asked not to, for example with reduced motion.
     func showSidebar(_ shown: Bool, _ sidebar: NSView, animated: Bool) {
         toggle.shown = shown
-        let width = shown ? Self.sidebarWidth : 0
+        sidebarShown = shown
+        let width = shown ? fitted().sidebar : 0
+        if shown { sidebarInner.constant = width }
+        sidebarEdge.isHidden = !shown
         guard animated, sidebar.window != nil, sidebarWidth.constant != width else {
             sidebarWidth.constant = width
             sidebar.isHidden = !shown
@@ -824,6 +1287,14 @@ struct WorkspaceLayout {
         }, completionHandler: {
             if self.sidebarWidth.constant == 0 { sidebar.isHidden = true }
         })
+    }
+
+    /// Opens or closes the project panel at its saved width.
+    func showPanel(_ shown: Bool) {
+        panelShown = shown
+        panelToggle.shown = shown
+        panel?.isHidden = !shown
+        refit()
     }
 }
 
@@ -843,8 +1314,9 @@ final class ChatTitleStrip: NSView {
     }
 }
 
-func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView, status: NSView) -> WorkspaceLayout {
-    // The column keeps its 260 pt inside a clipping strip whose width animates: it slides out to
+func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView, status: NSView,
+                     widths: PaneWidths = PaneWidths()) -> WorkspaceLayout {
+    // The column keeps its width inside a clipping strip whose width animates: it slides out to
     // the left instead of squeezing its rows.
     let clip = NSView()
     clip.translatesAutoresizingMaskIntoConstraints = false
@@ -855,8 +1327,10 @@ func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView,
     let toggle = SidebarToggleButton()
     let layout = WorkspaceLayout(chatAtEdge: chat.trailingAnchor.constraint(equalTo: right.leadingAnchor),
                                  sidebarWidth: clip.widthAnchor.constraint(equalToConstant: 0),
+                                 sidebarInner: sidebar.widthAnchor.constraint(equalToConstant: CGFloat(widths.sidebar)),
                                  rightWidth: right.widthAnchor.constraint(equalToConstant: 0),
-                                 toggle: toggle, toggleLeading: toggle.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 78))
+                                 toggle: toggle, toggleLeading: toggle.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 78),
+                                 widths: widths, root: root, sidebar: sidebar, panel: right)
     NSLayoutConstraint.activate([
         clip.leadingAnchor.constraint(equalTo: root.leadingAnchor),
         clip.topAnchor.constraint(equalTo: root.topAnchor),
@@ -865,7 +1339,7 @@ func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView,
         sidebar.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
         sidebar.topAnchor.constraint(equalTo: clip.topAnchor),
         sidebar.bottomAnchor.constraint(equalTo: clip.bottomAnchor),
-        sidebar.widthAnchor.constraint(equalToConstant: WorkspaceLayout.sidebarWidth),
+        layout.sidebarInner,
         chat.leadingAnchor.constraint(equalTo: clip.trailingAnchor),
         chat.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
         chat.bottomAnchor.constraint(equalTo: status.topAnchor),
@@ -888,14 +1362,42 @@ func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView,
         strip.leadingAnchor.constraint(equalTo: chat.leadingAnchor),
         strip.trailingAnchor.constraint(equalTo: chat.trailingAnchor),
     ])
+    // The edges, over the columns' separators, below the title bar: 8 pt to grab.
+    for (edge, line) in [(layout.sidebarEdge, clip.trailingAnchor), (layout.panelEdge, right.leadingAnchor)] {
+        root.addSubview(edge)
+        NSLayoutConstraint.activate([
+            edge.centerXAnchor.constraint(equalTo: line),
+            edge.widthAnchor.constraint(equalToConstant: 8),
+            edge.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+            edge.bottomAnchor.constraint(equalTo: status.topAnchor),
+        ])
+    }
     WindowChrome.addDragArea(to: root)
-    // Above the drag strip, so a click on it reaches the button; the bar's height, 28 pt wide.
-    root.addSubview(toggle)
+    // Above the drag strip, so a click on them reaches them; the bar's height.
+    let tabs = layout.tabs, panelToggle = layout.panelToggle
+    [toggle, panelToggle, tabs].forEach { root.addSubview($0) }
+    let tabsAtChat = tabs.leadingAnchor.constraint(equalTo: chat.leadingAnchor, constant: 8)
+    tabsAtChat.priority = .defaultHigh
+    let tabsToEnd = tabs.trailingAnchor.constraint(equalTo: chat.trailingAnchor, constant: -8)
+    tabsToEnd.priority = .defaultHigh
     NSLayoutConstraint.activate([
         layout.toggleLeading,
         toggle.topAnchor.constraint(equalTo: root.topAnchor),
         toggle.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
         toggle.widthAnchor.constraint(equalToConstant: 28),
+        panelToggle.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -8),
+        panelToggle.topAnchor.constraint(equalTo: root.topAnchor),
+        panelToggle.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+        panelToggle.widthAnchor.constraint(equalToConstant: 28),
+        tabs.topAnchor.constraint(equalTo: root.topAnchor),
+        tabs.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+        tabsAtChat,
+        tabs.leadingAnchor.constraint(greaterThanOrEqualTo: chat.leadingAnchor, constant: 8),
+        tabs.leadingAnchor.constraint(greaterThanOrEqualTo: toggle.trailingAnchor, constant: 8),
+        tabsToEnd,
+        tabs.trailingAnchor.constraint(lessThanOrEqualTo: chat.trailingAnchor, constant: -8),
+        tabs.trailingAnchor.constraint(lessThanOrEqualTo: panelToggle.leadingAnchor, constant: -8),
     ])
+    layout.refit()
     return layout
 }

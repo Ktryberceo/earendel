@@ -42,7 +42,11 @@ enum SidebarCheck {
 
     static func main() {
         _ = NSApplication.shared
+        let suite = "earendel-sidebar-check-\(getpid())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
         let sidebar = SessionsSidebarView(frame: .zero)
+        sidebar.useDefaults(defaults)
         var newChats = 0
         sidebar.onNew = { newChats += 1 }
         let root = NSView()
@@ -193,7 +197,7 @@ enum SidebarCheck {
             let work = NSView()
             let side = SessionsSidebarView(frame: .zero)
             let chat = ChatStandIn()
-            let right = RightColumnView(frame: .zero)
+            let right = { let panel = NSView(); panel.translatesAutoresizingMaskIntoConstraints = false; return panel }()
             right.isHidden = true  // closed, as applyLayout leaves it in the simple view
             let layout = layoutWorkspace(root: work, sidebar: side, chat: chat, right: right, status: StatusBarView(frame: .zero))
             let workWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 560),
@@ -220,7 +224,120 @@ enum SidebarCheck {
                 }
             }
         }
+        filterMenu(sidebar, root: root, defaults: defaults)
         print("PASS")
+    }
+
+    static func item(_ menu: NSMenu, _ title: String) -> NSMenuItem? {
+        menu.items.first { $0.title == title || $0.title.hasPrefix(title + "  ") }
+    }
+
+    static func pick(_ menu: NSMenu, _ path: String...) {
+        var current = menu
+        for (index, title) in path.enumerated() {
+            guard let entry = item(current, title) else { return expect(false, "menu item \(path[...index])") }
+            if index == path.count - 1 {
+                expect(entry.isEnabled, "\(title) is enabled")
+                _ = (entry.target as? NSObject)?.perform(entry.action, with: entry)
+            } else {
+                current = entry.submenu!
+            }
+        }
+    }
+
+    static func titles(_ sidebar: SessionsSidebarView) -> [String] {
+        descendants(sidebar).compactMap { ($0 as? NSTextField)?.stringValue }
+    }
+
+    /// The filter menu beside the search field: grouping, order, state, archived, fold, read, and
+    /// the rows' right-click menu.
+    static func filterMenu(_ sidebar: SessionsSidebarView, root: NSView, defaults: UserDefaults) {
+        let now = Date().timeIntervalSince1970
+        func session(_ id: String, _ title: String, _ ago: Double, project: String?, state: String, pinned: Bool = false) -> SessionRow {
+            SessionRow(["chat_id": id, "title": title, "updated_at": now - ago, "pinned": pinned, "project": project as Any, "state": state])!
+        }
+        sidebar.show(rows: [session("a", "Orto in balcone", 60, project: "orto", state: "working"),
+                            session("b", "Spese di casa", 120, project: "spese", state: "unread"),
+                            session("c", "Irrigazione", 3 * 86_400, project: "orto", state: "failed"),
+                            session("d", "Ciao Arc", 30, project: nil, state: "done"),
+                            session("p", "Piano del giardino", 10, project: "orto", state: "idle", pinned: true)])
+        root.layoutSubtreeIfNeeded()
+        let button = frame(sidebar.filterButton, in: root), field = frame(sidebar.search, in: root)
+        expect(abs(button.width - 28) < 1 && abs(button.midY - field.midY) < 1 && button.minX >= field.maxX && button.maxX <= frame(sidebar, in: root).maxX - 7.5,
+               "the filter button sits right of the search field: \(button) \(field)")
+        expect(sidebar.filterButton.toolTip == "Raggruppa e filtra le sessioni" && sidebar.filterButton.accessibilityLabel() == "Raggruppa e filtra le sessioni",
+               "the filter button says what it does")
+        var menu = sidebar.filterMenu()
+        let top = menu.items.map { $0.title.components(separatedBy: "  ")[0] }
+        expect(top == ["Raggruppa", "Ordina", "Stato", "Mostra le archiviate", "", "Comprimi tutto", "Segna tutte come lette"],
+               "menu: \(top)")
+        expect(item(menu, "Raggruppa")?.attributedTitle?.string == "Raggruppa  Per data", "the grouping shows its value")
+        var changes: [SessionFilter] = []
+        sidebar.onFilterChange = { changes.append($0) }
+        pick(menu, "Raggruppa", "Per progetto")
+        var shown = titles(sidebar)
+        expect(["FISSATE", "ORTO", "SPESE", "SENZA PROGETTO"].allSatisfy(shown.contains) && !shown.contains("OGGI"), "grouped by project: \(shown)")
+        expect(changes.last?.grouping == .project && SessionFilter.load(defaults).grouping == .project, "the grouping is saved")
+        expect(sidebar.filterButton.contentTintColor == EarendelPalette.accent, "a custom filter lights the button")
+        menu = sidebar.filterMenu()
+        expect(menu.items.last?.title == "Ripristina i filtri", "a custom filter can be reset")
+        pick(menu, "Stato", "Da guardare")
+        shown = titles(sidebar)
+        expect(shown.contains("Irrigazione") && !shown.contains("Orto in balcone") && !shown.contains("Spese di casa"), "only the failed or waiting: \(shown)")
+        pick(sidebar.filterMenu(), "Stato", "Tutte")
+        pick(sidebar.filterMenu(), "Ordina", "Titolo (A–Z)")
+        let orto = titles(sidebar).filter { ["Orto in balcone", "Irrigazione"].contains($0) }
+        expect(orto == ["Irrigazione", "Orto in balcone"], "A–Z inside a project: \(orto)")
+        // Comprimi tutto folds every section to its header and a count; a header click unfolds it.
+        pick(sidebar.filterMenu(), "Comprimi tutto")
+        shown = titles(sidebar)
+        expect(!shown.contains("Irrigazione") && !shown.contains("Ciao Arc") && shown.contains("ORTO"), "folded: \(shown)")
+        expect(item(sidebar.filterMenu(), "Espandi tutto") != nil, "then the menu offers to unfold")
+        let header = descendants(sidebar).first { view in
+            view.accessibilityRole() == .button && (view.accessibilityLabel() ?? "").hasPrefix("Orto")
+        }
+        expect(header?.accessibilityLabel() == "Orto, compressa", "a folded header says so: \(header?.accessibilityLabel() ?? "none")")
+        _ = header?.accessibilityPerformPress()
+        shown = titles(sidebar)
+        expect(shown.contains("Irrigazione") && !shown.contains("Spese di casa"), "one section unfolded: \(shown)")
+        expect(item(sidebar.filterMenu(), "Comprimi tutto") != nil, "with one section open the menu offers to fold again")
+        pick(sidebar.filterMenu(), "Comprimi tutto")
+        pick(sidebar.filterMenu(), "Espandi tutto")
+        expect(titles(sidebar).contains("Spese di casa") && titles(sidebar).contains("Irrigazione"), "all unfolded")
+        expect(SessionFilter.load(defaults).collapsed.isEmpty, "folding is not saved")
+        // Archived: shown last when asked; the window fetches them on the change.
+        sidebar.show(archived: [session("x", "Vecchio progetto", 40 * 86_400, project: nil, state: "idle")])
+        expect(!titles(sidebar).contains("Vecchio progetto"), "archived hidden by default")
+        pick(sidebar.filterMenu(), "Mostra le archiviate")
+        expect(changes.last?.showArchived == true && titles(sidebar).contains("ARCHIVIATE") && titles(sidebar).contains("Vecchio progetto"), "archived shown")
+        expect(sidebar.filterMenu().items.first { $0.title == "Mostra le archiviate" }?.state == .on, "the item is ticked")
+        // Segna tutte come lette: the unread ones.
+        var read: [String] = []
+        sidebar.onMarkRead = { read = $0 }
+        pick(sidebar.filterMenu(), "Segna tutte come lette")
+        expect(read == ["b"], "mark read: \(read)")
+        // Right click: pin, archive; an archived row restores.
+        var pinned: [String] = [], archived: [String] = []
+        sidebar.onPin = { pinned.append($0) }
+        sidebar.onArchive = { archived.append($0) }
+        let rows = descendants(sidebar).filter { $0.accessibilityRole() == .button && $0.menu(for: NSEvent()) != nil }
+        expect(rows.count == 6, "every session row has a menu: \(rows.count)")
+        let event = NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                       context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        let live = rows.first { $0.accessibilityLabel() == "Spese di casa, " || ($0.accessibilityLabel() ?? "").hasPrefix("Spese di casa") }!
+        let liveMenu = live.menu(for: event)!
+        expect(liveMenu.items.map(\.title) == ["Apri", "Fissa in alto", "Archivia"], "a row's menu: \(liveMenu.items.map(\.title))")
+        pick(liveMenu, "Fissa in alto")
+        pick(liveMenu, "Archivia")
+        let pinnedRow = rows.first { ($0.accessibilityLabel() ?? "").hasPrefix("Piano del giardino") }!
+        expect(pinnedRow.menu(for: event)!.items.map(\.title).contains("Togli dalle fissate"), "a pinned row can be unpinned")
+        let old = rows.first { ($0.accessibilityLabel() ?? "").hasPrefix("Vecchio progetto") }!
+        let oldMenu = old.menu(for: event)!
+        expect(oldMenu.items.map(\.title) == ["Apri", "Ripristina dall’archivio"], "an archived row restores: \(oldMenu.items.map(\.title))")
+        pick(oldMenu, "Ripristina dall’archivio")
+        expect(pinned == ["b"] && archived == ["b", "x"], "pin and archive reach the window: \(pinned) \(archived)")
+        pick(sidebar.filterMenu(), "Ripristina i filtri")
+        expect(!SessionFilter.load(defaults).isCustom && sidebar.filterButton.contentTintColor == SidebarPalette.quiet, "filters reset")
     }
 }
 

@@ -278,8 +278,8 @@ final class SidebarSearchField: NSView, NSTextFieldDelegate {
 }
 
 /// The button beside the traffic lights that hides and shows the sessions column (⌃⌘S, Vista >
-/// Nascondi/Mostra barra laterale). The one control allowed in the title bar (WindowChromeCheck).
-final class SidebarToggleButton: NSButton {
+/// Nascondi/Mostra barra laterale). A title bar control (WindowChromeCheck).
+final class SidebarToggleButton: NSButton, TitlebarControl {
     var shown = true { didSet { describe() } }
 
     init() {
