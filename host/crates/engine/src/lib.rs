@@ -17,6 +17,8 @@
 //! - [`slots`]: a chat's cache saved after each answer and restored for its next question.
 //! - [`cloud`]: the cloud gate, `cloud/<provider>/<model>` names answered by Anthropic or OpenAI
 //!   when the person turned them on, with the key in the Keychain and a daily budget.
+//! - [`voice`]: dictation and voice conversation, OpenAI's `/v1/audio/*` on local speech servers
+//!   started on demand and stopped when idle.
 
 pub mod catalog;
 pub mod cloud;
@@ -32,6 +34,7 @@ pub mod slots;
 pub mod store;
 pub mod supervisor;
 pub mod translate;
+pub mod voice;
 
 /// The bundled llama.cpp release (MIT). `scripts/bundle-llama-cpp.sh` pins the same archive.
 pub const LLAMA_CPP_RELEASE: &str = "b11960";

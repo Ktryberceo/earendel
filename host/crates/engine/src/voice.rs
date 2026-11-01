@@ -1,0 +1,414 @@
+//! Speech on this Mac: OpenAI's `POST /v1/audio/transcriptions` and `POST /v1/audio/speech`, which
+//! Open WebUI's "openai" speech engines call (dictation and voice conversation).
+//!
+//! Each side is a local server started when the first request needs it and stopped once idle for
+//! [`VoiceConfig::idle`], so its model leaves memory when nobody speaks. The models run on the CPU
+//! or the Neural Engine, never beside the chat models on the GPU: they are not counted in the GPU
+//! budget, but a server starts only when macOS has its memory available now plus
+//! [`crate::catalog::AVAILABLE_MARGIN_GB`] (the facade's reading, decided under the same lock as
+//! its other memory decisions); a voice model never unloads a chat model.
+//!
+//! Audio comes as the page recorded it (WebKit: AAC in MP4, whatever the file is called) and is
+//! decoded to 16 kHz mono PCM with macOS's own `afconvert` before the transcriber sees it.
+
+use crate::http;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// A running speech server on loopback.
+pub trait Running: Send {
+    fn port(&self) -> u16;
+    /// Still serving (a crashed server is started again by the next request).
+    fn alive(&mut self) -> bool;
+    fn stop(&mut self);
+}
+
+/// Starts a server; the facade calls it only when the memory check passed.
+pub type Launch = Arc<dyn Fn() -> Result<Box<dyn Running>, String> + Send + Sync>;
+
+/// One side (transcription or speech).
+pub struct Service {
+    pub name: &'static str,
+    /// GB the server takes once its model is loaded (measured, docs/voice-comparison.md).
+    pub need_gb: f64,
+    pub launch: Launch,
+}
+
+pub struct VoiceConfig {
+    pub stt: Option<Service>,
+    pub tts: Option<Service>,
+    pub idle: Duration,
+    /// Scratch folder for the decoded audio, emptied of each request's files when it ends.
+    pub work: PathBuf,
+    pub afconvert: PathBuf,
+    /// Longest wait for one transcription or one spoken sentence.
+    pub request_timeout: Duration,
+}
+
+impl VoiceConfig {
+    pub fn new(work: PathBuf) -> VoiceConfig {
+        VoiceConfig { stt: None, tts: None, idle: Duration::from_secs(300), work, afconvert: "/usr/bin/afconvert".into(), request_timeout: Duration::from_secs(120) }
+    }
+}
+
+struct Slot {
+    running: Option<(Box<dyn Running>, Instant)>,
+    inflight: u32,
+}
+
+pub struct Voice {
+    cfg: VoiceConfig,
+    stt: Mutex<Slot>,
+    tts: Mutex<Slot>,
+    seq: AtomicU64,
+}
+
+/// Why a request was not answered: HTTP status and the message Open WebUI shows.
+#[derive(Debug, PartialEq)]
+pub struct Refusal(pub u16, pub String);
+
+impl Voice {
+    pub fn new(cfg: VoiceConfig) -> Voice {
+        Voice { cfg, stt: Mutex::new(Slot { running: None, inflight: 0 }), tts: Mutex::new(Slot { running: None, inflight: 0 }), seq: AtomicU64::new(0) }
+    }
+
+    fn side(&self, stt: bool) -> (Option<&Service>, &Mutex<Slot>) {
+        if stt {
+            (self.cfg.stt.as_ref(), &self.stt)
+        } else {
+            (self.cfg.tts.as_ref(), &self.tts)
+        }
+    }
+
+    /// The server's port, started first when needed. `room` is the facade's memory-decision lock;
+    /// `available` its reading of the memory macOS has now.
+    fn acquire(&self, stt: bool, room: &Mutex<()>, available: Option<f64>) -> Result<u16, Refusal> {
+        let (service, slot) = self.side(stt);
+        let Some(service) = service else { return Err(Refusal(503, "La voce non è installata in questa versione di Earendel.".into())) };
+        let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
+        let alive = s.running.as_mut().map(|(r, _)| if r.alive() { Some(r.port()) } else { None });
+        if let Some(alive) = alive {
+            if let Some(port) = alive {
+                s.inflight += 1;
+                return Ok(port);
+            }
+            eprintln!("[earendel-engine] voice: {} had stopped; starting it again", service.name);
+            s.running = None;
+        }
+        let _one = room.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(a) = available {
+            if service.need_gb + crate::catalog::AVAILABLE_MARGIN_GB > a {
+                eprintln!("[earendel-engine] voice: {} not started ({:.1} GB needed, {a:.1} GB available)", service.name, service.need_gb);
+                return Err(Refusal(503, "Memoria del Mac insufficiente per la voce in questo momento: chiudi qualche app e riprova.".into()));
+            }
+        }
+        let started = Instant::now();
+        let r = (service.launch)().map_err(|e| {
+            eprintln!("[earendel-engine] voice: {} did not start: {e}", service.name);
+            Refusal(503, "Il motore vocale non è partito: riprova tra poco.".into())
+        })?;
+        eprintln!("[earendel-engine] voice: {} started in {:.1} s", service.name, started.elapsed().as_secs_f64());
+        let port = r.port();
+        s.running = Some((r, Instant::now()));
+        s.inflight += 1;
+        Ok(port)
+    }
+
+    fn release(&self, stt: bool) {
+        let mut s = self.side(stt).1.lock().unwrap_or_else(|e| e.into_inner());
+        s.inflight = s.inflight.saturating_sub(1);
+        if let Some((_, used)) = &mut s.running {
+            *used = Instant::now();
+        }
+    }
+
+    /// Stops a server idle for longer than [`VoiceConfig::idle`]: its model leaves memory.
+    pub fn reap(&self) {
+        for stt in [true, false] {
+            let (service, slot) = self.side(stt);
+            let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
+            let idle = s.inflight == 0 && s.running.as_ref().is_some_and(|(_, used)| used.elapsed() >= self.cfg.idle);
+            if idle {
+                if let Some((mut r, _)) = s.running.take() {
+                    r.stop();
+                    eprintln!("[earendel-engine] voice: {} stopped after {} s idle", service.map_or("?", |s| s.name), self.cfg.idle.as_secs());
+                }
+            }
+        }
+    }
+
+    /// Whether each side's server is running now: (transcription, speech).
+    pub fn loaded(&self) -> (bool, bool) {
+        let up = |m: &Mutex<Slot>| m.lock().unwrap_or_else(|e| e.into_inner()).running.is_some();
+        (up(&self.stt), up(&self.tts))
+    }
+
+    pub fn stop_all(&self) {
+        for m in [&self.stt, &self.tts] {
+            if let Some((mut r, _)) = m.lock().unwrap_or_else(|e| e.into_inner()).running.take() {
+                r.stop();
+            }
+        }
+    }
+
+    /// `POST /v1/audio/transcriptions`: multipart `file` (+ `language`) → `{"text"}`.
+    pub fn transcribe(&self, content_type: &str, body: &[u8], room: &Mutex<()>, available: Option<f64>) -> Result<Value, Refusal> {
+        let fields = multipart(content_type, body).ok_or_else(|| Refusal(400, "multipart form expected".into()))?;
+        let audio = fields.iter().find(|f| f.name == "file").ok_or_else(|| Refusal(400, "file missing".into()))?;
+        let language = fields.iter().find(|f| f.name == "language").map(|f| String::from_utf8_lossy(&f.data).trim().to_string()).and_then(|l| whisper_language(&l));
+        let n = self.seq.fetch_add(1, Ordering::SeqCst);
+        let wav = decode(&self.cfg.afconvert, &self.cfg.work, n, &audio.data)?;
+        let port = self.acquire(true, room, available)?;
+        let out = transcribe_with(port, &wav, language.as_deref(), self.cfg.request_timeout);
+        self.release(true);
+        let text = out.map_err(|e| {
+            eprintln!("[earendel-engine] voice: transcription failed: {e}");
+            Refusal(502, "Trascrizione non riuscita.".into())
+        })?;
+        Ok(json!({"text": text}))
+    }
+
+    /// `POST /v1/audio/speech`: `{"input", "voice", "speed"}` → WAV.
+    pub fn speak(&self, body: &Value, room: &Mutex<()>, available: Option<f64>) -> Result<Vec<u8>, Refusal> {
+        let text = body["input"].as_str().unwrap_or("").trim();
+        if text.is_empty() {
+            return Err(Refusal(400, "input missing".into()));
+        }
+        let request = json!({"text": text, "voice": body["voice"].as_str().unwrap_or(""), "speed": body["speed"].as_f64().unwrap_or(1.0)});
+        let port = self.acquire(false, room, available)?;
+        let out = http::call(port, "POST", "/speech", Some(request.to_string().as_bytes()), Some(self.cfg.request_timeout)).and_then(|r| {
+            let status = r.status;
+            r.read_all().map(|b| (status, b))
+        });
+        self.release(false);
+        match out {
+            Ok((200, audio)) if audio.starts_with(b"RIFF") => Ok(audio),
+            Ok((status, b)) => {
+                eprintln!("[earendel-engine] voice: speech answered {status}: {}", String::from_utf8_lossy(&b[..b.len().min(200)]));
+                Err(Refusal(502, "Sintesi vocale non riuscita.".into()))
+            }
+            Err(e) => {
+                eprintln!("[earendel-engine] voice: speech failed: {e}");
+                Err(Refusal(502, "Sintesi vocale non riuscita.".into()))
+            }
+        }
+    }
+}
+
+/// Whisper's language code from what Open WebUI sends ("it", "it-IT", "Italian"); `None` lets the
+/// model detect it.
+pub fn whisper_language(value: &str) -> Option<String> {
+    let v = value.trim().to_ascii_lowercase();
+    let code = v.split(['-', '_']).next().unwrap_or("");
+    match code {
+        "" | "auto" => None,
+        "italian" | "italiano" => Some("it".into()),
+        "english" | "inglese" => Some("en".into()),
+        c if c.len() == 2 && c.bytes().all(|b| b.is_ascii_lowercase()) => Some(c.into()),
+        _ => None,
+    }
+}
+
+pub struct Field {
+    pub name: String,
+    pub filename: Option<String>,
+    pub data: Vec<u8>,
+}
+
+/// The parts of a `multipart/form-data` body; `None` when it is not one.
+pub fn multipart(content_type: &str, body: &[u8]) -> Option<Vec<Field>> {
+    let lower = content_type.to_ascii_lowercase();
+    if !lower.starts_with("multipart/form-data") {
+        return None;
+    }
+    let at = lower.find("boundary=")? + "boundary=".len();
+    let boundary = content_type[at..].split(';').next()?.trim().trim_matches('"');
+    if boundary.is_empty() {
+        return None;
+    }
+    let delimiter = format!("--{boundary}").into_bytes();
+    let mut fields = Vec::new();
+    let mut parts = split(body, &delimiter).into_iter().skip(1);
+    for part in parts.by_ref() {
+        if part.starts_with(b"--") {
+            break;
+        }
+        let part = part.strip_prefix(b"\r\n").unwrap_or(part);
+        let head_end = find(part, b"\r\n\r\n")?;
+        let head = String::from_utf8_lossy(&part[..head_end]);
+        let mut data = &part[head_end + 4..];
+        data = data.strip_suffix(b"\r\n").unwrap_or(data);
+        let disposition = head.lines().find(|l| l.to_ascii_lowercase().starts_with("content-disposition:"))?;
+        let param = |key: &str| {
+            disposition.split(';').map(str::trim).find_map(|p| p.strip_prefix(key).map(|v| v.trim_matches('"').to_string()))
+        };
+        fields.push(Field { name: param("name=")?, filename: param("filename="), data: data.to_vec() });
+    }
+    Some(fields)
+}
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+fn split<'a>(hay: &'a [u8], delimiter: &[u8]) -> Vec<&'a [u8]> {
+    let mut out = Vec::new();
+    let mut rest = hay;
+    while let Some(at) = find(rest, delimiter) {
+        out.push(&rest[..at]);
+        rest = &rest[at + delimiter.len()..];
+    }
+    out.push(rest);
+    out
+}
+
+/// The container `afconvert` reads, from the first bytes: the name the browser gave is not
+/// trusted (Open WebUI's voice conversation calls WebKit's MP4 "recording.wav").
+pub fn container(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() < 12 {
+        return None;
+    }
+    match (&bytes[..4], &bytes[4..8], &bytes[8..12]) {
+        (b"RIFF", _, b"WAVE") => Some("wav"),
+        (_, b"ftyp", _) => Some("m4a"),
+        (b"caff", _, _) => Some("caf"),
+        (b"FORM", _, b"AIFF") | (b"FORM", _, b"AIFC") => Some("aiff"),
+        (b"fLaC", _, _) => Some("flac"),
+        (b"ID3\x03" | b"ID3\x04" | b"ID3\x02", _, _) => Some("mp3"),
+        _ if bytes[0] == 0xFF && bytes[1] & 0xE0 == 0xE0 => Some("mp3"),
+        _ => None,
+    }
+}
+
+/// 16 kHz mono 16-bit WAV of `bytes`, through macOS's `afconvert`.
+pub fn decode(afconvert: &Path, work: &Path, n: u64, bytes: &[u8]) -> Result<Vec<u8>, Refusal> {
+    let Some(ext) = container(bytes) else { return Err(Refusal(415, "Formato audio non supportato.".into())) };
+    std::fs::create_dir_all(work).map_err(|e| Refusal(500, e.to_string()))?;
+    let tag = format!("{}-{n}", std::process::id());
+    let input = work.join(format!("in-{tag}.{ext}"));
+    let output = work.join(format!("out-{tag}.wav"));
+    let result = (|| {
+        std::fs::write(&input, bytes).map_err(|e| Refusal(500, e.to_string()))?;
+        let out = Command::new(afconvert)
+            .args(["-f", "WAVE", "-d", "LEI16@16000", "-c", "1"])
+            .arg(&input)
+            .arg(&output)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| Refusal(500, format!("afconvert: {e}")))?;
+        if !out.status.success() {
+            eprintln!("[earendel-engine] voice: afconvert failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+            return Err(Refusal(415, "Audio non leggibile.".into()));
+        }
+        std::fs::read(&output).map_err(|e| Refusal(500, e.to_string()))
+    })();
+    let _ = std::fs::remove_file(&input);
+    let _ = std::fs::remove_file(&output);
+    result
+}
+
+/// whisper.cpp's server: `POST /inference` multipart (`file`, `language`, `response_format`,
+/// `temperature`) → `{"text"}`.
+fn transcribe_with(port: u16, wav: &[u8], language: Option<&str>, timeout: Duration) -> std::io::Result<String> {
+    let boundary = format!("earendel{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+    let mut body = Vec::new();
+    for (k, v) in [("language", language.unwrap_or("auto")), ("response_format", "json"), ("temperature", "0.0")] {
+        write!(body, "--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n")?;
+    }
+    write!(body, "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n")?;
+    body.extend_from_slice(wav);
+    write!(body, "\r\n--{boundary}--\r\n")?;
+    let mut s = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(5))?;
+    s.set_read_timeout(Some(timeout))?;
+    write!(s, "POST /inference HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: multipart/form-data; boundary={boundary}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len())?;
+    s.write_all(&body)?;
+    let mut r = BufReader::new(s);
+    let mut status = String::new();
+    r.read_line(&mut status)?;
+    let mut length = None;
+    loop {
+        let mut line = String::new();
+        if r.read_line(&mut line)? == 0 || line == "\r\n" {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            if k.trim().eq_ignore_ascii_case("content-length") {
+                length = v.trim().parse::<usize>().ok();
+            }
+        }
+    }
+    let mut payload = Vec::new();
+    match length {
+        Some(n) => r.take(n as u64).read_to_end(&mut payload)?,
+        None => r.read_to_end(&mut payload)?,
+    };
+    if status.split_whitespace().nth(1) != Some("200") {
+        return Err(std::io::Error::other(format!("{} {}", status.trim(), String::from_utf8_lossy(&payload[..payload.len().min(200)]))));
+    }
+    let v: Value = serde_json::from_slice(&payload).map_err(std::io::Error::other)?;
+    Ok(v["text"].as_str().unwrap_or("").trim().to_string())
+}
+
+/// A speech server as a child process on a free loopback port: `{port}` in `args` is replaced by
+/// it; ready when `GET ready_path` answers 200.
+pub struct ChildServer {
+    child: Child,
+    port: u16,
+}
+
+impl ChildServer {
+    pub fn spawn(program: &Path, args: &[String], ready_path: &str, log: &Path, wait: Duration) -> Result<ChildServer, String> {
+        let port = TcpListener::bind(("127.0.0.1", 0)).and_then(|l| l.local_addr()).map_err(|e| e.to_string())?.port();
+        let args: Vec<String> = args.iter().map(|a| a.replace("{port}", &port.to_string())).collect();
+        let log = std::fs::OpenOptions::new().create(true).append(true).open(log).map_err(|e| format!("{}: {e}", log.display()))?;
+        let child = Command::new(program)
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(log.try_clone().map_err(|e| e.to_string())?)
+            .stderr(log)
+            .spawn()
+            .map_err(|e| format!("{}: {e}", program.display()))?;
+        let mut server = ChildServer { child, port };
+        let deadline = Instant::now() + wait;
+        loop {
+            if let Ok(r) = http::call(port, "GET", ready_path, None, Some(Duration::from_secs(2))) {
+                if r.status == 200 {
+                    return Ok(server);
+                }
+            }
+            if !server.alive() {
+                return Err(format!("{} exited before it was ready", program.display()));
+            }
+            if Instant::now() > deadline {
+                server.stop();
+                return Err(format!("{} not ready after {} s", program.display(), wait.as_secs()));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+impl Running for ChildServer {
+    fn port(&self) -> u16 {
+        self.port
+    }
+    fn alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+    fn stop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for ChildServer {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}

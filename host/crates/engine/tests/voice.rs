@@ -1,0 +1,258 @@
+//! Dictation and voice conversation through the facade (`/v1/audio/*`): audio as WebKit records it
+//! reaches the transcriber as 16 kHz mono WAV, a speech server starts on first use and stops once
+//! idle, it never starts without the memory for it, and unknown audio is refused before anything
+//! starts. The speech servers are fakes on loopback; macOS's afconvert is real.
+
+mod common;
+
+use common::scratch;
+use earendel_engine::catalog::Catalog;
+use earendel_engine::facade::{Facade, FacadeConfig};
+use earendel_engine::http::{self, Request, Response};
+use earendel_engine::store::Store;
+use earendel_engine::voice::{self, Running, Service, Voice, VoiceConfig};
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// A fake speech server: `answer` sees each request.
+struct Fake {
+    port: u16,
+    stop: Arc<AtomicBool>,
+    stopped: Arc<AtomicUsize>,
+}
+
+impl Running for Fake {
+    fn port(&self) -> u16 {
+        self.port
+    }
+    fn alive(&mut self) -> bool {
+        !self.stop.load(Ordering::SeqCst)
+    }
+    fn stop(&mut self) {
+        if !self.stop.swap(true, Ordering::SeqCst) {
+            self.stopped.fetch_add(1, Ordering::SeqCst);
+            let _ = TcpStream::connect(("127.0.0.1", self.port));
+        }
+    }
+}
+
+struct Counters {
+    launched: Arc<AtomicUsize>,
+    stopped: Arc<AtomicUsize>,
+    seen: Arc<Mutex<Vec<Request>>>,
+}
+
+fn service(name: &'static str, need_gb: f64, answer: fn(&Request) -> Response) -> (Service, Counters) {
+    let (launched, stopped, seen) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(Vec::new())));
+    let c = Counters { launched: launched.clone(), stopped: stopped.clone(), seen: seen.clone() };
+    let launch: voice::Launch = Arc::new(move || {
+        launched.fetch_add(1, Ordering::SeqCst);
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let stop = Arc::new(AtomicBool::new(false));
+        let seen = seen.clone();
+        let handler: http::Handler = Arc::new(move |req: Request| {
+            if req.path() == "/" {
+                return Response::raw(200, "text/plain", b"ok".to_vec());
+            }
+            let resp = answer(&req);
+            seen.lock().unwrap().push(req);
+            resp
+        });
+        let s = stop.clone();
+        std::thread::spawn(move || http::serve(listener, handler, s));
+        Ok(Box::new(Fake { port, stop, stopped: stopped.clone() }) as Box<dyn Running>)
+    });
+    (Service { name, need_gb, launch }, c)
+}
+
+fn stt_answer(_: &Request) -> Response {
+    Response::json(200, &json!({"text": " ciao a tutti "}))
+}
+
+fn tts_answer(_: &Request) -> Response {
+    Response::raw(200, "audio/wav", wav(22050, 1, 2205))
+}
+
+struct World {
+    port: u16,
+    stt: Counters,
+    tts: Counters,
+    _facade: Facade,
+}
+
+fn world(available_gb: f64, idle: Duration) -> World {
+    let dir = scratch("voice");
+    let (stt, stt_c) = service("transcription", 1.0, stt_answer);
+    let (tts, tts_c) = service("speech", 0.5, tts_answer);
+    let mut vc = VoiceConfig::new(dir.join("work"));
+    vc.stt = Some(stt);
+    vc.tts = Some(tts);
+    vc.idle = idle;
+    let mut cfg = FacadeConfig::new(Catalog::new(vec![]), Store::new(dir.join("own"), None), 1);
+    cfg.listen_port = 0;
+    cfg.registry = String::new();
+    cfg.reaper_interval = Duration::from_millis(50);
+    cfg.available_memory = Some(Arc::new(move || Some(available_gb)));
+    cfg.voice = Some(Arc::new(Voice::new(vc)));
+    let facade = Facade::start(cfg).unwrap();
+    World { port: facade.port(), stt: stt_c, tts: tts_c, _facade: facade }
+}
+
+/// A PCM WAV of a 440 Hz tone.
+fn wav(rate: u32, channels: u16, frames: u32) -> Vec<u8> {
+    let data_len = frames * channels as u32 * 2;
+    let mut b = Vec::new();
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + data_len).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&channels.to_le_bytes());
+    b.extend_from_slice(&rate.to_le_bytes());
+    b.extend_from_slice(&(rate * channels as u32 * 2).to_le_bytes());
+    b.extend_from_slice(&(channels * 2).to_le_bytes());
+    b.extend_from_slice(&16u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&data_len.to_le_bytes());
+    for i in 0..frames {
+        let v = ((i as f64 * 440.0 * std::f64::consts::TAU / rate as f64).sin() * 8000.0) as i16;
+        for _ in 0..channels {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    b
+}
+
+/// What WebKit's MediaRecorder sends: AAC in an MP4 container.
+fn webkit_recording(dir: &Path) -> Vec<u8> {
+    let src = dir.join("tone.wav");
+    let dst = dir.join("tone.m4a");
+    std::fs::write(&src, wav(44100, 2, 44100)).unwrap();
+    let ok = std::process::Command::new("/usr/bin/afconvert").args(["-f", "m4af", "-d", "aac"]).arg(&src).arg(&dst).status().unwrap();
+    assert!(ok.success());
+    std::fs::read(dst).unwrap()
+}
+
+fn multipart(fields: &[(&str, Option<&str>, &[u8])]) -> (String, Vec<u8>) {
+    let boundary = "----test1234";
+    let mut body = Vec::new();
+    for (name, filename, data) in fields {
+        match filename {
+            Some(f) => write!(body, "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{f}\"\r\nContent-Type: audio/wav\r\n\r\n").unwrap(),
+            None => write!(body, "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n").unwrap(),
+        }
+        body.extend_from_slice(data);
+        body.extend_from_slice(b"\r\n");
+    }
+    write!(body, "--{boundary}--\r\n").unwrap();
+    (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
+fn post(port: u16, path: &str, content_type: &str, body: &[u8]) -> (u16, String, Vec<u8>) {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(s, "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+    s.write_all(body).unwrap();
+    let mut out = Vec::new();
+    s.read_to_end(&mut out).unwrap();
+    let at = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8_lossy(&out[..at]).to_string();
+    let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+    let ctype = head.lines().find_map(|l| l.strip_prefix("Content-Type: ")).unwrap_or("").to_string();
+    (status, ctype, out[at + 4..].to_vec())
+}
+
+fn transcribe(w: &World, audio: &[u8], language: &str) -> (u16, Value) {
+    let (ctype, body) = multipart(&[("file", Some("recording.wav"), audio), ("language", None, language.as_bytes())]);
+    let (status, _, body) = post(w.port, "/v1/audio/transcriptions", &ctype, &body);
+    (status, serde_json::from_slice(&body).unwrap())
+}
+
+#[test]
+fn a_webkit_recording_reaches_the_transcriber_as_16k_mono_wav() {
+    let w = world(40.0, Duration::from_secs(300));
+    let audio = webkit_recording(&scratch("voice-audio"));
+    assert_eq!(&audio[4..8], b"ftyp", "the fixture is MP4, as WebKit records");
+    let (status, v) = transcribe(&w, &audio, "it-IT");
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["text"], "ciao a tutti");
+    let seen = w.stt.seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    let fields = voice::multipart(seen[0].header("content-type").unwrap(), &seen[0].body).unwrap();
+    let language = fields.iter().find(|f| f.name == "language").unwrap();
+    assert_eq!(language.data, b"it");
+    let file = &fields.iter().find(|f| f.name == "file").unwrap().data;
+    assert_eq!(&file[..4], b"RIFF");
+    assert_eq!(u16::from_le_bytes([file[22], file[23]]), 1, "mono");
+    assert_eq!(u32::from_le_bytes([file[24], file[25], file[26], file[27]]), 16000, "16 kHz");
+    // About one second of audio, 16-bit: the decoded tone, not an empty file.
+    assert!(file.len() > 28_000, "{} bytes", file.len());
+}
+
+#[test]
+fn the_transcriber_starts_on_first_use_and_stops_once_idle() {
+    let w = world(40.0, Duration::from_millis(300));
+    let audio = wav(16000, 1, 8000);
+    assert_eq!(w.stt.launched.load(Ordering::SeqCst), 0, "nothing loads before it is needed");
+    assert_eq!(transcribe(&w, &audio, "").0, 200);
+    assert_eq!(transcribe(&w, &audio, "").0, 200);
+    assert_eq!(w.stt.launched.load(Ordering::SeqCst), 1, "one start for two requests");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while w.stt.stopped.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(w.stt.stopped.load(Ordering::SeqCst), 1, "unloaded once idle");
+    assert_eq!(w.tts.launched.load(Ordering::SeqCst), 0, "speech was never asked for");
+    assert_eq!(transcribe(&w, &audio, "").0, 200);
+    assert_eq!(w.stt.launched.load(Ordering::SeqCst), 2, "started again when needed");
+}
+
+#[test]
+fn without_the_memory_for_it_no_speech_server_starts() {
+    // 1 GB needed + the 5 GB margin, 4 available.
+    let w = world(4.0, Duration::from_secs(300));
+    let (status, v) = transcribe(&w, &wav(16000, 1, 8000), "it");
+    assert_eq!(status, 503);
+    assert!(v["error"]["message"].as_str().unwrap().contains("Memoria"), "{v}");
+    assert_eq!(w.stt.launched.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn speech_answers_the_servers_wav() {
+    let w = world(40.0, Duration::from_secs(300));
+    let body = json!({"model": "earendel", "input": "Ciao, sono Arc.", "voice": "it"}).to_string();
+    let (status, ctype, audio) = post(w.port, "/v1/audio/speech", "application/json", body.as_bytes());
+    assert_eq!(status, 200);
+    assert_eq!(ctype, "audio/wav");
+    assert_eq!(&audio[..4], b"RIFF");
+    let seen = w.tts.seen.lock().unwrap();
+    let sent: Value = serde_json::from_slice(&seen[0].body).unwrap();
+    assert_eq!(sent["text"], "Ciao, sono Arc.");
+    assert_eq!(sent["voice"], "it");
+    let (status, _, _) = post(w.port, "/v1/audio/speech", "application/json", json!({"input": "  "}).to_string().as_bytes());
+    assert_eq!(status, 400);
+}
+
+#[test]
+fn unknown_audio_is_refused_before_anything_starts() {
+    let w = world(40.0, Duration::from_secs(300));
+    // A WebM header (Chrome's recording): afconvert cannot read it.
+    let (status, _) = transcribe(&w, &[0x1A, 0x45, 0xDF, 0xA3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "it");
+    assert_eq!(status, 415);
+    assert_eq!(w.stt.launched.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn languages_open_webui_sends() {
+    assert_eq!(voice::whisper_language("it-IT").as_deref(), Some("it"));
+    assert_eq!(voice::whisper_language("en_US").as_deref(), Some("en"));
+    assert_eq!(voice::whisper_language("Italian").as_deref(), Some("it"));
+    assert_eq!(voice::whisper_language(""), None);
+    assert_eq!(voice::whisper_language("auto"), None);
+    assert_eq!(voice::whisper_language("x-klingon"), None);
+}
