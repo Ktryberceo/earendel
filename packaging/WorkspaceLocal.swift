@@ -147,7 +147,7 @@ enum JournalReader {
             switch kind {
             case "job_start":
                 started = date(row["t"])
-                chatID = (row["chat_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                chatID = (row["chat_id"] as? String).flatMap(plainChatID)
             case "file":
                 switch row["op"] as? String {
                 case "create": created += 1
@@ -205,6 +205,12 @@ enum JournalReader {
         try? handle.seek(toOffset: size > UInt64(limit) ? size - UInt64(limit) : 0)
         let data = (try? handle.readToEnd()) ?? Data()
         return String(decoding: data, as: UTF8.self)
+    }
+
+    /// A chat id as Open WebUI makes them (loader.js's pattern); anything else is dropped, since
+    /// the id becomes part of the address the window opens.
+    static func plainChatID(_ id: String) -> String? {
+        id.range(of: "^[A-Za-z0-9-]{1,64}$", options: .regularExpression) != nil ? id : nil
     }
 
     private static func shownLine(tool: String, args: [String: Any]) -> String {

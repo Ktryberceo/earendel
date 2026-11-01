@@ -1841,8 +1841,12 @@ extension ChatWindow: NSMenuItemValidation {
         terminal.hide()
         connectors.hide()
         pages.reveal(nil)
+        // The path goes in as a JSON string, never spliced into the source: a chat id comes from
+        // the host's files and must not be able to end the string.
+        guard let data = try? JSONSerialization.data(withJSONObject: path, options: [.fragmentsAllowed]),
+              let literal = String(data: data, encoding: .utf8) else { return }
         let source = "(function(p){var a=document.createElement('a');a.href=p;a.style.display='none';" +
-            "(document.querySelector('body > div')||document.body).appendChild(a);a.click();a.remove();})('\(path)')"
+            "(document.querySelector('body > div')||document.body).appendChild(a);a.click();a.remove();})(\(literal))"
         webView?.evaluateJavaScript(source)
         window.makeFirstResponder(webView)
     }
