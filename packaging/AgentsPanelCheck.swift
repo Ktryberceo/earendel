@@ -108,6 +108,17 @@ enum AgentsPanelCheck {
         expect(column.maxX <= view.bounds.width, "row inside the window")
         second.stopButton?.performClick(nil)
         expect(stopped == ["a2"], "Ferma stops that subagent: \(stopped)")
+        // 45 (final26): the panel's Ferma asks first; Annulla stops nothing.
+        let panel = AgentsPanel()
+        var sent: [String] = [], asked: [String] = []
+        panel.sendStop = { sent.append($0) }
+        ConfirmAction.answer = { asked.append($0); return false }
+        panel.stop("a2")
+        expect(sent.isEmpty && asked == ["Fermare questo lavoro di Arc?"], "Annulla: nothing stops")
+        ConfirmAction.answer = { _ in true }
+        panel.stop("a2")
+        ConfirmAction.answer = nil
+        expect(sent == ["a2"], "Ferma: stopped after the yes")
         expect(second.stopButton?.isEnabled == false, "pressed once")
         expect(view.empty(isHidden: true), "no empty state with work")
 

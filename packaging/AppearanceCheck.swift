@@ -31,6 +31,32 @@ enum AppearanceCheck {
             expect(contrastRatio(accent.fillLight, AccentChoice.onFillLight) >= 4.5, "\(accent) light fill text")
             expect(contrastRatio(accent.fillDark, AccentChoice.onFillDark) >= 4.5, "\(accent) dark fill text")
         }
+        // Every theme, light and dark: text, quiet text and accent AA on every surface; the fill's text
+        // AA; every chosen accent, resolved on every theme, AA too (or the theme's own takes its place).
+        for theme in ThemeChoice.allCases {
+            expect(!theme.license.isEmpty && !theme.line.isEmpty, "\(theme): a line and its licence")
+            for dark in [false, true] {
+                let c = theme.colors(dark: dark)
+                for (name, fore) in [("text", c.text), ("muted", c.muted), ("accent", c.accent)] {
+                    for surface in [c.page, c.side, c.panel, c.card] {
+                        expect(contrastRatio(fore, surface) >= 4.5, "\(theme) \(dark ? "dark" : "light") \(name) on \(String(surface, radix: 16)): \(contrastRatio(fore, surface))")
+                    }
+                }
+                for accent in AccentChoice.allCases {
+                    let r = EarendelLook.resolve(theme: theme, accent: accent, dark: dark)
+                    for surface in [c.page, c.side, c.panel, c.card] where theme != .earendel {
+                        expect(contrastRatio(r.accent, surface) >= 4.5, "\(theme) + \(accent) \(dark): accent on \(String(surface, radix: 16))")
+                    }
+                    expect(contrastRatio(r.fill, r.onFill) >= 4.5, "\(theme) + \(accent) \(dark): text on the fill \(contrastRatio(r.fill, r.onFill))")
+                }
+                // Open WebUI's grey scale for the theme runs from the page to the text, in order.
+                if theme != .earendel {
+                    let ramp = AppearanceSettings.ramp(c, dark: dark)
+                    expect(ramp.count == 13 && Set(ramp.map(\.0)).count == 13, "\(theme): the whole grey scale")
+                }
+            }
+        }
+        expect(EarendelLook.resolve(theme: .earendel, accent: .earendel, dark: false) == (0x1f5f7a, 0x081321, 0xf2f5f7), "Earendel's look as before")
         expect(abs(contrastRatio(0x000000, 0xffffff) - 21) < 0.01 && abs(contrastRatio(0x777777, 0x777777) - 1) < 0.01, "the contrast formula")
         expect(AccentChoice.earendel.light == 0x1f5f7a && AccentChoice.earendel.dark == 0xc7e6f3 && AccentChoice.earendel.fillLight == 0x081321,
                "Earendel's accent is the logo's")
@@ -173,6 +199,14 @@ enum AppearanceCheck {
         expect(style("btn", "color") == "rgb(8, 19, 33)", "text on the dark fill: \(style("btn", "color"))")
         expect(run("window.__marker") == "1", "no reload")
 
+        // A theme from the gallery: the page and Open WebUI's grey scale take its colours, in dark too.
+        var nord = AppearanceSettings()
+        nord.palette = .nord
+        _ = run(nord.pageScript(systemReduceMotion: false, syncReasoning: false) + ";'ok'")
+        expect(run("getComputedStyle(document.body).backgroundColor") == "rgb(46, 52, 64)", "Nord's dark page: \(run("getComputedStyle(document.body).backgroundColor"))")
+        expect(run("getComputedStyle(document.documentElement).getPropertyValue('--color-gray-900').trim()") == "#2e3440", "Open WebUI's dark page step")
+        expect(style("a", "color") == "rgb(146, 197, 212)", "Nord's accent, made AA: \(style("a", "color"))")
+
         // A second change replaces the style; the default look gives chat.css's values back.
         _ = run(AppearanceSettings().pageScript(systemReduceMotion: false, syncReasoning: false) + ";'ok'")
         expect(run("document.querySelectorAll('#earendel-appearance').length") == "1", "still one style element")
@@ -259,22 +293,37 @@ enum AppearanceCheck {
         expect(settings.current == .appearance && SettingsSection.allCases[1] == .appearance, "Aspetto after Generale")
         expect(NSImage(systemSymbolName: SettingsSection.appearance.symbol, accessibilityDescription: nil) != nil, "Aspetto's symbol")
         let ids = settingsIndex.filter { $0.section == .appearance }.map(\.id)
-        expect(ids.count == 16, "indexed rows: \(ids)")
-        for id in ids where !["appearancePreview", "theme"].contains(id) { expect(settings.row(id)?.control != nil, "row \(id) with its control") }
-        expect(settings.row("theme")?.subviews.contains(settings.theme) == true, "the theme gallery in its row")
+        expect(ids.count == 17, "indexed rows: \(ids)")
+        for id in ids where !["appearancePreview", "palette"].contains(id) { expect(settings.row(id)?.control != nil, "row \(id) with its control") }
+        expect(settings.row("palette")?.subviews.contains(settings.gallery) == true, "the theme gallery in its row")
         expect(settings.row("appearancePreview")?.subviews.contains(settings.appearancePreview) == true, "the preview on top")
-        for (query, id) in [("interlinea", "lineSpacing"), ("tema scuro", "theme"), ("monospaziato", "codeFont"), ("animazioni", "reduceMotion"),
+        for (query, id) in [("interlinea", "lineSpacing"), ("chiaro scuro", "theme"), ("solarized", "palette"), ("monospaziato", "codeFont"), ("animazioni", "reduceMotion"),
                             ("ragionamento", "reasoningOpen"), ("zoom", "interfaceScale"), ("strumenti", "toolView"), ("diff", "diffView"), ("testo messaggi", "chatText"), ("larghezza", "chatWidth"), ("densità", "density"), ("colore", "accent")] {
             expect(searchSettings(query).first?.id == id, "search \(query): \(searchSettings(query).map(\.id))")
         }
-        expect(settings.theme.indexOfSelectedItem == 2 && settings.interfaceScale.indexOfSelectedItem == 1 && settings.chatText.indexOfSelectedItem == 1, "the page shows the first look")
+        expect(settings.theme.selectedSegment == 2 && settings.gallery.selected == .earendel && settings.interfaceScale.indexOfSelectedItem == 1 && settings.chatText.indexOfSelectedItem == 1, "the page shows the first look")
 
-        // The theme gallery: a click on Chiaro picks it, saves it and applies it.
+        // The number field: bounds kept, − and + step, the action once per change.
+        final class Sink: NSObject { var count = 0; @objc func changed(_ sender: Any?) { count += 1 } }
+        let sink = Sink()
+        let number = SettingsControl.number(3, min: 1, max: 4, unit: "aiutanti", sink, #selector(Sink.changed(_:)))
+        number.plus.performClick(nil)
+        number.plus.performClick(nil)
+        expect(number.intValue == 4 && sink.count == 1 && !number.plus.isEnabled && number.field.stringValue == "4", "+ stops at the maximum")
+        number.field.stringValue = "0"
+        number.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: number.field))
+        expect(number.intValue == 1 && sink.count == 2 && number.field.stringValue == "1" && !number.minus.isEnabled, "a typed 0 becomes the minimum")
+
+        // Chiaro above the gallery, then a card: each saved and applied.
         settings.window?.layoutIfNeeded()
-        expect(settings.theme.card(0).width > 100 && settings.theme.bounds.height == ThemeGallery.height, "three cards: \(settings.theme.bounds)")
         settings.theme.pick(1)
-        expect(AppearanceSettings(defaults).theme == .light && applied.last?.0.theme == .light && settings.theme.titleOfSelectedItem == "Chiaro",
-               "gallery picks Chiaro")
+        expect(AppearanceSettings(defaults).theme == .light && applied.last?.0.theme == .light, "Chiaro picked")
+        expect(ThemeChoice.allCases.count >= 10 && settings.gallery.card(0).width > 100 && settings.gallery.bounds.height == ThemeGallery.height,
+               "the gallery: \(ThemeChoice.allCases.count) cards in \(settings.gallery.bounds)")
+        settings.gallery.pick(ThemeChoice.allCases.firstIndex(of: .nord)!)
+        expect(AppearanceSettings(defaults).palette == .nord && applied.last?.0.palette == .nord && settings.accent.item(at: 0)?.title == "Del tema",
+               "a card picks Nord; the first accent reads Del tema")
+        settings.gallery.pick(0)
         applied.removeAll()
         settings.accent.selectItem(at: AccentChoice.allCases.firstIndex(of: .plum)!)
         settings.accent.sendAction(settings.accent.action, to: settings.accent.target)

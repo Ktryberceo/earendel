@@ -11,6 +11,43 @@
 - The chat's model selector: «Sul Mac» (Arc's models) and «Nel cloud» (provider, «esce dal Mac»).
 - One confirmation card for commands and connector writes, in the chat that asked, with a notification.
 - Prova notifica reads macOS's permission and says what blocks the notification.
+### Impostazioni v2
+- A fixed-size window with one page per subsection, Impostazioni's own controls (switch, pills, menu,
+  field, pill buttons) instead of macOS's, and rows whose control sits in a fixed column so the words
+  wrap in one place. Quick Entry is two rows. The search field has the focus when the window opens.
+- Tema: Sistema, Chiaro or Scuro above a gallery of 11 themes with a preview: Earendel, Notte, Carta,
+  Ardesia, and free palettes with a licence file (Catppuccin, Solarized, Everforest, Nord, Rosé Pine,
+  Tokyo Night, One), each light and dark, AA everywhere; the chat's whole grey scale and the native
+  pages follow the theme.
+- One «Ingrandisci» in the View menu; ⌘W closes the window in front, not a chat tab under
+  Impostazioni; Esporta and Importa are no longer side by side at 4 pt.
+
+### final26: layout Sviluppo, terminal, composer menus
+- Layout Sviluppo puts the terminals at the window's bottom, across its whole width, under sessions,
+  chat and files: the height drags and is remembered, ⌃` opens and closes it (Vista › Mostra il
+  terminale, in Scorciatoie too), its tabs are the shells and Comandi di Arc. The other layouts keep
+  the terminals under the files in the panel.
+- The project panel opens narrower (280 pt, at least 240); saved widths stay as they were.
+- The terminal's tabs, "+" and Stop never draw over one another; each tab is as wide as its title.
+- The terminal shows the symbols of zsh themes: JetBrains Mono Nerd Font comes with the app (OFL 1.1),
+  any Nerd Font installed on the Mac can be chosen in Impostazioni › Spazio di lavoro › Terminale ›
+  Carattere del terminale (with a preview of the prompt), and a glyph a font lacks comes from the Nerd
+  Font.
+- In the Prodotto view tools are named in words ("Ha usato: Ricerca sul web").
+- The Ragionamento menu is an opaque layer above everything, opens above the composer, closes with Esc
+  or a click outside, and names its levels in words (Rapido, Equilibrato, Accurato, Profondo) with
+  the tokens as the detail.
+- The composer's "+" menu keeps only what works in the app, named for what it does: Allega un file dal
+  Mac, Allega una pagina web (indirizzo), Allega un'altra chat.
+- Ingrandisci, Rimpicciolisci and Dimensione reale act by their own step, whatever key they have.
+- Rinomina and Elimina of a session: in the sidebar's menu, a tab's menu and Vista; Elimina always asks.
+- The keys drawn in the sidebar follow the shortcuts chosen in Scorciatoie.
+- Ferma in Agenti and in Attività di Arc asks first.
+- The «Progetto» pill holds for the open session only; a new chat starts with it off.
+- Verifica Earendel stops refreshing when its window closes.
+- The terminal's shells are hung up when the app quits.
+- New menus Finestra (Riduci a icona, Zoom, Porta tutto in primo piano, the open windows) and Aiuto
+  (Aiuto di Earendel ⌘?, a native window; Rivedi la presentazione; Scorciatoie da tastiera).
 
 ### La presentazione
 - A first meeting with Arc after the installation, as a conversation over the chat: name and how Arc

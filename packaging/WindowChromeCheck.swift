@@ -232,6 +232,12 @@ extension WindowChromeCheck {
         expect(tabs.tabViews[0].close.isHidden && !tabs.tabViews[1].close.isHidden, "close shows on the shown tab, the others on hover")
         tabs.newTab.performClick(nil)
         expect(added == 1, "+ opens a new session")
+        // 42: a tab's right click asks the window for that session's menu (Rinomina, Elimina, Chiudi).
+        var asked: Int?
+        tabs.onMenu = { index in asked = index; let menu = NSMenu(); menu.addItem(withTitle: "Rinomina…", action: nil, keyEquivalent: ""); return menu }
+        let rightClick = NSEvent.mouseEvent(with: .rightMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                            eventNumber: 0, clickCount: 1, pressure: 1)!
+        expect(tabs.tabViews[0].menu(for: rightClick)?.items.first?.title == "Rinomina…" && asked == 0, "a tab's menu")
         let empty = NSPoint(x: inWindow(tabs).maxX - 4, y: first.midY)
         expect(inWindow(tabs.newTab).maxX < empty.x, "room after +")
         expect(root.hitTest(root.convert(empty, from: nil)) is TitlebarDragArea, "an empty part of the tab bar moves the window")
@@ -252,7 +258,7 @@ extension WindowChromeCheck {
         let edge = inWindow(layout.sidebarEdge)
         expect(abs(edge.midX - inWindow(sidebar).maxX) < 0.5 && edge.width == 8 && !layout.sidebarEdge.isHidden, "the sidebar edge sits on its border: \(edge)")
         expect(abs(inWindow(layout.panelEdge).midX - inWindow(right).minX) < 0.5, "the panel edge sits on its border")
-        expect(inWindow(right).width == 340 && !right.isHidden, "the panel opens at its default width: \(inWindow(right))")
+        expect(inWindow(right).width == 280 && !right.isHidden, "the panel opens at its default width: \(inWindow(right))")
         layout.sidebarEdge.onDrag?(310)
         root.layoutSubtreeIfNeeded()
         expect(inWindow(sidebar).width == 310 && inWindow(chat).minX == 310, "the sidebar follows the drag: \(inWindow(sidebar))")
@@ -270,7 +276,7 @@ extension WindowChromeCheck {
         layout.panelEdge.onReset?()
         layout.sidebarEdge.onReset?()
         root.layoutSubtreeIfNeeded()
-        expect(inWindow(sidebar).width == 260 && inWindow(right).width == 340, "a double click goes back to the defaults")
+        expect(inWindow(sidebar).width == 260 && inWindow(right).width == 280, "a double click goes back to the defaults")
         // A narrow window: the panel gives way first, then the sidebar; the saved widths stay.
         saved.sidebar = 400
         saved.panel = 600
@@ -279,7 +285,7 @@ extension WindowChromeCheck {
         window.setFrame(frame, display: false)
         layout.refit()
         root.layoutSubtreeIfNeeded()
-        expect(inWindow(right).width == 260 && inWindow(sidebar).width == 260 && inWindow(chat).width == 380,
+        expect(inWindow(right).width == 240 && inWindow(sidebar).width == 280 && inWindow(chat).width == 380,
                "narrow: \(inWindow(sidebar).width) | \(inWindow(chat).width) | \(inWindow(right).width)")
         expect(PaneWidths(defaults: defaults).sidebar == 400, "fitting does not overwrite the person's width")
         frame.size.width = 1100

@@ -16,9 +16,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / 'packaging'
 SOURCES = ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift',
-           'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'AgentsPanel.swift', 'Avatars.swift',
+           'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'SettingsControls.swift', 'AgentsPanel.swift', 'Avatars.swift',
            'WorkspaceLocal.swift', 'MemoryPage.swift', 'ConnectorsPage.swift', 'SettingsSections.swift', 'AppearanceSettings.swift',
-           'SettingsKit.swift', 'QuickEntry.swift', 'LayoutPresets.swift', 'AppShortcuts.swift', 'ArcSettings.swift', 'ArcActivity.swift', 'SettingsArcPages.swift', 'Onboarding.swift', 'OnboardingApps.swift',
+           'SettingsKit.swift', 'QuickEntry.swift', 'LayoutPresets.swift', 'AppShortcuts.swift', 'ArcSettings.swift', 'ArcActivity.swift', 'TerminalFont.swift', 'SettingsArcPages.swift', 'Onboarding.swift', 'OnboardingApps.swift',
            'OnboardingView.swift', 'OnboardingAppearance.swift', 'OnboardingCheck.swift')
 
 

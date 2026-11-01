@@ -53,6 +53,16 @@ enum WebConsoleCheck {
         expect(WebConsoleEntry(level: "<script>", text: "x").level == "log", "unknown levels are plain log lines")
         console.clear.performClick(nil)
         expect(console.entries.isEmpty && console.counts.stringValue == "nessun messaggio", "Pulisci")
+        // Verifica Earendel refreshes once a second only while its window is open (final26).
+        let verification = VerificationWindow()
+        expect(!verification.ticking, "no refresh before the window opens")
+        verification.show(token: "", windowID: "check")
+        expect(verification.ticking, "the open window refreshes")
+        verification.close()
+        expect(!verification.ticking, "closing the window stops the refresh")
+        verification.show(token: "", windowID: "check")
+        expect(verification.ticking, "reopening starts it again")
+        verification.close()
         print("PASS")
     }
 }

@@ -5,15 +5,22 @@ section never sets a font, a colour or a spacing of its own. `SettingsCheck.swif
 
 ## Structure
 
+- **Window**: a fixed size (920 × 640 pt content), not resizable; it opens with the cursor in the
+  search field. ⌘W closes it, not the chat behind.
 - **Sidebar** (232 pt): search field on top, then the sections with their icon; the open section
   shows its subsections indented below it. At the bottom, apart: Esporta…, Importa…, Ripristina i
-  predefiniti (in red).
+  predefiniti (in red). Esporta and Importa are a full row each, 10 pt apart, Ripristina 18 pt
+  below them.
 - **Breadcrumb** at the top of the page, below the title bar: `Impostazioni › Modelli › Nel cloud`.
   Earlier parts are links (quiet), the last one is the text colour.
 - **Page**: title (22 pt semibold), one line of what the section is for (13 pt, quiet), then groups.
   Content is at most 640 pt wide, 32 pt from the edges.
-- A subsection is either a group of the page (choosing it scrolls there) or, for the embedded
-  pages (Nel cloud, Connettori, App collegate, Memoria), a page of its own under the breadcrumb.
+- **One page per subsection**, never a long page of several groups. A section's page is written as
+  groups, one per subsection; `SettingsPageView.split` makes a page of each (a slot filled later,
+  such as the archived sessions, counts when its first view is a group or its identifier names the
+  subsection). The subsection's name is the page title, the group's footnote becomes the line
+  under it, and the group header is not repeated. The embedded pages (Nel cloud, Connettori, App
+  collegate, Memoria) are pages of their own too.
 
 ## Groups and rows
 
@@ -22,10 +29,18 @@ section never sets a font, a colour or a spacing of its own. `SettingsCheck.swif
   24 pt between groups.
 - **Row**: at least 44 pt high, 16 pt inside left and right, 10 pt top and bottom. Left: title (13 pt
   medium, text colour) and an optional one-sentence description (12 pt, quiet, wraps). Right: one
-  control, vertically centred, 16 pt from the text. Rows have an id: search lands on it and the row
+  control, vertically centred, in a fixed 240 pt column: the words of every row stop 16 pt before
+  it and wrap there, whatever the control's width. A setting with two parts (Quick Entry: on/off,
+  then the combination) is two rows, never a control with its own label. Rows have an id: search lands on it and the row
   flashes in the selection colour.
-- **Controls** (`SettingsControl`): on/off is a switch, never a checkbox; a choice is a pop-up menu;
-  text is a 220 pt field (72 pt for short codes); an action is a rounded button. Primary buttons are
+- **Controls** (`SettingsControl`), Impostazioni's own, never macOS's look: on/off is a
+  `SettingsSwitch` (a pill in the accent's fill), never a checkbox; two to four short choices are
+  `SettingsPills`; a longer choice is a `SettingsPopUp` (a pill with a chevron; the list that opens is
+  the system menu); text is a `SettingsField` (own fill, the accent's edge while typing), 220 pt
+  (72 pt for short codes); an action is a `SettingsButton` pill. The pop-up and the pills are
+  subclasses of AppKit's, drawn by us, so keyboard, menus and accessibility stay the system's; the
+  switch is its own control (Space toggles). Every one draws a 2 pt focus ring in the accent.
+  SettingsCheck fails on any native-looking control on a page. Primary buttons are
   the accent; dangerous ones are red text and always ask first (`SettingsConfirm`: a sheet with the
   consequence in one sentence and the red button named for what it does).
 - **States**: an empty or error state is a row with an icon (`info.circle` quiet, or
@@ -82,7 +97,8 @@ choice is saved at once in UserDefaults and applied at once, to the app and to t
 
 | Choice | Values (default first) | Key |
 |---|---|---|
-| Tema | Scuro, Chiaro, Sistema: a gallery of three cards (`ThemeGallery`), each a small window in that theme, its name and one line | `EarendelAppearance` (also View › Aspetto) |
+| Chiaro o scuro | Scuro, Chiaro, Sistema (pills above the gallery) | `EarendelAppearance` (also View › Aspetto) |
+| Tema | A gallery of 11 cards (`ThemeGallery`, four to a row), each a small window in the theme, its name and one line: Earendel (default), Notte, Carta, Ardesia, Catppuccin, Solarized, Everforest, Nord, Rosé Pine, Tokyo Night, One | `EarendelTheme` |
 | Colore d'accento | Earendel, Indaco, Salvia, Prugna, Grafite | `EarendelAccent` |
 | Carattere dell'interfaccia | SF Pro, SF Pro Rounded, New York, Avenir Next, Charter (all with macOS) | `EarendelInterfaceFont` |
 | Scala dell'interfaccia | 100 %; 90, 110, 125, 150, 175 (⌘+, ⌘−, ⌘0 in View) | `EarendelInterfaceScale` |
@@ -106,6 +122,19 @@ for dark surfaces), plus a fill for filled buttons with Paper or Night text. Ear
 (`#ffffff #f5f5f7 #ececee #f2f5f7`) and dark (`#171717 #1c1c1e #262626 #081321 #0f2236`) surface,
 and its fill text is AA too: the check measures all of them. A new accent goes in `AccentChoice`
 (Palette.swift) and must pass the same check. No custom colours.
+
+**Themes.** `ThemeChoice` (Palette.swift) holds, for light and dark, the chat's page and side, the
+native pages' panel and card, text, quiet text, accent and the text on an accent fill. The free
+palettes keep their upstream colours, from repositories with a licence file: Catppuccin, Solarized,
+Everforest, Rosé Pine, One (MIT), Nord (MIT), Tokyo Night (Apache-2.0); Gruvbox was left out (its
+licence is only a line in the README). Where an upstream text, quiet or accent colour was under AA on
+its theme's surfaces, it was moved toward the text colour just enough to pass (Solarized's blue,
+Tokyo Night Day, Everforest light, and a few quiet greys). "Earendel" in the accent menu reads "Del
+tema" on another theme: the theme's own accent. A chosen accent is used only where it is AA on all
+of the theme's surfaces, otherwise the theme's own stays (`EarendelLook.resolve`). On a theme other
+than Earendel's the chat gets Open WebUI's whole grey scale (`--color-white`, `--color-gray-50…950`,
+its own variables) from the theme, page to text, and chat.css's `--earendel-page`. The native pages
+(`CapabilitiesPalette`, so Impostazioni too) take the theme's panel, card, text and quiet text.
 
 **Native.** `EarendelLook` (Palette.swift) holds what the native views read while drawing:
 `EarendelPalette.accent` and `.fill` resolve to the chosen accent at draw time; the sessions sidebar
@@ -139,6 +168,7 @@ that choice changes, then the page reloads once.
 
 **What stays fixed.** Impostazioni keeps the system font, its sizes and spacings (this document's
 rules above), whatever the type and density chosen: the window that changes the look must stay
-readable. Also fixed: the title bar, the menus, macOS's own panels and sheets, the page and card
-colours (only the accent changes), the status colours (green, orange, red), the danger and warning
-reds of Impostazioni, and the setup screen.
+readable; it does take the theme's colours. Also fixed: the title bar, the menus, macOS's own
+panels and sheets, the native sessions sidebar's own fills (system greys with the accent's
+selection), the status colours (green, orange, red), the danger and warning reds of Impostazioni,
+and the setup screen.

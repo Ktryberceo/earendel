@@ -164,8 +164,10 @@ final class ShellTerminalView: NSView {
     var onInput: ((String) -> Void)?
     /// The grid changed size (the shell is told).
     var onResize: ((Int, Int) -> Void)?
-    let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-    private lazy var bold = NSFont.monospacedSystemFont(ofSize: 12, weight: .bold)
+    /// The chosen terminal font with the Nerd Font behind it for the prompt's glyphs (TerminalFont).
+    private(set) var font = TerminalFont.font()
+    private var bold = TerminalFont.font(weight: .bold)
+    private var fontObserver: NSObjectProtocol?
     private(set) var cell = NSSize(width: 7, height: 15)
     /// Lines scrolled back from the bottom (0: the live screen).
     private(set) var scrollOffset = 0
@@ -174,11 +176,33 @@ final class ShellTerminalView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        let advance = ("M" as NSString).size(withAttributes: [.font: font]).width
-        cell = NSSize(width: ceil(advance * 2) / 2, height: ceil(font.ascender - font.descender + font.leading) + 2)
+        measure()
         setAccessibilityElement(true)
         setAccessibilityRole(.textArea)
         setAccessibilityLabel("Terminale")
+        fontObserver = NotificationCenter.default.addObserver(forName: TerminalFont.changed, object: nil, queue: .main) { [weak self] _ in
+            self?.useFont(TerminalFont.font(), bold: TerminalFont.font(weight: .bold))
+        }
+    }
+
+    deinit {
+        if let fontObserver { NotificationCenter.default.removeObserver(fontObserver) }
+    }
+
+    private func measure() {
+        let advance = ("M" as NSString).size(withAttributes: [.font: font]).width
+        cell = NSSize(width: ceil(advance * 2) / 2, height: ceil(font.ascender - font.descender + font.leading) + 2)
+    }
+
+    /// A new font: the cell size changes, so the grid and the shell's size follow.
+    func useFont(_ regular: NSFont, bold heavy: NSFont) {
+        font = regular
+        bold = heavy
+        measure()
+        let size = frame.size
+        screen.resize(columns: max(10, Int((size.width - 12) / cell.width)), rows: max(3, Int((size.height - 8) / cell.height)))
+        onResize?(screen.columns, screen.rows)
+        needsDisplay = true
     }
 
     required init?(coder: NSCoder) { nil }

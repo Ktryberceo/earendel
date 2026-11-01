@@ -54,6 +54,9 @@ enum ArcSettingsCheck {
         AppShortcuts.set("copy", nil, defaults)
         AppShortcuts.apply(to: menu, defaults)
         expect(menu.items[0].keyEquivalent == "t" && menu.items[0].keyEquivalentModifierMask == [.command, .option], "remapped: \(menu.items[0].keyEquivalent)")
+        expect(AppShortcuts.keycaps("newSession", defaults) == ["⌥", "⌘", "T"], "the sidebar's keys follow: \(AppShortcuts.keycaps("newSession", defaults))")
+        expect(AppShortcuts.keycaps("settings", defaults).first == "⌘" && AppShortcuts.keycaps("settings", defaults).count == 2, "a default: ⌘ and its key")
+        expect(AppShortcuts.keycaps("copy", defaults).isEmpty, "a shortcut turned off: no keys")
         expect(menu.items[2].keyEquivalent.isEmpty, "no shortcut")
         let copyKey = QuickEntryShortcut(keyCode: UInt32(kVK_ANSI_C), modifiers: [.command])
         expect(AppShortcuts.conflict("newSession", QuickEntryShortcut(keyCode: UInt32(kVK_ANSI_V), modifiers: [.command]), defaults: defaults, quickEntry: nil, system: [])?.contains("Incolla") == true, "app conflict")
@@ -73,6 +76,20 @@ enum ArcSettingsCheck {
         expect(AppShortcuts.isDictation(event, defaults), "⌘D dictates in Quick Entry")
         AppShortcuts.set("dictation", nil, defaults)
         expect(!AppShortcuts.isDictation(event, defaults), "dictation key off")
+        // 41 (final26): the zoom step comes from the item, never from its key. Swap the two keys:
+        // Rimpicciolisci on ⌘= still zooms out, Ingrandisci on ⌘− still zooms in.
+        let zoom = NSMenu()
+        for id in ["zoomIn", "zoomOut", "zoomReset"] {
+            zoom.addItem(withTitle: id, action: nil, keyEquivalent: "").identifier = NSUserInterfaceItemIdentifier(id)
+        }
+        let plus = zoom.addItem(withTitle: "Ingrandisci", action: nil, keyEquivalent: "+")
+        plus.representedObject = ZoomStep.zoomIn.rawValue
+        AppShortcuts.set("zoomIn", QuickEntryShortcut(keyCode: UInt32(kVK_ANSI_Minus), modifiers: [.command]), defaults)
+        AppShortcuts.set("zoomOut", QuickEntryShortcut(keyCode: UInt32(kVK_ANSI_Equal), modifiers: [.command]), defaults)
+        AppShortcuts.apply(to: zoom, defaults)
+        expect(zoom.items[0].keyEquivalent == "-" && zoom.items[1].keyEquivalent == "=", "keys swapped: \(zoom.items.map(\.keyEquivalent))")
+        expect(zoom.items.map { ZoomStep.of($0) } == [.zoomIn, .zoomOut, .zoomReset, .zoomIn], "each item keeps its own step")
+        AppShortcuts.resetAll(defaults)
 
         // 3, 5, 7. The host's file: only the changes, unknown keys kept, numbers clamped, owner only.
         let file = temp.appendingPathComponent("arc-settings.json")

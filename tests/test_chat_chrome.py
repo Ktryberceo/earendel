@@ -17,7 +17,12 @@ class ChatChrome(unittest.TestCase):
         palette = (PACKAGING / 'Palette.swift').read_text()
         light = re.search(r':root \{ --earendel-page: #([0-9a-f]{6}); \}', css).group(1)
         dark = re.search(r'html\.dark \{ --earendel-page: #([0-9a-f]{6}); \}', css).group(1)
-        self.assertIn(f'.darkAqua ? rgb(0x{dark}) : rgb(0x{light})', palette)
+        # The native page is the theme's (Impostazioni › Aspetto); Earendel's theme, the default, has
+        # chat.css's values, and another theme sends its own --earendel-page to the chat.
+        self.assertIn('static let page = NSColor(name: nil) { rgb(EarendelLook.colors(dark: $0.isDarkLook).page) }', palette)
+        self.assertIn(f'case (.earendel, false): return ThemeColors(page: 0x{light},', palette)
+        self.assertIn(f'case (.earendel, true): return ThemeColors(page: 0x{dark},', palette)
+        self.assertIn('--earendel-page:', (PACKAGING / 'AppearanceSettings.swift').read_text())
         self.assertIn('html, body { background-color: var(--earendel-page); }', css)
         window = (PACKAGING / 'EarendelWindow.swift').read_text()
         self.assertIn('view.underPageBackgroundColor = EarendelPalette.page', window)

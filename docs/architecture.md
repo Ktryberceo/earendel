@@ -129,8 +129,8 @@ stays Open WebUI in a WKWebView; the app draws native panels around it
   shown closes) and, at the right end, the project panel's toggle (⌥⌘B). Logic: `SessionTabs` in
   `Workspace.swift`; drawing: `SessionTabsBar` in `WorkspaceViews.swift`.
 - **Column edges** drag (8 pt over each border, double click = default) and are saved in
-  UserDefaults (`EarendelSidebarWidth` 200–420, default 260; `EarendelPanelWidth` 260–760, default
-  340); in a narrow window the panel gives way first, then the sidebar, so the chat keeps 380 pt
+  UserDefaults (`EarendelSidebarWidth` 200–420, default 260; `EarendelPanelWidth` 240–760, default
+  280); in a narrow window the panel gives way first, then the sidebar, so the chat keeps 380 pt
   (`PaneWidths`). The sidebar still collapses with its toggle (⌃⌘S).
 - **Sessions filter** (the button right of Cerca…): Raggruppa (per data, per progetto), Ordina
   (ultima attività, titolo), Stato (tutte, in corso, da leggere, da guardare, concluse), Mostra le

@@ -14,10 +14,10 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     let notify = SettingsControl.toggle(nil, nil)
     let testNotice = SettingsControl.button("Prova notifica")
     private(set) var testRow: SettingsRow!
-    private(set) var notices: [ArcNotice: NSSwitch] = [:]
+    private(set) var notices: [ArcNotice: SettingsSwitch] = [:]
 
     // Scorciatoie
-    let shortcutSearch = NSSearchField()
+    let shortcutSearch = SettingsField(string: "")
     let resetShortcuts = SettingsControl.button("Ripristina tutte", role: .danger)
     private(set) var shortcutRows: [String: SettingsRow] = [:]
     private(set) var shortcutButtons: [String: NSButton] = [:]
@@ -69,7 +69,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     private(set) var limitPopups: [String: NSPopUpButton] = [:]
 
     // Voce
-    let dictationShortcut = NSButton(title: "", target: nil, action: nil)
+    let dictationShortcut = SettingsButton(title: "", target: nil, action: nil)
     let voiceLanguage = SettingsControl.popup(VoiceSettings.languages.map(\.title), nil, nil)
     let voiceMax = SettingsControl.popup(VoiceSettings.durations.map { $0 == 0 ? "Nessun limite" : $0 < 60 ? "\($0) secondi" : "\($0 / 60) minut\($0 == 60 ? "o" : "i")" }, nil, nil)
     let readAloud = SettingsControl.toggle(nil, nil)
@@ -190,19 +190,9 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         let roots = NSStackView(views: [repoRoots, clearRoots])
         roots.spacing = 8
         repoRootsRow = SettingsRow("repoRoots", control: roots)
-        terminalEnv.isRichText = false
-        terminalEnv.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         terminalEnv.isAutomaticQuoteSubstitutionEnabled = false
         terminalEnv.delegate = self
-        let scroll = NSScrollView()
-        scroll.documentView = terminalEnv
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        terminalEnv.autoresizingMask = [.width]
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.widthAnchor.constraint(equalToConstant: SettingsStyle.fieldWidth).isActive = true
-        scroll.heightAnchor.constraint(equalToConstant: 72).isActive = true
-        terminalEnvRow = SettingsRow("terminalEnv", control: scroll)
+        terminalEnvRow = SettingsRow("terminalEnv", control: SettingsTextArea(terminalEnv))
         repoSlot.orientation = .vertical
         repoSlot.alignment = .leading
         let page = SettingsPageView(title: "Spazio di lavoro", summary: SettingsSection.workspace.summary, groups: [
@@ -210,10 +200,34 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         ])
         page.stack.addArrangedSubview(repoSlot)
         repoSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
-        page.stack.addArrangedSubview(SettingsGroup("Terminale", footnote: "Valgono per i terminali che apri da adesso. PATH, HOME e le variabili di Earendel restano sue.", [terminalEnvRow]))
+        page.stack.addArrangedSubview(SettingsGroup("Terminale", footnote: "Le variabili valgono per i terminali che apri da adesso. PATH, HOME e le variabili di Earendel restano sue.",
+                                                    [terminalFontRow(), terminalEnvRow]))
         page.stack.arrangedSubviews.last?.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         showRepositories()
         return page
+    }
+
+    /// Carattere del terminale: a menu of the families (TerminalFont.choices) and, under it, the
+    /// prompt drawn in the chosen one; a choice applies at once to the open terminals.
+    private func terminalFontRow() -> SettingsRow {
+        let choices = TerminalFont.choices()
+        let menu = SettingsControl.popup(choices.map { $0 == TerminalFont.bundledFamily ? "\($0) (incluso)" : $0 }, nil, nil)
+        menu.identifier = NSUserInterfaceItemIdentifier("terminalFontMenu")
+        menu.selectItem(at: choices.firstIndex(of: TerminalFont.chosen()) ?? 0)
+        let preview = TerminalFontPreview(frame: .zero)
+        let control = NSStackView(views: [menu, preview])
+        control.orientation = .vertical
+        control.alignment = .trailing
+        control.spacing = 6
+        let target = TerminalFontTarget { index in
+            guard choices.indices.contains(index) else { return }
+            TerminalFont.choose(choices[index])
+            preview.family = choices[index]
+        }
+        menu.target = target
+        menu.action = #selector(TerminalFontTarget.fire(_:))
+        objc_setAssociatedObject(menu, &TerminalFontTarget.key, target, .OBJC_ASSOCIATION_RETAIN)
+        return SettingsRow("terminalFont", control: control)
     }
 
     func securityPage() -> NSView {
@@ -310,7 +324,6 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     }
 
     func voicePage() -> NSView {
-        dictationShortcut.bezelStyle = .rounded
         wire(dictationShortcut, #selector(recordDictation(_:)))
         for control in [voiceLanguage, voiceMax, readAloud, voiceName] as [NSControl] { wire(control, #selector(voiceChanged(_:))) }
         voiceRow = SettingsRow("voiceName", control: voiceName)
@@ -530,7 +543,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     }
 
     func controlTextDidChange(_ notification: Notification) {
-        if (notification.object as? NSSearchField) === shortcutSearch { showShortcuts() }
+        if (notification.object as? NSTextField) === shortcutSearch { showShortcuts() }
     }
 
     /// The terminal's variables: saved as typed, with what was refused said under the field.
@@ -559,9 +572,8 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         let doubled = AppShortcuts.duplicates(defaults)
         var groups: [(String, [NSView])] = []
         for shortcut in shown {
-            let button = NSButton(title: recording == shortcut.id ? "Premi la combinazione…" : AppShortcuts.current(shortcut.id, defaults)?.title ?? "Nessuna",
+            let button = SettingsButton(title: recording == shortcut.id ? "Premi la combinazione…" : AppShortcuts.current(shortcut.id, defaults)?.title ?? "Nessuna",
                                   target: self, action: #selector(recordPressed(_:)))
-            button.bezelStyle = .rounded
             button.identifier = NSUserInterfaceItemIdentifier("shortcut-" + shortcut.id)
             let clear = NSButton(image: NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: "Togli") ?? NSImage(), target: self, action: #selector(clearPressed(_:)))
             clear.isBordered = false
@@ -645,4 +657,12 @@ extension ArcSettingsPages: NSTextViewDelegate {
     func textDidChange(_ notification: Notification) {
         if (notification.object as? NSTextView) === terminalEnv { saveTerminalEnv() }
     }
+}
+
+/// The menu's target for Carattere del terminale (kept alive by the menu).
+final class TerminalFontTarget: NSObject {
+    static var key = 0
+    let pick: (Int) -> Void
+    init(_ pick: @escaping (Int) -> Void) { self.pick = pick }
+    @objc func fire(_ sender: NSPopUpButton) { pick(sender.indexOfSelectedItem) }
 }

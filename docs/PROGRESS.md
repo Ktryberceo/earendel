@@ -3,6 +3,22 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-01 — final26, interfaccia: 41, 42, 45 (Claude, sessione laterale, ai/final26-ui)
+
+- Zoom legato alla voce, non al tasto; Rinomina ed Elimina della sessione (barra laterale, schede, Vista; Elimina chiede).
+- Tasti disegnati nella barra laterale aggiornati alle scorciatoie; Ferma chiede conferma in Agenti e Attività.
+- Pillola «Progetto» per sessione; timer di Verifica fermo a finestra chiusa; shell chiuse all'uscita; menu Finestra e Aiuto (finestra Aiuto di Earendel).
+- «Apri la chat» per il lavoro giusto: lato app pronto e testato, manca il chat_id dal host (chiesto alla coordinatrice).
+- Check: ArcSettingsCheck, SidebarCheck, AgentsPanelCheck, WorkspaceExtrasCheck, WebConsoleCheck, ProjectPanelCheck, HelpCheck (nuovo), test_project_mode.cjs.
+
+## 2026-11-01 — final26, interfaccia: 14, 15, 16, 18–22 (Claude, sessione laterale, ai/final26-ui)
+
+- Sviluppo: terminale in basso a tutta larghezza (altezza trascinabile e salvata, ⌃`, schede e Comandi di Arc); pannello a 280 pt di default.
+- Schede del terminale ricostruite (niente sovrapposizioni); font Nerd incluso (JetBrains Mono, OFL) + scelta con anteprima.
+- Prodotto con nomi umani degli strumenti; menu Ragionamento opaco, sopra tutto, sopra il composer, nomi in parole; menu «+» ripulito.
+- 15 verificato nel codice (le Impostazioni applicano subito; la presentazione solo a Salva: punto 3, altra sessione).
+- Check: WindowLimitsCheck (terminale in basso, layout), ProjectPanelCheck (schede, font), WorkspaceCheck, 3 test Node nuovi o estesi.
+
 ## 2026-11-01 — La presentazione: il primo incontro con Arc (Claude, sessione laterale, ai/onboarding)
 - Vista nativa sopra la chat, in forma di conversazione: nome e come ti chiama Arc, colore (i pallini di Aspetto, applicati subito), tema, lingua, di cosa ti occupi, cartella dei progetti, voce (solo con il pacchetto voce). Continua a ogni passo, Salta sempre visibile, riepilogo modificabile.
 - Domande fisse scritte dall'app; il modello saluta con una riga solo se Light è già caricato, altrimenti resta la riga fissa.
@@ -726,3 +742,9 @@ cambiato, risultato misurato, prossimo passo.
 - Cloud: «Collega» chiede al fornitore l'elenco dei modelli; prezzi da una tabella verificata oggi sulle pagine ufficiali, mai scritti a mano. Selettore della chat con i gruppi «Sul Mac» e «Nel cloud».
 - Carta unica per comandi e connettori nella chat che chiede, letta a ogni controllo; testo dell'host filtrato. «Prova notifica» legge il permesso vero di macOS.
 - Verificato con test Rust (motore, host, job, setup) e Swift. Non provato dal vivo. Restano: «Usa questo modello» (serve il motore), il nuovo fissaggio dei modelli dopo «Collega», chat_id dall'host.
+## 2026-11-01 — Impostazioni versione 2 e temi (Claude, sessione laterale)
+
+- Ramo `ai/settings-v2` da `ai/031-integration` (51d9b41a): punti 5, 6, 7, 8, 9, 13, 37, 38, 39 di final26.
+- Finestra fissa 920×640, una pagina per sottosezione, controlli propri (interruttore, pillole, menu, campo, campo numerico, pulsanti) e colonna fissa per i controlli; Quick Entry in due righe.
+- Galleria di 11 temi (4 di Earendel, 7 palette libere con licenza nel repository; Gruvbox escluso), chiaro e scuro, tutti AA; la chat e le pagine native seguono il tema.
+- Un solo «Ingrandisci», ⌘W chiude la finestra davanti, fuoco sulla ricerca, Esporta e Importa separati. Non provato nell'app avviata.

@@ -21,7 +21,7 @@ enum LayoutPreset: String, CaseIterable {
     var detail: String {
         switch self {
         case .simple: return "Sessioni e chat, per parlare con Arc."
-        case .develop: return "Sessioni, chat e pannello con file, terminale e Comandi di Arc."
+        case .develop: return "Sessioni, chat, file a destra e terminale in basso a tutta larghezza."
         case .focus: return "Solo la chat; le sessioni si riaprono dalla barra."
         }
     }
@@ -29,12 +29,16 @@ enum LayoutPreset: String, CaseIterable {
     var mode: ViewMode { self == .develop ? .advanced : .simple }
     var sessions: Bool { self != .focus }
     var panel: Bool { self == .develop }
+    /// Sviluppo puts the terminals at the window's bottom, across its width (⌃` opens and closes).
+    var terminalBottom: Bool { self == .develop }
 
     /// Writes the window's state; the work window then lays itself out (`ChatWindow.applyLayout`).
     func save(_ defaults: UserDefaults = .standard) {
         let prefs = WorkspacePrefs(defaults: defaults)
         prefs.mode = mode
         prefs.rightColumnOpen = panel
+        prefs.terminalBottom = terminalBottom
+        if terminalBottom { prefs.terminalShown = true }
         defaults.set(!sessions, forKey: Self.sessionsHiddenKey)
     }
 
@@ -42,7 +46,8 @@ enum LayoutPreset: String, CaseIterable {
     static func current(_ defaults: UserDefaults = .standard) -> LayoutPreset? {
         let prefs = WorkspacePrefs(defaults: defaults)
         let sessions = !defaults.bool(forKey: sessionsHiddenKey)
-        return allCases.first { $0.mode == prefs.mode && $0.sessions == sessions && $0.panel == prefs.rightColumnOpen }
+        return allCases.first { $0.mode == prefs.mode && $0.sessions == sessions && $0.panel == prefs.rightColumnOpen
+            && $0.terminalBottom == prefs.terminalBottom }
     }
 }
 
@@ -83,24 +88,27 @@ final class LayoutPreviewView: NSView {
         let ink = (dark ? EarendelPalette.ice : EarendelPalette.night).withAlphaComponent(0.35)
         var chat = body
         if preset.sessions {
-            let side = NSRect(x: body.minX, y: body.minY, width: 34, height: body.height)
+            let side = NSRect(x: body.minX, y: body.minY, width: 34, height: preset.terminalBottom ? body.height - 25 : body.height)
             zone.setFill(); NSBezierPath(roundedRect: side, xRadius: 4, yRadius: 4).fill()
             ink.setFill()
             for row in 0..<5 { NSBezierPath(roundedRect: NSRect(x: side.minX + 5, y: side.minY + 6 + CGFloat(row) * 9, width: row == 1 ? 16 : 22, height: 3), xRadius: 1.5, yRadius: 1.5).fill() }
             chat.origin.x += 38; chat.size.width -= 38
         }
         if preset.panel {
-            let panel = NSRect(x: body.maxX - 44, y: body.minY, width: 44, height: body.height)
+            let panel = NSRect(x: body.maxX - 44, y: body.minY, width: 44, height: preset.terminalBottom ? body.height - 25 : body.height)
             zone.setFill(); NSBezierPath(roundedRect: panel, xRadius: 4, yRadius: 4).fill()
             ink.setFill()
             for row in 0..<4 { NSBezierPath(roundedRect: NSRect(x: panel.minX + 5 + (row % 2 == 1 ? 4 : 0), y: panel.minY + 6 + CGFloat(row) * 7, width: 22, height: 3), xRadius: 1.5, yRadius: 1.5).fill() }
-            // The terminal under the files.
-            let terminal = NSRect(x: panel.minX + 3, y: panel.midY + 6, width: panel.width - 6, height: panel.maxY - panel.midY - 9)
+            chat.size.width -= 48
+        }
+        // Sviluppo: the terminal across the bottom, under sessions, chat and files.
+        if preset.terminalBottom {
+            let terminal = NSRect(x: body.minX, y: body.maxY - 22, width: body.width, height: 22)
             EarendelPalette.night.withAlphaComponent(dark ? 0.8 : 0.85).setFill()
             NSBezierPath(roundedRect: terminal, xRadius: 3, yRadius: 3).fill()
             EarendelPalette.ice.withAlphaComponent(0.6).setFill()
-            for row in 0..<2 { NSBezierPath(rect: NSRect(x: terminal.minX + 4, y: terminal.minY + 5 + CGFloat(row) * 6, width: row == 0 ? 20 : 12, height: 2)).fill() }
-            chat.size.width -= 48
+            for row in 0..<2 { NSBezierPath(rect: NSRect(x: terminal.minX + 5, y: terminal.minY + 6 + CGFloat(row) * 6, width: row == 0 ? 34 : 18, height: 2)).fill() }
+            chat.size.height -= 25
         }
         // The chat: Arc's lines on the left, yours on the right, the composer at the bottom.
         let column = chat.insetBy(dx: 6, dy: 4)

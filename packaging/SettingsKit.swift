@@ -3,133 +3,6 @@ import Cocoa
 /// The parts every section of Impostazioni is built from (rules: docs/ui-settings.md). A section
 /// never sets a font, a colour or a spacing itself: it makes pages, groups and rows from here.
 
-// MARK: - Measures and colours
-
-enum SettingsStyle {
-    static let sidebarWidth: CGFloat = 232
-    static let pageInset: CGFloat = 32
-    static let contentWidth: CGFloat = 640
-    static let groupSpacing: CGFloat = 24
-    static let rowMinHeight: CGFloat = 44
-    static let rowInset = NSEdgeInsets(top: 10, left: 16, bottom: 10, right: 16)
-    static let controlGap: CGFloat = 16
-    static let cornerRadius: CGFloat = 10
-    static let separatorInset: CGFloat = 16
-    static let fieldWidth: CGFloat = 220
-    static let shortFieldWidth: CGFloat = 72
-
-    static let pageTitle = NSFont.systemFont(ofSize: 22, weight: .semibold)
-    static let pageSummary = NSFont.systemFont(ofSize: 13)
-    static let header = NSFont.systemFont(ofSize: 11, weight: .semibold)
-    static let rowTitle = NSFont.systemFont(ofSize: 13, weight: .medium)
-    static let rowDetail = NSFont.systemFont(ofSize: 12)
-    static let crumb = NSFont.systemFont(ofSize: 12, weight: .medium)
-}
-
-/// Earendel's palette for Impostazioni, light and dark (Palette.swift, CapabilitiesPalette).
-enum SettingsPalette {
-    static let page = CapabilitiesPalette.page
-    static let card = CapabilitiesPalette.card
-    static let edge = CapabilitiesPalette.cardEdge
-    static let text = CapabilitiesPalette.text
-    static let quiet = CapabilitiesPalette.quiet
-    static let accent = EarendelPalette.accent
-    static let selection = SidebarPalette.selection
-    static let hover = SidebarPalette.hover
-    static let separator = SidebarPalette.rule
-    static let danger = EarendelPalette.dynamic(light: 0xb3261e, dark: 0xff8a80)
-    static let warning = EarendelPalette.dynamic(light: 0x8a5300, dark: 0xffc46b)
-    static let sidebar = NSColor(name: nil) { appearance in
-        var color = NSColor.clear
-        appearance.performAsCurrentDrawingAppearance {
-            color = CapabilitiesPalette.card.blended(withFraction: 0.45, of: CapabilitiesPalette.page) ?? CapabilitiesPalette.card
-        }
-        return color
-    }
-    /// Text pairs the check measures (AA, ≥ 4.5:1) in both appearances.
-    static let pairs: [(String, NSColor, NSColor)] = [
-        ("testo su scheda", text, card), ("descrizione su scheda", quiet, card), ("intestazione su pagina", accent, page),
-        ("rosso su scheda", danger, card), ("descrizione su pagina", quiet, page), ("avviso su scheda", warning, card),
-    ]
-}
-
-// MARK: - Text
-
-enum SettingsText {
-    static func label(_ text: String, font: NSFont, color: NSColor, wraps: Bool = false) -> NSTextField {
-        let field = wraps ? NSTextField(wrappingLabelWithString: text) : NSTextField(labelWithString: text)
-        field.font = font
-        field.textColor = color
-        field.isSelectable = false
-        field.translatesAutoresizingMaskIntoConstraints = false
-        return field
-    }
-
-    /// The small-caps header of a group.
-    static func header(_ text: String) -> NSTextField {
-        let field = label("", font: SettingsStyle.header, color: SettingsPalette.accent)
-        field.attributedStringValue = NSAttributedString(string: text.uppercased(), attributes: [
-            .font: SettingsStyle.header, .kern: 1.2, .foregroundColor: SettingsPalette.accent,
-        ])
-        field.setAccessibilityLabel(text)
-        return field
-    }
-}
-
-// MARK: - Controls
-
-enum SettingsButtonRole { case normal, primary, danger }
-
-enum SettingsControl {
-    static func toggle(_ target: AnyObject?, _ action: Selector?) -> NSSwitch {
-        let control = NSSwitch()
-        control.controlSize = .small
-        control.target = target
-        control.action = action
-        return control
-    }
-
-    static func popup(_ titles: [String], _ target: AnyObject?, _ action: Selector?) -> NSPopUpButton {
-        let control = NSPopUpButton(frame: .zero, pullsDown: false)
-        control.addItems(withTitles: titles)
-        control.target = target
-        control.action = action
-        return control
-    }
-
-    static func field(_ placeholder: String, short: Bool = false) -> NSTextField {
-        let field = NSTextField(string: "")
-        field.placeholderString = placeholder
-        field.translatesAutoresizingMaskIntoConstraints = false
-        field.widthAnchor.constraint(equalToConstant: short ? SettingsStyle.shortFieldWidth : SettingsStyle.fieldWidth).isActive = true
-        return field
-    }
-
-    /// A rounded button; primary in the accent, danger in red text.
-    static func button(_ title: String, role: SettingsButtonRole = .normal, _ target: AnyObject? = nil, _ action: Selector? = nil) -> NSButton {
-        let button = NSButton(title: title, target: target, action: action)
-        style(button, role: role)
-        return button
-    }
-
-    static func style(_ button: NSButton, role: SettingsButtonRole) {
-        button.bezelStyle = .rounded
-        button.controlSize = .regular
-        switch role {
-        case .normal: break
-        case .primary:
-            button.bezelColor = SettingsPalette.accent
-            button.keyEquivalent = ""
-        case .danger:
-            button.attributedTitle = NSAttributedString(string: button.title, attributes: [
-                .foregroundColor: SettingsPalette.danger, .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
-            ])
-            button.setAccessibilityHelp("Azione da confermare")
-        }
-        button.identifier = NSUserInterfaceItemIdentifier("role-\(role)")
-    }
-}
-
 /// Dangerous actions ask first: one sentence on the consequence and a red button named for it.
 enum SettingsConfirm {
     /// Replaced by checks: answers without showing a sheet.
@@ -247,16 +120,40 @@ final class SettingsRow: NSView {
                 control.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: SettingsStyle.rowInset.top),
                 control.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -SettingsStyle.rowInset.bottom),
                 words.trailingAnchor.constraint(lessThanOrEqualTo: control.leadingAnchor, constant: -SettingsStyle.controlGap),
+                // The fixed column: every row's words stop at the same place, whatever its control.
+                words.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor,
+                                                constant: -(SettingsStyle.rowInset.right + SettingsStyle.controlColumn + SettingsStyle.controlGap)),
+                wide(words.trailingAnchor.constraint(equalTo: trailingAnchor,
+                                                     constant: -(SettingsStyle.rowInset.right + SettingsStyle.controlColumn + SettingsStyle.controlGap))),
             ]
             control.setAccessibilityLabel(title)
         } else {
             constraints.append(words.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -SettingsStyle.rowInset.right))
+            constraints.append(wide(words.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SettingsStyle.rowInset.right)))
         }
+        // The words use their whole width, so they wrap at the column, not where a label shrank to.
+        constraints += [titleLabel.widthAnchor.constraint(equalTo: words.widthAnchor), detailLabel.widthAnchor.constraint(equalTo: words.widthAnchor)]
         NSLayoutConstraint.activate(constraints)
         setAccessibilityElement(false)
     }
 
     required init?(coder: NSCoder) { nil }
+
+    /// Wrapping labels keep the width they were first measured at; give them the words' real width.
+    override func layout() {
+        super.layout()
+        let width = titleLabel.superview?.frame.width ?? 0
+        for label in [titleLabel, detailLabel] where width > 0 && abs(label.preferredMaxLayoutWidth - width) > 0.5 {
+            label.preferredMaxLayoutWidth = width
+            needsLayout = true
+        }
+    }
+
+    /// Just below required: a control wider than the column narrows the words instead.
+    private func wide(_ constraint: NSLayoutConstraint) -> NSLayoutConstraint {
+        constraint.priority = NSLayoutConstraint.Priority(990)
+        return constraint
+    }
 
     /// A message after an action, in the description's place (errors in orange).
     func say(_ text: String, problem: Bool = false) {
@@ -329,6 +226,8 @@ final class SettingsGroup: NSStackView {
     let title: String
     let card = SettingsCard()
     let rows: [NSView]
+    private(set) var header: NSTextField!
+    private(set) var footnote: NSTextField?
 
     init(_ title: String, footnote: String? = nil, _ rows: [NSView]) {
         self.title = title
@@ -338,7 +237,7 @@ final class SettingsGroup: NSStackView {
         alignment = .leading
         spacing = 8
         translatesAutoresizingMaskIntoConstraints = false
-        let header = SettingsText.header(title)
+        header = SettingsText.header(title)
         let column = NSStackView()
         column.orientation = .vertical
         column.alignment = .leading
@@ -365,6 +264,7 @@ final class SettingsGroup: NSStackView {
         card.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         if let footnote {
             let note = SettingsText.label(footnote, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet, wraps: true)
+            self.footnote = note
             addArrangedSubview(note)
             note.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor).isActive = true
         }
@@ -383,7 +283,7 @@ private final class SettingsFlipped: NSView {
 /// A page: its title and summary, then groups, in a scroll view, at most 640 pt wide.
 final class SettingsPageView: NSScrollView {
     let stack = NSStackView()
-    private(set) var groups: [SettingsGroup] = []
+    fileprivate(set) var groups: [SettingsGroup] = []
 
     init(title: String, summary: String, groups: [SettingsGroup]) {
         super.init(frame: .zero)
@@ -426,6 +326,45 @@ final class SettingsPageView: NSScrollView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    /// One page per subsection (docs/ui-settings.md: no long pages). The page's blocks, in order: a
+    /// group, or a slot whose first view is a group or whose identifier names its subsection (a list
+    /// filled later). A block named for a subsection starts that subsection's page; another stays on
+    /// the page before it. The subsection's name becomes the page's title, so its group header hides.
+    /// Nil when a subsection has no block.
+    func split(_ subsections: [String], summary: String) -> [SettingsPageView]? {
+        func name(_ block: NSView) -> String? {
+            if let group = block as? SettingsGroup { return group.title }
+            if let first = (block as? NSStackView)?.arrangedSubviews.first as? SettingsGroup { return first.title }
+            return block.identifier?.rawValue
+        }
+        let blocks = Array(stack.arrangedSubviews.dropFirst())
+        guard subsections.count > 1, blocks.first.flatMap(name) == subsections.first else { return nil }
+        var buckets: [[NSView]] = []
+        for block in blocks {
+            if let title = name(block), subsections.contains(title), !buckets.contains(where: { name($0[0]) == title }) {
+                buckets.append([block])
+            } else if !buckets.isEmpty {
+                buckets[buckets.count - 1].append(block)
+            }
+        }
+        guard buckets.compactMap({ name($0[0]) }) == subsections else { return nil }
+        for block in blocks { stack.removeArrangedSubview(block); block.removeFromSuperview() }
+        return buckets.map { bucket in
+            let first = bucket[0] as? SettingsGroup
+            first?.header.isHidden = true
+            // The group's footnote, when it has one, says what this page is for: it moves under the title.
+            let line = first?.footnote?.stringValue ?? summary
+            first?.footnote?.isHidden = true
+            let page = SettingsPageView(title: name(bucket[0]) ?? "", summary: line, groups: [])
+            for block in bucket {
+                page.stack.addArrangedSubview(block)
+                block.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
+                if let group = block as? SettingsGroup { page.groups.append(group) }
+            }
+            return page
+        }
+    }
 
     /// Scrolls so `view` (a group or a row) is at the top.
     func reveal(_ view: NSView) {
@@ -625,13 +564,15 @@ final class AppearancePreview: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        let accent = EarendelPalette.rgb(dark ? settings.accent.dark : settings.accent.light)
+        let resolved = EarendelLook.resolve(theme: settings.palette, accent: settings.accent, dark: dark)
+        let theme = settings.palette.colors(dark: dark)
+        let accent = EarendelPalette.rgb(resolved.accent)
         let scale = CGFloat(settings.interfaceScale) / 100
         let textScale = scale * CGFloat(settings.chatText) / 100
-        let page = EarendelPalette.rgb(dark ? 0x171717 : 0xffffff)
-        let side = EarendelPalette.rgb(dark ? 0x1c1c1e : 0xf5f5f7)
-        let text = EarendelPalette.rgb(dark ? 0xf2f5f7 : 0x081321)
-        let quiet = EarendelPalette.rgb(dark ? 0xb7cbd6 : 0x3f4f5c)
+        let page = EarendelPalette.rgb(theme.page)
+        let side = EarendelPalette.rgb(theme.side)
+        let text = EarendelPalette.rgb(theme.text)
+        let quiet = EarendelPalette.rgb(theme.muted)
         let frame = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
         page.setFill()
         frame.fill()
@@ -688,11 +629,11 @@ final class AppearancePreview: NSView {
         // A filled button, as the composer's Invia.
         let buttonFont = settings.font.font((12 * scale).rounded(), .medium)
         let label = NSAttributedString(string: "Invia", attributes: [
-            .font: buttonFont, .foregroundColor: EarendelPalette.rgb(dark ? AccentChoice.onFillDark : AccentChoice.onFillLight),
+            .font: buttonFont, .foregroundColor: EarendelPalette.rgb(resolved.onFill),
         ])
         let size = label.size()
         let button = NSRect(x: area.minX + width - size.width - 24, y: bounds.height - 14 - size.height - 10, width: size.width + 24, height: size.height + 10)
-        EarendelPalette.rgb(dark ? settings.accent.fillDark : settings.accent.fillLight).setFill()
+        EarendelPalette.rgb(resolved.fill).setFill()
         NSBezierPath(roundedRect: button, xRadius: button.height / 2, yRadius: button.height / 2).fill()
         label.draw(at: NSPoint(x: button.minX + 12, y: button.minY + 5))
         NSGraphicsContext.restoreGraphicsState()
@@ -704,16 +645,19 @@ final class AppearancePreview: NSView {
 
 // MARK: - Aspetto's theme gallery
 
-/// The theme as three cards (Sistema, Chiaro, Scuro): a small window in that theme, the name and one
-/// line. The chosen one has a 2 pt edge in the accent. Same interface as a pop-up for the page.
+/// The themes as cards, four to a row: a small window in the theme (for the appearance on screen:
+/// light, dark, or the Mac's), its name and one line. The chosen one has a 2 pt edge in its accent.
 final class ThemeGallery: NSControl {
-    static let themes: [(title: String, line: String)] = [
-        ("Sistema", "Segue il Mac: chiaro di giorno, scuro la sera."),
-        ("Chiaro", "Paper e inchiostro Night, per la luce piena."),
-        ("Scuro", "Night e Ice, i colori del logo di Earendel."),
-    ]
-    static let height: CGFloat = 150
-    private(set) var indexOfSelectedItem = 2
+    static let themes = ThemeChoice.allCases
+    static let columns = 4
+    static let cardHeight: CGFloat = 132
+    static let gap: CGFloat = 12
+    static var height: CGFloat {
+        let rows = CGFloat((themes.count + columns - 1) / columns)
+        return rows * cardHeight + (rows - 1) * gap
+    }
+    private(set) var indexOfSelectedItem = 0
+    /// The accent chosen beside the gallery: each card shows what it would be on that theme.
     var accent: AccentChoice = .earendel { didSet { needsDisplay = true } }
 
     override init(frame: NSRect) {
@@ -723,6 +667,7 @@ final class ThemeGallery: NSControl {
         setAccessibilityElement(true)
         setAccessibilityRole(.radioGroup)
         setAccessibilityLabel("Tema")
+        selectItem(at: 0)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -735,12 +680,13 @@ final class ThemeGallery: NSControl {
         needsDisplay = true
     }
 
-    var titleOfSelectedItem: String { Self.themes[indexOfSelectedItem].title }
+    var selected: ThemeChoice { Self.themes[indexOfSelectedItem] }
+    var titleOfSelectedItem: String { selected.title }
 
-    /// The card's rectangle: three across, 12 pt apart.
     func card(_ index: Int) -> NSRect {
-        let width = (bounds.width - 24) / 3
-        return NSRect(x: CGFloat(index) * (width + 12), y: 0, width: width, height: bounds.height)
+        let width = (bounds.width - CGFloat(Self.columns - 1) * Self.gap) / CGFloat(Self.columns)
+        let (row, column) = (index / Self.columns, index % Self.columns)
+        return NSRect(x: CGFloat(column) * (width + Self.gap), y: CGFloat(row) * (Self.cardHeight + Self.gap), width: width, height: Self.cardHeight)
     }
 
     /// A click on a card picks it, as the person would.
@@ -752,61 +698,67 @@ final class ThemeGallery: NSControl {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if let index = (0..<Self.themes.count).first(where: { card($0).contains(point) }) { pick(index) }
+        if let index = Self.themes.indices.first(where: { card($0).contains(point) }) { pick(index) }
     }
 
+    override var acceptsFirstResponder: Bool { true }
+    override func keyDown(with event: NSEvent) {
+        switch event.specialKey {
+        case .rightArrow?: pick(min(Self.themes.count - 1, indexOfSelectedItem + 1))
+        case .leftArrow?: pick(max(0, indexOfSelectedItem - 1))
+        case .downArrow?: pick(min(Self.themes.count - 1, indexOfSelectedItem + Self.columns))
+        case .upArrow?: pick(max(0, indexOfSelectedItem - Self.columns))
+        default: super.keyDown(with: event)
+        }
+    }
     override func accessibilityPerformPress() -> Bool { pick((indexOfSelectedItem + 1) % Self.themes.count); return true }
 
     override func draw(_ dirtyRect: NSRect) {
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         for (index, theme) in Self.themes.enumerated() {
             let rect = card(index)
-            let window = NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: 84)
+            let colors = theme.colors(dark: dark)
+            let accent = EarendelLook.resolve(theme: theme, accent: accent, dark: dark).accent
+            let window = NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: 72)
             let path = NSBezierPath(roundedRect: window.insetBy(dx: 1, dy: 1), xRadius: 8, yRadius: 8)
             NSGraphicsContext.saveGraphicsState()
             path.addClip()
-            // Sistema: half light, half dark, as the day turns.
-            let halves: [(NSRect, Bool)] = index == 0
-                ? [(NSRect(x: window.minX, y: window.minY, width: window.width / 2, height: window.height), false),
-                   (NSRect(x: window.midX, y: window.minY, width: window.width / 2, height: window.height), true)]
-                : [(window, index == 2)]
-            for (part, isDark) in halves {
-                EarendelPalette.rgb(isDark ? 0x171717 : 0xffffff).setFill()
-                part.fill()
-                let ink = EarendelPalette.rgb(isDark ? 0xb7cbd6 : 0x3f4f5c).withAlphaComponent(0.55)
-                // The sidebar only at the window's left edge (Sistema's dark half has none).
-                if part.minX == window.minX {
-                    EarendelPalette.rgb(isDark ? 0x1c1c1e : 0xf5f5f7).setFill()
-                    NSRect(x: part.minX, y: part.minY, width: min(part.width, window.width * 0.3), height: part.height).fill()
-                }
-                ink.setFill()
-                for row in 0..<3 where part.minX == window.minX {
-                    NSBezierPath(roundedRect: NSRect(x: part.minX + 8, y: part.minY + 14 + CGFloat(row) * 14, width: min(part.width, window.width * 0.3) - 16, height: 5),
-                                 xRadius: 2.5, yRadius: 2.5).fill()
-                }
-                let textX = window.minX + window.width * 0.36
-                if part.maxX > textX {
-                    for row in 0..<3 {
-                        let x = max(part.minX + 6, textX)
-                        NSBezierPath(roundedRect: NSRect(x: x, y: part.minY + 16 + CGFloat(row) * 13, width: max(0, min(part.maxX - x - 10, 120 - CGFloat(row) * 24)), height: 5),
-                                     xRadius: 2.5, yRadius: 2.5).fill()
-                    }
-                }
-                EarendelPalette.rgb(isDark ? accent.dark : accent.light).setFill()
-                NSBezierPath(roundedRect: NSRect(x: part.maxX - 30, y: part.maxY - 18, width: 22, height: 9), xRadius: 4.5, yRadius: 4.5).fill()
+            EarendelPalette.rgb(colors.page).setFill()
+            window.fill()
+            let side = NSRect(x: window.minX, y: window.minY, width: window.width * 0.3, height: window.height)
+            EarendelPalette.rgb(colors.side).setFill()
+            side.fill()
+            EarendelPalette.rgb(colors.muted).withAlphaComponent(0.6).setFill()
+            for row in 0..<3 {
+                NSBezierPath(roundedRect: NSRect(x: side.minX + 7, y: side.minY + 12 + CGFloat(row) * 12, width: side.width - 14, height: 4), xRadius: 2, yRadius: 2).fill()
             }
+            EarendelPalette.rgb(colors.text).setFill()
+            for row in 0..<2 {
+                let x = side.maxX + 8
+                NSBezierPath(roundedRect: NSRect(x: x, y: window.minY + 13 + CGFloat(row) * 11, width: max(0, window.maxX - x - 12 - CGFloat(row) * 24), height: 4),
+                             xRadius: 2, yRadius: 2).fill()
+            }
+            let code = NSRect(x: side.maxX + 8, y: window.minY + 38, width: window.maxX - side.maxX - 40, height: 14)
+            EarendelPalette.rgb(colors.card).setFill()
+            NSBezierPath(roundedRect: code, xRadius: 3, yRadius: 3).fill()
+            EarendelPalette.rgb(accent).setFill()
+            NSBezierPath(roundedRect: NSRect(x: window.maxX - 28, y: window.maxY - 16, width: 20, height: 9), xRadius: 4.5, yRadius: 4.5).fill()
+            NSBezierPath(roundedRect: NSRect(x: code.minX + 5, y: code.midY - 2, width: 18, height: 4), xRadius: 2, yRadius: 2).fill()
             NSGraphicsContext.restoreGraphicsState()
-            let selected = index == indexOfSelectedItem
-            (selected ? EarendelPalette.rgb(dark ? accent.dark : accent.light) : SettingsPalette.edge).setStroke()
-            let edge = NSBezierPath(roundedRect: window.insetBy(dx: selected ? 1 : 0.5, dy: selected ? 1 : 0.5), xRadius: 8, yRadius: 8)
-            edge.lineWidth = selected ? 2 : 1
+            let chosen = index == indexOfSelectedItem
+            (chosen ? EarendelPalette.accent : SettingsPalette.edge).setStroke()
+            let edge = NSBezierPath(roundedRect: window.insetBy(dx: chosen ? 1 : 0.5, dy: chosen ? 1 : 0.5), xRadius: 8, yRadius: 8)
+            edge.lineWidth = chosen ? 2 : 1
             edge.stroke()
             let name = NSAttributedString(string: theme.title, attributes: [
-                .font: NSFont.systemFont(ofSize: 13, weight: selected ? .semibold : .medium), .foregroundColor: SettingsPalette.text,
+                .font: NSFont.systemFont(ofSize: 13, weight: chosen ? .semibold : .medium), .foregroundColor: SettingsPalette.text,
             ])
-            name.draw(at: NSPoint(x: rect.minX + 2, y: window.maxY + 8))
-            let line = NSAttributedString(string: theme.line, attributes: [.font: SettingsStyle.rowDetail, .foregroundColor: SettingsPalette.quiet])
-            line.draw(with: NSRect(x: rect.minX + 2, y: window.maxY + 28, width: rect.width - 4, height: 34), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            name.draw(at: NSPoint(x: rect.minX + 2, y: window.maxY + 6))
+            let line = NSAttributedString(string: theme.line, attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: SettingsPalette.quiet])
+            line.draw(with: NSRect(x: rect.minX + 2, y: window.maxY + 25, width: rect.width - 4, height: 30), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
     }
 }
+
+/// Quick Entry's on/off in Impostazioni is this switch (QuickEntry.swift).
+extension SettingsSwitch: QuickEntryToggle {}
