@@ -547,11 +547,12 @@ fn a_chats_slot_is_saved_only_when_another_chat_takes_it_an_unload_or_an_idle_wh
     // and the first restored before its question.
     assert_eq!(chat(&w, "contratto", &["Quanto dura?"]), vec![save(&a), completion.clone()]);
     assert_eq!(chat(&w, "registro", &["Chi amministra?", "E il tetto?", "Quanto costava?"]), vec![save(&b), restore(&a), completion.clone()]);
-    // An unload saves the chat the slot holds.
+    // An unload saves the chat the slot holds, unless its file on disk already has nearly all of it:
+    // just restored, a few tokens more are cheaper to reread than the slot to write again.
     let before = w.seen.lock().unwrap().len();
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": 0})));
     let paths: Vec<String> = w.seen.lock().unwrap()[before..].iter().map(|(_, p, _)| p.clone()).collect();
-    assert_eq!(paths, vec![save(&a).0, "/models/unload".to_string()]);
+    assert_eq!(paths, vec!["/models/unload".to_string()]);
     drop(w);
 
     // A new engine (restart): the saved slot is restored before the chat's next question.

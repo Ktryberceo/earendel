@@ -105,3 +105,15 @@ fn a_chat_whose_request_ended_without_an_answer_is_not_saved_and_restored_into_i
     let other = cache.acquire(1, "heavy", "other");
     assert!(other.note.as_deref().is_some_and(|n| n.starts_with("save heavy-doc.bin")), "{:?}", other.note);
 }
+
+/// final25's day: 790 saves of Heavy's slot (1.5-2.9 GB each) in engine.log. A chat's file is written
+/// again only with RESAVE_TOKENS new tokens, or a tenth more, than the file on disk holds.
+#[test]
+fn a_chat_is_saved_again_only_with_enough_new_tokens() {
+    use earendel_engine::slots::{worth_saving, RESAVE_TOKENS};
+    assert!(worth_saving(500, None), "no file yet: saved");
+    assert!(!worth_saving(10_000 + RESAVE_TOKENS - 1, Some(10_000)), "a few new tokens: reread after a restore instead");
+    assert!(worth_saving(10_000 + RESAVE_TOKENS, Some(10_000)));
+    assert!(!worth_saving(65_000 + 5_000, Some(65_000)), "a long chat needs a tenth more (6,500)");
+    assert!(worth_saving(65_000 + 6_500, Some(65_000)));
+}
