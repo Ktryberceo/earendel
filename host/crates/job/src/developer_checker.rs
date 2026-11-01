@@ -683,6 +683,64 @@ pub fn delivered_command(contract: &Value, sources: &[String]) -> Value {
     fixed
 }
 
+/// Each check names its own script, and a module with no entry point runs through the program that
+/// dispatches it. Live test final22, gym (progetto-d52d554bb406): the contract, written before any
+/// code, had `python3 iscritti.py` and checks whose first argument named another module
+/// (`presenze.py presenze.json`); Arc delivered `main.py iscritti|presenze|corsi|incasso` over modules
+/// with no entry point, so every run imported a module, printed nothing and the delivery was refused
+/// twice as no_output. With an interpreter and its script the command keeps the interpreter alone
+/// and each check starts with its script: its own first argument when that is one of the project's
+/// sources, else the command's. A Python script with no `__main__` then runs as `main.py <name>` when
+/// main.py has one and names it. Unchanged when the project's files are unknown.
+pub fn scripts_per_check(contract: &Value, sources: &[String], read: &dyn Fn(&str) -> Option<String>) -> Value {
+    let command = strs(get(contract, "command"));
+    let interpreted = command.first().is_some_and(|c| crate::developer_acceptance::INTERPRETERS.contains(&c.as_str()));
+    if !interpreted || command.len() > 2 || sources.is_empty() {
+        return contract.clone();
+    }
+    let script = command.get(1).cloned();
+    let base = |w: &str| w.rsplit('/').next().unwrap_or(w).to_string();
+    let is_source = |w: &str| {
+        let lower = w.to_lowercase();
+        sources.iter().any(|f| f == w) && crate::developer_acceptance::SOURCE_SUFFIXES.iter().any(|x| lower.ends_with(x))
+    };
+    let mut checks = py::list(get(contract, "checks")).to_vec();
+    for check in checks.iter_mut() {
+        let mut given = get(check, "given").clone();
+        let mut args = strs(get(&given, "args"));
+        let named = args.first().is_some_and(|a| is_source(a) || script.as_deref().is_some_and(|sc| base(a) == base(sc)));
+        if let (false, Some(sc)) = (named, &script) {
+            args.insert(0, sc.clone());
+        }
+        let args = through_main(args, sources, read);
+        py::set(&mut given, "args", Value::Array(args.iter().map(|a| s(a)).collect()));
+        py::set(check, "given", given);
+    }
+    let mut fixed = contract.clone();
+    py::set(&mut fixed, "command", json!([command[0]]));
+    py::set(&mut fixed, "checks", Value::Array(checks));
+    fixed
+}
+
+/// `x.py ARGS` as `main.py x ARGS` when x.py has no `__main__` and the project's main.py has one and
+/// names x as a word (an argparse subcommand, a dispatch table key).
+fn through_main(args: Vec<String>, sources: &[String], read: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
+    const MAIN: &str = "main.py";
+    let entry = |code: &str| code.contains("__name__") && code.contains("__main__");
+    let Some(first) = args.first() else { return args };
+    let Some(stem) = first.strip_suffix(".py") else { return args };
+    if first == MAIN || first.contains('/') || stem.is_empty() || !sources.iter().any(|f| f == MAIN) {
+        return args;
+    }
+    let (Some(code), Some(main)) = (read(first), read(MAIN)) else { return args };
+    if entry(&code) || !entry(&main) || !(main.contains(&format!("\"{stem}\"")) || main.contains(&format!("'{stem}'"))) {
+        return args;
+    }
+    let mut out = vec![MAIN.to_string(), stem.to_string()];
+    out.extend(args.into_iter().skip(1));
+    out
+}
+
 /// The script a check runs: the command's own (`python3 main.py`), or, for the interpreter alone,
 /// the first argument (`python3` + `temp_converter.py 100 F`). None for a compiled program.
 pub fn script_of(contract: &Value, given: &Value) -> Option<String> {
@@ -1100,7 +1158,8 @@ pub async fn check(
     let mut observations: Vec<Value> = Vec::new();
     let runnable = !contract.is_null() && get(contract, "kind").as_str() != Some("none");
     let sources = if runnable { source_paths(workspace) } else { Vec::new() };
-    let resolved = if runnable { delivered_command(contract, &sources) } else { contract.clone() };
+    let read = |path: &str| workspace.read_file(&s(path)).ok().map(|v| py::str_of(&v));
+    let resolved = if runnable { scripts_per_check(&delivered_command(contract, &sources), &sources, &read) } else { contract.clone() };
     let contract = &resolved;
     if runnable {
         for (index, check) in py::list(get(contract, "checks")).iter().enumerate() {
@@ -1531,6 +1590,83 @@ mod tests {
             (Some(name), true) => ("Report scritto.\n".into(), 0, Some((name, "<html><h2>Statistiche per Autore</h2><p>Calvino: 2</p></html>".into()))),
             _ => ("uso: report.py books.json -o FILE\n".into(), 1, None),
         }
+    }
+
+    /// The gym program as delivered on final22: main.py dispatches subcommands; the modules have no
+    /// entry point, so running one directly imports it and prints nothing.
+    fn gym(argv: &[String], _: &str, here: &Map<String, Value>) -> (String, i64, Option<(String, String)>) {
+        let (Some(script), Some(sub), Some(file)) = (argv.get(1), argv.get(2), argv.get(3)) else { return (String::new(), 0, None) };
+        if script != "main.py" {
+            return (String::new(), 0, None);
+        }
+        if !here.contains_key(file.as_str()) && !here.contains_key(&format!("{CHECK_DIR}/{}", file.rsplit('/').next().unwrap())) && !file.starts_with(CHECK_DIR) {
+            return (format!("Errore: file non trovato '{file}'\n"), 1, None);
+        }
+        let shown = match sub.as_str() {
+            "iscritti" => "Da rinnovare: Mario, Luigi",
+            "presenze" => "Domenica: 2, Lunedì: 1",
+            "corsi" => "Corsi pieni: Yoga, CrossFit",
+            _ => return ("uso: main.py {iscritti,presenze,corsi,incasso}\n".into(), 2, None),
+        };
+        (format!("{shown}\n"), 0, None)
+    }
+
+    const GYM_MAIN: &str = "import argparse\nsub = p.add_subparsers()\nsub.add_parser(\"iscritti\")\nsub.add_parser(\"presenze\")\n\
+        sub.add_parser(\"corsi\")\nsub.add_parser(\"incasso\")\nif __name__ == \"__main__\":\n    main()\n";
+
+    /// Live test final22 (progetto-d52d554bb406, job 20261101T104315776Z-38c8c7d3): the contract named
+    /// `python3 iscritti.py`, two checks named another module first; every run printed nothing.
+    fn gym_contract() -> Value {
+        let file = |name: &str, text: &str| json!([{"name": name, "text": text}]);
+        validate_contract(&json!({"kind": "cli", "command": ["python3", "iscritti.py"], "output": "", "checks": [
+            {"given": {"args": ["iscritti.py", "iscritti.csv", "2026-12-31"], "stdin": "", "keys": "",
+                       "files": file("iscritti.csv", "nome;data_iscrizione;mesi_pagati\nMario;2025-01-15;12\n")},
+             "sees": "Il programma elenca chi deve rinnovare.", "shows": ["Mario"]},
+            {"given": {"args": ["presenze.py", "presenze.json"], "stdin": "", "keys": "",
+                       "files": file("presenze.json", "[{\"data\": \"2026-11-01\", \"ora\": \"10:00\"}]")},
+             "sees": "Il conteggio delle presenze per giorno.", "shows": ["Domenica"]},
+            {"given": {"args": ["corsi.py", "corsi.csv"], "stdin": "", "keys": "",
+                       "files": file("corsi.csv", "corso;posti;prenotati\nYoga;10;10\n")},
+             "sees": "I corsi pieni.", "shows": ["Yoga"]}]}))
+    }
+
+    #[test]
+    fn a_module_without_an_entry_point_runs_through_the_main_that_dispatches_it() {
+        let module = "class Registry:\n    pass\n";
+        let ws = FolderFake {
+            sources: vec![("main.py", GYM_MAIN), ("iscritti.py", module), ("presenze.py", module), ("corsi.py", module), ("incasso.py", module),
+                          ("tests/test_iscritti.py", "import unittest\n")],
+            program: gym,
+            files: Mutex::new(Map::new()),
+            runs: Mutex::new(Vec::new()),
+        };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let verdict = rt.block_on(check(&ws, &gym_contract(), &[], None, None, &Value::Null, &s("state"))).unwrap();
+        assert!(!get(&verdict, "problems").to_string().contains("no_output"), "{verdict}");
+        assert_eq!(get(&verdict, "state"), &json!("observed_pass"), "{verdict}");
+    }
+
+    #[test]
+    fn each_check_runs_its_own_script_and_a_script_with_an_entry_point_stays() {
+        let sources: Vec<String> = ["main.py", "iscritti.py", "presenze.py", "corsi.py"].iter().map(|f| f.to_string()).collect();
+        let args = |contract: &Value| -> Vec<Vec<String>> { py::list(get(contract, "checks")).iter().map(|c| strs(get(get(c, "given"), "args"))).collect() };
+        let module = |p: &str| -> Option<String> { Some(if p == "main.py" { GYM_MAIN.to_string() } else { "x = 1\n".to_string() }) };
+        let fixed = scripts_per_check(&gym_contract(), &sources, &module);
+        assert_eq!(get(&fixed, "command"), &json!(["python3"]));
+        let checker_in = |n: &str| n.to_string();
+        assert_eq!(args(&fixed), vec![
+            vec!["main.py", "iscritti", "iscritti.csv", "2026-12-31"].into_iter().map(checker_in).collect::<Vec<_>>(),
+            vec!["main.py", "presenze", "presenze.json"].into_iter().map(checker_in).collect(),
+            vec!["main.py", "corsi", "corsi.csv"].into_iter().map(checker_in).collect(),
+        ]);
+        // Scripts that run on their own are left as the contract has them.
+        let scripts = |_: &str| -> Option<String> { Some("if __name__ == \"__main__\":\n    main()\n".to_string()) };
+        assert_eq!(args(&scripts_per_check(&gym_contract(), &sources, &scripts))[1], vec!["presenze.py".to_string(), "presenze.json".into()]);
+        // A check that does not name a script gets the command's; unknown files change nothing.
+        let plain = validate_contract(&json!({"kind": "cli", "command": ["python3", "report.py"], "checks": [
+            {"given": {"args": ["books.json"], "stdin": "", "keys": "", "files": []}, "sees": "x", "shows": ["x"]}]}));
+        assert_eq!(args(&scripts_per_check(&plain, &["report.py".into()], &scripts))[0], vec!["report.py".to_string(), "books.json".into()]);
+        assert_eq!(scripts_per_check(&plain, &[], &scripts), plain);
     }
 
     #[test]
