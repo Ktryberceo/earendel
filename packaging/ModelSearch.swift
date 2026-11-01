@@ -116,7 +116,9 @@ final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
         var body: [String: Any] = ["role": String(parts[0]), "gguf": String(parts[1])]
         if let mmproj = row["mmproj_path"] as? String { body["mmproj"] = mmproj }
         request("POST", "/earendel/models/use", body) { [weak self] code, value in
-            self?.searchRow.say(code == 200 ? "Scelto: vale dal prossimo avvio di Earendel." : "Non scelto: \(value?["error"] as? String ?? "errore \(code)")", problem: code != 200)
+            let model = (String(parts[1]) as NSString).lastPathComponent
+            self?.searchRow.say(code == 200 ? levelChangeText(value, level: String(parts[0]).prefix(1).uppercased() + parts[0].dropFirst(), model: model)
+                                : "Non scelto: \(value?["error"] as? String ?? "errore \(code)")", problem: code != 200)
         }
     }
 

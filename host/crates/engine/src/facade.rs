@@ -18,7 +18,7 @@ use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -68,6 +68,12 @@ pub struct FacadeConfig {
     pub memory_bytes: Option<u64>,
     /// model-engine.json, where «Usa per» saves a level's file (role_files.rs).
     pub settings_file: Option<std::path::PathBuf>,
+    /// The levels before model-engine.json's `roles` were applied: what «Torna al modello di Arc»
+    /// puts back without a restart. `None`: `catalog`.
+    pub catalog_base: Option<Catalog>,
+    /// Called after «Usa per» changed a level, with the catalog as it is now: the preset is
+    /// rewritten from it and the router reloads it.
+    pub on_catalog: Option<Arc<dyn Fn(&Catalog) + Send + Sync>>,
     /// Where the catalog's files come from (Hugging Face; a fake in tests).
     pub offers_base: String,
     /// GB macOS has available now ([`crate::memory::available_gb`]): Heavy's slots are chosen from
@@ -128,6 +134,8 @@ impl FacadeConfig {
             memory_budget_gb: None,
             memory_bytes: None,
             settings_file: None,
+            catalog_base: None,
+            on_catalog: None,
             offers_base: crate::offer_downloads::HUGGING_FACE.to_string(),
             available_memory: None,
             on_slots: None,
@@ -158,6 +166,15 @@ struct Keep {
 
 struct Inner {
     cfg: FacadeConfig,
+    /// The catalog as it is now: `cfg.catalog`, with the levels «Usa per» changed since the start
+    /// ([`use_for`]); `cfg.catalog` stays as the engine started.
+    catalog: RwLock<Arc<Catalog>>,
+    /// The levels as they were before «Usa per» (`cfg.catalog_base`, or `cfg.catalog`), for
+    /// «Torna al modello di Arc».
+    base: Catalog,
+    /// Levels «Usa per» changed while a job or a turn was running on them: applied by the reaper
+    /// as soon as that level is free ([`apply_pending`]).
+    pending_roles: Mutex<Vec<Entry>>,
     /// The catalog's downloads (offer_downloads.rs).
     offer_downloads: Arc<crate::offer_downloads::OfferDownloads>,
     /// When each model was last reloaded because its server had died (see [`revive`]).
@@ -213,6 +230,9 @@ impl Facade {
             }
         }
         let inner = Arc::new(Inner {
+            catalog: RwLock::new(Arc::new(cfg.catalog.clone())),
+            base: cfg.catalog_base.clone().unwrap_or_else(|| cfg.catalog.clone()),
+            pending_roles: Mutex::new(Vec::new()),
             offer_downloads: Arc::new(crate::offer_downloads::OfferDownloads::default()),
             cfg,
             reloads: Mutex::new(HashMap::new()),
@@ -244,6 +264,7 @@ impl Facade {
                 std::thread::sleep(interval);
                 reap(&reaper_inner);
                 relieve_pressure(&reaper_inner);
+                apply_pending(&reaper_inner);
                 rewarm(&reaper_inner);
                 if let Some(v) = &reaper_inner.cfg.voice {
                     v.reap();
@@ -433,8 +454,12 @@ fn reap(inner: &Inner) {
 }
 
 /// GB the catalog model with router id `id` takes ([`crate::catalog::memory_gb`]).
+fn catalog_now(inner: &Inner) -> Arc<Catalog> {
+    inner.catalog.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
 fn memory_of(inner: &Inner, id: &str) -> Option<f64> {
-    inner.cfg.catalog.entries.iter().find(|e| e.router_id() == id).map(|e| if runs_on_cpu(inner, e) { 0.0 } else { crate::catalog::entry_memory_gb(e, slots_of(inner, e)) })
+    catalog_now(inner).entries.iter().find(|e| e.router_id() == id).map(|e| if runs_on_cpu(inner, e) { 0.0 } else { crate::catalog::entry_memory_gb(e, slots_of(inner, e)) })
 }
 
 /// The slots `e` has now.
@@ -449,7 +474,8 @@ fn choose_slots(inner: &Inner, id: &str) {
     if inner.cfg.available_memory.is_none() {
         return;
     }
-    let Some(e) = inner.cfg.catalog.entries.iter().find(|e| e.router_id() == id && e.role == Role::Heavy) else { return };
+    let cat = catalog_now(inner);
+    let Some(e) = cat.entries.iter().find(|e| e.router_id() == id && e.role == Role::Heavy) else { return };
     let Ok(models) = router_models(inner) else { return };
     if models.iter().any(|(m, s)| m == id && in_memory(s)) {
         return;
@@ -496,7 +522,7 @@ fn planned_slots(inner: &Inner, e: &Entry, models: &[(String, String)]) -> Optio
             .iter()
             .map(|e| e.router_id())
             .filter(|m| m != id && !loaded(m))
-            .filter(|m| keep.get(m).is_some_and(|k| k.forever) || inner.cfg.catalog.entries.iter().any(|e| e.router_id() == *m && e.role == Role::Light))
+            .filter(|m| keep.get(m).is_some_and(|k| k.forever) || catalog_now(inner).entries.iter().any(|e| e.router_id() == *m && e.role == Role::Light))
             .filter(|m| !(held && is_light(inner, m)))
             .filter_map(|m| memory_of(inner, &m))
             .sum()
@@ -652,7 +678,7 @@ fn relieve_pressure(inner: &Inner) {
         return;
     }
     let Ok(models) = router_models(inner) else { return };
-    for e in inner.cfg.catalog.entries.iter().filter(|e| e.role == Role::Heavy && slots_of(inner, e) > 1) {
+    for e in catalog_now(inner).entries.iter().filter(|e| e.role == Role::Heavy && slots_of(inner, e) > 1) {
         let id = e.router_id();
         let idle = inner.keep.lock().unwrap_or_else(|e| e.into_inner()).get(&id).is_none_or(|k| k.inflight == 0);
         if idle && models.iter().any(|(m, s)| *m == id && in_memory(s)) {
@@ -668,7 +694,7 @@ fn relieve_pressure(inner: &Inner) {
 const JOB_HOLD_MAX: Duration = Duration::from_secs(3 * 3600);
 
 fn is_light(inner: &Inner, id: &str) -> bool {
-    inner.cfg.catalog.entries.iter().any(|e| e.router_id() == id && e.role == Role::Light)
+    catalog_now(inner).entries.iter().any(|e| e.router_id() == id && e.role == Role::Light)
 }
 
 /// Whether Light is still kept out for open jobs; holds older than [`JOB_HOLD_MAX`] are dropped.
@@ -689,7 +715,8 @@ fn light_still_held(inner: &Inner) -> bool {
 /// An idle Heavy loaded with fewer slots than the memory now allows is unloaded; [`rewarm`] loads it
 /// again with them.
 fn reload_with_room(inner: &Inner, why: &str) {
-    let Some(heavy) = inner.cfg.catalog.entries.iter().find(|e| e.role == Role::Heavy) else { return };
+    let cat = catalog_now(inner);
+    let Some(heavy) = cat.entries.iter().find(|e| e.role == Role::Heavy) else { return };
     let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
     let Ok(models) = router_models(inner) else { return };
     let id = heavy.router_id();
@@ -724,8 +751,10 @@ fn job_open(inner: &Inner) {
         eprintln!("[earendel-engine] job opened ({open} open): Light already kept out");
         return;
     }
-    let Some(heavy) = inner.cfg.catalog.entries.iter().find(|e| e.role == Role::Heavy) else { return };
-    let Some(light) = inner.cfg.catalog.entries.iter().find(|e| e.role == Role::Light) else { return };
+    let cat = catalog_now(inner);
+    let Some(heavy) = cat.entries.iter().find(|e| e.role == Role::Heavy) else { return };
+    let cat = catalog_now(inner);
+    let Some(light) = cat.entries.iter().find(|e| e.role == Role::Light) else { return };
     let pressure = inner.cfg.pressure.as_ref().and_then(|read| read());
     let slots = slots_of(inner, heavy);
     let limited = pressure.is_some_and(|p| p >= 2) || slots <= 1 || slots < heavy.slots.max(1);
@@ -771,7 +800,8 @@ fn job_close(inner: &Inner) {
         eprintln!("[earendel-engine] job closed ({open} open)");
         return;
     }
-    let (Some(heavy), Some(light)) = (inner.cfg.catalog.entries.iter().find(|e| e.role == Role::Heavy), inner.cfg.catalog.entries.iter().find(|e| e.role == Role::Light)) else { return };
+    let cat = catalog_now(inner);
+    let (Some(heavy), Some(light)) = (cat.entries.iter().find(|e| e.role == Role::Heavy), cat.entries.iter().find(|e| e.role == Role::Light)) else { return };
     let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
     let Ok(models) = router_models(inner) else { return };
     let loaded = |id: &str| models.iter().any(|(m, s)| m == id && in_memory(s));
@@ -801,8 +831,9 @@ fn job_reply(inner: &Inner) -> Response {
         }
         slots_of(inner, e)
     };
-    let models: serde_json::Map<String, Value> = inner.cfg.catalog.entries.iter().map(|e| (e.name.clone(), json!(slots(e)))).collect();
-    let limited: Vec<&str> = inner.cfg.catalog.entries.iter().filter(|e| slots(e) < e.slots.max(1)).map(|e| e.name.as_str()).collect();
+    let models: serde_json::Map<String, Value> = catalog_now(inner).entries.iter().map(|e| (e.name.clone(), json!(slots(e)))).collect();
+    let cat = catalog_now(inner);
+    let limited: Vec<&str> = cat.entries.iter().filter(|e| slots(e) < e.slots.max(1)).map(|e| e.name.as_str()).collect();
     let open = inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).len();
     Response::json(200, &json!({"jobs": open, "light_held": inner.light_held.load(Ordering::SeqCst), "models": models, "memory_limited": limited}))
 }
@@ -827,7 +858,8 @@ fn rewarm(inner: &Inner) {
     let Ok(models) = router_models(inner) else { return };
     let mut used: f64 = models.iter().filter(|(_, s)| in_memory(s)).filter_map(|(m, _)| memory_of(inner, m)).sum();
     let held = light_still_held(inner);
-    let mut order: Vec<&Entry> = inner.cfg.catalog.entries.iter().filter(|e| kept.contains(&e.router_id()) && !(held && e.role == Role::Light)).collect();
+    let cat = catalog_now(inner);
+    let mut order: Vec<&Entry> = cat.entries.iter().filter(|e| kept.contains(&e.router_id()) && !(held && e.role == Role::Light)).collect();
     order.sort_by_key(|e| e.role != Role::Light);
     for e in order {
         let id = e.router_id();
@@ -901,7 +933,7 @@ impl Drop for InFlight<'_> {
                 }
             }
             // The documents model goes soon after its last use, whatever the caller asked.
-            let embedding = self.inner.cfg.catalog.entries.iter().any(|e| e.role == Role::Embedding && e.router_id() == self.id);
+            let embedding = catalog_now(&self.inner).entries.iter().any(|e| e.role == Role::Embedding && e.router_id() == self.id);
             if embedding {
                 let soon = Instant::now().checked_add(self.inner.cfg.embedding_idle);
                 if k.forever || k.deadline.is_none_or(|d| soon.is_some_and(|s| d > s)) {
@@ -934,16 +966,17 @@ fn parse(req: &Request) -> Result<Value, Response> {
 
 /// The entry and files for a caller's model name.
 fn model(inner: &Inner, name: &str) -> Result<Resolved, Response> {
-    let e = inner.cfg.store.canonical(name, &inner.cfg.catalog).ok_or_else(|| not_found(name))?;
+    let cat = catalog_now(inner);
+    let e = inner.cfg.store.canonical(name, &cat).ok_or_else(|| not_found(name))?;
     inner.cfg.store.resolve(e).map_err(|_| not_found(name))
 }
 
 /// A pinned model not on disk yet that downloads will bring (downloads on).
-fn pending<'a>(inner: &'a Inner, name: &str) -> Option<&'a Entry> {
+fn pending(inner: &Inner, name: &str) -> Option<Entry> {
     if inner.cfg.registry.is_empty() {
         return None;
     }
-    inner.cfg.store.canonical(name, &inner.cfg.catalog).filter(|e| inner.cfg.store.resolve(e).is_err())
+    inner.cfg.store.canonical(name, &catalog_now(inner)).filter(|e| inner.cfg.store.resolve(e).is_err()).cloned()
 }
 
 /// "si sta ancora scaricando (45 %, circa 12 min)", "è in coda per il download", …
@@ -966,14 +999,15 @@ fn waiting_text(inner: &Inner, e: &Entry) -> String {
 }
 
 /// The chat model that answers while `e` downloads: Medium if it is on disk, else Light.
-fn stand_in<'a>(inner: &'a Inner, e: &Entry) -> Option<Resolved> {
+fn stand_in(inner: &Inner, e: &Entry) -> Option<Resolved> {
     if !e.role.chat() {
         return None;
     }
+    let cat = catalog_now(inner);
     [Role::Medium, Role::Light]
         .into_iter()
         .filter(|r| *r != e.role)
-        .filter_map(|r| inner.cfg.catalog.entries.iter().find(|x| x.role == r))
+        .filter_map(|r| cat.entries.iter().find(|x| x.role == r))
         .find_map(|x| inner.cfg.store.resolve(x).ok())
 }
 
@@ -1018,21 +1052,21 @@ fn tag_of(inner: &Inner, name: &str, r: &Resolved) -> Value {
 
 fn tags(inner: &Inner) -> Response {
     let mut models = vec![];
-    for e in &inner.cfg.catalog.entries {
+    for e in &catalog_now(inner).entries {
         if let Ok(r) = inner.cfg.store.resolve(e) {
             models.push(tag_of(inner, &e.name, &r));
         }
     }
     // Listed so callers can choose them now (answered by a stand-in until ready); "pending"
     // tells setup that the files are not there yet.
-    for e in &inner.cfg.catalog.entries {
+    for e in &catalog_now(inner).entries {
         if pending(inner, &e.name).is_some() {
             models.push(json!({"name": e.name, "model": e.name, "modified_at": translate::now_rfc3339(), "size": 0, "digest": e.manifest_digest,
                 "details": {"parent_model": "", "format": "pending", "family": "", "families": [], "parameter_size": "", "quantization_level": ""}}));
         }
     }
     for (alias, target) in inner.cfg.store.aliases() {
-        if let Some(r) = target.as_str().and_then(|t| inner.cfg.catalog.find(t)).and_then(|e| inner.cfg.store.resolve(e).ok()) {
+        if let Some(r) = target.as_str().and_then(|t| catalog_now(inner).find(t).cloned()).and_then(|e| inner.cfg.store.resolve(&e).ok()) {
             models.push(tag_of(inner, &alias, &r));
         }
     }
@@ -1059,7 +1093,8 @@ fn ps(inner: &Inner) -> Response {
         if status != "loaded" && status != "sleeping" {
             continue;
         }
-        let Some(e) = inner.cfg.catalog.entries.iter().find(|e| e.router_id() == id) else { continue };
+        let cat = catalog_now(inner);
+        let Some(e) = cat.entries.iter().find(|e| e.router_id() == id) else { continue };
         let Ok(r) = inner.cfg.store.resolve(e) else { continue };
         // What it takes: llama-server's own measure with the slots it has now (memory_gb).
         let size = (crate::catalog::entry_memory_gb(e, slots_of(inner, e)) * 1e9) as u64;
@@ -1203,7 +1238,7 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
         Ok(response) => response,
         Err(why) => {
             let local = inner.cfg.cloud.as_ref().map(|c| c.fallback_model()).unwrap_or_else(|| crate::cloud::config::DEFAULT_FALLBACK.to_string());
-            let role = inner.cfg.catalog.find(&local).map(|e| e.role.label()).unwrap_or("il modello locale");
+            let role = catalog_now(inner).find(&local).map(|e| e.role.label()).unwrap_or("il modello locale");
             eprintln!("[earendel-engine] cloud: {name} answered locally by {local}: {why}");
             let mut body = body;
             body["model"] = json!(local);
@@ -1257,7 +1292,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     let mut note: Option<String> = None;
     let r = match model(inner, &name) {
         Ok(r) => r,
-        Err(resp) => match pending(inner, &name).cloned() {
+        Err(resp) => match pending(inner, &name) {
             None => return resp,
             Some(e) if e.role == Role::Vision => {
                 let text = format!("Non posso ancora guardare le immagini: il modello {} {}. Riprova appena il download è finito.", e.role.label(), waiting_text(inner, &e));
@@ -1554,7 +1589,7 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
     let r = match model(inner, name) {
         Ok(r) => r,
         Err(resp) => match pending(inner, name) {
-            Some(e) => return Response::error(503, &format!("Il modello {} {}: la ricerca nei documenti non è ancora disponibile.", e.role.label(), waiting_text(inner, e))),
+            Some(e) => return Response::error(503, &format!("Il modello {} {}: la ricerca nei documenti non è ancora disponibile.", e.role.label(), waiting_text(inner, &e))),
             None => return resp,
         },
     };
@@ -1638,7 +1673,7 @@ fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop:
 
 fn pull(inner: &Arc<Inner>, body: &Value) -> Response {
     let name = body["model"].as_str().or_else(|| body["name"].as_str()).unwrap_or("").to_string();
-    let Some(entry) = inner.cfg.store.canonical(&name, &inner.cfg.catalog).cloned() else {
+    let Some(entry) = inner.cfg.store.canonical(&name, &catalog_now(inner)).cloned() else {
         return Response::error(400, &format!("pull model manifest: {name} is not one of Earendel's pinned models"));
     };
     let inner = inner.clone();
@@ -1686,7 +1721,7 @@ fn pull(inner: &Arc<Inner>, body: &Value) -> Response {
 /// The models of `cfg.background` that are missing, one after the other; a failed one is tried
 /// again after `retry_after`. Heavy is loaded as soon as it is on disk.
 fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
-    let entries: Vec<Entry> = inner.cfg.background.iter().filter_map(|n| inner.cfg.catalog.find(n).cloned()).collect();
+    let entries: Vec<Entry> = inner.cfg.background.iter().filter_map(|n| catalog_now(inner).find(n).cloned()).collect();
     for e in &entries {
         if inner.cfg.store.resolve(e).is_err() && inner.cfg.downloads.get(&e.name).is_none() {
             inner.cfg.downloads.set_state(&e.name, State::Queued);
@@ -1742,11 +1777,13 @@ fn use_for(inner: &Inner, body: &Value) -> Result<Value, String> {
     let path = inner.cfg.settings_file.clone().ok_or("le impostazioni del motore non sono disponibili")?;
     if body["reset"] == json!(true) {
         crate::role_files::save(&path, role, None).map_err(|e| format!("non salvato: {e}"))?;
-        return Ok(json!({"role": role.as_str(), "reset": true, "restart": true}));
+        let own = inner.base.entries.iter().find(|e| e.role == role).cloned().ok_or("questo livello non c'è")?;
+        let applied = change_level(inner, own);
+        return Ok(json!({"role": role.as_str(), "reset": true, "applied": applied}));
     }
     let file = crate::role_files::read(&json!({"roles": {role.as_str(): {"gguf": body["gguf"], "mmproj": body["mmproj"]}}}))
         .into_iter().next().map(|(_, f)| f).ok_or("serve il percorso completo di un file .gguf")?;
-    let e = inner.cfg.catalog.entries.iter().find(|e| e.role == role).ok_or("questo livello non c'è")?;
+    let mut e = inner.base.entries.iter().find(|e| e.role == role).cloned().ok_or("questo livello non c'è")?;
     let kv = e.kv_cache.clone().unwrap_or_else(|| "f16".into());
     let checked = crate::role_files::check(&file, &kv, e.slots, crate::catalog::NATIVE_CTX)?;
     if let Some(memory) = inner.cfg.memory_bytes {
@@ -1755,7 +1792,83 @@ fn use_for(inner: &Inner, body: &Value) -> Result<Value, String> {
         }
     }
     crate::role_files::save(&path, role, Some(&file)).map_err(|e| format!("non salvato: {e}"))?;
-    Ok(json!({"role": role.as_str(), "file": file.gguf, "architecture": checked.architecture, "ctx": checked.ctx, "gb": (checked.gb * 10.0).round() / 10.0, "restart": true}))
+    crate::role_files::apply(&mut e, &file, &checked);
+    let applied = change_level(inner, e);
+    Ok(json!({"role": role.as_str(), "file": file.gguf, "architecture": checked.architecture, "ctx": checked.ctx, "gb": (checked.gb * 10.0).round() / 10.0, "applied": applied}))
+}
+
+/// Whether a job or a turn runs on the level with router id `id`: its change waits.
+fn level_busy(inner: &Inner, id: &str) -> bool {
+    !inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+        || inner.keep.lock().unwrap_or_else(|e| e.into_inner()).get(id).is_some_and(|k| k.inflight > 0)
+}
+
+/// Gives a level its new entry now when it is free (true), else when it becomes free
+/// ([`apply_pending`]). The saved choice in model-engine.json applies at the next start either way.
+fn change_level(inner: &Inner, e: Entry) -> bool {
+    let role = e.role;
+    {
+        let mut pending = inner.pending_roles.lock().unwrap_or_else(|p| p.into_inner());
+        pending.retain(|p| p.role != role);
+        pending.push(e);
+    }
+    apply_pending(inner);
+    let waiting = inner.pending_roles.lock().unwrap_or_else(|p| p.into_inner()).iter().any(|p| p.role == role);
+    if waiting {
+        eprintln!("[earendel-engine] {} changes when the work in progress ends", role.label());
+    }
+    !waiting
+}
+
+/// The level's model leaves memory with its chats' saved slots (another model's cache must not be
+/// restored into the new one); the preset is rewritten and the router reloads it. A level kept
+/// loaded loads again from the new file through [`rewarm`], with the same check of memory; the
+/// others at their next request.
+fn swap_level(inner: &Inner, e: &Entry) -> bool {
+    let _room = inner.room.lock().unwrap_or_else(|p| p.into_inner());
+    let id = e.router_id();
+    // Checked again under the lock: a request that started meanwhile keeps its model.
+    if level_busy(inner, &id) {
+        return false;
+    }
+    if let Some(c) = &inner.cfg.slots {
+        c.forget(&id);
+        let prefix = format!("{id}-");
+        for f in std::fs::read_dir(c.dir()).into_iter().flatten().flatten() {
+            if f.file_name().to_string_lossy().starts_with(&prefix) {
+                let _ = std::fs::remove_file(f.path());
+            }
+        }
+    }
+    let _ = router_post(inner, "/models/unload", &json!({"model": id}));
+    inner.unloaded_at.lock().unwrap_or_else(|p| p.into_inner()).insert(id.clone(), Instant::now());
+    inner.rewarm_after.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
+    let catalog = {
+        let mut now = inner.catalog.write().unwrap_or_else(|p| p.into_inner());
+        let mut next = (**now).clone();
+        match next.entries.iter_mut().find(|x| x.role == e.role) {
+            Some(slot) => *slot = e.clone(),
+            None => return true,
+        }
+        *now = Arc::new(next);
+        now.clone()
+    };
+    inner.meta.lock().unwrap_or_else(|p| p.into_inner()).clear();
+    if let Some(f) = &inner.cfg.on_catalog {
+        f(&catalog);
+    }
+    eprintln!("[earendel-engine] {} now uses {}", e.name, e.file.as_ref().map(|f| f.gguf.display().to_string()).unwrap_or_else(|| "Arc's own model".into()));
+    true
+}
+
+/// The level changes «Usa per» left waiting, each as soon as its level is free.
+fn apply_pending(inner: &Inner) {
+    let waiting: Vec<Entry> = inner.pending_roles.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    for e in waiting {
+        if swap_level(inner, &e) {
+            inner.pending_roles.lock().unwrap_or_else(|p| p.into_inner()).retain(|p| !(p.role == e.role && p.file == e.file));
+        }
+    }
 }
 
 /// «Questo Mac» (Impostazioni › Fornitori › Arc): the Mac's memory, what all models together may
@@ -1763,12 +1876,13 @@ fn use_for(inner: &Inner, body: &Value) -> Result<Value, String> {
 /// each role takes at its slots. Read only; no model is touched.
 fn machine(inner: &Inner) -> Value {
     let loaded: Vec<String> = router_models(inner).unwrap_or_default().into_iter().filter(|(_, st)| st == "loaded").map(|(id, _)| id).collect();
-    let rows: Vec<Value> = inner.cfg.catalog.entries.iter().filter(|e| loaded.contains(&e.router_id()))
+    let rows: Vec<Value> = catalog_now(inner).entries.iter().filter(|e| loaded.contains(&e.router_id()))
         .map(|e| json!({"name": e.name, "label": e.role.label(), "gb": if e.on_cpu { 0.0 } else { crate::catalog::entry_memory_gb(e, slots_of(inner, e)) }, "on_cpu": e.on_cpu}))
         .collect();
     let used: f64 = rows.iter().filter_map(|r| r["gb"].as_f64()).sum();
     let roles: Vec<Value> = [Role::Light, Role::Medium, Role::Heavy].iter().map(|r| {
-        let entry = inner.cfg.catalog.entries.iter().find(|e| e.role == *r);
+        let cat = catalog_now(inner);
+        let entry = cat.entries.iter().find(|e| e.role == *r);
         let slots = entry.map(|e| slots_of(inner, e)).unwrap_or(1);
         let gb = entry.map(|e| crate::catalog::entry_memory_gb(e, slots)).unwrap_or_else(|| crate::catalog::memory_gb(*r, slots));
         json!({"role": r.as_str(), "label": r.label(), "gb": gb, "slots": slots, "file": entry.and_then(|e| e.file.as_ref()).map(|f| f.gguf.clone())})
@@ -2009,14 +2123,14 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         ("POST", "/api/pull") => pull(inner, &body),
         ("POST", "/api/copy") => {
             let (s, d) = (body["source"].as_str().unwrap_or(""), body["destination"].as_str().unwrap_or(""));
-            match inner.cfg.store.copy(s, d, &inner.cfg.catalog) {
+            match inner.cfg.store.copy(s, d, &catalog_now(inner)) {
                 Ok(()) => Response::raw(200, "application/json", vec![]),
                 Err(e) => Response::error(404, &e),
             }
         }
         ("DELETE", "/api/delete") => {
             let name = body["model"].as_str().or_else(|| body["name"].as_str()).unwrap_or("");
-            match inner.cfg.store.delete(name, &inner.cfg.catalog) {
+            match inner.cfg.store.delete(name, &catalog_now(inner)) {
                 Ok(()) => Response::raw(200, "application/json", vec![]),
                 Err(e) => Response::error(if e.contains("not found") { 404 } else { 400 }, &e),
             }
@@ -2035,7 +2149,7 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             }
         }
         ("GET", "/earendel/models/catalog") => {
-            let own = |role: Role| inner.cfg.catalog.entries.iter().find(|e| e.role == role).and_then(|e| inner.cfg.store.resolve(e).ok()).map(|r| r.size);
+            let own = |role: Role| catalog_now(inner).entries.iter().find(|e| e.role == role).and_then(|e| inner.cfg.store.resolve(e).ok()).map(|r| r.size);
             let mut v = crate::offers::catalog(inner.cfg.memory_budget_gb, &own);
             // Each offer's download and, once its bytes are verified, its files for «Usa per».
             if let Some(rows) = v["offers"].as_array_mut() {
@@ -2050,7 +2164,7 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
                     if let Some(p) = inner.offer_downloads.progress(offer.file) {
                         row["download"] = json!({"state": p.state, "done": p.done, "total": p.total, "error": p.error});
                     }
-                    row["in_use"] = json!(inner.cfg.catalog.entries.iter().any(|e| e.file.as_ref().is_some_and(|f| done.as_ref().is_some_and(|(m, _)| *m == f.gguf))));
+                    row["in_use"] = json!(catalog_now(inner).entries.iter().any(|e| e.file.as_ref().is_some_and(|f| done.as_ref().is_some_and(|(m, _)| *m == f.gguf))));
                 }
             }
             Response::json(200, &v)
@@ -2098,9 +2212,10 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             }
         }
         ("GET", "/earendel/slots") => {
-            let models: serde_json::Map<String, Value> = inner.cfg.catalog.entries.iter().map(|e| (e.name.clone(), json!(slots_of(inner, e)))).collect();
+            let models: serde_json::Map<String, Value> = catalog_now(inner).entries.iter().map(|e| (e.name.clone(), json!(slots_of(inner, e)))).collect();
             // Fewer slots than the Mac's size allows because its memory is taken: helpers wait in turn.
-            let limited: Vec<&str> = inner.cfg.catalog.entries.iter().filter(|e| slots_of(inner, e) < e.slots.max(1)).map(|e| e.name.as_str()).collect();
+            let cat = catalog_now(inner);
+            let limited: Vec<&str> = cat.entries.iter().filter(|e| slots_of(inner, e) < e.slots.max(1)).map(|e| e.name.as_str()).collect();
             Response::json(200, &json!({"models": models, "memory_limited": limited}))
         }
         ("POST", "/earendel/job/open") => {

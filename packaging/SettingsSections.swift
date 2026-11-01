@@ -470,6 +470,18 @@ struct MachineInfo: Equatable {
 }
 
 /// One model of the engine's verified catalog (`GET /earendel/models/catalog`), with its badges.
+/// What «Usa per» (and «Torna al modello di Arc») says after the engine's answer: the level
+/// changes at once when it is free, after the running job or turn otherwise; an engine that does
+/// not say (`applied` missing) applies the saved choice at the next start.
+func levelChangeText(_ answer: [String: Any]?, level: String, model: String?) -> String {
+    let what = model.map { "Arc \(level) usa \($0)" } ?? "Arc \(level) torna al modello di Arc"
+    switch answer?["applied"] as? Bool {
+    case true?: return what + " da ora."
+    case false?: return what + ": si applica appena finisce il lavoro in corso."
+    case nil: return what + " dal prossimo avvio di Earendel."
+    }
+}
+
 struct ModelOffer: Equatable {
     var role: String
     var name: String

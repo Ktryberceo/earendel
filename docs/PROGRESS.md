@@ -762,3 +762,9 @@ cambiato, risultato misurato, prossimo passo.
 - Su `ai/final26-settings`: sezione Fornitori (Account con ProviderAccountsView di ai/chatgpt-signin, Chiavi API, Endpoint personalizzati, Arc).
 - Fornitori › Arc: «Questo Mac» (GET /earendel/machine), catalogo di 10 equivalenti verificati sull'API di Hugging Face (offers.rs), badge dal budget di memoria, Scarica con ripresa e SHA-256 (offer_downloads.rs), «Usa per» nel motore (role_files.rs: GGUF letto, memoria e contesto dal file, applicato al prossimo avvio), Trova altri modelli e file GGUF propri (model_search.rs, ModelSearch.swift).
 - Classificatore dei comandi fail-closed (sicuro solo per elenco). Test Rust e Swift verdi; runaway.rs fallisce per un difetto di ai/chatgpt-signin. Non provato dal vivo.
+
+## 2026-11-01 — final26: «Usa per» vale subito (Claude, sessione laterale)
+
+- Fuso ai/chatgpt-signin c10b7925 (con ai/031-integration abf30856) al posto di 6435e0ab: runaway.rs verde.
+- Il motore tiene un catalogo vivo: «Usa per» e «Torna al modello di Arc» cambiano il livello subito se nessun lavoro o turno è in corso su di esso (modello scaricato, slot salvati di quel modello cancellati, preset riscritto, ricarica con lo stesso controllo di memoria); altrimenti «si applica appena finisce il lavoro in corso» e il reaper lo applica alla fine. La scelta resta salvata per il prossimo avvio.
+- Test: motore (facade.rs, lavoro aperto → cambio in attesa → applicato alla chiusura), Swift (testi). Non provato dal vivo.

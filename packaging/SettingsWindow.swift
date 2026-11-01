@@ -876,7 +876,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         arc.request("POST", "/earendel/models/download/cancel", ["file": offer.file]) { [weak self] _, _ in self?.refreshModels() }
     }
 
-    /// «Usa per»: the engine checks the file and its fit, saves it; it applies at the next start.
+    /// «Usa per»: the engine checks the file and its fit, saves it and changes the level when it is free.
     @objc func useOfferPressed(_ sender: NSButton) {
         guard let offer = offer(sender), let path = offer.path else { return }
         var body: [String: Any] = ["role": offer.role, "gguf": path]
@@ -884,7 +884,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         arc.request("POST", "/earendel/models/use", body) { [weak self] code, value in
             guard let self else { return }
             if code == 200 {
-                self.sayOffer(offer.file, "Arc \(offer.roleTitle) userà \(offer.name) dal prossimo avvio di Earendel.")
+                self.sayOffer(offer.file, levelChangeText(value, level: offer.roleTitle, model: offer.name))
             } else {
                 self.sayOffer(offer.file, "Non scelto: \(value?["error"] as? String ?? "errore \(code)")", problem: true)
             }
@@ -893,9 +893,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     @objc func resetRolePressed(_ sender: NSButton) {
         guard let role = sender.identifier?.rawValue else { return }
-        arc.request("POST", "/earendel/models/use", ["role": role, "reset": true]) { [weak self] code, _ in
+        arc.request("POST", "/earendel/models/use", ["role": role, "reset": true]) { [weak self] code, value in
             guard let self else { return }
-            self.say(code == 200 ? "Dal prossimo avvio il livello torna al modello di Arc." : "Non salvato: riprova.", problem: code != 200)
+            self.say(code == 200 ? levelChangeText(value, level: role.prefix(1).uppercased() + role.dropFirst(), model: nil) : "Non salvato: riprova.", problem: code != 200)
             self.refreshModels()
         }
     }

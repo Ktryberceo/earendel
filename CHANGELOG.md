@@ -7,7 +7,7 @@
   Chiavi API (Collega), Endpoint personalizzati (an OpenAI-compatible server, free on this Mac) and
   Arc: «Questo Mac», a catalog of equivalents verified on Hugging Face (size, SHA-256, licence) with
   badges from this Mac's memory, Scarica with resume and SHA-256 check, «Usa per Light/Medium/Heavy»
-  (the engine measures the file and applies it at its next start), Trova altri modelli and your own GGUF.
+  (the engine measures the file and changes the level at once when no job or turn runs on it, otherwise as soon as it ends; saved for the next start too), Trova altri modelli and your own GGUF.
 ### Continua con ChatGPT
 - Impostazioni › Fornitori › Account (`ProviderAccountsView`, mounted by ai/final26-settings): «ChatGPT (Plus/Pro)» with Continua con
   ChatGPT / Scollega and its state; Anthropic explains that Claude needs an API key; xAI is marked not

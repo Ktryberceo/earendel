@@ -481,10 +481,13 @@ enum SettingsCheck {
         expect(sent.contains { $0.1 == "/earendel/models/download" && $0.2?["file"] as? String == "coder.gguf" }, "Scarica")
         button("glm.gguf")?.performClick(nil)
         expect(sent.contains { $0.1 == "/earendel/models/download/cancel" }, "Annulla")
+        answers["/earendel/models/use"] = (200, ["applied": true])
         button("q27.gguf")?.performClick(nil)
         let used = sent.last { $0.1 == "/earendel/models/use" }?.2
         expect(used?["role"] as? String == "medium" && used?["gguf"] as? String == "/m/q27.gguf" && used?["mmproj"] as? String == "/m/p.gguf", "Usa per: \(used ?? [:])")
-        expect(settings.row("offer-q27.gguf")?.detailLabel.stringValue.contains("dal prossimo avvio") == true, "says when it applies")
+        expect(settings.row("offer-q27.gguf")?.detailLabel.stringValue.contains("Arc Medium usa Qwen3.6 27B da ora.") == true, "a free level changes at once")
+        expect(levelChangeText(["applied": false], level: "Heavy", model: "m.gguf") == "Arc Heavy usa m.gguf: si applica appena finisce il lavoro in corso."
+               && levelChangeText(nil, level: "Light", model: nil) == "Arc Light torna al modello di Arc dal prossimo avvio di Earendel.", "during a job, and an engine that does not say")
         all(page2).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "light" }?.performClick(nil)
         expect(sent.contains { $0.1 == "/earendel/models/use" && $0.2?["reset"] as? Bool == true && $0.2?["role"] as? String == "light" }, "Torna al modello di Arc")
 

@@ -1698,3 +1698,11 @@ plan (the engine's port is open on loopback). `openai.com/policies/…` refuses 
 read it in a browser. Evidence: docs/chatgpt-sign-in.md, tests `chatgpt_*` in
 host/crates/engine/tests/cloud.rs.
 
+
+## 2026-11-01 — A level that changes its file must drop its saved chat slots
+
+When «Usa per» gives a level another GGUF while the engine runs, the level keeps its name and
+router id. The slot cache keys its files by router id (`<id>-<key>.bin`), so a chat's KV cache
+saved from the old model would be restored into the new one. The swap (facade.rs `swap_level`)
+therefore unloads the model without saving its slots and deletes that id's slot files, and clears
+the GGUF metadata cache. Evidence: `a_level_takes_a_gguf_only_from_earendels_settings_and_only_when_it_fits`.
