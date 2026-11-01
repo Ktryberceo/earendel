@@ -111,7 +111,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('"settings": settings]', (PACKAGING / 'AppearanceSettings.swift').read_text())
 
     def test_apps_open_the_existing_connector_flow(self):
-        self.assertIn('self.onboardingConnectors.show(over: view)', self.window)
+        # final26 (E-038): the tile's service, not the generic page.
+        self.assertIn('self.onboardingConnectors.show(over: view, focus: id)', self.window)
         self.assertIn('"/earendel/connectors"', self.window.split('view.loadConnectors')[1][:300])
         apps = (PACKAGING / 'OnboardingApps.swift').read_text()
         # Names only: no file is opened or read, nothing goes out.

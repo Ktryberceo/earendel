@@ -2618,9 +2618,9 @@ extension ChatWindow {
             self?.onboardingConnectors.hide()
             self?.onboarding?.reloadConnectors()
         }
-        view.openConnector = { [weak self, weak view] _ in
+        view.openConnector = { [weak self, weak view] id in
             guard let self, let view else { return }
-            self.onboardingConnectors.show(over: view)
+            self.onboardingConnectors.show(over: view, focus: id)
         }
         view.onClose = { [weak self] in
             guard let self, let view = self.onboarding else { return }

@@ -158,9 +158,13 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         case .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp, .scrollWheel:
             guard let content = window.contentView else { return false }
             let point = content.convert(event.locationInWindow, from: nil)
-            if let hit = content.hitTest(point), hit === self || hit.isDescendant(of: self) { return false }
-            if let hit = content.hitTest(point), hit === chat || hit.isDescendant(of: chat) { return true }
-            return chat.convert(chat.bounds, to: content).contains(point)
+            let onChat = chat.convert(chat.bounds, to: content).contains(point)
+            guard let hit = content.hitTest(point) else { return onChat }
+            if hit === self || hit.isDescendant(of: self) { return false }
+            if hit === chat || hit.isDescendant(of: chat) { return true }
+            // Only what lies under the chat (its containers) is held back: a page over the presentation
+            // (Connettori, opened from a tile) takes its clicks (final26: its back button took none).
+            return onChat && chat.isDescendant(of: hit)
         default:
             return false
         }

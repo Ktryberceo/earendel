@@ -208,14 +208,16 @@ private final class ConnectorsDocument: NSView {
 }
 
 private final class ConnectorCard: NSView {
+    /// The service the page was opened for (a tile of la presentazione): edged in the accent.
+    var marked = false { didSet { needsDisplay = true } }
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
         wantsLayer = true
         effectiveAppearance.performAsCurrentDrawingAppearance {
             layer?.cornerRadius = 10
-            layer?.borderWidth = 1
+            layer?.borderWidth = marked ? 2 : 1
             layer?.backgroundColor = CapabilitiesPalette.card.cgColor
-            layer?.borderColor = CapabilitiesPalette.cardEdge.cgColor
+            layer?.borderColor = (marked ? EarendelPalette.accent : CapabilitiesPalette.cardEdge).cgColor
         }
     }
 }
@@ -258,6 +260,12 @@ final class ConnectorRowView: NSView {
     private(set) var toolBoxes: [NSButton] = []
     private(set) var choosing = false
     var onAction: ((ConnectorRow, ConnectorAction) -> Void)?
+    private let card = ConnectorCard()
+    /// Whether the page was opened for this service.
+    var marked: Bool {
+        get { card.marked }
+        set { card.marked = newValue }
+    }
 
     init(row: ConnectorRow) {
         self.row = row
@@ -307,7 +315,6 @@ final class ConnectorRowView: NSView {
         side.orientation = .vertical
         side.alignment = .trailing
         side.spacing = 6
-        let card = ConnectorCard()
         [text, side].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; card.addSubview($0) }
         card.translatesAutoresizingMaskIntoConstraints = false
         addSubview(card)
@@ -526,6 +533,8 @@ final class ConnectorsView: NSView {
     private(set) var rows: [ConnectorRowView] = []
     private(set) var pendingViews: [ConnectorPendingView] = []
     private(set) var shown: ConnectorsListing?
+    /// The service to open on (a tile of la presentazione): its card is marked and scrolled to.
+    var focusID: String?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -630,6 +639,7 @@ final class ConnectorsView: NSView {
         listing.services.forEach(addRow)
         add(header("App sul Mac", first: false))
         listing.desktop.forEach(addRow)
+        revealFocus()
         let notes = listing.waiting.map(\.text)
         let empty = listing.desktop.isEmpty && notes.isEmpty
         for text in empty ? ["Nessuna app da collegare su questo Mac. Arc sa collegarsi a Blender; Unity e Unreal Engine arriveranno."] : notes {
@@ -637,6 +647,18 @@ final class ConnectorsView: NSView {
             label.font = .systemFont(ofSize: 12)
             label.textColor = CapabilitiesPalette.quiet
             add(label)
+        }
+    }
+
+    /// Marks the service asked for and brings it into view, its first button holding the keyboard.
+    private func revealFocus() {
+        rows.forEach { $0.marked = $0.row.id == focusID }
+        guard let row = rows.first(where: \.marked) else { return }
+        DispatchQueue.main.async { [weak row] in
+            guard let row else { return }
+            row.superview?.layoutSubtreeIfNeeded()
+            row.scrollToVisible(row.bounds)
+            if let first = [row.connect, row.install, row.disconnect].first(where: { !$0.isHidden }) { row.window?.makeFirstResponder(first) }
         }
     }
 
@@ -736,7 +758,8 @@ final class ConnectorsPresenter {
 
     /// Puts the page over `chat` (same edges) and loads it; while it is up, it refreshes every few
     /// seconds, so a write Arc asks for in the chat appears without reopening the page.
-    func show(over chat: NSView) {
+    func show(over chat: NSView, focus: String? = nil) {
+        view.focusID = focus
         if view.superview == nil, let parent = chat.superview {
             parent.addSubview(view, positioned: .above, relativeTo: chat)
             NSLayoutConstraint.activate([

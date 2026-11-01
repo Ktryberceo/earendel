@@ -91,6 +91,14 @@ enum ConnectorsCheck {
         let ambiguous = descendants(page).filter { $0.hasAmbiguousLayout && !NSStringFromClass(type(of: $0)).hasPrefix("_") }
         expect(ambiguous.isEmpty, "ambiguous layout: \(ambiguous.map { type(of: $0) })")
         expect(page.rows.count == 7 && page.pendingViews.count == 1, "one row per service and app, one per waiting write")
+        expect(!page.rows.contains(where: \.marked), "opened from the menu, no service is marked")
+        // final26 (E-038): a tile of la presentazione opened the generic page; it opens on its service.
+        page.focusID = "linear"
+        page.show(listing)
+        expect(page.rows.filter(\.marked).map(\.row.id) == ["linear"], "opened for Linear, its card is the marked one: \(page.rows.filter(\.marked).map(\.row.id))")
+        page.focusID = nil
+        page.show(listing)
+        root.layoutSubtreeIfNeeded()
         let texts = descendants(page).compactMap { ($0 as? NSTextField)?.stringValue }
         expect(texts.contains("IN ATTESA DELLA TUA CONFERMA") && texts.contains("SERVIZI") && texts.contains("APP SUL MAC"), "sections: \(texts)")
         expect(texts.contains("Unreal Engine 5.6.1 è installato. Il connettore per Unreal Engine arriverà."), "an app without a connector yet is named: \(texts)")

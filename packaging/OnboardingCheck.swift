@@ -364,6 +364,12 @@ enum OnboardingCheck {
         view.isHidden = true
         expect(view.swallows(click, chat: chat), "even a click that would land on the chat is swallowed")
         view.isHidden = false
+        // final26 (E-038): the Connettori page opened from a tile lies over the presentation, on the
+        // chat's area; its «Torna alla conversazione» took no click.
+        let page = FakeChat(frame: chat.frame)
+        root.addSubview(page, positioned: .above, relativeTo: view)
+        expect(!view.swallows(click, chat: chat), "a click on a page over the presentation reaches it")
+        page.removeFromSuperview()
         view.uncover(chat)
         expect(!chat.isHidden && view.superview == nil, "closing gives the chat back")
     }
