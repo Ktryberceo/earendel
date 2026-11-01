@@ -295,11 +295,17 @@ pub fn proposed_note(text: &str) -> String {
     )
 }
 
-/// `body` with [`proposed_note`] as a system message before the last user message.
+/// `body` with [`proposed_note`] at the end of its first system message (one at the top when there
+/// is none): the chat templates refuse a system message anywhere but first.
 pub fn add_proposed_note(body: &mut Value, text: &str) {
     let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else { return };
-    let at = messages.iter().rposition(|m| m["role"] == "user").unwrap_or(messages.len());
-    messages.insert(at, json!({"role": "system", "content": proposed_note(text)}));
+    match messages.first_mut().filter(|m| m["role"] == "system" && m["content"].is_string()) {
+        Some(system) => {
+            let joined = format!("{}\n{}", system["content"].as_str().unwrap_or(""), proposed_note(text));
+            system["content"] = json!(joined);
+        }
+        None => messages.insert(0, json!({"role": "system", "content": proposed_note(text)})),
+    }
 }
 
 /// [`job_line`] of the saved profile for a job's model ("" when there is none or it may not go there).
@@ -523,11 +529,12 @@ mod tests {
         let mut body = json!({"messages": [{"role": "system", "content": "Arc."}, {"role": "user", "content": "Ricorda che uso il punto e virgola"}]});
         add_proposed_note(&mut body, "uso il punto e virgola");
         let m = body["messages"].as_array().unwrap();
-        assert_eq!(m.len(), 3);
-        assert_eq!(m[1]["role"], "system");
-        let note = m[1]["content"].as_str().unwrap();
-        assert!(note.contains("«uso il punto e virgola»") && note.contains("not remembered yet") && note.contains("Memoria page"), "{note}");
-        assert_eq!(m[2]["role"], "user", "the person's message stays last");
+        assert_eq!(m.len(), 2, "no system message in the middle: the chat templates refuse it");
+        let note = m[0]["content"].as_str().unwrap();
+        assert!(note.starts_with("Arc.\n") && note.contains("«uso il punto e virgola»") && note.contains("not remembered yet") && note.contains("Memoria page"), "{note}");
+        let mut bare = json!({"messages": [{"role": "user", "content": "Ricorda che x"}]});
+        add_proposed_note(&mut bare, "x");
+        assert_eq!(bare["messages"][0]["role"], "system");
     }
 
 }

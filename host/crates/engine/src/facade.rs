@@ -844,8 +844,35 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
     }
 }
 
+/// Tool rounds the model may make in one turn before it must answer (Open WebUI stops at six with
+/// an error and no answer: live test final15, six web searches in a row).
+pub const MAX_TOOL_ROUNDS: usize = 4;
+
+/// A turn that already made [`MAX_TOOL_ROUNDS`] rounds of tool calls since the person's last
+/// message goes to the model without tools, with a note to answer from what it found.
+fn answer_now(body: &mut Value) -> bool {
+    let Some(messages) = body["messages"].as_array() else { return false };
+    let start = messages.iter().rposition(|m| m["role"] == "user").map_or(0, |i| i + 1);
+    let rounds = messages[start..].iter().filter(|m| m["role"] == "assistant" && m["tool_calls"].as_array().is_some_and(|c| !c.is_empty())).count();
+    if rounds < MAX_TOOL_ROUNDS || body.get("tools").is_none_or(|t| t.as_array().is_none_or(Vec::is_empty)) {
+        return false;
+    }
+    if let Some(o) = body.as_object_mut() {
+        o.remove("tools");
+    }
+    if let Some(messages) = body["messages"].as_array_mut() {
+        // A user message: the chat templates refuse a system message anywhere but first.
+        messages.push(json!({"role": "user", "content": "No more tool calls in this turn: answer now from the results above, name the sources you used and say what remains uncertain."}));
+    }
+    true
+}
+
 /// The local engine's answer; `extra` is Earendel's own line put before it.
 fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::net::TcpStream>>, extra: Option<String>) -> Response {
+    let mut body = body;
+    if mode == Mode::Chat && answer_now(&mut body) {
+        eprintln!("[earendel-engine] {} tool rounds in this turn: answering without tools", MAX_TOOL_ROUNDS);
+    }
     let name = body["model"].as_str().unwrap_or("").to_string();
     let mut note: Option<String> = None;
     let r = match model(inner, &name) {

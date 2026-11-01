@@ -850,3 +850,28 @@ fn the_documents_model_is_unloaded_soon_after_its_last_use() {
     let unloads = w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3-embedding-4b").count();
     assert_eq!(unloads, 1);
 }
+
+/// Live test final15: six web searches in a row and Open WebUI's "Tool-call limit reached" instead
+/// of an answer. After four rounds of tool calls in one turn the model is asked without tools.
+#[test]
+fn after_four_tool_rounds_in_a_turn_the_model_answers_without_tools() {
+    let w = world(vec!["qwen3.5-9b"]);
+    let tools = json!([{"type": "function", "function": {"name": "search_web", "parameters": {"type": "object", "properties": {}}}}]);
+    let turn = |rounds: usize| {
+        let mut m = vec![json!({"role": "user", "content": "una domanda di prima"}), json!({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "search_web", "arguments": {}}}]}),
+                         json!({"role": "tool", "content": "vecchio"}), json!({"role": "assistant", "content": "risposta"}), json!({"role": "user", "content": "chi ha vinto?"})];
+        for _ in 0..rounds {
+            m.push(json!({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "search_web", "arguments": {"query": "x"}}}]}));
+            m.push(json!({"role": "tool", "content": "risultati"}));
+        }
+        json!({"model": "qwen3.5:9b", "stream": false, "messages": m, "tools": tools})
+    };
+    let sent = |w: &World| w.seen.lock().unwrap().iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b.clone()).unwrap();
+    request(w.port, "POST", "/api/chat", Some(turn(3)));
+    assert!(sent(&w).get("tools").is_some(), "three rounds: tools still offered (earlier turns do not count)");
+    request(w.port, "POST", "/api/chat", Some(turn(4)));
+    let b = sent(&w);
+    assert!(b.get("tools").is_none(), "{b}");
+    let last = b["messages"].as_array().unwrap().last().unwrap().clone();
+    assert!(last["content"].as_str().unwrap().contains("answer now from the results above"), "{last}");
+}
