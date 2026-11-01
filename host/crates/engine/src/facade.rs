@@ -884,12 +884,23 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
 /// an error and no answer: live test final15, six web searches in a row).
 pub const MAX_TOOL_ROUNDS: usize = 4;
 
-/// A turn that already made [`MAX_TOOL_ROUNDS`] rounds of tool calls since the person's last
-/// message goes to the model without tools, with a note to answer from what it found.
+/// The chat's web tools (Open WebUI's): the rounds [`answer_now`] counts.
+const CHAT_WEB_TOOLS: [&str; 2] = ["search_web", "fetch_url"];
+
+/// A chat turn that already made [`MAX_TOOL_ROUNDS`] rounds of web searches since the person's last
+/// message goes to the model without tools, with a note to answer from what it found. Only rounds
+/// whose calls are all the chat's web tools count: a developer job is one long turn of other tools
+/// (live test final20: seventeen job requests went out without tools).
 fn answer_now(body: &mut Value) -> bool {
     let Some(messages) = body["messages"].as_array() else { return false };
     let start = messages.iter().rposition(|m| m["role"] == "user").map_or(0, |i| i + 1);
-    let rounds = messages[start..].iter().filter(|m| m["role"] == "assistant" && m["tool_calls"].as_array().is_some_and(|c| !c.is_empty())).count();
+    let web_round = |m: &Value| {
+        m["role"] == "assistant"
+            && m["tool_calls"].as_array().is_some_and(|calls| {
+                !calls.is_empty() && calls.iter().all(|c| c["function"]["name"].as_str().is_some_and(|n| CHAT_WEB_TOOLS.contains(&n)))
+            })
+    };
+    let rounds = messages[start..].iter().filter(|m| web_round(m)).count();
     if rounds < MAX_TOOL_ROUNDS || body.get("tools").is_none_or(|t| t.as_array().is_none_or(Vec::is_empty)) {
         return false;
     }

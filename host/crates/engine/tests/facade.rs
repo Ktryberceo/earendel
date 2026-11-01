@@ -881,6 +881,22 @@ fn after_four_tool_rounds_in_a_turn_the_model_answers_without_tools() {
     assert!(last["content"].as_str().unwrap().contains("answer now from the results above"), "{last}");
 }
 
+/// Live test final20: a developer job is one long turn of tool calls; the cap took its tools away
+/// after four rounds, seventeen times. Only the chat's web searches count.
+#[test]
+fn a_developer_job_s_tool_rounds_never_take_its_tools_away() {
+    let w = world(vec!["qwen3.5-9b"]);
+    let tools = json!([{"type": "function", "function": {"name": "write_file", "parameters": {"type": "object", "properties": {}}}}]);
+    let mut m = vec![json!({"role": "user", "content": "scrivi il programma"})];
+    for _ in 0..12 {
+        m.push(json!({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "write_file", "arguments": {"path": "a.py"}}}]}));
+        m.push(json!({"role": "tool", "content": "ok"}));
+    }
+    request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": m, "tools": tools})));
+    let sent = w.seen.lock().unwrap().iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b.clone()).unwrap();
+    assert!(sent.get("tools").is_some(), "the job keeps its tools after twelve rounds");
+}
+
 /// The documents model on the GPU (as before 2026-11-01), for tests about making room.
 fn on_gpu(c: &mut FacadeConfig) {
     for e in &mut c.catalog.entries {
