@@ -1,0 +1,271 @@
+//! Impostazioni › Sicurezza › Approvazione dei comandi: the requests Arc's commands wait on.
+//!
+//! The mode is `approval_mode` in arc-settings.json: "never" (the default, as before: the sandbox
+//! alone), "risky" (only what earendel_sandbox::command_risk calls risky) or "always" (every command
+//! that can run). A command in `allow_commands` (the person's «Consenti sempre») runs without
+//! asking. A request waits at most the chosen approval wait (2 to 30 minutes, the connectors'
+//! own); unanswered, it is a no. The app lists the requests (`GET /earendel/commands`) and answers
+//! them (`POST /earendel/commands/<id>` with `{"allow", "always"}`), the signed-in person only.
+
+use crate::arc_settings::ArcSettings;
+use earendel_job::command_approval::{Ask, CommandApprovals};
+use earendel_sandbox::command_risk::{classify_argv, Risk};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+pub const ROUTE: &str = "/earendel/commands";
+/// Requests kept at once: more are refused (a loop of commands must not flood the person).
+const MAX_PENDING: usize = 20;
+/// The longest command kept in «Consenti sempre», and how many.
+const MAX_ALLOWED_CHARS: usize = 300;
+const MAX_ALLOWED: usize = 100;
+
+struct Pending {
+    id: String,
+    command: String,
+    reason: String,
+    origin: String,
+    chat: String,
+    at: Instant,
+    answer: Option<bool>,
+}
+
+pub struct Approvals {
+    /// arc-settings.json; None reads nothing (every command runs, as before).
+    file: Option<PathBuf>,
+    pending: Mutex<Vec<Pending>>,
+}
+
+/// The command as the person reads it and as «Consenti sempre» keeps it: the shell's script, or
+/// the argv joined by spaces, its spaces made single.
+pub fn shown(argv: &[String]) -> String {
+    let text = if argv.len() >= 2 && argv[0].ends_with("zsh") && argv.iter().any(|a| a == "-c") { argv.last().cloned().unwrap_or_default() } else { argv.join(" ") };
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether `command` (with `risk`) must wait for the person in `mode`.
+pub fn must_ask(mode: &str, risk: &Risk, command: &str, allowed: &[String]) -> Option<String> {
+    if allowed.iter().any(|a| a == command) {
+        return None;
+    }
+    match (mode, risk) {
+        (_, Risk::Blocked(_)) => None,
+        ("always", Risk::Risky(why)) | ("risky", Risk::Risky(why)) => Some(why.clone()),
+        ("always", Risk::Safe) => Some("approvi ogni comando".into()),
+        _ => None,
+    }
+}
+
+impl Approvals {
+    pub fn new(file: Option<PathBuf>) -> Approvals {
+        Approvals { file, pending: Mutex::new(Vec::new()) }
+    }
+
+    fn settings(&self) -> ArcSettings {
+        self.file.as_deref().map(ArcSettings::read_at).unwrap_or_default()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<Pending>> {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Unanswered requests older than the wait become a no.
+    fn expire(&self, list: &mut [Pending]) {
+        let wait = Duration::from_secs(self.settings().approval_minutes * 60);
+        for p in list.iter_mut().filter(|p| p.answer.is_none() && p.at.elapsed() >= wait) {
+            p.answer = Some(false);
+        }
+    }
+
+    /// The requests waiting, for the app.
+    pub fn listing(&self) -> Value {
+        let mut list = self.lock();
+        self.expire(&mut list);
+        let wait = self.settings().approval_minutes * 60;
+        let rows: Vec<Value> = list
+            .iter()
+            .filter(|p| p.answer.is_none())
+            .map(|p| {
+                json!({"id": p.id, "command": p.command, "reason": p.reason, "origin": p.origin, "chat": p.chat,
+                       "seconds_left": wait.saturating_sub(p.at.elapsed().as_secs()), "can_always": can_always(&p.command)})
+            })
+            .collect();
+        json!({"pending": rows})
+    }
+
+    /// The person's answer; «Consenti sempre» also keeps the command in arc-settings.json.
+    pub fn answer_request(&self, id: &str, allow: bool, always: bool) -> Result<Value, (i64, &'static str)> {
+        let mut list = self.lock();
+        self.expire(&mut list);
+        let Some(p) = list.iter_mut().find(|p| p.id == id && p.answer.is_none()) else { return Err((404, "not_found")) };
+        p.answer = Some(allow);
+        let command = p.command.clone();
+        drop(list);
+        if allow && always && can_always(&command) {
+            if let Some(file) = &self.file {
+                remember(file, &command).map_err(|_| (500, "write_failed"))?;
+            }
+        }
+        Ok(json!({"id": id, "allowed": allow, "always": allow && always && can_always(&command)}))
+    }
+
+    /// `GET /earendel/commands` and `POST /earendel/commands/<id>`.
+    pub fn answer(&self, method: &str, route: &str, body: &[u8]) -> (i64, Value) {
+        match (method, route.strip_prefix(ROUTE).unwrap_or(route)) {
+            ("GET", "") => (200, self.listing()),
+            ("POST", rest) if rest.len() > 1 && rest.starts_with('/') => {
+                let v = serde_json::from_slice::<Value>(body).unwrap_or(Value::Null);
+                let Some(allow) = v.get("allow").and_then(Value::as_bool) else { return (400, json!({"reason": "allow_required"})) };
+                let always = v.get("always").and_then(Value::as_bool).unwrap_or(false);
+                match self.answer_request(&rest[1..], allow, always) {
+                    Ok(row) => (200, row),
+                    Err((code, reason)) => (code, json!({"reason": reason})),
+                }
+            }
+            _ => (404, json!({})),
+        }
+    }
+}
+
+/// «Consenti sempre» is for a command that does not write through redirections, and not too long.
+fn can_always(command: &str) -> bool {
+    !command.contains('>') && command.chars().count() <= MAX_ALLOWED_CHARS
+}
+
+/// Adds `command` to `allow_commands`, keeping the file's other keys (owner only).
+fn remember(file: &std::path::Path, command: &str) -> std::io::Result<()> {
+    let mut value = std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    let list = value["allow_commands"].as_array().cloned().unwrap_or_default();
+    if !list.iter().any(|c| c.as_str() == Some(command)) && list.len() < MAX_ALLOWED {
+        let mut list = list;
+        list.push(json!(command));
+        value["allow_commands"] = Value::Array(list);
+    }
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let temporary = file.with_extension("json.tmp");
+    std::fs::write(&temporary, serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".into()))?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::rename(&temporary, file)
+}
+
+impl CommandApprovals for Approvals {
+    fn ask(&self, argv: &[String], origin: &str, chat: &str) -> Ask {
+        let settings = self.settings();
+        let command = shown(argv);
+        let Some(reason) = must_ask(&settings.approval_mode, &classify_argv(argv), &command, &settings.allow_commands) else { return Ask::Run };
+        let mut list = self.lock();
+        self.expire(&mut list);
+        // Answered requests stay a minute for the asker to read, then go.
+        list.retain(|p| p.answer.is_none() || p.at.elapsed() < Duration::from_secs(settings.approval_minutes * 60 + 60));
+        let id = format!("cmd-{}", &crate::resident_model::io::uuid4_hex()[..12]);
+        if list.iter().filter(|p| p.answer.is_none()).count() >= MAX_PENDING {
+            list.push(Pending { id: id.clone(), command, reason, origin: origin.into(), chat: chat.into(), at: Instant::now(), answer: Some(false) });
+        } else {
+            list.push(Pending { id: id.clone(), command, reason, origin: origin.into(), chat: chat.into(), at: Instant::now(), answer: None });
+        }
+        Ask::Pending(id)
+    }
+
+    fn answer(&self, id: &str) -> Option<bool> {
+        let mut list = self.lock();
+        self.expire(&mut list);
+        list.iter().find(|p| p.id == id).map(|p| p.answer).unwrap_or(Some(false))
+    }
+
+    fn withdraw(&self, id: &str) {
+        let mut list = self.lock();
+        if let Some(p) = list.iter_mut().find(|p| p.id == id && p.answer.is_none()) {
+            p.answer = Some(false);
+        }
+    }
+}
+
+/// The host's one store, read by the jobs and the chat (installed at start) and the app's routes.
+pub fn shared() -> &'static Approvals {
+    static SHARED: OnceLock<Approvals> = OnceLock::new();
+    SHARED.get_or_init(|| Approvals::new(crate::arc_settings::path()))
+}
+
+/// At the host's start: jobs and the chat ask through [`shared`].
+pub fn install() {
+    earendel_job::command_approval::install(shared());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn argv(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn store(settings: &str) -> (Approvals, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("command-approval-{}-{}", std::process::id(), &crate::resident_model::io::uuid4_hex()[..6]));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("arc-settings.json");
+        std::fs::write(&file, settings).unwrap();
+        (Approvals::new(Some(file.clone())), file)
+    }
+
+    #[test]
+    fn the_default_asks_nothing_as_before() {
+        let (gate, _) = store("{}");
+        assert_eq!(gate.ask(&argv(&["/bin/zsh", "--emulate", "sh", "--no-rcs", "-c", "rm -rf src"]), "lavoro", ""), Ask::Run);
+        assert_eq!(Approvals::new(None).ask(&argv(&["rm", "x"]), "chat", ""), Ask::Run, "no file");
+    }
+
+    #[test]
+    fn only_risky_asks_for_risky_commands_and_always_for_every_one_that_can_run() {
+        let shell = |s: &str| argv(&["/bin/zsh", "--emulate", "sh", "--no-rcs", "-c", s]);
+        let (risky, _) = store(r#"{"approval_mode": "risky"}"#);
+        assert!(matches!(risky.ask(&shell("rm -rf src"), "lavoro", ""), Ask::Pending(_)));
+        assert_eq!(risky.ask(&shell("ls -la"), "lavoro", ""), Ask::Run);
+        assert_eq!(risky.ask(&shell("git push"), "lavoro", ""), Ask::Run, "blocked by the sandbox: no card");
+        let (always, _) = store(r#"{"approval_mode": "always"}"#);
+        assert!(matches!(always.ask(&shell("ls -la"), "lavoro", ""), Ask::Pending(_)));
+        assert_eq!(always.ask(&shell("curl x"), "lavoro", ""), Ask::Run);
+        let listing = always.listing();
+        assert_eq!(listing["pending"][0]["command"], "ls -la");
+        assert_eq!(listing["pending"][0]["reason"], "approvi ogni comando");
+    }
+
+    #[test]
+    fn allow_deny_and_allow_always() {
+        let shell = |s: &str| argv(&["/bin/zsh", "--emulate", "sh", "--no-rcs", "-c", s]);
+        let (gate, file) = store(r#"{"approval_mode": "risky", "personality": "concisa"}"#);
+        let Ask::Pending(id) = gate.ask(&shell("rm  -rf   build"), "lavoro", "") else { panic!("asks") };
+        assert_eq!(CommandApprovals::answer(&gate, &id), None, "waiting");
+        assert_eq!(gate.answer("POST", &format!("{ROUTE}/{id}"), br#"{"allow": false}"#).0, 200);
+        assert_eq!(CommandApprovals::answer(&gate, &id), Some(false), "Nega");
+        assert_eq!(gate.answer("POST", &format!("{ROUTE}/{id}"), br#"{"allow": true}"#).0, 404, "answered once");
+        let Ask::Pending(id) = gate.ask(&shell("rm -rf build"), "lavoro", "") else { panic!("asks again") };
+        assert_eq!(gate.answer("POST", &format!("{ROUTE}/{id}"), br#"{"allow": true, "always": true}"#).1["always"], true);
+        assert_eq!(CommandApprovals::answer(&gate, &id), Some(true));
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(saved["allow_commands"], json!(["rm -rf build"]));
+        assert_eq!(saved["personality"], "concisa", "other keys kept");
+        assert_eq!(gate.ask(&shell("rm -rf build"), "lavoro", ""), Ask::Run, "always allowed now");
+        assert!(matches!(gate.ask(&shell("rm -rf src"), "lavoro", ""), Ask::Pending(_)), "only that command");
+        // A command that writes through a redirection is never kept for always.
+        let Ask::Pending(id) = gate.ask(&shell("echo x > main.rs"), "lavoro", "") else { panic!("asks") };
+        assert_eq!(gate.answer("POST", &format!("{ROUTE}/{id}"), br#"{"allow": true, "always": true}"#).1["always"], false);
+        assert_eq!(gate.answer("POST", &format!("{ROUTE}/x"), b"{}").0, 400);
+    }
+
+    #[test]
+    fn an_unanswered_request_expires_as_a_no() {
+        let (gate, _) = store(r#"{"approval_mode": "risky", "approval_minutes": 2}"#);
+        let Ask::Pending(id) = gate.ask(&argv(&["rm", "x"]), "chat", "c1") else { panic!("asks") };
+        gate.lock().iter_mut().for_each(|p| p.at -= Duration::from_secs(121));
+        assert_eq!(CommandApprovals::answer(&gate, &id), Some(false));
+        assert_eq!(gate.listing()["pending"], json!([]));
+        assert_eq!(CommandApprovals::answer(&gate, "unknown"), Some(false));
+    }
+}

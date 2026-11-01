@@ -300,6 +300,14 @@ impl<W: CommandWorkspace> ChatSandbox<W> {
         let Ok(argv) = pycompat::shlex::split(command, false) else {
             return Ok((json!({"ok": false, "reason": "invalid_command", "exit_code": null, "stdout": "", "stderr": ""}), Vec::new()));
         };
+        // Impostazioni › Sicurezza › Approvazione dei comandi: a no runs nothing.
+        if let Some(gate) = earendel_job::command_approval::installed() {
+            let wait = crate::arc_settings::ArcSettings::current().approval_minutes as f64 * 60.0;
+            if !earendel_job::command_approval::approved_blocking(gate, &argv, "chat", "", wait, &|| false) {
+                let detail = earendel_job::command_approval::DENIED_DETAIL;
+                return Ok((json!({"ok": false, "reason": earendel_job::command_approval::DENIED, "detail": detail, "exit_code": null, "stdout": "", "stderr": ""}), Vec::new()));
+            }
+        }
         let result = self.workspace.run_command(&argv, cancel, timeout, "build", limits.max_file)?;
         let outputs = if earendel_core::py::truthy(earendel_core::py::get(&result, "ok")) { self.read_outputs(limits)? } else { Vec::new() };
         Ok((result, outputs))

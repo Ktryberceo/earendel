@@ -576,6 +576,28 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
     if route == crate::connectors::ROUTE || route.starts_with("/earendel/connectors/") || route == crate::connectors::MCP_PATH {
         return connectors(host, &method, &route, &path, &headers, reader, rest, writer).await;
     }
+    if route == crate::command_approval::ROUTE || route.starts_with("/earendel/commands/") {
+        // Impostazioni › Sicurezza: the app lists and answers Arc's commands waiting for a yes,
+        // with Capacità's refusal (no web page) and the signed-in person only.
+        let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
+        let caller = crate::web_search::Caller {
+            host: header(&headers, "host").to_string(),
+            origin: header(&headers, "origin").to_string(),
+            fetch_site: header(&headers, "sec-fetch-site").to_string(),
+            authorization: header(&headers, "authorization").to_string(),
+        };
+        if let Some(reason) = crate::capabilities::refusal(&caller) {
+            writer.write(&reply_json(403, &text(&json!({"reason": reason})))).await?;
+            return Ok(());
+        }
+        if !authenticated(host, &headers).await? {
+            writer.write(&reply_json(403, "{}")).await?;
+            return Ok(());
+        }
+        let (code, value) = crate::command_approval::shared().answer(&method, &route, &body);
+        writer.write(&reply_json(code, &text(&value))).await?;
+        return Ok(());
+    }
     if route == "/earendel/capabilities" || route.starts_with("/earendel/capabilities/") {
         // The native app's Capacità page (capabilities.rs): the signed-in person only.
         let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };

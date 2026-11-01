@@ -37,6 +37,10 @@ pub struct ArcSettings {
     pub redact_secrets: bool,
     /// How long a connector write waits for a yes (connectors.rs `PENDING_TTL`), 2 to 30 minutes.
     pub approval_minutes: u64,
+    /// "never" (default, as before), "risky" or "always" (command_approval.rs).
+    pub approval_mode: String,
+    /// Commands the person allowed for good («Consenti sempre»), as command_approval::shown writes them.
+    pub allow_commands: Vec<String>,
     pub max_turns: i64,
     pub generation_retries: usize,
     pub read_limit_bytes: usize,
@@ -64,6 +68,10 @@ impl ArcSettings {
             time_zone: zone.to_string(),
             redact_secrets: v.get("redact_secrets").and_then(Value::as_bool).unwrap_or(false),
             approval_minutes: v.get("approval_minutes").and_then(Value::as_u64).map(|n| n.clamp(2, 30)).unwrap_or(30),
+            approval_mode: v.get("approval_mode").and_then(Value::as_str).filter(|m| ["never", "risky", "always"].contains(m)).unwrap_or("never").to_string(),
+            allow_commands: v.get("allow_commands").and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).filter(|c| !c.is_empty() && c.chars().count() <= 300).take(100).map(str::to_string).collect())
+                .unwrap_or_default(),
             max_turns: number("max_turns"),
             generation_retries: number("generation_retries") as usize,
             read_limit_bytes: number("read_limit_kb") as usize * 1024,
