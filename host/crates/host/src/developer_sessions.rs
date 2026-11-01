@@ -181,6 +181,14 @@ pub fn dict_get<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
 }
 
 /// `set(d) == {keys}` for a dict in either form.
+/// Every key of `keys` and only keys of `keys` or `optional`.
+pub fn keys_within(v: &Value, keys: &[&str], optional: &[&str]) -> bool {
+    match pyobj::kind(v) {
+        None => v.as_object().is_some_and(|m| keys.iter().all(|k| m.contains_key(*k)) && m.keys().all(|k| keys.contains(&k.as_str()) || optional.contains(&k.as_str()))),
+        _ => false,
+    }
+}
+
 pub fn keys_are(v: &Value, keys: &[&str]) -> bool {
     match pyobj::kind(v) {
         None => v.as_object().is_some_and(|m| m.len() == keys.len() && keys.iter().all(|k| m.contains_key(*k))),
@@ -717,6 +725,56 @@ impl ProjectSessions {
             Ok(mut restored) => {
                 restored["project_id"] = project_id.clone();
                 Ok(restored)
+            }
+            Err(refusal) => Err(SessError::new("RestoreRefused", json!({"reason": refusal.reason(), "paths": refusal.paths()}).to_string())),
+        }
+    }
+
+    /// [`restore_last_job`] with its options: `skip_changed` (true: files changed outside Arc stay
+    /// and are listed), `last_job_id` (undo `job_id` and every newer job, newest first, when the
+    /// newest is still `last_job_id`).
+    pub fn restore_job(&self, resources: &dyn Resources, user: &Value, _window: &Value, project_id: &Value, body: &Value) -> Res<Value> {
+        let id_of = |v: &Value| plain_str(v).filter(|id| !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')).map(str::to_string);
+        let job_id = id_of(&body["job_id"]).ok_or_else(|| SessError::session("invalid_project_request"))?;
+        let skip = match &body["skip_changed"] {
+            Value::Null => false,
+            Value::Bool(b) => *b,
+            _ => return Err(SessError::session("invalid_project_request")),
+        };
+        let last = match &body["last_job_id"] {
+            Value::Null => None,
+            v => Some(id_of(v).ok_or_else(|| SessError::session("invalid_project_request"))?),
+        };
+        let mut state = self.lock();
+        let root = self.project_root(user, project_id)?;
+        self.stop_project_locked(&mut state, resources, &root.to_string_lossy())?;
+        let mut workspace = self.workspace(&root)?;
+        let outcome = match last {
+            Some(last) => earendel_job::journal::restore_through(&root, &job_id, &last, &mut workspace, skip),
+            None => earendel_job::journal::restore_files(&root, &job_id, &mut workspace, skip),
+        };
+        match outcome {
+            Ok(mut restored) => {
+                restored["project_id"] = project_id.clone();
+                Ok(restored)
+            }
+            Err(refusal) => Err(SessError::new("RestoreRefused", json!({"reason": refusal.reason(), "paths": refusal.paths()}).to_string())),
+        }
+    }
+
+    /// Redo the project's last undo (`earendel_job::journal::redo`); refusals touch nothing.
+    pub fn redo_job(&self, resources: &dyn Resources, user: &Value, _window: &Value, project_id: &Value, job_id: &Value) -> Res<Value> {
+        let Some(job_id) = plain_str(job_id).filter(|id| !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')) else {
+            return Err(SessError::session("invalid_project_request"));
+        };
+        let mut state = self.lock();
+        let root = self.project_root(user, project_id)?;
+        self.stop_project_locked(&mut state, resources, &root.to_string_lossy())?;
+        let mut workspace = self.workspace(&root)?;
+        match earendel_job::journal::redo(&root, job_id, &mut workspace) {
+            Ok(mut redone) => {
+                redone["project_id"] = project_id.clone();
+                Ok(redone)
             }
             Err(refusal) => Err(SessError::new("RestoreRefused", json!({"reason": refusal.reason(), "paths": refusal.paths()}).to_string())),
         }

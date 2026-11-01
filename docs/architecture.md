@@ -364,6 +364,17 @@ Design: `docs/design/journal-and-workspace-ui.md` §2 (branch `ai/journal-ui-des
   `<job_id>.restored.json` beside its journal; `review` then shows the job before it, so undoing
   twice goes back two jobs. Only source files are restored; `build/` outputs are rebuilt by the
   next check or preview.
+- Options of `/review/restore` (2026-11-01, Hermes study point 6): `"skip_changed": true` leaves
+  the files changed outside Arc as they are and lists them in `skipped` (the others are put back;
+  `review` says `restorable_skipping`); `"last_job_id"` undoes `job_id`, an earlier job from
+  `review.history` (newest first), after every newer job, in order, while the newest is still
+  `last_job_id` → `{undone: [...], stopped: null|{job_id, reason, paths}}`. Before writing, each
+  file's current version is saved in the blob store and listed in the restore marker's `redo`.
+- `POST /earendel/projects/review/redo` `{"project_id", "job_id"}` → `{job_id, redone}`: the last
+  undo is redone from that snapshot (`review.redo` offers it). Refused (409) with
+  `nothing_to_redo`, `newer_job` (a job changed files after the undo) or `changed_outside_arc`.
+- Pruning: before a job's journal starts, journals beyond the newest 50 or beyond 200 MB go (never
+  the newest), with the blobs no remaining journal or undo snapshot names (`journal::prune`).
 
 ## The Agenti panel: a job's subagents, live, with a stop each (Rust host)
 

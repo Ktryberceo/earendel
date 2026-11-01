@@ -24,6 +24,14 @@ fn time(value: &Value, what: &str) -> Result<Option<i64>, String> {
 
 /// Runs kept per routine.
 pub const HISTORY: usize = 20;
+/// Failed runs in a row after which the card invites to pause the routine.
+pub const PAUSE_AFTER: usize = 3;
+/// A run that did not start because Earendel was not open is tried once more, this much later.
+pub const RETRY_DELAY: i64 = 600;
+/// The routine's notepad, sent with each run.
+pub const NOTES_LIMIT: usize = 2000;
+/// The monitor's output kept for the run that follows a change.
+pub const MONITOR_OUTPUT: usize = 4000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -36,6 +44,8 @@ pub enum Outcome {
     Failed,
     Stopped,
     NotStarted,
+    /// A monitor's command printed what it printed last time: no model was called.
+    Unchanged,
 }
 
 impl Outcome {
@@ -48,11 +58,12 @@ impl Outcome {
             Outcome::Failed => "failed",
             Outcome::Stopped => "stopped",
             Outcome::NotStarted => "not_started",
+            Outcome::Unchanged => "unchanged",
         }
     }
 
     pub fn parse(text: &str) -> Option<Outcome> {
-        [Outcome::Running, Outcome::Verified, Outcome::Reserved, Outcome::Answered, Outcome::Failed, Outcome::Stopped, Outcome::NotStarted]
+        [Outcome::Running, Outcome::Verified, Outcome::Reserved, Outcome::Answered, Outcome::Failed, Outcome::Stopped, Outcome::NotStarted, Outcome::Unchanged]
             .into_iter()
             .find(|o| o.as_str() == text)
     }
@@ -69,6 +80,19 @@ pub struct Run {
     pub outcome: Outcome,
     pub finished: Option<i64>,
     pub detail: Option<String>,
+    /// The second try of a run that did not start because Earendel was not open.
+    pub retry: bool,
+}
+
+/// Monitor mode: a local command whose output is hashed at each run; the model runs only when the
+/// output changed since the last check (Hermes study, point 7).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Monitor {
+    pub command: String,
+    /// SHA-256 of the last output; None before the first check.
+    pub hash: Option<String>,
+    /// The output that changed, for the run it starts (bounded).
+    pub output: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,18 +111,23 @@ pub struct Routine {
     pub history: Vec<Run>,
     /// A run waiting its turn (saved: a queued run survives the app quitting).
     pub pending: Option<Pending>,
+    /// The routine's notepad: what the person wants each run to remember.
+    pub notes: String,
+    pub monitor: Option<Monitor>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pending {
     pub due: i64,
     pub manual: bool,
+    pub retry: bool,
 }
 
 impl Routine {
     pub fn new(id: String, name: String, request: String, project: String, schedule: Schedule, created: i64, zone: &dyn Zone) -> Routine {
         let next_run = Some(schedule.next_after(created, created, zone));
-        Routine { id, name, request, project, schedule, enabled: true, created, next_run, last_run: None, history: Vec::new(), pending: None }
+        Routine { id, name, request, project, schedule, enabled: true, created, next_run, last_run: None, history: Vec::new(), pending: None,
+                  notes: String::new(), monitor: None }
     }
 
     pub fn pause(&mut self) {
@@ -110,7 +139,7 @@ impl Routine {
     /// "Esegui ora": queued once, paused or not; the schedule is unchanged.
     pub fn queue_now(&mut self, now: i64) {
         if self.pending.is_none() && self.running_session().is_none() {
-            self.pending = Some(Pending { due: now, manual: true });
+            self.pending = Some(Pending { due: now, manual: true, retry: false });
         }
     }
 
@@ -167,6 +196,34 @@ impl Routine {
         found
     }
 
+    /// Failed or not started runs at the end of the history, newest back; any other ended run stops
+    /// the count (a monitor's unchanged check is a working routine).
+    pub fn failures_in_row(&self) -> usize {
+        self.history
+            .iter()
+            .rev()
+            .filter(|r| r.outcome != Outcome::Running)
+            .take_while(|r| matches!(r.outcome, Outcome::Failed | Outcome::NotStarted))
+            .count()
+    }
+
+    /// The card invites to pause after [`PAUSE_AFTER`] failures in a row, while the routine runs.
+    pub fn suggest_pause(&self) -> bool {
+        self.enabled && self.failures_in_row() >= PAUSE_AFTER
+    }
+
+    /// The last run did not start only because Earendel was not open: queue it once more, later.
+    /// Any other failure waits for the next scheduled time (nothing is retried in a loop).
+    pub fn retry_if_app_not_open(&mut self, now: i64) -> bool {
+        let Some(last) = &self.last_run else { return false };
+        let retry = last.outcome == Outcome::NotStarted && last.detail.as_deref() == Some("app_not_open") && !last.retry;
+        if retry && self.pending.is_none() {
+            self.pending = Some(Pending { due: now + RETRY_DELAY, manual: last.manual, retry: true });
+            return true;
+        }
+        false
+    }
+
     pub fn running_session(&self) -> Option<&str> {
         self.last_run.as_ref().filter(|r| r.outcome == Outcome::Running).and_then(|r| r.session.as_deref())
     }
@@ -184,7 +241,11 @@ impl Routine {
             "next_run": self.next_run,
             "last_run": self.last_run.as_ref().map(run_json),
             "history": self.history.iter().map(run_json).collect::<Vec<_>>(),
-            "pending": self.pending.map(|p| json!({"due": p.due, "manual": p.manual})),
+            "pending": self.pending.map(|p| json!({"due": p.due, "manual": p.manual, "retry": p.retry})),
+            "notes": self.notes,
+            "monitor": self.monitor.as_ref().map(|m| json!({"command": m.command, "hash": m.hash, "output": m.output})),
+            "failures_in_row": self.failures_in_row(),
+            "suggest_pause": self.suggest_pause(),
         })
     }
 
@@ -204,7 +265,20 @@ impl Routine {
                 run => Some(run_from_json(run)?),
             },
             history: value["history"].as_array().map(|a| a.iter().map(run_from_json).collect()).transpose()?.unwrap_or_default(),
-            pending: time(&value["pending"]["due"], "pending")?.map(|due| Pending { due, manual: value["pending"]["manual"].as_bool().unwrap_or(false) }),
+            pending: time(&value["pending"]["due"], "pending")?.map(|due| Pending {
+                due,
+                manual: value["pending"]["manual"].as_bool().unwrap_or(false),
+                retry: value["pending"]["retry"].as_bool().unwrap_or(false),
+            }),
+            notes: value["notes"].as_str().unwrap_or("").chars().take(NOTES_LIMIT).collect(),
+            monitor: match &value["monitor"] {
+                Value::Null => None,
+                m => Some(Monitor {
+                    command: m["command"].as_str().filter(|c| !c.trim().is_empty()).ok_or("monitor without command")?.to_string(),
+                    hash: m["hash"].as_str().map(str::to_string),
+                    output: m["output"].as_str().unwrap_or("").chars().take(MONITOR_OUTPUT).collect(),
+                }),
+            },
         })
     }
 }
@@ -212,7 +286,7 @@ impl Routine {
 fn run_json(run: &Run) -> Value {
     json!({
         "due": run.due, "started": run.started, "manual": run.manual, "late": run.late,
-        "session_id": run.session, "outcome": run.outcome.as_str(), "finished": run.finished, "detail": run.detail,
+        "session_id": run.session, "outcome": run.outcome.as_str(), "finished": run.finished, "detail": run.detail, "retry": run.retry,
     })
 }
 
@@ -226,6 +300,7 @@ fn run_from_json(value: &Value) -> Result<Run, String> {
         outcome: value["outcome"].as_str().and_then(Outcome::parse).ok_or("run without outcome")?,
         finished: time(&value["finished"], "finished")?,
         detail: value["detail"].as_str().map(str::to_string),
+        retry: value["retry"].as_bool().unwrap_or(false),
     })
 }
 
@@ -235,6 +310,11 @@ pub trait Runner {
     fn busy(&self) -> bool;
     /// Starts the routine's request; the session id, or why it could not start.
     fn start(&self, routine: &Routine, late: bool) -> Result<String, String>;
+    /// Runs a monitor's command in the routine's project: what it printed (exit code included), or
+    /// why it could not run.
+    fn probe(&self, _routine: &Routine, _command: &str) -> Result<String, String> {
+        Err("monitor_unavailable".into())
+    }
 }
 
 /// Decides what runs when. The queue is the routines' own `pending` runs, oldest first.
@@ -278,7 +358,7 @@ impl<R: Runner, Z: Zone> Scheduler<R, Z> {
             }
             routine.next_run = Some(routine.schedule.next_after(now, routine.created, &self.zone));
             if routine.pending.is_none() {
-                routine.pending = Some(Pending { due, manual: false });
+                routine.pending = Some(Pending { due, manual: false, retry: false });
             }
             changed = true;
         }
@@ -287,10 +367,42 @@ impl<R: Runner, Z: Zone> Scheduler<R, Z> {
                 break;
             }
             let Some(routine) = routines.iter_mut().find(|r| r.id == id) else { continue };
+            // A retry waits for its time.
+            if routine.pending.is_some_and(|p| p.due > now) {
+                continue;
+            }
             let Some(pending) = routine.pending.take() else { continue };
-            let late = !pending.manual && now - pending.due > GRACE;
-            let run = |session, outcome, detail| Run { due: pending.due, started: now, manual: pending.manual, late, session, outcome, finished: None, detail };
+            let late = !pending.manual && !pending.retry && now - pending.due > GRACE;
+            let run = |session, outcome, detail| Run {
+                due: pending.due, started: now, manual: pending.manual, late, session, outcome, finished: None, detail, retry: pending.retry,
+            };
             changed = true;
+            // Monitor mode: the command first; the model only when its output changed.
+            if let Some(monitor) = routine.monitor.clone() {
+                match self.runner.probe(routine, &monitor.command) {
+                    Ok(output) => {
+                        let hash = pycompat::text::sha256_hex(output.as_bytes());
+                        let first = monitor.hash.is_none();
+                        let same = monitor.hash.as_deref() == Some(hash.as_str());
+                        if let Some(m) = routine.monitor.as_mut() {
+                            m.hash = Some(hash);
+                            m.output = output.chars().take(MONITOR_OUTPUT).collect();
+                        }
+                        if first || same {
+                            let mut quiet = run(None, Outcome::Unchanged, Some(if first { "baseline".into() } else { "unchanged".into() }));
+                            quiet.finished = Some(now);
+                            routine.record(quiet);
+                            continue;
+                        }
+                    }
+                    Err(reason) => {
+                        let mut failed = run(None, Outcome::NotStarted, Some(format!("monitor_failed: {reason}")));
+                        failed.finished = Some(now);
+                        routine.record(failed);
+                        continue;
+                    }
+                }
+            }
             match self.runner.start(routine, late) {
                 Ok(session) => {
                     routine.record(run(Some(session), Outcome::Running, None));

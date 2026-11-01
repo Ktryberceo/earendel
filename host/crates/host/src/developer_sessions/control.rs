@@ -8,7 +8,7 @@
 //! mutations keep admission until their worker finishes even when the request is cancelled, as
 //! the Python `asyncio.shield` loop does.
 
-use super::{dict_get, keys_are, pyobj, Res, SessError};
+use super::{dict_get, keys_are, keys_within, pyobj, Res, SessError};
 use serde_json::{json, Value};
 
 /// What `handle_control` did: answered (through [`ControlLoop::reply`]), or the caller was
@@ -61,6 +61,15 @@ pub trait Controller {
     /// Review and undo of the last Arc job (Rust host only: earendel_job::journal).
     fn review_last_job(&self, user: &Value, project_id: &Value) -> Res<Value>;
     fn restore_last_job(&self, user: &Value, window: &Value, project_id: &Value, job_id: &Value) -> Res<Value>;
+    /// The undo with its options: `skip_changed` (leave files changed outside Arc), `last_job_id`
+    /// (undo `job_id`, an earlier job, with every newer one; the newest the screen showed).
+    fn restore_job(&self, _user: &Value, _window: &Value, _project_id: &Value, _body: &Value) -> Res<Value> {
+        Err(SessError::session("invalid_project_request"))
+    }
+    /// Redo the last undo.
+    fn redo_job(&self, _user: &Value, _window: &Value, _project_id: &Value, _job_id: &Value) -> Res<Value> {
+        Err(SessError::session("invalid_project_request"))
+    }
     /// The project recipe (Rust host only; the frozen Python host has none).
     fn recipe(&self, _user: &Value, _project_id: &Value) -> Res<Value> {
         Err(SessError::session("invalid_project_request"))
@@ -70,7 +79,7 @@ pub trait Controller {
     }
 }
 
-const ROUTES: [&str; 11] = [
+const ROUTES: [&str; 12] = [
     "/earendel/projects",
     "/earendel/projects/import",
     "/earendel/projects/preview",
@@ -80,6 +89,7 @@ const ROUTES: [&str; 11] = [
     "/earendel/projects/data/rollback",
     "/earendel/projects/review",
     "/earendel/projects/review/restore",
+    "/earendel/projects/review/redo",
     "/earendel/projects/recipe",
     "/earendel/projects/recipe/edit",
 ];
@@ -318,6 +328,22 @@ fn routes(cl: &dyn ControlLoop, method: &str, route: &str, headers: &Value) -> R
         // Like a copied-data rollback: no job may start while the files are restored.
         cl.acquire()?;
         let outcome = controller.restore_last_job(&user, &window, &body_get(&body, "project_id"), &body_get(&body, "job_id"));
+        cl.release()?;
+        awaited(cl, outcome)?
+    } else if method == "POST" && route == "/earendel/projects/review/restore" && keys_within(&body, &["project_id", "job_id"], &["skip_changed", "last_job_id"]) {
+        if busy(cl)? {
+            return Err(SessError::session("project_busy").into());
+        }
+        cl.acquire()?;
+        let outcome = controller.restore_job(&user, &window, &body_get(&body, "project_id"), &body);
+        cl.release()?;
+        awaited(cl, outcome)?
+    } else if method == "POST" && route == "/earendel/projects/review/redo" && keys_are(&body, &["project_id", "job_id"]) {
+        if busy(cl)? {
+            return Err(SessError::session("project_busy").into());
+        }
+        cl.acquire()?;
+        let outcome = controller.redo_job(&user, &window, &body_get(&body, "project_id"), &body_get(&body, "job_id"));
         cl.release()?;
         awaited(cl, outcome)?
     } else if method == "POST" && route == "/earendel/projects/data/inspect" && keys_are(&body, &["project_id"]) {

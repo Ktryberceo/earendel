@@ -413,6 +413,113 @@ fn restore_is_refused_when_a_file_changed_outside_arc() {
     assert_eq!(read(&t.0, "unrelated.py").as_deref(), Some("u = 1\n"));
 }
 
+fn sandbox(root: &Path) -> earendel_sandbox::Workspace {
+    earendel_sandbox::Workspace::new(root, &config()).unwrap()
+}
+
+/// Hermes study, point 6: a file changed outside Arc no longer blocks the whole undo when the
+/// person asks to skip it; it stays as it is and is listed.
+#[test]
+fn undo_can_skip_the_files_changed_outside_arc_and_lists_them() {
+    let t = Temp::new("restore-skip");
+    write(&t.0, "main.py", "v = 0\n");
+    write(&t.0, "other.py", "o = 0\n");
+    let job_id = run_job(
+        &t.0,
+        &[("write_file", json!({"path": "main.py", "content": "v = 1\n"})), ("write_file", json!({"path": "other.py", "content": "o = 1\n"}))],
+    );
+    write(&t.0, "main.py", "v = 1  # mia modifica\n");
+    let review = journal::review(&t.0).unwrap();
+    assert_eq!((review["restorable"].clone(), review["restorable_skipping"].clone()), (json!(false), json!(true)), "{review}");
+    let restored = journal::restore_files(&t.0, &job_id, &mut sandbox(&t.0), true).unwrap();
+    assert_eq!(restored["skipped"], json!(["main.py"]));
+    assert_eq!(restored["restored"], json!([{"path": "other.py", "op": "reverted"}]));
+    assert_eq!(read(&t.0, "main.py").as_deref(), Some("v = 1  # mia modifica\n"), "the person's edit stays");
+    assert_eq!(read(&t.0, "other.py").as_deref(), Some("o = 0\n"));
+    // Without the skip it is still refused, touching nothing.
+    let t2 = Temp::new("restore-skip-strict");
+    write(&t2.0, "main.py", "v = 0\n");
+    let only = run_job(&t2.0, &[("write_file", json!({"path": "main.py", "content": "v = 1\n"}))]);
+    write(&t2.0, "main.py", "v = 2\n");
+    assert!(matches!(journal::restore_files(&t2.0, &only, &mut sandbox(&t2.0), true), Err(Refusal::ChangedOutside(_))), "nothing left to put back");
+    assert_eq!(read(&t2.0, "main.py").as_deref(), Some("v = 2\n"));
+}
+
+/// The undo keeps what the files were, so it can be redone; a job after the undo blocks the redo.
+#[test]
+fn an_undo_can_be_redone_until_another_job_runs() {
+    let t = Temp::new("redo");
+    write(&t.0, "main.py", "v = 0\n");
+    write(&t.0, "old.py", "VECCHIO = 1\n");
+    let job_id = run_job(
+        &t.0,
+        &[
+            ("write_file", json!({"path": "main.py", "content": "v = 1\n"})),
+            ("write_file", json!({"path": "new.py", "content": "N = 1\n"})),
+            ("delete_file", json!({"path": "old.py"})),
+        ],
+    );
+    restore(&t.0, &job_id).unwrap();
+    let review = journal::review(&t.0).unwrap();
+    assert_eq!(review["redo"]["job_id"], json!(job_id), "{review}");
+    assert_eq!(review["redo"]["request"], json!("Correggi il programma."));
+    assert!(matches!(journal::redo(&t.0, "altro-lavoro", &mut sandbox(&t.0)), Err(Refusal::NothingToRedo)));
+    let redone = journal::redo(&t.0, &job_id, &mut sandbox(&t.0)).unwrap();
+    assert_eq!(redone["job_id"], json!(job_id));
+    assert_eq!(read(&t.0, "main.py").as_deref(), Some("v = 1\n"));
+    assert_eq!(read(&t.0, "new.py").as_deref(), Some("N = 1\n"));
+    assert_eq!(read(&t.0, "old.py"), None);
+    let review = journal::review(&t.0).unwrap();
+    assert_eq!((review["job_id"].clone(), review["redo"].clone()), (json!(job_id), Value::Null), "the job is undoable again");
+    // Undo again, then a new job: the redo would overwrite it, so it is no longer offered.
+    restore(&t.0, &job_id).unwrap();
+    run_job(&t.0, &[("write_file", json!({"path": "main.py", "content": "v = 5\n"}))]);
+    assert_eq!(journal::review(&t.0).unwrap()["redo"], Value::Null);
+    assert!(matches!(journal::redo(&t.0, &job_id, &mut sandbox(&t.0)), Err(Refusal::NewerJob)));
+    assert_eq!(read(&t.0, "main.py").as_deref(), Some("v = 5\n"));
+}
+
+/// An earlier job is undone with every job after it, newest first; a stale screen undoes nothing.
+#[test]
+fn an_earlier_job_is_undone_after_the_newer_ones_in_order() {
+    let t = Temp::new("restore-through");
+    write(&t.0, "main.py", "v = 0\n");
+    let first = run_job(&t.0, &[("write_file", json!({"path": "main.py", "content": "v = 1\n"}))]);
+    let second = run_job(&t.0, &[("write_file", json!({"path": "main.py", "content": "v = 2\n"}))]);
+    let third = run_job(&t.0, &[("write_file", json!({"path": "extra.py", "content": "E = 1\n"}))]);
+    let history: Vec<Value> = journal::review(&t.0).unwrap()["history"].as_array().unwrap().iter().map(|j| j["job_id"].clone()).collect();
+    assert_eq!(history, [json!(third), json!(second), json!(first)]);
+    assert!(matches!(journal::restore_through(&t.0, &first, &second, &mut sandbox(&t.0), false), Err(Refusal::NotLastJob)), "stale screen");
+    assert_eq!(read(&t.0, "extra.py").as_deref(), Some("E = 1\n"));
+    let result = journal::restore_through(&t.0, &second, &third, &mut sandbox(&t.0), false).unwrap();
+    let undone: Vec<Value> = result["undone"].as_array().unwrap().iter().map(|r| r["job_id"].clone()).collect();
+    assert_eq!(undone, [json!(third), json!(second)]);
+    assert_eq!(result["stopped"], Value::Null);
+    assert_eq!(read(&t.0, "main.py").as_deref(), Some("v = 1\n"));
+    assert_eq!(read(&t.0, "extra.py"), None);
+    assert_eq!(journal::review(&t.0).unwrap()["job_id"], json!(first));
+}
+
+/// Old journals go (by count or size), with the blobs nothing names any more; the newest never.
+#[test]
+fn old_journals_are_pruned_but_never_the_newest() {
+    let t = Temp::new("prune");
+    write(&t.0, "main.py", "v = 0\n");
+    let ids: Vec<String> = (1..=4).map(|i| run_job(&t.0, &[("write_file", json!({"path": "main.py", "content": format!("v = {i}\n")}))])).collect();
+    let blobs = |root: &Path| std::fs::read_dir(root.join(".earendel/journal/blobs")).unwrap().count();
+    let before = blobs(&t.0);
+    let removed = journal::prune(&t.0, 2, journal::KEEP_BYTES).unwrap();
+    assert_eq!(removed, ids[..2].to_vec());
+    assert!(blobs(&t.0) < before, "the first versions' blobs went with their journals");
+    assert_eq!(journal::review(&t.0).unwrap()["job_id"], json!(ids[3]));
+    restore(&t.0, &ids[3]).unwrap();
+    assert_eq!(read(&t.0, "main.py").as_deref(), Some("v = 3\n"), "what is kept still undoes");
+    let removed = journal::prune(&t.0, 0, 0).unwrap();
+    assert_eq!(removed, vec![ids[2].clone()]);
+    assert!(t.0.join(journal::DIR).join(format!("{}.jsonl", ids[3])).is_file(), "the newest job stays");
+    assert!(journal::prune(&t.0, 0, 0).unwrap().is_empty());
+}
+
 #[test]
 fn a_job_without_a_journal_runs_unchanged() {
     // No journal attached (the bridge and the differentials): guarded_call writes nothing under

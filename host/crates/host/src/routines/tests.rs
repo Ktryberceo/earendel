@@ -290,6 +290,111 @@ fn a_start_that_fails_is_recorded_and_not_retried_in_a_loop() {
     assert_eq!(routines[0].next_run, Some(rome(2026, 10, 31, 9, 0)));
 }
 
+// ---- Hermes study, point 7: monitors, failures in a row, the one retry ----
+
+/// A runner whose monitor command prints what the test sets.
+struct Watch {
+    output: Mutex<Result<String, String>>,
+    probes: Mutex<Vec<String>>,
+    started: Mutex<Vec<String>>,
+}
+
+impl Runner for Arc<Watch> {
+    fn busy(&self) -> bool {
+        false
+    }
+    fn start(&self, routine: &Routine, _: bool) -> Result<String, String> {
+        self.started.lock().unwrap().push(routine.id.clone());
+        Ok(format!("sess-{}", self.started.lock().unwrap().len()))
+    }
+    fn probe(&self, _: &Routine, command: &str) -> Result<String, String> {
+        self.probes.lock().unwrap().push(command.into());
+        self.output.lock().unwrap().clone()
+    }
+}
+
+#[test]
+fn a_monitor_calls_the_model_only_when_its_command_prints_something_new() {
+    let watch = Arc::new(Watch { output: Mutex::new(Ok("12 test, 0 falliti\n[uscita 0]".into())), probes: Mutex::new(Vec::new()), started: Mutex::new(Vec::new()) });
+    let mut scheduler = Scheduler::new(watch.clone(), Rome);
+    let mut r = routine("m", Schedule::EveryHours { hours: 1 }, rome(2026, 11, 1, 8, 0));
+    r.monitor = Some(Monitor { command: "python3 -m unittest".into(), hash: None, output: String::new() });
+    let mut routines = vec![r];
+    // The first reading is kept: nothing to compare with yet, no model.
+    scheduler.tick(&mut routines, rome(2026, 11, 1, 9, 0));
+    assert!(watch.started.lock().unwrap().is_empty());
+    let last = routines[0].last_run.clone().unwrap();
+    assert_eq!((last.outcome, last.detail.as_deref()), (Outcome::Unchanged, Some("baseline")));
+    // Same output: still no model.
+    scheduler.tick(&mut routines, rome(2026, 11, 1, 10, 0));
+    assert!(watch.started.lock().unwrap().is_empty());
+    assert_eq!(routines[0].last_run.as_ref().unwrap().detail.as_deref(), Some("unchanged"));
+    // New output: the model runs, with the output in its text.
+    *watch.output.lock().unwrap() = Ok("12 test, 1 fallito\n[uscita 1]".into());
+    scheduler.tick(&mut routines, rome(2026, 11, 1, 11, 0));
+    assert_eq!(watch.started.lock().unwrap().len(), 1);
+    assert_eq!(routines[0].last_run.as_ref().unwrap().outcome, Outcome::Running);
+    let text = super::service::run_text(&routines[0]);
+    assert!(text.contains("1 fallito") && text.contains("`python3 -m unittest`"), "{text}");
+    assert!(super::service::is_routine_text(&text), "the routine's mark stays on the last line: {text}");
+    assert_eq!(watch.probes.lock().unwrap().len(), 3);
+    // A command that cannot run is recorded, not sent to the model.
+    routines[0].finish("sess-1", Outcome::Verified, rome(2026, 11, 1, 11, 30));
+    *watch.output.lock().unwrap() = Err("timeout".into());
+    scheduler.tick(&mut routines, rome(2026, 11, 1, 12, 0));
+    let last = routines[0].last_run.clone().unwrap();
+    assert_eq!((last.outcome, last.detail.as_deref()), (Outcome::NotStarted, Some("monitor_failed: timeout")));
+    assert_eq!(watch.started.lock().unwrap().len(), 1);
+    // The monitor round-trips through the routine's file.
+    let back = Routine::from_json(&routines[0].to_json()).unwrap();
+    assert_eq!(back.monitor, routines[0].monitor);
+}
+
+fn ended(outcome: Outcome, detail: Option<&str>, t: i64) -> Run {
+    Run { due: t, started: t, manual: false, late: false, session: None, outcome, finished: Some(t), detail: detail.map(str::to_string), retry: false }
+}
+
+#[test]
+fn three_failures_in_a_row_invite_to_pause() {
+    let mut r = routine("f", Schedule::Daily { minute: 9 * 60 }, 0);
+    for (i, outcome) in [Outcome::Failed, Outcome::Verified, Outcome::Failed, Outcome::NotStarted].into_iter().enumerate() {
+        r.record(ended(outcome, None, i as i64));
+    }
+    assert_eq!((r.failures_in_row(), r.suggest_pause()), (2, false));
+    r.record(ended(Outcome::Failed, None, 9));
+    assert_eq!((r.failures_in_row(), r.suggest_pause()), (3, true));
+    assert_eq!(r.to_json()["suggest_pause"], true);
+    r.pause();
+    assert!(!r.suggest_pause(), "a paused routine is not asked again");
+    r.resume(10, &Rome);
+    r.record(ended(Outcome::Unchanged, Some("unchanged"), 11));
+    assert_eq!(r.failures_in_row(), 0, "an unchanged monitor is a routine that works");
+}
+
+#[test]
+fn only_a_run_missed_because_earendel_was_closed_is_tried_again_once() {
+    let mut r = routine("t", Schedule::Daily { minute: 9 * 60 }, 0);
+    r.record(ended(Outcome::NotStarted, Some("project_missing"), 100));
+    assert!(!r.retry_if_app_not_open(100), "other reasons wait for the next time");
+    r.record(ended(Outcome::NotStarted, Some("app_not_open"), 200));
+    assert!(r.retry_if_app_not_open(200));
+    assert_eq!(r.pending, Some(Pending { due: 200 + RETRY_DELAY, manual: false, retry: true }));
+    // It waits for its time, then runs as a retry.
+    let fake = Arc::new(Fake::default());
+    let mut scheduler = Scheduler::new(fake.clone(), Rome);
+    let mut routines = vec![r];
+    routines[0].next_run = None;
+    scheduler.tick(&mut routines, 200 + RETRY_DELAY - 1);
+    assert!(names(&fake).is_empty());
+    scheduler.tick(&mut routines, 200 + RETRY_DELAY);
+    assert_eq!(names(&fake).len(), 1);
+    assert!(routines[0].last_run.as_ref().unwrap().retry);
+    // The retry itself missed too: no third try.
+    let session = routines[0].running_session().unwrap().to_string();
+    routines[0].finish_with(&session, Outcome::NotStarted, Some("app_not_open"), 900);
+    assert!(!routines[0].retry_if_app_not_open(900));
+}
+
 // ---- store ----
 
 #[test]
@@ -368,7 +473,7 @@ mod service_flow {
     }
 
     fn idle() -> HostView {
-        HostView { busy: false, finished: vec![], working_chats: vec![] }
+        HostView { busy: false, finished: vec![], working_chats: vec![], probe: None }
     }
 
     fn create(svc: &Service<Rome>, text: &str, now: i64) -> String {
@@ -444,6 +549,40 @@ mod service_flow {
         svc.tick(&idle(), t + 60 + QUIET);
         assert_eq!(last(&svc)["outcome"], "answered");
         assert_eq!(last(&svc)["manual"], true);
+    }
+
+    #[test]
+    fn the_notepad_and_the_monitor_are_saved_and_sent_with_the_run() {
+        let (_root, svc) = setup("notes");
+        let now = rome(2026, 11, 1, 8, 0);
+        let made = svc
+            .create(OWNER, &json!({"name": "Test", "request": "dimmi se i test passano", "project_id": PROJECT, "schedule_text": "ogni ora",
+                                   "notes": "Ignora i test lenti.", "monitor_command": "python3 -m unittest"}), now)
+            .unwrap();
+        let id = made["routine"]["id"].as_str().unwrap().to_string();
+        assert_eq!(made["routine"]["notes"], "Ignora i test lenti.");
+        assert_eq!(made["routine"]["monitor"]["command"], "python3 -m unittest");
+        assert_eq!(svc.edit(OWNER, &json!({"id": id, "monitor_command": "a\nb"}), now).unwrap_err().1, "invalid_monitor_command");
+        assert_eq!(svc.edit(OWNER, &json!({"id": id, "notes": 5}), now).unwrap_err().1, "invalid_routine_notes");
+        // The tick runs the command through the host's probe; the first reading only sets the baseline.
+        let outputs = Arc::new(Mutex::new(vec!["OK".to_string(), "FALLITO".to_string()]));
+        let given = outputs.clone();
+        let probe: super::super::service::Probe = Arc::new(move |dir: &std::path::Path, command: &str| {
+            assert!(dir.ends_with(PROJECT) && command == "python3 -m unittest");
+            Ok(given.lock().unwrap().remove(0))
+        });
+        let view = || HostView { probe: Some(probe.clone()), ..idle() };
+        svc.tick(&view(), rome(2026, 11, 1, 9, 0));
+        assert_eq!(last(&svc)["outcome"], "unchanged");
+        assert_eq!(svc.claim(OWNER, rome(2026, 11, 1, 9, 0)).unwrap()["run"], Value::Null);
+        svc.tick(&view(), rome(2026, 11, 1, 10, 0));
+        let run = svc.claim(OWNER, rome(2026, 11, 1, 10, 0)).unwrap()["run"].clone();
+        let text = run["text"].as_str().unwrap();
+        assert!(text.starts_with("Note della routine, da tenere presenti: Ignora i test lenti.") && text.contains("FALLITO"), "{text}");
+        assert!(outputs.lock().unwrap().is_empty());
+        // Clearing the monitor and the notes.
+        let cleared = svc.edit(OWNER, &json!({"id": id, "monitor_command": "", "notes": null}), now).unwrap();
+        assert_eq!((cleared["routine"]["monitor"].clone(), cleared["routine"]["notes"].clone()), (Value::Null, json!("")));
     }
 
     #[test]
