@@ -3217,13 +3217,40 @@ impl Job {
         let messages = checker::contract_messages_on(&request, &py::str_of(py::idx(&contract, "runtime")?), &files, h.today.as_deref());
         // The program files the brief plans, so the contract runs what Arc will write (live test
         // 2026-10-30, b2: three separate tools planned, a contract on a main.py nobody wrote).
-        let messages = checker::with_planned(messages, &crate::developer_brief::planned_programs(&self.st().tl.brief));
+        let planned = crate::developer_brief::planned_programs(&self.st().tl.brief);
+        let messages = checker::with_planned(messages, &planned);
         let generator = CheckerGenerator {
-            job: self, h, messages, schema: checker::contract_schema(), name: "CONTRACT_SCHEMA",
+            job: self, h, messages: messages.clone(), schema: checker::contract_schema(), name: "CONTRACT_SCHEMA",
             limit: checker::CONTRACT_LIMIT_S, callable: h.contract_generate,
         };
         let started = monotonic();
         let outcome = async { py::unpack2(self.generation(h, &generator, json!([])).await?) }.await;
+        // Every part of the plan has a check, or the contract is asked for once more (final25 B&B: two
+        // checks on one module of three, and the wrong breakfast count was never run).
+        let outcome = match outcome {
+            Ok((value, metrics)) => {
+                let missing = checker::uncovered_parts(&checker::validate_contract(&value), &planned);
+                if missing.is_empty() {
+                    Ok((value, metrics))
+                } else {
+                    let again = CheckerGenerator {
+                        job: self, h, messages: checker::with_missing(messages, &missing), schema: checker::contract_schema(), name: "CONTRACT_SCHEMA",
+                        limit: checker::CONTRACT_LIMIT_S, callable: h.contract_generate,
+                    };
+                    let second = async { py::unpack2(self.generation(h, &again, json!([])).await?) }.await;
+                    let second_value = match &second {
+                        Ok((v, _)) => checker::validate_contract(v),
+                        Err(error) if error.message() == "developer_deadline" => return Err(second.unwrap_err()),
+                        Err(_) => Value::Null,
+                    };
+                    let chosen = checker::better_contract(checker::validate_contract(&value), second_value, &planned);
+                    self.history_push(dict(vec![("phase", s("contract_retry")), ("missing", json!(missing)),
+                                                ("still_missing", json!(checker::uncovered_parts(&chosen, &planned)))]));
+                    Ok((chosen, metrics))
+                }
+            }
+            other => other,
+        };
         self.spent("contract", started);
         match outcome {
             Ok((value, metrics)) => {
