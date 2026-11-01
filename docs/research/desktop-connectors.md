@@ -115,30 +115,81 @@ that the sandbox profile is enough for the real server under the bundled Python 
 the existing GitHub profile and tested with a stand-in); that `extension remove user_default.mcp` is
 the right package id.
 
-## Unity — acceptable solution exists; deferred
+## Unity — chosen: MCP for Unity (CoplayDev) 10.3.0; built on `ai/desktop-unity`
 
 - **Unity's own MCP** (in `com.unity.ai.assistant`): the 2.19 docs mark it deprecated in favour of
   the Unity CLI; it is part of Unity AI, which runs on Unity Points and a Unity account; licence is
   Unity's proprietary terms (exact terms **unverified**). **Excluded** (proprietary, account).
 - **CoplayDev/unity-mcp ("MCP for Unity")**: **MIT** (LICENSE file), ~15.6k stars, v10.3.0
-  (2026-10-04), active. UPM package `com.coplaydev.unity-mcp` (Unity 2021.3+, C# compiled by Unity)
-  installed per project in `Packages/manifest.json`, plus a Python server `mcpforunityserver==10.3.0`
-  (PyPI wheel `89d8cc1227f7ed253e36e817880cf521799c27d4b83f61d159e1776a04a6f6c7`); stdio mode talks
-  to the editor on TCP 127.0.0.1:6400. ~50 tools; arbitrary code via `execute_code` (C#),
-  `execute_menu_item`, `execute_custom_tool`; cloud tools `generate_image/audio/model` (fal.ai,
-  OpenRouter, bring-your-own-key). **Telemetry on by default** to `api-prod.coplay.dev`, off with
-  `DISABLE_TELEMETRY=true` on the server and the `TelemetryDisabled` EditorPrefs key (from the code;
-  end to end **unverified**).
+  (2026-10-04, tag commit `aa5fc638d623f56178d50329d9ad8c541a57fe66`), active. **Chosen.**
 - **IvanMurzak/Unity-MCP**: Apache-2.0, v1.6.0 (2026-10-31), but it downloads a .NET server binary
   and NuGet packages from inside Unity at run time, and steers to a cloud sign-in. Second choice.
 
-Choice when it is built: CoplayDev 10.3.0, pinned by tag, commit and hash; telemetry off by both
-switches; the `generate_*` tools hidden; `execute_*` confirmed. **Deferred** because it needs what
-Blender did not: (1) a project chooser (the package goes into one project at a time, and writing a
-project's `manifest.json` must be the person's choice per project); (2) a hash-locked set of the
-server's Python dependencies (FastMCP 2.x and others, not in Earendel's Python); (3) a live check that
-no telemetry leaves the Mac. The structure (detection, plan with token, sandbox, tool policy) is ready
-for it: `desktop::APPS` already lists Unity as `ready: false`, and the page names it when installed.
+What was read in the source at the tag (not run):
+
+- Unity side: UPM package `com.coplaydev.unity-mcp` (folder `MCPForUnity/`, Unity 2021.3+, C#
+  compiled by Unity). In stdio mode the editor listens on `127.0.0.1` from port 6400, or the next
+  free one up to 6499 (`PortManager.cs`), and writes its port in `~/.unity-mcp/unity-mcp-port-*.json`
+  and `unity-mcp-status-*.json`. The default transport is HTTP (the editor connects to a server on
+  localhost:8080); the person switches it to «Stdio» once in Window › MCP for Unity.
+- Server: `mcpforunityserver` 10.3.0 (FastMCP 3; PyPI wheel
+  `89d8cc1227f7ed253e36e817880cf521799c27d4b83f61d159e1776a04a6f6c7`), `--transport stdio`.
+  Its `uv.lock` fixes 71 run-time packages for CPython 3.12 on arm64 (18.5 MB of wheels, each with
+  its SHA-256). Their licences (PyPI, and `caio` from its repository): MIT, BSD, Apache-2.0,
+  MPL-2.0, PSF-2.0, ISC, Unlicense — all compatible.
+- Tools: ~50, honestly annotated. Read-only: `unity_docs`, `unity_reflect`, `find_in_file`,
+  `validate_script`, `get_sha`, `manage_script_capabilities`, `get_test_job`,
+  `debug_request_context`. Declared not destructive, idempotent and closed-world (they may make
+  Unity refresh, or clear the console): `find_gameobjects`, `read_console`. Destructive:
+  `manage_scene`, `manage_gameobject`, `manage_asset`, `manage_script`, … and the code runners
+  `execute_code` (C#), `execute_menu_item`, `execute_custom_tool`, `batch_execute`. Cloud,
+  bring-your-own-key: `generate_image`, `generate_audio`, `generate_model` (fal.ai, OpenRouter).
+- Telemetry: on by default, to `https://api-prod.coplay.dev/telemetry/events` (core/telemetry.py),
+  off with `DISABLE_TELEMETRY` / `UNITY_MCP_DISABLE_TELEMETRY` / `MCP_DISABLE_TELEMETRY`. The editor's
+  events are handed to the server (`TelemetryHelper.SendTelemetryToMcpServer`), never sent by Unity.
+  The server writes a customer id and logs under the home (`~/Library/Application Support/UnityMCP`,
+  a log dir).
+- Network from inside Unity, only on the person's click in the package's own windows: Roslyn DLLs
+  from NuGet («Install All Dependencies»), uv's installer, the skill sync from GitHub, UPM packages.
+  On load the package may rewrite the MCP config of other clients the person had already configured
+  with it (`StartupConfigRewrite`, only for existing configs).
+
+How Earendel integrates it (`host/crates/host/src/connectors/desktop/unity.rs`):
+
+- **One project at a time, chosen by the person**: the page offers the projects Unity Hub lists
+  (`~/Library/Application Support/UnityHub/projects-v1.json`, each checked: Assets,
+  ProjectSettings/ProjectVersion.txt, Packages/manifest.json, Unity 2021.3+) or a folder they pick.
+  `POST /earendel/connectors/unity/plan {"project"}` gives the plan for that project; the install
+  carries the plan's token and the same project (a yes for one project is not a yes for another).
+- **Install**: the package's source archive (GitHub's archive of the tag,
+  `1aacc170a7cc6d7b0f3adf0ddd525b766ee926ae44693dc9261969129b06b3b4`), the server's wheel and the 71
+  wheels, all downloaded and checked before anything is written (pins in `unity_pins.json`, made from
+  the lock by `scripts/pin_unity_mcp_server.py`). Only `MCPForUnity/` is taken from the archive; each
+  wheel is unpacked without its `*.data` (no scripts). Everything lands in
+  `~/Library/Application Support/Earendel/connectors/unity`. The project gets one line in
+  `Packages/manifest.json`, `"com.coplaydev.unity-mcp": "file:<Earendel's copy>"`, keys and order
+  kept, the original copied to `connectors/unity/backups` first. A project that already has the
+  package from elsewhere is left alone. Unity is never run by Earendel.
+- **Uninstall**: the line comes out of every project it went into (only if it is Earendel's), then
+  the folder is deleted.
+- **Sandbox**: Earendel's Python with `-I -B`, the server's own packages only; reads its folder,
+  Python's and `~/.unity-mcp`; writes only `connectors/unity/work`, which is also its `HOME` (its
+  customer id and logs stay there); network only to `localhost:6400`–`6499`. Telemetry switched off
+  by the three variables, and unable to leave anyway.
+- **Tools**: the cloud generators, `import_model`, `blender_bridge` and `manage_tools` (which would
+  change what the server shows) are never offered. A tool declared at once not destructive,
+  idempotent and closed-world counts as a read for an app (so `find_gameobjects` and `read_console`
+  run at once); everything else waits for the person's yes; jobs only read; no writes without asking.
+
+Risks: GitHub's tag archives are not formally guaranteed byte-stable (a change makes the install
+fail on the checksum, never install something else); `execute_code` runs C# with the person's rights
+in the editor (each call confirmed); the package's own windows can download Roslyn or uv on the
+person's click (nothing Earendel asks for, the plan says so).
+
+To try live: a Unity 6 project; install from the page; in Unity, wait for the import, Window › MCP
+for Unity › Stdio › Start; in the chat, `find_gameobjects`, then a change through the card; check
+that the server starts under the sandbox with Earendel's Python (it was tested with a stand-in) and
+that `~/Library/Application Support/UnityMCP` is not created.
 
 ## Unreal Engine — no acceptable third-party plugin; deferred
 
@@ -153,7 +204,7 @@ for it: `desktop::APPS` already lists Unity as `ready: false`, and the page name
   from UE 5.8, an experimental `ModelContextProtocol` plugin (HTTP in the editor; port, macOS support
   and tools **unverified**).
 
-Direction when it is built: no third-party code. Earendel's host speaks Python Remote Execution
+Plan: [docs/design/unreal-remote-execution.md](../design/unreal-remote-execution.md). Direction when it is built: no third-party code. Earendel's host speaks Python Remote Execution
 itself (a small Rust client, multicast bound to 127.0.0.1), with read tools modelled on runreal's
 (MIT) and `editor_run_python` confirmed; the plan enables the Python plugin and Remote Execution in
 the project's config, which is the only change to the person's files. Or Epic's MCP plugin on 5.8+,

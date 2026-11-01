@@ -47,9 +47,13 @@ enum ConnectorsCheck {
        "kind": "desktop", "app": {"path": "/Applications/Blender.app", "version": "5.2.1"},
        "install_plan": {"steps": ["Scarica il server.", "Scrive in ~/Library/Application Support/Earendel/connectors/blender."],
                         "then": ["In Blender: Preferenze › Add-on › MCP › Start."], "token": "0123456789abcdef"}}
+      ,{"id": "unity", "title": "Unity", "description": "Il progetto aperto in Unity.", "auth": "none", "token_help": null, "enabled": false,
+       "state": "off", "reason": null, "writes_confirmed": false, "tools_read": 0, "tools_write": 0, "installable": true, "install_version": "10.3.0",
+       "kind": "desktop", "app": {"path": "/Applications/Unity/Hub/Editor/6000.2.1f1/Unity.app", "version": "6000.2.1f1"}, "install_plan": null,
+       "needs_project": true, "projects": [{"path": "/Users/x/Giochi/Gioco", "name": "Gioco", "editor": "6000.2.1f1"}], "installed_projects": []}
     ], "apps": [{"id": "blender", "title": "Blender", "installed": true, "version": "5.2.1", "ready": true, "later": null},
-                {"id": "unity", "title": "Unity", "installed": true, "version": "6000.2.1f1", "ready": false, "later": "Il connettore per Unity arriverà."},
-                {"id": "unreal", "title": "Unreal Engine", "installed": false, "version": null, "ready": false, "later": "Arriverà."}],
+                {"id": "unity", "title": "Unity", "installed": true, "version": "6000.2.1f1", "ready": true, "later": null},
+                {"id": "unreal", "title": "Unreal Engine", "installed": true, "version": "5.6.1", "ready": false, "later": "Il connettore per Unreal Engine arriverà."}],
     "pending": [{"id": "p1", "connector": "linear", "connector_title": "Linear", "tool": "create_issue", "arguments": "{\\"title\\":\\"Bug\\"}", "at": 1.0}]}
     """
 
@@ -57,8 +61,9 @@ enum ConnectorsCheck {
         _ = NSApplication.shared
         let value = try! JSONSerialization.jsonObject(with: Data(sample.utf8)) as! [String: Any]
         let listing = ConnectorsListing(value)!
-        expect(listing.connectors.count == 6 && listing.pending.count == 1 && listing.apps.count == 3, "payload parsed")
-        expect(listing.services.count == 5 && listing.desktop.map(\.id) == ["blender"] && listing.waiting.map(\.id) == ["unity"], "apps apart")
+        expect(listing.connectors.count == 7 && listing.pending.count == 1 && listing.apps.count == 3, "payload parsed")
+        expect(listing.services.count == 5 && listing.desktop.map(\.id) == ["blender", "unity"] && listing.waiting.map(\.id) == ["unreal"], "apps apart")
+        expect(listing.desktop[1].needsProject && listing.desktop[1].projects.map(\.title) == ["Gioco · Unity 6000.2.1f1"], "Unity's projects")
         expect(ConnectorsListing(["connectors": []])?.pending == [], "no pending without the key")
         expect(listing.connectors[1].toolsText == "12 strumenti di lettura, 9 di modifica", listing.connectors[1].toolsText ?? "nil")
         expect(listing.connectors[0].toolsText == nil, "no tool line before connecting")
@@ -85,12 +90,11 @@ enum ConnectorsCheck {
 
         let ambiguous = descendants(page).filter { $0.hasAmbiguousLayout && !NSStringFromClass(type(of: $0)).hasPrefix("_") }
         expect(ambiguous.isEmpty, "ambiguous layout: \(ambiguous.map { type(of: $0) })")
-        expect(page.rows.count == 6 && page.pendingViews.count == 1, "one row per service and app, one per waiting write")
+        expect(page.rows.count == 7 && page.pendingViews.count == 1, "one row per service and app, one per waiting write")
         let texts = descendants(page).compactMap { ($0 as? NSTextField)?.stringValue }
         expect(texts.contains("IN ATTESA DELLA TUA CONFERMA") && texts.contains("SERVIZI") && texts.contains("APP SUL MAC"), "sections: \(texts)")
-        expect(texts.contains("Unity 6000.2.1f1 è installato. Il connettore per Unity arriverà."), "an app without a connector yet is named: \(texts)")
-        expect(!texts.contains { $0.hasPrefix("Unreal Engine") }, "an app not installed is not named")
-        expect(page.rows.last?.row.id == "blender", "App sul Mac comes after the services")
+        expect(texts.contains("Unreal Engine 5.6.1 è installato. Il connettore per Unreal Engine arriverà."), "an app without a connector yet is named: \(texts)")
+        expect(page.rows.suffix(2).map(\.row.id) == ["blender", "unity"], "App sul Mac comes after the services")
         expect(texts.contains("Arc vuole usare «create_issue» su Linear. Modifica dati sul servizio.\nDati: {\"title\":\"Bug\"}"), "the write and its data are named: \(texts)")
         let row = { (id: String) in page.rows.first { $0.row.id == id }! }
 
@@ -173,6 +177,29 @@ enum ConnectorsCheck {
         presenter.confirm = { _, _, _ in true }
         expect(presenter.installBody(listing.desktop[0])?["confirm"] as? String == "0123456789abcdef", "the yes carries the plan's token")
         expect(presenter.installBody(listing.connectors[0]).map { $0.isEmpty } == true, "a service's server needs no plan")
+
+        let unityRow = row("unity")
+        expect(shown(unityRow.install) && unityRow.install.title == "Installa in un progetto Unity (v10.3.0)…" && !shown(unityRow.uninstall), unityRow.install.title)
+        var inProject = unityRow.row
+        inProject.installable = false
+        inProject.enabled = true
+        inProject.state = "connected"
+        inProject.installedProjects = ["/Users/x/Giochi/Gioco"]
+        page.update(inProject)
+        expect(shown(unityRow.install) && unityRow.install.title == "Aggiungi a un altro progetto…" && shown(unityRow.uninstall), "another project, or remove")
+        expect(unityRow.after.stringValue.hasPrefix("Nei progetti: Gioco.") && unityRow.after.stringValue.contains("Stdio"), unityRow.after.stringValue)
+        expect(!shown(unityRow.writes), "every change in Unity is asked for")
+
+        // Unity: no project chosen, nothing asked of the host.
+        let unityPresenter = ConnectorsPresenter()
+        var requests: [(String, String)] = []
+        unityPresenter.sent = { method, path, _ in requests.append((method, path)) }
+        unityPresenter.pickProject = { _ in nil }
+        unityPresenter.view.onAction?(listing.desktop[1], .install)
+        expect(requests.isEmpty, "cancelled before any request: \(requests)")
+        unityPresenter.pickProject = { $0.projects.first?.path }
+        unityPresenter.view.onAction?(listing.desktop[1], .install)
+        expect(requests.count == 1 && requests[0] == ("POST", "/earendel/connectors/unity/plan"), "the plan for the chosen project first: \(requests)")
 
         page.pendingViews[0].allow.performClick(nil)
         expect(answers.count == 1 && answers[0] == ("p1", true) && !page.pendingViews[0].refuse.isEnabled, "Consenti answers once")

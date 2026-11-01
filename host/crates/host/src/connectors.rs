@@ -143,7 +143,31 @@ pub fn catalog(support: &Path) -> Vec<Connector> {
         http("sentry", "Sentry", "Errori e problemi registrati dai tuoi programmi.", "https://mcp.sentry.dev/mcp"),
         http("notion", "Notion", "Pagine e database del tuo spazio Notion.", "https://mcp.notion.com/mcp"),
         blender(support, desktop::Python::from_env()),
+        unity(support, desktop::Python::from_env(), Path::new(&earendel_sandbox::workspace::home())),
     ]
+}
+
+/// Unity's connector: MCP for Unity's server under Earendel's Python, its own packages only
+/// (desktop/unity.rs); `home` is the person's, where Unity writes its port files.
+pub fn unity(support: &Path, python: Option<desktop::Python>, home: &Path) -> Connector {
+    let layout = desktop::unity::Layout { root: mcp_client::server_dir(support, "unity") };
+    let python = python.unwrap_or(desktop::Python { program: PathBuf::new(), site_packages: PathBuf::new() });
+    Connector {
+        id: "unity".into(),
+        title: "Unity".into(),
+        description: "Il progetto aperto in Unity: scena, oggetti, console; e, con il tuo sì, modifiche, script e codice C#.".into(),
+        transport: Transport::Local {
+            program: python.program.clone(),
+            args: desktop::unity::args(&layout),
+            env: desktop::unity::env(&layout, home),
+            reads: vec![python.home(), layout.root.clone(), home.join(".unity-mcp")],
+            own: layout.work(),
+            ports: desktop::unity::PORTS.collect(),
+        },
+        auth: Auth::None,
+        token_help: None,
+        app: Some("unity".into()),
+    }
 }
 
 /// Blender's connector: the official server of Blender Lab under Earendel's Python (desktop.rs).
@@ -173,6 +197,7 @@ pub fn blender(support: &Path, python: Option<desktop::Python>) -> Connector {
 fn tool_policy(app: Option<&str>) -> (&'static [&'static str], &'static [&'static str]) {
     match app {
         Some("blender") => (desktop::BLENDER_HIDDEN, desktop::BLENDER_WRITES),
+        Some("unity") => (desktop::unity::HIDDEN, &[]),
         _ => (&[], &[]),
     }
 }
@@ -329,7 +354,16 @@ impl Service {
     }
 
     fn layout(&self, connector: &Connector) -> desktop::Layout {
-        desktop::Layout { root: mcp_client::server_dir(&self.support, &connector.id) }
+        desktop::Layout { root: self.app_root(connector) }
+    }
+
+    /// A desktop connector's folder (`connectors/<id>`).
+    fn app_root(&self, connector: &Connector) -> PathBuf {
+        mcp_client::server_dir(&self.support, &connector.id)
+    }
+
+    fn app_installed(&self, connector: &Connector) -> bool {
+        connector.app.as_deref().is_some_and(|app| desktop::installed(app, &self.app_root(connector)))
     }
 
     /// A credential, or none needed.
@@ -430,7 +464,7 @@ impl Service {
     fn installed(&self, connector: &Connector) -> bool {
         match &connector.transport {
             Transport::Stdio { program, .. } => program.is_file(),
-            Transport::Local { program, .. } => program.is_file() && self.layout(connector).installed(),
+            Transport::Local { program, .. } => program.is_file() && self.app_installed(connector),
             Transport::Http { .. } => true,
         }
     }
@@ -445,7 +479,7 @@ impl Service {
         }
         if !self.installed(connector) {
             if let Transport::Local { program, .. } = &connector.transport {
-                if !program.is_file() && self.layout(connector).installed() {
+                if !program.is_file() && self.app_installed(connector) {
                     return ("unavailable", Some("Manca il Python di Earendel: riapri l'app.".into()));
                 }
             }
@@ -549,23 +583,45 @@ impl Service {
             "install_version": self.pin(connector).map(|p| p.version),
             "kind": if connector.app.is_some() { "desktop" } else { "service" },
         });
-        if let Some(found) = self.app_of(connector) {
-            let layout = self.layout(connector);
+        if let (Some(found), Some(app)) = (self.app_of(connector), connector.app.as_deref()) {
+            let root = self.app_root(connector);
             row["app"] = json!({"path": found.path.display().to_string(), "version": found.version});
-            row["installable"] = json!(!layout.installed());
-            row["install_version"] = json!(desktop::BLENDER_SERVER.version);
-            row["installed_version"] = json!(layout.version());
-            row["install_plan"] = self.plan(connector, &found).map(|p| p.json()).unwrap_or(Value::Null);
+            row["installable"] = json!(!self.app_installed(connector));
+            row["install_version"] = json!(desktop::offered_version(app));
+            row["installed_version"] = json!(desktop::installed_version(app, &root));
+            row["install_plan"] = self.plan(connector, &found, None).map(|p| p.json()).unwrap_or(Value::Null);
+            if app == "unity" {
+                // A plan exists only for a project: the page asks which one first.
+                let layout = desktop::unity::Layout { root };
+                row["needs_project"] = json!(true);
+                row["projects"] = json!(desktop::unity::hub_projects(&self.home).iter().map(|p| p.json()).collect::<Vec<_>>());
+                row["installed_projects"] = json!(layout.projects());
+            }
         }
         row
     }
 
-    /// What installing a desktop connector does, for the person to read before saying yes.
-    fn plan(&self, connector: &Connector, found: &desktop::Found) -> Option<desktop::Plan> {
-        match connector.app.as_deref() {
-            Some("blender") => Some(desktop::blender_plan(found, &self.layout(connector).root, &self.home)),
+    /// What installing a desktop connector does, for the person to read before saying yes; Unity's
+    /// is for one project.
+    fn plan(&self, connector: &Connector, found: &desktop::Found, project: Option<&desktop::unity::Project>) -> Option<desktop::Plan> {
+        let root = self.app_root(connector);
+        match (connector.app.as_deref(), project) {
+            (Some("blender"), _) => Some(desktop::blender_plan(found, &root, &self.home)),
+            (Some("unity"), Some(project)) => Some(desktop::unity::plan(found, project, &root, &self.home, self.app_installed(connector))),
             _ => None,
         }
+    }
+
+    /// `POST /earendel/connectors/{id}/plan` `{"project"}`: the plan for adding Unity's connector to
+    /// that project, for the page to show.
+    pub fn plan_for(&self, id: &str, project: &str) -> Result<Value, Refusal> {
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        let found = self.app_of(&connector).ok_or_else(|| Refusal::new("app_missing", format!("{} non è installato su questo Mac.", connector.title)))?;
+        let project = desktop::unity::project(Path::new(project)).map_err(|e| Refusal::new("not_a_project", e))?;
+        let plan = self.plan(&connector, &found, Some(&project)).ok_or_else(|| Refusal::new("nothing_to_install", "Questo connettore non chiede un progetto."))?;
+        let mut out = plan.json();
+        out["project"] = project.json();
+        Ok(out)
     }
 
     /// The pinned release of a connector's local program (GitHub's).
@@ -577,16 +633,23 @@ impl Service {
     }
 
     /// Installs a connector's local program from its pinned release (the person asked on the page).
-    pub fn install(&self, id: &str, confirm: Option<&str>) -> Result<Value, Refusal> {
-        self.install_with(id, confirm, &install::download, &desktop::run_blender)
+    pub fn install(&self, id: &str, confirm: Option<&str>, project: Option<&str>) -> Result<Value, Refusal> {
+        self.install_with(id, confirm, project, &install::download, &desktop::run_blender)
     }
 
     /// For a desktop connector, `confirm` must be the token of the plan the page showed
     /// ([`desktop::Plan::token`]): without it, or with another, nothing is downloaded or run.
-    pub fn install_with(&self, id: &str, confirm: Option<&str>, fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>, runner: desktop::Runner) -> Result<Value, Refusal> {
+    pub fn install_with(
+        &self,
+        id: &str,
+        confirm: Option<&str>,
+        project: Option<&str>,
+        fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
+        runner: desktop::Runner,
+    ) -> Result<Value, Refusal> {
         let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
         if connector.app.is_some() {
-            return self.install_desktop(&connector, confirm, fetch, runner);
+            return self.install_desktop(&connector, confirm, project, fetch, runner);
         }
         let pin = self.pin(&connector).ok_or_else(|| Refusal::new("nothing_to_install", "Questo connettore non ha un programma da installare."))?;
         let Transport::Stdio { program, .. } = &connector.transport else { unreachable!("a pin is only for stdio") };
@@ -598,14 +661,30 @@ impl Service {
         Ok(self.row(&connector))
     }
 
-    fn install_desktop(&self, connector: &Connector, confirm: Option<&str>, fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>, runner: desktop::Runner) -> Result<Value, Refusal> {
+    fn install_desktop(
+        &self,
+        connector: &Connector,
+        confirm: Option<&str>,
+        project: Option<&str>,
+        fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
+        runner: desktop::Runner,
+    ) -> Result<Value, Refusal> {
         let found = self.app_of(connector).ok_or_else(|| Refusal::new("app_missing", format!("{} non è installato su questo Mac.", connector.title)))?;
-        let plan = self.plan(connector, &found).ok_or_else(|| Refusal::new("nothing_to_install", "Questo connettore non si installa ancora."))?;
+        let project = match (connector.app.as_deref(), project) {
+            (Some("unity"), Some(path)) => Some(desktop::unity::project(Path::new(path)).map_err(|e| Refusal::new("not_a_project", e))?),
+            (Some("unity"), None) => return Err(Refusal::new("project_required", "Scegli il progetto Unity in cui aggiungere il connettore.")),
+            _ => None,
+        };
+        let plan = self.plan(connector, &found, project.as_ref()).ok_or_else(|| Refusal::new("nothing_to_install", "Questo connettore non si installa ancora."))?;
         if confirm != Some(plan.token().as_str()) {
             return Err(Refusal::new("confirmation_required", "Prima leggi cosa farà l'installazione e conferma."));
         }
-        let layout = self.layout(connector);
-        desktop::install_blender(&found, &layout, fetch, runner).map_err(|e| Refusal::new("install_failed", format!("Installazione non riuscita: {e}")))?;
+        let root = self.app_root(connector);
+        let installed = match project {
+            Some(project) => desktop::unity::install(&project, &desktop::unity::Layout { root }, &self.home, fetch),
+            None => desktop::install_blender(&found, &self.layout(connector), fetch, runner),
+        };
+        installed.map_err(|e| Refusal::new("install_failed", format!("Installazione non riuscita: {e}")))?;
         self.drop_client(&connector.id);
         self.lock().errors.remove(&connector.id);
         self.set_flag("enabled", &connector.id, true).map_err(|e| Refusal::new("write_failed", e))?;
@@ -624,8 +703,11 @@ impl Service {
             return Err(Refusal::new("nothing_to_install", "Questo connettore non ha niente da disinstallare."));
         }
         self.drop_client(id);
-        desktop::uninstall_blender(self.app_of(&connector).as_ref(), &self.layout(&connector), runner)
-            .map_err(|e| Refusal::new("uninstall_failed", format!("Disinstallazione non riuscita: {e}")))?;
+        let removed = match connector.app.as_deref() {
+            Some("unity") => desktop::unity::uninstall(&desktop::unity::Layout { root: self.app_root(&connector) }),
+            _ => desktop::uninstall_blender(self.app_of(&connector).as_ref(), &self.layout(&connector), runner),
+        };
+        removed.map_err(|e| Refusal::new("uninstall_failed", format!("Disinstallazione non riuscita: {e}")))?;
         self.set_flag("enabled", id, false).map_err(|e| Refusal::new("write_failed", e))?;
         let mut state = self.lock();
         state.tools.remove(id);
@@ -1170,17 +1252,24 @@ fn arguments_hash(arguments: &Value) -> String {
     Sha256::digest(arguments.to_string().as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// An app's tools as Earendel offers them ([`tool_policy`]): the hidden ones dropped, and those
-/// that write though marked read-only made writes.
+/// An app's tools as Earendel offers them ([`tool_policy`]): the hidden ones dropped, those that
+/// write though marked read-only made writes, and, for an app, a tool its server declares at once
+/// not destructive, idempotent and closed to the outside world counted as a read (MCP for Unity's
+/// `find_gameobjects` and `read_console`, which only may make Unity refresh or clear its console).
 fn with_policy(tools: Vec<Value>, app: Option<&str>) -> Vec<Value> {
     let (hidden, writes) = tool_policy(app);
+    let hint = |t: &Value, k: &str| t.get("annotations").and_then(|a| a.get(k)).and_then(Value::as_bool);
     tools
         .into_iter()
         .filter(|t| !hidden.contains(&t.get("name").and_then(Value::as_str).unwrap_or("")))
         .map(|mut t| {
-            if writes.contains(&t.get("name").and_then(Value::as_str).unwrap_or("")) {
-                if let Some(a) = t.get_mut("annotations").and_then(Value::as_object_mut) {
+            let writes_here = writes.contains(&t.get("name").and_then(Value::as_str).unwrap_or(""));
+            let harmless = app.is_some() && hint(&t, "destructiveHint") == Some(false) && hint(&t, "idempotentHint") == Some(true) && hint(&t, "openWorldHint") == Some(false);
+            if let Some(a) = t.get_mut("annotations").and_then(Value::as_object_mut) {
+                if writes_here {
                     a.remove("readOnlyHint");
+                } else if harmless {
+                    a.insert("readOnlyHint".into(), json!(true));
                 }
             }
             t

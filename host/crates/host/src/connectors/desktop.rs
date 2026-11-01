@@ -20,6 +20,8 @@
 //! requirements.txt: mcp 1.27.2, pyyaml 6.0.3), and docutils, pinned here from PyPI. SHA-256s
 //! checked on the downloaded files on 2026-11-01.
 
+pub mod unity;
+
 use super::install::{sha256_hex, Pin};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -45,8 +47,8 @@ pub const APPS: &[App] = &[
         id: "unity",
         title: "Unity",
         bundles: &["com.unity3d.UnityEditor"],
-        ready: false,
-        later: "Il connettore per Unity arriverà: va installato in un progetto alla volta.",
+        ready: true,
+        later: "",
     },
     App {
         id: "unreal",
@@ -190,6 +192,36 @@ pub const DOCUTILS: Pin = Pin {
     sha256: "25d013af9bf23bc1c7b2b093dff4208166c53a94786c9e447808335ef1185fea",
     license: "BSD-2-Clause, public domain (COPYING.rst)",
 };
+
+/// No download is larger than this.
+pub const MAX_DOWNLOAD: usize = super::install::MAX_ARCHIVE;
+
+/// Whether an app's connector is installed under `root` (its connector folder).
+pub fn installed(app: &str, root: &Path) -> bool {
+    match app {
+        "blender" => Layout { root: root.to_path_buf() }.installed(),
+        "unity" => unity::Layout { root: root.to_path_buf() }.installed(),
+        _ => false,
+    }
+}
+
+/// The connector's version its receipt records.
+pub fn installed_version(app: &str, root: &Path) -> Option<String> {
+    match app {
+        "blender" => Layout { root: root.to_path_buf() }.version(),
+        "unity" => unity::Layout { root: root.to_path_buf() }.version(),
+        _ => None,
+    }
+}
+
+/// The version the page offers to install.
+pub fn offered_version(app: &str) -> Option<&'static str> {
+    match app {
+        "blender" => Some(BLENDER_SERVER.version),
+        "unity" => Some(unity::VERSION),
+        _ => None,
+    }
+}
 
 /// The add-on's socket in Blender (its default; the server is told the same).
 pub const BLENDER_PORT: u16 = 9876;
@@ -386,12 +418,12 @@ pub fn install_blender(app: &Found, layout: &Layout, fetch: &dyn Fn(&str) -> Res
 
 fn lay_out(app: &Found, layout: &Layout, work: &Path, bytes: &[Vec<u8>], runner: Runner) -> Result<Value, String> {
     let server = work.join("server");
-    unzip(&bytes[0], work, "server.mcpb", &server, &["blmcp/*", "manifest.json", "README.md"])?;
+    unzip(&bytes[0], work, "server.mcpb", &server, &["blmcp/*", "manifest.json", "README.md"], &[])?;
     if !server.join("blmcp/__init__.py").is_file() {
         return Err("il server non contiene blmcp".into());
     }
     let deps = work.join("deps");
-    unzip(&bytes[2], work, "docutils.whl", &deps, &["docutils/*", "docutils-0.23.dist-info/*"])?;
+    unzip(&bytes[2], work, "docutils.whl", &deps, &["docutils/*", "docutils-0.23.dist-info/*"], &[])?;
     let addon = work.join("addon");
     std::fs::create_dir(&addon).map_err(|e| e.to_string())?;
     std::fs::write(addon.join(format!("mcp-{}.zip", BLENDER_ADDON.version)), &bytes[1]).map_err(|e| e.to_string())?;
@@ -429,13 +461,18 @@ fn lay_out(app: &Found, layout: &Layout, work: &Path, bytes: &[Vec<u8>], runner:
     Ok(receipt)
 }
 
-/// Takes out only `members` of a zip into `out`, then refuses links and anything outside it.
-fn unzip(bytes: &[u8], work: &Path, name: &str, out: &Path, members: &[&str]) -> Result<(), String> {
+/// Takes out `members` of a zip (all when none), less `excluded`, into `out`, then refuses links.
+fn unzip(bytes: &[u8], work: &Path, name: &str, out: &Path, members: &[&str], excluded: &[&str]) -> Result<(), String> {
     let file = work.join(name);
     std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     // The system's unzip skips `..` and absolute names; -o for a clean folder, -q quiet.
-    let ran = Command::new("/usr/bin/unzip").arg("-q").arg("-o").arg(&file).args(members).arg("-d").arg(out).output().map_err(|e| e.to_string())?;
+    let mut command = Command::new("/usr/bin/unzip");
+    command.arg("-q").arg("-o").arg(&file).args(members);
+    if !excluded.is_empty() {
+        command.arg("-x").args(excluded);
+    }
+    let ran = command.arg("-d").arg(out).output().map_err(|e| e.to_string())?;
     if !ran.status.success() {
         return Err(format!("{name} non leggibile: {}", String::from_utf8_lossy(&ran.stderr).trim()));
     }
@@ -607,8 +644,9 @@ pub(crate) mod tests {
         assert_eq!(listed["apps"][0]["version"], json!("5.10.0"));
         assert_eq!(listed["apps"][0]["copies"], json!(3));
         assert_eq!(listed["apps"][0]["ready"], json!(true));
-        assert_eq!(listed["apps"][1]["ready"], json!(false));
-        assert!(listed["apps"][1]["later"].as_str().unwrap().contains("Unity"));
+        assert_eq!(listed["apps"][1]["ready"], json!(true));
+        assert_eq!(listed["apps"][2]["ready"], json!(false));
+        assert!(listed["apps"][2]["later"].as_str().unwrap().contains("Unreal"));
         let empty = listing(&find(&[dir.0.join("missing")]));
         assert!(empty["apps"].as_array().unwrap().iter().all(|a| a["installed"] == json!(false)));
     }

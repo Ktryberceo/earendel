@@ -9,6 +9,8 @@
 //! - `POST /earendel/connectors/{id}/disconnect` → forget the credential
 //! - `POST /earendel/connectors/{id}/install` → the local program from its pinned release; for an
 //!   app on this Mac `{"confirm": token}`, the token of the plan the page showed
+//! - `POST /earendel/connectors/{id}/plan` `{"project"}` → Unity's plan for one project; its install
+//!   then carries `{"confirm": token, "project": path}`
 //! - `POST /earendel/connectors/{id}/uninstall` → an app's add-on out of the app, its server deleted
 //! - `GET /earendel/connectors/apps` → which known apps (Blender, Unity, Unreal Engine) are installed
 //! - `POST /earendel/connectors/{id}/writes` `{"on": bool}` → writes allowed or not
@@ -58,6 +60,10 @@ impl Reply {
 
 fn refusal(code: u16, refusal: super::Refusal) -> Reply {
     Reply::json(code, json!({"reason": refusal.reason, "detail": refusal.detail}))
+}
+
+fn text(body: &[u8], key: &str) -> Option<String> {
+    serde_json::from_slice::<Value>(body).ok()?.get(key)?.as_str().map(str::to_string)
 }
 
 fn flag(body: &[u8], key: &str) -> Option<bool> {
@@ -111,9 +117,13 @@ pub fn app(service: &Service, method: &str, route: &str, body: &[u8]) -> Reply {
             Err(r) => row(Err(r)),
         },
         [id, "disconnect"] => row(service.disconnect(id)),
+        [id, "plan"] => match text(body, "project") {
+            Some(project) => row(service.plan_for(id, &project)),
+            None => Reply::json(400, json!({"reason": "project_required"})),
+        },
         [id, "install"] => {
-            let confirm = serde_json::from_slice::<Value>(body).ok().and_then(|v| v.get("confirm").and_then(Value::as_str).map(str::to_string));
-            match service.install(id, confirm.as_deref()) {
+            let (confirm, project) = (text(body, "confirm"), text(body, "project"));
+            match service.install(id, confirm.as_deref(), project.as_deref()) {
                 Err(r) if r.reason == "confirmation_required" => refusal(409, r),
                 other => row(other),
             }

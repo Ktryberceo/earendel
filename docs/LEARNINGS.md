@@ -1494,6 +1494,20 @@ out without tools; it now counts only the chat's web searches.
 - Tests: `job_tests::the_plan_stays_in_the_view_after_elision_and_dropping`,
   `journal_tests::each_changing_call_sends_the_diff_between_its_blobs`.
 
+## 2026-11-01 — MCP for Unity: stdio is not its default, telemetry goes through the server
+
+- MCP for Unity 10.3.0 defaults to HTTP (the editor connects to a server on localhost:8080); with
+  stdio the editor listens on 127.0.0.1:6400–6499 and the server finds the port in `~/.unity-mcp`.
+  Earendel uses stdio: the person switches it once in Window › MCP for Unity.
+- Its telemetry is on by default; the editor hands its events to the server, so a sandboxed server
+  without network plus `DISABLE_TELEMETRY` closes both sides. The server still writes a customer id
+  and logs under `HOME`: give it its work folder as home, and `UNITY_MCP_STATUS_DIR` for the port files.
+- Its annotations are honest and strict: `find_gameobjects` is not read-only (it may trigger a
+  refresh) but declared not destructive, idempotent, closed-world. Treating only `readOnlyHint` as a
+  read would have put every scene lookup behind a confirmation.
+- In a zsh stand-in server, `status` is a read-only special parameter: a variable named so kills the
+  script, which the client sees as "the server stopped".
+
 ## 2026-11-01 — Blender's official MCP add-on: online access, port without auth, read tools that write
 
 - Blender Lab's add-on `mcp` 1.0.3 refuses to start its server unless Blender's "Allow Online Access"

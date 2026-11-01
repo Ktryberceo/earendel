@@ -29,6 +29,18 @@
   available in the sandbox); a job or a chat command waits for the card Consenti / Nega / Consenti
   sempre on the work window; no answer in the chosen wait is Nega. «Consenti sempre» never leaves
   the Mac (no export, no import).
+### Connectors to apps on this Mac: Unity
+- «App sul Mac» offers Unity (MCP for Unity 10.3.0, CoplayDev, MIT) when a Unity editor is installed.
+  The person picks a project (the ones Unity Hub knows, or a folder); the plan for that project says
+  what is downloaded (the package and the server's 71 Python packages, each with its SHA-256), where
+  it is written, and the one line added to the project's Packages/manifest.json, copied aside first.
+  «Aggiungi a un altro progetto…» repeats it for another project; «Disinstalla» takes the line out of
+  each project and deletes the connector's folder.
+- The server runs with Earendel's Python under `sandbox-exec`, its own packages only, its home in its
+  work folder, network only to Unity's bridge ports on 127.0.0.1 (6400–6499); its telemetry is off.
+- Arc finds objects and reads the console at once; scene, asset and script changes and any C# or
+  menu item wait for the person's yes; the cloud asset generators are never offered.
+
 ### Connectors to apps on this Mac: Blender
 - The Connettori page has a section «App sul Mac». Blender appears there when it is installed; Unity
   and Unreal Engine are named, with their connectors still to come. `GET /earendel/connectors/apps`
