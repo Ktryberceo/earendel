@@ -227,19 +227,39 @@ fn simple(words: &[String]) -> Risk {
     }
 }
 
-/// The interpreter's options before its script or module say the code is inline.
+/// Whether the interpreter may run code that is not a file of the project: inline code, code from
+/// stdin, or an option this reader does not know (it may take a value, or load code itself). Only
+/// known options are passed over, up to the script (`app.py`) or the module (`-m pytest`).
 fn inline_code(program: &str, args: &[String]) -> bool {
-    let letters = if program == "node" { "ep" } else { "c" };
-    for a in args {
-        if a == "-" || a == "--eval" || a == "--print" || a.starts_with("--eval=") || a.starts_with("--print=") {
-            return true;
+    // python's options without a value (combinable, -Bq), and the two with one (-W x, -X y).
+    const PYTHON_FLAGS: &str = "BbdEhiIOPqsSuvVx";
+    const PYTHON_VALUED: [&str; 2] = ["-W", "-X"];
+    // node's options that load nothing and take no value.
+    const NODE_FLAGS: [&str; 6] = ["--test", "--check", "--no-warnings", "--enable-source-maps", "--trace-warnings", "--watch"];
+    let mut k = 0;
+    while k < args.len() {
+        let a = args[k].as_str();
+        if program == "node" {
+            if !a.starts_with('-') {
+                return false;
+            }
+            if !NODE_FLAGS.contains(&a) {
+                return true;
+            }
+        } else {
+            if a == "-m" || (!a.starts_with('-')) {
+                return false;
+            }
+            if PYTHON_VALUED.contains(&a) {
+                k += 2;
+                continue;
+            }
+            let known = !a.starts_with("--") && a.len() > 1 && a[1..].chars().all(|c| PYTHON_FLAGS.contains(c));
+            if !known {
+                return true;
+            }
         }
-        if a == "-m" || !a.starts_with('-') {
-            return false;
-        }
-        if !a.starts_with("--") && a[1..].chars().any(|c| letters.contains(c)) {
-            return true;
-        }
+        k += 1;
     }
     false
 }
@@ -498,10 +518,12 @@ mod tests {
 
     #[test]
     fn inline_code_is_always_asked() {
-        for script in ["python3 -c 'print(1)'", "python -Bc 'x'", "python3 -", "node -e '1'", "node -pe '1'", "node --eval x", "node -p 1", "node --print 1"] {
+        for script in ["python3 -c 'print(1)'", "python -Bc 'x'", "python3 -", "node -e '1'", "node -pe '1'", "node --eval x", "node -p 1", "node --print 1",
+                       "python3 -W ignore -c 'x'", "python3 -X dev -c 'x'", "python3 -Wignore -c x", "node -r ./hook.js app.js", "node --require x app.js",
+                       "node --import x app.js", "node --input-type=module -e x", "python3 --unknown x.py"] {
             assert!(risky(script), "{script}: {:?}", classify_shell(script));
         }
-        for script in ["python3 app.py", "python3 -m pytest -q", "node test.js"] {
+        for script in ["python3 app.py", "python3 -m pytest -q", "node test.js", "python3 -B -u app.py", "python3 -W ignore app.py", "node --test", "python3 app.py -c config"] {
             assert_eq!(classify_shell(script), Risk::Safe, "{script}");
         }
     }
