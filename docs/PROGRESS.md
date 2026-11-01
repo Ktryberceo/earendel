@@ -665,3 +665,11 @@ cambiato, risultato misurato, prossimo passo.
 - Ogni scelta vale subito: app nativa (accento, barra laterale, animazioni) e chat (stile iniettato dall'app, senza ricaricare e senza toccare il bundle di Open WebUI). Esporta/Importa/Ripristina includono le chiavi; tutte le voci sono nella ricerca.
 - Verificato da AppearanceCheck in una WKWebView vera con chat.css: dimensioni, caratteri, interlinea, larghezza, accento chiaro/scuro, passaggio a scuro senza ricaricare. Non provato nell'app avviata (il Mac era occupato).
 - Prossimo: prova dal vivo nella build di oggi, in particolare il ragionamento aperto (impostazione di Open WebUI, ricarica una volta) e i selettori sul DOM reale.
+
+## 2026-11-01 — Impostazioni complete (Claude, sessione laterale)
+
+- Ramo `ai/settings-complete` da `ai/031-integration`, con l'ultimo `ai/031-integration` (Aspetto) già dentro. Sezioni nuove: Notifiche, Scorciatoie, Chat, Sessioni, Spazio di lavoro, Sicurezza, Voce; Modelli › Riserva e aiutanti; Avanzate › Limiti di Arc.
+- L'host legge `arc-settings.json` (nuovo `arc_settings.rs`): personalità e fuso in chat e nei lavori, passi, tentativi, letture, uscita dei comandi, aiutanti; attesa delle approvazioni dei connettori (mai oltre 30 min); il motore oscura i segreti prima del cloud. Senza file, tutto come prima.
+- L'app: notifiche per tipo con «Prova notifica», scorciatoie dei menu rimappabili con conflitti, archiviazione automatica, variabili del terminale (mai da Importa, mai quelle che eseguono codice), repository git da importare, lingua e durata della dettatura, voce di Kokoro.
+- Verificato: test Rust (job 223, host 449, motore), ArcSettingsCheck e SettingsCheck (effetto di ogni impostazione), test Python della chat. Non provato nell'app avviata (il Mac era occupato).
+- Resta: approvazione dei comandi di Arc (Sempre/Solo rischiosi/Mai) e allowlist: oggi non esistono carte di conferma per i comandi, solo la sandbox; modello di riserva quando un modello locale non risponde.
