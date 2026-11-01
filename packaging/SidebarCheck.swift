@@ -224,8 +224,24 @@ enum SidebarCheck {
                 }
             }
         }
+        longTitles(sidebar, root: root)
         filterMenu(sidebar, root: root, defaults: defaults)
         print("PASS")
+    }
+
+    /// A routine monitor's title, many lines long (final22): one line with "…", as tall as the others.
+    static func longTitles(_ sidebar: SessionsSidebarView, root: NSView) {
+        sidebar.show(rows: [row("long", String(repeating: "Monitor della routine sul server di casa\n", count: 40), ago: 10),
+                            row("short", "Breve", ago: 20)])
+        root.layoutSubtreeIfNeeded()
+        let rows = descendants(sidebar).filter { $0.accessibilityRole() == .button && $0.className.hasSuffix("SessionRowView") }
+        expect(rows.count == 2, "two rows: \(rows.count)")
+        let heights = Set(rows.map(\.frame.height))
+        expect(heights.count == 1, "the long title's row is as tall as the short one's: \(heights)")
+        let long = rows.first { ($0.accessibilityLabel() ?? "").hasPrefix("Monitor") }!
+        let title = long.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Monitor") }!
+        expect(!title.stringValue.contains("\n") && title.maximumNumberOfLines == 1 && title.lineBreakMode == .byTruncatingTail
+               && frame(title, in: root).maxX <= frame(sidebar, in: root).maxX, "one line, cut with … inside the column: \(frame(title, in: root))")
     }
 
     static func item(_ menu: NSMenu, _ title: String) -> NSMenuItem? {

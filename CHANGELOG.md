@@ -29,6 +29,13 @@
   registered it; the previous one stays active.
 - The panel has a hidden microphone and a `dictate` hook for the dictation of `ai/voice`.
 ### Fixed
+- The status bar shows the chat's project (the one the host reads for its turns), and a click on it
+  opens Annulla questo lavoro.
+- The Ragionamento menu stays inside the window: above its button when there is room, otherwise
+  below, moved in from the edge, scrolling in a short window.
+- Reopening the sidebar shares the window's width with the panel instead of asking for more.
+- A session's title is always one line in the sidebar and the tabs, cut with "…", whatever it holds
+  (line breaks included).
 - The work window always fits the screen: a frame saved too wide comes back inside it, and the window
   can be made as narrow as its minimum (760 pt); the columns and the pages give way, and the project
   panel steps aside when even the narrowest columns do not fit.

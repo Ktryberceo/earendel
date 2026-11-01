@@ -56,7 +56,7 @@ struct SessionRow: Equatable {
     init?(_ value: [String: Any]) {
         guard let id = value["chat_id"] as? String, !id.isEmpty else { return nil }
         chatID = id
-        let raw = (value["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let raw = oneLine(value["title"] as? String ?? "")
         title = raw.isEmpty ? "Sessione senza titolo" : raw
         updatedAt = (value["updated_at"] as? NSNumber)?.doubleValue ?? 0
         pinned = value["pinned"] as? Bool ?? false
@@ -409,4 +409,19 @@ func fitWindowFrame(_ frame: CGRect, visible: CGRect?, minimum: CGSize) -> CGRec
     fitted.origin.x = min(max(frame.minX, visible.minX), visible.maxX - fitted.width)
     fitted.origin.y = min(max(frame.minY, visible.minY), visible.maxY - fitted.height)
     return fitted
+}
+
+/// The status bar's project: the one the host reads for the chat's turn, else the newest job
+/// receipt's. Empty names count as none.
+func statusProject(files: String?, row: String?) -> String? {
+    [files, row].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+}
+
+/// A title for one line: every run of spaces, tabs and line breaks becomes one space, and a very
+/// long one is cut (the label adds its own "…" where it no longer fits). Live on final22 a routine
+/// monitor's title, many lines long, filled the sidebar.
+func oneLine(_ text: String, limit: Int = 300) -> String {
+    let words = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline || $0 == "\u{2028}" || $0 == "\u{2029}" })
+    let line = words.joined(separator: " ")
+    return line.count > limit ? String(line.prefix(limit)) + "…" : line
 }

@@ -69,6 +69,13 @@ enum WorkspaceCheck {
         tabChecks()
         widthChecks()
         frameChecks()
+        let monitor = SessionRow(["chat_id": "m", "title": "Monitor routine\n\nControlla ogni ora\tlo stato\r\n" + String(repeating: "del server ", count: 400)])!
+        expect(!monitor.title.contains("\n") && !monitor.title.contains("\t") && !monitor.title.contains("  ") && monitor.title.count <= 301
+               && monitor.title.hasPrefix("Monitor routine Controlla ogni ora lo stato del server") && monitor.title.hasSuffix("…"),
+               "a long title with line breaks becomes one line: \(monitor.title.prefix(80))")
+        expect(oneLine("  a\u{2028}b  ") == "a b" && SessionRow(["chat_id": "e", "title": "\n\n"])!.title == "Sessione senza titolo", "separators and empty")
+        expect(statusProject(files: "progetto-a", row: "progetto-b") == "progetto-a" && statusProject(files: nil, row: "progetto-b") == "progetto-b"
+               && statusProject(files: " ", row: nil) == nil, "the bar's project: the host's for the chat, else the receipt's")
         print("PASS: workspace logic")
     }
 

@@ -369,11 +369,42 @@
   var toggle = null;
   var rows = [];
 
+  // Where the menu goes: above the button, its right edge on the button's, moved left, below or
+  // made to scroll as needed so all of it stays inside the window (live on final22 it opened past
+  // the window's edge). Sizes in CSS pixels; `margin` from every edge, `gap` from the button.
+  function menuSpot(anchor, size, view) {
+    var margin = 8, gap = 8;
+    var width = Math.min(size.width, Math.max(0, view.width - 2 * margin));
+    var height = Math.min(size.height, Math.max(0, view.height - 2 * margin));
+    var left = Math.min(Math.max(margin, anchor.right - width), view.width - width - margin);
+    var top = anchor.top - gap - height;
+    if (top < margin) top = anchor.bottom + gap;
+    if (top + height > view.height - margin) top = Math.max(margin, view.height - height - margin);
+    return { left: Math.max(margin, left), top: top, maxHeight: height, scrolls: height < size.height };
+  }
+  window.__earendelThinkingSpot = menuSpot;
+
+  function place() {
+    if (!menu || !trigger || typeof trigger.getBoundingClientRect !== "function") return;
+    menu.style.maxHeight = "";
+    var box = trigger.getBoundingClientRect();
+    var spot = menuSpot(box, { width: menu.offsetWidth, height: menu.scrollHeight || menu.offsetHeight },
+      { width: window.innerWidth, height: window.innerHeight });
+    menu.style.position = "fixed";
+    menu.style.right = "auto";
+    menu.style.bottom = "auto";
+    menu.style.left = spot.left + "px";
+    menu.style.top = spot.top + "px";
+    menu.style.maxHeight = spot.maxHeight + "px";
+    menu.style.overflowY = spot.scrolls ? "auto" : "";
+  }
+
   function open(show) {
     if (!menu) return;
     if (show) menu.removeAttribute("hidden");
     else menu.setAttribute("hidden", "");
     trigger.setAttribute("aria-expanded", show ? "true" : "false");
+    if (show) place();
   }
   function isOpen() { return !!menu && menu.getAttribute("hidden") === null; }
 
@@ -426,6 +457,7 @@
     root.appendChild(trigger);
     root.appendChild(menu);
     document.addEventListener("click", function () { if (isOpen()) open(false); });
+    window.addEventListener("resize", function () { if (isOpen()) place(); });
     document.addEventListener("keydown", function (event) {
       if (event.key === "Escape" && isOpen()) { open(false); trigger.focus(); }
     });

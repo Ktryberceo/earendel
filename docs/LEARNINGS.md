@@ -801,6 +801,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-01 — A button laid over a label can squeeze it to nothing.** The status bar's project name
+  was there on final22 but 4 pt wide: the transparent button over it hugs its own (empty) width at 250,
+  the label resists compression at 250, and the tie went to the button. An overlay button gets hugging
+  and compression 1. WindowChromeCheck now measures the name's width.
+- **2026-11-01 — A label shows every line of its text; one-line titles need the text made one line.**
+  `NSTextField(labelWithString:)` with `.byTruncatingTail` still draws a title's line breaks as lines:
+  a routine monitor's title filled the sidebar on final22. Titles go through `oneLine` (whitespace runs,
+  line and paragraph separators to one space, 300 characters) and the labels are single-line mode.
+
 - **2026-11-01 — Required column widths and page edges set the window's minimum; a saved frame is
   restored as it is.** Live on final22 the work window reopened at 1646 pt on a 1280 pt screen and
   would not go below 1459. Three causes: the sidebar's and the panel's widths were required constants;

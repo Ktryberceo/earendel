@@ -153,6 +153,18 @@ enum WindowChromeCheck {
         chrome(workWindow, root, "work, simple view")
         expect(!trafficLights(workWindow).contains { $0.intersects(inWindow(chat)) }, "work: the chat page is clear of the traffic lights")
         tabsAndEdges(layout, root: root, chat: chat, sidebar: sidebar, right: right, window: workWindow, defaults: defaults)
+        // The chat's project in the status bar, and from it Annulla questo lavoro (final22: never shown).
+        status.update(status: ["line": "Arc pronto · Light", "tone": "ready"], mode: .simple, chat: "c1", project: "progetto-orto")
+        root.layoutSubtreeIfNeeded()
+        let projectFrame = inWindow(status.project)
+        expect(!status.project.isHidden && status.project.stringValue == "progetto-orto" && projectFrame.width > 40
+               && root.bounds.contains(projectFrame), "the project shows in the bar: \(projectFrame)")
+        var projectMenus = 0
+        status.onProject = { _ in projectMenus += 1 }
+        status.projectButton.performClick(nil)
+        expect(projectMenus == 1 && status.projectButton.toolTip?.contains("annulla") == true, "a click on it opens the project's menu (Annulla questo lavoro)")
+        status.update(status: ["line": "Arc pronto · Light", "tone": "ready"], mode: .simple, chat: nil, project: nil)
+        expect(status.project.isHidden && status.projectButton.isHidden, "no project: nothing to click")
         // The status bar's downloads chip (EAR-132), on the host's fixture.
         let fixture = #"{"downloads_on": true, "active": "qwen3.6:35b-coding", "models": [{"name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true, "done_bytes": 6550000000, "total_bytes": 6550000000, "speed_bps": 0, "eta_s": null, "error": null}, {"name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "state": "downloading", "usable": false, "done_bytes": 10180000000, "total_bytes": 22620000000, "speed_bps": 41000000, "eta_s": 303, "error": null}]}"#
         var hostStatus: [String: Any] = ["line": "Arc pronto · Light", "tone": "ready",

@@ -73,6 +73,20 @@ enum WindowLimitsCheck {
             let need = squeezed(root)
             expect(need <= min, "the window can go down to \(min) with pages \(shown ? "shown" : "hidden"): its content needs \(need)")
         }
+        // Closing and reopening the sidebar in a 1280 pt window shares the width inside it (final22:
+        // reopening widened the window).
+        window.setFrame(NSRect(x: 0, y: 0, width: 1280, height: 800), display: false)
+        layout.refit()
+        root.layoutSubtreeIfNeeded()
+        for shown in [false, true, false, true] {
+            layout.showSidebar(shown, sidebar, animated: false)
+            root.layoutSubtreeIfNeeded()
+            let side = shown ? sidebar.frame.width : 0, chatWidth = chat.frame.width, right = panel.frame.width
+            expect(window.frame.width == 1280 && abs(side + chatWidth + right - root.bounds.width) < 1,
+                   "sidebar \(shown ? "open" : "closed"): \(side) + \(chatWidth) + \(right) inside \(root.bounds.width)")
+            expect(chatWidth >= CGFloat(PaneWidths.chatMin) - 0.5 && squeezed(root) <= min, "the chat keeps its minimum: \(chatWidth)")
+        }
+        expect(widths.sidebar == 420 && widths.panel == 760, "the person's widths stay saved")
         // Each column's own content fits its narrowest width.
         let box = NSView(frame: NSRect(x: 0, y: 0, width: 3_000, height: 900))
         for (name, view, limit) in [("pannello", panel as NSView, PaneWidths.panelRange.lowerBound), ("barra laterale", sidebar, PaneWidths.sidebarRange.lowerBound)] {
