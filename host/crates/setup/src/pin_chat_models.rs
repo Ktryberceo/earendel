@@ -80,6 +80,21 @@ UPDATE \"user\"
    );
 ";
 
+// Open WebUI's «Novità» (its own release notes, in English) means nothing to an Earendel user: it
+// opens for an admin while ui.showChangelog is not false (final26, after a clean reset).
+const HIDE_RELEASE_NOTES_SQL: &str = "
+UPDATE \"user\"
+   SET settings = jsonb_set(
+     CASE
+       WHEN settings IS NULL OR jsonb_typeof(settings::jsonb) <> 'object' THEN '{}'::jsonb
+       ELSE settings::jsonb
+     END,
+     '{ui,showChangelog}',
+     'false'::jsonb,
+     true
+   );
+";
+
 const RETIRE_SAVED_MODEL_SQL: &str = "
 UPDATE \"user\"
    SET settings = jsonb_set(
@@ -117,6 +132,17 @@ UPDATE \"user\" SET settings = {SQLITE_SETTINGS};
 UPDATE \"user\" SET settings = json_set(settings, '$.ui', json('{{}}'))
  WHERE json_type(settings, '$.ui') IS NOT 'object';
 UPDATE \"user\" SET settings = json_set(settings, '$.ui.defaultUploadContext', 'full');
+"
+    )
+}
+
+fn hide_release_notes_sqlite() -> String {
+    format!(
+        "
+UPDATE \"user\" SET settings = {SQLITE_SETTINGS};
+UPDATE \"user\" SET settings = json_set(settings, '$.ui', json('{{}}'))
+ WHERE json_type(settings, '$.ui') IS NOT 'object';
+UPDATE \"user\" SET settings = json_set(settings, '$.ui.showChangelog', json('false'));
 "
     )
 }
@@ -701,6 +727,11 @@ impl Pins<'_> {
         self.run_sql(FULL_FILE_CONTEXT_SQL, &full_file_context_sqlite(), "Non sono riuscito a impostare il contesto pieno dei file.")
     }
 
+    /// Open WebUI's release notes stay closed: Earendel's own changes are in its menus.
+    pub fn hide_release_notes(&self) -> PyResult<()> {
+        self.run_sql(HIDE_RELEASE_NOTES_SQL, &hide_release_notes_sqlite(), "Non sono riuscito a chiudere le note di rilascio di Open WebUI.")
+    }
+
     /// A profile can still name a model that left the menu.
     pub fn retire_saved_model(&self) -> PyResult<()> {
         self.run_sql(RETIRE_SAVED_MODEL_SQL, RETIRE_SAVED_MODEL_SQLITE, "Non sono riuscito a togliere il modello ritirato dal profilo.")
@@ -782,6 +813,7 @@ impl Pins<'_> {
         self.enable_memory()?;
         self.retire_saved_model()?;
         self.prefer_full_file_context()?;
+        self.hide_release_notes()?;
         let applied = match &self.chat_db {
             Some(path) => chat_context::apply_chat_context_sqlite(&self.profile, &chat_context::CHAT_MODELS, chat_context::SUMMARY_PROMPT, path),
             None => chat_context::apply_chat_context(&self.profile, &chat_context::CHAT_MODELS, chat_context::SUMMARY_PROMPT, self.docker),
@@ -1177,6 +1209,10 @@ mod tests {
         assert_eq!(settings("a")["ui"]["models"], serde_json::json!(["qwen3.5:9b"]));
         assert_eq!(settings("a")["ui"]["defaultUploadContext"], "full");
         assert_eq!(settings("b")["ui"]["defaultUploadContext"], "full");
+        // final26: after a clean reset Open WebUI's own «Novità» (its release notes, in English) met
+        // a new Earendel user; Open WebUI shows it while ui.showChangelog is not false.
+        assert_eq!(settings("a")["ui"]["showChangelog"], false);
+        assert_eq!(settings("b")["ui"]["showChangelog"], false);
         let params = |id: &str| -> serde_json::Value {
             serde_json::from_str(&db.query_row("SELECT params FROM model WHERE id = ?1", [id], |r| r.get::<_, String>(0)).unwrap()).unwrap()
         };
