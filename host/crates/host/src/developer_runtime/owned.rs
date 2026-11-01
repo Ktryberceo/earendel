@@ -3,7 +3,7 @@
 //! owner directories, job records and replays, the saved chat, the workspace and the job).
 
 use super::py;
-use super::{failure_text, finally, kw, s, uuid4, uuid4_hex, window_ok, Mode, Rt, RtErr, R};
+use super::{finally, kw, s, uuid4, uuid4_hex, window_ok, Mode, Rt, RtErr, R};
 use crate::chat_agent::support::monotonic;
 use earendel_core::developer_context::pyobj;
 use earendel_core::developer_intent as di;
@@ -330,7 +330,8 @@ impl<'e> Rt<'e> {
             let Some(reason_text) = reason.as_str() else {
                 return Err(RtErr::raise("AttributeError", format!("'{}' object has no attribute 'startswith'", py::type_name(&reason))));
             };
-            let mut text = failure_text(reason_text, &result_ref, &rows)?;
+            let request = py::str_of(&py::dget(&self.item(turn, "developer_contract")?, "request")?);
+            let mut text = super::failure_with_helpers(reason_text, &result_ref, &rows, &request)?;
             let published = self.publish_incomplete_sources(lp, turn, workspace, record, identity, reason_text, &text)?;
             if published {
                 text = self.incomplete_text(&text)?;

@@ -686,6 +686,23 @@ fn the_delivery_says_what_each_builder_built_and_whether_they_worked_together() 
          costruzione di b.py (fermata da te).");
 }
 
+/// final22 gym: the job ran out of time after four builders passed their checks one at a time; the
+/// failure message must say so as a delivery does.
+#[test]
+fn a_failed_delivery_also_says_which_helpers_worked() {
+    let rows = [
+        json!({"phase": "delegate", "kind": "build", "ok": true, "files": ["iscritti.py"], "merged": ["iscritti.py"], "check_ok": true, "started_at": 100.0, "ended_at": 340.0}),
+        json!({"phase": "delegate", "kind": "build", "ok": true, "files": ["corsi.py"], "merged": ["corsi.py"], "check_ok": true, "started_at": 350.0, "ended_at": 600.0}),
+    ];
+    let text = super::failure_with_helpers("developer_deadline", &json!({}), &rows, "fai fare le parti a degli aiutanti").unwrap();
+    assert!(text.starts_with("Il lavoro sul progetto ha raggiunto il limite di tempo totale."), "{text}");
+    assert!(text.ends_with("\n\nAiutanti: 2, uno alla volta: costruzione di iscritti.py (verifica superata, unita al progetto), \
+        costruzione di corsi.py (verifica superata, unita al progetto)."), "{text}");
+    let failed = super::failure_with_helpers("correction_limit", &json!({}), &[json!({"phase": "check", "ok": false})], "usa dei sotto-agenti").unwrap();
+    assert!(failed.contains("Aiutanti: nessuno."), "{failed}");
+    assert!(!super::failure_with_helpers("developer_deadline", &json!({}), &[], "uno strumento").unwrap().contains("Aiutanti"));
+}
+
 #[test]
 fn the_delivery_says_what_arc_changed() {
     let text = "Progetto verificato.\n\nSe vuoi una copia, usa Scarica.";

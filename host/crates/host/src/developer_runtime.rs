@@ -901,6 +901,13 @@ pub fn incomplete_text(text: &str) -> String {
 }
 
 /// The terminal text of a failed job (`run_owned`'s `if not result.get('ok')` branch).
+/// [`failure_text`] with the helpers that really worked: a job stopped by the time limit or an error
+/// still says what its helpers did (final22 gym: four builders passed their checks, one at a time, and
+/// the failed delivery did not say so).
+pub fn failure_with_helpers(reason: &str, result: &Value, history: &[Value], request: &str) -> R<String> {
+    Ok(with_helpers(&failure_text(reason, result, history)?, request, history))
+}
+
 pub fn failure_text(reason: &str, result: &Value, history: &[Value]) -> R<String> {
     let review_status = py::dget(result, "review_status")?;
     let pending = review_status == json!("pending") || review_status == json!("incomplete");
