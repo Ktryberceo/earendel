@@ -10,6 +10,9 @@
   Ardesia, and free palettes with a licence file (Catppuccin, Solarized, Everforest, Nord, Rosé Pine,
   Tokyo Night, One), each light and dark, AA everywhere; the chat's whole grey scale and the native
   pages follow the theme.
+- Connettori, Memoria and App collegate use the same own controls (tool lists as small labelled
+  switches, the token field, link buttons); the terminal's variables are a styled text area; the
+  sessions sidebar follows the theme.
 - One «Ingrandisci» in the View menu; ⌘W closes the window in front, not a chat tab under
   Impostazioni; Esporta and Importa are no longer side by side at 4 pt.
 

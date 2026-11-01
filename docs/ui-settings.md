@@ -40,7 +40,14 @@ section never sets a font, a colour or a spacing of its own. `SettingsCheck.swif
   (72 pt for short codes); an action is a `SettingsButton` pill. The pop-up and the pills are
   subclasses of AppKit's, drawn by us, so keyboard, menus and accessibility stay the system's; the
   switch is its own control (Space toggles). Every one draws a 2 pt focus ring in the accent.
-  SettingsCheck fails on any native-looking control on a page. Primary buttons are
+  SettingsCheck fails on any native-looking control on a page. Also own: `SettingsNumberField`
+  (a whole number with − and +), `SettingsTextArea` (several lines, monospaced: the terminal's
+  variables), `SettingsLabeledSwitch` (a small switch with its words, for lists of things to allow:
+  a connector's tools), `SettingsSecureField` (a token) and the `.link` button role (the accent's
+  text, no pill). They live in `SettingsControls.swift`, which needs only Palette, SidebarControls
+  and CapabilitiesPage, so the pages embedded in Impostazioni use them too: Connettori, Memoria
+  and App collegate have no macOS control left (their "Torna alla conversazione", hidden in
+  Impostazioni, and the system alerts they open stay macOS's). Primary buttons are
   the accent; dangerous ones are red text and always ask first (`SettingsConfirm`: a sheet with the
   consequence in one sentence and the red button named for what it does).
 - **States**: an empty or error state is a row with an icon (`info.circle` quiet, or
@@ -134,7 +141,10 @@ tema" on another theme: the theme's own accent. A chosen accent is used only whe
 of the theme's surfaces, otherwise the theme's own stays (`EarendelLook.resolve`). On a theme other
 than Earendel's the chat gets Open WebUI's whole grey scale (`--color-white`, `--color-gray-50…950`,
 its own variables) from the theme, page to text, and chat.css's `--earendel-page`. The native pages
-(`CapabilitiesPalette`, so Impostazioni too) take the theme's panel, card, text and quiet text.
+(`CapabilitiesPalette`, so Impostazioni too) take the theme's panel, card, text and quiet text. The
+sessions sidebar takes the theme's side as its fill, its text and quiet text, and a wash of its
+accent for the selected session (`SidebarPalette`); on Earendel's theme it keeps macOS's sidebar
+material and system text, the look it had. The terminal at the bottom follows `EarendelPalette.page`.
 
 **Native.** `EarendelLook` (Palette.swift) holds what the native views read while drawing:
 `EarendelPalette.accent` and `.fill` resolve to the chosen accent at draw time; the sessions sidebar
@@ -169,6 +179,5 @@ that choice changes, then the page reloads once.
 **What stays fixed.** Impostazioni keeps the system font, its sizes and spacings (this document's
 rules above), whatever the type and density chosen: the window that changes the look must stay
 readable; it does take the theme's colours. Also fixed: the title bar, the menus, macOS's own
-panels and sheets, the native sessions sidebar's own fills (system greys with the accent's
-selection), the status colours (green, orange, red), the danger and warning reds of Impostazioni,
+panels and sheets, the status colours (green, orange, red), the danger and warning reds of Impostazioni,
 and the setup screen.

@@ -186,6 +186,7 @@ enum WorkspaceExtrasCheck {
         var sent: [(String, String, [String: Any]?)] = []
         memory.onSend = { sent.append(($0, $1, $2)) }
         expect(!memory.addButton.isEnabled && !memory.newEntry.isEnabled && !memory.cloud.isEnabled, "nothing to change while loading")
+        expect(memory.cloud is SettingsSwitch && memory.addButton is SettingsButton && memory.newEntry is SettingsField, "Memoria: Impostazioni's own controls")
         memory.show(state)
         expect(memory.rows.map(\.entry.id) == ["p1", "m1", "m2"] && memory.rows[0].proposal, "proposals first, under Da confermare")
         expect(memory.rows[0].primary.title == "Conferma" && memory.rows[1].primary.title == "Modifica", "row actions")

@@ -85,7 +85,8 @@ enum SettingsText {
 
 // MARK: - Controls
 
-enum SettingsButtonRole { case normal, primary, danger }
+/// normal, primary (the accent's fill), danger (red text), link (the accent's text, no pill).
+enum SettingsButtonRole { case normal, primary, danger, link }
 
 enum SettingsControl {
     static func toggle(_ target: AnyObject?, _ action: Selector?) -> SettingsSwitch {
@@ -386,11 +387,14 @@ final class SettingsButton: NSButton {
 
     override func draw(_ dirtyRect: NSRect) {
         let shape = bounds.insetBy(dx: 1, dy: 1)
+        if role == .link, isHighlighted { NSGraphicsContext.current?.cgContext.setAlpha(0.6) }
         let path = NSBezierPath(roundedRect: shape, xRadius: shape.height / 2, yRadius: shape.height / 2)
         NSGraphicsContext.saveGraphicsState()
         if !isEnabled { NSGraphicsContext.current?.cgContext.setAlpha(0.45) }
         let pressed = isHighlighted
         switch role {
+        case .link:
+            break
         case .primary:
             EarendelPalette.fill.setFill()
             path.fill()
@@ -403,7 +407,7 @@ final class SettingsButton: NSButton {
             path.stroke()
         }
         let color: NSColor = role == .primary ? EarendelPalette.onFill
-            : role == .danger ? SettingsPalette.danger : SettingsPalette.text
+            : role == .danger ? SettingsPalette.danger : role == .link ? SettingsPalette.accent : SettingsPalette.text
         let text = NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: color])
         let size = text.size()
         text.draw(at: NSPoint(x: shape.midX - size.width / 2, y: shape.midY - size.height / 2))
@@ -576,5 +580,86 @@ final class SettingsTextArea: NSView {
         (editing ? SettingsPalette.accent : SettingsControlPalette.edge).setStroke()
         path.lineWidth = editing ? 1.5 : 1
         path.stroke()
+    }
+}
+
+/// On/off with its words beside it (a list of things to allow, one per line): a small switch, then
+/// the title. An NSButton of the switch type underneath, so `state`, `title`, target and action are
+/// AppKit's; only the look is ours (no macOS checkbox in Impostazioni).
+final class SettingsLabeledSwitch: NSButton {
+    convenience init(title: String, target: AnyObject?, action: Selector?) {
+        self.init(frame: .zero)
+        setButtonType(.switch)
+        self.title = title
+        self.target = target
+        self.action = action
+        isBordered = false
+        font = .systemFont(ofSize: 12)
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let width = (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width
+        return NSSize(width: ceil(width) + 38, height: 20)
+    }
+
+    override var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSGraphicsContext.saveGraphicsState()
+        if !isEnabled { NSGraphicsContext.current?.cgContext.setAlpha(0.4) }
+        let track = NSRect(x: 1, y: (bounds.height - 16) / 2, width: 28, height: 16)
+        let on = state == .on
+        (on ? EarendelPalette.fill : SettingsControlPalette.off).setFill()
+        NSBezierPath(roundedRect: track, xRadius: 8, yRadius: 8).fill()
+        (on ? EarendelPalette.onFill : NSColor.white).setFill()
+        NSBezierPath(ovalIn: NSRect(x: on ? track.maxX - 14 : track.minX + 2, y: track.minY + 2, width: 12, height: 12)).fill()
+        let text = NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: SettingsPalette.text])
+        let size = text.size()
+        text.draw(at: NSPoint(x: track.maxX + 8, y: bounds.midY - size.height / 2))
+        NSGraphicsContext.restoreGraphicsState()
+        SettingsControlPalette.focus(self, NSBezierPath(roundedRect: track.insetBy(dx: -2, dy: -2), xRadius: 10, yRadius: 10))
+    }
+}
+
+/// A field for a secret (a token): typed text shows as dots, the look of SettingsField.
+final class SettingsSecureField: NSSecureTextField {
+    final class Cell: NSSecureTextFieldCell {
+        func inset(_ rect: NSRect) -> NSRect { rect.insetBy(dx: 8, dy: 5) }
+        override func drawingRect(forBounds rect: NSRect) -> NSRect { super.drawingRect(forBounds: inset(rect)) }
+        override func edit(withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, event: NSEvent?) {
+            super.edit(withFrame: inset(rect), in: view, editor: editor, delegate: delegate, event: event)
+        }
+        override func select(withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, start: Int, length: Int) {
+            super.select(withFrame: inset(rect), in: view, editor: editor, delegate: delegate, start: start, length: length)
+        }
+    }
+
+    override class var cellClass: AnyClass? { get { Cell.self } set {} }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isBezeled = false
+        isBordered = false
+        drawsBackground = false
+        focusRingType = .none
+        font = SettingsControlPalette.font
+        textColor = SettingsPalette.text
+        cell?.isScrollable = true
+        heightAnchor.constraint(equalToConstant: SettingsControlPalette.height).isActive = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let shape = bounds.insetBy(dx: 1, dy: 1)
+        let path = NSBezierPath(roundedRect: shape, xRadius: 7, yRadius: 7)
+        SettingsControlPalette.fill.setFill()
+        path.fill()
+        let editing = currentEditor() != nil
+        (editing ? SettingsPalette.accent : SettingsControlPalette.edge).setStroke()
+        path.lineWidth = editing ? 1.5 : 1
+        path.stroke()
+        super.draw(dirtyRect)
     }
 }
