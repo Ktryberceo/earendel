@@ -5,6 +5,20 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-01 — Voice: what decided the configuration.** Measured on the M2 Max with FLEURS Italian
+  (docs/voice-comparison.md, docs/research/voice/results-2026-11-01/):
+  - whisper.cpp large-v3-turbo q5_0 on the CPU alone takes 6 s for a 14 s sentence; with the Core ML
+    encoder on the Neural Engine, 0.6 s at the same WER (1.9 %), without the GPU. q8_0 is no more
+    accurate. The Core ML encoder (1.2 GB) compiles for about 100 s on a Mac's first load.
+  - Kokoro int8 is 2.5x slower than fp32 on this CPU (ONNX Runtime 1.28.2); ONNX Runtime's Core ML
+    provider aborts on Kokoro (dynamic `TopK` shape with zero elements).
+  - sherpa-onnx v2.0 removed espeak-ng: Kokoro and Piper read Italian with the English lexicon.
+    v1.13.8 is the last release that speaks Italian.
+  - WebKit records AAC in MP4 and Open WebUI's voice conversation names it `recording.wav`: sniff the
+    bytes, never trust the name. Without ffmpeg, Open WebUI's pydub path fails: set
+    `BYPASS_PYDUB_PREPROCESSING`. WebKit plays WAV served as `audio/mpeg`.
+  - Arc's name comes back as "Archie" from whisper with every spelling tried ("Ark", "Arch", "Àrc").
+
 - **2026-10-30 — Heavy holds three 256K slots in 32 GB; parallel generation is 1.7x faster.** Measured
   with the app's llama-server (b11960), q8_0 KV, MTP, 262144 per slot, app closed: RSS 25.0 / 28.8 / 32.2 GB
   for 1 / 2 / 3 slots (3.6 GB per extra slot: the hybrid model keeps a KV cache only in its attention layers),
@@ -44,7 +58,8 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   model). Rendering the template (jinja2) for turn 1 + its answer and for turn 2: shared prefix
   338/429 characters without `preserve_thinking`, 429/429 with it. Not yet measured in the app.
 - **2026-10-30 — Open WebUI's speech input is broken in the bundle by PyAV 19, and saved settings beat
-  the environment.**
+  the environment.** (Superseded 2026-11-01: speech no longer goes through faster-whisper; the engine
+  serves `/v1/audio/*`. The saved-settings lesson still holds.)
   - Transcribing a `say` recording offline with the bundled faster-whisper 1.2.1 and the pinned "base"
     model failed with `TypeError: open() got an unexpected keyword argument 'metadata_errors'`.
     PyAV 19 removed that argument; faster-whisper's main branch already passes it only below 19.
