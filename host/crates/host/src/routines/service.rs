@@ -67,9 +67,11 @@ pub struct Service<Z> {
     desk: Mutex<Desk>,
 }
 
-/// The text the app sends: the saved request, naming its project as context.
+/// The text the app sends: the saved request, naming its project as context, on the request's last
+/// line (the chat's title comes from it: live test final20, the "\n\n" before the routine's name
+/// put the title on two lines).
 pub fn run_text(routine: &Routine) -> String {
-    format!("{}\n\n{ROUTINE_MARK}{}» sul progetto {})", routine.request, routine.name, routine.project)
+    format!("{} {ROUTINE_MARK}{}» sul progetto {})", routine.request.trim_end(), routine.name, routine.project)
 }
 
 /// How a routine's text names its routine and project ([`run_text`]).
@@ -79,7 +81,10 @@ pub const ROUTINE_MARK: &str = "(Routine «";
 /// Naming the project used to force project mode, so a question in a routine rewrote the project's
 /// main.py (live test final17).
 pub fn is_routine_text(text: &str) -> bool {
-    text.lines().last().is_some_and(|l| l.starts_with(ROUTINE_MARK) && l.contains("» sul progetto progetto-") && l.ends_with(')'))
+    let Some(line) = text.lines().last() else { return false };
+    let Some(at) = line.rfind(ROUTINE_MARK) else { return false };
+    let tail = &line[at..];
+    tail.contains("» sul progetto progetto-") && tail.ends_with(')') && (at == 0 || line[..at].ends_with(' '))
 }
 
 fn outcome_of(result: &str) -> Outcome {
@@ -439,4 +444,26 @@ pub fn owner_of(user: &str) -> String {
 
 pub fn root_dir() -> PathBuf {
     crate::task_loop::services::projects_dir()
+}
+
+/// The chats routines ran in, with their project, for one account folder (`<root>/<owner>`): a
+/// routine's chat may never reach a job, so no receipt names its project (live test final20: the
+/// routine's chat showed no project, and "Annulla questo lavoro" could not be reached from it).
+pub fn chat_projects(account: &std::path::Path) -> serde_json::Map<String, Value> {
+    let mut out = serde_json::Map::new();
+    let Ok(dirs) = std::fs::read_dir(account) else { return out };
+    for entry in dirs.flatten() {
+        let project = entry.file_name().to_string_lossy().into_owned();
+        if !project_ok(&project) {
+            continue;
+        }
+        for routine in store::load(&entry.path()).unwrap_or_default() {
+            for run in routine.history.iter().chain(routine.last_run.iter()) {
+                if let Some(chat) = &run.session {
+                    out.insert(chat.clone(), json!(project));
+                }
+            }
+        }
+    }
+    out
 }

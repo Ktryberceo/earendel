@@ -283,7 +283,8 @@ final class TerminalPageView: NSView {
         card.key = "job:" + job.jobID
         let icon = NSImageView(image: NSImage(systemSymbolName: state.symbol, accessibilityDescription: state.title) ?? NSImage())
         icon.symbolConfiguration = .init(pointSize: 13, weight: .semibold)
-        icon.contentTintColor = [.running: EarendelPalette.accent, .done: NSColor.systemGreen, .stopped: CapabilitiesPalette.quiet, .failed: NSColor.systemRed][state]
+        icon.contentTintColor = [.running: EarendelPalette.accent, .done: NSColor.systemGreen, .stopped: CapabilitiesPalette.quiet, .failed: NSColor.systemRed,
+                                 .undone: CapabilitiesPalette.quiet][state]
         let request = job.request.split(separator: "\n").first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? ""
         let title = NSTextField(labelWithString: request.isEmpty ? "Lavoro senza richiesta" : request)
         title.font = .systemFont(ofSize: 13, weight: .semibold)

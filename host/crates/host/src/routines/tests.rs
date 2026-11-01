@@ -402,6 +402,9 @@ mod service_flow {
         svc.started(OWNER, &json!({"token": token, "chat_id": "chat-1"}), nine + 40, 7).unwrap();
         assert_eq!(svc.list(OWNER).unwrap()["running"], id.as_str());
         assert_eq!(last(&svc)["session_id"], "chat-1");
+        // The routine's chat names its project in the sidebar, even without a job (final20).
+        let chats = crate::routines::service::chat_projects(&root.0.join(OWNER));
+        assert_eq!(chats.get("chat-1"), Some(&json!(PROJECT)));
         // An older job of the same chat (seq ≤ floor) is not this run's end.
         svc.tick(&HostView { finished: vec![(7, "chat-1".into(), "failed".into())], working_chats: vec!["chat-1".into()], ..idle() }, nine + 100);
         assert_eq!(last(&svc)["outcome"], "running");
@@ -489,5 +492,9 @@ mod service_flow {
         let text = run_text(&r);
         assert_eq!(earendel_core::developer_intent::named_project_ids(&text), vec![PROJECT.to_string()], "{text}");
         assert!(!crate::chat_agent::names_existing_project(&text, &|id| id == PROJECT), "{text}");
+        // One line after the request: the chat's title comes from it (final20: two lines).
+        r.request = "esegui i test\n".into();
+        let sent = run_text(&r);
+        assert!(!sent.contains('\n') && crate::routines::service::is_routine_text(&sent), "{sent}");
     }
 }

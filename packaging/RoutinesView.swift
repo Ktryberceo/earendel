@@ -431,6 +431,12 @@ final class RoutineEditorView: NSView, NSTextFieldDelegate {
         requestScroll.borderType = .bezelBorder
         requestScroll.translatesAutoresizingMaskIntoConstraints = false
         request.isRichText = false
+        // The request is sent as typed: no smart quotes, dashes or text replacement (live test
+        // final20: "--" became "—" and quotes turned typographic in a command).
+        request.isAutomaticQuoteSubstitutionEnabled = false
+        request.isAutomaticDashSubstitutionEnabled = false
+        request.isAutomaticTextReplacementEnabled = false
+        request.isAutomaticSpellingCorrectionEnabled = false
         request.drawsBackground = true
         request.backgroundColor = RoutinePalette.field
         request.insertionPointColor = RoutinePalette.text
@@ -835,8 +841,17 @@ func routinesAfterSave(_ items: [RoutineItem], saved: RoutineItem?) -> [RoutineI
     return out
 }
 
+/// Whether the page must ask the host again soon: a run waits, runs, or its last outcome is still
+/// "running" (live test final20: cards stayed "In coda" or "Ultima: In corso" after the run ended).
+func routinesNeedWatch(_ items: [RoutineItem], running: String?, starting: String?) -> Bool {
+    running != nil || starting != nil || items.contains { $0.waiting || $0.lastRun?.outcome == "running" }
+}
+
 /// Wires the page to the host: list, save, actions, the editor's preview.
 final class RoutinesController {
+    /// Seconds between two looks while a run is under way.
+    static let watchSeconds = 5.0
+    private var watching = false
     let view = RoutinesView(frame: .zero)
     let client = RoutinesClient()
     /// The person's projects (id, name), from `/earendel/projects`.
@@ -891,6 +906,14 @@ final class RoutinesController {
             let damaged = (value["damaged"] as? [String] ?? []).count
             self.view.showStatus(damaged > 0 ? "Le routine di \(damaged) progetto non si leggono: il file è danneggiato." : nil)
             self.view.show(routines: routines, projects: self.projects, running: value["running"] as? String)
+            // While a run is under way the cards follow it until it ends.
+            if !self.watching && routinesNeedWatch(routines, running: value["running"] as? String, starting: value["starting"] as? String) {
+                self.watching = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + RoutinesController.watchSeconds) { [weak self] in
+                    self?.watching = false
+                    self?.reload()
+                }
+            }
         }
     }
 }

@@ -281,6 +281,11 @@ pub fn mark_seen(path: &Path, chat_id: &str, now: f64) -> std::io::Result<()> {
 /// The sidebar rows: Open WebUI's chats (`id`, `title`, `updated_at`, `pinned`) with the
 /// host's state.
 pub fn session_rows(chats: &[Value], working: &[String], receipts: &Map<String, Value>, seen: &Value) -> Vec<Value> {
+    session_rows_with(chats, working, receipts, seen, &Map::new())
+}
+
+/// [`session_rows`] with the projects of chats routines ran in, for chats no receipt names.
+pub fn session_rows_with(chats: &[Value], working: &[String], receipts: &Map<String, Value>, seen: &Value, routine_projects: &Map<String, Value>) -> Vec<Value> {
     let baseline = get(seen, "baseline").as_f64().unwrap_or(0.0);
     chats
         .iter()
@@ -299,7 +304,7 @@ pub fn session_rows(chats: &[Value], working: &[String], receipts: &Map<String, 
                 "title": get(chat, "title"),
                 "updated_at": updated,
                 "pinned": truthy(get(chat, "pinned")),
-                "project": receipt.and_then(|r| r.project),
+                "project": receipt.and_then(|r| r.project).or_else(|| routine_projects.get(id).and_then(Value::as_str).map(str::to_string)),
                 "state": state,
                 "state_text": state_text(state),
             }))
@@ -587,10 +592,12 @@ pub async fn handle_in(host: &Arc<Host>, projects: &Path, method: &str, route: &
         let rows = chats(host, &auth).await?;
         let working = working_chats(host);
         let now = epoch();
-        let (receipts, seen) = tokio::task::spawn_blocking(move || (latest_receipts(&account.join(".earendel-jobs")), read_seen(&account.join(SEEN_FILE), now)))
-            .await
-            .map_err(|e| super::Fail::new("RuntimeError", e.to_string()))?;
-        return writer.write(&reply(200, json!({"sessions": session_rows(&rows, &working, &receipts, &seen)}))).await;
+        let (receipts, seen, routine_projects) = tokio::task::spawn_blocking(move || {
+            (latest_receipts(&account.join(".earendel-jobs")), read_seen(&account.join(SEEN_FILE), now), crate::routines::service::chat_projects(&account))
+        })
+        .await
+        .map_err(|e| super::Fail::new("RuntimeError", e.to_string()))?;
+        return writer.write(&reply(200, json!({"sessions": session_rows_with(&rows, &working, &receipts, &seen, &routine_projects)}))).await;
     }
     let rest = route.strip_prefix("/earendel/sessions/").unwrap_or("");
     let (chat_id, action) = rest.split_once('/').unwrap_or((rest, ""));
@@ -784,6 +791,11 @@ mod tests {
         assert_eq!(rows[1]["project"], json!("progetto-b"));
         assert_eq!(rows[1]["pinned"], json!(true));
         assert_eq!(rows[1]["state_text"], json!("Novità da leggere"));
+        // A routine's chat without a receipt takes its project from the routine (final20).
+        let routines: Map<String, Value> = [("a".to_string(), json!("progetto-r"))].into_iter().collect();
+        let with = session_rows_with(&chats, &["c".to_string()], &receipts, &seen, &routines);
+        assert_eq!(with.iter().find(|r| r["chat_id"] == "a").unwrap()["project"], json!("progetto-r"));
+        assert_eq!(with[1]["project"], json!("progetto-b"), "a receipt's project comes first");
     }
 
     #[test]
