@@ -564,7 +564,7 @@ impl Service {
 
     /// Installs a connector's local program from its pinned release (the person asked on the page).
     pub fn install(&self, id: &str, confirm: Option<&str>) -> Result<Value, Refusal> {
-        self.install_with(id, confirm, &install::download, &desktop::run)
+        self.install_with(id, confirm, &install::download, &desktop::run_blender)
     }
 
     /// For a desktop connector, `confirm` must be the token of the plan the page showed
@@ -601,7 +601,7 @@ impl Service {
 
     /// Takes a desktop connector's add-on out of its app and deletes the connector's folder.
     pub fn uninstall(&self, id: &str) -> Result<Value, Refusal> {
-        self.uninstall_with(id, &desktop::run)
+        self.uninstall_with(id, &desktop::run_blender)
     }
 
     pub fn uninstall_with(&self, id: &str, runner: desktop::Runner) -> Result<Value, Refusal> {

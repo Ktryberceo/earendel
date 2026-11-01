@@ -92,7 +92,10 @@ person's request and does not ship it), released, annotated, and maintained by B
   /earendel/connectors/blender/install` must carry that plan's token (`409 confirmation_required`
   otherwise): nothing is downloaded or run before the yes. Then each file is checked against its pin
   before anything is written; the server and docutils are unpacked (named members only, no links)
-  into `~/Library/Application Support/Earendel/connectors/blender`; Blender is run in the background
+  into `~/Library/Application Support/Earendel/connectors/blender`; Blender's program is checked with
+  `codesign --verify --ignore-resources` against the Blender Foundation's team (`68UA947AUU`), so a
+  bundle that only claims Blender's identifier is never run (a strict check fails on the real 5.2.1,
+  which changes files in its own bundle; the program and its signer are still checked); Blender is run in the background
   with `--command extension install-file --repo user_default --enable <zip>` (never
   `--factory-startup`, which would overwrite the person's preferences); the receipt is written last.
 - **Uninstall**: `POST …/blender/uninstall` runs `--command extension remove user_default.mcp` and

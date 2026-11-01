@@ -287,7 +287,8 @@ pub fn blender_plan(app: &Found, root: &Path, home: &Path) -> Plan {
             ),
             format!("Scrive il server in {}. Gira in un recinto: legge solo i suoi file e il Python di Earendel, e si collega solo a Blender su 127.0.0.1:{BLENDER_PORT}.", tilde(root)),
             format!(
-                "Apre Blender {} in background, senza finestra, per installare e attivare l'add-on: Blender lo copia in {} e lo segna attivo nelle sue preferenze.",
+                "Controlla che {} sia firmato dalla Blender Foundation, poi apre Blender {} in background, senza finestra, per installare e attivare l'add-on: Blender lo copia in {} e lo segna attivo nelle sue preferenze.",
+                app.path.display(),
                 app.version,
                 tilde(&user.join("extensions/user_default/mcp"))
             ),
@@ -305,7 +306,34 @@ pub fn blender_plan(app: &Found, root: &Path, home: &Path) -> Plan {
 /// Runs a program and gives back (success, output): Blender's command line in the app, a fake in the tests.
 pub type Runner<'a> = &'a dyn Fn(&Path, &[String]) -> Result<(bool, String), String>;
 
-pub fn run(program: &Path, args: &[String]) -> Result<(bool, String), String> {
+/// The Blender Foundation's Apple Developer team (`Developer ID Application: Stichting Blender
+/// Foundation (68UA947AUU)`, read from Blender 5.2.1's signature on 2026-11-01).
+pub const BLENDER_TEAM: &str = "68UA947AUU";
+
+/// The code requirement a program must meet before Earendel runs it: signed through Apple by `team`.
+pub fn requirement(team: &str) -> String {
+    format!("anchor apple generic and certificate leaf[subject.OU] = \"{team}\"")
+}
+
+/// Runs Blender's own program, after checking that it is the Blender Foundation's: a bundle that
+/// only claims Blender's identifier in its Info.plist is never run. `--ignore-resources` because an
+/// installed Blender changes files inside its bundle (a strict check fails on the real 5.2.1); the
+/// program itself and its signer are still checked.
+pub fn run_blender(program: &Path, args: &[String]) -> Result<(bool, String), String> {
+    let checked = Command::new("/usr/bin/codesign")
+        .arg("--verify")
+        .arg("--ignore-resources")
+        .arg(format!("-R={}", requirement(BLENDER_TEAM)))
+        .arg(program)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !checked.status.success() {
+        return Err(format!("{} non è firmato dalla Blender Foundation: Earendel non lo esegue", program.display()));
+    }
+    run(program, args)
+}
+
+fn run(program: &Path, args: &[String]) -> Result<(bool, String), String> {
     let mut child = Command::new(program)
         .args(args)
         .env_clear()
@@ -597,6 +625,9 @@ pub(crate) mod tests {
         assert_eq!(plan.token().len(), 16);
         let other = Found { version: "5.3.0".into(), ..app.clone() };
         assert_ne!(blender_plan(&other, Path::new("/x"), home).token(), plan.token(), "another Blender, another plan");
+        let elsewhere = Found { path: PathBuf::from("/Users/Shared/Blender.app"), ..app.clone() };
+        assert_ne!(blender_plan(&elsewhere, &home.join("Library/Application Support/Earendel/connectors/blender"), home).token(), plan.token(), "the app's path is part of what the person confirms");
+        assert!(text.contains("/Applications/Blender.app") && text.contains("firmato dalla Blender Foundation"), "{text}");
         assert_eq!(blender_user_dir(home, "5.10.2"), home.join("Library/Application Support/Blender/5.10"));
     }
 
@@ -710,6 +741,21 @@ pub(crate) mod tests {
         uninstall_blender(Some(&app), &layout, &runner).unwrap();
         assert_eq!(removed.borrow()[0], ["--background", "--command", "extension", "remove", "user_default.mcp"]);
         assert!(!layout.root.exists());
+    }
+
+    #[test]
+    fn a_bundle_that_only_claims_to_be_blender_is_never_run() {
+        let dir = scratch("unsigned");
+        let fake = fake_app(&dir.0, "Blender.app", "org.blenderfoundation.blender", "5.2.1");
+        std::fs::write(blender_program(&fake), "#!/bin/sh\ntouch \"$0.ran\"\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(blender_program(&fake), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let refused = run_blender(&blender_program(&fake), &["--background".into()]).unwrap_err();
+        assert!(refused.contains("non è firmato dalla Blender Foundation"), "{refused}");
+        assert!(!fake.join("Contents/MacOS/Blender.ran").exists());
+        // An Apple program is signed, but not by Blender's team.
+        assert!(run_blender(Path::new("/usr/bin/true"), &[]).is_err());
+        assert_eq!(requirement(BLENDER_TEAM), "anchor apple generic and certificate leaf[subject.OU] = \"68UA947AUU\"");
     }
 
     #[test]
