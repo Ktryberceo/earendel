@@ -1603,3 +1603,40 @@ default `transition-property` is `all`, so the new duration made the root font s
 transition, and `getComputedStyle` read the start value. Evidence: the rule was in `cssRules`, other
 rules applied, and removing the motion rule fixed it. Transitions are now `0s` (animations keep
 `.01ms`, so their end events still fire). Regression: `tests/test_appearance.py`.
+
+## 2026-11-01 — final25 live test: a busy server is not a dead one; a job must not stop other chats
+
+- **"llama-server is gone" was overload.** At 59:25 (engine/llama-server.log) Open WebUI sent dozens
+  of embedding requests at once. The router passed them all to the CPU instance within milliseconds,
+  and some got "connection refused". The engine read that as a dead server and reloaded it once per
+  failing request, three times. The router then force-killed the instance that was working (exit 1).
+  How to tell: `proxying request … on port N` dozens of times in the same second, then `unload:
+  stopping model instance` repeated. Embeddings now go one at a time. A refused connection gets one
+  more try before any reload. A request skips the reload when another request reloaded the model after
+  it arrived (5ec6314f, 44719834).
+- **One slot "for the session" never came back.** Held pressure set `pressure_capped` for good.
+  Opening a job unloaded Light, but `job_open` skipped Heavy while it was capped, so the three helpers
+  ran one at a time. The cap now lapses after 10 minutes of normal pressure, and a job that keeps
+  Light out lifts it (f28ace20).
+- **A job refused every other chat.** Once routed, any non-job request was answered with 409 "Il
+  progetto sta lavorando" while any job ran or held the admission lock (completion.rs). Now only the
+  job's own chat is refused. A chat for Heavy beside a job goes to Light and says so (4ef14977).
+- **Routing waited 96 s for a model the engine had unloaded.** A chat for Heavy is routed by Light, and
+  Light is kept out during jobs (2a0d3b28). With a job running and the routing model not loaded, the
+  words route the request (cfa084ea). Lesson: unloading a model to free memory moves the cost to
+  whoever needs it next. Check every caller of the model before unloading it.
+- **The filter overrode the host's route.** The host puts its decision in the body, keyed by the
+  text's sha256. For a `chat` route the Open WebUI filter still applied its own continuation rule
+  (`_FOLLOW` matches "Esegui…"), inherited the earlier project and refused the message with
+  DEVELOPER_HOST_REQUIRED (f99aa153). In a project chat, a request to run mv or rm was routed to
+  `chat` by the model. A chat cannot run commands, so the approval card could not appear.
+- **The document's first answer came before its index.** The chat started at 20:10:22, but the
+  embeddings of 180 pieces finished at 20:13:27, on the CPU. Open WebUI sent the whole document (16.6
+  thousand tokens) beside an embedding that took all eight performance cores (c0696742: four threads
+  now). The CPU embedding throughput is the real limit: about 17 thousand tokens in about 3 minutes.
+- **Checker:** a module without `__main__`, dispatched by main.py's option (`--prenotazioni`), and a
+  crash read as "input_ignored" (9a6dce0f). The contract checked one module of three, so the wrong
+  breakfast count (nights instead of mornings) was never run.
+- **Counting saves:** the 790 "save" lines are the whole engine.log since the morning, several
+  sessions; final25's own session had 18. Count per session (from `serving Ollama's API` to `no longer
+  running`) before drawing conclusions.
