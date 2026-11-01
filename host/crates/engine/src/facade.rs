@@ -1940,6 +1940,10 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         ("GET", "/earendel/engine") => engine_status(inner),
         ("GET", "/earendel/downloads") => downloads_status(inner),
         ("GET", "/earendel/machine") => Response::json(200, &machine(inner)),
+        ("GET", "/earendel/models/catalog") => {
+            let own = |role: Role| inner.cfg.catalog.entries.iter().find(|e| e.role == role).and_then(|e| inner.cfg.store.resolve(e).ok()).map(|r| r.size);
+            Response::json(200, &crate::offers::catalog(inner.cfg.memory_budget_gb, &own))
+        }
         ("GET", "/earendel/slots") => {
             let models: serde_json::Map<String, Value> = inner.cfg.catalog.entries.iter().map(|e| (e.name.clone(), json!(slots_of(inner, e)))).collect();
             // Fewer slots than the Mac's size allows because its memory is taken: helpers wait in turn.

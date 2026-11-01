@@ -27,6 +27,7 @@ pub mod facade;
 pub mod gguf;
 pub mod http;
 pub mod memory;
+pub mod offers;
 pub mod preset;
 pub mod pull;
 pub mod settings;

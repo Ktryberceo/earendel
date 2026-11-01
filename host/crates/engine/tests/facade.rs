@@ -1215,3 +1215,22 @@ fn opening_a_job_lifts_the_one_slot_cap() {
     assert_eq!(opened["models"]["qwen3.6:35b-coding"], json!(2), "{opened}");
     request(w.port, "POST", "/earendel/job/close", None);
 }
+
+/// Fornitori › Arc's catalog: every verified offer with badges for this Mac's budget.
+#[test]
+fn the_catalog_of_equivalent_models_has_badges_for_this_mac() {
+    let w = world_with(vec![], |cfg| {
+        cfg.memory_budget_gb = Some(earendel_engine::catalog::models_budget_gb(64 * 1024 * 1024 * 1024));
+    });
+    let (status, body) = request(w.port, "GET", "/earendel/models/catalog", None);
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["verified_on"], "2026-11-01");
+    let offers = v["offers"].as_array().unwrap();
+    assert_eq!(offers.len(), earendel_engine::offers::OFFERS.len());
+    let heavy = offers.iter().find(|o| o["name"] == "Qwen3.6 35B-A3B").unwrap();
+    // The fake world's Heavy file is a few bytes, so the margin is the whole measure: it does not fit here.
+    assert_eq!((heavy["role"].clone(), heavy["fits"].clone()), (json!("heavy"), json!(false)), "{heavy}");
+    assert!(heavy["need_gb"].as_f64().unwrap() > 21.0 && heavy["badges"][0] == "Troppo grande per questo Mac");
+    assert!(heavy["source"].as_str().unwrap().starts_with("https://huggingface.co/ggml-org/Qwen3.6-35B-A3B-GGUF/blob/"));
+}

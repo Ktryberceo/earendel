@@ -1,0 +1,178 @@
+//! Impostazioni › Fornitori › Arc: a curated catalog of open-weight models equivalent to Light,
+//! Medium and Heavy, each verified on Hugging Face's official API on 2026-11-01 (repo, commit,
+//! GGUF file, size and SHA-256 from `/api/models/<repo>/tree/main`, licence from its card, context
+//! from the base model's config.json). Only Apache-2.0 and MIT, compatible with Earendel's
+//! AGPL-3.0. Nothing here is from memory; a new entry needs the same reading.
+//!
+//! The badges come from the same memory budget the engine loads models with
+//! ([`crate::catalog::models_budget_gb`], [`crate::catalog::memory_gb`]): a model «ci sta» when its
+//! file, its image projector and the context cache fit beside what that level keeps loaded.
+
+use crate::catalog::{memory_gb, Role};
+use serde_json::{json, Value};
+
+pub const VERIFIED_ON: &str = "2026-11-01";
+
+pub struct Offer {
+    pub role: Role,
+    pub name: &'static str,
+    pub about: &'static str,
+    pub repo: &'static str,
+    pub revision: &'static str,
+    pub file: &'static str,
+    pub size_bytes: u64,
+    pub sha256: &'static str,
+    /// The image projector (`mmproj`), when the model sees images.
+    pub mmproj: Option<(&'static str, u64, &'static str)>,
+    pub license: &'static str,
+    pub params: &'static str,
+    pub context: u64,
+    pub recommended: bool,
+}
+
+use Role::{Heavy as H, Light as L, Medium as M};
+
+pub const OFFERS: &[Offer] = &[
+    Offer { role: L, name: "Ministral 3 8B", about: "Di Mistral: veloce, vede le immagini, contesto lungo.", repo: "mistralai/Ministral-3-8B-Instruct-2512-GGUF",
+            revision: "0102285ad796bd99af90f58de616092e5630e970", file: "Ministral-3-8B-Instruct-2512-Q4_K_M.gguf", size_bytes: 5_198_911_904,
+            sha256: "33e7a72cf5e6e2cfc2f2847075acc013d68bba023e35310cef86b5cf8fdca761",
+            mmproj: Some(("Ministral-3-8B-Instruct-2512-BF16-mmproj.gguf", 858_283_168, "e799380f596d152ff4026a72d409ecc89c96cd437676804bc3f2ab3bd6b486ec")),
+            license: "apache-2.0", params: "8,9 miliardi", context: 262_144, recommended: true },
+    Offer { role: L, name: "Qwen3 8B", about: "Di Qwen: generazione precedente, testo soltanto.", repo: "Qwen/Qwen3-8B-GGUF",
+            revision: "7c41481f57cb95916b40956ab2f0b139b296d974", file: "Qwen3-8B-Q4_K_M.gguf", size_bytes: 5_027_783_488,
+            sha256: "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785", mmproj: None,
+            license: "apache-2.0", params: "8,2 miliardi", context: 40_960, recommended: false },
+    Offer { role: L, name: "Granite 4.2 8B", about: "Di IBM: testo soltanto, contesto fino a 128K.", repo: "ibm-granite/granite-4.2-8b-GGUF",
+            revision: "93f3f6a8938ee922b784cf4e5b4203cd3428df8f", file: "granite-4.2-8b-Q4_K_M.gguf", size_bytes: 5_347_917_952,
+            sha256: "16a9369d0805f80b7377d25d87f937a90c05dc04ad79173a52001e42c9aab311", mmproj: None,
+            license: "apache-2.0", params: "8,8 miliardi", context: 131_072, recommended: false },
+    Offer { role: M, name: "Qwen3.8 27B", about: "Il modello di Arc Medium: ragiona, vede le immagini.", repo: "ggml-org/Qwen3.8-27B-GGUF",
+            revision: "a316ea527fde32c12487be7574e2db5ac2ad2a7e", file: "Qwen3.8-27B-Q4_K_M.gguf", size_bytes: 18_973_870_528,
+            sha256: "c600de0300ae8a0eb3a6c0b8b5561b8b96f16bd2c863c2a66c42de29d391a747",
+            mmproj: Some(("mmproj-Qwen3.8-27B-Q8_0.gguf", 629_247_008, "2e968a6af97ce35d8971890b257b9b7edabf20ad91450501fa53162a19ee33eb")),
+            license: "apache-2.0", params: "27,8 miliardi", context: 262_144, recommended: true },
+    Offer { role: M, name: "Qwen3.6 27B", about: "Generazione precedente del Medium, stessa architettura.", repo: "ggml-org/Qwen3.6-27B-GGUF",
+            revision: "1132d03976d88e30a09ab0ddbf1531d5e1b46e7c", file: "Qwen3.6-27B-Q4_K_M.gguf", size_bytes: 19_095_766_304,
+            sha256: "65b753ea835627f7b511143c6ceb976525c7f21f5df8c664bc0a9c23d1c49921",
+            mmproj: Some(("mmproj-Qwen3.6-27B-Q8_0.gguf", 629_247_104, "dd184a692287f0d7e8fa56c8744df20c46667818efc04e6d48996d18d9521a4e")),
+            license: "apache-2.0", params: "27,8 miliardi", context: 262_144, recommended: false },
+    Offer { role: M, name: "Magistral Small 2509", about: "Di Mistral: ragionamento, testo soltanto in GGUF.", repo: "mistralai/Magistral-Small-2509-GGUF",
+            revision: "429b90d8a8f0037241db6fab46a20b0f90859b03", file: "Magistral-Small-2509-Q4_K_M.gguf", size_bytes: 14_334_432_256,
+            sha256: "d3a024d29e0e8f35d9353f5d4f08fc3715406835c8ae1328ce2f3bd212a43434", mmproj: None,
+            license: "apache-2.0", params: "24 miliardi", context: 131_072, recommended: false },
+    Offer { role: H, name: "Qwen3.6 35B-A3B", about: "La base di Arc Heavy: esperti misti, veloce, vede le immagini.", repo: "ggml-org/Qwen3.6-35B-A3B-GGUF",
+            revision: "7878dc9a905c7c9379e5e8d6a1aa9affdd6839c5", file: "Qwen3.6-35B-A3B-Q4_K_M.gguf", size_bytes: 20_419_565_568,
+            sha256: "671e47e0ec53c665d048b98c3ecbfd5236b5ca9c3e02ed19fc8f81f7b85140c7",
+            mmproj: Some(("mmproj-Qwen3.6-35B-A3B-Q8_0.gguf", 614_194_304, "904cbf8c8e876220066ab3bf676c7efa40f3da372276fdaf8b01d2fb2a37a51d")),
+            license: "apache-2.0", params: "36 miliardi, 3 attivi", context: 262_144, recommended: true },
+    Offer { role: H, name: "Qwen3-Coder 30B-A3B", about: "Di Qwen, fatto per il codice; testo soltanto.", repo: "ggml-org/Qwen3-Coder-30B-A3B-Instruct-GGUF",
+            revision: "0ca51122012fe4a20dc82988ee58780b008ce4e3", file: "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf", size_bytes: 17_988_419_552,
+            sha256: "f6050b4da22869aa3fb9d94bb3314e9fc5a027d4741c1f97761c387d6b2b2335", mmproj: None,
+            license: "apache-2.0", params: "30,5 miliardi, 3 attivi", context: 262_144, recommended: false },
+    Offer { role: H, name: "GLM-4.7-Flash", about: "Di Z.ai: esperti misti, testo soltanto, contesto fino a 198K.", repo: "ggml-org/GLM-4.7-Flash-GGUF",
+            revision: "7559e96b7e324ab405897dc2b91492b0f376ad4a", file: "GLM-4.7-Flash-Q4_K.gguf", size_bytes: 18_244_193_920,
+            sha256: "b6019edc5fbe37d3660d2e994d16c839a7855a6f03362c5dcf8142ba479cd0d2", mmproj: None,
+            license: "mit", params: "31,2 miliardi, esperti misti", context: 202_752, recommended: false },
+    Offer { role: H, name: "Granite 4.2 30B", about: "Di IBM: denso, quindi più lento per parola delle versioni a esperti.", repo: "ibm-granite/granite-4.2-30b-GGUF",
+            revision: "27b350a791e81d9a4d1ddca1c49282e9ec533768", file: "granite-4.2-30b-Q4_K_M.gguf", size_bytes: 17_721_455_328,
+            sha256: "f299dace85d77ee0e24ca0b6720bd211b1f4cd1f65b9c0a2111e79692e29c9be", mmproj: None,
+            license: "apache-2.0", params: "29,3 miliardi", context: 131_072, recommended: false },
+];
+
+/// GB beside the file a level's model takes at the full context: the engine's measure of Arc's own
+/// model for that level ([`memory_gb`]) less its file on this Mac (`own_bytes`, from the store).
+/// Without the file, the smallest offer of the level stands in: a larger margin, never a smaller.
+pub fn overhead_gb(role: Role, own_bytes: Option<u64>) -> f64 {
+    let file = own_bytes.unwrap_or_else(|| OFFERS.iter().filter(|o| o.role == role).map(|o| o.size_bytes).min().unwrap_or(0));
+    (memory_gb(role, 1) - file as f64 / 1e9).max(0.0)
+}
+
+impl Offer {
+    pub fn total_bytes(&self) -> u64 {
+        self.size_bytes + self.mmproj.map_or(0, |m| m.1)
+    }
+
+    /// GB it takes loaded at its context, at most Earendel's 256K.
+    pub fn need_gb(&self, own_bytes: Option<u64>) -> f64 {
+        let share = (self.context.min(262_144) as f64 / 262_144.0).min(1.0);
+        self.total_bytes() as f64 / 1e9 + overhead_gb(self.role, own_bytes) * share
+    }
+
+    /// The room this level has: the models' budget, less Light kept loaded beside Medium or Heavy.
+    pub fn room_gb(role: Role, budget_gb: f64) -> f64 {
+        if role == Role::Light { budget_gb } else { budget_gb - memory_gb(Role::Light, 1) }
+    }
+
+    /// The row the page shows, with its badges.
+    pub fn row(&self, budget_gb: Option<f64>, own_bytes: Option<u64>) -> Value {
+        let need = self.need_gb(own_bytes);
+        let fits = budget_gb.map(|b| need <= Self::room_gb(self.role, b));
+        let mut badges: Vec<String> = Vec::new();
+        match fits {
+            Some(true) => badges.push("Ci sta sul tuo Mac".into()),
+            Some(false) => badges.push("Troppo grande per questo Mac".into()),
+            None => {}
+        }
+        badges.push(if self.context >= 262_144 { "Contesto 256K pieno".into() } else { format!("Contesto fino a {}K", self.context / 1024) });
+        if self.mmproj.is_some() {
+            badges.push("Vede le immagini".into());
+        }
+        if self.recommended {
+            badges.push("Consigliato".into());
+        }
+        json!({
+            "role": self.role.as_str(), "name": self.name, "about": self.about, "repo": self.repo, "revision": self.revision,
+            "file": self.file, "size_bytes": self.total_bytes(), "sha256": self.sha256, "license": self.license, "params": self.params,
+            "context": self.context, "vision": self.mmproj.is_some(), "recommended": self.recommended, "need_gb": (need * 10.0).round() / 10.0,
+            "fits": fits, "badges": badges,
+            "source": format!("https://huggingface.co/{}/blob/{}/{}", self.repo, self.revision, self.file),
+        })
+    }
+}
+
+/// `GET /earendel/models/catalog`: every offer with its badges for this Mac's budget; `own` is
+/// the size of Arc's own file for each level, when on disk.
+pub fn catalog(budget_gb: Option<f64>, own: &dyn Fn(Role) -> Option<u64>) -> Value {
+    json!({"verified_on": VERIFIED_ON, "budget_gb": budget_gb, "offers": OFFERS.iter().map(|o| o.row(budget_gb, own(o.role))).collect::<Vec<_>>()})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_catalog_is_verified_licenced_and_complete() {
+        for o in OFFERS {
+            assert!(o.sha256.len() == 64 && o.sha256.chars().all(|c| c.is_ascii_hexdigit()), "{}", o.name);
+            assert!(o.revision.len() == 40 && o.file.ends_with(".gguf") && o.size_bytes > 1_000_000_000, "{}", o.name);
+            assert!(["apache-2.0", "mit"].contains(&o.license), "{}: only licences compatible with AGPL-3.0", o.name);
+            if let Some((file, size, sha)) = o.mmproj {
+                assert!(file.ends_with(".gguf") && size > 0 && sha.len() == 64, "{}", o.name);
+            }
+        }
+        for role in [Role::Light, Role::Medium, Role::Heavy] {
+            assert_eq!(OFFERS.iter().filter(|o| o.role == role && o.recommended).count(), 1, "{role:?}: one recommended");
+            assert!(OFFERS.iter().filter(|o| o.role == role).count() >= 3, "{role:?}: at least three to choose from");
+        }
+    }
+
+    #[test]
+    fn badges_follow_this_macs_budget() {
+        let heavy = OFFERS.iter().find(|o| o.name == "Qwen3.6 35B-A3B").unwrap();
+        // 64 GiB: 41,2 GB for the models; Heavy beside Light fits.
+        let big = heavy.row(Some(crate::catalog::models_budget_gb(64 * 1024 * 1024 * 1024)), None);
+        assert_eq!(big["fits"], json!(true));
+        assert_eq!(big["badges"], json!(["Ci sta sul tuo Mac", "Contesto 256K pieno", "Vede le immagini", "Consigliato"]));
+        // 32 GiB: 18,4 GB for the models; Heavy is too big, Light still fits.
+        let small = crate::catalog::models_budget_gb(32 * 1024 * 1024 * 1024);
+        assert_eq!(heavy.row(Some(small), None)["badges"][0], "Troppo grande per questo Mac");
+        let light = OFFERS.iter().find(|o| o.name == "Qwen3 8B").unwrap();
+        assert_eq!(light.row(Some(small), None)["fits"], json!(true));
+        assert_eq!(light.row(Some(small), None)["badges"][1], "Contesto fino a 40K");
+        assert_eq!(light.row(None, None)["fits"], Value::Null, "no budget known: no fit badge");
+        assert!(catalog(Some(small), &|_| None)["offers"].as_array().unwrap().len() == OFFERS.len());
+        // Arc's own file on disk sets the margin: Medium's 26,56 GB measured less its 19 GB file.
+        assert!((overhead_gb(Role::Medium, Some(18_973_870_528)) - 7.59).abs() < 0.01);
+        assert!(overhead_gb(Role::Light, None) >= overhead_gb(Role::Light, Some(5_198_911_904)), "without the file, never a smaller margin");
+    }
+}
