@@ -128,10 +128,16 @@ stays Open WebUI in a WKWebView; the app draws native panels around it
   (`Projects/<account>/<project>` from `/earendel/chat-files`, never outside the account's folder)
   as a read-only tree (no `.earendel`, `.git`; links shown, not followed; Spazio/double click =
   Quick Look, right click = Apri, Mostra nel Finder, Copia il percorso), refreshed every 10 s while
-  open. Below, the terminals: Arc's tab (the Terminale page embedded: Arc's commands and Ferma) and
-  the person's login shell in a pseudo-terminal in the project folder (`ShellTerminal.swift`,
-  `forkpty`; the screen is `TerminalScreen.swift`, an xterm subset), `+` for more, Stop = Ctrl-C,
-  closing a tab hangs the shell up. The sidebar's Terminale opens the panel on Arc's tab.
+  open. Below, the terminals: «Comandi di Arc» (the Attività view narrowed to the session's
+  project: its jobs in plain words, Ferma) and, only when the person presses `+` (never by itself:
+  the folder is Arc's), their login shell in a pseudo-terminal in the project folder
+  (`ShellTerminal.swift`, `forkpty`; the screen is `TerminalScreen.swift`, an xterm subset); Stop =
+  Ctrl-C, closing a tab hangs the shell up. «Apri» refuses programs, scripts and apps (Finder only).
+- **Attività di Arc** (sidebar, `TerminalPage.swift`, formerly «Terminale»): every session's jobs
+  from the journals, grouped by project with the session's title, newest first; per job the
+  request, state (in corso, finito, fermato, non riuscito), date, duration, helpers, «Apri la chat»,
+  and steps in plain words ("Ha eseguito i test: 22 passati", "Ha scritto 3 file"; raw command and
+  output under «comando»); the work in progress on top with Ferma; filters by state and project.
 
 - **Modes** (menu Vista, UserDefaults `EarendelViewMode`): Semplice (sidebar, stack with goal,
   requirements and step, status bar) and Avanzata (plus the project under each row, the stack's

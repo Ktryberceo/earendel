@@ -7,7 +7,8 @@ cambiato, risultato misurato, prossimo passo.
 
 - Tab delle sessioni nella barra del titolo (+, chiudi, ⌘W, ⌃⇥); la tab segue l'indirizzo della chat.
 - Sidebar, chat e pannello si allargano trascinando i bordi; larghezze salvate, minimi 200/380/260.
-- Pannello progetto (⌥⌘B, ora anche in Semplice): albero dei file della sessione in sola lettura, sotto i terminali: «Arc» (la pagina Terminale di prima) e shell vere nella cartella del progetto, con Stop.
+- Pannello progetto (⌥⌘B, ora anche in Semplice): albero dei file della sessione in sola lettura; sotto, «Comandi di Arc» della sessione e shell vere nella cartella del progetto (con +), con Stop.
+- «Terminale» della sidebar diventa «Attività di Arc»: cronologia per progetto, passi in parole («Ha eseguito i test: 22 passati»), comando grezzo a richiesta, filtri, lavoro in corso in alto con Ferma.
 - Menu filtri delle sessioni: raggruppa, ordina, stato, archiviate, comprimi tutto, segna come lette; clic destro per fissare e archiviare. Fissate verificate nel codice di host e Open WebUI.
 - Check Swift verdi, compresa una shell vera in un pty. SwiftTerm non compilato: serve il permesso di Giuseppe.
 - Prossimo: prova dal vivo con Giuseppe sulla build firmata.

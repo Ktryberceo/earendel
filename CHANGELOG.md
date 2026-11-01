@@ -9,8 +9,12 @@
   remembered, and a narrow window shrinks the panel first, then the sidebar.
 - The project panel (button at the title bar's right end, ⌥⌘B, now in both views) shows the
   session's project folder as a read-only tree (Quick Look, open, reveal in the Finder) and, below,
-  terminals: Arc's commands with Ferma, and real shells in the project folder with Stop. The
-  sidebar's Terminale opens it.
+  «Comandi di Arc» for this session, with Ferma, and real shells in the project folder (opened with
+  +) with Stop.
+- The sidebar's «Terminale» is now «Attività di Arc»: what Arc did in every session, grouped by
+  project, each job with its state, date, duration, helpers and steps in plain words ("Ha eseguito i
+  test: 22 passati"); the raw command opens on request, the work in progress is on top with Ferma,
+  and a job opens its chat.
 - The sessions list has a filter menu: group by date or by project, order by activity or title,
   filter by state, show archived sessions, fold all, mark all as read. A right click on a session
   pins, unpins, archives or restores it.
