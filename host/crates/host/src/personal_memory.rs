@@ -298,13 +298,18 @@ pub fn proposed_note(text: &str) -> String {
 /// `body` with [`proposed_note`] at the end of its first system message (one at the top when there
 /// is none): the chat templates refuse a system message anywhere but first.
 pub fn add_proposed_note(body: &mut Value, text: &str) {
+    add_system_note(body, &proposed_note(text));
+}
+
+/// `body` with `note` at the end of its first system message (one at the top when there is none).
+pub fn add_system_note(body: &mut Value, note: &str) {
     let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else { return };
     match messages.first_mut().filter(|m| m["role"] == "system" && m["content"].is_string()) {
         Some(system) => {
-            let joined = format!("{}\n{}", system["content"].as_str().unwrap_or(""), proposed_note(text));
+            let joined = format!("{}\n{}", system["content"].as_str().unwrap_or(""), note);
             system["content"] = json!(joined);
         }
-        None => messages.insert(0, json!({"role": "system", "content": proposed_note(text)})),
+        None => messages.insert(0, json!({"role": "system", "content": note})),
     }
 }
 

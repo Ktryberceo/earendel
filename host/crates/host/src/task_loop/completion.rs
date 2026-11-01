@@ -351,6 +351,15 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         // "Salva in memoria che …" keeps the rest in this person's Memoria before the chat answers,
         // which reads it: only for a login Open WebUI accepts, into that user's own profile.
         let current = earendel_core::developer_intent::current(&body);
+        // A routine whose check command saw a different output: what changed, in the context.
+        if crate::routines::service::is_routine_text(current.trim_end()) {
+            if let Some(user) = login_user(host, headers).await? {
+                let account = crate::routines::service::root_dir().join(crate::routines::service::owner_of(&user));
+                if let Some(note) = crate::routines::service::monitor_note(&account, current.trim_end()) {
+                    crate::personal_memory::add_system_note(&mut body, &note);
+                }
+            }
+        }
         if crate::personal_memory::explicit_statement(&current).or_else(|| crate::personal_memory::proposed_statement(&current)).is_some() {
             if let Some(user) = login_user(host, headers).await? {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);

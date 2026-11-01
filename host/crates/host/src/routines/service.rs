@@ -10,7 +10,7 @@ use super::schedule::{self, Schedule, Zone};
 use super::{store, Monitor, Outcome, Routine, Runner, Scheduler, NOTES_LIMIT};
 use serde_json::{json, Value};
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// An unclaimed run is given up after this long (no signed-in app window).
@@ -74,17 +74,67 @@ pub struct Service<Z> {
 
 /// The text the app sends: the saved request, naming its project as context, on the request's last
 /// line (the chat's title comes from it: live test final20, the "\n\n" before the routine's name
-/// put the title on two lines).
+/// put the title on two lines). A monitor's output is not in it: Open WebUI titles the chat with the
+/// whole message, and final22's title carried all of `ls` into the sidebar; the host adds what
+/// changed to the model's context instead ([`monitor_note`]).
 pub fn run_text(routine: &Routine) -> String {
     let mut before = String::new();
     if !routine.notes.trim().is_empty() {
         before.push_str(&format!("Note della routine, da tenere presenti: {}\n\n", routine.notes.trim()));
     }
-    if let Some(monitor) = routine.monitor.as_ref().filter(|m| !m.output.trim().is_empty()) {
-        before.push_str(&format!("Il comando di controllo `{}` ha cambiato uscita. Uscita di adesso:\n```\n{}\n```\n\n", monitor.command, monitor.output.trim_end()));
-    }
     format!("{before}{} {ROUTINE_MARK}{}» sul progetto {})", routine.request.trim_end(), routine.name, routine.project)
 }
+
+/// Lines in `now` and not in `before`, each line counted as many times as it appears.
+fn lines_beyond<'a>(now: &'a str, before: &str) -> Vec<&'a str> {
+    let mut left: Vec<&str> = before.lines().collect();
+    now.lines()
+        .filter(|line| match left.iter().position(|l| l == line) {
+            Some(at) => {
+                left.remove(at);
+                false
+            }
+            None => true,
+        })
+        .collect()
+}
+
+/// For a routine's message ([`is_routine_text`]) whose monitor just saw a different output: what
+/// changed, for the model's context. The difference of the two outputs, and nothing about files the
+/// output does not show (final22: an `ls` monitor's run said "Modificati: main.py", which nobody
+/// could know from the new listing alone). `account` is the owner's folder of projects.
+pub fn monitor_note(account: &Path, text: &str) -> Option<String> {
+    if !is_routine_text(text) {
+        return None;
+    }
+    let line = text.lines().last()?;
+    let tail = &line[line.rfind(ROUTINE_MARK)? + ROUTINE_MARK.len()..];
+    let (name, rest) = tail.split_once("» sul progetto ")?;
+    let project = rest.strip_suffix(')')?;
+    if !project_ok(project) {
+        return None;
+    }
+    let routine = store::load(&account.join(project)).ok()?.into_iter().find(|r| r.name == name)?;
+    let monitor = routine.monitor.filter(|m| !m.output.trim().is_empty() && m.hash.is_some())?;
+    let cap = |lines: Vec<&str>| -> String {
+        let shown: Vec<&str> = lines.iter().take(MONITOR_NOTE_LINES).copied().collect();
+        let more = lines.len().saturating_sub(shown.len());
+        let mut text = if shown.is_empty() { "(none)".to_string() } else { shown.join("\n") };
+        if more > 0 {
+            text.push_str(&format!("\n… and {more} more"));
+        }
+        text
+    };
+    let added = cap(lines_beyond(&monitor.output, &monitor.previous));
+    let gone = cap(lines_beyond(&monitor.previous, &monitor.output));
+    Some(format!(
+        "<routine>This routine's check command `{}` printed something different from its previous run. Lines that are new:\n{added}\nLines that are gone:\n{gone}\nThat is all that is known about the change: say that the command's output changed and what these lines show; never name files as modified or changed unless these lines say so.</routine>",
+        monitor.command
+    ))
+}
+
+/// Lines of each side of a monitor's change in [`monitor_note`].
+const MONITOR_NOTE_LINES: usize = 20;
 
 /// How a routine's text names its routine and project ([`run_text`]).
 pub const ROUTINE_MARK: &str = "(Routine «";
@@ -193,7 +243,7 @@ fn set_monitor(routine: &mut Routine, command: Option<String>) {
     let same = routine.monitor.as_ref().map(|m| &m.command) == command.as_ref();
     if !same {
         // A new command starts from a new first reading.
-        routine.monitor = command.map(|command| Monitor { command, hash: None, output: String::new() });
+        routine.monitor = command.map(|command| Monitor { command, hash: None, output: String::new(), previous: String::new() });
     }
 }
 

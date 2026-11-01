@@ -93,6 +93,8 @@ pub struct Monitor {
     pub hash: Option<String>,
     /// The output that changed, for the run it starts (bounded).
     pub output: String,
+    /// The output before it changed (bounded): what the run is told changed is the difference.
+    pub previous: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -243,7 +245,7 @@ impl Routine {
             "history": self.history.iter().map(run_json).collect::<Vec<_>>(),
             "pending": self.pending.map(|p| json!({"due": p.due, "manual": p.manual, "retry": p.retry})),
             "notes": self.notes,
-            "monitor": self.monitor.as_ref().map(|m| json!({"command": m.command, "hash": m.hash, "output": m.output})),
+            "monitor": self.monitor.as_ref().map(|m| json!({"command": m.command, "hash": m.hash, "output": m.output, "previous": m.previous})),
             "failures_in_row": self.failures_in_row(),
             "suggest_pause": self.suggest_pause(),
         })
@@ -277,6 +279,7 @@ impl Routine {
                     command: m["command"].as_str().filter(|c| !c.trim().is_empty()).ok_or("monitor without command")?.to_string(),
                     hash: m["hash"].as_str().map(str::to_string),
                     output: m["output"].as_str().unwrap_or("").chars().take(MONITOR_OUTPUT).collect(),
+                    previous: m["previous"].as_str().unwrap_or("").chars().take(MONITOR_OUTPUT).collect(),
                 }),
             },
         })
@@ -385,6 +388,7 @@ impl<R: Runner, Z: Zone> Scheduler<R, Z> {
                         let first = monitor.hash.is_none();
                         let same = monitor.hash.as_deref() == Some(hash.as_str());
                         if let Some(m) = routine.monitor.as_mut() {
+                            m.previous = std::mem::take(&mut m.output);
                             m.hash = Some(hash);
                             m.output = output.chars().take(MONITOR_OUTPUT).collect();
                         }

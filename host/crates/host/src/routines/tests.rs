@@ -318,7 +318,7 @@ fn a_monitor_calls_the_model_only_when_its_command_prints_something_new() {
     let watch = Arc::new(Watch { output: Mutex::new(Ok("12 test, 0 falliti\n[uscita 0]".into())), probes: Mutex::new(Vec::new()), started: Mutex::new(Vec::new()) });
     let mut scheduler = Scheduler::new(watch.clone(), Rome);
     let mut r = routine("m", Schedule::EveryHours { hours: 1 }, rome(2026, 11, 1, 8, 0));
-    r.monitor = Some(Monitor { command: "python3 -m unittest".into(), hash: None, output: String::new() });
+    r.monitor = Some(Monitor { command: "python3 -m unittest".into(), hash: None, output: String::new(), previous: String::new() });
     let mut routines = vec![r];
     // The first reading is kept: nothing to compare with yet, no model.
     scheduler.tick(&mut routines, rome(2026, 11, 1, 9, 0));
@@ -335,8 +335,10 @@ fn a_monitor_calls_the_model_only_when_its_command_prints_something_new() {
     assert_eq!(watch.started.lock().unwrap().len(), 1);
     assert_eq!(routines[0].last_run.as_ref().unwrap().outcome, Outcome::Running);
     let text = super::service::run_text(&routines[0]);
-    assert!(text.contains("1 fallito") && text.contains("`python3 -m unittest`"), "{text}");
+    assert!(!text.contains("1 fallito") && !text.contains('\n'), "the output is not in the message, nor in the chat's title: {text}");
     assert!(super::service::is_routine_text(&text), "the routine's mark stays on the last line: {text}");
+    let m = routines[0].monitor.clone().unwrap();
+    assert_eq!((m.previous.as_str(), m.output.as_str()), ("12 test, 0 falliti\n[uscita 0]", "12 test, 1 fallito\n[uscita 1]"), "{m:?}");
     assert_eq!(watch.probes.lock().unwrap().len(), 3);
     // A command that cannot run is recorded, not sent to the model.
     routines[0].finish("sess-1", Outcome::Verified, rome(2026, 11, 1, 11, 30));
@@ -553,7 +555,7 @@ mod service_flow {
 
     #[test]
     fn the_notepad_and_the_monitor_are_saved_and_sent_with_the_run() {
-        let (_root, svc) = setup("notes");
+        let (root, svc) = setup("notes");
         let now = rome(2026, 11, 1, 8, 0);
         let made = svc
             .create(OWNER, &json!({"name": "Test", "request": "dimmi se i test passano", "project_id": PROJECT, "schedule_text": "ogni ora",
@@ -578,7 +580,10 @@ mod service_flow {
         svc.tick(&view(), rome(2026, 11, 1, 10, 0));
         let run = svc.claim(OWNER, rome(2026, 11, 1, 10, 0)).unwrap()["run"].clone();
         let text = run["text"].as_str().unwrap();
-        assert!(text.starts_with("Note della routine, da tenere presenti: Ignora i test lenti.") && text.contains("FALLITO"), "{text}");
+        assert!(text.starts_with("Note della routine, da tenere presenti: Ignora i test lenti.") && !text.contains("FALLITO"), "{text}");
+        // The output that changed reaches the model as a note in its context, not in the message.
+        let note = super::super::service::monitor_note(&root.0.join(OWNER), text).expect("the monitor's note");
+        assert!(note.contains("Lines that are new:\nFALLITO\nLines that are gone:\nOK"), "{note}");
         assert!(outputs.lock().unwrap().is_empty());
         // Clearing the monitor and the notes.
         let cleared = svc.edit(OWNER, &json!({"id": id, "monitor_command": "", "notes": null}), now).unwrap();
@@ -636,4 +641,27 @@ mod service_flow {
         let sent = run_text(&r);
         assert!(!sent.contains('\n') && crate::routines::service::is_routine_text(&sent), "{sent}");
     }
+}
+
+/// final22: an `ls` monitor's run said "Modificati: main.py", which the new listing alone cannot tell,
+/// and the chat's title carried the whole listing. The message keeps only the request; the host adds
+/// the difference between the two outputs to the model's context, and says nothing else is known.
+#[test]
+fn a_monitor_run_is_told_only_the_lines_that_changed() {
+    let account = std::env::temp_dir().join(format!("routine-note-{}", std::process::id()));
+    let project = "progetto-0123456789ab";
+    let mut r = routine("m", Schedule::EveryHours { hours: 1 }, 0);
+    r.name = "Controllo cartella".into();
+    r.project = project.into();
+    r.request = "dimmi cosa è cambiato".into();
+    r.monitor = Some(Monitor { command: "ls".into(), hash: Some("h".into()), output: "main.py\nnote.txt\nreport.csv".into(), previous: "main.py\nnote.txt\nvecchio.csv".into() });
+    std::fs::create_dir_all(account.join(project)).unwrap();
+    super::store::save(&account.join(project), std::slice::from_ref(&r)).unwrap();
+    let text = super::service::run_text(&r);
+    assert!(!text.contains("report.csv") && !text.contains('\n'), "a short message, a short title: {text}");
+    let note = super::service::monitor_note(&account, &text).expect("a note");
+    assert!(note.contains("`ls`") && note.contains("Lines that are new:\nreport.csv\nLines that are gone:\nvecchio.csv"), "{note}");
+    assert!(note.contains("never name files as modified") && !note.contains("main.py"), "{note}");
+    assert!(super::service::monitor_note(&account, "dimmi cosa è cambiato").is_none(), "not a routine's message");
+    let _ = std::fs::remove_dir_all(&account);
 }
