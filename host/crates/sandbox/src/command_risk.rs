@@ -246,8 +246,31 @@ fn inline_code(program: &str, args: &[String]) -> bool {
         // Only the test and check modules: others extract, write or run code (zipfile -e, json.tool
         // with an output, timeit, pdb, code, runpy, http.server…).
         Some("-m") if program != "node" => args.get(1).is_none_or(|m| !SAFE_MODULES.contains(&m.as_str())),
-        Some(first) => first.starts_with('-'),
+        Some(first) => first.starts_with('-') || !inside_project(first),
     }
+}
+
+/// A relative path that stays in the project: not absolute, never above its start with `..`, no
+/// `~`, and none of the device folders (`dev`, `proc`, `fd`) that hand over another stream.
+fn inside_project(path: &str) -> bool {
+    if path.is_empty() || path.starts_with('/') || path.starts_with('~') {
+        return false;
+    }
+    let mut depth = 0i32;
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                depth -= 1;
+                if depth < 0 {
+                    return false;
+                }
+            }
+            "dev" | "proc" | "fd" => return false,
+            _ => depth += 1,
+        }
+    }
+    true
 }
 
 fn base(word: &str) -> &str {
@@ -540,6 +563,17 @@ mod tests {
             assert!(risky(script), "{script}: {:?}", classify_shell(script));
         }
         for script in ["python3 -m pytest -q", "python3 -m unittest discover", "python3 -m py_compile a.py", "wc -l < data.txt", "python3 app.py < input.txt"] {
+            assert_eq!(classify_shell(script), Risk::Safe, "{script}");
+        }
+    }
+
+    #[test]
+    fn the_script_is_free_only_as_a_relative_path_inside_the_project() {
+        for script in ["printf 'x' | python3 /dev/stdin", "python3 /dev/fd/0", "node /dev/stdin", "python3 /tmp/x.py", "node /Users/x/a.js",
+                       "python3 ../outside.py", "python3 src/../../x.py", "python3 ~/x.py", "python3 proc/../../../proc/self/fd/0", "node ./fd/../../x.js"] {
+            assert!(risky(script), "{script}: {:?}", classify_shell(script));
+        }
+        for script in ["python3 app.py", "python3 ./tests/run.py", "node src/index.js", "python3 a/../b.py"] {
             assert_eq!(classify_shell(script), Risk::Safe, "{script}");
         }
     }
