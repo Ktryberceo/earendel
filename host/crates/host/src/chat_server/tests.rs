@@ -341,6 +341,8 @@ fn voice_goes_to_the_engines_audio_api_or_is_hidden() {
     assert_eq!(get(&both, "AUDIO_STT_OPENAI_API_BASE_URL"), Some(audio.as_str()));
     assert_eq!(get(&both, "AUDIO_TTS_ENGINE"), Some("openai"));
     assert_eq!(get(&both, "AUDIO_TTS_OPENAI_API_BASE_URL"), Some(audio.as_str()));
+    let ui: serde_json::Value = serde_json::from_str(get(&both, "DEFAULT_INTERFACE_SETTINGS").unwrap()).unwrap();
+    assert_eq!(ui["voiceInterruption"], true, "speaking over Arc stops it");
     // No ffmpeg in the bundle: the audio goes on as recorded, the engine decodes it.
     assert_eq!(get(&both, "BYPASS_PYDUB_PREPROCESSING"), Some("true"));
     for hidden in ["USER_PERMISSIONS_CHAT_STT", "USER_PERMISSIONS_CHAT_TTS", "USER_PERMISSIONS_CHAT_CALL"] {
@@ -351,6 +353,7 @@ fn voice_goes_to_the_engines_audio_api_or_is_hidden() {
     assert_eq!(get(&stt, "USER_PERMISSIONS_CHAT_STT"), None);
     assert_eq!(get(&stt, "USER_PERMISSIONS_CHAT_TTS"), Some("false"));
     assert_eq!(get(&stt, "USER_PERMISSIONS_CHAT_CALL"), Some("false"));
+    assert_eq!(get(&stt, "DEFAULT_INTERFACE_SETTINGS"), None);
     let none = config(&temp.0, Search::Off).child_env(&[]);
     assert_eq!(get(&none, "AUDIO_STT_ENGINE"), None);
     assert_eq!(get(&none, "USER_PERMISSIONS_CHAT_STT"), Some("false"));
@@ -399,6 +402,24 @@ fn saved_settings_follow_the_environment_in_an_existing_chat() {
     assert_eq!(saved(&db, "audio.stt.openai.api_base_url"), Some(serde_json::to_string(&audio).unwrap()));
     assert_eq!(saved(&db, "audio.tts.openai.api_base_url"), Some(serde_json::to_string(&audio).unwrap()));
     assert_eq!(saved(&db, "memories.enable").as_deref(), Some("true"), "other settings are left alone");
+    let ui: serde_json::Value = serde_json::from_str(&saved(&db, "ui.default_interface_settings").unwrap()).unwrap();
+    assert_eq!(ui["voiceInterruption"], true);
+}
+
+#[test]
+fn a_saved_interruption_choice_and_other_defaults_are_kept() {
+    let temp = Temp::new();
+    let cfg = Config { voice: Voice { stt: true, tts: true }, ..config(&temp.0, Search::Off) };
+    std::fs::create_dir_all(&cfg.data).unwrap();
+    let db = chat_db(&cfg.data.join("webui.db"));
+    db.execute(r#"INSERT INTO config (key, value, updated_at) VALUES ('ui.default_interface_settings', '{"chatDirection": "LTR"}', 1)"#, []).unwrap();
+    assert_eq!(cfg.pin_saved_settings(), Ok(true));
+    let ui: serde_json::Value = serde_json::from_str(&saved(&db, "ui.default_interface_settings").unwrap()).unwrap();
+    assert_eq!(ui, serde_json::json!({"chatDirection": "LTR", "voiceInterruption": true}));
+    db.execute(r#"UPDATE config SET value = '{"voiceInterruption": false}' WHERE key = 'ui.default_interface_settings'"#, []).unwrap();
+    assert_eq!(cfg.pin_saved_settings(), Ok(true));
+    let ui: serde_json::Value = serde_json::from_str(&saved(&db, "ui.default_interface_settings").unwrap()).unwrap();
+    assert_eq!(ui["voiceInterruption"], false, "the admin's choice stays");
 }
 
 #[test]

@@ -36,6 +36,8 @@ pub const VOICE_MODEL: &str = "earendel";
 pub const VOICE_KEY: &str = "local";
 /// The voice Arc speaks with unless the person picks another (the engine's speech server knows it).
 pub const VOICE_DEFAULT: &str = "it";
+/// Open WebUI's user setting that lets the person interrupt Arc by speaking.
+pub const VOICE_INTERRUPTION: &str = "voiceInterruption";
 
 /// What the host needs to run the chat.
 #[derive(Debug, Clone, PartialEq)]
@@ -236,6 +238,11 @@ impl Config {
         if self.voice.stt || self.voice.tts {
             set("BYPASS_PYDUB_PREPROCESSING", "true");
         }
+        if self.voice.stt && self.voice.tts {
+            // Speaking over Arc stops it (Open WebUI's default keeps talking): every user's
+            // default, which their own setting overrides.
+            set("DEFAULT_INTERFACE_SETTINGS", &serde_json::json!({VOICE_INTERRUPTION: true}).to_string());
+        }
         // Memoria (personal_memory.rs): the chat's filter adds its saved profile to the system message.
         set(crate::personal_memory::ENV, &crate::personal_memory::dir().display().to_string());
         // The connectors the person turns on in the app reach the chat through one MCP server on the
@@ -308,6 +315,15 @@ impl Config {
             values.push(("audio.tts.openai.api_key", serde_json::json!(VOICE_KEY)));
             values.push(("audio.tts.model", serde_json::json!(VOICE_MODEL)));
             values.push(("audio.tts.voice", serde_json::json!(VOICE_DEFAULT)));
+        }
+        if self.voice.stt && self.voice.tts {
+            // Merged into what is saved: other defaults stay, a saved choice is kept.
+            let saved: Option<String> = db.query_row("SELECT value FROM config WHERE key = 'ui.default_interface_settings'", [], |r| r.get(0)).ok();
+            let mut ui = saved.and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).filter(|v| v.is_object()).unwrap_or_else(|| serde_json::json!({}));
+            if ui.get(VOICE_INTERRUPTION).is_none() {
+                ui[VOICE_INTERRUPTION] = serde_json::json!(true);
+                values.push(("ui.default_interface_settings", ui));
+            }
         }
         for (key, value) in values {
             db.execute(
