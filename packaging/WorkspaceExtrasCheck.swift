@@ -80,6 +80,9 @@ enum WorkspaceExtrasCheck {
         write("$ python3 main.py\n1\n[exit 0]\n", project.appendingPathComponent(".earendel/journal/20261030T101500123Z-1a2b3c4d/streams/1.log"))
         expect(WorkspaceLocal.journals(account: account).map(\.lastPathComponent) == [journal.lastPathComponent], "the account's journals")
         let job = JournalReader.job(at: journal)!
+        expect(JournalReader.parse(#"{"kind":"job_start","t":"2026-10-30T10:15:00.123Z","chat_id":"c9"}"#, jobID: "j", project: "p", streams: nil).chatID == "c9",
+               "a job's chat, from job_start")
+        expect(job.chatID == nil, "an older journal names no chat")
         expect(job.project == "progetto-1" && job.request.hasPrefix("Somma le spese"), "job \(job.project) \(job.request)")
         expect(job.commands.count == 2, "a finished and a running command, reads left out: \(job.commands.map(\.line))")
         let done = job.commands[0], running = job.commands[1]
@@ -183,6 +186,7 @@ enum WorkspaceExtrasCheck {
         var sent: [(String, String, [String: Any]?)] = []
         memory.onSend = { sent.append(($0, $1, $2)) }
         expect(!memory.addButton.isEnabled && !memory.newEntry.isEnabled && !memory.cloud.isEnabled, "nothing to change while loading")
+        expect(memory.cloud is SettingsSwitch && memory.addButton is SettingsButton && memory.newEntry is SettingsField, "Memoria: Impostazioni's own controls")
         memory.show(state)
         expect(memory.rows.map(\.entry.id) == ["p1", "m1", "m2"] && memory.rows[0].proposal, "proposals first, under Da confermare")
         expect(memory.rows[0].primary.title == "Conferma" && memory.rows[1].primary.title == "Modifica", "row actions")
@@ -249,6 +253,16 @@ enum WorkspaceExtrasCheck {
         terminal.layoutSubtreeIfNeeded()
         render(terminal, "terminale", into: renders)
         activity(job: job, done: done, terminal: terminal, agents: agents, background: background, renders: renders)
+        // 45 (final26): Ferma in Attività di Arc asks first.
+        let presenter = TerminalPresenter()
+        var stopsSent: [String] = []
+        presenter.sendStop = { stopsSent.append($0) }
+        ConfirmAction.answer = { _ in false }
+        presenter.stop("job-1")
+        ConfirmAction.answer = { _ in true }
+        presenter.stop("job-1")
+        ConfirmAction.answer = nil
+        expect(stopsSent == ["job-1"], "only after the yes: \(stopsSent)")
         terminal.show(TerminalState(background: [], jobs: [], agentsKnown: false), trees: [])
         expect(terminal.stopButtons.isEmpty, "nothing to stop when the host does not answer")
 
@@ -356,7 +370,14 @@ extension WorkspaceExtrasCheck {
                "plain steps; the opened step shows its raw command: \(shown)")
         let open = all(terminal).compactMap { $0 as? NSButton }.first { $0.title == "Apri la chat" }
         open?.performClick(nil)
-        expect(opened == ["chat-1"], "a job opens its session's chat")
+        expect(opened == ["chat-1"], "a job whose journal names no chat opens its project's newest session")
+        // A job that names its chat opens that session, not the project's newest (final26).
+        var own = job
+        own.chatID = "chat-own"
+        terminal.show(TerminalState(background: background, jobs: [own], agentsKnown: true), trees: agents.trees)
+        all(terminal).compactMap { $0 as? NSButton }.first { $0.title == "Apri la chat" }?.performClick(nil)
+        expect(opened == ["chat-1", "chat-own"], "its own session: \(opened)")
+        terminal.show(TerminalState(background: background, jobs: [job], agentsKnown: true), trees: agents.trees)
         terminal.toggle(done.jobID + "/" + done.callID)
         shown = texts(terminal)
         expect(!shown.contains { $0.hasPrefix("$ python3 main.py") }, "the raw command closes again")

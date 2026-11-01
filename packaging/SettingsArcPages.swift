@@ -190,19 +190,9 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         let roots = NSStackView(views: [repoRoots, clearRoots])
         roots.spacing = 8
         repoRootsRow = SettingsRow("repoRoots", control: roots)
-        terminalEnv.isRichText = false
-        terminalEnv.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         terminalEnv.isAutomaticQuoteSubstitutionEnabled = false
         terminalEnv.delegate = self
-        let scroll = NSScrollView()
-        scroll.documentView = terminalEnv
-        scroll.hasVerticalScroller = true
-        scroll.borderType = .bezelBorder
-        terminalEnv.autoresizingMask = [.width]
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.widthAnchor.constraint(equalToConstant: SettingsStyle.fieldWidth).isActive = true
-        scroll.heightAnchor.constraint(equalToConstant: 72).isActive = true
-        terminalEnvRow = SettingsRow("terminalEnv", control: scroll)
+        terminalEnvRow = SettingsRow("terminalEnv", control: SettingsTextArea(terminalEnv))
         repoSlot.orientation = .vertical
         repoSlot.alignment = .leading
         let page = SettingsPageView(title: "Spazio di lavoro", summary: SettingsSection.workspace.summary, groups: [
@@ -210,10 +200,34 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         ])
         page.stack.addArrangedSubview(repoSlot)
         repoSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
-        page.stack.addArrangedSubview(SettingsGroup("Terminale", footnote: "Valgono per i terminali che apri da adesso. PATH, HOME e le variabili di Earendel restano sue.", [terminalEnvRow]))
+        page.stack.addArrangedSubview(SettingsGroup("Terminale", footnote: "Le variabili valgono per i terminali che apri da adesso. PATH, HOME e le variabili di Earendel restano sue.",
+                                                    [terminalFontRow(), terminalEnvRow]))
         page.stack.arrangedSubviews.last?.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         showRepositories()
         return page
+    }
+
+    /// Carattere del terminale: a menu of the families (TerminalFont.choices) and, under it, the
+    /// prompt drawn in the chosen one; a choice applies at once to the open terminals.
+    private func terminalFontRow() -> SettingsRow {
+        let choices = TerminalFont.choices()
+        let menu = SettingsControl.popup(choices.map { $0 == TerminalFont.bundledFamily ? "\($0) (incluso)" : $0 }, nil, nil)
+        menu.identifier = NSUserInterfaceItemIdentifier("terminalFontMenu")
+        menu.selectItem(at: choices.firstIndex(of: TerminalFont.chosen()) ?? 0)
+        let preview = TerminalFontPreview(frame: .zero)
+        let control = NSStackView(views: [menu, preview])
+        control.orientation = .vertical
+        control.alignment = .trailing
+        control.spacing = 6
+        let target = TerminalFontTarget { index in
+            guard choices.indices.contains(index) else { return }
+            TerminalFont.choose(choices[index])
+            preview.family = choices[index]
+        }
+        menu.target = target
+        menu.action = #selector(TerminalFontTarget.fire(_:))
+        objc_setAssociatedObject(menu, &TerminalFontTarget.key, target, .OBJC_ASSOCIATION_RETAIN)
+        return SettingsRow("terminalFont", control: control)
     }
 
     func securityPage() -> NSView {
@@ -643,4 +657,12 @@ extension ArcSettingsPages: NSTextViewDelegate {
     func textDidChange(_ notification: Notification) {
         if (notification.object as? NSTextView) === terminalEnv { saveTerminalEnv() }
     }
+}
+
+/// The menu's target for Carattere del terminale (kept alive by the menu).
+final class TerminalFontTarget: NSObject {
+    static var key = 0
+    let pick: (Int) -> Void
+    init(_ pick: @escaping (Int) -> Void) { self.pick = pick }
+    @objc func fire(_ sender: NSPopUpButton) { pick(sender.indexOfSelectedItem) }
 }

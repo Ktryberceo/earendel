@@ -49,7 +49,9 @@ func attachRoutinesPage(_ page: NSView, root: NSView, over chat: NSView) {
     root.addSubview(page)
     NSLayoutConstraint.activate([
         page.topAnchor.constraint(equalTo: root.topAnchor),
-        page.bottomAnchor.constraint(equalTo: chat.bottomAnchor),
+        // Its form is tall (677 pt at its narrowest): the bottom gives way like the right edge, so a
+        // short window or the bottom terminal never has to give it room (final26).
+        { let bottom = page.bottomAnchor.constraint(equalTo: chat.bottomAnchor); bottom.priority = .giveWay; return bottom }(),
         page.leadingAnchor.constraint(equalTo: chat.leadingAnchor),
         pageTrailing(page, on: chat),
     ])

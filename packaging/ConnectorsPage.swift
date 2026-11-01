@@ -241,19 +241,19 @@ final class ConnectorRowView: NSView {
     let state = NSTextField(labelWithString: "")
     let reason = NSTextField(wrappingLabelWithString: "")
     let tools = NSTextField(labelWithString: "")
-    let toggle = NSSwitch()
-    let connect = NSButton(title: "Collega", target: nil, action: nil)
-    let disconnect = NSButton(title: "Scollega", target: nil, action: nil)
-    let tokenField = NSSecureTextField()
-    let saveToken = NSButton(title: "Salva token", target: nil, action: nil)
-    let help = NSButton(title: "Crea un token", target: nil, action: nil)
-    let writes = NSButton(checkboxWithTitle: "Modifiche permesse senza chiedere", target: nil, action: nil)
-    let install = NSButton(title: "Installa", target: nil, action: nil)
-    let uninstall = NSButton(title: "Disinstalla", target: nil, action: nil)
+    let toggle = SettingsSwitch()
+    let connect = SettingsButton(title: "Collega", target: nil, action: nil)
+    let disconnect = SettingsButton(title: "Scollega", target: nil, action: nil)
+    let tokenField = SettingsSecureField()
+    let saveToken = SettingsButton(title: "Salva token", target: nil, action: nil)
+    let help = SettingsButton(title: "Crea un token", target: nil, action: nil)
+    let writes = SettingsLabeledSwitch(title: "Modifiche permesse senza chiedere", target: nil, action: nil)
+    let install = SettingsButton(title: "Installa", target: nil, action: nil)
+    let uninstall = SettingsButton(title: "Disinstalla", target: nil, action: nil)
     /// What the person does in the app after installing (desktop).
     let after = NSTextField(wrappingLabelWithString: "")
     /// Opens and closes the ticks, one per tool (closed at first: GitHub alone has dozens).
-    let choose = NSButton(title: "", target: nil, action: nil)
+    let choose = SettingsButton(title: "", target: nil, action: nil)
     let toolList = NSStackView()
     private(set) var toolBoxes: [NSButton] = []
     private(set) var choosing = false
@@ -271,7 +271,6 @@ final class ConnectorRowView: NSView {
         }
         state.font = .systemFont(ofSize: 12, weight: .medium)
         state.alignment = .right
-        toggle.controlSize = .small
         toggle.target = self
         toggle.action = #selector(flip(_:))
         tokenField.placeholderString = "Incolla qui il token"
@@ -282,14 +281,10 @@ final class ConnectorRowView: NSView {
                                    (uninstall, #selector(removeProgram(_:)))] {
             button.target = self
             button.action = selector
-            button.controlSize = .small
-            if button !== writes { button.bezelStyle = .rounded }
         }
-        help.bezelStyle = .inline
-        help.contentTintColor = EarendelPalette.accent
-        choose.bezelStyle = .inline
-        choose.controlSize = .small
-        choose.contentTintColor = EarendelPalette.accent
+        // Impostazioni's own controls (SettingsControls.swift): pills, the two links in the accent.
+        help.role = .link
+        choose.role = .link
         choose.target = self
         choose.action = #selector(toggleChoice(_:))
         toolList.orientation = .vertical
@@ -397,9 +392,7 @@ final class ConnectorRowView: NSView {
         choose.setAccessibilityLabel(row.choiceText)
         toolList.arrangedSubviews.forEach { $0.removeFromSuperview() }
         toolBoxes = row.tools.map { tool in
-            let box = NSButton(checkboxWithTitle: tool.title, target: self, action: #selector(tick(_:)))
-            box.controlSize = .small
-            box.font = .systemFont(ofSize: 12)
+            let box = SettingsLabeledSwitch(title: tool.title, target: self, action: #selector(tick(_:)))
             box.state = tool.on ? .on : .off
             box.toolTip = tool.detail.isEmpty ? nil : tool.detail
             box.identifier = NSUserInterfaceItemIdentifier(tool.name)
@@ -421,7 +414,7 @@ final class ConnectorRowView: NSView {
         onAction?(row, .tool(name, sender.state == .on))
     }
 
-    @objc private func flip(_ sender: NSSwitch) {
+    @objc private func flip(_ sender: SettingsSwitch) {
         sender.isEnabled = false
         onAction?(row, .enable(sender.state == .on))
     }
@@ -468,8 +461,8 @@ final class ConnectorRowView: NSView {
 final class ConnectorPendingView: NSView {
     let pending: ConnectorPending
     let text = NSTextField(wrappingLabelWithString: "")
-    let allow = NSButton(title: "Consenti", target: nil, action: nil)
-    let refuse = NSButton(title: "Rifiuta", target: nil, action: nil)
+    let allow = SettingsButton(title: "Consenti", target: nil, action: nil)
+    let refuse = SettingsButton(title: "Rifiuta", target: nil, action: nil)
     var onAnswer: ((ConnectorPending, Bool) -> Void)?
 
     init(pending: ConnectorPending) {
@@ -479,11 +472,10 @@ final class ConnectorPendingView: NSView {
         text.stringValue = pending.arguments.isEmpty ? pending.text : "\(pending.text)\nDati: \(pending.arguments)"
         text.font = .systemFont(ofSize: 13)
         text.textColor = CapabilitiesPalette.text
-        allow.bezelStyle = .rounded
+        allow.role = .primary
         allow.keyEquivalent = ""
         allow.target = self
         allow.action = #selector(answer(_:))
-        refuse.bezelStyle = .rounded
         refuse.target = self
         refuse.action = #selector(answer(_:))
         // The buttons keep their own width; the text takes the rest of the card.

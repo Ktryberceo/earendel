@@ -1,11 +1,12 @@
 // "Progetto" mode: a visible control; only when on does a chat request carry X-Earendel-Project.
+// It holds for the open session only (final26).
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync('packaging/loader.js', 'utf8');
 const start = source.indexOf('// "Progetto" mode');
 assert.ok(start > 0);
-const code = source.slice(start);
+const code = source.slice(start, source.indexOf('// Italian for the chat.', start));
 
 const storage = {};
 const sent = [];
@@ -21,7 +22,7 @@ function element(tag) {
 }
 const container = element('div');
 const context = {
-  location: {href: 'http://127.0.0.1:47321/c/1', origin: 'http://127.0.0.1:47321'},
+  location: {href: 'http://127.0.0.1:47321/c/1', pathname: '/c/1', origin: 'http://127.0.0.1:47321'},
   localStorage: {getItem: (k) => (k in storage ? storage[k] : null), setItem: (k, v) => { storage[k] = String(v); }},
   document: {readyState: 'complete', createElement: element, getElementById: (id) => (id === 'message-input-container' ? container : null),
     addEventListener() {}},
@@ -44,7 +45,7 @@ assert.equal(button.attributes['aria-pressed'], 'false');
   assert.equal(sent.at(-1).headers.get('X-Earendel-Project'), null);
 
   button.listeners.click({preventDefault() {}, stopPropagation() {}});
-  assert.equal(storage['earendel-project-mode'], '1');
+  assert.equal(storage['earendel-project-mode:1'], '1');
   assert.equal(button.attributes['aria-pressed'], 'true');
   assert.match(row.children[1].textContent, /progetto/);
 
@@ -60,6 +61,31 @@ assert.equal(button.attributes['aria-pressed'], 'false');
   button.listeners.click({preventDefault() {}, stopPropagation() {}});
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
   assert.equal(sent.at(-1).headers.get('X-Earendel-Project'), null);
+
+  // Each session keeps its own choice: another chat is off, and the button follows the open one.
+  function go(path) { context.location.pathname = path; context.location.href = 'http://127.0.0.1:47321' + path; timers[0](); }
+  button.listeners.click({preventDefault() {}, stopPropagation() {}});
+  go('/c/2');
+  assert.equal(button.attributes['aria-pressed'], 'false', 'another session is off');
+  await context.window.fetch(chat, {method: 'POST', body: '{}'});
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Project'), null);
+  go('/c/1');
+  assert.equal(button.attributes['aria-pressed'], 'true', 'its own session keeps it');
+  // A new chat starts off; turned on before it has an id, the choice goes with that chat.
+  go('/');
+  assert.equal(button.attributes['aria-pressed'], 'false', 'a new chat starts off');
+  button.listeners.click({preventDefault() {}, stopPropagation() {}});
+  await context.window.fetch(chat, {method: 'POST', body: '{}'});
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Project'), '1');
+  context.location.pathname = '/c/3';
+  await context.window.fetch(chat, {method: 'POST', body: '{}'});
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Project'), '1', 'the new chat keeps it once its id appears');
+  assert.equal(storage['earendel-project-mode:3'], '1');
+  go('/');
+  assert.equal(button.attributes['aria-pressed'], 'false', 'the next new chat starts off again');
+  go('/c/2');
+  assert.equal(storage['earendel-project-mode:2'], undefined, 'nothing carried into another chat');
+  go('/c/1');
 
   // Re-inserted when the chat re-renders the input.
   container.children.length = 0;

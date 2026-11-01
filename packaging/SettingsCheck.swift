@@ -159,6 +159,8 @@ enum SettingsCheck {
                         || (view is NSSegmentedControl && !(view is SettingsPills))
                         || ((view as? NSButton).map { !($0 is SettingsButton) && !($0 is SettingsPopUp) && ($0.isBordered || $0.bezelStyle == .rounded) } ?? false)
                         || (view is NSTextField && (view as! NSTextField).isEditable && !(view is SettingsField))
+                        || (view is NSTextView && (view as! NSTextView).isEditable && !sequence(first: view, next: \.superview).contains { $0 is SettingsTextArea })
+                        || ((view as? NSScrollView).map { $0.borderType != .noBorder } ?? false)
                     expect(!native, "\(section): a native control on the page: \(type(of: view)) \((view as? NSButton)?.title ?? "")")
                 }
                 for case let row as SettingsRow in views(page) where row.control != nil && row.bounds.width > 0 {

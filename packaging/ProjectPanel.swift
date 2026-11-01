@@ -265,6 +265,26 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
     }
 
     /// The session's project folder, or nil while it has none. New shells start there.
+    /// The terminals at the window's bottom (true: in `deck`, layout Sviluppo) or under the files.
+    /// The same terminals move: their tabs, shells and Comandi di Arc stay as they were.
+    func moveTerminals(toBottom bottom: Bool, deck: TerminalDeck) {
+        if bottom {
+            guard terminals.superview !== deck else { return }
+            split.removeArrangedSubview(terminals)
+            deck.hold(terminals)
+        } else {
+            guard terminals.superview !== split else { return }
+            terminals.removeFromSuperview()
+            terminals.translatesAutoresizingMaskIntoConstraints = true
+            split.addArrangedSubview(terminals)
+            split.adjustSubviews()
+        }
+        terminalsBelow = bottom
+    }
+
+    /// True while the terminals are at the window's bottom.
+    private(set) var terminalsBelow = false
+
     func show(folder: URL?, name: String?) {
         let same = folder?.standardizedFileURL == self.folder?.standardizedFileURL && root != nil
         self.folder = folder
@@ -396,9 +416,10 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
 /// The terminal tabs: Arc's first, then the person's shells; "+" opens a shell in the project
 /// folder, Stop interrupts the shown shell's command.
 final class TerminalDockView: NSView {
-    let label = NSTextField(labelWithString: "")
-    let tabsRow = NSStackView()
-    let add = NSButton()
+    /// The tabs: Comandi di Arc first, then the shells, then "+" (SessionTabsBar, each tab as wide as
+    /// its title). Live on final25 the stacked tabs, "+", Stop and "×" drew over one another.
+    let tabsBar = SessionTabsBar(frame: .zero)
+    var add: NSButton { tabsBar.newTab }
     let stop = NSButton()
     private let content = NSView()
     /// Where new shells start; nil: the home folder.
@@ -415,21 +436,15 @@ final class TerminalDockView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        label.attributedStringValue = NSAttributedString(string: "TERMINALE", attributes: [
-            .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .kern: 1.2, .foregroundColor: SidebarPalette.quiet,
-        ])
-        tabsRow.orientation = .horizontal
-        tabsRow.spacing = 0
-        tabsRow.distribution = .fillProportionally
-        tabsRow.setClippingResistancePriority(.defaultLow, for: .horizontal)
-        tabsRow.setHuggingPriority(.defaultLow, for: .horizontal)
-        add.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "Nuovo terminale")
-        add.symbolConfiguration = .init(pointSize: 12, weight: .regular)
-        add.isBordered = false
-        add.contentTintColor = SidebarPalette.quiet
+        tabsBar.fitsTitles = true
+        tabsBar.minTab = 64
+        tabsBar.maxTab = 160
+        tabsBar.setAccessibilityLabel("Terminali")
+        tabsBar.onSelect = { [weak self] index in self?.select(index) }
+        tabsBar.onClose = { [weak self] index in self?.closeShell(index) }
+        tabsBar.onNew = { [weak self] in self?.openShell() }
         add.toolTip = "Nuovo terminale nella cartella del progetto"
-        add.target = self
-        add.action = #selector(addShell(_:))
+        add.setAccessibilityLabel("Nuovo terminale")
         stop.title = "Stop"
         stop.image = NSImage(systemSymbolName: "stop.fill", accessibilityDescription: nil)
         stop.imagePosition = .imageLeading
@@ -438,25 +453,19 @@ final class TerminalDockView: NSView {
         stop.controlSize = .small
         stop.target = self
         stop.action = #selector(stopPressed(_:))
+        stop.setContentCompressionResistancePriority(.required, for: .horizontal)
+        stop.setContentHuggingPriority(.required, for: .horizontal)
         let rule = NSBox()
         rule.boxType = .separator
-        [label, tabsRow, add, stop, rule, content].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
-        let tabsWidth = tabsRow.widthAnchor.constraint(equalToConstant: 0)
-        tabsWidth.priority = .fittingSizeCompression
+        [tabsBar, stop, rule, content].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            label.centerYAnchor.constraint(equalTo: tabsRow.centerYAnchor),
-            tabsRow.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 10),
-            tabsRow.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            tabsRow.heightAnchor.constraint(equalToConstant: 28),
-            tabsWidth,
-            add.leadingAnchor.constraint(equalTo: tabsRow.trailingAnchor, constant: 2),
-            add.centerYAnchor.constraint(equalTo: tabsRow.centerYAnchor),
-            add.widthAnchor.constraint(equalToConstant: 24),
-            add.trailingAnchor.constraint(lessThanOrEqualTo: stop.leadingAnchor, constant: -8),
+            tabsBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            tabsBar.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            tabsBar.heightAnchor.constraint(equalToConstant: 28),
+            tabsBar.trailingAnchor.constraint(equalTo: stop.leadingAnchor, constant: -8),
             stop.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            stop.centerYAnchor.constraint(equalTo: tabsRow.centerYAnchor),
-            rule.topAnchor.constraint(equalTo: tabsRow.bottomAnchor, constant: 4),
+            stop.centerYAnchor.constraint(equalTo: tabsBar.centerYAnchor),
+            rule.topAnchor.constraint(equalTo: tabsBar.bottomAnchor, constant: 4),
             rule.leadingAnchor.constraint(equalTo: leadingAnchor),
             rule.trailingAnchor.constraint(equalTo: trailingAnchor),
             content.topAnchor.constraint(equalTo: rule.bottomAnchor),
@@ -470,6 +479,11 @@ final class TerminalDockView: NSView {
     required init?(coder: NSCoder) { nil }
 
     deinit {
+        closeAll()
+    }
+
+    /// Hangs up every shell (the app quitting): their programs end with them (final26).
+    func closeAll() {
         shells.forEach { $0.session?.terminate() }
     }
 
@@ -534,24 +548,12 @@ final class TerminalDockView: NSView {
     var activeShell: ShellSession? { active > 0 ? shells[active - 1].session : nil }
 
     private func render() {
-        tabsRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let titles = ["Comandi di Arc"] + shells.map { $0.session?.exited == true ? $0.title + " · terminata" : $0.title }
-        for (index, title) in titles.enumerated() {
-            let tab = SessionTabView(title: title, state: index == 0 ? "idle" : (shells[index - 1].session?.exited == false ? "working" : "done"))
-            tab.closable = index > 0
-            tab.active = index == active
-            tab.onSelect = { [weak self] in self?.select(index) }
-            tab.onClose = { [weak self] in self?.closeShell(index) }
-            tab.setAccessibilityHelp(index == 0 ? "Cosa ha fatto Arc in questa sessione" : "Terminale nella cartella del progetto")
-            tabsRow.addArrangedSubview(tab)
-            // Wanted, not required: in a narrow panel the tabs shrink instead of widening the window
-            // (live on final20: three terminals grew it to 1646 pt).
-            let width = tab.widthAnchor.constraint(equalToConstant: index == 0 ? 132 : 96)
-            width.priority = .wish
-            width.isActive = true
-            tab.widthAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
-            tab.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        let tabs = [SessionTabsBar.Tab(title: "Comandi di Arc", state: "idle", closable: false)] + shells.map {
+            SessionTabsBar.Tab(title: $0.session?.exited == true ? $0.title + " · terminata" : $0.title,
+                               state: $0.session?.exited == false ? "working" : "done")
         }
+        tabsBar.show(tabs, active: active)
+        tabsBar.needsLayout = true
         arcView?.isHidden = active != 0
         for (index, shell) in shells.enumerated() { shell.view.isHidden = active != index + 1 }
         let running = activeShell.map { !$0.exited } ?? false

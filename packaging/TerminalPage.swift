@@ -299,12 +299,13 @@ final class TerminalPageView: NSView {
         title.toolTip = job.request
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         var top: [NSView] = [icon, title]
-        if !embedded, let chat = session(job.project) {
+        // The job's own session (its journal names it), else the project's newest.
+        if !embedded, let chatID = job.chatID ?? session(job.project)?.chatID {
             let open = NSButton(title: "Apri la chat", target: card, action: #selector(TerminalCard.openPressed(_:)))
             open.bezelStyle = .rounded
             open.controlSize = .small
-            open.setAccessibilityLabel("Apri la chat " + chat.title)
-            card.onOpen = { [weak self] in self?.onOpenChat?(chat.chatID) }
+            open.setAccessibilityLabel("Apri la chat " + (sessions.first { $0.chatID == chatID }?.title ?? job.project))
+            card.onOpen = { [weak self] in self?.onOpenChat?(chatID) }
             top.append(open)
         }
         let row = NSStackView(views: top)
@@ -642,9 +643,16 @@ final class TerminalPresenter {
         }
     }
 
-    private func stop(_ id: String) {
+    /// Ferma asks first (confirmStop), then the host stops it.
+    func stop(_ id: String) {
+        confirmStop(view.window) { [weak self] in self?.sendStop(id) }
+    }
+
+    /// The host's stop; checks replace it.
+    lazy var sendStop: (String) -> Void = { [weak self] id in
+        guard let self else { return }
         let path = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-        client.request("POST", "/earendel/agents/\(path)/stop") { [weak self] _, _ in self?.refresh() }
+        self.client.request("POST", "/earendel/agents/\(path)/stop") { [weak self] _, _ in self?.refresh() }
     }
 }
 

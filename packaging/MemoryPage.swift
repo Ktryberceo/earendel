@@ -97,8 +97,8 @@ final class MemoryRowView: NSView, NSTextFieldDelegate {
         self.proposal = proposal
         field = NSTextField(wrappingLabelWithString: entry.text)
         origin = NSTextField(labelWithString: entry.originText)
-        primary = NSButton(title: proposal ? "Conferma" : "Modifica", target: nil, action: nil)
-        secondary = NSButton(title: "Elimina", target: nil, action: nil)
+        primary = SettingsButton(title: proposal ? "Conferma" : "Modifica", target: nil, action: nil)
+        secondary = SettingsButton(title: "Elimina", target: nil, action: nil)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 8
@@ -109,9 +109,9 @@ final class MemoryRowView: NSView, NSTextFieldDelegate {
         field.setAccessibilityLabel(proposal ? "Proposta" : "Voce della memoria")
         origin.font = .systemFont(ofSize: 11)
         origin.textColor = CapabilitiesPalette.quiet
+        // Impostazioni's own pills (SettingsControls.swift); Elimina in red.
+        (secondary as? SettingsButton)?.role = .danger
         for button in [primary, secondary] {
-            button.bezelStyle = .rounded
-            button.controlSize = .small
             button.target = self
             button.setContentHuggingPriority(.required, for: .horizontal)
         }
@@ -205,11 +205,11 @@ final class MemoryPageView: NSView, NSTextFieldDelegate {
     let heading = NSTextField(labelWithString: "Memoria: cosa Arc sa di te")
     let summary = NSTextField(wrappingLabelWithString: "La usano tutte le chat e i progetti. In una chat, «Salva in memoria che …» aggiunge subito una voce; «ricorda che …» la propone qui, da confermare.")
     let close = NSButton(title: "Torna alla conversazione", target: nil, action: nil)
-    let newEntry = NSTextField(string: "")
-    let addButton = NSButton(title: "Aggiungi", target: nil, action: nil)
+    let newEntry: NSTextField = SettingsField(string: "")
+    let addButton = SettingsButton(title: "Aggiungi", target: nil, action: nil)
     let usage = NSTextField(labelWithString: "")
     let status = NSTextField(wrappingLabelWithString: "")
-    let cloud = NSSwitch()
+    let cloud = SettingsSwitch()
     let cloudLabel = NSTextField(wrappingLabelWithString: "Usa la memoria anche con modelli fuori da questo Mac (oggi tutti i modelli sono locali)")
     var onClose: (() -> Void)?
     /// (method, path, body): the presenter sends it and draws the answer.
@@ -238,7 +238,6 @@ final class MemoryPageView: NSView, NSTextFieldDelegate {
         newEntry.placeholderString = "Aggiungi qualcosa che Arc deve sapere di te"
         newEntry.delegate = self
         newEntry.setAccessibilityLabel("Nuova voce della memoria")
-        addButton.bezelStyle = .rounded
         addButton.target = self
         addButton.action = #selector(addPressed(_:))
         addButton.isEnabled = false

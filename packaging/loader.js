@@ -272,10 +272,11 @@
 // the engine's thinking budget (context_budget.THINKING_LEVELS, where the token counts are derived).
 (function () {
   var LEVELS = [
-    { id: "minimo", name: "Minimo", hint: "fino a 128 token, risposta quasi immediata" },
-    { id: "basso", name: "Basso", hint: "fino a 384 token" },
-    { id: "medio", name: "Medio", hint: "fino a 768 token" },
-    { id: "alto", name: "Alto", hint: "fino a 1536 token, il tetto della chat" },
+    // Names in words, the token budget as the detail (final26).
+    { id: "minimo", name: "Rapido", hint: "risponde quasi subito · fino a 128 token" },
+    { id: "basso", name: "Equilibrato", hint: "pensa un poco · fino a 384 token" },
+    { id: "medio", name: "Accurato", hint: "pensa di più · fino a 768 token" },
+    { id: "alto", name: "Profondo", hint: "pensa a fondo · fino a 1536 token, il tetto della chat" },
   ];
   var DEFAULT = { on: true, level: "alto" };
   var PREFIX = "earendel-thinking:";
@@ -337,21 +338,23 @@
       "html.dark #earendel-thinking{--fg:#f2f2f7;--muted:rgba(235,235,245,.6);--line:rgba(255,255,255,.12);--surface:#1c1c1e;--accent:#c7e6f3;--hover:rgba(255,255,255,.07)}",
       "#earendel-thinking .trigger{display:flex;align-items:center;gap:4px;border:0;background:transparent;color:var(--muted);border-radius:8px;padding:4px 6px 4px 8px;font:400 13px/1.2 system-ui,sans-serif;cursor:pointer;white-space:nowrap}",
       "#earendel-thinking .trigger:hover,#earendel-thinking .trigger:focus-visible{background:var(--hover);color:var(--fg)}",
-      "#earendel-thinking .menu{position:absolute;right:0;bottom:calc(100% + 8px);z-index:60;min-width:232px;padding:6px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--fg);box-shadow:0 8px 28px rgba(0,0,0,.18);font:14px/1.3 system-ui,sans-serif}",
-      "#earendel-thinking .menu[hidden]{display:none}",
-      "#earendel-thinking .label{padding:6px 8px 4px;font:600 11px/1.4 system-ui,sans-serif;letter-spacing:.12em;color:var(--muted)}",
-      "#earendel-thinking .row{display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;color:inherit;text-align:left;border-radius:8px;padding:7px 8px;font:inherit;cursor:pointer}",
-      "#earendel-thinking .row:hover,#earendel-thinking .row:focus-visible{background:var(--hover)}",
-      "#earendel-thinking .row[disabled]{opacity:.45;cursor:default;background:transparent}",
-      "#earendel-thinking .row .name{flex:1}",
-      "#earendel-thinking .row .hint{display:block;color:var(--muted);font-size:12px}",
-      "#earendel-thinking .tick{width:14px;color:var(--accent);font-weight:600}",
-      "#earendel-thinking .switch{width:30px;height:18px;border-radius:9px;background:var(--line);position:relative;flex:none}",
-      "#earendel-thinking .switch::after{content:'';position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3)}",
-      "#earendel-thinking [aria-checked='true'] .switch{background:var(--accent)}",
-      "#earendel-thinking [aria-checked='true'] .switch::after{left:14px}",
-      "html.dark #earendel-thinking [aria-checked='true'] .switch::after{background:#1c1c1e}",
-      "#earendel-thinking hr{border:0;border-top:1px solid var(--line);margin:4px 2px}",
+      "#earendel-thinking-menu{--fg:#1d1d1f;--muted:rgba(60,60,67,.72);--line:rgba(0,0,0,.12);--surface:#ffffff;--accent:#1f5f7a;--hover:rgba(0,0,0,.05)}",
+      "html.dark #earendel-thinking-menu{--fg:#f2f2f7;--muted:rgba(235,235,245,.7);--line:rgba(255,255,255,.14);--surface:#1c1c1e;--accent:#c7e6f3;--hover:rgba(255,255,255,.08)}",
+      "#earendel-thinking-menu{position:fixed;z-index:2147483000;isolation:isolate;opacity:1;min-width:248px;padding:6px;border:1px solid var(--line);border-radius:12px;background-color:var(--surface);color:var(--fg);box-shadow:0 12px 36px rgba(0,0,0,.28);font:14px/1.3 system-ui,sans-serif;-webkit-backdrop-filter:none;backdrop-filter:none}",
+      "#earendel-thinking-menu[hidden]{display:none}",
+      "#earendel-thinking-menu .label{padding:6px 8px 4px;font:600 11px/1.4 system-ui,sans-serif;letter-spacing:.12em;color:var(--muted)}",
+      "#earendel-thinking-menu .row{display:flex;align-items:center;gap:8px;width:100%;border:0;background:transparent;color:inherit;text-align:left;border-radius:8px;padding:7px 8px;font:inherit;cursor:pointer}",
+      "#earendel-thinking-menu .row:hover,#earendel-thinking-menu .row:focus-visible{background:var(--hover)}",
+      "#earendel-thinking-menu .row[disabled]{opacity:.45;cursor:default;background:transparent}",
+      "#earendel-thinking-menu .row .name{flex:1}",
+      "#earendel-thinking-menu .row .hint{display:block;color:var(--muted);font-size:12px}",
+      "#earendel-thinking-menu .tick{width:14px;color:var(--accent);font-weight:600}",
+      "#earendel-thinking-menu .switch{width:30px;height:18px;border-radius:9px;background:var(--line);position:relative;flex:none}",
+      "#earendel-thinking-menu .switch::after{content:'';position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3)}",
+      "#earendel-thinking-menu [aria-checked='true'] .switch{background:var(--accent)}",
+      "#earendel-thinking-menu [aria-checked='true'] .switch::after{left:14px}",
+      "html.dark #earendel-thinking-menu [aria-checked='true'] .switch::after{background:#1c1c1e}",
+      "#earendel-thinking-menu hr{border:0;border-top:1px solid var(--line);margin:4px 2px}",
     ].join("\n");
     parent.appendChild(css);
   }
@@ -387,7 +390,13 @@
   function place() {
     if (!menu || !trigger || typeof trigger.getBoundingClientRect !== "function") return;
     menu.style.maxHeight = "";
+    // Above the whole composer, its right edge on the button's: the field you write in stays clear.
     var box = trigger.getBoundingClientRect();
+    var composer = document.getElementById("message-input-container");
+    if (composer && typeof composer.getBoundingClientRect === "function") {
+      var around = composer.getBoundingClientRect();
+      box = { left: box.left, right: box.right, top: Math.min(box.top, around.top), bottom: Math.max(box.bottom, around.bottom) };
+    }
     var spot = menuSpot(box, { width: menu.offsetWidth, height: menu.scrollHeight || menu.offsetHeight },
       { width: window.innerWidth, height: window.innerHeight });
     menu.style.position = "fixed";
@@ -419,7 +428,10 @@
       event.stopPropagation();
       open(!isOpen());
     });
+    // Its own layer on <body>, not inside the composer: opaque, above everything (Open WebUI's
+    // suggestions included), never inheriting the composer's transparency (final26).
     menu = node("div", "menu");
+    menu.id = "earendel-thinking-menu";
     menu.setAttribute("role", "menu");
     menu.setAttribute("aria-label", "Ragionamento");
     menu.setAttribute("hidden", "");
@@ -437,7 +449,7 @@
     });
     menu.appendChild(toggle);
     menu.appendChild(node("hr"));
-    menu.appendChild(node("div", "label", "SFORZO"));
+    menu.appendChild(node("div", "label", "QUANTO RAGIONA"));
     rows = LEVELS.map(function (l) {
       var row = node("button", "row");
       row.type = "button";
@@ -455,7 +467,7 @@
       return row;
     });
     root.appendChild(trigger);
-    root.appendChild(menu);
+    (document.body || root).appendChild(menu);
     document.addEventListener("click", function () { if (isOpen()) open(false); });
     window.addEventListener("resize", function () { if (isOpen()) place(); });
     document.addEventListener("keydown", function (event) {
@@ -502,15 +514,39 @@
 })();
 
 // "Progetto" mode: the next messages go to the developer job, with no interpretation.
-// The choice is the person's; the task module reads it from X-Earendel-Project.
+// The choice is the person's; the task module reads it from X-Earendel-Project. It holds for the
+// open session only (final26): each chat keeps its own, a new chat starts off, and a choice made
+// before a new chat has its id goes with that chat once the id appears.
 (function () {
-  var KEY = "earendel-project-mode";
+  var PREFIX = "earendel-project-mode:";
+  var pending = null;
+  function chatId() {
+    var match = String(location.pathname || "").match(/^\/c\/([A-Za-z0-9-]{1,64})/);
+    return match ? match[1] : "";
+  }
+  function stored(id) {
+    try { return localStorage.getItem(PREFIX + id); } catch (error) { return null; }
+  }
   function on() {
-    try { return localStorage.getItem(KEY) === "1"; } catch (error) { return false; }
+    carry();
+    var id = chatId();
+    return id ? stored(id) === "1" : pending === true;
   }
   function set(value) {
-    try { localStorage.setItem(KEY, value ? "1" : "0"); } catch (error) { /* stays off */ }
+    var id = chatId();
+    if (id) {
+      try { localStorage.setItem(PREFIX + id, value ? "1" : "0"); } catch (error) { /* stays as it was */ }
+    } else {
+      pending = value;
+    }
     paint();
+  }
+  // The new chat's choice, once its id is in the address; another chat's own choice is kept.
+  function carry() {
+    var id = chatId();
+    if (!id || pending === null) return;
+    if (stored(id) === null) set(pending);
+    pending = null;
   }
 
   var original = window.fetch;
@@ -552,6 +588,7 @@
   function paint() {
     if (!button) return;
     var active = on();
+    shown = active;
     button.setAttribute("aria-pressed", active ? "true" : "false");
     button.title = active ? "Disattiva: Arc torna a scegliere il percorso" : "Attiva: i messaggi avviano il lavoro sul progetto";
     button.style.cssText = [
@@ -568,12 +605,16 @@
       ? "Attivo: il messaggio va al lavoro sul progetto (build e test)."
       : "";
   }
+  var shown = null;
   function ensure() {
+    carry();
     var container = document.getElementById("message-input-container");
     if (!container) return;
     if (!row) build();
     if (row.parentElement !== container) {
       container.insertBefore(row, container.firstChild);
+      paint();
+    } else if (shown !== on()) {
       paint();
     }
   }
@@ -1509,7 +1550,48 @@
 // it is the "rounded-2xl p-2.5 space-y-2" that holds a .tool-call-body or the input rows, marked here
 // once with .earendel-tool-detail; the app's attribute on <html> decides whether it shows.
 (function () {
+  // Prodotto also names each tool in words (final26: "search_web", "fetch_url" stayed technical).
+  // The call's line is Open WebUI's "Vedi risultato di {{NAME}}" / "Executing {{NAME}}..." (it-IT has
+  // the first, not the second); in Prodotto it reads "Ha usato: Ricerca sul web" or "Sta usando: …".
+  var NAMES = {
+    search_web: "Ricerca sul web", web_search: "Ricerca sul web", fetch_url: "Lettura di una pagina web",
+    fetch_page: "Lettura di una pagina web", read_url: "Lettura di una pagina web", get_webpage: "Lettura di una pagina web",
+    write_file: "Scrittura di un file", create_file: "Creazione di un file", read_file: "Lettura di un file",
+    delete_file: "Eliminazione di un file", list_files: "Elenco dei file", apply_edit: "Modifica di un file",
+    run_command: "Comando sul Mac", run_check: "Controllo del progetto", start_project: "Avvio di un progetto",
+    query_knowledge_files: "Ricerca nei documenti", query_knowledge_bases: "Ricerca nei documenti",
+    search_knowledge_files: "Ricerca nei documenti", search_documents: "Ricerca nei documenti",
+    search_chats: "Ricerca nelle chat", search_notes: "Ricerca nelle note",
+    add_memory: "Memoria", search_memories: "Memoria", replace_memory_content: "Memoria", delete_memory: "Memoria",
+    get_current_timestamp: "Data e ora", calculate_timestamp: "Calcolo di una data", delegate: "Un aiutante",
+    update_plan: "Piano di lavoro", generate_image: "Creazione di un'immagine", execute_code: "Esecuzione di codice",
+  };
+  function human(name) {
+    if (NAMES[name]) return NAMES[name];
+    var words = String(name).replace(/[_-]+/g, " ").trim();
+    return words ? words.charAt(0).toUpperCase() + words.slice(1) : name;
+  }
+  var LINE = /^(Vedi risultato di|View Result from|Executing|Esecuzione di|Preparing|Preparazione di)\s+([A-Za-z0-9_-]+)(\.\.\.|…)?$/;
+  // The call's line, in words; `technical` puts Open WebUI's own text back.
+  function rename(root, product) {
+    var walker = document.createTreeWalker ? document.createTreeWalker(root, 4) : null;
+    var node;
+    while (walker && (node = walker.nextNode())) {
+      var original = node.__earendelOriginal || node.nodeValue;
+      var match = String(original).trim().match(LINE);
+      if (!match) continue;
+      if (!node.__earendelOriginal) node.__earendelOriginal = original;
+      var running = !/^(Vedi|View)/.test(match[1]);
+      var want = product ? (running ? "Sta usando: " + human(match[2]) + "\u2026" : "Ha usato: " + human(match[2])) : node.__earendelOriginal;
+      if (node.nodeValue !== want) node.nodeValue = want;
+      if (!product) node.__earendelOriginal = null;
+    }
+  }
+
   function mark() {
+    var product = document.documentElement && document.documentElement.getAttribute("data-earendel-tools") === "product";
+    var messages = document.getElementById("messages-container");
+    if (messages) rename(messages, product);
     var parts = document.querySelectorAll(".tool-call-body, .px-1.space-y-0\\.5 > .flex.gap-2.text-xs");
     for (var i = 0; i < parts.length; i++) {
       var box = parts[i].closest("div.rounded-2xl.space-y-2");
@@ -1524,5 +1606,64 @@
   }
   document.addEventListener("earendel-appearance", mark);
   setInterval(mark, 1000);
-  window.__earendelTools = {mark: mark};
+  window.__earendelTools = {mark: mark, human: human, rename: rename, LINE: LINE};
+})();
+
+// The composer's "+" menu (Open WebUI 0.11.4's InputMenu), checked item by item in its code (final26):
+// - Carica File / Upload Files: the file picker; kept, as "Allega un file dal Mac".
+// - Allega pagina web / Attach Webpage: Open WebUI fetches the address itself; kept, named for it.
+// - Riferimenti chat / Reference Chats: attaches another of your chats as context; kept, named for it.
+// - Capture: the browser's screen capture, which the app's web view does not offer: removed.
+// - Allega file / Attach Files: the library of files already uploaded, a near twin of the first: removed.
+// - Allega note, Allega conoscenza: Open WebUI's notes and knowledge bases, which Earendel does not use
+//   (documents live in the projects, what Arc remembers in Memoria): removed.
+// Items are found by their label (Italian or English, as Open WebUI shows them) whenever the menu
+// opens; labels are text, never markup.
+(function () {
+  var HIDDEN = ["Capture", "Cattura", "Allega file", "Attach Files", "Allega note", "Attach Notes", "Allega conoscenza", "Attach Knowledge"];
+  var NAMES = {
+    "Carica File": "Allega un file dal Mac", "Upload Files": "Allega un file dal Mac",
+    "Allega pagina web": "Allega una pagina web (indirizzo)", "Attach Webpage": "Allega una pagina web (indirizzo)",
+    "Riferimenti chat": "Allega un'altra chat", "Reference Chats": "Allega un'altra chat",
+  };
+  var ITEM = '[class*="h-[1.6875rem]"]';
+
+  function textNodes(element) {
+    var found = [];
+    var walk = function (node) {
+      if (node.nodeType === 3) found.push(node);
+      Array.prototype.forEach.call(node.childNodes || [], walk);
+    };
+    walk(element);
+    return found;
+  }
+
+  function tidy(root) {
+    var items = (root || document).querySelectorAll(ITEM);
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      var texts = textNodes(item);
+      for (var j = 0; j < texts.length; j++) {
+        var label = String(texts[j].nodeValue || "").trim();
+        if (HIDDEN.indexOf(label) !== -1) {
+          item.style.display = "none";
+          item.setAttribute("aria-hidden", "true");
+        } else if (NAMES[label]) {
+          texts[j].nodeValue = NAMES[label];
+        }
+      }
+    }
+  }
+
+  if (typeof MutationObserver === "function" && document.documentElement) {
+    var pending = false;
+    new MutationObserver(function () {
+      if (pending) return;
+      pending = true;
+      setTimeout(function () { pending = false; tidy(document); }, 0);
+    }).observe(document.documentElement, {childList: true, subtree: true});
+  } else {
+    setInterval(function () { tidy(document); }, 500);
+  }
+  window.__earendelInputMenu = {tidy: tidy, HIDDEN: HIDDEN, NAMES: NAMES};
 })();

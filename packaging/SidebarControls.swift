@@ -10,11 +10,28 @@ enum SidebarPalette {
     static let pressed = NSColor(name: nil) { $0.isDark ? NSColor(white: 1, alpha: 0.12) : NSColor(white: 0, alpha: 0.09) }
     static let field = NSColor(name: nil) { $0.isDark ? NSColor(white: 1, alpha: 0.06) : NSColor(white: 1, alpha: 0.55) }
     static let fieldEdge = NSColor(name: nil) { $0.isDark ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.10) }
-    /// Placeholder and icons: AA (≥ 4.5:1) on the sidebar in both appearances (SidebarCheck.swift).
-    static let quiet = EarendelPalette.dynamic(light: 0x5a5550, dark: 0xb8b2ac)
-    /// The selected conversation: a soft wash of the logo's Ice.
+    /// Placeholder and icons: AA (≥ 4.5:1) on the sidebar in both appearances (SidebarCheck.swift);
+    /// on a theme from Impostazioni › Aspetto, the theme's quiet text (AA on its side, AppearanceCheck).
+    static let quiet = NSColor(name: nil) { appearance in
+        EarendelLook.theme == .earendel ? EarendelPalette.rgb(appearance.isDark ? 0xb8b2ac : 0x5a5550)
+            : EarendelPalette.rgb(EarendelLook.colors(dark: appearance.isDark).muted)
+    }
+    /// A row's text and its secondary words: the system's on Earendel's theme (the look it had), the
+    /// theme's text and quiet text on another.
+    static let text = NSColor(name: nil) { appearance in
+        EarendelLook.theme == .earendel ? NSColor.labelColor.resolved(for: appearance)
+            : EarendelPalette.rgb(EarendelLook.colors(dark: appearance.isDark).text)
+    }
+    static let secondary = NSColor(name: nil) { appearance in
+        EarendelLook.theme == .earendel ? NSColor.tertiaryLabelColor.resolved(for: appearance)
+            : EarendelPalette.rgb(EarendelLook.colors(dark: appearance.isDark).muted)
+    }
+    /// The sidebar's own fill on a theme other than Earendel's (Earendel's is macOS's sidebar material).
+    static let background = NSColor(name: nil) { EarendelPalette.rgb(EarendelLook.colors(dark: $0.isDark).side) }
+    /// The selected conversation: a soft wash of the logo's Ice; of the theme's accent on another theme.
     static let selection = NSColor(name: nil) { appearance in
-        EarendelPalette.ice.withAlphaComponent(appearance.isDark ? 0.16 : 0.62)
+        EarendelLook.theme == .earendel ? EarendelPalette.ice.withAlphaComponent(appearance.isDark ? 0.16 : 0.62)
+            : EarendelPalette.rgb(EarendelLook.resolved(dark: appearance.isDark).accent).withAlphaComponent(appearance.isDark ? 0.22 : 0.16)
     }
     /// The rule after a section label.
     static let rule = NSColor(name: nil) { $0.isDark ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.09) }
@@ -103,7 +120,9 @@ final class KeycapView: NSView {
 final class SidebarActionRow: NSControl {
     let icon: NSImageView
     let title: NSTextField
-    let keycaps: [KeycapView]
+    private(set) var keycaps: [KeycapView]
+    private let caps = NSStackView()
+    private let name: String
     private(set) var hovered = false { didSet { needsDisplay = true } }
     private(set) var pressed = false { didSet { needsDisplay = true } }
 
@@ -116,15 +135,16 @@ final class SidebarActionRow: NSControl {
         icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
         title = NSTextField(labelWithString: text)
         keycaps = keys.map(KeycapView.init)
+        name = text
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         icon.symbolConfiguration = .init(pointSize: 16, weight: .regular)
         icon.contentTintColor = prominent ? EarendelPalette.accent : SidebarPalette.quiet
         title.font = .systemFont(ofSize: 14, weight: prominent ? .medium : .regular)
-        title.textColor = .labelColor
+        title.textColor = SidebarPalette.text
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let caps = NSStackView(views: keycaps)
+        keycaps.forEach(caps.addArrangedSubview)
         caps.spacing = 3
         caps.setHuggingPriority(.required, for: .horizontal)
         [icon, title, caps].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
@@ -140,11 +160,24 @@ final class SidebarActionRow: NSControl {
             caps.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             caps.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
-        let shortcut = keys.joined()
-        toolTip = shortcut.isEmpty ? text : "\(text) (\(shortcut))"
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(text)
+        describe(keys)
+    }
+
+    /// The keys drawn beside the title follow the shortcut in use (Impostazioni › Scorciatoie;
+    /// final26: they kept ⌘N after the shortcut changed). None: no keycaps.
+    func show(keys: [String]) {
+        keycaps.forEach { $0.removeFromSuperview() }
+        keycaps = keys.map(KeycapView.init)
+        keycaps.forEach(caps.addArrangedSubview)
+        describe(keys)
+    }
+
+    private func describe(_ keys: [String]) {
+        let shortcut = keys.joined()
+        toolTip = shortcut.isEmpty ? name : "\(name) (\(shortcut))"
         setAccessibilityHelp(shortcut.isEmpty ? nil : "Scorciatoia \(shortcut)")
     }
 
@@ -303,6 +336,38 @@ final class SidebarSearchField: NSView, NSTextFieldDelegate {
     }
 }
 
+/// Actions that cannot be undone ask first (Elimina una sessione, Ferma): a sheet with the consequence
+/// in one sentence and the button named for what it does; Annulla (Esc) is the safe answer.
+enum ConfirmAction {
+    /// Replaced by checks: answers without showing a sheet.
+    static var answer: ((String) -> Bool)?
+
+    static func ask(_ window: NSWindow?, title: String, text: String, action: String, then run: @escaping () -> Void) {
+        if let answer {
+            if answer(title) { run() }
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: action).hasDestructiveAction = true
+        alert.addButton(withTitle: "Annulla").keyEquivalent = "\u{1b}"
+        guard let window else {
+            if alert.runModal() == .alertFirstButtonReturn { run() }
+            return
+        }
+        alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { run() } }
+    }
+}
+
+/// Ferma, in Agenti and in Attività di Arc: asks first (final26), then stops.
+func confirmStop(_ window: NSWindow?, then run: @escaping () -> Void) {
+    ConfirmAction.ask(window, title: "Fermare questo lavoro di Arc?",
+                      text: "Arc si ferma qui: quello che ha già scritto resta, e puoi riprendere con un nuovo messaggio. Fermare un aiutante non ferma il resto.",
+                      action: "Ferma", then: run)
+}
+
 /// A control meant for the title bar (the sidebar and panel toggles, the session tabs): it, and
 /// everything inside it, may sit in the bar, clear of the traffic lights (WindowChromeCheck).
 protocol TitlebarControl: NSView {}
@@ -367,5 +432,20 @@ final class ParticleRing: NSView {
             let d = particle.diameter
             NSBezierPath(ovalIn: NSRect(x: particle.center.x - d / 2, y: particle.center.y - d / 2, width: d, height: d)).fill()
         }
+    }
+}
+
+/// The sessions sidebar's fill on a theme other than Earendel's: SidebarPalette.background.
+final class SidebarFill: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = SidebarPalette.background.cgColor }
     }
 }

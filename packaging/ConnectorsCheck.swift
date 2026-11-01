@@ -121,6 +121,10 @@ enum ConnectorsCheck {
         root.layoutSubtreeIfNeeded()
         expect(shown(linear.toolList) && linear.toolBoxes.count == 3 && linear.choose.title.hasPrefix("▾"), "the ticks open")
         expect(linear.toolBoxes.map(\.title) == ["get_issue", "create_issue · modifica dati", "list_issues"], "\(linear.toolBoxes.map(\.title))")
+        // Impostazioni's own controls, as on its other pages (final26 #7): no macOS switch, checkbox or bezel.
+        expect(linear.toggle is SettingsSwitch && linear.writes is SettingsLabeledSwitch && linear.toolBoxes.allSatisfy { $0 is SettingsLabeledSwitch }
+               && [linear.connect, linear.disconnect, linear.saveToken, linear.install, linear.uninstall].allSatisfy { $0 is SettingsButton }
+               && linear.help.role == .link && linear.choose.role == .link && linear.tokenField is SettingsSecureField, "own controls")
         expect(linear.toolBoxes.map { $0.state == .on } == [true, false, false], "as the host sent them")
         expect(linear.toolBoxes[0].toolTip == "Read one issue." && linear.toolBoxes[2].toolTip == nil, "the service's description as a tip")
         expect(linear.toolBoxes[1].accessibilityLabel() == "create_issue, modifica dati", "VoiceOver hears a write")

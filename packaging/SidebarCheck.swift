@@ -75,6 +75,14 @@ enum SidebarCheck {
         expect(new.title.intrinsicContentSize.width <= new.title.frame.width, "title not truncated: \(new.title.frame.width)")
         expect(new.keycaps.map(\.key) == ["⌘", "N"], "keycaps: \(new.keycaps.map(\.key))")
         expect(new.keycaps.allSatisfy { $0.frame.width >= 19 && $0.frame.height == 19 }, "keycap size")
+        // 45 (final26): the drawn keys follow a changed shortcut, and go when it is turned off.
+        new.show(keys: ["⌃", "⌥", "T"])
+        expect(new.keycaps.map(\.key) == ["⌃", "⌥", "T"] && new.toolTip == "Nuova sessione (⌃⌥T)" && new.subviews.contains { $0 is NSStackView && $0.subviews.count == 3 },
+               "redrawn: \(new.keycaps.map(\.key)) \(new.toolTip ?? "")")
+        new.show(keys: [])
+        expect(new.keycaps.isEmpty && new.toolTip == "Nuova sessione", "no shortcut, no keys")
+        new.show(keys: ["⌘", "N"])
+        root.layoutSubtreeIfNeeded()
         let titleFrame = frame(new.title, in: new), capsStart = new.keycaps.map { frame($0, in: new).minX }.min()!
         // A label's frame carries 2 pt of padding past its glyphs: 6 between frames is 8 to the text.
         expect(titleFrame.maxX + 6 <= capsStart, "title clear of the keycaps: \(titleFrame.maxX) \(capsStart)")
@@ -342,14 +350,22 @@ enum SidebarCheck {
                                        context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
         let live = rows.first { $0.accessibilityLabel() == "Spese di casa, " || ($0.accessibilityLabel() ?? "").hasPrefix("Spese di casa") }!
         let liveMenu = live.menu(for: event)!
-        expect(liveMenu.items.map(\.title) == ["Apri", "Fissa in alto", "Archivia"], "a row's menu: \(liveMenu.items.map(\.title))")
+        expect(liveMenu.items.map(\.title) == ["Apri", "Fissa in alto", "Archivia", "Rinomina…", "", "Elimina…"], "a row's menu: \(liveMenu.items.map(\.title))")
+        // 42: Rinomina and Elimina reach the window with the row (the window asks before deleting).
+        var renamed: [String] = [], deleted: [String] = []
+        sidebar.onRename = { renamed.append($0.chatID) }
+        sidebar.onDelete = { deleted.append($0.chatID) }
+        pick(liveMenu, "Rinomina…")
+        pick(liveMenu, "Elimina…")
+        expect(renamed == ["b"] && deleted == ["b"], "rename and delete: \(renamed) \(deleted)")
+        expect(liveMenu.items.last?.attributedTitle?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor == .systemRed, "Elimina in red")
         pick(liveMenu, "Fissa in alto")
         pick(liveMenu, "Archivia")
         let pinnedRow = rows.first { ($0.accessibilityLabel() ?? "").hasPrefix("Piano del giardino") }!
         expect(pinnedRow.menu(for: event)!.items.map(\.title).contains("Togli dalle fissate"), "a pinned row can be unpinned")
         let old = rows.first { ($0.accessibilityLabel() ?? "").hasPrefix("Vecchio progetto") }!
         let oldMenu = old.menu(for: event)!
-        expect(oldMenu.items.map(\.title) == ["Apri", "Ripristina dall’archivio"], "an archived row restores: \(oldMenu.items.map(\.title))")
+        expect(oldMenu.items.map(\.title) == ["Apri", "Ripristina dall’archivio", "Rinomina…", "", "Elimina…"], "an archived row restores: \(oldMenu.items.map(\.title))")
         pick(oldMenu, "Ripristina dall’archivio")
         expect(pinned == ["b"] && archived == ["b", "x"], "pin and archive reach the window: \(pinned) \(archived)")
         pick(sidebar.filterMenu(), "Ripristina i filtri")

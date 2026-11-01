@@ -48,6 +48,9 @@ cp scripts/restore.sh "${APP}/Contents/Resources/restore.sh"
 cp scripts/install-ollama-limits.sh "${APP}/Contents/Resources/install-ollama-limits.sh"
 cp searxng/settings.yml.template "${APP}/Contents/Resources/searxng-settings.yml"
 cp packaging/loader.js "${APP}/Contents/Resources/loader.js"
+# The terminal's font (OFL 1.1, packaging/fonts/SOURCE.md), registered by the app for itself only.
+mkdir -p "${APP}/Contents/Resources/fonts"
+cp packaging/fonts/*.ttf packaging/fonts/OFL.txt "${APP}/Contents/Resources/fonts/"
 mkdir -p "${APP}/Contents/Resources/brand"
 cp packaging/brand/* "${APP}/Contents/Resources/brand/"
 sed "s/VERSION_PLACEHOLDER/${VERSION}/g" packaging/Info.plist > "${APP}/Contents/Info.plist"
@@ -98,6 +101,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/WorkspaceViews.swift \
   packaging/SettingsSections.swift \
   packaging/AppearanceSettings.swift \
+  packaging/SettingsControls.swift \
   packaging/SettingsKit.swift \
   packaging/SettingsWindow.swift \
   packaging/MemoryPage.swift \
@@ -112,6 +116,8 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/RoutinesView.swift \
   packaging/WorkspacePages.swift \
   packaging/TerminalScreen.swift \
+  packaging/TerminalFont.swift \
+  packaging/HelpWindow.swift \
   packaging/ShellTerminal.swift \
   packaging/ProjectPanel.swift \
   packaging/QuickEntry.swift \

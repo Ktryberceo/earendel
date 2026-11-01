@@ -21,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        // The terminal's Nerd Font, for this process only (TerminalFont.swift).
+        TerminalFont.registerBundled()
         NSApp.setActivationPolicy(.regular)
         installMenus()
         chat.open()
@@ -35,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         chat.stopSetup()
         chat.stopProjects {}
+        chat.stopShells()
         var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/stop")!)
         request.httpMethod = "POST"
         request.setValue(windowSessionID, forHTTPHeaderField: "X-Earendel-Window")
@@ -112,6 +115,8 @@ private func installMenus() {
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("newSession")
     view.addItem(withTitle: "Chiudi tab", action: #selector(ChatWindow.closeTab(_:)), keyEquivalent: "w").target = target
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("closeTab")
+    view.addItem(withTitle: "Rinomina la sessione…", action: #selector(ChatWindow.renameShownSession(_:)), keyEquivalent: "").target = target
+    view.addItem(withTitle: "Elimina la sessione…", action: #selector(ChatWindow.deleteShownSession(_:)), keyEquivalent: "").target = target
     view.addItem(withTitle: "Tab successiva", action: #selector(ChatWindow.nextTab(_:)), keyEquivalent: "\t").keyEquivalentModifierMask = [.control]
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("nextTab")
     view.items.last?.target = target
@@ -132,6 +137,9 @@ private func installMenus() {
     view.items.last?.target = target
     view.addItem(withTitle: PanelToggleButton.title(shown: false), action: #selector(ChatWindow.toggleRightColumn(_:)), keyEquivalent: "b").keyEquivalentModifierMask = [.command, .option]
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("toggleRightColumn")
+    view.items.last?.target = target
+    view.addItem(withTitle: "Mostra il terminale", action: #selector(ChatWindow.toggleTerminal(_:)), keyEquivalent: "`").keyEquivalentModifierMask = [.control]
+    view.items.last?.identifier = NSUserInterfaceItemIdentifier("toggleTerminal")
     view.items.last?.target = target
     view.addItem(NSMenuItem.separator())
     let appearanceItem = NSMenuItem(title: "Aspetto", action: nil, keyEquivalent: "")
@@ -158,6 +166,29 @@ private func installMenus() {
     view.addItem(NSMenuItem.separator())
     view.addItem(withTitle: "Usa la barra laterale di Open WebUI", action: #selector(ChatWindow.toggleWebSidebar(_:)), keyEquivalent: "").target = target
     viewItem.submenu = view
+
+    // Finestra and Aiuto, as every Mac app has them (final26); macOS lists the open windows in
+    // Finestra and adds its search field to Aiuto.
+    let windowItem = NSMenuItem()
+    main.addItem(windowItem)
+    let window = NSMenu(title: "Finestra")
+    window.addItem(withTitle: "Riduci a icona", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    window.items.last?.identifier = NSUserInterfaceItemIdentifier("minimize")
+    window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+    window.addItem(NSMenuItem.separator())
+    window.addItem(withTitle: "Porta tutto in primo piano", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+    windowItem.submenu = window
+    NSApp.windowsMenu = window
+
+    let helpItem = NSMenuItem()
+    main.addItem(helpItem)
+    let help = NSMenu(title: "Aiuto")
+    help.addItem(withTitle: EarendelHelp.title, action: #selector(ChatWindow.showHelp(_:)), keyEquivalent: "?").target = target
+    help.items.last?.identifier = NSUserInterfaceItemIdentifier("help")
+    help.addItem(withTitle: "Rivedi la presentazione", action: #selector(ChatWindow.replayOnboarding(_:)), keyEquivalent: "").target = target
+    help.addItem(withTitle: "Scorciatoie da tastiera", action: #selector(ChatWindow.showShortcutsSettings(_:)), keyEquivalent: "").target = target
+    helpItem.submenu = help
+    NSApp.helpMenu = help
 
     // Impostazioni › Scorciatoie: the person's keys in place of the defaults above.
     AppShortcuts.apply(to: main)
@@ -281,6 +312,20 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         settings.show()
     }
 
+    private lazy var helpWindow = HelpWindow()
+
+    @objc func showHelp(_ sender: Any?) {
+        helpWindow.show()
+    }
+
+    @objc func replayOnboarding(_ sender: Any?) {
+        startOnboarding()
+    }
+
+    @objc func showShortcutsSettings(_ sender: Any?) {
+        settings.show(.shortcuts)
+    }
+
     /// An Earendel menu entry: its section of Impostazioni (`tag` indexes settingsMenuEntries).
     @objc func showSettingsSection(_ sender: NSMenuItem) {
         guard settingsMenuEntries.indices.contains(sender.tag) else { return settings.show() }
@@ -313,7 +358,10 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                 }
             }
         }
-        settings.onShortcutsChanged = { AppShortcuts.apply(to: NSApp.mainMenu) }
+        settings.onShortcutsChanged = { [weak self] in
+            AppShortcuts.apply(to: NSApp.mainMenu)
+            self?.showShortcutKeys()
+        }
         settings.onVoiceChanged = { [weak self] in self?.webView?.evaluateJavaScript(VoiceSettings.chatScript()) }
         settings.onImportRepository = { [weak self] folder in self?.importProject(folder) }
         settings.onOpenProjects = { [weak self] in self?.openProjects(nil) }
@@ -373,6 +421,11 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                 developerWindow.importFolder(folder, token: session?.token ?? "", windowID: windowSessionID)
             }
         }
+    }
+
+    /// The terminal's shells end with the app, explicitly (applicationShouldTerminate).
+    func stopShells() {
+        rightColumn.terminals.closeAll()
     }
 
     func stopProjects(completion: @escaping () -> Void) {
@@ -590,6 +643,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         layout.tabs.onSelect = { [weak self] index in self?.showTab(index) }
         layout.tabs.onClose = { [weak self] index in self?.closeTab(at: index) }
         layout.tabs.onNew = { [weak self] in self?.newConversation(nil) }
+        layout.tabs.onMenu = { [weak self] index in self?.tabMenu(index) }
         resizeObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
             self?.workspaceLayout?.refit()
         }
@@ -1407,6 +1461,9 @@ extension ChatWindow: NSMenuItemValidation {
             self?.client.request("POST", "/api/v1/chats/\(chat)/pin") { _, _ in self?.refreshSessions() }
         }
         // Open WebUI's archive toggles: archived sessions leave the list and show under ARCHIVIATE.
+        showShortcutKeys()
+        sidebar.onRename = { [weak self] row in self?.renameSession(row.chatID, title: row.title) }
+        sidebar.onDelete = { [weak self] row in self?.deleteSession(row.chatID, title: row.title) }
         sidebar.onArchive = { [weak self] chat in
             self?.client.request("POST", "/api/v1/chats/\(chat)/archive") { _, _ in
                 self?.refreshSessions()
@@ -1467,6 +1524,11 @@ extension ChatWindow: NSMenuItemValidation {
                                      animated: animated && !EarendelLook.reducesMotion)
         workspaceLayout?.toggle.isHidden = prefs.webSidebar
         workspaceLayout?.showPanel(prefs.rightColumnOpen)
+        // Layout Sviluppo: the terminals at the window's bottom, across its width.
+        if let layout = workspaceLayout {
+            rightColumn.moveTerminals(toBottom: prefs.terminalBottom, deck: layout.deck)
+            layout.showTerminal(prefs.terminalBottom && prefs.terminalShown)
+        }
         statusBar.update(status: statusBar.status, mode: mode, chat: shownChat, project: projectOfShownChat())
         webView?.evaluateJavaScript("try{localStorage.setItem('earendel-view-mode','\(mode.rawValue)')}catch(e){}")
     }
@@ -1826,6 +1888,92 @@ extension ChatWindow: NSMenuItemValidation {
         closeTab(at: tabs.active)
     }
 
+    // MARK: Rinomina, Elimina (the sidebar's menu, a tab's menu, Vista)
+
+    private func title(of chat: String) -> String {
+        (sidebar.rows + sidebar.archived).first { $0.chatID == chat }?.title ?? "questa sessione"
+    }
+
+    /// A session tab's right-click menu: Rinomina, Elimina, Chiudi (a new session has only Chiudi).
+    private func tabMenu(_ index: Int) -> NSMenu? {
+        guard tabs.chats.indices.contains(index) else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        if let chat = tabs.chats[index] {
+            menu.addItem(FilterMenuItem(title: "Rinomina…") { [weak self] in self?.renameSession(chat, title: self?.title(of: chat) ?? "") })
+            let delete = FilterMenuItem(title: "Elimina…") { [weak self] in self?.deleteSession(chat, title: self?.title(of: chat) ?? "") }
+            delete.attributedTitle = NSAttributedString(string: "Elimina…", attributes: [.foregroundColor: NSColor.systemRed])
+            menu.addItem(delete)
+            menu.addItem(.separator())
+        }
+        menu.addItem(FilterMenuItem(title: "Chiudi tab") { [weak self] in self?.closeTab(at: index) })
+        return menu
+    }
+
+    /// A short sheet that says what did not happen and what to do.
+    private func tell(_ title: String, _ text: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.beginSheetModal(for: window)
+    }
+
+    /// The sidebar's drawn keys: the shortcuts in use for Nuova sessione and Impostazioni.
+    fileprivate func showShortcutKeys() {
+        sidebar.newRow.show(keys: AppShortcuts.keycaps("newSession"))
+        sidebar.settingsRow.show(keys: AppShortcuts.keycaps("settings"))
+    }
+
+    @objc func renameShownSession(_ sender: Any?) {
+        guard let chat = shownChat else { return }
+        renameSession(chat, title: title(of: chat))
+    }
+
+    @objc func deleteShownSession(_ sender: Any?) {
+        guard let chat = shownChat else { return }
+        deleteSession(chat, title: title(of: chat))
+    }
+
+    /// Asks for the new title (one line), then Open WebUI's own update (`POST /api/v1/chats/{id}`
+    /// with the title only: the chat's history stays as it is, and it does not move up the list).
+    private func renameSession(_ chat: String, title current: String) {
+        let alert = NSAlert()
+        alert.messageText = "Rinomina la sessione"
+        alert.informativeText = "Il nuovo nome compare nella barra laterale e nelle schede."
+        let field = NSTextField(string: current)
+        field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Rinomina")
+        alert.addButton(withTitle: "Annulla").keyEquivalent = "\u{1b}"
+        alert.window.initialFirstResponder = field
+        alert.beginSheetModal(for: window) { [weak self] answer in
+            guard answer == .alertFirstButtonReturn, let self, let title = renamedTitle(field.stringValue, current: current) else { return }
+            self.client.send("POST", "/api/v1/chats/\(chat)", body: ["chat": ["title": title]]) { [weak self] code, _ in
+                if code != 200 { self?.tell("Nome non cambiato", "Il servizio della chat non ha risposto. Riprova tra poco.") }
+                self?.refreshSessions()
+            }
+        }
+    }
+
+    /// Asks first, always (Nega is the safe answer), then Open WebUI's delete; its tab closes.
+    private func deleteSession(_ chat: String, title: String) {
+        ConfirmAction.ask(window, title: "Eliminare «\(title)»?",
+                          text: "La sessione e i suoi messaggi vengono cancellati. I progetti e i loro file restano sul Mac.",
+                          action: "Elimina") { [weak self] in
+            guard let self else { return }
+            self.client.request("DELETE", "/api/v1/chats/\(chat)") { [weak self] code, _ in
+                guard let self else { return }
+                guard code == 200 else {
+                    self.tell("Sessione non eliminata", "Il servizio della chat non ha risposto. Riprova tra poco.")
+                    return
+                }
+                if self.tabs.forget(chat) { self.navigate(to: self.tabs.activeChat.map { "/c/" + $0 } ?? "/") }
+                self.renderTabs()
+                self.refreshSessions()
+            }
+        }
+    }
+
     @objc func nextTab(_ sender: Any?) {
         tabs.cycle(1)
         showTab(tabs.active)
@@ -1898,6 +2046,14 @@ extension ChatWindow: NSMenuItemValidation {
         if prefs.rightColumnOpen { pushProjectFiles() }
     }
 
+    /// ⌃`: the bottom terminal opens and closes; when the terminals live in the panel, the panel.
+    @objc func toggleTerminal(_ sender: Any?) {
+        guard prefs.terminalBottom else { return toggleRightColumn(sender) }
+        prefs.terminalShown.toggle()
+        applyLayout()
+        if prefs.terminalShown { pushProjectFiles() }
+    }
+
     @objc func toggleSessions(_ sender: Any?) {
         let hidden = UserDefaults.standard.bool(forKey: "EarendelSessionsHidden")
         UserDefaults.standard.set(!hidden, forKey: "EarendelSessionsHidden")
@@ -1913,11 +2069,12 @@ extension ChatWindow: NSMenuItemValidation {
 
     /// ⌘+ / ⌘= one step up, ⌘− one step down, ⌘0 back to 100 %: saved and applied as in Impostazioni.
     @objc func zoomInterface(_ sender: NSMenuItem) {
+        guard let step = ZoomStep.of(sender) else { return }
         var look = AppearanceSettings(.standard)
-        switch sender.keyEquivalent {
-        case "0": look.interfaceScale = 100
-        case "-": look.interfaceScale = AppearanceSettings.steppedScale(look.interfaceScale, up: false) ?? look.interfaceScale
-        default: look.interfaceScale = AppearanceSettings.steppedScale(look.interfaceScale, up: true) ?? look.interfaceScale
+        switch step {
+        case .zoomReset: look.interfaceScale = 100
+        case .zoomOut: look.interfaceScale = AppearanceSettings.steppedScale(look.interfaceScale, up: false) ?? look.interfaceScale
+        case .zoomIn: look.interfaceScale = AppearanceSettings.steppedScale(look.interfaceScale, up: true) ?? look.interfaceScale
         }
         look.save(.standard)
         applyEverywhere(look, syncReasoning: false)
@@ -1973,6 +2130,12 @@ extension ChatWindow: NSMenuItemValidation {
         case #selector(toggleRightColumn(_:)):
             menuItem.title = PanelToggleButton.title(shown: prefs.rightColumnOpen)
             return webView != nil
+        case #selector(toggleTerminal(_:)):
+            let open = prefs.terminalBottom ? prefs.terminalShown : prefs.rightColumnOpen
+            menuItem.title = open ? "Nascondi il terminale" : "Mostra il terminale"
+            return webView != nil
+        case #selector(renameShownSession(_:)), #selector(deleteShownSession(_:)):
+            return webView != nil && shownChat != nil
         case #selector(closeTab(_:)), #selector(nextTab(_:)), #selector(previousTab(_:)):
             return webView != nil
         case #selector(toggleSessions(_:)):
@@ -1982,10 +2145,11 @@ extension ChatWindow: NSMenuItemValidation {
             menuItem.state = prefs.webSidebar ? .on : .off
         case #selector(zoomInterface(_:)):
             let scale = AppearanceSettings(.standard).interfaceScale
-            switch menuItem.keyEquivalent {
-            case "0": return scale != 100
-            case "-": return AppearanceSettings.steppedScale(scale, up: false) != nil
-            default: return AppearanceSettings.steppedScale(scale, up: true) != nil
+            switch ZoomStep.of(menuItem) {
+            case .zoomReset: return scale != 100
+            case .zoomOut: return AppearanceSettings.steppedScale(scale, up: false) != nil
+            case .zoomIn: return AppearanceSettings.steppedScale(scale, up: true) != nil
+            case nil: return false
             }
         case #selector(chooseAppearance(_:)):
             menuItem.state = menuItem.representedObject as? String == prefs.appearance.rawValue ? .on : .off
