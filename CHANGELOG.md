@@ -15,6 +15,13 @@
 - Cloud models: xAI (Grok) beside Anthropic and OpenAI, with the same gate (key in the macOS
   Keychain, daily budget, outgoing log, local fallback). Grok 4.7 and Grok 4.3 come priced; prompts
   of 200k tokens or more count at xAI's double rate.
+- Memory: the fixed budget (60 % of RAM, at least 16 GB free) is always a ceiling beside macOS's
+  reading, and the documents model unloads two minutes after its last use.
+- A memory only proposed with "ricorda che" is said to wait for confirmation on the Memoria page.
+- A request that rules out writing code stays in the chat; a question about the latest release of
+  something never runs a local program; a failed command is always followed by an answer.
+- Web answers: after one or two searches the chat reads the best page and answers, saying what is
+  uncertain; after four rounds of tool calls in a turn the model answers without tools.
 - The host starts the helpers itself: after the brief, each piece (one module with its tests, with a
   check the host can run) gets its builder in the first turn, within the engine's slots, and Arc
   integrates from the second turn. The journal records the plan as soon as the brief is ready.

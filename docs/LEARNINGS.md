@@ -1319,3 +1319,18 @@ merges, retries) does the rest, and Arc integrates from turn 2. The same work fo
 state's lock was held across `board()` when `memory_limited` (temporaries in an `if let` scrutinee live
 for the whole block). Also: the engine saved Heavy's slot (2.9 GB, 1.2-1.9 s) after every answer; it now
 saves only before another chat takes the slot, before an unload, or after ten idle minutes, in 6 GiB.
+
+## 2026-11-01 — final15 live defects: reading alone over-counts, searches loop, no answer after a failure
+
+- Documents + Light + Heavy at 2 slots stayed loaded (52.7 GB wired, swap 31.6 -> 41.0 GB in 30 s, Heavy
+  4.2 tok/s) because macOS's reading alone decided: the 60 % budget is now always a ceiling too.
+- Six web searches in a row, then Open WebUI's "Tool-call limit reached" and no answer: the snippets did
+  not say which race was the last and the model kept searching. Arc is told to read the best page and
+  answer; the engine sends a fifth tool round without tools. Qwen's chat templates raise "System message
+  must be at the beginning": a note added mid-conversation must be a user message, or go into the first
+  system message.
+- "senza scrivere programmi" reached run_command and a failed command left the question unanswered; a
+  "latest version" question was answered by the Mac's own program. Both are pre-routed now, and a failed
+  command is always followed by the chat model's answer.
+- The long-document second question (20.5 s to first word) ran during swap: prompts were evaluated at
+  300-520 tok/s against 757 at healthy memory. Not changed; to be measured again at healthy memory.
