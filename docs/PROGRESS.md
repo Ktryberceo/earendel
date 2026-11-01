@@ -3,6 +3,13 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-01 — La presentazione: il primo incontro con Arc (Claude, sessione laterale, ai/onboarding)
+- Vista nativa sopra la chat, in forma di conversazione: nome e come ti chiama Arc, colore (i pallini di Aspetto, applicati subito), tema, lingua, di cosa ti occupi, cartella dei progetti, voce (solo con il pacchetto voce). Continua a ogni passo, Salta sempre visibile, riepilogo modificabile.
+- Domande fisse scritte dall'app; il modello saluta con una riga solo se Light è già caricato, altrimenti resta la riga fissa.
+- Salva scrive impostazioni e memoria (voci confermate); Rifai da Impostazioni › Generale modifica le stesse voci. Salta non salva niente.
+- Verificato: OnboardingCheck.swift (primo/secondo avvio, Salta, memoria, Rifai, voce, chiavi di Aspetto) e 132 test correlati verdi; l'app compila. Non provato dal vivo (nessun avvio, nessuna inferenza).
+- Prossimo: prova dal vivo su installazione nuova (elenco in docs/onboarding.md).
+
 ## 2026-11-01 — Una scheda per file cambiato nella chat (Claude, sessione laterale, ai/diff-cards)
 
 - Strada scelta: l'host scrive un blocco ```diff per file (`files_block` in live.rs: ultimo diff della modifica mentre Arc lavora, diff dell'intero lavoro dal journal alla fine); `loader.js` lo trasforma nella scheda. Senza l'app resta un diff evidenziato.
