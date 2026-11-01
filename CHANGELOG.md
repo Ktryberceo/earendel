@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Quick Entry
+- A small panel over any app, opened by a global shortcut (⌃⌥Spazio by default): a field, the session
+  to write to (a new one or one of the eight most recent) and Invio. The text goes through the chat
+  window the way a person sends it: the session opens like "+" or a sidebar row, the text goes in the
+  chat's own box and the page's send button sends it. A draft already in that box is never touched;
+  a failure keeps the text and reopens the panel, also when the answer comes after Esc closed it.
+- Impostazioni › Generale › Quick Entry: on/off, a new combination (click, then press it) and
+  Ripristina. A combination is refused, with the reason, when it lacks ⌘, ⌃ or ⌥, when macOS uses it
+  (read from the system's shortcuts), when an Earendel menu command uses it, or when another app has
+  registered it; the previous one stays active.
+- The panel has a hidden microphone and a `dictate` hook for the dictation of `ai/voice`.
+
 ### One Impostazioni window
 - Impostazioni (⌘, or the sidebar) is one window with seven sections: Generale (chat language,
   notifications, keep the Mac awake, avatars), Modelli (Light, Medium and Heavy with their state, Heavy's
@@ -41,6 +53,10 @@
 - Cloud models: xAI (Grok) beside Anthropic and OpenAI, with the same gate (key in the macOS
   Keychain, daily budget, outgoing log, local fallback). Grok 4.7 and Grok 4.3 come priced; prompts
   of 200k tokens or more count at xAI's double rate.
+- The engine watches macOS's memory pressure: held at "warn" or worse for 30 s, an idle Heavy with
+  two slots is unloaded and comes back with one for the session; every Heavy load logs what it read.
+- The cap of four tool rounds per turn counts only the chat's web searches, never a developer job's
+  tools.
 - A routine's text names its project as context: a question in a routine is answered in the chat
   and never becomes a job on the project.
 - A job on an existing project runs the tests the project already had before and at finish (within

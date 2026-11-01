@@ -3,6 +3,13 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-01 — Quick Entry (Claude, sessione laterale, ai/quick-entry)
+- Pannello `NSPanel` non attivante con scorciatoia globale (⌃⌥Spazio, Carbon `RegisterEventHotKey`): campo, sessione (nuova o una delle 8 recenti), Invio; Esc chiude.
+- L'invio passa dalla finestra della chat come farebbe una persona: apre la sessione e usa il riquadro e il pulsante d'invio della pagina. Una bozza già presente non viene toccata; un errore riapre il pannello con il testo.
+- Impostazioni › Generale: una riga (on/off, nuova combinazione, Ripristina); rifiuta le combinazioni di macOS, dei menu di Earendel o già registrate da un'altra app, dicendo perché.
+- Microfono predisposto (`dictate`, nascosto): lo collega la sessione voce.
+- Verifica: `tests/test_quick_entry.py` (QuickEntryCheck senza app) e i test Swift toccati; build firmata non avviata. Da provare dal vivo: la scorciatoia sopra un'altra app e l'invio in una sessione nuova e in una recente.
+
 ## 2026-11-01 — Ragionamento nel composer e requisito doppio (Claude, sessione laterale, ai/composer)
 
 - Composer: accanto al modello, interruttore «Ragionamento» e livelli Minimo, Basso, Medio, Alto (128, 384, 768, 1536 token), salvati per chat. Il livello arriva al motore come `thinking_budget_tokens`; «Spento» manda `think=false`.

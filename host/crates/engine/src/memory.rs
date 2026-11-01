@@ -31,6 +31,12 @@ fn output(program: &str, args: &[&str]) -> Option<String> {
     String::from_utf8(out.stdout).ok()
 }
 
+/// macOS's memory pressure level now (`kern.memorystatus_vm_pressure_level`: 1 normal, 2 warn,
+/// 4 critical); `None` when it cannot be read.
+pub fn pressure_level() -> Option<u32> {
+    output("/usr/sbin/sysctl", &["-n", "kern.memorystatus_vm_pressure_level"])?.trim().parse().ok()
+}
+
 /// [`available_gb_from`] now; `None` when nothing can be read.
 pub fn available_gb() -> Option<f64> {
     let memory = output("/usr/sbin/sysctl", &["-n", "hw.memsize"]).and_then(|s| s.trim().parse().ok()).unwrap_or(0);
