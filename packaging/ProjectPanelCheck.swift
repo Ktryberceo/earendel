@@ -216,9 +216,19 @@ enum ProjectPanelCheck {
         for name in ["README.md", "note.txt", "dati.csv", "foto.png", "relazione.pdf", "config.json"] {
             expect(ProjectNode.openable(URL(fileURLWithPath: "/tmp/earendel-open-check/\(name)")), "\(name) opens in its app")
         }
-        for name in ["main.py", "pagina.html", "collegamento.fileloc", "sito.webloc", "link.url", "senza-estensione", "x.terminal", "strano.xyz123"] {
+        for name in ["main.py", "pagina.html", "disegno.svg", "dati.xml", "collegamento.fileloc", "sito.webloc", "link.url", "senza-estensione", "x.terminal", "strano.xyz123"] {
             expect(!ProjectNode.openable(URL(fileURLWithPath: "/tmp/earendel-open-check/\(name)")), "\(name) is only shown in the Finder")
         }
+        // At the click the file is checked again as it is then: a real text file opens; a link to
+        // one, or a file that is gone, does not.
+        let note = project.appendingPathComponent("nota.txt")
+        try! Data("ciao".utf8).write(to: note)
+        let noteLink = project.appendingPathComponent("nota-link.txt")
+        try? FileManager.default.removeItem(at: noteLink)
+        try! FileManager.default.createSymbolicLink(at: noteLink, withDestinationURL: note)
+        expect(ProjectNode.openableNow(note), "a real text file opens")
+        expect(!ProjectNode.openableNow(noteLink), "a link is never opened")
+        expect(!ProjectNode.openableNow(project.appendingPathComponent("sparito.txt")), "a file that is gone is not opened")
         let empty = project.appendingPathComponent("docs/vuota")
         panel.show(folder: empty, name: "vuota")
         expect(panel.empty.stringValue == "La cartella del progetto è vuota." && rows(panel.outline).isEmpty, "an empty project")

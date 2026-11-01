@@ -57,9 +57,22 @@ final class ProjectNode: NSObject {
         if runnable(url) { return false }
         let type = (try? url.resourceValues(forKeys: [.contentTypeKey]).contentType) ?? UTType(filenameExtension: url.pathExtension)
         guard let type else { return false }
+        return openableType(type)
+    }
+
+    /// The allowlist itself: SVG and other XML are excluded (an SVG is an image that can carry scripts).
+    static func openableType(_ type: UTType) -> Bool {
         let safe: [UTType] = [.plainText, .image, .pdf, .json, .commaSeparatedText, .rtf, .audiovisualContent]
-        let never: [UTType] = [.html, .internetLocation, .url, .fileURL, .aliasFile, .symbolicLink]
+        let never: [UTType] = [.html, .svg, .xml, .internetLocation, .url, .fileURL, .aliasFile, .symbolicLink]
         return safe.contains { type.conforms(to: $0) } && !never.contains { type.conforms(to: $0) }
+    }
+
+    /// Checked again at the click, on the file as it is then: a regular file, not a link, whose type
+    /// the system reads from the file itself (no guess from the extension), inside the allowlist.
+    static func openableNow(_ url: URL) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentTypeKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true, let type = values.contentType else { return false }
+        return !runnable(url) && openableType(type)
     }
 
     /// Forgets the children read so far, so the next look reads the disk again.
@@ -118,7 +131,14 @@ final class ProjectOutlineView: NSOutlineView, QLPreviewPanelDataSource, QLPrevi
         // Arc writes these files: a program, a script or an app is never launched from here, only
         // shown in the Finder, where macOS's own checks apply.
         if !node.isFolder, ProjectNode.openable(node.url) {
-            menu.addItem(FilterMenuItem(title: "Apri") { NSWorkspace.shared.open(node.url) })
+            menu.addItem(FilterMenuItem(title: "Apri") {
+                // The file may have changed since the menu was drawn: checked again before opening.
+                if ProjectNode.openableNow(node.url) {
+                    NSWorkspace.shared.open(node.url)
+                } else {
+                    NSWorkspace.shared.activateFileViewerSelecting([node.url])
+                }
+            })
         }
         menu.addItem(FilterMenuItem(title: "Mostra nel Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) })
         menu.addItem(.separator())
