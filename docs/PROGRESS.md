@@ -726,3 +726,10 @@ cambiato, risultato misurato, prossimo passo.
 - Cloud: «Collega» chiede al fornitore l'elenco dei modelli; prezzi da una tabella verificata oggi sulle pagine ufficiali, mai scritti a mano. Selettore della chat con i gruppi «Sul Mac» e «Nel cloud».
 - Carta unica per comandi e connettori nella chat che chiede, letta a ogni controllo; testo dell'host filtrato. «Prova notifica» legge il permesso vero di macOS.
 - Verificato con test Rust (motore, host, job, setup) e Swift. Non provato dal vivo. Restano: «Usa questo modello» (serve il motore), il nuovo fissaggio dei modelli dopo «Collega», chat_id dall'host.
+
+## 2026-11-01 — Impostazioni versione 2 e temi (Claude, sessione laterale)
+
+- Ramo `ai/settings-v2` da `ai/031-integration` (51d9b41a): punti 5, 6, 7, 8, 9, 13, 37, 38, 39 di final26.
+- Finestra fissa 920×640, una pagina per sottosezione, controlli propri (interruttore, pillole, menu, campo, campo numerico, pulsanti) e colonna fissa per i controlli; Quick Entry in due righe.
+- Galleria di 11 temi (4 di Earendel, 7 palette libere con licenza nel repository; Gruvbox escluso), chiaro e scuro, tutti AA; la chat e le pagine native seguono il tema.
+- Un solo «Ingrandisci», ⌘W chiude la finestra davanti, fuoco sulla ricerca, Esporta e Importa separati. Non provato nell'app avviata.

@@ -64,7 +64,8 @@ enum SettingsSection: String, CaseIterable {
         }
     }
 
-    var paged: Bool { self == .models || self == .connections || self == .memory }
+    /// Every subsection is a page of its own (final26 #6: no long pages with several groups).
+    var paged: Bool { subsections.count > 1 }
 
     /// The last section shown opens again next time (⌘, from anywhere).
     static let lastKey = "settingsLastSection"
@@ -209,10 +210,12 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "initials", title: "Iniziali", detail: "Al posto di quelle del nome.", keywords: "iniziali avatar", section: .general, sub: 2),
     SettingsItem(id: "image", title: "Immagine", detail: "Una foto per il tuo avatar.", keywords: "foto immagine avatar", section: .general, sub: 2),
     SettingsItem(id: "arcKind", title: "Avatar di Arc", detail: "Accanto alle risposte di Arc e alla voce Agenti.", keywords: "arc avatar simbolo", section: .general, sub: 3),
-    SettingsItem(id: "quickEntry", title: "Scorciatoia della Quick Entry", detail: "Apre il pannello per scrivere ad Arc sopra qualunque app.", keywords: "quick entry scorciatoia tastiera pannello globale", section: .general, sub: 4),
+    SettingsItem(id: "quickEntry", title: "Quick Entry da qualunque app", detail: "Un pannello per scrivere ad Arc sopra ogni app, senza aprire la finestra.", keywords: "quick entry pannello globale", section: .general, sub: 4),
+    SettingsItem(id: "quickEntryShortcut", title: "Scorciatoia della Quick Entry", detail: "Fai clic, poi premi la combinazione.", keywords: "quick entry scorciatoia tastiera combinazione", section: .general, sub: 4),
     SettingsItem(id: "redoOnboarding", title: "Rifai la presentazione", detail: "Nome, colore, tema, lingua, di cosa ti occupi, cartella dei progetti e voce, con Arc. Salta non cambia niente.", keywords: "presentazione benvenuto inizio primo avvio onboarding configurazione rifai", section: .general, sub: 5),
     SettingsItem(id: "appearancePreview", title: "Anteprima dell’aspetto", detail: "Barra laterale, messaggio e codice con le scelte di questa pagina.", keywords: "anteprima esempio prova aspetto", section: .appearance, sub: 0),
-    SettingsItem(id: "theme", title: "Tema", detail: "Sistema segue il Mac; Chiaro e Scuro restano fissi.", keywords: "tema chiaro scuro dark light sistema notte modalità", section: .appearance, sub: 1),
+    SettingsItem(id: "theme", title: "Chiaro o scuro", detail: "Sistema segue il Mac; Chiaro e Scuro restano fissi.", keywords: "tema chiaro scuro dark light sistema notte modalità", section: .appearance, sub: 1),
+    SettingsItem(id: "palette", title: "Tema", detail: "I colori di Earendel o una palette libera. Ognuna ha la sua versione chiara e scura.", keywords: "tema palette colori galleria catppuccin solarized everforest nord rose pine tokyo night one carta ardesia notte", section: .appearance, sub: 1),
     SettingsItem(id: "accent", title: "Colore d’accento", detail: "Link, pulsanti, icone e intestazioni. Tutti leggibili in chiaro e in scuro.", keywords: "colore accento tinta blu indaco salvia verde prugna viola grafite grigio", section: .appearance, sub: 1),
     SettingsItem(id: "interfaceFont", title: "Carattere dell’interfaccia", detail: "Per la chat e la barra laterale.", keywords: "carattere font tipografia serif arrotondato avenir charter", section: .appearance, sub: 2),
     SettingsItem(id: "interfaceScale", title: "Scala dell’interfaccia", detail: "Tutta la chat e la barra laterale. ⌘+ ingrandisce, ⌘− rimpicciolisce, ⌘0 torna al 100\u{a0}%.", keywords: "scala zoom ingrandisci rimpicciolisci percentuale dimensione interfaccia grande piccolo", section: .appearance, sub: 2),
@@ -285,7 +288,7 @@ enum SettingsArchive {
         "EarendelSessionsHidden": .bool, "EarendelSidebarWidth": .number, "EarendelPanelWidth": .number,
         "EarendelSessionGrouping": .string, "EarendelSessionOrder": .string, "EarendelSessionState": .string, "EarendelSessionArchived": .bool,
         // Impostazioni › Aspetto (AppearanceSettings.archiveKeys; the theme is EarendelAppearance above).
-        "EarendelAccent": .string, "EarendelInterfaceFont": .string, "EarendelInterfaceScale": .number, "EarendelChatTextSize": .number, "EarendelCodeFont": .string,
+        "EarendelAccent": .string, "EarendelTheme": .string, "EarendelInterfaceFont": .string, "EarendelInterfaceScale": .number, "EarendelChatTextSize": .number, "EarendelCodeFont": .string,
         "EarendelCodeSize": .number, "EarendelLineSpacing": .string, "EarendelDensity": .string, "EarendelChatWidth": .string,
         "EarendelReasoningOpen": .bool, "EarendelReduceMotion": .bool, "EarendelToolView": .string, "EarendelDiffView": .string,
         // La presentazione (OnboardingStore; name, language, accent and theme are above).

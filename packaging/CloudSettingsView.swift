@@ -30,7 +30,7 @@ final class CloudSettingsView: NSView {
         var connectRow: SettingsRow!
         let modelsSlot = NSStackView()
         var offers: [CloudOffer] = []
-        var offerSwitches: [NSSwitch] = []
+        var offerSwitches: [SettingsSwitch] = []
         let label: String
         init(label: String) { self.label = label }
     }
@@ -203,12 +203,12 @@ final class CloudSettingsView: NSView {
 
     // MARK: - Actions
 
-    @objc private func toggleMaster(_ sender: NSSwitch) {
+    @objc private func toggleMaster(_ sender: SettingsSwitch) {
         let on = sender.state == .on
         post("/earendel/cloud/config", ["enabled": on], done: on ? "Modelli cloud accesi: scegli il modello di ogni chat dal selettore, nel gruppo «Nel cloud»." : "Modelli cloud spenti: tutto resta sul Mac.")
     }
 
-    @objc private func toggleProvider(_ sender: NSSwitch) {
+    @objc private func toggleProvider(_ sender: SettingsSwitch) {
         guard let id = sender.identifier?.rawValue else { return }
         post("/earendel/cloud/config", [id: ["enabled": sender.state == .on]], done: "Salvato.")
     }
@@ -250,7 +250,7 @@ final class CloudSettingsView: NSView {
         }
     }
 
-    @objc func offerToggled(_ sender: NSSwitch) {
+    @objc func offerToggled(_ sender: SettingsSwitch) {
         guard let parts = sender.identifier?.rawValue.split(separator: ":"), parts.count == 2, let section = sections[String(parts[0])],
               let index = Int(parts[1]), section.offers.indices.contains(index) else { return }
         section.offers[index].chosen = sender.state == .on

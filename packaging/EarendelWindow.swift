@@ -145,10 +145,10 @@ private func installMenus() {
     appearanceItem.submenu = appearance
     view.addItem(appearanceItem)
     // The interface scale of Impostazioni › Aspetto, in its steps (90–175 %).
-    view.addItem(withTitle: "Ingrandisci", action: #selector(ChatWindow.zoomInterface(_:)), keyEquivalent: "+").target = target
+    // One Ingrandisci (final26 #13: an alternate "+" item showed as a second entry); its keys are
+    // AppShortcuts' zoomIn, remappable in Impostazioni › Scorciatoie.
     let zoomIn = view.addItem(withTitle: "Ingrandisci", action: #selector(ChatWindow.zoomInterface(_:)), keyEquivalent: "=")
     zoomIn.target = target
-    zoomIn.isAlternate = true
     zoomIn.keyEquivalentModifierMask = [.command]
     zoomIn.identifier = NSUserInterfaceItemIdentifier("zoomIn")
     view.addItem(withTitle: "Rimpicciolisci", action: #selector(ChatWindow.zoomInterface(_:)), keyEquivalent: "-").target = target
@@ -1818,6 +1818,11 @@ extension ChatWindow: NSMenuItemValidation {
     }
 
     @objc func closeTab(_ sender: Any?) {
+        // ⌘W belongs to the window in front (final26 #37: with Impostazioni in front it closed a chat tab).
+        if let front = NSApp.keyWindow, front !== window {
+            front.performClose(sender)
+            return
+        }
         closeTab(at: tabs.active)
     }
 

@@ -57,8 +57,17 @@ class Wiring(unittest.TestCase):
     def test_the_interface_scale_zooms_the_page_with_its_shortcuts(self):
         self.assertIn('view.pageZoom = CGFloat(AppearanceSettings(.standard).interfaceScale) / 100', self.window)
         self.assertIn('self.webView?.pageZoom = CGFloat(look.interfaceScale) / 100', self.window)
-        for key in ('"+"', '"="', '"-"', '"0"'):
+        for key in ('"="', '"-"', '"0"'):
             self.assertRegex(self.window, r'#selector\(ChatWindow\.zoomInterface\(_:\)\), keyEquivalent: ' + re.escape(key))
+        # One Ingrandisci only (final26 #13).
+        self.assertEqual(self.window.count('addItem(withTitle: "Ingrandisci"'), 1)
+        self.assertNotIn('isAlternate', self.window[self.window.index('let zoomIn'):self.window.index('"Rimpicciolisci"')])
+
+    def test_command_w_closes_the_window_in_front(self):
+        close = self.window[self.window.index('@objc func closeTab(_ sender: Any?)'):]
+        close = close[:close.index('\n    }\n')]
+        self.assertIn('if let front = NSApp.keyWindow, front !== window', close)
+        self.assertIn('front.performClose(sender)', close)
 
     def test_the_chat_style_never_touches_the_bundle(self):
         # CSS variables and rules on Open WebUI's classes, plus its own settings route; no file of the bundle.

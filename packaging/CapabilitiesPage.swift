@@ -91,11 +91,12 @@ struct Capabilities: Equatable {
 /// The page's colours: the logo's Night, Ice and Paper and tints of them. Every text colour is AA
 /// (≥ 4.5:1) on the page and on a card, in both appearances (CapabilitiesCheck.swift).
 enum CapabilitiesPalette {
-    static let page = EarendelPalette.dynamic(light: 0xf2f5f7, dark: 0x081321)
-    static let card = EarendelPalette.dynamic(light: 0xffffff, dark: 0x0f2236)
+    // The theme of Impostazioni › Aspetto (Earendel's: Paper and Night, white and #0f2236 cards).
+    static let page = NSColor(name: nil) { EarendelPalette.rgb(EarendelLook.colors(dark: $0.isDark).panel) }
+    static let card = NSColor(name: nil) { EarendelPalette.rgb(EarendelLook.colors(dark: $0.isDark).card) }
     static let cardEdge = NSColor(name: nil) { $0.isDark ? EarendelPalette.ice.withAlphaComponent(0.14) : EarendelPalette.night.withAlphaComponent(0.10) }
-    static let text = EarendelPalette.dynamic(light: 0x081321, dark: 0xf2f5f7)
-    static let quiet = EarendelPalette.dynamic(light: 0x3f4f5c, dark: 0xb7cbd6)
+    static let text = NSColor(name: nil) { EarendelPalette.rgb(EarendelLook.colors(dark: $0.isDark).text) }
+    static let quiet = NSColor(name: nil) { EarendelPalette.rgb(EarendelLook.colors(dark: $0.isDark).muted) }
     static let chip = NSColor(name: nil) { $0.isDark ? EarendelPalette.ice.withAlphaComponent(0.10) : EarendelPalette.ice.withAlphaComponent(0.45) }
     /// Pairs the check measures: (text, background).
     static let pairs: [(String, NSColor, NSColor)] = [
