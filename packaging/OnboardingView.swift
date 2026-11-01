@@ -106,7 +106,6 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         voiceShown = voice
         var answers = store.current(accent: look.accent, theme: look.theme)
         if !look.accents.contains(where: { $0.id == answers.accent }) { answers.accent = look.accents.first?.id ?? "" }
-        if voice, answers.voice == nil { answers.voice = true }
         startLanguage = answers.language
         flow = OnboardingFlow(voice: voice, answers: answers)
         super.init(frame: .zero)
@@ -530,7 +529,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
             folderLabel.stringValue = answers.folder.map(displayPath) ?? "Nessuna cartella scelta"
             return stack([folderLabel, chooseFolder], vertical: false)
         case .voice:
-            voiceChoice.selectedSegment = answers.voice == false ? 1 : 0
+            voiceChoice.selectedSegment = answers.voice.map { $0 ? 0 : 1 } ?? -1
             return voiceChoice
         case .summary:
             return summaryControls(editable: true)

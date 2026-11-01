@@ -90,6 +90,7 @@ enum OnboardingCheck {
         answersReachSettingsAndMemory()
         redoEditsTheSameEntries()
         voiceStepOnlyWithThePackage()
+        voiceWaitsForAnAnswer()
         summaryEditReturnsToTheSummary()
         greetingWithoutAModel()
         theAppearanceIsAspettos()
@@ -247,6 +248,31 @@ enum OnboardingCheck {
         expect(host.texts.contains("Rispondimi in italiano."), "an entry deleted meanwhile is written again")
         expect(!host.texts.contains { $0.hasPrefix("Di me") }, "an answer emptied removes its entry")
         expect(host.entries.count == 2, "no duplicates: \(host.texts)")
+    }
+
+    /// final26 (E-043): «No» arrived already chosen on the voice step, from a read-aloud setting
+    /// saved before. The first presentation chooses nothing until the person does (as the apps' Sì
+    /// and No, G-129); nothing chosen saves nothing; Rifai shows the saved choice.
+    static func voiceWaitsForAnAnswer() {
+        for saved in [nil, false, true] as [Bool?] {
+            let defaults = fresh("voice-first-\(String(describing: saved))")
+            if let saved { defaults.set(saved, forKey: OnboardingStore.readAloudKey) }
+            let view = make(defaults, host: FakeMemoryHost(), log: LookLog(), voice: true)
+            view.nameField.stringValue = "G"
+            go(view, .voice)
+            expect(view.flow.step == .voice && view.voiceChoice.selectedSegment == -1 && view.flow.answers.voice == nil,
+                   "first presentation, saved \(String(describing: saved)): nothing chosen (\(view.voiceChoice.selectedSegment))")
+            go(view, .summary)
+            view.continuePressed(nil)
+            expect(defaults.object(forKey: OnboardingStore.readAloudKey) as? Bool == saved, "no answer, the setting stays as it was")
+        }
+        let defaults = fresh("voice-again")
+        defaults.set(true, forKey: OnboardingStore.readAloudKey)
+        OnboardingStore(defaults: defaults).markSeen()
+        let again = make(defaults, host: FakeMemoryHost(), log: LookLog(), voice: true)
+        again.nameField.stringValue = "G"
+        go(again, .voice)
+        expect(again.voiceChoice.selectedSegment == 0, "Rifai shows the saved choice")
     }
 
     static func voiceStepOnlyWithThePackage() {

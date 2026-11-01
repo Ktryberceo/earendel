@@ -106,7 +106,7 @@ struct OnboardingAnswers: Equatable {
         case .language: return language == "en-US" ? "Inglese" : "Italiano"
         case .about: return trimmedAbout.isEmpty ? "Non indicato" : trimmedAbout
         case .folder: return folder.map(displayPath) ?? "Non indicata"
-        case .voice: return voice == true ? "Sì, lettura e dettatura" : "No"
+        case .voice: return voice == nil ? "Non scelta" : voice == true ? "Sì, lettura e dettatura" : "No"
         case .summary: return ""
         }
     }
@@ -214,7 +214,9 @@ struct OnboardingStore {
         answers.about = defaults.string(forKey: Self.aboutKey) ?? ""
         answers.layout = LayoutPreset.current(defaults) ?? .simple
         answers.folder = defaults.string(forKey: Self.projectsFolderKey)
-        if defaults.object(forKey: Self.readAloudKey) != nil { answers.voice = defaults.bool(forKey: Self.readAloudKey) }
+        // The voice answer only from an earlier presentation (Rifai): the first one chooses nothing
+        // until the person does, whatever the voice setting holds (final26, E-043).
+        if !shouldShow, defaults.object(forKey: Self.readAloudKey) != nil { answers.voice = defaults.bool(forKey: Self.readAloudKey) }
         return answers
     }
 
