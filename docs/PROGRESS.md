@@ -3,6 +3,15 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-01 — Finestra di lavoro: tab, colonne ridimensionabili, file e terminale (Claude, sessione laterale, ai/ui-layout)
+
+- Tab delle sessioni nella barra del titolo (+, chiudi, ⌘W, ⌃⇥); la tab segue l'indirizzo della chat.
+- Sidebar, chat e pannello si allargano trascinando i bordi; larghezze salvate, minimi 200/380/260.
+- Pannello progetto (⌥⌘B, ora anche in Semplice): albero dei file della sessione in sola lettura, sotto i terminali: «Arc» (la pagina Terminale di prima) e shell vere nella cartella del progetto, con Stop.
+- Menu filtri delle sessioni: raggruppa, ordina, stato, archiviate, comprimi tutto, segna come lette; clic destro per fissare e archiviare. Fissate verificate nel codice di host e Open WebUI.
+- Check Swift verdi, compresa una shell vera in un pty. SwiftTerm non compilato: serve il permesso di Giuseppe.
+- Prossimo: prova dal vivo con Giuseppe sulla build firmata.
+
 ## 2026-10-30 — Modelli cloud, spenti finché non li accendi (Claude, sessione laterale, ai/cloud-models)
 
 - Il gate cloud è nel motore dei modelli (porta 11434). I nomi `cloud/anthropic/…` e `cloud/openai/…` sono modelli come gli altri; le chiavi stanno nel Portachiavi; c'è un budget giornaliero in dollari.

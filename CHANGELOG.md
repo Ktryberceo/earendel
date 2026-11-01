@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### The work window: session tabs, resizable columns, files and terminal at hand
+- Open sessions are tabs above the chat, in the title bar: a click shows one, `+` or ⌘N opens a new
+  session, ⌘W closes the shown tab, ⌃⇥ moves between them. The sidebar keeps the full list.
+- The sidebar, the chat and the new project panel resize by dragging their edges; the widths are
+  remembered, and a narrow window shrinks the panel first, then the sidebar.
+- The project panel (button at the title bar's right end, ⌥⌘B, now in both views) shows the
+  session's project folder as a read-only tree (Quick Look, open, reveal in the Finder) and, below,
+  terminals: Arc's commands with Ferma, and real shells in the project folder with Stop. The
+  sidebar's Terminale opens it.
+- The sessions list has a filter menu: group by date or by project, order by activity or title,
+  filter by state, show archived sessions, fold all, mark all as read. A right click on a session
+  pins, unpins, archives or restores it.
+
 ### Light and Heavy stay loaded together without swapping
 - One memory budget for every model loaded at the same time: 60 % of the Mac's memory, at least 16 GB
   left for macOS, Docker and the apps. Heavy gets the slots that fit after Light (two on 64 GB, each
