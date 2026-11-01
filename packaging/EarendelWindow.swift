@@ -250,6 +250,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var avatarObserver: NSObjectProtocol?
     private var appearanceObserver: NSObjectProtocol?
     private var profileSave: DispatchWorkItem?
+    /// La presentazione over the chat, while it is shown (OnboardingView.swift).
+    fileprivate var onboarding: OnboardingView?
 
     @objc func showSettings(_ sender: Any?) {
         settings.show()
@@ -275,6 +277,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         settings.onWorkSettingsChanged = { [weak self] in self?.arcActivity.settingsChanged() }
         settings.onDownloadHeavy = { [weak self] in self?.installHeavy(nil) }
         settings.onOpenProjects = { [weak self] in self?.openProjects(nil) }
+        settings.onRedoOnboarding = { [weak self] in self?.startOnboarding() }
         settings.onVerify = { [weak self] host in self?.verifyEarendel(over: host) }
         settings.onExportDiagnostics = { [weak self] host in self?.exportRuntimeDiagnostics(over: host) }
         settings.onBackup = { [weak self] in self?.makeBackup(nil) }
@@ -677,6 +680,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         layout.alignToggle(in: window)
         webView = view
         startWorkspace(view)
+        // The first meeting with Arc, once after the installation; Impostazioni › Generale redoes it.
+        if OnboardingStore().shouldShow { startOnboarding() }
         // Fetch the local entry page so its versioned input assets cannot stay
         // on a previous application revision. Keep cookies and chat storage.
         view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
@@ -2295,7 +2300,7 @@ extension ChatWindow {
             guard let self else { return done(.failed("La chat non è ancora pronta: riprova tra poco.")) }
             self.quickEntrySend(text, to: target, done: done)
         }
-        QuickEntryDictation.attach(to: quickEntry)
+        if OnboardingStore.dictation() { QuickEntryDictation.attach(to: quickEntry) }
         QuickEntryHotKeyCenter.shared.action = { [weak self] in self?.quickEntry.toggle() }
         QuickEntryHotKeyCenter.shared.start()
     }
@@ -2317,6 +2322,63 @@ extension ChatWindow {
             case .failure(let error): done(QuickEntrySendResult.from(nil, error: error))
             }
             self?.refreshSessions()
+        }
+    }
+}
+
+// MARK: - La presentazione (Onboarding.swift, OnboardingView.swift)
+
+extension ChatWindow {
+    /// Over the chat, under the window's title bar; the sidebar stays. The chat may still be loading
+    /// behind it: nothing here needs the page or a model.
+    func startOnboarding() {
+        window.makeKeyAndOrderFront(nil)
+        guard let chat = webView, onboarding == nil else { return }
+        let store = OnboardingStore()
+        let memory = OnboardingMemory(store: store) { [weak self] method, path, body, done in
+            guard let self else { return done(0, nil) }
+            if let body { self.client.send(method, path, body: body, completion: done) } else { self.client.request(method, path, completion: done) }
+        }
+        let voice = Bundle.main.resourceURL.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("voice/voice.json").path) } ?? false
+        let view = OnboardingView(look: .app(), store: store, memory: memory, voice: voice)
+        view.translatesAutoresizingMaskIntoConstraints = false
+        view.onLanguage = { [weak self] locale in
+            self?.webView?.evaluateJavaScript("localStorage.setItem('locale', '\(jsString(locale))'); location.reload();")
+        }
+        view.onVoice = { [weak self] on in self?.applyVoice(on) }
+        view.onClose = { [weak self] in
+            guard let self, let view = self.onboarding else { return }
+            view.removeFromSuperview()
+            self.onboarding = nil
+            self.window.makeFirstResponder(self.webView)
+        }
+        root.addSubview(view, positioned: .above, relativeTo: nil)
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: chat.topAnchor),
+            view.bottomAnchor.constraint(equalTo: chat.bottomAnchor),
+            view.leadingAnchor.constraint(equalTo: chat.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: chat.trailingAnchor),
+        ])
+        onboarding = view
+        root.layoutSubtreeIfNeeded()
+        view.render()
+    }
+
+    /// Voice yes or no: Open WebUI reads the answers aloud (`ui.responseAutoPlayback` in the
+    /// person's settings, its own route) and Quick Entry shows its microphone. The page reloads
+    /// once so the open chat follows.
+    fileprivate func applyVoice(_ on: Bool) {
+        if on { QuickEntryDictation.attach(to: quickEntry) } else { quickEntry.dictate = nil }
+        client.request("GET", "/api/v1/users/user/settings") { [weak self] code, saved in
+            guard let self, code == 200 else { return }
+            var settings = saved ?? [:]
+            var ui = settings["ui"] as? [String: Any] ?? [:]
+            guard (ui["responseAutoPlayback"] as? Bool ?? false) != on else { return }
+            ui["responseAutoPlayback"] = on
+            settings["ui"] = ui
+            self.client.send("POST", "/api/v1/users/user/settings/update", body: settings) { [weak self] code, _ in
+                if code == 200 { self?.webView?.reload() }
+            }
         }
     }
 }

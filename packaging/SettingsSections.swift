@@ -49,7 +49,7 @@ enum SettingsSection: String, CaseIterable {
     /// page: Nel cloud, Connettori, App collegate, Memoria); otherwise each is a group of the page.
     var subsections: [String] {
         switch self {
-        case .general: return ["Lingua", "Lavoro di Arc", "Il tuo avatar", "Avatar di Arc", "Quick Entry"]
+        case .general: return ["Lingua", "Lavoro di Arc", "Il tuo avatar", "Avatar di Arc", "Quick Entry", "Presentazione"]
         case .appearance: return ["Anteprima", "Tema e colore", "Testo", "Codice", "Densità", "Chat", "Movimento"]
         case .models: return ["Sul Mac", "Nel cloud"]
         case .projects: return ["Progetti locali"]
@@ -202,6 +202,7 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "image", title: "Immagine", detail: "Una foto per il tuo avatar.", keywords: "foto immagine avatar", section: .general, sub: 2),
     SettingsItem(id: "arcKind", title: "Avatar di Arc", detail: "Accanto alle risposte di Arc e alla voce Agenti.", keywords: "arc avatar simbolo", section: .general, sub: 3),
     SettingsItem(id: "quickEntry", title: "Scorciatoia della Quick Entry", detail: "Apre il pannello per scrivere ad Arc sopra qualunque app.", keywords: "quick entry scorciatoia tastiera pannello globale", section: .general, sub: 4),
+    SettingsItem(id: "redoOnboarding", title: "Rifai la presentazione", detail: "Nome, colore, tema, lingua, di cosa ti occupi, cartella dei progetti e voce, con Arc. Salta non cambia niente.", keywords: "presentazione benvenuto inizio primo avvio onboarding configurazione rifai", section: .general, sub: 5),
     SettingsItem(id: "appearancePreview", title: "Anteprima dell’aspetto", detail: "Barra laterale, messaggio e codice con le scelte di questa pagina.", keywords: "anteprima esempio prova aspetto", section: .appearance, sub: 0),
     SettingsItem(id: "theme", title: "Tema", detail: "Sistema segue il Mac; Chiaro e Scuro restano fissi.", keywords: "tema chiaro scuro dark light sistema notte modalità", section: .appearance, sub: 1),
     SettingsItem(id: "accent", title: "Colore d’accento", detail: "Link, pulsanti, icone e intestazioni. Tutti leggibili in chiaro e in scuro.", keywords: "colore accento tinta blu indaco salvia verde prugna viola grafite grigio", section: .appearance, sub: 1),
@@ -276,6 +277,9 @@ enum SettingsArchive {
         "EarendelAccent": .string, "EarendelInterfaceFont": .string, "EarendelTextSize": .string, "EarendelCodeFont": .string,
         "EarendelCodeSize": .number, "EarendelLineSpacing": .string, "EarendelDensity": .string, "EarendelChatWidth": .string,
         "EarendelReasoningOpen": .bool, "EarendelReduceMotion": .bool,
+        // La presentazione (OnboardingStore; name, language, accent and theme are above).
+        "EarendelCallName": .string, "EarendelAbout": .string, "EarendelProjectsFolder": .string,
+        "EarendelVoiceReadAloud": .bool, "EarendelVoiceDictation": .bool,
     ]
     static let format = "earendel-impostazioni"
 

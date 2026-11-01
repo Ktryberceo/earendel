@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### La presentazione
+- A first meeting with Arc after the installation, as a conversation over the chat: name and how Arc
+  calls you, accent (Aspetto's dots, applied at once), theme, Arc's language, what you do and want from
+  Earendel, your projects folder and, with the voice package, reading aloud and dictation. Continua on
+  every step, Salta always visible, then an editable summary.
+- The questions are written by the app; the model only greets in one short line, and a fixed line
+  stands in when no model is loaded. Salta saves nothing.
+- The answers go to the settings and to the personal memory as confirmed entries; Impostazioni ›
+  Generale › Rifai la presentazione edits the same entries. The projects folder is where Progetti
+  locali opens its import picker. Docs: docs/onboarding.md.
+
 ### Impostazioni › Aspetto
 - A new section with a live preview (sidebar, Arc's message, code block, filled button): theme
   (Sistema, Chiaro, Scuro), accent (Earendel, Indaco, Salvia, Prugna, Grafite, all AA in both themes),

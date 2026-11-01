@@ -24,6 +24,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     let language = SettingsControl.popup(["Italiano", "English"], nil, nil)
     let notify = SettingsControl.toggle(nil, nil)
     let awake = SettingsControl.toggle(nil, nil)
+    let redoOnboarding = SettingsControl.button("Rifai…")
     private(set) var imageRow: SettingsRow!
 
     // Aspetto
@@ -93,6 +94,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     var onWorkSettingsChanged: (() -> Void)?
     var onDownloadHeavy: (() -> Void)?
     var onOpenProjects: (() -> Void)?
+    /// Rifai la presentazione (OnboardingView.swift, over the work window's chat).
+    var onRedoOnboarding: (() -> Void)?
     var onVerify: ((NSWindow) -> Void)?
     var onExportDiagnostics: ((NSWindow) -> Void)?
     var onBackup: (() -> Void)?
@@ -369,6 +372,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         wire(arcKind, #selector(arcKindChanged(_:)))
         wire(chooseImage, #selector(choose(_:)))
         wire(removeImage, #selector(remove(_:)))
+        wire(redoOnboarding, #selector(redoOnboardingPressed(_:)))
         personPreview.prefs = prefs
         arcPreview.prefs = prefs
         [nameField, initialsField].forEach { $0.delegate = self }
@@ -389,6 +393,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             // ai/quick-entry's group, kept on ai/settings-design's page structure (its last subsection).
             SettingsGroup("Quick Entry", footnote: "Scrivi ad Arc da qualunque app, senza aprire la finestra.", [
                 SettingsRow("quickEntry", control: QuickEntryShortcutControl()),
+            ]),
+            SettingsGroup("Presentazione", footnote: "Le risposte vanno nelle impostazioni e nella memoria, dove puoi cambiarle.", [
+                SettingsRow("redoOnboarding", control: redoOnboarding),
             ]),
         ])
     }
@@ -686,6 +693,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     @objc func resultClicked(_ sender: SettingsNavRow) {
         guard let id = sender.identifier?.rawValue, let item = settingsIndex.first(where: { $0.id == id }) else { return }
         go(item)
+    }
+
+    @objc func redoOnboardingPressed(_ sender: Any?) {
+        onRedoOnboarding?()
     }
 
     @objc func languageChanged(_ sender: Any?) {

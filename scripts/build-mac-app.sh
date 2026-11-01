@@ -101,6 +101,9 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/SettingsKit.swift \
   packaging/SettingsWindow.swift \
   packaging/MemoryPage.swift \
+  packaging/Onboarding.swift \
+  packaging/OnboardingView.swift \
+  packaging/OnboardingAppearance.swift \
   packaging/TerminalPage.swift \
   packaging/AgentsPanel.swift \
   packaging/ArtifactsPage.swift \
