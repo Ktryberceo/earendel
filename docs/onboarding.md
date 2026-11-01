@@ -15,7 +15,7 @@ bottom bar.
 | Name, and how Arc should call you | two fields (the name is required) | `EarendelPersonName` (Generale's name), `EarendelCallName`, memory |
 | Accent | Aspetto's accents as dots, applied at once | Aspetto (`AppearanceSettings`) |
 | Theme | Come il Mac, Chiaro, Scuro, applied at once | Aspetto (`EarendelAppearance`) |
-| Window layout | Semplice, Sviluppo, Concentrato, drawn as small windows | the window's own state: `EarendelViewMode`, `EarendelSessionsHidden`, `EarendelRightColumn` (`LayoutPresets.swift`); applied after Salva |
+| Window layout | Semplice, Sviluppo, Concentrato, drawn as small windows | the window's own state: `EarendelViewMode`, `EarendelSessionsHidden`, `EarendelRightColumn` (`LayoutPresets.swift`); applied after Salva; the same picker is Impostazioni › Aspetto › Finestra |
 | Collega le tue app | first a yes or no to looking at the Mac, then a grid of the host's connectors | nothing: a tile opens the Connettori page (Keychain, consents) over the presentation |
 | Language | Italiano, Inglese | `chatLocale` (Generale), memory |
 | What you do and want from Earendel | up to 200 characters | `EarendelAbout`, memory |

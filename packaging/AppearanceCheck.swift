@@ -202,7 +202,7 @@ enum AppearanceCheck {
         expect(settings.current == .appearance && SettingsSection.allCases[1] == .appearance, "Aspetto after Generale")
         expect(NSImage(systemSymbolName: SettingsSection.appearance.symbol, accessibilityDescription: nil) != nil, "Aspetto's symbol")
         let ids = settingsIndex.filter { $0.section == .appearance }.map(\.id)
-        expect(ids.count == 13, "indexed rows: \(ids)")
+        expect(ids.count == 14, "indexed rows: \(ids)")
         for id in ids where id != "appearancePreview" { expect(settings.row(id)?.control != nil, "row \(id) with its control") }
         expect(settings.row("appearancePreview")?.subviews.contains(settings.appearancePreview) == true, "the preview on top")
         for (query, id) in [("interlinea", "lineSpacing"), ("tema scuro", "theme"), ("monospaziato", "codeFont"), ("animazioni", "reduceMotion"),

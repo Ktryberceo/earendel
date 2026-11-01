@@ -288,6 +288,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         settings.onDownloadHeavy = { [weak self] in self?.installHeavy(nil) }
         settings.onOpenProjects = { [weak self] in self?.openProjects(nil) }
         settings.onRedoOnboarding = { [weak self] in self?.startOnboarding() }
+        settings.onLayout = { [weak self] _ in self?.applyLayoutPreset() }
         settings.onVerify = { [weak self] host in self?.verifyEarendel(over: host) }
         settings.onExportDiagnostics = { [weak self] host in self?.exportRuntimeDiagnostics(over: host) }
         settings.onBackup = { [weak self] in self?.makeBackup(nil) }
@@ -2377,12 +2378,7 @@ extension ChatWindow {
             self?.webView?.evaluateJavaScript("localStorage.setItem('locale', '\(jsString(locale))'); location.reload();")
         }
         view.onVoice = { [weak self] on in self?.applyVoice(on) }
-        view.onLayout = { [weak self] _ in
-            guard let self else { return }
-            self.applyLayout(animated: true)
-            self.refreshSessions()
-            if self.prefs.rightColumnOpen { self.pushProjectFiles() }
-        }
+        view.onLayout = { [weak self] _ in self?.applyLayoutPreset() }
         view.loadConnectors = { [weak self] done in
             guard let self else { return done(nil) }
             self.client.request("GET", "/earendel/connectors") { code, value in
@@ -2416,6 +2412,13 @@ extension ChatWindow {
         onboarding = view
         root.layoutSubtreeIfNeeded()
         view.render()
+    }
+
+    /// A layout from la presentazione or Aspetto › Finestra, already saved: the columns, the panel.
+    fileprivate func applyLayoutPreset() {
+        applyLayout(animated: true)
+        refreshSessions()
+        if prefs.rightColumnOpen { pushProjectFiles() }
     }
 
     /// Voice yes or no: Open WebUI reads the answers aloud (`ui.responseAutoPlayback` in the

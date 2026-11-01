@@ -51,11 +51,12 @@ enum LayoutPreset: String, CaseIterable {
 final class LayoutPreviewView: NSView {
     let preset: LayoutPreset
 
-    init(_ preset: LayoutPreset) {
+    /// Drawn at 168 × 104 and scaled to `width`.
+    init(_ preset: LayoutPreset, width: CGFloat = 168) {
         self.preset = preset
-        super.init(frame: NSRect(x: 0, y: 0, width: 168, height: 104))
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: (width * 104 / 168).rounded()))
         translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: 168), heightAnchor.constraint(equalToConstant: 104)])
+        NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: width), heightAnchor.constraint(equalToConstant: (width * 104 / 168).rounded())])
         setAccessibilityElement(false)
     }
 
@@ -65,7 +66,10 @@ final class LayoutPreviewView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let dark = effectiveAppearance.isDark
-        let frame = bounds.insetBy(dx: 1, dy: 1)
+        let scale = NSAffineTransform()
+        scale.scale(by: bounds.width / 168)
+        scale.concat()
+        let frame = NSRect(x: 0, y: 0, width: 168, height: 104).insetBy(dx: 1, dy: 1)
         let window = NSBezierPath(roundedRect: frame, xRadius: 8, yRadius: 8)
         CapabilitiesPalette.page.setFill(); window.fill()
         CapabilitiesPalette.cardEdge.setStroke(); window.lineWidth = 1; window.stroke()
@@ -120,17 +124,18 @@ final class LayoutPresetPicker: NSView {
     private(set) var selected: LayoutPreset? { didSet { tiles.forEach { $0.chosen = $0.preset == selected } } }
     private(set) var tiles: [LayoutTile] = []
 
-    init(selected: LayoutPreset?) {
+    /// `compact`: narrower tiles, for the settings window's narrowest width.
+    init(selected: LayoutPreset?, compact: Bool = false) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         tiles = LayoutPreset.allCases.map { preset in
-            let tile = LayoutTile(preset)
+            let tile = LayoutTile(preset, width: compact ? 136 : 184)
             tile.target = self
             tile.action = #selector(pick(_:))
             return tile
         }
         let row = NSStackView(views: tiles)
-        row.spacing = 14
+        row.spacing = compact ? 8 : 14
         row.alignment = .top
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
@@ -156,14 +161,14 @@ final class LayoutTile: NSControl {
     let preset: LayoutPreset
     var chosen = false { didSet { needsDisplay = true; setAccessibilityValue(chosen ? "scelto" : "") } }
 
-    init(_ preset: LayoutPreset) {
+    init(_ preset: LayoutPreset, width: CGFloat = 184) {
         self.preset = preset
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let preview = LayoutPreviewView(preset)
+        let preview = LayoutPreviewView(preset, width: width - 16)
         let title = SettingsText.label(preset.title, font: .systemFont(ofSize: 13, weight: .semibold), color: CapabilitiesPalette.text)
         let detail = SettingsText.label(preset.detail, font: .systemFont(ofSize: 11), color: CapabilitiesPalette.quiet, wraps: true)
-        detail.preferredMaxLayoutWidth = 168
+        detail.preferredMaxLayoutWidth = width - 16
         let stack = NSStackView(views: [preview, title, detail])
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -173,7 +178,7 @@ final class LayoutTile: NSControl {
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: topAnchor, constant: 8), stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8), stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            widthAnchor.constraint(equalToConstant: 184),
+            widthAnchor.constraint(equalToConstant: width),
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.radioButton)

@@ -16,7 +16,7 @@ PACKAGING = ROOT / 'packaging'
 SOURCES = ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift',
            'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'AgentsPanel.swift', 'Avatars.swift',
            'WorkspaceLocal.swift', 'MemoryPage.swift', 'ConnectorsPage.swift', 'ConnectedApps.swift', 'ConnectedAppsView.swift',
-           'CloudSettingsView.swift', 'SettingsSections.swift', 'AppearanceSettings.swift', 'SettingsKit.swift', 'QuickEntry.swift', 'SettingsWindow.swift', 'SettingsCheck.swift')
+           'CloudSettingsView.swift', 'SettingsSections.swift', 'AppearanceSettings.swift', 'SettingsKit.swift', 'QuickEntry.swift', 'LayoutPresets.swift', 'SettingsWindow.swift', 'SettingsCheck.swift')
 
 
 @unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')
@@ -41,7 +41,7 @@ class Wiring(unittest.TestCase):
 
     def test_the_build_compiles_the_sections(self):
         sources = re.findall(r'^\s+(packaging/\w+\.swift) \\$', (ROOT / 'scripts/build-mac-app.sh').read_text(), re.M)
-        for name in ('SettingsSections.swift', 'SettingsWindow.swift', 'CloudSettingsView.swift', 'ConnectedAppsView.swift'):
+        for name in ('SettingsSections.swift', 'LayoutPresets.swift', 'SettingsWindow.swift', 'CloudSettingsView.swift', 'ConnectedAppsView.swift'):
             self.assertIn('packaging/' + name, sources)
         self.assertNotIn('packaging/SettingsCheck.swift', sources)  # its own @main
 

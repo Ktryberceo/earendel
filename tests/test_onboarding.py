@@ -90,7 +90,12 @@ class Wiring(unittest.TestCase):
         self.assertIn('prefs.rightColumnOpen = panel', presets)
         self.assertIn('static let sessionsHiddenKey = "EarendelSessionsHidden"', presets)
         self.assertIn('forKey: "EarendelSessionsHidden"', self.window)  # the sidebar toggle's own key
-        self.assertIn('self.applyLayout(animated: true)', self.window.split('view.onLayout')[1][:300])
+        self.assertIn('view.onLayout = { [weak self] _ in self?.applyLayoutPreset() }', self.window)
+        self.assertIn('settings.onLayout = { [weak self] _ in self?.applyLayoutPreset() }', self.window)
+        self.assertIn('applyLayout(animated: true)', self.window.split('func applyLayoutPreset')[1][:200])
+        settings = (PACKAGING / 'SettingsWindow.swift').read_text()
+        self.assertIn('preset.save(self.defaults)', settings)
+        self.assertIn('layoutPicker.select(LayoutPreset.current(defaults))', settings)
 
     def test_apps_open_the_existing_connector_flow(self):
         self.assertIn('self.onboardingConnectors.show(over: view)', self.window)

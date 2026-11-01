@@ -25,6 +25,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     let notify = SettingsControl.toggle(nil, nil)
     let awake = SettingsControl.toggle(nil, nil)
     let redoOnboarding = SettingsControl.button("Rifai…")
+    /// Aspetto › Finestra: the same three layouts as la presentazione (LayoutPresets.swift).
+    let layoutPicker = LayoutPresetPicker(selected: nil, compact: true)
     private(set) var imageRow: SettingsRow!
 
     // Aspetto
@@ -98,6 +100,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     var onOpenProjects: (() -> Void)?
     /// Rifai la presentazione (OnboardingView.swift, over the work window's chat).
     var onRedoOnboarding: (() -> Void)?
+    /// After a layout is chosen here: the work window lays itself out.
+    var onLayout: ((LayoutPreset) -> Void)?
     var onVerify: ((NSWindow) -> Void)?
     var onExportDiagnostics: ((NSWindow) -> Void)?
     var onBackup: (() -> Void)?
@@ -434,6 +438,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             SettingsGroup("Densità", [SettingsRow("density", control: density)]),
             SettingsGroup("Chat", [SettingsRow("chatWidth", control: chatWidth), SettingsRow("reasoningOpen", control: reasoningOpen)]),
             SettingsGroup("Movimento", [reduceMotionRow]),
+            SettingsGroup("Finestra", footnote: "Come si dispone la finestra: sessioni, chat e pannello con file e terminale. Le larghezze restano quelle che hai trascinato.", layoutRows()),
         ])
     }
 
@@ -455,8 +460,25 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         return value
     }
 
+    /// One row: the three drawn layouts are the control; the group's title and footnote say what it is.
+    private func layoutRows() -> [NSView] {
+        layoutPicker.onChange = { [weak self] preset in
+            guard let self else { return }
+            preset.save(self.defaults)
+            self.onLayout?(preset)
+        }
+        let row = SettingsRow("layoutPreset", control: layoutPicker)
+        row.titleLabel.isHidden = true
+        row.detailLabel.isHidden = true
+        let start = layoutPicker.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: SettingsStyle.rowInset.left)
+        start.priority = .defaultHigh
+        start.isActive = true
+        return [row]
+    }
+
     private func loadAppearance() {
         let saved = AppearanceSettings(defaults)
+        layoutPicker.select(LayoutPreset.current(defaults))
         theme.selectItem(at: [Appearance.system, .light, .dark].firstIndex(of: saved.theme) ?? 2)
         accent.selectItem(at: AccentChoice.allCases.firstIndex(of: saved.accent) ?? 0)
         interfaceFont.selectItem(at: InterfaceFont.allCases.firstIndex(of: saved.font) ?? 0)
