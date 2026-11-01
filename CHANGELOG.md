@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+- Dragging a column edge no longer grows the window past the screen: the project panel, the
+  terminal tabs, Comandi di Arc, Attività di Arc, Capacità and Memoria give way in a narrow column.
+
 ### Impostazioni, ridisegnate con un sistema grafico scritto
 - One look for every section (rules in `docs/ui-settings.md`, parts in `SettingsKit.swift`): rows with
   title and description on the left and one control on the right, switches for on/off, groups with a

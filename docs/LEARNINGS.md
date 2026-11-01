@@ -761,6 +761,14 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-01 — A window grows for any width its content holds at priority 500 or more.** Live on
+  final20: dragging a column edge grew the work window to 1646 pt, past the screen. AppKit keeps a
+  window's size only against constraints below `windowSizeStayPut` (500); "preferred" widths at
+  `defaultHigh` (750) — the embedded Arc page's 4000, the terminal tabs, the pages' 720–760 lists —
+  and hidden views that keep their constraints became minimums once the panel made the chat narrow.
+  Offscreen windows do not grow, so a check must measure instead: squeeze the view to 0 at 501 and
+  read its width (`ProjectPanelCheck.squeezed`). Wishes now use `.wish` (490); titles truncate.
+
 - **2026-11-01 — Two checks can share one sentence; the requirement card must group them.** Live
   (screenshot 32): "Il programma mostra chi ha la quota scaduta rispetto alla data fornita." twice. The
   acceptance contract tests one behaviour on different data and the model writes the same `sees` for
