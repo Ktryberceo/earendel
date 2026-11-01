@@ -141,6 +141,26 @@ enum AppShortcuts {
         }
     }
 
+    /// The shortcuts whose default character is chosen for what it shows (⌘= ⌘- ⌘0 zoom, ⌃` the
+    /// terminal), not for where its key sits. AppKit's automatic key-equivalent localization (macOS 12+,
+    /// on by default, applied in finishLaunching) remaps them on other layouts: live on final26 with
+    /// «Italian - Pro» ⌘= became ⌘* and ⌃` became ⌃<. Off for these while they keep their default; a key
+    /// the person chose is a key position (a key code), so the localization stays on for it.
+    static let literalDefaults: Set<String> = ["toggleTerminal", "zoomIn", "zoomOut", "zoomReset"]
+
+    /// Ingrandisci's second key, ⌘+: hidden, so the View menu shows one Ingrandisci (final26 #13), and
+    /// answering while hidden. ⌘+ is ⌘⇧= on a US keyboard and a key of its own on an Italian one.
+    static func zoomInPlusItem(target: AnyObject?, action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: "Ingrandisci", action: action, keyEquivalent: "+")
+        item.keyEquivalentModifierMask = [.command]
+        item.target = target
+        item.representedObject = ZoomStep.zoomIn.rawValue
+        item.isHidden = true
+        item.allowsKeyEquivalentWhenHidden = true
+        item.allowsAutomaticKeyEquivalentLocalization = false
+        return item
+    }
+
     /// Gives every menu item with a shortcut id its key: the person's choice or the default.
     static func apply(to menu: NSMenu?, _ defaults: UserDefaults = .standard) {
         for item in menu?.items ?? [] {
@@ -153,6 +173,7 @@ enum AppShortcuts {
             }
             // ⇧Tab arrives as backtab.
             if character == "\t" && shortcut.modifiers.contains(.shift) { character = "\u{19}" }
+            item.allowsAutomaticKeyEquivalentLocalization = !(literalDefaults.contains(id) && shortcut == self.item(id)?.standard)
             item.keyEquivalent = character
             item.keyEquivalentModifierMask = shortcut.modifiers
         }

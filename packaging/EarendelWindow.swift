@@ -154,11 +154,13 @@ private func installMenus() {
     view.addItem(appearanceItem)
     // The interface scale of Impostazioni › Aspetto, in its steps (90–175 %).
     // One Ingrandisci (final26 #13: an alternate "+" item showed as a second entry); its keys are
-    // AppShortcuts' zoomIn, remappable in Impostazioni › Scorciatoie.
+    // AppShortcuts' zoomIn, remappable in Impostazioni › Scorciatoie. ⌘+ answers beside it from a
+    // hidden item; AppShortcuts.apply keeps AppKit from remapping ⌘= on other layouts (⌘* on Italian).
     let zoomIn = view.addItem(withTitle: "Ingrandisci", action: #selector(ChatWindow.zoomInterface(_:)), keyEquivalent: "=")
     zoomIn.target = target
     zoomIn.keyEquivalentModifierMask = [.command]
     zoomIn.identifier = NSUserInterfaceItemIdentifier("zoomIn")
+    view.addItem(AppShortcuts.zoomInPlusItem(target: target, action: #selector(ChatWindow.zoomInterface(_:))))
     view.addItem(withTitle: "Rimpicciolisci", action: #selector(ChatWindow.zoomInterface(_:)), keyEquivalent: "-").target = target
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("zoomOut")
     view.addItem(withTitle: "Dimensione reale", action: #selector(ChatWindow.zoomInterface(_:)), keyEquivalent: "0").target = target
