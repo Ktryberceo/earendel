@@ -104,6 +104,8 @@ pub struct ToolState {
     pub stretched: bool,
     /// The job's first limit in seconds, kept when the deadline first moves (stretch or extension).
     pub base_limit: Option<f64>,
+    /// The chat the job works for: a command waiting for the person's yes names it.
+    pub chat_id: String,
     /// Diagnostics after a write (Rust host only): checks over budget in a row, per language.
     pub diagnose_over_budget: HashMap<String, i64>,
     /// `_delegations`: delegate calls this job made (developer_subagent).
@@ -2262,7 +2264,8 @@ impl Job {
             let words: Vec<String> = argv.iter().map(py::str_of).collect();
             let left = (self.remaining(h)? - 30.0).max(0.0);
             let cancel = h.cancel;
-            if !crate::command_approval::approved_with(gate, &words, "lavoro", "", left, &|| cancel.is_set()).await {
+            let chat = self.st().tl.chat_id.clone();
+            if !crate::command_approval::approved_with(gate, &words, "lavoro", &chat, left, &|| cancel.is_set()).await {
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("command_denied")), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
                 if h.cancel.is_set() {
                     return Err(JobError::cancelled());

@@ -171,6 +171,9 @@ pub struct ChatSandbox<W> {
     pub workspace: W,
     pub inputs: PathBuf,
     pub outputs: PathBuf,
+    /// The chat whose commands run here: a command waiting for the person's yes names it, so the
+    /// app shows the card on that chat.
+    pub chat: String,
 }
 
 impl<W: CommandWorkspace> ChatSandbox<W> {
@@ -189,14 +192,14 @@ impl<W: CommandWorkspace> ChatSandbox<W> {
         mkdir_parents(&root, 0o700)?;
         let workspace = open_workspace(&root_text)?;
         let base = workspace.root()?;
-        let sandbox = ChatSandbox { inputs: base.join("build").join("in"), outputs: base.join("build").join("out"), workspace };
+        let sandbox = ChatSandbox { inputs: base.join("build").join("in"), outputs: base.join("build").join("out"), workspace, chat: String::new() };
         sandbox.reset()?;
         Ok(sandbox)
     }
 
     /// The sandbox of a workspace that already exists (the bridge keeps the Python object).
     pub fn from_parts(workspace: W, inputs: PathBuf, outputs: PathBuf) -> Self {
-        ChatSandbox { workspace, inputs, outputs }
+        ChatSandbox { workspace, inputs, outputs, chat: String::new() }
     }
 
     /// Fresh in/ and out/ before every run. A previous command may have replaced them with a
@@ -303,7 +306,7 @@ impl<W: CommandWorkspace> ChatSandbox<W> {
         // Impostazioni › Sicurezza › Approvazione dei comandi: a no runs nothing.
         if let Some(gate) = earendel_job::command_approval::installed() {
             let wait = crate::arc_settings::ArcSettings::current().approval_minutes as f64 * 60.0;
-            if !earendel_job::command_approval::approved_blocking(gate, &argv, "chat", "", wait, &|| false) {
+            if !earendel_job::command_approval::approved_blocking(gate, &argv, "chat", &self.chat, wait, &|| false) {
                 let detail = earendel_job::command_approval::DENIED_DETAIL;
                 return Ok((json!({"ok": false, "reason": earendel_job::command_approval::DENIED, "detail": detail, "exit_code": null, "stdout": "", "stderr": ""}), Vec::new()));
             }

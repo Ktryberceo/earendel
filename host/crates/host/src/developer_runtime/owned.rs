@@ -227,6 +227,12 @@ impl<'e> Rt<'e> {
         if self.has_attr(&job, "deadline")? {
             let current = self.attr(&job, "deadline")?;
             self.set_attr(&job, "deadline", py::py_min(&current, &self.item(turn, "deadline")?)?)?;
+            // A command of the job waiting for the person's yes shows its card on this chat.
+            let chat = self.get(turn, "chat_id")?;
+            if chat.is_string() {
+                // Only the native developer job knows it; any other job runs without it.
+                let _ = self.set_attr(&job, "chat_id", chat);
+            }
         }
         if self.has_attr(&job, "live_sink")? {
             let class = self.module_value("LiveView");

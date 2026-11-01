@@ -91,7 +91,7 @@ impl Approvals {
             .iter()
             .filter(|p| p.answer.is_none())
             .map(|p| {
-                json!({"id": p.id, "command": p.command, "reason": p.reason, "origin": p.origin, "chat": p.chat,
+                json!({"id": p.id, "command": p.command, "reason": p.reason, "origin": p.origin, "chat": p.chat, "chat_id": p.chat,
                        "seconds_left": wait.saturating_sub(p.at.elapsed().as_secs()), "can_always": can_always(&p.command)})
             })
             .collect();
@@ -263,6 +263,16 @@ mod tests {
         let Ask::Pending(id) = gate.ask(&shell("echo x > main.rs"), "lavoro", "") else { panic!("asks") };
         assert_eq!(gate.answer("POST", &format!("{ROUTE}/{id}"), br#"{"allow": true, "always": true}"#).1["always"], false);
         assert_eq!(gate.answer("POST", &format!("{ROUTE}/x"), b"{}").0, 400);
+    }
+
+    /// final25, register 183: the card never appeared; the app shows it on the chat that asked
+    /// (ai/final26-settings), which the list now names.
+    #[test]
+    fn a_waiting_command_names_the_chat_that_asked() {
+        let (gate, _) = store(r#"{"approval_mode": "risky"}"#);
+        let Ask::Pending(_) = gate.ask(&argv(&["rm", "-r", "build"]), "lavoro", "chat-bb") else { panic!("asks") };
+        let row = gate.listing()["pending"][0].clone();
+        assert_eq!(row["chat_id"], json!("chat-bb"), "{row}");
     }
 
     #[test]

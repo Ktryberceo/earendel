@@ -702,7 +702,8 @@ where
         let chat_id = turn.item("chat_id")?;
         let chat_id = chat_id.as_str().ok_or_else(|| Raise::new("AttributeError", "object has no attribute 'encode'"))?;
         let root = join(owner, &text::sha256_hex(chat_id.as_bytes())[..24]);
-        let sandbox = ChatSandbox::open(&root, |r| open_workspace(r))?;
+        let mut sandbox = ChatSandbox::open(&root, |r| open_workspace(r))?;
+        sandbox.chat = chat_id.to_string();
         checkpoint()?;
         let mut total = 0u64;
         let mut attached: Vec<(String, Vec<u8>)> = Vec::new();
