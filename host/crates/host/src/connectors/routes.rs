@@ -7,7 +7,10 @@
 //! - `POST /earendel/connectors/{id}/token` `{"token": "..."}` → a token kept in the Keychain
 //! - `POST /earendel/connectors/{id}/authorize` → `{"url"}` for the person's browser
 //! - `POST /earendel/connectors/{id}/disconnect` → forget the credential
-//! - `POST /earendel/connectors/{id}/install` → the local program from its pinned release
+//! - `POST /earendel/connectors/{id}/install` → the local program from its pinned release; for an
+//!   app on this Mac `{"confirm": token}`, the token of the plan the page showed
+//! - `POST /earendel/connectors/{id}/uninstall` → an app's add-on out of the app, its server deleted
+//! - `GET /earendel/connectors/apps` → which known apps (Blender, Unity, Unreal Engine) are installed
 //! - `POST /earendel/connectors/{id}/writes` `{"on": bool}` → writes allowed or not
 //! - `POST /earendel/connectors/{id}/tools/{tool}` `{"on": bool}` → one tool offered or not
 //! - `POST /earendel/connectors/pending/{pending}` `{"allow": bool}` → answer a write
@@ -67,6 +70,9 @@ pub fn app(service: &Service, method: &str, route: &str, body: &[u8]) -> Reply {
     if method == "GET" && rest.is_empty() {
         return Reply::json(200, service.listing());
     }
+    if method == "GET" && rest == "/apps" {
+        return Reply::json(200, service.apps());
+    }
     if method != "POST" {
         return Reply::json(404, json!({}));
     }
@@ -105,7 +111,14 @@ pub fn app(service: &Service, method: &str, route: &str, body: &[u8]) -> Reply {
             Err(r) => row(Err(r)),
         },
         [id, "disconnect"] => row(service.disconnect(id)),
-        [id, "install"] => row(service.install(id)),
+        [id, "install"] => {
+            let confirm = serde_json::from_slice::<Value>(body).ok().and_then(|v| v.get("confirm").and_then(Value::as_str).map(str::to_string));
+            match service.install(id, confirm.as_deref()) {
+                Err(r) if r.reason == "confirmation_required" => refusal(409, r),
+                other => row(other),
+            }
+        }
+        [id, "uninstall"] => row(service.uninstall(id)),
         _ => Reply::json(404, json!({})),
     }
 }

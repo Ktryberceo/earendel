@@ -41,15 +41,24 @@ enum ConnectorsCheck {
        "token_help": null, "enabled": true, "state": "unavailable", "reason": "Sentry non accetta più l'accesso: collegalo di nuovo.",
        "writes_confirmed": false, "tools_read": 0, "tools_write": 0},
       {"id": "notion", "title": "Notion", "description": "Pagine e database del tuo spazio Notion.", "auth": "oauth",
-       "token_help": null, "enabled": false, "state": "off", "reason": null, "writes_confirmed": false, "tools_read": 0, "tools_write": 0}
-    ], "pending": [{"id": "p1", "connector": "linear", "connector_title": "Linear", "tool": "create_issue", "arguments": "{\\"title\\":\\"Bug\\"}", "at": 1.0}]}
+       "token_help": null, "enabled": false, "state": "off", "reason": null, "writes_confirmed": false, "tools_read": 0, "tools_write": 0},
+      {"id": "blender", "title": "Blender", "description": "La scena aperta in Blender.", "auth": "none", "token_help": null, "enabled": false,
+       "state": "off", "reason": null, "writes_confirmed": false, "tools_read": 0, "tools_write": 0, "installable": true, "install_version": "1.0.3",
+       "kind": "desktop", "app": {"path": "/Applications/Blender.app", "version": "5.2.1"},
+       "install_plan": {"steps": ["Scarica il server.", "Scrive in ~/Library/Application Support/Earendel/connectors/blender."],
+                        "then": ["In Blender: Preferenze › Add-on › MCP › Start."], "token": "0123456789abcdef"}}
+    ], "apps": [{"id": "blender", "title": "Blender", "installed": true, "version": "5.2.1", "ready": true, "later": null},
+                {"id": "unity", "title": "Unity", "installed": true, "version": "6000.2.1f1", "ready": false, "later": "Il connettore per Unity arriverà."},
+                {"id": "unreal", "title": "Unreal Engine", "installed": false, "version": null, "ready": false, "later": "Arriverà."}],
+    "pending": [{"id": "p1", "connector": "linear", "connector_title": "Linear", "tool": "create_issue", "arguments": "{\\"title\\":\\"Bug\\"}", "at": 1.0}]}
     """
 
     static func main() {
         _ = NSApplication.shared
         let value = try! JSONSerialization.jsonObject(with: Data(sample.utf8)) as! [String: Any]
         let listing = ConnectorsListing(value)!
-        expect(listing.connectors.count == 5 && listing.pending.count == 1, "payload parsed")
+        expect(listing.connectors.count == 6 && listing.pending.count == 1 && listing.apps.count == 3, "payload parsed")
+        expect(listing.services.count == 5 && listing.desktop.map(\.id) == ["blender"] && listing.waiting.map(\.id) == ["unity"], "apps apart")
         expect(ConnectorsListing(["connectors": []])?.pending == [], "no pending without the key")
         expect(listing.connectors[1].toolsText == "12 strumenti di lettura, 9 di modifica", listing.connectors[1].toolsText ?? "nil")
         expect(listing.connectors[0].toolsText == nil, "no tool line before connecting")
@@ -76,9 +85,12 @@ enum ConnectorsCheck {
 
         let ambiguous = descendants(page).filter { $0.hasAmbiguousLayout && !NSStringFromClass(type(of: $0)).hasPrefix("_") }
         expect(ambiguous.isEmpty, "ambiguous layout: \(ambiguous.map { type(of: $0) })")
-        expect(page.rows.count == 5 && page.pendingViews.count == 1, "one row per service, one per waiting write")
+        expect(page.rows.count == 6 && page.pendingViews.count == 1, "one row per service and app, one per waiting write")
         let texts = descendants(page).compactMap { ($0 as? NSTextField)?.stringValue }
-        expect(texts.contains("IN ATTESA DELLA TUA CONFERMA") && texts.contains("SERVIZI"), "sections: \(texts)")
+        expect(texts.contains("IN ATTESA DELLA TUA CONFERMA") && texts.contains("SERVIZI") && texts.contains("APP SUL MAC"), "sections: \(texts)")
+        expect(texts.contains("Unity 6000.2.1f1 è installato. Il connettore per Unity arriverà."), "an app without a connector yet is named: \(texts)")
+        expect(!texts.contains { $0.hasPrefix("Unreal Engine") }, "an app not installed is not named")
+        expect(page.rows.last?.row.id == "blender", "App sul Mac comes after the services")
         expect(texts.contains("Arc vuole usare «create_issue» su Linear. Modifica dati sul servizio.\nDati: {\"title\":\"Bug\"}"), "the write and its data are named: \(texts)")
         let row = { (id: String) in page.rows.first { $0.row.id == id }! }
 
@@ -135,6 +147,32 @@ enum ConnectorsCheck {
         on.state = "needs_auth"
         page.update(on)
         expect(shown(notion.connect) && notion.toggle.isEnabled && notion.state.stringValue == "Da collegare", "the host's answer is shown")
+
+        let blender = row("blender")
+        expect(shown(blender.install) && blender.install.title == "Installa il connettore (v1.0.3)", "an app's connector installs from its row, off or on")
+        expect(!shown(blender.writes) && !shown(blender.disconnect) && !shown(blender.uninstall) && !shown(blender.tokenField) && !shown(blender.connect),
+               "no token, no browser, no writes without asking for an app")
+        blender.install.performClick(nil)
+        expect(actions.last.map { $0.0 == "blender" && $0.1 == .install } == true && !blender.install.isEnabled, "Installa asks once")
+        var installed = blender.row
+        installed.installable = false
+        installed.enabled = true
+        installed.state = "connected"
+        page.update(installed)
+        expect(shown(blender.uninstall) && !shown(blender.install) && shown(blender.after) && blender.after.stringValue == "In Blender: Preferenze › Add-on › MCP › Start.",
+               "installed: what to do in Blender, and Disinstalla")
+        expect(!shown(blender.writes), "every change in an app is still asked for")
+
+        // The install's body: the plan's token after the person's yes, nothing after a no.
+        let presenter = ConnectorsPresenter()
+        var asked: [String] = []
+        presenter.confirm = { title, text, _ in asked.append(title + "|" + text); return false }
+        expect(presenter.installBody(listing.desktop[0]) == nil, "no yes, no install")
+        expect(asked.count == 1 && asked[0].contains("Installare il connettore di Blender?") && asked[0].contains("• Scrive in ~/Library/Application Support/Earendel/connectors/blender.")
+               && asked[0].contains("Dopo:\n• In Blender"), "the plan is shown whole: \(asked)")
+        presenter.confirm = { _, _, _ in true }
+        expect(presenter.installBody(listing.desktop[0])?["confirm"] as? String == "0123456789abcdef", "the yes carries the plan's token")
+        expect(presenter.installBody(listing.connectors[0]).map { $0.isEmpty } == true, "a service's server needs no plan")
 
         page.pendingViews[0].allow.performClick(nil)
         expect(answers.count == 1 && answers[0] == ("p1", true) && !page.pendingViews[0].refuse.isEnabled, "Consenti answers once")
