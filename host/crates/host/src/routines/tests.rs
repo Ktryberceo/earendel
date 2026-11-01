@@ -479,11 +479,15 @@ mod service_flow {
         assert_eq!(svc.parse(&json!({"schedule_text": "ogni giorno"}), 0).unwrap_err().1, "schedule_time_missing");
     }
 
+    /// The text names its project as context (a request about the code still reaches that project
+    /// through the usual routing), never as project mode: a routine's question rewrote a project's
+    /// main.py (live test final17).
     #[test]
-    fn the_text_sent_names_the_project_so_it_takes_the_project_path() {
+    fn the_text_sent_names_the_project_as_context_not_as_project_mode() {
         let mut r = routine("a", Schedule::EveryHours { hours: 2 }, 0);
         r.project = PROJECT.into();
         let text = run_text(&r);
-        assert!(crate::chat_agent::names_existing_project(&text, &|id| id == PROJECT), "{text}");
+        assert_eq!(earendel_core::developer_intent::named_project_ids(&text), vec![PROJECT.to_string()], "{text}");
+        assert!(!crate::chat_agent::names_existing_project(&text, &|id| id == PROJECT), "{text}");
     }
 }

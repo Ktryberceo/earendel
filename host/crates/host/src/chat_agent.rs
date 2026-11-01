@@ -866,6 +866,10 @@ pub fn save_routes(routes: &Routes, routes_file: Option<&Path>) -> Result<(), Ra
 /// The message names exactly one Arc project id and that project exists (`exists`): the person
 /// chose the project, as with the Progetto switch (rc1 trial, row 38).
 pub fn names_existing_project(current: &str, exists: &dyn Fn(&str) -> bool) -> bool {
+    // A routine names its project as context, never as a request for project mode.
+    if crate::routines::service::is_routine_text(current.trim_end()) {
+        return false;
+    }
     let named = di::named_project_ids(current);
     match named.as_slice() {
         [first, rest @ ..] => rest.iter().all(|n| n == first) && exists(first),

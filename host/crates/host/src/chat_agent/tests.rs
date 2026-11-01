@@ -419,3 +419,17 @@ fn a_ban_on_code_and_a_latest_release_question_never_reach_run_command() {
     let body = payload(&json!([{"role": "user", "content": [{"type": "text", "text": "Niente codice, rispondi a parole"}]}]), &json!("qwen3.5:9b"), false, &json!(false)).unwrap();
     assert_eq!(body["tools"].as_array().unwrap().len(), 2);
 }
+
+/// Live test final17: a routine's question ("quanti giorni mancano a Natale?") on a project went to
+/// the developer job and rewrote the project's main.py, because naming the project forced project
+/// mode. A routine's text names its project as context only.
+#[test]
+fn a_routine_naming_its_project_does_not_force_project_mode() {
+    use crate::routines::service::is_routine_text;
+    let routine = "In una riga: quanti giorni mancano a Natale?\n\n(Routine «Natale» sul progetto progetto-10387a89a3cc)";
+    assert!(is_routine_text(routine));
+    assert!(!names_existing_project(routine, &|_| true));
+    // A person naming the project in a message still asks for that project.
+    assert!(names_existing_project("Aggiungi i test a progetto-10387a89a3cc", &|_| true));
+    assert!(!is_routine_text("Leggi (Routine «x» sul progetto progetto-10387a89a3cc) e poi altro"));
+}
