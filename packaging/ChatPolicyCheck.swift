@@ -50,6 +50,13 @@ enum ChatPolicyCheck {
             path: "/api/v1/files/abc/content", query: "attachment=true"
         ) == .download)
 
+        assert(chatMicrophoneDecision(scheme: "http", host: "127.0.0.1", port: 47321, microphone: true, camera: false))
+        assert(!chatMicrophoneDecision(scheme: "https", host: "evil.test", port: 443, microphone: true, camera: false))
+        assert(!chatMicrophoneDecision(scheme: "http", host: "127.0.0.1", port: 8080, microphone: true, camera: false))
+        assert(!chatMicrophoneDecision(scheme: "http", host: "127.0.0.1", port: 47321, microphone: false, camera: true))
+        assert(!chatMicrophoneDecision(scheme: "http", host: "127.0.0.1", port: 47321, microphone: true, camera: true))
+        assert(!chatMicrophoneDecision(scheme: "file", host: nil, port: nil, microphone: true, camera: false))
+
         print("ok")
     }
 }

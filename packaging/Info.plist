@@ -29,6 +29,8 @@
   <string>VERSION_PLACEHOLDER</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Earendel usa il microfono solo quando lo attivi nella chat, per la dettatura e la conversazione a voce. L'audio resta su questo Mac.</string>
   <key>NSHighResolutionCapable</key>
   <true/>
 </dict>

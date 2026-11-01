@@ -48,3 +48,10 @@ func chatNavigationDecision(
     }
     return .deny
 }
+
+/// The chat's microphone (dictation and voice conversation): granted to the local chat page and
+/// its frames, never to another origin; the camera is not asked for here.
+func chatMicrophoneDecision(scheme: String?, host: String?, port: Int?, microphone: Bool, camera: Bool) -> Bool {
+    let normalized = scheme?.lowercased() ?? ""
+    return microphone && !camera && (normalized == "http" || normalized == "https") && isLocalChat(host: host, port: port)
+}
