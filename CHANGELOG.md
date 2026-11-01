@@ -5,7 +5,8 @@
 ### Impostazioni › Aspetto
 - A new section with a live preview (sidebar, Arc's message, code block, filled button): theme
   (Sistema, Chiaro, Scuro), accent (Earendel, Indaco, Salvia, Prugna, Grafite, all AA in both themes),
-  interface font (SF Pro, SF Pro Rounded, New York, Avenir Next, Charter), text size (15–21 px),
+  interface font (SF Pro, SF Pro Rounded, New York, Avenir Next, Charter), interface scale (90–175 %,
+  ⌘+ ⌘− ⌘0 in View) and chat text size (85–150 %),
   chat line spacing, code font and size, density, message width, reasoning open by default, reduced
   motion (also following the Mac's setting). Every choice applies at once to the native views and to
   the open chat, through a style element the app injects (no change to Open WebUI's bundle, no

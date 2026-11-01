@@ -54,9 +54,9 @@ enum AppearanceCheck {
 
         // Saved: the defaults are the look Earendel had; every choice round-trips; junk falls back.
         let first = AppearanceSettings(defaults)
-        expect(first == AppearanceSettings() && first.theme == .dark && first.textSize.px == 17 && first.chatWidth == .medium, "first look")
+        expect(first == AppearanceSettings() && first.theme == .dark && first.interfaceScale == 100 && first.chatText == 100 && first.chatWidth == .medium, "first look")
         var chosen = AppearanceSettings()
-        chosen.theme = .light; chosen.accent = .sage; chosen.font = .serif; chosen.textSize = .large; chosen.codeFont = .menlo
+        chosen.theme = .light; chosen.accent = .sage; chosen.font = .serif; chosen.interfaceScale = 125; chosen.chatText = 150; chosen.codeFont = .menlo
         chosen.codeSize = 16; chosen.lineSpacing = .airy; chosen.density = .compact; chosen.chatWidth = .narrow
         chosen.reasoningOpen = true; chosen.reduceMotion = true
         chosen.save(defaults)
@@ -94,7 +94,7 @@ enum AppearanceCheck {
         expect(resolved(EarendelPalette.accent, .aqua) == AccentChoice.sage.light && resolved(EarendelPalette.accent, .darkAqua) == AccentChoice.sage.dark,
                "native accent follows the choice")
         expect(resolved(EarendelPalette.fill, .aqua) == AccentChoice.sage.light, "native fill follows the choice")
-        expect(EarendelLook.font(14, .regular).pointSize == (14 * TextSize.large.scale).rounded() && EarendelLook.rowPadding == 4 && EarendelLook.reducesMotion,
+        expect(EarendelLook.font(14, .regular).pointSize == 18 && EarendelLook.rowPadding == 4 && EarendelLook.reducesMotion,
                "native type, density, motion")
         AppearanceSettings().activate()
         expect(resolved(EarendelPalette.accent, .aqua) == 0x1f5f7a && EarendelLook.font(14, .regular) == NSFont.systemFont(ofSize: 14) && EarendelLook.rowPadding == 8,
@@ -104,7 +104,10 @@ enum AppearanceCheck {
         let plain = AppearanceSettings().chatCSS(systemReduceMotion: false)
         expect(!plain.contains("animation-duration") && !plain.contains(".message-listitem"), "no motion or density rules by default")
         expect(AppearanceSettings().chatCSS(systemReduceMotion: true).contains("animation-duration"), "the Mac's Reduce motion reaches the chat")
-        expect(plain.contains("html{font-size:17px!important}") && plain.contains("--earendel-chat-width:58rem"), "default size and width")
+        expect(!plain.contains("#messages-container") && plain.contains("--earendel-chat-width:58rem"), "chat text and width untouched by default")
+        expect(AppearanceSettings.steppedScale(100, up: true) == 110 && AppearanceSettings.steppedScale(100, up: false) == 90
+               && AppearanceSettings.steppedScale(175, up: true) == nil && AppearanceSettings.steppedScale(90, up: false) == nil
+               && AppearanceSettings.steppedScale(130, up: false) == 125, "⌘+ / ⌘− steps")
 
         checkInWebView(chosen)
         checkSettingsPage()
@@ -117,9 +120,10 @@ enum AppearanceCheck {
         expect(chatCSS.contains("--earendel-accent"), "chat.css given (EARENDEL_CHAT_CSS)")
         let html = """
         <html><head><style>\(chatCSS)</style></head><body>
+        <p id="outside">Fuori</p><div id="messages-container">
         <div id="col" class="max-w-[58rem] mx-auto"><div class="markdown-prose"><p id="p">Testo</p>
         <a id="a" href="#">link</a><pre id="pre"><code id="code">x = 1</code></pre></div>
-        <button id="btn" class="bg-blue-500">Invia</button><div id="anim" style="transition: opacity 2s">.</div></div>
+        <button id="btn" class="bg-blue-500">Invia</button><div id="anim" style="transition: opacity 2s">.</div></div></div>
         </body></html>
         """
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -147,12 +151,13 @@ enum AppearanceCheck {
         expect(style("p", "font-size") == "17px", "chat.css's size before: \(style("p", "font-size"))")
         let first = run(chosen.pageScript(systemReduceMotion: false, syncReasoning: false) + ";'ok'")
         expect(first == "ok", "the script runs: \(first)")
-        expect(style("p", "font-size") == "\(chosen.textSize.px)px", "text size: \(style("p", "font-size"))")
+        expect(style("p", "font-size") == "25.5px", "chat text 150 %: \(style("p", "font-size"))")
+        expect(style("outside", "font-size") == "17px", "the chat text leaves the rest of the page: \(style("outside", "font-size"))")
         expect(style("p", "font-family").contains("ui-serif"), "interface font: \(style("p", "font-family"))")
-        expect(style("p", "line-height") == "\(Int(Double(chosen.textSize.px) * chosen.lineSpacing.value))px", "line height: \(style("p", "line-height"))")
+        expect(style("p", "line-height") == "51px", "line height: \(style("p", "line-height"))")
         expect(style("code", "font-family").hasPrefix("Menlo"), "code font: \(style("code", "font-family"))")
         expect(style("code", "font-size") == "\(chosen.codeSize)px", "code size: \(style("code", "font-size"))")
-        expect(style("col", "max-width") == "\(44 * chosen.textSize.px)px", "message width: \(style("col", "max-width"))")
+        expect(style("col", "max-width") == "\(44 * 17)px", "message width: \(style("col", "max-width"))")
         expect(style("a", "color") == "rgb(46, 102, 80)", "accent in light: \(style("a", "color"))")
         expect(style("btn", "background-color") == "rgb(46, 102, 80)", "fill in light: \(style("btn", "background-color"))")
         expect(style("anim", "transition-duration") == "0s", "reduced motion: \(style("anim", "transition-duration"))")
@@ -196,22 +201,31 @@ enum AppearanceCheck {
         expect(settings.current == .appearance && SettingsSection.allCases[1] == .appearance, "Aspetto after Generale")
         expect(NSImage(systemSymbolName: SettingsSection.appearance.symbol, accessibilityDescription: nil) != nil, "Aspetto's symbol")
         let ids = settingsIndex.filter { $0.section == .appearance }.map(\.id)
-        expect(ids.count == 12, "indexed rows: \(ids)")
+        expect(ids.count == 13, "indexed rows: \(ids)")
         for id in ids where id != "appearancePreview" { expect(settings.row(id)?.control != nil, "row \(id) with its control") }
         expect(settings.row("appearancePreview")?.subviews.contains(settings.appearancePreview) == true, "the preview on top")
         for (query, id) in [("interlinea", "lineSpacing"), ("tema scuro", "theme"), ("monospaziato", "codeFont"), ("animazioni", "reduceMotion"),
-                            ("ragionamento", "reasoningOpen"), ("larghezza", "chatWidth"), ("densità", "density"), ("colore", "accent")] {
+                            ("ragionamento", "reasoningOpen"), ("zoom", "interfaceScale"), ("testo messaggi", "chatText"), ("larghezza", "chatWidth"), ("densità", "density"), ("colore", "accent")] {
             expect(searchSettings(query).first?.id == id, "search \(query): \(searchSettings(query).map(\.id))")
         }
-        expect(settings.theme.indexOfSelectedItem == 2 && settings.textSize.selectedSegment == 1, "the page shows the first look")
+        expect(settings.theme.indexOfSelectedItem == 2 && settings.interfaceScale.indexOfSelectedItem == 1 && settings.chatText.indexOfSelectedItem == 1, "the page shows the first look")
 
         settings.accent.selectItem(at: AccentChoice.allCases.firstIndex(of: .plum)!)
         settings.accent.sendAction(settings.accent.action, to: settings.accent.target)
         expect(AppearanceSettings(defaults).accent == .plum && applied.last?.0.accent == .plum && applied.last?.1 == false, "accent saved and applied")
         expect(settings.appearancePreview.settings.accent == .plum, "preview follows")
-        settings.textSize.selectedSegment = 3
-        settings.textSize.sendAction(settings.textSize.action, to: settings.textSize.target)
-        expect(AppearanceSettings(defaults).textSize == .xlarge && applied.count == 2, "text size")
+        settings.interfaceScale.selectItem(at: 3)
+        settings.interfaceScale.sendAction(settings.interfaceScale.action, to: settings.interfaceScale.target)
+        expect(AppearanceSettings(defaults).interfaceScale == 125 && applied.count == 2, "interface scale")
+        settings.chatText.selectItem(at: 4)
+        settings.chatText.sendAction(settings.chatText.action, to: settings.chatText.target)
+        expect(AppearanceSettings(defaults).chatText == 150 && applied.count == 3, "chat text")
+        // ⌘+ from the View menu elsewhere: the page shows the new scale.
+        var stepped = AppearanceSettings(defaults)
+        stepped.interfaceScale = 150
+        stepped.save(defaults)
+        NotificationCenter.default.post(name: EarendelLook.changed, object: nil)
+        expect(settings.interfaceScale.titleOfSelectedItem == "150 %", "page follows ⌘+: \(settings.interfaceScale.titleOfSelectedItem ?? "")")
         settings.reasoningOpen.state = .on
         settings.reasoningOpen.sendAction(settings.reasoningOpen.action, to: settings.reasoningOpen.target)
         expect(AppearanceSettings(defaults).reasoningOpen && applied.last?.1 == true, "reasoning asks for the Open WebUI sync")

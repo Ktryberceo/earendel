@@ -63,7 +63,8 @@ choice is saved at once in UserDefaults and applied at once, to the app and to t
 | Tema | Scuro, Chiaro, Sistema | `EarendelAppearance` (also View › Aspetto) |
 | Colore d'accento | Earendel, Indaco, Salvia, Prugna, Grafite | `EarendelAccent` |
 | Carattere dell'interfaccia | SF Pro, SF Pro Rounded, New York, Avenir Next, Charter (all with macOS) | `EarendelInterfaceFont` |
-| Dimensione del testo | Normale 17 px, Piccola 15, Grande 19, Molto grande 21 | `EarendelTextSize` |
+| Scala dell'interfaccia | 100 %; 90, 110, 125, 150, 175 (⌘+, ⌘−, ⌘0 in View) | `EarendelInterfaceScale` |
+| Testo della chat | 100 %; 85, 115, 130, 150 (messages only, on top of the scale) | `EarendelChatTextSize` |
 | Interlinea della chat | Normale 1.75, Stretta 1.5, Ariosa 2.0 | `EarendelLineSpacing` |
 | Carattere del codice | SF Mono, Menlo, Monaco, Courier New | `EarendelCodeFont` |
 | Dimensione del codice | 14 pt; 12, 13, 15, 16, 18 | `EarendelCodeSize` |
@@ -84,7 +85,7 @@ and its fill text is AA too: the check measures all of them. A new accent goes i
 
 **Native.** `EarendelLook` (Palette.swift) holds what the native views read while drawing:
 `EarendelPalette.accent` and `.fill` resolve to the chosen accent at draw time; the sessions sidebar
-takes `EarendelLook.font` (the interface font, scaled by the text size) and `rowPadding` (8 comoda,
+takes `EarendelLook.font` (the interface font, scaled by the interface scale) and `rowPadding` (8 comoda,
 4 compatta); pulsing dots and the sidebar's slide stop when `EarendelLook.reducesMotion`. A change
 calls `applyEverywhere`: it sets `EarendelLook`, `NSApp.appearance` (the work window sets its own),
 redraws every view, then posts `EarendelLook.changed`; the sidebar rebuilds its rows.
@@ -95,9 +96,11 @@ load and reload has it) and again after every change (evaluated in the open page
 sets chat.css's own variables with `!important` (`--earendel-accent`, `--earendel-fill`,
 `--earendel-on-fill`; `html.dark:root` is more specific, so each theme keeps its value) and adds
 `--earendel-font`, `--earendel-mono`, `--earendel-code-size`, `--earendel-line`,
-`--earendel-chat-width`, used by a few rules on Open WebUI's classes: `html` font size,
-`.markdown-prose` line height, `pre`/`code`/`.cm-editor` font, `.max-w-[58rem]` (the message
-column). Compatta and reduced motion add their rules only when chosen. Reduced motion ends
+`--earendel-chat-width`, used by a few rules on Open WebUI's classes: `.markdown-prose` line height, `pre`/`code`/`.cm-editor` font, `.max-w-[58rem]` (the message
+column). Compatta, reduced motion and a chat text other than 100 % (`#messages-container`'s prose and the
+person's own text, in rem) add their rules only when chosen. The interface scale is not CSS: it is
+the web view's `pageZoom`, set when the view is made and on every change, so the whole page scales
+as one, as ⌘+ does in a browser. Reduced motion ends
 animations at once (`.01ms`, their end events still fire) and turns transitions off (`0s`): a tiny
 transition duration would make every later style change animate, this sheet's own included. The
 theme: the page follows the window (`prefers-color-scheme`), and the script keeps Open WebUI's
