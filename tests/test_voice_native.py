@@ -48,10 +48,12 @@ class VoiceNativeTests(unittest.TestCase):
             self.assertIn(f'  {path}\n', build)
         script = (ROOT / 'scripts/bundle-voice.sh').read_text()
         # Every download is pinned by SHA-256 and the source by its tagged commit.
-        fetches = [line for line in script.splitlines() if line.startswith('fetch ')]
-        self.assertGreaterEqual(len(fetches), 3)
+        joined = script.replace('\\\n', ' ')
+        fetches = [line for line in joined.splitlines() if line.startswith('fetch ')]
+        self.assertGreaterEqual(len(fetches), 6)
+        for line in fetches:
+            self.assertRegex(line, r'"[0-9a-f]{64}"\s*$', line)
         self.assertIn('d1be6fde11ac6e0407606b4e42fe72d34add8037', script)
-        self.assertEqual(script.count('fetch "$'), len(fetches))
         # The speech servers keep off the GPU, and every Mach-O is signed with the hardened runtime.
         self.assertIn('-DGGML_METAL=OFF', script)
         self.assertIn('"-ng"', script)

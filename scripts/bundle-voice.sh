@@ -38,9 +38,9 @@ fetch() {
 whisper_tag="v1.9.5"
 whisper_commit="d1be6fde11ac6e0407606b4e42fe72d34add8037"
 whisper_model="ggml-large-v3-turbo-q5_0.bin"
-whisper_model_sha="394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
 whisper_model_rev="5359861c739e955e79d9a303bcbc70fb988958b1"
-fetch "$whisper_model" "https://huggingface.co/ggerganov/whisper.cpp/resolve/${whisper_model_rev}/${whisper_model}" "$whisper_model_sha"
+fetch "$whisper_model" "https://huggingface.co/ggerganov/whisper.cpp/resolve/${whisper_model_rev}/${whisper_model}" \
+  "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
 src="${cache}/whisper.cpp-${whisper_tag}"
 if [ ! -x "${src}/build/bin/whisper-server" ]; then
   rm -rf "$src"
