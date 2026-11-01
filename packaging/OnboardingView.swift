@@ -78,7 +78,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     let header = SettingsText.label("", font: .systemFont(ofSize: 12, weight: .medium), color: OnboardingPalette.quiet)
     let skip = NSButton(title: "Salta", target: nil, action: nil)
     let back = NSButton(title: "Indietro", target: nil, action: nil)
-    let primary = NSButton(title: "Continua", target: nil, action: nil)
+    let primary = SettingsButton(title: "Continua", target: nil, action: nil)
 
     // The current step's controls
     let nameField = OnboardingView.field("Il tuo nome")

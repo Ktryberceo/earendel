@@ -93,6 +93,7 @@ enum OnboardingCheck {
         summaryEditReturnsToTheSummary()
         greetingWithoutAModel()
         theAppearanceIsAspettos()
+        continuaFollowsTheAccentDot()
         layoutsApplyTheirZonesAndStay()
         appsAskBeforeLooking()
         nothingReachesTheChatUnderneath()
@@ -471,6 +472,38 @@ enum OnboardingCheck {
         look.save("plum", .system)
         expect(defaults.string(forKey: AppearanceSettings.accentKey) == "plum" && defaults.string(forKey: WorkspacePrefs.appearanceKey) == "system",
                "Salva writes Aspetto's own keys")
+        applyEverywhere(AppearanceSettings(), syncReasoning: false)
+    }
+
+    /// final26 (E-029): a dot changed only the ring and the name; «Continua» kept the old accent until
+    /// the theme changed. The button drawn after a dot is in the new accent's fill.
+    static func continuaFollowsTheAccentDot() {
+        let defaults = fresh("continua-accent")
+        let store = OnboardingStore(defaults: defaults)
+        let view = OnboardingView(look: OnboardingLook.app(defaults), store: store,
+                                  memory: OnboardingMemory(store: store, send: FakeMemoryHost().send), voice: false)
+        view.frame = NSRect(x: 0, y: 0, width: 900, height: 700)
+        view.appearance = NSAppearance(named: .aqua)
+        view.nameField.stringValue = "Giuseppe"
+        view.continuePressed(nil)
+        func fill() -> NSColor? {
+            view.layoutSubtreeIfNeeded()
+            let button = view.primary
+            guard let bitmap = button.bitmapImageRepForCachingDisplay(in: button.bounds) else { return nil }
+            button.cacheDisplay(in: button.bounds, to: bitmap)
+            return bitmap.colorAt(x: 10, y: Int(bitmap.pixelsHigh / 2))?.usingColorSpace(.sRGB)
+        }
+        func near(_ a: NSColor?, _ b: NSColor) -> Bool {
+            guard let a, let b = b.usingColorSpace(.sRGB) else { return false }
+            return abs(a.redComponent - b.redComponent) < 0.04 && abs(a.greenComponent - b.greenComponent) < 0.04 && abs(a.blueComponent - b.blueComponent) < 0.04
+        }
+        for id in ["plum", "sage"] {
+            guard let dot = view.dots.first(where: { $0.accent.id == id }) else { expect(false, "no \(id) dot"); continue }
+            view.dotPressed(dot)
+            let expected = EarendelPalette.rgb(EarendelLook.resolved(dark: false).fill)
+            let seen = fill()
+            expect(EarendelLook.accent.rawValue == id && near(seen, expected), "after \(id), Continua is drawn in its fill: \(String(describing: seen)) vs \(expected)")
+        }
         applyEverywhere(AppearanceSettings(), syncReasoning: false)
     }
 
