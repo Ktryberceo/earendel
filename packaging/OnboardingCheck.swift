@@ -95,6 +95,7 @@ enum OnboardingCheck {
         theAppearanceIsAspettos()
         continuaFollowsTheAccentDot()
         typingKeepsEveryKey()
+        noNativeControlAtAnyStep()
         layoutsApplyTheirZonesAndStay()
         appsAskBeforeLooking()
         nothingReachesTheChatUnderneath()
@@ -542,6 +543,43 @@ enum OnboardingCheck {
         type("git", into: view.appsGrid.search)
         expect(view.appsGrid.search.stringValue == "git", "the search keeps every key: «\(view.appsGrid.search.stringValue)»")
         expect(view.appsGrid.shownIDs.all == ["github"], "and narrows the grid: \(view.appsGrid.shownIDs.all)")
+    }
+
+    /// Giuseppe: no macOS control beside the app's own. Every step, the summary and the end are
+    /// walked; a native button, switch, menu, segmented choice, field or bordered scroll fails, as in
+    /// SettingsCheck. «Salta» and «Indietro» stand as tall as «Continua».
+    static func noNativeControlAtAnyStep() {
+        let view = make(fresh("native"), host: FakeMemoryHost(), log: LookLog(), voice: true)
+        view.scanMac = { MacInventory(apps: ["Linear"], tools: ["git"]) }
+        view.loadConnectors = { _, done in done(listing.compactMap(ConnectorRow.init)) }
+        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        func audit(_ moment: String) {
+            view.layoutSubtreeIfNeeded()
+            for each in views(view) where !each.isHiddenOrHasHiddenAncestor {
+                let native = (each is NSSwitch) || (each is NSPopUpButton && !(each is SettingsPopUp))
+                    || (each is NSSegmentedControl && !(each is SettingsPills))
+                    || ((each as? NSButton).map { !($0 is SettingsButton) && !($0 is SettingsPopUp) && !($0 is SettingsLabeledSwitch) && ($0.isBordered || $0.bezelStyle == .rounded) } ?? false)
+                    || (each is NSTextField && (each as! NSTextField).isEditable && !(each is SettingsField))
+                    || ((each as? NSScrollView).map { $0.borderType != .noBorder } ?? false)
+                expect(!native, "\(moment): a native control: \(type(of: each)) \((each as? NSButton)?.title ?? (each as? NSTextField)?.placeholderString ?? "")")
+            }
+        }
+        audit("name")
+        view.nameField.stringValue = "Giuseppe"
+        var seen = Set<String>()
+        while !view.flow.atSummary {
+            let step = "\(view.flow.step)"
+            if seen.insert(step).inserted {
+                if view.flow.step == .apps { view.denyScanPressed(nil) }
+                audit(step)
+            }
+            view.continuePressed(nil)
+        }
+        audit("summary")
+        expect(view.skip.frame.height == view.primary.frame.height && view.back.frame.height == view.primary.frame.height,
+               "Salta and Indietro as tall as Continua: \(view.skip.frame.height), \(view.back.frame.height), \(view.primary.frame.height)")
+        view.continuePressed(nil)
+        audit("end")
     }
 
     static func greetingWithoutAModel() {

@@ -76,8 +76,9 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     let scroll = NSScrollView()
     private let column = NSStackView()
     let header = SettingsText.label("", font: .systemFont(ofSize: 12, weight: .medium), color: OnboardingPalette.quiet)
-    let skip = NSButton(title: "Salta", target: nil, action: nil)
-    let back = NSButton(title: "Indietro", target: nil, action: nil)
+    // The app's own controls only (SettingsControls.swift), no macOS button, choice or field.
+    let skip = SettingsButton(title: "Salta", target: nil, action: nil)
+    let back = SettingsButton(title: "Indietro", target: nil, action: nil)
     let primary = SettingsButton(title: "Continua", target: nil, action: nil)
 
     // The current step's controls
@@ -85,12 +86,12 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     let callField = OnboardingView.field("Come vuoi che ti chiami (facoltativo)")
     private(set) var dots: [OnboardingDot] = []
     let accentName = SettingsText.label("", font: .systemFont(ofSize: 12), color: OnboardingPalette.quiet)
-    let themeChoice = NSSegmentedControl(labels: OnboardingTheme.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
-    let languageChoice = NSSegmentedControl(labels: ["Italiano", "Inglese"], trackingMode: .selectOne, target: nil, action: nil)
+    let themeChoice = SettingsControl.pills(OnboardingTheme.allCases.map(\.title))
+    let languageChoice = SettingsControl.pills(["Italiano", "Inglese"])
     let aboutField = OnboardingView.field("Per esempio: sviluppo app per il Mac e voglio un aiuto con i test.", lines: 3)
     let folderLabel = SettingsText.label("", font: .systemFont(ofSize: 13), color: OnboardingPalette.text, wraps: true)
     let chooseFolder = SettingsControl.button("Scegli…")
-    let voiceChoice = NSSegmentedControl(labels: ["Sì", "No"], trackingMode: .selectOne, target: nil, action: nil)
+    let voiceChoice = SettingsControl.pills(["Sì", "No"])
     let layoutPicker = LayoutPresetPicker(selected: nil)
     let allowScan = SettingsControl.button("Sì, dai un’occhiata", role: .primary)
     let denyScan = SettingsControl.button("No, mostrami tutto")
@@ -336,11 +337,12 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     // MARK: - Drawing
 
     private static func field(_ placeholder: String, lines: Int = 1) -> NSTextField {
-        let field = NSTextField(string: "")
+        let field = SettingsField(string: "")
         field.placeholderString = placeholder
         field.font = .systemFont(ofSize: 14)
         field.translatesAutoresizingMaskIntoConstraints = false
         if lines > 1 {
+            field.constraints.filter { $0.firstAttribute == .height }.forEach { $0.isActive = false }
             field.usesSingleLineMode = false
             field.cell?.wraps = true
             field.cell?.isScrollable = false
@@ -370,10 +372,8 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         scroll.documentView = document
 
         skip.target = self; skip.action = #selector(skipPressed(_:))
-        skip.bezelStyle = .rounded
         skip.setAccessibilityHelp("Chiude la presentazione senza salvare niente")
         back.target = self; back.action = #selector(backPressed(_:))
-        back.bezelStyle = .rounded
         SettingsControl.style(primary, role: .primary)
         primary.target = self; primary.action = #selector(continuePressed(_:))
         primary.keyEquivalent = "\r"
@@ -543,8 +543,8 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
             value.setContentHuggingPriority(.defaultLow, for: .horizontal)
             var views: [NSView] = [label, value]
             if editable {
-                let edit = NSButton(title: "Modifica", target: self, action: #selector(editPressed(_:)))
-                edit.bezelStyle = .inline
+                let edit = SettingsButton(title: "Modifica", target: self, action: #selector(editPressed(_:)))
+                edit.role = .link
                 edit.setAccessibilityLabel("Modifica \(step.label)")
                 editButtons[step] = edit
                 views.append(edit)

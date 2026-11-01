@@ -52,9 +52,9 @@ enum ConnectorSuggestions {
 }
 
 /// The grid: «Suggeriti» first (only after a yes), then «Tutte», with a search field.
-final class OnboardingAppsView: NSView, NSSearchFieldDelegate {
+final class OnboardingAppsView: NSView, NSTextFieldDelegate {
     var onOpen: (String) -> Void = { _ in }
-    let search = NSSearchField()
+    let search = SettingsField(string: "")
     private let stack = NSStackView()
     /// The tiles under the search field: redrawn at every key, while the field itself stays, keeping
     /// its text and the keyboard (final26: rebuilding it too left only the last key typed).

@@ -491,7 +491,11 @@ final class SettingsNumberField: NSControl, NSTextFieldDelegate {
 /// A text field with its own rounded fill and padding; the accent's edge while typing.
 final class SettingsField: NSTextField {
     final class Cell: NSTextFieldCell {
-        func inset(_ rect: NSRect) -> NSRect { rect.insetBy(dx: 8, dy: 5) }
+        /// Focused before it has a size, the inset would be a negative rect, which AppKit traps on.
+        func inset(_ rect: NSRect) -> NSRect {
+            let inner = rect.insetBy(dx: 8, dy: 5)
+            return inner.width > 0 && inner.height > 0 ? inner : rect
+        }
         override func drawingRect(forBounds rect: NSRect) -> NSRect { super.drawingRect(forBounds: inset(rect)) }
         override func edit(withFrame rect: NSRect, in view: NSView, editor: NSText, delegate: Any?, event: NSEvent?) {
             super.edit(withFrame: inset(rect), in: view, editor: editor, delegate: delegate, event: event)
