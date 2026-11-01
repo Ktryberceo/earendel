@@ -24,6 +24,7 @@
   reload); the reasoning choice is Open WebUI's own "expand details", saved through its route.
 - View › Aspetto now applies the theme without reloading the chat.
 - Esporta, Importa and Ripristina carry the new keys; every row is in the settings search.
+
 ### Each changed file as a card in the chat
 - Under Arc's answer (and while it works) every file it changed has a card: the file's name, +N −M in
   green and red, a button to open and close it, removed lines on red, added on green, context around
