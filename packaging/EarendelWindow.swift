@@ -349,8 +349,10 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         alert.informativeText = command.card.text
         // Nega is the default (Invio): an answer given without reading never runs the command.
         alert.addButton(withTitle: "Nega").keyEquivalent = "\r"
-        alert.addButton(withTitle: "Consenti").keyEquivalent = ""
-        if command.canAlways { alert.addButton(withTitle: "Consenti sempre questo comando") }
+        if !command.tooLong {
+            alert.addButton(withTitle: "Consenti").keyEquivalent = ""
+            if command.canAlways { alert.addButton(withTitle: "Consenti sempre questo comando") }
+        }
         let answer: (NSApplication.ModalResponse) -> Void = { response in done(commandAnswer(response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue)) }
         if window.isVisible && window.attachedSheet == nil {
             alert.beginSheetModal(for: window, completionHandler: answer)

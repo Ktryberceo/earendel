@@ -38,11 +38,14 @@ pub struct Approvals {
     pending: Mutex<Vec<Pending>>,
 }
 
-/// The command as the person reads it and as «Consenti sempre» keeps it: the shell's script, or
-/// the argv joined by spaces, its spaces made single.
+/// The command exactly as it runs, as the card shows it and «Consenti sempre» keeps it: the
+/// shell's script as written, or the argv as a JSON list (argument boundaries kept). Nothing is
+/// collapsed, so an allowed command never stands for a different one.
 pub fn shown(argv: &[String]) -> String {
-    let text = if argv.len() >= 2 && argv[0].ends_with("zsh") && argv.iter().any(|a| a == "-c") { argv.last().cloned().unwrap_or_default() } else { argv.join(" ") };
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    if argv.len() >= 2 && argv[0].ends_with("zsh") && argv.iter().any(|a| a == "-c") {
+        return argv.last().cloned().unwrap_or_default();
+    }
+    serde_json::to_string(argv).unwrap_or_default()
 }
 
 /// Whether `command` (with `risk`) must wait for the person in `mode`.
@@ -51,9 +54,9 @@ pub fn must_ask(mode: &str, risk: &Risk, command: &str, allowed: &[String]) -> O
         return None;
     }
     match (mode, risk) {
-        (_, Risk::Blocked(_)) => None,
         ("always", Risk::Risky(why)) | ("risky", Risk::Risky(why)) => Some(why.clone()),
-        ("always", Risk::Safe) => Some("approvi ogni comando".into()),
+        // «Sempre» asks for everything, also what the sandbox would refuse.
+        ("always", _) => Some("approvi ogni comando".into()),
         _ => None,
     }
 }
@@ -129,9 +132,9 @@ impl Approvals {
     }
 }
 
-/// «Consenti sempre» is for a command that does not write through redirections, and not too long.
+/// «Consenti sempre» is for a short command on one line that does not write through redirections.
 fn can_always(command: &str) -> bool {
-    !command.contains('>') && command.chars().count() <= MAX_ALLOWED_CHARS
+    !command.contains('>') && !command.contains('\n') && !command.chars().any(char::is_control) && command.chars().count() <= MAX_ALLOWED_CHARS
 }
 
 /// Adds `command` to `allow_commands`, keeping the file's other keys (owner only).
@@ -230,7 +233,7 @@ mod tests {
         assert_eq!(risky.ask(&shell("git push"), "lavoro", ""), Ask::Run, "blocked by the sandbox: no card");
         let (always, _) = store(r#"{"approval_mode": "always"}"#);
         assert!(matches!(always.ask(&shell("ls -la"), "lavoro", ""), Ask::Pending(_)));
-        assert_eq!(always.ask(&shell("curl x"), "lavoro", ""), Ask::Run);
+        assert!(matches!(always.ask(&shell("curl x"), "lavoro", ""), Ask::Pending(_)), "Sempre asks for everything");
         let listing = always.listing();
         assert_eq!(listing["pending"][0]["command"], "ls -la");
         assert_eq!(listing["pending"][0]["reason"], "approvi ogni comando");
@@ -240,7 +243,7 @@ mod tests {
     fn allow_deny_and_allow_always() {
         let shell = |s: &str| argv(&["/bin/zsh", "--emulate", "sh", "--no-rcs", "-c", s]);
         let (gate, file) = store(r#"{"approval_mode": "risky", "personality": "concisa"}"#);
-        let Ask::Pending(id) = gate.ask(&shell("rm  -rf   build"), "lavoro", "") else { panic!("asks") };
+        let Ask::Pending(id) = gate.ask(&shell("rm -rf build"), "lavoro", "") else { panic!("asks") };
         assert_eq!(CommandApprovals::answer(&gate, &id), None, "waiting");
         assert_eq!(gate.answer("POST", &format!("{ROUTE}/{id}"), br#"{"allow": false}"#).0, 200);
         assert_eq!(CommandApprovals::answer(&gate, &id), Some(false), "Nega");
@@ -253,6 +256,9 @@ mod tests {
         assert_eq!(saved["personality"], "concisa", "other keys kept");
         assert_eq!(gate.ask(&shell("rm -rf build"), "lavoro", ""), Ask::Run, "always allowed now");
         assert!(matches!(gate.ask(&shell("rm -rf src"), "lavoro", ""), Ask::Pending(_)), "only that command");
+        assert!(matches!(gate.ask(&shell("rm  -rf build"), "lavoro", ""), Ask::Pending(_)), "exactly that text");
+        assert!(matches!(gate.ask(&argv(&["rm", "-rf build"]), "lavoro", ""), Ask::Pending(_)), "another argv is another command");
+        assert_eq!(shown(&argv(&["rm", "-rf build"])), r#"["rm","-rf build"]"#);
         // A command that writes through a redirection is never kept for always.
         let Ask::Pending(id) = gate.ask(&shell("echo x > main.rs"), "lavoro", "") else { panic!("asks") };
         assert_eq!(gate.answer("POST", &format!("{ROUTE}/{id}"), br#"{"allow": true, "always": true}"#).1["always"], false);

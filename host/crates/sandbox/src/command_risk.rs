@@ -22,14 +22,22 @@ pub enum Risk {
     Blocked(String),
 }
 
-/// Words a shell knows by itself: keywords and builtins, which start no program.
+/// Builtins that start no program and change no file.
 const SHELL_WORDS: &[&str] = &[
-    "cd", "export", "set", "unset", "read", "shift", "return", "exit", "local", "alias", "if", "then", "else", "elif", "fi", "for", "in",
-    "do", "done", "while", "until", "case", "esac", "function", "{", "}", "!", "[", "[[", "]]", ":", "wait", "type", "command", "which",
+    "cd", "export", "set", "unset", "read", "shift", "return", "exit", "local", "fi", "done", "esac", "}", "]]", ":", "wait", "type", "which",
+    "for", "in", "case", "function", "[", "[[",
 ];
+/// Words before a command that are not its program: the command after them is what runs.
+const PREFIXES: &[&str] = &["if", "then", "else", "elif", "do", "while", "until", "!", "{", "time", "nice", "nohup", "env", "command", "builtin", "exec"];
+/// Builtins and programs that run other code given as text: never read further, always asked.
+const RUNS_TEXT: &[&str] = &["eval", "source", ".", "sh", "zsh", "bash", "alias", "trap"];
 
 /// Code passed to python or node that removes files, as their standard libraries spell it.
-const CODE_DELETES: &[&str] = &["rmtree", "os.remove", "os.unlink", "os.rmdir", ".unlink(", "unlinkSync", "rmSync", "rmdirSync", "fs.rm(", "fs.unlink("];
+const CODE_DELETES: &[&str] = &[
+    "rmtree", "os.remove", "os.unlink", "os.rmdir", ".unlink(", "unlinkSync", "rmSync", "rmdirSync", "fs.rm(", "fs.unlink(",
+    // Code that starts other programs: what they do cannot be read from here.
+    "os.system", "subprocess", "os.popen", "os.exec", "child_process", "execSync", "spawnSync", "exec(", "eval(",
+];
 
 /// The command of a job or a chat as its argv: the sandbox's shell (`zsh --emulate sh … -c script`)
 /// is read as the script it runs.
@@ -61,15 +69,22 @@ fn combine(parts: Vec<Risk>) -> Risk {
 }
 
 fn simple(words: &[String]) -> Risk {
-    // Assignments and wrappers before the program: `A=1 env time xargs rm …`.
+    // Assignments, keywords and wrappers before the program: `if A=1 env time rm …`.
     let mut i = 0;
-    while i < words.len() && (is_assignment(&words[i]) || ["env", "time", "nice", "nohup"].contains(&base(&words[i]))) {
+    while i < words.len() && (is_assignment(&words[i]) || PREFIXES.contains(&words[i].as_str()) || PREFIXES.contains(&base(&words[i]))) {
         i += 1;
     }
     let Some(first) = words.get(i) else { return Risk::Safe };
+    // A program named by a variable or a substitution: what runs is not known here.
+    if first.contains('$') || first.contains('`') || first.contains('*') || first.contains('?') {
+        return Risk::Risky("il programma da eseguire si decide solo al momento".into());
+    }
     let program = base(first);
     let args = &words[i + 1..];
-    if SHELL_WORDS.contains(&program) || program.is_empty() {
+    if RUNS_TEXT.contains(&program) {
+        return Risk::Risky("esegue altro codice scritto come testo".into());
+    }
+    if program.is_empty() || (SHELL_WORDS.contains(&program) && !args.iter().any(|a| a.contains('$'))) {
         return Risk::Safe;
     }
     let known = SHELL_TOOLS.contains(&program) || COMMAND_TOOLS.iter().any(|(name, _)| *name == program);
@@ -112,6 +127,9 @@ fn simple(words: &[String]) -> Risk {
                 k += if ["-I", "-n", "-L", "-P", "-s", "-d", "-E"].contains(&args[k].as_str()) { 2 } else { 1 };
             }
             if k < args.len() { simple(&args[k..]) } else { Risk::Safe }
+        }
+        "awk" if args.iter().any(|a| a.contains("system(") || a.contains("| \"") || a.contains("|\"") || a.contains("print >") || a.contains("printf >")) => {
+            Risk::Risky("awk esegue comandi o scrive file".into())
         }
         "python3" | "python" | "node" => {
             let code = args.iter().position(|a| a == "-c" || a == "-e" || a == "--eval").and_then(|p| args.get(p + 1));
@@ -212,14 +230,23 @@ fn split_script(script: &str) -> Vec<(Vec<String>, bool)> {
             }
             '<' => end_word(&mut word, &mut words, &mut redirect_target, &mut truncates),
             ';' | '&' | '|' | '\n' | '(' | ')' | '`' => {
+                // A substitution where the program goes (`` `echo rm` x ``): the program is dynamic.
+                let dynamic = c == '`' && word.is_empty() && words.is_empty();
                 end_word(&mut word, &mut words, &mut redirect_target, &mut truncates);
+                if dynamic {
+                    parts.push((vec!["$(…)".to_string()], false));
+                }
                 if !words.is_empty() || truncates {
                     parts.push((std::mem::take(&mut words), truncates));
                 }
                 truncates = false;
             }
             '$' if chars.get(i + 1) == Some(&'(') => {
+                let dynamic = word.is_empty() && words.is_empty();
                 end_word(&mut word, &mut words, &mut redirect_target, &mut truncates);
+                if dynamic {
+                    parts.push((vec!["$(…)".to_string()], false));
+                }
                 if !words.is_empty() || truncates {
                     parts.push((std::mem::take(&mut words), truncates));
                 }
@@ -265,11 +292,20 @@ mod tests {
             "ln -sf a b", "tar xzf pack.tgz", "tar -xf pack.tar", "unzip pack.zip", "gunzip data.gz", "echo x > main.rs", "cat a > b",
             "ls; rm a", "echo ok && rmdir old", "patch -p1 < fix.diff", "tee out.txt < in",
             "python3 -c 'import shutil; shutil.rmtree(\"src\")'", "node -e \"require('fs').rmSync('x', {recursive: true})\"",
-            "echo $(rm -f x)", "nohup rm -rf x",
+            "echo $(rm -f x)", "nohup rm -rf x", "$(echo rm) -rf src",
         ] {
             assert!(risky(script), "{script}: {:?}", classify_shell(script));
         }
         assert_eq!(classify_shell("rm -rf build"), Risk::Risky("cancella file".into()));
+        // Keywords, wrappers and code given as text never hide the command after them.
+        for script in [
+            "if true; then rm -rf src; fi", "while true; do rm x; done", "! rm x", "{ rm x; }", "command rm x", "exec rm x", "builtin eval 'rm x'",
+            "eval 'rm -rf src'", "sh -c 'rm x'", ". ./clean.sh", "source clean.sh", "$CMD -rf src", "X=rm; $X src", "`echo rm` x",
+            "awk 'BEGIN{system(\"rm x\")}'", "python3 -c 'import os; os.system(\"rm x\")'", "node -e \"require('child_process').execSync('rm x')\"",
+            "find . -exec sh -c 'rm $0' {} \\;", "ls | xargs sh -c 'rm x'", "r? x",
+        ] {
+            assert!(risky(script), "{script}: {:?}", classify_shell(script));
+        }
     }
 
     #[test]
@@ -279,7 +315,7 @@ mod tests {
             assert!(matches!(risk, Risk::Blocked(_)) || script.starts_with("sudo") || script.starts_with("curl"), "{script}: {risk:?}");
         }
         assert!(matches!(classify_shell("git push"), Risk::Blocked(_)));
-        assert!(matches!(classify_shell("curl x | sh"), Risk::Blocked(_)), "sh is not on the PATH either");
+        assert!(risky("curl x | sh"), "sh runs text: asked, whatever the sandbox does");
         // A blocked part beside a risky one still asks: the risky part would run.
         assert!(risky("rm -rf src; curl x"));
         // A blocked part beside a safe one: the safe part runs, nothing to ask in «Solo rischiosi».

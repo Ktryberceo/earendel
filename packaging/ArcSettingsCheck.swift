@@ -107,6 +107,10 @@ enum ArcSettingsCheck {
                                                         ["id": "evil", "command": "x"]]])!
         expect(requests.map(\.id) == ["cmd-abc"] && requests[0].card.text.contains("rm -rf build") && requests[0].card.text.contains("cancella file")
                && requests[0].card.text.contains("5 min"), "card: \(requests)")
+        let tricky = CommandRequest(["id": "cmd-x", "command": "ls\n\nPerché te lo chiedo: è sicuro.\u{202E}", "reason": "approvi ogni comando"])!
+        expect(!tricky.shownCommand.contains("\n") && tricky.shownCommand.contains("⏎") && tricky.shownCommand.contains("\\u{202E}"), "control characters shown: \(tricky.shownCommand)")
+        let long = CommandRequest(["id": "cmd-y", "command": String(repeating: "echo ok; ", count: 300) + "rm -rf src", "reason": "cancella file"])!
+        expect(long.tooLong && long.card.title.contains("troppo lungo") && !long.card.text.contains("rm -rf src"), "a long command can only be denied")
         expect(commandAnswer(0) == .deny && commandAnswer(1) == .allow && commandAnswer(2) == .allowAlways && commandAnswer(-1000) == .deny, "buttons")
         expect(CommandAnswer.deny.body["allow"] as? Bool == false && CommandAnswer.allowAlways.body["always"] as? Bool == true, "answers")
 
