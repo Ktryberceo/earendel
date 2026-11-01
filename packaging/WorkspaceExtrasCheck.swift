@@ -83,6 +83,10 @@ enum WorkspaceExtrasCheck {
         expect(JournalReader.parse(#"{"kind":"job_start","t":"2026-10-30T10:15:00.123Z","chat_id":"c9"}"#, jobID: "j", project: "p", streams: nil).chatID == "c9",
                "a job's chat, from job_start")
         expect(job.chatID == nil, "an older journal names no chat")
+        for bad in ["x');alert(1);('", "../c/1", "", String(repeating: "a", count: 65), "a b"] {
+            let row = #"{"kind":"job_start","chat_id":"# + String(data: try! JSONSerialization.data(withJSONObject: bad, options: [.fragmentsAllowed]), encoding: .utf8)! + "}"
+            expect(JournalReader.parse(row, jobID: "j", project: "p", streams: nil).chatID == nil, "a chat id like \(bad) is dropped")
+        }
         expect(job.project == "progetto-1" && job.request.hasPrefix("Somma le spese"), "job \(job.project) \(job.request)")
         expect(job.commands.count == 2, "a finished and a running command, reads left out: \(job.commands.map(\.line))")
         let done = job.commands[0], running = job.commands[1]

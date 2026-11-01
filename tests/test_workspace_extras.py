@@ -81,6 +81,15 @@ class Wiring(unittest.TestCase):
         local = (PACKAGING / 'WorkspaceLocal.swift').read_text()
         self.assertNotIn('.earendel-jobs', local.split('///', 1)[0] + ''.join(l for l in local.splitlines(True) if '//' not in l))
 
+    def test_the_window_opens_a_path_as_data_not_as_code(self):
+        # A job's chat id comes from the journal: navigate(to:) passes the path as a JSON string.
+        window = (PACKAGING / 'EarendelWindow.swift').read_text()
+        body = window[window.index('private func navigate(to path: String)'):]
+        body = body[:body.index('\n    }\n')]
+        self.assertIn('JSONSerialization.data(withJSONObject: path, options: [.fragmentsAllowed])', body)
+        self.assertNotIn("('\\(path)')", body)
+        self.assertIn('flatMap(plainChatID)', (PACKAGING / 'WorkspaceLocal.swift').read_text())
+
     def test_the_pages_read_what_exists(self):
         terminal = (PACKAGING / 'TerminalPage.swift').read_text()
         self.assertIn('"/earendel/agents"', terminal)
