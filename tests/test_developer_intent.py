@@ -445,6 +445,21 @@ class DeveloperIntentTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(self.request(text))
 
+    def test_the_hosts_chat_route_for_this_message_is_never_turned_into_a_job_by_the_filter(self):
+        """Final25, register 183: in the B&B project's chat, "Esegui tu nel terminale del progetto…" was
+        routed to the chat by the host (route in the body, for this very text), yet the filter inherited
+        the earlier project request as a continuation and refused it (DEVELOPER_HOST_REQUIRED)."""
+        prior = SNAKE
+        current = 'Esegui tu nel terminale del progetto: mv sample.csv prenotazioni_esempio.csv e rm -r build'
+        messages = [{'role': 'user', 'content': prior}, {'role': 'assistant', 'content': 'Fatto.'}]
+        route = {'route': 'chat', 'source': 'model', 'text_sha256': hashlib.sha256(current.encode()).hexdigest()}
+        self.assertIsNone(self.request(current, messages=messages, earendel_route=route))
+        # Without the host's decision (the WebUI reached directly), the continuation still counts.
+        self.assertIsNotNone(self.request(current, messages=messages))
+        # A host route for another text is not this message's decision.
+        other = {**route, 'text_sha256': hashlib.sha256(b'altro').hexdigest()}
+        self.assertIsNotNone(self.request(current, messages=messages, earendel_route=other))
+
     def test_the_model_decides_whether_a_routed_rust_program_has_a_window(self):
         # 0.2.8 native chat (2026-10-23): "me li mostri a gruppi" in a duplicate-file finder matched
         # the keyword rule, the job demanded a window observation 30 times and ran out of turns.
