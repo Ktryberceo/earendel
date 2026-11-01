@@ -351,9 +351,13 @@ enum SettingsArchive {
     }
 
     /// Back to the first choices: the listed keys and the project engine.
-    static func reset(_ defaults: UserDefaults, engine: DeveloperEngineSetting, host: URL = ArcHostSettings.defaultURL) {
+    static func reset(_ defaults: UserDefaults, engine: DeveloperEngineSetting, host: URL = ArcHostSettings.defaultURL, keepAllowedCommands: Bool = true) {
         keys.keys.forEach(defaults.removeObject(forKey:))
-        if FileManager.default.fileExists(atPath: host.path) { _ = ArcHostSettings().save(to: host) }
+        if FileManager.default.fileExists(atPath: host.path) {
+            var fresh = ArcHostSettings()
+            if keepAllowedCommands { fresh.allowCommands = ArcHostSettings(url: host).allowCommands }
+            _ = fresh.save(to: host)
+        }
         defaults.removeObject(forKey: SettingsSection.lastKey)
         if engine.onePlanPerRound { _ = engine.save(onePlanPerRound: false) }
     }

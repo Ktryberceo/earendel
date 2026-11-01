@@ -268,6 +268,73 @@ pub fn answer_in(dir: &Path, port: Option<u16>, account: &str, method: &str, rou
     }
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// The chat's model selector after «Collega» (final26 point 26)
+
+/// The selector's record of a cloud model, as earendel-setup's pinning writes it at start
+/// (pin_chat_models.rs `cloud_model_body`): active, in «Nel cloud», named with the provider and
+/// the warning that the messages leave the Mac.
+pub fn selector_record(name: &str, label: &str, provider: &str) -> Value {
+    json!({
+        "id": name,
+        "name": format!("{label} · {provider} · esce dal Mac"),
+        "base_model_id": null,
+        "meta": {"tags": [{"name": "Nel cloud"}], "description": format!("Nel cloud: i messaggi di questa chat vanno a {provider}."),
+                 "capabilities": {"web_search": true, "file_upload": true, "vision": true}},
+        "params": {"function_calling": "native"},
+        "is_active": true,
+        "access_grants": [{"principal_type": "anyone", "principal_id": "*", "permission": "read"}],
+    })
+}
+
+/// What to write so the selector matches the engine right after a change, without a restart:
+/// `(path, body)` for each usable cloud model (`status.models`), created or updated, and each
+/// cloud record the engine no longer offers, turned off. `existing` is `/api/v1/models/all`.
+pub fn selector_updates(status: &Value, existing: &Value) -> Vec<(&'static str, Value)> {
+    let known = |id: &str| existing.as_array().is_some_and(|a| a.iter().any(|r| r["id"] == id));
+    let usable: Vec<&Value> = status["models"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    let mut out = Vec::new();
+    for m in &usable {
+        let (Some(name), Some(label)) = (m["name"].as_str(), m["label"].as_str()) else { continue };
+        if !name.starts_with("cloud/") {
+            continue;
+        }
+        let path = if known(name) { "/api/v1/models/model/update" } else { "/api/v1/models/create" };
+        out.push((path, selector_record(name, label, m["provider"].as_str().unwrap_or(""))));
+    }
+    for r in existing.as_array().into_iter().flatten() {
+        let Some(id) = r["id"].as_str().filter(|id| id.starts_with("cloud/")) else { continue };
+        if r["is_active"] == json!(true) && !usable.iter().any(|m| m["name"] == id) {
+            let mut off = r.clone();
+            off["is_active"] = json!(false);
+            out.push(("/api/v1/models/model/update", off));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod selector_tests {
+    use super::*;
+
+    #[test]
+    fn after_collega_the_chosen_models_are_written_and_the_dropped_ones_turned_off() {
+        let status = json!({"models": [{"name": "cloud/anthropic/claude-opus-5-5", "label": "Claude Opus 5.5", "provider": "Anthropic"},
+                                       {"name": "cloud/xai/grok-4.7", "label": "Grok 4.7", "provider": "xAI"}]});
+        let existing = json!([{"id": "cloud/xai/grok-4.7", "is_active": false}, {"id": "cloud/openai/gpt-6-luna", "is_active": true, "name": "x"},
+                              {"id": "qwen3.5:9b", "is_active": true}]);
+        let updates = selector_updates(&status, &existing);
+        let summary: Vec<(&str, &str, bool)> = updates.iter().map(|(p, b)| (*p, b["id"].as_str().unwrap(), b["is_active"] == json!(true))).collect();
+        assert_eq!(summary, vec![("/api/v1/models/create", "cloud/anthropic/claude-opus-5-5", true), ("/api/v1/models/model/update", "cloud/xai/grok-4.7", true),
+                                 ("/api/v1/models/model/update", "cloud/openai/gpt-6-luna", false)], "Arc's own models are never touched");
+        let opus = &updates[0].1;
+        assert_eq!(opus["name"], "Claude Opus 5.5 · Anthropic · esce dal Mac");
+        assert_eq!(opus["meta"]["tags"], json!([{"name": "Nel cloud"}]));
+        assert!(selector_updates(&json!({"models": []}), &json!([])).is_empty());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

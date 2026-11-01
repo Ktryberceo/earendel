@@ -791,7 +791,11 @@ final class ConnectorsPresenter {
             guard let segment = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_."))) else { return }
             post(path + "/tools/" + segment, ["on": on], row)
         case .token(let token): post(path + "/token", ["token": token], row)
-        case .disconnect: post(path + "/disconnect", [:], row)
+        case .disconnect:
+            // final26 point 45: Scollega asks first; Arc stops reading the service until it is connected again.
+            guard confirm("Scollegare \(row.title)?", "Earendel dimentica l’accesso a \(row.title): Arc non potrà più leggerlo né modificarlo finché non lo colleghi di nuovo.", "Scollega")
+            else { return view.update(row) }
+            post(path + "/disconnect", [:], row)
         // The download and the checks take a while: the host answers when the program is in place.
         case .install where row.needsProject:
             installInProject(row, path)

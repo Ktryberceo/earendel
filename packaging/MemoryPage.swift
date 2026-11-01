@@ -208,6 +208,16 @@ final class MemoryPageView: NSView, NSTextFieldDelegate {
     let newEntry: NSTextField = SettingsField(string: "")
     let addButton = SettingsButton(title: "Aggiungi", target: nil, action: nil)
     let usage = NSTextField(labelWithString: "")
+    /// A dangerous action asks first (title, text, the button's name); tests replace it.
+    var confirm: (String, String, String) -> Bool = { title, text, yes in
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: yes).hasDestructiveAction = true
+        alert.addButton(withTitle: "Annulla").keyEquivalent = "\u{1b}"
+        return alert.runModal() == .alertFirstButtonReturn
+    }
     let status = NSTextField(wrappingLabelWithString: "")
     let cloud = SettingsSwitch()
     let cloudLabel = NSTextField(wrappingLabelWithString: "Usa la memoria anche con modelli fuori da questo Mac (oggi tutti i modelli sono locali)")
@@ -354,7 +364,10 @@ final class MemoryPageView: NSView, NSTextFieldDelegate {
         let path = MemoryState.base + "/entries/" + id
         switch action {
         case "confirm": send("POST", path + "/confirm", nil)
-        case "delete": send("DELETE", path, nil)
+        case "delete":
+            // final26 point 45: Elimina asks first; a deleted memory does not come back.
+            guard confirm("Eliminare questo ricordo?", "«\(String(row.entry.text.prefix(160)))» non resta più nella memoria di Arc. Non si può annullare.", "Elimina") else { return }
+            send("DELETE", path, nil)
         case "edit": send("POST", path, ["text": row.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)])
         default: break
         }

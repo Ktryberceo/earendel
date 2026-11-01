@@ -194,6 +194,18 @@ enum ConnectorsCheck {
         expect(unityRow.after.stringValue.hasPrefix("Nei progetti: Gioco.") && unityRow.after.stringValue.contains("Stdio"), unityRow.after.stringValue)
         expect(!shown(unityRow.writes), "every change in Unity is asked for")
 
+        // Scollega asks first (final26 point 45): a no sends nothing, a yes disconnects.
+        let linearPresenter = ConnectorsPresenter()
+        var linearRequests: [String] = []
+        var disconnectAsked: [String] = []
+        linearPresenter.sent = { _, path, _ in linearRequests.append(path) }
+        linearPresenter.confirm = { title, _, _ in disconnectAsked.append(title); return false }
+        linearPresenter.view.onAction?(listing.connectors[0], .disconnect)
+        expect(disconnectAsked.count == 1 && disconnectAsked[0].hasPrefix("Scollegare") && linearRequests.isEmpty, "a no keeps the service: \(linearRequests)")
+        linearPresenter.confirm = { _, _, _ in true }
+        linearPresenter.view.onAction?(listing.connectors[0], .disconnect)
+        expect(linearRequests.last?.hasSuffix("/disconnect") == true, "a yes disconnects: \(linearRequests)")
+
         // Unity: no project chosen, nothing asked of the host.
         let unityPresenter = ConnectorsPresenter()
         var requests: [(String, String)] = []

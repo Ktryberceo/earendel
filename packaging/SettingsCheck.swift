@@ -593,13 +593,23 @@ enum SettingsCheck {
         expect(settings.footerStatus.stringValue == "Impostazioni esportate in esportate.json." && !settings.footerStatus.isHidden, "export said: \(settings.footerStatus.stringValue)")
         // Reset asks first; "Annulla" keeps everything.
         var asked: [String] = []
-        SettingsConfirm.answer = { asked.append($0); return false }
+        // The allowed commands survive a reset unless the second action is chosen (final26 point 45).
+        let hostFile = settings.arc.hostURL
+        try! #"{"allow_commands": ["rm -rf build"], "personality": "concisa"}"#.write(to: hostFile, atomically: true, encoding: .utf8)
+        SettingsConfirm.choice = { asked.append($0); return nil }
         settings.resetSettings.performClick(nil)
         expect(asked == ["Ripristinare i predefiniti?"] && defaults.string(forKey: AvatarPrefs.nameKey) == "Giuseppe", "reset asks first")
-        SettingsConfirm.answer = { asked.append($0); return true }
+        SettingsConfirm.choice = { asked.append($0); return 0 }
         settings.resetSettings.performClick(nil)
         expect(defaults.object(forKey: AvatarPrefs.nameKey) == nil && defaults.object(forKey: PaneWidths.sidebarKey) == nil
                && defaults.string(forKey: "cloudKeyAnthropic") == "segreto" && settings.awake.state == .on, "reset: only the listed keys")
+        let kept = ArcHostSettings(url: hostFile)
+        expect(kept.allowCommands == ["rm -rf build"] && kept.personality == "" && settings.footerStatus.stringValue.contains("restano"), "reset keeps the allowed commands")
+        SettingsConfirm.choice = { _ in 1 }
+        settings.resetSettings.performClick(nil)
+        expect(ArcHostSettings(url: hostFile).allowCommands.isEmpty, "the second action takes them away")
+        SettingsConfirm.choice = nil
+        SettingsConfirm.answer = { asked.append($0); return true }
         // Import: asks, applies the listed keys with the right type, refuses another file.
         try! #"{"format":"earendel-impostazioni","version":1,"settings":{"EarendelPersonName":"Ada","keepMacAwakeWhileArcWorks":false,"EarendelSidebarWidth":"largo","cloudKeyAnthropic":"x","EarendelRightColumn":true}}"#
             .write(to: file, atomically: true, encoding: .utf8)
