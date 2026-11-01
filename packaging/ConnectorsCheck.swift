@@ -31,7 +31,10 @@ enum ConnectorsCheck {
        "token_help": "https://github.com/settings/personal-access-tokens", "enabled": true, "state": "needs_auth", "reason": null,
        "writes_confirmed": false, "tools_read": 0, "tools_write": 0, "installable": true, "install_version": "2.0.3"},
       {"id": "linear", "title": "Linear", "description": "Issue, progetti e cicli del tuo spazio Linear.", "auth": "oauth",
-       "token_help": null, "enabled": true, "state": "connected", "reason": null, "writes_confirmed": false, "tools_read": 12, "tools_write": 9},
+       "token_help": null, "enabled": true, "state": "connected", "reason": null, "writes_confirmed": false, "tools_read": 12, "tools_write": 9,
+       "tools": [{"name": "get_issue", "description": "Read one issue.", "write": false, "on": true},
+                 {"name": "create_issue", "description": "Create an issue.", "write": true, "on": false},
+                 {"name": "list_issues", "description": "", "write": false, "on": false}]},
       {"id": "atlassian", "title": "Jira e Confluence", "description": "Ticket Jira e pagine Confluence del tuo sito Atlassian.", "auth": "oauth",
        "token_help": null, "enabled": true, "state": "needs_auth", "reason": null, "writes_confirmed": false, "tools_read": 0, "tools_write": 0},
       {"id": "sentry", "title": "Sentry", "description": "Errori e problemi registrati dai tuoi programmi.", "auth": "oauth",
@@ -96,6 +99,23 @@ enum ConnectorsCheck {
         expect(linear.state.stringValue == "Collegato" && shown(linear.tools) && shown(linear.writes) && shown(linear.disconnect), "a connected service")
         expect(!shown(linear.tokenField) && !shown(linear.connect), "nothing to connect")
         expect(linear.writes.state == .off, "writes ask by default")
+        // One tick per tool, closed until the person opens the list; the host's choice as sent.
+        expect(shown(linear.choose) && linear.choose.title == "▸ Strumenti che Arc può usare: 1 di 3" && !shown(linear.toolList), linear.choose.title)
+        linear.choose.performClick(nil)
+        root.layoutSubtreeIfNeeded()
+        expect(shown(linear.toolList) && linear.toolBoxes.count == 3 && linear.choose.title.hasPrefix("▾"), "the ticks open")
+        expect(linear.toolBoxes.map(\.title) == ["get_issue", "create_issue · modifica dati", "list_issues"], "\(linear.toolBoxes.map(\.title))")
+        expect(linear.toolBoxes.map { $0.state == .on } == [true, false, false], "as the host sent them")
+        expect(linear.toolBoxes[0].toolTip == "Read one issue." && linear.toolBoxes[2].toolTip == nil, "the service's description as a tip")
+        expect(linear.toolBoxes[1].accessibilityLabel() == "create_issue, modifica dati", "VoiceOver hears a write")
+        linear.toolBoxes[1].performClick(nil)
+        expect(actions.last.map { $0.0 == "linear" && $0.1 == .tool("create_issue", true) } == true && !linear.toolBoxes[1].isEnabled, "a tick posts once")
+        var ticked = linear.row
+        ticked.tools[1].on = true
+        page.update(ticked)
+        expect(shown(linear.toolList) && linear.toolBoxes[1].state == .on && linear.toolBoxes[1].isEnabled, "the answer keeps the list open")
+        expect(linear.choose.title == "▾ Strumenti che Arc può usare: 2 di 3", linear.choose.title)
+        expect(!shown(row("github").choose) && !shown(row("notion").choose), "no ticks before a service is connected")
 
         let jira = row("atlassian")
         expect(shown(jira.connect) && jira.connect.title == "Collega" && !shown(jira.tokenField), "an OAuth service opens the browser")
