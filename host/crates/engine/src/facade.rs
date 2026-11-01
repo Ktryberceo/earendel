@@ -70,6 +70,8 @@ pub struct FacadeConfig {
     /// Called before a load whose slots change (router id, slots): the preset is rewritten and the
     /// router reloads it.
     pub on_slots: Option<Arc<dyn Fn(&str, u32) + Send + Sync>>,
+    /// The documents model is unloaded this long after its last request, whatever its keep_alive.
+    pub embedding_idle: Duration,
 }
 
 impl FacadeConfig {
@@ -98,6 +100,8 @@ impl FacadeConfig {
             memory_budget_gb: None,
             available_memory: None,
             on_slots: None,
+            // Two minutes: it is loaded for a document and stays out of the chat models' way.
+            embedding_idle: Duration::from_secs(120),
         }
     }
 }
@@ -362,7 +366,13 @@ fn choose_slots(inner: &Inner, id: &str) {
     if models.iter().any(|(m, s)| m == id && in_memory(s)) {
         return;
     }
-    let Some(available) = read() else { return };
+    let Some(read_now) = read() else { return };
+    // The fixed budget is a ceiling too: what it leaves beside the models already loaded.
+    let loaded_now: f64 = models.iter().filter(|(m, s)| m != id && in_memory(s)).filter_map(|(m, _)| memory_of(inner, m)).sum();
+    let available = match inner.cfg.memory_budget_gb {
+        Some(budget) => read_now.min(budget - loaded_now + crate::catalog::AVAILABLE_MARGIN_GB),
+        None => read_now,
+    };
     // Kept models not loaded yet, and Light whether or not a request kept it yet: it always stays
     // beside Heavy (2026-11-01: Heavy loaded first took Light's room, then Light unloaded it).
     let pending: f64 = {
@@ -402,10 +412,13 @@ fn in_memory(status: &str) -> bool {
 /// less [`crate::catalog::AVAILABLE_MARGIN_GB`], when it can be read (Docker's VM and the apps
 /// counted as they are); else beside the loaded models within the fixed budget. `None`: no rule.
 fn fits(inner: &Inner, available: Option<f64>, need: f64, used: f64, freed: f64) -> Option<bool> {
-    match (available, inner.cfg.memory_budget_gb) {
-        (Some(a), _) => Some(need + crate::catalog::AVAILABLE_MARGIN_GB <= a + freed),
-        (None, Some(budget)) => Some(used - freed + need <= budget),
-        (None, None) => None,
+    // Both rules when both are known: macOS's reading over-counted on 2026-11-01 (documents + Light +
+    // Heavy at two slots stayed loaded and swapped 9 GB), so the fixed budget is always a ceiling.
+    let by_reading = available.map(|a| need + crate::catalog::AVAILABLE_MARGIN_GB <= a + freed);
+    let by_budget = inner.cfg.memory_budget_gb.map(|budget| used - freed + need <= budget);
+    match (by_reading, by_budget) {
+        (Some(a), Some(b)) => Some(a && b),
+        (a, b) => a.or(b),
     }
 }
 
@@ -531,6 +544,15 @@ impl Drop for InFlight<'_> {
                         k.deadline = default.and_then(|d| Instant::now().checked_add(d));
                         k.forever = k.deadline.is_none();
                     }
+                }
+            }
+            // The documents model goes soon after its last use, whatever the caller asked.
+            let embedding = self.inner.cfg.catalog.entries.iter().any(|e| e.role == Role::Embedding && e.router_id() == self.id);
+            if embedding {
+                let soon = Instant::now().checked_add(self.inner.cfg.embedding_idle);
+                if k.forever || k.deadline.is_none_or(|d| soon.is_some_and(|s| d > s)) {
+                    k.forever = false;
+                    k.deadline = soon;
                 }
             }
             let now = matches!(self.keep, Some(Some(d)) if d.is_zero()) && k.inflight == 0;

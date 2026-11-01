@@ -777,12 +777,12 @@ fn heavy_goes_back_to_two_slots_at_its_next_load_once_memory_is_free() {
 
 #[test]
 fn documents_load_beside_light_and_heavy_when_the_mac_has_the_memory_and_make_room_when_not() {
-    // With a reading of the memory macOS has available, it decides (not the fixed budget): 3.77 GB
-    // of documents plus the 5 GB margin fit in 20 GB, so nothing is unloaded although Light and
-    // Heavy already fill the 39 GB budget; with 6 GB available the idlest model makes room.
+    // Both the reading and the fixed budget must allow it (2026-11-01: the reading alone over-counted):
+    // within a 45 GB budget, 3.77 GB of documents plus the 5 GB margin fit in 20 GB available, so
+    // nothing is unloaded; with 6 GB available the idlest model makes room.
     for (available, unloads) in [(20.0, 0), (6.0, 1)] {
         let w = world_with(vec![], move |c| {
-            c.memory_budget_gb = Some(39.0);
+            c.memory_budget_gb = Some(45.0);
             c.available_memory = Some(Arc::new(move || Some(available)));
         });
         request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
@@ -804,4 +804,49 @@ fn heavy_counts_light_still_to_load_even_before_anyone_kept_it() {
         request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
         assert_eq!(slots_reply(w.port)["models"]["qwen3.6:35b-coding"], slots, "{available} GB");
     }
+}
+
+/// final15 live test: with a document attached, documents + Light + Heavy at 2 slots stayed loaded
+/// (52.7 GB wired, 9 GB swapped in 30 s) because macOS's reading said there was room. The fixed
+/// budget is always a ceiling too: beyond it the idlest model makes room whatever the reading says.
+#[test]
+fn the_fixed_budget_is_a_ceiling_even_when_the_reading_says_there_is_room() {
+    let w = world_with(vec![], |c| {
+        c.memory_budget_gb = Some(39.0);
+        c.available_memory = Some(Arc::new(|| Some(60.0)));
+    });
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    request(w.port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": "x"})));
+    let unloads = w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
+    assert_eq!(unloads, 1, "36.4 + 3.8 GB is past the 39 GB budget");
+}
+
+/// Heavy's slots count the fixed budget too: two slots beside Light only when both fit in it.
+#[test]
+fn heavy_slots_never_pass_the_fixed_budget() {
+    let set: Arc<Mutex<Vec<(String, u32)>>> = Arc::new(Mutex::new(vec![]));
+    let record = set.clone();
+    let w = world_with(vec![], move |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+            }
+        }
+        c.memory_budget_gb = Some(39.0);
+        c.available_memory = Some(Arc::new(|| Some(80.0)));
+        c.on_slots = Some(Arc::new(move |id: &str, n: u32| record.lock().unwrap().push((id.to_string(), n))));
+    });
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    assert_eq!(*set.lock().unwrap(), vec![("qwen3.6-35b-coding".to_string(), 1)], "28.96 + Light 11.09 > 39");
+}
+
+/// The documents model is unloaded after a short idle time, whatever keep_alive the chat sent.
+#[test]
+fn the_documents_model_is_unloaded_soon_after_its_last_use() {
+    let w = world_with(vec![], |c| c.embedding_idle = Duration::from_millis(200));
+    request(w.port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": "x", "keep_alive": -1})));
+    std::thread::sleep(Duration::from_millis(1000));
+    let unloads = w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3-embedding-4b").count();
+    assert_eq!(unloads, 1);
 }
