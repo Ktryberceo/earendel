@@ -654,7 +654,7 @@ cambiato, risultato misurato, prossimo passo.
 
 ## 2026-11-01 — Impostazioni › Aspetto (Claude, sessione laterale)
 
-- Ramo `ai/appearance` da `ai/031-integration` (021953a6). Nuova sezione Aspetto con anteprima dal vivo: tema, accento (5, tutti AA in chiaro e scuro), carattere e dimensione del testo, interlinea, carattere e dimensione del codice, densità, larghezza dei messaggi, ragionamento aperto, riduci animazioni.
+- Ramo `ai/appearance` da `ai/031-integration` (021953a6). Nuova sezione Aspetto con anteprima dal vivo: tema, accento (5, tutti AA in chiaro e scuro), carattere, scala dell'interfaccia 90–175 % (⌘+ ⌘− ⌘0, zoom della pagina) e testo della chat in percentuale, interlinea, carattere e dimensione del codice, densità, larghezza dei messaggi, ragionamento aperto, riduci animazioni.
 - Ogni scelta vale subito: app nativa (accento, barra laterale, animazioni) e chat (stile iniettato dall'app, senza ricaricare e senza toccare il bundle di Open WebUI). Esporta/Importa/Ripristina includono le chiavi; tutte le voci sono nella ricerca.
 - Verificato da AppearanceCheck in una WKWebView vera con chat.css: dimensioni, caratteri, interlinea, larghezza, accento chiaro/scuro, passaggio a scuro senza ricaricare. Non provato nell'app avviata (il Mac era occupato).
 - Prossimo: prova dal vivo nella build di oggi, in particolare il ragionamento aperto (impostazione di Open WebUI, ricarica una volta) e i selettori sul DOM reale.
