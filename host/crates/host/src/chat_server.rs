@@ -30,6 +30,15 @@ pub const ENV_KEYS: [&str; 4] = ["WEBUI_SECRET_KEY", "WEBUI_ADMIN_EMAIL", "WEBUI
 /// it is larger than this.
 pub const LOG_LIMIT: u64 = 10 * 1024 * 1024;
 
+/// The model and key Open WebUI sends to the engine's `/v1/audio/*`: the engine serves loopback
+/// only and asks for no key (as Ollama's API), Open WebUI needs a value to send.
+pub const VOICE_MODEL: &str = "earendel";
+pub const VOICE_KEY: &str = "local";
+/// The voice Arc speaks with unless the person picks another (the engine's speech server knows it).
+pub const VOICE_DEFAULT: &str = "it";
+/// Open WebUI's user setting that lets the person interrupt Arc by speaking.
+pub const VOICE_INTERRUPTION: &str = "voiceInterruption";
+
 /// What the host needs to run the chat.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
@@ -40,27 +49,28 @@ pub struct Config {
     pub port: u16,
     pub ollama: String,
     pub search: Search,
-    /// The speech-to-text model bundled beside the chat (`Resources/whisper/faster-whisper-base`).
-    pub whisper: Option<PathBuf>,
+    /// Dictation and voice conversation: the speech servers the engine runs (`Resources/voice`).
+    pub voice: Voice,
     /// `TOOL_SERVER_CONNECTIONS`: the host's connectors endpoint (`connectors::open_webui_connection`),
     /// `None` when the connectors are off (`EARENDEL_CONNECTORS=off`) or their key could not be made.
     pub connectors: Option<String>,
 }
 
-/// The pinned faster-whisper model `scripts/prepare_whisper_model.py` puts beside the bundled
-/// chat, when it is there (its `model.bin` present) and the bundle can decode audio with it:
-/// faster-whisper 1.2.1 passes `metadata_errors` to `av.open`, which PyAV 19 removed.
-pub fn whisper_model(bundle: &Path) -> Option<PathBuf> {
-    let dir = bundle.parent()?.join("whisper/faster-whisper-base");
-    if !dir.join("model.bin").is_file() {
-        return None;
-    }
-    let pyav_major = std::fs::read_dir(bundle.join("site-packages")).ok()?.flatten().find_map(|entry| {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let version = name.strip_prefix("av-")?.strip_suffix(".dist-info")?.to_string();
-        version.split('.').next()?.parse::<u32>().ok()
-    })?;
-    (pyav_major < 19).then_some(dir)
+/// Which speech servers the app ships beside the chat: `Resources/voice/voice.json`, written by
+/// `scripts/bundle-voice.sh` and read by the engine, which serves them as OpenAI's `/v1/audio/*`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Voice {
+    /// Transcription: dictation and the voice conversation's listening.
+    pub stt: bool,
+    /// Speech: Arc's answers read aloud.
+    pub tts: bool,
+}
+
+pub fn voice_sides(bundle: &Path) -> Voice {
+    let manifest = bundle.parent().map(|p| p.join("voice/voice.json"));
+    let v: serde_json::Value = manifest.and_then(|m| std::fs::read(m).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let side = |key: &str| v[key]["program"].as_str().is_some_and(|p| !p.is_empty());
+    Voice { stt: side("stt"), tts: side("tts") }
 }
 
 /// Where Open WebUI's web search goes.
@@ -115,7 +125,7 @@ impl Config {
             Ok((_, port)) => port,
             Err(e) => return Some(Err(e.msg)),
         };
-        let whisper_bundle = bundle.clone();
+        let voice_bundle = bundle.clone();
         let config = Config {
             python,
             env_file: var("EARENDEL_OPENWEBUI_ENV_FILE").map(PathBuf::from).unwrap_or_else(|| support.join(".env")),
@@ -130,7 +140,7 @@ impl Config {
                 }
                 chosen => chosen,
             },
-            whisper: whisper_model(&whisper_bundle),
+            voice: voice_sides(&voice_bundle),
             connectors: (var("EARENDEL_CONNECTORS").as_deref() != Some("off"))
                 .then(crate::connectors::local_key)
                 .flatten()
@@ -178,7 +188,6 @@ impl Config {
         set("HF_HOME", &format!("{data}/cache/embedding/models"));
         set("SENTENCE_TRANSFORMERS_HOME", &format!("{data}/cache/embedding/models"));
         set("TIKTOKEN_CACHE_DIR", &format!("{data}/cache/tiktoken"));
-        set("WHISPER_MODEL_DIR", &format!("{data}/cache/whisper/models"));
         // No download, no update check, no telemetry (the Docker image set the last three).
         set("OFFLINE_MODE", "true");
         set("ENABLE_VERSION_UPDATE_CHECK", "false");
@@ -204,15 +213,37 @@ impl Config {
         set("ENABLE_EVALUATION_ARENA_MODELS", "false");
         // No links or uploads to openwebui.com.
         set("ENABLE_COMMUNITY_SHARING", "false");
-        // Speech to text: the bundled model only (OFFLINE_MODE stops Open WebUI's download of
-        // "base"); without it the microphone is hidden rather than failing.
-        match &self.whisper {
-            Some(model) => {
-                set("AUDIO_STT_ENGINE", "");
-                set("WHISPER_MODEL", &model.display().to_string());
-                set("WHISPER_MODEL_AUTO_UPDATE", "false");
-            }
-            None => set("USER_PERMISSIONS_CHAT_STT", "false"),
+        // Dictation and voice conversation: Open WebUI's "openai" engines on the model engine's
+        // `/v1/audio/*` (earendel_engine::voice), which starts each speech server when it is first
+        // needed. The audio goes as recorded: no ffmpeg here, the engine decodes it with afconvert.
+        // A side the app does not ship is hidden rather than failing.
+        let audio = format!("{}/v1", self.ollama.trim_end_matches('/'));
+        if self.voice.stt {
+            set("AUDIO_STT_ENGINE", "openai");
+            set("AUDIO_STT_OPENAI_API_BASE_URL", &audio);
+            set("AUDIO_STT_OPENAI_API_KEY", VOICE_KEY);
+            set("AUDIO_STT_MODEL", VOICE_MODEL);
+        } else {
+            set("USER_PERMISSIONS_CHAT_STT", "false");
+            set("USER_PERMISSIONS_CHAT_CALL", "false");
+        }
+        if self.voice.tts {
+            set("AUDIO_TTS_ENGINE", "openai");
+            set("AUDIO_TTS_OPENAI_API_BASE_URL", &audio);
+            set("AUDIO_TTS_OPENAI_API_KEY", VOICE_KEY);
+            set("AUDIO_TTS_MODEL", VOICE_MODEL);
+            set("AUDIO_TTS_VOICE", VOICE_DEFAULT);
+        } else {
+            set("USER_PERMISSIONS_CHAT_TTS", "false");
+            set("USER_PERMISSIONS_CHAT_CALL", "false");
+        }
+        if self.voice.stt || self.voice.tts {
+            set("BYPASS_PYDUB_PREPROCESSING", "true");
+        }
+        if self.voice.stt && self.voice.tts {
+            // Speaking over Arc stops it (Open WebUI's default keeps talking): every user's
+            // default, which their own setting overrides.
+            set("DEFAULT_INTERFACE_SETTINGS", &serde_json::json!({VOICE_INTERRUPTION: true}).to_string());
         }
         // Memoria (personal_memory.rs): the chat's filter adds its saved profile to the system message.
         set(crate::personal_memory::ENV, &crate::personal_memory::dir().display().to_string());
@@ -273,9 +304,28 @@ impl Config {
             ("ui.enable_community_sharing", serde_json::json!(false)),
             ("web.fetch.max_content_length", serde_json::json!(earendel_web::DEFAULT_PAGE_CHARS)),
         ];
-        if let Some(model) = &self.whisper {
-            values.push(("audio.stt.engine", serde_json::json!("")));
-            values.push(("audio.stt.whisper_model", serde_json::json!(model.display().to_string())));
+        let audio = format!("{}/v1", self.ollama.trim_end_matches('/'));
+        if self.voice.stt {
+            values.push(("audio.stt.engine", serde_json::json!("openai")));
+            values.push(("audio.stt.openai.api_base_url", serde_json::json!(audio)));
+            values.push(("audio.stt.openai.api_key", serde_json::json!(VOICE_KEY)));
+            values.push(("audio.stt.model", serde_json::json!(VOICE_MODEL)));
+        }
+        if self.voice.tts {
+            values.push(("audio.tts.engine", serde_json::json!("openai")));
+            values.push(("audio.tts.openai.api_base_url", serde_json::json!(audio)));
+            values.push(("audio.tts.openai.api_key", serde_json::json!(VOICE_KEY)));
+            values.push(("audio.tts.model", serde_json::json!(VOICE_MODEL)));
+            values.push(("audio.tts.voice", serde_json::json!(VOICE_DEFAULT)));
+        }
+        if self.voice.stt && self.voice.tts {
+            // Merged into what is saved: other defaults stay, a saved choice is kept.
+            let saved: Option<String> = db.query_row("SELECT value FROM config WHERE key = 'ui.default_interface_settings'", [], |r| r.get(0)).ok();
+            let mut ui = saved.and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()).filter(|v| v.is_object()).unwrap_or_else(|| serde_json::json!({}));
+            if ui.get(VOICE_INTERRUPTION).is_none() {
+                ui[VOICE_INTERRUPTION] = serde_json::json!(true);
+                values.push(("ui.default_interface_settings", ui));
+            }
         }
         for (key, value) in values {
             db.execute(

@@ -50,6 +50,20 @@ enum ChatPolicyCheck {
             path: "/api/v1/files/abc/content", query: "attachment=true"
         ) == .download)
 
+        let mic = { (scheme: String?, host: String?, port: Int?, path: String?, view: Bool, main: Bool, m: Bool, c: Bool) in
+            chatMicrophoneDecision(scheme: scheme, host: host, port: port, path: path, chatView: view, mainFrame: main, microphone: m, camera: c)
+        }
+        assert(mic("http", "127.0.0.1", 47321, "/c/abc", true, true, true, false))
+        assert(!mic("https", "evil.test", 443, "/", true, true, true, false))
+        assert(!mic("http", "127.0.0.1", 8080, "/", true, true, true, false))
+        assert(!mic("http", "127.0.0.1", 47321, "/", true, true, false, true))
+        assert(!mic("http", "127.0.0.1", 47321, "/", true, true, true, true))
+        assert(!mic("file", nil, nil, "/", true, true, true, false))
+        // A file the chat serves from its own origin, a frame, or another view of the app: never.
+        assert(!mic("http", "127.0.0.1", 47321, "/api/v1/files/abc/content", true, true, true, false))
+        assert(!mic("http", "127.0.0.1", 47321, "/c/abc", true, false, true, false))
+        assert(!mic("http", "127.0.0.1", 47321, "/c/abc", false, true, true, false))
+
         print("ok")
     }
 }

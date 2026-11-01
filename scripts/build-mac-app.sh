@@ -205,7 +205,7 @@ chmod 755 "${APP}/Contents/MacOS/Earendel" \
   "${APP}/Contents/Resources/mac-setup.sh" \
   "${APP}/Contents/Resources/install-ollama-limits.sh"
 
-codesign --force --timestamp --options runtime --sign "$IDENTITY" "${APP}"
+codesign --force --timestamp --options runtime --entitlements packaging/Earendel.entitlements --sign "$IDENTITY" "${APP}"
 codesign --verify --deep --strict "$APP"
 
 mkdir -p "$STAGE"

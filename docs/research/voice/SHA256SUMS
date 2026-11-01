@@ -1,0 +1,13 @@
+84bedfe895bd7b5de6e8e89a0803dfc5addf8c0c5bc4c937451716bf7cf7988a  dl/whisper/ggml-large-v3-turbo-encoder.mlmodelc.zip
+394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2  dl/whisper/ggml-large-v3-turbo-q5_0.bin
+317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1  dl/whisper/ggml-large-v3-turbo-q8_0.bin
+5e874d3c9b3d6b8c71f7c09e3a9fb9ae846c3009129d302b398d1f7aedb69f84  dl/sherpa/sherpa.tar.bz2
+72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653  dl/models/kokoro-int8-multi-lang-v1_0.tar.bz2
+60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4  dl/models/kokoro-multi-lang-v1_0.tar.bz2
+5793d0fd397c5778d2cf2126994d58e9d56b1be7c04d13c7a15bb1b4eafb16bf  dl/models/parakeet.tar.bz2
+9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6  dl/models/silero_vad.onnx
+fb5ff18ca81d1d35de064bfdb58d04d153d1dcf8523e1fa3429e231aea860c78  dl/models/vits-piper-it_IT-dii-high.tar.bz2
+4612a986f49680b571b8fe0b03f0b292b34c843178fd6e07826bf52de10157c4  dl/models/vits-piper-it_IT-miro-high.tar.bz2
+7541f75778afa164e44e34baaef63befad7698595df26a95ca944b63ef1a16b4  dl/models/vits-piper-it_IT-paola-medium.tar.bz2
+8ad0791558ae2b3e96054fc5756ae3ae2f6457fb1765bc01f43bbab85e0a7021  dl/models/vits-piper-it_IT-riccardo-x_low.tar.bz2
+b10e5c7e2c30ea03de9c442655d14860d9edc475c6251d58a8f5f06e913a1d56  sherpa-1.13.8.tar.bz2

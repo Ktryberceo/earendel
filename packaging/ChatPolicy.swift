@@ -48,3 +48,16 @@ func chatNavigationDecision(
     }
     return .deny
 }
+
+/// The chat's microphone (dictation and voice conversation): granted only to the chat page itself,
+/// in the app's chat view and its main frame. Never to another origin, a frame, or a file the chat
+/// serves from the same origin (/api/v1/files/…); the camera is not asked for here.
+func chatMicrophoneDecision(
+    scheme: String?, host: String?, port: Int?, path: String?,
+    chatView: Bool, mainFrame: Bool, microphone: Bool, camera: Bool
+) -> Bool {
+    let normalized = scheme?.lowercased() ?? ""
+    return chatView && mainFrame && microphone && !camera
+        && (normalized == "http" || normalized == "https") && isLocalChat(host: host, port: port)
+        && !(path ?? "").contains("/api/v1/files/")
+}

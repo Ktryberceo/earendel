@@ -1039,6 +1039,24 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         return nil
     }
 
+    // Dictation and voice conversation: the chat's microphone, granted without a second prompt to
+    // the chat page only: its view and main frame, not a served file (macOS still asks once for
+    // Earendel, NSMicrophoneUsageDescription).
+    func webView(
+        _ webView: WKWebView,
+        requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+        initiatedByFrame frame: WKFrameInfo,
+        type: WKMediaCaptureType,
+        decisionHandler: @escaping (WKPermissionDecision) -> Void
+    ) {
+        let allowed = chatMicrophoneDecision(
+            scheme: origin.protocol, host: origin.host, port: origin.port == 0 ? nil : origin.port,
+            path: frame.request.url?.path, chatView: webView === self.webView, mainFrame: frame.isMainFrame,
+            microphone: type == .microphone || type == .cameraAndMicrophone,
+            camera: type == .camera || type == .cameraAndMicrophone)
+        decisionHandler(allowed ? .grant : .deny)
+    }
+
     // Without this the page's file inputs do nothing: "Carica File" never opened a picker
     // (0.2.9 native test, 2026-10-23).
     func webView(

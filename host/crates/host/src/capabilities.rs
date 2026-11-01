@@ -9,7 +9,7 @@
 //! calls (the chat's attachments and dictation, write diagnostics, skill learning, `/learn`).
 //!
 //! The state is measured, never assumed: toolchains are looked up where the sandbox looks for
-//! them, the vision model in Ollama's list, dictation as `chat_server::whisper_model` decides it.
+//! them, the vision model in Ollama's list, dictation as `chat_server::voice_sides` finds it.
 //! A switch exists only where a setting already exists and turning it off is safe: today
 //! `skill_learning` and `delegate` (subagents, on by default) in developer-settings.json. Web search has none: it stays on, and
 //! `EARENDEL_WEB=off` (an environment variable for tests) is shown, not offered.
@@ -45,6 +45,7 @@ pub enum Check {
     Web,
     Vision,
     Dictation,
+    VoiceChat,
     WriteDiagnostics,
     SkillLearning,
     Delegate,
@@ -93,6 +94,7 @@ pub const ENTRIES: &[Entry] = &[
     Entry { feature_in_chat: true, check: Check::Vision, ..entry("vision", Group::Media, "Vedere le immagini", "Descrive e legge le immagini allegate alla conversazione.") },
     Entry { job: &["observe_app"], ..entry("observe_app", Group::Media, "Osservare l'app", "Avvia l'app del progetto, preme i tasti e legge cosa mostra lo schermo.") },
     Entry { feature_in_chat: true, check: Check::Dictation, ..entry("dictation", Group::Media, "Dettatura", "Trascrive la voce in testo sul Mac, senza rete.") },
+    Entry { feature_in_chat: true, check: Check::VoiceChat, ..entry("voice_chat", Group::Media, "Conversazione a voce", "Parli con Arc e ti risponde a voce; puoi interromperlo parlando. Tutto sul Mac.") },
     Entry { job: &["read_skill"], ..entry("read_skill", Group::Memory, "Consultare le guide", "Legge le guide di Earendel per il linguaggio o il tipo di progetto.") },
     Entry { check: Check::SkillLearning, ..entry("skill_learning", Group::Memory, "Imparare dai lavori riusciti", "Scrive una guida nuova solo da un lavoro che Earendel ha verificato.") },
     Entry { feature_in_chat: true, check: Check::SkillLearning, ..entry("learn_source", Group::Memory, "Imparare da un manuale", "Con /learn e una cartella o un file del Mac scrive la bozza di una guida; /guide le mostra, /dimentica ne cancella una.") },
@@ -141,16 +143,24 @@ pub fn skill_learning_setting(path: &Path) -> bool {
     !matches!(value.as_ref().and_then(|v| v.get("skill_learning")), Some(Value::Bool(false)))
 }
 
-/// Dictation as `chat_server::whisper_model` decides it, with the reason when it is hidden.
+/// Dictation as `chat_server::voice_sides` finds it: the transcription server the app ships.
 pub fn dictation(bundle: Option<&Path>) -> (Value, Option<String>) {
     let Some(bundle) = bundle else { return unavailable("chat non integrata in questa installazione") };
-    let Some(parent) = bundle.parent() else { return unavailable("modello vocale non incluso") };
-    if !parent.join("whisper/faster-whisper-base/model.bin").is_file() {
-        return unavailable("modello vocale non incluso");
+    if crate::chat_server::voice_sides(bundle).stt {
+        (state(true), None)
+    } else {
+        unavailable("modello vocale non incluso")
     }
-    match crate::chat_server::whisper_model(bundle) {
-        Some(_) => (state(true), None),
-        None => unavailable("riconoscimento vocale in verifica"),
+}
+
+/// The voice conversation: listening and speaking both shipped.
+pub fn voice_chat(bundle: Option<&Path>) -> (Value, Option<String>) {
+    let Some(bundle) = bundle else { return unavailable("chat non integrata in questa installazione") };
+    let v = crate::chat_server::voice_sides(bundle);
+    if v.stt && v.tts {
+        (state(true), None)
+    } else {
+        unavailable("modello vocale non incluso")
     }
 }
 
@@ -169,6 +179,7 @@ fn evaluate(entry: &Entry, probe: &Probe) -> (Value, Option<String>) {
             Some(_) => unavailable(&format!("modello {VISION_MODEL} non installato")),
         },
         Check::Dictation => dictation(probe.chat_bundle.as_deref()),
+        Check::VoiceChat => voice_chat(probe.chat_bundle.as_deref()),
         Check::WriteDiagnostics => (state(!switched_off((probe.env)(earendel_job::write_diagnostics::SWITCH_ENV))), None),
         Check::SkillLearning => {
             let forced = (probe.env)("EARENDEL_SKILL_LEARNING").map(|v| v.trim() == "0").unwrap_or(false);
@@ -549,16 +560,18 @@ mod tests {
     }
 
     #[test]
-    fn dictation_follows_the_bundled_model_and_its_decoder() {
+    fn dictation_and_voice_chat_follow_the_bundled_speech_servers() {
         let dir = scratch("dictation");
         let bundle = dir.join("open-webui");
-        std::fs::create_dir_all(bundle.join("site-packages/av-19.0.0.dist-info")).unwrap();
+        std::fs::create_dir_all(&bundle).unwrap();
         assert_eq!(dictation(Some(&bundle)).1.as_deref(), Some("modello vocale non incluso"));
-        std::fs::create_dir_all(dir.join("whisper/faster-whisper-base")).unwrap();
-        std::fs::write(dir.join("whisper/faster-whisper-base/model.bin"), b"x").unwrap();
-        assert_eq!(dictation(Some(&bundle)).1.as_deref(), Some("riconoscimento vocale in verifica"));
-        std::fs::rename(bundle.join("site-packages/av-19.0.0.dist-info"), bundle.join("site-packages/av-18.1.0.dist-info")).unwrap();
+        assert_eq!(voice_chat(Some(&bundle)).1.as_deref(), Some("modello vocale non incluso"));
+        std::fs::create_dir_all(dir.join("voice")).unwrap();
+        std::fs::write(dir.join("voice/voice.json"), r#"{"stt": {"program": "bin/whisper-server", "args": []}}"#).unwrap();
         assert_eq!(dictation(Some(&bundle)), (json!("active"), None));
+        assert_eq!(voice_chat(Some(&bundle)).1.as_deref(), Some("modello vocale non incluso"), "no voice to answer with");
+        std::fs::write(dir.join("voice/voice.json"), r#"{"stt": {"program": "a"}, "tts": {"program": "b"}}"#).unwrap();
+        assert_eq!(voice_chat(Some(&bundle)), (json!("active"), None));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

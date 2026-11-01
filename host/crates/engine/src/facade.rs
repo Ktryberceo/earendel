@@ -72,6 +72,8 @@ pub struct FacadeConfig {
     pub on_slots: Option<Arc<dyn Fn(&str, u32) + Send + Sync>>,
     /// The documents model is unloaded this long after its last request, whatever its keep_alive.
     pub embedding_idle: Duration,
+    /// Dictation and voice conversation (`/v1/audio/*`); `None` when the app ships no voice.
+    pub voice: Option<Arc<crate::voice::Voice>>,
 }
 
 impl FacadeConfig {
@@ -102,6 +104,7 @@ impl FacadeConfig {
             on_slots: None,
             // Two minutes: it is loaded for a document and stays out of the chat models' way.
             embedding_idle: Duration::from_secs(120),
+            voice: None,
         }
     }
 }
@@ -173,6 +176,9 @@ impl Facade {
                 std::thread::sleep(interval);
                 reap(&reaper_inner);
                 rewarm(&reaper_inner);
+                if let Some(v) = &reaper_inner.cfg.voice {
+                    v.reap();
+                }
                 if let Some(c) = &reaper_inner.cfg.slots {
                     for line in c.save_idle(reaper_inner.cfg.router_port) {
                         eprintln!("[earendel-engine] {line}");
@@ -1521,9 +1527,38 @@ fn allowed(req: &Request) -> bool {
     }
 }
 
+/// `/v1/audio/transcriptions` and `/v1/audio/speech` ([`crate::voice`]); their memory decision is
+/// taken under the same lock as the chat models' ([`make_room`]).
+fn audio(inner: &Inner, req: &Request) -> Response {
+    let Some(voice) = &inner.cfg.voice else { return Response::error(404, "voice is not installed") };
+    let refused = |r: crate::voice::Refusal| Response::json(r.0, &json!({"error": {"message": r.1}}));
+    match (req.method.as_str(), req.path()) {
+        ("POST", "/v1/audio/transcriptions") => {
+            match voice.transcribe(req.header("content-type").unwrap_or(""), &req.body, &inner.room, available_now(inner)) {
+                Ok(v) => Response::json(200, &v),
+                Err(r) => refused(r),
+            }
+        }
+        ("POST", "/v1/audio/speech") => {
+            let body: Value = match serde_json::from_slice(&req.body) {
+                Ok(v) => v,
+                Err(_) => return Response::error(400, "invalid JSON"),
+            };
+            match voice.speak(&body, &inner.room, available_now(inner)) {
+                Ok(wav) => Response::raw(200, "audio/wav", wav),
+                Err(r) => refused(r),
+            }
+        }
+        _ => Response::error(404, "not found"),
+    }
+}
+
 fn handle(inner: &Arc<Inner>, req: Request) -> Response {
     if !allowed(&req) {
         return Response::error(403, "forbidden: this address serves only Earendel on this Mac");
+    }
+    if req.path().starts_with("/v1/audio/") {
+        return audio(inner, &req);
     }
     let body = match (req.method.as_str(), req.path()) {
         ("POST", _) | ("DELETE", _) => match parse(&req) {

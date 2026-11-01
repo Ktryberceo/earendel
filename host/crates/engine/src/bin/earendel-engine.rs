@@ -222,6 +222,12 @@ fn serve() -> i32 {
             None
         }
     };
+    // Dictation and voice conversation: the servers bundled in `voice/` beside this binary.
+    let voice_dir = std::env::var("EARENDEL_VOICE_DIR").ok().filter(|p| !p.is_empty()).map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("voice"))));
+    cfg.voice = voice_dir
+        .and_then(|d| earendel_engine::voice::from_manifest(&d, dir.join("voice-work"), &dir))
+        .map(|v| Arc::new(earendel_engine::voice::Voice::new(v)));
     let facade = match Facade::start(cfg) {
         Ok(f) => f,
         Err(e) => {
