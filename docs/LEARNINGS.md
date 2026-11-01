@@ -1710,3 +1710,10 @@ plan (the engine's port is open on loopback). `openai.com/policies/…` refuses 
 read it in a browser. Evidence: docs/chatgpt-sign-in.md, tests `chatgpt_*` in
 host/crates/engine/tests/cloud.rs.
 
+- **A question about the whole document needs the whole document.** With three retrieved pieces, a
+  summary, a count, a total per year or a comparison comes out wrong and sure of itself. Such a
+  question (generic words: riassumi, quanti/quante, totale, somme, tutti/ogni, confronta, summary,
+  how many…) gets the whole document when it fits half of the model's prompt (about three bytes a
+  token). Otherwise the answer opens with «Ho letto solo le parti pertinenti del documento.». The
+  notes the filter adds are fixed words: a file's name is the uploader's text and never reaches the
+  system message (security review of 79753532).

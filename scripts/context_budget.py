@@ -161,26 +161,60 @@ async def file_record(file_id):
     return {"status": data.get("status"), "content": data.get("content") or ""}
 
 
-async def choose_file_context(body, lookup=None):
-    """Each attached file as the answer should read it; the names of those still being indexed."""
+# A question about the whole document (a summary, a count or a total, every row, a comparison) is
+# answered wrong and sure of itself from three retrieved pieces: generic words only.
+WHOLE_DOCUMENT = re.compile(
+    r"\b(?:riassum\w*|riassunt\w*|sintes\w*|sommari\w*|panoramic\w*|quant[ie]|cont\w*\s+(?:le|i|gli|quant)\w*|"
+    r"total\w*|somm[ae]|media|medie|elenc\w*\s+(?:tutt|ogni)\w*|tutt[ie]|ogni|ciascun\w*|confront\w*|differenz\w*|"
+    r"summar\w*|overview|how\s+many|count|total|sum|average|every|all\s+the|compare\w*|differences?)\b",
+    re.IGNORECASE)
+PARTIAL_LINE = "Ho letto solo le parti pertinenti del documento."
+
+
+def asks_whole_document(question):
+    """Whether the question is about the whole document rather than one point in it."""
+    return isinstance(question, str) and bool(WHOLE_DOCUMENT.search(question))
+
+
+def fits_whole(content, model=None):
+    """Whether the whole text fits half of the model's prompt (about three bytes a token)."""
+    return len(content.encode("utf-8")) // 3 <= prompt_budget(model) // 2
+
+
+async def choose_file_context(body, lookup=None, question=None):
+    """Each attached file as the answer should read it: {'reading': still being indexed, answered from
+    its first pages; 'partial': a question about the whole document answered from its pieces}."""
     lookup = lookup or file_record
-    reading = []
+    whole = asks_whole_document(question)
+    model = body.get("model")
+    found = {"reading": False, "partial": False}
     for group in file_groups(body):
         for index, item in enumerate(group):
             if not isinstance(item, dict) or item.get("type") != "file":
                 continue
             record = await lookup(item.get("id")) if item.get("id") else None
             content = record.get("content", "") if isinstance(record, dict) else None
-            if content is None or len(content) <= SMALL_FILE_CHARS or record.get("status") == "failed":
+            if content is None or len(content) <= SMALL_FILE_CHARS or record.get("status") == "failed" \
+                    or (whole and fits_whole(content, model)):
                 item["context"] = "full"
             elif record.get("status") == "completed":
                 item.pop("context", None)
+                found["partial"] = found["partial"] or whole
             else:
                 name = item.get("name") or "documento"
                 group[index] = {"type": "text", "name": name, "content": content[:FIRST_PAGES_CHARS]}
-                if name not in reading:
-                    reading.append(name)
-    return reading
+                found["reading"] = True
+    return found
+
+
+def answer_note(found):
+    """The system note for an answer from part of a document; fixed words, never a file's name (a name
+    is the uploader's text, and it would reach the system message)."""
+    line = READING_LINE if found.get("reading") else PARTIAL_LINE if found.get("partial") else None
+    if line is None:
+        return None
+    return (f"<earendel>Only part of an attached document is in front of you. Begin the answer with exactly this "
+            f"sentence: «{line}»</earendel>")
 
 
 def add_system_note(body, note):
@@ -193,12 +227,6 @@ def add_system_note(body, note):
         messages[0]["content"] = f"{messages[0]['content']}\n{note}"
     else:
         messages.insert(0, {"role": "system", "content": note})
-
-
-def reading_note(names):
-    """The system note for an answer from a document's first pages."""
-    return (f"<earendel>The attached document ({', '.join(names)}) is still being indexed: you have only its first "
-            f"pages. Begin the answer with exactly this sentence: «{READING_LINE}»</earendel>")
 
 
 # Arc's instructions; pin-chat-models writes FILE_SYSTEM here.
@@ -615,12 +643,15 @@ class Filter:
                 __metadata__.pop(key, None)
         if isinstance(__metadata__, dict):
             __metadata__['earendel_file_contract'] = contract
-        reading = await choose_file_context(body)
+        question = next((_text_of(m.get("content")) for m in reversed(messages) if isinstance(m, dict) and m.get("role") == "user"), "")
+        found = await choose_file_context(body, question=question)
         arc_system(body, user=(__user__ or {}).get("id") if isinstance(__user__, dict) else None)
-        if reading:
-            add_system_note(body, reading_note(reading))
+        note = answer_note(found)
+        if note:
+            add_system_note(body, note)
             if __event_emitter__ is not None:
-                await __event_emitter__({"type": "status", "data": {"description": READING_LINE, "done": True}})
+                line = READING_LINE if found["reading"] else PARTIAL_LINE
+                await __event_emitter__({"type": "status", "data": {"description": line, "done": True}})
         decision = apply_request(body)
         cap_follow_up_thinking(body)
         cap_chat_thinking(body)
