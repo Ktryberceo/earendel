@@ -114,6 +114,8 @@ pub struct ToolState {
     pub existing_tests: Option<(Vec<String>, f64)>,
     /// The existing tests were looked for once.
     pub existing_measured: bool,
+    /// The project's source state when the job started (source_state).
+    pub start_state: Option<String>,
 }
 
 /// Runs the project's test files (paths from the project's root), each discovered in its own
@@ -2770,7 +2772,14 @@ impl Job {
         if let Some(refusal) = refusal.filter(py::truthy) {
             return Ok((Some(refusal), None));
         }
-        if self.a().acceptance_first {
+        // A job that changed nothing delivers no program of its own: an answer about the project
+        // is not held to a program's checks (live test final17: a correct answer without changes
+        // was refused as not_matched, and the model then rewrote main.py to print it).
+        let unchanged = self.st().tl.start_state.as_deref() == Some(self.source_state(h)?.as_str());
+        if unchanged {
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("unchanged")), ("ok", json!(true))]));
+        }
+        if self.a().acceptance_first && !unchanged {
             let accepting = monotonic();
             let failures = self.acceptance(h, turn).await;
             self.spent("acceptance", accepting);
@@ -2785,7 +2794,7 @@ impl Job {
                 ])), None));
             }
         }
-        if self.a().contract_first {
+        if self.a().contract_first && !unchanged {
             let checking = monotonic();
             let refusal = self.run_checker(h, turn).await;
             self.spent("checker", checking);
@@ -3426,6 +3435,10 @@ impl Job {
         self.load_memory(h)?;
         self.load_preferences()?;
         self.capture_previous_output(h).await?;
+        if self.st().tl.start_state.is_none() {
+            let state = self.source_state(h)?;
+            self.tl(|t| t.start_state = Some(state));
+        }
         self.measure_existing_tests(h).await;
         if self.a().brief_first && self.st().tl.brief.is_null() {
             if let Some(stopped) = self.make_brief(h).await? {

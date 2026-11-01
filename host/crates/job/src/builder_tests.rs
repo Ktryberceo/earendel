@@ -255,3 +255,37 @@ fn a_part_check_with_no_tests_or_pytest_says_what_to_write() {
     let command = Part::of(&json!({"files": ["a.js"], "check": "node a.js"})).unwrap();
     assert!(!command.opening().contains("unittest"), "only for Python test checks");
 }
+
+/// Live test final17: a routine's question on a project was answered right ("venerdì") without
+/// touching files; finish was refused as not_matched (the checker ran main.py) and the model then
+/// rewrote main.py to print the answer. A job that changed nothing is not held to a program's checks.
+#[test]
+fn a_finish_that_changed_nothing_is_not_held_to_the_checker() {
+    let run = |arc: Vec<Value>| {
+        let root = std::env::temp_dir().join(format!("earendel-unchanged-{}-{}", std::process::id(), crate::journal::new_job_id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let root = Temp(root.canonicalize().unwrap());
+        std::fs::write(root.0.join("main.py"), "print('statistiche')\n").unwrap();
+        let model = Model { arc: Mutex::new(arc), parts: Mutex::new(vec![]) };
+        let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
+        let ws = RustWs::open(&root.0, &config, None, earendel_sandbox::exec::Event::new()).unwrap();
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, &model);
+        let contract = json!({"request": "Che giorno sarà il 25 dicembre 2026? Rispondi senza toccare i file.", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
+        let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { contract_first: true, ..ClassAttrs::default() }, JobsConfig::default(), contract, s("fixture-model"), Value::Null);
+        crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(2);
+        // The contract the checker would run: the program must print the answer.
+        job.st().tl.acceptance_contract = json!({"kind": "cli", "command": ["python3", "main.py"], "output": "", "checks": [
+            {"given": {"args": [], "stdin": "", "keys": "", "files": []}, "sees": "Il programma dice venerdì.", "shows": ["venerdì"]}]});
+        job.st().tl.contract_asked = true;
+        let _ = crate::bridge::block_on(job.run_tool_loop(&h));
+        job.history()
+    };
+    let finish = call("finish", json!({"summary": "Sarà venerdì."}));
+    let unchanged = run(vec![turn(vec![finish.clone()])]);
+    assert!(unchanged.iter().any(|r| r["phase"] == "unchanged"), "{unchanged:?}");
+    assert!(!unchanged.iter().any(|r| r["phase"] == "checker"), "no checker for a job that changed nothing: {unchanged:?}");
+    let changed = run(vec![turn(vec![call("write_file", json!({"path": "main.py", "content": "print('altro')\n"})), finish])]);
+    assert!(changed.iter().any(|r| r["phase"] == "checker"), "a change is checked as before: {changed:?}");
+}
