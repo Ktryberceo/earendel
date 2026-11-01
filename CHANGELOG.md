@@ -52,6 +52,10 @@
 - Cloud models: xAI (Grok) beside Anthropic and OpenAI, with the same gate (key in the macOS
   Keychain, daily budget, outgoing log, local fallback). Grok 4.7 and Grok 4.3 come priced; prompts
   of 200k tokens or more count at xAI's double rate.
+- The engine watches macOS's memory pressure: held at "warn" or worse for 30 s, an idle Heavy with
+  two slots is unloaded and comes back with one for the session; every Heavy load logs what it read.
+- The cap of four tool rounds per turn counts only the chat's web searches, never a developer job's
+  tools.
 - A routine's text names its project as context: a question in a routine is answered in the chat
   and never becomes a job on the project.
 - A job on an existing project runs the tests the project already had before and at finish (within
