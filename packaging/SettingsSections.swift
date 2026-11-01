@@ -381,7 +381,7 @@ func arcSection(_ section: SettingsSection) -> ArcSectionInfo {
 let arcSettingsItems: [SettingsItem] = [
     SettingsItem(id: "notify", title: "Notifiche di Earendel", detail: "Spento, nessuna notifica di Arc. Acceso, quelle scelte qui sotto.", keywords: "notifiche avvisi macos fine lavoro", section: .notifications, sub: 0),
     SettingsItem(id: "testNotice", title: "Prova notifica", detail: "Ne manda una adesso, per vedere come arriva.", keywords: "prova test notifica permesso", section: .notifications, sub: 0),
-    SettingsItem(id: "notice.approval", title: "Approvazione richiesta", detail: "Arc vuole modificare dati su un servizio collegato e aspetta il tuo sì.", keywords: "approvazione conferma connettore permesso", section: .notifications, sub: 1),
+    SettingsItem(id: "notice.approval", title: "Approvazione richiesta", detail: "Un comando di Arc o una modifica a un servizio collegato aspetta il tuo sì: la carta compare nella sua chat.", keywords: "approvazione conferma connettore permesso", section: .notifications, sub: 1),
     SettingsItem(id: "notice.needsAnswer", title: "Arc ha bisogno di una risposta", detail: "Un progetto aspetta che rispondi alle sue domande.", keywords: "domanda risposta chiarimento attesa", section: .notifications, sub: 1),
     SettingsItem(id: "notice.replyReady", title: "Risposta pronta", detail: "Arc ha risposto a una richiesta di lavoro.", keywords: "risposta pronta finita", section: .notifications, sub: 1),
     SettingsItem(id: "notice.failed", title: "Lavoro non riuscito", detail: "Arc si è fermato senza consegnare.", keywords: "errore fallito non riuscito", section: .notifications, sub: 1),

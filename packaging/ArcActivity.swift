@@ -298,3 +298,68 @@ func testNoticeBlocker(status: Int, alertStyle: Int, alerts: Int) -> TestNoticeR
     if status == 2 && (alertStyle == 0 || alerts == 1) { return .silent }
     return nil
 }
+
+// MARK: - One confirmation card for commands and connectors (final26 points 33 and 40)
+
+/// Something Arc waits on the person for: a command (`GET /earendel/commands`) or a write to a
+/// connected service (`GET /earendel/connectors` → pending). One card for both, in the chat that
+/// asked when the host says which.
+struct Confirmation: Equatable {
+    enum Kind: String { case command, connector }
+    let kind: Kind
+    let id: String
+    let chatID: String?
+    let title: String
+    let text: String
+    let canAlways: Bool
+    /// Too long to show whole: it can only be denied.
+    let denyOnly: Bool
+
+    init(command: CommandRequest, chatID: String?) {
+        kind = .command
+        id = command.id
+        self.chatID = chatID.flatMap { validChatID($0) ? $0 : nil }
+        title = command.card.title
+        text = command.card.text
+        canAlways = command.canAlways && !command.tooLong
+        denyOnly = command.tooLong
+    }
+
+    /// A connector's pending write: `{id, tool, connector_title, arguments, chat_id?, seconds_left?}`.
+    init?(connector value: [String: Any]) {
+        guard let id = value["id"] as? String, !id.isEmpty, id.count <= 80, let tool = value["tool"] as? String else { return nil }
+        kind = .connector
+        self.id = id
+        chatID = (value["chat_id"] as? String).flatMap { validChatID($0) ? $0 : nil }
+        let service = value["connector_title"] as? String ?? value["connector"] as? String ?? "un servizio collegato"
+        let arguments = (value["arguments"] as? String ?? "").replacingOccurrences(of: "\n", with: " ⏎ ")
+        title = "Arc vuole modificare dati su \(service)"
+        let shown = arguments.count > CommandRequest.shownLimit ? String(arguments.prefix(CommandRequest.shownLimit)) + "…" : arguments
+        let minutes = (value["seconds_left"] as? Int).map { " Tra \(max(1, ($0 + 59) / 60)) min vale come Nega." } ?? ""
+        text = "Strumento «\(tool)»." + (shown.isEmpty ? "" : "\nDati: \(shown)") + "\n\nArc è fermo finché rispondi." + minutes
+        canAlways = false
+        denyOnly = arguments.count > CommandRequest.shownLimit
+    }
+
+    /// Where the answer goes, and its body.
+    func answer(_ answer: CommandAnswer) -> (path: String, body: [String: Any]) {
+        switch kind {
+        case .command: return ("/earendel/commands/\(id)", answer.body)
+        case .connector: return ("/earendel/connectors/pending/\(id)", ["allow": answer != .deny])
+        }
+    }
+
+    /// The card's buttons, Nega first (the default).
+    var buttons: [String] {
+        if denyOnly { return ["Nega"] }
+        return ["Nega", "Consenti"] + (canAlways ? ["Consenti sempre questo comando"] : [])
+    }
+
+    /// Commands from `/earendel/commands`, writes from `/earendel/connectors`.
+    static func list(commands: [String: Any]?, connectors: [String: Any]?) -> [Confirmation] {
+        let rows = (commands?["pending"] as? [[String: Any]]) ?? []
+        let fromCommands = rows.compactMap { row in CommandRequest(row).map { Confirmation(command: $0, chatID: row["chat_id"] as? String) } }
+        let fromConnectors = ((connectors?["pending"] as? [[String: Any]]) ?? []).compactMap { Confirmation(connector: $0) }
+        return fromCommands + fromConnectors
+    }
+}
