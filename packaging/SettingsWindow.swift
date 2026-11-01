@@ -24,11 +24,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     let language = SettingsControl.popup(["Italiano", "English"], nil, nil)
     let notify = SettingsControl.toggle(nil, nil)
     let awake = SettingsControl.toggle(nil, nil)
+    let redoOnboarding = SettingsControl.button("Rifai…")
+    /// Aspetto › Finestra: the same three layouts as la presentazione (LayoutPresets.swift).
+    let layoutPicker = LayoutPresetPicker(selected: nil, compact: true)
     private(set) var imageRow: SettingsRow!
 
     // Aspetto
     let appearancePreview = AppearancePreview()
-    let theme = SettingsControl.popup(["Sistema", "Chiaro", "Scuro"], nil, nil)
+    let theme = ThemeGallery()
     let accent = SettingsControl.popup(AccentChoice.allCases.map(\.title), nil, nil)
     let interfaceFont = SettingsControl.popup(InterfaceFont.allCases.map(\.title), nil, nil)
     let interfaceScale = SettingsControl.popup(AppearanceSettings.interfaceScales.map { "\($0) %" }, nil, nil)
@@ -40,6 +43,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     let density = NSSegmentedControl(labels: Density.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
     let chatWidth = NSSegmentedControl(labels: ChatWidth.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
     let reasoningOpen = SettingsControl.toggle(nil, nil)
+    let toolView = NSSegmentedControl(labels: ToolView.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
+    let diffView = NSSegmentedControl(labels: DiffView.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
     let reduceMotion = SettingsControl.toggle(nil, nil)
     private(set) var reduceMotionRow: SettingsRow!
     /// The Mac's Reduce motion; the check replaces it.
@@ -95,6 +100,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     var onWorkSettingsChanged: (() -> Void)?
     var onDownloadHeavy: (() -> Void)?
     var onOpenProjects: (() -> Void)?
+    /// Rifai la presentazione (OnboardingView.swift, over the work window's chat).
+    var onRedoOnboarding: (() -> Void)?
+    /// After a layout is chosen here: the work window lays itself out.
+    var onLayout: ((LayoutPreset) -> Void)?
     var onVerify: ((NSWindow) -> Void)?
     var onExportDiagnostics: ((NSWindow) -> Void)?
     var onBackup: (() -> Void)?
@@ -371,6 +380,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         wire(arcKind, #selector(arcKindChanged(_:)))
         wire(chooseImage, #selector(choose(_:)))
         wire(removeImage, #selector(remove(_:)))
+        wire(redoOnboarding, #selector(redoOnboardingPressed(_:)))
         personPreview.prefs = prefs
         arcPreview.prefs = prefs
         [nameField, initialsField].forEach { $0.delegate = self }
@@ -392,12 +402,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             SettingsGroup("Quick Entry", footnote: "Scrivi ad Arc da qualunque app, senza aprire la finestra.", [
                 SettingsRow("quickEntry", control: QuickEntryShortcutControl()),
             ]),
+            SettingsGroup("Presentazione", footnote: "Le risposte vanno nelle impostazioni e nella memoria, dove puoi cambiarle.", [
+                SettingsRow("redoOnboarding", control: redoOnboarding),
+            ]),
         ])
     }
 
     private func appearancePage() -> NSView {
         for control in [theme, accent, interfaceFont, interfaceScale, chatText, codeFont, codeSize] as [NSControl] { wire(control, #selector(appearanceChanged(_:))) }
-        for control in [lineSpacing, density, chatWidth] { wire(control, #selector(appearanceChanged(_:))) }
+        for control in [lineSpacing, density, chatWidth, toolView, diffView] { wire(control, #selector(appearanceChanged(_:))) }
         // ⌘+, ⌘− and ⌘0 change the scale from the View menu: the page shows it.
         appearanceObserver = NotificationCenter.default.addObserver(forName: EarendelLook.changed, object: nil, queue: .main) { [weak self] _ in
             self?.loadAppearance()
@@ -405,6 +418,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         wire(reasoningOpen, #selector(reasoningChanged(_:)))
         wire(reduceMotion, #selector(appearanceChanged(_:)))
         reduceMotionRow = SettingsRow("reduceMotion", control: reduceMotion)
+        let themeRow = SettingsRow(title: settingsItem("theme").title, detail: settingsItem("theme").detail, control: nil)
+        themeRow.identifier = NSUserInterfaceItemIdentifier("theme")
+        themeRow.addSubview(theme)
+        themeRow.centering.isActive = false
+        themeRow.titleLabel.topAnchor.constraint(equalTo: themeRow.topAnchor, constant: SettingsStyle.rowInset.top).isActive = true
+        NSLayoutConstraint.activate([
+            theme.leadingAnchor.constraint(equalTo: themeRow.leadingAnchor, constant: SettingsStyle.rowInset.left),
+            theme.trailingAnchor.constraint(equalTo: themeRow.trailingAnchor, constant: -SettingsStyle.rowInset.right),
+            theme.topAnchor.constraint(equalTo: themeRow.detailLabel.bottomAnchor, constant: 12),
+            theme.bottomAnchor.constraint(equalTo: themeRow.bottomAnchor, constant: -SettingsStyle.rowInset.bottom),
+        ])
         let preview = SettingsRow(title: "", detail: "", control: nil)
         preview.identifier = NSUserInterfaceItemIdentifier("appearancePreview")
         preview.titleLabel.isHidden = true
@@ -417,7 +441,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         ])
         return SettingsPageView(title: "Aspetto", summary: SettingsSection.appearance.summary, groups: [
             SettingsGroup("Anteprima", footnote: "Cambia mentre scegli. La chat aperta si aggiorna subito.", [preview]),
-            SettingsGroup("Tema e colore", [SettingsRow("theme", control: theme), SettingsRow("accent", control: accent)]),
+            SettingsGroup("Tema e colore", [themeRow, SettingsRow("accent", control: accent)]),
             SettingsGroup("Testo", footnote: "Questa finestra resta nel carattere di sistema, perché resti sempre leggibile.", [
                 SettingsRow("interfaceFont", control: interfaceFont), SettingsRow("interfaceScale", control: interfaceScale),
                 SettingsRow("chatText", control: chatText),
@@ -425,8 +449,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             ]),
             SettingsGroup("Codice", [SettingsRow("codeFont", control: codeFont), SettingsRow("codeSize", control: codeSize)]),
             SettingsGroup("Densità", [SettingsRow("density", control: density)]),
-            SettingsGroup("Chat", [SettingsRow("chatWidth", control: chatWidth), SettingsRow("reasoningOpen", control: reasoningOpen)]),
+            SettingsGroup("Chat", [SettingsRow("chatWidth", control: chatWidth), SettingsRow("reasoningOpen", control: reasoningOpen),
+                                     SettingsRow("toolView", control: toolView), SettingsRow("diffView", control: diffView)]),
             SettingsGroup("Movimento", [reduceMotionRow]),
+            SettingsGroup("Finestra", footnote: "Come si dispone la finestra: sessioni, chat e pannello con file e terminale. Le larghezze restano quelle che hai trascinato.", layoutRows()),
         ])
     }
 
@@ -445,11 +471,30 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         value.chatWidth = ChatWidth.allCases[max(0, chatWidth.selectedSegment)]
         value.reasoningOpen = reasoningOpen.state == .on
         value.reduceMotion = reduceMotion.state == .on
+        value.toolView = ToolView.allCases[max(0, toolView.selectedSegment)]
+        value.diffView = DiffView.allCases[max(0, diffView.selectedSegment)]
         return value
+    }
+
+    /// One row: the three drawn layouts are the control; the group's title and footnote say what it is.
+    private func layoutRows() -> [NSView] {
+        layoutPicker.onChange = { [weak self] preset in
+            guard let self else { return }
+            preset.save(self.defaults)
+            self.onLayout?(preset)
+        }
+        let row = SettingsRow("layoutPreset", control: layoutPicker)
+        row.titleLabel.isHidden = true
+        row.detailLabel.isHidden = true
+        let start = layoutPicker.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: SettingsStyle.rowInset.left)
+        start.priority = .defaultHigh
+        start.isActive = true
+        return [row]
     }
 
     private func loadAppearance() {
         let saved = AppearanceSettings(defaults)
+        layoutPicker.select(LayoutPreset.current(defaults))
         theme.selectItem(at: [Appearance.system, .light, .dark].firstIndex(of: saved.theme) ?? 2)
         accent.selectItem(at: AccentChoice.allCases.firstIndex(of: saved.accent) ?? 0)
         interfaceFont.selectItem(at: InterfaceFont.allCases.firstIndex(of: saved.font) ?? 0)
@@ -462,7 +507,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         chatWidth.selectedSegment = ChatWidth.allCases.firstIndex(of: saved.chatWidth) ?? 1
         reasoningOpen.state = saved.reasoningOpen ? .on : .off
         reduceMotion.state = saved.reduceMotion ? .on : .off
+        toolView.selectedSegment = ToolView.allCases.firstIndex(of: saved.toolView) ?? 0
+        diffView.selectedSegment = DiffView.allCases.firstIndex(of: saved.diffView) ?? 0
         appearancePreview.settings = saved
+        theme.accent = saved.accent
         let system = systemReduceMotion()
         reduceMotionRow?.say(system ? "Riduci movimento è acceso sul Mac: le animazioni sono già ridotte." : "")
     }
@@ -475,6 +523,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let value = appearanceChoice
         value.save(defaults)
         appearancePreview.settings = value
+        theme.accent = value.accent
         applyAppearance(value, syncReasoning)
     }
 
@@ -695,6 +744,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     @objc func resultClicked(_ sender: SettingsNavRow) {
         guard let id = sender.identifier?.rawValue, let item = settingsIndex.first(where: { $0.id == id }) else { return }
         go(item)
+    }
+
+    @objc func redoOnboardingPressed(_ sender: Any?) {
+        onRedoOnboarding?()
     }
 
     @objc func languageChanged(_ sender: Any?) {

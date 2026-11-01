@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-01 — La presentazione: il primo incontro con Arc (Claude, sessione laterale, ai/onboarding)
+- Vista nativa sopra la chat, in forma di conversazione: nome e come ti chiama Arc, colore (i pallini di Aspetto, applicati subito), tema, lingua, di cosa ti occupi, cartella dei progetti, voce (solo con il pacchetto voce). Continua a ogni passo, Salta sempre visibile, riepilogo modificabile.
+- Domande fisse scritte dall'app; il modello saluta con una riga solo se Light è già caricato, altrimenti resta la riga fissa.
+- Salva scrive impostazioni e memoria (voci confermate); Rifai da Impostazioni › Generale modifica le stesse voci. Salta non salva niente.
+- Verificato: OnboardingCheck.swift (primo/secondo avvio, Salta, memoria, Rifai, voce, chiavi di Aspetto) e 132 test correlati verdi; l'app compila. Non provato dal vivo (nessun avvio, nessuna inferenza).
+- Aggiunte di Giuseppe: dopo il tema la disposizione della finestra (Semplice, Sviluppo, Concentrato, disegnate; anche in Aspetto › Finestra) e «Collega le tue app» (solo dopo un sì legge i nomi delle app e di git/gh/docker; griglia dei soli connettori del host; un clic apre la pagina Connettori). 134 test correlati verdi.
+- Prossimo: prova dal vivo su installazione nuova (elenco in docs/onboarding.md).
+
 ## 2026-11-01 — Una scheda per file cambiato nella chat (Claude, sessione laterale, ai/diff-cards)
 
 - Strada scelta: l'host scrive un blocco ```diff per file (`files_block` in live.rs: ultimo diff della modifica mentre Arc lavora, diff dell'intero lavoro dal journal alla fine); `loader.js` lo trasforma nella scheda. Senza l'app resta un diff evidenziato.
@@ -665,3 +673,10 @@ cambiato, risultato misurato, prossimo passo.
 - Ogni scelta vale subito: app nativa (accento, barra laterale, animazioni) e chat (stile iniettato dall'app, senza ricaricare e senza toccare il bundle di Open WebUI). Esporta/Importa/Ripristina includono le chiavi; tutte le voci sono nella ricerca.
 - Verificato da AppearanceCheck in una WKWebView vera con chat.css: dimensioni, caratteri, interlinea, larghezza, accento chiaro/scuro, passaggio a scuro senza ricaricare. Non provato nell'app avviata (il Mac era occupato).
 - Prossimo: prova dal vivo nella build di oggi, in particolare il ragionamento aperto (impostazione di Open WebUI, ricarica una volta) e i selettori sul DOM reale.
+
+## 2026-11-01 — Aspetto: strumenti, diff, galleria dei temi (Claude, sessione laterale)
+
+- Ramo `ai/appearance-tools` da `ai/031-integration` (daff7b61, con le schede del diff) più `ai/appearance`.
+- Chiamate degli strumenti Prodotto/Tecnica e diff Aperti/Chiusi/Nascosti, letti davvero da loader.js (attributi su `<html>` ed evento `earendel-appearance`); tema come galleria di tre schede con anteprima.
+- Verificato in una WKWebView con i template reali di Open WebUI 0.11.4 e loader.js. Non provato nell'app avviata.
+- Prossimo: prova dal vivo su una chat con strumenti e file cambiati.

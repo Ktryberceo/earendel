@@ -331,6 +331,10 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         picker.prompt = "Crea copia"
         picker.canChooseDirectories = true; picker.canChooseFiles = false
         picker.allowsMultipleSelection = false; picker.canCreateDirectories = false
+        // The person's projects folder, from la presentazione (OnboardingStore.projectsFolderKey).
+        if let folder = UserDefaults.standard.string(forKey: "EarendelProjectsFolder") {
+            picker.directoryURL = URL(fileURLWithPath: folder, isDirectory: true)
+        }
         folderPicker = picker
         let generation = dialogGeneration
         pickerOpen = true; updateControls()

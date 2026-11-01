@@ -183,11 +183,68 @@ enum AppearanceCheck {
         wait(5) { run("document.documentElement.classList.contains('dark')") == "0" }
         expect(style("a", "color") == "rgb(31, 95, 122)", "Earendel's light accent: \(style("a", "color"))")
 
+        checkToolsAndDiffs(web, run: run, style: style)
+
         // Reasoning: the script asks Open WebUI's own settings route only when told to.
         let sync = chosen.pageScript(systemReduceMotion: false, syncReasoning: true)
         expect(sync.contains("/api/v1/users/user/settings/update") && sync.contains("expandDetails") && sync.contains("})(true)"), "reasoning sync")
         expect(!chosen.pageScript(systemReduceMotion: false, syncReasoning: false).contains("expandDetails"), "no sync on a plain change")
         _ = done
+    }
+
+    /// loader.js's "Diff cards" and "Tool calls" (EARENDEL_LOADER_JS) on a page made of Open WebUI
+    /// 0.11.4's own templates for a tool call (its bordered box with input rows and .tool-call-body)
+    /// and a ```diff code block: the app's attributes decide what shows, live, without a reload.
+    static func checkToolsAndDiffs(_ web: WKWebView, run: (String) -> String, style: (String, String) -> String) {
+        let loader = ProcessInfo.processInfo.environment["EARENDEL_LOADER_JS"].flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? ""
+        guard let start = loader.range(of: "// Diff cards") else { return expect(false, "loader.js given (EARENDEL_LOADER_JS)") }
+        let fixture = """
+        <div class="w-full min-w-0" id="toolLine"><div role="button" tabindex="0"><span>Ha usato cerca_sessioni</span></div></div>
+        <div><div id="toolBox" class="border border-gray-50 dark:border-gray-850/30 rounded-2xl my-1.5 p-2.5 space-y-2">
+        <div><div class="text-[0.625rem] uppercase tracking-wider">Input</div> <div class="px-1 space-y-0.5"><div class="flex gap-2 text-xs py-0.5"><span class="font-normal shrink-0">query</span> <span class="break-all">uart</span></div></div></div>
+        <div><div class="text-[0.625rem] uppercase tracking-wider">Output</div> <div class="tool-call-body w-full max-w-none!"><pre class="text-xs">{"sessions": 2}</pre></div></div>
+        </div></div>
+        <div class="language-diff" id="diffWrap"><div id="diffBlock"><button class="copy-code-button">Copia</button><pre><code class="language-diff">--- a/src/uart.rs
+        +++ b/src/uart.rs
+        @@ -1,2 +1,2 @@
+         fn main() {
+        -    old();
+        +    new();
+        </code></pre></div></div>
+        """
+        let json = (try? JSONSerialization.data(withJSONObject: [fixture, String(loader[start.lowerBound...])])).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        let put = run("""
+        (function(){ var parts = \(json); var box = document.createElement('div'); box.id = 'fixture';
+          box.innerHTML = parts[0].replace(/\\n {8}/g, '\\n'); document.body.appendChild(box);
+          (0, eval)(parts[1]); window.__earendelDiff.scan(); window.__earendelTools.mark(); return 'ok'; })()
+        """)
+        expect(put == "ok", "fixture and loader.js: \(put)")
+        func page(_ tools: ToolView, _ diffs: DiffView) {
+            var look = AppearanceSettings()
+            look.toolView = tools
+            look.diffView = diffs
+            _ = run(look.pageScript(systemReduceMotion: false, syncReasoning: false) + ";'ok'")
+        }
+        let card = "document.querySelector('.earendel-diff')"
+        page(.technical, .open)
+        expect(run("document.getElementById('toolBox').classList.contains('earendel-tool-detail')") == "1", "the tool box is found in Open WebUI's template")
+        expect(style("toolBox", "display") == "block", "Tecnica shows input and output")
+        expect(run("\(card).dataset.open + ' ' + !!\(card).querySelector('.lines') + ' ' + getComputedStyle(\(card)).display") == "true true block",
+               "diff card open: \(run("\(card).dataset.open"))")
+        expect(style("diffBlock", "display") == "none", "Open WebUI's diff block stays hidden under the card")
+
+        page(.product, .closed)
+        expect(style("toolBox", "display") == "none" && style("toolLine", "display") == "block", "Prodotto hides the box and keeps the line")
+        expect(run("\(card).dataset.open + ' ' + !!\(card).querySelector('.lines') + ' ' + \(card).querySelector('.name').textContent") == "false false uart.rs",
+               "Chiusi: the card shows only its name: \(run("\(card).dataset.open"))")
+        // The person opens it; the setting does not close it again.
+        _ = run("\(card).querySelector('.head').click(); 'ok'")
+        page(.product, .closed)
+        expect(run("\(card).dataset.open") == "true", "a card the person opened stays open")
+        page(.technical, .hidden)
+        expect(style("toolBox", "display") == "block" && run("getComputedStyle(\(card)).display") == "none", "Nascosti hides the cards, Tecnica shows the box again")
+        page(.technical, .open)
+        expect(run("getComputedStyle(\(card)).display") == "block", "cards back")
     }
 
     /// The page in Impostazioni: every indexed row is on it, the controls save and apply at once.
@@ -202,15 +259,23 @@ enum AppearanceCheck {
         expect(settings.current == .appearance && SettingsSection.allCases[1] == .appearance, "Aspetto after Generale")
         expect(NSImage(systemSymbolName: SettingsSection.appearance.symbol, accessibilityDescription: nil) != nil, "Aspetto's symbol")
         let ids = settingsIndex.filter { $0.section == .appearance }.map(\.id)
-        expect(ids.count == 13, "indexed rows: \(ids)")
-        for id in ids where id != "appearancePreview" { expect(settings.row(id)?.control != nil, "row \(id) with its control") }
+        expect(ids.count == 16, "indexed rows: \(ids)")
+        for id in ids where !["appearancePreview", "theme"].contains(id) { expect(settings.row(id)?.control != nil, "row \(id) with its control") }
+        expect(settings.row("theme")?.subviews.contains(settings.theme) == true, "the theme gallery in its row")
         expect(settings.row("appearancePreview")?.subviews.contains(settings.appearancePreview) == true, "the preview on top")
         for (query, id) in [("interlinea", "lineSpacing"), ("tema scuro", "theme"), ("monospaziato", "codeFont"), ("animazioni", "reduceMotion"),
-                            ("ragionamento", "reasoningOpen"), ("zoom", "interfaceScale"), ("testo messaggi", "chatText"), ("larghezza", "chatWidth"), ("densità", "density"), ("colore", "accent")] {
+                            ("ragionamento", "reasoningOpen"), ("zoom", "interfaceScale"), ("strumenti", "toolView"), ("diff", "diffView"), ("testo messaggi", "chatText"), ("larghezza", "chatWidth"), ("densità", "density"), ("colore", "accent")] {
             expect(searchSettings(query).first?.id == id, "search \(query): \(searchSettings(query).map(\.id))")
         }
         expect(settings.theme.indexOfSelectedItem == 2 && settings.interfaceScale.indexOfSelectedItem == 1 && settings.chatText.indexOfSelectedItem == 1, "the page shows the first look")
 
+        // The theme gallery: a click on Chiaro picks it, saves it and applies it.
+        settings.window?.layoutIfNeeded()
+        expect(settings.theme.card(0).width > 100 && settings.theme.bounds.height == ThemeGallery.height, "three cards: \(settings.theme.bounds)")
+        settings.theme.pick(1)
+        expect(AppearanceSettings(defaults).theme == .light && applied.last?.0.theme == .light && settings.theme.titleOfSelectedItem == "Chiaro",
+               "gallery picks Chiaro")
+        applied.removeAll()
         settings.accent.selectItem(at: AccentChoice.allCases.firstIndex(of: .plum)!)
         settings.accent.sendAction(settings.accent.action, to: settings.accent.target)
         expect(AppearanceSettings(defaults).accent == .plum && applied.last?.0.accent == .plum && applied.last?.1 == false, "accent saved and applied")
@@ -238,9 +303,9 @@ enum AppearanceCheck {
         if let directory = ProcessInfo.processInfo.environment["EARENDEL_APPEARANCE_RENDER"], let window = settings.window {
             try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
             let page = settings.pages[.appearance]?.first as? SettingsPageView
-            for (name, look, row) in [("light", NSAppearance.Name.aqua, "theme"), ("dark", .darkAqua, "theme"), ("light-bottom", .aqua, "codeFont"), ("dark-text", .darkAqua, "interfaceFont")] {
+            for (name, look, row) in [("light", NSAppearance.Name.aqua, "theme"), ("dark", .darkAqua, "theme"), ("light-theme", .aqua, "theme2"), ("dark-theme", .darkAqua, "theme2"), ("dark-text", .darkAqua, "interfaceFont")] {
                 window.appearance = NSAppearance(named: look)
-                if let page, let target = settings.row(row) { page.reveal(row == "theme" ? page.stack : target) }
+                if let page, let target = settings.row(row == "theme2" ? "theme" : row) { page.reveal(row == "theme" ? page.stack : target) }
                 window.contentView?.layoutSubtreeIfNeeded()
                 if let view = window.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
                     view.cacheDisplay(in: view.bounds, to: bitmap)

@@ -17,7 +17,7 @@ SOURCES = ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Work
            'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'AgentsPanel.swift', 'Avatars.swift',
            'WorkspaceLocal.swift', 'MemoryPage.swift', 'ConnectorsPage.swift', 'ConnectedApps.swift', 'ConnectedAppsView.swift',
            'CloudSettingsView.swift', 'SettingsSections.swift', 'AppearanceSettings.swift', 'SettingsKit.swift', 'QuickEntry.swift',
-           'SettingsWindow.swift', 'AppearanceCheck.swift')
+           'LayoutPresets.swift', 'SettingsWindow.swift', 'AppearanceCheck.swift')
 
 
 @unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')
@@ -30,7 +30,7 @@ class Appearance(unittest.TestCase):
                                     *[str(PACKAGING / name) for name in SOURCES], '-framework', 'Cocoa', '-framework', 'WebKit', '-framework', 'Carbon'],
                                    capture_output=True, text=True, timeout=600)
             self.assertEqual(built.returncode, 0, built.stderr[-4000:])
-            env = dict(os.environ, EARENDEL_CHAT_CSS=str(PACKAGING / 'brand/chat.css'),
+            env = dict(os.environ, EARENDEL_CHAT_CSS=str(PACKAGING / 'brand/chat.css'), EARENDEL_LOADER_JS=str(PACKAGING / 'loader.js'),
                        **({'EARENDEL_APPEARANCE_RENDER': render} if render else {}))
             ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120, env=env)
         self.assertEqual(ran.returncode, 0, ran.stderr)

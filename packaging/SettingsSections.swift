@@ -49,8 +49,8 @@ enum SettingsSection: String, CaseIterable {
     /// page: Nel cloud, Connettori, App collegate, Memoria); otherwise each is a group of the page.
     var subsections: [String] {
         switch self {
-        case .general: return ["Lingua", "Lavoro di Arc", "Il tuo avatar", "Avatar di Arc", "Quick Entry"]
-        case .appearance: return ["Anteprima", "Tema e colore", "Testo", "Codice", "Densità", "Chat", "Movimento"]
+        case .general: return ["Lingua", "Lavoro di Arc", "Il tuo avatar", "Avatar di Arc", "Quick Entry", "Presentazione"]
+        case .appearance: return ["Anteprima", "Tema e colore", "Testo", "Codice", "Densità", "Chat", "Movimento", "Finestra"]
         case .models: return ["Sul Mac", "Nel cloud"]
         case .projects: return ["Progetti locali"]
         case .connections: return ["Connettori", "App collegate"]
@@ -202,11 +202,12 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "image", title: "Immagine", detail: "Una foto per il tuo avatar.", keywords: "foto immagine avatar", section: .general, sub: 2),
     SettingsItem(id: "arcKind", title: "Avatar di Arc", detail: "Accanto alle risposte di Arc e alla voce Agenti.", keywords: "arc avatar simbolo", section: .general, sub: 3),
     SettingsItem(id: "quickEntry", title: "Scorciatoia della Quick Entry", detail: "Apre il pannello per scrivere ad Arc sopra qualunque app.", keywords: "quick entry scorciatoia tastiera pannello globale", section: .general, sub: 4),
+    SettingsItem(id: "redoOnboarding", title: "Rifai la presentazione", detail: "Nome, colore, tema, lingua, di cosa ti occupi, cartella dei progetti e voce, con Arc. Salta non cambia niente.", keywords: "presentazione benvenuto inizio primo avvio onboarding configurazione rifai", section: .general, sub: 5),
     SettingsItem(id: "appearancePreview", title: "Anteprima dell’aspetto", detail: "Barra laterale, messaggio e codice con le scelte di questa pagina.", keywords: "anteprima esempio prova aspetto", section: .appearance, sub: 0),
     SettingsItem(id: "theme", title: "Tema", detail: "Sistema segue il Mac; Chiaro e Scuro restano fissi.", keywords: "tema chiaro scuro dark light sistema notte modalità", section: .appearance, sub: 1),
     SettingsItem(id: "accent", title: "Colore d’accento", detail: "Link, pulsanti, icone e intestazioni. Tutti leggibili in chiaro e in scuro.", keywords: "colore accento tinta blu indaco salvia verde prugna viola grafite grigio", section: .appearance, sub: 1),
     SettingsItem(id: "interfaceFont", title: "Carattere dell’interfaccia", detail: "Per la chat e la barra laterale.", keywords: "carattere font tipografia serif arrotondato avenir charter", section: .appearance, sub: 2),
-    SettingsItem(id: "interfaceScale", title: "Scala dell’interfaccia", detail: "Tutta la chat e la barra laterale. ⌘+ ingrandisce, ⌘− rimpicciolisce, ⌘0 torna al 100 %.", keywords: "scala zoom ingrandisci rimpicciolisci percentuale dimensione interfaccia grande piccolo", section: .appearance, sub: 2),
+    SettingsItem(id: "interfaceScale", title: "Scala dell’interfaccia", detail: "Tutta la chat e la barra laterale. ⌘+ ingrandisce, ⌘− rimpicciolisce, ⌘0 torna al 100\u{a0}%.", keywords: "scala zoom ingrandisci rimpicciolisci percentuale dimensione interfaccia grande piccolo", section: .appearance, sub: 2),
     SettingsItem(id: "chatText", title: "Testo della chat", detail: "Solo i messaggi, sopra la scala dell’interfaccia.", keywords: "dimensione testo messaggi chat grande piccolo leggibilità corpo percentuale", section: .appearance, sub: 2),
     SettingsItem(id: "lineSpacing", title: "Interlinea della chat", detail: "Lo spazio tra le righe dei messaggi.", keywords: "interlinea righe spazio altezza riga", section: .appearance, sub: 2),
     SettingsItem(id: "codeFont", title: "Carattere del codice", detail: "Monospaziato, per i blocchi di codice e i comandi.", keywords: "codice monospaziato mono font menlo monaco sf mono courier", section: .appearance, sub: 3),
@@ -214,7 +215,10 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "density", title: "Densità", detail: "Compatta stringe righe, barra laterale e schede.", keywords: "densità compatta comoda spazio spaziature righe", section: .appearance, sub: 4),
     SettingsItem(id: "chatWidth", title: "Larghezza dei messaggi", detail: "Quanto si allargano i messaggi nella chat.", keywords: "larghezza messaggi colonna stretta media piena", section: .appearance, sub: 5),
     SettingsItem(id: "reasoningOpen", title: "Mostra il ragionamento aperto", detail: "Ragionamento e passi di Arc si aprono da soli; se spento restano chiusi, un clic li apre.", keywords: "ragionamento pensiero dettagli espandi apri chiudi", section: .appearance, sub: 5),
+    SettingsItem(id: "toolView", title: "Chiamate degli strumenti", detail: "Prodotto mostra cosa ha usato Arc; Tecnica anche i dati passati e ricevuti.", keywords: "strumenti chiamate tool prodotto tecnica argomenti risultato dettagli json", section: .appearance, sub: 5),
+    SettingsItem(id: "diffView", title: "Diff dei file", detail: "Le schede dei file cambiati da Arc: aperte, chiuse sul nome o nascoste.", keywords: "diff modifiche file cambiati schede righe codice nascondi mostra", section: .appearance, sub: 5),
     SettingsItem(id: "reduceMotion", title: "Riduci le animazioni", detail: "Anche quando è acceso Riduci movimento sul Mac.", keywords: "animazioni movimento riduci accessibilità transizioni", section: .appearance, sub: 6),
+    SettingsItem(id: "layoutPreset", title: "Disposizione della finestra", detail: "Semplice, Sviluppo o Concentrato: sessioni, chat e pannello con file e terminale. Anche nella presentazione.", keywords: "disposizione layout finestra colonne pannello terminale sessioni barra laterale semplice sviluppo concentrato", section: .appearance, sub: 7),
     SettingsItem(id: "localModels", title: "Modelli sul Mac", detail: "Arc Light, Medium e Heavy rispondono senza internet.", keywords: "light medium heavy locale offline qwen modello", section: .models, sub: 0),
     SettingsItem(id: "heavy", title: "Arc Heavy", detail: "Il più capace: scrive e rivede il codice. Va scaricato a parte.", keywords: "heavy scarica download modello", section: .models, sub: 0),
     SettingsItem(id: "cloud", title: "Modelli cloud", detail: "Chiavi, budget giornaliero e registro di ciò che esce dal Mac.", keywords: "cloud anthropic openai xai grok claude gpt chiave budget", section: .models, sub: 1),
@@ -276,7 +280,10 @@ enum SettingsArchive {
         // Impostazioni › Aspetto (AppearanceSettings.archiveKeys; the theme is EarendelAppearance above).
         "EarendelAccent": .string, "EarendelInterfaceFont": .string, "EarendelInterfaceScale": .number, "EarendelChatTextSize": .number, "EarendelCodeFont": .string,
         "EarendelCodeSize": .number, "EarendelLineSpacing": .string, "EarendelDensity": .string, "EarendelChatWidth": .string,
-        "EarendelReasoningOpen": .bool, "EarendelReduceMotion": .bool,
+        "EarendelReasoningOpen": .bool, "EarendelReduceMotion": .bool, "EarendelToolView": .string, "EarendelDiffView": .string,
+        // La presentazione (OnboardingStore; name, language, accent and theme are above).
+        "EarendelCallName": .string, "EarendelAbout": .string, "EarendelProjectsFolder": .string,
+        "EarendelVoiceReadAloud": .bool, "EarendelVoiceDictation": .bool,
     ]
     static let format = "earendel-impostazioni"
 
