@@ -718,3 +718,11 @@ cambiato, risultato misurato, prossimo passo.
 - Unreal: piano scritto in docs/design/unreal-remote-execution.md (client Rust per Python Remote Execution, nessun codice di terzi).
 - Prossimo: prova dal vivo con un progetto Unity 6.
 
+
+## 2026-11-01 — final26: Impostazioni e carta di conferma (Claude, sessione laterale)
+
+- Ramo `ai/final26-settings` da `ai/031-integration` (51d9b41a). Punti 10, 11, 12, 25, 26 e la parte app di 33 e 40.
+- Modelli di Arc con i dati veri del motore; tolta la finestra «Arc Heavy…». Pagina Aiutanti (paralleli, passi, minuti, ragionamento) letta dal job.
+- Cloud: «Collega» chiede al fornitore l'elenco dei modelli; prezzi da una tabella verificata oggi sulle pagine ufficiali, mai scritti a mano. Selettore della chat con i gruppi «Sul Mac» e «Nel cloud».
+- Carta unica per comandi e connettori nella chat che chiede, letta a ogni controllo; testo dell'host filtrato. «Prova notifica» legge il permesso vero di macOS.
+- Verificato con test Rust (motore, host, job, setup) e Swift. Non provato dal vivo. Restano: «Usa questo modello» (serve il motore), il nuovo fissaggio dei modelli dopo «Collega», chat_id dall'host.
