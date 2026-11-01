@@ -1143,3 +1143,35 @@ fn chatgpt_id_token_checks_signature_issuer_audience_expiry_and_nonce() {
     let forged = format!("{h}.{}.{sig}", chatgpt::b64url(json!({"iss": "https://auth.openai.com", "sub": "attacker", "aud": "oaiapp_x", "nonce": "n", "exp": now + 60}).to_string().as_bytes()));
     assert!(check(&good, Some(forged)).unwrap_err().contains("firma"));
 }
+
+/// Impostazioni › Fornitori › Endpoint personalizzati: an OpenAI-compatible server at the address
+/// given, without a key; «Collega» lists what it serves, free when it runs on this Mac; a chat to
+/// one of its models goes there with Chat Completions, no Authorization header.
+#[test]
+fn a_custom_endpoint_without_a_key_lists_its_models_and_answers() {
+    let (port, log) = fake(|seen| match seen.path.as_str() {
+        "/v1/models?limit=1000" => Reply::Status(200, json!({"data": [{"id": "local-model-q4"}, {"id": "nomic-embedding"}]}), vec![]),
+        _ => Reply::Sse(openai_answer()),
+    });
+    let mut cfg = CloudConfig::default();
+    cfg.enabled = true;
+    let w = world(Some(cfg), &[]);
+    let base = format!("http://127.0.0.1:{port}");
+    let set = json!({"custom": {"enabled": true, "base_url": base}});
+    assert_eq!(request(w.port, "POST", "/earendel/cloud/config", Some(set), &[("X-Earendel-Admin", ADMIN)]).0, 200);
+    let (status, body) = request(w.port, "POST", "/earendel/cloud/connect", Some(json!({"provider": "custom"})), &[("X-Earendel-Admin", ADMIN)]);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    let ids: Vec<&str> = v["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["local-model-q4"], "embeddings left out");
+    assert_eq!((v["models"][0]["input_per_mtok"].as_f64(), v["models"][0]["output_per_mtok"].as_f64()), (Some(0.0), Some(0.0)), "free on this Mac");
+    let choose = json!({"custom": {"models": [{"id": "local-model-q4", "label": "Local"}]}});
+    assert_eq!(request(w.port, "POST", "/earendel/cloud/config", Some(choose), &[("X-Earendel-Admin", ADMIN)]).0, 200);
+    let (_, tags) = request(w.port, "GET", "/api/tags", None, &[]);
+    assert!(String::from_utf8_lossy(&tags).contains("cloud/custom/local-model-q4"), "listed for the chat");
+    let (status, answer) = request(w.port, "POST", "/api/chat", Some(chat("cloud/custom/local-model-q4")), &[]);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&answer));
+    let seen = log.lock().unwrap();
+    let chat = seen.iter().find(|s| s.path == "/v1/chat/completions").expect("the chat went to the endpoint");
+    assert!(!chat.headers.contains_key("authorization"), "no key, no Authorization header");
+}

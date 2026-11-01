@@ -39,7 +39,7 @@ enum SettingsCheck {
         // The menu keeps its entries, in the old order; each lands on the section that holds it.
         let landing = Dictionary(uniqueKeysWithValues: settingsMenuEntries.map { ($0.italian, $0) })
         let expected: [(String, SettingsSection, Int)] = [
-            ("Lingua", .general, 0), ("Copia di sicurezza", .memory, 1), ("Modelli di Arc…", .providers, 2),
+            ("Lingua", .general, 0), ("Copia di sicurezza", .memory, 1), ("Modelli di Arc…", .providers, 3),
             ("Esporta diagnostica runtime (24 ore)…", .diagnostics, 1), ("Verifica Earendel…", .diagnostics, 0),
             ("Modelli cloud…", .providers, 1), ("Progetti locali…", .projects, 0), ("App collegate…", .connections, 1),
             ("Sviluppo con un piano per giro…", .advanced, 0), ("Avvisa quando Arc finisce un lavoro…", .notifications, 0),
@@ -115,7 +115,7 @@ enum SettingsCheck {
 
         // Modelli di Arc: the three local models as the engine describes them; Heavy like the others.
         asked = []
-        settings.show(.providers, pane: 2)
+        settings.show(.providers, pane: 3)
         expect(asked == ["/earendel/status", "/earendel/machine", "/earendel/models/catalog"], "asked: \(asked)")
         expect(settings.offers.map(\.name) == ["Qwen3.6 35B-A3B", "Granite 4.2 8B"] && settings.offers[0].detail.contains("Ci sta sul tuo Mac · Contesto 256K pieno")
                && settings.offers[0].detail.contains("Apache 2.0") && settings.row("offer-granite-4.2-8b-Q4_K_M.gguf") != nil, "catalog: \(settings.offers.map(\.detail))")
@@ -414,9 +414,9 @@ enum SettingsCheck {
                 ["name": "qwen3.8:27b", "label": "Arc Medium", "role": "medium", "state": "paused", "usable": false, "percent": 40],
             ]]] : nil)
         }
-        settings.show(.providers, pane: 2)
+        settings.show(.providers, pane: 3)
         expect(settings.localRows.map(\.canDownload) == [false, true, false], "only the stopped Medium: \(settings.localRows.map(\.canDownload))")
-        let download = all(settings.pages[.providers]![2]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-medium" }
+        let download = all(settings.pages[.providers]![3]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-medium" }
         download?.performClick(nil)
         expect(sent.last?.0 == "POST" && sent.last?.1 == "/earendel/downloads/resume", "download resumed: \(sent.last?.1 ?? "")")
 
@@ -472,8 +472,8 @@ enum SettingsCheck {
             default: done(0, nil)
             }
         }
-        settings.show(.providers, pane: 2)
-        let page2 = settings.pages[.providers]![2]
+        settings.show(.providers, pane: 3)
+        let page2 = settings.pages[.providers]![3]
         let button = { (file: String) in all(page2).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == file } }
         expect(settings.offers.map(\.stateText) == ["Ci sta", "Scarico… 50%", "Scaricato e verificato", "In uso"], "states: \(settings.offers.map(\.stateText))")
         expect(button("coder.gguf")?.title == "Scarica" && button("glm.gguf")?.title == "Annulla" && button("q27.gguf")?.title == "Usa per Medium" && button("g8.gguf") == nil, "one action per offer")
@@ -487,6 +487,30 @@ enum SettingsCheck {
         expect(settings.row("offer-q27.gguf")?.detailLabel.stringValue.contains("dal prossimo avvio") == true, "says when it applies")
         all(page2).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "light" }?.performClick(nil)
         expect(sent.last?.1 == "/earendel/models/use" && sent.last?.2?["reset"] as? Bool == true && sent.last?.2?["role"] as? String == "light", "Torna al modello di Arc")
+
+        // Fornitori › Endpoint personalizzati: the address first, then Collega; no budget group here.
+        let custom = settings.customCloud
+        var customSent: [(String, [String: Any]?)] = []
+        var customState: [String: Any] = ["enabled": true, "daily_budget_usd": 2.0, "providers": ["custom": ["enabled": false, "has_key": false, "base_url": "", "models": []]]]
+        custom.request = { _, path, body, done in
+            customSent.append((path, body))
+            if path == "/earendel/cloud/config", let base = (body?["custom"] as? [String: Any])?["base_url"] {
+                customState["providers"] = ["custom": ["enabled": true, "has_key": true, "base_url": base, "models": []]]
+            }
+            done(200, path == "/earendel/cloud/connect" ? ["models": [["id": "local-q4", "label": "local-q4", "input_per_mtok": 0, "output_per_mtok": 0, "price_known": false]]] : customState)
+        }
+        settings.show(.providers, pane: 2)
+        custom.reload()
+        let endpoint = custom.sections["custom"]!
+        expect(!endpoint.connect.isEnabled && custom.addressRow != nil && custom.budgetRow == nil, "the address first, no budget here")
+        custom.address.stringValue = "http://example.com"
+        custom.saveAddressPressed(nil)
+        expect(!customSent.contains { $0.0 == "/earendel/cloud/config" } && custom.addressRow!.detailLabel.stringValue.contains("https://"), "plain http only on this Mac")
+        custom.address.stringValue = "http://127.0.0.1:1234"
+        custom.saveAddressPressed(nil)
+        expect((customSent.last?.1?["custom"] as? [String: Any])?["base_url"] as? String == "http://127.0.0.1:1234" && endpoint.connect.isEnabled, "address saved, Collega on")
+        endpoint.connect.performClick(nil)
+        expect(customSent.contains { $0.0 == "/earendel/cloud/connect" && $0.1?["provider"] as? String == "custom" } && endpoint.offers.map(\.id) == ["local-q4"], "Collega lists the endpoint's models")
 
         // Voce: saved where Quick Entry and the chat read it.
         var voice = 0
@@ -531,7 +555,7 @@ enum SettingsCheck {
     static func design(_ settings: SettingsWindowController, defaults: UserDefaults, temp: URL) {
         let window = settings.window!
         // Every row the index names is on its page (the embedded pages and the footer are elsewhere).
-        let elsewhere: Set<String> = ["cloud", "connectors", "apps", "memory", "settingsExport", "settingsImport", "settingsReset", "localModels", "archived", "accounts"]
+        let elsewhere: Set<String> = ["cloud", "connectors", "apps", "memory", "settingsExport", "settingsImport", "settingsReset", "localModels", "archived", "accounts", "customEndpoint"]
         for item in settingsIndex where !elsewhere.contains(item.id) {
             settings.select(item.section, pane: item.sub)
             expect(settings.row(item.id) != nil, "row \(item.id) on its page")

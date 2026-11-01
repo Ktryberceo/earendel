@@ -128,6 +128,8 @@ pub struct CloudConfig {
     pub anthropic: ProviderConfig,
     pub openai: ProviderConfig,
     pub xai: ProviderConfig,
+    /// Impostazioni › Fornitori › Endpoint personalizzati (Provider::Custom): no address until given.
+    pub custom: ProviderConfig,
 }
 
 impl Default for CloudConfig {
@@ -156,6 +158,7 @@ impl Default for CloudConfig {
                     ModelPrice::new("grok-4.3", "Grok 4.3", Some(1.25), Some(2.5)).long(200_000, 2.0),
                 ],
             },
+            custom: ProviderConfig { enabled: false, base_url: String::new(), models: vec![] },
         }
     }
 }
@@ -185,6 +188,7 @@ impl CloudConfig {
             Provider::Anthropic => &self.anthropic,
             Provider::OpenAI => &self.openai,
             Provider::XAI => &self.xai,
+            Provider::Custom => &self.custom,
         }
     }
 
@@ -193,6 +197,7 @@ impl CloudConfig {
             Provider::Anthropic => &mut self.anthropic,
             Provider::OpenAI => &mut self.openai,
             Provider::XAI => &mut self.xai,
+            Provider::Custom => &mut self.custom,
         }
     }
 
@@ -228,6 +233,7 @@ impl CloudConfig {
             "anthropic": p(&self.anthropic),
             "openai": p(&self.openai),
             "xai": p(&self.xai),
+            "custom": p(&self.custom),
         })
     }
 
@@ -264,7 +270,8 @@ fn merge_provider(c: &mut ProviderConfig, v: &Value) -> Result<(), String> {
     if let Some(e) = o.get("enabled") {
         c.enabled = e.as_bool().ok_or("enabled deve essere vero o falso")?;
     }
-    if let Some(u) = o.get("base_url") {
+    // An empty address is no change (an endpoint of one's own has none until given).
+    if let Some(u) = o.get("base_url").filter(|u| !u.as_str().unwrap_or("").trim().is_empty()) {
         let url = u.as_str().unwrap_or("").trim().trim_end_matches('/');
         if !base_url_ok(url) {
             return Err("l'indirizzo del fornitore deve iniziare con https://".into());

@@ -51,16 +51,22 @@ pub enum Provider {
     OpenAI,
     /// xAI's Grok (docs.x.ai, read 2026-10-31): OpenAI's Chat Completions shape, its legacy endpoint.
     XAI,
+    /// Impostazioni › Fornitori › Endpoint personalizzati: any server with OpenAI's Chat Completions
+    /// and models list (LM Studio, a company proxy…), at the address the person gives; a key only
+    /// if it wants one. Its prices are not known: on this Mac they are 0, elsewhere the highest
+    /// known OpenAI price counts against the budget.
+    Custom,
 }
 
 impl Provider {
-    pub const ALL: [Provider; 3] = [Provider::Anthropic, Provider::OpenAI, Provider::XAI];
+    pub const ALL: [Provider; 4] = [Provider::Anthropic, Provider::OpenAI, Provider::XAI, Provider::Custom];
 
     pub fn id(self) -> &'static str {
         match self {
             Provider::Anthropic => "anthropic",
             Provider::OpenAI => "openai",
             Provider::XAI => "xai",
+            Provider::Custom => "custom",
         }
     }
 
@@ -69,6 +75,7 @@ impl Provider {
             Provider::Anthropic => "Anthropic",
             Provider::OpenAI => "OpenAI",
             Provider::XAI => "xAI",
+            Provider::Custom => "Endpoint personalizzato",
         }
     }
 
@@ -77,6 +84,7 @@ impl Provider {
             "anthropic" => Some(Provider::Anthropic),
             "openai" => Some(Provider::OpenAI),
             "xai" => Some(Provider::XAI),
+            "custom" => Some(Provider::Custom),
             _ => None,
         }
     }
@@ -86,6 +94,7 @@ impl Provider {
             Provider::Anthropic => "https://api.anthropic.com",
             Provider::OpenAI => "https://api.openai.com",
             Provider::XAI => "https://api.x.ai",
+            Provider::Custom => "",
         }
     }
 }
@@ -264,6 +273,10 @@ impl Cloud {
     }
 
     fn has_key(&self, p: Provider) -> bool {
+        // An endpoint of one's own is usable with an address and no key.
+        if p == Provider::Custom && !self.config().custom.base_url.is_empty() {
+            return true;
+        }
         let mut known = self.has_key.lock().unwrap_or_else(|e| e.into_inner());
         *known.entry(p).or_insert_with(|| self.keys.get(p).is_some())
     }
@@ -330,13 +343,14 @@ impl Cloud {
         let mut next = self.config().merged(v)?;
         // Prices come from the verified table, never from the request (final26 point 25); a model the
         // table does not know costs the provider's highest known price.
+        let custom_base = next.custom.base_url.clone();
         for p in Provider::ALL {
             for m in next.provider_mut(p).models.iter_mut() {
                 let label = m.label.clone();
                 *m = match prices::known(p, &m.id) {
                     Some(k) => k.price(),
                     None => {
-                        let (input, output) = prices::prudent(p);
+                        let (input, output) = if p == Provider::Custom { prices::custom_price(&custom_base) } else { prices::prudent(p) };
                         config::ModelPrice::new(&m.id, if label.is_empty() { &m.id } else { &label }, Some(input), Some(output))
                     }
                 };
@@ -368,7 +382,12 @@ impl Cloud {
     /// until the person chooses (`set_config`). Only the key leaves, to the provider itself.
     pub fn connect(&self, v: &Value) -> Result<Value, String> {
         let p = v["provider"].as_str().and_then(Provider::parse).ok_or("fornitore sconosciuto")?;
-        let key = self.keys.get(p).ok_or_else(|| format!("manca la chiave di {}: incollala e premi Salva", p.label()))?;
+        // An endpoint of one's own may need no key.
+        let key = match (self.keys.get(p), p) {
+            (Some(k), _) => k,
+            (None, Provider::Custom) => String::new(),
+            (None, _) => return Err(format!("manca la chiave di {}: incollala e premi Salva", p.label())),
+        };
         let cfg = self.config();
         let base = cfg.provider(p).base_url.trim_end_matches('/').to_string();
         let mut headers = vec![("User-Agent".to_string(), format!("Earendel/{}", env!("CARGO_PKG_VERSION")))];
@@ -377,7 +396,14 @@ impl Cloud {
                 headers.push(("x-api-key".into(), key));
                 headers.push(("anthropic-version".into(), anthropic::VERSION.into()));
             }
-            Provider::OpenAI | Provider::XAI => headers.push(("Authorization".into(), format!("Bearer {key}"))),
+            Provider::OpenAI | Provider::XAI | Provider::Custom => {
+                if !key.is_empty() {
+                    headers.push(("Authorization".into(), format!("Bearer {key}")));
+                }
+            }
+        }
+        if base.is_empty() {
+            return Err("scrivi prima l'indirizzo dell'endpoint".into());
         }
         let request = net::Request { url: format!("{base}/v1/models?limit=1000"), method: Some("GET".into()), data: None, headers, timeout: Some(20.0) };
         let mut response = net::urlopen(&request).map_err(|e| failure(&e, p))?;
@@ -385,7 +411,17 @@ impl Cloud {
         let body = response.read_all().map_err(|e| format!("{} non ha risposto per intero: {}", p.label(), e.message))?;
         let listed: Value = serde_json::from_slice(&body).map_err(|_| format!("{} ha risposto qualcosa che non è un elenco di modelli", p.label()))?;
         let chosen: Vec<String> = cfg.provider(p).models.iter().map(|m| m.id.clone()).collect();
-        Ok(json!({"provider": p.id(), "models": connect_rows(p, &listed, &chosen), "verified_on": prices::VERIFIED_ON}))
+        let mut rows = connect_rows(p, &listed, &chosen);
+        if p == Provider::Custom {
+            // Its own server says what it serves; the price is Earendel's rule, said in the row.
+            let (input, output) = prices::custom_price(&base);
+            for r in &mut rows {
+                r["input_per_mtok"] = json!(input);
+                r["output_per_mtok"] = json!(output);
+                r["about"] = json!(if input == 0.0 { "Sul tuo endpoint, su questo Mac: non costa niente." } else { "Prezzo non noto: conta il più alto di OpenAI nel budget." });
+            }
+        }
+        Ok(json!({"provider": p.id(), "models": rows, "verified_on": prices::VERIFIED_ON}))
     }
 
     /// The fallback's local model and its role's name ("Light").
@@ -442,7 +478,11 @@ impl Cloud {
             return Err(format!("{} è spento nelle Impostazioni", provider.label()));
         }
         let price = pc.model(&model_id).filter(|m| m.priced()).cloned().ok_or_else(|| format!("{model_id} non ha un prezzo nelle Impostazioni"))?;
-        let key = self.keys.get(provider).ok_or_else(|| format!("manca la chiave di {}", provider.label()))?;
+        let key = match self.keys.get(provider) {
+            Some(k) => k,
+            None if provider == Provider::Custom => String::new(),
+            None => return Err(format!("manca la chiave di {}", provider.label())),
+        };
         // Impostazioni › Sicurezza › Oscura i segreti (redact.rs), before anything is converted.
         let redacted;
         let body = if redact::enabled(&self.dir) {
@@ -457,6 +497,7 @@ impl Cloud {
             Provider::Anthropic => anthropic::request(body, &model_id),
             Provider::OpenAI => openai::request(body, &model_id),
             Provider::XAI => openai::xai_request(body, &model_id),
+            Provider::Custom => openai::xai_request(body, &model_id),
         }
         .map_err(|e| format!("richiesta non convertibile ({e})"))?;
         // The budget: the prompt at one token per 3 bytes (more than providers count for text) and
@@ -465,7 +506,7 @@ impl Cloud {
         let bound_key = match provider {
             Provider::Anthropic => "max_tokens",
             Provider::OpenAI => "max_completion_tokens",
-            Provider::XAI => "max_tokens",
+            Provider::XAI | Provider::Custom => "max_tokens",
         };
         let wanted = payload[bound_key].as_u64().unwrap_or(translate::DEFAULT_OUTPUT_TOKENS as u64);
         let prompt_tokens = (payload.to_string().len() / 3) as u64;
@@ -485,8 +526,11 @@ impl Cloud {
                 headers.push(("anthropic-version".into(), anthropic::VERSION.into()));
                 format!("{base}/v1/messages")
             }
-            Provider::OpenAI | Provider::XAI => {
-                headers.push(("Authorization".into(), format!("Bearer {key}")));
+            Provider::OpenAI | Provider::XAI | Provider::Custom => {
+                // An endpoint of one's own may take no key.
+                if !key.is_empty() {
+                    headers.push(("Authorization".into(), format!("Bearer {key}")));
+                }
                 format!("{base}/v1/chat/completions")
             }
         };
@@ -547,7 +591,7 @@ impl Cloud {
                             break;
                         }
                     },
-                    Provider::OpenAI | Provider::XAI => {
+                    Provider::OpenAI | Provider::XAI | Provider::Custom => {
                         if let Some(err) = v.get("error") {
                             ended.outcome = "interrupted";
                             let msg = err["message"].as_str().unwrap_or("errore");

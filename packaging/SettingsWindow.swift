@@ -62,6 +62,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     let cloud: CloudSettingsView
     /// Fornitori › Account (ProviderAccounts.swift, ai/chatgpt-signin).
     let accounts: ProviderAccountsView
+    /// Fornitori › Endpoint personalizzati: the cloud page for a server of one's own.
+    let customCloud: CloudSettingsView
     private let localGroupSlot = NSStackView()
     /// Fornitori › Arc's «Questo Mac» (the engine's /earendel/machine).
     private let machineSlot = NSStackView()
@@ -160,6 +162,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         self.defaults = defaults
         cloud = CloudSettingsView(client: client)
         accounts = ProviderAccountsView(client: client)
+        customCloud = CloudSettingsView(client: client, custom: true)
         arc = ArcSettingsPages(defaults: defaults)
         let window = WindowChrome.window(NSRect(x: 0, y: 0, width: 900, height: 640),
                                          style: [.titled, .closable, .miniaturizable, .fullSizeContentView])
@@ -218,7 +221,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         if !(section == .memory && sub == 0) { memory.hide() }
         switch (section, sub) {
         case (.providers, 0): accounts.reload()
-        case (.providers, 2): refreshModels()
+        case (.providers, 2): customCloud.reload()
+        case (.providers, 3): refreshModels()
         case (.providers, 1): cloud.reload()
         case (.connections, 0): connectors.show(over: connectorsSlot)
         case (.connections, 1): connectedApps.reload(token: token())
@@ -345,7 +349,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         add(.workspace, [arc.workspacePage()])
         add(.security, [arc.securityPage()])
         add(.voice, [arc.voicePage()])
-        add(.providers, [embedded(accounts), embedded(cloud), modelsPage()])
+        add(.providers, [embedded(accounts), embedded(cloud), embedded(customCloud), modelsPage()])
         add(.models, [arc.helpersPage(), arc.reservePage()])
         add(.projects, [projectsPage()])
         add(.connections, [embedded(connectorsSlot), embedded(connectedApps, inset: true)])
