@@ -162,15 +162,37 @@ WER counts digits against spelled numbers ("9" for "nove") as errors.
 - The read-back errors are digits for spelled numbers, dropped punctuation and Arc's name, heard
   as "Archie" in every variant. No spelling tried ("Ark", "Arch", "Arcc", "Àrc") gives "Arc": the
   final consonant gets a supporting vowel. A person still has to listen to it.
-- One read-back lost a whole sentence's ending: "Va bene, ho salvato la nota. Ti serve altro?"
-  came back without its question (fp32). Open WebUI speaks sentence by sentence, so in the chat
-  each sentence is a request of its own.
+- "Ti serve altro?" looked lost in one read-back; it was there, on a line of its own (whisper writes
+  one line per segment; the engine now joins them).
+
+### Arc's name and silence (whisper, Core ML encoder, language detected)
+
+Raw rows: [results-2026-11-01/name-and-silence/](research/voice/results-2026-11-01/name-and-silence/).
+Sets: the 12 Kokoro sentences (one says "Arc"), 20 Italian and 10 English FLEURS, and 3 s of
+silence, of faint noise (−55 dBFS) and of louder noise (−35 dBFS).
+
+| Variant | Kokoro WER | "Arc" heard as | FLEURS it | FLEURS en | Silence and noise |
+|---|---|---|---|---|---|
+| nothing added | 2.1 % | "Archi" | 1.9 % | 7.9 % | "Thank you.", "." |
+| prompt "Arc, Earendel." | 2.1 % | "Archi" | 1.9 % | 7.9 % | "Thank you.", "." |
+| prompt "Ciao Arc. Arc è l'assistente di Earendel." | 2.1 % | **"Arc"** | 1.9 % | 7.9 % | "Thank you.", **"Scuola Arc."** |
+| Silero VAD | 2.1 % | "Archie" | 2.2 % | 5.6 % | **empty** |
+| **Silero VAD + the sentence prompt** | **1.4 %** | **"Arc"** | 2.6 % | 7.5 % | **empty** |
+
+- whisper alone writes "Thank you." for silence. A dictation stopped without a word would put it in
+  the field. With the VAD, silence and noise give no text, in 11 ms.
+- A sentence with the name fixes "Arc". A bare list of names does nothing. Without the VAD the
+  prompt leaks into noise ("Scuola Arc.").
+- The Italian difference between VAD and VAD + prompt is two or three words out of about 450
+  ("Italiano" for "L'italiano", "è" for "e"). The prompt never inserted "Arc" where it was not said.
 
 ## Configuration (in `scripts/bundle-voice.sh`, written into `Resources/voice/voice.json`)
 
 - **Transcription:** whisper.cpp v1.9.5, built without Metal and with Core ML. Large-v3-turbo q5_0,
   its encoder on the Neural Engine, its decoder on 8 CPU threads (`-ng -t 8`). No language forced:
   whisper detects Italian or English, and Open WebUI sends the language when the person set one.
+  Silero VAD v6.2.0 (`--vad`, 885 KB, MIT) and the prompt "Ciao Arc. Arc è l'assistente di
+  Earendel.". The engine joins whisper's lines into one.
   `need_gb` 1.5, start timeout 300 s, which covers the first Core ML compile.
 - **Speech:** Kokoro-82M v1.0 fp32 on 4 CPU threads, default voice `if_sara` (`it`; `it-m` is
   `im_nicola`, `en` is `af_heart`). `need_gb` 1.0.
@@ -189,5 +211,5 @@ WER counts digits against spelled numbers ("9" for "nove") as errors.
   own detection is level-based with 2 s of silence; WebKit's echo cancellation must keep Arc's
   voice from interrupting itself.
 - macOS asks for the microphone once (from the chat, and from Quick Entry, a non-activating panel).
-- How Arc's name sounds.
+- How Arc's name sounds when Kokoro says it (whisper now writes "Arc" when a person says it).
 - The first dictation on a new Mac waits for the Core ML compile (about 100 s once).

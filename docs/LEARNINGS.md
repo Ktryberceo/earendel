@@ -18,6 +18,10 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
     bytes, never trust the name. Without ffmpeg, Open WebUI's pydub path fails: set
     `BYPASS_PYDUB_PREPROCESSING`. WebKit plays WAV served as `audio/mpeg`.
   - Arc's name comes back as "Archie" from whisper with every spelling tried ("Ark", "Arch", "Àrc").
+    whisper's prompt fixes it only as a sentence ("Ciao Arc. Arc è l'assistente di Earendel."), not
+    as a list of names.
+  - whisper alone writes "Thank you." for 3 s of silence, and a prompt leaks into noise ("Scuola Arc.").
+    Silero VAD (`--vad`) gives empty text for both; always run whisper with it.
 
 - **2026-10-30 — Heavy holds three 256K slots in 32 GB; parallel generation is 1.7x faster.** Measured
   with the app's llama-server (b11960), q8_0 KV, MTP, 262144 per slot, app closed: RSS 25.0 / 28.8 / 32.2 GB
