@@ -81,6 +81,8 @@ pub struct FacadeConfig {
     pub pressure: Option<Arc<dyn Fn() -> Option<u32> + Send + Sync>>,
     /// Pressure in this long after a model's load is the load's own and does not count.
     pub pressure_settle: Duration,
+    /// Before a model whose server refused a connection is reloaded, the request is sent again after this.
+    pub gone_retry: Duration,
     /// How long the engine waits for llama-server to answer a short command (load, unload, slots).
     pub command_timeout: Duration,
     /// How long pressure at "warn" or worse must last before an idle Heavy with more than one slot
@@ -122,6 +124,7 @@ impl FacadeConfig {
             pressure_hold: Duration::from_secs(30),
             command_timeout: Duration::from_secs(30),
             pressure_settle: Duration::from_secs(60),
+            gone_retry: Duration::from_secs(1),
         }
     }
 }
@@ -140,6 +143,10 @@ struct Inner {
     cfg: FacadeConfig,
     /// When each model was last reloaded because its server had died (see [`revive`]).
     reloads: Mutex<HashMap<String, Vec<Instant>>>,
+    /// One reload at a time; when each model's last reload ended.
+    revived: Mutex<HashMap<String, Instant>>,
+    /// Embedding requests reach llama-server one at a time (see [`embed`]).
+    embedding: Mutex<()>,
     keep: Mutex<HashMap<String, Keep>>,
     /// A kept model whose reload failed is not tried again before this.
     rewarm_after: Mutex<HashMap<String, Instant>>,
@@ -184,6 +191,8 @@ impl Facade {
         let inner = Arc::new(Inner {
             cfg,
             reloads: Mutex::new(HashMap::new()),
+            revived: Mutex::new(HashMap::new()),
+            embedding: Mutex::new(()),
             keep: Mutex::new(HashMap::new()),
             rewarm_after: Mutex::new(HashMap::new()),
             slots_now: Mutex::new(HashMap::new()),
@@ -1044,6 +1053,21 @@ fn child_gone(status: u16, body: &[u8]) -> bool {
 /// Unloads and loads `id` again, at most [`MAX_RELOADS`] times per [`RELOAD_WINDOW`]. True when
 /// the model is loaded again.
 fn revive(inner: &Inner, id: &str) -> bool {
+    // Requests that saw the same failure together reload it once: the others wait here and find it
+    // reloaded a moment ago (final25: three requests at once, three reloads, the last one killed).
+    let mut revived = inner.revived.lock().unwrap_or_else(|e| e.into_inner());
+    if revived.get(id).is_some_and(|t| t.elapsed() < REVIVED_RECENTLY) {
+        return true;
+    }
+    let again = revive_once(inner, id);
+    revived.insert(id.to_string(), Instant::now());
+    again
+}
+
+/// A model reloaded this recently is not reloaded again for a request that saw it fail.
+const REVIVED_RECENTLY: Duration = Duration::from_secs(30);
+
+fn revive_once(inner: &Inner, id: &str) -> bool {
     {
         let mut reloads = inner.reloads.lock().unwrap_or_else(|e| e.into_inner());
         let recent = reloads.entry(id.to_string()).or_default();
@@ -1448,7 +1472,15 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
     // A whole document's pieces on the CPU take longer than a command (final22: the 30 s of a
     // command cut the embedding twice, "os error 35", and the attached file was never indexed).
     let within = inner.cfg.answer_time_limit;
+    // One at a time: on the CPU nothing is gained by more, and Open WebUI's dozens of requests at once
+    // were refused by the model's server, which the engine then took for dead (final25, 59:25).
+    let _one = inner.embedding.lock().unwrap_or_else(|e| e.into_inner());
     let mut answer = router_post_within(inner, "/v1/embeddings", &request, within);
+    if matches!(&answer, Ok((status, b)) if child_gone(*status, b)) {
+        // A refused connection may be a busy server: ask once more before reloading it.
+        std::thread::sleep(inner.cfg.gone_retry);
+        answer = router_post_within(inner, "/v1/embeddings", &request, within);
+    }
     if matches!(&answer, Ok((status, b)) if child_gone(*status, b)) {
         if !revive(inner, &id) {
             return dead_model_error(name);

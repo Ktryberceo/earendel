@@ -42,6 +42,9 @@ fn fake_router_on(listener: TcpListener, loaded: Vec<&'static str>) -> (u16, See
     (port, seen, slot_dir)
 }
 
+/// The embedding server refuses one connection while busy ("server occupato"), once per test run.
+static BUSY_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slots: &SlotDir) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut line = String::new();
@@ -96,6 +99,12 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
             } else {
                 json_reply(&mut stream, "400 Bad Request", json!({"error": {"code": 400, "message": "failed to restore slot"}}))
             }
+        }
+        ("POST", "/v1/embeddings") if body["input"].to_string().contains("server occupato") && !BUSY_ONCE.swap(true, std::sync::atomic::Ordering::SeqCst) => {
+            json_reply(&mut stream, "500 Internal Server Error", json!({"error": {"code": 500, "message": "Could not establish connection: connection refused"}}))
+        }
+        ("POST", "/v1/embeddings") if body["input"].to_string().contains("server rotto") => {
+            json_reply(&mut stream, "500 Internal Server Error", json!({"error": {"code": 500, "message": "Could not establish connection: connection refused"}}))
         }
         ("POST", "/v1/embeddings") => {
             // A long document on the CPU: slower than a command.
@@ -1094,4 +1103,25 @@ fn the_pressure_a_load_raises_does_not_unload_the_model_it_loaded() {
     std::thread::sleep(Duration::from_millis(800));
     assert_eq!(w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/models/unload").count(), 0);
     assert_eq!(slots_reply(w.port)["models"]["qwen3.6:35b-coding"], 2);
+}
+
+/// final25, 59:25: Open WebUI's dozens of embedding requests at once were refused by the CPU server,
+/// the engine took it for dead and reloaded it three times (the router killed it). A refused
+/// connection is asked again before any reload, and requests that fail together reload it once.
+#[test]
+fn a_busy_embedding_server_is_not_reloaded_and_a_dead_one_is_reloaded_once() {
+    let unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3-embedding-4b").count();
+    let w = world_with(vec![], |c| {
+        c.gone_retry = Duration::from_millis(50);
+        c.load_timeout = Duration::from_millis(300);
+    });
+    let (status, _) = request(w.port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": ["server occupato"]})));
+    assert_eq!(status, 200, "the second try answers");
+    assert_eq!(unloads(&w), 0, "a busy server is never reloaded");
+
+    let port = w.port;
+    let threads: Vec<_> = (0..3).map(|_| std::thread::spawn(move || request(port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": ["server rotto"]}))).0)).collect();
+    let statuses: Vec<u16> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+    assert!(statuses.iter().all(|s| *s == 500), "{statuses:?}");
+    assert_eq!(unloads(&w), 1, "three requests that failed together reload it once");
 }
