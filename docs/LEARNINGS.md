@@ -1686,3 +1686,12 @@ only while the job's turn is live; the receipts that do map request → chat liv
 `.earendel-jobs/`, which the app must not read (tests/test_workspace_extras.py, since 18d316e5: the
 host owns them). So the host must say it: `chat_id` in `job_start`. The app already reads it
 (`TerminalJob.chatID`, falling back to the project's newest session for older journals).
+- **The whole document every time came from our own filter** (79753532). `mark_full_file_context`
+  in scripts/context_budget.py marked every attached file `context: full`. So retrieval, turned on in
+  setup on 2026-10-31, was never used for chat attachments. Every question carried the whole document
+  (68 KB, 16.6 thousand tokens), with or without the index. The reason, from its docstring: Open
+  WebUI's retrieval first asks the chat model for search queries, one more generation. Now setup turns
+  query generation off. A small file (up to 24,000 characters) goes whole. A large one is searched
+  once Open WebUI's record says `completed`. While it is `pending`/`processing`, the answer comes from
+  its first 16,000 characters and says so. Lesson: before tuning the engine for a slow document
+  answer, count the tokens the chat actually sends and trace where they come from.
