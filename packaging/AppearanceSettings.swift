@@ -122,6 +122,28 @@ enum ChatWidth: String, CaseIterable {
     }
 }
 
+/// How tool calls read in the chat (loader.js "Tool calls"): Tecnica is Open WebUI's own view with
+/// input and output; Prodotto keeps the line of what Arc used and hides the box.
+enum ToolView: String, CaseIterable {
+    case technical, product
+
+    var title: String { self == .product ? "Prodotto" : "Tecnica" }
+}
+
+/// The cards of the files Arc changed (loader.js "Diff cards"): open, closed on their name and
+/// +N −M, or hidden (the "N file cambiati" card stays).
+enum DiffView: String, CaseIterable {
+    case open, closed, hidden
+
+    var title: String {
+        switch self {
+        case .open: return "Aperti"
+        case .closed: return "Chiusi"
+        case .hidden: return "Nascosti"
+        }
+    }
+}
+
 /// The saved choices. The theme keeps its key (EarendelAppearance, also the View › Aspetto menu);
 /// every other key is new and listed in SettingsArchive for Esporta and Importa.
 struct AppearanceSettings: Equatable {
@@ -144,11 +166,14 @@ struct AppearanceSettings: Equatable {
     static let chatWidthKey = "EarendelChatWidth"
     static let reasoningKey = "EarendelReasoningOpen"
     static let reduceMotionKey = "EarendelReduceMotion"
+    static let toolViewKey = "EarendelToolView"
+    static let diffViewKey = "EarendelDiffView"
 
     /// For SettingsArchive: every key of the section with its type.
     static let archiveKeys: [String: SettingsArchive.Kind] = [
         accentKey: .string, fontKey: .string, interfaceScaleKey: .number, chatTextKey: .number, codeFontKey: .string, codeSizeKey: .number,
         lineSpacingKey: .string, densityKey: .string, chatWidthKey: .string, reasoningKey: .bool, reduceMotionKey: .bool,
+        toolViewKey: .string, diffViewKey: .string,
     ]
 
     var theme: Appearance = .dark
@@ -163,6 +188,8 @@ struct AppearanceSettings: Equatable {
     var chatWidth: ChatWidth = .medium
     var reasoningOpen = false
     var reduceMotion = false
+    var toolView: ToolView = .technical
+    var diffView: DiffView = .open
 
     init() {}
 
@@ -185,6 +212,8 @@ struct AppearanceSettings: Equatable {
         chatWidth = pick(Self.chatWidthKey, .medium)
         reasoningOpen = defaults.bool(forKey: Self.reasoningKey)
         reduceMotion = defaults.bool(forKey: Self.reduceMotionKey)
+        toolView = pick(Self.toolViewKey, .technical)
+        diffView = pick(Self.diffViewKey, .open)
     }
 
     func save(_ defaults: UserDefaults) {
@@ -200,6 +229,8 @@ struct AppearanceSettings: Equatable {
         defaults.set(chatWidth.rawValue, forKey: Self.chatWidthKey)
         defaults.set(reasoningOpen, forKey: Self.reasoningKey)
         defaults.set(reduceMotion, forKey: Self.reduceMotionKey)
+        defaults.set(toolView.rawValue, forKey: Self.toolViewKey)
+        defaults.set(diffView.rawValue, forKey: Self.diffViewKey)
     }
 
     /// One step of ⌘+ (up), ⌘− (down) from `scale`; nil at either end.
@@ -301,6 +332,9 @@ struct AppearanceSettings: Equatable {
           var follow = function() { document.documentElement.classList.toggle('dark', dark.matches); document.documentElement.classList.toggle('light', !dark.matches); };
           follow();
           if (!window.__earendelThemeFollow) { window.__earendelThemeFollow = true; dark.addEventListener('change', follow); }
+          document.documentElement.setAttribute('data-earendel-tools', '\(toolView == .product ? "product" : "technical")');
+          document.documentElement.setAttribute('data-earendel-diffs', '\(diffView.rawValue)');
+          document.dispatchEvent(new Event('earendel-appearance'));
           \(syncReasoning ? reasoningScript : "")
         })();
         """

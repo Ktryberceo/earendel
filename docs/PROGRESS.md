@@ -673,3 +673,10 @@ cambiato, risultato misurato, prossimo passo.
 - Ogni scelta vale subito: app nativa (accento, barra laterale, animazioni) e chat (stile iniettato dall'app, senza ricaricare e senza toccare il bundle di Open WebUI). Esporta/Importa/Ripristina includono le chiavi; tutte le voci sono nella ricerca.
 - Verificato da AppearanceCheck in una WKWebView vera con chat.css: dimensioni, caratteri, interlinea, larghezza, accento chiaro/scuro, passaggio a scuro senza ricaricare. Non provato nell'app avviata (il Mac era occupato).
 - Prossimo: prova dal vivo nella build di oggi, in particolare il ragionamento aperto (impostazione di Open WebUI, ricarica una volta) e i selettori sul DOM reale.
+
+## 2026-11-01 — Aspetto: strumenti, diff, galleria dei temi (Claude, sessione laterale)
+
+- Ramo `ai/appearance-tools` da `ai/031-integration` (daff7b61, con le schede del diff) più `ai/appearance`.
+- Chiamate degli strumenti Prodotto/Tecnica e diff Aperti/Chiusi/Nascosti, letti davvero da loader.js (attributi su `<html>` ed evento `earendel-appearance`); tema come galleria di tre schede con anteprima.
+- Verificato in una WKWebView con i template reali di Open WebUI 0.11.4 e loader.js. Non provato nell'app avviata.
+- Prossimo: prova dal vivo su una chat con strumenti e file cambiati.
