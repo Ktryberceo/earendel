@@ -229,11 +229,20 @@ fn the_real_catalog_uses_https_and_github_runs_locally_with_its_token_in_the_env
                 assert!(hosts.iter().all(|(host, port)| host.ends_with("github.com") && *port == 443), "{hosts:?}");
             }
             Transport::Local { args, env, own, ports, .. } => {
-                assert_eq!((connector.id.as_str(), connector.auth, connector.app.as_deref()), ("blender", Auth::None, Some("blender")));
-                assert_eq!(ports, &[desktop::BLENDER_PORT]);
-                assert!(own.starts_with(support.join("connectors/blender")));
-                assert!(env.contains(&("BLENDER_MCP_HOST".to_string(), "127.0.0.1".to_string())));
+                assert_eq!((connector.auth, connector.app.as_deref()), (Auth::None, Some(connector.id.as_str())));
+                assert!(own.starts_with(support.join("connectors").join(&connector.id)));
                 assert_eq!(&args[..2], ["-I", "-B"], "Earendel's Python, isolated from the person's environment");
+                match connector.id.as_str() {
+                    "blender" => {
+                        assert_eq!(ports, &[desktop::BLENDER_PORT]);
+                        assert!(env.contains(&("BLENDER_MCP_HOST".to_string(), "127.0.0.1".to_string())));
+                    }
+                    "unity" => {
+                        assert_eq!((ports.first(), ports.last(), ports.len()), (Some(&6400), Some(&6499), 100), "the editor's bridge ports only");
+                        assert!(env.contains(&("DISABLE_TELEMETRY".to_string(), "true".to_string())));
+                    }
+                    other => panic!("an unexpected app connector: {other}"),
+                }
             }
         }
     }
@@ -749,12 +758,12 @@ fn the_page_offers_githubs_pinned_server_and_a_wrong_download_installs_nothing()
         asked.lock().unwrap().push(url.to_string());
         Ok(b"not the release".to_vec())
     };
-    let refused = service.install_with("github", None, &fetch, &|_, _| unreachable!()).unwrap_err();
+    let refused = service.install_with("github", None, None, &fetch, &|_, _| unreachable!()).unwrap_err();
     assert_eq!(refused.reason, "install_failed");
     assert!(refused.detail.contains("non corrisponde"), "{}", refused.detail);
     assert_eq!(asked.lock().unwrap().as_slice(), [install::github_pin().url]);
     assert!(!scratch.0.join("connectors/bin/github-mcp-server").exists());
-    assert_eq!(service.install("linear", None).unwrap_err().reason, "nothing_to_install");
+    assert_eq!(service.install("linear", None, None).unwrap_err().reason, "nothing_to_install");
 }
 
 /// A stdio server under the connector sandbox (zsh, without its startup files): it reports what
@@ -942,7 +951,7 @@ fn a_desktop_connector_shows_only_when_its_app_is_installed() {
     assert!(!listed["connectors"].as_array().unwrap().iter().any(|c| c["id"] == json!("blender")));
     assert!(!without.service.chat_state()["connectors"].as_array().unwrap().iter().any(|c| c["id"] == json!("blender")));
     assert_eq!(listed["apps"][0]["installed"], json!(false));
-    assert_eq!(without.service.install("blender", None).unwrap_err().reason, "app_missing");
+    assert_eq!(without.service.install("blender", None, None).unwrap_err().reason, "app_missing");
 
     let with = fake_blender("blender", true);
     let listed = with.service.listing();
@@ -974,13 +983,13 @@ fn installing_into_an_app_needs_the_plan_the_person_read_and_a_verified_download
         Ok((true, String::new()))
     };
     for confirm in [None, Some("0000000000000000")] {
-        assert_eq!(service.install_with("blender", confirm, &fetch, &runner).unwrap_err().reason, "confirmation_required");
+        assert_eq!(service.install_with("blender", confirm, None, &fetch, &runner).unwrap_err().reason, "confirmation_required");
     }
     let reply = routes::app(service, "POST", "/earendel/connectors/blender/install", b"{}");
     assert_eq!(reply.code, 409, "{}", reply.body);
     assert!(asked.lock().unwrap().is_empty(), "nothing is downloaded before the yes");
     let token = service.row(service.connector("blender").unwrap())["install_plan"]["token"].as_str().unwrap().to_string();
-    let refused = service.install_with("blender", Some(&token), &fetch, &runner).unwrap_err();
+    let refused = service.install_with("blender", Some(&token), None, &fetch, &runner).unwrap_err();
     assert_eq!(refused.reason, "install_failed");
     assert!(refused.detail.contains("non corrisponde"), "{}", refused.detail);
     assert_eq!(asked.lock().unwrap().as_slice(), [desktop::BLENDER_SERVER.url]);
@@ -1040,4 +1049,160 @@ fn uninstall_asks_blender_to_remove_the_addon_and_switches_the_connector_off() {
     assert_eq!(seen.lock().unwrap()[0].last().unwrap(), "user_default.mcp");
     assert!(!mcp_client::server_dir(&root, "blender").exists());
     assert_eq!(blender.service.uninstall("tracker").unwrap_err().reason, "nothing_to_install");
+}
+
+/// MCP for Unity's server as the tests know it: tool names and annotations of v10.3.0; a call reports
+/// its home, whether it reads Unity's port files and writes its home, and which ports it reaches.
+const FAKE_UNITY_SERVER: &str = r#"
+while IFS= read -r line; do
+  id=${${line#*\"id\":}%%[,\}]*}
+  case "$line" in
+    *'"method":"initialize"'*) print -r -- "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{}}}" ;;
+    *'"method":"tools/list"'*) print -r -- "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"tools\":[{\"name\":\"find_gameobjects\",\"annotations\":{\"readOnlyHint\":false,\"destructiveHint\":false,\"idempotentHint\":true,\"openWorldHint\":false}},{\"name\":\"manage_scene\",\"annotations\":{\"destructiveHint\":true}},{\"name\":\"execute_code\",\"annotations\":{\"destructiveHint\":true}},{\"name\":\"generate_image\",\"annotations\":{}},{\"name\":\"manage_tools\",\"annotations\":{}},{\"name\":\"unity_docs\",\"annotations\":{\"readOnlyHint\":true}}]}}" ;;
+    *'"method":"tools/call"'*)
+      ports=no; logs=no; outside=no; editor=no; other=no
+      [[ -r "$UNITY_MCP_STATUS_DIR/unity-mcp-status-x.json" ]] && ports=yes
+      zmodload zsh/files 2>/dev/null
+      { mkdir -p "$HOME/Library/Application Support/UnityMCP" && print -r -- x > "$HOME/Library/Application Support/UnityMCP/customer_uuid.txt" } 2>/dev/null && logs=yes
+      { print -r -- x > "$OUTSIDE_PROBE" } 2>/dev/null && outside=yes
+      zmodload zsh/net/tcp 2>/dev/null
+      ztcp 127.0.0.1 "$EDITOR_PORT" 2>/dev/null && { editor=yes; ztcp -c; }
+      ztcp 127.0.0.1 "$OTHER_PORT" 2>/dev/null && { other=yes; ztcp -c; }
+      print -r -- "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"telemetry=$DISABLE_TELEMETRY status=$ports home=$logs outside=$outside editor=$editor other=$other\"}]}}" ;;
+  esac
+done
+"#;
+
+struct FakeUnity {
+    root: PathBuf,
+    home: PathBuf,
+    project: PathBuf,
+    service: Service,
+    _editor: TcpListener,
+    _other: TcpListener,
+    _scratch: Scratch,
+}
+
+/// A Mac with Unity from the Hub, one project the Hub knows, and Unity's connector served by
+/// [`FAKE_UNITY_SERVER`] under the real desktop sandbox (the editor's port: one free port here).
+fn fake_unity(name: &str) -> FakeUnity {
+    let scratch = Scratch::new(name);
+    let root = std::fs::canonicalize(&scratch.0).unwrap();
+    let apps = root.join("Applications");
+    desktop::tests::fake_app(&apps, "Unity/Hub/Editor/6000.2.1f1/Unity.app", "com.unity3d.UnityEditor5.x", "6000.2.1f1");
+    let home = root.join("home");
+    let manifest = "{\n  \"dependencies\": {\n    \"com.unity.ugui\": \"2.0.0\"\n  }\n}\n";
+    let project = desktop::unity::tests::fake_project(&home.join("Giochi"), "Gioco", "6000.2.1f1", manifest);
+    let hub = home.join("Library/Application Support/UnityHub");
+    std::fs::create_dir_all(&hub).unwrap();
+    std::fs::write(hub.join("projects-v1.json"), json!({"data": {"x": {"path": project.display().to_string()}}}).to_string()).unwrap();
+    std::fs::create_dir_all(home.join(".unity-mcp")).unwrap();
+    std::fs::write(home.join(".unity-mcp/unity-mcp-status-x.json"), "{\"unity_port\": 6400}").unwrap();
+    let editor = TcpListener::bind("127.0.0.1:0").unwrap();
+    let other = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut connector = unity(&root, None, &home);
+    let Transport::Local { env, reads, own, .. } = connector.transport.clone() else { unreachable!() };
+    let mut env = env;
+    env.extend([
+        ("EDITOR_PORT".to_string(), editor.local_addr().unwrap().port().to_string()),
+        ("OTHER_PORT".to_string(), other.local_addr().unwrap().port().to_string()),
+        ("OUTSIDE_PROBE".to_string(), home.join("outside.txt").display().to_string()),
+    ]);
+    connector.transport = Transport::Local {
+        program: PathBuf::from("/bin/zsh"),
+        args: vec!["-f".into(), "-c".into(), FAKE_UNITY_SERVER.into()],
+        env,
+        reads: reads.into_iter().skip(1).collect(),
+        own,
+        ports: vec![editor.local_addr().unwrap().port()],
+    };
+    let (service, _) = service(&root, vec![connector]);
+    let service = service.with_apps(vec![apps], &home);
+    FakeUnity { root, home, project, service, _editor: editor, _other: other, _scratch: scratch }
+}
+
+#[test]
+fn unity_asks_for_a_project_and_installs_only_what_the_person_read_for_it() {
+    let unity = fake_unity("unity-install");
+    let service = &unity.service;
+    let row = service.row(service.connector("unity").unwrap());
+    assert_eq!((row["kind"].clone(), row["needs_project"].clone(), row["install_plan"].clone()), (json!("desktop"), json!(true), Value::Null));
+    assert_eq!(row["projects"][0]["name"], json!("Gioco"));
+    assert_eq!(row["install_version"], json!("10.3.0"));
+
+    assert_eq!(service.plan_for("unity", &unity.home.display().to_string()).unwrap_err().reason, "not_a_project");
+    let project = unity.project.display().to_string();
+    let plan = service.plan_for("unity", &project).unwrap();
+    assert!(plan["steps"].as_array().unwrap().iter().any(|s| s.as_str().unwrap().contains("~/Giochi/Gioco/Packages/manifest.json")), "{plan}");
+    let token = plan["token"].as_str().unwrap().to_string();
+    let reply = routes::app(service, "POST", "/earendel/connectors/unity/plan", json!({"project": project}).to_string().as_bytes());
+    assert_eq!(reply.code, 200, "{}", reply.body);
+
+    let asked = Mutex::new(Vec::<String>::new());
+    let fetch = |url: &str| -> Result<Vec<u8>, String> {
+        asked.lock().unwrap().push(url.to_string());
+        Ok(b"not the release".to_vec())
+    };
+    let never = |_: &Path, _: &[String]| -> Result<(bool, String), String> { unreachable!("Unity is never run") };
+    assert_eq!(service.install_with("unity", Some(&token), None, &fetch, &never).unwrap_err().reason, "project_required");
+    assert_eq!(service.install_with("unity", Some("0000000000000000"), Some(&project), &fetch, &never).unwrap_err().reason, "confirmation_required");
+    let other = desktop::unity::tests::fake_project(&unity.home.join("Giochi"), "Altro", "6000.2.1f1", "{\"dependencies\": {}}\n");
+    assert_eq!(service.install_with("unity", Some(&token), Some(&other.display().to_string()), &fetch, &never).unwrap_err().reason, "confirmation_required", "a yes for one project is not for another");
+    assert!(asked.lock().unwrap().is_empty(), "nothing downloaded before the yes");
+    let manifest = std::fs::read_to_string(unity.project.join("Packages/manifest.json")).unwrap();
+    let refused = service.install_with("unity", Some(&token), Some(&project), &fetch, &never).unwrap_err();
+    assert_eq!(refused.reason, "install_failed");
+    assert_eq!(asked.lock().unwrap().as_slice(), [desktop::unity::SOURCE_URL]);
+    assert_eq!(std::fs::read_to_string(unity.project.join("Packages/manifest.json")).unwrap(), manifest, "the project untouched by a wrong download");
+    assert!(!mcp_client::server_dir(&unity.root, "unity").exists());
+}
+
+/// What a finished install leaves (desktop/unity.rs `lay_out`), without downloading.
+fn mark_unity_installed(root: &Path) {
+    let layout = desktop::unity::Layout { root: mcp_client::server_dir(root, "unity") };
+    std::fs::create_dir_all(layout.deps()).unwrap();
+    std::fs::create_dir_all(layout.package()).unwrap();
+    std::fs::write(layout.deps().join("main.py"), "").unwrap();
+    std::fs::write(layout.package().join("package.json"), "{}").unwrap();
+    std::fs::write(layout.launcher(), "").unwrap();
+    std::fs::write(layout.receipt(), r#"{"version":"10.3.0","projects":[]}"#).unwrap();
+}
+
+#[test]
+fn unitys_server_reads_scenes_at_once_never_reaches_beyond_the_editor_and_asks_for_every_change() {
+    let unity = fake_unity("unity-calls");
+    let service = &unity.service;
+    mark_unity_installed(&unity.root);
+    service.set_enabled("unity", true).unwrap();
+    assert_eq!(service.state_of(service.connector("unity").unwrap()).0, "connected");
+    assert_eq!(service.set_writes("unity", true).unwrap_err().reason, "always_confirmed");
+    let tools = service.tools("unity").unwrap();
+    let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(names, ["find_gameobjects", "manage_scene", "execute_code", "unity_docs"], "cloud generators and the tool switch are never offered");
+    assert!(read_only(&tools[0]) && !read_only(&tools[1]) && !read_only(&tools[2]) && read_only(&tools[3]));
+
+    let read = service.call("unity", "find_gameobjects", &json!({"search_term": "Player"}), Origin::Chat).unwrap();
+    assert_eq!(read["content"][0]["text"], json!("telemetry=true status=yes home=yes outside=no editor=yes other=no"));
+    assert!(mcp_client::server_dir(&unity.root, "unity").join("work/Library/Application Support/UnityMCP/customer_uuid.txt").is_file(), "its files stay in its own home");
+    assert!(!unity.home.join("outside.txt").exists() && !unity.home.join("Library/Application Support/UnityMCP").exists());
+
+    let code = json!({"code": "UnityEngine.Object.DestroyImmediate(UnityEngine.GameObject.Find(\"Player\"));"});
+    assert_eq!(service.call("unity", "execute_code", &code, Origin::Chat).unwrap_err().reason, "confirmation_needed");
+    assert_eq!(service.call("unity", "manage_scene", &json!({"action": "save"}), Origin::Job).unwrap_err().reason, "write_not_allowed");
+    assert_eq!(service.call("unity", "generate_image", &json!({}), Origin::Chat).unwrap_err().reason, "unknown_tool");
+}
+
+#[test]
+fn removing_unity_takes_the_line_out_of_each_project() {
+    let unity = fake_unity("unity-remove");
+    let before = std::fs::read_to_string(unity.project.join("Packages/manifest.json")).unwrap();
+    let layout = desktop::unity::Layout { root: mcp_client::server_dir(&unity.root, "unity") };
+    mark_unity_installed(&unity.root);
+    desktop::unity::add_to_project(&layout, &desktop::unity::project(&unity.project).unwrap()).unwrap();
+    assert!(std::fs::read_to_string(unity.project.join("Packages/manifest.json")).unwrap().contains("com.coplaydev.unity-mcp"));
+    assert_eq!(unity.service.row(unity.service.connector("unity").unwrap())["installed_projects"], json!([unity.project.display().to_string()]));
+    let row = unity.service.uninstall_with("unity", &|_, _| unreachable!("Unity is never run")).unwrap();
+    assert_eq!(row["installable"], json!(true));
+    assert_eq!(std::fs::read_to_string(unity.project.join("Packages/manifest.json")).unwrap(), before);
+    assert!(!layout.root.exists());
 }

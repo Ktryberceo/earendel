@@ -49,6 +49,12 @@ struct ConnectorRow: Equatable {
     let appVersion: String?
     /// What installing does, shown before the person says yes; its token goes back with the yes.
     let plan: ConnectorPlan?
+    /// Unity: the plan is for one project, chosen first (the host's `POST …/plan`).
+    let needsProject: Bool
+    /// The projects Unity Hub knows, offered in the choice.
+    let projects: [UnityProject]
+    /// The projects the connector was added to.
+    var installedProjects: [String]
 
     init?(_ value: [String: Any]) {
         guard let id = value["id"] as? String, let title = value["title"] as? String,
@@ -70,6 +76,9 @@ struct ConnectorRow: Equatable {
         kind = value["kind"] as? String ?? "service"
         appVersion = (value["app"] as? [String: Any])?["version"] as? String
         plan = (value["install_plan"] as? [String: Any]).flatMap(ConnectorPlan.init)
+        needsProject = value["needs_project"] as? Bool ?? false
+        projects = (value["projects"] as? [[String: Any]] ?? []).compactMap(UnityProject.init)
+        installedProjects = value["installed_projects"] as? [String] ?? []
     }
 
     var isDesktop: Bool { kind == "desktop" }
@@ -95,6 +104,22 @@ struct ConnectorRow: Equatable {
         let on = tools.filter(\.on).count
         return "Strumenti che Arc può usare: \(on) di \(tools.count)"
     }
+}
+
+/// A Unity project the host found through Unity Hub.
+struct UnityProject: Equatable {
+    let path: String
+    let name: String
+    let editor: String
+
+    init?(_ value: [String: Any]) {
+        guard let path = value["path"] as? String, let name = value["name"] as? String else { return nil }
+        self.path = path
+        self.name = name
+        editor = value["editor"] as? String ?? ""
+    }
+
+    var title: String { editor.isEmpty ? name : "\(name) · Unity \(editor)" }
 }
 
 /// What installing a desktop connector does: the host's words, and the token that proves the person read them.
@@ -343,11 +368,20 @@ final class ConnectorRowView: NSView {
         writes.state = row.writesConfirmed ? .on : .off
         [connect, disconnect, saveToken, uninstall].forEach { $0.isEnabled = true }
         // An app's connector installs from its row (after the plan is shown); a service's once switched on.
-        install.isHidden = !(row.installable && (row.enabled || (row.isDesktop && row.plan != nil)))
-        install.title = row.installVersion.map { row.isDesktop ? "Installa il connettore (v\($0))" : "Installa il server ufficiale (v\($0))" } ?? "Installa"
+        // Unity's connector goes into one project at a time: there is always another to add it to.
+        install.isHidden = !(row.needsProject || (row.installable && (row.enabled || (row.isDesktop && row.plan != nil))))
+        if row.needsProject {
+            install.title = row.installable ? "Installa in un progetto Unity\(row.installVersion.map { " (v\($0))" } ?? "")…" : "Aggiungi a un altro progetto…"
+        } else {
+            install.title = row.installVersion.map { row.isDesktop ? "Installa il connettore (v\($0))" : "Installa il server ufficiale (v\($0))" } ?? "Installa"
+        }
         install.isEnabled = true
         uninstall.isHidden = !(row.isDesktop && !row.installable)
-        let then = row.isDesktop && !row.installable && row.state != "off" ? row.plan?.then ?? [] : []
+        var then = row.isDesktop && !row.installable && row.state != "off" ? row.plan?.then ?? [] : []
+        if row.needsProject && !row.installable {
+            let names = row.installedProjects.map { URL(fileURLWithPath: $0).lastPathComponent }
+            then = (names.isEmpty ? [] : ["Nei progetti: \(names.joined(separator: ", "))."]) + ["In Unity: Window › MCP for Unity, trasporto «Stdio», poi avvia il bridge."]
+        }
         after.stringValue = then.joined(separator: "\n")
         after.isHidden = then.isEmpty
         connect.superview?.isHidden = connect.isHidden && disconnect.isHidden && writes.isHidden && install.isHidden && uninstall.isHidden
@@ -670,6 +704,27 @@ final class ConnectorsPresenter {
         alert.addButton(withTitle: "Annulla")
         return alert.runModal() == .alertFirstButtonReturn
     }
+    /// The Unity project to add the connector to (its folder), or nil when the person cancels; tests replace it.
+    var pickProject: (ConnectorRow) -> String? = { row in
+        let alert = NSAlert()
+        alert.messageText = "In quale progetto Unity?"
+        alert.informativeText = "Il connettore si aggiunge a un progetto alla volta: Earendel mette una riga nel suo Packages/manifest.json, dopo averne fatto una copia."
+        let other = "Altra cartella…"
+        let menu = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 26), pullsDown: false)
+        menu.addItems(withTitles: row.projects.map(\.title) + [other])
+        alert.accessoryView = menu
+        alert.addButton(withTitle: "Continua")
+        alert.addButton(withTitle: "Annulla")
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let index = menu.indexOfSelectedItem
+        if index >= 0 && index < row.projects.count { return row.projects[index].path }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Scegli il progetto"
+        return panel.runModal() == .OK ? panel.url?.path : nil
+    }
     /// Requests sent (method, path, body), for the checks.
     var sent: ((String, String, [String: Any]?) -> Void)?
     private(set) var isShown = false
@@ -746,11 +801,15 @@ final class ConnectorsPresenter {
         case .token(let token): post(path + "/token", ["token": token], row)
         case .disconnect: post(path + "/disconnect", [:], row)
         // The download and the checks take a while: the host answers when the program is in place.
+        case .install where row.needsProject:
+            installInProject(row, path)
         case .install:
             guard let body = installBody(row) else { return view.update(row) }
             post(path + "/install", body, row, timeout: 300)
         case .uninstall:
-            let text = "Earendel chiede a \(row.title) di togliere l'add-on e cancella la cartella del connettore. Arc non potrà più usare \(row.title)."
+            let text = row.needsProject
+                ? "Earendel toglie la riga di MCP for Unity dal manifest di ogni progetto in cui l'ha messa e cancella la cartella del connettore. Arc non potrà più usare Unity."
+                : "Earendel chiede a \(row.title) di togliere l'add-on e cancella la cartella del connettore. Arc non potrà più usare \(row.title)."
             guard confirm("Disinstallare il connettore di \(row.title)?", text, "Disinstalla") else { return view.update(row) }
             post(path + "/uninstall", [:], row, timeout: 300)
         case .openHelp: if let help = row.tokenHelp, let url = URL(string: help), url.scheme == "https" { openLink(url) }
@@ -767,6 +826,24 @@ final class ConnectorsPresenter {
                     self.view.update(failed)
                 }
             }
+        }
+    }
+
+    /// Unity: the project first, then the host's plan for it, then the person's yes; the install
+    /// carries the plan's token and the same project, so the host adds it only where the person said.
+    private func installInProject(_ row: ConnectorRow, _ path: String) {
+        guard let project = pickProject(row) else { return view.update(row) }
+        send("POST", path + "/plan", body: ["project": project]) { [weak self] code, value in
+            guard let self else { return }
+            guard code == 200, let value, let plan = ConnectorPlan(value) else {
+                var failed = row
+                failed.reason = value?["detail"] as? String ?? "Il modulo locale non risponde."
+                return self.view.update(failed)
+            }
+            let name = (value["project"] as? [String: Any])?["name"] as? String ?? URL(fileURLWithPath: project).lastPathComponent
+            guard self.confirm("Aggiungere il connettore di Unity a «\(name)»?", plan.text, "Installa") else { return self.view.update(row) }
+            // Seventy-three pinned files to download and check: give it time.
+            self.post(path + "/install", ["confirm": plan.token, "project": project], row, timeout: 900)
         }
     }
 

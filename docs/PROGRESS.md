@@ -697,6 +697,7 @@ cambiato, risultato misurato, prossimo passo.
 - Impostazioni › Sicurezza: Mai (come oggi), Solo rischiosi (consigliato), Sempre; elenco dei comandi permessi con Togli. Carta nativa sulla finestra di lavoro (Nega con Invio) più notifica.
 - Verificato: test Rust per classificatore, pausa, Nega, scaduto, Consenti sempre; ArcSettingsCheck e SettingsCheck. Non provato dal vivo. Dopo: la carta dentro Open WebUI.
 
+
 ## 2026-11-01 — Connettori per le app sul Mac: Blender (Claude, sessione laterale)
 
 - Ramo `ai/desktop-connectors` da `ai/031-integration`. Ricerca in docs/research/desktop-connectors.md: per Blender il server MCP ufficiale di Blender Lab v1.0.3 (GPL-3.0-or-later, add-on + server, strumenti con annotazioni di lettura/scrittura).
@@ -706,4 +707,14 @@ cambiato, risultato misurato, prossimo passo.
 - Test: 457 test Rust dell'host verdi (nuovi: rilevamento su cartella finta, checksum, piano, sandbox vera con server finto, conferme), ConnectorsCheck verde. Il server vero non è stato eseguito in questa sessione.
 - Unity (CoplayDev, MIT) e Unreal (nessun plugin accettabile; serve un client Rust per Python Remote Execution) rimandati con motivo.
 - Prossimo: prova dal vivo con Blender 5.2.1.
+
+
+## 2026-11-01 — Connettore Unity, piano Unreal (Claude, sessione laterale)
+
+- Ramo `ai/desktop-unity` da `ai/031-integration` cb5d3a60, con dentro `ai/desktop-connectors` (Blender). MCP for Unity 10.3.0 (CoplayDev, MIT): pacchetto Unity dall'archivio del tag, server da PyPI, 71 pacchetti Python fissati con hash dal suo uv.lock (script `scripts/pin_unity_mcp_server.py`).
+- Scelta del progetto (progetti di Unity Hub o cartella), piano per progetto con token, una riga in Packages/manifest.json con copia di sicurezza; disinstallazione che la toglie.
+- Server in sandbox: HOME nella sua cartella, rete solo verso 127.0.0.1:6400–6499, telemetria spenta (variabili) e comunque senza uscita. Strumenti cloud nascosti; ogni modifica e ogni codice C# passa dalla carta.
+- Test: 61 test Rust dei connettori verdi (nuovi: progetti, manifest, piano per progetto, download verificato, sandbox vera con server finto), ConnectorsCheck verde. Il server vero non è stato eseguito.
+- Unreal: piano scritto in docs/design/unreal-remote-execution.md (client Rust per Python Remote Execution, nessun codice di terzi).
+- Prossimo: prova dal vivo con un progetto Unity 6.
 

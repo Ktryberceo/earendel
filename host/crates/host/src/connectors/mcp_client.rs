@@ -235,7 +235,8 @@ impl StdioWire {
         std::fs::create_dir_all(own).map_err(|e| e.to_string())?;
         let program = std::fs::canonicalize(program).map_err(|e| e.to_string())?;
         let own = std::fs::canonicalize(own).map_err(|e| e.to_string())?;
-        let reads: Vec<PathBuf> = reads.iter().filter_map(|p| std::fs::canonicalize(p).ok()).collect();
+        // A folder that does not exist yet (Unity's port files before Unity ran) keeps its own path.
+        let reads: Vec<PathBuf> = reads.iter().map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())).collect();
         let profile = super::desktop::profile(&program, &reads, &own, ports);
         let mut full: Vec<String> = vec!["-p".into(), profile, program.to_string_lossy().into_owned()];
         full.extend(args.iter().cloned());
