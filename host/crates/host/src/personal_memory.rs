@@ -288,10 +288,10 @@ pub fn keep_explicit(path: &Path, message: &str, now: i64) -> Result<Option<Entr
 
 /// The model's note when the message only proposed a memory: it waits for the person's confirmation
 /// on the Memoria page, so the answer must not say it is remembered (live test final15: "Ho
-/// ricordato" for a proposal).
+/// ricordato" for a proposal; final22: "Ho aggiunto alla memoria" after "it is saved as a proposal").
 pub fn proposed_note(text: &str) -> String {
     format!(
-        "<memoria>The person asked to remember: «{text}». It is saved as a proposal and is not remembered yet: it waits for their confirmation on the Memoria page (sidebar, Memoria). Say so in one short sentence in the person's language; never say it is remembered.</memoria>"
+        "<memoria>The person asked to remember: «{text}». Nothing was added to the memory: it is only a proposal, and it counts once the person confirms it on the Memoria page (sidebar, Memoria). Say exactly that in one short sentence in the person's language (Italian: «L'ho proposto: confermalo nella pagina Memoria.»). Never write that you added, saved, stored, memorised or will remember it.</memoria>"
     )
 }
 
@@ -531,7 +531,7 @@ mod tests {
         let m = body["messages"].as_array().unwrap();
         assert_eq!(m.len(), 2, "no system message in the middle: the chat templates refuse it");
         let note = m[0]["content"].as_str().unwrap();
-        assert!(note.starts_with("Arc.\n") && note.contains("«uso il punto e virgola»") && note.contains("not remembered yet") && note.contains("Memoria page"), "{note}");
+        assert!(note.starts_with("Arc.\n") && note.contains("«uso il punto e virgola»") && note.contains("Nothing was added to the memory") && note.contains("Memoria page"), "{note}");
         let mut bare = json!({"messages": [{"role": "user", "content": "Ricorda che x"}]});
         add_proposed_note(&mut bare, "x");
         assert_eq!(bare["messages"][0]["role"], "system");

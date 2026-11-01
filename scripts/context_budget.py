@@ -201,6 +201,32 @@ PENDING_MEMORY_LINE = "Ricordo in attesa di conferma nella pagina Memoria."
 PENDING_MEMORY_MAX_AGE_S = 600
 
 
+# Sentences that say a memory was kept, which a proposal is not (final22: "Ho aggiunto alla memoria"
+# above the fixed line). Each is replaced by what happened.
+SAVED_CLAIM = re.compile(
+    r"[^.!?\n]*\b(?:ho\s+(?:aggiunto|salvato|memorizzato|registrato|annotato|ricordato)|l'ho\s+(?:aggiunto|salvato|memorizzato|registrato|annotato)"
+    r"|(?:me\s+lo\s+|lo\s+)?ricorderò|terrò\s+a\s+mente|è\s+stato\s+(?:aggiunto|salvato|memorizzato)"
+    r"|i(?:'ve| have)\s+(?:added|saved|stored|noted|remembered)|i'll\s+remember|i\s+will\s+remember)\b[^.!?\n]*[.!?]?",
+    re.IGNORECASE)
+PROPOSED_SENTENCE = "L'ho proposto: confermalo nella pagina Memoria."
+
+
+def without_saved_claims(text):
+    """`text` with every sentence claiming a memory was kept replaced, once, by PROPOSED_SENTENCE."""
+    if not isinstance(text, str) or not SAVED_CLAIM.search(text):
+        return text
+    first = [True]
+
+    def swap(match):
+        found = match.group(0)
+        lead = found[:len(found) - len(found.lstrip())]
+        if first[0]:
+            first[0] = False
+            return lead + PROPOSED_SENTENCE
+        return ""
+    return re.sub(r"[ \t]{2,}", " ", SAVED_CLAIM.sub(swap, text)).strip()
+
+
 def _person_file(user):
     folder = os.environ.get("EARENDEL_PERSONAL_MEMORY")
     if not folder or not isinstance(user, str) or not user:
@@ -230,6 +256,30 @@ def pending_memory(user, question, now=None):
         if text and text in said and isinstance(added, (int, float)) and now - added <= PENDING_MEMORY_MAX_AGE_S:
             return True
     return False
+
+
+def connector_notes(question, path=None):
+    """What to do about each connector the question names that the chat cannot use yet ([] for none):
+    the host writes, for every connector not connected, the words that name it and one sentence
+    (connectors.rs, chat_state). Final22: with GitHub off, a question about a repository went to the
+    web search and nobody said a connector existed."""
+    path = path or os.environ.get("EARENDEL_CONNECTORS_STATE")
+    if not path or not isinstance(question, str) or not question:
+        return []
+    try:
+        with open(path, encoding="utf-8") as handle:
+            state = json.load(handle)
+    except (OSError, ValueError):
+        return []
+    said = set(re.findall(r"[^\W_]+", question.lower()))
+    notes = []
+    for row in state.get("connectors", []) if isinstance(state, dict) else []:
+        if not isinstance(row, dict) or not isinstance(row.get("how"), str):
+            continue
+        named = [w for w in row.get("words", []) if isinstance(w, str)]
+        if any(w in said for w in named) and row["how"] not in notes:
+            notes.append(row["how"])
+    return notes
 
 
 def arc_system(body, now=None, zone=None, user=None):
@@ -502,12 +552,22 @@ class Filter:
         user = (__user__ or {}).get("id") if isinstance(__user__, dict) else None
         if isinstance(assistant, dict) and pending_memory(user, question):
             content = assistant.get("content") if isinstance(assistant.get("content"), str) else ""
+            content = without_saved_claims(content)
             if PENDING_MEMORY_LINE not in content:
                 text = f"{content.rstrip()}\n\n_{PENDING_MEMORY_LINE}_" if content.strip() else f"_{PENDING_MEMORY_LINE}_"
                 assistant["content"] = text
                 assistant["output"] = [{"type": "message", "role": "assistant", "status": "completed",
                                         "content": [{"type": "output_text", "text": text}]}]
                 await _show(__event_emitter__, text)
+        notes = [n for n in connector_notes(question) if n not in str((assistant or {}).get("content") or "")]
+        if isinstance(assistant, dict) and notes:
+            content = assistant.get("content") if isinstance(assistant.get("content"), str) else ""
+            added = "\n\n".join(f"_{n}_" for n in notes)
+            text = f"{content.rstrip()}\n\n{added}" if content.strip() else added
+            assistant["content"] = text
+            assistant["output"] = [{"type": "message", "role": "assistant", "status": "completed",
+                                    "content": [{"type": "output_text", "text": text}]}]
+            await _show(__event_emitter__, text)
         decision = choose(question)
         if decision.kind == "calculation" and isinstance(assistant, dict):
             text = decision.shown or "Non ho un calcolo verificato per questa richiesta. Non invento il numero."
