@@ -50,7 +50,7 @@ class VoiceNativeTests(unittest.TestCase):
         swiftc = shutil.which('swiftc')
         if not swiftc:
             self.skipTest('swiftc missing')
-        names = ('QuickEntry.swift', 'Dictation.swift', 'QuickEntryDictation.swift', 'QuickEntryDictationCheck.swift')
+        names = ('QuickEntry.swift', 'AppShortcuts.swift', 'ArcSettings.swift', 'Dictation.swift', 'QuickEntryDictation.swift', 'QuickEntryDictationCheck.swift')
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'quick-entry-dictation-check'
             built = subprocess.run(
