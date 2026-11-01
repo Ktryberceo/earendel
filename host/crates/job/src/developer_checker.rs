@@ -125,6 +125,52 @@ pub fn with_planned(mut messages: Value, planned: &[String]) -> Value {
     messages
 }
 
+/// The programs the brief plans (one per part) that no check of `contract` runs: neither its file nor
+/// its name is in a check's command or arguments. final25 B&B: two checks, both on prenotazioni.py;
+/// colazioni.py and tassa.py never ran, and breakfasts counted by nights went unseen.
+pub fn uncovered_parts(contract: &Value, planned: &[String]) -> Vec<String> {
+    if contract.is_null() || planned.len() < 2 {
+        return Vec::new();
+    }
+    let command = strs(get(contract, "command"));
+    let words: Vec<Vec<String>> = py::list(get(contract, "checks")).iter().map(|c| {
+        let mut w = command.clone();
+        w.extend(strs(get(get(c, "given"), "args")));
+        w.into_iter().map(|a| a.rsplit('/').next().unwrap_or(&a).to_lowercase()).collect()
+    }).collect();
+    planned
+        .iter()
+        .filter(|file| {
+            let name = file.to_lowercase();
+            let stem = name.rsplit_once('.').map(|(s, _)| s.to_string()).unwrap_or_else(|| name.clone());
+            let flag = format!("--{stem}");
+            !words.iter().any(|w| w.iter().any(|a| *a == name || *a == stem || *a == flag))
+        })
+        .cloned()
+        .collect()
+}
+
+/// The contract messages asking again, with the planned programs no check ran.
+pub fn with_missing(mut messages: Value, missing: &[String]) -> Value {
+    let content = format!(
+        "{}\n<missing_checks>No check runs {}. Write at least one check for each part of the request, so every program is run as the person would run it.</missing_checks>",
+        py::str_of(&messages[1]["content"]),
+        missing.join(", ")
+    );
+    messages[1]["content"] = s(&content);
+    messages
+}
+
+/// The contract that runs more of the planned programs: the second one only when it is valid and
+/// leaves fewer of them unrun.
+pub fn better_contract(first: Value, second: Value, planned: &[String]) -> Value {
+    if !second.is_null() && (first.is_null() || uncovered_parts(&second, planned).len() < uncovered_parts(&first, planned).len()) {
+        second
+    } else {
+        first
+    }
+}
+
 /// The reasons for which nobody saw the program work: no contract, no run, no such command.
 pub const NEVER_RAN: [&str; 3] = ["no_contract", "not_executed", "missing_command"];
 
@@ -1717,6 +1763,31 @@ mod tests {
         let first = found.iter().min_by_key(|(r, _)| reason_order(r)).unwrap();
         assert_eq!(first.0, "program_failed", "{found:?}");
         assert!(first.1.contains("ModuleNotFoundError: No module named 'leggi_dati'"), "{found:?}");
+    }
+
+    /// final25 B&B (progetto-1191e32f6a51): three parts planned, a contract with two checks, both on
+    /// prenotazioni.py; colazioni.py and tassa.py never ran and the wrong breakfast count went unseen.
+    /// The host names the parts without a check and asks again; the second contract is kept only when
+    /// it runs more of them.
+    #[test]
+    fn every_part_of_the_plan_has_a_check_or_the_contract_is_asked_again() {
+        let planned: Vec<String> = ["prenotazioni.py", "colazioni.py", "tassa.py"].iter().map(|f| f.to_string()).collect();
+        let check = |args: &[&str]| json!({"given": {"args": args, "stdin": "", "keys": "", "files": []}, "sees": "x", "shows": []});
+        let bnb = validate_contract(&json!({"kind": "cli", "command": ["python3", "prenotazioni.py"], "checks": [
+            check(&["prenotazioni.py", "in.csv"]), check(&["prenotazioni.py", "no_overlap.csv"])]}));
+        assert_eq!(uncovered_parts(&bnb, &planned), vec!["colazioni.py".to_string(), "tassa.py".to_string()]);
+        let asked = with_missing(contract_messages("uno strumento per il B&B", "python", &[]), &uncovered_parts(&bnb, &planned));
+        assert!(asked[1]["content"].as_str().unwrap().contains("<missing_checks>No check runs colazioni.py, tassa.py."), "{asked}");
+
+        // A check per part, by file, by name (a subcommand) or by option.
+        let full = validate_contract(&json!({"kind": "cli", "command": ["python3", "main.py"], "checks": [
+            check(&["prenotazioni", "in.csv"]), check(&["in.csv", "--colazioni"]), check(&["tassa.py", "in.csv"])]}));
+        assert!(uncovered_parts(&full, &planned).is_empty());
+        assert_eq!(better_contract(bnb.clone(), full.clone(), &planned), full, "the second runs every part");
+        let worse = validate_contract(&json!({"kind": "cli", "command": ["python3", "tassa.py"], "checks": [check(&["tassa.py", "in.csv"])]}));
+        assert_eq!(better_contract(bnb.clone(), worse, &planned), bnb, "no better: the first stays");
+        assert_eq!(better_contract(bnb.clone(), Value::Null, &planned), bnb, "the second failed: the first stays");
+        assert!(uncovered_parts(&bnb, &["main.py".to_string()]).is_empty(), "one program: nothing to split");
     }
 
     #[test]

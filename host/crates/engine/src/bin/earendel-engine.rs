@@ -210,12 +210,16 @@ fn serve() -> i32 {
     // After a pull, a failed verification or a change of Heavy's slots before its load, the preset
     // is rewritten and the router reloads it.
     let slots_now: Arc<Mutex<BTreeMap<String, u32>>> = Arc::new(Mutex::new(BTreeMap::new()));
-    let (rc, rs, rb, rp, rn) = (c.clone(), store.clone(), bad.clone(), preset.clone(), slots_now.clone());
+    let on_cpu_now: Arc<Mutex<BTreeMap<String, bool>>> = Arc::new(Mutex::new(BTreeMap::new()));
+    let (rc, rs, rb, rp, rn, ro) = (c.clone(), store.clone(), bad.clone(), preset.clone(), slots_now.clone(), on_cpu_now.clone());
     let refresh: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
         let mut c = rc.clone();
         for e in &mut c.entries {
             if let Some(n) = rn.lock().unwrap().get(&e.router_id()) {
                 e.slots = *n;
+            }
+            if let Some(cpu) = ro.lock().unwrap().get(&e.router_id()) {
+                e.on_cpu = *cpu;
             }
         }
         let models = resolved(&c, &rs, &rb.lock().unwrap());
@@ -230,6 +234,11 @@ fn serve() -> i32 {
     cfg.on_slots = Some(Arc::new(move |id: &str, n: u32| {
         sn.lock().unwrap().insert(id.to_string(), n);
         sr();
+    }));
+    let (pn, pr) = (on_cpu_now.clone(), refresh.clone());
+    cfg.on_placement = Some(Arc::new(move |id: &str, cpu: bool| {
+        pn.lock().unwrap().insert(id.to_string(), cpu);
+        pr();
     }));
     // The cloud gate: off until the person turns it on; keys in the login Keychain.
     cfg.cloud = match earendel_engine::cloud::Cloud::open(&settings::support_dir()) {

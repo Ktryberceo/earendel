@@ -8,6 +8,16 @@
   Arc: «Questo Mac», a catalog of equivalents verified on Hugging Face (size, SHA-256, licence) with
   badges from this Mac's memory, Scarica with resume and SHA-256 check, «Usa per Light/Medium/Heavy»
   (the engine measures the file and applies it at its next start), Trova altri modelli and your own GGUF.
+### Continua con ChatGPT
+- Impostazioni › Fornitori › Account (`ProviderAccountsView`, mounted by ai/final26-settings): «ChatGPT (Plus/Pro)» with Continua con
+  ChatGPT / Scollega and its state; Anthropic explains that Claude needs an API key; xAI is marked not
+  available. The chat's model menu lists the plan's models under «Nel cloud · ChatGPT».
+- OpenAI's documented flow for open-source local apps: PKCE in the system browser, callback on
+  127.0.0.1, dynamic client registration, ID token checked, tokens only in the Keychain through the
+  engine, refresh before expiry, revocation on Scollega, models from `/v1/models`, answers from the
+  Responses API. Same switch, egress record and local fallback as the API keys; the plan's limit
+  replaces the dollar budget. Requirements and how they are met: docs/chatgpt-sign-in.md.
+### Impostazioni for final26
 - Modelli di Arc: each local model as the engine has it (name, quantization, size, context, slots,
   file); the separate Arc Heavy window is gone, Heavy downloads like the others.
 - Aiutanti: helpers in parallel (never above the memory), steps, minutes and thinking per helper.
@@ -75,7 +85,11 @@
   stands in when no model is loaded. Salta saves nothing.
 - The answers go to the settings and to the personal memory as confirmed entries; Impostazioni ›
   Generale › Rifai la presentazione edits the same entries. The projects folder is where Progetti
-  locali opens its import picker. Docs: docs/onboarding.md.
+  locali opens its import picker. Docs: docs/onboarding.md.- Fixes from the final25 live test: the chat under the presentation is hidden and every click, scroll
+  or key meant for it is dropped (a click had reached a chat suggestion that wrote a file); colour,
+  theme and layout show while they are chosen (the window applied only the saved look), and Salta puts
+  them back; the apps step keeps Sì and No, the answer marked, after Indietro and Modifica.
+
 ### Impostazioni complete
 - New sections: Notifiche (five kinds, each with its switch, and Prova notifica), Scorciatoie (every
   menu key remappable, with search, conflicts and Ripristina tutte), Chat (Arc's tone, time zone),

@@ -1191,6 +1191,7 @@ impl Env for NativeEnv {
             Obj::Job(job) => {
                 match name {
                     "deadline" => job.job.st().deadline = py::number(&value).unwrap_or(f64::NAN),
+                    "chat_id" => job.job.st().tl.chat_id = value.as_str().unwrap_or("").to_string(),
                     "progress_observer" => *lock(&job.observer) = value,
                     "live_sink" => *lock(&job.live_sink) = value,
                     "preferences_path" => job.job.st().tl.preferences_path = value,

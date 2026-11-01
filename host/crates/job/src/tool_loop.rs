@@ -104,6 +104,8 @@ pub struct ToolState {
     pub stretched: bool,
     /// The job's first limit in seconds, kept when the deadline first moves (stretch or extension).
     pub base_limit: Option<f64>,
+    /// The chat the job works for: a command waiting for the person's yes names it.
+    pub chat_id: String,
     /// Diagnostics after a write (Rust host only): checks over budget in a row, per language.
     pub diagnose_over_budget: HashMap<String, i64>,
     /// `_delegations`: delegate calls this job made (developer_subagent).
@@ -2262,7 +2264,8 @@ impl Job {
             let words: Vec<String> = argv.iter().map(py::str_of).collect();
             let left = (self.remaining(h)? - 30.0).max(0.0);
             let cancel = h.cancel;
-            if !crate::command_approval::approved_with(gate, &words, "lavoro", "", left, &|| cancel.is_set()).await {
+            let chat = self.st().tl.chat_id.clone();
+            if !crate::command_approval::approved_with(gate, &words, "lavoro", &chat, left, &|| cancel.is_set()).await {
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("command_denied")), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
                 if h.cancel.is_set() {
                     return Err(JobError::cancelled());
@@ -3214,13 +3217,40 @@ impl Job {
         let messages = checker::contract_messages_on(&request, &py::str_of(py::idx(&contract, "runtime")?), &files, h.today.as_deref());
         // The program files the brief plans, so the contract runs what Arc will write (live test
         // 2026-10-30, b2: three separate tools planned, a contract on a main.py nobody wrote).
-        let messages = checker::with_planned(messages, &crate::developer_brief::planned_programs(&self.st().tl.brief));
+        let planned = crate::developer_brief::planned_programs(&self.st().tl.brief);
+        let messages = checker::with_planned(messages, &planned);
         let generator = CheckerGenerator {
-            job: self, h, messages, schema: checker::contract_schema(), name: "CONTRACT_SCHEMA",
+            job: self, h, messages: messages.clone(), schema: checker::contract_schema(), name: "CONTRACT_SCHEMA",
             limit: checker::CONTRACT_LIMIT_S, callable: h.contract_generate,
         };
         let started = monotonic();
         let outcome = async { py::unpack2(self.generation(h, &generator, json!([])).await?) }.await;
+        // Every part of the plan has a check, or the contract is asked for once more (final25 B&B: two
+        // checks on one module of three, and the wrong breakfast count was never run).
+        let outcome = match outcome {
+            Ok((value, metrics)) => {
+                let missing = checker::uncovered_parts(&checker::validate_contract(&value), &planned);
+                if missing.is_empty() {
+                    Ok((value, metrics))
+                } else {
+                    let again = CheckerGenerator {
+                        job: self, h, messages: checker::with_missing(messages, &missing), schema: checker::contract_schema(), name: "CONTRACT_SCHEMA",
+                        limit: checker::CONTRACT_LIMIT_S, callable: h.contract_generate,
+                    };
+                    let second = async { py::unpack2(self.generation(h, &again, json!([])).await?) }.await;
+                    let second_value = match &second {
+                        Ok((v, _)) => checker::validate_contract(v),
+                        Err(error) if error.message() == "developer_deadline" => return Err(second.unwrap_err()),
+                        Err(_) => Value::Null,
+                    };
+                    let chosen = checker::better_contract(checker::validate_contract(&value), second_value, &planned);
+                    self.history_push(dict(vec![("phase", s("contract_retry")), ("missing", json!(missing)),
+                                                ("still_missing", json!(checker::uncovered_parts(&chosen, &planned)))]));
+                    Ok((chosen, metrics))
+                }
+            }
+            other => other,
+        };
         self.spent("contract", started);
         match outcome {
             Ok((value, metrics)) => {

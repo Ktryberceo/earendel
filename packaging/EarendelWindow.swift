@@ -305,6 +305,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     fileprivate var onboarding: OnboardingView?
     /// Connettori opened from la presentazione's «Collega le tue app», above it.
     fileprivate let onboardingConnectors = ConnectorsPresenter()
+    /// Drops the events meant for the chat while la presentazione is up.
+    fileprivate var onboardingGuard: Any?
 
     @objc func showSettings(_ sender: Any?) {
         settings.show()
@@ -1447,7 +1449,8 @@ extension ChatWindow: NSMenuItemValidation {
         // WebUI's "expand details" when that choice changed, the sidebar in the new type.
         appearanceObserver = NotificationCenter.default.addObserver(forName: AppearanceSettings.changed, object: nil, queue: .main) { [weak self] note in
             guard let self else { return }
-            let look = AppearanceSettings(.standard)
+            // What was applied, saved or only previewed (la presentazione's dots and themes).
+            let look = note.userInfo?["settings"] as? AppearanceSettings ?? AppearanceSettings(.standard)
             self.window.appearance = windowAppearance(look.theme)
             self.webView?.pageZoom = CGFloat(look.interfaceScale) / 100
             self.webView?.evaluateJavaScript(look.pageScript(systemReduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
@@ -2593,7 +2596,7 @@ extension ChatWindow {
             self?.webView?.evaluateJavaScript("localStorage.setItem('locale', '\(jsString(locale))'); location.reload();")
         }
         view.onVoice = { [weak self] on in self?.applyVoice(on) }
-        view.onLayout = { [weak self] _ in self?.applyLayoutPreset() }
+        view.onLayout = { [weak self] in self?.applyLayoutPreset() }
         // The host's list also looks for installed desktop apps (Blender…): asked only after the
         // person's answer, and their rows shown only after a yes.
         view.loadConnectors = { [weak self] desktop, done in
@@ -2617,20 +2620,20 @@ extension ChatWindow {
         view.onClose = { [weak self] in
             guard let self, let view = self.onboarding else { return }
             self.onboardingConnectors.hide()
-            view.removeFromSuperview()
+            if let guardMonitor = self.onboardingGuard { NSEvent.removeMonitor(guardMonitor) }
+            self.onboardingGuard = nil
+            view.uncover(chat)
             self.onboarding = nil
             self.window.makeFirstResponder(self.webView)
         }
-        root.addSubview(view, positioned: .above, relativeTo: nil)
-        NSLayoutConstraint.activate([
-            view.topAnchor.constraint(equalTo: chat.topAnchor),
-            view.bottomAnchor.constraint(equalTo: chat.bottomAnchor),
-            view.leadingAnchor.constraint(equalTo: chat.leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: chat.trailingAnchor),
-        ])
+        // final25 live: a click went through to the chat. The chat is hidden under the presentation,
+        // and any click, scroll or key still meant for it is dropped here.
+        view.cover(chat, in: root)
         onboarding = view
-        root.layoutSubtreeIfNeeded()
-        view.render()
+        onboardingGuard = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown, .keyUp]) { [weak self, weak view] event in
+            guard let self, let view, event.window === self.window else { return event }
+            return view.swallows(event, chat: chat) ? nil : event
+        }
     }
 
     /// A layout from la presentazione or Aspetto › Finestra, already saved: the columns, the panel.

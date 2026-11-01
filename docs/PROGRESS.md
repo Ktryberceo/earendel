@@ -23,7 +23,7 @@ cambiato, risultato misurato, prossimo passo.
 - Letti termini SIWC (29/09/2026), documentazione per sviluppatori, cookbook, guida e licenza del DevKit: Earendel rientra (open source, locale, gratuito); niente client secret né registrazione da parte di Formray. Il codice del DevKit non è usato (licenza non commerciale).
 - Motore: `cloud/chatgpt.rs` con PKCE su 127.0.0.1, registrazione dinamica, ID token verificato (RS256), token nel Portachiavi, rinnovo, revoca, `/v1/models`, Responses API; stesso gate, registro di uscita e ripiego locale, senza budget in $.
 - App: riga «ChatGPT (Plus/Pro)» con Continua/Scollega, righe Anthropic e xAI, modelli sotto «Nel cloud · ChatGPT», chip «Usa il tuo piano» e «Gestisci l’utilizzo».
-- Test: 8 test end-to-end con OpenAI finto, 5 dell'host, CloudCheck e compilazione dell'app verdi. Fallisce `runaway::a_model_whose_server_died…`, già rotto su ai/031-integration 9a6dce0f.
+- Test: 8 test end-to-end con OpenAI finto, 5 dell'host, CloudCheck e compilazione dell'app verdi. Unito l'ultimo ai/031-integration (abf30856): passa anche `runaway::a_model_whose_server_died…`, che falliva su 9a6dce0f.
 - Prossimo: prova dal vivo di Giuseppe con il suo account; strumenti (namespace) e marca delle richieste dell'host sono aperti (docs/chatgpt-sign-in.md).
 
 ## 2026-11-01 — La presentazione: il primo incontro con Arc (Claude, sessione laterale, ai/onboarding)
@@ -749,6 +749,7 @@ cambiato, risultato misurato, prossimo passo.
 - Cloud: «Collega» chiede al fornitore l'elenco dei modelli; prezzi da una tabella verificata oggi sulle pagine ufficiali, mai scritti a mano. Selettore della chat con i gruppi «Sul Mac» e «Nel cloud».
 - Carta unica per comandi e connettori nella chat che chiede, letta a ogni controllo; testo dell'host filtrato. «Prova notifica» legge il permesso vero di macOS.
 - Verificato con test Rust (motore, host, job, setup) e Swift. Non provato dal vivo. Restano: «Usa questo modello» (serve il motore), il nuovo fissaggio dei modelli dopo «Collega», chat_id dall'host.
+
 ## 2026-11-01 — Impostazioni versione 2 e temi (Claude, sessione laterale)
 
 - Ramo `ai/settings-v2` da `ai/031-integration` (51d9b41a): punti 5, 6, 7, 8, 9, 13, 37, 38, 39 di final26.
