@@ -7,6 +7,10 @@ enum ChatPolicyCheck {
         assert(isLocalChat(host: "LocalHost", port: 47321))
         assert(!isLocalChat(host: "127.0.0.1", port: 80))
         assert(!isLocalChat(host: "evil.test", port: 47321))
+        assert(isUndoLink(host: "127.0.0.1", port: 47321, path: "/earendel/open-undo"))
+        assert(!isUndoLink(host: "evil.test", port: 47321, path: "/earendel/open-undo"))
+        assert(!isUndoLink(host: "127.0.0.1", port: 47321, path: "/earendel/open-undo/x"))
+        assert(!isUndoLink(host: "127.0.0.1", port: 47321, path: "/earendel/open-agents"))
 
         assert(chatNavigationDecision(
             scheme: "http", host: "127.0.0.1", port: 47321,

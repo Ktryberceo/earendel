@@ -15,6 +15,10 @@ use serde_json::{json, Value};
 use std::sync::Mutex;
 
 pub const LIVE_ROWS: usize = 60;
+/// What a change's row opens on: its output and diffs, cut here (the job cuts each diff first).
+pub const STEP_DIFF_CHARS: usize = 4000;
+/// The path EarendelWindow intercepts to open Annulla questo lavoro on the chat's project.
+pub const UNDO_LINK: &str = "/earendel/open-undo";
 
 /// `html.escape(value, quote=True)`, with the apostrophe as `&#39;`: Open WebUI's page reverses its
 /// own escaping, which writes `&#39;`, and left `&#x27;` on screen (live test final17: "Module
@@ -68,6 +72,92 @@ pub fn step_blocks(rows: &[Value], dropped: usize) -> String {
         .join("\n")
 }
 
+/// A step's text as Markdown shows it literally: one line, no HTML, no emphasis or links.
+fn plain(value: &str) -> String {
+    let line = value.split_whitespace().collect::<Vec<_>>().join(" ").replace('<', "\u{2039}").replace('>', "\u{203a}");
+    let mut out = String::with_capacity(line.len());
+    for c in line.chars() {
+        if "\\`*_[]#|~".contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// What the steps did, by kind, for the one-line summary: how many, how many failed, and for files
+/// which ones (each counted once).
+#[derive(Debug, Clone, Default)]
+pub struct Tally {
+    pub counts: std::collections::BTreeMap<&'static str, (usize, usize)>,
+    pub read: std::collections::BTreeSet<String>,
+    pub changed: std::collections::BTreeSet<String>,
+}
+
+/// The summary's kind of a tool, or None for the ones it leaves out (plan, guides, finish).
+fn kind_of(tool: &str) -> Option<&'static str> {
+    Some(match tool {
+        "read_file" | "list_files" => "read",
+        "write_file" | "apply_edit" | "delete_file" => "change",
+        "run_command" | "try_input_variants" => "command",
+        "run_check" => "check",
+        "web_search" => "search",
+        "read_web_page" => "page",
+        "observe_app" | "check_web" => "app",
+        _ => return None,
+    })
+}
+
+impl Tally {
+    fn add(&mut self, row: &Value) {
+        let Some(kind) = row.get("tool").and_then(Value::as_str).and_then(kind_of) else { return };
+        let ok = row.get("ok").and_then(Value::as_bool).unwrap_or(false);
+        let entry = self.counts.entry(kind).or_default();
+        entry.0 += 1;
+        entry.1 += usize::from(!ok);
+        let path = row.get("arguments").and_then(|a| a.get("path")).and_then(Value::as_str).filter(|_| ok);
+        match (kind, path) {
+            ("read", Some(p)) => {
+                self.read.insert(p.to_string());
+            }
+            ("change", Some(p)) => {
+                self.changed.insert(p.to_string());
+            }
+            _ => {}
+        }
+    }
+
+    /// "ha letto 3 file, ha eseguito 5 comandi (1 fallito)" at the end, "legge 3 file, …" while it
+    /// works; empty before any counted step.
+    pub fn phrase(&self, past: bool) -> String {
+        let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+        let failed = |n: usize, one: &str, many: &str| if n == 0 { String::new() } else { format!(" ({n} {})", if n == 1 { one } else { many }) };
+        let mut parts = Vec::new();
+        for kind in ["read", "change", "command", "check", "search", "page", "app"] {
+            let Some(&(n, bad)) = self.counts.get(kind) else { continue };
+            let (now, then, what, fail) = match kind {
+                "read" => ("legge", "ha letto", count(self.read.len(), "file", "file"), failed(bad, "lettura fallita", "letture fallite")),
+                "change" => ("modifica", "ha modificato", count(self.changed.len(), "file", "file"), failed(bad, "modifica fallita", "modifiche fallite")),
+                "command" => ("esegue", "ha eseguito", count(n, "comando", "comandi"), failed(bad, "fallito", "falliti")),
+                "check" => ("fa", "ha fatto", count(n, "controllo", "controlli"), failed(bad, "fallito", "falliti")),
+                "search" => ("fa", "ha fatto", count(n, "ricerca sul web", "ricerche sul web"), failed(bad, "fallita", "fallite")),
+                "page" => ("legge", "ha letto", count(n, "pagina web", "pagine web"), failed(bad, "fallita", "fallite")),
+                _ => ("prova", "ha provato", count(n, "volta l\u{2019}app", "volte l\u{2019}app"), failed(bad, "non riuscita", "non riuscite")),
+            };
+            if what.starts_with("0 ") && fail.is_empty() {
+                continue;
+            }
+            parts.push(format!("{} {what}{fail}", if past { then } else { now }));
+        }
+        let joined = parts.join(", ");
+        let mut chars = joined.chars();
+        match chars.next() {
+            Some(first) => first.to_uppercase().chain(chars).collect(),
+            None => String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct LiveState {
     pub reasoning: String,
@@ -78,6 +168,16 @@ pub struct LiveState {
     pub last_post: f64,
     pub closed: bool,
     pub posted: Option<String>,
+    /// The latest plan the job sent (update_plan), and its revision: an older one never replaces it.
+    pub plan: Vec<Value>,
+    pub plan_revision: u64,
+    /// Every counted step since the job began, dropped rows included.
+    pub tally: Tally,
+    /// When the first step began and the last one ended (monotonic seconds).
+    pub first_started: Option<f64>,
+    pub last_ended: Option<f64>,
+    /// The files the job changed, from its journal once it ended: the card under the answer.
+    pub changes: Vec<Value>,
 }
 
 impl LiveState {
@@ -91,6 +191,12 @@ impl LiveState {
             last_post: 0.0,
             closed: false,
             posted: None,
+            plan: Vec::new(),
+            plan_revision: 0,
+            tally: Tally::default(),
+            first_started: None,
+            last_ended: None,
+            changes: Vec::new(),
         }
     }
 
@@ -115,8 +221,28 @@ impl LiveState {
                 self.thinking = true;
             }
             Some("text") => self.thinking = false,
+            Some("plan") => {
+                let revision = text.get("revision").and_then(Value::as_u64).unwrap_or(0);
+                if let Some(steps) = text.get("steps").and_then(Value::as_array).filter(|_| revision > self.plan_revision) {
+                    self.plan = steps.clone();
+                    self.plan_revision = revision;
+                }
+            }
+            Some("diff") => self.attach_diff(text),
+            Some("changes") => self.changes = text.get("files").and_then(Value::as_array).cloned().unwrap_or_default(),
             Some(kind @ ("step" | "call")) => {
-                self.rows.push(if kind == "call" { text.clone() } else { json!({"name": py::str_of(text)}) });
+                let mut row = if kind == "call" { text.clone() } else { json!({"name": py::str_of(text)}) };
+                // Each row's clock: it ended now, and began its measured seconds ago.
+                let ended = monotonic();
+                let started = ended - row.get("seconds").and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
+                if let Some(map) = row.as_object_mut() {
+                    map.insert("started".into(), pycompat::json::float(started));
+                    map.insert("ended".into(), pycompat::json::float(ended));
+                }
+                self.first_started = Some(self.first_started.map_or(started, |f| f.min(started)));
+                self.last_ended = Some(ended);
+                self.tally.add(&row);
+                self.rows.push(row);
                 if self.rows.len() > LIVE_ROWS {
                     let drop = self.rows.len() - LIVE_ROWS;
                     self.dropped += drop;
@@ -127,6 +253,89 @@ impl LiveState {
             _ => {}
         }
         Ok(())
+    }
+
+    /// A change's diff joins its row (by the job's call id): its line counts in the row's name, the
+    /// diff in what the row opens on.
+    fn attach_diff(&mut self, event: &Value) {
+        let Some(id) = event.get("call_id").filter(|v| v.is_string()) else { return };
+        let Some(row) = self.rows.iter_mut().rev().find(|r| r.get("call_id") == Some(id)) else { return };
+        let files = event.get("files").and_then(Value::as_array).cloned().unwrap_or_default();
+        let counted: Vec<(u64, u64)> = files.iter().filter_map(|f| Some((f.get("plus")?.as_u64()?, f.get("minus")?.as_u64()?))).collect();
+        let diffs: Vec<String> = files.iter().filter_map(|f| f.get("diff").and_then(Value::as_str)).filter(|d| !d.is_empty()).map(str::to_string).collect();
+        let Some(map) = row.as_object_mut() else { return };
+        if !counted.is_empty() {
+            let (plus, minus) = counted.iter().fold((0, 0), |(p, m), (a, b)| (p + a, m + b));
+            let name = py::str_of(map.get("name").unwrap_or(&Value::Null));
+            let counts = format!("+{plus} \u{2212}{minus}");
+            let named = match name.rsplit_once(" \u{b7} ") {
+                Some((what, time)) => format!("{what} ({counts}) \u{b7} {time}"),
+                None => format!("{name} ({counts})"),
+            };
+            map.insert("name".into(), json!(named));
+        }
+        if !diffs.is_empty() {
+            let before = map.get("output").and_then(Value::as_str).unwrap_or("").to_string();
+            let joined = diffs.join("\n");
+            let output = if before.is_empty() { joined } else { format!("{before}\n\n{joined}") };
+            map.insert("output".into(), json!(text::head(&output, STEP_DIFF_CHARS)));
+        }
+    }
+
+    /// The plan at the top of the message: a checklist while Arc works, folded in the final answer.
+    pub fn plan_block(&self, finished: bool) -> String {
+        if self.plan.is_empty() {
+            return String::new();
+        }
+        let status = |x: &Value| x.get("status").and_then(Value::as_str).unwrap_or("todo").to_string();
+        let done = self.plan.iter().filter(|x| status(x) == "done").count();
+        let lines: Vec<String> = self
+            .plan
+            .iter()
+            .map(|x| {
+                let step = plain(&py::str_of(x.get("step").unwrap_or(&Value::Null)));
+                match status(x).as_str() {
+                    "done" => format!("- \u{2713} {step}"),
+                    "doing" => format!("- \u{25b8} {step} *(in corso)*"),
+                    _ => format!("- \u{25cb} {step}"),
+                }
+            })
+            .collect();
+        let title = format!("Piano \u{b7} {done} di {} fatti", self.plan.len());
+        if finished {
+            format!("<details>\n<summary>{title}</summary>\n\n{}\n</details>", lines.join("\n"))
+        } else {
+            format!("**{title}**\n\n{}", lines.join("\n"))
+        }
+    }
+
+    /// One line over the steps: what they did by kind, in the present while Arc works, in the past
+    /// with the time they took once it is done.
+    pub fn summary_line(&self, finished: bool) -> String {
+        let phrase = self.tally.phrase(finished);
+        if phrase.is_empty() {
+            return phrase;
+        }
+        match (finished, self.first_started, self.last_ended) {
+            (true, Some(a), Some(b)) => format!("{phrase} \u{b7} {}", earendel_job::developer_tools::duration(b - a)),
+            _ => phrase,
+        }
+    }
+
+    /// The card under the final answer: how many files the job changed, their lines added and
+    /// removed, and the link to Rivedi o annulla (EarendelWindow opens UndoJob's flow on it).
+    pub fn answer_card(&self) -> String {
+        if self.changes.is_empty() {
+            return String::new();
+        }
+        let n = self.changes.len();
+        let sum = |key: &str| self.changes.iter().filter_map(|f| f.get(key).and_then(Value::as_u64)).sum::<u64>();
+        let mut names: Vec<String> = self.changes.iter().take(3).map(|f| format!("`{}`", py::str_of(f.get("path").unwrap_or(&Value::Null)).replace('`', "'"))).collect();
+        if n > 3 {
+            names.push(format!("e altri {}", n - 3));
+        }
+        let files = if n == 1 { "1 file cambiato".to_string() } else { format!("{n} file cambiati") };
+        format!("**{files}** \u{b7} +{} \u{2212}{} \u{b7} {} \u{b7} [Rivedi o annulla]({UNDO_LINK})", sum("plus"), sum("minus"), names.join(", "))
     }
 
     /// `reasoning_block(finished)`: the current model turn's whole reasoning (the 12,000 characters
@@ -159,15 +368,16 @@ impl LiveState {
     /// steps, folded.
     pub fn answer_blocks(&self) -> String {
         let steps = if !self.rows.is_empty() || self.dropped > 0 { self.blocks() } else { String::new() };
-        [self.reasoning_block(true), steps].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
+        [self.plan_block(true), self.reasoning_block(true), self.summary_line(true), steps].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
 
     /// `render()` with the turn's current live line.
     pub fn render(&self, line: &str) -> R<String> {
         let mut parts = Vec::new();
-        let reasoning = self.reasoning_block(false);
-        if !reasoning.is_empty() {
-            parts.push(reasoning);
+        for part in [self.plan_block(false), self.reasoning_block(false), self.summary_line(false)] {
+            if !part.is_empty() {
+                parts.push(part);
+            }
         }
         if !self.rows.is_empty() || self.dropped > 0 {
             parts.push(self.blocks());
@@ -295,6 +505,11 @@ impl LiveView {
     /// `answer_blocks()`.
     pub fn answer_blocks(&self) -> String {
         self.st().answer_blocks()
+    }
+
+    /// `answer_card()`.
+    pub fn answer_card(&self) -> String {
+        self.st().answer_card()
     }
 
     /// `note(name, text)`.

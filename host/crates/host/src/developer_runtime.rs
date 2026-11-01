@@ -1502,15 +1502,17 @@ impl<'e> Rt<'e> {
         Ok(crate::task_loop::handle::status_line(&live))
     }
 
-    /// `with_steps(turn, text)`: the final answer keeps the job's steps, folded, above the text.
+    /// `with_steps(turn, text)`: the final answer keeps the job's plan and steps, folded, above the
+    /// text, and the card of the files it changed under it.
     pub fn with_steps(&self, turn: &Value, text: &str) -> R<String> {
         if let Some(f) = self.global("with_steps") {
             let v = self.call_global(&f, vec![turn.clone(), s(text)], Map::new(), Mode::Sync)?;
             return self.str(&v);
         }
         let live = self.get(turn, "developer_live")?;
-        let blocks = if live.is_null() { String::new() } else { self.str(&self.sync(&live, Some("answer_blocks"), vec![])?)? };
-        Ok(if blocks.is_empty() { text.to_string() } else { format!("{blocks}\n\n{text}") })
+        let part = |method: &str| -> R<String> { if live.is_null() { Ok(String::new()) } else { self.str(&self.sync(&live, Some(method), vec![])?) } };
+        let (blocks, card) = (part("answer_blocks")?, part("answer_card")?);
+        Ok([blocks, text.to_string(), card].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n"))
     }
 
     /// `terminal_message(loop, turn, text)`. Cleanup/error reporting needs a short independent

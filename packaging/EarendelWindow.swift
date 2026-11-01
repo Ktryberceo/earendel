@@ -778,6 +778,12 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             decisionHandler(.cancel, preferences)
             return
         }
+        // The card under a job's answer opens Annulla questo lavoro, only on a click.
+        if webView === self.webView, isUndoLink(host: url?.host, port: url?.port, path: url?.path) {
+            if navigationAction.navigationType == .linkActivated { undoChatJob() }
+            decisionHandler(.cancel, preferences)
+            return
+        }
         // The status stack's "Agenti" link (loader.js) opens the native panel.
         if webView === self.webView, url?.host == "127.0.0.1", url?.port == 47321, url?.path == "/earendel/open-agents" {
             agentsPanel.show(token: client.token)
@@ -1028,7 +1034,9 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         if let url = navigationAction.request.url {
-            if isPreviewFileURL(url) {
+            if webView === self.webView, isUndoLink(host: url.host, port: url.port, path: url.path) {
+                undoChatJob()
+            } else if isPreviewFileURL(url) {
                 showFile(url)
             } else if isChat(url) {
                 webView.load(navigationAction.request)
@@ -1404,7 +1412,18 @@ extension ChatWindow: NSMenuItemValidation {
 
     /// Shows the files the project's last job changed, asks, then puts them back (UndoJob.swift).
     @objc private func undoShownJob(_ sender: NSMenuItem) {
-        guard let project = sender.representedObject as? String, !client.token.isEmpty else { return }
+        guard let project = sender.representedObject as? String else { return }
+        undoJob(in: project)
+    }
+
+    /// The card under a job's answer ("N file cambiati · Rivedi o annulla"): the shown chat's project.
+    private func undoChatJob() {
+        guard let project = projectOfShownChat() else { return }
+        undoJob(in: project)
+    }
+
+    private func undoJob(in project: String) {
+        guard !client.token.isEmpty else { return }
         let token = client.token
         undoFlow.start(projectID: project, over: window, send: { suffix, body, completion in
             projectsRequest(suffix, body: body, token: token, windowID: windowSessionID, completion: completion)
