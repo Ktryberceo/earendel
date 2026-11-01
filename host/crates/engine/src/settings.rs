@@ -74,6 +74,8 @@ pub struct Settings {
     pub models_dir: Option<PathBuf>,
     /// Ollama's store to reuse read-only: a path or `true` (`~/.ollama/models`); default none.
     pub ollama_models: Option<Value>,
+    /// «Usa per»: a GGUF file in place of a level's model (role_files.rs).
+    pub roles: Vec<(crate::catalog::Role, crate::role_files::RoleFile)>,
 }
 
 /// Heavy 2.7 GiB and Light 4.2 GiB of KV at 262144 instead of 5.0 and 8.0 (f16).
@@ -94,6 +96,7 @@ impl Default for Settings {
             kv_cache: BTreeMap::new(),
             models_dir: None,
             ollama_models: None,
+            roles: Vec::new(),
         }
     }
 }
@@ -122,6 +125,7 @@ impl Settings {
             .collect(),
             models_dir: value["models_dir"].as_str().filter(|p| !p.is_empty()).map(PathBuf::from),
             ollama_models: Some(value["ollama_models"].clone()).filter(|v| v.is_string() || v.is_boolean()),
+            roles: crate::role_files::read(&value),
         }
     }
 

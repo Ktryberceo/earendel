@@ -51,6 +51,20 @@ fn catalog(s: &Settings) -> Catalog {
             e.slots = chosen.unwrap_or_else(|| earendel_engine::catalog::slots_for_memory(e.role, memory_bytes()));
         }
     }
+    // «Usa per» (role_files.rs): a level's own GGUF, checked again at each start; one that no longer
+    // reads or fits leaves Arc's own model in place, and says so in the log.
+    for (role, file) in &s.roles {
+        let Some(e) = c.entries.iter_mut().find(|e| e.role == *role && !e.embedding) else { continue };
+        let kv = e.kv_cache.clone().unwrap_or_else(|| "f16".into());
+        match earendel_engine::role_files::check(file, &kv, e.slots, earendel_engine::catalog::NATIVE_CTX) {
+            Ok(checked) if memory_bytes() == 0 || earendel_engine::role_files::fits(*role, checked.gb, memory_bytes()) => {
+                earendel_engine::role_files::apply(e, file, &checked);
+                log(&format!("{} uses {} ({}, {:.1} GB, ctx {})", e.name, file.gguf.display(), checked.architecture, checked.gb, checked.ctx));
+            }
+            Ok(checked) => log(&format!("{}: {} needs {:.1} GB, more than this Mac allows; Arc's own model stays", e.name, file.gguf.display(), checked.gb)),
+            Err(why) => log(&format!("{}: {why}; Arc's own model stays", e.name)),
+        }
+    }
     c
 }
 
@@ -174,6 +188,7 @@ fn serve() -> i32 {
     // One budget for every model loaded at the same time (Light and Heavy kept side by side).
     cfg.memory_budget_gb = Some(memory_bytes()).filter(|b| *b > 0).map(earendel_engine::catalog::models_budget_gb);
     cfg.memory_bytes = Some(memory_bytes()).filter(|b| *b > 0);
+    cfg.settings_file = Some(settings_file());
     if !s.allow_pull {
         cfg.registry = String::new();
     } else {

@@ -29,6 +29,7 @@ pub mod http;
 pub mod memory;
 pub mod offers;
 pub mod preset;
+pub mod role_files;
 pub mod pull;
 pub mod settings;
 pub mod slots;
