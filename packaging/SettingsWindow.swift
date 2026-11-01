@@ -28,7 +28,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     // Aspetto
     let appearancePreview = AppearancePreview()
-    let theme = SettingsControl.popup(["Sistema", "Chiaro", "Scuro"], nil, nil)
+    let theme = ThemeGallery()
     let accent = SettingsControl.popup(AccentChoice.allCases.map(\.title), nil, nil)
     let interfaceFont = SettingsControl.popup(InterfaceFont.allCases.map(\.title), nil, nil)
     let interfaceScale = SettingsControl.popup(AppearanceSettings.interfaceScales.map { "\($0) %" }, nil, nil)
@@ -407,6 +407,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         wire(reasoningOpen, #selector(reasoningChanged(_:)))
         wire(reduceMotion, #selector(appearanceChanged(_:)))
         reduceMotionRow = SettingsRow("reduceMotion", control: reduceMotion)
+        let themeRow = SettingsRow(title: settingsItem("theme").title, detail: settingsItem("theme").detail, control: nil)
+        themeRow.identifier = NSUserInterfaceItemIdentifier("theme")
+        themeRow.addSubview(theme)
+        themeRow.centering.isActive = false
+        themeRow.titleLabel.topAnchor.constraint(equalTo: themeRow.topAnchor, constant: SettingsStyle.rowInset.top).isActive = true
+        NSLayoutConstraint.activate([
+            theme.leadingAnchor.constraint(equalTo: themeRow.leadingAnchor, constant: SettingsStyle.rowInset.left),
+            theme.trailingAnchor.constraint(equalTo: themeRow.trailingAnchor, constant: -SettingsStyle.rowInset.right),
+            theme.topAnchor.constraint(equalTo: themeRow.detailLabel.bottomAnchor, constant: 12),
+            theme.bottomAnchor.constraint(equalTo: themeRow.bottomAnchor, constant: -SettingsStyle.rowInset.bottom),
+        ])
         let preview = SettingsRow(title: "", detail: "", control: nil)
         preview.identifier = NSUserInterfaceItemIdentifier("appearancePreview")
         preview.titleLabel.isHidden = true
@@ -419,7 +430,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         ])
         return SettingsPageView(title: "Aspetto", summary: SettingsSection.appearance.summary, groups: [
             SettingsGroup("Anteprima", footnote: "Cambia mentre scegli. La chat aperta si aggiorna subito.", [preview]),
-            SettingsGroup("Tema e colore", [SettingsRow("theme", control: theme), SettingsRow("accent", control: accent)]),
+            SettingsGroup("Tema e colore", [themeRow, SettingsRow("accent", control: accent)]),
             SettingsGroup("Testo", footnote: "Questa finestra resta nel carattere di sistema, perché resti sempre leggibile.", [
                 SettingsRow("interfaceFont", control: interfaceFont), SettingsRow("interfaceScale", control: interfaceScale),
                 SettingsRow("chatText", control: chatText),
@@ -470,6 +481,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         toolView.selectedSegment = ToolView.allCases.firstIndex(of: saved.toolView) ?? 0
         diffView.selectedSegment = DiffView.allCases.firstIndex(of: saved.diffView) ?? 0
         appearancePreview.settings = saved
+        theme.accent = saved.accent
         let system = systemReduceMotion()
         reduceMotionRow?.say(system ? "Riduci movimento è acceso sul Mac: le animazioni sono già ridotte." : "")
     }
@@ -482,6 +494,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let value = appearanceChoice
         value.save(defaults)
         appearancePreview.settings = value
+        theme.accent = value.accent
         applyAppearance(value, syncReasoning)
     }
 

@@ -19,6 +19,9 @@
   motion (also following the Mac's setting). Every choice applies at once to the native views and to
   the open chat, through a style element the app injects (no change to Open WebUI's bundle, no
   reload); the reasoning choice is Open WebUI's own "expand details", saved through its route.
+- The theme is a gallery of three cards with a preview. Tool calls read as Prodotto (what Arc used)
+  or Tecnica (with input and output); the cards of changed files are open, closed or hidden. loader.js
+  reads both from the page, live.
 - View › Aspetto now applies the theme without reloading the chat.
 - Esporta, Importa and Ripristina carry the new keys; every row is in the settings search.
 

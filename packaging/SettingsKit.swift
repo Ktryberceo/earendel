@@ -163,6 +163,9 @@ final class SettingsRow: NSView {
     let titleLabel: NSTextField
     let detailLabel: NSTextField
     let control: NSView?
+    /// Holds title and description centred; a row with a wide view below its words (the theme
+    /// gallery) turns it off and pins the words to the top.
+    private(set) var centering: NSLayoutConstraint!
     private var flashing = false { didSet { needsDisplay = true } }
 
     convenience init(_ id: String, control: NSView?) {
@@ -206,8 +209,9 @@ final class SettingsRow: NSView {
             words.leadingAnchor.constraint(equalTo: leading, constant: leadingGap),
             words.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: SettingsStyle.rowInset.top),
             words.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -SettingsStyle.rowInset.bottom),
-            words.centerYAnchor.constraint(equalTo: centerYAnchor),
         ]
+        centering = words.centerYAnchor.constraint(equalTo: centerYAnchor)
+        constraints.append(centering)
         if let control {
             control.translatesAutoresizingMaskIntoConstraints = false
             control.setContentHuggingPriority(.required, for: .horizontal)
@@ -671,5 +675,114 @@ final class AppearancePreview: NSView {
         SettingsPalette.edge.setStroke()
         frame.lineWidth = 1
         frame.stroke()
+    }
+}
+
+// MARK: - Aspetto's theme gallery
+
+/// The theme as three cards (Sistema, Chiaro, Scuro): a small window in that theme, the name and one
+/// line. The chosen one has a 2 pt edge in the accent. Same interface as a pop-up for the page.
+final class ThemeGallery: NSControl {
+    static let themes: [(title: String, line: String)] = [
+        ("Sistema", "Segue il Mac: chiaro di giorno, scuro la sera."),
+        ("Chiaro", "Paper e inchiostro Night, per la luce piena."),
+        ("Scuro", "Night e Ice, i colori del logo di Earendel."),
+    ]
+    static let height: CGFloat = 150
+    private(set) var indexOfSelectedItem = 2
+    var accent: AccentChoice = .earendel { didSet { needsDisplay = true } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: Self.height).isActive = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.radioGroup)
+        setAccessibilityLabel("Tema")
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+
+    func selectItem(at index: Int) {
+        indexOfSelectedItem = max(0, min(Self.themes.count - 1, index))
+        setAccessibilityValue(Self.themes[indexOfSelectedItem].title)
+        needsDisplay = true
+    }
+
+    var titleOfSelectedItem: String { Self.themes[indexOfSelectedItem].title }
+
+    /// The card's rectangle: three across, 12 pt apart.
+    func card(_ index: Int) -> NSRect {
+        let width = (bounds.width - 24) / 3
+        return NSRect(x: CGFloat(index) * (width + 12), y: 0, width: width, height: bounds.height)
+    }
+
+    /// A click on a card picks it, as the person would.
+    func pick(_ index: Int) {
+        guard index != indexOfSelectedItem else { return }
+        selectItem(at: index)
+        sendAction(action, to: target)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        if let index = (0..<Self.themes.count).first(where: { card($0).contains(point) }) { pick(index) }
+    }
+
+    override func accessibilityPerformPress() -> Bool { pick((indexOfSelectedItem + 1) % Self.themes.count); return true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        for (index, theme) in Self.themes.enumerated() {
+            let rect = card(index)
+            let window = NSRect(x: rect.minX, y: rect.minY, width: rect.width, height: 84)
+            let path = NSBezierPath(roundedRect: window.insetBy(dx: 1, dy: 1), xRadius: 8, yRadius: 8)
+            NSGraphicsContext.saveGraphicsState()
+            path.addClip()
+            // Sistema: half light, half dark, as the day turns.
+            let halves: [(NSRect, Bool)] = index == 0
+                ? [(NSRect(x: window.minX, y: window.minY, width: window.width / 2, height: window.height), false),
+                   (NSRect(x: window.midX, y: window.minY, width: window.width / 2, height: window.height), true)]
+                : [(window, index == 2)]
+            for (part, isDark) in halves {
+                EarendelPalette.rgb(isDark ? 0x171717 : 0xffffff).setFill()
+                part.fill()
+                let ink = EarendelPalette.rgb(isDark ? 0xb7cbd6 : 0x3f4f5c).withAlphaComponent(0.55)
+                // The sidebar only at the window's left edge (Sistema's dark half has none).
+                if part.minX == window.minX {
+                    EarendelPalette.rgb(isDark ? 0x1c1c1e : 0xf5f5f7).setFill()
+                    NSRect(x: part.minX, y: part.minY, width: min(part.width, window.width * 0.3), height: part.height).fill()
+                }
+                ink.setFill()
+                for row in 0..<3 where part.minX == window.minX {
+                    NSBezierPath(roundedRect: NSRect(x: part.minX + 8, y: part.minY + 14 + CGFloat(row) * 14, width: min(part.width, window.width * 0.3) - 16, height: 5),
+                                 xRadius: 2.5, yRadius: 2.5).fill()
+                }
+                let textX = window.minX + window.width * 0.36
+                if part.maxX > textX {
+                    for row in 0..<3 {
+                        let x = max(part.minX + 6, textX)
+                        NSBezierPath(roundedRect: NSRect(x: x, y: part.minY + 16 + CGFloat(row) * 13, width: max(0, min(part.maxX - x - 10, 120 - CGFloat(row) * 24)), height: 5),
+                                     xRadius: 2.5, yRadius: 2.5).fill()
+                    }
+                }
+                EarendelPalette.rgb(isDark ? accent.dark : accent.light).setFill()
+                NSBezierPath(roundedRect: NSRect(x: part.maxX - 30, y: part.maxY - 18, width: 22, height: 9), xRadius: 4.5, yRadius: 4.5).fill()
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            let selected = index == indexOfSelectedItem
+            (selected ? EarendelPalette.rgb(dark ? accent.dark : accent.light) : SettingsPalette.edge).setStroke()
+            let edge = NSBezierPath(roundedRect: window.insetBy(dx: selected ? 1 : 0.5, dy: selected ? 1 : 0.5), xRadius: 8, yRadius: 8)
+            edge.lineWidth = selected ? 2 : 1
+            edge.stroke()
+            let name = NSAttributedString(string: theme.title, attributes: [
+                .font: NSFont.systemFont(ofSize: 13, weight: selected ? .semibold : .medium), .foregroundColor: SettingsPalette.text,
+            ])
+            name.draw(at: NSPoint(x: rect.minX + 2, y: window.maxY + 8))
+            let line = NSAttributedString(string: theme.line, attributes: [.font: SettingsStyle.rowDetail, .foregroundColor: SettingsPalette.quiet])
+            line.draw(with: NSRect(x: rect.minX + 2, y: window.maxY + 28, width: rect.width - 4, height: 34), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        }
     }
 }

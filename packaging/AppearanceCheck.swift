@@ -260,7 +260,8 @@ enum AppearanceCheck {
         expect(NSImage(systemSymbolName: SettingsSection.appearance.symbol, accessibilityDescription: nil) != nil, "Aspetto's symbol")
         let ids = settingsIndex.filter { $0.section == .appearance }.map(\.id)
         expect(ids.count == 15, "indexed rows: \(ids)")
-        for id in ids where id != "appearancePreview" { expect(settings.row(id)?.control != nil, "row \(id) with its control") }
+        for id in ids where !["appearancePreview", "theme"].contains(id) { expect(settings.row(id)?.control != nil, "row \(id) with its control") }
+        expect(settings.row("theme")?.subviews.contains(settings.theme) == true, "the theme gallery in its row")
         expect(settings.row("appearancePreview")?.subviews.contains(settings.appearancePreview) == true, "the preview on top")
         for (query, id) in [("interlinea", "lineSpacing"), ("tema scuro", "theme"), ("monospaziato", "codeFont"), ("animazioni", "reduceMotion"),
                             ("ragionamento", "reasoningOpen"), ("zoom", "interfaceScale"), ("strumenti", "toolView"), ("diff", "diffView"), ("testo messaggi", "chatText"), ("larghezza", "chatWidth"), ("densità", "density"), ("colore", "accent")] {
@@ -268,6 +269,13 @@ enum AppearanceCheck {
         }
         expect(settings.theme.indexOfSelectedItem == 2 && settings.interfaceScale.indexOfSelectedItem == 1 && settings.chatText.indexOfSelectedItem == 1, "the page shows the first look")
 
+        // The theme gallery: a click on Chiaro picks it, saves it and applies it.
+        settings.window?.layoutIfNeeded()
+        expect(settings.theme.card(0).width > 100 && settings.theme.bounds.height == ThemeGallery.height, "three cards: \(settings.theme.bounds)")
+        settings.theme.pick(1)
+        expect(AppearanceSettings(defaults).theme == .light && applied.last?.0.theme == .light && settings.theme.titleOfSelectedItem == "Chiaro",
+               "gallery picks Chiaro")
+        applied.removeAll()
         settings.accent.selectItem(at: AccentChoice.allCases.firstIndex(of: .plum)!)
         settings.accent.sendAction(settings.accent.action, to: settings.accent.target)
         expect(AppearanceSettings(defaults).accent == .plum && applied.last?.0.accent == .plum && applied.last?.1 == false, "accent saved and applied")
@@ -295,9 +303,9 @@ enum AppearanceCheck {
         if let directory = ProcessInfo.processInfo.environment["EARENDEL_APPEARANCE_RENDER"], let window = settings.window {
             try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
             let page = settings.pages[.appearance]?.first as? SettingsPageView
-            for (name, look, row) in [("light", NSAppearance.Name.aqua, "theme"), ("dark", .darkAqua, "theme"), ("light-bottom", .aqua, "codeFont"), ("dark-text", .darkAqua, "interfaceFont")] {
+            for (name, look, row) in [("light", NSAppearance.Name.aqua, "theme"), ("dark", .darkAqua, "theme"), ("light-theme", .aqua, "theme2"), ("dark-theme", .darkAqua, "theme2"), ("dark-text", .darkAqua, "interfaceFont")] {
                 window.appearance = NSAppearance(named: look)
-                if let page, let target = settings.row(row) { page.reveal(row == "theme" ? page.stack : target) }
+                if let page, let target = settings.row(row == "theme2" ? "theme" : row) { page.reveal(row == "theme" ? page.stack : target) }
                 window.contentView?.layoutSubtreeIfNeeded()
                 if let view = window.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
                     view.cacheDisplay(in: view.bounds, to: bitmap)
