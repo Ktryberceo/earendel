@@ -1,0 +1,3 @@
+[11:22:18] STT it: q5_0 CPU only (8 threads)
+{"engine": "whisper.cpp", "model": "ggml-large-v3-turbo-q5_0.bin", "args": ["-ng", "-t", "8"], "lang": "it", "n": 60, "wer": 0.0209, "load_s": 5.78, "median_ms": 6114, "p90_ms": 6511, "rtf": 0.4258, "peak_footprint_mb": 841, "idle_footprint_mb": 841}
+[11:28:34] STT it: q5_0 CPU only (4 threads)

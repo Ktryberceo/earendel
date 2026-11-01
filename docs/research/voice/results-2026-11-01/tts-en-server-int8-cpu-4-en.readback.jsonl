@@ -1,0 +1,6 @@
+{"id": "0", "ms": 481, "seconds": 1, "text": "Hi, I'm Ark. How can I help you today?", "ref": "Hi, I'm Arc. How can I help you today?"}
+{"id": "1", "ms": 421, "seconds": 1, "text": "I read the file and found three errors in the calculation function.", "ref": "I read the file and found three errors in the calculation function."}
+{"id": "2", "ms": 388, "seconds": 1, "text": "The project builds and all 24 tests pass.", "ref": "The project builds, and all twenty four tests pass."}
+{"id": "3", "ms": 422, "seconds": 1, "text": "I could not find the answer on the official site, should I look elsewhere.", "ref": "I could not find the answer on the official site; should I look elsewhere?"}
+{"id": "4", "ms": 429, "seconds": 1, "text": "Okay, I saved the note. Do you need anything else?", "ref": "Okay, I saved the note. Do you need anything else?"}
+{"id": "5", "ms": 438, "seconds": 1, "text": "Warning, this deletes the folder and it cannot be undone.", "ref": "Warning: this deletes the folder, and it cannot be undone."}

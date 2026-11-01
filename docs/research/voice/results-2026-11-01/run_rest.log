@@ -1,0 +1,61 @@
+[11:29:15] STT it20: q5_0 CPU 8
+{"engine": "whisper.cpp", "model": "ggml-large-v3-turbo-q5_0.bin", "args": ["-ng", "-t", "8"], "lang": "it", "n": 20, "wer": 0.0194, "load_s": 0.43, "median_ms": 5939, "p90_ms": 6129, "rtf": 0.4089, "peak_footprint_mb": 832, "idle_footprint_mb": 832}
+[11:31:15] STT it20: q5_0 Metal
+{"engine": "whisper.cpp", "model": "ggml-large-v3-turbo-q5_0.bin", "args": ["-t", "4"], "lang": "it", "n": 20, "wer": 0.0194, "load_s": 0.42, "median_ms": 502, "p90_ms": 547, "rtf": 0.036, "peak_footprint_mb": 746, "idle_footprint_mb": 746}
+[11:31:26] STT it20: q5_0 Core ML encoder + CPU decoder
+{"engine": "whisper.cpp", "model": "ggml-large-v3-turbo-q5_0.bin", "args": ["-ng", "-t", "8"], "lang": "it", "n": 20, "wer": 0.0194, "load_s": 7.13, "median_ms": 621, "p90_ms": 921, "rtf": 0.0483, "peak_footprint_mb": 1076, "idle_footprint_mb": 1050}
+[11:31:48] STT it20: q8_0 Core ML encoder + CPU decoder
+{"engine": "whisper.cpp", "model": "ggml-large-v3-turbo-q8_0.bin", "args": ["-ng", "-t", "8"], "lang": "it", "n": 20, "wer": 0.0194, "load_s": 1.03, "median_ms": 663, "p90_ms": 731, "rtf": 0.0477, "peak_footprint_mb": 1352, "idle_footprint_mb": 1309}
+[11:32:03] STT it20: q5_0 CPU 4
+{"engine": "whisper.cpp", "model": "ggml-large-v3-turbo-q5_0.bin", "args": ["-ng", "-t", "4"], "lang": "it", "n": 20, "wer": 0.0194, "load_s": 0.42, "median_ms": 8632, "p90_ms": 8720, "rtf": 0.5925, "peak_footprint_mb": 827, "idle_footprint_mb": 827}
+[11:34:57] STT it20: q5_0 Core ML, no language
+{"engine": "whisper.cpp", "model": "ggml-large-v3-turbo-q5_0.bin", "args": ["-ng", "-t", "8"], "lang": "auto", "n": 20, "wer": 0.0194, "load_s": 0.62, "median_ms": 1099, "p90_ms": 1204, "rtf": 0.0781, "peak_footprint_mb": 1075, "idle_footprint_mb": 1049}
+[11:35:20] STT en10: q5_0 Core ML
+{"engine": "whisper.cpp", "model": "ggml-large-v3-turbo-q5_0.bin", "args": ["-ng", "-t", "8"], "lang": "en", "n": 10, "wer": 0.0794, "load_s": 0.63, "median_ms": 570, "p90_ms": 1362, "rtf": 0.0608, "peak_footprint_mb": 1056, "idle_footprint_mb": 1051}
+[11:35:27] TTS it: earendel-tts int8 cpu 4 threads, voice it
+{"engine": "server-int8-cpu-4-it", "provider": "cpu", "threads": "4", "load_s": 0.76, "first_sentence_gen_ms": 2292, "median_gen_ms": 2621, "max_gen_ms": 2970, "rtf": 0.6288, "peak_footprint_mb": 492}
+[11:35:59] TTS it: earendel-tts int8 cpu 8 threads, voice it
+{"engine": "server-int8-cpu-8-it", "provider": "cpu", "threads": "8", "load_s": 0.65, "first_sentence_gen_ms": 2310, "median_gen_ms": 2574, "max_gen_ms": 2937, "rtf": 0.6233, "peak_footprint_mb": 508}
+[11:36:30] TTS it: earendel-tts fp32 cpu 4 threads, voice it
+{"engine": "server-fp32-cpu-4-it", "provider": "cpu", "threads": "4", "load_s": 0.66, "first_sentence_gen_ms": 901, "median_gen_ms": 1011, "max_gen_ms": 1169, "rtf": 0.2431, "peak_footprint_mb": 678}
+[11:36:42] TTS it: earendel-tts int8 coreml 4 threads, voice it
+Traceback (most recent call last):
+  File "/private/tmp/claude-501/-Users-user-Repos-Formray-earendel--claude-worktrees-voice-47beae/8770e5d4-8bc4-46d1-a38f-da0486852923/scratchpad/meas/tts_server.py", line 26, in <module>
+    audio = urllib.request.urlopen(req, timeout=300).read()
+            ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/lib/python3.15/urllib/request.py", line 187, in urlopen
+    return opener.open(url, data, timeout)
+           ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/lib/python3.15/urllib/request.py", line 489, in open
+    response = self._open(req, data)
+  File "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/lib/python3.15/urllib/request.py", line 506, in _open
+    result = self._call_chain(self.handle_open, protocol, protocol +
+                              '_open', req)
+  File "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/lib/python3.15/urllib/request.py", line 466, in _call_chain
+    result = func(*args)
+  File "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/lib/python3.15/urllib/request.py", line 1364, in http_open
+    return self.do_open(http.client.HTTPConnection, req)
+           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/lib/python3.15/urllib/request.py", line 1339, in do_open
+    r = h.getresponse()
+  File "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/lib/python3.15/http/client.py", line 1490, in getresponse
+    response.begin()
+    ~~~~~~~~~~~~~~^^
+  File "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/lib/python3.15/http/client.py", line 350, in begin
+    version, status, reason = self._read_status()
+                              ~~~~~~~~~~~~~~~~~^^
+  File "/opt/homebrew/Cellar/python@3.15/3.15.2/Frameworks/Python.framework/Versions/3.15/lib/python3.15/http/client.py", line 314, in _read_status
+    raise RemoteDisconnected("Remote end closed connection without"
+                             " response")
+http.client.RemoteDisconnected: Remote end closed connection without response
+[11:36:46] TTS it: earendel-tts int8 cpu 4 threads, voice it-m
+{"engine": "server-int8-cpu-4-it-m", "provider": "cpu", "threads": "4", "load_s": 0.64, "first_sentence_gen_ms": 2199, "median_gen_ms": 2804, "max_gen_ms": 3138, "rtf": 0.6323, "peak_footprint_mb": 492}
+[11:37:20] TTS en
+{"engine": "server-int8-cpu-4-en", "provider": "cpu", "threads": "4", "load_s": 0.66, "first_sentence_gen_ms": 2572, "median_gen_ms": 2294, "max_gen_ms": 2572, "rtf": 0.7502, "peak_footprint_mb": 653}
+[11:37:34] Intelligibility (whisper q5_0 Metal reads Kokoro back)
+Traceback (most recent call last):
+  File "/private/tmp/claude-501/-Users-user-Repos-Formray-earendel--claude-worktrees-voice-47beae/8770e5d4-8bc4-46d1-a38f-da0486852923/scratchpad/meas/intelligibility.py", line 15, in <module>
+    s = json.loads(out.strip().splitlines()[-1])
+                   ~~~~~~~~~~~~~~~~~~~~~~~~^^^^
+IndexError: list index out of range
+[11:37:45] DONE

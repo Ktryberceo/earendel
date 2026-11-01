@@ -1,0 +1,75 @@
+{
+ "summary": {
+  "engine": "server-fp32-cpu-4-it",
+  "provider": "cpu",
+  "threads": "4",
+  "load_s": 0.66,
+  "first_sentence_gen_ms": 901,
+  "median_gen_ms": 1011,
+  "max_gen_ms": 1169,
+  "rtf": 0.2431,
+  "peak_footprint_mb": 678
+ },
+ "rows": [
+  {
+   "i": 0,
+   "gen_ms": 901,
+   "audio_s": 3.19
+  },
+  {
+   "i": 1,
+   "gen_ms": 930,
+   "audio_s": 3.83
+  },
+  {
+   "i": 2,
+   "gen_ms": 818,
+   "audio_s": 3.31
+  },
+  {
+   "i": 3,
+   "gen_ms": 831,
+   "audio_s": 3.38
+  },
+  {
+   "i": 4,
+   "gen_ms": 1044,
+   "audio_s": 4.35
+  },
+  {
+   "i": 5,
+   "gen_ms": 1169,
+   "audio_s": 4.9
+  },
+  {
+   "i": 6,
+   "gen_ms": 977,
+   "audio_s": 4.16
+  },
+  {
+   "i": 7,
+   "gen_ms": 1014,
+   "audio_s": 4.34
+  },
+  {
+   "i": 8,
+   "gen_ms": 1061,
+   "audio_s": 4.55
+  },
+  {
+   "i": 9,
+   "gen_ms": 1019,
+   "audio_s": 4.39
+  },
+  {
+   "i": 10,
+   "gen_ms": 1011,
+   "audio_s": 4.36
+  },
+  {
+   "i": 11,
+   "gen_ms": 901,
+   "audio_s": 3.27
+  }
+ ]
+}

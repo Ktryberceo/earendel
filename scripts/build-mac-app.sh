@@ -145,7 +145,8 @@ required=(
   voice/bin/whisper-server
   voice/bin/earendel-tts
   voice/lib/libsherpa-onnx-c-api.dylib
-  voice/kokoro/model.int8.onnx
+  voice/kokoro/model.onnx
+  voice/ggml-large-v3-turbo-encoder.mlmodelc/model.mil
   licenses/voice-NOTICE.txt
   licenses/llama.cpp-MIT.txt
   earendel-documents

@@ -1,0 +1,75 @@
+{
+ "summary": {
+  "engine": "server-int8-cpu-4-it-m",
+  "provider": "cpu",
+  "threads": "4",
+  "load_s": 0.64,
+  "first_sentence_gen_ms": 2199,
+  "median_gen_ms": 2804,
+  "max_gen_ms": 3138,
+  "rtf": 0.6323,
+  "peak_footprint_mb": 492
+ },
+ "rows": [
+  {
+   "i": 0,
+   "gen_ms": 2199,
+   "audio_s": 3.13
+  },
+  {
+   "i": 1,
+   "gen_ms": 2512,
+   "audio_s": 4.07
+  },
+  {
+   "i": 2,
+   "gen_ms": 2363,
+   "audio_s": 3.54
+  },
+  {
+   "i": 3,
+   "gen_ms": 2493,
+   "audio_s": 3.56
+  },
+  {
+   "i": 4,
+   "gen_ms": 2907,
+   "audio_s": 4.57
+  },
+  {
+   "i": 5,
+   "gen_ms": 3138,
+   "audio_s": 5.23
+  },
+  {
+   "i": 6,
+   "gen_ms": 2685,
+   "audio_s": 4.39
+  },
+  {
+   "i": 7,
+   "gen_ms": 2842,
+   "audio_s": 4.69
+  },
+  {
+   "i": 8,
+   "gen_ms": 2934,
+   "audio_s": 4.94
+  },
+  {
+   "i": 9,
+   "gen_ms": 2967,
+   "audio_s": 4.88
+  },
+  {
+   "i": 10,
+   "gen_ms": 2804,
+   "audio_s": 4.63
+  },
+  {
+   "i": 11,
+   "gen_ms": 2309,
+   "audio_s": 3.22
+  }
+ ]
+}
