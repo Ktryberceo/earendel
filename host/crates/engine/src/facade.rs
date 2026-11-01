@@ -1854,12 +1854,18 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             Some(c) => Response::json(200, &c.status()),
             None => Response::json(200, &json!({"enabled": false, "available": false})),
         },
-        ("POST", "/earendel/cloud/config") | ("POST", "/earendel/cloud/key") => {
+        ("POST", "/earendel/cloud/config") | ("POST", "/earendel/cloud/key") | ("POST", "/earendel/cloud/connect") => {
             let Some(cloud) = &inner.cfg.cloud else { return Response::error(404, "cloud gate not available") };
             if !cloud.admin(req.header(crate::cloud::ADMIN_HEADER)) {
                 return Response::error(403, "forbidden: Earendel's settings only");
             }
-            let changed = if req.path().ends_with("/key") { cloud.set_key(&body) } else { cloud.set_config(&body) };
+            let changed = if req.path().ends_with("/key") {
+                cloud.set_key(&body)
+            } else if req.path().ends_with("/connect") {
+                cloud.connect(&body)
+            } else {
+                cloud.set_config(&body)
+            };
             match changed {
                 Ok(status) => Response::json(200, &status),
                 Err(e) => Response::error(400, &e),
