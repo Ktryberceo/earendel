@@ -223,6 +223,19 @@ enum RoutinesCheck {
         page.closeEditorNow()
         page.show(routines: [], projects: projects, running: nil, now: now)
         render("empty")
+        // After Salva the saved routine is on the page at once (final17: "Nessuna routine" until the
+        // page changed), replacing the one with its id or added.
+        let added = sample("routine-d", "Nuova", schedule: ["kind": "hours", "hours": 2], text: "Ogni 2 ore", next: at(2026, 10, 30, 14, 0), last: nil)
+        let afterCreate = routinesAfterSave([], saved: RoutineItem(added))
+        expect(afterCreate.map(\.id) == ["routine-d"], "the new routine shows: \(afterCreate.map(\.id))")
+        var renamed = rows[2]
+        renamed["name"] = "Dipendenze ogni 6 ore"
+        let afterEdit = routinesAfterSave(items, saved: RoutineItem(renamed))
+        expect(afterEdit.count == 3 && afterEdit[2].name == "Dipendenze ogni 6 ore", "an edit replaces its routine")
+        expect(routinesAfterSave(items, saved: nil) == items, "no routine in the answer: the list stays")
+        let saving = RoutinesView(frame: NSRect(x: 0, y: 0, width: 900, height: 700))
+        saving.show(routines: afterCreate, projects: [], running: nil)
+        expect(saving.items.count == 1, "the page holds the saved routine")
         print("PASS")
     }
 }

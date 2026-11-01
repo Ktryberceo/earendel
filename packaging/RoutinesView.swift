@@ -806,6 +806,20 @@ final class RoutinesClient {
     }
 }
 
+/// The list after a save: the routine the host answered with, in place of the one with its id or
+/// added at the end. The page shows it at once (live test final17: "Nessuna routine" after Salva
+/// until the page changed, though routines.json was written), then reloads from the host.
+func routinesAfterSave(_ items: [RoutineItem], saved: RoutineItem?) -> [RoutineItem] {
+    guard let saved else { return items }
+    var out = items
+    if let i = out.firstIndex(where: { $0.id == saved.id }) {
+        out[i] = saved
+    } else {
+        out.append(saved)
+    }
+    return out
+}
+
 /// Wires the page to the host: list, save, actions, the editor's preview.
 final class RoutinesController {
     let view = RoutinesView(frame: .zero)
@@ -824,7 +838,12 @@ final class RoutinesController {
         view.onSave = { [weak self] item, body in
             self?.client.call("POST", item == nil ? "/create" : "/edit", body: body) { code, value in
                 guard let self else { return }
-                if code == 200 { self.view.closeEditorNow(); self.reload() }
+                if code == 200 {
+                    self.view.closeEditorNow()
+                    let saved = RoutineItem(value["routine"])
+                    self.view.show(routines: routinesAfterSave(self.view.items, saved: saved), projects: self.projects, running: nil)
+                    self.reload()
+                }
                 else { self.view.editor.showError(RoutineText.failure(value["reason"] as? String)) }
             }
         }
