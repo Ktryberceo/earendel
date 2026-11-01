@@ -46,6 +46,25 @@ class VoiceNativeTests(unittest.TestCase):
         self.assertIn('packaging/Dictation.swift', build)
         self.assertNotIn('packaging/DictationCheck.swift', build)  # its own @main
 
+    def test_quick_entry_gets_the_microphone(self):
+        swiftc = shutil.which('swiftc')
+        if not swiftc:
+            self.skipTest('swiftc missing')
+        names = ('QuickEntry.swift', 'Dictation.swift', 'QuickEntryDictation.swift', 'QuickEntryDictationCheck.swift')
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'quick-entry-dictation-check'
+            built = subprocess.run(
+                [swiftc, '-parse-as-library', '-target', 'arm64-apple-macosx13.0', *[str(PACKAGING / n) for n in names], '-o', str(binary)],
+                capture_output=True, text=True, timeout=300)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout.strip(), 'ok')
+        build = (ROOT / 'scripts/build-mac-app.sh').read_text()
+        self.assertIn('packaging/QuickEntryDictation.swift', build)
+        self.assertNotIn('packaging/QuickEntryDictationCheck.swift', build)
+        self.assertIn('QuickEntryDictation.attach(to: quickEntry)', (PACKAGING / 'EarendelWindow.swift').read_text())
+
     def test_the_app_asks_for_the_microphone_and_is_signed_to_use_it(self):
         info = plistlib.loads((PACKAGING / 'Info.plist').read_bytes())
         self.assertIn('microfono', info['NSMicrophoneUsageDescription'])

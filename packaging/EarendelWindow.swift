@@ -2236,6 +2236,7 @@ extension ChatWindow {
             guard let self else { return done(.failed("La chat non è ancora pronta: riprova tra poco.")) }
             self.quickEntrySend(text, to: target, done: done)
         }
+        QuickEntryDictation.attach(to: quickEntry)
         QuickEntryHotKeyCenter.shared.action = { [weak self] in self?.quickEntry.toggle() }
         QuickEntryHotKeyCenter.shared.start()
     }
