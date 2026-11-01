@@ -1603,3 +1603,16 @@ default `transition-property` is `all`, so the new duration made the root font s
 transition, and `getComputedStyle` read the start value. Evidence: the rule was in `cssRules`, other
 rules applied, and removing the motion rule fixed it. Transitions are now `0s` (animations keep
 `.01ms`, so their end events still fire). Regression: `tests/test_appearance.py`.
+
+## 2026-11-01 — OpenAI's Sign in with ChatGPT: the protocol is public, the DevKit's code is not usable
+
+The SIWC developer docs (`developers.openai.com/siwc/llms-full.txt`) give every step needed for
+plan usage in a local open-source app: endpoints, parameters, scopes, token lifetimes, error codes.
+The DevKit that the cookbook builds on is under a noncommercial licence (not AGPL-compatible, and it
+excludes products made for a business), so Earendel implements the protocol from the docs and uses
+none of its code or assets. Two things the docs do not settle: the namespace format for function
+tools on this route (tools are not sent), and how an app keeps other local programs from using the
+plan (the engine's port is open on loopback). `openai.com/policies/…` refuses scripted fetches;
+read it in a browser. Evidence: docs/chatgpt-sign-in.md, tests `chatgpt_*` in
+host/crates/engine/tests/cloud.rs.
+

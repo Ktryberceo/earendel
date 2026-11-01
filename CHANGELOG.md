@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Continua con ChatGPT
+- Impostazioni › Account (today inside Modelli › Nel cloud): «ChatGPT (Plus/Pro)» with Continua con
+  ChatGPT / Scollega and its state; Anthropic explains that Claude needs an API key; xAI is marked not
+  available. The chat's model menu lists the plan's models under «Nel cloud · ChatGPT».
+- OpenAI's documented flow for open-source local apps: PKCE in the system browser, callback on
+  127.0.0.1, dynamic client registration, ID token checked, tokens only in the Keychain through the
+  engine, refresh before expiry, revocation on Scollega, models from `/v1/models`, answers from the
+  Responses API. Same switch, egress record and local fallback as the API keys; the plan's limit
+  replaces the dollar budget. Requirements and how they are met: docs/chatgpt-sign-in.md.
+
 ### La presentazione
 - A first meeting with Arc after the installation, as a conversation over the chat: name and how Arc
   calls you, accent (Aspetto's dots, applied at once), theme, Arc's language, what you do and want from
