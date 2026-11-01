@@ -1104,7 +1104,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     }
 
     // Dictation and voice conversation: the chat's microphone, granted without a second prompt to
-    // the local chat only (macOS still asks once for Earendel, NSMicrophoneUsageDescription).
+    // the chat page only: its view and main frame, not a served file (macOS still asks once for
+    // Earendel, NSMicrophoneUsageDescription).
     func webView(
         _ webView: WKWebView,
         requestMediaCapturePermissionFor origin: WKSecurityOrigin,
@@ -1114,6 +1115,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     ) {
         let allowed = chatMicrophoneDecision(
             scheme: origin.protocol, host: origin.host, port: origin.port == 0 ? nil : origin.port,
+            path: frame.request.url?.path, chatView: webView === self.webView, mainFrame: frame.isMainFrame,
             microphone: type == .microphone || type == .cameraAndMicrophone,
             camera: type == .camera || type == .cameraAndMicrophone)
         decisionHandler(allowed ? .grant : .deny)
