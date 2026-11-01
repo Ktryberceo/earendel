@@ -40,6 +40,8 @@ fn main() {
         let scripts = earendel_host::task_loop::app::scripts_dir();
         std::process::exit(earendel_verify::export::main(&args[2..], scripts));
     }
+    // Impostazioni › Sicurezza › Approvazione dei comandi: jobs and the chat ask through the host's store.
+    earendel_host::command_approval::install();
     let scripts = earendel_host::task_loop::app::scripts_dir();
     let mut extras = earendel_host::task_loop::app::Extras::native(&scripts);
     extras.verification = Box::new(earendel_verify::native::LoopVerification::new());

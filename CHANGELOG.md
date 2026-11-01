@@ -24,6 +24,11 @@
   language, maximum length, read aloud, Kokoro voice); Modelli › Riserva e aiutanti; Avanzate ›
   Limiti di Arc (steps, retries, file read, command output).
 - The host reads `arc-settings.json` per job and request; without it nothing changes.
+- Approvazione dei comandi: Mai (default, as before), Solo rischiosi (advised) or Sempre. A
+  deterministic classifier reads each command (safe, risky: deletes, moves, overwrites; blocked: not
+  available in the sandbox); a job or a chat command waits for the card Consenti / Nega / Consenti
+  sempre on the work window; no answer in the chosen wait is Nega. «Consenti sempre» never leaves
+  the Mac (no export, no import).
 
 ### Each changed file as a card in the chat
 - Under Arc's answer (and while it works) every file it changed has a card: the file's name, +N −M in

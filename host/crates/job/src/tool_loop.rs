@@ -2256,6 +2256,20 @@ impl Job {
             }
             rebuilt = note;
         }
+        // Impostazioni › Sicurezza › Approvazione dei comandi: the job waits for the person's yes
+        // (never past its deadline); a no is a result the model reads, and nothing runs.
+        if let Some(gate) = crate::command_approval::installed() {
+            let words: Vec<String> = argv.iter().map(py::str_of).collect();
+            let left = (self.remaining(h)? - 30.0).max(0.0);
+            let cancel = h.cancel;
+            if !crate::command_approval::approved_with(gate, &words, "lavoro", "", left, &|| cancel.is_set()).await {
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("command_denied")), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
+                if h.cancel.is_set() {
+                    return Err(JobError::cancelled());
+                }
+                return Ok(dict(vec![("ok", json!(false)), ("reason", s(crate::command_approval::DENIED)), ("detail", s(crate::command_approval::DENIED_DETAIL))]));
+            }
+        }
         let stdin_bytes = if stdin.is_null() { Value::Null } else { py::bytes_value(&py::encode(stdin)?) };
         let timeout = py_min(json!(120), py::float(self.remaining(h)?));
         let result = self.run_argv(h, &argv, timeout, stdin_bytes).await?;

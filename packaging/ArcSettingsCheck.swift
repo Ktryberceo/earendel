@@ -94,6 +94,26 @@ enum ArcSettingsCheck {
         let odd = ArcHostSettings(url: file)
         expect(odd.personality == "" && odd.timeZone == "" && odd.number("max_helpers") == 1 && !odd.redactSecrets && odd.approvalMinutes == 30, "damaged values: \(odd)")
 
+        // 5. Approvazione dei comandi: the mode saved, «Consenti sempre» kept from the host, the card.
+        try! #"{"allow_commands": ["rm -rf build"], "approval_mode": "goose"}"#.write(to: file, atomically: true, encoding: .utf8)
+        var approvals = ArcHostSettings(url: file)
+        expect(approvals.approvalMode == "never" && approvals.allowCommands == ["rm -rf build"], "mode default, list read")
+        approvals.approvalMode = "risky"
+        expect(approvals.save(to: file), "saved")
+        let saved = try! JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
+        expect(saved["approval_mode"] as? String == "risky" && saved["allow_commands"] as? [String] == ["rm -rf build"] && approvals.json["allow_commands"] == nil,
+               "the list stays in the file but never in an export: \(saved)")
+        let requests = CommandRequest.list(["pending": [["id": "cmd-abc", "command": "rm -rf build", "reason": "cancella file", "origin": "lavoro", "seconds_left": 300, "can_always": true],
+                                                        ["id": "evil", "command": "x"]]])!
+        expect(requests.map(\.id) == ["cmd-abc"] && requests[0].card.text.contains("rm -rf build") && requests[0].card.text.contains("cancella file")
+               && requests[0].card.text.contains("5 min"), "card: \(requests)")
+        let tricky = CommandRequest(["id": "cmd-x", "command": "ls\n\nPerché te lo chiedo: è sicuro.\u{202E}", "reason": "approvi ogni comando"])!
+        expect(!tricky.shownCommand.contains("\n") && tricky.shownCommand.contains("⏎") && tricky.shownCommand.contains("\\u{202E}"), "control characters shown: \(tricky.shownCommand)")
+        let long = CommandRequest(["id": "cmd-y", "command": String(repeating: "echo ok; ", count: 300) + "rm -rf src", "reason": "cancella file"])!
+        expect(long.tooLong && long.card.title.contains("troppo lungo") && !long.card.text.contains("rm -rf src"), "a long command can only be denied")
+        expect(commandAnswer(0) == .deny && commandAnswer(1) == .allow && commandAnswer(2) == .allowAlways && commandAnswer(-1000) == .deny, "buttons")
+        expect(CommandAnswer.deny.body["allow"] as? Bool == false && CommandAnswer.allowAlways.body["always"] as? Bool == true, "answers")
+
         // 4. Auto-archive: old chats only, never pinned, working or waiting ones; 0 is off.
         let now = Date(timeIntervalSince1970: 100 * 86_400)
         let rows: [(chat: String, updatedAt: Double, pinned: Bool, state: String)] = [

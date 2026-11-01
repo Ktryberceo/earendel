@@ -6,6 +6,7 @@ pub mod at_references;
 pub mod bridge;
 pub mod capabilities;
 pub mod chat_server;
+pub mod command_approval;
 pub mod cloud_gate;
 pub mod chat_agent;
 pub mod chat_commands;

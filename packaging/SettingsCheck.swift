@@ -285,9 +285,22 @@ enum SettingsCheck {
         arc.hostChanged(arc.redactSecrets)
         arc.approvalTimeout.selectItem(at: 1)
         arc.hostChanged(arc.approvalTimeout)
+        expect(arc.approvalMode.titleOfSelectedItem == "Mai (come oggi)" && arc.approvalMode.itemTitles.contains("Solo rischiosi (consigliato)"), "today's default, the advised one named")
+        arc.approvalMode.selectItem(at: 1)
+        arc.hostChanged(arc.approvalMode)
         var file = try! JSONSerialization.jsonObject(with: Data(contentsOf: host)) as! [String: Any]
         expect(file["personality"] as? String == "concisa" && file["time_zone"] as? String == "Asia/Tokyo" && file["max_turns"] as? Int == 120
-               && file["redact_secrets"] as? Bool == true && file["approval_minutes"] as? Int == 5 && file["max_helpers"] == nil, "host file: \(file)")
+               && file["redact_secrets"] as? Bool == true && file["approval_minutes"] as? Int == 5 && file["max_helpers"] == nil
+               && file["approval_mode"] as? String == "risky", "host file: \(file)")
+        // «Consenti sempre» as the host writes it: listed, Togli asks again.
+        var withList = file
+        withList["allow_commands"] = ["rm -rf build", "mv a b"]
+        try! JSONSerialization.data(withJSONObject: withList).write(to: host)
+        settings.show(.security)
+        expect(arc.allowedRows.map(\.titleLabel.stringValue) == ["rm -rf build", "mv a b"], "allowed: \(arc.allowedRows.map(\.titleLabel.stringValue))")
+        (arc.allowedRows[0].control as? NSButton)?.performClick(nil)
+        file = try! JSONSerialization.jsonObject(with: Data(contentsOf: host)) as! [String: Any]
+        expect(file["allow_commands"] as? [String] == ["mv a b"] && arc.allowedRows.count == 1 && file["personality"] as? String == "concisa", "Togli: \(file)")
         expect(arc.limitPopups["max_helpers"]?.titleOfSelectedItem == "4 (predefinito)", "helpers default shown")
         settings.load()
         expect(arc.personality.indexOfSelectedItem == 1 && arc.limitPopups["max_turns"]?.selectedItem?.representedObject as? Int == 120, "shown again")
@@ -361,13 +374,15 @@ enum SettingsCheck {
         expect((exported["arc"] as? [String: Any])?["max_turns"] as? Int == 120 && values[SessionSettings.archiveDaysKey] != nil
                && values[VoiceSettings.languageKey] as? String == "it" && values[ArcNotice.approval.key] as? Bool == true
                && values[WorkspaceSettings.envKey] == nil, "export: \(exported["arc"] ?? "")")
-        try! "{}".write(to: host, atomically: true, encoding: .utf8)
+        expect((exported["arc"] as? [String: Any])?["allow_commands"] == nil, "the allowed commands never leave the Mac")
+        try! #"{"allow_commands": ["ls"]}"#.write(to: host, atomically: true, encoding: .utf8)
         SettingsConfirm.answer = { _ in true }
         settings.pickImport = { $0(out) }
         settings.importSettings.performClick(nil)
         SettingsConfirm.answer = nil
         file = try! JSONSerialization.jsonObject(with: Data(contentsOf: host)) as! [String: Any]
-        expect(file["max_turns"] as? Int == 120 && file["personality"] as? String == "concisa", "import: host file \(file)")
+        expect(file["max_turns"] as? Int == 120 && file["personality"] as? String == "concisa" && file["approval_mode"] as? String == "risky"
+               && file["allow_commands"] as? [String] == ["ls"], "import: host file \(file)")
     }
 
     static func luminance(_ color: NSColor) -> Double {

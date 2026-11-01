@@ -63,5 +63,14 @@ class Wiring(unittest.TestCase):
         self.assertIn('VoiceSettings.chatScript()', self.window)
 
 
+    def test_arcs_commands_wait_for_the_card(self):
+        self.assertIn('readApprovals(); readCommands()', self.window)
+        self.assertIn('arcActivity.presentCommand = { [weak self] command, done in self?.showCommandCard(command, done) }', self.window)
+        self.assertIn('alert.addButton(withTitle: "Nega").keyEquivalent = "\\r"', self.window)
+        self.assertIn('earendel_host::command_approval::install();', (ROOT / 'host/crates/host/src/bin/earendel-host.rs').read_text())
+        self.assertIn('crate::command_approval::installed()', (ROOT / 'host/crates/job/src/tool_loop.rs').read_text())
+        self.assertIn('earendel_job::command_approval::installed()', (ROOT / 'host/crates/host/src/chat_commands/sandbox.rs').read_text())
+
+
 if __name__ == '__main__':
     unittest.main()

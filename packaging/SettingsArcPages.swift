@@ -56,6 +56,9 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     let redactSecrets = SettingsControl.toggle(nil, nil)
     let approvalTimeout = SettingsControl.popup(ArcSettingsPages.approvalChoices.map { "\($0) minuti" }, nil, nil)
     static let approvalChoices = [2, 5, 10, 15, 30]
+    let approvalMode = SettingsControl.popup(ArcHostSettings.approvalModes.map(\.title), nil, nil)
+    private let allowedSlot = NSStackView()
+    private(set) var allowedRows: [SettingsRow] = []
 
     // Modelli › Riserva e aiutanti
     let fallbackModel = SettingsControl.popup(ArcSettingsPages.localModels.map(\.title), nil, nil)
@@ -212,17 +215,52 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     func securityPage() -> NSView {
         wire(redactSecrets, #selector(hostChanged(_:)))
         wire(approvalTimeout, #selector(hostChanged(_:)))
+        wire(approvalMode, #selector(hostChanged(_:)))
+        hostRows["approvalMode"] = SettingsRow("approvalMode", control: approvalMode)
+        allowedSlot.orientation = .vertical
+        allowedSlot.alignment = .leading
         hostRows["redactSecrets"] = SettingsRow("redactSecrets", control: redactSecrets)
         hostRows["approvalTimeout"] = SettingsRow("approvalTimeout", control: approvalTimeout)
         let programs = "python3, node, rustc, ffmpeg, ffprobe in chat; nei progetti gli strumenti di sviluppo, solo nella cartella del progetto"
-        return SettingsPageView(title: "Sicurezza", summary: SettingsSection.security.summary, groups: [
-            SettingsGroup("Comandi di Arc", footnote: "I comandi restano chiusi nello spazio isolato anche se un’approvazione scade: una richiesta scaduta vale come no.", [
+        let page = SettingsPageView(title: "Sicurezza", summary: SettingsSection.security.summary, groups: [
+            SettingsGroup("Comandi di Arc", footnote: "Con un’approvazione il lavoro si ferma finché rispondi: Consenti, Nega o Consenti sempre. Una richiesta scaduta vale come Nega.", [
                 SettingsRow(title: settingsItem("commandPolicy").title, detail: settingsItem("commandPolicy").detail + " Programmi: " + programs + ".",
                             control: nil, item: settingsItem("commandPolicy")),
-                hostRows["approvalTimeout"]!,
+                hostRows["approvalMode"]!, hostRows["approvalTimeout"]!,
             ]),
-            SettingsGroup("Segreti", footnote: "I modelli sul Mac non mandano niente fuori; per loro il testo resta com’è.", [hostRows["redactSecrets"]!]),
         ])
+        page.stack.addArrangedSubview(allowedSlot)
+        allowedSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
+        let secrets = SettingsGroup("Segreti", footnote: "I modelli sul Mac non mandano niente fuori; per loro il testo resta com’è.", [hostRows["redactSecrets"]!])
+        page.stack.addArrangedSubview(secrets)
+        secrets.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
+        showAllowed([])
+        return page
+    }
+
+    /// «Consenti sempre»: each command with Togli, which makes it ask again.
+    private func showAllowed(_ commands: [String]) {
+        allowedSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        allowedRows = commands.map { command in
+            let remove = SettingsControl.button("Togli", role: .danger, self, #selector(removeAllowedPressed(_:)))
+            remove.toolTip = command
+            let row = SettingsRow(title: command, detail: "", control: remove)
+            row.titleLabel.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+            return row
+        }
+        let header = SettingsRow("allowedCommands", control: nil)
+        let rows: [NSView] = [header] + (allowedRows.isEmpty ? [settingsState("Nessuno: compaiono qui quando scegli «Consenti sempre».")] : allowedRows)
+        let group = SettingsGroup("Comandi sempre permessi", rows)
+        allowedSlot.addArrangedSubview(group)
+        group.widthAnchor.constraint(equalTo: allowedSlot.widthAnchor).isActive = true
+    }
+
+    @objc func removeAllowedPressed(_ sender: NSButton) {
+        guard let command = sender.toolTip else { return }
+        var value = ArcHostSettings(url: hostURL)
+        value.allowCommands.removeAll { $0 == command }
+        _ = value.save(to: hostURL)
+        load()
     }
 
     func reservePage() -> NSView {
@@ -284,6 +322,8 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         timeZone.selectItem(at: max(0, timeZone.itemArray.firstIndex { $0.representedObject as? String == host.timeZone } ?? 0))
         redactSecrets.state = host.redactSecrets ? .on : .off
         approvalTimeout.selectItem(at: Self.approvalChoices.firstIndex(of: host.approvalMinutes) ?? Self.approvalChoices.count - 1)
+        approvalMode.selectItem(at: ArcHostSettings.approvalModes.firstIndex { $0.id == host.approvalMode } ?? 0)
+        showAllowed(host.allowCommands)
         for (key, popup) in limitPopups {
             popup.selectItem(at: max(0, popup.itemArray.firstIndex { $0.representedObject as? Int == host.number(key) } ?? 0))
         }
@@ -310,6 +350,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         value.timeZone = timeZone.selectedItem?.representedObject as? String ?? ""
         value.redactSecrets = redactSecrets.state == .on
         value.approvalMinutes = Self.approvalChoices[max(0, approvalTimeout.indexOfSelectedItem)]
+        value.approvalMode = ArcHostSettings.approvalModes[max(0, approvalMode.indexOfSelectedItem)].id
         for (key, popup) in limitPopups { if let n = popup.selectedItem?.representedObject as? Int { value.numbers[key] = n } }
         return value
     }

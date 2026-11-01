@@ -688,3 +688,11 @@ cambiato, risultato misurato, prossimo passo.
 - L'app: notifiche per tipo con «Prova notifica», scorciatoie dei menu rimappabili con conflitti, archiviazione automatica, variabili del terminale (mai da Importa, mai quelle che eseguono codice), repository git da importare, lingua e durata della dettatura, voce di Kokoro.
 - Verificato: test Rust (job 223, host 449, motore), ArcSettingsCheck e SettingsCheck (effetto di ogni impostazione), test Python della chat. Non provato nell'app avviata (il Mac era occupato).
 - Resta: approvazione dei comandi di Arc (Sempre/Solo rischiosi/Mai) e allowlist: oggi non esistono carte di conferma per i comandi, solo la sandbox; modello di riserva quando un modello locale non risponde.
+
+## 2026-11-01 — Approvazione dei comandi di Arc (Claude, sessione laterale)
+
+- Ramo `ai/command-approval` da `ai/settings-complete` (b5424b2b), su richiesta della coordinatrice.
+- Classificatore deterministico in `earendel-sandbox` (`command_risk.rs`): sicuro, rischioso (rm, mv, find -delete, xargs rm, sed -i, chmod, ln -f, tar x, unzip, gzip, patch, tee, `>` su file, codice python/node che cancella), bloccato (programmi che la sandbox non ha: sudo, curl, git…).
+- L'host tiene le richieste (`command_approval.rs`, `/earendel/commands`); il job e la chat si fermano finché la persona risponde; Nega, scaduto o lavoro annullato = non eseguito, e il modello legge il motivo. «Consenti sempre» salva il comando esatto (mai con redirezioni) in `arc-settings.json`, mai esportato né importato.
+- Impostazioni › Sicurezza: Mai (come oggi), Solo rischiosi (consigliato), Sempre; elenco dei comandi permessi con Togli. Carta nativa sulla finestra di lavoro (Nega con Invio) più notifica.
+- Verificato: test Rust per classificatore, pausa, Nega, scaduto, Consenti sempre; ArcSettingsCheck e SettingsCheck. Non provato dal vivo. Dopo: la carta dentro Open WebUI.

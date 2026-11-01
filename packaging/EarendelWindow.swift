@@ -347,6 +347,27 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         }
     }
 
+    /// Impostazioni › Sicurezza › Approvazione dei comandi: the card on the work window. Closing it
+    /// without a choice is Nega; the host's own wait ends it too.
+    func showCommandCard(_ command: CommandRequest, _ done: @escaping (CommandAnswer) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = command.card.title
+        alert.informativeText = command.card.text
+        // Nega is the default (Invio): an answer given without reading never runs the command.
+        alert.addButton(withTitle: "Nega").keyEquivalent = "\r"
+        if !command.tooLong {
+            alert.addButton(withTitle: "Consenti").keyEquivalent = ""
+            if command.canAlways { alert.addButton(withTitle: "Consenti sempre questo comando") }
+        }
+        let answer: (NSApplication.ModalResponse) -> Void = { response in done(commandAnswer(response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue)) }
+        if window.isVisible && window.attachedSheet == nil {
+            alert.beginSheetModal(for: window, completionHandler: answer)
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            answer(alert.runModal())
+        }
+    }
+
     /// Impostazioni › Spazio di lavoro › Importa: a copy of that repository among Arc's projects.
     func importProject(_ folder: URL) {
         guard setupProcess?.isRunning != true, heavyProcess?.isRunning != true else { return }
@@ -423,6 +444,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         ArcWorkSettings.register()
         arcActivity.openChat = { [weak self] id in self?.openChat(id) }
         arcActivity.openApprovals = { [weak self] in self?.settings.show(.connections, pane: 0) }
+        arcActivity.presentCommand = { [weak self] command, done in self?.showCommandCard(command, done) }
         UNUserNotificationCenter.current().delegate = arcActivity
         let look = AppearanceSettings(.standard)
         look.activate()
@@ -1298,7 +1320,7 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
 
     private func apply(_ running: Int?) {
         if seenJob == nil, running != nil { readJobs(announce: false) }
-        if state.busy || running ?? 0 > 0 { readApprovals() } else { pendingSeen = nil }
+        if state.busy || running ?? 0 > 0 { readApprovals(); readCommands() } else { pendingSeen = nil }
         switch state.observe(running: running) {
         case .started?:
             if ArcWorkSettings.awake { hold() }
@@ -1351,6 +1373,41 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
         guard !permissionAsked, ArcWorkSettings.notify else { return }
         permissionAsked = true
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    /// Arc's commands waiting for a yes (Impostazioni › Sicurezza): each shown once as a card on the
+    /// work window, with a notification when the kind is on.
+    private var commandsShown: Set<String> = []
+    /// Shows the card and calls back with the answer; the work window sets it.
+    var presentCommand: ((CommandRequest, @escaping (CommandAnswer) -> Void) -> Void)?
+    private func readCommands() {
+        guard !token.isEmpty, let present = presentCommand else { return }
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/commands")!)
+        request.timeoutInterval = 6
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+            let value = (response as? HTTPURLResponse)?.statusCode == 200 ? data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } : nil
+            DispatchQueue.main.async {
+                guard let self, let list = CommandRequest.list(value) else { return }
+                for command in list where !self.commandsShown.contains(command.id) {
+                    self.commandsShown.insert(command.id)
+                    if ArcNotice.approval.allowed(.standard) {
+                        self.post((command.card.title, command.command), id: "arc-command-\(command.id)", chat: nil)
+                    }
+                    present(command) { [weak self] answer in self?.answerCommand(command.id, answer) }
+                }
+            }
+        }.resume()
+    }
+
+    private func answerCommand(_ id: String, _ answer: CommandAnswer) {
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/commands/\(id)")!)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 6
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: answer.body)
+        URLSession.shared.dataTask(with: request).resume()
     }
 
     /// Connector writes waiting for a yes, read while Arc works; the first read tells nothing.

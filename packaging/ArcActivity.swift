@@ -183,3 +183,82 @@ func newApprovals(before: Set<String>?, now: [String]) -> [String] {
     guard let before else { return [] }
     return now.filter { !before.contains($0) }
 }
+
+// MARK: - Approvazione dei comandi (host: command_approval.rs)
+
+/// A command of Arc waiting for the person (`GET /earendel/commands` → pending).
+struct CommandRequest: Equatable {
+    let id: String
+    let command: String
+    let reason: String
+    let origin: String
+    let canAlways: Bool
+    let secondsLeft: Int
+
+    init?(_ value: [String: Any]) {
+        guard let id = value["id"] as? String, id.hasPrefix("cmd-"), id.count <= 40,
+              let command = value["command"] as? String else { return nil }
+        self.id = id
+        self.command = command
+        reason = value["reason"] as? String ?? ""
+        origin = value["origin"] as? String ?? "lavoro"
+        canAlways = value["can_always"] as? Bool ?? false
+        secondsLeft = value["seconds_left"] as? Int ?? 0
+    }
+
+    static func list(_ value: [String: Any]?) -> [CommandRequest]? {
+        (value?["pending"] as? [[String: Any]]).map { $0.compactMap(CommandRequest.init) }
+    }
+
+    /// The longest command the card shows whole; a longer one can only be denied.
+    static let shownLimit = 1500
+
+    var tooLong: Bool { command.count > Self.shownLimit }
+
+    /// The command as the card shows it: new lines as ⏎ and other control characters as their
+    /// code, so a command can never draw text that looks like the card's own.
+    var shownCommand: String {
+        String(command.unicodeScalars.map { scalar -> String in
+            if scalar == "\n" { return " ⏎ " }
+            if scalar == "\t" { return "⇥" }
+            if CharacterSet.controlCharacters.contains(scalar) || (0x202A...0x202E).contains(scalar.value) || (0x2066...0x2069).contains(scalar.value) {
+                return String(format: "\\u{%04X}", scalar.value)
+            }
+            return String(scalar)
+        }.joined().prefix(Self.shownLimit))
+    }
+
+    /// The card: what Arc wants to run and why it asks.
+    var card: (title: String, text: String) {
+        let minutes = max(1, (secondsLeft + 59) / 60)
+        let place = origin == "chat" ? "in chat" : "nel lavoro"
+        if tooLong {
+            return ("Arc vuole eseguire un comando troppo lungo da mostrare",
+                    "\(shownCommand)…\n\nSono \(command.count) caratteri: si può solo negare. Arc è fermo \(place) finché rispondi.")
+        }
+        return ("Arc vuole eseguire un comando", "\(shownCommand)\n\nPerché te lo chiedo: \(reason). Arc è fermo \(place) finché rispondi; tra \(minutes) min vale come Nega.")
+    }
+}
+
+/// The person's answer to a card, as `POST /earendel/commands/<id>` takes it.
+enum CommandAnswer: Equatable {
+    case allow, deny, allowAlways
+
+    var body: [String: Any] {
+        switch self {
+        case .allow: return ["allow": true]
+        case .deny: return ["allow": false]
+        case .allowAlways: return ["allow": true, "always": true]
+        }
+    }
+}
+
+/// The card's button, counted from the first (Nega, Consenti, Consenti sempre): anything else,
+/// the card closed by the host's wait, is Nega.
+func commandAnswer(_ button: Int) -> CommandAnswer {
+    switch button {
+    case 1: return .allow
+    case 2: return .allowAlways
+    default: return .deny
+    }
+}

@@ -6,6 +6,7 @@
 
 pub mod agent_board;
 pub mod bridge;
+pub mod command_approval;
 pub mod connector_tool;
 pub mod check_digits;
 pub mod developer_acceptance;

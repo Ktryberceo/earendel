@@ -339,7 +339,9 @@ enum SettingsArchive {
         if let plan = value["one_plan_per_round"] as? Bool, plan != engine.onePlanPerRound, engine.save(onePlanPerRound: plan) { applied += 1 }
         // The host's choices: read with the same checks as the file itself, then saved whole.
         if let arc = value["arc"] as? [String: Any] {
-            let chosen = ArcHostSettings(arc)
+            var chosen = ArcHostSettings(arc)
+            // «Consenti sempre» stays this Mac's: a file never adds commands to it.
+            chosen.allowCommands = ArcHostSettings(url: host).allowCommands
             if chosen.save(to: host) { applied += chosen.json.count }
         }
         return .applied(applied)
@@ -397,7 +399,9 @@ let arcSettingsItems: [SettingsItem] = [
     SettingsItem(id: "repoList", title: "Repository trovati", detail: "Fai clic su Importa per farne un progetto di Arc.", keywords: "repository trovati importa", section: .workspace, sub: 1),
     SettingsItem(id: "terminalEnv", title: "Variabili del terminale", detail: "Una per riga, NOME=valore. Mai chiavi o password.", keywords: "variabili ambiente env terminale shell", section: .workspace, sub: 2),
     SettingsItem(id: "commandPolicy", title: "Comandi di Arc", detail: "Arc esegue i comandi solo nel suo spazio isolato, senza rete, e solo i programmi permessi.", keywords: "approvazione comandi sandbox sicurezza permessi", section: .security, sub: 0),
-    SettingsItem(id: "approvalTimeout", title: "Attesa dell’approvazione", detail: "Quanto aspetta una modifica a un servizio collegato prima di valere come no.", keywords: "approvazione attesa timeout scadenza conferma", section: .security, sub: 0),
+    SettingsItem(id: "approvalMode", title: "Approvazione dei comandi", detail: "Quando Arc chiede il tuo sì prima di eseguire un comando. Rischiosi: cancella, sposta o sovrascrive file.", keywords: "approvazione comandi conferma rischiosi sempre mai sandbox rm", section: .security, sub: 0),
+    SettingsItem(id: "allowedCommands", title: "Comandi sempre permessi", detail: "Quelli per cui hai scelto «Consenti sempre». Togline uno per farlo chiedere di nuovo.", keywords: "permessi sempre consenti allowlist comandi", section: .security, sub: 0),
+    SettingsItem(id: "approvalTimeout", title: "Attesa dell’approvazione", detail: "Quanto aspetta un comando o una modifica a un servizio collegato prima di valere come no.", keywords: "approvazione attesa timeout scadenza conferma", section: .security, sub: 0),
     SettingsItem(id: "redactSecrets", title: "Oscura i segreti", detail: "Chiavi, token e password nei testi diventano [segreto] prima di arrivare al modello cloud.", keywords: "segreti oscura chiavi token password privacy", section: .security, sub: 1),
     SettingsItem(id: "fallbackModel", title: "Modello di riserva", detail: "Risponde quando un modello cloud non può: senza rete, budget finito, servizio fermo.", keywords: "riserva fallback modello principale non risponde", section: .models, sub: 2),
     SettingsItem(id: "maxHelpers", title: "Aiutanti in parallelo", detail: "Quanti aiutanti di Arc lavorano insieme. La memoria del Mac può permetterne meno.", keywords: "aiutanti subagenti paralleli delega", section: .models, sub: 2),
