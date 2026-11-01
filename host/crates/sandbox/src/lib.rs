@@ -23,6 +23,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 pub mod artifacts;
+pub mod command_risk;
 pub mod exec;
 #[allow(unsafe_code)]
 pub mod ffi;
