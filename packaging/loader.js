@@ -1304,3 +1304,180 @@
 
   window.__earendelAt = {query: query, matches: matches, insertion: insertion, close: close};
 })();
+
+// Diff cards: every file Arc changed, as a card in the answer. The host writes one ```diff block per
+// file (developer_runtime/live.rs, files_block: a unified diff with "--- a/" and "+++ b/"); Open
+// WebUI 0.11.4 draws it as a code block whose wrapper and code carry "language-diff". Here each one
+// becomes a card: the file's icon and name, +N −M in green and red, a button that opens and closes
+// it, removed lines on red, added on green, context neutral, old and new line numbers. A long diff
+// shows its first lines and "Mostra tutto". The code block stays in the page, hidden, so Open
+// WebUI's own re-rendering is untouched; without this script (the browser on 47322) the block is
+// still a highlighted diff.
+(function () {
+  var COMPACT = 14;
+
+  // A unified diff: the file's path, its counts and its lines with old and new numbers.
+  function parseDiff(text) {
+    var lines = String(text || "").replace(/^\s+(?=---)/, "").replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
+    if (lines.length < 2 || lines[0].indexOf("--- ") !== 0 || lines[1].indexOf("+++ ") !== 0) return null;
+    var strip = function (header) {
+      var path = header.slice(4).split("\t")[0].trim();
+      return path === "/dev/null" ? "" : path.replace(/^[ab]\//, "");
+    };
+    var path = strip(lines[1]) || strip(lines[0]) || "file";
+    var rows = [], plus = 0, minus = 0, oldLine = 0, newLine = 0, hunks = 0;
+    for (var i = 2; i < lines.length; i++) {
+      var line = lines[i];
+      var hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/);
+      if (hunk) {
+        oldLine = Number(hunk[1]);
+        newLine = Number(hunk[2]);
+        hunks += 1;
+        rows.push({kind: "hunk", text: line, old: "", new: ""});
+      } else if (line.charAt(0) === "+") {
+        plus += 1;
+        rows.push({kind: "add", text: line.slice(1), old: "", new: newLine++});
+      } else if (line.charAt(0) === "-") {
+        minus += 1;
+        rows.push({kind: "del", text: line.slice(1), old: oldLine++, new: ""});
+      } else if (line.charAt(0) === "\\") {
+        rows.push({kind: "note", text: line.slice(1).trim(), old: "", new: ""});
+      } else {
+        rows.push({kind: "ctx", text: line.slice(1), old: oldLine++, new: newLine++});
+      }
+    }
+    if (!hunks) return null;
+    var slash = path.lastIndexOf("/");
+    return {path: path, name: path.slice(slash + 1), folder: slash > 0 ? path.slice(0, slash) : "", plus: plus, minus: minus, rows: rows};
+  }
+
+  function el(tag, className, text) {
+    var item = document.createElement(tag);
+    if (className) item.className = className;
+    if (text !== undefined) item.textContent = String(text);
+    return item;
+  }
+
+  // Draws the card into `card`, as nodes with text, never markup: a diff is the text of files Arc
+  // wrote. `open`: the lines show; `full`: all of them, not only the first COMPACT.
+  function fill(card, diff, open, full) {
+    card.textContent = "";
+    var head = el("button", "head");
+    head.type = "button";
+    head.setAttribute("aria-expanded", open ? "true" : "false");
+    head.setAttribute("aria-label", (open ? "Chiudi " : "Apri ") + diff.path + ", " + diff.plus + " righe aggiunte, " + diff.minus + " tolte");
+    head.appendChild(el("span", "icon"));
+    head.appendChild(el("span", "name", diff.name));
+    if (diff.folder) head.appendChild(el("span", "folder", diff.folder));
+    head.appendChild(el("span", "plus", "+" + diff.plus));
+    head.appendChild(el("span", "minus", "\u2212" + diff.minus));
+    head.appendChild(el("span", "chevron", open ? "\u2303" : "\u2304"));
+    card.appendChild(head);
+    if (!open) return;
+    var shown = full ? diff.rows : diff.rows.slice(0, COMPACT);
+    var sign = {add: "+", del: "\u2212", ctx: "", hunk: "", note: ""};
+    var lines = el("div", "lines");
+    lines.setAttribute("role", "table");
+    lines.setAttribute("aria-label", "Righe cambiate in " + diff.path);
+    shown.forEach(function (row) {
+      var line = el("div", "line " + row.kind);
+      line.appendChild(el("span", "num", row.old));
+      line.appendChild(el("span", "num", row.new));
+      line.appendChild(el("span", "sign", sign[row.kind]));
+      line.appendChild(el("span", "code", row.text));
+      lines.appendChild(line);
+    });
+    card.appendChild(lines);
+    var more = diff.rows.length - shown.length;
+    if (more > 0) {
+      var button = el("button", "more", "Mostra tutto (" + more + " righe in pi\u00f9)");
+      button.type = "button";
+      card.appendChild(button);
+    }
+  }
+
+  function style() {
+    if (document.getElementById("earendel-diff-style")) return;
+    var parent = document.head || document.documentElement;
+    if (!parent) return;
+    var css = document.createElement("style");
+    css.id = "earendel-diff-style";
+    // Earendel's palette: Night, Paper, petrol and Ice; green and red at AA on their washes.
+    css.textContent = [
+      ".earendel-diff{--fg:#081321;--muted:#3f4f5c;--line:rgba(8,19,33,.10);--card:#ffffff;--head:#f2f5f7;--accent:#1f5f7a;--add:#166b2e;--del:#b3261e;--addbg:rgba(26,127,55,.10);--delbg:rgba(179,38,30,.10);--hunk:rgba(31,95,122,.08)}",
+      "html.dark .earendel-diff{--fg:#f2f5f7;--muted:#b7cbd6;--line:rgba(199,230,243,.14);--card:#0f2236;--head:#0b1a2b;--accent:#c7e6f3;--add:#7fd49a;--del:#ff8a80;--addbg:rgba(127,212,154,.12);--delbg:rgba(255,138,128,.12);--hunk:rgba(199,230,243,.08)}",
+      ".earendel-diff{margin:8px 0;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--fg);overflow:hidden;font:13px/1.4 system-ui,sans-serif}",
+      ".earendel-diff .head{display:flex;align-items:center;gap:8px;width:100%;padding:9px 12px;border:0;background:var(--head);color:inherit;font:inherit;text-align:left;cursor:pointer}",
+      ".earendel-diff .icon{width:12px;height:14px;border:1.5px solid var(--accent);border-radius:2px;flex:none}",
+      ".earendel-diff .name{font-weight:600}",
+      ".earendel-diff .folder{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}",
+      ".earendel-diff .plus{margin-left:auto;color:var(--add);font-weight:600;font-variant-numeric:tabular-nums}",
+      ".earendel-diff .minus{color:var(--del);font-weight:600;font-variant-numeric:tabular-nums}",
+      ".earendel-diff .chevron{color:var(--muted);width:14px;text-align:center}",
+      ".earendel-diff .lines{border-top:1px solid var(--line);overflow-x:auto;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}",
+      ".earendel-diff .line{display:grid;grid-template-columns:3.2em 3.2em 1.4em max-content;min-width:100%}",
+      ".earendel-diff .num{color:var(--muted);text-align:right;padding-right:8px;user-select:none;opacity:.8}",
+      ".earendel-diff .sign{text-align:center;user-select:none}",
+      ".earendel-diff .code{white-space:pre;padding-right:12px}",
+      ".earendel-diff .add{background:var(--addbg)}.earendel-diff .add .sign{color:var(--add)}",
+      ".earendel-diff .del{background:var(--delbg)}.earendel-diff .del .sign{color:var(--del)}",
+      ".earendel-diff .hunk,.earendel-diff .note{background:var(--hunk);color:var(--muted)}",
+      ".earendel-diff .more{display:block;width:100%;padding:7px 12px;border:0;border-top:1px solid var(--line);background:transparent;color:var(--accent);font:inherit;cursor:pointer;text-align:left}",
+    ].join("\n");
+    parent.appendChild(css);
+  }
+
+  // The code block's own wrapper (Open WebUI's, with its Copy button): what the card stands in for.
+  function blockOf(code) {
+    var node = code;
+    for (var depth = 0; node && node.parentElement && depth < 6; depth++) {
+      if (node.querySelector && node.querySelector(".copy-code-button")) return node;
+      node = node.parentElement;
+    }
+    return code;
+  }
+
+  function draw(card) {
+    fill(card, card.__diff, card.dataset.open === "true", card.dataset.full === "true");
+  }
+
+  function scan() {
+    style();
+    var codes = document.querySelectorAll("code.language-diff, pre.language-diff, div.language-diff");
+    for (var i = 0; i < codes.length; i++) {
+      var code = codes[i];
+      if (code.querySelector && code.querySelector(".language-diff")) continue;  // the inner one carries the text
+      var text = code.textContent || "";
+      var diff = parseDiff(text);
+      if (!diff) continue;
+      var block = blockOf(code);
+      var card = block.previousElementSibling;
+      if (!card || !card.classList || !card.classList.contains("earendel-diff")) {
+        card = document.createElement("div");
+        card.className = "earendel-diff";
+        card.dataset.open = "true";
+        card.dataset.full = "false";
+        block.parentElement.insertBefore(card, block);
+      }
+      if (card.dataset.source !== text) {
+        card.dataset.source = text;
+        card.__diff = diff;
+        draw(card);
+      }
+      block.style.display = "none";
+    }
+  }
+
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    var card = target && target.closest ? target.closest(".earendel-diff") : null;
+    if (!card || !card.__diff) return;
+    if (target.closest(".head")) card.dataset.open = card.dataset.open === "true" ? "false" : "true";
+    else if (target.closest(".more")) card.dataset.full = "true";
+    else return;
+    event.preventDefault();
+    draw(card);
+  });
+  setInterval(scan, 1000);
+  window.__earendelDiff = {parseDiff: parseDiff, fill: fill, scan: scan, COMPACT: COMPACT};
+})();

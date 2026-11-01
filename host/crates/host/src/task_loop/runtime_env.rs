@@ -824,7 +824,7 @@ fn send_changes(journal: &earendel_job::journal::Journal, h: &JobHost<'_>) {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|f| json!({"path": f["path"], "op": f["op"], "plus": f["plus"], "minus": f["minus"]}))
+        .map(|f| json!({"path": f["path"], "op": f["op"], "plus": f["plus"], "minus": f["minus"], "diff": f["diff"], "diff_truncated": f["diff_truncated"]}))
         .collect();
     let _ = sink.call_sync(vec![json!("changes"), json!({"job_id": journal.job_id(), "files": files})], Map::new());
 }

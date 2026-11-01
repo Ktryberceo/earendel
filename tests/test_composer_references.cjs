@@ -11,7 +11,7 @@ const start = source.indexOf('// Avatars in the chat');
 const refs = source.indexOf('// @ references in the composer');
 assert.ok(start > 0 && refs > start, 'both sections exist, at the end of loader.js');
 const avatars = source.slice(start, refs);
-const references = source.slice(refs);
+const references = source.slice(refs, source.indexOf('// Diff cards') > refs ? source.indexOf('// Diff cards') : undefined);
 
 function element(tag) {
   return {tagName: tag.toUpperCase(), children: [], style: {}, attributes: {}, textContent: '', title: '', id: '',

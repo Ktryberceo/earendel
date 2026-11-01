@@ -3,6 +3,13 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-01 — Una scheda per file cambiato nella chat (Claude, sessione laterale, ai/diff-cards)
+
+- Strada scelta: l'host scrive un blocco ```diff per file (`files_block` in live.rs: ultimo diff della modifica mentre Arc lavora, diff dell'intero lavoro dal journal alla fine); `loader.js` lo trasforma nella scheda. Senza l'app resta un diff evidenziato.
+- Scheda: nome, +N −M colorati, apri/chiudi, righe tolte su rosso e aggiunte su verde, numeri di riga, «Mostra tutto» oltre 14 righe; massimo 12 schede e 40.000 caratteri per messaggio.
+- Test: 2 Rust sul formato (446 verdi), `test_diff_cards.cjs` su lettura, nodi, contrasto AA e pagina simulata. Il verde chiaro era 4,44:1 sul suo fondo: scurito.
+- Da vedere dal vivo: la scheda durante lo streaming e in un messaggio vecchio.
+
 ## 2026-11-01 — Difetti di interfaccia di final22 (Claude, sessione laterale, ai/ui-final23)
 
 - Barra di stato: il nome c'era ma largo 4 px, schiacciato dal pulsante trasparente sopra (stessa priorità); ora il pulsante non lo stringe più e il progetto viene anche da `/earendel/chat-files`. Il clic apre «Annulla questo lavoro…».

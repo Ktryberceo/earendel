@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Each changed file as a card in the chat
+- Under Arc's answer (and while it works) every file it changed has a card: the file's name, +N −M in
+  green and red, a button to open and close it, removed lines on red, added on green, context around
+  them, old and new line numbers; a long diff shows its first lines and "Mostra tutto". The card
+  "N file cambiati · Rivedi o annulla" stays as it was, under the cards.
+- The host writes one ```diff block per file (still a highlighted diff anywhere Open WebUI shows it);
+  the app's page script draws the card, from text only, never markup.
+
 ### Search in past sessions
 - Arc can look up what was said or done in another session: the `cerca_sessioni` tool searches the
   person's past chats and job journals word by word (SQLite FTS5 with BM25, no model). It gives at most
