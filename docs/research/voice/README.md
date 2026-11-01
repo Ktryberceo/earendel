@@ -1,12 +1,14 @@
-# Voice comparison: scripts and results
+# Voice configuration: scripts and results
 
-Reproduces [docs/voice-comparison.md](../../voice-comparison.md). Run from a scratch folder `S`:
+whisper.cpp (transcription) and Kokoro (speech) are chosen (founder decision 2026-11-01,
+[docs/voice-comparison.md](../../voice-comparison.md)); these measurements configure them.
+Run from a scratch folder `S`:
 
-1. `bash download.sh $S` (pinned files; `SHA256SUMS` lists what was fetched on 2026-11-01), plus
-   sherpa-onnx v1.13.8 (`sherpa-onnx-v1.13.8-osx-arm64-shared.tar.bz2`) and FLEURS `it_it`/`en_us`
+1. `bash download.sh $S` (pinned files, checked against `SHA256SUMS`), and FLEURS `it_it`/`en_us`
    `test.tsv` and `audio/test.tar.gz` from `google/fleurs` into `$S/dl/fleurs`; extract the
-   archives into `$S/x`.
-2. `python3 -I subset.py $S/dl/fleurs $S/data` (first recording of each of the first 60/30
-   sentences); copy `tts-*.jsonl` into `$S/data`.
-3. `swiftc -O -parse-as-library -o $S/meas/voicebench voicebench.swift`, copy the scripts to `$S/meas`.
-4. `bash run_all.sh $S` (one measurement at a time; ~30-40 minutes; uses CPU, GPU and ANE).
+   sherpa-onnx and Kokoro archives into `$S/x`.
+2. `python3 -I subset.py $S/dl/fleurs $S/data`; copy `tts-*.jsonl` into `$S/data`.
+3. `bash build_whisper_coreml.sh $S` (whisper.cpp v1.9.5 with Core ML; needs cmake), and
+   `cargo build --release -p earendel-engine --bin earendel-tts`, copied to `$S/earendel-tts`.
+4. Copy the scripts to `$S/meas` and run `bash run_all.sh $S` (one measurement at a time,
+   about 25 minutes, CPU, GPU and ANE).

@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         installMenus()
         chat.open()
+        chat.startQuickEntry()
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -237,6 +238,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     /// The Routine page and the runner that opens due runs (RoutinesView.swift).
     private let routines = RoutinesController()
     private let routineRunner = RoutineRunner()
+    /// Quick Entry: the panel of the global shortcut, sent through this window's chat (QuickEntry.swift).
+    private let quickEntry = QuickEntryPanel()
     /// Memoria and Terminale take the chat's place like Capacità (MemoryPage.swift, TerminalPage.swift).
     private let memory = MemoryPresenter()
     private let terminal = TerminalPresenter()
@@ -2219,4 +2222,42 @@ private func loadRoutineProjects(token: String, done: @escaping ([(id: String, n
         }
         DispatchQueue.main.async { done(projects) }
     }.resume()
+}
+
+// MARK: - Quick Entry (QuickEntry.swift)
+
+extension ChatWindow {
+    /// The global shortcut opens the panel; the panel lists the sidebar's sessions and sends here.
+    func startQuickEntry() {
+        quickEntry.recent = { [weak self] in
+            (self?.sidebar.rows ?? []).map { (id: $0.chatID, title: $0.title, updatedAt: $0.updatedAt) }
+        }
+        quickEntry.onSend = { [weak self] text, target, done in
+            guard let self else { return done(.failed("La chat non è ancora pronta: riprova tra poco.")) }
+            self.quickEntrySend(text, to: target, done: done)
+        }
+        QuickEntryDictation.attach(to: quickEntry)
+        QuickEntryHotKeyCenter.shared.action = { [weak self] in self?.quickEntry.toggle() }
+        QuickEntryHotKeyCenter.shared.start()
+    }
+
+    /// The same path as a person in the chat: open the session (a new one like "+", a recent one like
+    /// a sidebar row), then the page's own box and send button (QuickEntrySend.script).
+    fileprivate func quickEntrySend(_ text: String, to target: QuickEntryTarget, done: @escaping (QuickEntrySendResult) -> Void) {
+        guard let webView, setupProcess?.isRunning != true else {
+            return done(.failed("La chat non è ancora pronta. Il testo è ancora qui: riprova tra poco."))
+        }
+        switch target {
+        case .new: newConversation(nil)
+        case .chat: navigate(to: target.path)
+        }
+        webView.callAsyncJavaScript(QuickEntrySend.script, arguments: ["text": text, "chat": target.chatID ?? ""],
+                                    in: nil, in: .page) { [weak self] result in
+            switch result {
+            case .success(let answer): done(QuickEntrySendResult.from(answer, error: nil))
+            case .failure(let error): done(QuickEntrySendResult.from(nil, error: error))
+            }
+            self?.refreshSessions()
+        }
+    }
 }
