@@ -21,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
+        // The terminal's Nerd Font, for this process only (TerminalFont.swift).
+        TerminalFont.registerBundled()
         NSApp.setActivationPolicy(.regular)
         installMenus()
         chat.open()

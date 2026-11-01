@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / 'packaging'
-NEW = ('TerminalScreen.swift', 'ShellTerminal.swift', 'ProjectPanel.swift')
+NEW = ('TerminalScreen.swift', 'TerminalFont.swift', 'ShellTerminal.swift', 'ProjectPanel.swift')
 
 
 @unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')

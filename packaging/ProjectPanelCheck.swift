@@ -281,6 +281,7 @@ enum ProjectPanelCheck {
         expect(!page.isHidden && dock.shells[0].view.isHidden && !dock.stop.isEnabled, "back to Arc's tab")
         dock.shells.forEach { $0.session?.terminate() }
         tabBar()
+        fonts()
         withExtendedLifetime((window, arc)) {}
     }
 
@@ -392,5 +393,36 @@ enum ProjectPanelCheck {
             expect(dock.tabsBar.tabViews[0].title.stringValue == "Comandi di Arc" && dock.tabsBar.tabViews[0].close.isHidden, "Comandi di Arc cannot close")
             withExtendedLifetime(window) {}
         }
+    }
+
+    /// The terminal's font (final25: a zsh prompt showed "?"): the bundled Nerd Font registers and
+    /// has the prompt's glyphs; SF Mono lacks them but draws them through the fallback; the choices
+    /// list the installed Nerd Fonts; a choice reaches the open terminal.
+    static func fonts() {
+        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("fonts")
+        expect(TerminalFont.registerBundled(folder: folder), "the bundled Nerd Font registers for this process")
+        let bundled = NSFont(name: "JetBrainsMonoNFM-Regular", size: 12)!
+        expect(TerminalFont.covers(bundled, TerminalFont.promptGlyphs), "the Nerd Font has the prompt's glyphs")
+        let plain = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        expect(!TerminalFont.covers(plain, TerminalFont.promptGlyphs), "SF Mono alone lacks them (the \"?\" of final25)")
+        for family in ["SF Mono", "Menlo", TerminalFont.bundledFamily] {
+            expect(TerminalFont.draws(TerminalFont.font(family), TerminalFont.samplePrompt), "\(family) draws the whole prompt with its fallback")
+        }
+        expect(TerminalFont.font(TerminalFont.bundledFamily).familyName == TerminalFont.bundledFamily, "the bundled family by name")
+        let choices = TerminalFont.choices(installed: ["Arial", "Hack Nerd Font", "Menlo", "Hack Nerd Font Mono", TerminalFont.bundledFamily])
+        expect(choices == [TerminalFont.bundledFamily, "Hack Nerd Font Mono", "Hack Nerd Font", "SF Mono", "Menlo"], "choices: \(choices)")
+        let defaults = UserDefaults(suiteName: "earendel-terminal-font-\(getpid())")!
+        defer { defaults.removePersistentDomain(forName: "earendel-terminal-font-\(getpid())") }
+        expect(TerminalFont.chosen(defaults) == TerminalFont.bundledFamily, "the bundled font by default")
+        TerminalFont.choose("Menlo", defaults)
+        expect(TerminalFont.chosen(defaults) == "Menlo", "a choice is saved")
+        TerminalFont.choose(TerminalFont.bundledFamily, defaults)
+        expect(defaults.string(forKey: TerminalFont.key) == nil, "back to the default: nothing saved")
+        // An open terminal follows a change: new font, new cell, the shell told its new size.
+        let view = ShellTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        var sizes: [(Int, Int)] = []
+        view.onResize = { sizes.append(($0, $1)) }
+        view.useFont(NSFont(name: "Menlo", size: 16)!, bold: NSFont(name: "Menlo-Bold", size: 16)!)
+        expect(view.font.familyName == "Menlo" && sizes.count == 1 && sizes[0].0 < 80, "the grid follows the font: \(sizes)")
     }
 }
