@@ -29,6 +29,9 @@
   registered it; the previous one stays active.
 - The panel has a hidden microphone and a `dictate` hook for the dictation of `ai/voice`.
 ### Fixed
+- The work window always fits the screen: a frame saved too wide comes back inside it, and the window
+  can be made as narrow as its minimum (760 pt); the columns and the pages give way, and the project
+  panel steps aside when even the narrowest columns do not fit.
 - Dragging a column edge no longer grows the window past the screen: the project panel, the
   terminal tabs, Comandi di Arc, Attività di Arc, Capacità and Memoria give way in a narrow column.
 

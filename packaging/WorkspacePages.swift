@@ -51,6 +51,6 @@ func attachRoutinesPage(_ page: NSView, root: NSView, over chat: NSView) {
         page.topAnchor.constraint(equalTo: root.topAnchor),
         page.bottomAnchor.constraint(equalTo: chat.bottomAnchor),
         page.leadingAnchor.constraint(equalTo: chat.leadingAnchor),
-        page.trailingAnchor.constraint(equalTo: chat.trailingAnchor),
+        pageTrailing(page, on: chat),
     ])
 }

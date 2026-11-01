@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// What the workspace panels need besides the host's data: the person's view choices and the
@@ -306,7 +307,11 @@ struct PaneWidths {
     }
 
     /// The shown widths in a window `window` wide; nil for a column that is closed (width 0).
+    /// When even the narrowest sidebar, panel and chat do not fit, the panel steps aside (0) until
+    /// the window is wide enough again; the person's choice to keep it open stays saved.
     static func fit(sidebar: Double?, panel: Double?, window: Double) -> (sidebar: Double, panel: Double) {
+        let narrowest = (sidebar == nil ? 0 : sidebarRange.lowerBound) + panelRange.lowerBound + chatMin
+        let panel = narrowest > window ? nil : panel
         var s = sidebar.map { clamp($0, sidebarRange) } ?? 0
         var p = panel.map { clamp($0, panelRange) } ?? 0
         var over = s + p + chatMin - window
@@ -389,4 +394,19 @@ func webTheme(_ appearance: Appearance) -> String {
     case .light: return "light"
     case .dark: return "dark"
     }
+}
+
+// MARK: - Window frame
+
+/// The work window's frame brought back inside the screen's visible area: a frame saved larger
+/// than the screen (or on a screen no longer there) shrinks and moves in, never below `minimum`.
+/// Live on final22: a 1646 pt frame saved during the column-drag defect reopened past the screen.
+func fitWindowFrame(_ frame: CGRect, visible: CGRect?, minimum: CGSize) -> CGRect {
+    guard let visible, visible.width > 0, visible.height > 0 else { return frame }
+    var fitted = frame
+    fitted.size.width = max(min(frame.width, visible.width), min(minimum.width, visible.width))
+    fitted.size.height = max(min(frame.height, visible.height), min(minimum.height, visible.height))
+    fitted.origin.x = min(max(frame.minX, visible.minX), visible.maxX - fitted.width)
+    fitted.origin.y = min(max(frame.minY, visible.minY), visible.maxY - fitted.height)
+    return fitted
 }
