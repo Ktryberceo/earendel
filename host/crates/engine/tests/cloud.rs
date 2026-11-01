@@ -187,6 +187,11 @@ const ADMIN: &str = "admin-token-for-tests-0123456789abcdef";
 /// The facade with Light installed, the cloud gate configured by `cfg` (None: no cloud.json at
 /// all) and keys in memory.
 fn world(cfg: Option<CloudConfig>, keys: &[(Provider, &str)]) -> World {
+    world_with(cfg, keys, |c| c)
+}
+
+/// [`world`] with the gate adapted before it starts (the ChatGPT sign-in pointed at fakes).
+fn world_with(cfg: Option<CloudConfig>, keys: &[(Provider, &str)], adapt: impl FnOnce(Cloud) -> Cloud) -> World {
     let dir = scratch("cloud");
     let ollama = FakeOllama::new(&dir.join("ollama"));
     let light = ollama.model_v2("qwen3.5", "9b", b"L", None, json!({"temperature": 1}));
@@ -201,7 +206,7 @@ fn world(cfg: Option<CloudConfig>, keys: &[(Provider, &str)]) -> World {
     for (p, k) in keys {
         earendel_engine::cloud::keys::KeyStore::set(&memory, *p, k).unwrap();
     }
-    let cloud = Arc::new(Cloud::new(&support, Box::new(memory), ADMIN.to_string()));
+    let cloud = Arc::new(adapt(Cloud::new(&support, Box::new(memory), ADMIN.to_string())));
     let mut fc = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router_port);
     fc.listen_port = 0;
     fc.registry = String::new();
@@ -723,4 +728,418 @@ fn saved_models_take_the_tables_prices() {
     let price = |id: &str| models.as_array().unwrap().iter().find(|m| m["id"] == id).map(|m| (m["input_per_mtok"].as_f64(), m["output_per_mtok"].as_f64())).unwrap();
     assert_eq!(price("claude-sonnet-5-5"), (Some(2.0), Some(10.0)));
     assert_eq!(price("claude-new-7"), (Some(10.0), Some(50.0)));
+}
+
+// MARK: - «Continua con ChatGPT» (cloud/chatgpt.rs): a fake OpenAI sign-in and Responses API
+
+use earendel_engine::cloud::chatgpt;
+use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
+
+/// A test-only RSA key (fixtures/README.md): signs the fake ID tokens.
+fn test_key() -> ring::signature::RsaKeyPair {
+    ring::signature::RsaKeyPair::from_pkcs8(include_bytes!("fixtures/chatgpt-test-rsa.pk8")).unwrap()
+}
+
+fn jwt(claims: &Value) -> String {
+    let h = chatgpt::b64url(json!({"alg": "RS256", "kid": "test", "typ": "JWT"}).to_string().as_bytes());
+    let p = chatgpt::b64url(claims.to_string().as_bytes());
+    let key = test_key();
+    let mut sig = vec![0; key.public().modulus_len()];
+    key.sign(&ring::signature::RSA_PKCS1_SHA256, &ring::rand::SystemRandom::new(), format!("{h}.{p}").as_bytes(), &mut sig).unwrap();
+    format!("{h}.{p}.{}", chatgpt::b64url(&sig))
+}
+
+fn jwks() -> Value {
+    let c = ring::signature::RsaPublicKeyComponents::<Vec<u8>>::from(test_key().public());
+    json!({"keys": [{"kty": "RSA", "kid": "test", "alg": "RS256", "use": "sig", "n": chatgpt::b64url(&c.n), "e": chatgpt::b64url(&c.e)}]})
+}
+
+const ISSUED: &str = "oaiapp_test_client";
+const ACCESS_1: &str = "access-token-one-0000000000";
+const REFRESH_1: &str = "refresh-token-one-000000000";
+
+/// What the fake OpenAI does and saw.
+#[derive(Default)]
+struct OpenAiFake {
+    port: AtomicU16,
+    /// The authorization URL the gate opened last (the "browser").
+    opened: Mutex<Option<String>>,
+    /// Tokens issued: n-th access token is `access-<n>`.
+    issued: AtomicUsize,
+    /// What `/v1/responses` answers.
+    responses: Mutex<Option<Reply>>,
+    /// The token endpoint refuses refreshes with this error.
+    refresh_error: Mutex<Option<String>>,
+    /// The ID token's subject and the scope granted.
+    subject: Mutex<String>,
+    scope: Mutex<String>,
+    nonce_override: Mutex<Option<String>>,
+}
+
+fn param(url: &str, k: &str) -> Option<String> {
+    chatgpt::query(url.split_once('?').map(|x| x.1).unwrap_or("")).into_iter().find(|(n, _)| n == k).map(|(_, v)| v)
+}
+
+fn openai_fake() -> (Arc<OpenAiFake>, Log) {
+    let state = Arc::new(OpenAiFake::default());
+    *state.subject.lock().unwrap() = "user-sub-1".into();
+    *state.scope.lock().unwrap() = "chatgpt.tokens.use.direct email offline_access openid profile resource.invoke".into();
+    let st = state.clone();
+    let (port, log) = fake(move |s| {
+        let issuer = format!("http://127.0.0.1:{}", st.port.load(Ordering::SeqCst));
+        let form: Vec<(String, String)> = chatgpt::query(&String::from_utf8_lossy(&s.body));
+        let f = |k: &str| form.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+        match (s.method.as_str(), s.path.as_str()) {
+            ("GET", "/.well-known/openid-configuration") => Reply::Status(200, json!({
+                "issuer": issuer, "authorization_endpoint": format!("{issuer}/api/accounts/authorize"),
+                "token_endpoint": format!("{issuer}/api/accounts/oauth/token"), "revocation_endpoint": format!("{issuer}/oauth/revoke"),
+                "jwks_uri": format!("{issuer}/.well-known/jwks.json")}), vec![]),
+            ("GET", "/.well-known/jwks.json") => Reply::Status(200, jwks(), vec![]),
+            ("POST", "/api/accounts/oauth/token") => {
+                let opened = st.opened.lock().unwrap().clone().unwrap_or_default();
+                if f("grant_type") == "authorization_code" {
+                    // PKCE: the verifier must match the challenge sent to the browser.
+                    if param(&opened, "code_challenge").as_deref() != Some(chatgpt::challenge(&f("code_verifier")).as_str())
+                        || f("code") != "the-code" || f("client_id") != ISSUED || f("resource") != chatgpt::RESOURCE
+                        || Some(f("redirect_uri")) != param(&opened, "redirect_uri") {
+                        return Reply::Status(400, json!({"error": "invalid_grant"}), vec![]);
+                    }
+                    let nonce = st.nonce_override.lock().unwrap().clone().or_else(|| param(&opened, "nonce")).unwrap_or_default();
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+                    let id = jwt(&json!({"iss": issuer, "sub": *st.subject.lock().unwrap(), "aud": [ISSUED], "nonce": nonce, "email": "persona@example.com",
+                                         "iat": now, "exp": now + 3600}));
+                    st.issued.store(1, Ordering::SeqCst);
+                    return Reply::Status(200, json!({"access_token": ACCESS_1, "refresh_token": REFRESH_1, "id_token": id, "token_type": "Bearer",
+                                                     "expires_in": 3600, "scope": *st.scope.lock().unwrap()}), vec![]);
+                }
+                if f("grant_type") == "refresh_token" {
+                    if let Some(e) = st.refresh_error.lock().unwrap().clone() {
+                        return Reply::Status(400, json!({"error": e}), vec![]);
+                    }
+                    if f("client_id") != ISSUED || f("resource") != chatgpt::RESOURCE || f("refresh_token").is_empty() {
+                        return Reply::Status(400, json!({"error": "invalid_client"}), vec![]);
+                    }
+                    let n = st.issued.fetch_add(1, Ordering::SeqCst) + 1;
+                    return Reply::Status(200, json!({"access_token": format!("access-{n}"), "refresh_token": format!("refresh-{n}"), "token_type": "Bearer", "expires_in": 3600}), vec![]);
+                }
+                Reply::Status(400, json!({"error": "unsupported_grant_type"}), vec![])
+            }
+            ("POST", "/oauth/revoke") => Reply::Status(200, json!({}), vec![]),
+            ("GET", "/v1/models") => Reply::Status(200, json!({"models": [
+                {"slug": "gpt-test", "display_name": "GPT Test", "visibility": "list"},
+                {"slug": "gpt-hidden", "display_name": "Hidden", "visibility": "hide"},
+            ]}), vec![]),
+            ("POST", "/v1/responses") => st.responses.lock().unwrap().clone().unwrap_or_else(|| Reply::Sse(vec![
+                format!("event: response.created\ndata: {}", json!({"type": "response.created"})),
+                format!("event: response.output_text.delta\ndata: {}", json!({"type": "response.output_text.delta", "delta": "Ciao "})),
+                format!("event: response.output_text.delta\ndata: {}", json!({"type": "response.output_text.delta", "delta": "dal piano!"})),
+                format!("event: response.completed\ndata: {}", json!({"type": "response.completed", "response": {"usage": {"input_tokens": 12, "output_tokens": 4}}})),
+            ])),
+            _ => Reply::Status(404, json!({"error": "nope"}), vec![]),
+        }
+    });
+    state.port.store(port, Ordering::SeqCst);
+    (state, log)
+}
+
+fn cloud_on() -> CloudConfig {
+    let mut c = CloudConfig::default();
+    c.enabled = true;
+    c
+}
+
+/// The facade with the ChatGPT sign-in pointed at the fake; the "browser" records the URL.
+fn chatgpt_world(fake: &Arc<OpenAiFake>) -> World {
+    let base = format!("http://127.0.0.1:{}", fake.port.load(Ordering::SeqCst));
+    let f = fake.clone();
+    world_with(Some(cloud_on()), &[], move |c| c.with_chatgpt(&base, &base, Box::new(move |url: &str| {
+        *f.opened.lock().unwrap() = Some(url.to_string());
+        Ok(())
+    })))
+}
+
+/// Plays the browser: the person approves, OpenAI redirects to the loopback callback.
+fn browser_returns(fake: &OpenAiFake, extra: &[(&str, &str)]) -> (u16, String) {
+    let url = fake.opened.lock().unwrap().clone().expect("the browser was opened");
+    let redirect = param(&url, "redirect_uri").unwrap();
+    let mut q = format!("state={}", chatgpt::pct(&param(&url, "state").unwrap()));
+    for (k, v) in extra {
+        q.push_str(&format!("&{k}={}", chatgpt::pct(v)));
+    }
+    let rest = redirect.strip_prefix("http://127.0.0.1:").unwrap();
+    let (port, path) = rest.split_once('/').unwrap();
+    let (status, body) = request(port.parse().unwrap(), "GET", &format!("/{path}?{q}"), None, &[]);
+    (status, String::from_utf8_lossy(&body).to_string())
+}
+
+fn cloud_status(w: &World) -> Value {
+    serde_json::from_slice(&request(w.port, "GET", "/earendel/cloud", None, &[]).1).unwrap()
+}
+
+fn admin_post(w: &World, path: &str) -> (u16, Value) {
+    let (s, b) = request(w.port, "POST", path, Some(json!({})), &[("X-Earendel-Admin", ADMIN)]);
+    (s, serde_json::from_slice(&b).unwrap_or(Value::Null))
+}
+
+/// Waits for the model list read in the background.
+fn listed(w: &World, name: &str) -> bool {
+    for _ in 0..50 {
+        if String::from_utf8_lossy(&request(w.port, "GET", "/api/tags", None, &[]).1).contains(name) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+fn connect(w: &World, fake: &OpenAiFake) {
+    let (status, v) = admin_post(w, "/earendel/cloud/chatgpt/connect");
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["chatgpt"]["state"], "connecting");
+    let (code, page) = browser_returns(fake, &[("code", "the-code"), ("client_id", ISSUED), ("scope", "openid")]);
+    assert_eq!(code, 200, "{page}");
+    assert!(page.contains("collegato"), "{page}");
+}
+
+#[test]
+fn chatgpt_sign_in_registers_dynamically_with_pkce_on_loopback_and_keeps_tokens_in_the_keychain_only() {
+    let (fake, log) = openai_fake();
+    let w = chatgpt_world(&fake);
+    assert_eq!(request(w.port, "POST", "/earendel/cloud/chatgpt/connect", Some(json!({})), &[]).0, 403, "Settings only");
+    assert_eq!(cloud_status(&w)["chatgpt"]["state"], "disconnected");
+    connect(&w, &fake);
+
+    // The authorization request, as documented for a first registration.
+    let url = fake.opened.lock().unwrap().clone().unwrap();
+    assert!(url.starts_with(&format!("http://127.0.0.1:{}/api/accounts/authorize?", fake.port.load(Ordering::SeqCst))), "{url}");
+    assert_eq!(param(&url, "client_id").as_deref(), Some("dynamic_agent_client"));
+    assert_eq!(param(&url, "agent_name_hint").as_deref(), Some("Earendel"));
+    assert_eq!(param(&url, "response_type").as_deref(), Some("code"));
+    assert_eq!(param(&url, "scope").as_deref(), Some("openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"));
+    assert_eq!(param(&url, "resource").as_deref(), Some("https://api.openai.com/v1"));
+    assert_eq!(param(&url, "code_challenge_method").as_deref(), Some("S256"));
+    assert_eq!(param(&url, "code_challenge").unwrap().len(), 43);
+    let redirect = param(&url, "redirect_uri").unwrap();
+    assert!(redirect.starts_with("http://127.0.0.1:") && redirect.ends_with("/auth/callback"), "{redirect}");
+    let host_id = param(&url, "ext_agent_host_id").unwrap();
+    assert!(host_id.starts_with("urn:uuid:"), "{host_id}");
+    assert!(param(&url, "id_token_hint").is_none() && param(&url, "prompt").is_none());
+
+    let st = cloud_status(&w);
+    assert_eq!(st["chatgpt"]["state"], "connected", "{st}");
+    assert_eq!(st["chatgpt"]["plan_usage"], true);
+    assert_eq!(st["chatgpt"]["email"], "persona@example.com");
+    // Tokens: in the Keychain item only; nowhere in the support folder or the status.
+    let secret = earendel_engine::cloud::keys::KeyStore::get_secret(w.cloud.keys(), chatgpt::SECRET).unwrap();
+    assert!(secret.contains(ACCESS_1) && secret.contains(REFRESH_1));
+    let files = every_file(&w.dir);
+    for t in [ACCESS_1, REFRESH_1, "eyJ"] {
+        assert!(!contains(&files, t), "{t} is in a file");
+        assert!(!contains(&serde_json::to_vec(&st).unwrap(), t), "{t} is in the status");
+    }
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(w.dir.join(chatgpt::FILE)).unwrap()).unwrap();
+    assert_eq!(saved["client_id"], ISSUED);
+    assert_eq!(saved["ext_agent_host_id"], host_id.as_str());
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(w.dir.join(chatgpt::FILE)).unwrap().permissions().mode() & 0o777, 0o600);
+
+    // The models come from /v1/models with the access token, only `visibility: list`.
+    assert!(listed(&w, "cloud/chatgpt/gpt-test"));
+    assert!(!String::from_utf8_lossy(&request(w.port, "GET", "/api/tags", None, &[]).1).contains("gpt-hidden"));
+    let models = log.lock().unwrap().iter().find(|s| s.path == "/v1/models").cloned().unwrap();
+    assert_eq!(models.headers["authorization"], format!("Bearer {ACCESS_1}"));
+    let st = cloud_status(&w);
+    assert!(st["models"].as_array().unwrap().iter().any(|m| m["name"] == "cloud/chatgpt/gpt-test" && m["provider"] == "ChatGPT" && m["label"] == "GPT Test"), "{st}");
+}
+
+#[test]
+fn chatgpt_answers_through_the_public_responses_api_with_the_same_egress_record_and_no_dollars() {
+    let (fake, log) = openai_fake();
+    let w = chatgpt_world(&fake);
+    connect(&w, &fake);
+    assert!(listed(&w, "cloud/chatgpt/gpt-test"));
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(chat("cloud/chatgpt/gpt-test")), &[]);
+    assert_eq!(status, 200);
+    let text = text_of(&lines(&body));
+    assert!(text.starts_with("_Risposta da GPT Test (ChatGPT, con il tuo piano)"), "{text}");
+    assert!(text.contains("Ciao dal piano!") && !text.contains("Locale"), "{text}");
+    let sent = log.lock().unwrap().iter().find(|s| s.path == "/v1/responses").cloned().unwrap();
+    assert_eq!(sent.headers["authorization"], format!("Bearer {ACCESS_1}"));
+    let b = sent.json();
+    assert_eq!((b["store"].clone(), b["stream"].clone(), b["model"].clone()), (json!(false), json!(true), json!("gpt-test")));
+    assert_eq!(b["instructions"], "Sei Arc.");
+    assert!(b.get("temperature").is_none() && b.get("tools").is_none() && b.get("max_output_tokens").is_none(), "{b}");
+
+    let log_text = std::fs::read_to_string(w.dir.join(earendel_engine::cloud::egress::FILE)).unwrap();
+    let r: Value = serde_json::from_str(log_text.lines().last().unwrap()).unwrap();
+    assert_eq!((r["provider"].clone(), r["model"].clone(), r["outcome"].clone()), (json!("chatgpt"), json!("gpt-test"), json!("ok")));
+    assert_eq!((r["input_tokens"].clone(), r["output_tokens"].clone(), r["cost_usd"].as_f64()), (json!(12), json!(4), Some(0.0)));
+    let st = cloud_status(&w);
+    assert_eq!(st["today"]["spent_usd"].as_f64(), Some(0.0), "the dollar budget does not apply: {st}");
+    assert!(!contains(&every_file(&w.dir), "Ciao dal piano") && !contains(&every_file(&w.dir), ACCESS_1));
+
+    // Cloud models off: the plan is not used, the answer stays on the Mac.
+    let off = json!({"enabled": false});
+    assert_eq!(request(w.port, "POST", "/earendel/cloud/config", Some(off), &[("X-Earendel-Admin", ADMIN)]).0, 200);
+    let before = log.lock().unwrap().iter().filter(|s| s.path == "/v1/responses").count();
+    let text = text_of(&lines(&request(w.port, "POST", "/api/chat", Some(chat("cloud/chatgpt/gpt-test")), &[]).1));
+    assert!(text.contains("Locale") && text.contains("spenti"), "{text}");
+    assert_eq!(log.lock().unwrap().iter().filter(|s| s.path == "/v1/responses").count(), before);
+}
+
+#[test]
+fn chatgpt_usage_limit_falls_back_locally_and_points_to_chatgpt_usage_settings() {
+    let (fake, _) = openai_fake();
+    let w = chatgpt_world(&fake);
+    connect(&w, &fake);
+    assert!(listed(&w, "cloud/chatgpt/gpt-test"));
+    *fake.responses.lock().unwrap() = Some(Reply::Status(429, json!({"error": {"code": "subscription_sharing_usage_limit_exceeded", "message": "limit"}}), vec![("x-request-id".into(), "req_lim".into())]));
+    let text = text_of(&lines(&request(w.port, "POST", "/api/chat", Some(chat("cloud/chatgpt/gpt-test")), &[]).1));
+    assert!(text.contains("Locale") && text.contains("chatgpt.com/settings/usage"), "{text}");
+    assert!(cloud_status(&w)["chatgpt"]["limit_reached_at"].is_u64());
+    let r: Value = serde_json::from_str(std::fs::read_to_string(w.dir.join(earendel_engine::cloud::egress::FILE)).unwrap().lines().last().unwrap()).unwrap();
+    assert_eq!((r["outcome"].clone(), r["request_id"].clone()), (json!("failed_before_answer"), json!("req_lim")));
+
+    // After the stream began: the answer ends with the reason, recorded as interrupted.
+    *fake.responses.lock().unwrap() = Some(Reply::Sse(vec![
+        format!("data: {}", json!({"type": "response.output_text.delta", "delta": "Ini"})),
+        format!("data: {}", json!({"type": "response.failed", "response": {"error": {"code": "subscription_sharing_usage_limit_exceeded"}}})),
+    ]));
+    let text = text_of(&lines(&request(w.port, "POST", "/api/chat", Some(chat("cloud/chatgpt/gpt-test")), &[]).1));
+    assert!(text.contains("Ini") && text.contains("Utilizzo") && !text.contains("Locale"), "{text}");
+    let r: Value = serde_json::from_str(std::fs::read_to_string(w.dir.join(earendel_engine::cloud::egress::FILE)).unwrap().lines().last().unwrap()).unwrap();
+    assert_eq!(r["outcome"], "interrupted");
+}
+
+#[test]
+fn chatgpt_refreshes_near_expiry_and_a_dead_refresh_token_asks_to_sign_in_again() {
+    let (fake, log) = openai_fake();
+    let w = chatgpt_world(&fake);
+    connect(&w, &fake);
+    assert!(listed(&w, "cloud/chatgpt/gpt-test"));
+    // Four minutes left: refreshed before the request, with the issued client and the resource.
+    let keys = w.cloud.keys();
+    let mut t: Value = serde_json::from_str(&earendel_engine::cloud::keys::KeyStore::get_secret(keys, chatgpt::SECRET).unwrap()).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    t["expires_at"] = json!(now + 240);
+    earendel_engine::cloud::keys::KeyStore::set_secret(keys, chatgpt::SECRET, &t.to_string()).unwrap();
+    request(w.port, "POST", "/api/chat", Some(chat("cloud/chatgpt/gpt-test")), &[]);
+    let refresh = log.lock().unwrap().iter().find(|s| s.path == "/api/accounts/oauth/token" && contains(&s.body, "grant_type=refresh_token")).cloned().unwrap();
+    assert!(contains(&refresh.body, &format!("client_id={ISSUED}")) && contains(&refresh.body, &format!("refresh_token={REFRESH_1}")));
+    assert!(!contains(&refresh.body, "scope="), "the grant is kept");
+    let last = log.lock().unwrap().iter().filter(|s| s.path == "/v1/responses").last().cloned().unwrap();
+    assert_eq!(last.headers["authorization"], "Bearer access-2");
+    let saved = earendel_engine::cloud::keys::KeyStore::get_secret(keys, chatgpt::SECRET).unwrap();
+    assert!(saved.contains("refresh-2"), "the rotated refresh token replaced the old one");
+
+    // The refresh token is dead: tokens cleared, the row asks to sign in again, the chat stays local.
+    *fake.refresh_error.lock().unwrap() = Some("invalid_grant".into());
+    let mut t: Value = serde_json::from_str(&saved).unwrap();
+    t["expires_at"] = json!(now);
+    earendel_engine::cloud::keys::KeyStore::set_secret(keys, chatgpt::SECRET, &t.to_string()).unwrap();
+    let text = text_of(&lines(&request(w.port, "POST", "/api/chat", Some(chat("cloud/chatgpt/gpt-test")), &[]).1));
+    assert!(text.contains("Locale") && text.contains("ricollega"), "{text}");
+    assert!(earendel_engine::cloud::keys::KeyStore::get_secret(keys, chatgpt::SECRET).is_none());
+    assert_eq!(cloud_status(&w)["chatgpt"]["state"], "needs_sign_in");
+    assert!(!String::from_utf8_lossy(&request(w.port, "GET", "/api/tags", None, &[]).1).contains("cloud/chatgpt/"));
+}
+
+#[test]
+fn chatgpt_disconnect_revokes_then_forgets_tokens_and_the_next_sign_in_reuses_client_and_host() {
+    let (fake, log) = openai_fake();
+    let w = chatgpt_world(&fake);
+    connect(&w, &fake);
+    let first = fake.opened.lock().unwrap().clone().unwrap();
+    let (status, v) = admin_post(&w, "/earendel/cloud/chatgpt/disconnect");
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["revoked"], true);
+    assert_eq!(v["chatgpt"]["state"], "disconnected");
+    let revoke = log.lock().unwrap().iter().find(|s| s.path == "/oauth/revoke").cloned().unwrap();
+    for part in [format!("token={REFRESH_1}"), "token_type_hint=refresh_token".to_string(), format!("client_id={ISSUED}")] {
+        assert!(contains(&revoke.body, &part), "{part}");
+    }
+    assert!(earendel_engine::cloud::keys::KeyStore::get_secret(w.cloud.keys(), chatgpt::SECRET).is_none());
+    assert!(!listed(&w, "cloud/chatgpt/"));
+
+    // Signing in again: the issued client and the same host id; no new registration.
+    connect(&w, &fake);
+    let again = fake.opened.lock().unwrap().clone().unwrap();
+    assert_eq!(param(&again, "client_id").as_deref(), Some(ISSUED));
+    assert!(param(&again, "agent_name_hint").is_none());
+    assert_eq!(param(&again, "ext_agent_host_id"), param(&first, "ext_agent_host_id"));
+    assert_eq!(param(&again, "login_hint").as_deref(), Some("persona@example.com"));
+    assert_ne!(param(&again, "state"), param(&first, "state"), "fresh state, nonce and PKCE each attempt");
+    assert_eq!(cloud_status(&w)["chatgpt"]["state"], "connected");
+}
+
+#[test]
+fn chatgpt_declined_or_foreign_callbacks_save_nothing() {
+    let (fake, _) = openai_fake();
+    let w = chatgpt_world(&fake);
+    // A callback with another state is not this attempt's: refused, the attempt keeps waiting.
+    admin_post(&w, "/earendel/cloud/chatgpt/connect");
+    let url = fake.opened.lock().unwrap().clone().unwrap();
+    let redirect = param(&url, "redirect_uri").unwrap();
+    let port: u16 = redirect.strip_prefix("http://127.0.0.1:").unwrap().split('/').next().unwrap().parse().unwrap();
+    assert_eq!(request(port, "GET", "/auth/callback?state=forged&code=the-code&client_id=x", None, &[]).0, 400);
+    assert_eq!(cloud_status(&w)["chatgpt"]["state"], "connecting");
+    // The person declines.
+    let (code, _) = browser_returns(&fake, &[("error", "access_denied")]);
+    assert_eq!(code, 200);
+    let st = cloud_status(&w);
+    assert_eq!(st["chatgpt"]["state"], "disconnected", "{st}");
+    assert!(st["chatgpt"]["error"].is_string());
+    assert!(earendel_engine::cloud::keys::KeyStore::get_secret(w.cloud.keys(), chatgpt::SECRET).is_none());
+
+    // Signed in but plan usage not granted: kept as sign-in, no model, no inference.
+    *fake.scope.lock().unwrap() = "email offline_access openid profile".into();
+    connect_expecting(&w, &fake, 200);
+    let st = cloud_status(&w);
+    assert_eq!(st["chatgpt"]["state"], "plan_disabled", "{st}");
+    assert!(!listed(&w, "cloud/chatgpt/"));
+    let text = text_of(&lines(&request(w.port, "POST", "/api/chat", Some(chat("cloud/chatgpt/gpt-test")), &[]).1));
+    assert!(text.contains("Locale") && text.contains("abilitalo"), "{text}");
+    // Enabling it later asks for consent again with the whole scope set.
+    *fake.scope.lock().unwrap() = "chatgpt.tokens.use.direct email offline_access openid profile resource.invoke".into();
+    connect_expecting(&w, &fake, 200);
+    let url = fake.opened.lock().unwrap().clone().unwrap();
+    assert_eq!(param(&url, "prompt").as_deref(), Some("consent"));
+    assert!(param(&url, "scope").unwrap().contains("chatgpt.tokens.use.direct"));
+    assert_eq!(cloud_status(&w)["chatgpt"]["state"], "connected");
+}
+
+#[test]
+fn chatgpt_an_id_token_for_another_attempt_is_refused() {
+    let (fake, _) = openai_fake();
+    let w = chatgpt_world(&fake);
+    *fake.nonce_override.lock().unwrap() = Some("someone-elses-nonce".into());
+    connect_expecting(&w, &fake, 400);
+    let st = cloud_status(&w);
+    assert_eq!(st["chatgpt"]["state"], "disconnected", "{st}");
+    assert!(st["chatgpt"]["error"].as_str().unwrap().contains("nonce"), "{st}");
+    assert!(earendel_engine::cloud::keys::KeyStore::get_secret(w.cloud.keys(), chatgpt::SECRET).is_none());
+}
+
+fn connect_expecting(w: &World, fake: &OpenAiFake, code: u16) {
+    assert_eq!(admin_post(w, "/earendel/cloud/chatgpt/connect").0, 200);
+    let (got, page) = browser_returns(fake, &[("code", "the-code"), ("client_id", ISSUED)]);
+    assert_eq!(got, code, "{page}");
+}
+
+#[test]
+fn chatgpt_id_token_checks_signature_issuer_audience_expiry_and_nonce() {
+    let now = 1_800_000_000u64;
+    let good = json!({"iss": "https://auth.openai.com", "sub": "s", "aud": "oaiapp_x", "nonce": "n", "exp": now + 60});
+    let check = |claims: &Value, token: Option<String>| chatgpt::verify_id_token(&token.unwrap_or_else(|| jwt(claims)), &jwks(), "https://auth.openai.com", "oaiapp_x", "n", now);
+    assert!(check(&good, None).is_ok());
+    for (k, v) in [("iss", json!("https://evil")), ("aud", json!(["other"])), ("nonce", json!("m")), ("exp", json!(now - 60)), ("sub", json!(""))] {
+        let mut c = good.clone();
+        c[k] = v;
+        assert!(check(&c, None).is_err(), "{k}");
+    }
+    let t = jwt(&good);
+    let (h, rest) = t.split_once('.').unwrap();
+    let (_, sig) = rest.split_once('.').unwrap();
+    let forged = format!("{h}.{}.{sig}", chatgpt::b64url(json!({"iss": "https://auth.openai.com", "sub": "attacker", "aud": "oaiapp_x", "nonce": "n", "exp": now + 60}).to_string().as_bytes()));
+    assert!(check(&good, Some(forged)).unwrap_err().contains("firma"));
 }

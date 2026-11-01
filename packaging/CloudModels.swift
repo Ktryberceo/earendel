@@ -8,6 +8,31 @@ struct CloudChoice: Equatable {
     let name: String
     let label: String
     let provider: String
+    /// Answered with the person's ChatGPT plan (`cloud/chatgpt/…`), not a key and a dollar budget.
+    var plan: Bool = false
+}
+
+/// «Continua con ChatGPT» as the engine reports it (`GET /earendel/cloud` → `chatgpt`). Never a token.
+struct ChatGPTAccount: Equatable {
+    /// `disconnected`, `connecting`, `connected`, `plan_disabled` or `needs_sign_in`.
+    let state: String
+    let email: String?
+    let planUsage: Bool
+    let error: String?
+    let usageURL: URL
+    let limitReached: Bool
+
+    init?(_ value: Any?) {
+        guard let v = value as? [String: Any], let state = v["state"] as? String else { return nil }
+        self.state = state
+        email = (v["email"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        planUsage = v["plan_usage"] as? Bool ?? false
+        error = v["error"] as? String
+        usageURL = (v["usage_url"] as? String).flatMap(URL.init(string:)) ?? URL(string: "https://chatgpt.com/settings/usage")!
+        limitReached = v["limit_reached_at"] is NSNumber
+    }
+
+    var connected: Bool { state == "connected" || state == "plan_disabled" }
 }
 
 struct CloudPrice: Equatable {
@@ -50,6 +75,7 @@ struct CloudState: Equatable {
     let models: [CloudChoice]
     let chats: [String: String]
     let providers: [CloudProvider]
+    let chatgpt: ChatGPTAccount?
 
     init?(_ value: Any?) {
         guard let v = value as? [String: Any], v["providers"] != nil else { return nil }
@@ -61,8 +87,10 @@ struct CloudState: Equatable {
         active = (v["active"] as? NSNumber)?.intValue ?? 0
         models = (v["models"] as? [[String: Any]] ?? []).compactMap { m in
             guard let name = m["name"] as? String, name.hasPrefix("cloud/") else { return nil }
-            return CloudChoice(name: name, label: m["label"] as? String ?? name, provider: m["provider"] as? String ?? "")
+            return CloudChoice(name: name, label: m["label"] as? String ?? name, provider: m["provider"] as? String ?? "",
+                               plan: m["plan"] as? Bool ?? name.hasPrefix("cloud/chatgpt/"))
         }
+        chatgpt = ChatGPTAccount(v["chatgpt"])
         chats = (v["chats"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
         let raw = v["providers"] as? [String: Any] ?? [:]
         providers = ["anthropic", "openai", "xai"].compactMap { id in
@@ -81,7 +109,7 @@ struct CloudState: Equatable {
     /// The cloud model the chat uses, if the person chose one (`nil` chat: the new chat).
     func choice(for chat: String?) -> CloudChoice? {
         guard let name = chats[chat ?? Self.newChat] else { return nil }
-        return models.first { $0.name == name } ?? CloudChoice(name: name, label: name, provider: "")
+        return models.first { $0.name == name } ?? CloudChoice(name: name, label: name, provider: "", plan: name.hasPrefix("cloud/chatgpt/"))
     }
 
     /// Something can be chosen: the gate is on and at least one model is usable.
@@ -116,7 +144,8 @@ func cloudChipText(_ s: CloudState?, chat: String?) -> String? {
     if s.active > 0 { return "Dati in uscita dal Mac" }
     guard s.choosable else { return nil }
     if let c = s.choice(for: chat) {
-        return "Cloud: \(c.label) · \(cloudBudgetText(s))"
+        // The plan has its own limit, not the dollar budget (OpenAI's guidelines: "Using ChatGPT plan").
+        return c.plan ? "ChatGPT: \(c.label) · Usa il tuo piano" : "Cloud: \(c.label) · \(cloudBudgetText(s))"
     }
     return "Sul Mac"
 }
@@ -125,6 +154,9 @@ func cloudChipText(_ s: CloudState?, chat: String?) -> String? {
 func cloudChipHelp(_ s: CloudState?, chat: String?) -> String {
     guard let s else { return "" }
     if s.active > 0 { return "Una richiesta è in viaggio verso il fornitore cloud scelto." }
+    if let c = s.choice(for: chat), c.plan {
+        return "Questa chat usa \(c.label) con il tuo piano ChatGPT: i messaggi escono dal Mac verso OpenAI. Conta nel limite del piano, che vedi e cambi in ChatGPT › Impostazioni › Utilizzo. I progetti restano sempre sul Mac."
+    }
     if let c = s.choice(for: chat) {
         let who = c.provider.isEmpty ? "il fornitore" : c.provider
         return "Questa chat usa \(c.label): i messaggi escono dal Mac verso \(who). I progetti restano sempre sul Mac."
@@ -132,13 +164,59 @@ func cloudChipHelp(_ s: CloudState?, chat: String?) -> String {
     return "Questa chat resta sul Mac. Scegli un modello cloud solo se vuoi che i messaggi escano dal Mac."
 }
 
-/// The chip's menu: the local choice first, then each usable cloud model.
-func cloudMenuItems(_ s: CloudState) -> [(title: String, name: String?)] {
-    var items: [(title: String, name: String?)] = [("Sul Mac (Arc, niente esce dal Mac)", nil)]
-    for m in s.models {
-        items.append(("\(m.label) · \(m.provider) (cloud, esce dal Mac)", m.name))
+/// One line of the chip's menu: a model to choose (`name` nil: the Mac), or a section's title.
+typealias CloudMenuItem = (title: String, name: String?, header: Bool)
+
+/// The chip's menu: the local choice first, then the models with an API key, then the ChatGPT
+/// plan's models under «Nel cloud · ChatGPT».
+func cloudMenuItems(_ s: CloudState) -> [CloudMenuItem] {
+    var items: [CloudMenuItem] = [("Sul Mac (Arc, niente esce dal Mac)", nil, false)]
+    for m in s.models where !m.plan {
+        items.append(("\(m.label) · \(m.provider) (cloud, esce dal Mac)", m.name, false))
+    }
+    let plan = s.models.filter(\.plan)
+    if !plan.isEmpty {
+        items.append(("Nel cloud · ChatGPT", nil, true))
+        for m in plan {
+            items.append(("\(m.label) (con il tuo piano, esce dal Mac)", m.name, false))
+        }
     }
     return items
+}
+
+// MARK: - Impostazioni › Fornitori › Account
+
+/// The ChatGPT row's description.
+func chatgptRowText(_ a: ChatGPTAccount?, cloudOn: Bool) -> String {
+    guard let a else { return "Non disponibile con questo motore dei modelli." }
+    let who = a.email.map { " come \($0)" } ?? ""
+    switch a.state {
+    case "connecting":
+        return "Accedi a ChatGPT nel browser che si è aperto, poi torna qui."
+    case "connected":
+        var text = "Collegato\(who). Le chat possono usare il tuo piano: conta nel limite del piano, non nel budget in dollari."
+        if !cloudOn { text += " Accendi «Usa i modelli cloud» per sceglierli nella chat." }
+        if a.limitReached { text = "Limite di utilizzo raggiunto\(who): controllalo in ChatGPT › Impostazioni › Utilizzo." }
+        return text
+    case "plan_disabled":
+        return "Collegato\(who), ma senza il permesso di usare il piano: le chat non possono usarlo. Ricollega e consenti «Usa il tuo piano ChatGPT»."
+    case "needs_sign_in":
+        return "L’accesso\(who) è scaduto o è stato revocato: ricollega l’account."
+    default:
+        let base = "Usa il tuo abbonamento ChatGPT Plus o Pro nelle chat, senza chiave API."
+        return a.error.map { "\(base) Ultimo tentativo: \($0)." } ?? base
+    }
+}
+
+/// The ChatGPT row's main button: start the sign-in, or disconnect.
+func chatgptButtonTitle(_ a: ChatGPTAccount?) -> String {
+    guard let a else { return "Continua con ChatGPT" }
+    switch a.state {
+    case "connected": return "Scollega"
+    case "connecting": return "Riprova"
+    case "plan_disabled", "needs_sign_in": return "Ricollega"
+    default: return "Continua con ChatGPT"
+    }
 }
 
 /// "2,00 $ / 10,00 $ per milione di token", or why the model cannot be used.

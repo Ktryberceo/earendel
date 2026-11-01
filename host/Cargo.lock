@@ -401,6 +401,7 @@ dependencies = [
  "earendel-setup",
  "fancy-regex",
  "libc",
+ "ring",
  "security-framework",
  "serde_json",
  "sha2",

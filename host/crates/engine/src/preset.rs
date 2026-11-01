@@ -34,6 +34,9 @@ fn value_path(p: &std::path::Path) -> String {
 /// (tools/mtmd/clip.cpp); with the lower one small printed text in a picture came out invented.
 pub const IMAGE_MIN_TOKENS: u32 = 1024;
 
+/// Threads a model on the CPU may use (the documents model), so a chat beside it keeps its share.
+pub const CPU_MODEL_THREADS: u32 = 4;
+
 pub fn preset_ini(models: &[Resolved]) -> String {
     let mut out = String::from("version = 1\n\n[*]\n");
     for line in [
@@ -67,7 +70,10 @@ pub fn preset_ini(models: &[Resolved]) -> String {
             let _ = writeln!(out, "cache-type-k = {t}\ncache-type-v = {t}");
         }
         if e.on_cpu {
-            let _ = writeln!(out, "n-gpu-layers = 0");
+            // Half the threads llama.cpp would take: on all the performance cores the documents model
+            // starved Heavy's own CPU work while it embedded a document (final25: first word at
+            // 255 s, 3 minutes of embedding beside the answer).
+            let _ = writeln!(out, "n-gpu-layers = 0\nthreads = {0}\nthreads-batch = {0}", CPU_MODEL_THREADS);
         }
         if e.embedding {
             // Embeddings take a whole input in one batch.

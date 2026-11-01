@@ -483,6 +483,11 @@ pub fn sanity(contract: &Value, observations: &[Value]) -> Vec<(String, String)>
                         format!("{what}: il programma non ha finito entro {RUN_LIMIT_S} secondi")));
         } else if text::strip(&observed_of(row)).is_empty() {
             found.push(((if check { "no_output" } else { "not_coherent" }).into(), format!("{what}: nessun risultato")));
+        } else if check && shows_traceback(&observed_of(row)) {
+            // A crash, not a program that ignores its data (final25 B&B: both checks stopped on the same
+            // ModuleNotFoundError and the delivery was refused as input_ignored).
+            let last = observed_of(row).lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string();
+            found.push(("program_failed".into(), format!("prova {}: il programma si è fermato con un errore: {}", index_of(row) + 1, text::head(&last, 200))));
         }
     }
     let usable: Vec<&Value> = observations
@@ -722,8 +727,9 @@ pub fn scripts_per_check(contract: &Value, sources: &[String], read: &dyn Fn(&st
     fixed
 }
 
-/// `x.py ARGS` as `main.py x ARGS` when x.py has no `__main__` and the project's main.py has one and
-/// names x as a word (an argparse subcommand, a dispatch table key).
+/// `x.py ARGS` through the project's main.py when x.py has no `__main__` and main.py has one: as
+/// `main.py x ARGS` when main.py names x as a word (an argparse subcommand, a dispatch table key), as
+/// `main.py ARGS --x` when it has an option `--x` (final25 B&B: `--prenotazioni`), else as `main.py ARGS`.
 fn through_main(args: Vec<String>, sources: &[String], read: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
     const MAIN: &str = "main.py";
     let entry = |code: &str| code.contains("__name__") && code.contains("__main__");
@@ -733,11 +739,20 @@ fn through_main(args: Vec<String>, sources: &[String], read: &dyn Fn(&str) -> Op
         return args;
     }
     let (Some(code), Some(main)) = (read(first), read(MAIN)) else { return args };
-    if entry(&code) || !entry(&main) || !(main.contains(&format!("\"{stem}\"")) || main.contains(&format!("'{stem}'"))) {
+    if entry(&code) || !entry(&main) {
         return args;
     }
-    let mut out = vec![MAIN.to_string(), stem.to_string()];
-    out.extend(args.into_iter().skip(1));
+    let stem = stem.to_string();
+    let quoted = |word: &str| main.contains(&format!("\"{word}\"")) || main.contains(&format!("'{word}'"));
+    let rest = args.into_iter().skip(1);
+    if quoted(&stem) {
+        return [MAIN.to_string(), stem].into_iter().chain(rest).collect();
+    }
+    let flag = format!("--{stem}");
+    let mut out: Vec<String> = std::iter::once(MAIN.to_string()).chain(rest).collect();
+    if quoted(&flag) {
+        out.push(flag);
+    }
     out
 }
 
@@ -1667,6 +1682,41 @@ mod tests {
             {"given": {"args": ["books.json"], "stdin": "", "keys": "", "files": []}, "sees": "x", "shows": ["x"]}]}));
         assert_eq!(args(&scripts_per_check(&plain, &["report.py".into()], &scripts))[0], vec!["report.py".to_string(), "books.json".into()]);
         assert_eq!(scripts_per_check(&plain, &[], &scripts), plain);
+    }
+
+    /// final25 B&B (progetto-1191e32f6a51): the contract ran `python3 prenotazioni.py FILE`; the
+    /// delivered main.py takes the file and an option per module (`--prenotazioni`), the modules have no
+    /// entry point, and two deliveries were refused as no_output.
+    #[test]
+    fn a_module_runs_through_main_with_its_option_or_with_main_alone() {
+        let sources: Vec<String> = ["main.py", "prenotazioni.py", "colazioni.py"].iter().map(|f| f.to_string()).collect();
+        let contract = validate_contract(&json!({"kind": "cli", "command": ["python3", "prenotazioni.py"], "checks": [
+            {"given": {"args": ["prenotazioni.py", "in.csv"], "stdin": "", "keys": "", "files": []}, "sees": "x", "shows": []}]}));
+        let args = |main: &'static str| -> Vec<String> {
+            let read = move |p: &str| -> Option<String> { Some(if p == "main.py" { main.to_string() } else { "def load():\n    pass\n".to_string() }) };
+            strs(get(get(&py::list(get(&scripts_per_check(&contract, &sources, &read), "checks"))[0], "given"), "args"))
+        };
+        let flags = "p.add_argument(\"--prenotazioni\", action=\"store_true\")\nif __name__ == \"__main__\":\n    main()\n";
+        assert_eq!(args(flags), vec!["main.py", "in.csv", "--prenotazioni"]);
+        let plain = "import sys\nif __name__ == \"__main__\":\n    main(sys.argv[1])\n";
+        assert_eq!(args(plain), vec!["main.py", "in.csv"], "main.py alone runs every module");
+    }
+
+    /// final25 B&B: both checks stopped on the same ModuleNotFoundError and the delivery was refused
+    /// as input_ignored, so Arc changed its logic instead of its import. A crash is program_failed,
+    /// with the error line.
+    #[test]
+    fn a_check_that_crashes_is_a_failed_program_not_ignored_input() {
+        let contract = validate_contract(&json!({"kind": "cli", "command": ["python3", "main.py"], "checks": [
+            {"given": {"args": ["a.csv"], "stdin": "", "keys": "", "files": []}, "sees": "sovrapposizione", "shows": []},
+            {"given": {"args": ["b.csv"], "stdin": "", "keys": "", "files": []}, "sees": "nessuna", "shows": []}]}));
+        let crash = "Traceback (most recent call last):\n  File \"prenotazioni.py\", line 16, in <module>\n    from leggi_dati import load_table\nModuleNotFoundError: No module named 'leggi_dati'";
+        let row = |i: usize, file: &str| json!({"origin": "check", "index": i, "ran": true, "timed_out": false, "exit_code": 1,
+                                                "given": {"args": [file]}, "observed": crash, "text": crash});
+        let found = sanity(&contract, &[row(0, "a.csv"), row(1, "b.csv")]);
+        let first = found.iter().min_by_key(|(r, _)| reason_order(r)).unwrap();
+        assert_eq!(first.0, "program_failed", "{found:?}");
+        assert!(first.1.contains("ModuleNotFoundError: No module named 'leggi_dati'"), "{found:?}");
     }
 
     #[test]

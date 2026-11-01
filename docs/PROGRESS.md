@@ -18,6 +18,13 @@ cambiato, risultato misurato, prossimo passo.
 - Prodotto con nomi umani degli strumenti; menu Ragionamento opaco, sopra tutto, sopra il composer, nomi in parole; menu «+» ripulito.
 - 15 verificato nel codice (le Impostazioni applicano subito; la presentazione solo a Salva: punto 3, altra sessione).
 - Check: WindowLimitsCheck (terminale in basso, layout), ProjectPanelCheck (schede, font), WorkspaceCheck, 3 test Node nuovi o estesi.
+## 2026-11-01 — «Continua con ChatGPT» (Claude, sessione laterale, ai/chatgpt-signin)
+
+- Letti termini SIWC (29/09/2026), documentazione per sviluppatori, cookbook, guida e licenza del DevKit: Earendel rientra (open source, locale, gratuito); niente client secret né registrazione da parte di Formray. Il codice del DevKit non è usato (licenza non commerciale).
+- Motore: `cloud/chatgpt.rs` con PKCE su 127.0.0.1, registrazione dinamica, ID token verificato (RS256), token nel Portachiavi, rinnovo, revoca, `/v1/models`, Responses API; stesso gate, registro di uscita e ripiego locale, senza budget in $.
+- App: riga «ChatGPT (Plus/Pro)» con Continua/Scollega, righe Anthropic e xAI, modelli sotto «Nel cloud · ChatGPT», chip «Usa il tuo piano» e «Gestisci l’utilizzo».
+- Test: 8 test end-to-end con OpenAI finto, 5 dell'host, CloudCheck e compilazione dell'app verdi. Fallisce `runaway::a_model_whose_server_died…`, già rotto su ai/031-integration 9a6dce0f.
+- Prossimo: prova dal vivo di Giuseppe con il suo account; strumenti (namespace) e marca delle richieste dell'host sono aperti (docs/chatgpt-sign-in.md).
 
 ## 2026-11-01 — La presentazione: il primo incontro con Arc (Claude, sessione laterale, ai/onboarding)
 - Vista nativa sopra la chat, in forma di conversazione: nome e come ti chiama Arc, colore (i pallini di Aspetto, applicati subito), tema, lingua, di cosa ti occupi, cartella dei progetti, voce (solo con il pacchetto voce). Continua a ogni passo, Salta sempre visibile, riepilogo modificabile.

@@ -33,3 +33,6 @@ libc.workspace = true
 # The cloud gate's keys: the login Keychain through SecItem (MIT OR Apache-2.0; the same 3.7.0
 # the workspace already locks through rustls-platform-verifier).
 security-framework = "=3.7.0"
+# «Continua con ChatGPT» (cloud/chatgpt.rs): PKCE's SHA-256, random state and the ID token's RS256
+# check (Apache-2.0 AND ISC; the same 0.17.14 the workspace already locks through rustls).
+ring = "=0.17.14"

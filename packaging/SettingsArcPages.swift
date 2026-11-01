@@ -283,25 +283,6 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
 
     let helperEffort = SettingsControl.popup(ArcHostSettings.helperEfforts.map(\.title), nil, nil)
 
-    /// The slot of Fornitori › Account where the sign-in with a subscription goes (ai/chatgpt-signin
-    /// mounts its view here); until then the rows say what each provider allows.
-    let accountsSlot = NSStackView()
-
-    /// Fornitori › Account: sign-in with a subscription where a provider allows it, else why not.
-    func accountsPage() -> NSView {
-        accountsSlot.orientation = .vertical
-        accountsSlot.alignment = .leading
-        accountsSlot.identifier = NSUserInterfaceItemIdentifier("Account")
-        let page = SettingsPageView(title: "Account", summary: "Accedi con l’abbonamento dove il fornitore lo permette; altrove serve la chiave API.", groups: [
-            SettingsGroup("Account", footnote: "Le chiavi API si mettono in Fornitori › Chiavi API. I messaggi di una chat con un modello cloud escono dal Mac.", [
-                SettingsRow("accountChatGPT", control: nil), SettingsRow("accountAnthropic", control: nil), SettingsRow("accountXAI", control: nil),
-            ]),
-        ])
-        page.stack.addArrangedSubview(accountsSlot)
-        accountsSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
-        return page
-    }
-
     /// Modelli › Aiutanti: how many at once (never more than the memory allows), steps, minutes, thinking.
     func helpersPage() -> NSView {
         wire(helperEffort, #selector(hostChanged(_:)))

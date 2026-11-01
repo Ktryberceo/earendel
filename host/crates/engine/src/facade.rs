@@ -83,6 +83,11 @@ pub struct FacadeConfig {
     pub pressure: Option<Arc<dyn Fn() -> Option<u32> + Send + Sync>>,
     /// Pressure in this long after a model's load is the load's own and does not count.
     pub pressure_settle: Duration,
+    /// Pressure below "warn" this long lifts the one-slot cap held pressure set: Heavy may load with
+    /// its slots again.
+    pub pressure_recover: Duration,
+    /// Before a model whose server refused a connection is reloaded, the request is sent again after this.
+    pub gone_retry: Duration,
     /// How long the engine waits for llama-server to answer a short command (load, unload, slots).
     pub command_timeout: Duration,
     /// How long pressure at "warn" or worse must last before an idle Heavy with more than one slot
@@ -125,6 +130,8 @@ impl FacadeConfig {
             pressure_hold: Duration::from_secs(30),
             command_timeout: Duration::from_secs(30),
             pressure_settle: Duration::from_secs(60),
+            pressure_recover: Duration::from_secs(600),
+            gone_retry: Duration::from_secs(1),
         }
     }
 }
@@ -143,6 +150,10 @@ struct Inner {
     cfg: FacadeConfig,
     /// When each model was last reloaded because its server had died (see [`revive`]).
     reloads: Mutex<HashMap<String, Vec<Instant>>>,
+    /// One reload at a time; when each model's last reload ended.
+    revived: Mutex<HashMap<String, Instant>>,
+    /// Embedding requests reach llama-server one at a time (see [`embed`]).
+    embedding: Mutex<()>,
     keep: Mutex<HashMap<String, Keep>>,
     /// A kept model whose reload failed is not tried again before this.
     rewarm_after: Mutex<HashMap<String, Instant>>,
@@ -155,8 +166,11 @@ struct Inner {
     unloaded_at: Mutex<HashMap<String, Instant>>,
     /// Since when macOS's memory pressure has been at "warn" or worse.
     pressure_since: Mutex<Option<Instant>>,
-    /// Held pressure brought Heavy down: one slot for the rest of the session.
+    /// Held pressure brought Heavy down to one slot, until the pressure has been normal for
+    /// [`FacadeConfig::pressure_recover`] or Light is kept out for a job.
     pressure_capped: AtomicBool,
+    /// Since when the pressure has been below "warn".
+    calm_since: Mutex<Option<Instant>>,
     /// When a model last started or finished loading.
     last_load: Mutex<Option<Instant>>,
     /// Developer jobs open now (`POST /earendel/job/open`), when each opened.
@@ -187,6 +201,8 @@ impl Facade {
         let inner = Arc::new(Inner {
             cfg,
             reloads: Mutex::new(HashMap::new()),
+            revived: Mutex::new(HashMap::new()),
+            embedding: Mutex::new(()),
             keep: Mutex::new(HashMap::new()),
             rewarm_after: Mutex::new(HashMap::new()),
             slots_now: Mutex::new(HashMap::new()),
@@ -194,6 +210,7 @@ impl Facade {
             unloaded_at: Mutex::new(HashMap::new()),
             pressure_since: Mutex::new(None),
             pressure_capped: AtomicBool::new(false),
+            calm_since: Mutex::new(None),
             last_load: Mutex::new(None),
             jobs: Mutex::new(Vec::new()),
             light_held: AtomicBool::new(false),
@@ -564,6 +581,19 @@ fn relieve_pressure(inner: &Inner) {
     // A load raises the pressure while it maps the model (final22, twice at start: Heavy loaded with
     // two slots, "memory pressure held 30 s", unloaded and loaded again with one).
     let settling = inner.last_load.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < inner.cfg.pressure_settle);
+    {
+        let mut calm = inner.calm_since.lock().unwrap_or_else(|e| e.into_inner());
+        if high {
+            *calm = None;
+        } else if calm.get_or_insert_with(Instant::now).elapsed() >= inner.cfg.pressure_recover && inner.pressure_capped.load(Ordering::SeqCst) {
+            // final25: the cap held for the whole session, and Heavy never had two slots again.
+            eprintln!("[earendel-engine] memory pressure normal for {:.0} s: Heavy may take its slots again", inner.cfg.pressure_recover.as_secs_f64());
+            inner.pressure_capped.store(false, Ordering::SeqCst);
+            *calm = None;
+            drop(calm);
+            reload_with_room(inner, "the pressure is normal");
+        }
+    }
     if !high || settling {
         *since = None;
         return;
@@ -607,6 +637,28 @@ fn light_still_held(inner: &Inner) -> bool {
     true
 }
 
+/// An idle Heavy loaded with fewer slots than the memory now allows is unloaded; [`rewarm`] loads it
+/// again with them.
+fn reload_with_room(inner: &Inner, why: &str) {
+    let Some(heavy) = inner.cfg.catalog.entries.iter().find(|e| e.role == Role::Heavy) else { return };
+    let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(models) = router_models(inner) else { return };
+    let id = heavy.router_id();
+    let idle = inner.keep.lock().unwrap_or_else(|e| e.into_inner()).get(&id).is_none_or(|k| k.inflight == 0);
+    let now = slots_of(inner, heavy);
+    if !idle || !models.iter().any(|(m, s)| *m == id && in_memory(s)) || now >= heavy.slots.max(1) {
+        return;
+    }
+    let others: Vec<(String, String)> = models.iter().filter(|(m, _)| *m != id).cloned().collect();
+    let Some((planned, ..)) = planned_slots(inner, heavy, &others) else { return };
+    if planned <= now {
+        return;
+    }
+    eprintln!("[earendel-engine] {id} unloaded to load again with {planned} slots ({why}; {now} now)");
+    unload(inner, &id);
+    inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Instant::now());
+}
+
 /// A developer job opens (the host, before its first model call). Light only serves the chat, so
 /// when macOS's memory pressure is at "warn" or worse, or Heavy has fewer slots than the Mac's size
 /// allows (one, on final22), Light is unloaded and kept out until the last job closes, and an idle
@@ -634,6 +686,9 @@ fn job_open(inner: &Inner) {
         return;
     }
     inner.light_held.store(true, Ordering::SeqCst);
+    // Light's room is Heavy's now: the cap of held pressure no longer stands (final25: Light was
+    // unloaded for the job and Heavy stayed at one slot).
+    inner.pressure_capped.store(false, Ordering::SeqCst);
     let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
     let Ok(models) = router_models(inner) else { return };
     let loaded = |id: &str| models.iter().any(|(m, s)| m == id && in_memory(s));
@@ -648,7 +703,7 @@ fn job_open(inner: &Inner) {
             if loaded(&light_id) { "unloaded once idle" } else { "not loaded" }, heavy.router_id());
     }
     let heavy_id = heavy.router_id();
-    if loaded(&heavy_id) && idle(&heavy_id) && slots < heavy.slots.max(1) && !inner.pressure_capped.load(Ordering::SeqCst) {
+    if loaded(&heavy_id) && idle(&heavy_id) && slots < heavy.slots.max(1) {
         eprintln!("[earendel-engine] {heavy_id} unloaded to load again with the room Light left ({slots} slots now)");
         unload(inner, &heavy_id);
         inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(heavy_id, Instant::now());
@@ -932,11 +987,12 @@ fn tags(inner: &Inner) -> Response {
             models.push(tag_of(inner, &alias, &r));
         }
     }
-    // Cloud models only when they are on, their provider has a key and they have prices.
+    // Cloud models only when they are on, their provider has a key and they have prices, or the
+    // ChatGPT plan is signed in.
     if let Some(cloud) = &inner.cfg.cloud {
-        for (name, label, provider) in cloud.usable_models() {
+        for (name, label, family) in cloud.listed() {
             models.push(json!({"name": name, "model": name, "modified_at": translate::now_rfc3339(), "size": 0, "digest": "",
-                "details": {"parent_model": "", "format": "cloud", "family": provider.id(), "families": [provider.id()],
+                "details": {"parent_model": "", "format": "cloud", "family": family, "families": [family],
                             "parameter_size": "", "quantization_level": "", "label": label}}));
         }
     }
@@ -980,12 +1036,10 @@ fn ps(inner: &Inner) -> Response {
 
 fn show(inner: &Inner, body: &Value) -> Response {
     let name = body["model"].as_str().or_else(|| body["name"].as_str()).unwrap_or("");
-    if let (Some(cloud), Some((provider, _))) = (&inner.cfg.cloud, crate::cloud::parse_name(name)) {
-        if cloud.usable_models().iter().any(|(n, _, _)| n == name) {
-            return Response::json(200, &json!({"modelfile": "", "parameters": "", "template": "", "license": "",
-                "details": {"parent_model": "", "format": "cloud", "family": provider.id(), "families": [provider.id()], "parameter_size": "", "quantization_level": ""},
-                "model_info": {}, "capabilities": ["completion", "tools", "vision"], "modified_at": translate::now_rfc3339()}));
-        }
+    if let Some((_, _, family)) = inner.cfg.cloud.as_ref().filter(|_| name.starts_with(crate::cloud::PREFIX)).and_then(|c| c.listed().into_iter().find(|(n, _, _)| n == name)) {
+        return Response::json(200, &json!({"modelfile": "", "parameters": "", "template": "", "license": "",
+            "details": {"parent_model": "", "format": "cloud", "family": family, "families": [family], "parameter_size": "", "quantization_level": ""},
+            "model_info": {}, "capabilities": ["completion", "tools", "vision"], "modified_at": translate::now_rfc3339()}));
     }
     let r = match model(inner, name) {
         Ok(r) => r,
@@ -1047,6 +1101,21 @@ fn child_gone(status: u16, body: &[u8]) -> bool {
 /// Unloads and loads `id` again, at most [`MAX_RELOADS`] times per [`RELOAD_WINDOW`]. True when
 /// the model is loaded again.
 fn revive(inner: &Inner, id: &str) -> bool {
+    // Requests that saw the same failure together reload it once: the others wait here and find it
+    // reloaded a moment ago (final25: three requests at once, three reloads, the last one killed).
+    let mut revived = inner.revived.lock().unwrap_or_else(|e| e.into_inner());
+    if revived.get(id).is_some_and(|t| t.elapsed() < REVIVED_RECENTLY) {
+        return true;
+    }
+    let again = revive_once(inner, id);
+    revived.insert(id.to_string(), Instant::now());
+    again
+}
+
+/// A model reloaded this recently is not reloaded again for a request that saw it fail.
+const REVIVED_RECENTLY: Duration = Duration::from_secs(30);
+
+fn revive_once(inner: &Inner, id: &str) -> bool {
     {
         let mut reloads = inner.reloads.lock().unwrap_or_else(|e| e.into_inner());
         let recent = reloads.entry(id.to_string()).or_default();
@@ -1451,7 +1520,15 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
     // A whole document's pieces on the CPU take longer than a command (final22: the 30 s of a
     // command cut the embedding twice, "os error 35", and the attached file was never indexed).
     let within = inner.cfg.answer_time_limit;
+    // One at a time: on the CPU nothing is gained by more, and Open WebUI's dozens of requests at once
+    // were refused by the model's server, which the engine then took for dead (final25, 59:25).
+    let _one = inner.embedding.lock().unwrap_or_else(|e| e.into_inner());
     let mut answer = router_post_within(inner, "/v1/embeddings", &request, within);
+    if matches!(&answer, Ok((status, b)) if child_gone(*status, b)) {
+        // A refused connection may be a busy server: ask once more before reloading it.
+        std::thread::sleep(inner.cfg.gone_retry);
+        answer = router_post_within(inner, "/v1/embeddings", &request, within);
+    }
     if matches!(&answer, Ok((status, b)) if child_gone(*status, b)) {
         if !revive(inner, &id) {
             return dead_model_error(name);
@@ -1881,17 +1958,17 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             Some(c) => Response::json(200, &c.status()),
             None => Response::json(200, &json!({"enabled": false, "available": false})),
         },
-        ("POST", "/earendel/cloud/config") | ("POST", "/earendel/cloud/key") | ("POST", "/earendel/cloud/connect") => {
+        ("POST", "/earendel/cloud/config") | ("POST", "/earendel/cloud/key") | ("POST", "/earendel/cloud/connect") | ("POST", "/earendel/cloud/chatgpt/connect") | ("POST", "/earendel/cloud/chatgpt/disconnect") => {
             let Some(cloud) = &inner.cfg.cloud else { return Response::error(404, "cloud gate not available") };
             if !cloud.admin(req.header(crate::cloud::ADMIN_HEADER)) {
                 return Response::error(403, "forbidden: Earendel's settings only");
             }
-            let changed = if req.path().ends_with("/key") {
-                cloud.set_key(&body)
-            } else if req.path().ends_with("/connect") {
-                cloud.connect(&body)
-            } else {
-                cloud.set_config(&body)
+            let changed = match req.path() {
+                "/earendel/cloud/key" => cloud.set_key(&body),
+                "/earendel/cloud/connect" => cloud.connect(&body),
+                "/earendel/cloud/chatgpt/connect" => cloud.chatgpt_connect(),
+                "/earendel/cloud/chatgpt/disconnect" => cloud.chatgpt_disconnect(),
+                _ => cloud.set_config(&body),
             };
             match changed {
                 Ok(status) => Response::json(200, &status),

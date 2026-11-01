@@ -60,6 +60,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     // Modelli
     let cloud: CloudSettingsView
+    /// Fornitori › Account (ProviderAccounts.swift, ai/chatgpt-signin).
+    let accounts: ProviderAccountsView
     private let localGroupSlot = NSStackView()
     /// Fornitori › Arc's «Questo Mac» (the engine's /earendel/machine).
     private let machineSlot = NSStackView()
@@ -154,6 +156,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         self.prefs = prefs
         self.defaults = defaults
         cloud = CloudSettingsView(client: client)
+        accounts = ProviderAccountsView(client: client)
         arc = ArcSettingsPages(defaults: defaults)
         let window = WindowChrome.window(NSRect(x: 0, y: 0, width: 900, height: 640),
                                          style: [.titled, .closable, .miniaturizable, .fullSizeContentView])
@@ -211,6 +214,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         if !(section == .connections && sub == 0) { connectors.hide() }
         if !(section == .memory && sub == 0) { memory.hide() }
         switch (section, sub) {
+        case (.providers, 0): accounts.reload()
         case (.providers, 2): refreshModels()
         case (.providers, 1): cloud.reload()
         case (.connections, 0): connectors.show(over: connectorsSlot)
@@ -338,7 +342,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         add(.workspace, [arc.workspacePage()])
         add(.security, [arc.securityPage()])
         add(.voice, [arc.voicePage()])
-        add(.providers, [arc.accountsPage(), embedded(cloud), modelsPage()])
+        add(.providers, [embedded(accounts), embedded(cloud), modelsPage()])
         add(.models, [arc.helpersPage(), arc.reservePage()])
         add(.projects, [projectsPage()])
         add(.connections, [embedded(connectorsSlot), embedded(connectedApps, inset: true)])

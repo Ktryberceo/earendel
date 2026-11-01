@@ -16,6 +16,11 @@ pub trait KeyStore: Send + Sync {
     fn get(&self, p: Provider) -> Option<String>;
     fn set(&self, p: Provider, key: &str) -> Result<(), String>;
     fn delete(&self, p: Provider) -> Result<(), String>;
+    /// Another item of the same service, named `account` (the ChatGPT sign-in's tokens, chatgpt.rs):
+    /// any length, never checked as an API key.
+    fn get_secret(&self, account: &str) -> Option<String>;
+    fn set_secret(&self, account: &str, value: &str) -> Result<(), String>;
+    fn delete_secret(&self, account: &str) -> Result<(), String>;
 }
 
 /// A key as providers issue them: printable ASCII, no spaces, 20 to 300 characters.
@@ -25,23 +30,35 @@ pub fn key_ok(key: &str) -> bool {
 
 /// Tests only: keys in memory.
 #[derive(Default)]
-pub struct MemoryKeys(Mutex<HashMap<&'static str, String>>);
+pub struct MemoryKeys(Mutex<HashMap<String, String>>);
 
 impl KeyStore for MemoryKeys {
     fn get(&self, p: Provider) -> Option<String> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).get(p.id()).cloned()
+        self.get_secret(p.id())
     }
 
     fn set(&self, p: Provider, key: &str) -> Result<(), String> {
         if !key_ok(key) {
             return Err("chiave non valida".into());
         }
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(p.id(), key.to_string());
-        Ok(())
+        self.set_secret(p.id(), key)
     }
 
     fn delete(&self, p: Provider) -> Result<(), String> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(p.id());
+        self.delete_secret(p.id())
+    }
+
+    fn get_secret(&self, account: &str) -> Option<String> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).get(account).cloned()
+    }
+
+    fn set_secret(&self, account: &str, value: &str) -> Result<(), String> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(account.to_string(), value.to_string());
+        Ok(())
+    }
+
+    fn delete_secret(&self, account: &str) -> Result<(), String> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(account);
         Ok(())
     }
 }
@@ -84,7 +101,21 @@ impl KeyStore for Keychain {
     }
 
     fn delete(&self, p: Provider) -> Result<(), String> {
-        match security_framework::passwords::delete_generic_password(&self.service, p.id()) {
+        self.delete_secret(p.id())
+    }
+
+    fn get_secret(&self, account: &str) -> Option<String> {
+        let bytes = security_framework::passwords::get_generic_password(&self.service, account).ok()?;
+        String::from_utf8(bytes).ok()
+    }
+
+    fn set_secret(&self, account: &str, value: &str) -> Result<(), String> {
+        security_framework::passwords::set_generic_password(&self.service, account, value.as_bytes())
+            .map_err(|e| format!("Portachiavi: salvataggio non riuscito ({})", e.code()))
+    }
+
+    fn delete_secret(&self, account: &str) -> Result<(), String> {
+        match security_framework::passwords::delete_generic_password(&self.service, account) {
             Ok(()) => Ok(()),
             // errSecItemNotFound: there was nothing to remove.
             Err(e) if e.code() == -25300 => Ok(()),

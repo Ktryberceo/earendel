@@ -450,6 +450,11 @@ def developer_request(body, use_routes=True):
     if re.match(r'(?:crea un prototipo frontend|create a frontend prototype)\b', intent, re.I):
         return None
     route = route_of(body, current) if use_routes else None
+    if route is not None and route is body.get('earendel_route') and route.get('route') != 'develop':
+        # The host routed this very message (task_loop puts its decision in the body, for this text)
+        # and it is not a project: no continuation of an earlier project makes it one here (final25,
+        # register 183: "Esegui tu nel terminale del progetto…" refused with DEVELOPER_HOST_REQUIRED).
+        return None
     if route is not None:
         return _routed_request(body, current, route) if intent else None
     if not intent or _excluded(intent) or _source_only(intent):

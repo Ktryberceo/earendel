@@ -491,7 +491,7 @@ enum SettingsCheck {
     static func design(_ settings: SettingsWindowController, defaults: UserDefaults, temp: URL) {
         let window = settings.window!
         // Every row the index names is on its page (the embedded pages and the footer are elsewhere).
-        let elsewhere: Set<String> = ["cloud", "connectors", "apps", "memory", "settingsExport", "settingsImport", "settingsReset", "localModels", "archived"]
+        let elsewhere: Set<String> = ["cloud", "connectors", "apps", "memory", "settingsExport", "settingsImport", "settingsReset", "localModels", "archived", "accounts"]
         for item in settingsIndex where !elsewhere.contains(item.id) {
             settings.select(item.section, pane: item.sub)
             expect(settings.row(item.id) != nil, "row \(item.id) on its page")
