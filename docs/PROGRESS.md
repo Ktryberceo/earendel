@@ -562,3 +562,12 @@ cambiato, risultato misurato, prossimo passo.
 - La condivisione community è spenta.
 - Whisper: c'è il modello fissato, ma il PyAV 19 del pacchetto rompe faster-whisper. Microfono nascosto finché non si fissa `av==18.1.0`.
 - Prossimo: verificare `av==18.1.0` (eseguire la wheel richiede l'ok), poi la prova nell'app costruita.
+
+## 2026-11-01 — Voce: dettatura e conversazione (Claude, sessione laterale)
+
+- Rami `ai/voice` e `ai/voice-quick-entry` (da `ai/quick-entry`). Decisione di Giuseppe: whisper.cpp per trascrivere, Kokoro per parlare, su Mac e poi Windows.
+- Il motore serve `/v1/audio/transcriptions` e `/v1/audio/speech`: avvia i server vocali alla prima richiesta, li spegne dopo 5 minuti, non li avvia senza memoria. Open WebUI li usa; l'interruzione parlando è accesa di default.
+- L'app concede il microfono solo alla chat; la Quick Entry ha la dettatura (primo clic registra, secondo trascrive, niente invio).
+- Misurato: whisper q5_0 con encoder Core ML 0,62 s a frase, WER italiano 1,9 % (solo CPU: 6,1 s); Kokoro fp32 0,9 s alla prima frase, riletto WER 2,1 %. Cartella vocale firmata 2,1 GB, verificata end-to-end.
+- Prossimo: prova dal vivo (dettatura, conversazione con interruzione, permesso microfono, pronuncia di "Arc").
+
