@@ -29,6 +29,19 @@ Without Docker (default when Docker's chat container is not running, docs/chat-w
 - `scripts/build-mac-app.sh` assembles and signs `Earendel.app` with bundled Python and the
   scripts; `scripts/notarize-mac-app.sh` notarizes, staples and zips it.
 
+**Session search** (Rust host, `host/crates/host/src/session_search.rs`, 2026-11-01): an FTS5 index
+(BM25, `unicode61 remove_diacritics 2`) of the person's chats and job journals in
+`~/Library/Application Support/Earendel/session-index.sqlite3` (0600, rebuilt from the sources when
+missing or of another schema). Sources, only read: `webui.db` (read-only connection; a chat is read
+again when its `updated_at` changes) and `Projects/<account>/progetto-*/.earendel/journal/*.jsonl` (when
+size or mtime changes), with the receipts naming each project's chat and the routines' runs marking
+routine chats. Every search first brings the asker's rows up to date; nothing unchanged is reread.
+
+| Endpoint | For | Contract |
+|---|---|---|
+| `POST /earendel/mcp/sessions` | Open WebUI's chat (`TOOL_SERVER_CONNECTIONS` entry `earendel-sessioni`; every Arc model lists `server:mcp:earendel-sessioni` in its `toolIds`) | MCP, JSON answers; `Authorization: Bearer <session-search-key>` (0600 file in the support folder, else 401); `X-Earendel-User: {{USER_ID}}` and `X-Earendel-Chat: {{CHAT_ID}}`. One tool, `cerca_sessioni {query?, sessione?, limite?}`: up to 3 (max 5) sessions with two snippets of 300 characters, routines last, the asking chat left out; with `sessione` one session whole, messages cut at 2000 characters, 12000 in all. |
+| `GET /earendel/sessions/search?q=…` | the native sidebar | the app's Bearer login, no browser origin (else 403); `{"results": [{"chat_id", "kind", "title", "snippet", "routine"}]}`, up to 50 chats, every word in one message; a job counts for its project's chat. |
+
 **Web search** (Rust host, `host/crates/web`, 2026-10-29): `earendel-web` asks DuckDuckGo (html,
 then lite) without a key, SearXNG when configured, Brave/Tavily only with the person's key, falling
 back on any failure; reads pages as bounded text with their source; caches both in

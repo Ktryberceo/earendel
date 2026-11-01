@@ -1,0 +1,917 @@
+//! Search in the person's past chats and jobs, without a model (Hermes study §3, point 5).
+//!
+//! An SQLite FTS5 index (BM25 ranking) in its own file, `session-index.sqlite3` (0600). It holds
+//! a copy of the text it searches and nothing else; deleting it loses nothing, the next search
+//! rebuilds it. Its sources are only read:
+//! - Open WebUI's `webui.db`, opened read-only: the chats stay the person's data, written only
+//!   by Open WebUI;
+//! - the job journals, `Projects/<account>/progetto-*/.earendel/journal/<job_id>.jsonl`, with
+//!   the job receipts (`.earendel-jobs`) naming the chat of each project.
+//!
+//! The index follows its sources incrementally: a chat is reread only when its `updated_at`
+//! changed, a journal only when its size or modification time changed, and what disappeared
+//! from a source leaves the index. A search never rereads what did not change.
+//!
+//! Who reads it:
+//! - Arc, through the `cerca_sessioni` tool of the host's MCP endpoint for the chat
+//!   ([`MCP_PATH`], [`mcp`]): short results, a session in full only when asked for by id;
+//! - the app's sidebar, through `GET /earendel/sessions/search?q=` (task_loop/workspace.rs).
+//!
+//! Routine sessions (chats a routine ran in, and their jobs) come after the person's own: their
+//! repeated words would otherwise cover them.
+
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, UNIX_EPOCH};
+
+/// The host's MCP endpoint for the chat's session search.
+pub const MCP_PATH: &str = "/earendel/mcp/sessions";
+/// Open WebUI's id for it: the models' tool ids read `server:mcp:earendel-sessioni`.
+pub const OPEN_WEBUI_ID: &str = "earendel-sessioni";
+pub const TOOL: &str = "cerca_sessioni";
+/// The index file's schema; another value rebuilds it from the sources.
+const SCHEMA: i64 = 1;
+/// One message or journal part is indexed up to this many characters.
+const PART_CHARS: usize = 20_000;
+/// FTS rows read per search, before grouping them by session.
+const SCAN_ROWS: i64 = 400;
+/// Sessions a search gives Arc by default, and at most.
+pub const DEFAULT_SESSIONS: usize = 3;
+pub const MAX_SESSIONS: usize = 5;
+/// Arc reads a snippet cut here, a session's message cut here, a whole session up to here.
+const SNIPPET_CHARS: usize = 300;
+const MESSAGE_CHARS: usize = 2000;
+const SESSION_CHARS: usize = 12_000;
+/// The sidebar's search route (`?q=`) and how many chats it gives.
+pub const SIDEBAR_PATH: &str = "/earendel/sessions/search";
+pub const SIDEBAR_SESSIONS: usize = 50;
+
+/// Where the sources are.
+#[derive(Debug, Clone)]
+pub struct Sources {
+    /// Open WebUI's database (absent with the Docker chat: then only jobs are searched).
+    pub webui_db: PathBuf,
+    /// The Projects folder (`EARENDEL_PROJECTS_DIR`): one folder per account.
+    pub projects: PathBuf,
+}
+
+impl Sources {
+    /// The app's: `EARENDEL_OPENWEBUI_DATA` (chat_server) and `EARENDEL_PROJECTS_DIR` (developer_sessions).
+    pub fn from_env() -> Sources {
+        #[cfg(test)]
+        if let Some(sources) = TEST_SOURCES.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+            return sources;
+        }
+        let support = support_dir();
+        let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+        Sources {
+            webui_db: var("EARENDEL_OPENWEBUI_DATA").unwrap_or_else(|| support.join("open-webui")).join("webui.db"),
+            projects: var("EARENDEL_PROJECTS_DIR").unwrap_or_else(|| support.join("Projects")),
+        }
+    }
+}
+
+/// Tests' sources for the host's routes (never the founder's folders).
+#[cfg(test)]
+pub(crate) static TEST_SOURCES: Mutex<Option<Sources>> = Mutex::new(None);
+
+fn support_dir() -> PathBuf {
+    PathBuf::from(earendel_sandbox::workspace::home()).join("Library/Application Support/Earendel")
+}
+
+/// The account folder of an Open WebUI user id, as the job records use (`sha256(id)[:24]`).
+pub fn account_of(user: &str) -> String {
+    pycompat::text::sha256_hex(user.as_bytes())[..24].to_string()
+}
+
+/// What one refresh read again.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Refreshed {
+    pub chats: usize,
+    pub jobs: usize,
+    pub removed: usize,
+}
+
+/// One session a search found.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hit {
+    /// `chat` or `job`.
+    pub kind: String,
+    /// The id to read it with: the chat's id, or the job's.
+    pub id: String,
+    pub chat_id: Option<String>,
+    pub project: Option<String>,
+    pub title: String,
+    pub at: f64,
+    pub routine: bool,
+    pub archived: bool,
+    /// Up to two, cut at [`SNIPPET_CHARS`]; the matched words are between `[` and `]`.
+    pub snippets: Vec<String>,
+}
+
+/// One session read whole: its parts in order, each cut at [`MESSAGE_CHARS`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Session {
+    pub hit: Hit,
+    pub parts: Vec<(String, String)>,
+    /// Parts or characters were left out to stay within [`SESSION_CHARS`].
+    pub cut: bool,
+}
+
+pub struct Index {
+    db: Connection,
+}
+
+impl Index {
+    /// Open (or make) the index file. A file of another schema, or one SQLite cannot read, is
+    /// made again: it holds nothing the sources do not.
+    pub fn open(path: &Path) -> Result<Index, String> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        match Index::open_once(path) {
+            Ok(index) => Ok(index),
+            Err(_) => {
+                for suffix in ["", "-wal", "-shm"] {
+                    let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+                }
+                Index::open_once(path)
+            }
+        }
+    }
+
+    fn open_once(path: &Path) -> Result<Index, String> {
+        let fresh = !path.exists();
+        let db = Connection::open(path).map_err(|e| e.to_string())?;
+        if fresh {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+        }
+        db.busy_timeout(Duration::from_secs(10)).map_err(|e| e.to_string())?;
+        db.pragma_update(None, "journal_mode", "WAL").map_err(|e| e.to_string())?;
+        db.pragma_update(None, "synchronous", "NORMAL").map_err(|e| e.to_string())?;
+        let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+        if version != SCHEMA {
+            db.execute_batch("DROP TABLE IF EXISTS parts_fts; DROP TABLE IF EXISTS parts; DROP TABLE IF EXISTS docs;").map_err(|e| e.to_string())?;
+        }
+        db.execute_batch(&format!(
+            "CREATE TABLE IF NOT EXISTS docs(
+                id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, owner TEXT NOT NULL,
+                ref TEXT NOT NULL, chat_id TEXT, project TEXT, title TEXT NOT NULL, at REAL NOT NULL,
+                stamp TEXT NOT NULL, routine INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0);
+             CREATE INDEX IF NOT EXISTS docs_owner ON docs(owner, kind);
+             CREATE TABLE IF NOT EXISTS parts(id INTEGER PRIMARY KEY, doc INTEGER NOT NULL, seq INTEGER NOT NULL,
+                role TEXT NOT NULL, body TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS parts_doc ON parts(doc, seq);
+             CREATE VIRTUAL TABLE IF NOT EXISTS parts_fts USING fts5(body, content='parts', content_rowid='id',
+                tokenize='unicode61 remove_diacritics 2');
+             CREATE TRIGGER IF NOT EXISTS parts_ai AFTER INSERT ON parts BEGIN
+                INSERT INTO parts_fts(rowid, body) VALUES (new.id, new.body); END;
+             CREATE TRIGGER IF NOT EXISTS parts_ad AFTER DELETE ON parts BEGIN
+                INSERT INTO parts_fts(parts_fts, rowid, body) VALUES ('delete', old.id, old.body); END;
+             PRAGMA user_version = {SCHEMA};"
+        ))
+        .map_err(|e| e.to_string())?;
+        Ok(Index { db })
+    }
+
+    /// Bring `user`'s sessions up to date with the sources: only what changed is read again.
+    pub fn refresh(&mut self, sources: &Sources, user: &str) -> Result<Refreshed, String> {
+        let account = sources.projects.join(account_of(user));
+        let routine_chats: HashSet<String> = crate::routines::service::chat_projects(&account).keys().cloned().collect();
+        let mut done = Refreshed::default();
+        let tx = self.db.transaction().map_err(|e| e.to_string())?;
+        let known = known_docs(&tx, user)?;
+        let mut seen: HashSet<String> = HashSet::new();
+        if let Some(chats) = open_chats(&sources.webui_db)? {
+            refresh_chats(&tx, &chats, user, &known, &routine_chats, &mut seen, &mut done)?;
+        } else {
+            // No chat database (the Docker chat): its chats are not searched, and none is removed.
+            seen.extend(known.keys().filter(|k| k.starts_with("chat:")).cloned());
+        }
+        refresh_jobs(&tx, &account, user, &known, &routine_chats, &mut seen, &mut done)?;
+        for (key, (doc, _)) in &known {
+            if !seen.contains(key) {
+                drop_doc(&tx, *doc)?;
+                done.removed += 1;
+            }
+        }
+        // A routine made after a session was indexed demotes it now.
+        tx.execute(
+            "UPDATE docs SET routine = 0 WHERE owner = ?1 AND routine = 1 AND (chat_id IS NULL OR chat_id NOT IN (SELECT value FROM json_each(?2)))",
+            params![user, json!(routine_chats.iter().collect::<Vec<_>>()).to_string()],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE docs SET routine = 1 WHERE owner = ?1 AND routine = 0 AND chat_id IN (SELECT value FROM json_each(?2))",
+            params![user, json!(routine_chats.iter().collect::<Vec<_>>()).to_string()],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(done)
+    }
+
+    /// `user`'s sessions matching `query`, best first and routines last. Every word must be in
+    /// one message or journal part; with `loose`, sessions with only some of the words follow.
+    /// `exclude` leaves out one chat (the conversation that asks).
+    pub fn search(&self, user: &str, query: &str, limit: usize, loose: bool, exclude: Option<&str>) -> Result<Vec<Hit>, String> {
+        let words = words_of(query);
+        if words.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let quoted: Vec<String> = words.iter().map(|w| format!("\"{w}\"*")).collect();
+        let mut order: Vec<i64> = Vec::new();
+        let mut snippets: HashMap<i64, Vec<String>> = HashMap::new();
+        let mut expressions = vec![quoted.join(" AND ")];
+        if loose && quoted.len() > 1 {
+            expressions.push(quoted.join(" OR "));
+        }
+        for expression in expressions {
+            self.matches(user, &expression, exclude, &mut order, &mut snippets)?;
+            if order.len() >= limit * 4 {
+                break;
+            }
+        }
+        let mut hits = Vec::new();
+        for doc in order {
+            if let Some(mut hit) = self.hit(doc)? {
+                hit.snippets = snippets.remove(&doc).unwrap_or_default();
+                hits.push(hit);
+            }
+        }
+        // Stable: the order of relevance stays within each group.
+        hits.sort_by_key(|h| h.routine);
+        hits.truncate(limit);
+        Ok(hits)
+    }
+
+    fn matches(&self, user: &str, expression: &str, exclude: Option<&str>, order: &mut Vec<i64>, snippets: &mut HashMap<i64, Vec<String>>) -> Result<(), String> {
+        let mut statement = self
+            .db
+            .prepare(
+                "SELECT p.doc, snippet(parts_fts, 0, '[', ']', '…', 24) FROM parts_fts
+                 JOIN parts p ON p.id = parts_fts.rowid JOIN docs d ON d.id = p.doc
+                 WHERE parts_fts MATCH ?1 AND d.owner = ?2 AND (?3 IS NULL OR d.chat_id IS NOT ?3 OR d.kind != 'chat')
+                 ORDER BY bm25(parts_fts) LIMIT ?4",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = statement
+            .query_map(params![expression, user, exclude, SCAN_ROWS], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (doc, snippet) = row.map_err(|e| e.to_string())?;
+            if !order.contains(&doc) {
+                order.push(doc);
+            }
+            let kept = snippets.entry(doc).or_default();
+            let snippet = cut(&one_line(&snippet), SNIPPET_CHARS);
+            if kept.len() < 2 && !kept.contains(&snippet) {
+                kept.push(snippet);
+            }
+        }
+        Ok(())
+    }
+
+    fn hit(&self, doc: i64) -> Result<Option<Hit>, String> {
+        self.db
+            .query_row("SELECT kind, ref, chat_id, project, title, at, routine, archived FROM docs WHERE id = ?1", [doc], |r| {
+                Ok(Hit {
+                    kind: r.get(0)?,
+                    id: r.get(1)?,
+                    chat_id: r.get(2)?,
+                    project: r.get(3)?,
+                    title: r.get(4)?,
+                    at: r.get(5)?,
+                    routine: r.get::<_, i64>(6)? != 0,
+                    archived: r.get::<_, i64>(7)? != 0,
+                    snippets: Vec::new(),
+                })
+            })
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    /// One of `user`'s sessions read whole, by its chat id or job id.
+    pub fn session(&self, user: &str, id: &str) -> Result<Option<Session>, String> {
+        let doc: Option<i64> = self
+            .db
+            .query_row("SELECT id FROM docs WHERE owner = ?1 AND ref = ?2 ORDER BY kind = 'job' LIMIT 1", params![user, id], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some(doc) = doc else { return Ok(None) };
+        let Some(hit) = self.hit(doc)? else { return Ok(None) };
+        let mut statement = self.db.prepare("SELECT role, body FROM parts WHERE doc = ?1 AND role != 'titolo' ORDER BY seq").map_err(|e| e.to_string())?;
+        let rows = statement.query_map([doc], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(|e| e.to_string())?;
+        let (mut parts, mut used, mut cut_any) = (Vec::new(), 0usize, false);
+        for row in rows {
+            let (role, body) = row.map_err(|e| e.to_string())?;
+            let shown = cut(&body, MESSAGE_CHARS);
+            cut_any |= shown.chars().count() < body.chars().count();
+            let size = shown.chars().count();
+            if used + size > SESSION_CHARS {
+                cut_any = true;
+                break;
+            }
+            used += size;
+            parts.push((role, shown));
+        }
+        Ok(Some(Session { hit, parts, cut: cut_any }))
+    }
+
+    /// Sessions indexed for `user` (tests and diagnostics).
+    pub fn count(&self, user: &str) -> Result<i64, String> {
+        self.db.query_row("SELECT count(*) FROM docs WHERE owner = ?1", [user], |r| r.get(0)).map_err(|e| e.to_string())
+    }
+}
+
+/// key → (doc id, stamp) of `user`'s indexed sessions.
+fn known_docs(db: &Connection, user: &str) -> Result<HashMap<String, (i64, String)>, String> {
+    let mut statement = db.prepare("SELECT key, id, stamp FROM docs WHERE owner = ?1").map_err(|e| e.to_string())?;
+    let rows = statement.query_map([user], |r| Ok((r.get::<_, String>(0)?, (r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))).map_err(|e| e.to_string())?;
+    rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+}
+
+fn drop_doc(db: &Connection, doc: i64) -> Result<(), String> {
+    db.execute("DELETE FROM parts WHERE doc = ?1", [doc]).map_err(|e| e.to_string())?;
+    db.execute("DELETE FROM docs WHERE id = ?1", [doc]).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+struct Doc<'a> {
+    key: &'a str,
+    kind: &'a str,
+    owner: &'a str,
+    reference: &'a str,
+    chat_id: Option<&'a str>,
+    project: Option<&'a str>,
+    title: &'a str,
+    at: f64,
+    stamp: &'a str,
+    routine: bool,
+    archived: bool,
+}
+
+/// Replace a session's row and parts (the title is part 0, so a title alone is found too).
+fn put_doc(db: &Connection, old: Option<i64>, doc: &Doc, parts: &[(String, String)]) -> Result<(), String> {
+    if let Some(old) = old {
+        drop_doc(db, old)?;
+    }
+    db.execute(
+        "INSERT INTO docs(key, kind, owner, ref, chat_id, project, title, at, stamp, routine, archived) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![doc.key, doc.kind, doc.owner, doc.reference, doc.chat_id, doc.project, doc.title, doc.at, doc.stamp, doc.routine, doc.archived],
+    )
+    .map_err(|e| e.to_string())?;
+    let id = db.last_insert_rowid();
+    let mut insert = db.prepare("INSERT INTO parts(doc, seq, role, body) VALUES (?1, ?2, ?3, ?4)").map_err(|e| e.to_string())?;
+    insert.execute(params![id, 0, "titolo", doc.title]).map_err(|e| e.to_string())?;
+    for (seq, (role, body)) in parts.iter().enumerate() {
+        insert.execute(params![id, seq as i64 + 1, role, cut(body, PART_CHARS)]).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+// -- chats -------------------------------------------------------------------------------------
+
+/// Open WebUI's database, read-only; `None` when there is none or it has no chat table.
+fn open_chats(path: &Path) -> Result<Option<Connection>, String> {
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e| e.to_string())?;
+    db.busy_timeout(Duration::from_secs(5)).map_err(|e| e.to_string())?;
+    let columns: Vec<String> = db
+        .prepare("SELECT name FROM pragma_table_info('chat')")
+        .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
+        .map_err(|e| e.to_string())?;
+    let has = |c: &str| columns.iter().any(|n| n == c);
+    Ok(["id", "user_id", "title", "updated_at", "chat", "archived"].iter().all(|c| has(c)).then_some(db))
+}
+
+fn refresh_chats(
+    tx: &Connection,
+    chats: &Connection,
+    user: &str,
+    known: &HashMap<String, (i64, String)>,
+    routines: &HashSet<String>,
+    seen: &mut HashSet<String>,
+    done: &mut Refreshed,
+) -> Result<(), String> {
+    // Only ids and times: the user_id/updated_at index answers it without reading a chat.
+    let mut list = chats.prepare("SELECT id, updated_at FROM chat WHERE user_id = ?1").map_err(|e| e.to_string())?;
+    let current: Vec<(String, i64)> = list
+        .query_map([user], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0))))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    let mut read = chats.prepare("SELECT title, chat, archived FROM chat WHERE id = ?1").map_err(|e| e.to_string())?;
+    for (id, updated) in current {
+        let key = format!("chat:{id}");
+        seen.insert(key.clone());
+        let stamp = updated.to_string();
+        let old = known.get(&key);
+        if old.is_some_and(|(_, s)| *s == stamp) {
+            continue;
+        }
+        let row: Option<(Option<String>, Option<String>, Option<bool>)> =
+            read.query_row([&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(|e| e.to_string())?;
+        let Some((title, body, archived)) = row else { continue };
+        let parts = chat_parts(body.as_deref().unwrap_or(""));
+        let title = title.map(|t| one_line(&t)).filter(|t| !t.is_empty()).unwrap_or_else(|| "Sessione senza titolo".into());
+        // Open WebUI writes seconds (older versions nanoseconds).
+        let at = if updated > 100_000_000_000 { updated as f64 / 1e9 } else { updated as f64 };
+        let doc = Doc {
+            key: &key,
+            kind: "chat",
+            owner: user,
+            reference: &id,
+            chat_id: Some(&id),
+            project: None,
+            title: &title,
+            at,
+            stamp: &stamp,
+            routine: routines.contains(&id),
+            archived: archived.unwrap_or(false),
+        };
+        put_doc(tx, old.map(|(d, _)| *d), &doc, &parts)?;
+        done.chats += 1;
+    }
+    Ok(())
+}
+
+/// A chat's messages as (role, text): `chat.messages`, or the history's messages by time.
+/// Reasoning and tool-call blocks (`<details>`) are left out.
+pub fn chat_parts(body: &str) -> Vec<(String, String)> {
+    let Ok(chat) = serde_json::from_str::<Value>(body) else { return Vec::new() };
+    let mut messages: Vec<Value> = chat.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
+    if messages.is_empty() {
+        if let Some(map) = chat.pointer("/history/messages").and_then(Value::as_object) {
+            messages = map.values().cloned().collect();
+            messages.sort_by(|a, b| a["timestamp"].as_f64().unwrap_or(0.0).total_cmp(&b["timestamp"].as_f64().unwrap_or(0.0)));
+        }
+    }
+    let mut parts = Vec::new();
+    for message in messages {
+        let role = match message["role"].as_str() {
+            Some("user") => "persona",
+            Some("assistant") => "arc",
+            _ => continue,
+        };
+        let text = match &message["content"] {
+            Value::String(s) => s.clone(),
+            Value::Array(items) => items.iter().filter_map(|i| i["text"].as_str()).collect::<Vec<_>>().join("\n"),
+            _ => String::new(),
+        };
+        let text = without_details(&text);
+        let text = text.trim();
+        if !text.is_empty() {
+            parts.push((role.to_string(), text.to_string()));
+        }
+    }
+    parts
+}
+
+/// The text without its `<details …>…</details>` blocks (nested ones too).
+fn without_details(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut depth = 0usize;
+    let mut rest = text;
+    loop {
+        let open = rest.find("<details");
+        let close = rest.find("</details>");
+        match (open, close) {
+            (Some(o), c) if c.is_none_or(|c| o < c) => {
+                if depth == 0 {
+                    out.push_str(&rest[..o]);
+                }
+                depth += 1;
+                rest = &rest[o + "<details".len()..];
+            }
+            (_, Some(c)) => {
+                if depth == 0 {
+                    out.push_str(&rest[..c]);
+                }
+                depth = depth.saturating_sub(1);
+                rest = &rest[c + "</details>".len()..];
+            }
+            _ => {
+                if depth == 0 {
+                    out.push_str(rest);
+                }
+                return out;
+            }
+        }
+    }
+}
+
+// -- jobs --------------------------------------------------------------------------------------
+
+/// project folder name → the chat its newest receipt names.
+fn project_chats(account: &Path) -> HashMap<String, String> {
+    let mut newest: HashMap<String, (std::time::SystemTime, String)> = HashMap::new();
+    let Ok(entries) = std::fs::read_dir(account.join(".earendel-jobs")) else { return HashMap::new() };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        // Evidence files have a `-` in their name (workspace.rs: latest_receipts).
+        if !name.ends_with(".json") || name.contains('-') {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        if !meta.is_file() || meta.len() > 1024 * 1024 {
+            continue;
+        }
+        let Some(receipt) = std::fs::read(entry.path()).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { continue };
+        let (Some(project), Some(chat)) = (receipt["workspace_slug"].as_str(), receipt["chat_id"].as_str()) else { continue };
+        let at = meta.modified().unwrap_or(UNIX_EPOCH);
+        if newest.get(project).is_none_or(|(t, _)| *t < at) {
+            newest.insert(project.to_string(), (at, chat.to_string()));
+        }
+    }
+    newest.into_iter().map(|(p, (_, c))| (p, c)).collect()
+}
+
+fn project_ok(name: &str) -> bool {
+    name.strip_prefix("progetto-").is_some_and(|h| h.len() == 12 && h.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+fn refresh_jobs(
+    tx: &Connection,
+    account: &Path,
+    user: &str,
+    known: &HashMap<String, (i64, String)>,
+    routines: &HashSet<String>,
+    seen: &mut HashSet<String>,
+    done: &mut Refreshed,
+) -> Result<(), String> {
+    let Ok(projects) = std::fs::read_dir(account) else { return Ok(()) };
+    let mut chats: Option<HashMap<String, String>> = None;
+    for project in projects.flatten() {
+        let name = project.file_name().to_string_lossy().into_owned();
+        if !project_ok(&name) || !project.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let Ok(journals) = std::fs::read_dir(project.path().join(earendel_job::journal::DIR)) else { continue };
+        for journal in journals.flatten() {
+            let file = journal.file_name().to_string_lossy().into_owned();
+            let Some(job_id) = file.strip_suffix(".jsonl") else { continue };
+            let Ok(meta) = std::fs::symlink_metadata(journal.path()) else { continue };
+            if !meta.is_file() {
+                continue;
+            }
+            let key = format!("job:{name}/{job_id}");
+            seen.insert(key.clone());
+            let modified = meta.modified().unwrap_or(UNIX_EPOCH).duration_since(UNIX_EPOCH).unwrap_or_default();
+            let stamp = format!("{}:{}", meta.len(), modified.as_nanos());
+            let old = known.get(&key);
+            if old.is_some_and(|(_, s)| *s == stamp) {
+                continue;
+            }
+            let Ok(read) = earendel_job::journal::read(&journal.path()) else { continue };
+            let (title, parts) = job_parts(&read.records);
+            let chats = chats.get_or_insert_with(|| project_chats(account));
+            let chat = chats.get(&name).map(String::as_str);
+            let doc = Doc {
+                key: &key,
+                kind: "job",
+                owner: user,
+                reference: job_id,
+                chat_id: chat,
+                project: Some(&name),
+                title: &title,
+                at: modified.as_secs_f64(),
+                stamp: &stamp,
+                routine: chat.is_some_and(|c| routines.contains(c)),
+                archived: false,
+            };
+            put_doc(tx, old.map(|(d, _)| *d), &doc, &parts)?;
+            done.jobs += 1;
+        }
+    }
+    Ok(())
+}
+
+/// A job's title (its request) and its searchable parts: the request, the plan, the commands,
+/// the files changed, the checks and failed tool output, and how it ended.
+pub fn job_parts(records: &[Value]) -> (String, Vec<(String, String)>) {
+    let mut parts: Vec<(String, String)> = Vec::new();
+    let mut title = String::new();
+    let mut files: Vec<String> = Vec::new();
+    let text = |v: &Value| match v {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    for record in records {
+        match record["kind"].as_str().unwrap_or("") {
+            "request" => {
+                let request = text(&record["text"]);
+                title = cut(&one_line(&request), 80);
+                parts.push(("richiesta".into(), request));
+            }
+            "plan" => {
+                let mut plan = text(&record["goal"]);
+                if let Some(pieces) = record["parts"].as_array() {
+                    for piece in pieces {
+                        let piece = piece.get("goal").or_else(|| piece.get("name")).map(text).unwrap_or_else(|| text(piece));
+                        plan.push_str(&format!("\n- {piece}"));
+                    }
+                }
+                parts.push(("piano".into(), plan));
+            }
+            "command" => {
+                let line = record.get("line").or_else(|| record.get("argv")).or_else(|| record.get("profile")).map(|v| match v {
+                    Value::Array(items) => items.iter().map(text).collect::<Vec<_>>().join(" "),
+                    other => text(other),
+                });
+                let exit = text(&record["exit_code"]);
+                parts.push(("comando".into(), format!("$ {} (uscita {})", line.unwrap_or_default(), if exit.is_empty() { "?".into() } else { exit })));
+            }
+            "file" => {
+                if let Some(path) = record["path"].as_str() {
+                    if !files.iter().any(|f| f == path) {
+                        files.push(path.to_string());
+                    }
+                }
+            }
+            "check" => {
+                let reason = text(&record["reason"]);
+                let ok = if record["ok"] == json!(true) { "riuscita" } else { "non riuscita" };
+                parts.push(("verifica".into(), format!("{} {ok} {reason}", text(&record["stage"])).trim().to_string()));
+            }
+            "result" if record["ok"] == json!(false) => {
+                let reason = text(&record["reason"]);
+                let output = text(&record["summary"]["output"]);
+                let failed = format!("{reason}\n{}", tail(&output, 1500));
+                if !failed.trim().is_empty() {
+                    parts.push(("errore".into(), failed.trim().to_string()));
+                }
+            }
+            "end" => {
+                parts.push(("esito".into(), format!("{} {}", text(&record["outcome"]), text(&record["reason"])).trim().to_string()));
+            }
+            _ => {}
+        }
+    }
+    if !files.is_empty() {
+        parts.push(("file".into(), files.join("\n")));
+    }
+    if title.is_empty() {
+        title = "Lavoro senza richiesta".into();
+    }
+    (title, parts)
+}
+
+// -- text --------------------------------------------------------------------------------------
+
+/// The query's words (letters and digits), at most 12, as FTS5 prefix terms will read them.
+pub fn words_of(query: &str) -> Vec<String> {
+    let all: Vec<String> = query.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_lowercase).collect();
+    let long: Vec<String> = all.iter().filter(|w| w.chars().count() >= 2).cloned().collect();
+    let mut words = if long.is_empty() { all } else { long };
+    words.dedup();
+    words.truncate(12);
+    words
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `text` cut to `chars` characters, with `…` when something was left out.
+fn cut(text: &str, chars: usize) -> String {
+    match text.char_indices().nth(chars) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    }
+}
+
+fn tail(text: &str, chars: usize) -> String {
+    let count = text.chars().count();
+    if count <= chars {
+        return text.to_string();
+    }
+    let start = text.char_indices().nth(count - chars).map(|(i, _)| i).unwrap_or(0);
+    format!("…{}", &text[start..])
+}
+
+/// `YYYY-MM-DD` (UTC) of seconds since the epoch.
+fn day(at: f64) -> String {
+    let days = (at / 86_400.0).floor() as i64 + 719_468;
+    let era = days.div_euclid(146_097);
+    let doe = days - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn label(hit: &Hit) -> String {
+    let mut words = vec![if hit.kind == "job" { "lavoro" } else { "chat" }.to_string(), day(hit.at)];
+    if let Some(project) = &hit.project {
+        words.push(project.clone());
+    }
+    if hit.routine {
+        words.push("routine".into());
+    }
+    if hit.archived {
+        words.push("archiviata".into());
+    }
+    words.join(" · ")
+}
+
+/// What Arc reads for a search.
+pub fn results_text(query: &str, hits: &[Hit]) -> String {
+    if hits.is_empty() {
+        return format!("Nessuna sessione passata contiene «{}».", one_line(query));
+    }
+    let mut out = format!("Sessioni passate con «{}» ({}, le più pertinenti prima, le routine in fondo):\n", one_line(query), hits.len());
+    for (n, hit) in hits.iter().enumerate() {
+        out.push_str(&format!("\n{}. «{}» ({}) id: {}\n", n + 1, hit.title, label(hit), hit.id));
+        for snippet in &hit.snippets {
+            out.push_str(&format!("   {snippet}\n"));
+        }
+    }
+    out.push_str(&format!("\nPer leggerne una per intero: {TOOL} con sessione = il suo id."));
+    out
+}
+
+/// What Arc reads for a session read whole.
+pub fn session_text(session: &Session) -> String {
+    let hit = &session.hit;
+    let mut out = format!("«{}» ({}) id: {}\n", hit.title, label(hit), hit.id);
+    if let (Some(chat), "job") = (&hit.chat_id, hit.kind.as_str()) {
+        out.push_str(&format!("Avviato nella chat {chat}.\n"));
+    }
+    for (role, body) in &session.parts {
+        out.push_str(&format!("\n[{role}] {body}\n"));
+    }
+    if session.cut {
+        out.push_str("\n[Testo tagliato: la sessione è più lunga.]");
+    }
+    out
+}
+
+/// The sidebar's matches: one per chat (a job counts for the chat it ran in), best first.
+pub fn sidebar_rows(hits: &[Hit]) -> Value {
+    let mut rows: Vec<Value> = Vec::new();
+    let mut chats: HashSet<String> = HashSet::new();
+    for hit in hits {
+        let Some(chat) = &hit.chat_id else { continue };
+        if !chats.insert(chat.clone()) {
+            continue;
+        }
+        rows.push(json!({
+            "chat_id": chat,
+            "kind": hit.kind,
+            "title": hit.title,
+            "snippet": hit.snippets.first().cloned().unwrap_or_default(),
+            "routine": hit.routine,
+        }));
+    }
+    json!({"results": rows})
+}
+
+// -- the host's index --------------------------------------------------------------------------
+
+/// The index the host keeps (`session-index.sqlite3` in Application Support, or
+/// `EARENDEL_SESSION_INDEX`), opened on first use.
+pub fn shared() -> &'static Mutex<Option<Index>> {
+    static INDEX: OnceLock<Mutex<Option<Index>>> = OnceLock::new();
+    INDEX.get_or_init(|| Mutex::new(None))
+}
+
+fn index_path() -> PathBuf {
+    // Tests share one scratch index; each test asks as its own user.
+    if cfg!(test) {
+        return std::env::temp_dir().join(format!("earendel-session-index-{}.sqlite3", std::process::id()));
+    }
+    std::env::var_os("EARENDEL_SESSION_INDEX").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| support_dir().join("session-index.sqlite3"))
+}
+
+/// Refresh `user`'s sessions and run `f` on the index. Blocking: run it off the loop.
+pub fn with_index<T>(sources: &Sources, user: &str, f: impl FnOnce(&Index) -> Result<T, String>) -> Result<T, String> {
+    let mut guard = shared().lock().unwrap_or_else(|e| e.into_inner());
+    if guard.is_none() {
+        *guard = Some(Index::open(&index_path())?);
+    }
+    let index = guard.as_mut().unwrap();
+    index.refresh(sources, user)?;
+    f(index)
+}
+
+/// The key Open WebUI sends to [`MCP_PATH`] (`session-search-key`, 0600, made once).
+pub fn local_key() -> Option<&'static str> {
+    static KEY: OnceLock<Option<String>> = OnceLock::new();
+    let path = if cfg!(test) { std::env::temp_dir().join(format!("earendel-session-search-key-{}", std::process::id())) } else { support_dir().join("session-search-key") };
+    KEY.get_or_init(|| crate::web_search::key_in(&path)).as_deref()
+}
+
+/// The `TOOL_SERVER_CONNECTIONS` entry for the chat: [`MCP_PATH`] with the local key; Open WebUI
+/// fills in who asks and from which chat.
+pub fn open_webui_connection(port: u16, key: &str) -> Value {
+    json!({
+        "type": "mcp",
+        "url": format!("http://127.0.0.1:{port}{MCP_PATH}"),
+        "path": "",
+        "auth_type": "bearer",
+        "key": key,
+        "config": {"enable": true},
+        "headers": {"X-Earendel-User": "{{USER_ID}}", "X-Earendel-Chat": "{{CHAT_ID}}"},
+        "info": {"id": OPEN_WEBUI_ID, "name": "Sessioni passate", "description": "Cerca nelle chat e nei lavori passati, sul Mac."},
+    })
+}
+
+pub fn tool_schema() -> Value {
+    json!({
+        "name": TOOL,
+        "description": concat!(
+            "Cerca nelle chat e nei lavori passati di questa persona, per parole esatte (non usa il modello). ",
+            "Usalo quando la persona si riferisce a qualcosa detto o fatto in un'altra sessione. ",
+            "Dà poche sessioni con brevi estratti; con sessione = un id letto nei risultati legge quella sessione per intero."),
+        "inputSchema": {"type": "object", "properties": {
+            "query": {"type": "string", "description": "Le parole da cercare."},
+            "sessione": {"type": "string", "description": "L'id di una sessione dei risultati, per leggerla per intero."},
+            "limite": {"type": "integer", "minimum": 1, "maximum": MAX_SESSIONS, "description": "Quante sessioni (3 se omesso)."}
+        }},
+    })
+}
+
+/// An Open WebUI user id or chat id from a header, when it looks like one.
+pub fn id_of(header: &str) -> Option<&str> {
+    let id = header.trim();
+    (!id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')).then_some(id)
+}
+
+/// One JSON-RPC message from Open WebUI's MCP client: (HTTP status, JSON body or empty).
+/// `user` and `chat` come from the connection's headers.
+pub fn mcp(sources: &Sources, method: &str, body: &[u8], user: Option<&str>, chat: Option<&str>) -> (u16, String) {
+    if method != "POST" {
+        return (405, String::new());
+    }
+    let Ok(message) = serde_json::from_slice::<Value>(body) else {
+        return (400, json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "parse error"}}).to_string());
+    };
+    let Some(name) = message.get("method").and_then(Value::as_str) else {
+        return (if message.get("id").is_some() { 202 } else { 400 }, String::new());
+    };
+    let Some(id) = message.get("id").cloned() else { return (202, String::new()) };
+    let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
+    let answer = |result: Value| (200, json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string());
+    let tool_text = |text: String, error: bool| json!({"content": [{"type": "text", "text": text}], "isError": error});
+    match name {
+        "initialize" => {
+            let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or("");
+            let version = if ["2025-06-18", "2025-03-26"].contains(&asked) { asked } else { "2025-06-18" };
+            answer(json!({
+                "protocolVersion": version,
+                "capabilities": {"tools": {"listChanged": false}},
+                "serverInfo": {"name": OPEN_WEBUI_ID, "version": env!("CARGO_PKG_VERSION")},
+            }))
+        }
+        "ping" => answer(json!({})),
+        "tools/list" => answer(json!({"tools": [tool_schema()]})),
+        "tools/call" => {
+            if params.get("name").and_then(Value::as_str) != Some(TOOL) {
+                return answer(tool_text(format!("Strumento sconosciuto: {}", params["name"]), true));
+            }
+            let Some(user) = user else { return answer(tool_text("Non so chi sta chiedendo: ricerca non disponibile.".into(), true)) };
+            let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            answer(match call(sources, user, chat, &arguments) {
+                Ok(text) => tool_text(text, false),
+                Err(error) => {
+                    eprintln!("[earendel-host] session search: {error}");
+                    tool_text("La ricerca nelle sessioni non è riuscita.".into(), true)
+                }
+            })
+        }
+        other => (200, json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": format!("method not found: {other}")}}).to_string()),
+    }
+}
+
+/// `cerca_sessioni`'s answer for `user` asking from `chat`.
+pub fn call(sources: &Sources, user: &str, chat: Option<&str>, arguments: &Value) -> Result<String, String> {
+    let session = arguments["sessione"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let query = arguments["query"].as_str().unwrap_or("").to_string();
+    let limit = arguments["limite"].as_u64().map_or(DEFAULT_SESSIONS, |n| (n as usize).clamp(1, MAX_SESSIONS));
+    with_index(sources, user, |index| match &session {
+        Some(id) => Ok(match index.session(user, id)? {
+            Some(found) => session_text(&found),
+            None => format!("Nessuna sessione con id {id}."),
+        }),
+        None if words_of(&query).is_empty() => Ok("Scrivi le parole da cercare (query).".into()),
+        None => Ok(results_text(&query, &index.search(user, &query, limit, true, chat)?)),
+    })
+}
+
+/// The sidebar's search for `user`.
+pub fn sidebar(sources: &Sources, user: &str, query: &str) -> Result<Value, String> {
+    with_index(sources, user, |index| Ok(sidebar_rows(&index.search(user, query, SIDEBAR_SESSIONS, false, None)?)))
+}
+
+#[cfg(test)]
+mod tests;

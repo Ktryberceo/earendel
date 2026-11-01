@@ -22,6 +22,8 @@ pub const RETIRED_MODELS: [&str; 1] = ["qwen3.5:4b"];
 pub const DEFAULT_MODEL: &str = CHAT_MODELS[0];
 pub const TASK_MODEL: &str = CHAT_MODELS[0];
 pub const FILE_TOOL_ID: &str = "write_file";
+/// The host's session search (earendel_host::session_search), a tool server of the chat.
+pub const SESSIONS_TOOL_ID: &str = "server:mcp:earendel-sessioni";
 pub const SEE_IMAGE_ID: &str = "see_image";
 pub const BUDGET_ID: &str = "context_budget";
 /// Arc's instructions: one text for the setup and the host (chat_context::ARC_SYSTEM).
@@ -374,8 +376,10 @@ impl Pins<'_> {
 
     pub fn model_body(&self, model_id: &Val, active: bool, with_files: bool) -> Val {
         let mut meta = Val::Dict(vec![]);
-        if active && with_files {
-            meta.set("toolIds", Val::List(vec![s(FILE_TOOL_ID)]));
+        if active {
+            // Past chats and jobs are searched by every Arc model (`cerca_sessioni`).
+            let tools = if with_files { vec![s(FILE_TOOL_ID), s(SESSIONS_TOOL_ID)] } else { vec![s(SESSIONS_TOOL_ID)] };
+            meta.set("toolIds", Val::List(tools));
         }
         if active {
             meta.set("capabilities", dict(vec![("web_search", Val::Bool(true)), ("file_upload", Val::Bool(true)), ("vision", Val::Bool(true))]));
@@ -1160,6 +1164,14 @@ mod tests {
             py::dumps(&body, true, None),
             "{\"id\": \"qwen3.5:4b\", \"name\": \"qwen3.5:4b\", \"base_model_id\": null, \"meta\": {}, \"params\": {}, \"is_active\": false, \"access_grants\": []}"
         );
+        // An Arc model has the session search, with or without the file tool.
+        let tools = |with_files: bool| {
+            let body = pins.model_body(&s("qwen3.5:9b"), true, with_files);
+            py::dumps(get(&get(&body, "meta").unwrap().unwrap(), "toolIds").unwrap().as_ref().unwrap(), true, None)
+        };
+        assert_eq!(tools(true), "[\"write_file\", \"server:mcp:earendel-sessioni\"]");
+        assert_eq!(tools(false), "[\"server:mcp:earendel-sessioni\"]");
+        assert_eq!(SESSIONS_TOOL_ID, format!("server:mcp:{}", earendel_host::session_search::OPEN_WEBUI_ID));
     }
 
     /// `test_chat_task_model`: titles, tags and follow-ups run on Light, not on Heavy's only slot;

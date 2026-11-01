@@ -1353,6 +1353,14 @@ extension ChatWindow: NSMenuItemValidation {
             group.notify(queue: .main) { self.refreshSessions() }
         }
         sidebar.onFilterChange = { [weak self] filter in if filter.showArchived { self?.refreshArchived() } }
+        sidebar.onSearch = { [weak self] query in
+            // The host's index of past chats and jobs (session_search.rs); an older host answers 404.
+            guard let self, let path = sessionSearchPath(query), !self.client.token.isEmpty else { return }
+            self.client.request("GET", path) { [weak self] code, value in
+                guard code == 200 else { return }
+                self?.sidebar.showContent(sessionContentMatches(value), for: query)
+            }
+        }
         rightColumn.terminals.arcView = panelArc.embed(token: client.token)
         terminal.view.onOpenChat = { [weak self] chat in self?.navigate(to: "/c/" + chat) }
         statusBar.onDetails = { [weak self] in self?.showStatusDetails() }

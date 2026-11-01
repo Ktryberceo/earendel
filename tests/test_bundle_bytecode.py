@@ -101,7 +101,10 @@ class BundleBytecode(unittest.TestCase):
         self.assertIn('RES_PY="${APP}/Contents/Resources/python/bin/python3"', build)
         last_copy = max(m.start() for m in re.finditer(r'^(cp|sed) .*\$\{APP\}', build, re.M))
         self.assertLess(last_copy, step.start())
-        self.assertLess(step.start(), build.index('codesign --force --timestamp --options runtime --sign "$IDENTITY" "${APP}"'))
+        # The app's own signature, last: since ai/voice it carries the microphone's entitlements.
+        sign_app = re.search(r'^codesign --force --timestamp --options runtime (?:--entitlements \S+ )?--sign "\$IDENTITY" "\$\{APP\}"$', build, re.M)
+        self.assertIsNotNone(sign_app)
+        self.assertLess(step.start(), sign_app.start())
         self.assertNotIn('compileall', build)  # one way to compile, the checked one
         self.assertIn('/cpython-3.12.', (ROOT / 'scripts/bundle-python.sh').read_text())  # the lib folder above
 

@@ -54,6 +54,9 @@ pub struct Config {
     /// `TOOL_SERVER_CONNECTIONS`: the host's connectors endpoint (`connectors::open_webui_connection`),
     /// `None` when the connectors are off (`EARENDEL_CONNECTORS=off`) or their key could not be made.
     pub connectors: Option<String>,
+    /// The host's session search for the chat (`session_search::open_webui_connection`), one more
+    /// `TOOL_SERVER_CONNECTIONS` entry; `None` when its key could not be made.
+    pub sessions: Option<serde_json::Value>,
 }
 
 /// Which speech servers the app ships beside the chat: `Resources/voice/voice.json`, written by
@@ -145,6 +148,7 @@ impl Config {
                 .then(crate::connectors::local_key)
                 .flatten()
                 .map(|key| crate::connectors::open_webui_connection(crate::connectors::task_port(), key)),
+            sessions: crate::session_search::local_key().map(|key| crate::session_search::open_webui_connection(crate::connectors::task_port(), key)),
         };
         Some(config.check().map(|()| config))
     }
@@ -249,8 +253,9 @@ impl Config {
         set(crate::personal_memory::ENV, &crate::personal_memory::dir().display().to_string());
         // The connectors the person turns on in the app reach the chat through one MCP server on the
         // task module; it lists nothing until a service is connected (connectors.rs).
-        if let Some(connections) = &self.connectors {
-            set("TOOL_SERVER_CONNECTIONS", connections);
+        let servers = self.tool_servers();
+        if !servers.is_empty() {
+            set("TOOL_SERVER_CONNECTIONS", &serde_json::Value::Array(servers).to_string());
         }
         // Open WebUI's default is 256 tool calls per answer (S4 row 43: a chat looped until stopped).
         set("CHAT_RESPONSE_MAX_TOOL_CALL_ITERATIONS", "6");
@@ -280,6 +285,15 @@ impl Config {
             }
         }
         env
+    }
+
+    /// Earendel's tool servers for the chat: the connectors' and the session search's
+    /// (session_search.rs), one list.
+    pub fn tool_servers(&self) -> Vec<serde_json::Value> {
+        let mut servers: Vec<serde_json::Value> =
+            self.connectors.as_deref().and_then(|c| serde_json::from_str::<Vec<serde_json::Value>>(c).ok()).unwrap_or_default();
+        servers.extend(self.sessions.iter().cloned());
+        servers
     }
 
     /// The settings above that Open WebUI also saves in its database, where a saved value wins
@@ -317,6 +331,18 @@ impl Config {
             values.push(("audio.tts.openai.api_key", serde_json::json!(VOICE_KEY)));
             values.push(("audio.tts.model", serde_json::json!(VOICE_MODEL)));
             values.push(("audio.tts.voice", serde_json::json!(VOICE_DEFAULT)));
+        }
+        // Open WebUI seeds `tool_server.connections` from the environment only into a new database
+        // (LEARNINGS 2026-11-01): Earendel's servers are merged into what is saved, the person's own
+        // servers stay where they are, an Earendel server is replaced, never doubled.
+        let saved: Option<String> = db.query_row("SELECT value FROM config WHERE key = 'tool_server.connections'", [], |r| r.get(0)).ok();
+        let saved_list = saved.as_deref().and_then(|t| serde_json::from_str::<Vec<serde_json::Value>>(t).ok());
+        if saved.is_none() || saved_list.is_some() {
+            let ours = [crate::connectors::OPEN_WEBUI_ID, crate::session_search::OPEN_WEBUI_ID];
+            let mut servers: Vec<serde_json::Value> =
+                saved_list.unwrap_or_default().into_iter().filter(|s| !s["info"]["id"].as_str().is_some_and(|id| ours.contains(&id))).collect();
+            servers.extend(self.tool_servers());
+            values.push(("tool_server.connections", serde_json::Value::Array(servers)));
         }
         if self.voice.stt && self.voice.tts {
             // Merged into what is saved: other defaults stay, a saved choice is kept.

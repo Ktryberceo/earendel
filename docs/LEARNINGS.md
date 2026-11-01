@@ -206,6 +206,27 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-11-01 — `TOOL_SERVER_CONNECTIONS` reaches only a new chat database.** Open WebUI keeps its
+  settings in `webui.db` (`config` table) and seeds a key from the environment only when the key is
+  missing (`models/config.py: seed_defaults`, `Config.get`); afterwards the saved value wins. The founder's
+  database already holds `tool_server.connections = []`, so on that install neither the connectors' MCP
+  server nor the session search reach the chat from the environment: only a fresh database sees them.
+  So until this fix the connectors were out of the chat on every existing install: a defect of its own,
+  found by the session search. Fix (founder's coordinator, 2026-11-01): `chat_server::pin_saved_settings`
+  merges Earendel's two servers into the saved `tool_server.connections` at every start, keeping the
+  person's own servers and never doubling ours; nothing else in that table or the chats is written.
+  Evidence: read-only `SELECT` on the founder's `webui.db`; Open WebUI source in the bundle; test
+  `earendels_tool_servers_are_merged_into_the_saved_ones`.
+- **2026-11-01 — A read-only SQLite reader of a WAL database still makes `-wal` and `-shm`.** Opening
+  `webui.db` with `SQLITE_OPEN_READ_ONLY` while no writer has it open leaves an empty `-wal` and the
+  `-shm` index beside it; the database bytes stay the same and no frame is logged. A test that compares
+  the whole folder fails for this; compare the database file and the log's length instead
+  (`session_search::tests::the_chat_database_is_only_read`).
+- **2026-11-01 — Session search speed depends on how common the words are.** On 60 000 synthetic messages
+  an FTS5 query whose words are in nearly every message ranks every row: 214 ms median in a debug build
+  with a 24-word vocabulary, 103 ms with a Zipf vocabulary of 5000 words, 38 ms in release. The debug
+  build compiles SQLite without optimisation; judge timings on the release build.
+
 - **2026-10-30 — Subagents offered but never used: the brief made "use helpers" a program
   requirement.** final6 F4 asked for the parts "in parallelo a più aiutanti". The Heavy prompt,
   decoded from llama.cpp's saved KV slot (`engine/slots/*.bin`: magic, version, count, then int32

@@ -547,6 +547,13 @@ final class SessionsSidebarView: NSView {
     var onMarkRead: (([String]) -> Void)?
     /// The filter changed; the window fetches the archived sessions when they are to show.
     var onFilterChange: ((SessionFilter) -> Void)?
+    /// The person stopped typing in the search field: the window asks the host to search the
+    /// sessions' content and answers with `showContent`.
+    var onSearch: ((String) -> Void)?
+    /// Chats whose content has the search text (chat id → snippet), for `contentQuery`.
+    private(set) var contentMatches: [String: String] = [:]
+    private var contentQuery = ""
+    private var searchPending: DispatchWorkItem?
     var mode: ViewMode = .simple { didSet { if mode != oldValue { rebuild() } } }
     private(set) var rows: [SessionRow] = []
     /// Open WebUI's archived chats, shown last while the filter asks for them.
@@ -603,7 +610,7 @@ final class SessionsSidebarView: NSView {
         settingsRow.action = #selector(openSettings(_:))
         connectorsRow.target = self
         connectorsRow.action = #selector(openConnectors(_:))
-        search.onChange = { [weak self] _ in self?.rebuild() }
+        search.onChange = { [weak self] text in self?.searchChanged(text) }
         filterButton.image = NSImage(systemSymbolName: "line.3.horizontal.decrease", accessibilityDescription: nil)
         filterButton.symbolConfiguration = .init(pointSize: 13, weight: .medium)
         filterButton.isBordered = false
@@ -717,6 +724,28 @@ final class SessionsSidebarView: NSView {
         self.rows = next
         available = nowAvailable
         rebuild()
+    }
+
+    /// The host's content matches for `query`; an answer for text no longer in the field is dropped.
+    func showContent(_ matches: [String: String], for query: String) {
+        guard query == search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), matches != contentMatches || query != contentQuery else { return }
+        contentMatches = matches
+        contentQuery = query
+        rebuild()
+    }
+
+    private func searchChanged(_ text: String) {
+        let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if query != contentQuery {
+            contentMatches = [:]
+            contentQuery = ""
+        }
+        rebuild()
+        searchPending?.cancel()
+        guard !query.isEmpty else { return }
+        let ask = DispatchWorkItem { [weak self] in self?.onSearch?(query) }
+        searchPending = ask
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: ask)
     }
 
     func show(archived rows: [SessionRow]) {
@@ -879,7 +908,7 @@ final class SessionsSidebarView: NSView {
             return
         }
         let now = Date()
-        let sections = sessionSections(rows, now: now, filter: search.stringValue, options: filter, archived: archived)
+        let sections = sessionSections(rows, now: now, filter: search.stringValue, options: filter, archived: archived, content: contentMatches)
         for (index, section) in sections.enumerated() {
             let header = SectionHeaderView()
             let folded = filter.collapsed.contains(section.title)
@@ -926,6 +955,11 @@ final class SessionsSidebarView: NSView {
             for row in section.rows {
                 let view = SessionRowView(row: row, mode: mode, now: now)
                 view.selected = row.chatID == selectedChat
+                if let snippet = contentMatches[row.chatID], !snippet.isEmpty {
+                    // Found in what was said: the passage shows on hover and is read aloud.
+                    view.toolTip = [row.title, snippet].joined(separator: "\n")
+                    view.setAccessibilityHelp(snippet)
+                }
                 view.onClick = { [weak self] row, shift in
                     if shift, !isArchive { self?.onPin?(row.chatID) } else { self?.onOpen?(row.chatID) }
                 }

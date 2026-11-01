@@ -1018,6 +1018,70 @@ fn get_jobs_as(host: &Arc<Host>, token: &str) -> String {
     String::from_utf8_lossy(&answer).into_owned()
 }
 
+fn ask_raw(host: &Arc<Host>, request: Vec<u8>) -> String {
+    let answer = run(host, async {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let h = host.clone();
+        tokio::task::spawn_local(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            super::handle::connection(h, stream).await;
+        });
+        let mut client = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        client.write_all(&request).await.unwrap();
+        let mut out = Vec::new();
+        client.read_to_end(&mut out).await.unwrap();
+        out
+    });
+    String::from_utf8_lossy(&answer).into_owned()
+}
+
+// The session search: the sidebar's route (the app's login) and the chat's MCP endpoint (its key).
+#[test]
+fn test_the_session_search_routes_answer_their_own_callers() {
+    use crate::session_search as ss;
+    let (host, _calls, dir) = fixture(|call| {
+        if call.path == "/api/v1/auths/" {
+            ok(200, br#"{"id": "user-http"}"#)
+        } else {
+            ok(404, b"{}")
+        }
+    });
+    let chats = rusqlite::Connection::open(dir.join("webui.db")).unwrap();
+    chats
+        .execute_batch(
+            "CREATE TABLE chat (id VARCHAR PRIMARY KEY, user_id VARCHAR, title TEXT, updated_at BIGINT, archived BOOLEAN, chat JSON);
+             INSERT INTO chat VALUES ('c-pane', 'user-http', 'Ricetta', 10, 0, '{\"messages\": [{\"role\": \"user\", \"content\": \"il lievito madre\"}]}');",
+        )
+        .unwrap();
+    *ss::TEST_SOURCES.lock().unwrap() = Some(ss::Sources { webui_db: dir.join("webui.db"), projects: dir.join("Projects") });
+    let local = "Host: 127.0.0.1:47321\r\n";
+    let found = ask_raw(&host, format!("GET /earendel/sessions/search?q=lievito HTTP/1.1\r\n{local}Authorization: Bearer fixture\r\n\r\n").into_bytes());
+    assert!(found.starts_with("HTTP/1.1 200") && found.contains("\"chat_id\": \"c-pane\""), "{found}");
+    let anonymous = ask_raw(&host, format!("GET /earendel/sessions/search?q=lievito HTTP/1.1\r\n{local}\r\n").into_bytes());
+    assert!(anonymous.starts_with("HTTP/1.1 403"), "{anonymous}");
+    let browser = ask_raw(&host, format!("GET /earendel/sessions/search?q=lievito HTTP/1.1\r\n{local}Origin: http://evil.example\r\nAuthorization: Bearer fixture\r\n\r\n").into_bytes());
+    assert!(browser.starts_with("HTTP/1.1 403"), "{browser}");
+
+    let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cerca_sessioni","arguments":{"query":"lievito"}}}"#;
+    let mcp = |key: &str| {
+        ask_raw(
+            &host,
+            format!(
+                "POST /earendel/mcp/sessions HTTP/1.1\r\n{local}Authorization: Bearer {key}\r\nX-Earendel-User: user-http\r\nX-Earendel-Chat: c-altra\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{call}",
+                call.len()
+            )
+            .into_bytes(),
+        )
+    };
+    let refused = mcp("not-the-key");
+    assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
+    let answered = mcp(ss::local_key().unwrap());
+    assert!(answered.starts_with("HTTP/1.1 200") && answered.contains("Ricetta") && answered.contains("id: c-pane"), "{answered}");
+    *ss::TEST_SOURCES.lock().unwrap() = None;
+}
+
 #[test]
 fn test_job_result_follows_the_delivery_headline() {
     use super::state::job_result;

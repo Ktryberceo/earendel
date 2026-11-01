@@ -31,6 +31,18 @@ enum WorkspaceCheck {
         expect(sessionSections(rows, now: now, calendar: calendar, filter: "progetto-1").flatMap(\.rows).map(\.chatID) == ["b"],
                "search finds the project name too")
         expect(sessionSections([], now: now, calendar: calendar).map(\.title) == ["FISSATE"], "the pinned section always shows its hint")
+        // The host's content matches add the chats that said the words, beside the title matches.
+        let found = sessionContentMatches(["results": [["chat_id": "d", "snippet": "il [lievito] madre"], ["chat_id": "d", "snippet": "altro"],
+                                                       ["chat_id": "", "snippet": "x"], ["snippet": "y"]]])
+        expect(found == ["d": "il [lievito] madre"], "one snippet per chat, the best: \(found)")
+        expect(sessionSections(rows, now: now, calendar: calendar, filter: "lievito", content: found).flatMap(\.rows).map(\.chatID) == ["d"],
+               "a chat whose content matched is listed though its title does not")
+        expect(sessionSections(rows, now: now, calendar: calendar, filter: "spe", content: found).flatMap(\.rows).map(\.chatID) == ["a", "d"],
+               "title and content matches together")
+        expect(sessionContentMatches(nil).isEmpty, "no answer, no matches")
+        expect(sessionSearchPath(" l ") == nil && sessionSearchPath("") == nil, "one letter is not searched")
+        expect(sessionSearchPath(" pane & vino+ ") == "/earendel/sessions/search?q=pane%20%26%20vino%2B", "the query is encoded: \(sessionSearchPath(" pane & vino+ ") ?? "nil")")
+        expect(sessionSearchPath("perché?") == "/earendel/sessions/search?q=perch%C3%A9%3F", "accents and question marks")
 
         expect(relativeAge(t - 20, now: now) == "ora", "seconds")
         expect(relativeAge(t - 300, now: now) == "5 min", "minutes")

@@ -133,13 +133,37 @@ struct SessionFilter: Equatable {
     var isCustom: Bool { grouping != .date || order != .recent || state != .all || showArchived }
 }
 
+/// The host's search in the sessions' content (`GET /earendel/sessions/search`) for what the
+/// person typed, or nil while it is too short to ask.
+func sessionSearchPath(_ typed: String) -> String? {
+    let query = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard query.count >= 2 else { return nil }
+    var allowed = CharacterSet.urlQueryAllowed
+    allowed.remove(charactersIn: "&+=?#")
+    guard let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+    return "/earendel/sessions/search?q=" + encoded
+}
+
+/// The host's answer: chat id → the snippet that matched (the first result of a chat wins).
+func sessionContentMatches(_ value: [String: Any]?) -> [String: String] {
+    var matches: [String: String] = [:]
+    for result in value?["results"] as? [[String: Any]] ?? [] {
+        guard let chat = result["chat_id"] as? String, !chat.isEmpty, matches[chat] == nil else { continue }
+        matches[chat] = result["snippet"] as? String ?? ""
+    }
+    return matches
+}
+
 /// Sidebar sections, in order: pinned chats, then the others by recency (or by project), then,
-/// when asked, the archived ones. The pinned section is always there, for its hint.
+/// when asked, the archived ones. The pinned section is always there, for its hint. A filter
+/// keeps the rows whose title or project has it, and those the host found it in (`content`).
 func sessionSections(_ rows: [SessionRow], now: Date, calendar: Calendar = .current, filter: String = "",
-                     options: SessionFilter = SessionFilter(), archived: [SessionRow] = []) -> [(title: String, rows: [SessionRow])] {
+                     options: SessionFilter = SessionFilter(), archived: [SessionRow] = [],
+                     content: [String: String] = [:]) -> [(title: String, rows: [SessionRow])] {
     let needle = filter.trimmingCharacters(in: .whitespaces).lowercased()
     let matches = { (row: SessionRow) in
         needle.isEmpty || row.title.lowercased().contains(needle) || (row.project ?? "").lowercased().contains(needle)
+            || content[row.chatID] != nil
     }
     let ordered = { (rows: [SessionRow]) -> [SessionRow] in
         switch options.order {

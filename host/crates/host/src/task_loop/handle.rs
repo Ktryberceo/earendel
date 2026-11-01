@@ -309,6 +309,33 @@ fn text(v: &Value) -> String {
     String::from_utf8(dumps(v)).unwrap_or_default()
 }
 
+/// The chat's session search (session_search.rs): Open WebUI on this Mac, with its local key; the
+/// connection's headers name who asks and from which chat.
+async fn session_search_mcp(method: &str, headers: &Headers, reader: &mut OwnedReadHalf, rest: Vec<u8>, writer: &Writer) -> Res<()> {
+    use crate::session_search as ss;
+    let caller = crate::web_search::Caller {
+        host: header(headers, "host").to_string(),
+        origin: header(headers, "origin").to_string(),
+        fetch_site: header(headers, "sec-fetch-site").to_string(),
+        authorization: header(headers, "authorization").to_string(),
+    };
+    let given = caller.authorization.strip_prefix("Bearer ").unwrap_or("").trim().to_string();
+    let key_ok = ss::local_key().is_some_and(|k| k.len() == given.len() && k.bytes().zip(given.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0);
+    if crate::web_search::refusal(&caller).is_some() || !key_ok {
+        return writer.write(&reply_json(401, "{}")).await;
+    }
+    let body = if method == "POST" { read_body(reader, headers, rest).await? } else { Vec::new() };
+    let (method, user, chat) = (
+        method.to_string(),
+        ss::id_of(header(headers, "x-earendel-user")).map(str::to_string),
+        ss::id_of(header(headers, "x-earendel-chat")).map(str::to_string),
+    );
+    let (code, body) = tokio::task::spawn_blocking(move || ss::mcp(&ss::Sources::from_env(), &method, &body, user.as_deref(), chat.as_deref()))
+        .await
+        .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+    writer.write(&super::http::reply(i64::from(code), body.as_bytes(), "application/json")).await
+}
+
 /// The connectors' routes (connectors/routes.rs). Each caller has its own door:
 /// - the OAuth callback: the person's browser, recognised only by the `state` the host issued;
 /// - the chat's MCP endpoint: Open WebUI on this Mac, with the local connectors key;
@@ -543,6 +570,9 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         writer.write(&reply_json(200, &text(&value))).await?;
         return Ok(());
     }
+    if route == crate::session_search::MCP_PATH {
+        return session_search_mcp(&method, &headers, reader, rest, writer).await;
+    }
     if route == crate::connectors::ROUTE || route.starts_with("/earendel/connectors/") || route == crate::connectors::MCP_PATH {
         return connectors(host, &method, &route, &path, &headers, reader, rest, writer).await;
     }
@@ -666,6 +696,36 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
     }
     if super::artifacts::is_route(&route) {
         return super::artifacts::handle(host, &method, &route, &headers, writer).await;
+    }
+    if method == "GET" && route == crate::session_search::SIDEBAR_PATH {
+        // The sidebar's search (session_search.rs): the native app, for the signed-in person.
+        let request = crate::web_search::Caller {
+            host: header(&headers, "host").to_string(),
+            origin: header(&headers, "origin").to_string(),
+            fetch_site: header(&headers, "sec-fetch-site").to_string(),
+            authorization: header(&headers, "authorization").to_string(),
+        };
+        if let Some(reason) = crate::capabilities::refusal(&request) {
+            writer.write(&reply_json(403, &text(&json!({"reason": reason})))).await?;
+            return Ok(());
+        }
+        let Some(user) = caller(host, &auth_from(&headers)).await? else {
+            writer.write(&reply_json(403, &text(&json!({"reason": "authentication_required"})))).await?;
+            return Ok(());
+        };
+        let query = web::urlparse(&path)?.query;
+        let q = web::parse_qs_get(&query, "q").and_then(|v| v.into_iter().next()).unwrap_or_default();
+        let found = tokio::task::spawn_blocking(move || crate::session_search::sidebar(&crate::session_search::Sources::from_env(), &user, &q))
+            .await
+            .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+        match found {
+            Ok(value) => writer.write(&reply_json(200, &text(&value))).await?,
+            Err(error) => {
+                eprintln!("[earendel-host] session search: {error}");
+                writer.write(&reply_json(500, &text(&json!({"reason": "search_failed"})))).await?;
+            }
+        }
+        return Ok(());
     }
     if super::workspace::is_workspace_route(&route) {
         return super::workspace::handle(host, &method, &route, &headers, writer).await;
