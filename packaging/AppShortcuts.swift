@@ -58,10 +58,19 @@ enum AppShortcuts {
         AppShortcut("zoomIn", "Ingrandisci", "Vista", kVK_ANSI_Equal),
         AppShortcut("zoomOut", "Rimpicciolisci", "Vista", kVK_ANSI_Minus),
         AppShortcut("zoomReset", "Dimensione reale", "Vista", kVK_ANSI_0),
+        AppShortcut("minimize", "Riduci a icona", "Finestra", kVK_ANSI_M),
+        AppShortcut("help", "Aiuto di Earendel", "Aiuto", kVK_ANSI_Slash, [.command, .shift]),
         AppShortcut("dictation", "Detta in Quick Entry", "Quick Entry", kVK_ANSI_D),
     ]
 
     static func item(_ id: String) -> AppShortcut? { all.first { $0.id == id } }
+
+    /// The keys of `id`'s shortcut in use, one per keycap: ["⌘", "N"], ["⌃", "⌥", "T"]; none when off.
+    static func keycaps(_ id: String, _ defaults: UserDefaults = .standard) -> [String] {
+        guard let shortcut = current(id, defaults) else { return [] }
+        let symbols: [(NSEvent.ModifierFlags, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+        return symbols.filter { shortcut.modifiers.contains($0.0) }.map(\.1) + [QuickEntryShortcut.keyName(shortcut.keyCode)]
+    }
 
     /// The saved choices: an entry per changed shortcut, "" for none.
     static func saved(_ defaults: UserDefaults) -> [String: String] {

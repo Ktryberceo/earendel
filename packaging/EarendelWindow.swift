@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         chat.stopSetup()
         chat.stopProjects {}
+        chat.stopShells()
         var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/stop")!)
         request.httpMethod = "POST"
         request.setValue(windowSessionID, forHTTPHeaderField: "X-Earendel-Window")
@@ -166,6 +167,29 @@ private func installMenus() {
     view.addItem(NSMenuItem.separator())
     view.addItem(withTitle: "Usa la barra laterale di Open WebUI", action: #selector(ChatWindow.toggleWebSidebar(_:)), keyEquivalent: "").target = target
     viewItem.submenu = view
+
+    // Finestra and Aiuto, as every Mac app has them (final26); macOS lists the open windows in
+    // Finestra and adds its search field to Aiuto.
+    let windowItem = NSMenuItem()
+    main.addItem(windowItem)
+    let window = NSMenu(title: "Finestra")
+    window.addItem(withTitle: "Riduci a icona", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    window.items.last?.identifier = NSUserInterfaceItemIdentifier("minimize")
+    window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+    window.addItem(NSMenuItem.separator())
+    window.addItem(withTitle: "Porta tutto in primo piano", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+    windowItem.submenu = window
+    NSApp.windowsMenu = window
+
+    let helpItem = NSMenuItem()
+    main.addItem(helpItem)
+    let help = NSMenu(title: "Aiuto")
+    help.addItem(withTitle: EarendelHelp.title, action: #selector(ChatWindow.showHelp(_:)), keyEquivalent: "?").target = target
+    help.items.last?.identifier = NSUserInterfaceItemIdentifier("help")
+    help.addItem(withTitle: "Rivedi la presentazione", action: #selector(ChatWindow.replayOnboarding(_:)), keyEquivalent: "").target = target
+    help.addItem(withTitle: "Scorciatoie da tastiera", action: #selector(ChatWindow.showShortcutsSettings(_:)), keyEquivalent: "").target = target
+    helpItem.submenu = help
+    NSApp.helpMenu = help
 
     // Impostazioni › Scorciatoie: the person's keys in place of the defaults above.
     AppShortcuts.apply(to: main)
@@ -299,6 +323,20 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         settings.show()
     }
 
+    private lazy var helpWindow = HelpWindow()
+
+    @objc func showHelp(_ sender: Any?) {
+        helpWindow.show()
+    }
+
+    @objc func replayOnboarding(_ sender: Any?) {
+        startOnboarding()
+    }
+
+    @objc func showShortcutsSettings(_ sender: Any?) {
+        settings.show(.shortcuts)
+    }
+
     /// An Earendel menu entry: its section of Impostazioni (`tag` indexes settingsMenuEntries).
     @objc func showSettingsSection(_ sender: NSMenuItem) {
         guard settingsMenuEntries.indices.contains(sender.tag) else { return settings.show() }
@@ -331,7 +369,10 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                 }
             }
         }
-        settings.onShortcutsChanged = { AppShortcuts.apply(to: NSApp.mainMenu) }
+        settings.onShortcutsChanged = { [weak self] in
+            AppShortcuts.apply(to: NSApp.mainMenu)
+            self?.showShortcutKeys()
+        }
         settings.onVoiceChanged = { [weak self] in self?.webView?.evaluateJavaScript(VoiceSettings.chatScript()) }
         settings.onImportRepository = { [weak self] folder in self?.importProject(folder) }
         settings.onDownloadHeavy = { [weak self] in self?.installHeavy(nil) }
@@ -385,6 +426,11 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                 developerWindow.importFolder(folder, token: session?.token ?? "", windowID: windowSessionID)
             }
         }
+    }
+
+    /// The terminal's shells end with the app, explicitly (applicationShouldTerminate).
+    func stopShells() {
+        rightColumn.terminals.closeAll()
     }
 
     func stopProjects(completion: @escaping () -> Void) {
@@ -1549,6 +1595,7 @@ extension ChatWindow: NSMenuItemValidation {
             self?.client.request("POST", "/api/v1/chats/\(chat)/pin") { _, _ in self?.refreshSessions() }
         }
         // Open WebUI's archive toggles: archived sessions leave the list and show under ARCHIVIATE.
+        showShortcutKeys()
         sidebar.onRename = { [weak self] row in self?.renameSession(row.chatID, title: row.title) }
         sidebar.onDelete = { [weak self] row in self?.deleteSession(row.chatID, title: row.title) }
         sidebar.onArchive = { [weak self] chat in
@@ -1998,6 +2045,12 @@ extension ChatWindow: NSMenuItemValidation {
         alert.messageText = title
         alert.informativeText = text
         alert.beginSheetModal(for: window)
+    }
+
+    /// The sidebar's drawn keys: the shortcuts in use for Nuova sessione and Impostazioni.
+    fileprivate func showShortcutKeys() {
+        sidebar.newRow.show(keys: AppShortcuts.keycaps("newSession"))
+        sidebar.settingsRow.show(keys: AppShortcuts.keycaps("settings"))
     }
 
     @objc func renameShownSession(_ sender: Any?) {

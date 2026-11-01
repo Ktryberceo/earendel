@@ -514,15 +514,39 @@
 })();
 
 // "Progetto" mode: the next messages go to the developer job, with no interpretation.
-// The choice is the person's; the task module reads it from X-Earendel-Project.
+// The choice is the person's; the task module reads it from X-Earendel-Project. It holds for the
+// open session only (final26): each chat keeps its own, a new chat starts off, and a choice made
+// before a new chat has its id goes with that chat once the id appears.
 (function () {
-  var KEY = "earendel-project-mode";
+  var PREFIX = "earendel-project-mode:";
+  var pending = null;
+  function chatId() {
+    var match = String(location.pathname || "").match(/^\/c\/([A-Za-z0-9-]{1,64})/);
+    return match ? match[1] : "";
+  }
+  function stored(id) {
+    try { return localStorage.getItem(PREFIX + id); } catch (error) { return null; }
+  }
   function on() {
-    try { return localStorage.getItem(KEY) === "1"; } catch (error) { return false; }
+    carry();
+    var id = chatId();
+    return id ? stored(id) === "1" : pending === true;
   }
   function set(value) {
-    try { localStorage.setItem(KEY, value ? "1" : "0"); } catch (error) { /* stays off */ }
+    var id = chatId();
+    if (id) {
+      try { localStorage.setItem(PREFIX + id, value ? "1" : "0"); } catch (error) { /* stays as it was */ }
+    } else {
+      pending = value;
+    }
     paint();
+  }
+  // The new chat's choice, once its id is in the address; another chat's own choice is kept.
+  function carry() {
+    var id = chatId();
+    if (!id || pending === null) return;
+    if (stored(id) === null) set(pending);
+    pending = null;
   }
 
   var original = window.fetch;
@@ -564,6 +588,7 @@
   function paint() {
     if (!button) return;
     var active = on();
+    shown = active;
     button.setAttribute("aria-pressed", active ? "true" : "false");
     button.title = active ? "Disattiva: Arc torna a scegliere il percorso" : "Attiva: i messaggi avviano il lavoro sul progetto";
     button.style.cssText = [
@@ -580,12 +605,16 @@
       ? "Attivo: il messaggio va al lavoro sul progetto (build e test)."
       : "";
   }
+  var shown = null;
   function ensure() {
+    carry();
     var container = document.getElementById("message-input-container");
     if (!container) return;
     if (!row) build();
     if (row.parentElement !== container) {
       container.insertBefore(row, container.firstChild);
+      paint();
+    } else if (shown !== on()) {
       paint();
     }
   }

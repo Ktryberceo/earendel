@@ -39,6 +39,12 @@ class Wiring(unittest.TestCase):
         self.window = (PACKAGING / 'EarendelWindow.swift').read_text()
         self.views = (PACKAGING / 'WorkspaceViews.swift').read_text()
 
+    def test_quitting_hangs_up_every_shell(self):
+        # final26: the terminal's shells end explicitly when the app quits, not only with the window.
+        quit_handler = re.search(r'func applicationShouldTerminate\(.*?\n    \}\n', self.window, re.S).group(0)
+        self.assertIn('chat.stopShells()', quit_handler)
+        self.assertIn('rightColumn.terminals.closeAll()', self.window)
+
     def test_the_build_compiles_the_new_sources(self):
         sources = re.findall(r'^\s+(packaging/\w+\.swift) \\$', (ROOT / 'scripts/build-mac-app.sh').read_text(), re.M)
         for name in NEW:

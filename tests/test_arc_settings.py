@@ -47,7 +47,10 @@ class Wiring(unittest.TestCase):
 
     def test_menus_take_the_chosen_keys(self):
         self.assertIn('AppShortcuts.apply(to: main)', self.window)
-        self.assertIn('settings.onShortcutsChanged = { AppShortcuts.apply(to: NSApp.mainMenu) }', self.window)
+        changed = self.window[self.window.index('settings.onShortcutsChanged = {'):]
+        changed = changed[:changed.index('\n        }\n')]
+        self.assertIn('AppShortcuts.apply(to: NSApp.mainMenu)', changed)
+        self.assertIn('self?.showShortcutKeys()', changed, 'the sidebar draws the keys in use (final26)')
         for ident in ('"settings"', '"newSession"', '"previousTab"', '"toggleRightColumn"', '"selectAll"'):
             self.assertIn('NSUserInterfaceItemIdentifier(' + ident + ')', self.window)
         self.assertIn('AppShortcuts.isDictation(event)', (PACKAGING / 'QuickEntry.swift').read_text())

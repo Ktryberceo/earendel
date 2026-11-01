@@ -103,7 +103,9 @@ final class KeycapView: NSView {
 final class SidebarActionRow: NSControl {
     let icon: NSImageView
     let title: NSTextField
-    let keycaps: [KeycapView]
+    private(set) var keycaps: [KeycapView]
+    private let caps = NSStackView()
+    private let name: String
     private(set) var hovered = false { didSet { needsDisplay = true } }
     private(set) var pressed = false { didSet { needsDisplay = true } }
 
@@ -116,6 +118,7 @@ final class SidebarActionRow: NSControl {
         icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
         title = NSTextField(labelWithString: text)
         keycaps = keys.map(KeycapView.init)
+        name = text
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         icon.symbolConfiguration = .init(pointSize: 16, weight: .regular)
@@ -124,7 +127,7 @@ final class SidebarActionRow: NSControl {
         title.textColor = .labelColor
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let caps = NSStackView(views: keycaps)
+        keycaps.forEach(caps.addArrangedSubview)
         caps.spacing = 3
         caps.setHuggingPriority(.required, for: .horizontal)
         [icon, title, caps].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
@@ -140,11 +143,24 @@ final class SidebarActionRow: NSControl {
             caps.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             caps.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
-        let shortcut = keys.joined()
-        toolTip = shortcut.isEmpty ? text : "\(text) (\(shortcut))"
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityLabel(text)
+        describe(keys)
+    }
+
+    /// The keys drawn beside the title follow the shortcut in use (Impostazioni › Scorciatoie;
+    /// final26: they kept ⌘N after the shortcut changed). None: no keycaps.
+    func show(keys: [String]) {
+        keycaps.forEach { $0.removeFromSuperview() }
+        keycaps = keys.map(KeycapView.init)
+        keycaps.forEach(caps.addArrangedSubview)
+        describe(keys)
+    }
+
+    private func describe(_ keys: [String]) {
+        let shortcut = keys.joined()
+        toolTip = shortcut.isEmpty ? name : "\(name) (\(shortcut))"
         setAccessibilityHelp(shortcut.isEmpty ? nil : "Scorciatoia \(shortcut)")
     }
 
@@ -326,6 +342,13 @@ enum ConfirmAction {
         }
         alert.beginSheetModal(for: window) { if $0 == .alertFirstButtonReturn { run() } }
     }
+}
+
+/// Ferma, in Agenti and in Attività di Arc: asks first (final26), then stops.
+func confirmStop(_ window: NSWindow?, then run: @escaping () -> Void) {
+    ConfirmAction.ask(window, title: "Fermare questo lavoro di Arc?",
+                      text: "Arc si ferma qui: quello che ha già scritto resta, e puoi riprendere con un nuovo messaggio. Fermare un aiutante non ferma il resto.",
+                      action: "Ferma", then: run)
 }
 
 /// A control meant for the title bar (the sidebar and panel toggles, the session tabs): it, and

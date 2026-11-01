@@ -75,6 +75,14 @@ enum SidebarCheck {
         expect(new.title.intrinsicContentSize.width <= new.title.frame.width, "title not truncated: \(new.title.frame.width)")
         expect(new.keycaps.map(\.key) == ["⌘", "N"], "keycaps: \(new.keycaps.map(\.key))")
         expect(new.keycaps.allSatisfy { $0.frame.width >= 19 && $0.frame.height == 19 }, "keycap size")
+        // 45 (final26): the drawn keys follow a changed shortcut, and go when it is turned off.
+        new.show(keys: ["⌃", "⌥", "T"])
+        expect(new.keycaps.map(\.key) == ["⌃", "⌥", "T"] && new.toolTip == "Nuova sessione (⌃⌥T)" && new.subviews.contains { $0 is NSStackView && $0.subviews.count == 3 },
+               "redrawn: \(new.keycaps.map(\.key)) \(new.toolTip ?? "")")
+        new.show(keys: [])
+        expect(new.keycaps.isEmpty && new.toolTip == "Nuova sessione", "no shortcut, no keys")
+        new.show(keys: ["⌘", "N"])
+        root.layoutSubtreeIfNeeded()
         let titleFrame = frame(new.title, in: new), capsStart = new.keycaps.map { frame($0, in: new).minX }.min()!
         // A label's frame carries 2 pt of padding past its glyphs: 6 between frames is 8 to the text.
         expect(titleFrame.maxX + 6 <= capsStart, "title clear of the keycaps: \(titleFrame.maxX) \(capsStart)")

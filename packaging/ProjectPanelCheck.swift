@@ -279,7 +279,13 @@ enum ProjectPanelCheck {
         expect(exited && tabs.count == 2 && dock.active == 1 && tabs[1].title.stringValue == "\(name) 2", "closing a tab hangs its shell up")
         dock.select(0)
         expect(!page.isHidden && dock.shells[0].view.isHidden && !dock.stop.isEnabled, "back to Arc's tab")
-        dock.shells.forEach { $0.session?.terminate() }
+        // Quitting the app hangs up every shell, not only the window going away (final26).
+        let second = dock.shells[0].session!
+        var ended = false
+        second.onExit = { _ in ended = true }
+        dock.closeAll()
+        wait(10) { ended }
+        expect(ended && second.exited, "every shell ends when the app quits")
         tabBar()
         fonts()
         withExtendedLifetime((window, arc)) {}

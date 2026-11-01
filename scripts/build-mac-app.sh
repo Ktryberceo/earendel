@@ -116,6 +116,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/WorkspacePages.swift \
   packaging/TerminalScreen.swift \
   packaging/TerminalFont.swift \
+  packaging/HelpWindow.swift \
   packaging/ShellTerminal.swift \
   packaging/ProjectPanel.swift \
   packaging/QuickEntry.swift \

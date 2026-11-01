@@ -479,6 +479,11 @@ final class TerminalDockView: NSView {
     required init?(coder: NSCoder) { nil }
 
     deinit {
+        closeAll()
+    }
+
+    /// Hangs up every shell (the app quitting): their programs end with them (final26).
+    func closeAll() {
         shells.forEach { $0.session?.terminate() }
     }
 

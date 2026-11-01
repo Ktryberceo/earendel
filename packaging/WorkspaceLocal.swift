@@ -26,7 +26,9 @@ enum WorkspaceLocal {
         return root.appendingPathComponent(String(digest.prefix(24)), isDirectory: true)
     }
 
-    /// The account's newest job journals, newest first; only one project's when `project` is set.
+    /// Which chat each job came from: the host's receipts (`.earendel-jobs/<id>.json`, `chat_id` and
+    /// `identity.request_sha256`), by request. Attività's «Apri la chat» opens that session, not
+    /// the project's newest (final26). Only regular files, at most 2,000, each under 1 MB.
     static func journals(account: URL, limit: Int = 5, project name: String? = nil) -> [URL] {
         var all: [(url: URL, modified: Date, size: Int)] = []
         for project in (try? FileManager.default.contentsOfDirectory(at: account, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
@@ -90,6 +92,9 @@ struct TerminalJob: Equatable {
     var ended: Bool
     var commands: [TerminalCommand]
     var started: Date? = nil
+    /// The job's request as `job_start` names it: the key of the host's receipt, which knows the chat.
+    /// The chat the job ran for, from `job_start` (journals written before it have none).
+    var chatID: String? = nil
     /// The `end` record's time and outcome (`delivered`, `cancelled`, `failed`…).
     var finished: Date? = nil
     var outcome: String? = nil
@@ -127,7 +132,7 @@ enum JournalReader {
     static func parse(_ text: String, jobID: String, project: String, streams: URL?) -> TerminalJob {
         var request = ""
         var ended = false
-        var started: Date?, finished: Date?, lastSeen: Date?, outcome: String?
+        var started: Date?, finished: Date?, lastSeen: Date?, outcome: String?, chatID: String?
         var helpers = 0, created = 0, modified = 0, deleted = 0
         var commands: [TerminalCommand] = []
         var open: [String: TerminalCommand] = [:]
@@ -142,6 +147,7 @@ enum JournalReader {
             switch kind {
             case "job_start":
                 started = date(row["t"])
+                chatID = (row["chat_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             case "file":
                 switch row["op"] as? String {
                 case "create": created += 1
@@ -187,7 +193,7 @@ enum JournalReader {
             commands += order.compactMap { open[$0] }
         }
         return TerminalJob(jobID: jobID, project: project, request: request, ended: ended, commands: commands,
-                           started: started, finished: finished, outcome: outcome, lastSeen: lastSeen,
+                           started: started, chatID: chatID, finished: finished, outcome: outcome, lastSeen: lastSeen,
                            helpers: helpers, created: created, modified: modified, deleted: deleted)
     }
 

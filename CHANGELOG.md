@@ -19,6 +19,15 @@
   the tokens as the detail.
 - The composer's "+" menu keeps only what works in the app, named for what it does: Allega un file dal
   Mac, Allega una pagina web (indirizzo), Allega un'altra chat.
+- Ingrandisci, Rimpicciolisci and Dimensione reale act by their own step, whatever key they have.
+- Rinomina and Elimina of a session: in the sidebar's menu, a tab's menu and Vista; Elimina always asks.
+- The keys drawn in the sidebar follow the shortcuts chosen in Scorciatoie.
+- Ferma in Agenti and in Attività di Arc asks first.
+- The «Progetto» pill holds for the open session only; a new chat starts with it off.
+- Verifica Earendel stops refreshing when its window closes.
+- The terminal's shells are hung up when the app quits.
+- New menus Finestra (Riduci a icona, Zoom, Porta tutto in primo piano, the open windows) and Aiuto
+  (Aiuto di Earendel ⌘?, a native window; Rivedi la presentazione; Scorciatoie da tastiera).
 
 ### La presentazione
 - A first meeting with Arc after the installation, as a conversation over the chat: name and how Arc

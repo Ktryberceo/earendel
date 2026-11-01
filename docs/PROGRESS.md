@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-01 — final26, interfaccia: 41, 42, 45 (Claude, sessione laterale, ai/final26-ui)
+
+- Zoom legato alla voce, non al tasto; Rinomina ed Elimina della sessione (barra laterale, schede, Vista; Elimina chiede).
+- Tasti disegnati nella barra laterale aggiornati alle scorciatoie; Ferma chiede conferma in Agenti e Attività.
+- Pillola «Progetto» per sessione; timer di Verifica fermo a finestra chiusa; shell chiuse all'uscita; menu Finestra e Aiuto (finestra Aiuto di Earendel).
+- «Apri la chat» per il lavoro giusto: lato app pronto e testato, manca il chat_id dal host (chiesto alla coordinatrice).
+- Check: ArcSettingsCheck, SidebarCheck, AgentsPanelCheck, WorkspaceExtrasCheck, WebConsoleCheck, ProjectPanelCheck, HelpCheck (nuovo), test_project_mode.cjs.
+
 ## 2026-11-01 — final26, interfaccia: 14, 15, 16, 18–22 (Claude, sessione laterale, ai/final26-ui)
 
 - Sviluppo: terminale in basso a tutta larghezza (altezza trascinabile e salvata, ⌃`, schede e Comandi di Arc); pannello a 280 pt di default.

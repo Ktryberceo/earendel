@@ -1613,3 +1613,12 @@ default `transition-property` is `all`, so the new duration made the root font s
 transition, and `getComputedStyle` read the start value. Evidence: the rule was in `cssRules`, other
 rules applied, and removing the motion rule fixed it. Transitions are now `0s` (animations keep
 `.01ms`, so their end events still fire). Regression: `tests/test_appearance.py`.
+
+## 2026-11-01 — The app cannot tell which chat a finished job belongs to
+
+Attività di Arc's «Apri la chat» opened the project's newest session, not the job's (final26, 45).
+The journal's `job_start` has `request_sha256` but no `chat_id`; `/earendel/agents` names the chat
+only while the job's turn is live; the receipts that do map request → chat live in
+`.earendel-jobs/`, which the app must not read (tests/test_workspace_extras.py, since 18d316e5: the
+host owns them). So the host must say it: `chat_id` in `job_start`. The app already reads it
+(`TerminalJob.chatID`, falling back to the project's newest session for older journals).
