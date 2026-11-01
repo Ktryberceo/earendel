@@ -55,7 +55,7 @@ pub fn classify_shell(script: &str) -> Risk {
         return Risk::Risky("il comando non si legge per intero (virgolette o parentesi aperte, o un testo << dentro)".into());
     };
     let parts = split_script(script);
-    let mut risks: Vec<Risk> = parts.iter().map(|(words, truncates)| if *truncates { Risk::Risky("sovrascrive un file con >".into()) } else { simple(words) }).collect();
+    let mut risks: Vec<Risk> = parts.iter().map(|(words, truncates)| if *truncates { Risk::Risky("scrive in un file con > o >>".into()) } else { simple(words) }).collect();
     risks.extend(inner.iter().map(|s| classify_shell(s)).filter(|r| !matches!(r, Risk::Blocked(_))));
     if risks.is_empty() {
         return Risk::Safe;
@@ -176,57 +176,54 @@ fn simple(words: &[String]) -> Risk {
         }
         return Risk::Blocked(format!("{program} non è tra i programmi che Arc può usare"));
     }
-    let flag = |short: char, long: &str| args.iter().any(|a| a == long || (a.starts_with('-') && !a.starts_with("--") && a[1..].contains(short)));
-    match program {
-        "rm" | "rmdir" | "unlink" | "shred" | "truncate" => Risk::Risky("cancella file".into()),
-        "mv" => Risk::Risky("sposta o sovrascrive file".into()),
-        "cp" if !flag('n', "--no-clobber") => Risk::Risky("può sovrascrivere file".into()),
-        "chmod" => Risk::Risky("cambia i permessi dei file".into()),
-        "patch" => Risk::Risky("modifica file".into()),
-        "sed" if args.iter().any(|a| a == "--in-place" || a.starts_with("--in-place=") || (a.starts_with("-i") || (a.starts_with('-') && !a.starts_with("--") && a.contains('i')))) => {
-            Risk::Risky("modifica file sul posto".into())
-        }
-        "ln" if flag('f', "--force") => Risk::Risky("sostituisce file con collegamenti".into()),
-        "tee" if !flag('a', "--append") && args.iter().any(|a| !a.starts_with('-')) => Risk::Risky("sovrascrive file".into()),
-        "tar" if args.first().is_some_and(|a| (!a.starts_with('-') && a.contains('x')) || a == "--extract") || flag('x', "--extract") => {
-            Risk::Risky("estrae file sovrascrivendo quelli che ci sono".into())
-        }
-        "unzip" if !flag('l', "--list") && !flag('t', "--test") => Risk::Risky("estrae file sovrascrivendo quelli che ci sono".into()),
-        "gzip" | "gunzip" if !flag('c', "--stdout") && !flag('l', "--list") && !flag('t', "--test") => Risk::Risky("sostituisce il file originale".into()),
-        "find" => {
-            if args.iter().any(|a| a == "-delete") {
-                return Risk::Risky("cancella i file che trova".into());
-            }
-            match args.iter().position(|a| ["-exec", "-execdir", "-ok", "-okdir"].contains(&a.as_str())) {
-                Some(at) => {
-                    let end = args[at + 1..].iter().position(|a| a == ";" || a == "\\;" || a == "+").map_or(args.len(), |e| at + 1 + e);
-                    simple(&args[at + 1..end])
-                }
-                None => Risk::Safe,
-            }
-        }
-        "xargs" => {
-            // xargs [options] program …: the first word that is not an option or its value.
-            let mut k = 0;
-            while k < args.len() && args[k].starts_with('-') {
-                k += if ["-I", "-n", "-L", "-P", "-s", "-d", "-E"].contains(&args[k].as_str()) { 2 } else { 1 };
-            }
-            if k < args.len() { simple(&args[k..]) } else { Risk::Safe }
-        }
-        // awk is a language: a program that runs commands, reads from them or writes files is asked.
-        "awk" if args.iter().any(|a| a == "-f" || a.starts_with("-f") || ["system", "getline", "|", ">"].iter().any(|w| a.contains(w))) => {
-            Risk::Risky("awk esegue comandi o scrive file".into())
-        }
-        // sqlite3 changes the database, and its dot-commands run programs and write files: always
-        // asked, unless read-only with none of them.
-        "sqlite3" if !args.iter().any(|a| a == "-readonly") || args.iter().any(|a| a.contains(".shell") || a.contains(".system") || a.contains(".output") || a.contains(".once")) => {
-            Risk::Risky("modifica un database o esegue comandi".into())
-        }
-        // Code written inline (-c, -e, -p, combined like -Bc or -pe, or read from stdin with -) is
-        // never guessed at: it is asked. A script or a module (app.py, -m pytest) runs as before.
-        "python3" | "python" | "node" if inline_code(program, args) => Risk::Risky("esegue codice scritto nel comando".into()),
-        _ => Risk::Safe,
+    // Safe by list, never by exclusion (2026-11-01): only these programs in these forms run
+    // without asking; anything else, any option not listed, is risky.
+    let options_only = |allowed: &[&str]| args.iter().filter(|a| a.starts_with('-') && a.len() > 1).all(|a| allowed.contains(&a.as_str()));
+    let safe = match program {
+        // Read-only programs: none of their options writes a file.
+        "ls" | "cat" | "head" | "tail" | "wc" | "stat" | "pwd" | "echo" | "printf" | "true" | "false" | "basename" | "dirname" | "date" => true,
+        "diff" => options_only(&["-u", "-r", "-q", "-N", "-b", "-w", "-B", "-i", "-y", "--brief", "--unified", "--recursive"]),
+        "grep" | "egrep" | "fgrep" => !args.iter().any(|a| a.starts_with("--include-dir") || a == "-f" || a.starts_with("--file")),
+        "find" => find_reads_only(args),
+        "python3" | "python" | "node" => !inline_code(program, args),
+        _ => false,
+    };
+    if safe {
+        Risk::Safe
+    } else {
+        Risk::Risky(match program {
+            "rm" | "rmdir" | "unlink" => "cancella file",
+            "mv" => "sposta o sovrascrive file",
+            "cp" | "tee" | "sort" | "split" | "patch" | "sed" | "tar" | "unzip" | "zip" | "gzip" | "gunzip" => "può scrivere o sovrascrivere file",
+            "chmod" | "ln" | "touch" | "mkdir" => "cambia file o cartelle",
+            "python3" | "python" | "node" => "esegue codice scritto nel comando o fuori dal progetto",
+            "find" => "find con un'azione che scrive, cancella o esegue",
+            _ => "non è tra i comandi che Arc esegue senza chiedere",
+        }.into())
     }
+}
+
+/// `find` that only reads: paths, then tests and `-print`; any action (`-exec`, `-delete`,
+/// `-fprint`, `-fls`, `-ok`…) or a predicate not in this list is risky.
+fn find_reads_only(args: &[String]) -> bool {
+    const READS: &[&str] = &["-name", "-iname", "-path", "-ipath", "-type", "-maxdepth", "-mindepth", "-size", "-mtime", "-mmin", "-newer", "-print",
+                             "-print0", "-prune", "-not", "!", "-o", "-or", "-a", "-and", "(", ")", "\\(", "\\)", "-empty", "-perm", "-regex", "-iregex",
+                             "-depth", "-L", "-H", "-P", "-ls"];
+    let with_value = ["-name", "-iname", "-path", "-ipath", "-type", "-maxdepth", "-mindepth", "-size", "-mtime", "-mmin", "-newer", "-perm", "-regex", "-iregex"];
+    let mut k = 0;
+    while k < args.len() {
+        let a = args[k].as_str();
+        if a.starts_with('-') || ["!", "(", ")", "\\(", "\\)"].contains(&a) {
+            if !READS.contains(&a) {
+                return false;
+            }
+            if with_value.contains(&a) {
+                k += 1;
+            }
+        }
+        k += 1;
+    }
+    true
 }
 
 /// The modules `python3 -m` may run without asking.
@@ -337,18 +334,9 @@ fn split_script(script: &str) -> Vec<(Vec<String>, bool)> {
                     end_word(&mut word, &mut words, &mut redirect_target, &mut truncates);
                 }
                 if chars.get(i + 1) == Some(&'>') {
+                    // >> appends: it writes a file too.
                     i += 1;
-                    redirect_target = false;
-                    // >> appends: its target is not a word of the command either.
-                    let mut k = i + 1;
-                    while k < chars.len() && chars[k] == ' ' {
-                        k += 1;
-                    }
-                    while k < chars.len() && !" ;&|\n".contains(chars[k]) {
-                        k += 1;
-                    }
-                    i = k;
-                    continue;
+                    redirect_target = true;
                 } else if chars.get(i + 1) == Some(&'&') {
                     // >&2, >&-: a stream; >&file: a file, truncated.
                     let mut k = i + 2;
@@ -391,12 +379,8 @@ fn split_script(script: &str) -> Vec<(Vec<String>, bool)> {
             // &> file and &>> file (zsh): both streams to a file.
             '&' if chars.get(i + 1) == Some(&'>') => {
                 end_word(&mut word, &mut words, &mut redirect_target, &mut truncates);
-                if chars.get(i + 2) == Some(&'>') {
-                    i += 2;
-                } else {
-                    i += 1;
-                    redirect_target = true;
-                }
+                i += if chars.get(i + 2) == Some(&'>') { 2 } else { 1 };
+                redirect_target = true;
             }
             ';' | '&' | '|' | '\n' | '(' | ')' | '`' => {
                 // A substitution where the program goes (`` `echo rm` x ``): the program is dynamic.
@@ -444,13 +428,38 @@ mod tests {
     #[test]
     fn reading_building_and_testing_are_safe() {
         for script in [
-            "ls -la", "cat src/main.rs | grep fn | wc -l", "python3 -m pytest -q", "node test.js && echo ok", "mkdir -p out && cp -n a.txt out/",
-            "find . -name '*.py' -print", "sed -n '1,20p' file.txt", "tar -tzf pack.tgz", "unzip -l pack.zip", "gzip -c log > /dev/null",
-            "echo hi >> log.txt", "python3 app.py 2>&1 | tail -5", "A=1 B=2 env python3 x.py", "cd src; ls",
-            "tee -a log.txt < in", "grep -r 'rm -rf' docs", "echo 'rm file'", "sort a | uniq > /dev/null",
-            "awk '{print $1}' data.txt", "sqlite3 -readonly db.sqlite 'SELECT 1'", "[ -f x ] && cat x", "[[ -d out ]] || mkdir out",
+            "ls -la", "cat src/main.rs | grep fn | wc -l", "python3 -m pytest -q", "node test.js && echo ok", "find . -name '*.py' -print",
+            "python3 app.py 2>&1 | tail -5", "A=1 B=2 env python3 x.py", "cd src; ls", "grep -r 'rm -rf' docs", "echo 'rm file'",
+            "head -n 20 a.txt", "diff -u a b", "stat a", "[ -f x ] && cat x", "echo hi > /dev/null", "printf '%s' x", "echo \"$(date)\"",
         ] {
             assert_eq!(classify_shell(script), Risk::Safe, "{script}");
+        }
+    }
+
+    /// Safe by list, never by exclusion: each listed program in a safe form, and a variant that
+    /// leaves the list (an action, an option not listed, a redirection to a file).
+    #[test]
+    fn each_listed_program_has_a_safe_form_and_a_risky_variant() {
+        for (safe, risky_variant) in [
+            ("ls -la src", "ls > list.txt"), ("cat a.txt", "cat a.txt >> b.txt"), ("head -5 a", "head -5 a > b"), ("tail -n 3 log", "tail log | tee copy"),
+            ("wc -l a", "wc -l a &> out"), ("grep -n x a", "grep -n x a > hits"), ("find . -type f -name '*.rs'", "find . -fprint out"),
+            ("find . -maxdepth 2 -print", "find . -fls out"), ("diff -u a b", "diff --side-by-side a b"), ("stat a", "stat a > s"),
+            ("echo ok", "echo ok > main.py"), ("printf x", "printf x >> run.sh"), ("python3 app.py", "python3 -c 'x'"),
+            ("python3 -m unittest", "python3 -m zipfile -e a.zip ."), ("node src/index.js", "node /tmp/x.js"),
+        ] {
+            assert_eq!(classify_shell(safe), Risk::Safe, "{safe}");
+            assert!(risky(risky_variant), "{risky_variant}: {:?}", classify_shell(risky_variant));
+        }
+    }
+
+    /// Programs off the list are asked, whatever their options (2026-11-01 review: tar in creation,
+    /// sort -o, sed w, cp -n then -f, mkdir, touch).
+    #[test]
+    fn programs_off_the_list_are_asked() {
+        for script in ["tar czf out.tgz src", "sort -o a a", "sed -n 'w out' a", "sed 'e ls' a", "cp -n -f a b", "cp -n a b", "mkdir -p out", "touch a",
+                       "sort a | uniq > /dev/null", "awk '{print $1}' data.txt", "sqlite3 -readonly db 'SELECT 1'", "tar -tzf pack.tgz", "unzip -l pack.zip",
+                       "gzip -c log > /dev/null", "sed -n '1,20p' file.txt", "xargs echo < list", "tee -a log < in"] {
+            assert!(risky(script), "{script}: {:?}", classify_shell(script));
         }
     }
 
@@ -538,7 +547,6 @@ mod tests {
                        "/usr/bin/perl x.pl", "/opt/x/tool --go"] {
             assert!(risky(script), "{script}: {:?}", classify_shell(script));
         }
-        assert_eq!(classify_shell("cp -n a.txt b.txt"), Risk::Safe, "cp that never overwrites");
     }
 
     #[test]
