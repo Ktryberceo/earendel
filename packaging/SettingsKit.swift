@@ -598,7 +598,8 @@ final class AppearancePreview: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let accent = EarendelPalette.rgb(dark ? settings.accent.dark : settings.accent.light)
-        let scale = settings.textSize.scale
+        let scale = CGFloat(settings.interfaceScale) / 100
+        let textScale = scale * CGFloat(settings.chatText) / 100
         let page = EarendelPalette.rgb(dark ? 0x171717 : 0xffffff)
         let side = EarendelPalette.rgb(dark ? 0x1c1c1e : 0xf5f5f7)
         let text = EarendelPalette.rgb(dark ? 0xf2f5f7 : 0x081321)
@@ -631,7 +632,7 @@ final class AppearancePreview: NSView {
         // The chat: Arc's message at the chosen width, its line spacing and a link in the accent.
         let area = NSRect(x: sidebarWidth + 18, y: 14, width: bounds.width - sidebarWidth - 36, height: bounds.height - 28)
         let width = area.width * (settings.chatWidth == .narrow ? 0.66 : settings.chatWidth == .medium ? 0.84 : 1)
-        let bodyFont = settings.font.font((13 * scale).rounded(), .regular)
+        let bodyFont = settings.font.font((13 * textScale).rounded(), .regular)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineHeightMultiple = settings.lineSpacing.value / 1.25
         let body = NSMutableAttributedString(string: Self.message, attributes: [.font: bodyFont, .foregroundColor: text, .paragraphStyle: paragraph])
@@ -642,7 +643,7 @@ final class AppearancePreview: NSView {
         body.draw(with: NSRect(x: area.minX, y: area.minY, width: width, height: ceil(bodyRect.height)), options: [.usesLineFragmentOrigin])
 
         // The code block in the code font and size.
-        let codeFont = settings.codeFont.font(CGFloat(settings.codeSize) * 0.9)
+        let codeFont = settings.codeFont.font(CGFloat(settings.codeSize) * 0.9 * scale)
         let code = NSAttributedString(string: Self.code, attributes: [.font: codeFont, .foregroundColor: text])
         let codeTop = area.minY + ceil(bodyRect.height) + (settings.density == .compact ? 8 : 12)
         let codeHeight = min(area.maxY - codeTop - 34, ceil(code.boundingRect(with: NSSize(width: width - 20, height: 400), options: [.usesLineFragmentOrigin]).height) + 16)

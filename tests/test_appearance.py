@@ -54,6 +54,12 @@ class Wiring(unittest.TestCase):
         # The View › Aspetto menu applies the theme the same way.
         self.assertIn('applyEverywhere(AppearanceSettings(.standard), syncReasoning: false)', self.window)
 
+    def test_the_interface_scale_zooms_the_page_with_its_shortcuts(self):
+        self.assertIn('view.pageZoom = CGFloat(AppearanceSettings(.standard).interfaceScale) / 100', self.window)
+        self.assertIn('self.webView?.pageZoom = CGFloat(look.interfaceScale) / 100', self.window)
+        for key in ('"+"', '"="', '"-"', '"0"'):
+            self.assertRegex(self.window, r'#selector\(ChatWindow\.zoomInterface\(_:\)\), keyEquivalent: ' + re.escape(key))
+
     def test_the_chat_style_never_touches_the_bundle(self):
         # CSS variables and rules on Open WebUI's classes, plus its own settings route; no file of the bundle.
         source = (PACKAGING / 'AppearanceSettings.swift').read_text()

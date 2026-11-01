@@ -32,7 +32,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     let theme = SettingsControl.popup(["Sistema", "Chiaro", "Scuro"], nil, nil)
     let accent = SettingsControl.popup(AccentChoice.allCases.map(\.title), nil, nil)
     let interfaceFont = SettingsControl.popup(InterfaceFont.allCases.map(\.title), nil, nil)
-    let textSize = NSSegmentedControl(labels: TextSize.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
+    let interfaceScale = SettingsControl.popup(AppearanceSettings.interfaceScales.map { "\($0) %" }, nil, nil)
+    let chatText = SettingsControl.popup(AppearanceSettings.chatTextSizes.map { "\($0) %" }, nil, nil)
+    private var appearanceObserver: NSObjectProtocol?
     let lineSpacing = NSSegmentedControl(labels: LineSpacing.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
     let codeFont = SettingsControl.popup(CodeFont.allCases.map(\.title), nil, nil)
     let codeSize = SettingsControl.popup(AppearanceSettings.codeSizes.map { "\($0) pt" }, nil, nil)
@@ -401,8 +403,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     private func appearancePage() -> NSView {
-        for control in [theme, accent, interfaceFont, codeFont, codeSize] as [NSControl] { wire(control, #selector(appearanceChanged(_:))) }
-        for control in [textSize, lineSpacing, density, chatWidth] { wire(control, #selector(appearanceChanged(_:))) }
+        for control in [theme, accent, interfaceFont, interfaceScale, chatText, codeFont, codeSize] as [NSControl] { wire(control, #selector(appearanceChanged(_:))) }
+        for control in [lineSpacing, density, chatWidth] { wire(control, #selector(appearanceChanged(_:))) }
+        // ⌘+, ⌘− and ⌘0 change the scale from the View menu: the page shows it.
+        appearanceObserver = NotificationCenter.default.addObserver(forName: EarendelLook.changed, object: nil, queue: .main) { [weak self] _ in
+            self?.loadAppearance()
+        }
         wire(reasoningOpen, #selector(reasoningChanged(_:)))
         wire(reduceMotion, #selector(appearanceChanged(_:)))
         reduceMotionRow = SettingsRow("reduceMotion", control: reduceMotion)
@@ -420,7 +426,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             SettingsGroup("Anteprima", footnote: "Cambia mentre scegli. La chat aperta si aggiorna subito.", [preview]),
             SettingsGroup("Tema e colore", [SettingsRow("theme", control: theme), SettingsRow("accent", control: accent)]),
             SettingsGroup("Testo", footnote: "Questa finestra resta nel carattere di sistema, perché resti sempre leggibile.", [
-                SettingsRow("interfaceFont", control: interfaceFont), SettingsRow("textSize", control: textSize),
+                SettingsRow("interfaceFont", control: interfaceFont), SettingsRow("interfaceScale", control: interfaceScale),
+                SettingsRow("chatText", control: chatText),
                 SettingsRow("lineSpacing", control: lineSpacing),
             ]),
             SettingsGroup("Codice", [SettingsRow("codeFont", control: codeFont), SettingsRow("codeSize", control: codeSize)]),
@@ -436,7 +443,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         value.theme = [Appearance.system, .light, .dark][max(0, theme.indexOfSelectedItem)]
         value.accent = AccentChoice.allCases[max(0, accent.indexOfSelectedItem)]
         value.font = InterfaceFont.allCases[max(0, interfaceFont.indexOfSelectedItem)]
-        value.textSize = TextSize.allCases[max(0, textSize.selectedSegment)]
+        value.interfaceScale = AppearanceSettings.interfaceScales[max(0, interfaceScale.indexOfSelectedItem)]
+        value.chatText = AppearanceSettings.chatTextSizes[max(0, chatText.indexOfSelectedItem)]
         value.lineSpacing = LineSpacing.allCases[max(0, lineSpacing.selectedSegment)]
         value.codeFont = CodeFont.allCases[max(0, codeFont.indexOfSelectedItem)]
         value.codeSize = AppearanceSettings.codeSizes[max(0, codeSize.indexOfSelectedItem)]
@@ -452,7 +460,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         theme.selectItem(at: [Appearance.system, .light, .dark].firstIndex(of: saved.theme) ?? 2)
         accent.selectItem(at: AccentChoice.allCases.firstIndex(of: saved.accent) ?? 0)
         interfaceFont.selectItem(at: InterfaceFont.allCases.firstIndex(of: saved.font) ?? 0)
-        textSize.selectedSegment = TextSize.allCases.firstIndex(of: saved.textSize) ?? 1
+        interfaceScale.selectItem(at: AppearanceSettings.interfaceScales.firstIndex(of: saved.interfaceScale) ?? 1)
+        chatText.selectItem(at: AppearanceSettings.chatTextSizes.firstIndex(of: saved.chatText) ?? 1)
         lineSpacing.selectedSegment = LineSpacing.allCases.firstIndex(of: saved.lineSpacing) ?? 1
         codeFont.selectItem(at: CodeFont.allCases.firstIndex(of: saved.codeFont) ?? 0)
         codeSize.selectItem(at: AppearanceSettings.codeSizes.firstIndex(of: saved.codeSize) ?? 2)

@@ -43,32 +43,6 @@ enum InterfaceFont: String, CaseIterable {
     }
 }
 
-enum TextSize: String, CaseIterable {
-    case small, normal, large, xlarge
-
-    var title: String {
-        switch self {
-        case .small: return "Piccola"
-        case .normal: return "Normale"
-        case .large: return "Grande"
-        case .xlarge: return "Molto grande"
-        }
-    }
-
-    /// The chat's root size (chat.css had 17 px: "every text one point larger").
-    var px: Int {
-        switch self {
-        case .small: return 15
-        case .normal: return 17
-        case .large: return 19
-        case .xlarge: return 21
-        }
-    }
-
-    /// The native views scale their base sizes by the same ratio.
-    var scale: CGFloat { CGFloat(px) / 17 }
-}
-
 enum CodeFont: String, CaseIterable {
     case sfMono, menlo, monaco, courier
 
@@ -153,10 +127,16 @@ enum ChatWidth: String, CaseIterable {
 struct AppearanceSettings: Equatable {
     static let changed = EarendelLook.changed
     static let codeSizes = [12, 13, 14, 15, 16, 18]
+    /// The interface scale in per cent: the whole chat page (WKWebView.pageZoom) and the native
+    /// sidebar's type. ⌘+, ⌘− and ⌘0 step through it (View menu).
+    static let interfaceScales = [90, 100, 110, 125, 150, 175]
+    /// The chat's message text in per cent, on top of the interface scale.
+    static let chatTextSizes = [85, 100, 115, 130, 150]
 
     static let accentKey = "EarendelAccent"
     static let fontKey = "EarendelInterfaceFont"
-    static let textSizeKey = "EarendelTextSize"
+    static let interfaceScaleKey = "EarendelInterfaceScale"
+    static let chatTextKey = "EarendelChatTextSize"
     static let codeFontKey = "EarendelCodeFont"
     static let codeSizeKey = "EarendelCodeSize"
     static let lineSpacingKey = "EarendelLineSpacing"
@@ -167,14 +147,15 @@ struct AppearanceSettings: Equatable {
 
     /// For SettingsArchive: every key of the section with its type.
     static let archiveKeys: [String: SettingsArchive.Kind] = [
-        accentKey: .string, fontKey: .string, textSizeKey: .string, codeFontKey: .string, codeSizeKey: .number,
+        accentKey: .string, fontKey: .string, interfaceScaleKey: .number, chatTextKey: .number, codeFontKey: .string, codeSizeKey: .number,
         lineSpacingKey: .string, densityKey: .string, chatWidthKey: .string, reasoningKey: .bool, reduceMotionKey: .bool,
     ]
 
     var theme: Appearance = .dark
     var accent: AccentChoice = .earendel
     var font: InterfaceFont = .system
-    var textSize: TextSize = .normal
+    var interfaceScale = 100
+    var chatText = 100
     var codeFont: CodeFont = .sfMono
     var codeSize = 14
     var lineSpacing: LineSpacing = .normal
@@ -192,7 +173,10 @@ struct AppearanceSettings: Equatable {
         theme = pick(WorkspacePrefs.appearanceKey, .dark)
         accent = pick(Self.accentKey, .earendel)
         font = pick(Self.fontKey, .system)
-        textSize = pick(Self.textSizeKey, .normal)
+        let scale = defaults.integer(forKey: Self.interfaceScaleKey)
+        interfaceScale = Self.interfaceScales.contains(scale) ? scale : 100
+        let text = defaults.integer(forKey: Self.chatTextKey)
+        chatText = Self.chatTextSizes.contains(text) ? text : 100
         codeFont = pick(Self.codeFontKey, .sfMono)
         let size = defaults.integer(forKey: Self.codeSizeKey)
         codeSize = Self.codeSizes.contains(size) ? size : 14
@@ -207,7 +191,8 @@ struct AppearanceSettings: Equatable {
         defaults.set(theme.rawValue, forKey: WorkspacePrefs.appearanceKey)
         defaults.set(accent.rawValue, forKey: Self.accentKey)
         defaults.set(font.rawValue, forKey: Self.fontKey)
-        defaults.set(textSize.rawValue, forKey: Self.textSizeKey)
+        defaults.set(interfaceScale, forKey: Self.interfaceScaleKey)
+        defaults.set(chatText, forKey: Self.chatTextKey)
         defaults.set(codeFont.rawValue, forKey: Self.codeFontKey)
         defaults.set(codeSize, forKey: Self.codeSizeKey)
         defaults.set(lineSpacing.rawValue, forKey: Self.lineSpacingKey)
@@ -215,6 +200,13 @@ struct AppearanceSettings: Equatable {
         defaults.set(chatWidth.rawValue, forKey: Self.chatWidthKey)
         defaults.set(reasoningOpen, forKey: Self.reasoningKey)
         defaults.set(reduceMotion, forKey: Self.reduceMotionKey)
+    }
+
+    /// One step of ⌘+ (up), ⌘− (down) from `scale`; nil at either end.
+    static func steppedScale(_ scale: Int, up: Bool) -> Int? {
+        let list = interfaceScales
+        if up { return list.first { $0 > scale } }
+        return list.last { $0 < scale }
     }
 
     /// The window appearance for the theme: nil follows the Mac.
@@ -229,7 +221,7 @@ struct AppearanceSettings: Equatable {
     /// The native views' look (Palette.swift). The settings window itself keeps its fixed type.
     func activate() {
         EarendelLook.accent = accent
-        let (font, scale) = (self.font, textSize.scale)
+        let (font, scale) = (self.font, CGFloat(interfaceScale) / 100)
         EarendelLook.font = { size, weight in font.font((size * scale).rounded(), weight) }
         EarendelLook.rowPadding = density == .compact ? 4 : 8
         EarendelLook.reduceMotion = reduceMotion
@@ -251,13 +243,21 @@ struct AppearanceSettings: Equatable {
         --earendel-code-size:\(codeSize)px;--earendel-line:\(lineSpacing.value);--earendel-chat-width:\(chatWidth.css)}
         html.dark:root{--earendel-accent:\(hex(accent.dark))!important;--earendel-fill:\(hex(accent.fillDark))!important;\
         --earendel-on-fill:\(hex(AccentChoice.onFillDark))!important}
-        html{font-size:\(textSize.px)px!important}
         html,body,button,input,textarea,select{font-family:var(--earendel-font)!important}
         pre,code,kbd,samp,.font-mono,.cm-editor,.cm-scroller,.cm-content{font-family:var(--earendel-mono)!important}
         pre,pre code,.cm-editor,.cm-scroller,.cm-content{font-size:var(--earendel-code-size)!important}
         .markdown-prose,.markdown-prose p,.markdown-prose li{line-height:var(--earendel-line)!important}
         .max-w-\\[58rem\\]{max-width:var(--earendel-chat-width)!important}
+        #earendel-thinking,#earendel-stack{--accent:var(--earendel-accent)!important}
         """
+        // The chat's text, only when it is not 100 %: messages (Open WebUI's prose and the person's
+        // own text); the rest of the page follows the interface scale (pageZoom).
+        if chatText != 100 {
+            css += """
+
+            #messages-container .markdown-prose,#messages-container .whitespace-pre-wrap{font-size:\(Double(chatText) / 100)rem!important}
+            """
+        }
         if density == .compact {
             css += """
 

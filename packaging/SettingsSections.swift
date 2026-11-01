@@ -207,7 +207,8 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "theme", title: "Tema", detail: "Sistema segue il Mac; Chiaro e Scuro restano fissi.", keywords: "tema chiaro scuro dark light sistema notte modalità", section: .appearance, sub: 1),
     SettingsItem(id: "accent", title: "Colore d’accento", detail: "Link, pulsanti, icone e intestazioni. Tutti leggibili in chiaro e in scuro.", keywords: "colore accento tinta blu indaco salvia verde prugna viola grafite grigio", section: .appearance, sub: 1),
     SettingsItem(id: "interfaceFont", title: "Carattere dell’interfaccia", detail: "Per la chat e la barra laterale.", keywords: "carattere font tipografia serif arrotondato avenir charter", section: .appearance, sub: 2),
-    SettingsItem(id: "textSize", title: "Dimensione del testo", detail: "Per la chat e la barra laterale.", keywords: "dimensione testo grande piccolo zoom leggibilità corpo", section: .appearance, sub: 2),
+    SettingsItem(id: "interfaceScale", title: "Scala dell’interfaccia", detail: "Tutta la chat e la barra laterale. ⌘+ ingrandisce, ⌘− rimpicciolisce, ⌘0 torna al 100 %.", keywords: "scala zoom ingrandisci rimpicciolisci percentuale dimensione interfaccia grande piccolo", section: .appearance, sub: 2),
+    SettingsItem(id: "chatText", title: "Testo della chat", detail: "Solo i messaggi, sopra la scala dell’interfaccia.", keywords: "dimensione testo messaggi chat grande piccolo leggibilità corpo percentuale", section: .appearance, sub: 2),
     SettingsItem(id: "lineSpacing", title: "Interlinea della chat", detail: "Lo spazio tra le righe dei messaggi.", keywords: "interlinea righe spazio altezza riga", section: .appearance, sub: 2),
     SettingsItem(id: "codeFont", title: "Carattere del codice", detail: "Monospaziato, per i blocchi di codice e i comandi.", keywords: "codice monospaziato mono font menlo monaco sf mono courier", section: .appearance, sub: 3),
     SettingsItem(id: "codeSize", title: "Dimensione del codice", detail: "In punti, solo per i blocchi di codice.", keywords: "codice dimensione grandezza punti", section: .appearance, sub: 3),
@@ -274,7 +275,7 @@ enum SettingsArchive {
         "EarendelSessionsHidden": .bool, "EarendelSidebarWidth": .number, "EarendelPanelWidth": .number,
         "EarendelSessionGrouping": .string, "EarendelSessionOrder": .string, "EarendelSessionState": .string, "EarendelSessionArchived": .bool,
         // Impostazioni › Aspetto (AppearanceSettings.archiveKeys; the theme is EarendelAppearance above).
-        "EarendelAccent": .string, "EarendelInterfaceFont": .string, "EarendelTextSize": .string, "EarendelCodeFont": .string,
+        "EarendelAccent": .string, "EarendelInterfaceFont": .string, "EarendelInterfaceScale": .number, "EarendelChatTextSize": .number, "EarendelCodeFont": .string,
         "EarendelCodeSize": .number, "EarendelLineSpacing": .string, "EarendelDensity": .string, "EarendelChatWidth": .string,
         "EarendelReasoningOpen": .bool, "EarendelReduceMotion": .bool,
         // La presentazione (OnboardingStore; name, language, accent and theme are above).
