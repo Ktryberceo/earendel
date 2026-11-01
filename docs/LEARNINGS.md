@@ -1640,3 +1640,18 @@ rules applied, and removing the motion rule fixed it. Transitions are now `0s` (
 - **Counting saves:** the 790 "save" lines are the whole engine.log since the morning, several
   sessions; final25's own session had 18. Count per session (from `serving Ollama's API` to `no longer
   running`) before drawing conclusions.
+- **Commands in a project's chat now reach a job** (7d591774). After the model's choice, a `chat`
+  route becomes `develop` when the chat's branch has a project and the message explicitly asks to run
+  a command or change files. That means an execution verb with a shell program or the terminal, or a
+  verb that renames, deletes or moves with a file or folder. A question never counts. Routing sets
+  (bench/routing, 376 cases), measured without inference: the rule fires on 0 of 175 chat, 0 of 28
+  command, 0 of 46 file and 3 of 127 develop cases. The guard test
+  `the_rule_never_fires_on_a_routing_case_that_is_not_a_project` keeps it that way. The card names
+  its chat (d4d76571), and the app shows it there (ai/final26-settings).
+- **A check for every part of the plan** (7a8044ba). The contract is written before any code. When the
+  brief plans several programs and the contract runs only some of them, the host names the missing ones
+  and asks once more. It keeps the second contract only if that one runs more of the programs.
+- **The documents model on the GPU when it fits** (40c0686e). Before each load the engine checks
+  whether its 3.8 GB fit beside the loaded models without unloading any (budget and macOS's reading).
+  If so it goes on the GPU, otherwise on the CPU with four threads. Not yet measured live: the
+  indexing time on the GPU and how often it fits beside Heavy and Light.
