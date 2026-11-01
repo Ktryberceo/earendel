@@ -700,6 +700,24 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         writer.write(&reply_json(code, &text(&value))).await?;
         return Ok(());
     }
+    if method == "GET" && (route == "/earendel/machine" || route == "/earendel/models/catalog") {
+        // Impostazioni › Fornitori › Arc: the engine's «Questo Mac» and its catalog, for the person signed in.
+        if !authenticated(host, &headers).await? {
+            writer.write(&reply_json(403, "{}")).await?;
+            return Ok(());
+        }
+        let url = format!("{}{}", crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into()), route);
+        let value = tokio::task::spawn_blocking(move || {
+            let request = crate::resident_model::io::HttpRequest::get(url, 3.0);
+            crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok()
+                .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+        }).await.map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+        match value {
+            Some(v) => writer.write(&reply_json(200, &text(&v))).await?,
+            None => writer.write(&reply_json(502, &text(&json!({"reason": "engine_unavailable"})))).await?,
+        }
+        return Ok(());
+    }
     if method == "GET" && route == "/earendel/models/heavy" {
         if !authenticated(host, &headers).await? {
             writer.write(&reply_json(403, "{}")).await?;

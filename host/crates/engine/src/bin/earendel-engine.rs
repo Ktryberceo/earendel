@@ -173,6 +173,7 @@ fn serve() -> i32 {
     cfg.keep_alive_default = keep_default;
     // One budget for every model loaded at the same time (Light and Heavy kept side by side).
     cfg.memory_budget_gb = Some(memory_bytes()).filter(|b| *b > 0).map(earendel_engine::catalog::models_budget_gb);
+    cfg.memory_bytes = Some(memory_bytes()).filter(|b| *b > 0);
     if !s.allow_pull {
         cfg.registry = String::new();
     } else {

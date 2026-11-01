@@ -64,6 +64,8 @@ pub struct FacadeConfig {
     /// it to the router, whose own check counts Metal's working set (53 of 64 GiB), not the
     /// memory macOS, Docker and the apps need.
     pub memory_budget_gb: Option<f64>,
+    /// The Mac's memory in bytes (`hw.memsize`), for Impostazioni › Fornitori › Arc's «Questo Mac».
+    pub memory_bytes: Option<u64>,
     /// GB macOS has available now ([`crate::memory::available_gb`]): Heavy's slots are chosen from
     /// it before each load ([`crate::catalog::heavy_slots_available`]). `None` keeps the catalog's.
     pub available_memory: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
@@ -112,6 +114,7 @@ impl FacadeConfig {
             answer_time_limit: Duration::from_secs(900),
             cloud: None,
             memory_budget_gb: None,
+            memory_bytes: None,
             available_memory: None,
             on_slots: None,
             // Two minutes: it is loaded for a document and stays out of the chat models' way.
@@ -1596,6 +1599,29 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
     }
 }
 
+/// «Questo Mac» (Impostazioni › Fornitori › Arc): the Mac's memory, what all models together may
+/// take ([`crate::catalog::models_budget_gb`]), what macOS has free now, the loaded models and what
+/// each role takes at its slots. Read only; no model is touched.
+fn machine(inner: &Inner) -> Value {
+    let loaded: Vec<String> = router_models(inner).unwrap_or_default().into_iter().filter(|(_, st)| st == "loaded").map(|(id, _)| id).collect();
+    let rows: Vec<Value> = inner.cfg.catalog.entries.iter().filter(|e| loaded.contains(&e.router_id()))
+        .map(|e| json!({"name": e.name, "label": e.role.label(), "gb": if e.on_cpu { 0.0 } else { crate::catalog::memory_gb(e.role, slots_of(inner, e)) }, "on_cpu": e.on_cpu}))
+        .collect();
+    let used: f64 = rows.iter().filter_map(|r| r["gb"].as_f64()).sum();
+    let roles: Vec<Value> = [Role::Light, Role::Medium, Role::Heavy].iter().map(|r| {
+        let slots = inner.cfg.catalog.entries.iter().find(|e| e.role == *r).map(|e| slots_of(inner, e)).unwrap_or(1);
+        json!({"role": r.as_str(), "label": r.label(), "gb": crate::catalog::memory_gb(*r, slots), "slots": slots})
+    }).collect();
+    json!({
+        "memory_gb": inner.cfg.memory_bytes.map(|b| b as f64 / 1e9),
+        "budget_gb": inner.cfg.memory_budget_gb,
+        "available_gb": available_now(inner),
+        "used_gb": used,
+        "loaded": rows,
+        "roles": roles,
+    })
+}
+
 /// The quantization in a catalog tag ("35b-a3b-coding-mtp-q4_K_M" → "Q4_K_M"), "" when none.
 pub fn quantization(tag: &str) -> String {
     tag.rsplit('-').next().filter(|q| q.to_ascii_lowercase().starts_with('q') && q.len() > 1 && q[1..2].chars().all(|c| c.is_ascii_digit()))
@@ -1836,6 +1862,7 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         }
         ("GET", "/earendel/engine") => engine_status(inner),
         ("GET", "/earendel/downloads") => downloads_status(inner),
+        ("GET", "/earendel/machine") => Response::json(200, &machine(inner)),
         ("GET", "/earendel/slots") => {
             let models: serde_json::Map<String, Value> = inner.cfg.catalog.entries.iter().map(|e| (e.name.clone(), json!(slots_of(inner, e)))).collect();
             // Fewer slots than the Mac's size allows because its memory is taken: helpers wait in turn.

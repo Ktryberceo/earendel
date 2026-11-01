@@ -1102,3 +1102,24 @@ fn the_pressure_a_load_raises_does_not_unload_the_model_it_loaded() {
     assert_eq!(w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/models/unload").count(), 0);
     assert_eq!(slots_reply(w.port)["models"]["qwen3.6:35b-coding"], 2);
 }
+
+/// Impostazioni › Fornitori › Arc, «Questo Mac»: memory, the models' budget, what is free, the
+/// loaded models and what each role takes at its slots.
+#[test]
+fn the_engine_describes_this_mac_for_the_models_page() {
+    let w = world_with(vec![], |cfg| {
+        cfg.memory_bytes = Some(64 * 1024 * 1024 * 1024);
+        cfg.memory_budget_gb = Some(earendel_engine::catalog::models_budget_gb(64 * 1024 * 1024 * 1024));
+        cfg.available_memory = Some(Arc::new(|| Some(30.0)));
+    });
+    let (status, body) = request(w.port, "GET", "/earendel/machine", None);
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert!((v["memory_gb"].as_f64().unwrap() - 68.72).abs() < 0.01, "{v}");
+    assert!((v["budget_gb"].as_f64().unwrap() - 41.23).abs() < 0.01, "{v}");
+    assert_eq!(v["available_gb"], json!(30.0));
+    let roles: Vec<&str> = v["roles"].as_array().unwrap().iter().map(|r| r["role"].as_str().unwrap()).collect();
+    assert_eq!(roles, ["light", "medium", "heavy"]);
+    assert_eq!(v["roles"][0]["gb"], json!(11.09));
+    assert!(v["loaded"].is_array() && v["used_gb"].as_f64().is_some(), "{v}");
+}
