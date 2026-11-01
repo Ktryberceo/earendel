@@ -286,6 +286,10 @@ fn a_finish_that_changed_nothing_is_not_held_to_the_checker() {
     let unchanged = run(vec![turn(vec![finish.clone()])]);
     assert!(unchanged.iter().any(|r| r["phase"] == "unchanged"), "{unchanged:?}");
     assert!(!unchanged.iter().any(|r| r["phase"] == "checker"), "no checker for a job that changed nothing: {unchanged:?}");
+    // Never a success nor verified, and the delivery says no file changed.
+    let headline = crate::developer_checker::headline("python_test", &Value::Null, &json!({"state": "no_changes", "reason": "no_changes"})).unwrap();
+    assert!(headline.starts_with("Nessuna modifica: non ho cambiato nessun file") && headline.contains("non è stato fatto"), "{headline}");
+    assert!(!crate::developer_checker::labelled_verified(&json!({"ok": true, "acceptance": {"state": "no_changes"}})));
     let changed = run(vec![turn(vec![call("write_file", json!({"path": "main.py", "content": "print('altro')\n"})), finish])]);
     assert!(changed.iter().any(|r| r["phase"] == "checker"), "a change is checked as before: {changed:?}");
 }

@@ -1205,6 +1205,9 @@ pub fn labelled_verified(result: &Value) -> bool {
         && get(get(result, "acceptance"), "state").as_str() == Some("observed_pass")
 }
 
+/// The first sentence of a delivery whose job changed no file.
+pub const NO_CHANGES_HEADLINE: &str = "Nessuna modifica: non ho cambiato nessun file del progetto. Se la richiesta chiedeva di cambiare o costruire qualcosa, non è stato fatto; qui sotto c\u{2019}è solo la mia risposta.";
+
 /// `reservation(acceptance)`: the host's sentence for a delivery not observed passing.
 pub fn reservation(acceptance: &Value) -> String {
     let code = get(acceptance, "reason").as_str().filter(|c| !c.is_empty()).unwrap_or("no_contract");
@@ -1215,6 +1218,11 @@ pub fn reservation(acceptance: &Value) -> String {
 
 /// `headline(verification, concerns, acceptance)`: the first sentence of a delivery.
 pub fn headline(verification: &str, concerns: &Value, acceptance: &Value) -> JR<String> {
+    // The job changed no file: neither a success nor verified, and said plainly (founder's check of
+    // 2076f7a7: a request to change or build something that changed nothing must not look done).
+    if get(acceptance, "state").as_str() == Some("no_changes") {
+        return Ok(NO_CHANGES_HEADLINE.to_string());
+    }
     let passed = get(acceptance, "state").as_str() == Some("observed_pass");
     if !py::truthy(concerns) && passed {
         return Ok(format!("Progetto verificato: {verification}."));

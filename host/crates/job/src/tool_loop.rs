@@ -2775,9 +2775,12 @@ impl Job {
         // A job that changed nothing delivers no program of its own: an answer about the project
         // is not held to a program's checks (live test final17: a correct answer without changes
         // was refused as not_matched, and the model then rewrote main.py to print it).
-        let unchanged = self.st().tl.start_state.as_deref() == Some(self.source_state(h)?.as_str());
+        let now_state = self.source_state(h)?;
+        let unchanged = self.st().tl.start_state.as_deref() == Some(now_state.as_str());
         if unchanged {
             self.history_push(dict(vec![("step", json!(turn)), ("phase", s("unchanged")), ("ok", json!(true))]));
+            // Never verified, and said first: if the request asked for a change, it was not made.
+            self.tl(|t| t.checker_verdict = json!({"state": "no_changes", "reason": "no_changes", "detail": "", "checks": 0, "ran": 0, "source_state": now_state}));
         }
         if self.a().acceptance_first && !unchanged {
             let accepting = monotonic();
