@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from datetime import datetime
 
 from reasoning import _text_of, apply_request, choose
@@ -192,6 +193,43 @@ def person_line(user=None, model=None):
         return ""
     prompt = saved.get("prompt")
     return prompt[:PERSON_MAX_CHARS] if isinstance(prompt, str) else ""
+
+
+# Shown under the answer when the message only proposed a memory (live test final17: the chat said
+# "Ho memorizzato" for a proposal still to confirm).
+PENDING_MEMORY_LINE = "Ricordo in attesa di conferma nella pagina Memoria."
+PENDING_MEMORY_MAX_AGE_S = 600
+
+
+def _person_file(user):
+    folder = os.environ.get("EARENDEL_PERSONAL_MEMORY")
+    if not folder or not isinstance(user, str) or not user:
+        return None
+    return os.path.join(folder, hashlib.sha256(user.encode("utf-8")).hexdigest()[:24] + ".json")
+
+
+def pending_memory(user, question, now=None):
+    """True when the host just saved a proposal from this message: an unconfirmed entry, added in the
+    last ten minutes, whose text is in the question. The host decides what a proposal is
+    (personal_memory.rs); this only reads what it wrote."""
+    path = _person_file(user)
+    if not path or not isinstance(question, str) or not question:
+        return False
+    try:
+        with open(path, encoding="utf-8") as handle:
+            saved = json.load(handle)
+    except (OSError, ValueError):
+        return False
+    now = time.time() if now is None else now
+    said = " ".join(question.lower().split())
+    for entry in saved.get("entries", []) if isinstance(saved, dict) else []:
+        if not isinstance(entry, dict) or entry.get("confirmed") is not False:
+            continue
+        text = " ".join(str(entry.get("text") or "").lower().split())
+        added = entry.get("added_at")
+        if text and text in said and isinstance(added, (int, float)) and now - added <= PENDING_MEMORY_MAX_AGE_S:
+            return True
+    return False
 
 
 def arc_system(body, now=None, zone=None, user=None):
@@ -448,7 +486,7 @@ class Filter:
                  'Chiama write_file senza argomenti; nome e contenuto sono già validati.'}]
         return body
 
-    async def outlet(self, body, __event_emitter__=None):
+    async def outlet(self, body, __event_emitter__=None, __user__=None):
         messages = body.get("messages") if isinstance(body, dict) else None
         if not isinstance(messages, list):
             return body
@@ -461,6 +499,15 @@ class Filter:
                 question = _text_of(message.get("content")) or question
             elif message.get("role") == "assistant":
                 assistant = message
+        user = (__user__ or {}).get("id") if isinstance(__user__, dict) else None
+        if isinstance(assistant, dict) and pending_memory(user, question):
+            content = assistant.get("content") if isinstance(assistant.get("content"), str) else ""
+            if PENDING_MEMORY_LINE not in content:
+                text = f"{content.rstrip()}\n\n_{PENDING_MEMORY_LINE}_" if content.strip() else f"_{PENDING_MEMORY_LINE}_"
+                assistant["content"] = text
+                assistant["output"] = [{"type": "message", "role": "assistant", "status": "completed",
+                                        "content": [{"type": "output_text", "text": text}]}]
+                await _show(__event_emitter__, text)
         decision = choose(question)
         if decision.kind == "calculation" and isinstance(assistant, dict):
             text = decision.shown or "Non ho un calcolo verificato per questa richiesta. Non invento il numero."

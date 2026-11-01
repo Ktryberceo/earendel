@@ -195,6 +195,8 @@ impl Config {
         // An attachment's text goes into the system message (Open WebUI's default is the last
         // user message): it stays at the start of every turn's prompt, so the engine reuses it.
         set("RAG_SYSTEM_CONTEXT", "true");
+        // Open WebUI's own memories stay off: Earendel's Memoria keeps what the person says.
+        set("ENABLE_MEMORIES", "false");
         set("ENABLE_OPENAI_API", "false");
         set("WEBUI_NAME", "Earendel");
         set("WEBUI_AUTH", "true");
