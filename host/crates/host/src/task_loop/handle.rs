@@ -655,9 +655,22 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         }
         let account = crate::cloud_gate::account_key(&user);
         let (method, route) = (method.to_string(), route.to_string());
+        let changed = method == "POST" && (route == crate::cloud_gate::CONFIG || route == crate::cloud_gate::KEY);
         let (code, value) = tokio::task::spawn_blocking(move || crate::cloud_gate::answer(&account, &method, &route, &body))
             .await
             .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+        // After a change the chat's selector follows at once, with the person's own login (final26:
+        // the models chosen after «Collega» appear without a restart). A failure leaves the change saved.
+        if changed && code == 200 {
+            if let Ok(listed) = host.exchange("GET", "/api/v1/models/all", &auth, None, 5.0).await {
+                let existing = view::loads_bytes(&listed.payload).unwrap_or(Value::Null);
+                let mut json_auth = auth.clone();
+                json_auth.insert("content-type".into(), json!("application/json"));
+                for (path, record) in crate::cloud_gate::selector_updates(&value, &existing) {
+                    let _ = host.exchange("POST", path, &json_auth, Some(record.to_string().as_bytes()), 5.0).await;
+                }
+            }
+        }
         writer.write(&reply_json(code, &text(&value))).await?;
         return Ok(());
     }
