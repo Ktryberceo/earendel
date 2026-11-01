@@ -1,0 +1,93 @@
+"""The work window's layout (2026-11-01): session tabs in the title bar, draggable column edges, the
+project panel with the file tree and the terminals, the sessions filter menu. ProjectPanelCheck.swift
+drives the panel without the app: the terminal screen fed with escape sequences, a real /bin/sh in a
+pseudo-terminal in a temporary folder, the tree of a temporary project, the terminal tabs. The tabs,
+edges and filter menu are checked by WindowChromeCheck.swift, SidebarCheck.swift and
+WorkspaceCheck.swift; the wiring tests here read the sources. No app launch, no host, no model."""
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGING = ROOT / 'packaging'
+NEW = ('TerminalScreen.swift', 'ShellTerminal.swift', 'ProjectPanel.swift')
+
+
+@unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')
+class ProjectPanel(unittest.TestCase):
+    def test_terminal_shell_tree_and_tabs(self):
+        sources = [str(PACKAGING / name) for name in
+                   ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift', 'Avatars.swift',
+                    'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'AgentsPanel.swift', 'WorkspaceLocal.swift',
+                    'TerminalPage.swift', *NEW, 'ProjectPanelCheck.swift')]
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'project-panel-check'
+            built = subprocess.run(['swiftc', '-parse-as-library', '-target', 'arm64-apple-macosx13.0', '-o', str(binary),
+                                    *sources, '-framework', 'Cocoa', '-framework', 'WebKit'],
+                                   capture_output=True, text=True, timeout=600)
+            self.assertEqual(built.returncode, 0, built.stderr[-4000:])
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120, cwd=directory)
+        self.assertEqual(ran.returncode, 0, ran.stderr[-4000:])
+        self.assertEqual(ran.stdout.strip(), 'PASS')
+
+
+class Wiring(unittest.TestCase):
+    def setUp(self):
+        self.window = (PACKAGING / 'EarendelWindow.swift').read_text()
+        self.views = (PACKAGING / 'WorkspaceViews.swift').read_text()
+
+    def test_the_build_compiles_the_new_sources(self):
+        sources = re.findall(r'^\s+(packaging/\w+\.swift) \\$', (ROOT / 'scripts/build-mac-app.sh').read_text(), re.M)
+        for name in NEW:
+            self.assertIn('packaging/' + name, sources)
+            self.assertLess(sources.index('packaging/' + name), sources.index('packaging/EarendelWindow.swift'))
+        self.assertNotIn('packaging/ProjectPanelCheck.swift', sources)  # its own @main
+        self.assertLess(sources.index('packaging/TerminalPage.swift'), sources.index('packaging/ProjectPanel.swift'))
+
+    def test_the_window_uses_the_panel_the_tabs_and_the_filters(self):
+        self.assertIn('private let rightColumn = ProjectPanelView(frame: .zero)', self.window)
+        self.assertNotIn('RightColumnView', self.window + self.views)
+        # The panel opens in both views now (it was Advanced only, and Giuseppe could not find the
+        # terminal); the button in the bar and ⌥⌘B toggle it.
+        toggle = self.window[self.window.index('@objc func toggleRightColumn'):]
+        toggle = toggle[:toggle.index('\n    }\n')]
+        self.assertNotIn('advanced', toggle)
+        self.assertIn('layout.panelToggle.action = #selector(toggleRightColumn(_:))', self.window)
+        self.assertIn('workspaceLayout?.showPanel(prefs.rightColumnOpen)', self.window)
+        # The sidebar's Terminale opens the panel on Arc's tab.
+        self.assertIn('.terminal: { [weak self] in self?.showTerminals(arc: true) }', self.window)
+        self.assertIn('rightColumn.terminals.arcView = panelArc.embed(token: client.token)', self.window)
+        # The page's address decides the shown tab; ⌘W closes it, ⌘N opens one.
+        self.assertIn('tabs.follow(chat)', self.window[self.window.index('private func chatChanged'):])
+        self.assertIn('action: #selector(ChatWindow.closeTab(_:)), keyEquivalent: "w"', self.window)
+        self.assertIn('layout.tabs.onNew = { [weak self] in self?.newConversation(nil) }', self.window)
+        # Widths refit when the window changes size.
+        self.assertIn('NSWindow.didResizeNotification', self.window)
+        # Archive and mark read go to Open WebUI's and the host's own routes.
+        self.assertIn('"/api/v1/chats/\\(chat)/archive"', self.window)
+        self.assertIn('"/api/v1/chats/archived?page=1"', self.window)
+        self.assertIn('"/earendel/sessions/\\(chat)/seen"', self.window)
+
+    def test_the_panel_never_leaves_the_account_folder(self):
+        panel = self.window[self.window.index('private func showPanelProject'):]
+        panel = panel[:panel.index('\n    }\n')]
+        self.assertIn('WorkspaceLocal.accountFolder(userID: id)', panel)
+        self.assertIn('hasPrefix(account.standardizedFileURL.path + "/")', panel)
+        tree = (PACKAGING / 'ProjectPanel.swift').read_text()
+        self.assertIn('values?.isDirectory == true && values?.isSymbolicLink != true', tree)
+
+    def test_the_shell_is_the_persons_without_earendels_variables(self):
+        shell = (PACKAGING / 'ShellTerminal.swift').read_text()
+        self.assertIn('!$0.key.hasPrefix("EARENDEL_")', shell)
+        self.assertIn('forkpty(&fd, nil, nil, &size)', shell)
+        # After the fork the child only changes folder and execs: nothing that allocates.
+        child = shell[shell.index('if child == 0 {'):]
+        child = child[:child.index('\n        }\n')]
+        self.assertEqual(re.findall(r'\b(\w+)\(', child), ['chdir', 'execve', '_exit'])
+
+
+if __name__ == '__main__':
+    unittest.main()

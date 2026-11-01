@@ -29,6 +29,22 @@ final class WorkspaceClient {
             DispatchQueue.main.async { completion(code, value) }
         }.resume()
     }
+    /// The same for a route that answers with a JSON list (Open WebUI's archived chats).
+    func requestList(_ method: String, _ path: String, completion: @escaping (Int, [[String: Any]]?) -> Void) {
+        guard let url = URL(string: path, relativeTo: hostURL) else { return completion(0, nil) }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        session.dataTask(with: request) { data, response, _ in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let value = data.flatMap { bytes -> [[String: Any]]? in
+                guard bytes.count <= 4_194_304 else { return nil }
+                return try? JSONSerialization.jsonObject(with: bytes) as? [[String: Any]]
+            }
+            DispatchQueue.main.async { completion(code, value) }
+        }.resume()
+    }
+
     /// The same with a JSON body (`POST`).
     func send(_ method: String, _ path: String, body: [String: Any], completion: @escaping (Int, [String: Any]?) -> Void) {
         guard let url = URL(string: path, relativeTo: hostURL), let data = try? JSONSerialization.data(withJSONObject: body) else { return completion(0, nil) }
@@ -932,6 +948,8 @@ final class SessionTabView: NSView {
     var onSelect: (() -> Void)?
     var onClose: (() -> Void)?
     var active = false { didSet { restyle() } }
+    /// False for a tab that cannot close (the panel's Arc tab).
+    var closable = true { didSet { restyle() } }
     private var hovered = false { didSet { restyle() } }
 
     init(title text: String, state: String) {
@@ -976,7 +994,7 @@ final class SessionTabView: NSView {
 
     private func restyle() {
         title.textColor = active ? .labelColor : .secondaryLabelColor
-        close.isHidden = !(active || hovered)
+        close.isHidden = !closable || !(active || hovered)
         setAccessibilityValue(active ? 1 : 0)
         needsDisplay = true
     }

@@ -44,6 +44,10 @@ final class TerminalPageView: NSView {
     private(set) var opened: Set<String> = []
     private(set) var stopButtons: [String: NSButton] = [:]
     private var trees: [AgentTree] = []
+    private var scrollTop: NSLayoutConstraint?
+    private var listInset: NSLayoutConstraint?
+    private var listWidth: NSLayoutConstraint?
+    private weak var header: NSView?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -76,6 +80,9 @@ final class TerminalPageView: NSView {
         [top, summary, scroll].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         let width = list.widthAnchor.constraint(equalToConstant: 760)
         width.priority = .defaultHigh
+        let scrollTop = scroll.topAnchor.constraint(equalTo: summary.bottomAnchor, constant: 12)
+        let listInset = list.leadingAnchor.constraint(greaterThanOrEqualTo: document.leadingAnchor, constant: 32)
+        (self.scrollTop, self.listInset, listWidth, header) = (scrollTop, listInset, width, top)
         NSLayoutConstraint.activate([
             top.topAnchor.constraint(equalTo: topAnchor, constant: 24),
             top.leadingAnchor.constraint(equalTo: list.leadingAnchor),
@@ -83,7 +90,7 @@ final class TerminalPageView: NSView {
             summary.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 6),
             summary.leadingAnchor.constraint(equalTo: list.leadingAnchor),
             summary.trailingAnchor.constraint(equalTo: list.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: summary.bottomAnchor, constant: 12),
+            scrollTop,
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -93,7 +100,7 @@ final class TerminalPageView: NSView {
             list.topAnchor.constraint(equalTo: document.topAnchor, constant: 8),
             list.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -32),
             list.centerXAnchor.constraint(equalTo: document.centerXAnchor),
-            list.leadingAnchor.constraint(greaterThanOrEqualTo: document.leadingAnchor, constant: 32),
+            listInset,
             width,
         ])
         showMessage("Caricamento…")
@@ -101,9 +108,28 @@ final class TerminalPageView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    /// As the project panel's Arc tab: no title, no way back (it is not over the chat), the list
+    /// from edge to edge.
+    private(set) var embedded = false
+
+    func embed() {
+        guard !embedded, let header else { return }
+        embedded = true
+        header.isHidden = true
+        summary.isHidden = true
+        scrollTop?.isActive = false
+        if let scroll = list.enclosingScrollView { scroll.topAnchor.constraint(equalTo: topAnchor, constant: 2).isActive = true }
+        listInset?.constant = 12
+        listWidth?.constant = 4_000
+        close.keyEquivalent = ""
+        needsDisplay = true
+    }
+
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
-        effectiveAppearance.performAsCurrentDrawingAppearance { layer?.backgroundColor = CapabilitiesPalette.page.cgColor }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = embedded ? NSColor.clear.cgColor : CapabilitiesPalette.page.cgColor
+        }
     }
 
     @objc private func goBack(_ sender: Any?) { onClose?() }
@@ -338,6 +364,20 @@ final class TerminalPresenter {
         view.isHidden = true
         timer?.invalidate()
         timer = nil
+    }
+
+    /// The project panel's Arc tab: the same page, embedded, refreshed every second while the tab
+    /// shows (the panel open and the tab chosen).
+    func embed(token: String) -> NSView {
+        client.token = token
+        view.embed()
+        guard timer == nil else { return view }
+        refresh()
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self, !self.view.isHiddenOrHasHiddenAncestor, self.view.window?.isVisible == true else { return }
+            self.refresh()
+        }
+        return view
     }
 
     private func refresh() {

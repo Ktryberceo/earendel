@@ -161,6 +161,11 @@ private func installMenus() {
     let view = NSMenu(title: "Vista")
     let target = ChatWindow.current
     view.addItem(withTitle: "Nuova sessione", action: #selector(ChatWindow.newConversation(_:)), keyEquivalent: "n").target = target
+    view.addItem(withTitle: "Chiudi tab", action: #selector(ChatWindow.closeTab(_:)), keyEquivalent: "w").target = target
+    view.addItem(withTitle: "Tab successiva", action: #selector(ChatWindow.nextTab(_:)), keyEquivalent: "\t").keyEquivalentModifierMask = [.control]
+    view.items.last?.target = target
+    view.addItem(withTitle: "Tab precedente", action: #selector(ChatWindow.previousTab(_:)), keyEquivalent: "\u{19}").keyEquivalentModifierMask = [.control, .shift]
+    view.items.last?.target = target
     view.addItem(NSMenuItem.separator())
     let modes = NSMenuItem(title: "Cambia cosa vedi, non cosa sa fare Arc", action: nil, keyEquivalent: "")
     modes.isEnabled = false
@@ -170,7 +175,7 @@ private func installMenus() {
     view.addItem(NSMenuItem.separator())
     view.addItem(withTitle: SidebarToggleButton.title(shown: true), action: #selector(ChatWindow.toggleSessions(_:)), keyEquivalent: "s").keyEquivalentModifierMask = [.command, .control]
     view.items.last?.target = target
-    view.addItem(withTitle: "File e revisione", action: #selector(ChatWindow.toggleRightColumn(_:)), keyEquivalent: "b").keyEquivalentModifierMask = [.command, .option]
+    view.addItem(withTitle: PanelToggleButton.title(shown: false), action: #selector(ChatWindow.toggleRightColumn(_:)), keyEquivalent: "b").keyEquivalentModifierMask = [.command, .option]
     view.items.last?.target = target
     view.addItem(NSMenuItem.separator())
     let appearanceItem = NSMenuItem(title: "Aspetto", action: nil, keyEquivalent: "")
@@ -259,11 +264,20 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private let connectors = ConnectorsPresenter()
     /// Artefatti, Capacità and Routine take the chat's place one at a time (WorkspacePages.swift).
     private let pages = WorkspacePages()
-    private let rightColumn = RightColumnView(frame: .zero)
+    /// The project panel: the session's files and the terminals (ProjectPanel.swift).
+    private let rightColumn = ProjectPanelView(frame: .zero)
+    /// Arc's commands again, embedded as the panel's first terminal tab (TerminalPage.swift).
+    private let panelArc = TerminalPresenter()
+    /// The open sessions as tabs above the chat; the page's address decides the shown one.
+    private var tabs = SessionTabs()
+    /// The account's projects folder, once the signed-in person is known.
+    private var accountFolder: URL?
+    private var resizeObserver: NSObjectProtocol?
+    /// A shell waits for the session's folder before it opens, so it starts there.
+    private var shellWanted = false
     private var artifactsPage: ArtifactsPageView?
     private var livePreview: LivePreviewWindow?
     private var workspaceLayout: WorkspaceLayout?
-    private var rightWidth: NSLayoutConstraint?
     private var workspaceTimer: Timer?
     private var workspaceTicks = 0
     private var sessionsPending = false
@@ -684,7 +698,14 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         workspaceLayout = layout
         layout.toggle.target = self
         layout.toggle.action = #selector(toggleSessions(_:))
-        self.rightWidth = layout.rightWidth
+        layout.panelToggle.target = self
+        layout.panelToggle.action = #selector(toggleRightColumn(_:))
+        layout.tabs.onSelect = { [weak self] index in self?.showTab(index) }
+        layout.tabs.onClose = { [weak self] index in self?.closeTab(at: index) }
+        layout.tabs.onNew = { [weak self] in self?.newConversation(nil) }
+        resizeObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
+            self?.workspaceLayout?.refit()
+        }
         window.contentView = root
         layout.alignToggle(in: window)
         webView = view
@@ -1369,7 +1390,8 @@ extension ChatWindow: NSMenuItemValidation {
             .capabilities: { [weak self] in if let self, let chat = self.webView { self.capabilities.show(over: chat) } },
             .routines: { [weak self] in self?.showRoutines() },
             .memory: { [weak self] in if let self, let chat = self.webView { self.memory.show(over: chat) } },
-            .terminal: { [weak self] in if let self, let chat = self.webView { self.terminal.show(over: chat, token: self.client.token) } },
+            // Terminale opens the project panel on Arc's tab: the terminals live there, at hand.
+            .terminal: { [weak self] in self?.showTerminals(arc: true) },
             .connectors: { [weak self] in if let self, let chat = self.webView { self.connectors.show(over: chat) } },
         ], agents: { [weak self] in self.map { $0.agentsPanel.show(token: $0.client.token) } })
         sidebar.onSettings = { [weak self] in self?.showSettings(nil) }
@@ -1381,6 +1403,24 @@ extension ChatWindow: NSMenuItemValidation {
         sidebar.onPin = { [weak self] chat in
             self?.client.request("POST", "/api/v1/chats/\(chat)/pin") { _, _ in self?.refreshSessions() }
         }
+        // Open WebUI's archive toggles: archived sessions leave the list and show under ARCHIVIATE.
+        sidebar.onArchive = { [weak self] chat in
+            self?.client.request("POST", "/api/v1/chats/\(chat)/archive") { _, _ in
+                self?.refreshSessions()
+                self?.refreshArchived()
+            }
+        }
+        sidebar.onMarkRead = { [weak self] chats in
+            guard let self else { return }
+            let group = DispatchGroup()
+            for chat in chats {
+                group.enter()
+                self.client.request("POST", "/earendel/sessions/\(chat)/seen") { _, _ in group.leave() }
+            }
+            group.notify(queue: .main) { self.refreshSessions() }
+        }
+        sidebar.onFilterChange = { [weak self] filter in if filter.showArchived { self?.refreshArchived() } }
+        rightColumn.terminals.arcView = panelArc.embed(token: client.token)
         statusBar.onDetails = { [weak self] in self?.showStatusDetails() }
         statusBar.onDownloads = { [weak self] in self?.showDownloads() }
         statusBar.onPauseDownloads = { [weak self] pause in self?.pauseDownloads(pause) }
@@ -1391,12 +1431,16 @@ extension ChatWindow: NSMenuItemValidation {
         applyLayout()
         refreshStatus()
         refreshSessions()
+        if sidebar.filter.showArchived { refreshArchived() }
         workspaceTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             guard let self, self.window.isVisible, !self.window.isMiniaturized else { return }
             self.workspaceTicks += 1
             if self.workspaceTicks % 2 == 0 { self.refreshSessions() }
             if self.workspaceTicks % 3 == 0 { self.refreshStatus() }
-            if self.workspaceTicks % 10 == 0 { self.pushProjectFiles() }
+            if self.workspaceTicks % 10 == 0 {
+                self.pushProjectFiles()
+                if !self.rightColumn.isHidden { self.rightColumn.reloadTree(nil) }
+            }
         }
     }
 
@@ -1409,9 +1453,7 @@ extension ChatWindow: NSMenuItemValidation {
         workspaceLayout?.showSidebar(sessionsShown, sidebar,
                                      animated: animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         workspaceLayout?.toggle.isHidden = prefs.webSidebar
-        let right = mode == .advanced && prefs.rightColumnOpen
-        rightColumn.isHidden = !right
-        rightWidth?.constant = right ? 320 : 0
+        workspaceLayout?.showPanel(prefs.rightColumnOpen)
         statusBar.update(status: statusBar.status, mode: mode, chat: shownChat, project: projectOfShownChat())
         webView?.evaluateJavaScript("try{localStorage.setItem('earendel-view-mode','\(mode.rawValue)')}catch(e){}")
     }
@@ -1434,6 +1476,8 @@ extension ChatWindow: NSMenuItemValidation {
             }
         }
         sidebar.select(chat)
+        tabs.follow(chat)
+        renderTabs()
         markSeen()
         pushProjectFiles()
         statusBar.update(status: statusBar.status, mode: prefs.mode, chat: chat, project: projectOfShownChat())
@@ -1479,6 +1523,7 @@ extension ChatWindow: NSMenuItemValidation {
         guard let view = webView else { return }
         guard let chat = shownChat, !client.token.isEmpty else {
             view.evaluateJavaScript("window.__earendelProjectFiles=null;")
+            showPanelProject(nil)
             return
         }
         let query = chat.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? chat
@@ -1486,6 +1531,7 @@ extension ChatWindow: NSMenuItemValidation {
             guard let self, self.shownChat == chat else { return }
             let files = code == 200 ? (value?["files"] as? [String] ?? []) : []
             let project = value?["project"] as? String ?? ""
+            self.showPanelProject(code == 200 && !project.isEmpty ? project : nil)
             let payload: [String: Any] = ["chat": chat, "project": project, "files": files]
             guard let data = try? JSONSerialization.data(withJSONObject: payload), let json = String(data: data, encoding: .utf8) else { return }
             self.webView?.evaluateJavaScript("window.__earendelProjectFiles=\(json);")
@@ -1534,6 +1580,7 @@ extension ChatWindow: NSMenuItemValidation {
                 self.sidebar.show(rows: nil)
             }
             self.sidebar.select(self.shownChat)
+            self.renderTabs()
             self.statusBar.update(status: self.statusBar.status, mode: self.prefs.mode, chat: self.shownChat, project: self.projectOfShownChat())
         }
     }
@@ -1669,7 +1716,113 @@ extension ChatWindow: NSMenuItemValidation {
     }
 
     @objc func newConversation(_ sender: Any?) {
+        tabs.openNew()
+        renderTabs()
         navigate(to: "/")
+    }
+
+    // MARK: Tabs
+
+    /// The tabs' titles and dots from the sidebar's rows (archived ones too); a chat the list does
+    /// not know yet reads as "Sessione".
+    private func renderTabs() {
+        let known = sidebar.rows + sidebar.archived
+        let shown = tabs.chats.map { chat -> SessionTabsBar.Tab in
+            guard let chat else { return .init(title: "Nuova sessione", state: "idle") }
+            guard let row = known.first(where: { $0.chatID == chat }) else { return .init(title: "Sessione", state: "idle") }
+            return .init(title: row.title, state: row.state)
+        }
+        workspaceLayout?.tabs.show(shown, active: tabs.active)
+    }
+
+    private func showTab(_ index: Int) {
+        tabs.select(index)
+        renderTabs()
+        navigate(to: tabs.activeChat.map { "/c/" + $0 } ?? "/")
+    }
+
+    private func closeTab(at index: Int) {
+        let moved = tabs.close(index)
+        renderTabs()
+        if moved { navigate(to: tabs.activeChat.map { "/c/" + $0 } ?? "/") }
+    }
+
+    @objc func closeTab(_ sender: Any?) {
+        closeTab(at: tabs.active)
+    }
+
+    @objc func nextTab(_ sender: Any?) {
+        tabs.cycle(1)
+        showTab(tabs.active)
+    }
+
+    @objc func previousTab(_ sender: Any?) {
+        tabs.cycle(-1)
+        showTab(tabs.active)
+    }
+
+    // MARK: Project panel
+
+    /// Opens the panel on its terminals: Arc's tab, or the person's shell (opened if none yet).
+    private func showTerminals(arc: Bool) {
+        if !prefs.rightColumnOpen {
+            prefs.rightColumnOpen = true
+            applyLayout()
+        }
+        if arc {
+            rightColumn.terminals.select(0)
+        } else if rightColumn.terminals.shells.isEmpty {
+            shellWanted = true
+        }
+        pushProjectFiles()
+    }
+
+    /// The shown session's project folder in the panel (nil: none yet). The first time the panel
+    /// shows a folder with no shell open, a shell opens there.
+    private func showPanelProject(_ project: String?) {
+        guard let project else {
+            rightColumn.show(folder: nil, name: nil)
+            openWantedShell()
+            return
+        }
+        guard let account = accountFolder else {
+            client.request("GET", "/api/v1/auths/") { [weak self] code, value in
+                guard let self, code == 200, let id = value?["id"] as? String,
+                      let folder = WorkspaceLocal.accountFolder(userID: id) else { return }
+                self.accountFolder = folder
+                self.showPanelProject(project)
+            }
+            return
+        }
+        let folder = account.appendingPathComponent(project, isDirectory: true)
+        // The host names a folder inside the account's; anything else is not shown.
+        guard folder.standardizedFileURL.path.hasPrefix(account.standardizedFileURL.path + "/"),
+              FileManager.default.fileExists(atPath: folder.path) else {
+            rightColumn.show(folder: nil, name: nil)
+            openWantedShell()
+            return
+        }
+        rightColumn.show(folder: folder, name: project)
+        openWantedShell()
+    }
+
+    private func openWantedShell() {
+        guard shellWanted else { return }
+        shellWanted = false
+        if rightColumn.terminals.shells.isEmpty { rightColumn.terminals.openShell() }
+    }
+
+    /// Open WebUI's archived chats, for the sidebar's ARCHIVIATE section.
+    private func refreshArchived() {
+        client.requestList("GET", "/api/v1/chats/archived?page=1") { [weak self] code, list in
+            guard let self else { return }
+            let rows = (code == 200 ? list ?? [] : []).compactMap { chat -> SessionRow? in
+                guard let id = chat["id"] else { return nil }
+                return SessionRow(["chat_id": id, "title": chat["title"] ?? "", "updated_at": chat["updated_at"] ?? 0, "state": "idle"])
+            }
+            self.sidebar.show(archived: rows)
+            self.renderTabs()
+        }
     }
 
     @objc func useSimpleView(_ sender: Any?) {
@@ -1683,9 +1836,11 @@ extension ChatWindow: NSMenuItemValidation {
     }
 
     @objc func toggleRightColumn(_ sender: Any?) {
-        guard prefs.mode == .advanced else { return }
         prefs.rightColumnOpen.toggle()
         applyLayout()
+        if prefs.rightColumnOpen {
+            if rightColumn.terminals.shells.isEmpty { showTerminals(arc: false) } else { pushProjectFiles() }
+        }
     }
 
     @objc func toggleSessions(_ sender: Any?) {
@@ -1746,8 +1901,10 @@ extension ChatWindow: NSMenuItemValidation {
         case #selector(useAdvancedView(_:)):
             menuItem.state = prefs.mode == .advanced ? .on : .off
         case #selector(toggleRightColumn(_:)):
-            menuItem.state = prefs.mode == .advanced && prefs.rightColumnOpen ? .on : .off
-            return webView != nil && prefs.mode == .advanced
+            menuItem.title = PanelToggleButton.title(shown: prefs.rightColumnOpen)
+            return webView != nil
+        case #selector(closeTab(_:)), #selector(nextTab(_:)), #selector(previousTab(_:)):
+            return webView != nil
         case #selector(toggleSessions(_:)):
             menuItem.title = SidebarToggleButton.title(shown: sessionsShown)
             return webView != nil && !prefs.webSidebar
