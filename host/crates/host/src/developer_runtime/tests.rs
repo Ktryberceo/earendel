@@ -536,7 +536,7 @@ fn the_live_view_quotes_reasoning_and_lists_the_steps_as_tool_call_rows() {
     assert!(text.ends_with(&format!("name=\"✓ passo {}\" arguments=\"{{}}\" result=\"&quot;&quot;\">\n<summary>Tool Executed</summary>\n</details>", live::LIVE_ROWS)));
     assert!(!text.contains("passo 0\"") && !text.contains("*"));
     let row = live::step_blocks(&[json!({"name": "✓ esegue: cargo test · 41 s", "arguments": {"command": "cargo test 'a&b'"}, "output": "ok <fine>"})], 0);
-    assert_eq!(row, "<details type=\"tool_calls\" done=\"true\" id=\"step-1\" name=\"✓ esegue: cargo test · 41 s\" arguments=\"{&quot;command&quot;: &quot;cargo test &#x27;a&amp;b&#x27;&quot;}\" result=\"&quot;ok &lt;fine&gt;&quot;\">\n<summary>Tool Executed</summary>\n</details>");
+    assert_eq!(row, "<details type=\"tool_calls\" done=\"true\" id=\"step-1\" name=\"✓ esegue: cargo test · 41 s\" arguments=\"{&quot;command&quot;: &quot;cargo test &#39;a&amp;b&#39;&quot;}\" result=\"&quot;ok &lt;fine&gt;&quot;\">\n<summary>Tool Executed</summary>\n</details>");
     assert!(state.take(&json!("thinking"), &json!(3)).is_err_and(|e| e.is("TypeError")));
 }
 

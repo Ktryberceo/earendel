@@ -16,7 +16,9 @@ use std::sync::Mutex;
 
 pub const LIVE_ROWS: usize = 60;
 
-/// `html.escape(value, quote=True)`.
+/// `html.escape(value, quote=True)`, with the apostrophe as `&#39;`: Open WebUI's page reverses its
+/// own escaping, which writes `&#39;`, and left `&#x27;` on screen (live test final17: "Module
+/// &#x27;soci&#x27;" in a step line).
 fn attribute(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for c in value.chars() {
@@ -25,7 +27,7 @@ fn attribute(value: &str) -> String {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#x27;"),
+            '\'' => out.push_str("&#39;"),
             c => out.push(c),
         }
     }
