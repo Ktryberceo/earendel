@@ -1,8 +1,7 @@
 # Voice: dictation and voice conversation — comparison and choice
 
-Status: **engines decided, configuration measurements pending.** whisper.cpp transcribes and
-Kokoro speaks (founder decision, 2026-11-01). The measurements below only choose their
-configuration (quantization, CPU/GPU/Neural Engine, voices); the coordinator schedules them.
+Status: **decided and configured.** whisper.cpp transcribes and Kokoro speaks (founder decision,
+2026-11-01); their configuration comes from the measurements of 2026-11-01 below.
 
 ## Decision
 
@@ -117,11 +116,78 @@ Excluded before measuring:
   memory, intelligibility as the WER of whisper q8_0 reading the audio back; the audio kept for
   listening.
 
-## Results
+## Results (2026-11-01, M2 Max 64 GB, macOS 27.0.1, no model engine running)
 
-_Pending._
+Raw rows and summaries: [docs/research/voice/results-2026-11-01/](research/voice/results-2026-11-01/).
+The first run (all 60 Italian utterances) took 6 minutes for one CPU-only variant, so the other
+variants ran on the first 20 Italian and 10 English utterances (`run_rest.sh`). Background load
+during the runs: Spotlight indexing and Docker's VM (~50 % of one core); Disctale stopped.
 
-## Configuration
+### whisper.cpp v1.9.5, large-v3-turbo
 
-_Pending: chosen from the results above. Until then `scripts/bundle-voice.sh` ships q5_0 on the
-CPU (6 threads, no Metal) and Kokoro int8 on the CPU (4 threads)._
+Latency is per utterance with the model loaded (Italian utterances 7.6-26.5 s long, median ~14 s).
+WER counts digits against spelled numbers ("9" for "nove") as errors.
+
+| Variant | Utterances | WER | Median latency | p90 | Real-time factor | Peak memory | Load |
+|---|---|---|---|---|---|---|---|
+| q5_0, CPU only, 8 threads | 60 it | 2.1 % | 6.11 s | 6.51 s | 0.43 | 841 MB | 5.8 s |
+| q5_0, CPU only, 8 threads | 20 it | 1.9 % | 5.94 s | 6.13 s | 0.41 | 832 MB | 0.4 s |
+| q5_0, CPU only, 4 threads | 20 it | 1.9 % | 8.63 s | 8.72 s | 0.59 | 827 MB | 0.4 s |
+| q5_0, Metal (GPU) | 20 it | 1.9 % | 0.50 s | 0.55 s | 0.036 | 746 MB | 0.4 s |
+| **q5_0, Core ML encoder (ANE) + CPU decoder, 8 threads** | 20 it | **1.9 %** | **0.62 s** | 0.92 s | 0.048 | 1,076 MB | 7.1 s |
+| q8_0, Core ML encoder + CPU decoder | 20 it | 1.9 % | 0.66 s | 0.73 s | 0.048 | 1,352 MB | 1.0 s |
+| q5_0, Core ML, no language given | 20 it | 1.9 % | 1.10 s | 1.20 s | 0.078 | 1,075 MB | 0.6 s |
+| q5_0, Core ML | 10 en | 7.9 % | 0.57 s | 1.36 s | 0.061 | 1,056 MB | 0.6 s |
+
+- q8_0 is no more accurate than q5_0 here and takes 280 MB more.
+- The CPU alone is ten times slower than the Neural Engine: 6 s after each sentence is too long
+  for a conversation.
+- Metal is the fastest, but the GPU belongs to the chat models.
+- Without the language, whisper detects it (Italian right on all 20) at +0.5 s.
+- The Core ML encoder's first load on a Mac compiled for about 100 s once; later starts took 4.7-8 s.
+
+### Kokoro-82M v1.0 (earendel-tts, sherpa-onnx v1.13.8, model loaded once)
+
+| Variant | First sentence | Median sentence | Real-time factor | Peak memory | Read back by whisper (WER) |
+|---|---|---|---|---|---|
+| **fp32, CPU 4 threads, `if_sara`** | **0.90 s** | 1.01 s | **0.24** | 678 MB | **2.1 %** |
+| int8, CPU 4 threads, `if_sara` | 2.29 s | 2.62 s | 0.63 | 492 MB | 2.9 % |
+| int8, CPU 8 threads, `if_sara` | 2.31 s | 2.57 s | 0.62 | 508 MB | 2.9 % |
+| int8, CPU 4 threads, `im_nicola` | 2.20 s | 2.80 s | 0.63 | 492 MB | 2.9 % |
+| int8, Core ML | crashed: ONNX Runtime's Core ML provider refuses a dynamic shape (`TopK` output with zero elements) | | | | |
+| int8, CPU 4 threads, `af_heart` (English) | 2.57 s | 2.29 s | 0.75 | 653 MB | 4.6 % |
+
+- int8 is 2.5 times slower than fp32 on this CPU, so fp32 wins despite 180 MB more.
+- 8 threads do not help.
+- The read-back errors are digits for spelled numbers, dropped punctuation and Arc's name, heard
+  as "Archie" in every variant. No spelling tried ("Ark", "Arch", "Arcc", "Àrc") gives "Arc": the
+  final consonant gets a supporting vowel. A person still has to listen to it.
+- One read-back lost a whole sentence's ending: "Va bene, ho salvato la nota. Ti serve altro?"
+  came back without its question (fp32). Open WebUI speaks sentence by sentence, so in the chat
+  each sentence is a request of its own.
+
+## Configuration (in `scripts/bundle-voice.sh`, written into `Resources/voice/voice.json`)
+
+- **Transcription:** whisper.cpp v1.9.5, built without Metal and with Core ML. Large-v3-turbo q5_0,
+  its encoder on the Neural Engine, its decoder on 8 CPU threads (`-ng -t 8`). No language forced:
+  whisper detects Italian or English, and Open WebUI sends the language when the person set one.
+  `need_gb` 1.5, start timeout 300 s, which covers the first Core ML compile.
+- **Speech:** Kokoro-82M v1.0 fp32 on 4 CPU threads, default voice `if_sara` (`it`; `it-m` is
+  `im_nicola`, `en` is `af_heart`). `need_gb` 1.0.
+- Both stop after 300 s without use. Bundle weight: **2.1 GB** (whisper 547 MB, Core ML encoder
+  1.2 GB, Kokoro 326 MB, runtimes). The encoder is the price of 0.6 s instead of 6 s.
+- Verified with the bundled, signed folder (`the_bundled_voice_listens_and_speaks`): whisper
+  started in 8.0 s cold and 4.7 s warm, Kokoro in 1.0-1.3 s. A known Italian sentence was
+  transcribed without a language given and a reply was spoken.
+- Windows (not verified): no Core ML. The same q5_0 on the CPU, or a GPU backend if it does not
+  compete with the chat model there; Kokoro fp32 on the CPU unchanged.
+
+## Still to check live (in the final test)
+
+- Dictation in the chat's composer and in Quick Entry: the text appears, nothing is sent.
+- Voice conversation: Arc answers aloud and stops when the person speaks over it. Open WebUI's
+  own detection is level-based with 2 s of silence; WebKit's echo cancellation must keep Arc's
+  voice from interrupting itself.
+- macOS asks for the microphone once (from the chat, and from Quick Entry, a non-activating panel).
+- How Arc's name sounds.
+- The first dictation on a new Mac waits for the Core ML compile (about 100 s once).
