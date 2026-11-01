@@ -372,6 +372,42 @@ enum SettingsCheck {
         download?.performClick(nil)
         expect(sent.last?.0 == "POST" && sent.last?.1 == "/earendel/downloads/resume", "download resumed: \(sent.last?.1 ?? "")")
 
+        // Nel cloud (final26 point 25): key, then «Collega», the provider's models with the table's
+        // prices, a first choice of the suggested one, a switch per model, the budget at a click.
+        let cloud = settings.cloud
+        var cloudSent: [(String, [String: Any]?)] = []
+        var cloudState: [String: Any] = ["enabled": true, "daily_budget_usd": 2.0, "today": ["spent_usd": 0.0, "calls": 0],
+                                         "providers": ["anthropic": ["enabled": false, "has_key": true, "models": []], "openai": ["enabled": false, "has_key": false, "models": []],
+                                                       "xai": ["enabled": false, "has_key": false, "models": []]]]
+        cloud.request = { method, path, body, done in
+            cloudSent.append((path, body))
+            switch path {
+            case "/earendel/cloud/connect":
+                done(200, ["provider": "anthropic", "models": [
+                    ["id": "claude-opus-5-5", "label": "Claude Opus 5.5", "about": "Per la maggior parte dei lavori.", "input_per_mtok": 4, "output_per_mtok": 20, "price_known": true, "default": true],
+                    ["id": "claude-haiku-5-5", "label": "Claude Haiku 5.5", "about": "Il più rapido.", "input_per_mtok": 0.1, "output_per_mtok": 0.5, "price_known": true]]])
+            case "/earendel/cloud/config":
+                if let budget = body?["daily_budget_usd"] { cloudState["daily_budget_usd"] = budget }
+                done(200, cloudState)
+            default: done(200, cloudState)
+            }
+        }
+        settings.show(.models, pane: 1)
+        cloud.reload()
+        let anthropic = cloud.sections["anthropic"]!
+        expect(anthropic.connect.isEnabled && !cloud.sections["openai"]!.connect.isEnabled, "Collega needs the key")
+        anthropic.connect.performClick(nil)
+        expect(anthropic.offers.map(\.id) == ["claude-opus-5-5", "claude-haiku-5-5"] && anthropic.offerSwitches.map(\.state) == [.on, .off], "the suggested one first")
+        let firstSave = cloudSent.last { $0.0 == "/earendel/cloud/config" }?.1?["anthropic"] as? [String: Any]
+        expect((firstSave?["models"] as? [[String: Any]])?.map { $0["id"] as? String } == ["claude-opus-5-5"] && firstSave?["enabled"] as? Bool == true, "saved: \(firstSave ?? [:])")
+        anthropic.offerSwitches[1].state = .on
+        cloud.offerToggled(anthropic.offerSwitches[1])
+        let second = (cloudSent.last?.1?["anthropic"] as? [String: Any])?["models"] as? [[String: Any]]
+        expect(second?.count == 2 && second?.allSatisfy { $0["input_per_mtok"] == nil } == true, "no price typed or sent")
+        cloud.budget.selectItem(at: 1)
+        cloud.budgetChosen(nil)
+        expect(cloudSent.last?.1?["daily_budget_usd"] as? Double == 5, "budget at a click")
+
         // Voce: saved where Quick Entry and the chat read it.
         var voice = 0
         settings.onVoiceChanged = { voice += 1 }

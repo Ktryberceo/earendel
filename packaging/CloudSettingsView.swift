@@ -9,32 +9,37 @@ final class CloudSettingsView: NSView {
     private var state: CloudState?
 
     let master = SettingsControl.toggle(nil, nil)
+    let budget = SettingsControl.popup(cloudBudgetChoices.map { "\(dollarsText($0)) al giorno" } + ["Altro…"], nil, nil)
     private let budgetField = SettingsControl.field("2,00", short: true)
     private let budgetSave = SettingsControl.button("Salva", role: .primary)
     private let budgetBar = NSProgressIndicator()
     private var masterRow: SettingsRow!
-    private var budgetRow: SettingsRow!
+    private(set) var budgetRow: SettingsRow!
     private(set) var sections: [String: ProviderSection] = [:]
+    /// One request to the host (method, path, body); the check replaces it.
+    var request: (String, String, [String: Any]?, @escaping (Int, [String: Any]?) -> Void) -> Void
 
-    /// One provider's controls and rows.
+    /// One provider's controls and rows: the key, «Collega», then its models to choose.
     final class ProviderSection {
         let enabled = SettingsControl.toggle(nil, nil)
         let key = NSSecureTextField(string: "")
         let save = SettingsControl.button("Salva chiave", role: .primary)
         let remove = SettingsControl.button("Rimuovi", role: .danger)
-        let addID = NSTextField(string: "")
-        let addInput = NSTextField(string: "")
-        let addOutput = NSTextField(string: "")
-        let addFrom = NSTextField(string: "")
-        let addFactor = NSTextField(string: "")
+        let connect = SettingsControl.button("Collega", role: .primary)
         var keyRow: SettingsRow!
-        var modelsRow: SettingsRow!
+        var connectRow: SettingsRow!
+        let modelsSlot = NSStackView()
+        var offers: [CloudOffer] = []
+        var offerSwitches: [NSSwitch] = []
         let label: String
         init(label: String) { self.label = label }
     }
 
     init(client: WorkspaceClient) {
         self.client = client
+        request = { method, path, body, done in
+            if let body { client.send(method, path, body: body, completion: done) } else { client.request(method, path, completion: done) }
+        }
         super.init(frame: .zero)
         build()
     }
@@ -42,13 +47,6 @@ final class CloudSettingsView: NSView {
     required init?(coder: NSCoder) { nil }
 
     // MARK: - Layout (SettingsKit.swift: the same rows as every other section)
-
-    private func sized(_ field: NSTextField, _ width: CGFloat, _ placeholder: String) -> NSTextField {
-        field.placeholderString = placeholder
-        field.translatesAutoresizingMaskIntoConstraints = false
-        field.widthAnchor.constraint(equalToConstant: width).isActive = true
-        return field
-    }
 
     private func line(_ views: [NSView]) -> NSStackView {
         let r = NSStackView(views: views)
@@ -62,37 +60,36 @@ final class CloudSettingsView: NSView {
         master.target = self
         master.action = #selector(toggleMaster(_:))
         masterRow = SettingsRow(title: "Usa i modelli cloud", detail: "Spenti finché non li accendi.", control: master, item: settingsItem("cloud"))
-        var groups = [SettingsGroup("Modelli cloud", footnote: "Quando una chat usa un modello cloud, i suoi messaggi escono dal Mac e vanno al fornitore scelto, che li tratta secondo le sue regole. I progetti e i loro file restano sempre sul Mac. Se il cloud non risponde, o il budget di oggi è finito, risponde Arc sul Mac e te lo dice.", [masterRow])]
+        let page = SettingsPageView(title: "Nel cloud", summary: "Anthropic, OpenAI e xAI con le tue chiavi: incolli la chiave, premi Collega, scegli i modelli. Arc Light, Medium e Heavy restano sul Mac.", groups: [
+            SettingsGroup("Modelli cloud", footnote: "Si scelgono nel selettore della chat, nel gruppo «Nel cloud». Con un modello cloud i messaggi di quella chat escono dal Mac e vanno al fornitore; i progetti e i loro file restano sul Mac. Se il cloud non risponde o il budget di oggi è finito, risponde Arc sul Mac e te lo dice.", [masterRow]),
+        ])
         for (id, label, placeholder) in [("anthropic", "Anthropic", "sk-ant-…"), ("openai", "OpenAI", "sk-…"), ("xai", "xAI (Grok)", "xai-…")] {
             let s = ProviderSection(label: label)
-            for (control, action) in [(s.enabled, #selector(toggleProvider(_:))), (s.save, #selector(saveKey(_:))), (s.remove, #selector(removeKey(_:)))] as [(NSControl, Selector)] {
+            for (control, action) in [(s.enabled, #selector(toggleProvider(_:))), (s.save, #selector(saveKey(_:))), (s.remove, #selector(removeKey(_:))),
+                                      (s.connect, #selector(connectPressed(_:)))] as [(NSControl, Selector)] {
                 control.target = self
                 control.action = action
                 control.identifier = NSUserInterfaceItemIdentifier(id)
             }
-            _ = sized(s.key, SettingsStyle.fieldWidth, "Incolla la chiave (\(placeholder))")
+            s.key.placeholderString = "Incolla la chiave (\(placeholder))"
+            s.key.translatesAutoresizingMaskIntoConstraints = false
+            s.key.widthAnchor.constraint(equalToConstant: SettingsStyle.fieldWidth).isActive = true
             s.keyRow = SettingsRow(title: "Chiave API", detail: "Nessuna chiave", control: line([s.key, s.save, s.remove]))
-            let prices = NSButton(title: "Prezzi ufficiali", target: self, action: #selector(openPrices(_:)))
-            prices.bezelStyle = .inline
-            prices.identifier = NSUserInterfaceItemIdentifier(id)
-            prices.toolTip = cloudPricingURL(id)?.absoluteString
-            s.modelsRow = SettingsRow(title: "Modelli", detail: "", control: prices)
-            let add = SettingsControl.button("Aggiungi", self, #selector(addModel(_:)))
-            add.identifier = NSUserInterfaceItemIdentifier(id)
-            let entry = NSStackView(views: [
-                line([sized(s.addID, 150, id == "anthropic" ? "claude-…" : id == "xai" ? "grok-…" : "gpt-…"), sized(s.addInput, 96, "$ / M ingresso"), sized(s.addOutput, 96, "$ / M uscita")]),
-                line([sized(s.addFrom, 150, "da token (facoltativo)"), sized(s.addFactor, 96, "× prezzo"), add]),
-            ])
-            entry.orientation = .vertical
-            entry.alignment = .trailing
-            entry.spacing = 6
+            s.connectRow = SettingsRow(title: "Modelli di \(label)", detail: "Premi Collega: Earendel chiede a \(label) quali modelli può usare la tua chiave.", control: s.connect)
+            s.modelsSlot.orientation = .vertical
+            s.modelsSlot.alignment = .leading
+            s.modelsSlot.spacing = 0
             sections[id] = s
-            groups.append(SettingsGroup(label, [
+            let group = SettingsGroup(label, [
                 SettingsRow(title: "Attivo", detail: "Le chat possono scegliere i modelli di \(label).", control: s.enabled),
-                s.keyRow, s.modelsRow,
-                SettingsRow(title: "Aggiungi un modello", detail: "Nome e prezzi in dollari per milione di token, dalla pagina del fornitore. Senza i due prezzi un modello non viene mai usato.", control: entry),
-            ]))
+                s.keyRow, s.connectRow, s.modelsSlot,
+            ])
+            page.stack.addArrangedSubview(group)
+            group.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
+            s.modelsSlot.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
         }
+        budget.target = self
+        budget.action = #selector(budgetChosen(_:))
         budgetSave.target = self
         budgetSave.action = #selector(saveBudget(_:))
         budgetBar.isIndeterminate = false
@@ -101,12 +98,14 @@ final class CloudSettingsView: NSView {
         budgetBar.style = .bar
         budgetBar.translatesAutoresizingMaskIntoConstraints = false
         budgetBar.widthAnchor.constraint(equalToConstant: 160).isActive = true
-        let dollars = SettingsText.label("$ al giorno", font: SettingsStyle.rowDetail, color: SettingsPalette.quiet)
-        budgetRow = SettingsRow(title: "Budget giornaliero", detail: "", control: line([budgetField, dollars, budgetSave]))
-        groups.append(SettingsGroup("Budget", footnote: "I fornitori fatturano in dollari. Arrivato al budget, le chat cloud rispondono con Arc sul Mac fino a domani.", [
+        budgetField.isHidden = true
+        budgetSave.isHidden = true
+        budgetRow = SettingsRow(title: "Budget giornaliero", detail: "", control: line([budget, budgetField, budgetSave]))
+        let budgetGroup = SettingsGroup("Budget", footnote: "I fornitori fatturano in dollari. Arrivato al budget, le chat cloud rispondono con Arc sul Mac fino a domani.", [
             budgetRow, SettingsRow(title: "Speso oggi", detail: "", control: budgetBar),
-        ]))
-        let page = SettingsPageView(title: "Nel cloud", summary: "Anthropic, OpenAI e xAI, con le tue chiavi e un tetto di spesa al giorno.", groups: groups)
+        ])
+        page.stack.addArrangedSubview(budgetGroup)
+        budgetGroup.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         addSubview(page)
         NSLayoutConstraint.activate([
             page.topAnchor.constraint(equalTo: topAnchor), page.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -118,7 +117,7 @@ final class CloudSettingsView: NSView {
     // MARK: - State
 
     func reload() {
-        client.request("GET", "/earendel/cloud") { [weak self] code, value in
+        request("GET", "/earendel/cloud", nil) { [weak self] code, value in
             guard let self else { return }
             if code == 200, let s = CloudState(value) {
                 self.state = s
@@ -139,15 +138,44 @@ final class CloudSettingsView: NSView {
             section.enabled.isEnabled = s?.enabled == true
             section.keyRow.say(p?.hasKey == true ? "Salvata nel Portachiavi di macOS: non si vede più." : "Nessuna chiave")
             section.remove.isHidden = p?.hasKey != true
-            let lines = (p?.models ?? []).map { "\($0.label): \(cloudPriceText($0))" }
-            section.modelsRow.say(lines.isEmpty ? "Nessun modello: aggiungine uno qui sotto." : lines.joined(separator: "\n"))
+            section.connect.isEnabled = p?.hasKey == true
+            if section.offers.isEmpty {
+                let chosen = (p?.models ?? []).map(\.label)
+                section.connectRow.say(p?.hasKey != true ? "Incolla prima la chiave e premi Salva chiave."
+                                       : chosen.isEmpty ? "Premi Collega: Earendel chiede a \(section.label) quali modelli può usare la tua chiave."
+                                       : "Scelti: " + chosen.joined(separator: ", ") + ". Premi Collega per cambiarli.")
+            }
         }
         if let s {
-            if window?.firstResponder !== budgetField.currentEditor() {
-                budgetField.stringValue = dollarsText(s.budget).replacingOccurrences(of: " $", with: "")
+            let quick = cloudBudgetChoices.firstIndex { abs($0 - s.budget) < 0.005 }
+            if !(budgetField.isHidden == false && window?.firstResponder === budgetField.currentEditor()) {
+                budget.selectItem(at: quick ?? cloudBudgetChoices.count)
+                budgetField.isHidden = quick != nil
+                budgetSave.isHidden = quick != nil
+                budgetField.stringValue = dollarsText(s.budget).replacingOccurrences(of: " $", with: "").replacingOccurrences(of: "$", with: "")
             }
             budgetRow.say("\(cloudBudgetText(s)) · \(s.calls) richieste")
             budgetBar.doubleValue = cloudBudgetFraction(s)
+        }
+    }
+
+    /// The offers after «Collega»: one switch per model, its name, a line about it and its price.
+    private func showOffers(_ id: String) {
+        guard let section = sections[id] else { return }
+        section.modelsSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        section.offerSwitches = []
+        for (index, offer) in section.offers.enumerated() {
+            let toggle = SettingsControl.toggle(self, #selector(offerToggled(_:)))
+            toggle.identifier = NSUserInterfaceItemIdentifier("\(id):\(index)")
+            toggle.state = offer.chosen ? .on : .off
+            section.offerSwitches.append(toggle)
+            let row = SettingsRow(title: offer.label, detail: offer.priceLine, control: toggle)
+            row.identifier = NSUserInterfaceItemIdentifier("offer-\(offer.id)")
+            let rule = SettingsSeparator()
+            section.modelsSlot.addArrangedSubview(rule)
+            rule.widthAnchor.constraint(equalTo: section.modelsSlot.widthAnchor).isActive = true
+            section.modelsSlot.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: section.modelsSlot.widthAnchor).isActive = true
         }
     }
 
@@ -159,7 +187,7 @@ final class CloudSettingsView: NSView {
     var message: String { masterRow.detailLabel.stringValue }
 
     private func post(_ path: String, _ body: [String: Any], done: String) {
-        client.send("POST", path, body: body) { [weak self] code, value in
+        request("POST", path, body) { [weak self] code, value in
             guard let self else { return }
             if code == 200, let s = CloudState(value) {
                 self.state = s
@@ -177,7 +205,7 @@ final class CloudSettingsView: NSView {
 
     @objc private func toggleMaster(_ sender: NSSwitch) {
         let on = sender.state == .on
-        post("/earendel/cloud/config", ["enabled": on], done: on ? "Modelli cloud accesi: scegli il modello di ogni chat dalla barra in basso." : "Modelli cloud spenti: tutto resta sul Mac.")
+        post("/earendel/cloud/config", ["enabled": on], done: on ? "Modelli cloud accesi: scegli il modello di ogni chat dal selettore, nel gruppo «Nel cloud»." : "Modelli cloud spenti: tutto resta sul Mac.")
     }
 
     @objc private func toggleProvider(_ sender: NSSwitch) {
@@ -191,7 +219,7 @@ final class CloudSettingsView: NSView {
         // The field is emptied before the request leaves: the key stays on screen no longer.
         section.key.stringValue = ""
         guard !key.isEmpty else { return say("Incolla prima la chiave.", error: true) }
-        post("/earendel/cloud/key", ["provider": id, "key": key], done: "Chiave salvata nel Portachiavi di macOS.")
+        post("/earendel/cloud/key", ["provider": id, "key": key], done: "Chiave salvata nel Portachiavi di macOS. Ora premi Collega.")
     }
 
     @objc private func removeKey(_ sender: NSButton) {
@@ -203,36 +231,56 @@ final class CloudSettingsView: NSView {
         }
     }
 
+    /// «Collega»: the provider's own list for this key, priced by Earendel's table.
+    @objc func connectPressed(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue, let section = sections[id] else { return }
+        section.connectRow.say("Chiedo a \(section.label) quali modelli può usare la tua chiave…")
+        request("POST", "/earendel/cloud/connect", ["provider": id]) { [weak self] code, value in
+            guard let self else { return }
+            guard code == 200, let offers = CloudOffer.list(value) else {
+                let error = (value?["error"] as? String) ?? (value?["reason"] as? String) ?? "errore \(code)"
+                return section.connectRow.say("Non collegato: \(error)", problem: true)
+            }
+            // A first «Collega» picks the provider's suggested model.
+            let first = !offers.contains(where: \.chosen)
+            section.offers = offers.map { var o = $0; if first && o.suggested { o.chosen = true }; return o }
+            section.connectRow.say(offers.isEmpty ? "\(section.label) non offre modelli di chat a questa chiave." : "\(offers.count) modelli per la tua chiave. Accendi quelli che vuoi nel selettore della chat.")
+            self.showOffers(id)
+            if first && section.offers.contains(where: \.chosen) { self.saveOffers(id) }
+        }
+    }
+
+    @objc func offerToggled(_ sender: NSSwitch) {
+        guard let parts = sender.identifier?.rawValue.split(separator: ":"), parts.count == 2, let section = sections[String(parts[0])],
+              let index = Int(parts[1]), section.offers.indices.contains(index) else { return }
+        section.offers[index].chosen = sender.state == .on
+        saveOffers(String(parts[0]))
+    }
+
+    /// Saves the chosen models: id and name only, the engine prices them from its table.
+    private func saveOffers(_ id: String) {
+        guard let section = sections[id] else { return }
+        post("/earendel/cloud/config", [id: ["enabled": true, "models": cloudChoice(section.offers)]],
+             done: "Modelli di \(section.label) salvati: compaiono nel selettore della chat, nel gruppo «Nel cloud».")
+    }
+
+    @objc func budgetChosen(_ sender: Any?) {
+        let index = budget.indexOfSelectedItem
+        if cloudBudgetChoices.indices.contains(index) {
+            budgetField.isHidden = true
+            budgetSave.isHidden = true
+            post("/earendel/cloud/config", ["daily_budget_usd": cloudBudgetChoices[index]], done: "Budget salvato.")
+        } else {
+            budgetField.isHidden = false
+            budgetSave.isHidden = false
+            window?.makeFirstResponder(budgetField)
+        }
+    }
+
     @objc private func saveBudget(_ sender: Any?) {
         guard let value = parseBudget(budgetField.stringValue) else {
             return say("Scrivi un budget da 0 a 500 dollari, per esempio 2 o 2,50.", error: true)
         }
         post("/earendel/cloud/config", ["daily_budget_usd": value], done: "Budget salvato.")
-    }
-
-    @objc private func openPrices(_ sender: NSButton) {
-        if let url = cloudPricingURL(sender.identifier?.rawValue ?? "") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    @objc private func addModel(_ sender: NSButton) {
-        guard let provider = sender.identifier?.rawValue, let s = sections[provider] else { return }
-        let id = s.addID.stringValue.trimmingCharacters(in: .whitespaces)
-        guard cloudModelIDValid(id), let input = parseBudget(s.addInput.stringValue), let output = parseBudget(s.addOutput.stringValue) else {
-            return say("Servono il nome del modello e i due prezzi in dollari per milione di token.", error: true)
-        }
-        let (tierOK, tier) = parseTier(s.addFrom.stringValue, s.addFactor.stringValue)
-        guard tierOK else {
-            return say("La fascia di prezzo è facoltativa: una soglia da 1000 token in su e un moltiplicatore da 1 a 10, tutti e due.", error: true)
-        }
-        var models: [[String: Any]] = (state?.providers.first { $0.id == provider }?.models ?? []).filter { $0.id != id }.map(\.json)
-        models.append(CloudPrice(id: id, label: id, input: input, output: output, longFrom: tier?.0, longFactor: tier?.1).json)
-        s.addID.stringValue = ""
-        s.addInput.stringValue = ""
-        s.addOutput.stringValue = ""
-        s.addFrom.stringValue = ""
-        s.addFactor.stringValue = ""
-        post("/earendel/cloud/config", [provider: ["models": models]], done: "Modello aggiunto.")
     }
 }
