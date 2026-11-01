@@ -77,6 +77,10 @@ pub struct FacadeConfig {
     /// macOS's memory pressure (`kern.memorystatus_vm_pressure_level`: 1 normal, 2 warn, 4
     /// critical); `None` never looks.
     pub pressure: Option<Arc<dyn Fn() -> Option<u32> + Send + Sync>>,
+    /// Pressure in this long after a model's load is the load's own and does not count.
+    pub pressure_settle: Duration,
+    /// How long the engine waits for llama-server to answer a short command (load, unload, slots).
+    pub command_timeout: Duration,
     /// How long pressure at "warn" or worse must last before an idle Heavy with more than one slot
     /// is unloaded to come back with one.
     pub pressure_hold: Duration,
@@ -113,6 +117,8 @@ impl FacadeConfig {
             voice: None,
             pressure: None,
             pressure_hold: Duration::from_secs(30),
+            command_timeout: Duration::from_secs(30),
+            pressure_settle: Duration::from_secs(60),
         }
     }
 }
@@ -145,6 +151,8 @@ struct Inner {
     pressure_since: Mutex<Option<Instant>>,
     /// Held pressure brought Heavy down: one slot for the rest of the session.
     pressure_capped: AtomicBool,
+    /// When a model last started or finished loading.
+    last_load: Mutex<Option<Instant>>,
     /// Developer jobs open now (`POST /earendel/job/open`), when each opened.
     jobs: Mutex<Vec<Instant>>,
     /// Light is kept out while the jobs run ([`job_open`]): not reloaded, not counted beside Heavy.
@@ -180,6 +188,7 @@ impl Facade {
             unloaded_at: Mutex::new(HashMap::new()),
             pressure_since: Mutex::new(None),
             pressure_capped: AtomicBool::new(false),
+            last_load: Mutex::new(None),
             jobs: Mutex::new(Vec::new()),
             light_held: AtomicBool::new(false),
             meta: Mutex::new(HashMap::new()),
@@ -329,7 +338,11 @@ fn router_get(inner: &Inner, path: &str) -> Result<Value, String> {
 }
 
 fn router_post(inner: &Inner, path: &str, body: &Value) -> Result<(u16, Vec<u8>), String> {
-    let r = router_call(inner, "POST", path, Some(body.to_string().as_bytes()), Some(Duration::from_secs(30))).map_err(|e| format!("llama-server: {e}"))?;
+    router_post_within(inner, path, body, inner.cfg.command_timeout)
+}
+
+fn router_post_within(inner: &Inner, path: &str, body: &Value, timeout: Duration) -> Result<(u16, Vec<u8>), String> {
+    let r = router_call(inner, "POST", path, Some(body.to_string().as_bytes()), Some(timeout)).map_err(|e| format!("llama-server: {e}"))?;
     let status = r.status;
     Ok((status, r.read_all().map_err(|e| e.to_string())?))
 }
@@ -403,6 +416,7 @@ fn choose_slots(inner: &Inner, id: &str) {
         return;
     }
     let Some((n, read_now, available, pending)) = planned_slots(inner, e, &models) else { return };
+    loading(inner);
     let before = slots_of(inner, e);
     // Every load says what it read, also when the slots stay (final20: no line to tell why two).
     eprintln!("[earendel-engine] {id}: {n} slots for this load ({read_now:.1} GB read, {available:.1} GB within the budget, {pending:.1} GB for kept models still to load)");
@@ -474,6 +488,11 @@ fn available_now(inner: &Inner) -> Option<f64> {
     inner.cfg.available_memory.as_ref().and_then(|read| read())
 }
 
+/// A model starts or finishes loading now (see [`FacadeConfig::pressure_settle`]).
+fn loading(inner: &Inner) {
+    *inner.last_load.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+}
+
 /// A kept model this large (Heavy) never unloads for a smaller one.
 const BIG_KEPT_GB: f64 = 20.0;
 
@@ -536,7 +555,10 @@ fn relieve_pressure(inner: &Inner) {
     let Some(read) = &inner.cfg.pressure else { return };
     let high = read().is_some_and(|level| level >= 2);
     let mut since = inner.pressure_since.lock().unwrap_or_else(|e| e.into_inner());
-    if !high {
+    // A load raises the pressure while it maps the model (final22, twice at start: Heavy loaded with
+    // two slots, "memory pressure held 30 s", unloaded and loaded again with one).
+    let settling = inner.last_load.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < inner.cfg.pressure_settle);
+    if !high || settling {
         *since = None;
         return;
     }
@@ -983,6 +1005,7 @@ fn load(inner: &Inner, id: &str) -> Result<(), String> {
     if let Some(c) = &inner.cfg.slots {
         c.forget(id);
     }
+    loading(inner);
     let (status, body) = router_post(inner, "/models/load", &json!({"model": id}))?;
     if status != 200 {
         let text = String::from_utf8_lossy(&body).to_string();
@@ -993,7 +1016,10 @@ fn load(inner: &Inner, id: &str) -> Result<(), String> {
     let t = Instant::now();
     while t.elapsed() < inner.cfg.load_timeout {
         match router_models(inner)?.into_iter().find(|(m, _)| m == id).map(|(_, s)| s) {
-            Some(s) if s == "loaded" => return Ok(()),
+            Some(s) if s == "loaded" => {
+                loading(inner);
+                return Ok(());
+            }
             Some(s) if s == "failed" || s == "error" => return Err(format!("llama-server failed to load {id}")),
             _ => std::thread::sleep(Duration::from_millis(250)),
         }
@@ -1416,12 +1442,15 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
         Err(e) => return Response::error(400, &e),
     };
     let _guard = InFlight::new(inner, &id, &body["keep_alive"]);
-    let mut answer = router_post(inner, "/v1/embeddings", &request);
+    // A whole document's pieces on the CPU take longer than a command (final22: the 30 s of a
+    // command cut the embedding twice, "os error 35", and the attached file was never indexed).
+    let within = inner.cfg.answer_time_limit;
+    let mut answer = router_post_within(inner, "/v1/embeddings", &request, within);
     if matches!(&answer, Ok((status, b)) if child_gone(*status, b)) {
         if !revive(inner, &id) {
             return dead_model_error(name);
         }
-        answer = router_post(inner, "/v1/embeddings", &request);
+        answer = router_post_within(inner, "/v1/embeddings", &request, within);
     }
     match answer {
         Ok((200, b)) => match serde_json::from_slice::<Value>(&b) {

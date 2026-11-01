@@ -161,7 +161,18 @@ impl SlotCache {
         };
         let Some(chosen) = chosen else { return Lease { slot: None, key: key.into(), note: None } };
         let mut note = None;
-        if !chosen.holds_key {
+        // The slot still holds this chat when it is the one not saved since its last answer, though a
+        // request ended without an answer made it unknown (final22: every question on a long document
+        // saved 65,000 tokens and restored the very file it had just written, 2.5-3.3 s each).
+        let unsaved_here = {
+            let mut st = self.state();
+            let same = st.unsaved.get(router_id).and_then(|m| m.get(&chosen.slot)).is_some_and(|(k, _)| k == key);
+            if same && !chosen.holds_key {
+                st.holds.entry(router_id.into()).or_default().insert(chosen.slot, key.into());
+            }
+            same
+        };
+        if !chosen.holds_key && !unsaved_here {
             // The chat the slot holds now is saved before this one replaces it.
             note = self.save_unsaved(router_port, router_id, chosen.slot);
             let name = Self::file_name(router_id, key);

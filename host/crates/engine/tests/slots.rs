@@ -84,3 +84,24 @@ fn a_lease_marks_its_slot_busy_until_released_and_remembers_what_it_holds() {
     cache.forget("heavy");
     assert_eq!(cache.acquire(1, "heavy", "b").slot, Some(0), "after a reload every slot is empty");
 }
+
+/// final22, long document: a request that ended without an answer left its slot unknown, and every
+/// later question saved the slot and restored the file it had just written. The slot still holds the
+/// chat not saved since its last answer: nothing is saved or restored.
+#[test]
+fn a_chat_whose_request_ended_without_an_answer_is_not_saved_and_restored_into_itself() {
+    let dir = scratch("slot-abandon");
+    let cache = SlotCache::new(dir.clone(), 1 << 30, 100);
+    std::fs::write(dir.join(SlotCache::file_name("heavy", "doc")), b"old").unwrap();
+    let first = cache.acquire(1, "heavy", "doc");
+    cache.release(1, "heavy", &first, 65_000);
+    let cut = cache.acquire(1, "heavy", "doc");
+    assert!(cut.note.is_none(), "the slot holds the chat: {:?}", cut.note);
+    cache.abandon("heavy", &cut);
+    let next = cache.acquire(1, "heavy", "doc");
+    assert!(next.note.is_none(), "neither saved nor restored: {:?}", next.note);
+    cache.release(1, "heavy", &next, 65_100);
+    // Another chat still saves this one before taking the slot (port 1: the save fails quietly, the line says so).
+    let other = cache.acquire(1, "heavy", "other");
+    assert!(other.note.as_deref().is_some_and(|n| n.starts_with("save heavy-doc.bin")), "{:?}", other.note);
+}

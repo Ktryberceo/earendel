@@ -97,7 +97,13 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
                 json_reply(&mut stream, "400 Bad Request", json!({"error": {"code": 400, "message": "failed to restore slot"}}))
             }
         }
-        ("POST", "/v1/embeddings") => json_reply(&mut stream, "200 OK", json!({"data": [{"index": 0, "embedding": [0.5, 0.25]}], "usage": {"prompt_tokens": 2}})),
+        ("POST", "/v1/embeddings") => {
+            // A long document on the CPU: slower than a command.
+            if body["input"].to_string().contains("documento lungo") {
+                std::thread::sleep(std::time::Duration::from_millis(700));
+            }
+            json_reply(&mut stream, "200 OK", json!({"data": [{"index": 0, "embedding": [0.5, 0.25]}], "usage": {"prompt_tokens": 2}}))
+        }
         ("POST", "/v1/chat/completions") if body["model"] == "missing-upstream" => {
             json_reply(&mut stream, "400 Bad Request", json!({"error": {"code": 400, "message": "model not found", "type": "invalid_request_error"}}))
         }
@@ -955,6 +961,7 @@ fn held_memory_pressure_brings_an_idle_heavy_down_to_one_slot() {
         c.available_memory = Some(Arc::new(|| Some(80.0)));
         c.pressure = Some(Arc::new(move || Some(*read.lock().unwrap())));
         c.pressure_hold = Duration::from_millis(300);
+        c.pressure_settle = Duration::from_millis(200);
         c.on_slots = Some(Arc::new(move |id: &str, n: u32| record.lock().unwrap().push((id.to_string(), n))));
     });
     let unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
@@ -1051,4 +1058,37 @@ fn a_job_with_room_to_spare_leaves_light_loaded() {
     assert_eq!(opened["light_held"], json!(false));
     assert_eq!(w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/models/unload").count(), 0);
     request(w.port, "POST", "/earendel/job/close", None);
+}
+
+/// final22: an attached document's embedding went past the 30 s the engine gives llama-server for a
+/// command ("os error 35") and the file was never indexed. Embeddings have the answer's time limit.
+#[test]
+fn a_slow_embedding_is_not_cut_at_the_command_time_limit() {
+    let w = world_with(vec![], |c| {
+        c.command_timeout = Duration::from_millis(300);
+        c.answer_time_limit = Duration::from_secs(5);
+    });
+    let (status, body) = request(w.port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": ["documento lungo, parte 1"]})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+}
+
+/// final22, at start: loading Heavy raised the pressure to "warn" itself; the watch unloaded the
+/// Heavy it had just loaded with two slots, twice. Pressure right after a load does not count.
+#[test]
+fn the_pressure_a_load_raises_does_not_unload_the_model_it_loaded() {
+    let w = world_with(vec![], |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+            }
+        }
+        c.available_memory = Some(Arc::new(|| Some(80.0)));
+        c.pressure = Some(Arc::new(|| Some(2)));
+        c.pressure_hold = Duration::from_millis(200);
+        c.pressure_settle = Duration::from_secs(60);
+    });
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/models/unload").count(), 0);
+    assert_eq!(slots_reply(w.port)["models"]["qwen3.6:35b-coding"], 2);
 }
