@@ -227,41 +227,20 @@ fn simple(words: &[String]) -> Risk {
     }
 }
 
-/// Whether the interpreter may run code that is not a file of the project: inline code, code from
-/// stdin, or an option this reader does not know (it may take a value, or load code itself). Only
-/// known options are passed over, up to the script (`app.py`) or the module (`-m pytest`).
+/// Whether the interpreter may run code that is not a file of the project. Safe only in the
+/// explicit forms `python3 file.py [args]`, `python3 -m module [args]` and `node file.js [args]`:
+/// any option before the script or the module (-c, -W, -X, -O, -r, --import, --input-type…), code
+/// from stdin (`-`, or no script at all) or a `data:` URL anywhere is asked.
 fn inline_code(program: &str, args: &[String]) -> bool {
-    // python's options without a value (combinable, -Bq), and the two with one (-W x, -X y).
-    const PYTHON_FLAGS: &str = "BbdEhiIOPqsSuvVx";
-    const PYTHON_VALUED: [&str; 2] = ["-W", "-X"];
-    // node's options that load nothing and take no value.
-    const NODE_FLAGS: [&str; 6] = ["--test", "--check", "--no-warnings", "--enable-source-maps", "--trace-warnings", "--watch"];
-    let mut k = 0;
-    while k < args.len() {
-        let a = args[k].as_str();
-        if program == "node" {
-            if !a.starts_with('-') {
-                return false;
-            }
-            if !NODE_FLAGS.contains(&a) {
-                return true;
-            }
-        } else {
-            if a == "-m" || (!a.starts_with('-')) {
-                return false;
-            }
-            if PYTHON_VALUED.contains(&a) {
-                k += 2;
-                continue;
-            }
-            let known = !a.starts_with("--") && a.len() > 1 && a[1..].chars().all(|c| PYTHON_FLAGS.contains(c));
-            if !known {
-                return true;
-            }
-        }
-        k += 1;
+    if args.iter().any(|a| a.trim_start().to_ascii_lowercase().starts_with("data:")) {
+        return true;
     }
-    false
+    match args.first().map(String::as_str) {
+        // No script: the code comes from stdin.
+        None => true,
+        Some("-m") if program != "node" => args.get(1).is_none_or(|m| m.starts_with('-') || m.is_empty()),
+        Some(first) => first.starts_with('-'),
+    }
 }
 
 fn base(word: &str) -> &str {
@@ -520,10 +499,12 @@ mod tests {
     fn inline_code_is_always_asked() {
         for script in ["python3 -c 'print(1)'", "python -Bc 'x'", "python3 -", "node -e '1'", "node -pe '1'", "node --eval x", "node -p 1", "node --print 1",
                        "python3 -W ignore -c 'x'", "python3 -X dev -c 'x'", "python3 -Wignore -c x", "node -r ./hook.js app.js", "node --require x app.js",
-                       "node --import x app.js", "node --input-type=module -e x", "python3 --unknown x.py"] {
+                       "node --import x app.js", "node --input-type=module -e x", "python3 --unknown x.py",
+                       "python3 -B -u app.py", "python3 -W ignore app.py", "python3 -O app.py", "node --test", "node --import data:text/javascript,x app.js",
+                       "node app.js data:text/javascript,x", "python3 -m", "python3 -m -c x", "node --experimental-loader x app.js", "python3", "node"] {
             assert!(risky(script), "{script}: {:?}", classify_shell(script));
         }
-        for script in ["python3 app.py", "python3 -m pytest -q", "node test.js", "python3 -B -u app.py", "python3 -W ignore app.py", "node --test", "python3 app.py -c config"] {
+        for script in ["python3 app.py", "python3 -m pytest -q", "node test.js", "python3 app.py -c config", "node test.js -e x", "python3 -m unittest -v"] {
             assert_eq!(classify_shell(script), Risk::Safe, "{script}");
         }
     }
