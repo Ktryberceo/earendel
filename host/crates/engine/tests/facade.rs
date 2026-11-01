@@ -401,25 +401,28 @@ fn default_keep_alive_can_be_forever() {
 
 #[test]
 fn a_model_that_does_not_fit_the_budget_unloads_the_idlest_and_the_kept_ones_come_back() {
-    // Light (11.09 GB) and Heavy (25.35 GB, one slot) are kept; documents (3.77 GB) do not fit
-    // beside both in 39 GB, so Heavy, used longest ago, makes room; once nothing runs and Heavy
-    // fits again, it is loaded back without waiting for the next question (2026-10-31: after
-    // Medium, Light and Heavy came back only with the next request).
-    let w = world_with(vec![], |c| c.memory_budget_gb = Some(39.0));
+    // Light (11.09 GB) and Heavy (25.35 GB, one slot) are kept; documents on the GPU (3.77 GB) do not
+    // fit beside both in 39 GB. Light makes room, never Heavy (a big kept model never goes for a
+    // smaller one); once nothing runs and Light fits again, it is loaded back without waiting for
+    // the next question (2026-10-31: after Medium, Light and Heavy came back only with the next request).
+    let w = world_with(vec![], |c| {
+        c.memory_budget_gb = Some(39.0);
+        on_gpu(c);
+    });
     let count = |path: &str, model: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == path && b["model"] == model).count();
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
     request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
-    assert_eq!(count("/models/unload", "qwen3.6-35b-coding"), 0, "both fit: 36.4 GB of 39");
+    assert_eq!(count("/models/unload", "qwen3.5-9b"), 0, "both fit: 36.4 GB of 39");
     let (status, _) = request(w.port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": "x", "keep_alive": "1s"})));
     assert_eq!(status, 200);
-    assert_eq!(count("/models/unload", "qwen3.6-35b-coding"), 1, "Heavy was idle longest");
-    assert_eq!(count("/models/unload", "qwen3.5-9b"), 0, "Light is enough room");
+    assert_eq!(count("/models/unload", "qwen3.5-9b"), 1, "Light makes room");
+    assert_eq!(count("/models/unload", "qwen3.6-35b-coding"), 0, "never Heavy for a small model");
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while count("/models/load", "qwen3.6-35b-coding") < 2 && std::time::Instant::now() < deadline {
+    while count("/models/load", "qwen3.5-9b") < 2 && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert_eq!(count("/models/load", "qwen3.6-35b-coding"), 2, "Heavy loaded again");
+    assert_eq!(count("/models/load", "qwen3.5-9b"), 2, "Light loaded again");
 }
 
 #[test]
@@ -784,13 +787,14 @@ fn documents_load_beside_light_and_heavy_when_the_mac_has_the_memory_and_make_ro
         let w = world_with(vec![], move |c| {
             c.memory_budget_gb = Some(45.0);
             c.available_memory = Some(Arc::new(move || Some(available)));
+            on_gpu(c);
         });
         request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
         request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
         request(w.port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": "x"})));
         let seen = w.seen.lock().unwrap();
-        let n = seen.iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
-        assert_eq!(n, unloads, "{available} GB available");
+        let n = seen.iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.5-9b").count();
+        assert_eq!(n, unloads, "{available} GB available: Light makes room, never Heavy");
     }
 }
 
@@ -814,11 +818,12 @@ fn the_fixed_budget_is_a_ceiling_even_when_the_reading_says_there_is_room() {
     let w = world_with(vec![], |c| {
         c.memory_budget_gb = Some(39.0);
         c.available_memory = Some(Arc::new(|| Some(60.0)));
+        on_gpu(c);
     });
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
     request(w.port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": "x"})));
-    let unloads = w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
+    let unloads = w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.5-9b").count();
     assert_eq!(unloads, 1, "36.4 + 3.8 GB is past the 39 GB budget");
 }
 
@@ -874,4 +879,43 @@ fn after_four_tool_rounds_in_a_turn_the_model_answers_without_tools() {
     assert!(b.get("tools").is_none(), "{b}");
     let last = b["messages"].as_array().unwrap().last().unwrap().clone();
     assert!(last["content"].as_str().unwrap().contains("answer now from the results above"), "{last}");
+}
+
+/// The documents model on the GPU (as before 2026-11-01), for tests about making room.
+fn on_gpu(c: &mut FacadeConfig) {
+    for e in &mut c.catalog.entries {
+        if e.role == Role::Embedding {
+            e.on_cpu = false;
+        }
+    }
+}
+
+/// The documents model runs on the CPU: outside the GPU budget, it never makes a model unload.
+#[test]
+fn documents_on_the_cpu_never_make_a_model_unload() {
+    let w = world_with(vec![], |c| {
+        c.memory_budget_gb = Some(37.0);
+        c.available_memory = Some(Arc::new(|| Some(6.0)));
+    });
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    request(w.port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": "x"})));
+    assert_eq!(w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/models/unload").count(), 0);
+}
+
+/// Many embedding requests at once (a document's pieces): one decision, one model unloaded.
+#[test]
+fn requests_arriving_together_unload_a_model_once() {
+    let w = world_with(vec![], |c| {
+        c.memory_budget_gb = Some(39.0);
+        on_gpu(c);
+    });
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    let port = w.port;
+    let threads: Vec<_> = (0..8).map(|_| std::thread::spawn(move || request(port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": "x"}))))).collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+    assert_eq!(w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/models/unload").count(), 1);
 }

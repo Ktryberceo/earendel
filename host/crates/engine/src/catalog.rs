@@ -129,6 +129,10 @@ pub struct Entry {
     /// Requests the model serves at the same time (`parallel`), each with the full `ctx`
     /// (builder subagents, 2026-10-30). 1 unless memory measured on the Mac allows more.
     pub slots: u32,
+    /// Runs on the CPU (`n-gpu-layers = 0`): the documents model, whose short pieces it embeds in
+    /// tenths of a second there (2026-11-01: 0.2-0.4 s per query warm). Its memory is pageable, so
+    /// it stays out of the GPU budget and never makes another model unload.
+    pub on_cpu: bool,
 }
 
 impl Entry {
@@ -145,6 +149,7 @@ impl Entry {
             embedding: role == Role::Embedding,
             kv_cache: None,
             slots: 1,
+            on_cpu: role == Role::Embedding,
         }
     }
 

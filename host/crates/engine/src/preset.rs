@@ -66,6 +66,9 @@ pub fn preset_ini(models: &[Resolved]) -> String {
             // A quantized V cache needs flash attention, which `auto` turns on with Metal.
             let _ = writeln!(out, "cache-type-k = {t}\ncache-type-v = {t}");
         }
+        if e.on_cpu {
+            let _ = writeln!(out, "n-gpu-layers = 0");
+        }
         if e.embedding {
             // Embeddings take a whole input in one batch.
             let _ = writeln!(out, "embeddings = true\nbatch-size = {0}\nubatch-size = {0}\ncontext-shift = false", e.ctx);

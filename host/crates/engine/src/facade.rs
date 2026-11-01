@@ -125,6 +125,11 @@ struct Inner {
     rewarm_after: Mutex<HashMap<String, Instant>>,
     /// Slots each model (router id) has now: the catalog's, or fewer chosen at its last load.
     slots_now: Mutex<HashMap<String, u32>>,
+    /// One decision about memory at a time: requests arriving together each unloaded the same
+    /// model (2026-11-01: "Heavy unloaded to make room" nineteen times for one document).
+    room: Mutex<()>,
+    /// Models this engine unloaded in the last seconds, which the router may still list as loaded.
+    unloaded_at: Mutex<HashMap<String, Instant>>,
     meta: Mutex<HashMap<std::path::PathBuf, Option<Map<String, Value>>>>,
 }
 
@@ -152,6 +157,8 @@ impl Facade {
             keep: Mutex::new(HashMap::new()),
             rewarm_after: Mutex::new(HashMap::new()),
             slots_now: Mutex::new(HashMap::new()),
+            room: Mutex::new(()),
+            unloaded_at: Mutex::new(HashMap::new()),
             meta: Mutex::new(HashMap::new()),
         });
         let stop = Arc::new(AtomicBool::new(false));
@@ -348,7 +355,7 @@ fn reap(inner: &Inner) {
 
 /// GB the catalog model with router id `id` takes ([`crate::catalog::memory_gb`]).
 fn memory_of(inner: &Inner, id: &str) -> Option<f64> {
-    inner.cfg.catalog.entries.iter().find(|e| e.router_id() == id).map(|e| crate::catalog::memory_gb(e.role, slots_of(inner, e)))
+    inner.cfg.catalog.entries.iter().find(|e| e.router_id() == id).map(|e| if e.on_cpu { 0.0 } else { crate::catalog::memory_gb(e.role, slots_of(inner, e)) })
 }
 
 /// The slots `e` has now.
@@ -426,6 +433,9 @@ fn available_now(inner: &Inner) -> Option<f64> {
     inner.cfg.available_memory.as_ref().and_then(|read| read())
 }
 
+/// A kept model this large (Heavy) never unloads for a smaller one.
+const BIG_KEPT_GB: f64 = 20.0;
+
 /// Before `id` is used: when it is not loaded and does not fit ([`fits`]), the idlest models
 /// without a running request are unloaded first, so the Mac never swaps. A kept model stays kept:
 /// [`rewarm`] loads it again once there is room.
@@ -438,21 +448,38 @@ fn make_room(inner: &Inner, id: &str) {
     if models.iter().any(|(m, s)| m == id && in_memory(s)) {
         return;
     }
-    let loaded: Vec<&String> = models.iter().filter(|(m, s)| m != id && in_memory(s)).map(|(m, _)| m).collect();
+    let recent = |m: &str| inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).get(m).is_some_and(|t| t.elapsed() < Duration::from_secs(30));
+    let loaded: Vec<&String> = models.iter().filter(|(m, s)| m != id && in_memory(s) && !recent(m)).map(|(m, _)| m).collect();
     let used: f64 = loaded.iter().filter_map(|m| memory_of(inner, m)).sum();
     let available = available_now(inner);
     let mut freed = 0.0;
-    let mut idle: Vec<(Option<Instant>, String)> = {
+    // Who makes room: models nobody keeps first, then kept ones from the smallest; a big kept model
+    // never goes for a smaller one (2026-11-01: Heavy, 29 GB, went for the documents model's 3.8 and
+    // came back with one slot).
+    let mut idle: Vec<(bool, u64, Option<Instant>, String)> = {
         let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
-        loaded.iter().filter(|m| keep.get(**m).is_none_or(|k| k.inflight == 0)).map(|m| (keep.get(*m).and_then(|k| k.last_used), (*m).clone())).collect()
+        loaded
+            .iter()
+            .filter(|m| keep.get(**m).is_none_or(|k| k.inflight == 0))
+            .map(|m| {
+                let kept = keep.get(*m).is_some_and(|k| k.forever);
+                let size = memory_of(inner, m).unwrap_or(0.0);
+                (kept, (size * 1000.0) as u64, keep.get(*m).and_then(|k| k.last_used), (*m).clone())
+            })
+            .filter(|(kept, size, _, _)| {
+                let gb = *size as f64 / 1000.0;
+                !*kept || gb <= need || gb < BIG_KEPT_GB
+            })
+            .collect()
     };
     idle.sort();
-    for (_, m) in idle {
+    for (_, _, _, m) in idle {
         if fits(inner, available, need, used, freed) != Some(false) {
             break;
         }
         eprintln!("[earendel-engine] {m} unloaded to make room for {id} ({need:.1} GB; {} GB available, {used:.1} GB loaded)", available.map_or("?".into(), |a| format!("{a:.1}")));
         unload(inner, &m);
+        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(m.clone(), Instant::now());
         freed += memory_of(inner, &m).unwrap_or(0.0);
     }
 }
@@ -517,8 +544,11 @@ impl<'a> InFlight<'a> {
             k.inflight += 1;
             k.last_used = Some(Instant::now());
         }
-        choose_slots(inner, id);
-        make_room(inner, id);
+        {
+            let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
+            choose_slots(inner, id);
+            make_room(inner, id);
+        }
         InFlight { inner, id: id.into(), keep: keep_alive(requested) }
     }
 }

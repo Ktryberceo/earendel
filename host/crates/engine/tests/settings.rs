@@ -131,6 +131,7 @@ fn documents_are_embedded_at_a_context_sized_for_the_chats_chunks() {
     };
     let ini = preset_ini(&[r]);
     assert!(ini.contains("ctx-size = 4096\n") && ini.contains("batch-size = 4096\nubatch-size = 4096\n"), "{ini}");
+    assert!(ini.contains("n-gpu-layers = 0\n"), "on the CPU: {ini}");
 }
 
 #[test]
