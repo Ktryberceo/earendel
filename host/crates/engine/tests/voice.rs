@@ -72,7 +72,8 @@ fn service(name: &'static str, need_gb: f64, answer: fn(&Request) -> Response) -
 }
 
 fn stt_answer(_: &Request) -> Response {
-    Response::json(200, &json!({"text": " ciao a tutti "}))
+    // whisper.cpp's shape: a leading space, one line per segment.
+    Response::json(200, &json!({"text": " ciao,\n a tutti "}))
 }
 
 fn tts_answer(_: &Request) -> Response {
@@ -129,6 +130,14 @@ fn wav(rate: u32, channels: u16, frames: u32) -> Vec<u8> {
     b
 }
 
+/// A PCM WAV of silence.
+fn silence(rate: u32, frames: u32) -> Vec<u8> {
+    let mut b = wav(rate, 1, frames);
+    b.truncate(44);
+    b.extend(std::iter::repeat_n(0u8, frames as usize * 2));
+    b
+}
+
 /// What WebKit's MediaRecorder sends: AAC in an MP4 container.
 fn webkit_recording(dir: &Path) -> Vec<u8> {
     let src = dir.join("tone.wav");
@@ -180,7 +189,7 @@ fn a_webkit_recording_reaches_the_transcriber_as_16k_mono_wav() {
     assert_eq!(&audio[4..8], b"ftyp", "the fixture is MP4, as WebKit records");
     let (status, v) = transcribe(&w, &audio, "it-IT");
     assert_eq!(status, 200, "{v}");
-    assert_eq!(v["text"], "ciao a tutti");
+    assert_eq!(v["text"], "ciao, a tutti", "one line for the text field");
     let seen = w.stt.seen.lock().unwrap();
     assert_eq!(seen.len(), 1);
     let fields = voice::multipart(seen[0].header("content-type").unwrap(), &seen[0].body).unwrap();
@@ -355,6 +364,11 @@ fn the_bundled_voice_listens_and_speaks() {
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&out));
     let text = serde_json::from_slice::<Value>(&out).unwrap()["text"].as_str().unwrap().to_lowercase();
     assert!(text.contains("riunione") && text.contains("fornitore"), "no language given, Italian detected: {text:?}");
+    // Dictation stopped without a word: no text (whisper alone wrote "Thank you." for silence).
+    let (ctype, body) = multipart(&[("file", Some("recording.wav"), &silence(16000, 48000))]);
+    let (status, _, out) = post(port, "/v1/audio/transcriptions", &ctype, &body);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&out));
+    assert_eq!(serde_json::from_slice::<Value>(&out).unwrap()["text"], "", "silence gave text");
     let body = json!({"input": "Va bene, ho segnato la riunione di domani.", "voice": "it"}).to_string();
     let (status, ctype, audio) = post(port, "/v1/audio/speech", "application/json", body.as_bytes());
     assert_eq!((status, ctype.as_str()), (200, "audio/wav"));

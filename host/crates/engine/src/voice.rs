@@ -352,7 +352,8 @@ fn transcribe_with(port: u16, wav: &[u8], language: Option<&str>, timeout: Durat
         return Err(std::io::Error::other(format!("{} {}", status.trim(), String::from_utf8_lossy(&payload[..payload.len().min(200)]))));
     }
     let v: Value = serde_json::from_slice(&payload).map_err(std::io::Error::other)?;
-    Ok(v["text"].as_str().unwrap_or("").trim().to_string())
+    // One line for a text field: whisper puts each segment on a line of its own.
+    Ok(v["text"].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
 /// A speech server as a child process on a free loopback port: `{port}` in `args` is replaced by
