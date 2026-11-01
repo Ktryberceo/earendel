@@ -39,17 +39,7 @@ pub fn speakable(text: &str) -> String {
             c => out.push(c),
         }
     }
-    out.split_whitespace().map(say_as).collect::<Vec<_>>().join(" ")
-}
-
-/// Words a voice reads wrong as written: Arc's name in Italian came back as "Archie"
-/// (2026-11-01, whisper reading Kokoro's audio); "Ark" keeps the hard sound.
-fn say_as(word: &str) -> String {
-    let core = word.trim_end_matches(|c: char| !c.is_alphanumeric());
-    match core {
-        "Arc" | "ARC" => format!("Ark{}", &word[core.len()..]),
-        _ => word.to_string(),
-    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn is_pictograph(c: char) -> bool {
@@ -98,7 +88,6 @@ mod tests {
         assert_eq!(speakable("Vedi [la guida](https://example.com/x) per i dettagli."), "Vedi la guida per i dettagli.");
         assert_eq!(speakable("## Passi\n> nota"), "Passi nota");
         assert_eq!(speakable("```\n"), "");
-        assert_eq!(speakable("Ciao, sono Arc. Arc, Arcobaleno!"), "Ciao, sono Ark. Ark, Arcobaleno!");
     }
 
     #[test]

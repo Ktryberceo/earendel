@@ -1,0 +1,18 @@
+{
+ "engine": "whisper.cpp",
+ "model": "ggml-large-v3-turbo-q5_0.bin",
+ "args": [
+  "-ng",
+  "-t",
+  "8"
+ ],
+ "lang": "it",
+ "n": 20,
+ "wer": 0.0194,
+ "load_s": 0.43,
+ "median_ms": 5939,
+ "p90_ms": 6129,
+ "rtf": 0.4089,
+ "peak_footprint_mb": 832,
+ "idle_footprint_mb": 832
+}
