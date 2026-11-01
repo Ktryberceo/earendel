@@ -107,8 +107,9 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/TerminalScreen.swift \
   packaging/ShellTerminal.swift \
   packaging/ProjectPanel.swift \
+  packaging/QuickEntry.swift \
   packaging/EarendelWindow.swift \
-  -framework Cocoa -framework WebKit -framework UserNotifications -framework Metal -framework MetalKit
+  -framework Cocoa -framework WebKit -framework UserNotifications -framework Metal -framework MetalKit -framework Carbon
 
 # Rust host: earendel-host serves 47321 (mac-setup.sh ensure_task_loop) and finds earendel-migrate
 # (data migrations) and earendel-documents beside itself. The Python host is not shipped any more

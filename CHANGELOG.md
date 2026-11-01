@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Quick Entry
+- A small panel over any app, opened by a global shortcut (⌃⌥Spazio by default): a field, the session
+  to write to (a new one or one of the eight most recent) and Invio. The text goes through the chat
+  window the way a person sends it: the session opens like "+" or a sidebar row, the text goes in the
+  chat's own box and the page's send button sends it. A draft already in that box is never touched;
+  a failure keeps the text and reopens the panel, also when the answer comes after Esc closed it.
+- Impostazioni › Generale › Quick Entry: on/off, a new combination (click, then press it) and
+  Ripristina. A combination is refused, with the reason, when it lacks ⌘, ⌃ or ⌥, when macOS uses it
+  (read from the system's shortcuts), when an Earendel menu command uses it, or when another app has
+  registered it; the previous one stays active.
+- The panel has a hidden microphone and a `dictate` hook for the dictation of `ai/voice`.
+
 ### One Impostazioni window
 - Impostazioni (⌘, or the sidebar) is one window with seven sections: Generale (chat language,
   notifications, keep the Mac awake, avatars), Modelli (Light, Medium and Heavy with their state, Heavy's
