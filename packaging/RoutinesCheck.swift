@@ -145,6 +145,11 @@ enum RoutinesCheck {
         }
         func cards() -> [RoutineCardView] { descendants(page).compactMap { $0 as? RoutineCardView } }
 
+        // Final22: the first visit said "Nessuna routine" before the host had answered.
+        root.layoutSubtreeIfNeeded()
+        expect(!visible("routines-empty") && !page.loaded, "no empty state before the host's first answer")
+        expect(descendants(page).compactMap { $0 as? NSTextField }.contains { $0.stringValue == RoutinesView.loadingText && !$0.isHiddenOrHasHiddenAncestor },
+               "the page says it is loading")
         page.show(routines: [], projects: projects, running: nil, now: now)
         root.layoutSubtreeIfNeeded()
         expect(visible("routines-empty") && cards().isEmpty, "empty state shown with no routines")

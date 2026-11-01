@@ -2207,6 +2207,8 @@ extension ChatWindow {
             self?.routines.reload()
         }
         routineRunner.start(token: token)
+        // The page opened before the sign-in reached it asks again now.
+        if routines.view.superview != nil && !routines.view.isHiddenOrHasHiddenAncestor { routines.reload() }
     }
 
     /// The page takes the chat's place (same edges, from the window's top: no grey bar).

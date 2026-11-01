@@ -812,8 +812,16 @@ final class RoutinesView: NSView {
             editor.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -16),
         ])
         _ = content
-        show(routines: [], projects: [], running: nil)
+        // Until the host has answered nothing is known: no "Nessuna routine" for routines that exist
+        // (final22: the first visit showed the empty state, the routines came only later).
+        empty.isHidden = true
+        scroll.isHidden = true
+        showStatus(RoutinesView.loadingText)
     }
+
+    static let loadingText = "Carico le routine…"
+    /// The host answered with the list at least once.
+    private(set) var loaded = false
 
     required init?(coder: NSCoder) { nil }
 
@@ -824,6 +832,7 @@ final class RoutinesView: NSView {
     }
 
     func show(routines: [RoutineItem], projects: [(id: String, name: String)], running: String?, now: Date = Date()) {
+        loaded = true
         items = routines
         self.projects = projects
         self.running = running
@@ -969,7 +978,10 @@ func routinesNeedWatch(_ items: [RoutineItem], running: String?, starting: Strin
 final class RoutinesController {
     /// Seconds between two looks while a run is under way.
     static let watchSeconds = 5.0
+    /// Tries before the first list, two seconds apart.
+    static let firstLoadRetries = 5
     private var watching = false
+    private var retries = 0
     let view = RoutinesView(frame: .zero)
     let client = RoutinesClient()
     /// The person's projects (id, name), from `/earendel/projects`.
@@ -1018,8 +1030,14 @@ final class RoutinesController {
             guard let self else { return }
             guard code == 200 else {
                 self.view.showStatus(code == 403 || code == 401 ? "Accedi alla chat per vedere le routine." : "Il modulo di Earendel non risponde.")
+                // Before the first list the page asks again by itself (the sign-in may still be on its way).
+                if !self.view.loaded && self.retries < RoutinesController.firstLoadRetries {
+                    self.retries += 1
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.reload() }
+                }
                 return
             }
+            self.retries = 0
             let routines = (value["routines"] as? [Any] ?? []).compactMap(RoutineItem.init)
             let damaged = (value["damaged"] as? [String] ?? []).count
             self.view.showStatus(damaged > 0 ? "Le routine di \(damaged) progetto non si leggono: il file è danneggiato." : nil)
