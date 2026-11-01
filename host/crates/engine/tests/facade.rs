@@ -1125,3 +1125,65 @@ fn a_busy_embedding_server_is_not_reloaded_and_a_dead_one_is_reloaded_once() {
     assert!(statuses.iter().all(|s| *s == 500), "{statuses:?}");
     assert_eq!(unloads(&w), 1, "three requests that failed together reload it once");
 }
+
+/// A world whose Heavy may take two slots, with plenty of memory, a pressure the test sets, and the
+/// slots set before each load recorded; held pressure has already brought Heavy to one slot.
+fn capped_world(recover: Duration) -> (World, Arc<Mutex<u32>>, Arc<Mutex<Vec<(String, u32)>>>) {
+    let pressure = Arc::new(Mutex::new(1u32));
+    let read = pressure.clone();
+    let set: Arc<Mutex<Vec<(String, u32)>>> = Arc::new(Mutex::new(vec![]));
+    let record = set.clone();
+    let w = world_with(vec![], move |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+            }
+        }
+        c.available_memory = Some(Arc::new(|| Some(80.0)));
+        c.pressure = Some(Arc::new(move || Some(*read.lock().unwrap())));
+        c.pressure_hold = Duration::from_millis(300);
+        c.pressure_settle = Duration::from_millis(100);
+        c.pressure_recover = recover;
+        c.on_slots = Some(Arc::new(move |id: &str, n: u32| record.lock().unwrap().push((id.to_string(), n))));
+    });
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    *pressure.lock().unwrap() = 2;
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while slots_reply(w.port)["models"]["qwen3.6:35b-coding"] != 1 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(slots_reply(w.port)["models"]["qwen3.6:35b-coding"], 1, "held pressure brought Heavy to one slot");
+    (w, pressure, set)
+}
+
+fn wait_for(what: impl Fn() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !what() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    what()
+}
+
+/// final25: after "memory pressure held 30 s" Heavy stayed at one slot for the whole session. Once
+/// the pressure has been normal long enough, an idle Heavy loads again with its two slots.
+#[test]
+fn heavy_takes_its_second_slot_again_once_the_pressure_has_been_normal() {
+    let (w, pressure, set) = capped_world(Duration::from_millis(600));
+    *pressure.lock().unwrap() = 1;
+    assert!(wait_for(|| set.lock().unwrap().last() == Some(&("qwen3.6-35b-coding".to_string(), 2))), "back to two slots: {:?}", set.lock().unwrap());
+    assert_eq!(slots_reply(w.port)["memory_limited"], json!([]));
+}
+
+/// final25: the job unloaded Light, and Heavy, capped at one slot, did not take the room. Opening a
+/// job lifts the cap and an idle Heavy loads again with two slots.
+#[test]
+fn opening_a_job_lifts_the_one_slot_cap() {
+    let (w, pressure, _) = capped_world(Duration::from_secs(3600));
+    *pressure.lock().unwrap() = 1;
+    let heavy_unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
+    let before = heavy_unloads(&w);
+    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    assert_eq!(heavy_unloads(&w), before + 1, "the idle Heavy unloads to load again with the room: {opened}");
+    assert_eq!(opened["models"]["qwen3.6:35b-coding"], json!(2), "{opened}");
+    request(w.port, "POST", "/earendel/job/close", None);
+}

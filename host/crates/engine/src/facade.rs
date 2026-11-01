@@ -81,6 +81,9 @@ pub struct FacadeConfig {
     pub pressure: Option<Arc<dyn Fn() -> Option<u32> + Send + Sync>>,
     /// Pressure in this long after a model's load is the load's own and does not count.
     pub pressure_settle: Duration,
+    /// Pressure below "warn" this long lifts the one-slot cap held pressure set: Heavy may load with
+    /// its slots again.
+    pub pressure_recover: Duration,
     /// Before a model whose server refused a connection is reloaded, the request is sent again after this.
     pub gone_retry: Duration,
     /// How long the engine waits for llama-server to answer a short command (load, unload, slots).
@@ -124,6 +127,7 @@ impl FacadeConfig {
             pressure_hold: Duration::from_secs(30),
             command_timeout: Duration::from_secs(30),
             pressure_settle: Duration::from_secs(60),
+            pressure_recover: Duration::from_secs(600),
             gone_retry: Duration::from_secs(1),
         }
     }
@@ -159,8 +163,11 @@ struct Inner {
     unloaded_at: Mutex<HashMap<String, Instant>>,
     /// Since when macOS's memory pressure has been at "warn" or worse.
     pressure_since: Mutex<Option<Instant>>,
-    /// Held pressure brought Heavy down: one slot for the rest of the session.
+    /// Held pressure brought Heavy down to one slot, until the pressure has been normal for
+    /// [`FacadeConfig::pressure_recover`] or Light is kept out for a job.
     pressure_capped: AtomicBool,
+    /// Since when the pressure has been below "warn".
+    calm_since: Mutex<Option<Instant>>,
     /// When a model last started or finished loading.
     last_load: Mutex<Option<Instant>>,
     /// Developer jobs open now (`POST /earendel/job/open`), when each opened.
@@ -200,6 +207,7 @@ impl Facade {
             unloaded_at: Mutex::new(HashMap::new()),
             pressure_since: Mutex::new(None),
             pressure_capped: AtomicBool::new(false),
+            calm_since: Mutex::new(None),
             last_load: Mutex::new(None),
             jobs: Mutex::new(Vec::new()),
             light_held: AtomicBool::new(false),
@@ -570,6 +578,19 @@ fn relieve_pressure(inner: &Inner) {
     // A load raises the pressure while it maps the model (final22, twice at start: Heavy loaded with
     // two slots, "memory pressure held 30 s", unloaded and loaded again with one).
     let settling = inner.last_load.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed() < inner.cfg.pressure_settle);
+    {
+        let mut calm = inner.calm_since.lock().unwrap_or_else(|e| e.into_inner());
+        if high {
+            *calm = None;
+        } else if calm.get_or_insert_with(Instant::now).elapsed() >= inner.cfg.pressure_recover && inner.pressure_capped.load(Ordering::SeqCst) {
+            // final25: the cap held for the whole session, and Heavy never had two slots again.
+            eprintln!("[earendel-engine] memory pressure normal for {:.0} s: Heavy may take its slots again", inner.cfg.pressure_recover.as_secs_f64());
+            inner.pressure_capped.store(false, Ordering::SeqCst);
+            *calm = None;
+            drop(calm);
+            reload_with_room(inner, "the pressure is normal");
+        }
+    }
     if !high || settling {
         *since = None;
         return;
@@ -613,6 +634,28 @@ fn light_still_held(inner: &Inner) -> bool {
     true
 }
 
+/// An idle Heavy loaded with fewer slots than the memory now allows is unloaded; [`rewarm`] loads it
+/// again with them.
+fn reload_with_room(inner: &Inner, why: &str) {
+    let Some(heavy) = inner.cfg.catalog.entries.iter().find(|e| e.role == Role::Heavy) else { return };
+    let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(models) = router_models(inner) else { return };
+    let id = heavy.router_id();
+    let idle = inner.keep.lock().unwrap_or_else(|e| e.into_inner()).get(&id).is_none_or(|k| k.inflight == 0);
+    let now = slots_of(inner, heavy);
+    if !idle || !models.iter().any(|(m, s)| *m == id && in_memory(s)) || now >= heavy.slots.max(1) {
+        return;
+    }
+    let others: Vec<(String, String)> = models.iter().filter(|(m, _)| *m != id).cloned().collect();
+    let Some((planned, ..)) = planned_slots(inner, heavy, &others) else { return };
+    if planned <= now {
+        return;
+    }
+    eprintln!("[earendel-engine] {id} unloaded to load again with {planned} slots ({why}; {now} now)");
+    unload(inner, &id);
+    inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Instant::now());
+}
+
 /// A developer job opens (the host, before its first model call). Light only serves the chat, so
 /// when macOS's memory pressure is at "warn" or worse, or Heavy has fewer slots than the Mac's size
 /// allows (one, on final22), Light is unloaded and kept out until the last job closes, and an idle
@@ -640,6 +683,9 @@ fn job_open(inner: &Inner) {
         return;
     }
     inner.light_held.store(true, Ordering::SeqCst);
+    // Light's room is Heavy's now: the cap of held pressure no longer stands (final25: Light was
+    // unloaded for the job and Heavy stayed at one slot).
+    inner.pressure_capped.store(false, Ordering::SeqCst);
     let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
     let Ok(models) = router_models(inner) else { return };
     let loaded = |id: &str| models.iter().any(|(m, s)| m == id && in_memory(s));
@@ -654,7 +700,7 @@ fn job_open(inner: &Inner) {
             if loaded(&light_id) { "unloaded once idle" } else { "not loaded" }, heavy.router_id());
     }
     let heavy_id = heavy.router_id();
-    if loaded(&heavy_id) && idle(&heavy_id) && slots < heavy.slots.max(1) && !inner.pressure_capped.load(Ordering::SeqCst) {
+    if loaded(&heavy_id) && idle(&heavy_id) && slots < heavy.slots.max(1) {
         eprintln!("[earendel-engine] {heavy_id} unloaded to load again with the room Light left ({slots} slots now)");
         unload(inner, &heavy_id);
         inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(heavy_id, Instant::now());
