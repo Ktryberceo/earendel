@@ -69,6 +69,13 @@ enum WorkspaceCheck {
         tabChecks()
         widthChecks()
         frameChecks()
+        // 42: Rinomina and Elimina.
+        expect(renamedTitle("  Spese\ndi casa  ", current: "Spese") == "Spese di casa" && renamedTitle(" ", current: "x") == nil
+               && renamedTitle("Spese", current: "Spese") == nil, "a new title: one line, not empty, not the same")
+        var deleted = SessionTabs()
+        deleted.follow("a"); deleted.follow("b")
+        expect(deleted.forget("b") && deleted.activeChat == "a" && !deleted.forget("z") && deleted.chats == ["a"], "a deleted chat leaves its tab")
+        terminalChecks()
         let monitor = SessionRow(["chat_id": "m", "title": "Monitor routine\n\nControlla ogni ora\tlo stato\r\n" + String(repeating: "del server ", count: 400)])!
         expect(!monitor.title.contains("\n") && !monitor.title.contains("\t") && !monitor.title.contains("  ") && monitor.title.count <= 301
                && monitor.title.hasPrefix("Monitor routine Controlla ogni ora lo stato del server") && monitor.title.hasSuffix("…"),
@@ -167,7 +174,7 @@ enum WorkspaceCheck {
     static func widthChecks() {
         let defaults = UserDefaults(suiteName: "earendel-widths-check-\(UUID().uuidString)")!
         let widths = PaneWidths(defaults: defaults)
-        expect(widths.sidebar == 260 && widths.panel == 340, "defaults")
+        expect(widths.sidebar == 260 && widths.panel == 280, "defaults: a narrower panel (final26)")
         widths.sidebar = 333
         widths.panel = 1_000
         expect(PaneWidths(defaults: defaults).sidebar == 333 && PaneWidths(defaults: defaults).panel == 760, "saved, within range")
@@ -180,7 +187,7 @@ enum WorkspaceCheck {
         fit = PaneWidths.fit(sidebar: 300, panel: 400, window: 1000)
         expect(fit == (300, 320), "the panel gives way first: \(fit)")
         fit = PaneWidths.fit(sidebar: 300, panel: 400, window: 900)
-        expect(fit == (260, 260), "then the sidebar, neither below its minimum: \(fit)")
+        expect(fit == (280, 240), "then the sidebar, neither below its minimum: \(fit)")
         fit = PaneWidths.fit(sidebar: 300, panel: 400, window: 800)
         expect(fit == (300, 0), "when even the minimums do not fit, the panel steps aside: \(fit)")
         expect(PaneWidths.fit(sidebar: nil, panel: 400, window: 700) == (0, 320), "without the sidebar the panel still fits")
@@ -190,7 +197,7 @@ enum WorkspaceCheck {
         expect(fit == (220, 0), "a closed panel takes nothing: \(fit)")
         expect(PaneWidths.dragSidebar(to: 900, panel: 340, window: 1200) == 420, "drag stops at the maximum")
         expect(PaneWidths.dragSidebar(to: 400, panel: 500, window: 1200) == 320, "drag stops where the chat would get too narrow")
-        expect(PaneWidths.dragPanel(to: 120, sidebar: 260, window: 1200) == 260, "the panel keeps its minimum")
+        expect(PaneWidths.dragPanel(to: 120, sidebar: 260, window: 1200) == 240, "the panel keeps its minimum")
         expect(PaneWidths.dragPanel(to: 700, sidebar: 260, window: 1200) == 560, "the panel leaves the chat its minimum")
     }
 
@@ -209,5 +216,23 @@ enum WorkspaceCheck {
         fitted = fitWindowFrame(CGRect(x: 0, y: 0, width: 400, height: 300), visible: screen, minimum: minimum)
         expect(fitted.width == 760 && fitted.height == 650, "never below the minimum: \(fitted)")
         expect(fitWindowFrame(inside, visible: nil, minimum: minimum) == inside, "no screen known: unchanged")
+    }
+
+    /// The bottom terminal (layout Sviluppo): its height and its switches.
+    static func terminalChecks() {
+        let defaults = UserDefaults(suiteName: "earendel-terminal-check-\(UUID().uuidString)")!
+        let widths = PaneWidths(defaults: defaults)
+        expect(widths.terminal == 220, "default height")
+        widths.terminal = 2_000
+        expect(widths.terminal == 640, "never above its maximum")
+        expect(PaneWidths.fitTerminal(220, room: 800) == 220, "room for it")
+        expect(PaneWidths.fitTerminal(640, room: 700) == 280, "the columns keep 420: \(PaneWidths.fitTerminal(640, room: 700))")
+        expect(PaneWidths.fitTerminal(220, room: 500) == 0, "no room even for its minimum: closed")
+        expect(PaneWidths.dragTerminal(to: 50, room: 800) == 120 && PaneWidths.dragTerminal(to: 700, room: 800) == 380, "drag limits")
+        let prefs = WorkspacePrefs(defaults: defaults)
+        expect(!prefs.terminalBottom && prefs.terminalShown, "the terminal starts in the panel; shown when moved down")
+        prefs.terminalBottom = true
+        prefs.terminalShown = false
+        expect(WorkspacePrefs(defaults: defaults).terminalBottom && !WorkspacePrefs(defaults: defaults).terminalShown, "saved")
     }
 }

@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / 'packaging'
 SOURCES = ('Palette.swift', 'ArcSettings.swift', 'AppShortcuts.swift', 'QuickEntry.swift', 'ArcActivity.swift',
-           'TerminalScreen.swift', 'ShellTerminal.swift', 'ArcSettingsCheck.swift')
+           'TerminalScreen.swift', 'TerminalFont.swift', 'ShellTerminal.swift', 'ArcSettingsCheck.swift')
 
 
 @unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')
@@ -47,7 +47,10 @@ class Wiring(unittest.TestCase):
 
     def test_menus_take_the_chosen_keys(self):
         self.assertIn('AppShortcuts.apply(to: main)', self.window)
-        self.assertIn('settings.onShortcutsChanged = { AppShortcuts.apply(to: NSApp.mainMenu) }', self.window)
+        changed = self.window[self.window.index('settings.onShortcutsChanged = {'):]
+        changed = changed[:changed.index('\n        }\n')]
+        self.assertIn('AppShortcuts.apply(to: NSApp.mainMenu)', changed)
+        self.assertIn('self?.showShortcutKeys()', changed, 'the sidebar draws the keys in use (final26)')
         for ident in ('"settings"', '"newSession"', '"previousTab"', '"toggleRightColumn"', '"selectAll"'):
             self.assertIn('NSUserInterfaceItemIdentifier(' + ident + ')', self.window)
         self.assertIn('AppShortcuts.isDictation(event)', (PACKAGING / 'QuickEntry.swift').read_text())
@@ -74,3 +77,18 @@ class Wiring(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ZoomWiring(unittest.TestCase):
+    def test_zoom_reads_the_item_not_its_key(self):
+        # 41 (final26): with a changed shortcut, Rimpicciolisci zoomed in, because the action read
+        # the item's key. The action and its check read ZoomStep.of(item) only.
+        window = (Path(__file__).resolve().parents[1] / 'packaging/EarendelWindow.swift').read_text()
+        action = window[window.index('@objc func zoomInterface'):]
+        action = action[:action.index('\n    }\n')]
+        self.assertIn('ZoomStep.of(sender)', action)
+        self.assertNotIn('keyEquivalent', action)
+        check = window[window.index('case #selector(zoomInterface(_:)):'):]
+        check = check[:check.index('case #selector(chooseAppearance')]
+        self.assertIn('ZoomStep.of(menuItem)', check)
+        self.assertNotIn('keyEquivalent', check)

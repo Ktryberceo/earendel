@@ -20,6 +20,17 @@ struct AppShortcut: Equatable {
     }
 }
 
+/// View › Ingrandisci, Rimpicciolisci, Dimensione reale: the step comes from the menu item (its id,
+/// or the represented object of ⌘+, Ingrandisci's second key), never from the key assigned to it.
+/// Live on final26: after a shortcut was changed, Rimpicciolisci zoomed in.
+enum ZoomStep: String {
+    case zoomIn, zoomOut, zoomReset
+
+    static func of(_ item: NSMenuItem) -> ZoomStep? {
+        ZoomStep(rawValue: item.identifier?.rawValue ?? "") ?? (item.representedObject as? String).flatMap(ZoomStep.init(rawValue:))
+    }
+}
+
 enum AppShortcuts {
     static let key = "EarendelShortcuts"
 
@@ -42,14 +53,24 @@ enum AppShortcuts {
         AppShortcut("advancedView", "Vista avanzata", "Vista", kVK_ANSI_2),
         AppShortcut("toggleSessions", "Mostra o nascondi le sessioni", "Vista", kVK_ANSI_S, [.command, .control]),
         AppShortcut("toggleRightColumn", "Mostra o nascondi il pannello", "Vista", kVK_ANSI_B, [.command, .option]),
+        AppShortcut("toggleTerminal", "Mostra o nascondi il terminale", "Vista", kVK_ANSI_Grave, [.control]),
         // Aspetto's interface scale; ⌘+ stays beside the chosen key for Ingrandisci.
         AppShortcut("zoomIn", "Ingrandisci", "Vista", kVK_ANSI_Equal),
         AppShortcut("zoomOut", "Rimpicciolisci", "Vista", kVK_ANSI_Minus),
         AppShortcut("zoomReset", "Dimensione reale", "Vista", kVK_ANSI_0),
+        AppShortcut("minimize", "Riduci a icona", "Finestra", kVK_ANSI_M),
+        AppShortcut("help", "Aiuto di Earendel", "Aiuto", kVK_ANSI_Slash, [.command, .shift]),
         AppShortcut("dictation", "Detta in Quick Entry", "Quick Entry", kVK_ANSI_D),
     ]
 
     static func item(_ id: String) -> AppShortcut? { all.first { $0.id == id } }
+
+    /// The keys of `id`'s shortcut in use, one per keycap: ["⌘", "N"], ["⌃", "⌥", "T"]; none when off.
+    static func keycaps(_ id: String, _ defaults: UserDefaults = .standard) -> [String] {
+        guard let shortcut = current(id, defaults) else { return [] }
+        let symbols: [(NSEvent.ModifierFlags, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+        return symbols.filter { shortcut.modifiers.contains($0.0) }.map(\.1) + [QuickEntryShortcut.keyName(shortcut.keyCode)]
+    }
 
     /// The saved choices: an entry per changed shortcut, "" for none.
     static func saved(_ defaults: UserDefaults) -> [String: String] {

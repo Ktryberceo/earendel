@@ -87,6 +87,51 @@ enum WindowLimitsCheck {
             expect(chatWidth >= CGFloat(PaneWidths.chatMin) - 0.5 && squeezed(root) <= min, "the chat keeps its minimum: \(chatWidth)")
         }
         expect(widths.sidebar == 420 && widths.panel == 760, "the person's widths stay saved")
+        // Layout Sviluppo: the terminals at the bottom across the window (final26), resizable, ⌃`
+        // closes them; the window never grows for them, in width or height.
+        widths.terminal = 220
+        panel.moveTerminals(toBottom: true, deck: layout.deck)
+        layout.showTerminal(true)
+        root.layoutSubtreeIfNeeded()
+        let deck = layout.deck.convert(layout.deck.bounds, to: nil), chatBox = chat.convert(chat.bounds, to: nil)
+        expect(panel.terminals.superview === layout.deck && !layout.deck.isHidden && deck.height == 220 && deck.width == root.bounds.width,
+               "the terminal spans the window's width at its height: \(deck)")
+        expect(abs(chatBox.minY - deck.maxY) < 0.5 && abs(panel.convert(panel.bounds, to: nil).minY - deck.maxY) < 0.5
+               && abs(sidebar.convert(sidebar.bounds, to: nil).minY - deck.maxY) < 0.5, "sessions, chat and files stand on it")
+        expect(abs(layout.deckEdge.convert(layout.deckEdge.bounds, to: nil).midY - deck.maxY) < 0.5 && !layout.deckEdge.isHidden, "its top edge drags")
+        layout.deckEdge.onDrag?(24 + 300)
+        root.layoutSubtreeIfNeeded()
+        expect(layout.deck.frame.height == 300 && widths.terminal == 300, "dragged to 300 and saved: \(layout.deck.frame.height)")
+        layout.deckEdge.onDrag?(5_000)
+        root.layoutSubtreeIfNeeded()
+        expect(chat.frame.height >= CGFloat(PaneWidths.chatMinHeight) - 0.5 && sidebar.frame.height >= CGFloat(PaneWidths.chatMinHeight) - 0.5,
+               "the columns keep their height: \(chat.frame.height) \(sidebar.frame.height)")
+        layout.deckEdge.onReset?()
+        root.layoutSubtreeIfNeeded()
+        expect(layout.deck.frame.height == 220, "a double click goes back to 220")
+        let zero = root.heightAnchor.constraint(equalToConstant: 0)
+        zero.priority = NSLayoutConstraint.Priority(501)
+        zero.isActive = true
+        root.layoutSubtreeIfNeeded()
+        expect(root.frame.height <= window.minSize.height, "the window can go down to its minimum height with the terminal open: \(root.frame.height)")
+        zero.isActive = false
+        root.layoutSubtreeIfNeeded()
+        expect(window.frame.width == 1280 && squeezed(root) <= min, "nor grow in width")
+        layout.showTerminal(false)
+        root.layoutSubtreeIfNeeded()
+        expect(layout.deck.isHidden && layout.deck.frame.height == 0 && abs(chat.convert(chat.bounds, to: nil).minY - 24) < 0.5, "closed: the chat reaches the status bar: \(chat.convert(chat.bounds, to: nil)) deck \(layout.deck.frame) root \(root.frame)")
+        panel.moveTerminals(toBottom: false, deck: layout.deck)
+        root.layoutSubtreeIfNeeded()
+        expect(panel.terminals.superview === panel.split && panel.split.arrangedSubviews.count == 2, "back under the files")
+        // The three layouts (LayoutPresets.swift): Sviluppo turns the bottom terminal on, the others off.
+        let presets = UserDefaults(suiteName: "earendel-presets-\(getpid())")!
+        defer { presets.removePersistentDomain(forName: "earendel-presets-\(getpid())") }
+        for preset in LayoutPreset.allCases {
+            preset.save(presets)
+            let prefs = WorkspacePrefs(defaults: presets)
+            expect(prefs.terminalBottom == (preset == .develop) && prefs.rightColumnOpen == preset.panel && LayoutPreset.current(presets) == preset,
+                   "\(preset.title): the window's state it saves, read back")
+        }
         // Each column's own content fits its narrowest width.
         let box = NSView(frame: NSRect(x: 0, y: 0, width: 3_000, height: 900))
         for (name, view, limit) in [("pannello", panel as NSView, PaneWidths.panelRange.lowerBound), ("barra laterale", sidebar, PaneWidths.sidebarRange.lowerBound)] {

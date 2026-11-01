@@ -79,3 +79,22 @@ class SidebarWiring(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SessionRenameDelete(unittest.TestCase):
+    def test_rename_and_delete_from_the_sidebar_the_tabs_and_the_menu(self):
+        # 42 (final26): Rinomina and Elimina everywhere a session is; Elimina always asks first.
+        window = (PACKAGING / 'EarendelWindow.swift').read_text()
+        for wiring in ('sidebar.onRename = { [weak self] row in self?.renameSession(row.chatID, title: row.title) }',
+                       'sidebar.onDelete = { [weak self] row in self?.deleteSession(row.chatID, title: row.title) }',
+                       'layout.tabs.onMenu = { [weak self] index in self?.tabMenu(index) }',
+                       '#selector(ChatWindow.renameShownSession(_:))', '#selector(ChatWindow.deleteShownSession(_:))'):
+            self.assertIn(wiring, window)
+        delete = window[window.index('private func deleteSession'):]
+        delete = delete[:delete.index('\n    }\n')]
+        self.assertLess(delete.index('ConfirmAction.ask('), delete.index('"DELETE", "/api/v1/chats/'), 'asks before deleting')
+        self.assertIn('self.tabs.forget(chat)', delete)
+        rename = window[window.index('private func renameSession'):]
+        rename = rename[:rename.index('\n    }\n')]
+        self.assertIn('renamedTitle(field.stringValue, current: current)', rename)
+        self.assertIn('body: ["chat": ["title": title]]', rename)

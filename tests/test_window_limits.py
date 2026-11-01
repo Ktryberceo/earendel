@@ -34,7 +34,7 @@ class WindowLimits(unittest.TestCase):
         fit = window.index('window.setFrame(fitWindowFrame(window.frame, visible: (window.screen ?? NSScreen.main)?.visibleFrame, minimum: window.minSize)')
         self.assertLess(autosave, fit)
         views = (ROOT / 'packaging/WorkspaceViews.swift').read_text()
-        self.assertEqual(views.count('columnWidth('), 3)
+        self.assertEqual(views.count('columnWidth('), 4)
         for name in ('CapabilitiesPage', 'ConnectorsPage', 'MemoryPage', 'TerminalPage', 'ArtifactsPage', 'WorkspacePages'):
             self.assertIn('pageTrailing(', (ROOT / f'packaging/{name}.swift').read_text(), name)
 

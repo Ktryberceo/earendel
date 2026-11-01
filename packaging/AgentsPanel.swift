@@ -365,8 +365,14 @@ final class AgentsPanel: NSObject, NSWindowDelegate {
         }
     }
 
-    private func stop(_ id: String) {
-        guard let path = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-"))) else { return }
-        client.request("POST", "/earendel/agents/\(path)/stop") { [weak self] _, _ in self?.refresh() }
+    /// Ferma asks first (confirmStop), then the host stops it.
+    func stop(_ id: String) {
+        confirmStop(panel) { [weak self] in self?.sendStop(id) }
+    }
+
+    /// The host's stop; checks replace it.
+    lazy var sendStop: (String) -> Void = { [weak self] id in
+        guard let self, let path = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-"))) else { return }
+        self.client.request("POST", "/earendel/agents/\(path)/stop") { [weak self] _, _ in self?.refresh() }
     }
 }

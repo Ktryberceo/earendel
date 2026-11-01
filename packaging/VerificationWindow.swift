@@ -1,7 +1,7 @@
 import Cocoa
 
 /// Native controls; backend checks require no Accessibility permissions.
-final class VerificationWindow: NSObject {
+final class VerificationWindow: NSObject, NSWindowDelegate {
     private let panel = WindowChrome.panel(NSRect(x: 0, y: 0, width: 660, height: 450), style: [.titled, .closable, .resizable])
     private let status = NSTextField(wrappingLabelWithString: "Rapido: massimo 10 minuti. Esteso: massimo 60 minuti, tre ripetizioni e pause. Solo dati sintetici; nessun invio automatico.")
     private let profile = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -23,6 +23,7 @@ final class VerificationWindow: NSObject {
         super.init()
         panel.title = "Verifica Earendel"
         panel.isReleasedWhenClosed = false
+        panel.delegate = self
         panel.minSize = NSSize(width: 560, height: 380)
         progress.isIndeterminate = false
         progress.minValue = 0; progress.maxValue = 15
@@ -64,6 +65,18 @@ final class VerificationWindow: NSObject {
         restoreLatestReport()
         refresh()
     }
+
+    /// True while the once-a-second refresh runs (only with the window open).
+    var ticking: Bool { timer != nil }
+
+    /// The refresh stops with the window; show(token:windowID:) starts it again (final26).
+    func windowWillClose(_ notification: Notification) {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    /// Closes the window as its close button does (the check's way in).
+    func close() { panel.performClose(nil) }
 
     private func request(_ suffix: String, method: String = "GET", completion: @escaping (Int, [String: Any]) -> Void) {
         var req = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/verification" + suffix)!)

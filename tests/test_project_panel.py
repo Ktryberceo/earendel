@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / 'packaging'
-NEW = ('TerminalScreen.swift', 'ShellTerminal.swift', 'ProjectPanel.swift')
+NEW = ('TerminalScreen.swift', 'TerminalFont.swift', 'ShellTerminal.swift', 'ProjectPanel.swift')
 
 
 @unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')
@@ -38,6 +38,12 @@ class Wiring(unittest.TestCase):
     def setUp(self):
         self.window = (PACKAGING / 'EarendelWindow.swift').read_text()
         self.views = (PACKAGING / 'WorkspaceViews.swift').read_text()
+
+    def test_quitting_hangs_up_every_shell(self):
+        # final26: the terminal's shells end explicitly when the app quits, not only with the window.
+        quit_handler = re.search(r'func applicationShouldTerminate\(.*?\n    \}\n', self.window, re.S).group(0)
+        self.assertIn('chat.stopShells()', quit_handler)
+        self.assertIn('rightColumn.terminals.closeAll()', self.window)
 
     def test_the_build_compiles_the_new_sources(self):
         sources = re.findall(r'^\s+(packaging/\w+\.swift) \\$', (ROOT / 'scripts/build-mac-app.sh').read_text(), re.M)

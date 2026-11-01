@@ -23,7 +23,7 @@ class WorkspaceExtras(unittest.TestCase):
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift',
                     'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'SettingsControls.swift', 'AgentsPanel.swift', 'SettingsSections.swift', 'AppearanceSettings.swift', 'SettingsKit.swift',
-                    'CloudSettingsView.swift', 'ConnectedApps.swift', 'ConnectedAppsView.swift', 'ConnectorsPage.swift', 'AppShortcuts.swift', 'ArcSettings.swift', 'SettingsArcPages.swift', 'ArcActivity.swift', *NEW, 'WorkspaceExtrasCheck.swift')]
+                    'CloudSettingsView.swift', 'ConnectedApps.swift', 'ConnectedAppsView.swift', 'ConnectorsPage.swift', 'AppShortcuts.swift', 'ArcSettings.swift', 'TerminalFont.swift', 'SettingsArcPages.swift', 'ArcActivity.swift', *NEW, 'WorkspaceExtrasCheck.swift')]
         render = os.environ.get('EARENDEL_EXTRAS_RENDER')
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'extras-check'

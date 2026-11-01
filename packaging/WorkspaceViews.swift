@@ -549,6 +549,9 @@ final class SessionsSidebarView: NSView {
     var onConnectors: (() -> Void)?
     /// Archivia or Ripristina (Open WebUI's archive toggles).
     var onArchive: ((String) -> Void)?
+    /// Rinomina… and Elimina… (the window asks for the title, and asks before deleting).
+    var onRename: ((SessionRow) -> Void)?
+    var onDelete: ((SessionRow) -> Void)?
     /// Segna tutte come lette: the chats to mark.
     var onMarkRead: (([String]) -> Void)?
     /// The filter changed; the window fetches the archived sessions when they are to show.
@@ -860,6 +863,11 @@ final class SessionsSidebarView: NSView {
             menu.addItem(FilterMenuItem(title: row.pinned ? "Togli dalle fissate" : "Fissa in alto") { [weak self] in self?.onPin?(row.chatID) })
         }
         menu.addItem(FilterMenuItem(title: archived ? "Ripristina dall’archivio" : "Archivia") { [weak self] in self?.onArchive?(row.chatID) })
+        menu.addItem(FilterMenuItem(title: "Rinomina…") { [weak self] in self?.onRename?(row) })
+        menu.addItem(.separator())
+        let delete = FilterMenuItem(title: "Elimina…") { [weak self] in self?.onDelete?(row) }
+        delete.attributedTitle = NSAttributedString(string: "Elimina…", attributes: [.foregroundColor: NSColor.systemRed])
+        menu.addItem(delete)
         return menu
     }
 
@@ -1105,6 +1113,10 @@ final class SessionTabView: NSView {
         if event.buttonNumber == 2 { onClose?() }
     }
 
+    /// Right click: the session's menu (Rinomina, Elimina, Chiudi), from the bar.
+    var onMenu: (() -> NSMenu?)?
+    override func menu(for event: NSEvent) -> NSMenu? { onMenu?() }
+
     override func accessibilityPerformPress() -> Bool {
         onSelect?()
         return true
@@ -1120,16 +1132,25 @@ final class SessionTabsBar: NSView, TitlebarControl {
     struct Tab: Equatable {
         var title: String
         var state: String
+        /// False for a tab that cannot close (the terminal's Comandi di Arc).
+        var closable = true
     }
 
     var onSelect: ((Int) -> Void)?
     var onClose: ((Int) -> Void)?
     var onNew: (() -> Void)?
+    /// A tab's right-click menu, by index (the session tabs: Rinomina, Elimina, Chiudi).
+    var onMenu: ((Int) -> NSMenu?)?
     let newTab = NSButton()
     private(set) var tabViews: [SessionTabView] = []
     private(set) var shown: (tabs: [Tab], active: Int) = ([], -1)
     static let maxTab: CGFloat = 200
     static let minTab: CGFloat = 84
+    var maxTab = SessionTabsBar.maxTab
+    var minTab = SessionTabsBar.minTab
+    /// Each tab as wide as its title (within min and max) instead of an equal share: the terminal's
+    /// tabs, whose titles differ ("Comandi di Arc", "zsh 1").
+    var fitsTitles = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -1158,9 +1179,11 @@ final class SessionTabsBar: NSView, TitlebarControl {
             tabViews.forEach { $0.removeFromSuperview() }
             tabViews = tabs.enumerated().map { index, tab in
                 let view = SessionTabView(title: tab.title, state: tab.state)
+                view.closable = tab.closable
                 view.translatesAutoresizingMaskIntoConstraints = true
                 view.onSelect = { [weak self] in self?.onSelect?(index) }
                 view.onClose = { [weak self] in self?.onClose?(index) }
+                view.onMenu = { [weak self] in self?.onMenu?(index) }
                 view.setAccessibilityHelp("Tab \(index + 1) di \(tabs.count)")
                 addSubview(view)
                 return view
@@ -1176,20 +1199,36 @@ final class SessionTabsBar: NSView, TitlebarControl {
     override func layout() {
         super.layout()
         let plus: CGFloat = 28
-        let count = CGFloat(max(tabViews.count, 1))
-        let width = min(Self.maxTab, max(Self.minTab, (bounds.width - plus) / count))
-        let total = width * CGFloat(tabViews.count)
+        let widths = tabWidths(room: bounds.width - plus)
+        let total = widths.reduce(0, +)
         var offset: CGFloat = 0
-        if total + plus > bounds.width, shown.active >= 0 {
-            let right = width * CGFloat(shown.active + 1) + plus
+        if total + plus > bounds.width, shown.active >= 0, shown.active < widths.count {
+            let right = widths[...shown.active].reduce(0, +) + plus
             offset = min(0, bounds.width - right)
         }
+        var x = offset
         for (index, view) in tabViews.enumerated() {
-            view.frame = NSRect(x: offset + width * CGFloat(index), y: 0, width: width, height: bounds.height)
+            view.frame = NSRect(x: x, y: 0, width: widths[index], height: bounds.height)
+            x += widths[index]
             // A tab slid out of sight is hidden, not just clipped: nothing of it reaches the lights.
             view.isHidden = view.frame.minX < -0.5 || view.frame.maxX > bounds.width - plus + 0.5
         }
         newTab.frame = NSRect(x: min(offset + total, bounds.width - plus), y: 0, width: plus, height: bounds.height)
+    }
+
+    /// Each tab's width: an equal share, or (fitsTitles) its title's, both within min and max;
+    /// when they do not fit `room` they shrink together, never below the minimum.
+    func tabWidths(room: CGFloat) -> [CGFloat] {
+        guard !tabViews.isEmpty else { return [] }
+        guard fitsTitles else {
+            let width = min(maxTab, max(minTab, room / CGFloat(tabViews.count)))
+            return Array(repeating: width, count: tabViews.count)
+        }
+        // Dot, gaps and the close button around the title (SessionTabView's layout).
+        let wanted = tabViews.map { min(maxTab, max(minTab, ceil($0.title.intrinsicContentSize.width) + 10 + 6 + 7 + 4 + 16 + 6)) }
+        let total = wanted.reduce(0, +)
+        guard total > room, total > 0 else { return wanted }
+        return wanted.map { max(minTab, floor($0 * room / total)) }
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -1230,8 +1269,10 @@ final class PanelToggleButton: NSButton, TitlebarControl {
 /// The edge between two columns: drag it to resize them (the cursor says so), double-click it to
 /// go back to the default width. Draws nothing: the columns draw their own separators.
 final class PaneDivider: NSView {
-    /// The pointer's x in the superview's coordinates, while dragging.
+    /// The pointer's x (or, for a horizontal edge, y) in the superview's coordinates, while dragging.
     var onDrag: ((CGFloat) -> Void)?
+    /// A horizontal edge, dragged up and down (the bottom terminal's top).
+    var horizontal = false
     var onEnd: (() -> Void)?
     var onReset: (() -> Void)?
 
@@ -1245,7 +1286,7 @@ final class PaneDivider: NSView {
     required init?(coder: NSCoder) { nil }
 
     override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .resizeLeftRight)
+        addCursorRect(bounds, cursor: horizontal ? .resizeUpDown : .resizeLeftRight)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -1254,7 +1295,10 @@ final class PaneDivider: NSView {
             return
         }
         while let next = window?.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
-            if let parent = superview { onDrag?(parent.convert(next.locationInWindow, from: nil).x) }
+            if let parent = superview {
+                let point = parent.convert(next.locationInWindow, from: nil)
+                onDrag?(horizontal ? point.y : point.x)
+            }
             if next.type == .leftMouseUp { break }
         }
         onEnd?()
@@ -1281,6 +1325,12 @@ final class WorkspaceLayout {
     let tabs = SessionTabsBar(frame: .zero)
     let sidebarEdge = PaneDivider(frame: .zero)
     let panelEdge = PaneDivider(frame: .zero)
+    /// The bottom terminal's strip, across the window above the status bar (layout Sviluppo): the
+    /// window puts the terminals in it (TerminalDockView), and its top edge drags its height.
+    let deck = TerminalDeck(frame: .zero)
+    let deckEdge = PaneDivider(frame: .zero)
+    var deckHeight: NSLayoutConstraint!
+    private(set) var deckShown = false
     /// The default sidebar width (PaneWidths.sidebarDefault).
     static let sidebarWidth: CGFloat = 260
     let widths: PaneWidths
@@ -1316,6 +1366,15 @@ final class WorkspaceLayout {
             self.refit()
         }
         panelEdge.onReset = { [weak self] in self?.widths.panel = PaneWidths.panelDefault; self?.refit() }
+        deckEdge.horizontal = true
+        deckEdge.setAccessibilityLabel("Bordo del terminale")
+        deckEdge.onDrag = { [weak self] y in
+            guard let self else { return }
+            // y from the window's bottom: the terminal's top minus the status bar under it.
+            self.widths.terminal = PaneWidths.dragTerminal(to: Double(y - 24), room: self.contentHeight)
+            self.refit()
+        }
+        deckEdge.onReset = { [weak self] in self?.widths.terminal = PaneWidths.terminalDefault; self?.refit() }
         sidebarEdge.setAccessibilityLabel("Bordo della barra laterale")
         panelEdge.setAccessibilityLabel("Bordo del pannello file e terminale")
     }
@@ -1336,8 +1395,29 @@ final class WorkspaceLayout {
         return (CGFloat(fit.sidebar), CGFloat(fit.panel))
     }
 
+    /// The height between the title bar and the status bar, where chat and terminal share.
+    private var contentHeight: Double {
+        guard let root else { return 0 }
+        return Double(root.bounds.height - root.safeAreaInsets.top - 24)
+    }
+
+    /// Opens or closes the bottom terminal at its saved height (less in a short window).
+    func showTerminal(_ shown: Bool) {
+        deckShown = shown
+        refit()
+    }
+
+    private func refitDeck() {
+        let room = contentHeight
+        let height = deckShown ? (room > 0 ? PaneWidths.fitTerminal(widths.terminal, room: room) : widths.terminal) : 0
+        deckHeight.constant = CGFloat(height)
+        deck.isHidden = height == 0
+        deckEdge.isHidden = height == 0
+    }
+
     /// Applies the fitted widths without animation (a drag, a window resize, a panel toggle).
     func refit() {
+        refitDeck()
         let fit = fitted()
         if sidebarShown {
             sidebarInner.constant = fit.sidebar
@@ -1386,6 +1466,55 @@ final class WorkspaceLayout {
     }
 }
 
+/// The bottom terminal's strip: the terminal's own dark surface with a hairline on top. The window
+/// moves the terminals (TerminalDockView) into it with `hold`.
+final class TerminalDeck: NSView {
+    private(set) weak var held: NSView?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.masksToBounds = true
+        isHidden = true
+        let rule = NSBox()
+        rule.boxType = .separator
+        rule.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(rule)
+        NSLayoutConstraint.activate([
+            rule.topAnchor.constraint(equalTo: topAnchor), rule.leadingAnchor.constraint(equalTo: leadingAnchor),
+            rule.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Terminale")
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    /// Puts `view` in the strip, filling it.
+    func hold(_ view: NSView) {
+        view.removeFromSuperview()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(view)
+        // The bottom gives way: closed, the strip is 0 high whatever the terminals hold (clipped).
+        let bottom = view.bottomAnchor.constraint(equalTo: bottomAnchor)
+        bottom.priority = .giveWay
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: topAnchor, constant: 1), bottom,
+            view.leadingAnchor.constraint(equalTo: leadingAnchor), view.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+        held = view
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = EarendelPalette.page.cgColor
+        }
+    }
+}
+
 /// The chat page's colour across the title bar, above the chat column.
 final class ChatTitleStrip: NSView {
     override init(frame: NSRect) {
@@ -1422,10 +1551,20 @@ func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView,
                                  rightWidth: columnWidth(right.widthAnchor.constraint(equalToConstant: 0)),
                                  toggle: toggle, toggleLeading: toggle.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 78),
                                  widths: widths, root: root, sidebar: sidebar, panel: right)
+    // The bottom terminal's strip: closed (0) until the layout asks for it; its height yields to the
+    // window like the columns' widths.
+    root.addSubview(layout.deck)
+    layout.deckHeight = columnWidth(layout.deck.heightAnchor.constraint(equalToConstant: 0))
+    NSLayoutConstraint.activate([
+        layout.deck.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+        layout.deck.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+        layout.deck.bottomAnchor.constraint(equalTo: status.topAnchor),
+        layout.deckHeight,
+    ])
     NSLayoutConstraint.activate([
         clip.leadingAnchor.constraint(equalTo: root.leadingAnchor),
         clip.topAnchor.constraint(equalTo: root.topAnchor),
-        clip.bottomAnchor.constraint(equalTo: status.topAnchor),
+        clip.bottomAnchor.constraint(equalTo: layout.deck.topAnchor),
         layout.sidebarWidth,
         sidebar.trailingAnchor.constraint(equalTo: clip.trailingAnchor),
         sidebar.topAnchor.constraint(equalTo: clip.topAnchor),
@@ -1433,10 +1572,10 @@ func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView,
         layout.sidebarInner,
         chat.leadingAnchor.constraint(equalTo: clip.trailingAnchor),
         chat.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
-        chat.bottomAnchor.constraint(equalTo: status.topAnchor),
+        chat.bottomAnchor.constraint(equalTo: layout.deck.topAnchor),
         layout.chatAtEdge,
         right.topAnchor.constraint(equalTo: root.topAnchor),
-        right.bottomAnchor.constraint(equalTo: status.topAnchor),
+        right.bottomAnchor.constraint(equalTo: layout.deck.topAnchor),
         right.trailingAnchor.constraint(equalTo: root.trailingAnchor),
         layout.rightWidth,
         status.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -1460,9 +1599,16 @@ func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView,
             edge.centerXAnchor.constraint(equalTo: line),
             edge.widthAnchor.constraint(equalToConstant: 8),
             edge.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
-            edge.bottomAnchor.constraint(equalTo: status.topAnchor),
+            edge.bottomAnchor.constraint(equalTo: layout.deck.topAnchor),
         ])
     }
+    root.addSubview(layout.deckEdge)
+    NSLayoutConstraint.activate([
+        layout.deckEdge.centerYAnchor.constraint(equalTo: layout.deck.topAnchor),
+        layout.deckEdge.heightAnchor.constraint(equalToConstant: 8),
+        layout.deckEdge.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+        layout.deckEdge.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+    ])
     WindowChrome.addDragArea(to: root)
     // Above the drag strip, so a click on them reaches them; the bar's height.
     let tabs = layout.tabs, panelToggle = layout.panelToggle

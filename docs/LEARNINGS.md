@@ -801,6 +801,16 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-01 — A floating menu inside Open WebUI's composer must be its own layer on <body>.** The
+  Ragionamento menu lived inside the composer: it took the composer's transparency and stacking and
+  drew under Open WebUI's suggestions (final25). On <body>, `position: fixed`, its own opaque surface
+  and the top z-index, it is above everything; `fixed` inside a transformed ancestor would not even be
+  relative to the window. Place it from the composer's box, not the button's, so it never covers the
+  field you write in.
+- **2026-11-01 — Heights yield to the window like widths.** The bottom terminal's height is `.column`
+  (495); the tall pages over the chat (Routine needs 677 pt) give way at the bottom too, and the columns
+  above the terminal keep 420 pt because the sidebar's places, search and footer need 408.
+
 - **2026-11-01 — Rich content in Open WebUI's chat: standard Markdown from the host, drawing in
   loader.js.** For the diff cards the host writes plain ```diff blocks (Open WebUI 0.11.4 wraps a code
   block and its code in `language-<lang>` and a Copy bar) and loader.js puts a card before each, hiding
@@ -1603,3 +1613,12 @@ default `transition-property` is `all`, so the new duration made the root font s
 transition, and `getComputedStyle` read the start value. Evidence: the rule was in `cssRules`, other
 rules applied, and removing the motion rule fixed it. Transitions are now `0s` (animations keep
 `.01ms`, so their end events still fire). Regression: `tests/test_appearance.py`.
+
+## 2026-11-01 — The app cannot tell which chat a finished job belongs to
+
+Attività di Arc's «Apri la chat» opened the project's newest session, not the job's (final26, 45).
+The journal's `job_start` has `request_sha256` but no `chat_id`; `/earendel/agents` names the chat
+only while the job's turn is live; the receipts that do map request → chat live in
+`.earendel-jobs/`, which the app must not read (tests/test_workspace_extras.py, since 18d316e5: the
+host owns them). So the host must say it: `chat_id` in `job_start`. The app already reads it
+(`TerminalJob.chatID`, falling back to the project's newest session for older journals).

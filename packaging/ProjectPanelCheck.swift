@@ -256,7 +256,7 @@ enum ProjectPanelCheck {
         panel.layoutSubtreeIfNeeded()
         expect(page.superview != nil && !page.isHidden && page.close.keyEquivalent.isEmpty, "Arc's page sits in the panel without its way back")
         expect(page.heading.window == nil && page.summary.superview == nil, "no title in the panel")
-        var tabs = dock.tabsRow.arrangedSubviews.compactMap { $0 as? SessionTabView }
+        var tabs = dock.tabsBar.tabViews
         expect(tabs.map(\.title.stringValue) == ["Comandi di Arc"] && tabs[0].active && tabs[0].close.isHidden && !dock.stop.isEnabled, "Arc's tab first, no Stop")
         var started: [URL] = []
         dock.start = { directory, columns, rows in
@@ -265,7 +265,7 @@ enum ProjectPanelCheck {
         }
         expect(dock.openShell(), "a shell opens")
         let name = (ShellSession.loginShell() as NSString).lastPathComponent
-        tabs = dock.tabsRow.arrangedSubviews.compactMap { $0 as? SessionTabView }
+        tabs = dock.tabsBar.tabViews
         expect(tabs.map(\.title.stringValue) == ["Comandi di Arc", "\(name) 1"] && tabs[1].active && page.isHidden && started == [folder] && dock.stop.isEnabled,
                "the shell's tab, in the project folder: \(tabs.map(\.title.stringValue)) \(started)")
         dock.openShell()
@@ -275,11 +275,19 @@ enum ProjectPanelCheck {
         first.onExit = { _ in exited = true }
         dock.closeShell(1)
         wait(10) { exited }
-        tabs = dock.tabsRow.arrangedSubviews.compactMap { $0 as? SessionTabView }
+        tabs = dock.tabsBar.tabViews
         expect(exited && tabs.count == 2 && dock.active == 1 && tabs[1].title.stringValue == "\(name) 2", "closing a tab hangs its shell up")
         dock.select(0)
         expect(!page.isHidden && dock.shells[0].view.isHidden && !dock.stop.isEnabled, "back to Arc's tab")
-        dock.shells.forEach { $0.session?.terminate() }
+        // Quitting the app hangs up every shell, not only the window going away (final26).
+        let second = dock.shells[0].session!
+        var ended = false
+        second.onExit = { _ in ended = true }
+        dock.closeAll()
+        wait(10) { ended }
+        expect(ended && second.exited, "every shell ends when the app quits")
+        tabBar()
+        fonts()
         withExtendedLifetime((window, arc)) {}
     }
 
@@ -361,5 +369,66 @@ enum ProjectPanelCheck {
         settle()
         expect(window.frame.width == 760, "a narrow window stays narrow: \(window.frame.width)")
         expect(root.fittingSize.width <= 760, "nothing inside asks for more width: \(root.fittingSize.width)")
+    }
+
+    /// The terminal's tab bar (final25: "zsh 1", "+", "Stop" and "×" drew over one another and
+    /// "Comandi di…" was cut): at the panel's narrowest and at a roomy width, nothing overlaps,
+    /// Stop stays whole, and with room the titles are whole.
+    static func tabBar() {
+        for (width, shells) in [(CGFloat(PaneWidths.panelRange.lowerBound), 3), (CGFloat(280), 1), (CGFloat(700), 3)] {
+            let dock = TerminalDockView(frame: .zero)
+            dock.start = { _, _, _ in nil }
+            for _ in 0..<shells { dock.openShell() }
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
+            window.contentView = dock
+            dock.layoutSubtreeIfNeeded()
+            dock.tabsBar.layoutSubtreeIfNeeded()
+            let shown = dock.tabsBar.tabViews.filter { !$0.isHidden }.map { $0.convert($0.bounds, to: nil) }
+            let plus = dock.add.convert(dock.add.bounds, to: nil), stop = dock.stop.convert(dock.stop.bounds, to: nil)
+            let parts = shown + [plus, stop]
+            for (i, a) in parts.enumerated() {
+                for b in parts[(i + 1)...] { expect(!a.insetBy(dx: 0.5, dy: 0.5).intersects(b.insetBy(dx: 0.5, dy: 0.5)), "\(width) pt: nothing overlaps: \(a) \(b)") }
+            }
+            expect(stop.maxX <= width && stop.width >= dock.stop.intrinsicContentSize.width - 1 && dock.tabsBar.tabViews[dock.active].isHidden == false,
+                   "\(width) pt: Stop whole, the shown tab in sight: \(stop)")
+            if width >= 700 {
+                for tab in dock.tabsBar.tabViews {
+                    expect(tab.title.frame.width >= tab.title.intrinsicContentSize.width - 1, "with room the title is whole: \(tab.title.stringValue) \(tab.title.frame.width)")
+                }
+            }
+            expect(dock.tabsBar.tabViews[0].title.stringValue == "Comandi di Arc" && dock.tabsBar.tabViews[0].close.isHidden, "Comandi di Arc cannot close")
+            withExtendedLifetime(window) {}
+        }
+    }
+
+    /// The terminal's font (final25: a zsh prompt showed "?"): the bundled Nerd Font registers and
+    /// has the prompt's glyphs; SF Mono lacks them but draws them through the fallback; the choices
+    /// list the installed Nerd Fonts; a choice reaches the open terminal.
+    static func fonts() {
+        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("fonts")
+        expect(TerminalFont.registerBundled(folder: folder), "the bundled Nerd Font registers for this process")
+        let bundled = NSFont(name: "JetBrainsMonoNFM-Regular", size: 12)!
+        expect(TerminalFont.covers(bundled, TerminalFont.promptGlyphs), "the Nerd Font has the prompt's glyphs")
+        let plain = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        expect(!TerminalFont.covers(plain, TerminalFont.promptGlyphs), "SF Mono alone lacks them (the \"?\" of final25)")
+        for family in ["SF Mono", "Menlo", TerminalFont.bundledFamily] {
+            expect(TerminalFont.draws(TerminalFont.font(family), TerminalFont.samplePrompt), "\(family) draws the whole prompt with its fallback")
+        }
+        expect(TerminalFont.font(TerminalFont.bundledFamily).familyName == TerminalFont.bundledFamily, "the bundled family by name")
+        let choices = TerminalFont.choices(installed: ["Arial", "Hack Nerd Font", "Menlo", "Hack Nerd Font Mono", TerminalFont.bundledFamily])
+        expect(choices == [TerminalFont.bundledFamily, "Hack Nerd Font Mono", "Hack Nerd Font", "SF Mono", "Menlo"], "choices: \(choices)")
+        let defaults = UserDefaults(suiteName: "earendel-terminal-font-\(getpid())")!
+        defer { defaults.removePersistentDomain(forName: "earendel-terminal-font-\(getpid())") }
+        expect(TerminalFont.chosen(defaults) == TerminalFont.bundledFamily, "the bundled font by default")
+        TerminalFont.choose("Menlo", defaults)
+        expect(TerminalFont.chosen(defaults) == "Menlo", "a choice is saved")
+        TerminalFont.choose(TerminalFont.bundledFamily, defaults)
+        expect(defaults.string(forKey: TerminalFont.key) == nil, "back to the default: nothing saved")
+        // An open terminal follows a change: new font, new cell, the shell told its new size.
+        let view = ShellTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        var sizes: [(Int, Int)] = []
+        view.onResize = { sizes.append(($0, $1)) }
+        view.useFont(NSFont(name: "Menlo", size: 16)!, bold: NSFont(name: "Menlo-Bold", size: 16)!)
+        expect(view.font.familyName == "Menlo" && sizes.count == 1 && sizes[0].0 < 80, "the grid follows the font: \(sizes)")
     }
 }
