@@ -81,6 +81,11 @@ final class OnboardingAppsView: NSView, NSTextFieldDelegate {
         stack.addArrangedSubview(search)
         stack.addArrangedSubview(results)
         addSubview(stack)
+        results.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        // As wide as the card lets it be: the tiles below wrap to that width.
+        let wish = widthAnchor.constraint(equalToConstant: 10_000)
+        wish.priority = .init(200)
+        wish.isActive = true
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor), stack.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -124,19 +129,18 @@ final class OnboardingAppsView: NSView, NSTextFieldDelegate {
 
     private func section(_ title: String, _ ids: [String]) {
         results.addArrangedSubview(SettingsText.label(title.uppercased(), font: .systemFont(ofSize: 11, weight: .semibold), color: CapabilitiesPalette.quiet))
-        let rows = stride(from: 0, to: ids.count, by: 3).map { Array(ids[$0..<min($0 + 3, ids.count)]) }
-        for row in rows {
-            let views: [NSView] = row.compactMap { id in connectors.first { $0.id == id } }.map { connector in
-                let tile = ConnectorTile(connector)
-                tile.target = self
-                tile.action = #selector(open(_:))
-                tiles.append(tile)
-                return tile
-            }
-            let line = NSStackView(views: views)
-            line.spacing = 10
-            results.addArrangedSubview(line)
+        let views: [NSView] = ids.compactMap { id in connectors.first { $0.id == id } }.map { connector in
+            let tile = ConnectorTile(connector)
+            tile.target = self
+            tile.action = #selector(open(_:))
+            tiles.append(tile)
+            return tile
         }
+        // As many in a row as the chat holds (final26: three fixed ones pushed a narrow chat wider).
+        let grid = WrappingTiles(tileWidth: ConnectorTile.width, spacing: 10)
+        grid.set(views)
+        results.addArrangedSubview(grid)
+        grid.widthAnchor.constraint(equalTo: results.widthAnchor).isActive = true
     }
 
     @objc func open(_ sender: ConnectorTile) { onOpen(sender.connector.id) }
@@ -144,6 +148,7 @@ final class OnboardingAppsView: NSView, NSTextFieldDelegate {
 
 /// A service: a monogram in the accent (no brand marks), its name and its state.
 final class ConnectorTile: NSControl {
+    static let width: CGFloat = 180
     let connector: ConnectorRow
 
     init(_ connector: ConnectorRow) {
@@ -177,7 +182,7 @@ final class ConnectorTile: NSControl {
             mark.centerXAnchor.constraint(equalTo: badge.centerXAnchor), mark.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
             row.topAnchor.constraint(equalTo: topAnchor, constant: 8), row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
             row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10), row.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -10),
-            widthAnchor.constraint(equalToConstant: 180),
+            widthAnchor.constraint(equalToConstant: Self.width),
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.button)

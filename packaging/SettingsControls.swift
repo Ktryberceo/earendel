@@ -147,6 +147,74 @@ enum SettingsControl {
     }
 }
 
+/// Tiles of one width in rows holding as many as fit (at most `most`): three in a wide chat, fewer
+/// in a narrow one, so a narrow chat is never pushed wider by them (final26, G-130). It takes the
+/// width its container gives it, never less than one tile.
+final class WrappingTiles: NSView {
+    private let rows = NSStackView()
+    private let tileWidth: CGFloat
+    private let spacing: CGFloat
+    private let most: Int
+    private(set) var tiles: [NSView] = []
+    /// The tiles per row now (0 before the first arrangement).
+    private(set) var perRow = 0
+
+    init(tileWidth: CGFloat, spacing: CGFloat, most: Int = 3) {
+        self.tileWidth = tileWidth
+        self.spacing = spacing
+        self.most = most
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        rows.orientation = .vertical
+        rows.alignment = .leading
+        rows.spacing = spacing
+        rows.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(rows)
+        let wish = widthAnchor.constraint(equalToConstant: 10_000)
+        wish.priority = .init(200)
+        NSLayoutConstraint.activate([
+            rows.topAnchor.constraint(equalTo: topAnchor), rows.bottomAnchor.constraint(equalTo: bottomAnchor),
+            rows.leadingAnchor.constraint(equalTo: leadingAnchor), rows.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            widthAnchor.constraint(greaterThanOrEqualToConstant: tileWidth), wish,
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func set(_ tiles: [NSView]) {
+        self.tiles = tiles
+        perRow = 0
+        arrange()
+    }
+
+    /// How many tiles a row `width` wide holds.
+    func fits(_ width: CGFloat) -> Int {
+        guard width > 0 else { return 1 }
+        return max(1, min(most, Int((width + spacing) / (tileWidth + spacing))))
+    }
+
+    private func arrange() {
+        let count = fits(bounds.width)
+        guard count != perRow else { return }
+        perRow = count
+        rows.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        tiles.forEach { $0.removeFromSuperview() }
+        for start in stride(from: 0, to: tiles.count, by: count) {
+            let line = NSStackView(views: Array(tiles[start..<min(start + count, tiles.count)]))
+            line.spacing = spacing
+            line.alignment = .top
+            rows.addArrangedSubview(line)
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        let before = perRow
+        arrange()
+        if perRow != before { needsLayout = true }
+    }
+}
+
 // MARK: - Own controls
 
 /// The surfaces of Impostazioni's controls: a quiet fill with a hairline edge, the accent when on.

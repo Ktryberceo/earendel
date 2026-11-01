@@ -145,19 +145,30 @@ final class LayoutPresetPicker: NSView {
     private(set) var selected: LayoutPreset? { didSet { tiles.forEach { $0.chosen = $0.preset == selected } } }
     private(set) var tiles: [LayoutTile] = []
 
-    /// `compact`: narrower tiles, for the settings window's narrowest width.
-    init(selected: LayoutPreset?, compact: Bool = false) {
+    /// `compact`: narrower tiles, for the settings window's narrowest width. `wraps`: as many tiles
+    /// in a row as the width holds (la presentazione, over a chat that may be narrow).
+    init(selected: LayoutPreset?, compact: Bool = false, wraps: Bool = false) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
+        let width: CGFloat = compact ? 136 : 184
         tiles = LayoutPreset.allCases.map { preset in
-            let tile = LayoutTile(preset, width: compact ? 136 : 184)
+            let tile = LayoutTile(preset, width: width)
             tile.target = self
             tile.action = #selector(pick(_:))
             return tile
         }
-        let row = NSStackView(views: tiles)
-        row.spacing = compact ? 8 : 14
-        row.alignment = .top
+        let row: NSView
+        if wraps {
+            // 8 pt apart: three 184 pt tiles fill the presentation's card (568 pt) exactly.
+            let grid = WrappingTiles(tileWidth: width, spacing: 8)
+            grid.set(tiles)
+            row = grid
+        } else {
+            let line = NSStackView(views: tiles)
+            line.spacing = compact ? 8 : 14
+            line.alignment = .top
+            row = line
+        }
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         NSLayoutConstraint.activate([

@@ -92,7 +92,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     let folderLabel = SettingsText.label("", font: .systemFont(ofSize: 13), color: OnboardingPalette.text, wraps: true)
     let chooseFolder = SettingsControl.button("Scegli…")
     let voiceChoice = SettingsControl.pills(["Sì", "No"])
-    let layoutPicker = LayoutPresetPicker(selected: nil)
+    let layoutPicker = LayoutPresetPicker(selected: nil, wraps: true)
     let allowScan = SettingsControl.button("Sì, dai un’occhiata", role: .primary)
     let denyScan = SettingsControl.button("No, mostrami tutto")
     let appsGrid = OnboardingAppsView()
@@ -461,7 +461,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
             back.isHidden = true
         } else {
             let step = flow.step
-            add(arcMessage(step.question, controls: controls(step), quiet: false))
+            add(arcMessage(step.question, controls: controls(step), quiet: false, fills: step == .apps || step == .layout))
             let (at, of) = flow.progress
             header.stringValue = step == .summary ? "Riepilogo" : "Presentazione · \(at) di \(of)"
             primary.title = step == .summary ? "Salva" : "Continua"
@@ -514,7 +514,9 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
             let answer = stack([allowScan, denyScan], vertical: false)
             guard answers.scanAllowed != nil else { return stack([answer], vertical: true) }
             if !connectorsAsked { reloadConnectors() } else { showApps() }
-            return stack([answer, scanNote, appsGrid], vertical: true)
+            let all = stack([answer, scanNote, appsGrid], vertical: true)
+            appsGrid.widthAnchor.constraint(equalTo: all.widthAnchor).isActive = true
+            return all
         case .theme:
             themeChoice.selectedSegment = OnboardingTheme.allCases.firstIndex(of: answers.theme) ?? 0
             return themeChoice
@@ -569,7 +571,11 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         label.widthAnchor.constraint(equalToConstant: 96).isActive = true
         let row = NSStackView(views: [label, field])
         row.spacing = 12
-        field.widthAnchor.constraint(greaterThanOrEqualToConstant: 300).isActive = true
+        // Wide where there is room, never wider than a narrow chat allows (final26, G-130).
+        field.widthAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
+        let wish = field.widthAnchor.constraint(equalToConstant: 420)
+        wish.priority = .defaultLow
+        wish.isActive = true
         return row
     }
 
@@ -582,13 +588,17 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     }
 
     /// Arc's message: its avatar, the words, and the step's controls inside the same card.
-    private func arcMessage(_ text: String, controls: NSView?, quiet: Bool) -> NSView {
+    /// `fills`: the controls take the card's whole width (rows of tiles that wrap to it).
+    private func arcMessage(_ text: String, controls: NSView?, quiet: Bool, fills: Bool = false) -> NSView {
         let avatar = AvatarView(.arc, side: 28)
         let words = SettingsText.label(text, font: .systemFont(ofSize: quiet ? 13 : 15), color: quiet ? OnboardingPalette.quiet : OnboardingPalette.text, wraps: true)
         let inside = NSStackView(views: [words] + (controls.map { [$0] } ?? []))
         inside.orientation = .vertical
         inside.alignment = .leading
         inside.spacing = 14
+        // The step's controls stay inside the card: they wrap or narrow, never push the chat wider.
+        controls?.widthAnchor.constraint(lessThanOrEqualTo: inside.widthAnchor).isActive = true
+        if fills { controls?.widthAnchor.constraint(equalTo: inside.widthAnchor).isActive = true }
         let card = OnboardingCard(inside, filled: !quiet)
         let row = NSStackView(views: [avatar, card])
         row.alignment = .top

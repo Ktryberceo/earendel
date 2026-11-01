@@ -96,6 +96,7 @@ enum OnboardingCheck {
         continuaFollowsTheAccentDot()
         typingKeepsEveryKey()
         noNativeControlAtAnyStep()
+        fitsTheNarrowestChat()
         layoutsApplyTheirZonesAndStay()
         appsAskBeforeLooking()
         nothingReachesTheChatUnderneath()
@@ -277,6 +278,16 @@ enum OnboardingCheck {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             let view = make(fresh("render-\(name)"), host: FakeMemoryHost(), log: LookLog(), voice: true)
+            // EARENDEL_ONBOARDING_RENDER_WIDTH: a narrower chat (Sviluppo's columns in a small window).
+            // In a holder, as in the window: a view without a superview keeps its first layout's width.
+            let holder = NSView(frame: view.frame)
+            if let width = ProcessInfo.processInfo.environment["EARENDEL_ONBOARDING_RENDER_WIDTH"].flatMap(Double.init) { holder.frame.size.width = width }
+            view.translatesAutoresizingMaskIntoConstraints = false
+            holder.addSubview(view)
+            NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo: holder.leadingAnchor), view.trailingAnchor.constraint(equalTo: holder.trailingAnchor),
+                                         view.topAnchor.constraint(equalTo: holder.topAnchor), view.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+                                         view.widthAnchor.constraint(equalToConstant: holder.frame.width), view.heightAnchor.constraint(equalToConstant: holder.frame.height)])
+            holder.layoutSubtreeIfNeeded()
             view.appearance = NSAppearance(named: appearance)
             view.scanMac = { MacInventory(apps: ["Linear", "Notion"], tools: ["git"]) }
             view.loadConnectors = { _, done in done(listing.compactMap(ConnectorRow.init)) }
@@ -580,6 +591,55 @@ enum OnboardingCheck {
                "Salta and Indietro as tall as Continua: \(view.skip.frame.height), \(view.back.frame.height), \(view.primary.frame.height)")
         view.continuePressed(nil)
         audit("end")
+    }
+
+    /// final26 (G-130): in a 1100 pt window with Sviluppo's columns the chat is 560 pt wide; a step
+    /// that asked for more pushed the sidebar out of the window and squeezed the terminal. Every step
+    /// fits the narrowest chat the window allows (PaneWidths.chatMin), and a short one.
+    static func fitsTheNarrowestChat() {
+        let view = make(fresh("narrow"), host: FakeMemoryHost(), log: LookLog(), voice: true)
+        view.scanMac = { MacInventory(apps: ["Linear"], tools: ["git"]) }
+        view.loadConnectors = { _, done in done(listing.compactMap(ConnectorRow.init)) }
+        // Asked for the narrowest chat just below «required»: only a required need can refuse it.
+        let holder = NSView(frame: NSRect(x: 0, y: 0, width: 2000, height: 2000))
+        view.translatesAutoresizingMaskIntoConstraints = false
+        holder.addSubview(view)
+        let narrow = [view.widthAnchor.constraint(equalToConstant: PaneWidths.chatMin), view.heightAnchor.constraint(equalToConstant: 320)]
+        narrow.forEach { $0.priority = NSLayoutConstraint.Priority(999) }
+        NSLayoutConstraint.activate(narrow + [view.leadingAnchor.constraint(equalTo: holder.leadingAnchor), view.topAnchor.constraint(equalTo: holder.topAnchor)])
+        func measure(_ moment: String) {
+            holder.layoutSubtreeIfNeeded()
+            let size = view.frame.size
+            expect(size.width <= PaneWidths.chatMin && size.height <= 320, "\(moment) needs \(size), more than the narrowest chat")
+        }
+        view.nameField.stringValue = "Giuseppe"
+        var seen = Set<String>()
+        while !view.flow.atSummary {
+            if seen.insert("\(view.flow.step)").inserted {
+                if view.flow.step == .apps { view.allowScanPressed(nil) }
+                measure("\(view.flow.step)")
+            }
+            view.continuePressed(nil)
+        }
+        measure("summary")
+        view.continuePressed(nil)
+        measure("end")
+        // Where there is room the rows stay three across, as before.
+        let wide = make(fresh("wide"), host: FakeMemoryHost(), log: LookLog(), voice: false)
+        wide.scanMac = { MacInventory(apps: ["Linear"], tools: ["git"]) }
+        wide.loadConnectors = { _, done in done(listing.compactMap(ConnectorRow.init)) }
+        wide.nameField.stringValue = "G"
+        func across(_ view: NSView) -> [Int] {
+            func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+            return all(view).compactMap { ($0 as? WrappingTiles)?.perRow }
+        }
+        go(wide, .layout)
+        wide.layoutSubtreeIfNeeded()
+        expect(across(wide) == [3], "a wide chat keeps the three layouts in a row: \(across(wide))")
+        go(wide, .apps)
+        wide.denyScanPressed(nil)
+        wide.layoutSubtreeIfNeeded()
+        expect(across(wide) == [3], "and three services in a row: \(across(wide))")
     }
 
     static func greetingWithoutAModel() {
