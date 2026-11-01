@@ -542,6 +542,29 @@ impl Pins<'_> {
         Ok(true)
     }
 
+    /// Open WebUI's own memories stay off: Earendel's Memoria keeps what the person says (and asks
+    /// them to confirm a proposal). Live test final17: the chat called Open WebUI's add_memory, which
+    /// embeds what it keeps (loading the documents model again) and made the model say "Ho
+    /// memorizzato". The memories already there are left as they are.
+    pub fn ensure_memories_off(&self, token: &str) -> PyResult<bool> {
+        let (status, cfg) = self.get("/api/v1/auths/admin/config", token)?;
+        let Some(cfg) = cfg.dict().filter(|_| status == 200) else {
+            self.say("Non sono riuscito a leggere la configurazione della chat.");
+            return Ok(false);
+        };
+        if !cfg.get("ENABLE_MEMORIES").is_some_and(Val::truthy) {
+            return Ok(true);
+        }
+        let mut body = cfg.clone();
+        body.set("ENABLE_MEMORIES", Val::Bool(false));
+        let (status, payload) = self.request("POST", &format!("{}/api/v1/auths/admin/config", self.chat_url), Some(&body), Some(token), 30.0)?;
+        if status != 200 || payload.dict().is_none() {
+            self.say("Non sono riuscito a spegnere la memoria propria della chat.");
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
     pub fn ensure(&self, token: &str, existing: &[(Val, Val)], model_id: &Val, active: bool, with_files: bool) -> PyResult<()> {
         let body = self.model_body(model_id, active, with_files);
         let known = existing.iter().any(|(k, _)| py_eq(k, model_id));
@@ -669,6 +692,7 @@ impl Pins<'_> {
         failed |= !self.ensure_vision_filter(&token)?;
         failed |= !self.ensure_budget_filter(&token)?;
         failed |= !self.ensure_retrieval_config(&token)?;
+        failed |= !self.ensure_memories_off(&token)?;
         // dict.fromkeys([*names, *CHAT_MODELS])
         let mut order: Vec<Val> = Vec::new();
         for name in names.iter().cloned().chain(CHAT_MODELS.iter().map(|m| s(m))) {
@@ -935,6 +959,44 @@ mod tests {
         // Nothing in the setup sources turns the bypass on again.
         let source = include_str!("pin_chat_models.rs");
         assert!(!source.contains(&["\"BYPASS_EMBEDDING_AND_RETRIEVAL\", Val::Bool(", "true)"].concat()));
+    }
+
+    /// Live test final17: Open WebUI's own add_memory made the chat say "Ho memorizzato" and loaded
+    /// the documents model again. Setup turns Open WebUI's memories off; Earendel's Memoria remains.
+    #[test]
+    fn open_webui_s_own_memories_are_turned_off() {
+        use crate::testing::{respond, FakeServer};
+        for (on, updated) in [(true, true), (false, false)] {
+            let server = FakeServer::start(move |seen, stream| {
+                let body = match seen.path.as_str() {
+                    "/api/v1/auths/admin/config" if seen.method == "GET" => format!("{{\"ENABLE_MEMORIES\": {on}, \"ENABLE_SIGNUP\": false}}"),
+                    _ => "{\"ok\": true}".to_string(),
+                };
+                respond(stream, 200, body.as_bytes());
+            });
+            let docker = OkDocker;
+            let pins = Pins {
+                chat_url: server.url.clone(),
+                ollama_url: server.url.clone(),
+                email: "test".into(),
+                password: "test".into(),
+                scripts: repo_scripts(),
+                profile: Profile::new(32768).unwrap(),
+                docker: &docker,
+                messages: RefCell::new(vec![]),
+                echo: false,
+                chat_db: None,
+            };
+            assert!(pins.ensure_memories_off("t").unwrap());
+            let posts: Vec<serde_json::Value> = server.requests().iter().filter(|r| r.method == "POST" && r.path == "/api/v1/auths/admin/config").map(|r| r.json()).collect();
+            if updated {
+                assert_eq!(posts.len(), 1);
+                assert_eq!(posts[0]["ENABLE_MEMORIES"], false);
+                assert_eq!(posts[0]["ENABLE_SIGNUP"], false, "the rest of the settings is kept");
+            } else {
+                assert!(posts.is_empty());
+            }
+        }
     }
 
     /// Heavy is the chat's default whenever the engine lists it: installed, or still downloading
