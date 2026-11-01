@@ -70,6 +70,9 @@ pub struct FacadeConfig {
     /// Called before a load whose slots change (router id, slots): the preset is rewritten and the
     /// router reloads it.
     pub on_slots: Option<Arc<dyn Fn(&str, u32) + Send + Sync>>,
+    /// Called before the documents model loads when it goes on the GPU (false) or back on the CPU
+    /// (true): the preset is rewritten and the router reloads it.
+    pub on_placement: Option<Arc<dyn Fn(&str, bool) + Send + Sync>>,
     /// The documents model is unloaded this long after its last request, whatever its keep_alive:
     /// long enough for the next question about the same document (each one embeds the question)
     /// to find it loaded. It runs on the CPU, so it takes no GPU room while it waits.
@@ -119,6 +122,7 @@ impl FacadeConfig {
             memory_budget_gb: None,
             available_memory: None,
             on_slots: None,
+            on_placement: None,
             // Two minutes: it is loaded for a document and stays out of the chat models' way.
             // Ten minutes: two minutes reloaded it cold for a follow-up question (final22).
             embedding_idle: Duration::from_secs(600),
@@ -156,6 +160,8 @@ struct Inner {
     rewarm_after: Mutex<HashMap<String, Instant>>,
     /// Slots each model (router id) has now: the catalog's, or fewer chosen at its last load.
     slots_now: Mutex<HashMap<String, u32>>,
+    /// Whether a CPU model (the documents model) runs on the CPU now (true) or was put on the GPU.
+    on_cpu_now: Mutex<HashMap<String, bool>>,
     /// One decision about memory at a time: requests arriving together each unloaded the same
     /// model (2026-11-01: "Heavy unloaded to make room" nineteen times for one document).
     room: Mutex<()>,
@@ -203,6 +209,7 @@ impl Facade {
             keep: Mutex::new(HashMap::new()),
             rewarm_after: Mutex::new(HashMap::new()),
             slots_now: Mutex::new(HashMap::new()),
+            on_cpu_now: Mutex::new(HashMap::new()),
             room: Mutex::new(()),
             unloaded_at: Mutex::new(HashMap::new()),
             pressure_since: Mutex::new(None),
@@ -415,7 +422,7 @@ fn reap(inner: &Inner) {
 
 /// GB the catalog model with router id `id` takes ([`crate::catalog::memory_gb`]).
 fn memory_of(inner: &Inner, id: &str) -> Option<f64> {
-    inner.cfg.catalog.entries.iter().find(|e| e.router_id() == id).map(|e| if e.on_cpu { 0.0 } else { crate::catalog::memory_gb(e.role, slots_of(inner, e)) })
+    inner.cfg.catalog.entries.iter().find(|e| e.router_id() == id).map(|e| if runs_on_cpu(inner, e) { 0.0 } else { crate::catalog::memory_gb(e.role, slots_of(inner, e)) })
 }
 
 /// The slots `e` has now.
@@ -506,6 +513,39 @@ fn fits(inner: &Inner, available: Option<f64>, need: f64, used: f64, freed: f64)
 
 fn available_now(inner: &Inner) -> Option<f64> {
     inner.cfg.available_memory.as_ref().and_then(|read| read())
+}
+
+/// Whether `e` runs on the CPU now: a CPU model unless [`place_documents_model`] put it on the GPU.
+fn runs_on_cpu(inner: &Inner, e: &Entry) -> bool {
+    e.on_cpu && inner.on_cpu_now.lock().unwrap_or_else(|e| e.into_inner()).get(&e.router_id()).copied().unwrap_or(true)
+}
+
+/// Before the documents model loads: on the GPU when its room fits beside the models already loaded
+/// without unloading any, else on the CPU. final25: on the CPU an attached document of 17 thousand
+/// tokens took 3 minutes to index, and the answer went out with the whole document meanwhile.
+fn place_documents_model(inner: &Inner, e: &Entry) {
+    let Some(set) = &inner.cfg.on_placement else { return };
+    if !e.on_cpu {
+        return;
+    }
+    let id = e.router_id();
+    let Ok(models) = router_models(inner) else { return };
+    if models.iter().any(|(m, s)| *m == id && in_memory(s)) {
+        return;
+    }
+    let used: f64 = models.iter().filter(|(m, s)| *m != id && in_memory(s)).filter_map(|(m, _)| memory_of(inner, m)).sum();
+    let need = crate::catalog::memory_gb(e.role, 1);
+    let gpu = fits(inner, available_now(inner), need, used, 0.0) == Some(true);
+    if runs_on_cpu(inner, e) == !gpu {
+        return;
+    }
+    if gpu {
+        eprintln!("[earendel-engine] {id} on the GPU for this load ({need:.1} GB fit beside {used:.1} GB loaded)");
+    } else {
+        eprintln!("[earendel-engine] {id} on the CPU for this load (no room on the GPU beside {used:.1} GB loaded)");
+    }
+    set(&id, !gpu);
+    inner.on_cpu_now.lock().unwrap_or_else(|e| e.into_inner()).insert(id, !gpu);
 }
 
 /// A model starts or finishes loading now (see [`FacadeConfig::pressure_settle`]).
@@ -1508,6 +1548,10 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
         },
     };
     let id = r.entry.router_id();
+    {
+        let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
+        place_documents_model(inner, &r.entry);
+    }
     let request = match translate::embed_request(body, &id) {
         Ok(v) => v,
         Err(e) => return Response::error(400, &e),
