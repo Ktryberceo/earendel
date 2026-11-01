@@ -15,6 +15,11 @@ path = "src/lib.rs"
 name = "earendel-engine"
 path = "src/bin/earendel-engine.rs"
 
+# Arc's voice: Kokoro through sherpa-onnx's C API, loaded at run time (engine::voice starts it).
+[[bin]]
+name = "earendel-tts"
+path = "src/bin/earendel-tts.rs"
+
 [dependencies]
 # HTTPS model downloads from the pinned registry (rustls, see earendel-setup's http module).
 earendel-setup = { path = "../setup" }
