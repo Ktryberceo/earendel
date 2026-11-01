@@ -29,6 +29,20 @@
   available in the sandbox); a job or a chat command waits for the card Consenti / Nega / Consenti
   sempre on the work window; no answer in the chosen wait is Nega. «Consenti sempre» never leaves
   the Mac (no export, no import).
+### Connectors to apps on this Mac: Blender
+- The Connettori page has a section «App sul Mac». Blender appears there when it is installed; Unity
+  and Unreal Engine are named, with their connectors still to come. `GET /earendel/connectors/apps`
+  says which of the three are installed, for the first meeting with Arc.
+- «Installa il connettore» first shows what it will do: download Blender Lab's official MCP server and
+  add-on v1.0.3 and docutils 0.23, each checked against its SHA-256; write the server under
+  Application Support/Earendel/connectors/blender; run Blender in the background to install and enable
+  the add-on. The host installs only with the token of the plan the person confirmed. «Disinstalla»
+  removes the add-on from Blender and the folder.
+- The server runs with Earendel's Python under `sandbox-exec`: it reads only its files and Python's,
+  writes only its work folder and connects only to Blender on 127.0.0.1:9876.
+- Arc reads the scene at once; every change, and every piece of Python to run in Blender, is shown in
+  the confirmation card and runs only after the person's yes. There is no "writes without asking" for
+  an app, and a project job may only read.
 
 ### Each changed file as a card in the chat
 - Under Arc's answer (and while it works) every file it changed has a card: the file's name, +N −M in

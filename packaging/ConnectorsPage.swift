@@ -1,7 +1,8 @@
 import Cocoa
 
 /// The "Connettori" page: the services Arc can read from (and, with the person's confirmation, write
-/// to): GitHub, Linear, Jira e Confluence, Sentry, Notion. Everything comes from the host
+/// to): GitHub, Linear, Jira e Confluence, Sentry, Notion; and, under «App sul Mac», the apps installed
+/// on this Mac that Arc can reach on loopback (Blender; Unity and Unreal Engine named, not yet offered). Everything comes from the host
 /// (`GET /earendel/connectors`, host/crates/host/src/connectors); the page decides nothing and never
 /// holds a credential: a pasted token goes straight to the host, which keeps it in the Keychain, and
 /// an OAuth service opens in the person's browser.
@@ -42,6 +43,12 @@ struct ConnectorRow: Equatable {
     /// The local program can be installed from its pinned official release (GitHub's server).
     var installable: Bool
     let installVersion: String?
+    /// "service" or "desktop" (an app on this Mac).
+    let kind: String
+    /// The app's version on this Mac (desktop).
+    let appVersion: String?
+    /// What installing does, shown before the person says yes; its token goes back with the yes.
+    let plan: ConnectorPlan?
 
     init?(_ value: [String: Any]) {
         guard let id = value["id"] as? String, let title = value["title"] as? String,
@@ -60,7 +67,12 @@ struct ConnectorRow: Equatable {
         tools = (value["tools"] as? [[String: Any]] ?? []).compactMap(ConnectorTool.init)
         installable = value["installable"] as? Bool ?? false
         installVersion = value["install_version"] as? String
+        kind = value["kind"] as? String ?? "service"
+        appVersion = (value["app"] as? [String: Any])?["version"] as? String
+        plan = (value["install_plan"] as? [String: Any]).flatMap(ConnectorPlan.init)
     }
+
+    var isDesktop: Bool { kind == "desktop" }
 
     var stateText: String {
         switch state {
@@ -83,6 +95,49 @@ struct ConnectorRow: Equatable {
         let on = tools.filter(\.on).count
         return "Strumenti che Arc può usare: \(on) di \(tools.count)"
     }
+}
+
+/// What installing a desktop connector does: the host's words, and the token that proves the person read them.
+struct ConnectorPlan: Equatable {
+    let steps: [String]
+    let then: [String]
+    let token: String
+
+    init?(_ value: [String: Any]) {
+        guard let steps = value["steps"] as? [String], let token = value["token"] as? String, !steps.isEmpty else { return nil }
+        self.steps = steps
+        then = value["then"] as? [String] ?? []
+        self.token = token
+    }
+
+    /// The confirmation's text: each step, then what the person does in the app afterwards.
+    var text: String {
+        let done = steps.map { "• \($0)" }.joined(separator: "\n")
+        return then.isEmpty ? done : done + "\n\nDopo:\n" + then.map { "• \($0)" }.joined(separator: "\n")
+    }
+}
+
+/// A known app on this Mac (`apps` of `GET /earendel/connectors`).
+struct DesktopApp: Equatable {
+    let id: String
+    let title: String
+    let installed: Bool
+    let version: String?
+    let ready: Bool
+    let later: String?
+
+    init?(_ value: [String: Any]) {
+        guard let id = value["id"] as? String, let title = value["title"] as? String else { return nil }
+        self.id = id
+        self.title = title
+        installed = value["installed"] as? Bool ?? false
+        version = value["version"] as? String
+        ready = value["ready"] as? Bool ?? false
+        later = value["later"] as? String
+    }
+
+    /// The line for an installed app that has no connector yet.
+    var text: String { "\(title)\(version.map { " \($0)" } ?? "") è installato. \(later ?? "")" }
 }
 
 /// A write Arc asked for and the person has not answered yet.
@@ -108,12 +163,19 @@ struct ConnectorPending: Equatable {
 struct ConnectorsListing: Equatable {
     var connectors: [ConnectorRow]
     var pending: [ConnectorPending]
+    var apps: [DesktopApp]
 
     init?(_ value: [String: Any]) {
         guard let rows = value["connectors"] as? [[String: Any]] else { return nil }
         connectors = rows.compactMap(ConnectorRow.init)
         pending = (value["pending"] as? [[String: Any]] ?? []).compactMap(ConnectorPending.init)
+        apps = (value["apps"] as? [[String: Any]] ?? []).compactMap(DesktopApp.init)
     }
+
+    var services: [ConnectorRow] { connectors.filter { !$0.isDesktop } }
+    var desktop: [ConnectorRow] { connectors.filter(\.isDesktop) }
+    /// Installed apps Earendel has no connector for yet.
+    var waiting: [DesktopApp] { apps.filter { $0.installed && !$0.ready } }
 }
 
 private final class ConnectorsDocument: NSView {
@@ -142,6 +204,7 @@ enum ConnectorAction: Equatable {
     case writes(Bool)
     case openHelp
     case install
+    case uninstall
     case tool(String, Bool)
 }
 
@@ -161,6 +224,9 @@ final class ConnectorRowView: NSView {
     let help = NSButton(title: "Crea un token", target: nil, action: nil)
     let writes = NSButton(checkboxWithTitle: "Modifiche permesse senza chiedere", target: nil, action: nil)
     let install = NSButton(title: "Installa", target: nil, action: nil)
+    let uninstall = NSButton(title: "Disinstalla", target: nil, action: nil)
+    /// What the person does in the app after installing (desktop).
+    let after = NSTextField(wrappingLabelWithString: "")
     /// Opens and closes the ticks, one per tool (closed at first: GitHub alone has dozens).
     let choose = NSButton(title: "", target: nil, action: nil)
     let toolList = NSStackView()
@@ -174,7 +240,7 @@ final class ConnectorRowView: NSView {
         translatesAutoresizingMaskIntoConstraints = false
         title.font = .systemFont(ofSize: 13, weight: .semibold)
         title.textColor = CapabilitiesPalette.text
-        for label in [detail, reason, tools] {
+        for label in [detail, reason, tools, after] {
             label.font = .systemFont(ofSize: 12)
             label.textColor = CapabilitiesPalette.quiet
         }
@@ -187,7 +253,8 @@ final class ConnectorRowView: NSView {
         tokenField.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         tokenField.setAccessibilityLabel("Token di \(row.title)")
         for (button, selector) in [(connect, #selector(authorize(_:))), (disconnect, #selector(forget(_:))), (saveToken, #selector(store(_:))),
-                                   (help, #selector(openHelp(_:))), (writes, #selector(allowWrites(_:))), (install, #selector(installProgram(_:)))] {
+                                   (help, #selector(openHelp(_:))), (writes, #selector(allowWrites(_:))), (install, #selector(installProgram(_:))),
+                                   (uninstall, #selector(removeProgram(_:)))] {
             button.target = self
             button.action = selector
             button.controlSize = .small
@@ -207,10 +274,10 @@ final class ConnectorRowView: NSView {
         tokenRow.orientation = .horizontal
         tokenRow.spacing = 6
         tokenField.widthAnchor.constraint(equalToConstant: 260).isActive = true
-        let actions = NSStackView(views: [install, connect, disconnect, writes])
+        let actions = NSStackView(views: [install, connect, disconnect, writes, uninstall])
         actions.orientation = .horizontal
         actions.spacing = 10
-        let text = NSStackView(views: [title, detail, tools, tokenRow, actions, choose, toolList, reason])
+        let text = NSStackView(views: [title, detail, tools, after, tokenRow, actions, choose, toolList, reason])
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 4
@@ -239,6 +306,7 @@ final class ConnectorRowView: NSView {
             detail.widthAnchor.constraint(equalTo: text.widthAnchor),
             reason.widthAnchor.constraint(equalTo: text.widthAnchor),
             tools.widthAnchor.constraint(equalTo: text.widthAnchor),
+            after.widthAnchor.constraint(equalTo: text.widthAnchor),
             tokenRow.widthAnchor.constraint(equalTo: text.widthAnchor),
             actions.widthAnchor.constraint(equalTo: text.widthAnchor),
             toolList.widthAnchor.constraint(equalTo: text.widthAnchor),
@@ -269,14 +337,20 @@ final class ConnectorRowView: NSView {
         if !needsToken { tokenField.stringValue = "" }
         connect.isHidden = !(row.enabled && row.auth == "oauth" && row.state != "connected")
         connect.title = row.state == "unavailable" ? "Collega di nuovo" : "Collega"
-        disconnect.isHidden = !(row.enabled && (row.state == "connected" || row.state == "unavailable") && !row.installable)
-        writes.isHidden = row.state != "connected"
+        disconnect.isHidden = row.isDesktop || !(row.enabled && (row.state == "connected" || row.state == "unavailable") && !row.installable)
+        // In an app every change is asked for: there is no switch to skip it.
+        writes.isHidden = row.isDesktop || row.state != "connected"
         writes.state = row.writesConfirmed ? .on : .off
-        [connect, disconnect, saveToken].forEach { $0.isEnabled = true }
-        install.isHidden = !(row.enabled && row.installable)
-        install.title = row.installVersion.map { "Installa il server ufficiale (v\($0))" } ?? "Installa"
+        [connect, disconnect, saveToken, uninstall].forEach { $0.isEnabled = true }
+        // An app's connector installs from its row (after the plan is shown); a service's once switched on.
+        install.isHidden = !(row.installable && (row.enabled || (row.isDesktop && row.plan != nil)))
+        install.title = row.installVersion.map { row.isDesktop ? "Installa il connettore (v\($0))" : "Installa il server ufficiale (v\($0))" } ?? "Installa"
         install.isEnabled = true
-        connect.superview?.isHidden = connect.isHidden && disconnect.isHidden && writes.isHidden && install.isHidden
+        uninstall.isHidden = !(row.isDesktop && !row.installable)
+        let then = row.isDesktop && !row.installable && row.state != "off" ? row.plan?.then ?? [] : []
+        after.stringValue = then.joined(separator: "\n")
+        after.isHidden = then.isEmpty
+        connect.superview?.isHidden = connect.isHidden && disconnect.isHidden && writes.isHidden && install.isHidden && uninstall.isHidden
         showTools(row)
         setAccessibilityLabel("\(row.title). \(row.detail) \(row.stateText)\(row.reason.map { ": \($0)" } ?? "")")
     }
@@ -348,6 +422,11 @@ final class ConnectorRowView: NSView {
         sender.isEnabled = false
         sender.title = "Installazione…"
         onAction?(row, .install)
+    }
+
+    @objc private func removeProgram(_ sender: NSButton) {
+        sender.isEnabled = false
+        onAction?(row, .uninstall)
     }
 }
 
@@ -522,12 +601,24 @@ final class ConnectorsView: NSView {
             }
         }
         add(header("Servizi", first: listing.pending.isEmpty))
-        for connector in listing.connectors {
-            let row = ConnectorRowView(row: connector)
-            row.onAction = { [weak self] row, action in self?.onAction?(row, action) }
-            rows.append(row)
-            add(row)
+        listing.services.forEach(addRow)
+        add(header("App sul Mac", first: false))
+        listing.desktop.forEach(addRow)
+        let notes = listing.waiting.map(\.text)
+        let empty = listing.desktop.isEmpty && notes.isEmpty
+        for text in empty ? ["Nessuna app da collegare su questo Mac. Arc sa collegarsi a Blender; Unity e Unreal Engine arriveranno."] : notes {
+            let label = NSTextField(wrappingLabelWithString: text)
+            label.font = .systemFont(ofSize: 12)
+            label.textColor = CapabilitiesPalette.quiet
+            add(label)
         }
+    }
+
+    private func addRow(_ connector: ConnectorRow) {
+        let row = ConnectorRowView(row: connector)
+        row.onAction = { [weak self] row, action in self?.onAction?(row, action) }
+        rows.append(row)
+        add(row)
     }
 
     func update(_ row: ConnectorRow) {
@@ -570,6 +661,17 @@ final class ConnectorsPresenter {
     var token: () -> String = { "" }
     /// Opens a link in the person's browser (tests replace it).
     var openLink: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    /// Asks the person (title, text, the yes button's title); tests replace it.
+    var confirm: (String, String, String) -> Bool = { title, text, yes in
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.addButton(withTitle: yes)
+        alert.addButton(withTitle: "Annulla")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+    /// Requests sent (method, path, body), for the checks.
+    var sent: ((String, String, [String: Any]?) -> Void)?
     private(set) var isShown = false
     private let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -644,7 +746,13 @@ final class ConnectorsPresenter {
         case .token(let token): post(path + "/token", ["token": token], row)
         case .disconnect: post(path + "/disconnect", [:], row)
         // The download and the checks take a while: the host answers when the program is in place.
-        case .install: post(path + "/install", [:], row, timeout: 300)
+        case .install:
+            guard let body = installBody(row) else { return view.update(row) }
+            post(path + "/install", body, row, timeout: 300)
+        case .uninstall:
+            let text = "Earendel chiede a \(row.title) di togliere l'add-on e cancella la cartella del connettore. Arc non potrà più usare \(row.title)."
+            guard confirm("Disinstallare il connettore di \(row.title)?", text, "Disinstalla") else { return view.update(row) }
+            post(path + "/uninstall", [:], row, timeout: 300)
         case .openHelp: if let help = row.tokenHelp, let url = URL(string: help), url.scheme == "https" { openLink(url) }
         case .authorize:
             send("POST", path + "/authorize", body: [:]) { [weak self] code, value in
@@ -660,6 +768,14 @@ final class ConnectorsPresenter {
                 }
             }
         }
+    }
+
+    /// The body of an install: for an app, only after the person read the plan and said yes (its
+    /// token goes back, so the host installs exactly what was shown); nil when they did not.
+    func installBody(_ row: ConnectorRow) -> [String: Any]? {
+        guard row.isDesktop else { return [:] }
+        guard let plan = row.plan, confirm("Installare il connettore di \(row.title)?", plan.text, "Installa") else { return nil }
+        return ["confirm": plan.token]
     }
 
     private func post(_ path: String, _ body: [String: Any], _ row: ConnectorRow, timeout: TimeInterval = 30) {
@@ -680,6 +796,7 @@ final class ConnectorsPresenter {
     }
 
     private func send(_ method: String, _ path: String, body: [String: Any]?, timeout: TimeInterval = 30, completion: @escaping (Int, [String: Any]?) -> Void) {
+        sent?(method, path, body)
         guard let url = URL(string: path, relativeTo: host) else { return completion(0, nil) }
         var request = URLRequest(url: url)
         request.httpMethod = method
