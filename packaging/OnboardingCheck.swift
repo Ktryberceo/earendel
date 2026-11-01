@@ -94,6 +94,7 @@ enum OnboardingCheck {
         greetingWithoutAModel()
         theAppearanceIsAspettos()
         continuaFollowsTheAccentDot()
+        typingKeepsEveryKey()
         layoutsApplyTheirZonesAndStay()
         appsAskBeforeLooking()
         nothingReachesTheChatUnderneath()
@@ -505,6 +506,36 @@ enum OnboardingCheck {
             expect(EarendelLook.accent.rawValue == id && near(seen, expected), "after \(id), Continua is drawn in its fill: \(String(describing: seen)) vs \(expected)")
         }
         applyEverywhere(AppearanceSettings(), syncReasoning: false)
+    }
+
+    /// final26 (E-036): typing «git» in «Cerca un servizio» left only the last key, and a key typed
+    /// in Nome right after the presentation opened was lost. Keys typed through the field editor, with a
+    /// redraw in between, all stay, and the search keeps the keyboard.
+    static func typingKeepsEveryKey() {
+        let view = make(fresh("typing"), host: FakeMemoryHost(), log: LookLog(), voice: false)
+        view.scanMac = { MacInventory(apps: [], tools: []) }
+        view.loadConnectors = { _, done in done(listing.compactMap(ConnectorRow.init)) }
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = view
+        func type(_ text: String, into field: NSTextField) {
+            for key in text {
+                guard let editor = window.firstResponder as? NSTextView, editor.delegate === field else {
+                    expect(false, "\(field.placeholderString ?? "a field") lost the keyboard before «\(key)»"); return
+                }
+                editor.insertText(String(key), replacementRange: editor.selectedRange())
+            }
+        }
+        window.makeFirstResponder(view.nameField)
+        type("z", into: view.nameField)
+        view.render()
+        type("z", into: view.nameField)
+        expect(view.nameField.stringValue == "zz", "a redraw keeps the name typed so far: «\(view.nameField.stringValue)»")
+        go(view, .apps)
+        view.denyScanPressed(nil)
+        window.makeFirstResponder(view.appsGrid.search)
+        type("git", into: view.appsGrid.search)
+        expect(view.appsGrid.search.stringValue == "git", "the search keeps every key: «\(view.appsGrid.search.stringValue)»")
+        expect(view.appsGrid.shownIDs.all == ["github"], "and narrows the grid: \(view.appsGrid.shownIDs.all)")
     }
 
     static func greetingWithoutAModel() {

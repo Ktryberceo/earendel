@@ -56,6 +56,9 @@ final class OnboardingAppsView: NSView, NSSearchFieldDelegate {
     var onOpen: (String) -> Void = { _ in }
     let search = NSSearchField()
     private let stack = NSStackView()
+    /// The tiles under the search field: redrawn at every key, while the field itself stays, keeping
+    /// its text and the keyboard (final26: rebuilding it too left only the last key typed).
+    private let results = NSStackView()
     private(set) var connectors: [ConnectorRow] = []
     private(set) var suggested: [String] = []
     private(set) var tiles: [ConnectorTile] = []
@@ -72,6 +75,11 @@ final class OnboardingAppsView: NSView, NSSearchFieldDelegate {
         stack.alignment = .leading
         stack.spacing = 10
         stack.translatesAutoresizingMaskIntoConstraints = false
+        results.orientation = .vertical
+        results.alignment = .leading
+        results.spacing = 10
+        stack.addArrangedSubview(search)
+        stack.addArrangedSubview(results)
         addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: topAnchor), stack.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -98,24 +106,24 @@ final class OnboardingAppsView: NSView, NSSearchFieldDelegate {
     }
 
     private func render() {
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        results.arrangedSubviews.forEach { $0.removeFromSuperview() }
         tiles = []
+        search.isHidden = message != nil
         if let message {
-            stack.addArrangedSubview(SettingsText.label(message, font: .systemFont(ofSize: 12), color: CapabilitiesPalette.quiet, wraps: true))
+            results.addArrangedSubview(SettingsText.label(message, font: .systemFont(ofSize: 12), color: CapabilitiesPalette.quiet, wraps: true))
             return
         }
-        stack.addArrangedSubview(search)
         let shown = shownIDs
         if !shown.suggested.isEmpty { section("Suggeriti", shown.suggested) }
         if shown.all.isEmpty {
-            stack.addArrangedSubview(SettingsText.label("Nessun servizio con questo nome.", font: .systemFont(ofSize: 12), color: CapabilitiesPalette.quiet))
+            results.addArrangedSubview(SettingsText.label("Nessun servizio con questo nome.", font: .systemFont(ofSize: 12), color: CapabilitiesPalette.quiet))
         } else {
             section("Tutte", shown.all)
         }
     }
 
     private func section(_ title: String, _ ids: [String]) {
-        stack.addArrangedSubview(SettingsText.label(title.uppercased(), font: .systemFont(ofSize: 11, weight: .semibold), color: CapabilitiesPalette.quiet))
+        results.addArrangedSubview(SettingsText.label(title.uppercased(), font: .systemFont(ofSize: 11, weight: .semibold), color: CapabilitiesPalette.quiet))
         let rows = stride(from: 0, to: ids.count, by: 3).map { Array(ids[$0..<min($0 + 3, ids.count)]) }
         for row in rows {
             let views: [NSView] = row.compactMap { id in connectors.first { $0.id == id } }.map { connector in
@@ -127,7 +135,7 @@ final class OnboardingAppsView: NSView, NSSearchFieldDelegate {
             }
             let line = NSStackView(views: views)
             line.spacing = 10
-            stack.addArrangedSubview(line)
+            results.addArrangedSubview(line)
         }
     }
 

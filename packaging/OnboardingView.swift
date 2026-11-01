@@ -138,7 +138,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         chat.isHidden = true
         root.layoutSubtreeIfNeeded()
         render()
-        window?.makeFirstResponder(flow.step == .name ? nameField : self)
+        if flow.step == .name { focus(nameField) } else { window?.makeFirstResponder(self) }
     }
 
     func uncover(_ chat: NSView) {
@@ -431,6 +431,13 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
 
     /// Draws the conversation for the current state.
     func render() {
+        // final26: a redraw while typing lost the keys so far (the field left the window mid-edit) and
+        // then selected the rest, so the next key replaced it. Keep what was typed, the caret at the end.
+        let editing = [nameField, callField, aboutField].first { $0.currentEditor() != nil }
+        if let editing {
+            editing.validateEditing()
+            readFields()
+        }
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         editButtons = [:]
         let accents = look.accents
@@ -463,8 +470,15 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         if let document = scroll.documentView {
             document.scroll(NSPoint(x: 0, y: max(0, document.bounds.height - scroll.contentView.bounds.height)))
         }
-        if !finished, flow.step == .name { window?.makeFirstResponder(nameField) }
-        if !finished, flow.step == .about { window?.makeFirstResponder(aboutField) }
+        let focus = editing.flatMap { $0.window != nil ? $0 : nil }
+            ?? (finished ? nil : flow.step == .name ? nameField : flow.step == .about ? aboutField : nil)
+        if let focus { self.focus(focus) }
+    }
+
+    /// The keyboard to a field, the caret after its text (not the text selected, which a key would replace).
+    private func focus(_ field: NSTextField) {
+        guard window?.makeFirstResponder(field) == true, let editor = field.currentEditor() else { return }
+        editor.selectedRange = NSRange(location: (field.stringValue as NSString).length, length: 0)
     }
 
     private func add(_ view: NSView) {
