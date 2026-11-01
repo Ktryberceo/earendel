@@ -649,6 +649,9 @@ impl Pins<'_> {
         // Titles, tags and follow-ups on Light: on Heavy they would take its only slot after every
         // answer and replace the cached prompt of a long chat (a whole document reread).
         current.set("TASK_MODEL", s(TASK_MODEL));
+        // A large attached document is searched with the person's own question: generating search
+        // queries first would cost one more generation before the answer (final26, point 34).
+        current.set("ENABLE_RETRIEVAL_QUERY_GENERATION", Val::Bool(false));
         let (status, _) = self.post("/api/v1/tasks/config/update", &current, token)?;
         if status != 200 {
             self.say("Non sono riuscito a scrivere i titoli.");
@@ -1270,6 +1273,7 @@ mod tests {
         let sent = requests.iter().find(|r| r.path == "/api/v1/tasks/config/update").unwrap().json();
         assert_eq!(sent["TASK_MODEL"], "qwen3.5:9b");
         assert_eq!(sent["ENABLE_TITLE_GENERATION"], true);
+        assert_eq!(sent["ENABLE_RETRIEVAL_QUERY_GENERATION"], false, "the question is the search: no extra generation");
         assert_eq!(sent["ENABLE_FOLLOW_UP_GENERATION"], true);
     }
 }

@@ -139,6 +139,68 @@ def mark_full_file_context(body):
     return marked
 
 
+# Attached documents (final25, register 184: every file went whole, 16.6 thousand tokens, first word at
+# 255 s). A small one goes whole, exact and fast; a large one is searched once its index is ready; while
+# its index is still being built (on the CPU it took 3 minutes) the answer comes from its first pages.
+SMALL_FILE_CHARS = 24_000
+FIRST_PAGES_CHARS = 16_000
+READING_LINE = "Sto ancora leggendo il documento: rispondo dalle prime pagine."
+
+
+async def file_record(file_id):
+    """{'status', 'content'} of an uploaded file from Open WebUI's own records, None when unknown.
+    The status is Open WebUI's: pending, processing, completed or failed (routers/files.py)."""
+    try:
+        from open_webui.models.files import Files
+        found = await Files.get_file_by_id(file_id)
+    except Exception:
+        return None
+    if not found:
+        return None
+    data = found.data if isinstance(found.data, dict) else {}
+    return {"status": data.get("status"), "content": data.get("content") or ""}
+
+
+async def choose_file_context(body, lookup=None):
+    """Each attached file as the answer should read it; the names of those still being indexed."""
+    lookup = lookup or file_record
+    reading = []
+    for group in file_groups(body):
+        for index, item in enumerate(group):
+            if not isinstance(item, dict) or item.get("type") != "file":
+                continue
+            record = await lookup(item.get("id")) if item.get("id") else None
+            content = record.get("content", "") if isinstance(record, dict) else None
+            if content is None or len(content) <= SMALL_FILE_CHARS or record.get("status") == "failed":
+                item["context"] = "full"
+            elif record.get("status") == "completed":
+                item.pop("context", None)
+            else:
+                name = item.get("name") or "documento"
+                group[index] = {"type": "text", "name": name, "content": content[:FIRST_PAGES_CHARS]}
+                if name not in reading:
+                    reading.append(name)
+    return reading
+
+
+def add_system_note(body, note):
+    """`note` at the end of the first system message (one at the top when there is none): the chat
+    templates refuse a system message anywhere but first."""
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        return
+    if messages and isinstance(messages[0], dict) and messages[0].get("role") == "system" and isinstance(messages[0].get("content"), str):
+        messages[0]["content"] = f"{messages[0]['content']}\n{note}"
+    else:
+        messages.insert(0, {"role": "system", "content": note})
+
+
+def reading_note(names):
+    """The system note for an answer from a document's first pages."""
+    return (f"<earendel>The attached document ({', '.join(names)}) is still being indexed: you have only its first "
+            f"pages. Begin the answer with exactly this sentence: «{READING_LINE}»</earendel>")
+
+
 # Arc's instructions; pin-chat-models writes FILE_SYSTEM here.
 ARC_SYSTEM = ""
 DAYS = ("lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica")
@@ -553,8 +615,12 @@ class Filter:
                 __metadata__.pop(key, None)
         if isinstance(__metadata__, dict):
             __metadata__['earendel_file_contract'] = contract
-        mark_full_file_context(body)
+        reading = await choose_file_context(body)
         arc_system(body, user=(__user__ or {}).get("id") if isinstance(__user__, dict) else None)
+        if reading:
+            add_system_note(body, reading_note(reading))
+            if __event_emitter__ is not None:
+                await __event_emitter__({"type": "status", "data": {"description": READING_LINE, "done": True}})
         decision = apply_request(body)
         cap_follow_up_thinking(body)
         cap_chat_thinking(body)
