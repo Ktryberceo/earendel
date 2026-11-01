@@ -1,6 +1,7 @@
 //! Earendel's host process (seam S4), ported from the Python task module and its neighbours.
 
 pub mod app_watch;
+pub mod arc_settings;
 pub mod at_references;
 pub mod bridge;
 pub mod capabilities;

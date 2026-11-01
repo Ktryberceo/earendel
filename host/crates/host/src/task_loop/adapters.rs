@@ -169,7 +169,7 @@ impl cc::TaskLoop for CommandLoop {
     }    fn answer_from_files(&self, question: &str, body: &Value, files: &[(String, String)]) -> Result<Option<String>, ChatError> {
         use crate::resident_model::io::{self as rio, HttpRequest, Overrides};
         let model = crate::chat_agent::chat_model(body).to_string();
-        let request = cc::answer_request(&model, question, files, &earendel_job::developer_tools::today_line());
+        let request = cc::answer_request(&model, question, files, &crate::arc_settings::ArcSettings::current().today_line());
         let url = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
         let http = HttpRequest {
             url: format!("{url}/api/chat"),

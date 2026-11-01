@@ -668,7 +668,7 @@ impl NativeEnv {
             let reply = engine_job("open");
             if reply.is_some() {
                 let mut st = job.job.st();
-                st.tl.parallel = slots_in(reply.as_deref(), &model);
+                st.tl.parallel = slots_in(reply.as_deref(), &model).min(crate::arc_settings::ArcSettings::current().max_helpers.max(1));
                 st.tl.memory_limited = memory_limited_in(reply.as_deref(), &model);
             }
             EngineJob
@@ -719,9 +719,13 @@ impl NativeEnv {
         if let Ok(settings) = crate::developer_settings::current_path() {
             configure_job(&job, &settings);
         }
-        // Builder parts at once: as many as the engine's slots for this model (1 with Ollama).
+        // Impostazioni › Avanzate › Limiti di Arc (today's values when nothing was chosen).
+        let arc = crate::arc_settings::ArcSettings::current();
+        apply_limits(&mut job.st().tl.cfg, &arc);
+        // Builder parts at once: as many as the engine's slots for this model (1 with Ollama), and
+        // never more than the person allows (Modelli › Aiutanti in parallelo).
         let (parallel, memory_limited) = engine_slots(&model_name);
-        job.st().tl.parallel = parallel;
+        job.st().tl.parallel = parallel.min(arc.max_helpers.max(1));
         job.st().tl.memory_limited = memory_limited;
         if let Some(fields) = fields {
             // Opened by run_job: the job built only to validate the request leaves no journal.
@@ -743,7 +747,7 @@ impl NativeEnv {
         });
         init.map_err(rt_job)?;
         if native.job.kind.tool_loop {
-            native.job.init_tool_loop(earendel_job::developer_tools::MAX_TURNS);
+            native.job.init_tool_loop(arc.max_turns);
         }
         Ok(self.put(Obj::Job(native)))
     }
@@ -1572,6 +1576,13 @@ fn end_board(job: &Job, ran: &earendel_job::jobs_host::JR<Value>) {
     job.board().end(status, &summary);
 }
 
+/// The limits of arc-settings.json a new job takes (the rest of `cfg` stays the scripts' values).
+fn apply_limits(cfg: &mut earendel_job::developer_tools::ToolsConfig, arc: &crate::arc_settings::ArcSettings) {
+    cfg.generation_retries = arc.generation_retries;
+    cfg.read_limit_bytes = arc.read_limit_bytes;
+    cfg.output_excerpt_bytes = arc.output_excerpt_bytes;
+}
+
 /// Settings of developer-settings.json that the native host applies to a new job: subagents for
 /// the tool loop, on unless the Capacità page turned them off.
 fn configure_job(job: &Job, settings: &std::path::Path) {
@@ -1638,6 +1649,24 @@ pub type TurnAlias = Turn;
 #[cfg(test)]
 mod delegate_tests {
     use super::configure_job;
+
+    #[test]
+    fn a_job_takes_the_limits_the_person_chose_and_todays_without_a_choice() {
+        use crate::arc_settings::ArcSettings;
+        let mut cfg = earendel_job::developer_tools::ToolsConfig::default();
+        super::apply_limits(&mut cfg, &ArcSettings::default());
+        let today = earendel_job::developer_tools::ToolsConfig::default();
+        assert_eq!((cfg.generation_retries, cfg.read_limit_bytes, cfg.output_excerpt_bytes), (today.generation_retries, today.read_limit_bytes, today.output_excerpt_bytes));
+        let chosen = ArcSettings::from_value(&json!({"generation_retries": 3, "read_limit_kb": 64, "output_excerpt_bytes": 8192, "max_turns": 150, "max_helpers": 1}));
+        super::apply_limits(&mut cfg, &chosen);
+        assert_eq!((cfg.generation_retries, cfg.read_limit_bytes, cfg.output_excerpt_bytes), (3, 64 * 1024, 8192));
+        assert_eq!((chosen.max_turns, chosen.max_helpers), (150, 1));
+        // The tool loop counts its rounds from what init_tool_loop gets.
+        let job = job(true);
+        job.init_tool_loop(chosen.max_turns);
+        assert_eq!(job.st().tl.max_turns, 150);
+        assert_eq!(super::slots_in(Some(br#"{"models": {"m": 4}}"#), "m").min(chosen.max_helpers), 1, "never more helpers than chosen");
+    }
 
     #[test]
     fn builder_parts_at_once_follow_the_engines_slots_for_the_jobs_model() {
@@ -1719,6 +1748,9 @@ fn today_and_person(job: &NativeJob) -> String {
     let root = earendel_job::jobs_host::Workspace::root(&job.workspace.rust).ok().flatten();
     let file = root.and_then(|r| crate::personal_memory::path_for_workspace(&crate::personal_memory::dir(), std::path::Path::new(&r)));
     let person = file.map(|f| crate::personal_memory::job_line_at(&f, true)).unwrap_or_default();
-    let today = earendel_job::developer_tools::today_line();
-    if person.is_empty() { today } else { format!("{today}\n{person}") }
+    // Impostazioni › Chat: the chosen time zone and tone (arc_settings.rs).
+    let arc = crate::arc_settings::ArcSettings::current();
+    let today = arc.today_line();
+    let head = match arc.personality_line() { Some(tone) => format!("{today}\n{tone}"), None => today };
+    if person.is_empty() { head } else { format!("{head}\n{person}") }
 }

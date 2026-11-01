@@ -2033,3 +2033,21 @@ fn waiting_parts_extend_the_deadline_up_to_the_turns_room() {
     job.stretch_deadline();
     assert_eq!(job.st().deadline, started + 5400.0, "the stretch reaches the same ceiling, not 5400 x 1.5");
 }
+
+/// Impostazioni › Chat › Fuso orario: the zone's offset from its TZif file, summer and winter, and
+/// today's line in that zone; a name that is not a zone is the Mac's.
+#[test]
+fn a_chosen_zone_gives_its_own_local_time() {
+    use crate::developer_tools::{today_line_in, zone_offset};
+    let winter = 1_767_225_600; // 2026-01-01 00:00 UTC
+    let summer = 1_782_864_000; // 2026-07-01 00:00 UTC
+    assert_eq!(zone_offset("Europe/Rome", winter), Some(3600));
+    assert_eq!(zone_offset("Europe/Rome", summer), Some(7200));
+    assert_eq!(zone_offset("America/New_York", summer), Some(-4 * 3600));
+    assert_eq!(zone_offset("Asia/Tokyo", winter), Some(9 * 3600));
+    for bad in ["", "../../etc/passwd", "/etc/localtime", "Marte/Base", "Europe/Rome;rm"] {
+        assert_eq!(zone_offset(bad, winter), None, "{bad}");
+    }
+    assert!(today_line_in("Asia/Tokyo").ends_with("time zone Asia/Tokyo.</today>"));
+    assert_eq!(today_line_in("Marte/Base"), crate::developer_tools::today_line());
+}
