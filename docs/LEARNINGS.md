@@ -1393,3 +1393,16 @@ saves only before another chat takes the slot, before an unload, or after ten id
 - Four host-started builders failed on "NO TESTS RAN" or `import pytest`; the journal kept no output.
   Builders are told to write unittest tests in the check's folder, failures name the cause, and the
   journal keeps the output tail.
+
+## 2026-11-01 — Swap with two helpers on final20: the load-time decision never looked again
+
+final20, two helpers at work: swap 39.9 GB, Heavy 20-26 tok/s. engine.log for that session holds only the
+start and seventeen "answering without tools" lines; llama-server.log shows Heavy loaded at startup with
+two slots (27.6 GB measured) beside Light, the documents model on the CPU later. The budget let two slots
+through at load (40.05 GB of the 41.2 fixed ceiling, and the reading had room), but nothing logged what it
+read when the slots did not change, and nothing looked again after the load: Heavy's cache pages become
+resident as the helpers fill their contexts, while Docker's VM and the apps grow. The engine now logs every
+Heavy load's reading and watches kern.memorystatus_vm_pressure_level: at 2 (warn) or more for 30 s, an idle
+Heavy with two slots is unloaded and comes back with one for the session. The same log showed a defect of
+mine: the cap of four tool rounds (9a52938b) counted a developer job's tools, so seventeen job requests went
+out without tools; it now counts only the chat's web searches.
