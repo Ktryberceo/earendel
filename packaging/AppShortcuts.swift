@@ -53,7 +53,8 @@ enum AppShortcuts {
         AppShortcut("advancedView", "Vista avanzata", "Vista", kVK_ANSI_2),
         AppShortcut("toggleSessions", "Mostra o nascondi le sessioni", "Vista", kVK_ANSI_S, [.command, .control]),
         AppShortcut("toggleRightColumn", "Mostra o nascondi il pannello", "Vista", kVK_ANSI_B, [.command, .option]),
-        AppShortcut("toggleTerminal", "Mostra o nascondi il terminale", "Vista", kVK_ANSI_Grave, [.control]),
+        // ⌃⌘T beside ⌃⌘S: a letter, pressed on every layout. ⌃` (final26) needs ⌥ on Italian - Pro (final27c).
+        AppShortcut("toggleTerminal", "Mostra o nascondi il terminale", "Vista", kVK_ANSI_T, [.command, .control]),
         // Aspetto's interface scale; ⌘+ stays beside the chosen key for Ingrandisci.
         AppShortcut("zoomIn", "Ingrandisci", "Vista", kVK_ANSI_Equal),
         AppShortcut("zoomOut", "Rimpicciolisci", "Vista", kVK_ANSI_Minus),
@@ -141,12 +142,13 @@ enum AppShortcuts {
         }
     }
 
-    /// The shortcuts whose default character is chosen for what it shows (⌘= ⌘- ⌘0 zoom, ⌃` the
-    /// terminal), not for where its key sits. AppKit's automatic key-equivalent localization (macOS 12+,
-    /// on by default, applied in finishLaunching) remaps them on other layouts: live on final26 with
-    /// «Italian - Pro» ⌘= became ⌘* and ⌃` became ⌃<. Off for these while they keep their default; a key
-    /// the person chose is a key position (a key code), so the localization stays on for it.
-    static let literalDefaults: Set<String> = ["toggleTerminal", "zoomIn", "zoomOut", "zoomReset"]
+    /// The shortcuts whose default character is chosen for what it shows (⌘= ⌘- ⌘0 zoom), not for
+    /// where its key sits. AppKit's automatic key-equivalent localization (macOS 12+, on by default,
+    /// applied in finishLaunching) remaps them on other layouts: live on final26 with «Italian - Pro»
+    /// ⌘= became ⌘*. Off for these while they keep their default; a key the person chose is a key
+    /// position (a key code), so the localization stays on for it. Each must be typed without ⌥ on
+    /// Italian - Pro (ShortcutKeysCheck): ⌃` could not (final27c).
+    static let literalDefaults: Set<String> = ["zoomIn", "zoomOut", "zoomReset"]
 
     /// Ingrandisci's second key, ⌘+: hidden, so the View menu shows one Ingrandisci (final26 #13), and
     /// answering while hidden. ⌘+ is ⌘⇧= on a US keyboard and a key of its own on an Italian one.

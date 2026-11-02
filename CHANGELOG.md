@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Terminal shortcut
+- Vista › Mostra o nascondi il terminale is ⌃⌘T by default (was ⌃`): on an Italian keyboard ` needs
+  ⌥, so ⌃` could not be pressed (live on final27c). A key chosen in Impostazioni › Scorciatoie stays.
+
 ### Web answers in the chat
 - Each search and each page read shows a status line at once («Cerco in rete…», «Leggo 2 pagine…»;
   fixed words, no query or address), closed when the answer starts.

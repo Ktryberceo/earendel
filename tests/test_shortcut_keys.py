@@ -1,7 +1,8 @@
 """The menus' keys on any keyboard layout: ShortcutKeysCheck.swift builds the View menu's shortcut
 items as installMenus does, lets AppKit finish launching (when it localizes key equivalents) and
-presses ⌘=, ⌘+, ⌘-, ⌘0 and ⌃` as US and Italian keyboards send them. Live on final26 with «Italian -
-Pro» ⌘= had become ⌘* and ⌃` had become ⌃<. No app launch, no host, no network."""
+presses ⌘=, ⌘+, ⌘-, ⌘0 and the terminal's ⌃⌘T as US and Italian keyboards send them. Live on final26
+with «Italian - Pro» ⌘= had become ⌘* and ⌃` had become ⌃<; on final27c ⌃` could not be pressed at all
+(` needs ⌥ there). No app launch, no host, no network."""
 import shutil
 import subprocess
 import tempfile

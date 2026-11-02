@@ -23,7 +23,7 @@ enum HelpCheck {
         }
         expect(EarendelHelp.sections.count >= 5 && Set(EarendelHelp.sections.map(\.title)).count == EarendelHelp.sections.count, "distinct sections")
         // What the help names exists in the app: the keys it quotes are the menus' defaults.
-        expect(text.contains("⌘N") && text.contains("⌘,") && text.contains("⌃`"), "the keys it quotes")
+        expect(text.contains("⌘N") && text.contains("⌘,") && text.contains("⌃⌘T"), "the keys it quotes")
         help.show()
         expect(help.panel.isVisible, "it opens")
         help.panel.performClose(nil)

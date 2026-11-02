@@ -138,7 +138,7 @@ private func installMenus() {
     view.addItem(withTitle: PanelToggleButton.title(shown: false), action: #selector(ChatWindow.toggleRightColumn(_:)), keyEquivalent: "b").keyEquivalentModifierMask = [.command, .option]
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("toggleRightColumn")
     view.items.last?.target = target
-    view.addItem(withTitle: "Mostra il terminale", action: #selector(ChatWindow.toggleTerminal(_:)), keyEquivalent: "`").keyEquivalentModifierMask = [.control]
+    view.addItem(withTitle: "Mostra il terminale", action: #selector(ChatWindow.toggleTerminal(_:)), keyEquivalent: "t").keyEquivalentModifierMask = [.command, .control]
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("toggleTerminal")
     view.items.last?.target = target
     view.addItem(NSMenuItem.separator())
@@ -2094,7 +2094,7 @@ extension ChatWindow: NSMenuItemValidation {
         if prefs.rightColumnOpen { pushProjectFiles() }
     }
 
-    /// ⌃`: the bottom terminal opens and closes; when the terminals live in the panel, the panel.
+    /// ⌃⌘T: the bottom terminal opens and closes; when the terminals live in the panel, the panel.
     @objc func toggleTerminal(_ sender: Any?) {
         guard prefs.terminalBottom else { return toggleRightColumn(sender) }
         prefs.terminalShown.toggle()
