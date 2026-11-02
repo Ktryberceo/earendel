@@ -453,12 +453,13 @@ pub const REPRIME_WAIT_S: f64 = 1800.0;
 pub const REPRIME_POLL_S: f64 = 5.0;
 
 /// After the last developer job closes (the engine unloaded Light for it, final27c: the next route
-/// took 7.5 s): once Light is in memory again and no job is open, [`prime_router`] puts the
-/// classifier's prompt back into its slot. It never loads Light itself: the engine does, as soon as
-/// Light fits beside Heavy, so an idle Heavy is never unloaded for it. Gives up past `wait_s`.
+/// took 7.5 s): while no job is open, [`prime_router`] puts the classifier's prompt back into Light's
+/// slot as soon as `may_prime` ([`router_may_prime`]): at once when loading Light unloads no chat
+/// model (live final27d: Light came back by itself three minutes after the job, and the first chat
+/// took 14.1 s), else once the engine has loaded Light back. Gives up past `wait_s`.
 pub fn reprime_after_job(
     jobs_open: &dyn Fn() -> usize,
-    light_loaded: &mut dyn FnMut() -> bool,
+    may_prime: &mut dyn FnMut() -> bool,
     prime: &mut dyn FnMut() -> Result<(), StreamError>,
     sleep: &mut dyn FnMut(f64),
     wait_s: f64,
@@ -469,7 +470,7 @@ pub fn reprime_after_job(
         if jobs_open() > 0 {
             return false;
         }
-        if light_loaded() {
+        if may_prime() {
             return prime().is_ok();
         }
         if polled < polls {
@@ -477,6 +478,22 @@ pub fn reprime_after_job(
         }
     }
     false
+}
+
+/// An `/api/ps` reply's `expires_at` for a model kept forever (the engine writes year 2318).
+fn kept_forever(expires_at: &Value) -> bool {
+    expires_at.as_str().and_then(|t| t.get(..4)).and_then(|y| y.parse::<u32>().ok()).is_some_and(|year| year >= 2100)
+}
+
+/// Priming [`ROUTER_MODEL`] now unloads no chat model: it is loaded, or every other chat model loaded
+/// is kept forever, which the engine never unloads for Light (a big kept model never goes for a
+/// smaller one). A chat model kept only for a while could be unloaded for it and loaded again for
+/// the answer.
+pub fn router_may_prime(reply: &[u8]) -> bool {
+    let Some(models) = serde_json::from_slice::<Value>(reply).ok().and_then(|v| v["models"].as_array().cloned()) else { return false };
+    let name = |e: &Value| e["name"].as_str().or(e["model"].as_str()).unwrap_or("").to_string();
+    router_in_ps(reply)
+        || models.iter().filter(|e| CHAT_MODELS.contains(&name(e).as_str())).all(|e| kept_forever(&e["expires_at"]))
 }
 
 /// [`ROUTER_MODEL`] is among the models of an `/api/ps` reply.
@@ -499,14 +516,14 @@ pub fn reprime_after_job_in_background(jobs_open: fn() -> usize) {
     std::thread::spawn(move || {
         let started = monotonic();
         let base = ollama_url();
-        let mut light_loaded = || {
+        let mut may_prime = || {
             let request = crate::resident_model::io::HttpRequest::get(format!("{base}/api/ps"), 3.0);
-            crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).is_ok_and(|r| router_in_ps(&r))
+            crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).is_ok_and(|r| router_may_prime(&r))
         };
         let mut prime = || prime_router(&mut OllamaHttp::new(&ollama_url()));
         let mut sleep = |s: f64| std::thread::sleep(std::time::Duration::from_secs_f64(s));
-        let primed = reprime_after_job(&jobs_open, &mut light_loaded, &mut prime, &mut sleep, REPRIME_WAIT_S, REPRIME_POLL_S);
-        let said = if primed { "primed again" } else { "not primed (a job opened, or Light not back)" };
+        let primed = reprime_after_job(&jobs_open, &mut may_prime, &mut prime, &mut sleep, REPRIME_WAIT_S, REPRIME_POLL_S);
+        let said = if primed { "primed again" } else { "not primed (a job opened, or Light would have unloaded a chat model)" };
         eprintln!("[earendel-host] classifier prompt on {ROUTER_MODEL} after the job: {said} in {:.1} s", monotonic() - started);
         REPRIMING.store(false, Ordering::SeqCst);
     });

@@ -469,8 +469,8 @@ fn a_failed_router_primer_is_an_error_not_a_panic() {
     assert!(prime_router(&mut http).is_err());
 }
 
-/// After the last job closes, the classifier's prompt goes back into Light's slot once the engine has
-/// loaded Light again by itself, never before (a primer would load Light and unload an idle Heavy).
+/// After the last job closes, the classifier's prompt goes back into Light's slot as soon as priming
+/// unloads nothing the chat needs ([`router_may_prime`]).
 #[test]
 fn after_a_job_light_is_primed_once_it_is_back_in_memory() {
     let mut asked = 0;
@@ -499,7 +499,7 @@ fn after_a_job_nothing_is_primed_while_another_job_runs() {
     assert_eq!(primed, 0);
 }
 
-/// Light that does not come back within the wait (it does not fit beside Heavy) is left alone.
+/// Light that does not come back within the wait (a loaded Heavy kept only for a while) is left alone.
 #[test]
 fn after_a_job_light_not_back_in_time_is_left_alone() {
     let (mut primed, mut slept) = (0, 0);
@@ -517,4 +517,22 @@ fn light_is_found_in_the_loaded_models() {
     assert!(router_in_ps(br#"{"models":[{"name":"qwen3.6:35b-coding"},{"name":"qwen3.5:9b","model":"qwen3.5:9b"}]}"#));
     assert!(!router_in_ps(br#"{"models":[{"name":"qwen3.6:35b-coding"}]}"#));
     assert!(!router_in_ps(b"not json"));
+}
+
+/// Live final27d: after the job Light was out (11.5 GB available beside Heavy) and the engine loaded
+/// it back only three minutes later; the first chat loaded it and took 14.1 s. Light out and Heavy
+/// kept forever: priming loads Light now, beside Heavy, which the engine never unloads for it.
+/// Heavy kept only for a while could be unloaded for Light: wait for the engine to bring Light back.
+#[test]
+fn light_is_primed_at_once_when_loading_it_unloads_no_chat_model() {
+    let forever = "2318-01-01T00:00:00.000000000Z";
+    let ps = |models: &str| format!(r#"{{"models":[{models}]}}"#);
+    assert!(router_may_prime(ps(r#"{"name":"qwen3.5:9b","expires_at":"2026-11-02T16:05:00Z"}"#).as_bytes()), "Light loaded");
+    assert!(router_may_prime(ps("").as_bytes()), "nothing loaded");
+    assert!(router_may_prime(ps(&format!(r#"{{"name":"qwen3.6:35b-coding","expires_at":"{forever}"}}"#)).as_bytes()), "Heavy kept");
+    let heavy_timed = ps(r#"{"name":"qwen3.6:35b-coding","expires_at":"2026-11-02T16:29:38Z"}"#);
+    assert!(!router_may_prime(heavy_timed.as_bytes()), "Heavy kept for 30 minutes only");
+    let documents_timed = ps(&format!(r#"{{"name":"qwen3.6:35b-coding","expires_at":"{forever}"}},{{"name":"qwen3-embedding:4b","expires_at":"2026-11-02T16:01:00Z"}}"#));
+    assert!(router_may_prime(documents_timed.as_bytes()), "the documents model is no chat model");
+    assert!(!router_may_prime(b"not json"));
 }
