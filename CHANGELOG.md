@@ -13,6 +13,8 @@
   source it never opened when such a request had thinking off (live final27).
 - The host sends the classifier's prompt to Arc Light once at its start, so the first question of
   a session no longer waits about 3 s for Light to read it (live final27: first word at 10.3 s).
+- After a developer job, the host gives Arc Light the classifier's prompt again once the engine
+  has loaded Light back, so the next question does not wait for Light to read it.
 ### One memory: Earendel's Memoria
 - Open WebUI's own memory is really off now (setup no longer turns it back on; Arc's models have no
   add_memory). The chat proposes an entry on the Memoria page with the new `ricorda` tool, and «D'ora

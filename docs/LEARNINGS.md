@@ -1829,6 +1829,20 @@ it (below 4,096 tokens) nor restore anything over it. Evidence:
 live: the host log line «classifier prompt on qwen3.5:9b: primed» and the first question's Light
 task reading tens of tokens, not 1,171.
 
+## 2026-11-02 — After a developer job Light's slot is empty again
+
+Live final27c (14:05): the engine unloaded Light for a job («job opened: qwen3.5-9b unloaded for
+the job», engine.log); the next chat question routed in 7.5 s and had its first word at 15 s
+(normal: 1.2–1.5 s and 7–10 s). The startup primer cannot help: Light comes back with an empty
+slot. In that run Light did not fit beside Heavy either (engine.log: «qwen3.6-35b-coding unloaded
+to make room for qwen3.5-9b (11.1 GB; 8.4 GB available)»), so the question also paid Heavy's
+unload and Light's load. Fix: when the host's last engine job closes, a thread waits (up to 30
+min, every 5 s, `/api/ps`) for the engine to load Light again by itself and then sends the
+classifier's prompt (`chat_agent::reprime_after_job`). It never loads Light itself, so an idle
+Heavy is not unloaded for it, and it stops when a job opens. Under memory pressure, where Light
+does not fit beside Heavy, nothing changes: the route still pays the swap. Evidence:
+`after_a_job_light_is_primed_once_it_is_back_in_memory` and its two siblings; still to verify live.
+
 ## 2026-11-02 — A routine's end floor must be taken before its chat exists
 
 Live final27, routine «Controllo notturno dei test»: the chat turn ended at 11:28:27
