@@ -225,6 +225,20 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-11-02 — A contract that fails once before the code left a working program «Con riserve».**
+  final27, progetto-2b3e8820e107 (word counter, 659 s): the job's evidence file
+  (`.earendel-jobs/<id>-evidence.json`, history[1]) says `{"phase": "contract", "ok": false, "reason":
+  "review_output_limit"}`: the contract answer ran into the 8000-token cap of the `acceptance` step
+  (about two minutes, 10:16–10:18). `make_contract` asks only once (`contract_asked`), so the checker
+  found no contract and reported `no_contract` with 0 checks, while the coordinator's L3 run found the
+  program right. The journal does not record the contract phase; the evidence file does. The
+  acceptance step's disagreement «no arguments → exit 2» did not weigh: it was unvalidated and ran
+  `python3 <file>.py` literally (the placeholder of `acceptance_spec_instruction.txt`), so it proved
+  nothing either way. Now the checker asks once more when no contract exists, naming the delivered
+  top-level programs (`delivered_programs`); test
+  `a_contract_that_failed_before_the_code_is_asked_again_and_run_at_finish`. Not known: what the
+  model wrote for 8000 tokens (not saved); the second ask can run away the same way.
+
 - **2026-11-01 — `TOOL_SERVER_CONNECTIONS` reaches only a new chat database.** Open WebUI keeps its
   settings in `webui.db` (`config` table) and seeds a key from the environment only when the key is
   missing (`models/config.py: seed_defaults`, `Config.get`); afterwards the saved value wins. The founder's
