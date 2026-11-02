@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-02 — Suite dal vivo ripetibile (Claude, sessione laterale, claude/live-e2e-suite-e79bb2)
+
+- `tests/live/`: driver Swift (`tools/live.swift`, dagli strumenti del coordinatore senza quelli del puntatore), scenari Python e `run.sh [--quick]`; rapporto datato in `output/live/` con tempi e prove, uscita ≠ 0 a ogni FAIL o BLOCKED.
+- 11 scenari + pulizia e swap; rifiuta di partire con un altro lavoro di modello, Arc al lavoro o richieste aperte; tocca solo sessioni «[prova]» (il foglio di Elimina deve nominarle).
+- Risposte attese generate a ogni giro (CSV, documento lungo, prodotti), mai mostrate al modello. Quick Entry solo con `--hid-hotkey`.
+- Verificato: compilazione del driver, `--dry-run` completo e rapido, `tests/test_live_suite.py` (14 test). NON eseguita contro l'app (il coordinatore la prova sulla prossima build).
+- Prossimo: primo giro reale; da confermare dal vivo l'allegato dal pannello Apri in background e il menu del selettore via AXPress.
+
 ## 2026-11-01 — final26, interfaccia: 41, 42, 45 (Claude, sessione laterale, ai/final26-ui)
 
 - Zoom legato alla voce, non al tasto; Rinomina ed Elimina della sessione (barra laterale, schede, Vista; Elimina chiede).
