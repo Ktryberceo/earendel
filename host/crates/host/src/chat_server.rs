@@ -30,6 +30,17 @@ pub const ENV_KEYS: [&str; 4] = ["WEBUI_SECRET_KEY", "WEBUI_ADMIN_EMAIL", "WEBUI
 /// it is larger than this.
 pub const LOG_LIMIT: u64 = 10 * 1024 * 1024;
 
+/// What the chat's fetched pages may add to one answer's prompt (live test final26,
+/// docs/measurements/2026-11-final26-web-timing.md). Heavy processed new prompt text at
+/// 371-471 tok/s in that run; one 8000-character page added ≈2560 tokens (≈3.1 characters per
+/// token) and 10 s of prompt, and nothing limited the pages. The fetched text of an answer is held to
+/// ≈7 s of prompt at the slowest measured speed: 7 s × 371 tok/s ≈ 2600 tokens ≈ 8000 characters,
+/// split as two pages (one source plus one check) of 4000 characters. Open WebUI cuts each page
+/// (`WEB_FETCH_MAX_CONTENT_LENGTH`); the engine cuts again and drops pages past the count
+/// (earendel-engine facade, `limit_pages`).
+pub const CHAT_PAGE_CHARS: usize = 4000;
+pub const CHAT_PAGES_PER_ANSWER: usize = 2;
+
 /// The model and key Open WebUI sends to the engine's `/v1/audio/*`: the engine serves loopback
 /// only and asks for no key (as Ollama's API), Open WebUI needs a value to send.
 pub const VOICE_MODEL: &str = "earendel";
@@ -282,8 +293,8 @@ impl Config {
             set("ENABLE_WEB_SEARCH", "true");
             set("BYPASS_WEB_SEARCH_WEB_LOADER", "true");
             set("BYPASS_WEB_SEARCH_EMBEDDING_AND_RETRIEVAL", "true");
-            // fetch_url returns the whole page otherwise: the chat reads what the page tool shows.
-            set("WEB_FETCH_MAX_CONTENT_LENGTH", &earendel_web::DEFAULT_PAGE_CHARS.to_string());
+            // fetch_url returns the whole page otherwise: the chat keeps its own page size.
+            set("WEB_FETCH_MAX_CONTENT_LENGTH", &CHAT_PAGE_CHARS.to_string());
         }
         for (key, value) in dotenv {
             if ENV_KEYS.contains(&key.as_str()) {
@@ -322,7 +333,7 @@ impl Config {
         }
         let mut values = vec![
             ("ui.enable_community_sharing", serde_json::json!(false)),
-            ("web.fetch.max_content_length", serde_json::json!(earendel_web::DEFAULT_PAGE_CHARS)),
+            ("web.fetch.max_content_length", serde_json::json!(CHAT_PAGE_CHARS)),
         ];
         let audio = format!("{}/v1", self.ollama.trim_end_matches('/'));
         if self.voice.stt {

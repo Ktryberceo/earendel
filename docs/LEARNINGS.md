@@ -1727,3 +1727,16 @@ router id. The slot cache keys its files by router id (`<id>-<key>.bin`), so a c
 saved from the old model would be restored into the new one. The swap (facade.rs `swap_level`)
 therefore unloads the model without saving its slots and deletes that id's slot files, and clears
 the GGUF metadata cache. Evidence: `a_level_takes_a_gguf_only_from_earendels_settings_and_only_when_it_fits`.
+
+## 2026-11-02 — A web answer's minute is model time, not network
+
+Timeline of final26's two web answers (docs/measurements/2026-11-final26-web-timing.md, from the
+filter's events and llama-server's log, clocks aligned on the router's proxy lines): about 92 % is
+model time. The final reasoning before the first word took 45-55 s; the tools (Open WebUI runs
+search_web and fetch_url one after the other) took 1-2.4 s per round. One fetched page of 8000
+characters added ≈2560 tokens and 10 s of prompt. Two hidden costs: `answer_now` removes the tools,
+which are part of the prompt's start, so the forced last answer reprocesses the whole prompt and
+saves the slot (≈7 s); and the filter's diagnostics log a tool as completed only when the next
+stream starts, so «tool done → first word» in events.jsonl includes the next prompt's processing.
+Under swap a 31-token prompt took 8.5 s on Heavy. Pages are now held to 2 × 4000 characters per
+answer (chat_server.rs `CHAT_PAGE_CHARS`, `CHAT_PAGES_PER_ANSWER`).
