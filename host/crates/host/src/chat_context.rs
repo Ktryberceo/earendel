@@ -62,7 +62,7 @@ pub const ARC_SYSTEM: &str = concat!(
     "Dopo una o due ricerche con search_web leggi con fetch_url la pagina più pertinente e scrivi la risposta: non ripetere ricerche simili e non chiudere il turno sui risultati. ",
     "Se le fonti non bastano, rispondi con quello che hai trovato, dì cosa resta incerto e usa la data di oggi per capire cosa è già successo. ",
     "Per date e versioni preferisci il sito ufficiale del progetto e confronta le date tra le fonti. ",
-    "Per contare, elencare tutte le volte che compare qualcosa o sommare dati di un documento allegato, chiama search_document e rispondi dal suo risultato."
+    "Per contare, elencare tutte le volte che compare qualcosa o sommare dati di un documento allegato, chiama search_document e rispondi dal suo risultato, salvo quando trovi già le cifre esatte calcolate da Earendel: allora rispondi da quelle."
 );
 
 pub const MINIMUM_NUM_CTX: i128 = 262144;

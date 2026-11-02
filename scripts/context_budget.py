@@ -216,7 +216,7 @@ async def choose_file_context(body, lookup=None, question=None, tables=None):
     whole = asks_whole_document(question)
     model = body.get("model")
     found = {"reading": False, "partial": False}
-    seen = []
+    seen = {}
     for group in file_groups(body):
         for index, item in enumerate(group):
             if not isinstance(item, dict) or item.get("type") != "file":
@@ -224,11 +224,16 @@ async def choose_file_context(body, lookup=None, question=None, tables=None):
             record = await lookup(item.get("id")) if item.get("id") else None
             content = record.get("content", "") if isinstance(record, dict) else None
             original = record.get("original") if isinstance(record, dict) else None
-            if tables is not None and earendel_tabular is not None and isinstance(original, str) and item.get("id") not in seen:
-                seen.append(item.get("id"))
-                table = earendel_tabular.figures(original)
-                if table:
-                    tables.append(table)
+            if tables is not None and earendel_tabular is not None and isinstance(original, str):
+                if item.get("id") not in seen:
+                    seen[item.get("id")] = earendel_tabular.figures(original)
+                    if seen[item.get("id")]:
+                        tables.append(seen[item.get("id")])
+                if seen[item.get("id")] and len(original) <= SMALL_FILE_CHARS:
+                        # Its own text: Open WebUI stores a CSV as "column: value" lines, about three
+                        # times longer (live final27j: 3,300 prompt tokens before the first word).
+                        group[index] = {"type": "text", "name": item.get("name") or "tabella", "content": original}
+                        continue
             if content is None or len(content) <= SMALL_FILE_CHARS or record.get("status") == "failed" \
                     or (whole and fits_whole(content, model)):
                 item["context"] = "full"
@@ -268,8 +273,9 @@ def figures_note(tables):
     if not tables:
         return None
     lines = ["<earendel>Exact figures computed by Earendel from the attached tables. For any total, sum or count "
-             "over a table use these numbers as they are and do not add up rows yourself; for a figure not "
-             "listed, say that it was not computed."]
+             "over a table use these numbers as they are: answer from them directly, without calling "
+             "search_document, and do not add up rows yourself; for a figure not listed, say that it was not "
+             "computed."]
     for number, table in enumerate(tables, 1):
         names = {c: _label(c, f"column {i}") for i, c in enumerate(table["columns"], 1)}
         def amounts(sums):

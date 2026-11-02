@@ -2118,3 +2118,22 @@ against the figures. Evidence: `test_the_yearly_totals_of_an_attached_table_are_
 `test_a_cell_or_column_that_is_not_a_plain_label_never_reaches_the_system_message`,
 `only_a_checked_result_makes_a_response_verified` (fail before the fix); still to verify live.
 
+## 2026-11-02 — Where 32 s went on a correct table answer
+
+Live final27j, 18:57, Heavy, the CSV of the two entries above (request 872be247…): correct totals,
+first text at 31.95 s. From events.jsonl, the saved message and engine.log (no new inference):
+route 10.5 s (an attachment always gets the classifier's thinking confirmation; on final27j Heavy
+also routes, Light yields its room); round 1 from 10.6 s: 3,300 of 4,716 prompt tokens read again
+(engine «cache miss … 1416 reused»), first thought at 15.9 s, three `search_document` calls at
+19.9 s although the figures were in the system message, because the system rule said «per
+sommare… chiama search_document» (its reasoning quotes it); round 2: about 2,750 more prompt tokens
+from the tool results, then 245 output tokens in all, first text at 31.95 s. Fix: an aggregate
+question on attached tables only is chat by rule (`asks_table_figures`); the system rule and the
+figures note say to answer from Earendel's figures without the tool; a small table goes as its own
+CSV text (Open WebUI's "column: value" rows are about three times longer). bench/routing k06 and
+k12 (a count and a sum over a CSV) now also accept the chat: both paths give an exact answer since
+the figures exist; r11 already did. Expected: no route wait, one round of about 2,000 prompt tokens
+(≈3 s) plus a short answer; not measured yet. Evidence:
+`an_aggregate_question_on_attached_tables_is_chat_without_the_classifier`,
+`test_the_figures_answer_without_a_tool_round_and_the_table_goes_as_its_own_text`.
+
