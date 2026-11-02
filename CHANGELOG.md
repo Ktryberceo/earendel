@@ -61,6 +61,9 @@
   itself once there is room. What counts as free includes file pages macOS can drop without swap
   (final27g: Heavy waited for good with «free 64 %»), less the loaded models' weights; swap growing
   in the last minute keeps it waiting. The note and engine.log give the same numbers.
+- When Light and Heavy do not both fit (final27h: the person's apps take about 18 GB), Heavy stays
+  and Light yields its room once, logged; the router's classifier runs on Heavy meanwhile, and Light
+  comes back by itself when there is room beside Heavy.
 - The router no longer evicts by count (`--models-max 0`). Light's weights are locked in memory
   (`load-mode = mmap+mlock`, `mlock_light: false` turns it off); a load that fails with the lock is
   tried once more without it.

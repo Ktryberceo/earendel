@@ -5,6 +5,25 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-02 — Light and Heavy do not both fit on the founder's Mac with his apps: Heavy first.**
+  Two attempts measured free memory better and failed for the same reason. (1) 3908fc11: Heavy
+  waits until it fits beside Light in what macOS has free → on final27g Heavy never loaded (free +
+  inactive 22.1 GB with swap almost full). (2) 6ded55a5: file pages count as reclaimable, swap growth
+  is the stop signal → on final27h no swap growth (19.16 GB before and after), Heavy loaded, then
+  «memory pressure held 30 s: … unloaded, back with one slot», and at 18:14 it waited again
+  («servono 30,4 GB compreso il margine, macOS ne ha liberi 19,9»). Measured with only Light loaded:
+  wired 20.2 GB (Light ≈11.1, so ≈9 GB system/GPU), anonymous 17.7 GB (Chrome, Slack, Claude, node,
+  NordPass…), compressor 3.4, file-backed 26.0, free 0.5: about 23 GB left beside Light for Heavy's
+  25.4 plus margin. No way of counting changes that. Lesson: when the cause is a real shortage,
+  change the policy, not the measure (AGENTS §6: after two attempts, change approach). Coordinator's
+  decision: Heavy, the default chat model, has priority. When Heavy does not fit beside Light but fits
+  alone, an idle Light is unloaded once (logged «roles swapped»), its requests, the classifier's
+  included, go to Heavy unchanged, and Light comes back by itself after 5 minutes once it fits beside
+  Heavy with the margin and swap is not growing. Tests:
+  `facade::when_light_and_heavy_do_not_both_fit_heavy_stays_and_light_s_requests_go_to_it`,
+  `facade::light_comes_back_beside_heavy_once_there_is_room_and_only_once`. Not measured: how long the
+  classifier takes on Heavy (target about 2 s).
+
 - **2026-11-02 — free + inactive is too strict with swap full: file pages are reclaimable.** final27g,
   only Light loaded: vm_stat free 0.1 GB, active 21.7, inactive 21.6, wired 20.4, compressor 4.0;
   `memory_pressure` 64 % free; swap 18.5 of 20.5 GB. The engine's swap-almost-full rule (final26)
