@@ -395,9 +395,15 @@ pub async fn wait_message(host: &Host, chat_id: &str, message_id: &str, headers:
 
 /// Receipt + authorized bytes + metadata. Old attachments and prose are not proof.
 pub async fn verify_file_message(host: &Host, message: &Value, contract: &Value, headers: &Headers) -> Res<Option<Vec<Value>>> {
+    Ok(file_proof(host, message, contract, headers).await?.ok())
+}
+
+/// [`verify_file_message`] with the reason a file is not proven, a `file_reason` of the diagnostics.
+/// Verifica Earendel final27 (case `extraction`): the file path ended `failed` with no reason at all.
+pub async fn file_proof(host: &Host, message: &Value, contract: &Value, headers: &Headers) -> Res<Result<Vec<Value>, &'static str>> {
     let proofs = fc::receipts(message);
     if proofs.is_empty() {
-        return Ok(None);
+        return Ok(Err("no_receipt"));
     }
     let mut cards = Vec::new();
     for proof in &proofs {
@@ -412,54 +418,54 @@ pub async fn verify_file_message(host: &Host, message: &Value, contract: &Value,
                 || get(proof, "skill_version") != get(contract, "skill_version")
                 || get(&card, "content_type").as_str() != Some(expected_type)
             {
-                return Ok(None);
+                return Ok(Err("skill_mismatch"));
             }
         }
         let suffix = contract.get("suffix").ok_or_else(|| Fail::new("KeyError", "'suffix'"))?;
         let suffix = view::py_str(suffix);
         if !pycompat::text::lower(&name).ends_with(&suffix) {
-            return Ok(None);
+            return Ok(Err("wrong_suffix"));
         }
         let file_id = web::quote(&view::py_str(get(&card, "id")));
         let ex = host.exchange("GET", &format!("/api/v1/files/{file_id}"), headers, None, CHAT_TIMEOUT).await?;
         if ex.status != 200 {
-            return Ok(None);
+            return Ok(Err("metadata_unavailable"));
         }
         let metadata = match loads_bytes(&ex.payload) {
             Ok(v) => v,
-            Err(e) if e.is("ValueError") => return Ok(None),
+            Err(e) if e.is("ValueError") => return Ok(Err("metadata_unavailable")),
             Err(e) => return Err(e),
         };
         let meta = dget(&metadata, "meta")?;
         let meta = if truthy(&meta) { meta } else { json!({}) };
         if dget(&metadata, "filename")? != json!(name) || !crate::resident_model::py_eq(&dget(&meta, "size")?, get(&card, "size")) {
-            return Ok(None);
+            return Ok(Err("metadata_mismatch"));
         }
         if dget(&meta, "content_type")? != *get(&card, "content_type") {
-            return Ok(None);
+            return Ok(Err("metadata_mismatch"));
         }
         let ex = host.exchange("GET", &format!("/api/v1/files/{file_id}/content"), headers, None, CHAT_TIMEOUT).await?;
         if ex.status != 200
             || !crate::resident_model::py_eq(&json!(ex.payload.len()), get(&card, "size"))
             || json!(pycompat::text::sha256_hex(&ex.payload)) != *proof.get("sha256").unwrap_or(&Value::Null)
         {
-            return Ok(None);
+            return Ok(Err("content_mismatch"));
         }
         let payload = &ex.payload;
         if suffix == ".pdf" && !(payload.starts_with(b"%PDF-") && rstrip_ascii(payload).ends_with(b"%%EOF")) {
-            return Ok(None);
+            return Ok(Err("not_a_pdf"));
         }
         if truthy(get(contract, "skill_id")) {
             match fc::skill_payload_matches(Some(payload), contract) {
                 Ok(true) => {}
-                Ok(false) => return Ok(None),
+                Ok(false) => return Ok(Err("content_mismatch")),
                 Err(e) => return Err(Fail::new(if e.starts_with("KeyError") { "KeyError" } else { "ValueError" }, e)),
             }
         }
         cards.push(card);
     }
     // This action contract is one artifact; a retry may not add another.
-    Ok(if cards.len() == 1 { Some(cards) } else { None })
+    Ok(if cards.len() == 1 { Ok(cards) } else { Err("more_than_one") })
 }
 
 fn rstrip_ascii(data: &[u8]) -> &[u8] {
@@ -479,17 +485,21 @@ pub async fn finish_file(host: &Arc<Host>, turn: &TurnRef, headers: &Headers, ch
         if remaining <= 0.0 {
             return Ok(false);
         }
-        match within(remaining, verify_file_message(host, message, &contract, headers)).await {
+        match within(remaining, file_proof(host, message, &contract, headers)).await {
             Ok(c) => c,
             Err(e) if e.kind == "TimeoutError" => return Ok(false),
             Err(e) => return Err(e),
         }
     } else {
-        verify_file_message(host, message, &contract, headers).await?
+        file_proof(host, message, &contract, headers).await?
     };
     if let Some(trace) = turn.trace() {
-        trace.emit("artifact", &[("tool", json!("write_file")), ("tool_outcome", json!(if cards.is_some() { "verified" } else { "failed" }))]);
+        match &cards {
+            Ok(_) => trace.emit("artifact", &[("tool", json!("write_file")), ("tool_outcome", json!("verified"))]),
+            Err(why) => trace.emit("artifact", &[("tool", json!("write_file")), ("tool_outcome", json!("failed")), ("file_reason", json!(why))]),
+        }
     }
+    let cards = cards.ok();
     let Some(cards) = cards else { return Ok(false) };
     if turn.truthy("cancelled") {
         return Ok(true);

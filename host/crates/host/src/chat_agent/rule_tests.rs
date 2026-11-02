@@ -317,3 +317,74 @@ fn a_quick_choice_stands_only_for_the_chat_without_attachments() {
     attached["files"] = json!([{"type": "file", "id": "f1", "name": "note.pdf"}]);
     assert_eq!(run(&mut attached, vec![answer.clone(), answer]).1, vec![false, true]);
 }
+
+fn file_choice(format: &str) -> impl FnMut(Value, bool) -> Result<Value, AgentError> + '_ {
+    move |_: Value, _: bool| {
+        let mut action = empty_action("file");
+        action.insert("file_format".into(), json!(format));
+        Ok(Value::Object(action))
+    }
+}
+
+fn routed_as_file(text: &str) -> Value {
+    let mut routes = Routes::new();
+    let mut body = user(text);
+    let mut decide = file_choice("json");
+    let mut idle = Recorder { sent: Vec::new() };
+    route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap_or_else(|| panic!("{text}: no route"))
+}
+
+/// Verifica Earendel final27, 2026-11-02 11:41, case `extraction`: «Restituisci soltanto un oggetto JSON»
+/// was routed to a file and failed. A request to answer in a text format, with no file asked for, is
+/// answered in the chat even when the classifier chose a file.
+#[test]
+fn a_request_to_answer_in_a_format_is_answered_in_the_chat() {
+    for text in [
+        "Documento sintetico: Ada ha 7 bulloni, Ivo ha 4 rondelle. Restituisci soltanto un oggetto JSON con chiavi bulloni e rondelle e i rispettivi numeri interi.",
+        "Rispondi solo con un JSON con nome e età: Marco, 40 anni.",
+        "Dammi in formato CSV queste righe: pane 2, latte 1.",
+        "Rispondimi in YAML con la configurazione: porta 80, debug spento.",
+        "Return only a JSON object with keys city and country for Paris.",
+        "Answer in JSON: what are the three primary colours?",
+    ] {
+        let route = routed_as_file(text);
+        assert_eq!(route["route"].as_str(), Some("chat"), "{text}");
+        // A clear question is settled by the rules before the classifier; anything else is rescued.
+        assert!(route["rescued"] == json!("answer_format") || route["source"] == json!("rule"), "{text}: {route}");
+    }
+}
+
+/// The other way: a file asked for in words (file, save, export, download, attachment) or a document
+/// format stays a file.
+#[test]
+fn a_file_asked_for_stays_a_file() {
+    for text in [
+        "Create a JSON file with three sample users (name, email)",
+        "Salvami in un file json la configurazione: porta 8080, debug attivo, lingua italiano",
+        "Restituiscimi un file JSON con i dati: Ada 7, Ivo 4.",
+        "Dammi un PDF con il programma della gita.",
+        "Rispondi con un allegato CSV scaricabile con le spese.",
+        "Esporta in JSON i contatti: Ada, Ivo.",
+        "Return the data as a downloadable CSV.",
+        "Dammi un foglio Excel con il budget in formato CSV.",
+    ] {
+        let route = routed_as_file(text);
+        assert_eq!((route["route"].as_str(), route.get("rescued")), (Some("file"), None), "{text}");
+    }
+}
+
+/// bench/routing: no case expected as a file is moved to the chat by the rule.
+#[test]
+fn no_bench_routing_file_case_is_moved_to_the_chat() {
+    let mut files = 0;
+    for (set, id, expected, _, body) in bench_cases() {
+        if expected != "file" {
+            continue;
+        }
+        files += 1;
+        let mut action = empty_action("file");
+        rescue_answer_format(&mut action, &di::current(&body));
+        assert_eq!(action["route"], json!("file"), "{set}/{id}");
+    }
+    assert!(files >= 17, "{files}");
+}
