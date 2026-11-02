@@ -799,10 +799,12 @@ pub fn shown(argv: &[Value]) -> String {
     pycompat::shlex::join(&parts)
 }
 
-/// `_FILE_WORDS.search(request)`: a request about the person's data files.
+/// A request about the person's tables or exports, which gets the data helper. The bare word
+/// «file» does not count: live final26, «dato un file di testo, stampa le parole più frequenti» got
+/// a leggi_dati.py nobody asked for.
 pub fn file_words(request: &str) -> bool {
     pyre!(
-        r"\b(csv|tsv|excel|xlsx?|file|export\w*|esport\w*|log|registro|estratt\w*|tabell\w*|rubrica|misure|dati|data\s*set|dataset)\b",
+        r"\b(csv|tsv|excel|xlsx?|export\w*|esport\w*|log|registro|estratt\w*|tabell\w*|rubrica|misure|dati|data\s*set|dataset)\b",
         pycompat::re::I
     )
     .is_search(request)
@@ -1004,5 +1006,22 @@ mod model_context_tests {
         assert_eq!(turn_limit_for(Some(40.0), TOOL_CONTEXT_BYTES, &cfg), turn_limit_for(Some(40.0), 0, &cfg));
         assert_eq!(turn_limit_for(Some(40.0), 4 * TOOL_CONTEXT_BYTES, &cfg), turn_limit_for(Some(40.0), 0, &cfg) + 984);
         assert_eq!(turn_limit_for(None, 4 * TOOL_CONTEXT_BYTES, &cfg), ACTOR_TURN_LIMIT_S + 984);
+    }
+}
+
+#[cfg(test)]
+mod file_words_tests {
+    use super::file_words;
+
+    #[test]
+    fn only_a_request_about_tables_or_exports_gets_the_data_helper() {
+        // Live final26: «dato un file di testo, stampa le cinque parole più frequenti» got a 10 KB
+        // leggi_dati.py nobody asked for: the bare word «file» counted as a table.
+        assert!(!file_words("Crea un programma Python che, dato un file di testo, stampa le cinque parole più frequenti."));
+        assert!(!file_words("Write a CLI that reads a text file and counts its lines."));
+        for request in ["Leggi il CSV delle spese e somma per mese", "l'export della banca in xlsx", "analizza il log del server",
+                        "una tabella con le misure di temperatura", "i dati delle presenze", "the dataset of sales"] {
+            assert!(file_words(request), "{request}");
+        }
     }
 }
