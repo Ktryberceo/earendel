@@ -1,4 +1,5 @@
-//! The cloud models' prices, verified on the providers' official pages on 2026-11-01 and shipped
+//! The cloud models' prices, verified on the providers' official pages on 2026-11-01 (Anthropic's
+//! Opus 4.5/4.6/4.7 on 2026-11-02) and shipped
 //! with the app (final26 point 25: the person never types a model name or a price):
 //! - Anthropic: https://platform.claude.com/docs/en/about-claude/pricing and models/overview (ids);
 //! - OpenAI: https://developers.openai.com/api/docs/pricing (Standard tier);
@@ -39,6 +40,9 @@ pub const TABLE: &[Known] = &[
     m(A, "claude-fable-5", "Claude Fable 5", "Generazione precedente di Fable.", 10.0, 50.0, None, false),
     m(A, "claude-opus-5", "Claude Opus 5", "Generazione precedente di Opus.", 5.0, 25.0, None, false),
     m(A, "claude-opus-4-8", "Claude Opus 4.8", "Generazione precedente di Opus.", 5.0, 25.0, None, false),
+    m(A, "claude-opus-4-7", "Claude Opus 4.7", "Generazione precedente di Opus.", 5.0, 25.0, None, false),
+    m(A, "claude-opus-4-6", "Claude Opus 4.6", "Generazione precedente di Opus.", 5.0, 25.0, None, false),
+    m(A, "claude-opus-4-5", "Claude Opus 4.5", "Generazione precedente di Opus.", 5.0, 25.0, None, false),
     m(A, "claude-sonnet-4-6", "Claude Sonnet 4.6", "Generazione precedente di Sonnet.", 3.0, 15.0, None, false),
     m(A, "claude-haiku-4-5", "Claude Haiku 4.5", "Generazione precedente di Haiku.", 1.0, 5.0, None, false),
     m(O, "gpt-6-astra", "GPT-6 Astra", "Il più capace di OpenAI; prezzi doppi oltre 272.000 token.", 10.0, 50.0, Some((272_001, 2.0)), false),
@@ -60,7 +64,15 @@ pub const TABLE: &[Known] = &[
 ];
 
 pub fn known(provider: Provider, id: &str) -> Option<&'static Known> {
-    TABLE.iter().find(|k| k.provider == provider && k.id == id)
+    TABLE.iter().find(|k| k.provider == provider && same_model(provider, k.id, id))
+}
+
+/// `listed` is the table's `id`, or for Anthropic its dated snapshot (`claude-haiku-4-5-20251001`),
+/// the id the provider's models list gives for some models.
+pub fn same_model(provider: Provider, id: &str, listed: &str) -> bool {
+    listed == id
+        || (provider == Provider::Anthropic
+            && listed.strip_prefix(id).and_then(|rest| rest.strip_prefix('-')).is_some_and(|d| d.len() == 8 && d.bytes().all(|b| b.is_ascii_digit())))
 }
 
 /// The provider's highest known prices, for a model the table does not know. An endpoint of one's
@@ -124,6 +136,19 @@ mod tests {
         assert_eq!(price(Provider::XAI, "grok-4.3"), (1.25, 2.5));
         assert_eq!(prudent(Provider::Anthropic), (10.0, 50.0));
         assert_eq!(prudent(Provider::XAI), (2.0, 6.0));
+    }
+
+    #[test]
+    fn the_older_claude_models_have_their_official_prices() {
+        // final27d: Haiku 4.5 and Opus 4.5/4.6/4.7 were «prezzo prudente» at Fable's price. The
+        // provider lists some under a dated id (`claude-haiku-4-5-20251001`); it is the same model.
+        for (id, price) in [("claude-haiku-4-5-20251001", (1.0, 5.0)), ("claude-opus-4-5-20251101", (5.0, 25.0)), ("claude-opus-4-6", (5.0, 25.0)),
+                            ("claude-opus-4-7", (5.0, 25.0)), ("claude-haiku-4-5", (1.0, 5.0))] {
+            let k = known(Provider::Anthropic, id).unwrap_or_else(|| panic!("{id} unknown"));
+            assert_eq!((k.input, k.output), price, "{id}");
+        }
+        assert!(known(Provider::Anthropic, "claude-opus-4-5-2025").is_none() && known(Provider::Anthropic, "claude-opus-4-5-x0251101").is_none());
+        assert!(known(Provider::OpenAI, "gpt-6.1-sol-20251101").is_none(), "only Anthropic dates its ids so");
     }
 
     #[test]

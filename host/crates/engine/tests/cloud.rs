@@ -684,7 +684,8 @@ fn connect_lists_the_keys_models_with_the_tables_prices() {
     let (provider, log) = fake(|seen| {
         assert_eq!(seen.path, "/v1/models?limit=1000");
         Reply::Status(200, json!({"data": [{"id": "claude-opus-5-5", "display_name": "Claude Opus 5.5"}, {"id": "claude-haiku-5-5"},
-                                           {"id": "claude-new-7", "display_name": "Claude New 7"}, {"id": "text-embedding-x"}]}), vec![])
+                                           {"id": "claude-new-7", "display_name": "Claude New 7"}, {"id": "text-embedding-x"},
+                                           {"id": "claude-haiku-4-5-20251001", "display_name": "Claude Haiku 4.5"}]}), vec![])
     });
     let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
     let ask = json!({"provider": "anthropic"});
@@ -694,12 +695,16 @@ fn connect_lists_the_keys_models_with_the_tables_prices() {
     assert!(!contains(&body, FAKE_KEY), "a key is never echoed");
     let v: Value = serde_json::from_slice(&body).unwrap();
     let ids: Vec<&str> = v["models"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["claude-opus-5-5", "claude-haiku-5-5", "claude-new-7"], "chat models, known first");
+    assert_eq!(ids, ["claude-opus-5-5", "claude-haiku-5-5", "claude-haiku-4-5-20251001", "claude-new-7"], "chat models, known first");
     let opus = &v["models"][0];
     assert_eq!((opus["input_per_mtok"].as_f64(), opus["output_per_mtok"].as_f64(), opus["default"].clone(), opus["price_known"].clone()),
                (Some(4.0), Some(20.0), json!(true), json!(true)));
     assert_eq!(v["models"][1]["long_from_tokens"], 100_001);
-    let new = &v["models"][2];
+    // final27d: a dated id is the table's model, under the id the provider gave (the one a chat sends).
+    let dated = &v["models"][2];
+    assert_eq!((dated["label"].clone(), dated["price_known"].clone(), dated["input_per_mtok"].as_f64(), dated["output_per_mtok"].as_f64()),
+               (json!("Claude Haiku 4.5"), json!(true), Some(1.0), Some(5.0)));
+    let new = &v["models"][3];
     assert_eq!((new["label"].clone(), new["price_known"].clone(), new["input_per_mtok"].as_f64()), (json!("Claude New 7"), json!(false), Some(10.0)), "prudent price");
     let seen = log.lock().unwrap();
     assert_eq!(seen.len(), 1);

@@ -298,8 +298,10 @@ struct CloudOffer: Equatable {
 
     /// "$4 / $20 per milione di token · consigliato"
     var priceLine: String {
-        let price = "\(dollarsText(input)) / \(dollarsText(output)) per milione di token (ingresso / uscita)"
-        return [about, price + (priceKnown ? "" : ", prezzo prudente"), suggested ? "Consigliato dal fornitore." : ""].filter { !$0.isEmpty }.joined(separator: " ")
+        let price = "\(dollarsText(input)) / \(dollarsText(output)) per milione di token (ingresso / uscita)" + (priceKnown ? "" : ", prezzo prudente")
+        // Each part a sentence of its own, ending with its full stop.
+        return [about, price, suggested ? "Consigliato dal fornitore" : ""].map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            .map { $0.hasSuffix(".") ? $0 : $0 + "." }.joined(separator: " ")
     }
 }
 

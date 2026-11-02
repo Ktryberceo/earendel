@@ -723,11 +723,15 @@ pub fn connect_rows(p: Provider, listed: &Value, chosen: &[String]) -> Vec<Value
         (!id.is_empty() && id.len() <= 120 && prices::chat_model(p, id)).then(|| (id.to_string(), m["display_name"].as_str().unwrap_or("").to_string()))
     }).collect()).unwrap_or_default();
     let (high_in, high_out) = prices::prudent(p);
-    let mut known: Vec<Value> = prices::TABLE.iter().filter(|k| k.provider == p && ids.iter().any(|(id, _)| id == k.id)).map(|k| json!({
-        "id": k.id, "label": k.label, "about": k.about, "input_per_mtok": k.input, "output_per_mtok": k.output,
-        "long_from_tokens": k.tier.map(|t| t.0), "long_factor": k.tier.map(|t| t.1), "price_known": true, "default": k.default,
-        "chosen": chosen.iter().any(|c| c == k.id),
-    })).collect();
+    // A known model keeps the id the provider listed (a dated snapshot, for some): a chat sends it.
+    let mut known: Vec<Value> = prices::TABLE.iter().filter(|k| k.provider == p).filter_map(|k| {
+        let (id, _) = ids.iter().find(|(id, _)| prices::same_model(p, k.id, id))?;
+        Some(json!({
+            "id": id, "label": k.label, "about": k.about, "input_per_mtok": k.input, "output_per_mtok": k.output,
+            "long_from_tokens": k.tier.map(|t| t.0), "long_factor": k.tier.map(|t| t.1), "price_known": true, "default": k.default,
+            "chosen": chosen.iter().any(|c| c == id),
+        }))
+    }).collect();
     let mut unknown: Vec<Value> = ids.iter().filter(|(id, _)| prices::known(p, id).is_none()).map(|(id, name)| json!({
         "id": id, "label": if name.is_empty() { id.clone() } else { name.clone() },
         "about": "Prezzo non ancora nella tabella di Earendel: si conta il più alto noto del fornitore.",
