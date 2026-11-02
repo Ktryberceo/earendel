@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use earendel_engine::catalog::{heavy_slots_available, memory_gb, Role, AVAILABLE_MARGIN_GB};
 use earendel_engine::memory::room_for;
 use earendel_engine::plan::budget_gb;
-use earendel_engine::policy::{Action, Decision, Model, Note, Policy, Reading, View, WAIT_MAX};
+use earendel_engine::policy::{Action, Decision, Model, Note, Policy, Reading, Settle, View, ROOM_WINDOW, WAIT_MAX};
 
 /// The founder's M2 Max: 64 GiB.
 const RAM: f64 = 68.72;
@@ -74,6 +74,9 @@ enum Ev {
     /// Held pressure: the facade's `relieve_pressure` unloads an idle Heavy, which comes back with one
     /// slot; a chat arrives before the reaper runs.
     Pressure,
+    /// «Riavvia ora» (final27s): the app, the host and Open WebUI quit and start again; for one step
+    /// their memory (`gb`) is free, then the new copies take it back. The engine keeps running.
+    Restart(f64),
     /// Verifica asks for room to start (GB).
     Verify(f64),
     Wait(u64),
@@ -99,6 +102,9 @@ struct Sim {
     /// Since when each resident's requests have been answered by another model.
     waiting_since: HashMap<&'static str, u64>,
     answered: u32,
+    settle: Settle,
+    /// The step in which an app's memory is only briefly free (a restart's gap).
+    gap: bool,
     /// Whether Light yielded before the decision being carried out.
     yielded: bool,
     /// Model id → step of its last request (the reaper's keep_alive of 5 minutes).
@@ -134,6 +140,8 @@ impl Sim {
             swaps: 0,
             waiting_since: HashMap::new(),
             answered: 0,
+            settle: Settle::new(ROOM_WINDOW),
+            gap: false,
             yielded: false,
             last_used: HashMap::new(),
         }
@@ -179,10 +187,12 @@ impl Sim {
                 m.gb = memory_gb(Role::Heavy, heavy_slots_available(2, available, pending));
             }
         }
+        let now = self.now();
+        let reading = self.settle.reading(now, Reading { strict_gb: Some(strict), macos_gb: Some(strict + self.mem.compress), swap_growth_gb: self.growth() });
         View {
             budget_gb: Some(self.budget),
             models: self.models.clone(),
-            reading: Reading { strict_gb: Some(strict), macos_gb: Some(strict + self.mem.compress), swap_growth_gb: self.growth() },
+            reading,
             light_held: self.held,
         }
     }
@@ -216,6 +226,9 @@ impl Sim {
     }
 
     fn load(&mut self, id: &str, gb: f64) {
+        if self.gap {
+            self.fail(format!("invariant 1: {id} loaded into memory a restarting app frees for a moment and takes back"));
+        }
         if let Some(g) = self.growth() {
             self.fail(format!("invariant 1: {id} loaded while swap grew {g:.1} GB"));
         }
@@ -426,6 +439,14 @@ impl Sim {
                     }
                     self.request(Role::Light, false, false, 0);
                 }
+                Ev::Restart(gb) => {
+                    let before = self.mem;
+                    self.mem.outside -= gb;
+                    self.gap = true;
+                    self.advance();
+                    self.gap = false;
+                    self.mem = before;
+                }
                 Ev::Image => {
                     self.request(Role::Vision, false, false, 0);
                 }
@@ -550,6 +571,19 @@ fn compile_load_with_macos_half_free_and_swap_steady_lets_heavy_load() {
     assert!((v.reading.strict_gb.unwrap() - 3.8).abs() < 0.01 && (v.reading.macos_gb.unwrap() - 36.4).abs() < 0.01, "{:?}", v.reading);
     s.run(&[Preload(Role::Heavy), Chat(Role::Heavy)]);
     assert!(s.loaded(Role::Heavy) && s.loaded(Role::Light), "Heavy loads beside Light on macOS's 36.4 GB");
+    s.run(&day());
+}
+
+/// final27s, «English and back»: two «Riavvia ora» in 43 s; Heavy alone resident, Light yielding for
+/// more than five minutes. While the old app, host and Open WebUI had quit and the new ones were
+/// starting, the reaper saw room: «qwen3.5-9b back beside Heavy (16.1 GB with the margin fit in 20.9
+/// left)», and swap grew 15.6 -> 21.5 GB once the new copies took their memory back.
+#[test]
+fn a_restart_s_moment_of_free_memory_loads_nothing() {
+    let mut s = Sim::new("restart", APPS_TIGHT, (14.8, 22.0));
+    s.run(&[Start, Wait(6)]);
+    assert!(s.loaded(Role::Heavy) && !s.loaded(Role::Light), "Heavy first, Light yields");
+    s.run(&[Restart(7.0), Wait(1), Restart(7.0), Wait(3), Chat(Role::Heavy)]);
     s.run(&day());
 }
 

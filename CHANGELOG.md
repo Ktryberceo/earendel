@@ -35,6 +35,8 @@
   person's Medium; Light comes back only beside a loaded Heavy.
 - Every load counts macOS's own free figure (`memory_pressure`) while swap is steady, the strict one
   while it grows: under compile load Heavy no longer waits with half the Mac free (final27r).
+- Room must hold for two minutes before a load counts on it: «Riavvia ora» no longer lets the
+  engine load Light into the memory the restarting app frees for a moment (final27s: swap +5.9 GB).
 - Notes say what decided: «lo swap è cresciuto di N GB» when growth refused, and after 10 minutes a
   waiting Heavy's note stops saying «aspetta» and says the resident answers until memory frees.
 

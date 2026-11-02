@@ -120,6 +120,8 @@ pub struct FacadeConfig {
     /// Light, once it yielded its room to Heavy ([`heavy_first`]), comes back only after this long
     /// and only when it fits beside Heavy: one swap of roles per change of memory.
     pub light_return_after: Duration,
+    /// Room must have held this long before a load counts on it ([`crate::policy::Settle`]).
+    pub room_window: Duration,
 }
 
 /// Swap growth within [`FacadeConfig::swap_window`] that means the Mac is short of memory now.
@@ -172,6 +174,7 @@ impl FacadeConfig {
             on_mlock_failed: None,
             swap_window: Duration::from_secs(60),
             light_return_after: Duration::from_secs(300),
+            room_window: crate::policy::ROOM_WINDOW,
         }
     }
 }
@@ -240,6 +243,8 @@ struct Inner {
     /// The memory decisions that depend on time: Light yielding to Heavy, residents waiting
     /// ([`crate::policy`]).
     policy: Mutex<crate::policy::Policy>,
+    /// The readings of the last [`FacadeConfig::room_window`], sampled by the reaper.
+    settle: Mutex<crate::policy::Settle>,
     /// The attached document read before its question ([`prewarm_local`]).
     warming: crate::prewarm::Warming,
     /// The long prompt being read now, for the status line under the message (`/earendel/reading`).
@@ -259,6 +264,7 @@ impl Facade {
         let port = listener.local_addr()?.port();
         let interval = cfg.reaper_interval;
         let light_return_after = cfg.light_return_after;
+        let room_window = cfg.room_window;
         // The slot cache knows how many slots each chat model has (`parallel` in the preset).
         if let Some(cache) = &cfg.slots {
             for e in &cfg.catalog.entries {
@@ -291,6 +297,7 @@ impl Facade {
             mlock_dropped: Mutex::new(std::collections::HashSet::new()),
             swap_seen: Mutex::new(std::collections::VecDeque::new()),
             policy: Mutex::new(crate::policy::Policy::new(light_return_after)),
+            settle: Mutex::new(crate::policy::Settle::new(room_window)),
             warming: Default::default(),
             reading: Default::default(),
         });
@@ -306,6 +313,7 @@ impl Facade {
                 std::thread::sleep(interval);
                 reap(&reaper_inner);
                 swap_growth(&reaper_inner);
+                settled_reading(&reaper_inner);
                 relieve_pressure(&reaper_inner);
                 apply_pending(&reaper_inner);
                 rewarm(&reaper_inner);
@@ -693,7 +701,7 @@ fn view(inner: &Inner, models: &[(String, String)]) -> crate::policy::View {
             _ => memory_of(inner, &e.router_id()).unwrap_or(0.0),
         })
         .collect();
-    let reading = crate::policy::Reading { strict_gb: available_now(inner), macos_gb: inner.cfg.macos_available.as_ref().and_then(|read| read()), swap_growth_gb: swap_growth(inner) };
+    let reading = settled_reading(inner);
     let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
     let models = cat
         .entries
@@ -717,6 +725,16 @@ fn view(inner: &Inner, models: &[(String, String)]) -> crate::policy::View {
         })
         .collect();
     crate::policy::View { budget_gb: inner.cfg.memory_budget_gb, models, reading, light_held: inner.light_held.load(Ordering::SeqCst) }
+}
+
+/// What macOS reads now, recorded, and the lowest of the window ([`crate::policy::Settle`]): room that
+/// appears for a moment (an app restarting, final27s) does not count. The reaper samples it every tick.
+fn settled_reading(inner: &Inner) -> crate::policy::Reading {
+    if inner.cfg.memory_budget_gb.is_none() && inner.cfg.available_memory.is_none() {
+        return crate::policy::Reading::default();
+    }
+    let now = crate::policy::Reading { strict_gb: available_now(inner), macos_gb: inner.cfg.macos_available.as_ref().and_then(|read| read()), swap_growth_gb: swap_growth(inner) };
+    inner.settle.lock().unwrap_or_else(|e| e.into_inner()).reading(Instant::now(), now)
 }
 
 /// Whether Light has yielded its room to Heavy ([`crate::policy`]): its requests go to Heavy.

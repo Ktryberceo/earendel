@@ -5,6 +5,18 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-03 — A restart frees memory for a moment; a reading taken then is not room.** Live suite
+  on final27s, «English and back»: swap 14.8 -> 21.5 GB (+5.9) across two «Riavvia ora» in 43 s, while
+  app/host/hold counts stayed 1/1/1. The engine did not restart (engine.log has one final27s start). With
+  Heavy alone resident and Light yielding for more than five minutes, the reaper logged «qwen3.5-9b back
+  beside Heavy (16.1 GB with the margin fit in 20.9 left)» and loaded Light: the old app, host and
+  Open WebUI had quit and their new copies had not yet taken their memory back. Fix: every decision uses
+  the lowest reading of the last two minutes (`policy::Settle`, sampled by the reaper each tick); swap
+  growth stays the current one. Tests: `memory_sim::a_restart_s_moment_of_free_memory_loads_nothing`,
+  `facade::room_free_for_a_moment_during_a_restart_loads_nothing` (both fail without the window).
+  Not done: engine.log has no timestamps, so the Light load could be tied to the restart only by
+  the order of lines and the swap table; a timestamp per line would make that direct.
+
 - **2026-11-02 — The strict reading kept Heavy out with half the Mac free.** final27r, 23:3x: «Arc
   Heavy aspetta … (servono 30,4 GB compreso il margine, macOS ne ha liberi 3,8)», only Light loaded,
   while `memory_pressure` said 53 % free and swap held still (16.78 → 16.77 GB) under eight compilers of
