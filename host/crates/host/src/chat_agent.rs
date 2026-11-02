@@ -742,12 +742,37 @@ pub fn asks_to_change_files(text: &str) -> bool {
     }
     let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
     let program = has(&SHELL_PROGRAMS);
-    let named_file = trimmed.split_whitespace().any(|w| {
+    (has(&RUN_VERBS) && (program || words.iter().any(|w| *w == "terminale" || *w == "terminal")))
+        || (has(&FILE_VERBS) && (program || names_a_file(trimmed) || has(&FILE_WORDS)))
+}
+
+/// A word with a short extension, such as main.py or notes.md.
+fn names_a_file(text: &str) -> bool {
+    text.split_whitespace().any(|w| {
         let w = w.trim_matches(|c: char| !c.is_alphanumeric());
         w.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()))
-    });
-    (has(&RUN_VERBS) && (program || words.iter().any(|w| *w == "terminale" || *w == "terminal")))
-        || (has(&FILE_VERBS) && (program || named_file || has(&FILE_WORDS)))
+    })
+}
+
+/// Verbs that ask a project to run something.
+const PROJECT_RUN_VERBS: [&str; 8] = ["esegui", "lancia", "avvia", "compila", "run", "execute", "launch", "compile"];
+/// What a project runs, besides a named file or a shell program.
+const RUNNABLE: [&str; 18] = ["test", "tests", "build", "script", "comando", "comandi", "command", "commands", "programma", "program",
+                              "progetto", "project", "app", "suite", "pytest", "cargo", "npm", "make"];
+
+/// An explicit request, not a question, to run something of a project: a verb that runs with its
+/// tests, build, a script, a command, a file or the project itself. "Esegui un riassunto" runs
+/// nothing. Generic: no words of any test request.
+pub fn asks_to_run_in_project(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    let trimmed = lower.trim();
+    let words: Vec<&str> = trimmed.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-')).filter(|w| !w.is_empty()).collect();
+    let Some(first) = words.first() else { return false };
+    if trimmed.contains('?') || QUESTION_WORDS.contains(first) {
+        return false;
+    }
+    let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
+    has(&PROJECT_RUN_VERBS) && (has(&RUNNABLE) || has(&SHELL_PROGRAMS) || names_a_file(trimmed))
 }
 
 /// final25, register 183: in a project's chat, "rinomina … usando mv, e cancella la cartella build
@@ -1107,7 +1132,11 @@ pub fn save_routes(routes: &Routes, routes_file: Option<&Path>) -> Result<(), Ra
 /// The message names exactly one Arc project id and that project exists (`exists`): the person
 /// chose the project, as with the Progetto switch (rc1 trial, row 38).
 pub fn names_existing_project(current: &str, exists: &dyn Fn(&str) -> bool) -> bool {
-    // A routine names its project as context, never as a request for project mode.
+    // A routine names its project as context: a question stays in the chat (final17 rewrote main.py),
+    // but a request to run something runs on that project (final27: the tests never ran).
+    if let Some((request, project)) = crate::routines::service::routine_request(current.trim_end()) {
+        return asks_to_run_in_project(request) && exists(project);
+    }
     if crate::routines::service::is_routine_text(current.trim_end()) {
         return false;
     }

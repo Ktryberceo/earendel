@@ -84,9 +84,28 @@ pub struct Service<Z> {
 pub fn run_text(routine: &Routine) -> String {
     let mut before = String::new();
     if !routine.notes.trim().is_empty() {
-        before.push_str(&format!("Note della routine, da tenere presenti: {}\n\n", routine.notes.trim()));
+        before.push_str(&format!("{NOTES_LEAD}{}\n\n", routine.notes.trim()));
     }
     format!("{before}{} {ROUTINE_MARK}{}» sul progetto {})", routine.request.trim_end(), routine.name, routine.project)
+}
+
+/// How [`run_text`] opens the routine's notes, before its request.
+const NOTES_LEAD: &str = "Note della routine, da tenere presenti: ";
+
+/// A routine's text ([`is_routine_text`]) as its request, without the notes and the mark, and the
+/// project it runs on; None for any other text or a malformed project id.
+pub fn routine_request(text: &str) -> Option<(&str, &str)> {
+    if !is_routine_text(text) {
+        return None;
+    }
+    let at = text.rfind(ROUTINE_MARK)?;
+    let project = text[at..].rsplit_once("» sul progetto ")?.1.strip_suffix(')')?;
+    let request = &text[..at];
+    let request = match request.strip_prefix(NOTES_LEAD) {
+        Some(noted) => noted.split_once("\n\n").map_or("", |(_, rest)| rest),
+        None => request,
+    };
+    project_ok(project).then_some((request.trim(), project))
 }
 
 /// Lines in `now` and not in `before`, each line counted as many times as it appears.

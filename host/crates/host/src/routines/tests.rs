@@ -673,6 +673,13 @@ mod service_flow {
         r.request = "esegui i test\n".into();
         let sent = run_text(&r);
         assert!(!sent.contains('\n') && crate::routines::service::is_routine_text(&sent), "{sent}");
+        // A request to run something does run on the project (final27: the chat asked which test
+        // framework to use and ran nothing).
+        r.request = "Esegui i test del progetto e dimmi in una riga se passano tutti.".into();
+        r.notes = "I test lenti si possono saltare.".into();
+        let sent = run_text(&r);
+        assert!(crate::chat_agent::names_existing_project(&sent, &|id| id == PROJECT), "{sent}");
+        assert_eq!(crate::routines::service::routine_request(&sent), Some((r.request.as_str(), PROJECT)), "{sent}");
     }
 }
 
