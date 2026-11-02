@@ -12,6 +12,14 @@
   no longer ends the request's diagnostics early: `terminal partial` came before `forward` and the
   turn's real end was never written.
 
+### Developer job: tool results capped, newer steps give way before the context is too large
+- Every tool message in the developer job and its sub-agents is cut to 128 KiB (head and tail, with
+  the omitted bytes and a request to read in smaller parts), a safety net under the per-tool caps.
+- When the newest steps alone no longer fit the view, they are shortened and then omitted too, oldest
+  first, the newest kept whole, before the job ends with `project_context_too_large`.
+- docs/design/job-context.md: what the loop does with long contexts, measured on past jobs, and
+  which ds4-agent mechanisms were not adopted and why.
+
 ### Words read as ASCII letters only
 - The developer job's finish check `ascii_words` now also refuses `[a-zA-Z0-9]+` (digits or «_»
   beside the ASCII letters), `\w` under `re.ASCII` and `in string.ascii_letters` (live final27d:

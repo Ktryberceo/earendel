@@ -1971,3 +1971,20 @@ measured. Evidence: `a_cloud_turn_without_signs_of_work_is_chat_without_the_clas
 `a_cloud_turn_with_signs_of_work_asks_the_classifier_once_without_thinking`,
 `the_router_learns_that_a_turn_goes_to_a_cloud_model`,
 `a_followup_given_back_to_the_chat_leaves_the_request_trace_open`; still to verify live.
+
+## 2026-11-02 — Job context: real jobs use a fifth of the window; ds4's model-written compaction is not needed yet
+
+- Measured from 397 job histories with per-turn `context_bytes` and 4,792 turns with `prompt_eval_count`
+  (`output/`, `.earendel-jobs/`): the largest prompt any job sent was 56,632 tokens, 22 % of 262,144;
+  the largest view 147,447 bytes, at the old 144 KiB budget. Since 2026-10-29 the view budget is
+  576 KiB and no job has passed 147 KB. Prompt density: 2.41 (min) to 3.27 (median) bytes per token.
+- So ds4-agent's soft compaction (85 % of context, a summary turn and a verbatim tail) and its
+  50,000-token system reminder would not have fired in any job; our sticky elision already keeps the
+  prefix stable. Not adopted; revisit when a job's prompt passes 150K tokens.
+- Two gaps were real: no cap on a tool message as a whole (only per tool; the largest seen was a
+  34 KB `read_file`), and `project_context_too_large` once the 6 newest exchanges alone exceeded the
+  budget (one job ended so on 2026-10-16, at the old 64 KiB view). Now: 128 KiB cap with head and
+  tail; a hard pass elides and drops the newer exchanges, the newest kept whole, before failing.
+- Risk: a full 576 KiB view at 2.41 bytes/token is ≈ 245K tokens, ≈ 261K with the 16,384-token output.
+- Evidence: docs/design/job-context.md; tests `job_tests::a_tool_result_over_128_kib_keeps_head_and_tail`,
+  `job_tests::the_newer_exchanges_give_way_before_the_context_is_too_large`.

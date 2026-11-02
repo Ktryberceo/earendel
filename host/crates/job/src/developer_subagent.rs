@@ -491,7 +491,7 @@ impl<'a> Subagent<'a> {
                 let function = get(item, "function");
                 let tool_name = if py::truthy(function) && py::has(function, "name") { function["name"].clone() } else { s("") };
                 let result = self.execute(item, index).await?;
-                messages.push(dict(vec![("role", s("tool")), ("tool_name", tool_name), ("content", s(&py::dumps_utf8(&result)?))]));
+                messages.push(dict(vec![("role", s("tool")), ("tool_name", tool_name), ("content", s(&crate::developer_tools::capped_tool_result(&py::dumps_utf8(&result)?)))]));
             }
         }
     }
