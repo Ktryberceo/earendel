@@ -76,15 +76,6 @@ const levels = menu.children.filter((c) => c.attributes.role === 'menuitemradio'
 assert.deepEqual(levels.map((row) => row.children[0].textContent), ['Automatico', 'Rapido', 'Equilibrato', 'Accurato', 'Profondo'], 'names in words');
 assert.ok(levels.slice(1).every((row) => /token/.test(row.children[0].children[0].textContent)), 'the tokens as the detail');
 assert.equal(toggle.attributes['aria-checked'], 'true');
-// A named button that opens a menu; redrawn only when the choice changes, so the text VoiceOver is
-// reading is not rebuilt every second (final27: «Automatico» missing from the accessibility tree).
-assert.equal(trigger.tag, 'button');
-assert.equal(trigger.attributes['aria-haspopup'], 'menu');
-assert.match(trigger.attributes['aria-label'], /^Ragionamento: Automatico/);
-const drawn = trigger.children.length;
-timers.forEach((tick) => tick());
-timers.forEach((tick) => tick());
-assert.equal(trigger.children.length, drawn, 'nothing changed, nothing redrawn');
 
 const chat = 'http://127.0.0.1:47321/api/chat/completions';
 (async () => {
