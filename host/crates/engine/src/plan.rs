@@ -91,8 +91,8 @@ impl Plan {
         format!("_{}: rispondo con {}._\n\n", self.why(asked, need_gb, free_gb), answering.label())
     }
 
-    /// Why a model with no stand-in (images, documents) is not loaded now.
+    /// Why a model with no stand-in (images, documents) is not loaded now, and what it waits for.
     pub fn refusal(&self, asked: Role, need_gb: f64, free_gb: f64) -> String {
-        format!("{}. Riprova tra poco.", self.why(asked, need_gb, free_gb))
+        format!("{}. Non lo carico per non mandare il Mac in swap: aspetto che un modello non residente lasci la memoria. Riprova tra qualche minuto.", self.why(asked, need_gb, free_gb))
     }
 }

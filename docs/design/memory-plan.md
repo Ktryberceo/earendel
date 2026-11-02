@@ -46,8 +46,14 @@ Chosen in order until the budget is full, at start and again when «Usa per» ch
 the CPU on request, as today). 32 GiB: Light and embedding (14.86); Heavy (25.35) does not fit the budget even alone.
 128 GiB: Light + Heavy 3 slots + embedding = 47.43.
 
-Option still open with the founder: embedding before Heavy (always warm) costs Heavy its second slot
-on 64 GiB (11.09 + 3.77 + 25.35 = 40.21). It is one line in `Plan::new`.
+Coordinator's choice (2026-11-02, option B): the embedding model is resident only when it fits
+after Light and Heavy; otherwise it loads on request. Embedding before Heavy (always warm) would cost
+Heavy its second slot on 64 GiB (11.09 + 3.77 + 25.35 = 40.21); it is one line in `Plan::new`.
+On the CPU (the default placement) the facade counts it at 0 GB on the GPU budget, as before: its
+2.50 GB of weights are file-backed and pageable without swap. The rest, KV and compute buffers, is
+≈1.3 GB (3.77 measured on the GPU less the weights): **da misurare dal vivo** (RSS of its
+llama-server child minus its file-backed pages, `footprint` or `vmmap --summary`). If it is larger,
+count it in `memory_of` for CPU placement. On the GPU it counts 3.77 and waits when it does not fit.
 
 ## Rules
 
@@ -59,7 +65,9 @@ on 64 GiB (11.09 + 3.77 + 25.35 = 40.21). It is one line in `Plan::new`.
   loaded. The chat request goes to a resident chat model (Heavy when loaded, else Light). The answer
   starts with an Italian note, for example «_Arc Medium non entra adesso in memoria accanto ai
   modelli che restano caricati (servono 26,6 GB, ne restano 1,2 dei 41,2 per i modelli): rispondo
-  con Arc Heavy._». A non-chat model (vision, embedding on the GPU) gets 503 with the same reason.
+  con Arc Heavy._». A non-chat model (vision, embedding on the GPU) gets 503 with the same
+  reason and what it waits for: «Non lo carico per non mandare il Mac in swap: aspetto che un
+  modello non residente lasci la memoria. Riprova tra qualche minuto.»
 - Explicit entry: a preload (Ollama's empty request) of a non-resident model is the person's
   choice. Idle residents in its way are unloaded and logged as «unloaded explicitly». When the
   non-resident leaves (its keep_alive ends), `rewarm` loads the residents again.

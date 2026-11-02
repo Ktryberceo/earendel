@@ -94,7 +94,7 @@ fn the_note_says_in_italian_what_did_not_fit_and_who_answers() {
         "_Arc Medium non entra adesso in memoria accanto ai modelli che restano caricati (servono 26,6 GB, ne restano 1,2 dei 41,2 per i modelli): rispondo con Arc Heavy._\n\n"
     );
     let reason = plan.refusal(Role::Vision, 26.73, 1.18);
-    assert_eq!(reason, "Il modello Immagini non entra adesso in memoria accanto ai modelli che restano caricati (servono 26,7 GB, ne restano 1,2 dei 41,2 per i modelli). Riprova tra poco.");
+    assert_eq!(reason, "Il modello Immagini non entra adesso in memoria accanto ai modelli che restano caricati (servono 26,7 GB, ne restano 1,2 dei 41,2 per i modelli). Non lo carico per non mandare il Mac in swap: aspetto che un modello non residente lasci la memoria. Riprova tra qualche minuto.");
 }
 
 #[test]
