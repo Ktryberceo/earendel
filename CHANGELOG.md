@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Minor wording fixes from the final27 live test
+- Italian chat: the attachment chip («Rimuovi il file»), the sources button («Mostra o nascondi 1
+  fonte»), the search modal's hints and «Scegli una sessione da vedere in anteprima» (it came out as
+  «Seleziona a conversation…» through a looser pattern; the most specific pattern now wins) and the
+  page landmarks («Vai al contenuto principale», «Conversazione») read in Italian.
+- English app: the status bar («Arc ready · Light + Heavy», «Arc is working», loading and download
+  texts, «Data leaving the Mac for the cloud») and the sidebar rows' states («Work delivered», «The
+  work failed or was interrupted») follow the language; they were always Italian.
+- Answers from a table's figures quote each figure as it is (live: «ha superato gli 872,03 €» for a
+  total of exactly 872,03) and add no «[1]» source markers, which the chat drew as a chip followed
+  by a lone «.».
+- A ChatGPT plan model gets its record in the chat's selector as soon as the status bar sees it
+  (live: the chat header showed «cloud/chatgpt/gpt-6.1-terra»). Its models arrive after the
+  sign-in, so the sync after a key or setting change never saw them.
+- With a cloud model chosen, Arc's first instruction names it: «Sei Arc, che in questa chat usa
+  Grok 4.7 di xAI.» instead of «Sei Arc su questo Mac.» (live: «Ciao. Sono Arc, non Grok.»).
+- Chiavi API: under «Usa i modelli cloud» the row says whether the cloud is on also after a
+  provider's switch, a key or the budget («xAI spento. Modelli cloud: accesi.»); «Chiave rimossa dal
+  Portachiavi.» and «Budget salvato.» now have their English.
+
 ### Chiavi API: «Crea una chiave…» for each provider
 - Anthropic, OpenAI and xAI each have a «Nuova chiave» row whose «Crea una chiave…» opens that
   provider's own API-key page in the browser (URLs in one table, verified on the providers' docs on

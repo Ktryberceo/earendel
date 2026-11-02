@@ -435,8 +435,10 @@
 "%@ · %@ richieste" = "%@ · %@ requests";
 "errore %@" = "error %@";
 "Non salvato: %@" = "Not saved: %@";
-"Modelli cloud accesi: scegli il modello di ogni chat dal selettore, nel gruppo «Nel cloud»." = "Cloud models on: choose each chat’s model in the picker, in the “In the cloud” group.";
-"Modelli cloud spenti: tutto resta sul Mac." = "Cloud models off: everything stays on the Mac.";
+"Modelli cloud: accesi." = "Cloud models: on.";
+"Modelli cloud: spenti." = "Cloud models: off.";
+"Chiave rimossa dal Portachiavi." = "Key removed from the Keychain.";
+"Budget salvato." = "Budget saved.";
 "Incolla prima la chiave." = "First paste the key.";
 "Chiave salvata nel Portachiavi di macOS. Ora premi Collega." = "Key saved in the macOS Keychain. Now press Connect.";
 "Rimuovere la chiave di %@?" = "Remove the %@ key?";

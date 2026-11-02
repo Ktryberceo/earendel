@@ -45,6 +45,37 @@ class TodayLine(unittest.TestCase):
         self.assertNotEqual(morning, budget.today_line(datetime(2026, 10, 31, 0, 1, tzinfo=ROME), 'Europe/Rome'))
 
 
+
+class CloudIdentity(unittest.TestCase):
+    """Live final27: with Grok chosen for the chat, «Ciao» got «Ciao. Sono Arc, non Grok.», because the
+    instructions said Arc runs on this Mac. With a cloud model the first line says which one."""
+    NOW = datetime(2026, 10, 30, 10, 17, tzinfo=ROME)
+
+    def head(self, model, record=None):
+        original = budget.ARC_SYSTEM
+        budget.ARC_SYSTEM = pins().FILE_SYSTEM
+        try:
+            body = {'model': model, 'messages': [{'role': 'user', 'content': 'Ciao'}]}
+            budget.arc_system(body, self.NOW, 'Europe/Rome', model_record=record)
+            return body['messages'][0]['content']
+        finally:
+            budget.ARC_SYSTEM = original
+
+    def test_a_cloud_model_is_named_with_its_provider(self):
+        head = self.head('cloud/xai/grok-4.7', {'id': 'cloud/xai/grok-4.7', 'name': 'Grok 4.7 · xAI · esce dal Mac'})
+        self.assertTrue(head.startswith('Sei Arc, che in questa chat usa Grok 4.7 di xAI. Rispondi nella lingua del messaggio.'), head)
+        self.assertNotIn('Sei Arc su questo Mac', head)
+
+    def test_the_chatgpt_plan_names_openai(self):
+        head = self.head('cloud/chatgpt/gpt-6.1-terra', {'name': 'GPT-6.1 Terra · con il tuo piano ChatGPT · esce dal Mac'})
+        self.assertTrue(head.startswith('Sei Arc, che in questa chat usa GPT-6.1 Terra di OpenAI (piano ChatGPT).'), head)
+
+    def test_without_the_record_the_id_still_names_the_model(self):
+        self.assertTrue(self.head('cloud/anthropic/claude-haiku-5-5').startswith('Sei Arc, che in questa chat usa claude-haiku-5-5 di Anthropic.'))
+
+    def test_a_model_on_the_mac_keeps_the_mac(self):
+        self.assertTrue(self.head('qwen3.6:35b-coding').startswith('Sei Arc su questo Mac.'))
+
 class SystemPrefix(unittest.TestCase):
     NOW = datetime(2026, 10, 30, 10, 17, tzinfo=ROME)
 

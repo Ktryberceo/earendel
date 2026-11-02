@@ -693,14 +693,7 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         // After a change the chat's selector follows at once, with the person's own login (final26:
         // the models chosen after «Collega» appear without a restart). A failure leaves the change saved.
         if changed && code == 200 {
-            if let Ok(listed) = host.exchange("GET", "/api/v1/models/all", &auth, None, 5.0).await {
-                let existing = view::loads_bytes(&listed.payload).unwrap_or(Value::Null);
-                let mut json_auth = auth.clone();
-                json_auth.insert("content-type".into(), json!("application/json"));
-                for (path, record) in crate::cloud_gate::selector_updates(&value, &existing) {
-                    let _ = host.exchange("POST", path, &json_auth, Some(record.to_string().as_bytes()), 5.0).await;
-                }
-            }
+            sync_selector(host, &auth, &value).await;
         }
         writer.write(&reply_json(code, &text(&value))).await?;
         return Ok(());
@@ -1106,4 +1099,22 @@ pub async fn serve(host: Arc<Host>, address: (&str, u16)) -> Result<(), String> 
 /// `turn_busy` for the developer runtime and the sessions adapter.
 pub fn busy(turn: &super::state::TurnRef) -> bool {
     turn_busy(Some(turn))
+}
+
+/// Writes the chat selector's records of the cloud models in `status` (`GET /earendel/cloud`), with
+/// the person's own login: created, updated, or turned off (cloud_gate::selector_updates). A failure
+/// changes nothing. False only when Open WebUI did not answer (worth another try); a refusal (a
+/// person who is not its admin) is an answer.
+pub async fn sync_selector(host: &Host, auth: &Headers, status: &Value) -> bool {
+    let Ok(listed) = host.exchange("GET", "/api/v1/models/all", auth, None, 5.0).await else { return false };
+    if listed.status != 200 {
+        return true;
+    }
+    let existing = view::loads_bytes(&listed.payload).unwrap_or(Value::Null);
+    let mut json_auth = auth.clone();
+    json_auth.insert("content-type".into(), json!("application/json"));
+    for (path, record) in crate::cloud_gate::selector_updates(status, &existing) {
+        let _ = host.exchange("POST", path, &json_auth, Some(record.to_string().as_bytes()), 5.0).await;
+    }
+    true
 }

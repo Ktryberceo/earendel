@@ -539,6 +539,9 @@ enum SettingsCheck {
         let turnedOn = cloudSent.last { $0.0 == "/earendel/cloud/config" }?.1
         expect(turnedOn?["enabled"] == nil && (turnedOn?["anthropic"] as? [String: Any])?["enabled"] as? Bool == true,
                "Attivo turns on its provider only: \(turnedOn ?? [:])")
+        // final27: after a provider's action the first row said only «Anthropic acceso…», not whether
+        // the cloud itself is on.
+        expect(cloud.message.hasSuffix("Modelli cloud: accesi."), "the master's state after a provider's action: \(cloud.message)")
         // «Salva chiave» and «Rimuovi» whole inside their row and the page, at the window's least
         // width and with a mouse's scroll bar beside the page.
         anthropic.keyRow.enclosingScrollView?.scrollerStyle = .legacy
