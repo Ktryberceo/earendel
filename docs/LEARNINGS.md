@@ -1727,3 +1727,17 @@ router id. The slot cache keys its files by router id (`<id>-<key>.bin`), so a c
 saved from the old model would be restored into the new one. The swap (facade.rs `swap_level`)
 therefore unloads the model without saving its slots and deletes that id's slot files, and clears
 the GGUF metadata cache. Evidence: `a_level_takes_a_gguf_only_from_earendels_settings_and_only_when_it_fits`.
+
+## 2026-11-02 — macOS's memory level counts the models' own files as free
+
+`kern.memorystatus_level` counts file-backed pages as available, and llama.cpp maps the GGUF
+files: when macOS pages a loaded model out, its weights show up as "free" while the model will take
+them back at its next request (final26: «Libera adesso 48,8 GB» beside «In uso dai modelli 36,4 GB»
+on a 68.7 GB Mac). With swap almost full the level also overstates what can be freed (8.2 GB said,
+vm_stat 3.9, swap 35 993 of 36 864 MiB). One rule now (engine `memory.rs`): with swap ≥ 90 % only
+vm_stat's pages count; what is free beside the loaded models never exceeds the Mac less them
+(`free_beside_models`); `room_for` decides "enough to start", used by Verifica as well, which had
+its own gate (pressure level 1 and vm_stat ≥ 2 GiB) and refused while the page said 44 GB.
+Evidence: engine tests `available_memory_is_vm_stat_pages_alone_when_swap_is_almost_full`,
+`free_memory_beside_the_loaded_models_never_exceeds_the_mac`, verify
+`verification_admits_on_the_engines_criterion_and_says_why_not`.

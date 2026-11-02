@@ -19,6 +19,8 @@ final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
 
     /// One request to the host (method, path, body); the window sets it, tests replace it.
     var request: (String, String, [String: Any]?, @escaping (Int, [String: Any]?) -> Void) -> Void = { _, _, _, done in done(0, nil) }
+    /// After «Usa per» succeeds: the page reads the engine again (its rows and the Arc cards).
+    var onLevelChanged: (() -> Void)?
     /// The panel that picks a .gguf; the check answers without it.
     var pickFile: (@escaping (URL?) -> Void) -> Void = { done in
         let panel = NSOpenPanel()
@@ -119,6 +121,7 @@ final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
             let model = (String(parts[1]) as NSString).lastPathComponent
             self?.searchRow.say(code == 200 ? levelChangeText(value, level: String(parts[0]).prefix(1).uppercased() + parts[0].dropFirst(), model: model)
                                 : "Non scelto: \(value?["error"] as? String ?? "errore \(code)")", problem: code != 200)
+            if code == 200 { self?.onLevelChanged?() }
         }
     }
 

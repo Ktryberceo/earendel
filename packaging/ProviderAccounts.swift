@@ -36,10 +36,10 @@ final class ProviderAccounts: NSObject {
         controls.spacing = 8
         chatgptRow = SettingsRow(title: "ChatGPT (Plus/Pro)", detail: chatgptRowText(nil, cloudOn: false), control: controls)
         let anthropic = SettingsRow(title: "Anthropic (Claude)",
-                                    detail: "Anthropic non consente di usare l’abbonamento Claude in altre app: per Claude serve una chiave API, qui sotto.", control: nil)
+                                    detail: "Anthropic non consente di usare l’abbonamento Claude in altre app: per Claude serve una chiave API, nella pagina Fornitori › Chiavi API.", control: nil)
         let xai = SettingsRow(title: "xAI (Grok)",
-                              detail: "Non disponibile: xAI non ha pubblicato una regola per l’accesso con l’abbonamento. Puoi usare una chiave API, qui sotto.", control: nil)
-        groups = [SettingsGroup("Account", footnote: "Con ChatGPT le richieste contano nel limite del tuo piano, che vedi e cambi in ChatGPT › Impostazioni › Utilizzo: il budget in dollari qui sotto vale solo per le chiavi API. Earendel non vede la tua password e non riceve le tue conversazioni di ChatGPT; il collegamento resta nel Portachiavi di questo Mac.", [chatgptRow, anthropic, xai])]
+                              detail: "Non disponibile: xAI non ha pubblicato una regola per l’accesso con l’abbonamento. Puoi usare una chiave API, nella pagina Fornitori › Chiavi API.", control: nil)
+        groups = [SettingsGroup("Account", footnote: "Con ChatGPT le richieste contano nel limite del tuo piano, che vedi e cambi in ChatGPT › Impostazioni › Utilizzo: il budget in dollari della pagina Chiavi API vale solo per le chiavi API. Earendel non vede la tua password e non riceve le tue conversazioni di ChatGPT; il collegamento resta nel Portachiavi di questo Mac.", [chatgptRow, anthropic, xai])]
     }
 
     func render(_ s: CloudState?) {

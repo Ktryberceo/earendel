@@ -63,6 +63,25 @@ enum WebConsoleCheck {
         verification.show(token: "", windowID: "check")
         expect(verification.ticking, "reopening starts it again")
         verification.close()
+        // final26: «Verifica non avviata: memoria insufficiente o pressione di memoria elevata» while
+        // «Questo Mac» said 44 GB free. The engine's reason is shown, and «Libera memoria» unloads the
+        // idle models.
+        var unloads = 0
+        let refusing = VerificationWindow()
+        refusing.send = { method, suffix, done in
+            if method == "POST" && suffix == "/start" { done(409, ["reason": "memory_unavailable", "detail": "libera adesso 1,2 GB, ne servono 2,1"]) } else { done(0, [:]) }
+        }
+        refusing.unloadIdle = { done in unloads += 1; done(200, ["unloaded": ["Arc Light", "Arc Heavy"], "freed_gb": 31.4]) }
+        expect(refusing.freeMemory.isHidden, "Libera memoria only after a memory refusal")
+        refusing.start.performClick(nil)
+        expect(refusing.statusText == "Verifica non avviata: libera adesso 1,2 GB, ne servono 2,1." && !refusing.freeMemory.isHidden,
+               "the reason and the way out: \(refusing.statusText)")
+        refusing.freeMemory.performClick(nil)
+        expect(unloads == 1 && refusing.freeMemory.isHidden && refusing.statusText == "Liberati 31,4 GB: Arc Light, Arc Heavy. Puoi avviare la verifica.",
+               "after Libera memoria: \(refusing.statusText)")
+        refusing.send = { _, _, done in done(409, ["reason": "memory_unavailable"]) }
+        refusing.start.performClick(nil)
+        expect(refusing.statusText == "Verifica non avviata: memoria insufficiente." && !refusing.freeMemory.isHidden, "an engine that gives no reason: \(refusing.statusText)")
         print("PASS")
     }
 }

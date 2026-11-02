@@ -608,6 +608,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         page.stack.addArrangedSubview(offersSlot)
         offersSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         modelSearch.request = { [weak self] method, path, body, done in self?.arc.request(method, path, body, done) ?? done(0, nil) }
+        modelSearch.onLevelChanged = { [weak self] in self?.refreshModels() }
         page.stack.addArrangedSubview(modelSearch.view)
         modelSearch.view.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         localGroupSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
@@ -813,9 +814,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         group.widthAnchor.constraint(equalTo: localGroupSlot.widthAnchor).isActive = true
     }
 
+    /// The last «Usa per» answer, said again on its row when the offers are drawn again.
+    private var offerNote: (file: String, text: String)?
+
     private func showOffers(_ list: [ModelOffer]) {
         offers = list
         offersSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        defer { if let note = offerNote { sayOffer(note.file, note.text) } }
         for (role, label) in [("light", "Arc Light"), ("medium", "Arc Medium"), ("heavy", "Arc Heavy")] {
             var rows: [NSView] = list.filter { $0.role == role }.map { offer in
                 let verdict = SettingsText.label(offer.stateText, font: SettingsStyle.rowDetail,
@@ -884,7 +889,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         arc.request("POST", "/earendel/models/use", body) { [weak self] code, value in
             guard let self else { return }
             if code == 200 {
-                self.sayOffer(offer.file, levelChangeText(value, level: offer.roleTitle, model: offer.name))
+                // The rows, «Torna al modello di Arc» and the Arc card follow at once (final26); the
+                // answer stays on the offer's row after it is drawn again.
+                self.offerNote = (offer.file, levelChangeText(value, level: offer.roleTitle, model: offer.name))
+                self.sayOffer(offer.file, self.offerNote!.text)
+                self.refreshModels()
             } else {
                 self.sayOffer(offer.file, "Non scelto: \(value?["error"] as? String ?? "errore \(code)")", problem: true)
             }
@@ -895,6 +904,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         guard let role = sender.identifier?.rawValue else { return }
         arc.request("POST", "/earendel/models/use", ["role": role, "reset": true]) { [weak self] code, value in
             guard let self else { return }
+            if code == 200, let note = self.offerNote, self.offers.first(where: { $0.file == note.file })?.role == role { self.offerNote = nil }
             self.say(code == 200 ? levelChangeText(value, level: role.prefix(1).uppercased() + role.dropFirst(), model: nil) : "Non salvato: riprova.", problem: code != 200)
             self.refreshModels()
         }
@@ -925,7 +935,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             value.preferredMaxLayoutWidth = 230
             return SettingsRow(title: title, detail: "", control: value)
         } } ?? [settingsState("Il motore non ha detto quanta memoria ha questo Mac: riprova quando è pronto.")]
-        let group = SettingsGroup("Questo Mac", rows)
+        let warning: [NSView] = info?.warning.map { [settingsState($0, problem: true)] } ?? []
+        let group = SettingsGroup("Questo Mac", footnote: info == nil ? nil : MachineInfo.footnote, warning + rows)
         machineSlot.addArrangedSubview(group)
         group.widthAnchor.constraint(equalTo: machineSlot.widthAnchor).isActive = true
     }

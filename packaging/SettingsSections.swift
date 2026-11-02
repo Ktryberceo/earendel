@@ -169,7 +169,7 @@ func localModelRows(_ downloads: DownloadsStatus?) -> [LocalModelRow] {
 
 /// The model in one line: its name, quantization, size on disk, context and slots.
 func modelFacts(_ model: ModelDownload) -> String {
-    var parts = [model.name]
+    var parts = [model.model ?? model.name]
     if let quant = model.quant { parts.append(quant) }
     if let size = model.size, size > 0 { parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) }
     if let context = model.context, context > 0 { parts.append("contesto \(context >= 1024 ? "\(context / 1024)K" : "\(context)")") }
@@ -195,6 +195,8 @@ struct SettingsItem: Equatable {
     var sub: Int
 
     var place: String {
+        // Esporta, Importa and Ripristina are the footer of the left column, on every page.
+        if ["settingsExport", "settingsImport", "settingsReset"].contains(id) { return "In basso a sinistra, sotto le sezioni" }
         let subs = section.subsections
         return subs.count > 1 ? "\(section.title) › \(subs[sub])" : section.title
     }
@@ -432,16 +434,25 @@ let arcSettingsItems: [SettingsItem] = [
 // MARK: - «Questo Mac» (Fornitori › Arc, final26 point 46)
 
 /// The engine's `GET /earendel/machine` in words: the Mac's memory, what all models together may
-/// take, what is free now and what the loaded models take.
+/// take, what is free now and what the loaded models take. «Libera adesso» is the engine's own
+/// reading (memory.rs: the counters its budget uses), less what the loaded models take back.
 struct MachineInfo: Equatable {
     var memoryGB: Double?
     var budgetGB: Double?
     var availableGB: Double?
     var usedGB: Double
     var loaded: [(label: String, gb: Double)]
+    var swapUsedGB: Double?
+    var swapTotalGB: Double?
+    /// The engine's verdict (memory.rs `swap_almost_full`): the page warns, the engine counts only
+    /// vm_stat's pages as free.
+    var swapAlmostFull: Bool
+
+    static let footnote = "«Libera adesso» viene dagli stessi contatori di macOS che usa il motore per decidere cosa caricare, tolto quello che i modelli caricati riprendono alla prossima richiesta."
 
     static func == (a: MachineInfo, b: MachineInfo) -> Bool {
         a.memoryGB == b.memoryGB && a.budgetGB == b.budgetGB && a.availableGB == b.availableGB && a.usedGB == b.usedGB && a.loaded.map(\.label) == b.loaded.map(\.label)
+            && a.swapUsedGB == b.swapUsedGB && a.swapAlmostFull == b.swapAlmostFull
     }
 
     init?(_ value: [String: Any]?) {
@@ -454,6 +465,29 @@ struct MachineInfo: Equatable {
             guard let label = row["label"] as? String else { return nil }
             return (label, (row["gb"] as? NSNumber)?.doubleValue ?? 0)
         }
+        swapUsedGB = (value["swap_used_gb"] as? NSNumber)?.doubleValue
+        swapTotalGB = (value["swap_total_gb"] as? NSNumber)?.doubleValue
+        swapAlmostFull = value["swap_almost_full"] as? Bool ?? false
+    }
+
+    /// Free beside the loaded models: never, with them, more than the Mac (an older engine sent the
+    /// raw reading, which counts the files of models macOS paged out).
+    var freeGB: Double? {
+        guard let availableGB else { return nil }
+        guard let memoryGB else { return availableGB }
+        return min(availableGB, max(memoryGB - usedGB, 0))
+    }
+
+    /// Said in orange on «Questo Mac» when swap is almost full.
+    var warning: String? {
+        guard swapAlmostFull else { return nil }
+        var amount = ""
+        if let used = swapUsedGB {
+            amount = " macOS ne usa " + Self.gb(used)
+            if let total = swapTotalGB { amount += " su " + Self.gb(total).replacingOccurrences(of: " GB", with: "") }
+            amount += "."
+        }
+        return "Swap quasi pieno:" + amount + " Il Mac rallenta; chiudi qualche app o un modello."
     }
 
     static func gb(_ value: Double) -> String { String(format: "%.1f GB", value).replacingOccurrences(of: ".", with: ",") }
@@ -463,7 +497,7 @@ struct MachineInfo: Equatable {
         var out: [(String, String)] = []
         if let memoryGB { out.append(("Memoria unificata", Self.gb(memoryGB))) }
         if let budgetGB { out.append(("Per i modelli di Arc", "Fino a \(Self.gb(budgetGB)) insieme: il resto resta a macOS e alle tue app.")) }
-        if let availableGB { out.append(("Libera adesso", Self.gb(availableGB))) }
+        if let freeGB { out.append(("Libera adesso", Self.gb(freeGB))) }
         out.append(("In uso dai modelli", loaded.isEmpty ? "Nessun modello caricato." : Self.gb(usedGB) + ": " + loaded.map { "\($0.label) \(Self.gb($0.gb))" }.joined(separator: ", ")))
         return out
     }

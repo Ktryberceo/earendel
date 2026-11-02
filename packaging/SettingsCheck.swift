@@ -127,6 +127,20 @@ enum SettingsCheck {
         expect(settings.row("model-light")?.detailLabel.stringValue.contains("~/Library/Application Support/Earendel/engine/models") == false, "the path is shown as written")
         expect(settings.machine?.rows.map(\.0) == ["Memoria unificata", "Per i modelli di Arc", "Libera adesso", "In uso dai modelli"]
                && settings.machine?.rows[3].1 == "11,1 GB: Arc Light 11,1 GB", "Questo Mac: \(settings.machine?.rows ?? [])")
+        expect(settings.machine?.warning == nil, "no swap word when swap has room")
+        // final26: «Libera adesso 48,8 GB» beside «In uso dai modelli 36,4 GB» on a 68.7 GB Mac, and
+        // swap almost full with no word. Free and used never add up past the Mac; full swap is said.
+        let paged = MachineInfo(["memory_gb": 68.72, "budget_gb": 41.23, "available_gb": 48.8, "used_gb": 36.4,
+                                 "loaded": [["label": "Arc Light", "gb": 11.09], ["label": "Arc Heavy", "gb": 25.31]], "roles": [],
+                                 "swap_used_gb": 37.74, "swap_total_gb": 38.66, "swap_almost_full": true])!
+        expect(paged.rows.first { $0.0 == "Libera adesso" }?.1 == "32,3 GB", "free beside the models: \(paged.rows)")
+        expect(paged.warning == "Swap quasi pieno: macOS ne usa 37,7 GB su 38,7. Il Mac rallenta; chiudi qualche app o un modello.", "swap: \(paged.warning ?? "none")")
+        fixtures["/earendel/machine"] = (200, ["memory_gb": 68.72, "available_gb": 3.9, "used_gb": 36.4, "loaded": [], "roles": [],
+                                               "swap_used_gb": 37.74, "swap_total_gb": 38.66, "swap_almost_full": true])
+        settings.refreshModels()
+        let machineTexts = all(settings.pages[.providers]![3]).compactMap { ($0 as? NSTextField)?.stringValue }
+        expect(machineTexts.contains { $0.hasPrefix("Swap quasi pieno") } && machineTexts.contains { $0.contains("stessi contatori di macOS") },
+               "Questo Mac shows the swap warning and says where «Libera adesso» comes from")
         fixtures["/earendel/status"] = (0, nil)
         settings.refreshModels()
         expect(settings.localRows.map(\.status) == ["Stato non disponibile", "Stato non disponibile", "Stato non disponibile"], "no downloads: \(settings.localRows.map(\.status))")
@@ -457,17 +471,30 @@ enum SettingsCheck {
         expect(cloudSent.last?.1?["daily_budget_usd"] as? Double == 5, "budget at a click")
 
         // Fornitori › Arc's catalog: Scarica, Annulla while it downloads, Usa per once verified, back to Arc's model.
+        // The engine's answers follow what was sent: Qwen3.6 27B in use for Medium after «Usa per»,
+        // Granite back to Arc's model for Light after «Torna al modello di Arc».
+        let mediumInUse = { sent.contains { $0.1 == "/earendel/models/use" && $0.2?["role"] as? String == "medium" } }
+        let lightOwn = { sent.contains { $0.1 == "/earendel/models/use" && $0.2?["reset"] as? Bool == true && $0.2?["role"] as? String == "light" } }
+        var catalogReads = 0
         settings.fetch = { path, done in
             switch path {
+            case "/earendel/status":
+                done(200, ["downloads": ["models": [
+                    ["name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true,
+                     "model": lightOwn() ? "qwen3.5:9b" : "Granite 4.2 8B", "path": lightOwn() ? "/own/qwen3.5-9b.gguf" : "/m/g8.gguf"],
+                    ["name": "qwen3.8:27b", "label": "Arc Medium", "role": "medium", "state": "downloaded", "usable": true,
+                     "model": mediumInUse() ? "Qwen3.6 27B" : "qwen3.8:27b", "path": mediumInUse() ? "/m/q27.gguf" : "/own/qwen3.8-27b.gguf"],
+                ]]])
             case "/earendel/models/catalog":
+                catalogReads += 1
                 done(200, ["offers": [
                     ["role": "heavy", "name": "Qwen3-Coder 30B-A3B", "file": "coder.gguf", "size_bytes": 18_000_000_000, "fits": true, "badges": [], "installed": false],
                     ["role": "heavy", "name": "GLM-4.7-Flash", "file": "glm.gguf", "size_bytes": 18_000_000_000, "fits": true, "badges": [],
                      "download": ["state": "downloading", "done": 9_000_000_000, "total": 18_000_000_000]],
                     ["role": "medium", "name": "Qwen3.6 27B", "file": "q27.gguf", "size_bytes": 19_000_000_000, "fits": true, "badges": [], "installed": true,
-                     "path": "/m/q27.gguf", "mmproj_path": "/m/p.gguf"],
+                     "path": "/m/q27.gguf", "mmproj_path": "/m/p.gguf", "in_use": mediumInUse()],
                     ["role": "light", "name": "Granite 4.2 8B", "file": "g8.gguf", "size_bytes": 5_000_000_000, "fits": true, "badges": [], "installed": true,
-                     "path": "/m/g8.gguf", "in_use": true],
+                     "path": "/m/g8.gguf", "in_use": !lightOwn()],
                 ]])
             default: done(0, nil)
             }
@@ -486,10 +513,18 @@ enum SettingsCheck {
         let used = sent.last { $0.1 == "/earendel/models/use" }?.2
         expect(used?["role"] as? String == "medium" && used?["gguf"] as? String == "/m/q27.gguf" && used?["mmproj"] as? String == "/m/p.gguf", "Usa per: \(used ?? [:])")
         expect(settings.row("offer-q27.gguf")?.detailLabel.stringValue.contains("Arc Medium usa Qwen3.6 27B da ora.") == true, "a free level changes at once")
+        // final26: the button stayed «Usa per Light», «In uso» and «Torna al modello di Arc» came only
+        // after reopening, the Arc card kept the old model: the page reads the engine again at once.
+        expect(catalogReads == 2 && button("q27.gguf") == nil && settings.offers.first { $0.file == "q27.gguf" }?.stateText == "In uso"
+               && button("medium")?.title == "Torna al modello di Arc", "after Usa per: In uso and Torna al modello di Arc at once")
+        expect(settings.localRows.first { $0.role == "medium" }?.facts.hasPrefix("Qwen3.6 27B") == true && settings.localRows.first { $0.role == "medium" }?.path == "/m/q27.gguf",
+               "the Arc Medium card follows: \(settings.localRows.map(\.facts))")
         expect(levelChangeText(["applied": false], level: "Heavy", model: "m.gguf") == "Arc Heavy usa m.gguf: si applica appena finisce il lavoro in corso."
                && levelChangeText(nil, level: "Light", model: nil) == "Arc Light torna al modello di Arc dal prossimo avvio di Earendel.", "during a job, and an engine that does not say")
         all(page2).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "light" }?.performClick(nil)
         expect(sent.contains { $0.1 == "/earendel/models/use" && $0.2?["reset"] as? Bool == true && $0.2?["role"] as? String == "light" }, "Torna al modello di Arc")
+        expect(catalogReads == 3 && button("light") == nil && button("g8.gguf")?.title == "Usa per Light"
+               && settings.localRows.first { $0.role == "light" }?.facts.hasPrefix("qwen3.5:9b") == true, "after Torna al modello di Arc: \(settings.localRows.map(\.facts))")
 
         // Trova altri modelli and I tuoi modelli (ModelSearch.swift): search, a repository's files,
         // Scarica with its size and SHA-256, a file added from the Mac measured, Usa per where it fits.
@@ -520,6 +555,7 @@ enum SettingsCheck {
         expect(useButtons.map(\.title) == ["Usa per Light", "Usa per Medium"], "Usa per only where it fits: \(useButtons.map(\.title))")
         useButtons[1].performClick(nil)
         expect(searchSent.last?.0 == "/earendel/models/use" && searchSent.last?.1?["role"] as? String == "medium", "Usa per Medium")
+        expect(catalogReads == 4, "Usa per from I tuoi modelli reads the models again too: \(catalogReads)")
 
         // Fornitori › Endpoint personalizzati: the address first, then Collega; no budget group here.
         let custom = settings.customCloud
@@ -659,6 +695,17 @@ enum SettingsCheck {
         expect(searchSettings("perche").isEmpty, "no match")
         expect(settingsFold("Attività") == "attivita", "fold")
         expect(settingsItem("cloud").place == "Fornitori › Chiavi API" && settingsItem("projects").place == "Progetti", "place")
+        // final26: «Ripristina i predefiniti» said «Generale › Lingua», but it (with Esporta and
+        // Importa) sits at the bottom of the left column, under the sections, on every page.
+        for id in ["settingsExport", "settingsImport", "settingsReset"] {
+            expect(settingsItem(id).place == "In basso a sinistra, sotto le sezioni", "\(id) place: \(settingsItem(id).place)")
+        }
+        // final26: Fornitori › Account said «una chiave API, qui sotto»; the keys are on Chiavi API.
+        let accountTexts = all(settings.accounts).compactMap { ($0 as? NSTextField)?.stringValue }
+        let keysPlace = settingsBreadcrumb(.providers, sub: 1).dropFirst().joined(separator: " › ")
+        expect(keysPlace == "Fornitori › Chiavi API" && !accountTexts.contains { $0.contains("qui sotto") }
+               && accountTexts.filter { $0.contains("chiave API") && $0.contains("nella pagina \(keysPlace)") }.count == 2
+               && accountTexts.contains { $0.contains("budget in dollari della pagina Chiavi API") }, "Account points to Chiavi API: \(accountTexts)")
         // In the window: typing replaces the sections with results; a result opens its row, which flashes.
         settings.select(.advanced)
         settings.search.stringValue = "iniziali"
