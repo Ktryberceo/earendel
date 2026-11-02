@@ -1803,3 +1803,25 @@ it (below 4,096 tokens) nor restore anything over it. Evidence:
 `the_router_primer_sends_the_classifier_prompt_to_light_and_generates_one_token`; still to verify
 live: the host log line «classifier prompt on qwen3.5:9b: primed» and the first question's Light
 task reading tens of tokens, not 1,171.
+
+## 2026-11-02 — A routine's end floor must be taken before its chat exists
+
+Live final27, routine «Controllo notturno dei test»: the chat turn ended at 11:28:27
+(`events.jsonl`, `terminal succeeded`), the run at 11:30:09 by the 90 s quiet rule. The turn was
+recorded with the routine's own chat (the host had just called `/api/tasks/chat/e427306b…/stop`
+with the turn's `chat_id`, and `remember` follows that stop in `apply_decision`). What missed it was
+the floor: the app reports the chat (`/earendel/routines/started`) only when the run page's address
+becomes `/c/<id>`, and Open WebUI 0.11 creates a new chat inside `/api/chat/completions` (no
+`chats/new` in its log), so the id exists only after the host's routing (19 s here). With the record
+present and the chat matching, the only way the quiet rule could end the run is a floor that already
+counted the turn: `started` came after 11:28:27 (why the address changed that late is not measured). Rule: a run's floor is read at `claim`,
+before the chat exists; any end of that chat after it is the run's. Evidence:
+`a_chat_turn_that_ends_before_the_app_reports_its_chat_still_ends_the_run`.
+
+Same run: the request «run the project's tests» went to the chat, which cannot run anything and
+asked for the test framework, because since final17 a routine's text never selects project mode.
+Now a routine's request that asks to run something of the project (`asks_to_run_in_project`: a run
+verb with tests, build, a script, a command, a file or the project) selects its project; a question
+or a request that runs nothing stays in the chat. Not yet known: whether the developer job, given a
+run-only request on an existing project, leaves the sources untouched (it is not `source_readonly`);
+check live before trusting it with a nightly routine.
