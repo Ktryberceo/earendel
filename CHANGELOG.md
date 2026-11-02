@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### One memory: Earendel's Memoria
+- Open WebUI's own memory is really off now (setup no longer turns it back on; Arc's models have no
+  add_memory). The chat proposes an entry on the Memoria page with the new `ricorda` tool, and «D'ora
+  in poi tieni a mente che …» and similar lead-ins are recognised as requests to remember.
+- What Open WebUI had kept becomes proposals on the Memoria page once; its rows are left in place.
+
 ### Impostazioni for final26
 - Fornitori, as four pages: Account (sign-in with a subscription; Anthropic and xAI only by API key),
   Chiavi API (Collega), Endpoint personalizzati (an OpenAI-compatible server, free on this Mac) and

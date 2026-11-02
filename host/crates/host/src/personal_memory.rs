@@ -20,6 +20,12 @@
 //! `POST /earendel/memory/entries/<id>` `{"text"}` edits one; `DELETE /earendel/memory/entries/<id>`;
 //! `POST /earendel/memory/entries/<id>/confirm`; `POST /earendel/memory/pending` `{"text"}` proposes
 //! one; `POST /earendel/memory/cloud` `{"on"}`.
+//!
+//! This is the only memory (founder's decision after live test final26, where Open WebUI's own
+//! add_memory kept «uso Zed» outside this page). Open WebUI's memory is off (setup, chat_server);
+//! the chat's model proposes an entry with the `ricorda` tool ([`tool_answer`], served by
+//! session_search's MCP endpoint), and the rows Open WebUI had kept become proposals once
+//! ([`import_open_webui`], run by the setup's pin step).
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -40,6 +46,12 @@ pub const EXPLICIT: [&str; 8] = [
 ];
 /// Openings that ask to remember something, maybe for this chat only: proposed, not kept.
 pub const PROPOSED: [&str; 5] = ["ricorda che ", "ricordati che ", "tieni a mente che ", "remember that ", "please remember that "];
+/// Words a request may start with before its opening ("D'ora in poi tieni a mente che …", live test
+/// final26), each followed by a space or a comma. Longer ones first.
+pub const LEAD_INS: [&str; 11] = [
+    "d'ora in poi", "d\u{2019}ora in poi", "da ora in poi", "da adesso in poi", "da oggi in poi", "da ora", "da adesso",
+    "per favore", "per piacere", "from now on", "please",
+];
 pub const CHAT_HEAD: &str = "Cosa la persona ha chiesto di ricordare di sé (Memoria, scritto da lei):";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,6 +69,8 @@ pub struct Memory {
     pub entries: Vec<Entry>,
     pub cloud: bool,
     pub next: u64,
+    /// Ids of Open WebUI `memory` rows already turned into proposals ([`import_open_webui`]).
+    pub imported: Vec<String>,
 }
 
 /// The folder of the profiles in this Mac's support folder, or [`ENV`] when it is set (tests).
@@ -210,12 +224,28 @@ pub fn proposed_statement(message: &str) -> Option<String> {
 }
 
 fn after(message: &str, openings: &[&str]) -> Option<String> {
-    let trimmed = message.trim_start();
+    let trimmed = without_lead_in(message.trim_start());
     // The openings are ASCII: compared byte for byte, ignoring case, so the cut is on a boundary.
     let opening = openings.iter().filter(|o| trimmed.get(..o.len()).is_some_and(|h| h.eq_ignore_ascii_case(o))).max_by_key(|o| o.len())?;
     let rest = trimmed[opening.len()..].trim();
     let rest = rest.trim_end_matches(['.', '!']).trim();
     (!rest.is_empty()).then(|| rest.to_string())
+}
+
+/// `text` after one of [`LEAD_INS`] and its comma, or `text` itself.
+fn without_lead_in(text: &str) -> &str {
+    for lead in LEAD_INS {
+        // Compared byte for byte ignoring ASCII case: the cut is on a boundary.
+        if !text.get(..lead.len()).is_some_and(|h| h.eq_ignore_ascii_case(lead)) {
+            continue;
+        }
+        let rest = &text[lead.len()..];
+        if rest.starts_with([' ', ',']) {
+            let rest = rest.trim_start();
+            return rest.strip_prefix(',').unwrap_or(rest).trim_start();
+        }
+    }
+    text
 }
 
 pub fn to_value(memory: &Memory) -> Value {
@@ -226,12 +256,14 @@ pub fn to_value(memory: &Memory) -> Value {
         "next": memory.next,
         "entries": memory.entries.iter().map(entry).collect::<Vec<_>>(),
         "prompt": chat_text(memory),
+        "imported_open_webui": memory.imported,
     })
 }
 
 pub fn from_value(value: &Value) -> Result<Memory, String> {
     let entries = value.get("entries").and_then(Value::as_array).ok_or("entries missing")?;
-    let mut memory = Memory { entries: Vec::new(), cloud: value.get("cloud").and_then(Value::as_bool).unwrap_or(false), next: value.get("next").and_then(Value::as_u64).unwrap_or(0) };
+    let imported = value.get("imported_open_webui").and_then(Value::as_array).map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default();
+    let mut memory = Memory { entries: Vec::new(), cloud: value.get("cloud").and_then(Value::as_bool).unwrap_or(false), next: value.get("next").and_then(Value::as_u64).unwrap_or(0), imported };
     for item in entries {
         let text = |k: &str| item.get(k).and_then(Value::as_str).map(str::to_string);
         let (Some(id), Some(body)) = (text("id"), text("text")) else { return Err("entry without id or text".into()) };
@@ -286,12 +318,102 @@ pub fn keep_explicit(path: &Path, message: &str, now: i64) -> Result<Option<Entr
     Ok(Some(entry))
 }
 
+/// What the chat's `ricorda` tool is for, as the model reads it (session_search's MCP server).
+pub const TOOL_DESCRIPTION: &str = concat!(
+    "Propone una voce per la Memoria di Earendel: cosa Arc sa di questa persona in tutte le chat. ",
+    "Usalo quando la persona chiede di ricordare o tenere a mente qualcosa di sé per le prossime volte ",
+    "(preferenze, strumenti, come lavora). La persona la conferma nella pagina Memoria. ",
+    "Non serve quando il sistema dice già che è stato proposto."
+);
+
+/// The chat's `ricorda` tool: `arguments.testo` proposed in the asker's profile at `path`. A model's
+/// words are only proposed, as a plain "ricorda che …": the person confirms them on the Memoria page.
+/// `(text for the model, is_error)`.
+pub fn tool_answer(path: &Path, arguments: &Value, now: i64) -> (String, bool) {
+    let Some(text) = arguments.get("testo").and_then(Value::as_str).map(|t| t.trim().trim_end_matches(['.', '!']).trim()).filter(|t| !t.is_empty()) else {
+        return ("Scrivi in testo che cosa ricordare.".into(), true);
+    };
+    let Ok(mut memory) = load(path) else {
+        return ("Il file della memoria non si legge: non ho proposto nulla.".into(), true);
+    };
+    if let Some(same) = memory.confirmed().find(|e| e.text.to_lowercase() == text.to_lowercase()) {
+        return (format!("È già nella Memoria: «{}». Dillo in una frase.", same.text), false);
+    }
+    let entry = match memory.add(text, "proposal", false, now) {
+        Ok(entry) => entry,
+        Err("too_long") => return (format!("Troppo lungo: al massimo {ENTRY_CHARS} caratteri."), true),
+        Err("too_many_pending") => return (format!("Ci sono già {MAX_PENDING} proposte nella pagina Memoria: la persona deve prima confermarle o eliminarle."), true),
+        Err(why) => return (format!("Non ho proposto nulla ({why})."), true),
+    };
+    if save(path, &memory).is_err() {
+        return ("La memoria non si è potuta salvare.".into(), true);
+    }
+    (
+        format!("Proposto nella pagina Memoria, in attesa di conferma: «{}». Rispondi in una frase: «L'ho proposto: confermalo nella pagina Memoria.» Non dire che l'hai salvato o memorizzato.", entry.text),
+        false,
+    )
+}
+
+/// One Open WebUI memory, on one line, cut to [`ENTRY_CHARS`] at a word and then marked with "…".
+fn shortened(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if chars(&text) <= ENTRY_CHARS {
+        return text;
+    }
+    let head: String = text.chars().take(ENTRY_CHARS - 1).collect();
+    let cut = head.rfind(' ').filter(|&at| at > 0).map_or(head.as_str(), |at| &head[..at]);
+    format!("{}…", cut.trim_end())
+}
+
+/// Open WebUI's own memories, `(user id, row id, content)` from its `memory` table, become proposals
+/// of each user's profile in `dir`, once: the row's id is kept in the profile (`imported_open_webui`),
+/// so a proposal the person deletes does not come back. A user with [`MAX_PENDING`] proposals waiting
+/// gets the rest at a later start; a profile that cannot be read is left alone. Open WebUI's rows are
+/// not touched. Returns how many proposals were added.
+pub fn import_open_webui(dir: &Path, rows: &[(String, String, String)], now: i64) -> usize {
+    let mut users: Vec<&str> = Vec::new();
+    for (user, _, _) in rows {
+        if !users.contains(&user.as_str()) {
+            users.push(user);
+        }
+    }
+    let mut added = 0;
+    for user in users {
+        let Some(path) = path_for_key(dir, &key(user)) else { continue };
+        let Ok(mut memory) = load(&path) else {
+            eprintln!("[earendel] memoria: {} non si legge, i ricordi della chat restano da importare", path.display());
+            continue;
+        };
+        let (before, mut changed) = (memory.entries.len(), false);
+        for (_, id, content) in rows.iter().filter(|(u, _, _)| u == user) {
+            if memory.imported.contains(id) {
+                continue;
+            }
+            match memory.add(&shortened(content), "proposal", false, now) {
+                Ok(_) | Err("empty") => {}
+                // Ten proposals waiting: the rest at a later start.
+                Err(_) => break,
+            }
+            memory.imported.push(id.clone());
+            changed = true;
+        }
+        if !changed {
+            continue;
+        }
+        match save(&path, &memory) {
+            Ok(()) => added += memory.entries.len() - before,
+            Err(e) => eprintln!("[earendel] memoria: {} non si è potuto salvare: {e}", path.display()),
+        }
+    }
+    added
+}
+
 /// The model's note when the message only proposed a memory: it waits for the person's confirmation
 /// on the Memoria page, so the answer must not say it is remembered (live test final15: "Ho
 /// ricordato" for a proposal; final22: "Ho aggiunto alla memoria" after "it is saved as a proposal").
 pub fn proposed_note(text: &str) -> String {
     format!(
-        "<memoria>The person asked to remember: «{text}». Nothing was added to the memory: it is only a proposal, and it counts once the person confirms it on the Memoria page (sidebar, Memoria). Say exactly that in one short sentence in the person's language (Italian: «L'ho proposto: confermalo nella pagina Memoria.»). Never write that you added, saved, stored, memorised or will remember it.</memoria>"
+        "<memoria>The person asked to remember: «{text}». Nothing was added to the memory: it is only a proposal, and it counts once the person confirms it on the Memoria page (sidebar, Memoria). Say exactly that in one short sentence in the person's language (Italian: «L'ho proposto: confermalo nella pagina Memoria.»). Never write that you added, saved, stored, memorised or will remember it. Do not call the ricorda tool: it is already proposed.</memoria>"
     )
 }
 
@@ -426,6 +548,92 @@ mod tests {
         for message in ["ti ricordi che ti avevo detto del progetto?", "Uso Rust al lavoro, scrivimi un parser", "salva in memoria che ", "ricorda che"] {
             assert_eq!((explicit_statement(message), proposed_statement(message)), (None, None), "{message}");
         }
+    }
+
+    /// Live test final26: «D'ora in poi tieni a mente che come editor uso Zed e non VS Code.» was
+    /// not seen as a request to remember (the opening came after a lead-in), so the chat kept it in
+    /// Open WebUI's own memory and the Memoria page showed nothing.
+    #[test]
+    fn a_request_to_remember_after_a_lead_in_is_proposed() {
+        assert_eq!(proposed_statement("D'ora in poi tieni a mente che come editor uso Zed e non VS Code."), Some("come editor uso Zed e non VS Code".into()));
+        assert_eq!(proposed_statement("D\u{2019}ora in poi, ricorda che uso Zed"), Some("uso Zed".into()));
+        assert_eq!(proposed_statement("Per favore ricordati che il venerdì non lavoro"), Some("il venerdì non lavoro".into()));
+        assert_eq!(explicit_statement("Da ora in poi salva in memoria che uso Zed"), Some("uso Zed".into()));
+        assert_eq!(proposed_statement("From now on, remember that I use Zed"), Some("I use Zed".into()));
+        for message in ["D'ora in poi rispondi in inglese", "per favore scrivimi un parser", "d'ora in poi"] {
+            assert_eq!((explicit_statement(message), proposed_statement(message)), (None, None), "{message}");
+        }
+    }
+
+    /// The chat's `ricorda` tool (session_search's MCP server): what the model asks to remember is
+    /// only proposed, and the answer says so.
+    #[test]
+    fn the_chat_s_tool_only_proposes() {
+        let file = scratch("tool");
+        let (text, error) = tool_answer(&file, &json!({"testo": "Usa Zed come editor, non VS Code."}), 4);
+        assert!(!error && text.contains("«Usa Zed come editor, non VS Code»") && text.contains("L'ho proposto: confermalo nella pagina Memoria."), "{text}");
+        let memory = load(&file).unwrap();
+        assert_eq!(memory.entries.len(), 1);
+        let entry = &memory.entries[0];
+        assert_eq!((entry.text.as_str(), entry.source.as_str(), entry.confirmed, entry.added_at), ("Usa Zed come editor, non VS Code", "proposal", false, 4));
+        assert_eq!(chat_text(&memory), "", "a proposal waits for the page");
+        memory_confirm(&file, &entry.id);
+        let (text, error) = tool_answer(&file, &json!({"testo": "usa zed come editor, non vs code"}), 5);
+        assert!(!error && text.contains("già nella Memoria"), "{text}");
+        let (text, error) = tool_answer(&file, &json!({}), 6);
+        assert!(error && text.contains("testo"), "{text}");
+        let (_, error) = tool_answer(&file, &json!({"testo": "x".repeat(ENTRY_CHARS + 1)}), 6);
+        assert!(error);
+    }
+
+    fn memory_confirm(file: &Path, id: &str) {
+        let mut memory = load(file).unwrap();
+        memory.confirm(id).unwrap();
+        save(file, &memory).unwrap();
+    }
+
+    /// Before the fix the chat kept what the person said in Open WebUI's `memory` table, which the
+    /// Memoria page never showed. Each row becomes a proposal of its user's profile, once: a row the
+    /// person then deletes on the page does not come back.
+    #[test]
+    fn open_webui_memories_become_proposals_once() {
+        let file = scratch("import");
+        let dir = file.parent().unwrap().to_path_buf();
+        let row = |user: &str, id: &str, text: &str| (user.to_string(), id.to_string(), text.to_string());
+        let long = format!("{} fine", "parola ".repeat(60));
+        let rows = vec![row("user-1", "r1", "Usa Zed come editor"), row("user-1", "r2", &long), row("user-2", "r3", "Si chiama Anna"), row("user-1", "r4", "   ")];
+        assert_eq!(import_open_webui(&dir, &rows, 7), 3);
+        let mut one = load(&file).unwrap();
+        let texts: Vec<String> = one.entries.iter().map(|e| e.text.clone()).collect();
+        assert_eq!(texts.len(), 2, "{texts:?}");
+        assert_eq!(texts[0], "Usa Zed come editor");
+        assert!(chars(&texts[1]) <= ENTRY_CHARS && texts[1].ends_with('…'), "a long memory is cut, visibly: {}", texts[1]);
+        assert!(one.entries.iter().all(|e| !e.confirmed && e.source == "proposal" && e.added_at == 7));
+        let two = load(&dir.join(format!("{}.json", key("user-2")))).unwrap();
+        assert_eq!(two.entries[0].text, "Si chiama Anna");
+        // The person deletes one on the page; the next start does not bring it back.
+        let first = one.entries[0].id.clone();
+        one.remove(&first).unwrap();
+        save(&file, &one).unwrap();
+        assert_eq!(import_open_webui(&dir, &rows, 8), 0);
+        assert_eq!(load(&file).unwrap().entries.len(), 1);
+        // A full list of proposals leaves the rest for a later start.
+        let mut full = Memory::default();
+        for n in 0..MAX_PENDING {
+            full.add(&format!("proposta {n}"), "proposal", false, 1).unwrap();
+        }
+        let crowded = dir.join(format!("{}.json", key("user-3")));
+        save(&crowded, &full).unwrap();
+        let later = vec![row("user-3", "r9", "Lavora di notte")];
+        assert_eq!(import_open_webui(&dir, &later, 9), 0);
+        let first = load(&crowded).unwrap().entries[0].id.clone();
+        memory_confirm(&crowded, &first);
+        assert_eq!(import_open_webui(&dir, &later, 10), 1);
+        // A profile that cannot be read is never overwritten.
+        let broken = dir.join(format!("{}.json", key("user-4")));
+        std::fs::write(&broken, "{not json").unwrap();
+        assert_eq!(import_open_webui(&dir, &[row("user-4", "r5", "x")], 11), 0);
+        assert_eq!(std::fs::read_to_string(&broken).unwrap(), "{not json");
     }
 
     #[test]

@@ -32,6 +32,10 @@ pub const MCP_PATH: &str = "/earendel/mcp/sessions";
 /// Open WebUI's id for it: the models' tool ids read `server:mcp:earendel-sessioni`.
 pub const OPEN_WEBUI_ID: &str = "earendel-sessioni";
 pub const TOOL: &str = "cerca_sessioni";
+/// The same server's second tool: proposes an entry of the asker's Memoria (personal_memory.rs).
+/// Open WebUI's own memory tools are off (live test final26: add_memory kept «uso Zed» where the
+/// Memoria page never looks), so there is one memory, the one the person sees.
+pub const MEMORY_TOOL: &str = "ricorda";
 /// The index file's schema; another value rebuilds it from the sources.
 const SCHEMA: i64 = 1;
 /// One message or journal part is indexed up to this many characters.
@@ -56,6 +60,8 @@ pub struct Sources {
     pub webui_db: PathBuf,
     /// The Projects folder (`EARENDEL_PROJECTS_DIR`): one folder per account.
     pub projects: PathBuf,
+    /// The Memoria profiles (personal_memory::dir), written by [`MEMORY_TOOL`].
+    pub memory: PathBuf,
 }
 
 impl Sources {
@@ -70,6 +76,7 @@ impl Sources {
         Sources {
             webui_db: var("EARENDEL_OPENWEBUI_DATA").unwrap_or_else(|| support.join("open-webui")).join("webui.db"),
             projects: var("EARENDEL_PROJECTS_DIR").unwrap_or_else(|| support.join("Projects")),
+            memory: crate::personal_memory::dir(),
         }
     }
 }
@@ -822,7 +829,7 @@ pub fn open_webui_connection(port: u16, key: &str) -> Value {
         "key": key,
         "config": {"enable": true},
         "headers": {"X-Earendel-User": "{{USER_ID}}", "X-Earendel-Chat": "{{CHAT_ID}}"},
-        "info": {"id": OPEN_WEBUI_ID, "name": "Sessioni passate", "description": "Cerca nelle chat e nei lavori passati, sul Mac."},
+        "info": {"id": OPEN_WEBUI_ID, "name": "Sessioni passate", "description": "Cerca nelle chat e nei lavori passati e propone voci della Memoria, sul Mac."},
     })
 }
 
@@ -838,6 +845,16 @@ pub fn tool_schema() -> Value {
             "sessione": {"type": "string", "description": "L'id di una sessione dei risultati, per leggerla per intero."},
             "limite": {"type": "integer", "minimum": 1, "maximum": MAX_SESSIONS, "description": "Quante sessioni (3 se omesso)."}
         }},
+    })
+}
+
+pub fn memory_tool_schema() -> Value {
+    json!({
+        "name": MEMORY_TOOL,
+        "description": crate::personal_memory::TOOL_DESCRIPTION,
+        "inputSchema": {"type": "object", "properties": {
+            "testo": {"type": "string", "description": "Una frase breve, con le parole della persona (es. «Usa Zed come editor»)."}
+        }, "required": ["testo"]},
     })
 }
 
@@ -874,7 +891,16 @@ pub fn mcp(sources: &Sources, method: &str, body: &[u8], user: Option<&str>, cha
             }))
         }
         "ping" => answer(json!({})),
-        "tools/list" => answer(json!({"tools": [tool_schema()]})),
+        "tools/list" => answer(json!({"tools": [tool_schema(), memory_tool_schema()]})),
+        "tools/call" if params.get("name").and_then(Value::as_str) == Some(MEMORY_TOOL) => {
+            let Some(user) = user else { return answer(tool_text("Non so chi sta chiedendo: non ho proposto nulla.".into(), true)) };
+            let Some(path) = crate::personal_memory::path_for_key(&sources.memory, &crate::personal_memory::key(user)) else {
+                return answer(tool_text("Non ho proposto nulla.".into(), true));
+            };
+            let now = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+            let (text, error) = crate::personal_memory::tool_answer(&path, params.get("arguments").unwrap_or(&Value::Null), now);
+            answer(tool_text(text, error))
+        }
         "tools/call" => {
             if params.get("name").and_then(Value::as_str) != Some(TOOL) {
                 return answer(tool_text(format!("Strumento sconosciuto: {}", params["name"]), true));

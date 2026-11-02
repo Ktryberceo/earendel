@@ -1727,3 +1727,19 @@ router id. The slot cache keys its files by router id (`<id>-<key>.bin`), so a c
 saved from the old model would be restored into the new one. The swap (facade.rs `swap_level`)
 therefore unloads the model without saving its slots and deletes that id's slot files, and clears
 the GGUF metadata cache. Evidence: `a_level_takes_a_gguf_only_from_earendels_settings_and_only_when_it_fits`.
+
+## 2026-11-02 — "Open WebUI's memories are off" was only half true: two switches, the later one won
+
+final26: «D'ora in poi tieni a mente che come editor uso Zed» went to Open WebUI's `memory` table
+(add_memory, "Ho preso nota"); the Memoria page showed nothing, yet a new chat remembered Zed. Setup
+turned `ENABLE_MEMORIES` off through the admin API (`memories.enable` row) and then, a few steps
+later in the same run, `enable_memory()` wrote `memories.enable = true` and every user's
+`settings.memory = true` by SQL; Arc's models also had `builtinTools.memory = true`. Open WebUI 0.11.4
+gives add_memory when `memories.enable`, the model's builtin category and the user's `memory`
+feature are all on (utils/tools.py). The host's prefix parser also missed the request: the opening
+came after a lead-in ("D'ora in poi"). Fix: one memory, Earendel's. Setup now writes all three off,
+the parser skips common lead-ins, the session MCP server gives every Arc model `ricorda` (a
+proposal in the asker's Memoria), and Open WebUI's old rows become proposals once (ids kept in the
+profile, rows left in place). Lesson: when two steps set the same switch, test the end state of the
+whole run, not each step. Evidence: `the_native_chat_is_configured_in_its_sqlite_file`,
+`the_mcp_endpoint_proposes_a_memory_for_the_asker`, `open_webui_memories_become_proposals_once`.
