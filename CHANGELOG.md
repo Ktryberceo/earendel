@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### ChatGPT plan: Arc's tools behind a switch (off)
+- With `"chatgpt_tools": true` in `cloud.json`, a chat on a ChatGPT plan model sends Open WebUI's tools
+  as OpenAI's preview limits ask and Codex CLI does: one `additional_tools` item with a `functions`
+  namespace. A finished `function_call` comes back as a tool call; earlier calls and results go as
+  `function_call` / `function_call_output` items instead of text. Off by default until a live call
+  proves the format (docs/design/cloud-tools.md §6).
+
 ### Cloud models get Arc's tools in the chat
 - A cloud model's record in the chat (written after «Collega» or a key change) now carries Arc's own
   tool fields: web search on from the first message, `write_file` and the sessions search, and only

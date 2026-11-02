@@ -130,6 +130,10 @@ pub struct CloudConfig {
     pub xai: ProviderConfig,
     /// Impostazioni › Fornitori › Endpoint personalizzati (Provider::Custom): no address until given.
     pub custom: ProviderConfig,
+    /// Arc's tools with the ChatGPT plan (design docs/design/cloud-tools.md §3.2): the format comes
+    /// from OpenAI's documentation and Codex CLI's source but has not been proven by a live call, so
+    /// it is off until one has; off, plan chats send no tools, as before.
+    pub chatgpt_tools: bool,
 }
 
 impl Default for CloudConfig {
@@ -159,6 +163,7 @@ impl Default for CloudConfig {
                 ],
             },
             custom: ProviderConfig { enabled: false, base_url: String::new(), models: vec![] },
+            chatgpt_tools: false,
         }
     }
 }
@@ -234,6 +239,7 @@ impl CloudConfig {
             "openai": p(&self.openai),
             "xai": p(&self.xai),
             "custom": p(&self.custom),
+            "chatgpt_tools": self.chatgpt_tools,
         })
     }
 
@@ -244,6 +250,9 @@ impl CloudConfig {
         let mut c = self.clone();
         if let Some(e) = o.get("enabled") {
             c.enabled = e.as_bool().ok_or("enabled deve essere vero o falso")?;
+        }
+        if let Some(t) = o.get("chatgpt_tools") {
+            c.chatgpt_tools = t.as_bool().ok_or("chatgpt_tools deve essere vero o falso")?;
         }
         if let Some(b) = o.get("daily_budget_usd") {
             let n = b.as_f64().filter(|n| n.is_finite() && (0.0..=MAX_BUDGET_USD).contains(n));

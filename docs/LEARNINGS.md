@@ -2169,3 +2169,17 @@ places (setup at start, host after a change), a parity test across both writers;
 real stored record before guessing at the composer. Evidence: `a_cloud_record_has_arcs_tools_and_composer`,
 `cloud_records_after_collega_match_the_ones_written_at_start`; live check in
 docs/design/cloud-tools.md §6.
+
+## 2026-11-02 — The ChatGPT plan's tool format: settled from Codex CLI's source, not from the docs alone
+
+OpenAI's SIWC preview limits say only «Group function/custom tools in namespaces or supply them
+through `additional_tools` input items»; the tool-search guide shows each shape separately. Codex CLI
+(openai/codex `ba0dfd38`, Apache-2.0) settles how they combine on this route: for models with
+`use_responses_lite` it sends no top-level `tools`, and puts one `additional_tools` item
+(`role: developer`) first in `input`, holding a namespace `functions` with an empty description
+(`codex-rs/core/src/client.rs:1053-1068`, `tools/src/tool_spec.rs:95-140`); calls come back whole in
+`response.output_item.done` as `function_call` items with `namespace` and `call_id`. Earendel copies
+that behind `chatgpt_tools` (off). Not settled: whether the plan's models accept it today (Codex
+reads the lite flag from OpenAI's model metadata per model). Lesson: when a protocol's docs are
+terse, the vendor's own open-source client is the reference; a sparse, depth-1 clone of the
+relevant folders takes seconds. Evidence: `chatgpt_tools_behind_the_flag_go_as_a_functions_namespace_and_calls_round_trip`.

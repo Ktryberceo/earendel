@@ -1268,3 +1268,56 @@ fn open_webui_web_search_reaches_openai_and_xai_and_their_calls_come_back_and_pa
         assert_eq!((m[3]["role"].clone(), m[3]["tool_call_id"].clone()), (json!("tool"), json!("call_Search1")), "{p:?}");
     }
 }
+
+/// The ChatGPT plan with `chatgpt_tools` on (design docs/design/cloud-tools.md §3.2): Open WebUI's
+/// tools go as Codex CLI sends them on this route — one `additional_tools` item with the
+/// `functions` namespace, no top-level `tools` — the finished `function_call` comes back as an Ollama
+/// tool call with its `call_id`, and the next turn sends the call and its output as items. Off (the
+/// default), nothing about tools changes (`chatgpt_answers_through_the_public_responses_api…`).
+#[test]
+fn chatgpt_tools_behind_the_flag_go_as_a_functions_namespace_and_calls_round_trip() {
+    let (fake, log) = openai_fake();
+    *fake.responses.lock().unwrap() = Some(Reply::Sse(stream_fixture("chatgpt-search.sse")));
+    let w = chatgpt_world(&fake);
+    connect(&w, &fake);
+    let model = "cloud/chatgpt/gpt-test";
+    let sent = |n: usize| log.lock().unwrap().iter().filter(|s| s.path == "/v1/responses").nth(n).cloned().unwrap().json();
+
+    // Off: no tools, as before.
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(owui_turn(1, model, "")), &[]).0, 200);
+    let off = sent(0);
+    assert!(off.get("tools").is_none() && off["input"].as_array().unwrap().iter().all(|i| i["type"] != "additional_tools"), "{off}");
+
+    let on = json!({"chatgpt_tools": true});
+    assert_eq!(request(w.port, "POST", "/earendel/cloud/config", Some(on), &[("X-Earendel-Admin", ADMIN)]).0, 200);
+    assert_eq!(cloud_status(&w)["enabled"], true);
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(owui_turn(1, model, "")), &[]);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let frames = lines(&body);
+    let (id, _) = search_call(&frames);
+    assert_eq!(id, "call_Plan1");
+    assert_eq!(frames.last().unwrap()["done"], true);
+    let b = sent(1);
+    assert!(b.get("tools").is_none(), "no top-level tools on this route: {b}");
+    let first = &b["input"][0];
+    assert_eq!((first["type"].clone(), first["role"].clone()), (json!("additional_tools"), json!("developer")));
+    let ns = &first["tools"][0];
+    assert_eq!((ns["type"].clone(), ns["name"].clone()), (json!("namespace"), json!("functions")));
+    let names: Vec<&str> = ns["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["search_web", "fetch_url", "write_file"]);
+    assert_eq!(ns["tools"][0]["type"], "function");
+    assert_eq!(ns["tools"][0]["parameters"]["required"], json!(["query"]));
+    assert_eq!(b["input"][1], json!({"role": "user", "content": "Cerca sul web la versione più recente di SQLite e dimmi la data di rilascio."}));
+    assert_eq!((b["store"].clone(), b["stream"].clone()), (json!(false), json!(true)));
+
+    // Open WebUI ran the search: the call and its output go back as items, paired by call_id.
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(owui_turn(2, model, &id)), &[]).0, 200);
+    let input = sent(2)["input"].as_array().unwrap().clone();
+    let call = input.iter().find(|i| i["type"] == "function_call").unwrap();
+    assert_eq!(call, &json!({"type": "function_call", "name": "search_web", "namespace": "functions",
+                             "arguments": "{\"query\":\"SQLite latest release\"}", "call_id": "call_Plan1"}));
+    let output = input.iter().find(|i| i["type"] == "function_call_output").unwrap();
+    assert_eq!(output["call_id"], "call_Plan1");
+    assert!(output["output"].as_str().unwrap().contains("sqlite.org"));
+    assert!(input.iter().all(|i| !i["content"].as_str().unwrap_or("").contains("[strumento")), "not as text any more");
+}
