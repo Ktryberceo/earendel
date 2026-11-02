@@ -903,3 +903,200 @@ fn diff_cards_stay_bounded_and_fenced() {
     assert!(block.ends_with("*Altri 10 file in Rivedi o annulla.*"), "{}", &block[block.len() - 60..]);
     assert!(block.len() <= live::CARDS_CHARS + 2000);
 }
+
+// ---------------------------------------------------------------------------------------------
+// A follow-up that stays ordinary chat (live final27d, 2026-11-02)
+
+/// The loop as `dispatch` reaches it for one message: one turn dict (`TURN`), an Open WebUI chat
+/// with a plain answer as the parent, and a record of what the runtime finished.
+struct ChatFollowupEnv {
+    turn: RefCell<Map<String, Value>>,
+    /// The turn's `diagnostics` each time the loop was asked to finish its trace.
+    finished: RefCell<Vec<Value>>,
+}
+
+/// A reference as the loop passes objects: `{"\0py": "object", "id": …}`.
+fn obj_ref(id: &str) -> Value {
+    json!({pyobj::PY: "object", "id": id})
+}
+
+impl ChatFollowupEnv {
+    fn is_turn(obj: &Value) -> bool {
+        obj == &obj_ref("turn")
+    }
+}
+
+impl Env for ChatFollowupEnv {
+    fn call(&self, _: &Value, method: Option<&str>, args: Vec<Value>, _: Map<String, Value>, _: Mode, _: Option<f64>) -> R<Value> {
+        match method {
+            Some("auth_from") => Ok(json!({"authorization": "Bearer t"})),
+            Some("messages_of") => Ok(crate::task_loop::view::messages_of(&args[0])),
+            Some("remember" | "trace_finish") if args.first().is_some_and(Self::is_turn) => {
+                self.finished.borrow_mut().push(self.turn.borrow().get("diagnostics").cloned().unwrap_or(Value::Null));
+                Ok(Value::Null)
+            }
+            Some("turn_busy") => Ok(json!(false)),
+            _ => Ok(Value::Null),
+        }
+    }
+    fn call_keep(&self, _: &Value, _: Option<&str>, _: Option<f64>) -> R<(Value, Value)> {
+        unimplemented!()
+    }
+    fn call_refs(&self, _: &Value, method: &str, args: Vec<Value>) -> R<Value> {
+        assert_eq!(method, "begin_turn");
+        let mut turn = self.turn.borrow_mut();
+        turn.insert("message_id".into(), args[0].clone());
+        turn.insert("chat_id".into(), args[1].clone());
+        turn.insert("auth".into(), json!({"authorization": "Bearer t"}));
+        turn.insert("window_id".into(), json!(WINDOW));
+        turn.insert("stopped_event".into(), obj_ref("stopped"));
+        Ok(json!([true, obj_ref("turn")]))
+    }
+    fn get(&self, obj: &Value, key: &Value, _: bool) -> R<Value> {
+        Ok(if Self::is_turn(obj) { key.as_str().and_then(|k| self.turn.borrow().get(k).cloned()).unwrap_or(Value::Null) } else { Value::Null })
+    }
+    fn item(&self, obj: &Value, key: &str, _: bool) -> R<Value> {
+        if Self::is_turn(obj) {
+            return self.turn.borrow().get(key).cloned().ok_or_else(|| RtErr::key(key));
+        }
+        Err(RtErr::key(key))
+    }
+    fn set_item(&self, obj: &Value, key: &str, value: Value) -> R<()> {
+        if Self::is_turn(obj) {
+            self.turn.borrow_mut().insert(key.into(), value);
+        }
+        Ok(())
+    }
+    fn update(&self, obj: &Value, fields: Map<String, Value>) -> R<()> {
+        if Self::is_turn(obj) {
+            self.turn.borrow_mut().extend(fields);
+        }
+        Ok(())
+    }
+    fn pop(&self, _: &Value, _: &str) -> R<Value> {
+        Ok(Value::Null)
+    }
+    fn values(&self, _: &Value) -> R<Vec<Value>> {
+        Ok(vec![])
+    }
+    fn attr(&self, _: &Value, name: &str, default: Option<Value>, _: bool) -> R<Value> {
+        Ok(match name {
+            "WINDOW_HEADER" => json!("x-earendel-window"),
+            "ACTIVE" => obj_ref("active"),
+            _ => default.unwrap_or(Value::Null),
+        })
+    }
+    fn set_attr(&self, _: &Value, _: &str, _: Value) -> R<()> {
+        Ok(())
+    }
+    fn has_attr(&self, _: &Value, _: &str) -> R<bool> {
+        Ok(false)
+    }
+    fn callable(&self, _: &Value) -> R<bool> {
+        Ok(false)
+    }
+    fn str(&self, v: &Value) -> R<String> {
+        Ok(py::str_of(v))
+    }
+    fn same(&self, a: &Value, b: &Value) -> bool {
+        a == b
+    }
+    fn global(&self, _: &str) -> Global {
+        Global { value: Value::Null, native: true }
+    }
+    fn current_task(&self) -> Value {
+        obj_ref("task")
+    }
+    fn create_task(&self, _: &Value, _: Vec<Value>, _: Map<String, Value>) -> R<Value> {
+        unimplemented!()
+    }
+    fn closure(&self, _: &str, _: Map<String, Value>, _: bool) -> R<Value> {
+        unimplemented!()
+    }
+    fn new_dict(&self) -> R<Value> {
+        unimplemented!()
+    }
+    fn on_done_finish_owned(&self, _: &Value, _: Vec<Value>) -> R<()> {
+        unimplemented!()
+    }
+    fn wait_task(&self, _: &Value, _: f64) -> R<()> {
+        unimplemented!()
+    }
+    fn sleep(&self, _: &Value) -> R<()> {
+        Ok(())
+    }
+    fn acquire(&self, _: &Value) -> R<()> {
+        Ok(())
+    }
+    fn release(&self, _: &Value) -> R<()> {
+        Ok(())
+    }
+    fn environ(&self, _: &str) -> R<Option<String>> {
+        Ok(None)
+    }
+    fn home(&self) -> R<String> {
+        Ok("/nonexistent-home".into())
+    }
+    fn routes(&self) -> R<di::Routes> {
+        Ok(di::Routes::new())
+    }
+    fn engine(&self) -> R<Value> {
+        Ok(json!("tools"))
+    }
+    fn heavy_model(&self) -> R<Value> {
+        Ok(json!("qwen3.6:35b-coding"))
+    }
+    fn heavy_inventory(&self) -> R<Value> {
+        unimplemented!()
+    }
+    fn job_class(&self, choice: &JobChoice) -> R<Value> {
+        Ok(choice.to_value())
+    }
+    fn workspace(&self, _: &str) -> R<Value> {
+        unimplemented!()
+    }
+    fn sessions_stop_project(&self, _: &str) -> R<()> {
+        unimplemented!()
+    }
+    fn sessions_migration_binding(&self, _: &Value, _: &Value) -> R<Value> {
+        unimplemented!()
+    }
+    fn sessions_project(&self, _: &Value, _: &Value) -> R<Value> {
+        unimplemented!()
+    }
+    fn rea_runner(&self) -> R<Value> {
+        unimplemented!()
+    }
+    fn rea_aggregate_mode(&self) -> R<Value> {
+        unimplemented!()
+    }
+    fn exchange(&self, _: &Value, method: &str, path: &str, _: &Value, _: Option<Vec<u8>>, _: Option<f64>, _: Option<f64>) -> R<(Value, Value)> {
+        assert_eq!((method, path), ("GET", "/api/v1/chats/c1"));
+        let saved = json!({"id": "c1", "chat": {"history": {"currentId": "a1", "messages": {
+            "u1": {"id": "u1", "parentId": null, "role": "user", "content": "Che differenza c'è tra TCP e UDP?"},
+            "a1": {"id": "a1", "parentId": "u1", "role": "assistant", "content": "TCP garantisce l'ordine, UDP no."},
+        }}}});
+        Ok((json!(200), json!(saved.to_string())))
+    }
+}
+
+const WINDOW: &str = "0123abcd-0123-4567-89ab-0123456789ab";
+
+/// Live final27d (request 62ec03fd, Claude Haiku): «Ok, …» after a plain answer opens like a
+/// project continuation, so `dispatch` claimed the turn with the request's trace, found no project
+/// on the branch and released it as ordinary chat; the release finished the trace (`terminal`
+/// `partial` at 16.9 s, before `forward` at 17.2 s) and the real end of the turn was never written.
+/// A turn given back to the chat never ends the request's trace.
+#[test]
+fn a_followup_given_back_to_the_chat_leaves_the_request_trace_open() {
+    let env = ChatFollowupEnv { turn: RefCell::new(Map::new()), finished: RefCell::new(Vec::new()) };
+    let body = json!({"id": "m1", "chat_id": "c1", "model": "cloud/anthropic/claude-haiku-5-5",
+                      "user_message": {"id": "u2", "parentId": "a1", "content": "Ok, e per lo streaming video quale conviene?"},
+                      "messages": [{"role": "user", "content": "Ok, e per lo streaming video quale conviene?"}]});
+    let headers = json!({"authorization": "Bearer t", "x-earendel-window": WINDOW});
+    let handled = Rt::new(&env).dispatch(&obj_ref("loop"), &obj_ref("writer"), &body, &headers, &obj_ref("trace")).map_err(|e| format!("{e:?}"));
+    assert_eq!(handled, Ok(false), "ordinary chat");
+    let finished = env.finished.borrow().clone();
+    assert!(!finished.is_empty(), "the claim was released through the loop");
+    assert!(finished.iter().all(Value::is_null), "the request's trace was finished by the released claim: {finished:?}");
+}

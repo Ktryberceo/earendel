@@ -388,3 +388,54 @@ fn no_bench_routing_file_case_is_moved_to_the_chat() {
     }
     assert!(files >= 17, "{files}");
 }
+
+fn cloud(text: &str) -> Value {
+    json!({"model": "cloud/anthropic/claude-haiku-5-5", "messages": [{"role": "user", "content": text}]})
+}
+
+/// Live final27d (Claude Haiku, 2026-11-02): the cloud answered in 1.0-5.5 s, but the local
+/// classifier routed each turn first in 1.1-3.5 s, once 16.8 s with the thinking confirmation. A
+/// turn the person sent to a cloud model with no sign of other work is chat at once, without the
+/// classifier; the free rules still apply. The chat's cloud choice can also come as a flag (the
+/// body may still name the local model).
+#[test]
+fn a_cloud_turn_without_signs_of_work_is_chat_without_the_classifier() {
+    for mut body in [cloud("Continua pure con la spiegazione di prima"), cloud("Ok, e per lo streaming video quale conviene?"), {
+        let mut flagged = user("Riassumimi in due righe quello che hai detto");
+        flagged[CLOUD_KEY] = json!(true);
+        flagged
+    }] {
+        let (route, asked) = routed(&mut body, false, &mut Routes::new());
+        let route = route.unwrap();
+        assert_eq!((route["route"].clone(), route["source"].clone(), asked), (json!("chat"), json!("cloud"), 0), "{body}");
+        assert!(body.get(CLOUD_KEY).is_none(), "the flag never reaches the chat");
+    }
+    // The free rules still settle a clear question first.
+    let mut clear = cloud("Che differenza c'è tra TCP e UDP?");
+    assert_eq!(routed(&mut clear, false, &mut Routes::new()).0.unwrap()["source"], json!("rule"));
+    // Project mode is the person's own choice: it is still a project.
+    let mut project = cloud("Continua pure con la spiegazione di prima");
+    let (route, asked) = routed(&mut project, true, &mut Routes::new());
+    assert_eq!((route.unwrap()["route"].clone(), asked), (json!("develop"), 1));
+}
+
+/// A cloud turn with a sign of other work (a request to build, an attachment) still asks the
+/// classifier, once and quickly: never the thinking confirmation (10-14 s on Light).
+#[test]
+fn a_cloud_turn_with_signs_of_work_asks_the_classifier_once_without_thinking() {
+    if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
+        return;
+    }
+    let develop = json!({"name": "start_project", "arguments": {"runtime": "python", "graphical": false, "desktop": false}});
+    let answer = json!({"name": "reply", "arguments": {"kind": "answer"}});
+    let run = |body: &mut Value, replies: Vec<Value>| {
+        let mut stream = Answers { replies, thinks: Vec::new() };
+        let route = route_request(body, false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
+        (route["route"].as_str().unwrap_or("").to_string(), stream.thinks)
+    };
+    let mut build = cloud("Costruiscimi un programma che rinomina le foto per data");
+    assert_eq!(run(&mut build, vec![develop.clone(), answer.clone()]), ("develop".to_string(), vec![false]));
+    let mut attached = cloud("che cosa c'è qui dentro, a grandi linee, secondo te");
+    attached["files"] = json!([{"type": "file", "id": "f1", "name": "note.pdf"}]);
+    assert_eq!(run(&mut attached, vec![answer.clone(), answer]).1, vec![false]);
+}

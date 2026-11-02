@@ -642,6 +642,39 @@ fn test_task_module_asks_the_model_only_for_authenticated_requests() {
     });
 }
 
+/// Records whether the router saw the cloud flag.
+struct CloudSeen(Arc<Mutex<Vec<bool>>>);
+
+impl RouteModel for CloudSeen {
+    fn route_request(&self, _host: &Host, body: &mut Value, _project_mode: bool, _history: Option<&Value>) -> Res<Option<Value>> {
+        lock(&self.0).push(body.get(crate::chat_agent::CLOUD_KEY) == Some(&json!(true)));
+        Ok(None)
+    }
+}
+
+/// Live final27d: a turn sent to Claude Haiku waited for the local classifier. The router learns that
+/// the turn goes to a cloud model; a client's own flag is dropped, and the flag never leaves the host.
+#[test]
+fn the_router_learns_that_a_turn_goes_to_a_cloud_model() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let dir = scratch("cloud-route");
+    let mut services = quiet_services();
+    services.route_model = Box::new(CloudSeen(seen.clone()));
+    let (host, _calls) = host_with(&dir, services, Box::new(|_| ok(404, b"{}")));
+    run(&host, async {
+        for (model, flag, expected) in [("cloud/anthropic/claude-haiku-5-5", false, true), ("qwen3.5:9b", false, false), ("qwen3.5:9b", true, false)] {
+            let mut body = json!({"user_message": "Continua pure", "model": model});
+            if flag {
+                body[crate::chat_agent::CLOUD_KEY] = json!(true);
+            }
+            let raw = super::view::dumps(&body);
+            let sent: Value = serde_json::from_slice(&route_entry(&host, &raw, &headers(&[("authorization", "Bearer t")]), None).await.unwrap()).unwrap();
+            assert_eq!(lock(&seen).pop(), Some(expected), "{model} {flag}");
+            assert!(sent.get(crate::chat_agent::CLOUD_KEY).is_none(), "the flag stays in the host");
+        }
+    });
+}
+
 /// The composer's Ragionamento level (loader.js, X-Earendel-Thinking) reaches the chat filter in the
 /// body (context_budget.cap_chat_thinking turns it into the engine's budget); a client's own copy in
 /// the body never does, and a value that is not a plain word is dropped.

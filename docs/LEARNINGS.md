@@ -1948,3 +1948,26 @@ look like a code pattern. Rule: digits and `_` are not letters; a class whose on
 ASCII splits words the ASCII way whatever digits it adds. Exempt only a whole-string check
 (`fullmatch`, a class right after `^`). `\w` with `re.ASCII` and `in string.ascii_letters` are the
 same split. Evidence: `digits_or_the_underscore_do_not_make_a_class_read_accents`.
+
+## 2026-11-02 — A cloud chat waited for the local classifier, and a released claim ended its trace
+
+Live final27d, five turns with Claude Haiku 5.5 (`events.jsonl` 1793632130-280, `cloud-egress.jsonl`):
+the cloud answered in 1.0-5.5 s, but every turn was first routed by Light (`route` by `model`:
+3.5, 1.1, 1.5, 1.3 and 16.8 s). The cloud choice is applied after routing (`cloud_choice` in
+`complete_traced`), so the router never knew. The 16.8 s turn: its quick answer was not «chat», so
+`quick_choice_stands` asked again with thinking. The same turn wrote `terminal partial` at 16.9 s,
+before `forward`: «Ok, …» after a plain answer matches `project_continuation`, the developer runtime
+claimed the turn with the request's trace, found no project and released it as ordinary chat, and
+the release (`finish_lifecycle` → `trace_finish`) ended the trace with no outcome; the turn's real
+end (24.8 s) was then never written. Fix: the task loop flags a cloud turn (`CLOUD_KEY`, from the
+model name or the chat's saved choice); with no sign of other work (`shows_other_work`, the rule
+route's own checks) it is chat without the classifier, otherwise one quick call, never thinking.
+A claim given back to the chat drops the trace before its release. Also seen, not changed: each
+cloud call sent ≈8,000 input tokens (20 KB) for a short question, ≈300 more per turn of history.
+The cloud records in Open WebUI have no `builtinTools` and Open WebUI 0.11 turns every category on
+when it is missing (`utils/tools.py`, `is_builtin_tool_enabled` default True): knowledge, chats,
+tasks, ask_user and others beside Arc's own web, files and time. The split per tool was not
+measured. Evidence: `a_cloud_turn_without_signs_of_work_is_chat_without_the_classifier`,
+`a_cloud_turn_with_signs_of_work_asks_the_classifier_once_without_thinking`,
+`the_router_learns_that_a_turn_goes_to_a_cloud_model`,
+`a_followup_given_back_to_the_chat_leaves_the_request_trace_open`; still to verify live.
