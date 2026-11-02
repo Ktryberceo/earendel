@@ -297,6 +297,8 @@ enum AppearanceCheck {
         defer { try? FileManager.default.removeItem(at: temp) }
         let defaults = UserDefaults(suiteName: "earendel-appearance-page-\(UUID().uuidString)")!
         let settings = SettingsWindowController(prefs: AvatarPrefs(defaults: defaults, folder: temp), defaults: defaults)
+        settings.anchorFrame = { nil }
+        settings.screenFrame = { nil }
         var applied: [(AppearanceSettings, Bool)] = []
         settings.applyAppearance = { applied.append(($0, $1)) }
         settings.show(.appearance)

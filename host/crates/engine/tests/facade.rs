@@ -1184,6 +1184,7 @@ fn the_engine_describes_this_mac_for_the_models_page() {
     assert_eq!(roles, ["light", "medium", "heavy"]);
     assert_eq!(v["roles"][0]["gb"], json!(11.09));
     assert!(v["loaded"].is_array() && v["used_gb"].as_f64().is_some(), "{v}");
+    assert_eq!(v["runtime"], json!(format!("llama.cpp {}", earendel_engine::LLAMA_CPP_RELEASE)), "the bundled engine's version, for «Motore locale»");
 }
 
 /// final25, 59:25: Open WebUI's dozens of embedding requests at once were refused by the CPU server,
@@ -1357,6 +1358,88 @@ fn a_level_takes_a_gguf_only_from_earendels_settings_and_only_when_it_fits() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(presets.lock().unwrap().last(), Some(&None), "applied when the job ends: Arc's own model");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A tiny llama GGUF (4096 tokens of context, a small attention), enough for «Usa per».
+fn tiny_gguf(path: &std::path::Path) {
+    let mut b = b"GGUF".to_vec();
+    b.extend(3u32.to_le_bytes());
+    b.extend(0u64.to_le_bytes());
+    let meta: [(&str, Option<&str>, u32); 5] = [("general.architecture", Some("llama"), 0), ("llama.context_length", None, 4096), ("llama.block_count", None, 4),
+                                                ("llama.attention.head_count_kv", None, 2), ("llama.attention.key_length", None, 64)];
+    b.extend((meta.len() as u64).to_le_bytes());
+    for (k, s, n) in meta {
+        b.extend((k.len() as u64).to_le_bytes());
+        b.extend(k.as_bytes());
+        match s {
+            Some(s) => { b.extend(8u32.to_le_bytes()); b.extend((s.len() as u64).to_le_bytes()); b.extend(s.as_bytes()); }
+            None => { b.extend(4u32.to_le_bytes()); b.extend(n.to_le_bytes()); }
+        }
+    }
+    b.extend(vec![0u8; 2048]);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, b).unwrap();
+}
+
+/// «Rimuovi» (Fornitori › Arc): a downloaded model is deleted with its SHA-256 and its folder; one in
+/// use sends its level back to Arc's own model first, at once when free and after the job otherwise;
+/// a file Earendel did not download (added from the Mac, Arc's own blobs) is never deleted.
+#[test]
+fn a_downloaded_model_is_removed_and_a_level_using_it_goes_back_first() {
+    let dir = std::env::temp_dir().join(format!("remove-model-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let settings = dir.join("model-engine.json");
+    let own: Arc<Mutex<std::path::PathBuf>> = Arc::new(Mutex::new(Default::default()));
+    let (s2, d2, o2) = (settings.clone(), dir.clone(), own.clone());
+    let w = world_with(vec![], move |cfg| {
+        *o2.lock().unwrap() = cfg.store.own.clone();
+        cfg.settings_file = Some(s2.clone());
+        cfg.memory_bytes = Some(64 << 30);
+        cfg.cloud = Some(Arc::new(earendel_engine::cloud::Cloud::new(&d2, Box::new(earendel_engine::cloud::keys::MemoryKeys::default()), "admin-0123456789abcdef".into())));
+    });
+    let admin = [("X-Earendel-Admin", "admin-0123456789abcdef")];
+    let models = own.lock().unwrap().clone();
+    let folder = models.join("offers").join("org--Some-GGUF");
+    let (a, b) = (folder.join("a-Q4_K_M.gguf"), folder.join("b-Q4_K_M.gguf"));
+    for f in [&a, &b] {
+        tiny_gguf(f);
+        std::fs::write(f.with_extension("gguf.sha256"), "0".repeat(64)).unwrap();
+    }
+    std::fs::write(folder.join("mmproj-x.gguf"), b"p").unwrap();
+    let remove = |gguf: &std::path::Path| {
+        let (status, reply) = request_with(w.port, "POST", "/earendel/models/remove", Some(json!({"gguf": gguf})), &admin);
+        (status, serde_json::from_slice::<Value>(&reply).unwrap_or(Value::Null))
+    };
+    assert_eq!(request_with(w.port, "POST", "/earendel/models/remove", Some(json!({"gguf": a})), &[]).0, 403, "admin only");
+    // Not in use: gone with its SHA-256; the projector stays for the model left beside it.
+    let (status, v) = remove(&a);
+    assert_eq!(status, 200, "{v}");
+    assert!(v["removed"] == json!(true) && v["freed_bytes"].as_u64().unwrap() > 0, "{v}");
+    assert!(!a.exists() && !a.with_extension("gguf.sha256").exists() && folder.join("mmproj-x.gguf").exists() && b.exists());
+    // In use by Heavy while a job runs: Heavy goes back after the job, then the file goes.
+    assert_eq!(request_with(w.port, "POST", "/earendel/models/use", Some(json!({"role": "heavy", "gguf": b})), &admin).0, 200);
+    request(w.port, "POST", "/earendel/job/open", None);
+    let (status, v) = remove(&b);
+    assert!(status == 200 && v["waiting"] == json!(true) && v["role"] == json!("heavy"), "{v}");
+    assert!(b.exists(), "kept while the job runs");
+    let saved: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    assert!(saved["roles"].get("heavy").is_none(), "the choice is gone at once: {saved}");
+    request(w.port, "POST", "/earendel/job/close", None);
+    let t = std::time::Instant::now();
+    while folder.exists() && t.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!folder.exists(), "the last model gone: the projector and the folder too");
+    let machine: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/machine", None).1).unwrap();
+    assert!(machine["roles"][2]["file"].is_null() && machine["disk_free_gb"].as_f64().is_some(), "Heavy is Arc's own again; the disk's free space: {machine}");
+    // Not Earendel's: refused, the file stays.
+    let mine = dir.join("Desktop").join("mine.gguf");
+    tiny_gguf(&mine);
+    let (status, v) = remove(&mine);
+    assert!(status == 400 && v["error"].as_str().unwrap_or("").contains("solo i modelli che ha scaricato"), "{v}");
+    assert!(mine.exists(), "a file added from the Mac is never deleted");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

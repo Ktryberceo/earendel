@@ -11,7 +11,8 @@ import Cocoa
 enum SettingsStyle {
     static let sidebarWidth: CGFloat = 232
     static let pageInset: CGFloat = 32
-    static let contentWidth: CGFloat = 640
+    /// The page's column at most: centred in the window, as wide as reading stays easy.
+    static let contentWidth: CGFloat = 860
     static let groupSpacing: CGFloat = 24
     static let rowMinHeight: CGFloat = 44
     static let rowInset = NSEdgeInsets(top: 10, left: 16, bottom: 10, right: 16)
@@ -22,8 +23,10 @@ enum SettingsStyle {
     static let shortFieldWidth: CGFloat = 72
     /// Every row's control sits in this column at the right; the words wrap before it.
     static let controlColumn: CGFloat = 240
-    /// Impostazioni's fixed content size.
-    static let windowSize = NSSize(width: 920, height: 640)
+    /// Impostazioni's smallest content size; the window takes the main window's size less
+    /// `windowMargin` on each side (SettingsWindowController.size), never less than this.
+    static let windowSize = NSSize(width: 1100, height: 760)
+    static let windowMargin: CGFloat = 50
 
     static let pageTitle = NSFont.systemFont(ofSize: 22, weight: .semibold)
     static let pageSummary = NSFont.systemFont(ofSize: 13)
@@ -427,6 +430,8 @@ final class SettingsPills: NSSegmentedControl {
 /// A pill button: normal (quiet fill, text colour), primary (the accent's fill), danger (red text).
 final class SettingsButton: NSButton {
     var role: SettingsButtonRole = .normal { didSet { needsDisplay = true } }
+    /// A symbol before the title (↓ for a download); alone when the title is empty (the close ✕).
+    var symbol: String? { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -448,10 +453,28 @@ final class SettingsButton: NSButton {
 
     override var intrinsicContentSize: NSSize {
         let width = (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium)]).width
-        return NSSize(width: ceil(width) + 28, height: SettingsControlPalette.height)
+        if symbol != nil, title.isEmpty { return NSSize(width: SettingsControlPalette.height, height: SettingsControlPalette.height) }
+        return NSSize(width: ceil(width) + 28 + (symbol == nil ? 0 : symbolWidth + 6), height: SettingsControlPalette.height)
+    }
+
+    /// The symbol's own width at the button's size (a wide one, such as folder.badge.plus, needs more).
+    private var symbolWidth: CGFloat {
+        symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 12, weight: .medium))?.size.width }.map(ceil) ?? 0
     }
 
     override var title: String { didSet { invalidateIntrinsicContentSize(); needsDisplay = true } }
+
+    private func drawSymbol(_ name: String, color: NSColor, at origin: NSPoint) -> CGFloat {
+        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 12, weight: .medium)) else { return 0 }
+        let tinted = NSImage(size: image.size, flipped: false) { rect in
+            image.draw(in: rect)
+            color.set()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
+        tinted.draw(in: NSRect(x: origin.x, y: origin.y - image.size.height / 2, width: image.size.width, height: image.size.height))
+        return image.size.width
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         let shape = bounds.insetBy(dx: 1, dy: 1)
@@ -478,7 +501,16 @@ final class SettingsButton: NSButton {
             : role == .danger ? SettingsPalette.danger : role == .link ? SettingsPalette.accent : SettingsPalette.text
         let text = NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .medium), .foregroundColor: color])
         let size = text.size()
-        text.draw(at: NSPoint(x: shape.midX - size.width / 2, y: shape.midY - size.height / 2))
+        if let symbol, title.isEmpty {
+            let width = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 12, weight: .medium))?.size.width ?? 0
+            _ = drawSymbol(symbol, color: color, at: NSPoint(x: shape.midX - width / 2, y: shape.midY))
+        } else if let symbol {
+            let start = shape.midX - (size.width + symbolWidth + 6) / 2
+            _ = drawSymbol(symbol, color: color, at: NSPoint(x: start, y: shape.midY))
+            text.draw(at: NSPoint(x: start + symbolWidth + 6, y: shape.midY - size.height / 2))
+        } else {
+            text.draw(at: NSPoint(x: shape.midX - size.width / 2, y: shape.midY - size.height / 2))
+        }
         NSGraphicsContext.restoreGraphicsState()
         SettingsControlPalette.focus(self, NSBezierPath(roundedRect: shape.insetBy(dx: -1, dy: -1), xRadius: shape.height / 2 + 1, yRadius: shape.height / 2 + 1))
     }

@@ -35,6 +35,8 @@ pub const DOWNLOAD: &str = "/earendel/models/download";
 pub const DOWNLOAD_CANCEL: &str = "/earendel/models/download/cancel";
 /// «Aggiungi file modello»: a GGUF on this Mac read and measured for each level (admin).
 pub const INSPECT: &str = "/earendel/models/inspect";
+/// «Rimuovi» on a downloaded model (the engine refuses any file it did not download).
+pub const REMOVE: &str = "/earendel/models/remove";
 pub const CHAT: &str = "/earendel/cloud/chat";
 pub const CHATGPT_CONNECT: &str = "/earendel/cloud/chatgpt/connect";
 pub const CHATGPT_DISCONNECT: &str = "/earendel/cloud/chatgpt/disconnect";
@@ -46,7 +48,7 @@ pub const ADMIN_FILE: &str = "engine-admin-key";
 const MAX_CHOICES: usize = 2000;
 
 pub fn is_route(route: &str) -> bool {
-    route == ROUTE || route == CONFIG || route == KEY || route == CHAT || route == CONNECT || route == USE_FOR || route == DOWNLOAD || route == DOWNLOAD_CANCEL || route == INSPECT || route == CHATGPT_CONNECT || route == CHATGPT_DISCONNECT
+    route == ROUTE || route == CONFIG || route == KEY || route == CHAT || route == CONNECT || route == USE_FOR || route == DOWNLOAD || route == DOWNLOAD_CANCEL || route == INSPECT || route == REMOVE || route == CHATGPT_CONNECT || route == CHATGPT_DISCONNECT
 }
 
 /// Earendel's support folder (`EARENDEL_SUPPORT_DIR`, as the engine reads it).
@@ -217,6 +219,13 @@ pub fn answer(account: &str, method: &str, route: &str, body: &[u8]) -> (i64, Va
     answer_in(&support_dir(), engine_port(), account, method, route, body)
 }
 
+/// Whether a request changes the engine for everyone on this Mac (keys, providers, the levels'
+/// models, downloads, removals): only an Open WebUI admin may send it. A chat's own choice
+/// (`POST /earendel/cloud/chat`) and the reads stay open to any signed-in person.
+pub fn admin_only(method: &str, route: &str) -> bool {
+    method == "POST" && route != CHAT && is_route(route)
+}
+
 /// [`answer`] with the support folder and engine port given (tests pass scratch ones).
 pub fn answer_in(dir: &Path, port: Option<u16>, account: &str, method: &str, route: &str, body: &[u8]) -> (i64, Value) {
     if !account_ok(account) {
@@ -255,7 +264,7 @@ pub fn answer_in(dir: &Path, port: Option<u16>, account: &str, method: &str, rou
                 Err(e) => (500, json!({"reason": "not_saved", "detail": e.to_string()})),
             }
         }
-        ("GET", ROUTE) | ("POST", CONFIG) | ("POST", KEY) | ("POST", CONNECT) | ("POST", USE_FOR) | ("POST", DOWNLOAD) | ("POST", DOWNLOAD_CANCEL) | ("POST", INSPECT) | ("POST", CHATGPT_CONNECT) | ("POST", CHATGPT_DISCONNECT) => {
+        ("GET", ROUTE) | ("POST", CONFIG) | ("POST", KEY) | ("POST", CONNECT) | ("POST", USE_FOR) | ("POST", DOWNLOAD) | ("POST", DOWNLOAD_CANCEL) | ("POST", INSPECT) | ("POST", REMOVE) | ("POST", CHATGPT_CONNECT) | ("POST", CHATGPT_DISCONNECT) => {
             let Some(port) = port else { return (404, json!({"reason": "engine_unavailable"})) };
             let admin = if method == "POST" {
                 match admin_token(dir) {
@@ -335,6 +344,17 @@ pub fn selector_updates(status: &Value, existing: &Value) -> Vec<(&'static str, 
 #[cfg(test)]
 mod selector_tests {
     use super::*;
+
+    /// Changes to the engine for everyone (keys, models, downloads, removals) are an admin's; a
+    /// chat's own choice and the reads are any signed-in person's.
+    #[test]
+    fn only_an_admin_changes_the_engine() {
+        for route in [CONFIG, KEY, CONNECT, USE_FOR, DOWNLOAD, DOWNLOAD_CANCEL, INSPECT, REMOVE, CHATGPT_CONNECT, CHATGPT_DISCONNECT] {
+            assert!(admin_only("POST", route), "{route}");
+        }
+        assert!(!admin_only("POST", CHAT) && !admin_only("GET", ROUTE) && !admin_only("GET", CHAT));
+        assert!(!admin_only("POST", "/earendel/other"), "not a gate route");
+    }
 
     #[test]
     fn after_collega_the_chosen_models_are_written_and_the_dropped_ones_turned_off() {

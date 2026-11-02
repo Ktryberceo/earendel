@@ -15,6 +15,19 @@
 - What Open WebUI had kept becomes proposals on the Memoria page once; its rows are left in place.
 
 ### Impostazioni for final26
+- The window takes the work window's size less 50 pt a side (at least 1100 × 760), with a ✕ at the
+  top right and a centred column up to 860 pt wide. Fornitori › Arc and Account follow a catalog's
+  list grammar: groups with a symbol, rows without cards, coloured badges (Ci sta sul tuo Mac,
+  Troppo grande, Contesto, Vede le immagini, Consigliato), «Motore locale» with the bundled
+  llama.cpp's version (the engine's `/earendel/machine` says it), «Questo Mac» on one line, one
+  action per model (Scarica · size, Annulla · %, Usa per… with the level to choose). Account:
+  Esegui i modelli in locale, Collegati, «Collega un altro fornitore», «Hai una chiave API?».
+  Chiavi API's key field is the app's own secure field.
+- Rimuovi on Fornitori › Arc: a trash beside every downloaded model (never on Arc's own levels).
+  It asks with the name and the GB freed. A level using the model goes back to Arc's own first, at
+  once or after the work in progress. The engine (`POST /earendel/models/remove`) deletes only what
+  it downloaded under `<models>/offers/`. A file added from the Mac only leaves the list; its file
+  stays. «Questo Mac» shows the disk's free space.
 - Fornitori, as four pages: Account (sign-in with a subscription; Anthropic and xAI only by API key),
   Chiavi API (Collega), Endpoint personalizzati (an OpenAI-compatible server, free on this Mac) and
   Arc: «Questo Mac», a catalog of equivalents verified on Hugging Face (size, SHA-256, licence) with

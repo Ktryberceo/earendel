@@ -65,6 +65,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// Fornitori › Endpoint personalizzati: the cloud page for a server of one's own.
     let customCloud: CloudSettingsView
     private let localGroupSlot = NSStackView()
+    /// Fornitori › Arc's «Motore locale»: llama.cpp inside the app, its version from the engine.
+    private let runtimeSlot = NSStackView()
     /// Fornitori › Arc's «Questo Mac» (the engine's /earendel/machine).
     private let machineSlot = NSStackView()
     private(set) var machine: MachineInfo?
@@ -158,6 +160,37 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// The pages of a paged section, one per subsection; a plain section's single page.
     private(set) var pages: [SettingsSection: [NSView]] = [:]
     private let detail = SettingsSurface(SettingsPalette.page)
+    /// ✕ at the top right, as in the main window's sheets.
+    let close = SettingsControl.button("") as! SettingsButton
+    private var contentWidth: NSLayoutConstraint?
+    private var contentHeight: NSLayoutConstraint?
+    /// The window Impostazioni sizes itself on: the work window (EarendelWindow sets it). Without
+    /// one, the screen.
+    var anchorFrame: () -> NSRect? = { nil }
+    var screenFrame: () -> NSRect? = { NSScreen.main?.visibleFrame }
+
+    /// The main window's size less `windowMargin` on each side (the screen's when it opens alone),
+    /// at least `SettingsStyle.windowSize` and never more than the screen.
+    static func size(anchor: NSRect?, screen: NSRect?) -> NSSize {
+        let margin = SettingsStyle.windowMargin * 2
+        let base = anchor?.size ?? screen?.size ?? SettingsStyle.windowSize
+        var size = NSSize(width: max(SettingsStyle.windowSize.width, base.width - margin), height: max(SettingsStyle.windowSize.height, base.height - margin))
+        if let screen {
+            size.width = min(size.width, screen.width)
+            size.height = min(size.height, screen.height)
+        }
+        return NSSize(width: floor(size.width), height: floor(size.height))
+    }
+
+    /// Gives the window `size` and keeps it there: the same size as its least and most.
+    private func fit(_ size: NSSize) {
+        guard let window else { return }
+        contentWidth?.constant = size.width
+        contentHeight?.constant = size.height
+        window.contentMinSize = size
+        window.contentMaxSize = size
+        window.setContentSize(size)
+    }
 
     init(prefs: AvatarPrefs = AvatarPrefs(), client: WorkspaceClient = WorkspaceClient(), defaults: UserDefaults = .standard) {
         self.prefs = prefs
@@ -166,21 +199,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         accounts = ProviderAccountsView(client: client)
         customCloud = CloudSettingsView(client: client, custom: true)
         arc = ArcSettingsPages(defaults: defaults)
-        let window = WindowChrome.window(NSRect(x: 0, y: 0, width: 900, height: 640),
+        let window = WindowChrome.window(NSRect(origin: .zero, size: SettingsStyle.windowSize),
                                          style: [.titled, .closable, .miniaturizable, .fullSizeContentView])
         window.title = "Impostazioni"
         window.isReleasedWhenClosed = false
         window.backgroundColor = SettingsPalette.page
-        // A fixed size, as the settings of macOS (final26 #5): one page per subsection fits it.
-        window.contentMinSize = SettingsStyle.windowSize
-        window.contentMaxSize = SettingsStyle.windowSize
-        window.setContentSize(SettingsStyle.windowSize)
+        super.init(window: window)
+        // Not resizable by hand: the size follows the main window at each opening (`fit`).
         // Required: no page can stretch or squeeze the window through its constraints.
         window.contentView.map { content in
-            NSLayoutConstraint.activate([content.widthAnchor.constraint(equalToConstant: SettingsStyle.windowSize.width),
-                                         content.heightAnchor.constraint(equalToConstant: SettingsStyle.windowSize.height)])
+            contentWidth = content.widthAnchor.constraint(equalToConstant: SettingsStyle.windowSize.width)
+            contentHeight = content.heightAnchor.constraint(equalToConstant: SettingsStyle.windowSize.height)
+            NSLayoutConstraint.activate([contentWidth!, contentHeight!])
         }
-        super.init(window: window)
+        fit(SettingsStyle.windowSize)
         window.delegate = self
         arc.window = window
         arc.onNoticesChanged = { [weak self] in self?.onWorkSettingsChanged?() }
@@ -198,8 +230,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// Opens the window on `section` (the last one shown when nil); `pane` is its subsection.
     func show(_ section: SettingsSection? = nil, pane: Int? = nil) {
         load()
+        if window?.isVisible != true {
+            let anchor = anchorFrame()
+            fit(Self.size(anchor: anchor, screen: screenFrame()))
+            if let anchor, let window {
+                window.setFrameOrigin(NSPoint(x: anchor.midX - window.frame.width / 2, y: anchor.midY - window.frame.height / 2))
+            } else if let window {
+                WindowChrome.place(window)
+            }
+        }
         select(section ?? current, pane: pane)
-        if window?.isVisible != true, let window { WindowChrome.place(window) }
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         // The first key press searches (final26 #38).
@@ -293,6 +333,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         edge.translatesAutoresizingMaskIntoConstraints = false
         [search, navScroll, rule, footer].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; sidebar.addSubview($0) }
         detail.addSubview(breadcrumb)
+        detail.addSubview(close)
+        // The pages' centred column (SettingsPageView), for the breadcrumb to start where they do.
+        let column = NSLayoutGuide()
+        detail.addLayoutGuide(column)
+        let columnWidth = column.widthAnchor.constraint(equalToConstant: SettingsStyle.contentWidth)
+        columnWidth.priority = .wish
+        close.symbol = "xmark"
+        close.role = .link
+        close.toolTip = "Chiudi"
+        close.setAccessibilityLabel("Chiudi le impostazioni")
+        close.target = self
+        close.action = #selector(closePressed(_:))
+        close.identifier = NSUserInterfaceItemIdentifier("settings-close")
         NSLayoutConstraint.activate([
             sidebar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             sidebar.topAnchor.constraint(equalTo: content.topAnchor),
@@ -329,7 +382,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             detail.topAnchor.constraint(equalTo: content.topAnchor),
             detail.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             breadcrumb.topAnchor.constraint(equalTo: detail.safeAreaLayoutGuide.topAnchor, constant: 14),
-            breadcrumb.leadingAnchor.constraint(equalTo: detail.leadingAnchor, constant: SettingsStyle.pageInset),
+            breadcrumb.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            column.centerXAnchor.constraint(equalTo: detail.centerXAnchor),
+            column.leadingAnchor.constraint(greaterThanOrEqualTo: detail.leadingAnchor, constant: SettingsStyle.pageInset),
+            columnWidth,
         ])
         footerStatus.isHidden = true
         breadcrumb.onPick = { [weak self] part in
@@ -358,6 +414,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         add(.memory, [embedded(memorySlot), backupPage()])
         add(.diagnostics, [diagnosticsPage()])
         add(.advanced, [advancedPage()])
+        // Above the pages, which are added after it.
+        close.removeFromSuperview()
+        detail.addSubview(close, positioned: .above, relativeTo: nil)
+        NSLayoutConstraint.activate([close.topAnchor.constraint(equalTo: detail.topAnchor, constant: 12),
+                                     close.trailingAnchor.constraint(equalTo: detail.trailingAnchor, constant: -14)])
+        accounts.onLocal = { [weak self] in self?.select(.providers, pane: 3) }
+        accounts.onAPIKeys = { [weak self] in self?.select(.providers, pane: 1) }
         connectors.view.close.isHidden = true
         connectors.view.close.keyEquivalent = ""
         memory.view.close.isHidden = true
@@ -593,26 +656,36 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         applyAppearance(value, syncReasoning)
     }
 
+    /// Fornitori › Arc, one column as in a catalog: Motore locale, Questo Mac, the three levels,
+    /// Modelli with badges and one action each, Trova altri modelli.
     private func modelsPage() -> NSView {
-        localGroupSlot.orientation = .vertical
-        localGroupSlot.alignment = .leading
-        machineSlot.orientation = .vertical
-        machineSlot.alignment = .leading
         let page = SettingsPageView(title: "Arc", summary: "I modelli che usa Arc sul Mac, senza internet, e quanto ne regge questo Mac.", groups: [])
-        page.stack.addArrangedSubview(machineSlot)
-        machineSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
-        page.stack.addArrangedSubview(localGroupSlot)
-        offersSlot.orientation = .vertical
-        offersSlot.alignment = .leading
-        offersSlot.spacing = SettingsStyle.groupSpacing
-        page.stack.addArrangedSubview(offersSlot)
-        offersSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
+        // The breadcrumb names the page; the groups start under it.
+        page.stack.arrangedSubviews.first?.isHidden = true
+        page.stack.spacing = 32
+        for slot in [runtimeSlot, machineSlot, localGroupSlot, offersSlot] {
+            slot.orientation = .vertical
+            slot.alignment = .leading
+            slot.spacing = SettingsStyle.groupSpacing
+            page.stack.addArrangedSubview(slot)
+            slot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
+        }
         modelSearch.request = { [weak self] method, path, body, done in self?.arc.request(method, path, body, done) ?? done(0, nil) }
+        modelSearch.levelUsing = { [weak self] path in self?.machine?.changed.first { $0.value == path }?.key }
+        modelSearch.onRemoved = { [weak self] in self?.refreshModels() }
         page.stack.addArrangedSubview(modelSearch.view)
         modelSearch.view.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
-        localGroupSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
+        showMachine(nil)
         showModels(localModelRows(nil))
+        showOffers([])
         return page
+    }
+
+    /// A slot's content: one group, as wide as the slot.
+    private func fill(_ slot: NSStackView, _ group: NSView) {
+        slot.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        slot.addArrangedSubview(group)
+        group.widthAnchor.constraint(equalTo: slot.widthAnchor).isActive = true
     }
 
     private func projectsPage() -> NSView {
@@ -780,75 +853,89 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         return Locale.current.language.languageCode?.identifier == "it" ? "it-IT" : "en-US"
     }
 
-    /// The three local models, each a row with its state on the right, then Heavy's download.
+    /// Arc Light, Medium and Heavy: the model each one uses now, its state on the right;
+    /// «Torna al modello di Arc» where «Usa per» gave it another file, «Scarica e configura» where
+    /// its download stopped.
     private func showModels(_ models: [LocalModelRow]) {
         localRows = models
-        localGroupSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        // Each model: what it is for, the model itself and its file; its state on the right, with
-        // «Scarica e configura» where its download stopped.
         var rowViews: [NSView] = models.map { model in
-            let state = SettingsText.label(model.status, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet)
-            state.alignment = .right
             let detail = [model.purpose, model.facts, model.path.map { ($0 as NSString).abbreviatingWithTildeInPath }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
-            var control: NSView = state
-            if model.canDownload {
+            var control: NSView
+            if machine?.changed[model.role] != nil {
+                let back = SettingsControl.button("Torna al modello di Arc", self, #selector(resetRolePressed(_:)))
+                back.identifier = NSUserInterfaceItemIdentifier(model.role)
+                control = back
+            } else if model.canDownload {
                 let button = SettingsControl.button("Scarica e configura", role: .primary, self, #selector(downloadModelPressed(_:)))
                 button.identifier = NSUserInterfaceItemIdentifier("download-" + model.role)
-                let stack = NSStackView(views: [state, button])
-                stack.orientation = .vertical
-                stack.alignment = .trailing
-                stack.spacing = 6
-                control = stack
+                control = button
+            } else {
+                let state = SettingsText.label(model.status, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet)
+                state.alignment = .right
+                control = state
             }
-            let row = SettingsRow(title: model.title, detail: detail, control: control)
+            let changed = machine?.changed[model.role].map { SettingsBadge("Cambiato: " + ($0 as NSString).lastPathComponent, tone: .accent) }
+            let row = SettingsRow(title: model.title, detail: detail, control: control, accessory: changed)
             row.identifier = NSUserInterfaceItemIdentifier("model-" + model.role)
             return row
         }
         if models.allSatisfy({ $0.status == "Stato non disponibile" }) {
             rowViews.insert(settingsState("Il motore non ha risposto: lo stato dei modelli tornerà appena è pronto.", problem: true), at: 0)
         }
-        let group = SettingsGroup("Modelli di Arc", footnote: "Arc risponde con questi modelli, senza internet. Ognuno resta sul Mac; il motore li scarica e li carica da solo.", rowViews)
+        let group = SettingsGroup("Arc Light, Medium e Heavy", footnote: "Arc risponde con questi modelli, senza internet. Ognuno resta sul Mac; il motore li scarica e li carica da solo.",
+                                  style: .list(symbol: "square.stack.3d.up", tag: nil, accessory: nil), rowViews)
         group.identifier = NSUserInterfaceItemIdentifier("localModels")
-        localGroupSlot.addArrangedSubview(group)
-        group.widthAnchor.constraint(equalTo: localGroupSlot.widthAnchor).isActive = true
+        fill(localGroupSlot, group)
     }
 
+    /// Modelli: every verified equivalent in one list, its badges under the description and one
+    /// action at the right (Scarica, Annulla while it downloads, Usa per… once verified).
     private func showOffers(_ list: [ModelOffer]) {
         offers = list
-        offersSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for (role, label) in [("light", "Arc Light"), ("medium", "Arc Medium"), ("heavy", "Arc Heavy")] {
-            var rows: [NSView] = list.filter { $0.role == role }.map { offer in
-                let verdict = SettingsText.label(offer.stateText, font: SettingsStyle.rowDetail,
-                                                 color: offer.fits == false || offer.download?.state == "failed" ? SettingsPalette.warning : SettingsPalette.quiet)
-                verdict.alignment = .right
-                // One action: Usa per … once verified, Annulla while it downloads, Scarica when it fits.
-                var action: NSButton?
-                if offer.installed && !offer.inUse {
-                    action = SettingsControl.button("Usa per \(offer.roleTitle)", role: .primary, self, #selector(useOfferPressed(_:)))
-                } else if offer.downloading {
-                    action = SettingsControl.button("Annulla", self, #selector(cancelOfferPressed(_:)))
-                } else if !offer.installed && offer.fits != false {
-                    action = SettingsControl.button("Scarica", self, #selector(downloadOfferPressed(_:)))
+        let rows: [NSView] = list.isEmpty ? [settingsState("Il catalogo arriva dal motore appena è pronto.")] : list.map { offer in
+            var control: NSView
+            var trash: SettingsButton?
+            if offer.installed {
+                trash = SettingsControl.button("", self, #selector(removeOfferPressed(_:))) as? SettingsButton
+                trash?.symbol = "trash"
+                trash?.role = .link
+                trash?.toolTip = "Rimuovi dal Mac"
+                trash?.setAccessibilityLabel("Rimuovi \(offer.name)")
+                trash?.identifier = NSUserInterfaceItemIdentifier("remove-" + offer.file)
+            }
+            if let title = offer.actionTitle {
+                let action = offer.installed ? #selector(useOfferMenu(_:)) : offer.downloading ? #selector(cancelOfferPressed(_:)) : #selector(downloadOfferPressed(_:))
+                let button = SettingsControl.button(title, role: offer.installed ? .primary : .normal, self, action) as! SettingsButton
+                button.symbol = offer.installed ? nil : offer.downloading ? "xmark" : "arrow.down.to.line"
+                button.identifier = NSUserInterfaceItemIdentifier(offer.file)
+                if !offer.installed && !offer.downloading && offer.fits == false {
+                    button.isEnabled = false
+                    button.toolTip = "Troppo grande per la memoria di questo Mac."
                 }
-                action?.identifier = NSUserInterfaceItemIdentifier(offer.file)
-                let control = NSStackView(views: [verdict] + (action.map { [$0] } ?? []))
-                control.orientation = .vertical
-                control.alignment = .trailing
-                control.spacing = 6
-                let row = SettingsRow(title: offer.name, detail: offer.detail, control: control)
-                row.identifier = NSUserInterfaceItemIdentifier("offer-" + offer.file)
-                return row
+                control = button
+            } else {
+                control = SettingsBadge("In uso", tone: .good, symbol: "checkmark")
             }
-            if list.contains(where: { $0.role == role && $0.inUse }) {
-                let back = SettingsControl.button("Torna al modello di Arc", self, #selector(resetRolePressed(_:)))
-                back.identifier = NSUserInterfaceItemIdentifier(role)
-                rows.append(SettingsRow(title: "Modello di Arc per \(label)", detail: "Il modello che Arc usa di solito per questo livello.", control: back))
+            if let trash {
+                let pair = NSStackView(views: [control, trash])
+                pair.spacing = 6
+                pair.alignment = .centerY
+                control = pair
             }
-            guard !rows.isEmpty else { continue }
-            let group = SettingsGroup("Equivalenti di \(label)", footnote: "Modelli aperti verificati su Hugging Face: file, dimensione e impronta SHA-256 fissati. «Ci sta» viene dalla memoria di questo Mac.", rows)
-            offersSlot.addArrangedSubview(group)
-            group.widthAnchor.constraint(equalTo: offersSlot.widthAnchor).isActive = true
+            let badges = SettingsBadge.row(offer.toned.map { SettingsBadge($0.0, tone: $0.1, symbol: $0.2) })
+            var detail = offer.about
+            if let d = offer.download, d.state == "failed" { detail = "Non riuscito: " + (d.error ?? "") }
+            let row = SettingsRow(title: offer.name, detail: detail, control: control, below: badges,
+                                  accessory: offer.recommended ? SettingsBadge("Consigliato", tone: .accent) : nil)
+            if offer.download?.state == "failed" { row.say(detail, problem: true) }
+            if let note = offerNotes[offer.file] { row.say(note.0, problem: note.1) }
+            row.identifier = NSUserInterfaceItemIdentifier("offer-" + offer.file)
+            return row
         }
+        let group = SettingsGroup("Modelli", footnote: "Modelli aperti verificati su Hugging Face: file, dimensione e impronta SHA-256 fissati. «Ci sta» viene dalla memoria di questo Mac.",
+                                  style: .list(symbol: "arrow.down.circle", tag: list.isEmpty ? nil : "\(list.count)", accessory: nil), rows)
+        group.identifier = NSUserInterfaceItemIdentifier("offers")
+        fill(offersSlot, group)
     }
 
     // MARK: - Catalog actions (engine: offer_downloads.rs, role_files.rs)
@@ -857,8 +944,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         offers.first { $0.file == sender.identifier?.rawValue }
     }
 
-    /// The row's message (an error in orange) after an action on an offer.
+    /// The row's message (an error in orange) after an action on an offer; it stays when the list
+    /// is read again.
+    private var offerNotes: [String: (String, Bool)] = [:]
     private func sayOffer(_ file: String, _ text: String, problem: Bool = false) {
+        offerNotes[file] = (text, problem)
         row("offer-" + file)?.say(text, problem: problem)
     }
 
@@ -876,15 +966,59 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         arc.request("POST", "/earendel/models/download/cancel", ["file": offer.file]) { [weak self] _, _ in self?.refreshModels() }
     }
 
+    /// «Rimuovi»: asks with the model's name and the GB freed; a level using it goes back to Arc's own
+    /// model first (after the work in progress, which the answer says).
+    @objc func removeOfferPressed(_ sender: NSButton) {
+        guard let file = sender.identifier?.rawValue.replacingOccurrences(of: "remove-", with: ""),
+              let offer = offers.first(where: { $0.file == file }), let path = offer.path else { return }
+        let level = machine?.changed.first { $0.value == path }.map { ["light": "Light", "medium": "Medium", "heavy": "Heavy"][$0.key] ?? $0.key }
+        let text = "Si liberano \(MachineInfo.gb(Double(offer.size) / 1e9)) sul disco. Puoi scaricarlo di nuovo quando vuoi."
+            + (level.map { " Arc \($0) lo sta usando: torna prima al modello di Arc e, se sta lavorando, la rimozione aspetta che finisca." } ?? "")
+        SettingsConfirm.ask(window, title: "Rimuovere \(offer.name)?", text: text, action: "Rimuovi") { [weak self] in
+            self?.arc.request("POST", "/earendel/models/remove", ["gguf": path]) { code, value in
+                guard let self else { return }
+                if code != 200 {
+                    self.sayOffer(file, "Non rimosso: \(value?["error"] as? String ?? "errore \(code)")", problem: true)
+                } else if value?["waiting"] as? Bool == true {
+                    self.sayOffer(file, "Si rimuove appena finisce il lavoro in corso; intanto Arc \(level ?? "") torna al modello di Arc.")
+                } else {
+                    let freed = (value?["freed_bytes"] as? NSNumber).map { MachineInfo.gb($0.doubleValue / 1e9) } ?? MachineInfo.gb(Double(offer.size) / 1e9)
+                    self.sayOffer(file, "Rimosso: liberati \(freed).")
+                }
+                self.refreshModels()
+            }
+        }
+    }
+
+    /// «Usa per…»: the three levels, the catalog's own one first and marked.
+    @objc func useOfferMenu(_ sender: NSButton) {
+        guard let offer = offer(sender) else { return }
+        let menu = NSMenu()
+        for (role, title) in [("light", "Arc Light"), ("medium", "Arc Medium"), ("heavy", "Arc Heavy")] {
+            let item = NSMenuItem(title: role == offer.role ? "\(title) (pensato per questo)" : title, action: #selector(useOfferPicked(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = [offer.file, role]
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+    }
+
+    @objc func useOfferPicked(_ sender: NSMenuItem) {
+        guard let pair = sender.representedObject as? [String], pair.count == 2 else { return }
+        useOffer(pair[0], role: pair[1])
+    }
+
     /// «Usa per»: the engine checks the file and its fit, saves it and changes the level when it is free.
-    @objc func useOfferPressed(_ sender: NSButton) {
-        guard let offer = offer(sender), let path = offer.path else { return }
-        var body: [String: Any] = ["role": offer.role, "gguf": path]
+    func useOffer(_ file: String, role: String) {
+        guard let offer = offers.first(where: { $0.file == file }), let path = offer.path else { return }
+        let level = ["light": "Light", "medium": "Medium", "heavy": "Heavy"][role] ?? role
+        var body: [String: Any] = ["role": role, "gguf": path]
         if let mmproj = offer.mmprojPath { body["mmproj"] = mmproj }
         arc.request("POST", "/earendel/models/use", body) { [weak self] code, value in
             guard let self else { return }
             if code == 200 {
-                self.sayOffer(offer.file, levelChangeText(value, level: offer.roleTitle, model: offer.name))
+                self.sayOffer(offer.file, levelChangeText(value, level: level, model: offer.name))
+                self.refreshModels()
             } else {
                 self.sayOffer(offer.file, "Non scelto: \(value?["error"] as? String ?? "errore \(code)")", problem: true)
             }
@@ -916,18 +1050,47 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         }
     }
 
+    /// «Motore locale» and «Questo Mac»: the engine inside the app with its version, and this
+    /// Mac's memory on one line.
     private func showMachine(_ info: MachineInfo?) {
         machine = info
-        machineSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let rows: [NSView] = info.map { $0.rows.map { title, text in
-            let value = SettingsText.label(text, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet, wraps: true)
-            value.alignment = .right
-            value.preferredMaxLayoutWidth = 230
-            return SettingsRow(title: title, detail: "", control: value)
-        } } ?? [settingsState("Il motore non ha detto quanta memoria ha questo Mac: riprova quando è pronto.")]
-        let group = SettingsGroup("Questo Mac", rows)
-        machineSlot.addArrangedSubview(group)
-        group.widthAnchor.constraint(equalTo: machineSlot.widthAnchor).isActive = true
+        let version = info?.runtime.map { String($0.split(separator: " ").last ?? "") }
+        let included = SettingsBadge("Incluso" + (version.map { " · " + $0 } ?? ""), tone: .good, symbol: "checkmark")
+        let engine = SettingsRow(title: "Incluso in Earendel", detail: "llama.cpp gira dentro l’app: i modelli scaricati qui funzionano solo su questo Mac, senza account e senza internet.",
+                                 control: included)
+        engine.identifier = NSUserInterfaceItemIdentifier("runtime")
+        fill(runtimeSlot, SettingsGroup("Motore locale", style: .list(symbol: "bolt", tag: info?.runtime, accessory: nil), [engine]))
+        let line: NSView
+        if let info {
+            let parts: [NSView] = info.facts.map { symbol, text in
+                let mark = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
+                mark.symbolConfiguration = .init(pointSize: 12, weight: .regular)
+                mark.contentTintColor = SettingsPalette.quiet
+                let pair = NSStackView(views: [mark, SettingsText.label(text, font: .systemFont(ofSize: 13), color: SettingsPalette.text)])
+                pair.spacing = 6
+                return pair
+            } + [SettingsBadge("Memoria unificata")]
+            let facts = NSStackView(views: parts)
+            facts.spacing = 22
+            facts.alignment = .centerY
+            facts.translatesAutoresizingMaskIntoConstraints = false
+            let holder = NSView()
+            holder.translatesAutoresizingMaskIntoConstraints = false
+            holder.identifier = NSUserInterfaceItemIdentifier("machine-facts")
+            holder.addSubview(facts)
+            NSLayoutConstraint.activate([
+                facts.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: SettingsStyle.rowInset.left),
+                facts.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -SettingsStyle.rowInset.right),
+                facts.topAnchor.constraint(equalTo: holder.topAnchor, constant: 4),
+                facts.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -4),
+            ])
+            line = holder
+        } else {
+            line = settingsState("Il motore non ha detto quanta memoria ha questo Mac: riprova quando è pronto.")
+        }
+        let budget = info?.budgetGB.map { "Fino a \(MachineInfo.gb($0)) per i modelli di Arc insieme: il resto resta a macOS e alle tue app." }
+        fill(machineSlot, SettingsGroup("Questo Mac", footnote: budget, style: .list(symbol: "desktopcomputer", tag: nil, accessory: nil), [line]))
+        showModels(localRows)
     }
 
     /// The local models' state: the engine's models and downloads (`/earendel/status`).
@@ -952,6 +1115,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         guard let id = sender.identifier?.rawValue, let item = settingsIndex.first(where: { $0.id == id }) else { return }
         go(item)
     }
+
+    @objc func closePressed(_ sender: Any?) { window?.performClose(sender) }
 
     @objc func redoOnboardingPressed(_ sender: Any?) {
         onRedoOnboarding?()
