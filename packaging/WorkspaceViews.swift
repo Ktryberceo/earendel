@@ -955,6 +955,13 @@ final class SessionsSidebarView: NSView {
         onConnectors?()
     }
 
+    /// A section's title for VoiceOver: a project's readable name as it is, the others in sentence
+    /// case («Ultimi 7 giorni»). `capitalized` turned «main.py e altri 4» into «Main.Py E Altri 4».
+    private func spokenSection(_ title: String) -> String {
+        if let name = projectNames.values.first(where: { $0.uppercased() == title }) { return name }
+        return title.prefix(1) + title.dropFirst().lowercased()
+    }
+
     private func rebuild() {
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }
         guard available else {
@@ -996,7 +1003,7 @@ final class SessionsSidebarView: NSView {
             header.onToggle = { [weak self] in self?.toggleSection(section.title) }
             header.setAccessibilityElement(true)
             header.setAccessibilityRole(.button)
-            header.setAccessibilityLabel(section.title.capitalized + (folded ? ", compressa" : ", espansa"))
+            header.setAccessibilityLabel(spokenSection(section.title) + (folded ? ", compressa" : ", espansa"))
             add(header)
             if folded { continue }
             let isArchive = section.title == "ARCHIVIATE" && index == sections.count - 1 && filter.showArchived
