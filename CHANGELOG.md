@@ -30,6 +30,10 @@
 - A chat for Arc Medium or Immagini that does not fit beside them is answered by Arc Heavy (or Arc
   Light) with a note in Italian saying why; the documents model waits with the reason. Choosing a
   model with a preload is explicit: it may unload Heavy, logged, never Light.
+- Heavy loads only when it fits beside Light in the memory macOS has free at that moment (final27f:
+  Heavy loaded with 25.9 GB available, Light then with 7.6, swap +6 GB at start). Until then Light
+  answers for it with a note («Arc Heavy aspetta che il Mac liberi memoria…»), and Heavy loads by
+  itself once there is room.
 - The router no longer evicts by count (`--models-max 0`). Light's weights are locked in memory
   (`load-mode = mmap+mlock`, `mlock_light: false` turns it off); a load that fails with the lock is
   tried once more without it.

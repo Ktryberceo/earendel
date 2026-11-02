@@ -119,3 +119,13 @@ fn a_model_marked_for_mlock_keeps_its_weights_in_memory_and_only_that_one() {
     assert!(light.contains("[qwen3.5-9b]") && light.contains("load-mode = mmap+mlock"), "{ini}");
     assert_eq!(ini.matches("load-mode").count(), 1, "{ini}");
 }
+
+#[test]
+fn a_resident_that_waits_for_memory_says_what_it_waits_for() {
+    let plan = Plan::new(budget_gb(gib(64), None), &pinned(3).entries);
+    assert_eq!(
+        plan.wait_note(Role::Heavy, 41.44, 25.9, Role::Light),
+        "_Arc Heavy aspetta che il Mac liberi memoria (servono 41,4 GB insieme ad Arc Light, macOS ne ha liberi 25,9): rispondo con Arc Light._\n\n"
+    );
+    assert!(plan.wait_reason(Role::Heavy, 41.44, 25.9).ends_with("Non lo carico per non mandare il Mac in swap: si carica da solo appena c'è spazio."));
+}

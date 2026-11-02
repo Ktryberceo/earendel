@@ -645,8 +645,50 @@ fn does_not_fit(inner: &Inner, e: &Entry) -> Option<(f64, f64)> {
     }
 }
 
+/// A resident other than Light, not loaded, that does not fit in the memory macOS has available now
+/// beside Light (loaded, or still to load unless a job holds it out) with
+/// [`crate::catalog::AVAILABLE_MARGIN_GB`], once idle non-residents left: GB it needs with Light and
+/// the margin, and GB available. The fixed budget planned its room; the Mac may hold less (final27f:
+/// Heavy loaded with 25.9 GB available, Light then with 7.6, swap 12.4 -> 18.4 GB at start). Light is
+/// the plan's floor and never waits. `None` when it may load.
+fn waits_for_memory(inner: &Inner, e: &Entry) -> Option<(f64, f64)> {
+    let plan = plan(inner)?;
+    let id = e.router_id();
+    if !plan.is_resident(&id) || e.role == Role::Light {
+        return None;
+    }
+    let available = available_now(inner)?;
+    let models = router_models(inner).ok()?;
+    let loaded = |m: &str| models.iter().any(|(l, s)| l == m && in_memory(s));
+    if loaded(&id) {
+        return None;
+    }
+    let own = if e.role == Role::Heavy {
+        let slots = planned_slots(inner, e, &models).map_or(slots_of(inner, e), |(n, ..)| n);
+        crate::catalog::entry_memory_gb(e, slots)
+    } else {
+        memory_of(inner, &id)?
+    };
+    let held = inner.light_held.load(Ordering::SeqCst);
+    let light: f64 = catalog_now(inner).entries.iter().filter(|l| l.role == Role::Light && !held && !loaded(&l.router_id())).map(|l| crate::catalog::entry_memory_gb(l, 1)).sum();
+    let freed: f64 = {
+        let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+        models.iter().filter(|(m, s)| in_memory(s) && !plan.is_resident(m) && keep.get(m).is_none_or(|k| k.inflight == 0)).filter_map(|(m, _)| memory_of(inner, m)).sum()
+    };
+    let need = own + light + crate::catalog::AVAILABLE_MARGIN_GB;
+    (need > available + freed).then_some((need, available + freed))
+}
+
+/// `id` stays kept forever, so [`rewarm`] loads it once it fits.
+fn keep_forever(inner: &Inner, id: &str) {
+    let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+    let k = keep.entry(id.to_string()).or_default();
+    k.forever = true;
+    k.deadline = None;
+}
+
 /// The resident chat model that answers for `asked` when it does not fit: a loaded one first, Heavy
-/// before Light; for images only one with a projector. `None` for documents.
+/// before Light, never `asked` itself; for images only one with a projector. `None` for documents.
 fn resident_stand_in(inner: &Inner, asked: &Entry) -> Option<Resolved> {
     if !asked.role.chat() && asked.role != Role::Vision {
         return None;
@@ -654,7 +696,7 @@ fn resident_stand_in(inner: &Inner, asked: &Entry) -> Option<Resolved> {
     let plan = plan(inner)?;
     let models = router_models(inner).unwrap_or_default();
     let cat = catalog_now(inner);
-    let mut options: Vec<&Entry> = [Role::Heavy, Role::Light].iter().filter_map(|r| cat.entries.iter().find(|e| e.role == *r && plan.is_resident(&e.router_id()))).collect();
+    let mut options: Vec<&Entry> = [Role::Heavy, Role::Light].iter().filter_map(|r| cat.entries.iter().find(|e| e.role == *r && plan.is_resident(&e.router_id()) && e.router_id() != asked.router_id())).collect();
     options.sort_by_key(|e| !models.iter().any(|(m, s)| *m == e.router_id() && in_memory(s)));
     options.into_iter().filter_map(|e| inner.cfg.store.resolve(e).ok()).find(|r| asked.role != Role::Vision || r.projector.is_some())
 }
@@ -948,7 +990,7 @@ fn rewarm(inner: &Inner) {
         // A resident comes back by the plan's budget, whatever macOS reads now (final27d: the reading
         // said 8.4 GB with other apps in swap, and Light stayed out until the next chat).
         let fit = match plan(inner) {
-            Some(p) if p.is_resident(&id) => p.fits(need, used, 0.0),
+            Some(p) if p.is_resident(&id) => p.fits(need, used, 0.0) && waits_for_memory(inner, e).is_none(),
             _ => fits(inner, available_now(inner), need, used, 0.0) == Some(true),
         };
         if models.iter().any(|(m, s)| *m == id && in_memory(s)) || !fit {
@@ -1522,6 +1564,19 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             }
             id = s.entry.router_id();
             r = s;
+        } else if let (Some(p), Some((need, available))) = (plan(inner), waits_for_memory(inner, &r.entry)) {
+            let asked = r.entry.role;
+            keep_forever(inner, &id);
+            let Some(s) = resident_stand_in(inner, &r.entry) else {
+                eprintln!("[earendel-engine] {id} waits for memory: {need:.1} GB with Light and the margin, {available:.1} GB available");
+                return Response::error(503, &p.wait_reason(asked, need, available));
+            };
+            eprintln!("[earendel-engine] {id} waits for memory ({need:.1} GB with Light and the margin, {available:.1} GB available): {} answers", s.entry.router_id());
+            if body["format"].is_null() {
+                note = Some(format!("{}{}", note.unwrap_or_default(), p.wait_note(asked, need, available, s.entry.role)));
+            }
+            id = s.entry.router_id();
+            r = s;
         }
     }
     if empty {
@@ -1534,6 +1589,11 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                 unload(inner, &id);
             }
             "unload"
+        } else if let Some((need, available)) = waits_for_memory(inner, &r.entry) {
+            // A resident that does not fit now is loaded by [`rewarm`] once it does.
+            keep_forever(inner, &id);
+            eprintln!("[earendel-engine] {id} preload deferred: {need:.1} GB with Light and the margin, {available:.1} GB available; it loads once they fit");
+            "deferred"
         } else {
             let guard = InFlight::preload(inner, &id, &body["keep_alive"]);
             if let Err(e) = load(inner, &id) {
@@ -1937,7 +1997,10 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
             }
             match pull_tracked(inner, e, &mut |_| {}, &inner.cfg.downloads.pause) {
                 Ok(()) => {
-                    if inner.cfg.warm_after_download.contains(&e.name) {
+                    if inner.cfg.warm_after_download.contains(&e.name) && waits_for_memory(inner, e).is_some() {
+                        keep_forever(inner, &e.router_id());
+                        eprintln!("[earendel-engine] {} downloaded; it loads once it fits beside Light in the memory available", e.name);
+                    } else if inner.cfg.warm_after_download.contains(&e.name) {
                         let id = e.router_id();
                         let guard = InFlight::new(inner, &id, &json!(-1));
                         if let Err(err) = load(inner, &id) {

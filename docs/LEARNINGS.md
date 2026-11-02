@@ -5,6 +5,17 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-02 — The fixed budget let both residents through a Mac that did not have the room.**
+  final27f start (Docker off): «qwen3.6-35b-coding loads beside the resident models by the plan (25.4
+  GB; 25.9 GB available)», then Light «(11.1 GB; 7.6 GB available, 25.4 GB loaded)»; swap 12.4 ->
+  18.4 GB in 34 s, `vm_stat` wired 45.4 GB (≈9 GB outside the models), memory_pressure free 13 %. The
+  plan's 41.2 GB is a ceiling, not a promise: residents other than Light now load only when they fit
+  beside Light and the 5 GB margin in what macOS has available at load; until then Light answers for
+  Heavy and says so, and `rewarm` loads Heavy later. Test:
+  `facade::heavy_waits_while_light_and_heavy_do_not_fit_in_the_memory_macos_has_and_loads_once_they_do`.
+  Open: with ≈9 GB wired by others and swap already at 12 GB, Heavy may wait for a long time; a
+  developer job asking for Heavy then runs on Light (to watch live).
+
 - **2026-11-02 — Light and Heavy unloaded each other because macOS's reading decided for residents.**
   final27d engine.log: «qwen3.6-35b-coding unloaded to make room for qwen3.5-9b (11.1 GB; 8.4 GB
   available, 25.4 GB loaded)», then «qwen3.5-9b unloaded to make room for qwen3.6-35b-coding (25.4

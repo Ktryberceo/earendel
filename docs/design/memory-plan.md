@@ -74,6 +74,19 @@ count it in `memory_of` for CPU placement. On the GPU it counts 3.77 and waits w
 - Unchanged, already explicit and logged: a developer job holding Light out under pressure
   (`job_open`), held pressure bringing Heavy to one slot, «Libera memoria».
 
+## The fixed budget is a ceiling; what macOS has free decides each load
+
+final27f (2026-11-02): with Docker off the plan let Heavy load with 25.9 GB available and Light
+then with 7.6, and swap went from 12.4 to 18.4 GB during the 34 s start (≈9 GB wired outside the
+models). So a resident other than Light loads only when it fits, beside Light (loaded, or still to
+load unless a job holds it out) and the 5 GB margin, in what macOS has available at that moment,
+after idle non-residents leave. Heavy's slots are chosen the same way (`planned_slots`). Until it
+fits, Heavy is kept and waits: a preload answers `done_reason: "deferred"`, a chat for Heavy is
+answered by Light with «_Arc Heavy aspetta che il Mac liberi memoria (servono 41,4 GB insieme ad Arc
+Light, macOS ne ha liberi 25,9): rispondo con Arc Light._», and `rewarm` loads Heavy by itself once
+it fits. Light is the floor: it always loads. engine.log says each decision («… waits for memory»,
+«… preload deferred», «…: N slots for this load»).
+
 ## Router flags and host decisions
 
 | Today | With the plan |
