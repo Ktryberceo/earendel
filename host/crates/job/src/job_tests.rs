@@ -2001,6 +2001,47 @@ fn the_plan_stays_in_the_view_after_elision_and_dropping() {
     assert!(!shown(&job).contains("Your current plan"));
 }
 
+/// ds4 study, idea 5: a tool message over TOOL_RESULT_MAX_BYTES keeps its head and tail and says
+/// what was cut; a smaller one is untouched.
+#[test]
+fn a_tool_result_over_128_kib_keeps_head_and_tail() {
+    use crate::developer_tools::{capped_tool_result, TOOL_RESULT_MAX_BYTES};
+    assert_eq!(TOOL_RESULT_MAX_BYTES, 128 * 1024);
+    let small = "x".repeat(1000);
+    assert_eq!(capped_tool_result(&small), small);
+    let big = format!("HEAD{}TAIL", "é".repeat(100_000));
+    let cut = capped_tool_result(&big);
+    assert!(cut.len() <= TOOL_RESULT_MAX_BYTES + 200, "{}", cut.len());
+    assert!(cut.starts_with("HEAD") && cut.ends_with("TAIL"));
+    assert!(cut.contains("bytes omitted") && cut.contains("smaller parts"), "{}", &cut[..200]);
+}
+
+/// ds4 study, idea 5 (hard compaction): when the newest exchanges alone exceed the budget, they are
+/// elided and then dropped too, oldest first, before the job ends; the newest stays whole.
+#[test]
+fn the_newer_exchanges_give_way_before_the_context_is_too_large() {
+    let job = tool_job(json!({}));
+    job.init_tool_loop(80);
+    {
+        let mut st = job.st();
+        st.tl.cfg.actor_num_ctx = 0;
+        st.tl.opening = vec![json!({"role": "system", "content": "sys"}), json!({"role": "user", "content": "req"})];
+        for i in 0..8 {
+            let big = format!("result {i} {}", "x".repeat(20_000));
+            st.tl.exchanges.push(vec![(json!({"role": "tool", "content": big}), Some(json!({"role": "tool", "content": format!("short {i}")})))]);
+        }
+        // The 6 newest alone are 120 KB: today's soft pass and drop cannot fit them in 60,000.
+        st.tl.cfg.tool_context_bytes = 60_000;
+    }
+    let view = serde_json::to_string(&job.view().unwrap()).unwrap();
+    assert!(view.len() <= 60_000, "{}", view.len());
+    assert!(view.contains(&format!("result 7 {}", "x".repeat(20_000))), "the newest exchange is whole");
+    assert!(view.contains("short 6") || view.contains("earlier steps were omitted"));
+    // The newest exchange alone does not fit: the job still ends.
+    job.st().tl.cfg.tool_context_bytes = 15_000;
+    assert_eq!(job.view().unwrap_err().message(), "project_context_too_large");
+}
+
 #[test]
 fn a_plan_has_three_states_and_one_step_doing() {
     use crate::tool_loop::checked_plan;

@@ -432,6 +432,34 @@ fn turn_limit_for_speed(tokens_per_second: Option<f64>, cfg: &ToolsConfig) -> i6
     raised.trunc() as i64
 }
 
+/// ds4-agent caps every tool output at 128 KiB (RAPPORTO.md §5): a safety net under the per-tool caps
+/// (read 32 KiB, command output 3 KiB), for tools without one (connectors, delegate, rea). The largest
+/// real tool message measured was 34 KB (docs/design/job-context.md).
+pub const TOOL_RESULT_MAX_BYTES: usize = 128 * 1024;
+
+/// A tool message cut to TOOL_RESULT_MAX_BYTES: head and tail, the omitted bytes, how to get the rest.
+pub fn capped_tool_result(text_value: &str) -> String {
+    if text_value.len() <= TOOL_RESULT_MAX_BYTES {
+        return text_value.to_string();
+    }
+    let half = (TOOL_RESULT_MAX_BYTES - 160) / 2;
+    let mut head = half;
+    while !text_value.is_char_boundary(head) {
+        head -= 1;
+    }
+    let mut tail = text_value.len() - half;
+    while !text_value.is_char_boundary(tail) {
+        tail += 1;
+    }
+    format!(
+        "{}\n[... {} bytes omitted by the host: this result was over {} KiB. Ask for it again in smaller parts ...]\n{}",
+        &text_value[..head],
+        tail - head,
+        TOOL_RESULT_MAX_BYTES / 1024,
+        &text_value[tail..]
+    )
+}
+
 /// Head and tail of real output, with the omitted byte count.
 pub fn excerpt(text_value: &str, cap: usize) -> String {
     let raw = text_value.as_bytes();

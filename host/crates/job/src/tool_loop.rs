@@ -1209,6 +1209,18 @@ impl Job {
         {
             t.dropped += 1;
         }
+        // Hard pass (ds4-agent compacts when a tool result does not fit; here without a model call):
+        // the newer exchanges give way too, oldest first, elided and then dropped; the newest stays whole.
+        let newest = t.exchanges.len().saturating_sub(1);
+        for index in t.dropped..newest {
+            if dt::size(&Value::Array(render_state(t)))? <= cfg.tool_context_bytes {
+                break;
+            }
+            t.elided.insert(index);
+        }
+        while dt::size(&Value::Array(render_state(t)))? > cfg.tool_context_bytes && t.dropped < newest {
+            t.dropped += 1;
+        }
         let view = Value::Array(render_state(t));
         if dt::size(&view)? > cfg.tool_context_bytes {
             return Err(JobError::value("project_context_too_large"));
@@ -3805,7 +3817,7 @@ impl Job {
                     }
                 }
                 self.history_push(row);
-                let text_value = py::dumps_utf8(&result)?;
+                let text_value = dt::capped_tool_result(&py::dumps_utf8(&result)?);
                 let mut short = Map::new();
                 for key in ["ok", "reason", "path", "stage", "profile", "exit_code", "sha256"] {
                     if py::has(&result, key) {
