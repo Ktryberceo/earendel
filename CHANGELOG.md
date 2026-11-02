@@ -24,6 +24,9 @@
   approval wait (Impostazioni › Sicurezza) and an unanswered card counts as «Decidi tu». At most 3
   questions a job; offered only in the app's jobs (never the bench). Host route `/earendel/questions`;
   Capacità row «Chiedere a te»; English strings in en.lproj (G5).
+- New job tool `notebook_edit {path, cell, mode, source?, cell_type?}`: replace, insert or delete one
+  cell of a project notebook by number; valid nbformat through the guarded writer, stale outputs
+  dropped, the cells listed back (G6).
 
 ### ChatGPT plan chats use Arc's tools
 - `chatgpt_tools` is on by default: proven live on 2026-11-02 with GPT-6.1 Sol (two web-search calls,

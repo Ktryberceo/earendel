@@ -1,10 +1,11 @@
 # Arc's tools next to Claude Code's and Codex CLI's: what exists, what is missing, the order
 
 Status: 2026-11-02, written from the code and from primary sources only. **Built on
-`ai/arc-tool-parity`, verified with fakes only:** G1 `search_files` and G2 `read_file` by lines
-(c3421103), G3 `view_image` (b54f7896), G4 background commands (see G4 for what was built), G5 `ask_person` (see G5). G6 last. Nothing here was run
-against a model, the running app or the engine. Each Earendel claim cites `path:line`; each
-reference claim cites the page or the source file it comes from.
+`ai/arc-tool-parity`:** G1 `search_files` and G2 `read_file` by lines, G3 `view_image`, G4 background
+commands (`run_command` background + `command_status`), G5 `ask_person`, G6 `notebook_edit`. Web
+fetch, plan and MCP were already at parity (§3). Verified with fakes and, for G4, with the real
+sandbox; nothing here was run against a model, the running app or the engine. Each Earendel claim
+cites `path:line`; each reference claim cites the page or the source file it comes from.
 
 ## Riassunto per Giuseppe
 
@@ -187,7 +188,8 @@ The question text and options are the model's and are shown as plain text (`card
 
 ### G6 — notebook cells. Value: low for this use.
 
-`notebook_edit {path, cell, mode, source}` over the `.ipynb` JSON, after G1–G4.
+Built: `notebook_edit {path, cell, mode, source?, cell_type?}` (`job/src/notebook_edit.rs`), cells by
+number from 1, nbformat's layout kept, a replaced code cell's outputs dropped.
 
 ## 5. Rules every new tool follows
 
@@ -199,6 +201,8 @@ The question text and options are the model's and are shown as plain text (`card
   `every_tool_registered_for_arc_is_on_the_page`, `capabilities.rs:377`); host strings are Italian
   like every job card today (the English list is in the i18n work).
 - Prompt cost: today's job table is 7,724 bytes (≈ 2,000 tokens). Each tool added must be worth
-  its tokens on every turn of every model; G1–G4 together add ≈ 340 tokens.
+  its tokens on every turn of every model. Measured after G1–G6: 10,370 bytes, +2,646 (≈ 800–1,100
+tokens at the measured 2.4–3.3 bytes per token, LEARNINGS 2026-11-02), plus `ask_person` in the
+app's jobs; the test `the_tool_table_stays_within_its_prompt_budget` holds it under 12 KiB.
 - Bench: adding tools changes every job's prompt, including Arc Bench's. After merging, the
   coordinator runs the affected bench subset; a regression means revert or fix (AGENTS.md §3).

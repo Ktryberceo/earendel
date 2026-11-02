@@ -2365,3 +2365,29 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
 - Evidence: tests `search_files_finds_lines_in_sources_and_names_by_glob`,
   `read_file_by_lines_reaches_the_middle_of_a_long_file`,
   `view_image_asks_the_local_vision_model_about_an_image_under_build`, `search_files::tests`.
+
+## 2026-11-02 — Background commands without loosening the sandbox: a twin on the shared run state
+
+- The sandbox already allowed one run at a time through `Shared.running` (`begin`), an `Arc` shared
+  across threads; only the job's `Mutex<Workspace>` made a long run block reads. A run-only twin
+  (`Workspace::command_runner`) with the same root, tools and `shared`, but no history, verified
+  artifacts or data store, runs on its own thread: files stay readable and writable, a second run still
+  gets `workspace_busy`, and nothing in the policy changed. Output in parts came from one more sink in
+  the I/O pump (`exec::Live`, a 64 KiB tail with a byte count).
+- Stopping must wait for the run to end: `finish` runs the final checks at once, and a run killed but
+  not yet reaped would still hold `running` (`stop_background` waits up to 10 s).
+- Real-sandbox evidence: `background_runs.rs` (earendel-sandbox) and
+  `a_background_shell_line_leaves_the_workspace_free_and_stops_on_request` (earendel-job).
+
+## 2026-11-02 — A job question reuses the approval card; notebooks are edited by cell, never as JSON
+
+- `ask_person` needed no new UI: the app's one confirmation card (`Confirmation`) takes a third kind,
+  with «Decidi tu» first so the default (Invio) and an unanswered card both leave the choice to Arc.
+  Offered only when the host installed the gate, so bench jobs keep their tool table.
+- A test that installs a global gate (`OnceLock`) would change every other test's tool list:
+  `ask_person_with(gate, …)` takes the gate as an argument instead.
+- `notebook_edit` writes nbformat's own layout (1-space indent, keys in nbformat's order, final
+  newline) through the guarded writer, drops a replaced code cell's outputs (they no longer match its
+  source) and gives cell ids only from nbformat 4.5. It counts as a file change everywhere the three
+  file tools are named (journal effect, builder parts, live summary, previous sources).
+

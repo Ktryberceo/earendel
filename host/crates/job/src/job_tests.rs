@@ -1179,6 +1179,32 @@ fn a_background_command_runs_while_the_job_works_and_is_read_in_parts() {
     assert_eq!(call("run_command", json!({"command": "ls", "background": "true"}))["reason"], json!("background_unavailable"));
 }
 
+#[test]
+fn notebook_edit_changes_one_cell_through_the_guarded_writer() {
+    let notebook = r#"{"cells": [{"cell_type": "code", "execution_count": 1, "metadata": {}, "outputs": [{"output_type": "stream", "name": "stdout", "text": ["2\n"]}], "source": ["print(1 + 1)"]}], "metadata": {}, "nbformat": 4, "nbformat_minor": 4}"#;
+    let ws = MemWs::with(&[("analisi.ipynb", notebook), ("main.py", "print('ok')\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |arguments: Value| {
+        let arguments = job.tool_arguments("notebook_edit", &arguments).unwrap();
+        block(job.call_tool(&h, "notebook_edit", &arguments, 1)).unwrap().0.unwrap()
+    };
+    let added = call(json!({"path": "analisi.ipynb", "cell": "0", "mode": "insert", "source": "# Somma", "cell_type": "markdown"}));
+    assert_eq!((added["ok"].clone(), added["cells"].clone()), (json!(true), json!(["1 markdown: # Somma", "2 code: print(1 + 1)"])), "{added}");
+    let replaced = call(json!({"path": "analisi.ipynb", "cell": "2", "mode": "replace", "source": "print(sum([1, 2]))"}));
+    assert_eq!(replaced["cell_count"], json!(2), "{replaced}");
+    let written: Value = serde_json::from_str(&ws.files.lock().unwrap()["analisi.ipynb"]).unwrap();
+    assert_eq!((written["cells"][1]["source"].clone(), written["cells"][1]["outputs"].clone()), (json!(["print(sum([1, 2]))"]), json!([])));
+    assert!(ws.log.lock().unwrap().iter().any(|l| l.ends_with(":write:analisi.ipynb")), "through the workspace writer");
+    assert_eq!(call(json!({"path": "main.py", "cell": "1", "mode": "delete"}))["reason"], json!("not_a_notebook"));
+    assert_eq!(call(json!({"path": "altro.ipynb", "cell": "1", "mode": "delete"}))["reason"], json!("edit_file_missing"));
+    assert_eq!(call(json!({"path": "analisi.ipynb", "cell": "9", "mode": "delete"}))["reason"], json!("cell_out_of_range"));
+    assert_eq!(crate::journal::effect("notebook_edit"), "files");
+}
+
 /// The app's question cards as a job sees them: records each question, answers from a script.
 struct AskFake {
     asked: Mutex<Vec<(String, Vec<String>, String)>>,
@@ -2410,4 +2436,13 @@ fn a_helper_takes_the_steps_and_minutes_the_person_chose() {
     let part = crate::developer_builder::Part { files: vec!["a.py".into()], check: json!({"profile": "python_check", "path": "a.py"}) };
     let builder = crate::developer_subagent::Subagent::new(&job, &h, "Scrivi".into(), "build", 1, job.board().open("build", "Scrivi", "m")).with_part(part).budget();
     assert_eq!(builder.0, crate::developer_builder::BUILD_TURNS, "a builder keeps its budget");
+}
+
+/// Every turn of every model rereads the tool table (AGENTS.md §6: keep prompts short). Before the
+/// parity tools it was 7,724 bytes; this budget stops it from growing unnoticed.
+#[test]
+fn the_tool_table_stays_within_its_prompt_budget() {
+    let size = serde_json::to_string(crate::developer_tools::tools()).unwrap().len();
+    println!("tool table: {size} bytes");
+    assert!(size <= 12 * 1024, "the job's tool table is {size} bytes");
 }

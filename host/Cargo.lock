@@ -442,6 +442,7 @@ dependencies = [
  "earendel-web",
  "libc",
  "pycompat",
+ "serde",
  "serde_json",
  "tokio",
 ]

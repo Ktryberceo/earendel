@@ -206,6 +206,8 @@ fn with_shared_tools(mut table: Value) -> Value {
         let at = list.iter().position(|t| t["function"]["name"] == "read_file").map_or(list.len(), |i| i + 1);
         list.insert(at, crate::search_files::tool().clone());
         list.insert(at + 1, view_image_tool());
+        let edit = list.iter().position(|t| t["function"]["name"] == "apply_edit").map_or(list.len(), |i| i + 1);
+        list.insert(edit, crate::notebook_edit::tool().clone());
     }
     table
 }
@@ -229,13 +231,14 @@ pub fn no_shell_tools() -> &'static Value {
 
 /// Exact argument contract per tool: (required, optional). `delegate` (developer_subagent) is
 /// offered and accepted only when the job's `delegate` is on.
-pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 18] = [
+pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 19] = [
     ("list_files", &[], &[]),
     ("read_file", &["path"], &["page", "from_line", "lines"]),
     (crate::search_files::NAME, crate::search_files::ARGUMENTS.0, crate::search_files::ARGUMENTS.1),
     (VIEW_IMAGE, &["path"], &["question"]),
     ("write_file", &["path", "content"], &[]),
     ("apply_edit", &["path", "old", "new"], &[]),
+    (crate::notebook_edit::NAME, crate::notebook_edit::ARGUMENTS.0, crate::notebook_edit::ARGUMENTS.1),
     ("delete_file", &["path"], &[]),
     ("run_check", &["profile"], &["path", "on"]),
     ("run_command", &["command"], &["stdin", "on", "background"]),
@@ -871,6 +874,7 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
     let what = match name {
         "list_files" => "guarda i file del progetto".to_string(),
         "read_file" => format!("legge {}", code(&arg("path"), 80)),
+        "notebook_edit" => format!("modifica la cella {} di {}", py::str_of(&arg("cell")), code(&arg("path"), 80)),
         "ask_person" => format!("chiede alla persona: {}", code(&arg("question"), 80)),
         "command_status" => format!("guarda il comando in sottofondo {}", py::str_of(&arg("id"))),
         "view_image" => format!("guarda l\u{2019}immagine {}", code(&arg("path"), 80)),

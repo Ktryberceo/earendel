@@ -115,7 +115,7 @@ pub struct Tally {
 fn kind_of(tool: &str) -> Option<&'static str> {
     Some(match tool {
         "read_file" | "list_files" | "search_files" => "read",
-        "write_file" | "apply_edit" | "delete_file" => "change",
+        "write_file" | "apply_edit" | "notebook_edit" | "delete_file" => "change",
         "run_command" | "command_status" | "try_input_variants" => "command",
         "run_check" => "check",
         "web_search" => "search",

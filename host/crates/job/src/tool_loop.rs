@@ -1560,7 +1560,7 @@ impl Job {
             let count = t.tool_counts.get(name).and_then(Value::as_i64).unwrap_or(0);
             t.tool_counts.insert(name.into(), json!(count + 1));
         });
-        let changes = ["write_file", "apply_edit", "delete_file"].contains(&name);
+        let changes = ["write_file", "apply_edit", "notebook_edit", "delete_file"].contains(&name);
         let before_change = if changes { Some(self.source_snapshot(h)?) } else { None };
         let started = monotonic();
         let (result, final_) = self.call_tool(h, name, arguments, turn).await?;
@@ -1798,6 +1798,38 @@ impl Job {
                 Ok((Some(self.command_status(h, &py::str_or_empty(&arg("id")), stop)), None))
             }
             "delete_file" => Ok((Some(self.delete_file(h, &arg("path"), turn)?), None)),
+            crate::notebook_edit::NAME => {
+                let path = arg("path");
+                let shown = py::str_of(&path);
+                if !shown.to_lowercase().ends_with(".ipynb") {
+                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("not_a_notebook")), ("detail", s("notebook_edit changes .ipynb files; use apply_edit for other files."))])), None));
+                }
+                if find(&shown).is_none() {
+                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("edit_file_missing")), ("files", sorted_paths())])), None));
+                }
+                let current = py::text_of(&h.workspace.read_file(&path)?).unwrap_or_default();
+                let opt = |k: &str| if py::has(arguments, k) { Some(py::str_or_empty(&arg(k))) } else { None };
+                let id = earendel_sandbox::exec::uuid4_hex();
+                let changed = match crate::notebook_edit::edit(&current, &py::str_or_empty(&arg("cell")), &py::str_or_empty(&arg("mode")), opt("source").as_deref(), opt("cell_type").as_deref(), &id[..8]) {
+                    Ok(text) => text,
+                    Err((reason, detail)) => return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s(reason)), ("detail", s(&detail))])), None)),
+                };
+                if dt::elided_marker(&changed) {
+                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("placeholder_content")), ("path", path)])), None));
+                }
+                let plan = dict(vec![("files", json!([{"path": path.clone(), "content": changed.clone()}])), ("checks", json!([])), ("finish", json!(false)), ("summary", s(""))]);
+                if let Some(failure) = self.write(h, &plan)? {
+                    return Ok((Some(failure), None));
+                }
+                let notebook: Value = serde_json::from_str(&changed).unwrap_or(Value::Null);
+                let mut out = dict(vec![("ok", json!(true)), ("path", path), ("sha256", s(&py::sha_text(&s(&changed))?))]);
+                if let Some(m) = crate::notebook_edit::summary(&notebook).as_object() {
+                    for (k, v) in m {
+                        py::set(&mut out, k, v.clone());
+                    }
+                }
+                Ok((Some(out), None))
+            }
             dt::VIEW_IMAGE => Ok((Some(self.view_image(h, &py::str_or_empty(&arg("path")), &py::str_or_empty(&arg("question"))).await?), None)),
             "run_check" | "run_command" if !(on == "current" || on == "previous") => {
                 Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("invalid_on")), ("allowed", json!(["current", "previous"]))])), None))

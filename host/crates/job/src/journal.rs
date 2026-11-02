@@ -53,7 +53,7 @@ pub type Manifest = BTreeMap<String, String>;
 pub fn effect(tool: &str) -> &'static str {
     match tool {
         "list_files" | "read_file" | "search_files" | "view_image" | "ask_person" | "update_plan" | "read_skill" => "none",
-        "write_file" | "apply_edit" | "delete_file" => "files",
+        "write_file" | "apply_edit" | "notebook_edit" | "delete_file" => "files",
         "finish" => "publish",
         _ => "process",
     }

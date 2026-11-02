@@ -108,7 +108,7 @@ impl Part {
 
     /// A write outside the part never reaches the copy.
     pub fn refuse_outside(&self, tool: &str, arguments: &Value) -> Option<Value> {
-        if !["write_file", "apply_edit", "delete_file"].contains(&tool) {
+        if !["write_file", "apply_edit", "notebook_edit", "delete_file"].contains(&tool) {
             return None;
         }
         let path = get(arguments, "path").as_str().unwrap_or("");
