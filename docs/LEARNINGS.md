@@ -5,6 +5,18 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-02 — A new engine rule must be checked against every caller that tests its old
+  invariant.** c4cffcd9 let Light yield its room to Heavy; final27i then stopped at «Passo 3 di 5,
+  Modelli: interrotto», «Arc Light si è caricato ma il motore non lo tiene in memoria», because the
+  setup's model step requires Light in `/api/ps` (prepare_models.rs), and no chat started. The engine
+  now says it (`light_yields` in `GET /earendel/slots`) and the setup accepts Heavy resident with Light
+  yielding as ready, saying why on the start screen. Other callers checked: the host's words-only
+  route during a job (`keyword_route_only`) and the classifier primer after a job keep working (a
+  request for Light goes to Heavy); the resident hold only softens what is loaded. Not changed:
+  Onboarding.swift asks the engine only when Light is in `/api/ps`, so with Light yielding the
+  onboarding question is skipped. Test:
+  `prepare_models::tests::test_embedded_engine_is_ready_with_heavy_resident_while_light_yields_its_room`.
+
 - **2026-11-02 — Light and Heavy do not both fit on the founder's Mac with his apps: Heavy first.**
   Two attempts measured free memory better and failed for the same reason. (1) 3908fc11: Heavy
   waits until it fits beside Light in what macOS has free → on final27g Heavy never loaded (free +

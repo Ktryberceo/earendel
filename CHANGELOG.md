@@ -63,7 +63,8 @@
   in the last minute keeps it waiting. The note and engine.log give the same numbers.
 - When Light and Heavy do not both fit (final27h: the person's apps take about 18 GB), Heavy stays
   and Light yields its room once, logged; the router's classifier runs on Heavy meanwhile, and Light
-  comes back by itself when there is room beside Heavy.
+  comes back by itself when there is room beside Heavy. Startup accepts that as ready («Arc Heavy
+  pronto.», with the reason) instead of stopping at step 3 (final27i).
 - The router no longer evicts by count (`--models-max 0`). Light's weights are locked in memory
   (`load-mode = mmap+mlock`, `mlock_light: false` turns it off); a load that fails with the lock is
   tried once more without it.

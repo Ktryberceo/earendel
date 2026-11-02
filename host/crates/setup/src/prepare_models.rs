@@ -303,6 +303,19 @@ pub trait Prepare {
         }
     }
 
+    /// The embedded engine's memory plan has Light yield its room to Heavy (`GET /earendel/slots`,
+    /// `light_yields`): Heavy routes and answers until both fit. Unreachable or unreadable is no.
+    fn light_yields(&self) -> PyResult<bool> {
+        let data = http::urlopen(&Request::get(format!("{}/earendel/slots", self.config().ollama_url), 10.0))
+            .and_then(|mut r| r.read_all())
+            .and_then(|b| pyjson::loads_bytes(&b));
+        match data {
+            Ok(d) => Ok(matches!(&d, Val::Dict(_)) && d.get("light_yields").is_some_and(|y| y.truthy())),
+            Err(error) if error.is("Exception") => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Ollama is the engine only when `EARENDEL_MODEL_ENGINE` says `ollama` (mac-setup.sh passes
     /// `earendel-engine selected`, whose rule is `settings::choose`); anything else is the embedded
     /// engine, whatever answers on the model port.
@@ -342,6 +355,17 @@ pub trait Prepare {
         let loaded = self.loaded_names()?;
         let has = |m: &str| loaded.iter().any(|u| py_eq(u, &Val::Str(m.into())));
         if !has(LIGHT) {
+            // The engine's memory plan: with the Mac's memory short for both, Heavy stays and Light
+            // yields its room (final27i: this step stopped the start although Heavy answered).
+            if has(HEAVY) && self.light_yields()? {
+                self.report(
+                    "ready",
+                    "Arc Heavy pronto.",
+                    "La memoria del Mac adesso non basta per Arc Heavy e Arc Light insieme: Arc Heavy instrada e risponde, Arc Light torna da solo appena c'è spazio.",
+                    Val::int(100),
+                );
+                return Ok(());
+            }
             return Err(runtime("Arc Light si è caricato ma il motore non lo tiene in memoria. Premi Riprova."));
         }
         if present(HEAVY) && !heavy_error && has(HEAVY) {
