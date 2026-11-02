@@ -208,3 +208,89 @@ fn the_token_window_of_a_miss_is_logged_only_behind_the_debug_setting() {
     let on = debug_env(&|k| (k == "EARENDEL_SLOTS_DEBUG").then(|| "1".to_string()));
     assert_eq!(on, vec![("LLAMA_SERVER_SLOTS_DEBUG".to_string(), "1".to_string())]);
 }
+
+/// A llama-server stand-in for `/slots/<n>?action=save|restore`: a save writes the file (10 bytes)
+/// and reports `tokens`; a restore answers for any file present. Every call is recorded.
+fn fake_slots(dir: std::path::PathBuf, tokens: i64) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let log = calls.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
+            let mut length = 0;
+            loop {
+                let mut h = String::new();
+                reader.read_line(&mut h).unwrap();
+                if h.trim().is_empty() {
+                    break;
+                }
+                if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let file = body["filename"].as_str().unwrap().to_string();
+            let action = if path.contains("action=save") { "save" } else { "restore" };
+            log.lock().unwrap().push(format!("{action} {file}"));
+            let reply = if action == "save" {
+                std::fs::write(dir.join(&file), [0u8; 10]).unwrap();
+                json!({"n_saved": tokens, "n_written": 10})
+            } else {
+                json!({"n_restored": tokens, "n_read": 10})
+            };
+            let b = reply.to_string();
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len()).unwrap();
+        }
+    });
+    (port, calls)
+}
+
+fn aged(mut lease: earendel_engine::slots::Lease) -> earendel_engine::slots::Lease {
+    lease.started -= Duration::from_secs(120);
+    lease
+}
+
+/// LEARNINGS 2026-10-29: a 212 KB attachment was still being read at 52K tokens when the 120 s
+/// limit cut it, and that prefill was lost. A long request that ends without an answer leaves its
+/// prompt in the slot: it is saved like an answered chat, when another chat takes the slot.
+#[test]
+fn a_long_prompt_cut_before_its_answer_is_saved_before_another_chat_takes_the_slot() {
+    let dir = scratch("slot-cut");
+    let (port, calls) = fake_slots(dir.clone(), 52_000);
+    let cache = SlotCache::new(dir.clone(), 1 << 30, 4096);
+    let doc = format!("<doc>{}</doc> Riassumi", "riga del registro\n".repeat(12_000));
+    let long = chat("Arc.", &[&doc]);
+    let key = prefix_key("heavy", &long).unwrap();
+    // Cut by the time limit (no answer): abandoned after two minutes.
+    let lease = aged(cache.acquire_request(port, "heavy", &long).unwrap());
+    cache.abandon("heavy", &lease);
+    // The same chat again: the slot still holds its prompt, nothing to save or restore.
+    let again = cache.acquire_request(port, "heavy", &long).unwrap();
+    assert!(again.note.is_none() && calls.lock().unwrap().is_empty(), "{:?}", again.note);
+    // A stream cut while reading: released with no prompt counted.
+    let again = aged(again);
+    cache.release_with(port, "heavy", &again, earendel_engine::slots::Usage::default());
+    let other = cache.acquire_request(port, "heavy", &chat("Arc.", &["ciao"])).unwrap();
+    let name = SlotCache::file_name("heavy", &key);
+    assert_eq!(*calls.lock().unwrap(), vec![format!("save {name}")], "{:?}", other.note);
+    assert!(dir.join(&name).is_file());
+
+    // A short request that failed at once saves nothing.
+    let dir = scratch("slot-cut-short");
+    let (port, calls) = fake_slots(dir.clone(), 10);
+    let cache = SlotCache::new(dir.clone(), 1 << 30, 4096);
+    let lease = aged(cache.acquire_request(port, "heavy", &chat("Arc.", &["ciao"])).unwrap());
+    cache.abandon("heavy", &lease);
+    let quick = cache.acquire_request(port, "heavy", &long).unwrap();
+    cache.abandon("heavy", &quick);
+    cache.acquire_request(port, "heavy", &chat("Arc.", &["altro"])).unwrap();
+    assert!(calls.lock().unwrap().is_empty(), "{:?}", calls.lock().unwrap());
+}

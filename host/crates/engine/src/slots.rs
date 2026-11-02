@@ -71,6 +71,9 @@ pub struct Shape {
     /// chat whose start changed, not another chat.
     pub topic: String,
     pub roles: Vec<String>,
+    /// Tokens the messages would take, from their size (≈3 bytes per token; LEARNINGS 2026-10-29
+    /// measured 2.8): a request cut before llama-server counted them is judged by this.
+    pub estimate: i64,
 }
 
 impl Shape {
@@ -85,6 +88,7 @@ impl Shape {
             marks: marks(router_id, request),
             topic: topic.unwrap_or_default(),
             roles: messages.iter().map(|m| m["role"].as_str().unwrap_or("?").to_string()).collect(),
+            estimate: (json!(messages).to_string().len() / 3) as i64,
         }
     }
 }
@@ -232,6 +236,14 @@ struct State {
 /// 790 saves in engine.log).
 pub const RESAVE_TOKENS: i64 = 2048;
 
+/// A request this long that ended without its prompt counted (cut by the time limit, the caller
+/// gone) has read some of it into the slot: that is kept like an answered chat (2026-11-02, a 212 KB
+/// attachment read up to 52K tokens and lost at the 120 s limit).
+pub const CUT_AFTER: Duration = Duration::from_secs(15);
+
+/// The tokens of a slot cut while reading: unknown until llama-server saves it (`n_saved`).
+const UNKNOWN_TOKENS: i64 = i64::MAX / 4;
+
 pub fn worth_saving(tokens: i64, on_disk: Option<i64>) -> bool {
     match on_disk {
         None => true,
@@ -275,7 +287,7 @@ impl SlotCache {
             if let Ok(text) = &outcome {
                 let reply: Value = serde_json::from_str(text).unwrap_or(Value::Null);
                 st.written += reply["n_written"].as_u64().unwrap_or(0);
-                st.on_disk.insert(name.clone(), reply["n_saved"].as_i64().unwrap_or(tokens));
+                st.on_disk.insert(name.clone(), reply["n_saved"].as_i64().unwrap_or(if tokens == UNKNOWN_TOKENS { 0 } else { tokens }));
             }
             st.written as f64 / 1e9
         };
@@ -398,6 +410,10 @@ impl SlotCache {
     pub fn release_with(&self, _router_port: u16, router_id: &str, lease: &Lease, usage: Usage) -> Option<String> {
         let slot = lease.slot?;
         let line = miss_line(router_id, slot, &lease.shape, lease.held.as_ref(), usage);
+        if usage.prompt <= 0 && self.was_cut(lease) {
+            self.keep_cut(router_id, slot, lease);
+            return line;
+        }
         let prompt_tokens = usage.prompt;
         let mut st = self.state();
         st.holds.entry(router_id.into()).or_default().insert(slot, lease.key.clone());
@@ -415,9 +431,31 @@ impl SlotCache {
         line
     }
 
-    /// A request that failed before an answer: its slot is free again, holding nothing known.
+    /// A long request that ended before its prompt was counted ([`CUT_AFTER`]).
+    fn was_cut(&self, lease: &Lease) -> bool {
+        lease.started.elapsed() >= CUT_AFTER && lease.shape.estimate >= self.min_tokens
+    }
+
+    /// The slot holds what the cut request read of its prompt: kept as that chat, unsaved, to be
+    /// written when needed like an answered one.
+    fn keep_cut(&self, router_id: &str, slot: usize, lease: &Lease) {
+        let mut st = self.state();
+        if let Some(busy) = st.busy.get_mut(router_id) {
+            busy.retain(|s| *s != slot);
+        }
+        st.holds.entry(router_id.into()).or_default().insert(slot, lease.key.clone());
+        let held = Held { marks: lease.shape.marks.clone(), topic: lease.shape.topic.clone(), tokens: 0 };
+        st.held.entry(router_id.into()).or_default().insert(slot, held);
+        st.unsaved.entry(router_id.into()).or_default().insert(slot, (lease.key.clone(), std::time::Instant::now(), UNKNOWN_TOKENS));
+    }
+
+    /// A request that failed before an answer: its slot is free again, holding nothing known,
+    /// unless it was long enough to have read part of its prompt ([`CUT_AFTER`]).
     pub fn abandon(&self, router_id: &str, lease: &Lease) {
         let Some(slot) = lease.slot else { return };
+        if self.was_cut(lease) {
+            return self.keep_cut(router_id, slot, lease);
+        }
         let mut st = self.state();
         if let Some(busy) = st.busy.get_mut(router_id) {
             busy.retain(|s| *s != slot);
