@@ -214,6 +214,25 @@ class Driver:
                 return
         raise Blocked(f"no menu item {item!r}")
 
+    def paste(self, text: str | None = None, file: Path | None = None, scratch: Path | None = None) -> None:
+        """⌘V to the pid with `text` or `file` on the pasteboard; the person's pasteboard is saved
+        first (every item and type) and put back after, unless they copied something meanwhile."""
+        saved = (scratch or Path("/tmp")) / f"pasteboard-{os.getpid()}.plist"
+        self.run("pasteboard-save", str(saved), pid=False)
+        try:
+            what = ("pasteboard-file", str(file)) if file else ("pasteboard-text", text or "")
+            code, change = self.run(*what, pid=False, quiet=True)
+            self.key(9, "cmd")  # ⌘V
+            time.sleep(0.6)
+        finally:
+            if not self.dry:
+                self.run("pasteboard-restore", str(saved), change.strip() or "-1", pid=False)
+            saved.unlink(missing_ok=True)
+
+    def frontmost(self) -> bool:
+        """True when Earendel is the app in front (the open panel shows only then)."""
+        return not self.dry and self.run("frontmost", pid=False, quiet=True)[1] == str(self.pid)
+
     def hidkey(self, code: int, mods: str) -> None:
         self.run("hidkey", str(code), mods, pid=False)
 

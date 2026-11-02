@@ -17,6 +17,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import known_answers as fixtures
+import settings_pages
 from livekit import (EGRESS, KEY_A, KEY_DELETE, KEY_ESCAPE, KEY_G, KEY_N, KEY_RETURN, SUPPORT,
                      TEST_PREFIX, TOOL, Blocked, Check, Driver, Result, Skipped, Tail, Turn, EVENTS,
                      ENGINE_LOG, defaults_read, follow_request, http_ok, port_open, swap_used_mb)
@@ -31,7 +32,7 @@ class Options:
     launch: str | None = None
     relaunch: bool = False
     hid_hotkey: bool = False
-    pasteboard_attach: bool = False
+    no_pasteboard: bool = False
     first_text_limit_s: float = 10.0
     start_limit_s: float = 60.0
     swap_tolerance_mb: float = 512.0
@@ -49,6 +50,7 @@ class Ctx:
     events: Tail = field(default_factory=lambda: Tail(EVENTS))
     engine: Tail = field(default_factory=lambda: Tail(ENGINE_LOG))
     egress: Tail = field(default_factory=lambda: Tail(EGRESS))
+    typing_works: bool | None = None  # Unicode to the pid: fails after «Riavvia ora» or open -a
     swap_start_mb: float = 0.0
     swap: list = field(default_factory=list)
 
@@ -99,17 +101,35 @@ class Ctx:
         inner = " ".join(self.d.texts(window=WORK, web=True, within="#chat-input"))
         return value + " " + inner
 
-    def type_in_composer(self, text: str) -> None:
+    def enter(self, text: str, landed, focus) -> str:
+        """Puts `text` where `focus()` put the keyboard focus: Unicode key events to the pid, checked
+        with landed(); if they did not land, a paste (⌘V to the pid, the pasteboard put back).
+        Returns how it went in; raises Blocked when neither did."""
+        if self.typing_works is not False:
+            focus()
+            self.d.type(text)
+            if self.d.dry or self.d.wait(landed, 4):
+                self.typing_works = True
+                return "typed"
+            self.typing_works = False
+            # The page may have taken the keys as its shortcuts: close what they opened, clear.
+            self.d.key(KEY_ESCAPE)
+            self.d.key(KEY_ESCAPE)
+            focus()
+            self.d.key(KEY_A, "cmd")
+            self.d.key(KEY_DELETE)
+        if self.opts.no_pasteboard:
+            raise Blocked("typed text did not arrive and --no-pasteboard forbids the paste fallback")
+        focus()
+        self.d.paste(text=text, scratch=self.run_dir)
+        if self.d.wait(landed, 4):
+            return "pasted"
+        raise Blocked("the text reached neither by key events nor by ⌘V to the pid")
+
+    def type_in_composer(self, text: str) -> str:
         self.work_window()
-        self.d.focus("AXTextArea", "#chat-input", window=WORK, web=True)
-        self.d.type(text)
-        if self.d.wait(lambda: text[:30] in self.composer_text(), 5) or self.d.dry:
-            return
-        # The page took the keys as shortcuts (LEARNINGS 2026-11-02, after a restart): clear, stop.
-        self.d.focus("AXTextArea", "#chat-input", window=WORK, web=True, required=False)
-        self.d.key(KEY_A, "cmd")
-        self.d.key(KEY_DELETE)
-        raise Blocked("the typed text did not reach the composer (key events to the pid)")
+        focus = lambda: self.d.focus("AXTextArea", "#chat-input", window=WORK, web=True)
+        return self.enter(text, lambda: text[:30] in self.composer_text(), focus)
 
     def send(self, question: str, timeout: float = 240) -> Turn:
         """Types «[prova] question», sends it with Return, follows the host's events to the end."""
@@ -174,12 +194,18 @@ class Ctx:
     # attachments
 
     def attach(self, path: Path) -> str:
-        """Attaches a file through the composer's «+» › Allega un file dal Mac, else the pasteboard."""
+        """Attaches a file in the background: its URL on the pasteboard and ⌘V into the composer
+        (the person's pasteboard put back). The open panel («+» › Allega un file dal Mac) is tried
+        only when Earendel is in front, since it does not show otherwise (live run 2026-11-03)."""
         name = path.name
         chip = lambda: self.d.find("*", "~" + name, window=WORK, web=True)
         self.work_window()
-        how = ""
-        if self.d.press("AXPopUpButton", "^Altro", window=WORK, web=True, required=False) and \
+        if not self.opts.no_pasteboard:
+            self.d.focus("AXTextArea", "#chat-input", window=WORK, web=True)
+            self.d.paste(file=path, scratch=self.run_dir)
+            if self.d.dry or self.d.wait(chip, 10):
+                return "pasteboard"
+        if self.d.frontmost() and self.d.press("AXPopUpButton", "^Altro", window=WORK, web=True, required=False) and \
                 self.d.wait(lambda: self.d.find("*", "~Allega un file", window=WORK, web=True), 4):
             self.d.press("*", "~Allega un file", window=WORK, web=True)
             if self.d.wait(lambda: self.d.find("*", "*", window=WORK, sheet=True), 6):
@@ -191,29 +217,14 @@ class Ctx:
                 # Open only when the panel shows this run's file: never another file of the person's.
                 if self.d.find("*", "~" + name, window=WORK, sheet=True):
                     self.d.key(KEY_RETURN)
-                    how = "open panel"
+                    if self.d.wait(chip, 10):
+                        return "open panel"
                 else:
                     self.d.key(KEY_ESCAPE)
                     time.sleep(0.4)
                     self.d.key(KEY_ESCAPE)
-        if how and self.d.wait(chip, 10):
-            return how
-        if self.opts.pasteboard_attach:
-            saved = self.run_dir / "pasteboard-saved.plist"
-            self.d.run("pasteboard-save", str(saved), pid=False)
-            try:
-                self.d.run("pasteboard-file", str(path), pid=False)
-                self.d.focus("AXTextArea", "#chat-input", window=WORK, web=True)
-                self.d.key(9, "cmd")  # ⌘V
-                if self.d.wait(chip, 10):
-                    return "pasteboard"
-            finally:
-                self.d.run("pasteboard-restore", str(saved), pid=False)
-                saved.unlink(missing_ok=True)
-        if self.d.dry:
-            return "dry"
-        raise Blocked(f"{name} not attached (open panel: {how or 'not reached'}; pasteboard: "
-                      f"{'tried' if self.opts.pasteboard_attach else 'off, --pasteboard-attach'})")
+        raise Blocked(f"{name} not attached: the paste of its URL gave no chip"
+                      + ("" if self.d.frontmost() else "; the open panel needs Earendel in front"))
 
     # readiness
 
@@ -459,9 +470,12 @@ def terminal(ctx: Ctx) -> None:
     screen = lambda: d.value("AXTextArea", "=" + L("Terminale"), window=WORK)
     nonce = f"{ctx.rng.randint(1000, 9999)}"
 
+    focus = lambda: d.focus("AXTextArea", "=" + L("Terminale"), window=WORK)
+    entered = []
+
     def run(command: str) -> None:
-        d.focus("AXTextArea", "=" + L("Terminale"), window=WORK)
-        d.type(command)
+        # The command line shows on the screen before Return: that proves the keys (or the paste) landed.
+        entered.append(ctx.enter(command, lambda: command in screen(), focus))
         d.key(KEY_RETURN)
 
     a, b = ctx.rng.randint(11, 49), ctx.rng.randint(11, 49)
@@ -480,6 +494,7 @@ def terminal(ctx: Ctx) -> None:
     closing = next((t for t in tabs() if t.startswith(tab)), tab)
     d.press("AXButton", "=" + L("Chiudi la tab"), window=WORK, within="=" + closing, required=False)
     ctx.check("its tab closes", d.wait(lambda: not any(t.startswith(tab) for t in tabs()), 6), ", ".join(tabs()))
+    ctx.note("text entry", ", ".join(entered))
 
 
 @scenario("rename-delete", "Rename and delete a test session", quick=True)
@@ -530,36 +545,9 @@ def quick_entry(ctx: Ctx) -> None:
     ctx.finish_session(text, "quick-entry")
 
 
-SETTINGS_PAGES = [
-    ("Generale", ["Lingua", "Lavoro di Arc", "Il tuo avatar", "Avatar di Arc", "Quick Entry", "Presentazione"]),
-    ("Aspetto", ["Anteprima", "Tema e colore", "Testo", "Codice", "Densità", "Chat", "Movimento", "Finestra"]),
-    ("Notifiche", ["Notifiche di macOS", "Per tipo"]),
-    ("Scorciatoie", []),
-    ("Chat", ["Personalità", "Fuso orario"]),
-    ("Sessioni", ["Archiviazione", "Archiviate", "Progetti nuovi"]),
-    ("Fornitori", ["Account", "Chiavi API", "Endpoint personalizzati", "Arc"]),
-    ("Modelli", ["Aiutanti", "Riserva"]),
-    ("Progetti", []),
-    ("Spazio di lavoro", ["Cartella di lavoro", "Repository", "Terminale"]),
-    ("Sicurezza", ["Comandi di Arc", "Segreti"]),
-    ("Connessioni", ["Connettori", "App collegate"]),
-    ("Voce", ["Dettatura", "Lettura ad alta voce"]),
-    ("Memoria e copia", ["Memoria", "Copia di sicurezza"]),
-    ("Diagnostica", ["Verifica", "Diagnostica runtime"]),
-    ("Avanzate", ["Motore dei progetti", "Limiti di Arc"]),
-]
-
-# Earendel menu items that open a settings page (esiti A-001…A-012); none of them acts on its own.
-MENU_PAGES = [
-    ("Lingua", ["Generale", "Lingua"]),
-    ("Copia di sicurezza", ["Memoria e copia", "Copia di sicurezza"]),
-    ("Modelli di Arc…", ["Fornitori", "Arc"]),
-    ("Modelli cloud…", ["Fornitori", "Chiavi API"]),
-    ("App collegate…", ["Connessioni", "App collegate"]),
-    ("Sviluppo con un piano per giro…", ["Avanzate", "Motore dei progetti"]),
-    ("Avvisa quando Arc finisce un lavoro…", ["Notifiche", "Notifiche di macOS"]),
-    ("Tieni sveglio il Mac mentre Arc lavora…", ["Generale", "Lavoro di Arc"]),
-]
+# Read from packaging/SettingsSections.swift at each run: the app's own names, never a copy.
+SETTINGS_PAGES = settings_pages.pages()
+MENU_PAGES = settings_pages.menu_pages()
 
 
 @scenario("settings", "Settings pages open", quick=True)
@@ -577,9 +565,10 @@ def settings(ctx: Ctx) -> None:
         raise Blocked("Impostazioni… did not open the settings window")
     try:
         for section, subs in SETTINGS_PAGES:
+            paged = len(subs) > 1  # an unpaged section is one page: «Impostazioni › Scorciatoie»
             d.press("AXButton", "=" + L(section), window=W, required=False)
-            ctx.check(f"{section}", at([section]) or (subs and at([section, subs[0]])), crumb())
-            for sub in ([] if ctx.opts.quick else subs):
+            ctx.check(f"{section}", at([section]) or (paged and at([section, subs[0]])), crumb())
+            for sub in ([] if ctx.opts.quick or not paged else subs):
                 d.press("AXButton", "=" + L(sub), window=W, required=False)
                 ctx.check(f"{section} › {sub}", at([section, sub]), crumb())
         for item, parts in MENU_PAGES:

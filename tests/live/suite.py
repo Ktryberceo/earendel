@@ -58,7 +58,8 @@ def main() -> int:
     p.add_argument("--launch", help="path of the Earendel.app to open (and time) when it is not running")
     p.add_argument("--relaunch", action="store_true", help="with --launch: quit the running copy first")
     p.add_argument("--hid-hotkey", action="store_true", help="allow the one HID key event of Quick Entry")
-    p.add_argument("--pasteboard-attach", action="store_true", help="allow attaching through the pasteboard (saved and put back)")
+    p.add_argument("--no-pasteboard", action="store_true",
+                   help="never use the pasteboard (no paste fallback for text, no background attachments)")
     p.add_argument("--report-dir", default=str(ROOT / "output" / "live"))
     a = p.parse_args()
 
@@ -68,7 +69,7 @@ def main() -> int:
         return 0
 
     opts = sc.Options(quick=a.quick, dry=a.dry_run, launch=a.launch, relaunch=a.relaunch,
-                      hid_hotkey=a.hid_hotkey, pasteboard_attach=a.pasteboard_attach,
+                      hid_hotkey=a.hid_hotkey, no_pasteboard=a.no_pasteboard,
                       first_text_limit_s=float(os.environ.get("LIVE_FIRST_TEXT_LIMIT_S", 10)),
                       start_limit_s=float(os.environ.get("LIVE_START_LIMIT_S", 60)),
                       swap_tolerance_mb=float(os.environ.get("LIVE_SWAP_TOLERANCE_MB", 512)),
@@ -114,7 +115,7 @@ def _run(a, opts, d, ctx, run_dir, stamp, run_id, seed) -> int:
     header = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": ("quick" if opts.quick else "full") + (" · dry run" if opts.dry else ""),
               "run id": run_id, "seed": seed, "commit": _git("rev-parse", "--short", "HEAD"),
               "app": d.app_pids() and _app_path(d.app_pids()[0]) or (opts.launch or "—"),
-              "language": d.language, "flags": " ".join(f for f, on in (("--hid-hotkey", opts.hid_hotkey), ("--pasteboard-attach", opts.pasteboard_attach)) if on) or "none"}
+              "language": d.language, "flags": " ".join(f for f, on in (("--hid-hotkey", opts.hid_hotkey), ("--no-pasteboard", opts.no_pasteboard)) if on) or "none"}
     if reasons:
         print("REFUSED:\n  " + "\n  ".join(reasons))
         if not opts.dry:
