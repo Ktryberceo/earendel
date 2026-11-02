@@ -56,8 +56,14 @@ pub fn choose(file: &Path, env: Option<&str>) -> Choice {
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub engine: Option<Choice>,
-    /// `--models-max`: models loaded at once (default 3: Heavy, Light and the embedding model).
+    /// `--models-max`: models loaded at once. Default 0, no limit: the host's memory plan decides what
+    /// unloads (plan.rs); with 3 the router sent the least recently used model away at the fourth.
     pub models_max: Option<u32>,
+    /// GB kept for macOS, Docker and the apps; the models' budget is the rest (plan.rs). `None`: the
+    /// default, 40 % of the Mac and at least 16 GB.
+    pub memory_reserve_gb: Option<f64>,
+    /// Light's weights locked in memory (`load-mode = mmap+mlock`); default on.
+    pub mlock_light: bool,
     /// `--models-memory-margin` in MiB.
     pub memory_margin_mib: Option<u32>,
     /// Context per model name, overriding the catalog's.
@@ -90,6 +96,8 @@ impl Default for Settings {
         Settings {
             engine: None,
             models_max: None,
+            memory_reserve_gb: None,
+            mlock_light: true,
             memory_margin_mib: None,
             ctx: BTreeMap::new(),
             keep_alive: None,
@@ -112,6 +120,8 @@ impl Settings {
         Settings {
             engine: value["engine"].as_str().and_then(Choice::parse),
             models_max: u32_of(&value["models_max"]),
+            memory_reserve_gb: value["memory_reserve_gb"].as_f64().filter(|g| g.is_finite() && *g >= 0.0),
+            mlock_light: value["mlock_light"].as_bool().unwrap_or(true),
             memory_margin_mib: u32_of(&value["memory_margin_mib"]),
             ctx: value["ctx"].as_object().map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), u32_of(v)?))).collect()).unwrap_or_default(),
             keep_alive: value["keep_alive"].as_str().map(str::to_string),
@@ -143,7 +153,7 @@ impl Settings {
     }
 
     pub fn models_max(&self) -> u32 {
-        self.models_max.unwrap_or(3)
+        self.models_max.unwrap_or(0)
     }
 
     /// `None` is forever; an unreadable value is forever too.

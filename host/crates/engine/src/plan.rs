@@ -1,0 +1,98 @@
+//! The memory plan (docs/design/memory-plan.md): a budget for every model loaded at once (the Mac
+//! less a reserve for macOS, Docker's VM, Open WebUI and the person's apps) and the models that
+//! stay resident within it. A resident never unloads to make room for another model; a model
+//! outside the set loads only when it fits beside them, or by an explicit preload. The idea comes
+//! from DwarfStar (antirez/ds4: allocations checked against RAM less a fixed reserve, refused
+//! rather than swapped); no code is taken from it.
+
+use crate::catalog::{entry_memory_gb, Entry, Role};
+
+/// The reserve is at least this many GB.
+pub const RESERVE_FLOOR_GB: f64 = 16.0;
+/// ...and at least this share of the Mac's memory: on 64 GiB 27.5 GB, the reserve the 60 % budget
+/// already left (2026-10-31: Docker's VM held 22 GB with an 8 GB setting).
+pub const RESERVE_SHARE: f64 = 0.4;
+
+/// GB kept for everything but the models on a Mac with `ram_gb`.
+pub fn default_reserve_gb(ram_gb: f64) -> f64 {
+    (ram_gb * RESERVE_SHARE).max(RESERVE_FLOOR_GB).min(ram_gb.max(0.0))
+}
+
+/// GB all loaded models may take together: the Mac's memory less `reserve_gb` (model-engine.json's
+/// `memory_reserve_gb`; a missing or negative one is [`default_reserve_gb`]). Never negative.
+pub fn budget_gb(memory_bytes: u64, reserve_gb: Option<f64>) -> f64 {
+    let ram = memory_bytes as f64 / 1e9;
+    let reserve = reserve_gb.filter(|r| r.is_finite() && *r >= 0.0).unwrap_or_else(|| default_reserve_gb(ram));
+    (ram - reserve).max(0.0)
+}
+
+/// A model kept loaded by the plan.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Resident {
+    /// The router id ([`Entry::router_id`]).
+    pub id: String,
+    pub role: Role,
+    pub slots: u32,
+    pub gb: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    pub budget_gb: f64,
+    pub resident: Vec<Resident>,
+}
+
+impl Plan {
+    /// Residents in this order while they fit: Light with one slot (every chat message and every
+    /// routing call uses it), Heavy with the most slots up to its cap, the documents model.
+    pub fn new(budget_gb: f64, entries: &[Entry]) -> Plan {
+        let mut plan = Plan { budget_gb, resident: Vec::new() };
+        for role in [Role::Light, Role::Heavy, Role::Embedding] {
+            let Some(e) = entries.iter().find(|e| e.role == role) else { continue };
+            let room = budget_gb - plan.resident_gb();
+            let cap = if role == Role::Heavy { e.slots.max(1) } else { 1 };
+            if let Some(slots) = (1..=cap).rev().find(|n| entry_memory_gb(e, *n) <= room + 1e-9) {
+                plan.resident.push(Resident { id: e.router_id(), role, slots, gb: entry_memory_gb(e, slots) });
+            }
+        }
+        plan
+    }
+
+    pub fn resident_gb(&self) -> f64 {
+        self.resident.iter().map(|r| r.gb).sum()
+    }
+
+    pub fn is_resident(&self, id: &str) -> bool {
+        self.resident.iter().any(|r| r.id == id)
+    }
+
+    /// The slots the plan gives `role`; `None` when it is not resident.
+    pub fn slots_for(&self, role: Role) -> Option<u32> {
+        self.resident.iter().find(|r| r.role == role).map(|r| r.slots)
+    }
+
+    /// GB left in the budget beside `loaded_gb`, once `freed_gb` (idle models that may leave) is gone.
+    pub fn free_gb(&self, loaded_gb: f64, freed_gb: f64) -> f64 {
+        (self.budget_gb - loaded_gb + freed_gb).max(0.0)
+    }
+
+    pub fn fits(&self, need_gb: f64, loaded_gb: f64, freed_gb: f64) -> bool {
+        need_gb <= self.free_gb(loaded_gb, freed_gb) + 1e-9
+    }
+
+    fn why(&self, asked: Role, need_gb: f64, free_gb: f64) -> String {
+        let gb = |v: f64| format!("{v:.1}").replace('.', ",");
+        let name = if asked.chat() { asked.label().to_string() } else { format!("Il modello {}", asked.label()) };
+        format!("{name} non entra adesso in memoria accanto ai modelli che restano caricati (servono {} GB, ne restano {} dei {} per i modelli)", gb(need_gb), gb(free_gb), gb(self.budget_gb))
+    }
+
+    /// The note that opens an answer given by `answering` in place of `asked`.
+    pub fn stand_in_note(&self, asked: Role, need_gb: f64, free_gb: f64, answering: Role) -> String {
+        format!("_{}: rispondo con {}._\n\n", self.why(asked, need_gb, free_gb), answering.label())
+    }
+
+    /// Why a model with no stand-in (images, documents) is not loaded now.
+    pub fn refusal(&self, asked: Role, need_gb: f64, free_gb: f64) -> String {
+        format!("{}. Riprova tra poco.", self.why(asked, need_gb, free_gb))
+    }
+}

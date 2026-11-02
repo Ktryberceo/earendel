@@ -43,7 +43,7 @@ Chosen in order until the budget is full, at start and again when «Usa per» ch
 3. The embedding model, if it still fits.
 
 64 GiB: Light 11.09 + Heavy 2 slots 28.96 = 40.05 of 41.23; embedding not resident (it runs on
-the CPU on request, as today). 32 GiB: Light only; Heavy (25.35) does not fit the budget even alone.
+the CPU on request, as today). 32 GiB: Light and embedding (14.86); Heavy (25.35) does not fit the budget even alone.
 128 GiB: Light + Heavy 3 slots + embedding = 47.43.
 
 Option still open with the founder: embedding before Heavy (always warm) costs Heavy its second slot

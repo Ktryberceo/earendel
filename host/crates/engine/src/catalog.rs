@@ -51,8 +51,7 @@ pub fn entry_memory_gb(e: &Entry, slots: u32) -> f64 {
 /// Light beside Heavy with three slots (43.65 GB, 64 % of 64 GiB) swapped 39 GB with Docker and
 /// Claude open, Heavy down to 8-19 tok/s.
 pub fn models_budget_gb(memory_bytes: u64) -> f64 {
-    let ram = memory_bytes as f64 / 1e9;
-    (ram * 0.6).min(ram - 16.0).max(0.0)
+    crate::plan::budget_gb(memory_bytes, None)
 }
 
 /// Slots a model gets from the Mac's memory: Heavy as many as fit (at most three, each with the
@@ -146,6 +145,8 @@ pub struct Entry {
     pub file: Option<crate::role_files::RoleFile>,
     /// With [`Self::file`]: GB at one slot and per more slot, from the file (role_files::check).
     pub memory_gb: Option<(f64, f64)>,
+    /// Weights locked in memory (`load-mode = mmap+mlock`): Light, so macOS never pages it out.
+    pub mlock: bool,
 }
 
 impl Entry {
@@ -165,6 +166,7 @@ impl Entry {
             on_cpu: role == Role::Embedding,
             file: None,
             memory_gb: None,
+            mlock: false,
         }
     }
 
