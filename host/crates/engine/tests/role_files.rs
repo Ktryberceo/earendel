@@ -97,6 +97,13 @@ fn the_choice_is_saved_beside_the_engines_other_settings_and_read_back() {
     assert_eq!(read.roles, vec![(Role::Medium, file.clone())]);
     role_files::save(&settings, Role::Medium, None).unwrap();
     assert!(earendel_engine::settings::Settings::read(&settings).roles.is_empty(), "back to Arc's own model");
+    // «Torna al modello di Arc» keeps the other keys: the engine chosen stays the one chosen.
+    let saved: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    assert_eq!((saved["engine"].clone(), saved["kv_cache"].clone()), (json!("embedded"), json!("q8_0")));
+    // Without a file it writes no engine, so the bundled engine stays the choice.
+    let fresh = dir.join("fresh.json");
+    role_files::save(&fresh, Role::Heavy, None).unwrap();
+    assert_eq!(earendel_engine::settings::choose(&fresh, None), earendel_engine::settings::Choice::Embedded);
     // A relative path or a non-GGUF name is never read as a choice.
     assert!(role_files::read(&json!({"roles": {"heavy": {"gguf": "m.gguf"}, "light": {"gguf": "/x/m.bin"}}})).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
