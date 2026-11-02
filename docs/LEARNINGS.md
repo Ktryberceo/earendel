@@ -2468,3 +2468,14 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
   cambiare nulla» and «non modificare» left out of the change check; and `project_read` routes
   such a request in a chat with a project to that project by rule. A general question in a
   project chat still goes to the classifier.
+
+## 2026-11-03 — A job's MCP write reuses the chat's confirmation, but never its «write without asking»
+
+- The host already had everything a job write needs: a pending card per exact call (connector,
+  tool, arguments hash), the app's card in the asking chat, and one-call grants. What a waiting job
+  lacked was the answer: `answer_pending` removed the card, so a no and an expiry looked the same as
+  "not yet". Answers are now kept for the grant's lifetime (`State.answered`).
+- A job's write ignores the chat's «scrivi senza chiedere» (`Origin::JobWrite`): a job runs many
+  turns unattended, so every write it makes is shown to the person.
+- Evidence: `a_job_writes_only_after_the_persons_yes_for_that_call` (host, fake MCP service),
+  `connector_write_waits_for_the_persons_yes_and_reports_a_no` (job).
