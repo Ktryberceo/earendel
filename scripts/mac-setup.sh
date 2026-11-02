@@ -374,8 +374,10 @@ ensure_ollama() {
 }
 
 # Arc Heavy from the menu: with the embedded engine nothing is downloaded (it is on disk or not).
+# The preparation is told the chosen engine: it pulls through Ollama only when told "ollama",
+# never because Ollama answers on the model port (live 2026-11-02: the Ollama app pulled 6.5 GB).
 install_heavy() {
-  "${SCRIPT_DIR}/earendel-setup" prepare-models heavy
+  EARENDEL_MODEL_ENGINE="$(model_engine)" "${SCRIPT_DIR}/earendel-setup" prepare-models heavy
 }
 
 prepare_models() {
@@ -388,7 +390,7 @@ prepare_models() {
     # was chatting (Python resident monitors only).
     "${SCRIPT_DIR}/earendel-setup" mac-setup retire-monitors
   fi
-  "${SCRIPT_DIR}/earendel-setup" prepare-models startup
+  EARENDEL_MODEL_ENGINE="$(model_engine)" "${SCRIPT_DIR}/earendel-setup" prepare-models startup
 }
 
 ensure_database() {
