@@ -468,3 +468,53 @@ fn a_failed_router_primer_is_an_error_not_a_panic() {
     let mut http = OllamaHttp::new("http://127.0.0.1:9");
     assert!(prime_router(&mut http).is_err());
 }
+
+/// After the last job closes, the classifier's prompt goes back into Light's slot once the engine has
+/// loaded Light again by itself, never before (a primer would load Light and unload an idle Heavy).
+#[test]
+fn after_a_job_light_is_primed_once_it_is_back_in_memory() {
+    let mut asked = 0;
+    let mut light_back = || {
+        asked += 1;
+        asked == 3
+    };
+    let (mut primed, mut slept) = (0, 0);
+    let done = reprime_after_job(&|| 0, &mut light_back, &mut || {
+        primed += 1;
+        Ok(())
+    }, &mut |_| slept += 1, 60.0, 5.0);
+    assert!(done);
+    assert_eq!((primed, slept), (1, 2), "primed once, as soon as Light was loaded");
+}
+
+/// A job open again means Light is kept out for it: nothing is primed.
+#[test]
+fn after_a_job_nothing_is_primed_while_another_job_runs() {
+    let mut primed = 0;
+    let done = reprime_after_job(&|| 1, &mut || true, &mut || {
+        primed += 1;
+        Ok(())
+    }, &mut |_| {}, 60.0, 5.0);
+    assert!(!done);
+    assert_eq!(primed, 0);
+}
+
+/// Light that does not come back within the wait (it does not fit beside Heavy) is left alone.
+#[test]
+fn after_a_job_light_not_back_in_time_is_left_alone() {
+    let (mut primed, mut slept) = (0, 0);
+    let done = reprime_after_job(&|| 0, &mut || false, &mut || {
+        primed += 1;
+        Ok(())
+    }, &mut |_| slept += 1, 60.0, 5.0);
+    assert!(!done);
+    assert_eq!((primed, slept), (0, 12), "it stopped asking after the wait");
+}
+
+/// The engine's `/api/ps` reply lists Light by its name.
+#[test]
+fn light_is_found_in_the_loaded_models() {
+    assert!(router_in_ps(br#"{"models":[{"name":"qwen3.6:35b-coding"},{"name":"qwen3.5:9b","model":"qwen3.5:9b"}]}"#));
+    assert!(!router_in_ps(br#"{"models":[{"name":"qwen3.6:35b-coding"}]}"#));
+    assert!(!router_in_ps(b"not json"));
+}

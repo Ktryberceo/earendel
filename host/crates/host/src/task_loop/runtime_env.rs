@@ -671,7 +671,7 @@ impl NativeEnv {
                 st.tl.parallel = slots_in(reply.as_deref(), &model).min(crate::arc_settings::ArcSettings::current().max_helpers.max(1));
                 st.tl.memory_limited = memory_limited_in(reply.as_deref(), &model);
             }
-            EngineJob
+            EngineJob::open()
         });
         let job2 = job.clone();
         let env = self.clone();
@@ -1620,12 +1620,30 @@ fn engine_job(what: &str) -> Option<Vec<u8>> {
     crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok()
 }
 
-/// Closes the engine's job however the run ends.
+/// Developer jobs this host has open in the engine.
+static ENGINE_JOBS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn engine_jobs_open() -> usize {
+    ENGINE_JOBS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Closes the engine's job however the run ends; after the last one, Light's slot gets the
+/// classifier's prompt again once the engine has loaded Light back.
 struct EngineJob;
+
+impl EngineJob {
+    fn open() -> EngineJob {
+        ENGINE_JOBS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        EngineJob
+    }
+}
 
 impl Drop for EngineJob {
     fn drop(&mut self) {
-        let _ = engine_job("close");
+        let left = ENGINE_JOBS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst).saturating_sub(1);
+        if engine_job("close").is_some() && left == 0 {
+            crate::chat_agent::reprime_after_job_in_background(engine_jobs_open);
+        }
     }
 }
 
