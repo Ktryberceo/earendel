@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### The chat never offers an Ollama download
+- Searching the chat's model selector no longer shows «Scarica "…"» labelled «Ollama» (live
+  final27o): the page gets no Ollama version, which is what draws that row, and a model pull never
+  leaves the page. Earendel does not download through Ollama.
+
 ### Minor wording fixes from the final27 live test
 - Italian chat: the attachment chip («Rimuovi il file»), the sources button («Mostra o nascondi 1
   fonte»), the search modal's hints and «Scegli una sessione da vedere in anteprima» (it came out as
@@ -11,8 +16,7 @@
   texts, «Data leaving the Mac for the cloud») and the sidebar rows' states («Work delivered», «The
   work failed or was interrupted») follow the language; they were always Italian.
 - Answers from a table's figures quote each figure as it is (live: «ha superato gli 872,03 €» for a
-  total of exactly 872,03) and add no «[1]» source markers, which the chat drew as a chip followed
-  by a lone «.».
+  total of exactly 872,03).
 - A ChatGPT plan model gets its record in the chat's selector as soon as the status bar sees it
   (live: the chat header showed «cloud/chatgpt/gpt-6.1-terra»). Its models arrive after the
   sign-in, so the sync after a key or setting change never saw them.
