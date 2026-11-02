@@ -29,7 +29,7 @@ enum LayoutPreset: String, CaseIterable {
     var mode: ViewMode { self == .develop ? .advanced : .simple }
     var sessions: Bool { self != .focus }
     var panel: Bool { self == .develop }
-    /// Sviluppo puts the terminals at the window's bottom, across its width (⌃` opens and closes).
+    /// Sviluppo puts the terminals at the window's bottom, across its width (⌃⌘T opens and closes).
     var terminalBottom: Bool { self == .develop }
 
     /// Writes the window's state; the work window then lays itself out (`ChatWindow.applyLayout`).

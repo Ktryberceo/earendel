@@ -87,7 +87,7 @@ enum WindowLimitsCheck {
             expect(chatWidth >= CGFloat(PaneWidths.chatMin) - 0.5 && squeezed(root) <= min, "the chat keeps its minimum: \(chatWidth)")
         }
         expect(widths.sidebar == 420 && widths.panel == 760, "the person's widths stay saved")
-        // Layout Sviluppo: the terminals at the bottom across the window (final26), resizable, ⌃`
+        // Layout Sviluppo: the terminals at the bottom across the window (final26), resizable, ⌃⌘T
         // closes them; the window never grows for them, in width or height.
         widths.terminal = 220
         panel.moveTerminals(toBottom: true, deck: layout.deck)

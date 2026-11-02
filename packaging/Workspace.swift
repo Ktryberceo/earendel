@@ -49,7 +49,7 @@ struct WorkspacePrefs {
         get { defaults.bool(forKey: Self.terminalBottomKey) }
         nonmutating set { defaults.set(newValue, forKey: Self.terminalBottomKey) }
     }
-    /// Whether the bottom terminal is open (⌃`); it opens with its layout.
+    /// Whether the bottom terminal is open (⌃⌘T); it opens with its layout.
     var terminalShown: Bool {
         get { defaults.object(forKey: Self.terminalShownKey) as? Bool ?? true }
         nonmutating set { defaults.set(newValue, forKey: Self.terminalShownKey) }

@@ -4,7 +4,8 @@ import Cocoa
 /// The keys the menus answer to on any keyboard layout (tests/test_shortcut_keys.py compiles and
 /// runs it). Live on final26 with «Italian - Pro»: AppKit's automatic key-equivalent localization
 /// (macOS 12+, on by default) turned Ingrandisci's ⌘= into ⌘* and the terminal's ⌃` into ⌃<, so
-/// neither ⌘= nor ⌘+ zoomed in and Impostazioni › Scorciatoie showed keys the menu did not obey.
+/// neither ⌘= nor ⌘+ zoomed in and Impostazioni › Scorciatoie showed keys the menu did not obey. Live
+/// on final27c: ⌃` itself could not be pressed there; the terminal is ⌃⌘T.
 @main
 enum ShortcutKeysCheck {
     static func expect(_ condition: Bool, _ message: String) {
@@ -66,10 +67,11 @@ enum ShortcutKeysCheck {
         func item(_ id: String) -> NSMenuItem { view.items.first { $0.identifier?.rawValue == id }! }
 
         // The characters chosen for what they show stay as they are, whatever the layout.
-        for id in ["toggleTerminal", "zoomIn", "zoomOut", "zoomReset"] {
+        for id in ["zoomIn", "zoomOut", "zoomReset"] {
             expect(!item(id).allowsAutomaticKeyEquivalentLocalization, "\(id): AppKit must not remap its key on another layout")
         }
-        expect(item("newSession").allowsAutomaticKeyEquivalentLocalization, "a letter keeps AppKit's localization")
+        expect(item("newSession").allowsAutomaticKeyEquivalentLocalization && item("toggleTerminal").allowsAutomaticKeyEquivalentLocalization,
+               "a letter keeps AppKit's localization")
         let plus = view.items.last!
         expect(plus.keyEquivalent == "+" && plus.keyEquivalentModifierMask == [.command] && !plus.allowsAutomaticKeyEquivalentLocalization,
                "⌘+ beside ⌘=: \(plus.keyEquivalent.debugDescription)")
@@ -81,11 +83,11 @@ enum ShortcutKeysCheck {
         app.finishLaunching()
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         let keys = ["toggleTerminal", "zoomIn", "zoomOut", "zoomReset"].map { item($0).keyEquivalent }
-        expect(keys == ["`", "=", "-", "0"] && plus.keyEquivalent == "+", "keys after launch on \(layout()): \(keys) + \(plus.keyEquivalent)")
-        expect(item("toggleTerminal").keyEquivalentModifierMask == [.control] && item("zoomIn").keyEquivalentModifierMask == [.command], "modifiers")
+        expect(keys == ["t", "=", "-", "0"] && plus.keyEquivalent == "+", "keys after launch on \(layout()): \(keys) + \(plus.keyEquivalent)")
+        expect(item("toggleTerminal").keyEquivalentModifierMask == [.command, .control] && item("zoomIn").keyEquivalentModifierMask == [.command], "modifiers")
 
         // Impostazioni › Scorciatoie shows the keys the menu answers to.
-        expect(AppShortcuts.keycaps("zoomIn", defaults) == ["⌘", "="] && AppShortcuts.keycaps("toggleTerminal", defaults) == ["⌃", "`"],
+        expect(AppShortcuts.keycaps("zoomIn", defaults) == ["⌘", "="] && AppShortcuts.keycaps("toggleTerminal", defaults) == ["⌃", "⌘", "T"],
                "page: \(AppShortcuts.keycaps("zoomIn", defaults)) \(AppShortcuts.keycaps("toggleTerminal", defaults))")
 
         // Key presses reach the zoom action. US: ⌘= and ⌘⇧= (+). Italian: + is a key of its own
