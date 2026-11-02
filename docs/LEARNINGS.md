@@ -2167,3 +2167,17 @@ it (saved in Open WebUI), not from a hand-made body. Evidence:
 `the_live_request_shape_of_a_total_over_an_attached_csv_is_settled_by_the_rules`,
 `an_answer_from_the_table_figures_does_not_think_unless_the_person_chose_it`.
 
+
+## 2026-11-02 — "Attached" but never uploaded: read the saved chat before the filter
+
+- Live final27m: Arc answered «allega il file» about a 121 KB text. open-webui.log had no
+  `POST /api/v1/files` for the whole process lifetime (21:04–21:06). In webui.db, the chat's first user
+  message (21:04:40) was the file's path as plain text, and neither message carried `files`. The upload
+  never left the page, so the filter and router never saw a file. The likely cause is that the path typed
+  for the file panel went into the chat input instead (not reproduced). Evidence order for "the model did
+  not see my file": the upload line in open-webui.log, then `files` on the message in webui.db, then
+  the prompt size in engine.log.
+- The same check found a real gap: a pointed question on an indexed text above 24 KB got only
+  retrieved pieces, and with no notice. Now a text up to 160 KB goes whole (about a minute of cold
+  prefill on Heavy at about 925 tokens/s); past that it is searched, and the answer says so. A turn with a file
+  gets a fixed note never to ask for it again (tests/test_document_context.py).

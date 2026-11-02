@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### A long text attachment reaches the model whole
+- Once indexed, an attached document up to 160 KB (about 50 thousand tokens) now goes to the model
+  whole whatever the question; before, a pointed question on anything above 24 KB got three
+  retrieved pieces. Larger documents are searched, and the answer now always starts by saying it
+  read only parts. A turn with an attached file tells the model never to ask for it again (live
+  final27m: «Allega il file… oppure copia e incolla il contenuto»).
+
 ### Chiavi API: «Crea una chiave…» for each provider
 - Anthropic, OpenAI and xAI each have a «Nuova chiave» row whose «Crea una chiave…» opens that
   provider's own API-key page in the browser (URLs in one table, verified on the providers' docs on

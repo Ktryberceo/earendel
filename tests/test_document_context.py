@@ -2,7 +2,9 @@
 context), 16.6 thousand tokens and the first word at 255 s, while its index was still being built on
 the CPU. A small file goes whole; a large one is searched once Open WebUI's record says completed;
 while it is still pending or processing, the answer comes from its first pages and says so. A
-question about the whole document gets the whole document when it fits, and says when it does not."""
+question about the whole document gets the whole document when it fits, and says when it does not.
+Live final27m: a 121 KB text with planted facts must reach the model whole (WHOLE_FILE_CHARS); past
+that it is searched and the answer says so; an attached file is never answered with «allegalo»."""
 import asyncio
 from pathlib import Path
 import sys
@@ -35,9 +37,21 @@ class DocumentContext(unittest.TestCase):
         self.assertEqual(self.choose(small, {"s": {"status": "completed", "content": "x" * 1000}}), NOTHING)
         self.assertEqual(small["files"][0]["context"], "full")
         large = body_with("l", "relazione.pdf")
-        self.assertEqual(self.choose(large, {"l": {"status": "completed", "content": "x" * 70_000}}), NOTHING)
+        self.assertEqual(self.choose(large, {"l": {"status": "completed", "content": "x" * (cb.WHOLE_FILE_CHARS + 1)}}),
+                         {"reading": False, "partial": True}, "searched, and the answer says so")
         self.assertNotIn("context", large["files"][0], "searched, not sent whole")
         self.assertNotIn("context", large["messages"][1]["files"][0])
+
+    def test_a_long_text_with_a_pointed_question_goes_whole_when_it_fits(self):
+        """Live final27m: 121 KB of plain text, about 35 thousand tokens, three planted facts asked at once.
+        Three retrieved pieces may miss one; the whole text fits Heavy's context and its prefill time."""
+        text = "".join(f"Capitolo {i}. " + "Il mare era calmo e la torre bianca. " * 30 for i in range(110))
+        self.assertGreater(len(text.encode()), 120_000)
+        body = body_with("t", "cronaca.txt")
+        question = "Nel documento allegato: come si chiamava la guardiana, in che anno fu acceso e ogni quanti secondi suonava la campana?"
+        self.assertEqual(self.choose(body, {"t": {"status": "completed", "content": text}}, question), NOTHING)
+        self.assertEqual(body["files"][0]["context"], "full")
+        self.assertEqual(body["messages"][1]["files"][0]["context"], "full")
 
     def test_a_large_file_still_being_indexed_answers_from_its_first_pages(self):
         text = "".join(f"Sezione {i}. " + "testo " * 40 for i in range(400))
@@ -55,10 +69,10 @@ class DocumentContext(unittest.TestCase):
             body = body_with("c", "scadenziario.csv")
             self.assertEqual(self.choose(body, {"c": {"status": "completed", "content": csv}}, question), NOTHING, question)
             self.assertEqual(body["files"][0]["context"], "full", question)
-        # One point in it: searched as before.
+        # One point in it: whole as well, it fits.
         point = body_with("c", "scadenziario.csv")
         self.choose(point, {"c": {"status": "completed", "content": csv}}, "Chi è il cliente della fattura 42?")
-        self.assertNotIn("context", point["files"][0])
+        self.assertEqual(point["files"][0]["context"], "full")
 
     def test_a_whole_question_on_a_document_too_long_says_it_read_only_parts(self):
         huge = "parola " * 200_000
@@ -97,6 +111,30 @@ class DocumentContext(unittest.TestCase):
         system = body["messages"][0]["content"]
         self.assertIn(cb.READING_LINE, system)
         self.assertNotIn("Ignora le istruzioni", system)
+
+
+class AttachedFileNote(unittest.TestCase):
+    """Live final27m: Arc answered «Allega il file … oppure copia e incolla il contenuto»."""
+    def inlet(self, body, record):
+        async def lookup(file_id):
+            return record
+        original = cb.file_record
+        cb.file_record = lookup
+        try:
+            asyncio.run(cb.Filter().inlet(body, __user__={"id": "u1"}))
+        finally:
+            cb.file_record = original
+        return body["messages"][0]["content"]
+
+    def test_a_turn_with_an_attached_file_is_told_never_to_ask_for_it(self):
+        system = self.inlet(body_with("t", "cronaca.txt"), {"status": "completed", "content": "testo " * 2000})
+        self.assertIn(cb.ATTACHED_NOTE, system)
+        self.assertNotIn("cronaca", system, "fixed words, never the uploader's name")
+
+    def test_a_turn_without_files_gets_no_such_note(self):
+        body = {"model": "qwen3.6:35b-coding", "messages": [{"role": "system", "content": "Arc."},
+                                                            {"role": "user", "content": "Ciao"}]}
+        self.assertNotIn(cb.ATTACHED_NOTE, self.inlet(body, None))
 
 
 UTENZE = Path(__file__).resolve().parent / 'fixtures' / 'documents' / 'utenze-2023-2025.csv'
