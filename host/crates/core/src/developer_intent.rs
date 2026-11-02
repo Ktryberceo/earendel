@@ -288,18 +288,45 @@ pub fn run_only_requested(text: &str) -> bool {
     if intent.is_empty() || cancel().is_search(&intent) {
         return false;
     }
-    let changes = pyre!(concat!(
-        r"\b(?:aggiung\w*|add|adding|crea\w*|create|genera\w*|generate|implement\w*|ripar\w*|repair|corregg\w*|corrett\w*|correct|",
-        r"fix\w*|riscriv\w*|rewrite|scriv\w*|write|svilupp\w*|develop|modific\w*|modify|edit\w*|cambi\w*|change|aggiorn\w*|update|",
-        r"sistem\w*|risolv\w*|resolve|solve|migliora\w*|improve|refactor\w*|rinomin\w*|rename|cancell\w*|elimin\w*|delete|",
-        r"rimuov\w*|remove|sposta\w*|move|install\w*|convert\w*|traduc\w*|translate|fai\s+passare|make\s+(?:it|them|the)\b)"
-    ), I);
-    if changes.is_search(&intent) {
+    if asks_changes(&intent) {
         return false;
     }
     let runs = pyre!(r"\b(?:esegu\w*|lanci\w*|avvi\w*|run|execute|launch|start|controll\w*|verific\w*|check|verify|testa|compil\w*|compile|build)\b", I);
     let runnable = pyre!(r"\b(?:test|tests|build|compila|compile|compiles|progetto|project|programma|program|app|suite|script|pytest|cargo|npm|make)\b", I);
     runs.is_search(&intent) && runnable.is_search(&intent)
+}
+
+/// Verbs that ask to change, create or fix something, once «senza cambiare nulla» and the like are left out.
+fn asks_changes(intent: &str) -> bool {
+    let kept = pyre!(concat!(
+        r"\b(?:senza|without)\s+(?:\w+\s+)?(?:cambi\w*|modific\w*|toccar\w*|chang\w*|modify\w*|touch\w*|edit\w*)\b|",
+        r"\b(?:non|don\W?t|do\s+not)\s+(?:cambi\w*|modific\w*|toccar\w*|change|modify|touch|edit)\b"
+    ), I).sub(" ", intent, 0);
+    pyre!(concat!(
+        r"\b(?:aggiung\w*|add|adding|crea\w*|create|genera\w*|generate|implement\w*|ripar\w*|repair|corregg\w*|corrett\w*|correct|",
+        r"fix\w*|riscriv\w*|rewrite|scriv\w*|write|svilupp\w*|develop|modific\w*|modify|edit\w*|cambi\w*|change|aggiorn\w*|update|",
+        r"sistem\w*|risolv\w*|resolve|solve|migliora\w*|improve|refactor\w*|rinomin\w*|rename|cancell\w*|elimin\w*|delete|",
+        r"rimuov\w*|remove|sposta\w*|move|install\w*|convert\w*|traduc\w*|translate|fai\s+passare|make\s+(?:it|them|the)\b)"
+    ), I).is_search(&kept)
+}
+
+/// A request that only asks to find, show or explain the project's code (its files, lines, functions)
+/// and to change nothing. Live final27s, 2026-11-03: «Nel progetto trova in quali file e in quali righe
+/// si calcola la media dei voti, e mostrami quelle righe senza cambiare nulla». Generic: no test words.
+pub fn inspection_requested(text: &str) -> bool {
+    let intent = normalize_developer_intent(&py::s(text));
+    if intent.is_empty() || cancel().is_search(&intent) || asks_changes(&intent) {
+        return false;
+    }
+    let looks = pyre!(concat!(
+        r"\b(?:trova\w*|cerca\w*|mostra\w*|indica\w*|elenca\w*|leggi\w*|spiega\w*|dimmi|dove|quale|quali|in\s+che|",
+        r"find|show|list|where|which|explain|locate|tell\s+me)\b"
+    ), I);
+    let code = pyre!(concat!(
+        r"\b(?:progett\w*|project|codice|code|file|righ[ae]|line|lines|funzion\w*|function\w*|class[ei]?|class|modul\w*|module|",
+        r"metod\w*|method\w*|variabil\w*|variable\w*|script|sorgent\w*|source)\b"
+    ), I);
+    looks.is_search(&intent) && code.is_search(&intent)
 }
 
 /// The message the person wrote last: a follow-up's own text; never answers to a project's questions.
@@ -444,7 +471,7 @@ pub fn contract(request: &str) -> Value {
     let request_value = py::s(request);
     result.insert("needs_migration".into(), Value::Bool(migration_requested(&request_value)));
     result.insert("source_readonly".into(), Value::Bool(source_verification_requested(&request_value)));
-    result.insert("run_only".into(), Value::Bool(last_request(request).is_some_and(run_only_requested)));
+    result.insert("run_only".into(), Value::Bool(last_request(request).is_some_and(|r| run_only_requested(r) || inspection_requested(r))));
     result.insert("limit_s".into(), json!(DEVELOPER_LIMIT_S));
     result.insert("prerequisites".into(), prerequisites(runtime));
     let names: Vec<String> = pyre!(r#"\b(?:progetto|project)\s+(?:chiamato|denominato|named)\s+("[^"\n]*"|“[^”\n]*”|\S+)"#, I)
@@ -866,6 +893,24 @@ mod tests {
         let mut routes = Routes::new();
         routes.remember(text, route);
         developer_request(&json!({"user_message": text}), true, &routes).unwrap()
+    }
+
+    /// Live final27s, 2026-11-03: «Nel progetto trova in quali file e in quali righe si calcola la media dei
+    /// voti, e mostrami quelle righe senza cambiare nulla» in a project chat. A request to find or show the
+    /// project's code changes nothing: the job reads and searches, and edits no file.
+    #[test]
+    fn a_request_to_find_or_show_the_projects_code_changes_nothing() {
+        for text in ["Nel progetto trova in quali file e in quali righe si calcola la media dei voti, e mostrami quelle righe senza cambiare nulla.",
+                     "dove viene letto il file CSV nel progetto?", "mostrami la funzione che stampa il voto più alto",
+                     "Show me the function that parses the arguments, without changing anything"] {
+            assert!(inspection_requested(text), "{text}");
+            assert_eq!(contract(text)["run_only"], json!(true), "{text}");
+        }
+        for text in ["trova dove si legge il CSV e correggilo", "mostrami la funzione e poi modificala", "Che differenza c'è tra una lista e una tupla?",
+                     "Find the function that prints the grade and make it round to one decimal", "trova il bug nel progetto e sistemalo"] {
+            assert!(!inspection_requested(text), "{text}");
+            assert_eq!(contract(text)["run_only"], json!(false), "{text}");
+        }
     }
 
     /// Live final27, 2026-11-02: a routine's «Esegui i test del progetto e dimmi in una riga se passano»

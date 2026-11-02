@@ -685,6 +685,14 @@ pub fn conversation(body: &Value, history: Option<&Value>, routes: &Routes) -> R
 /// run_command until it ran out of tokens (0.2.13 native round, 2026-10-24). The native app sends
 /// only the current message: its earlier turns are the saved history.
 pub fn project_note(body: &Value, current: &str, history: Option<&Value>, routes: &Routes) -> Result<String, Raise> {
+    let Some(route) = chat_project(body, current, history, routes)? else { return Ok(String::new()) };
+    let runtime = get(&route, "runtime").as_str().filter(|r| RUNTIMES.contains(r)).unwrap_or("software");
+    // Naming start_project here made Light deliberate past its output cap on plain questions.
+    Ok(format!("[Il progetto {runtime} di questa chat è già scritto, verificato e consegnato.]"))
+}
+
+/// The project route of this chat (its branch, else the saved history), None when it has none.
+fn chat_project(body: &Value, current: &str, history: Option<&Value>, routes: &Routes) -> Result<Option<Value>, Raise> {
     let mut priors = di::branch_users(body, current);
     if priors.is_empty() {
         let history = match history {
@@ -697,10 +705,24 @@ pub fn project_note(body: &Value, current: &str, history: Option<&Value>, routes
             .map(|m| di::text(get(m, "content")))
             .collect();
     }
-    let Some(route) = nearest_route(&priors, routes).filter(|r| get(r, "route") == &json!("develop")) else { return Ok(String::new()) };
-    let runtime = get(&route, "runtime").as_str().filter(|r| RUNTIMES.contains(r)).unwrap_or("software");
-    // Naming start_project here made Light deliberate past its output cap on plain questions.
-    Ok(format!("[Il progetto {runtime} di questa chat è già scritto, verificato e consegnato.]"))
+    Ok(nearest_route(&priors, routes).filter(|r| get(r, "route") == &json!("develop")))
+}
+
+/// Live final27s (2026-11-03): in a project chat, «Nel progetto trova in quali file e in quali righe si
+/// calcola la media dei voti…» waited 8.69 s for the classifier, went to the chat and ended as a
+/// calculation. A request to find or show the project's code ([`di::inspection_requested`]) in a chat
+/// that has a project continues that project, read-only (the contract's run_only): its route.
+fn project_read(body: &Value, current: &str, history: Option<&Value>, routes: &Routes) -> Result<Option<Map<String, Value>>, Raise> {
+    if !di::inspection_requested(current) || carries_images(body, history) {
+        return Ok(None);
+    }
+    let Some(prior) = chat_project(body, current, history, routes)? else { return Ok(None) };
+    let mut route = empty_action("develop");
+    for key in ["runtime", "graphical", "desktop"] {
+        route.insert(key.into(), get(&prior, key).clone());
+    }
+    route.insert("rescued".into(), json!("project_read"));
+    Ok(Some(route))
 }
 
 /// The route of the latest earlier request this host remembers.
@@ -953,6 +975,14 @@ pub fn route_request(
         return Ok(None);
     }
     if !project_mode {
+        if let Some(mut route) = project_read(body, &current, history, routes)? {
+            route.insert("source".into(), json!("rule"));
+            route.insert("model".into(), json!(""));
+            route.insert("text_sha256".into(), json!(text_sha256(Some(&current))));
+            route.insert("elapsed_ms".into(), json!(0));
+            route.insert("keyword".into(), json!(keyword_opinion(body, routes)?));
+            return keep_route(body, &current, Value::Object(route), routes, routes_file).map(Some);
+        }
         if let Some(path) = rule_route(body, history, routes)? {
             let mut route = empty_action(path);
             route.insert("reply".into(), json!("answer"));

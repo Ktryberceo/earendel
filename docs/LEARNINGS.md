@@ -2456,3 +2456,15 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
   evaluated into the cache"), the progress frames' shape (`prompt_progress` with `total`, `cache`,
   `processed`), and that Open WebUI builds the same file source for the mark request as for the
   frontend's. The engine log lines `prewarm …` and `cache … reused …` settle all three.
+
+## 2026-11-03 — «si calcola la media» in a code question is not a calculation
+
+- Live final27s, 00:23: in a project chat, «Nel progetto trova in quali file e in quali righe si
+  calcola la media dei voti, e mostrami quelle righe senza cambiare nulla» had keyword route chat.
+  The classifier also said chat, after 8.69 s. The reasoning step's `calc_intent` then matched «calcola»
+  and the turn ended in UNVERIFIED at 28.8 s (events.jsonl, request f8fa9be7). Three fixes:
+  `names_code` keeps calc_intent off code questions (reasoning.rs and scripts/reasoning.py);
+  `di::inspection_requested` makes find/show requests about code run_only, with «senza
+  cambiare nulla» and «non modificare» left out of the change check; and `project_read` routes
+  such a request in a chat with a project to that project by rule. A general question in a
+  project chat still goes to the classifier.

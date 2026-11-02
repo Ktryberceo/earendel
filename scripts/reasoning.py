@@ -119,6 +119,12 @@ IN_SOURCE = re.compile(
 CALC_INTENT = re.compile(
     r"(?i)\b(?:calcola|calculate|compute|quanto\s+fa|quanto\s+vale)\b"
 )
+# Words that name code: a question about code that computes something («in quali righe si calcola la
+# media») asks where it is computed, not for the value (live final27s, 2026-11-03).
+NAMES_CODE = re.compile(
+    r"(?i)\b(?:righ[ae]|line|lines|funzion\w*|function\w*|codice|code|script|progett\w*|project|modul\w*|module|"
+    r"metod\w*|method\w*|class[ei]|class|variabil\w*|variable\w*|sorgent\w*)\b"
+)
 # Asking for a calculation in more words ("…e fammi vedere i passaggi") still names one
 # expression; a date is not one (2026-12-25 would compute 1989).
 CALC_WORDS = re.compile(r"(?i)\b(?:calcol\w*|calculat\w*|comput\w*|quanto\s+(?:fa|fanno|vale|viene))\b")
@@ -168,7 +174,7 @@ def choose(text, has_files=False, routed=False):
         return Decision(CALCULATION, "", found.expression)
     if embedded and embedded.ok and CALC_WORDS.search(body) and not DATE.search(body):
         return Decision(CALCULATION, embedded.text, embedded.expression, embedded.shown)
-    if CALC_INTENT.search(body):
+    if CALC_INTENT.search(body) and not NAMES_CODE.search(body):
         return Decision(CALCULATION)
     if ANALYSIS_REQUEST.search(body):
         return Decision(ANALYSIS)
