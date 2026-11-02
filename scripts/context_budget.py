@@ -149,6 +149,13 @@ def mark_full_file_context(body):
 # its index is still being built (on the CPU it took 3 minutes) the answer comes from its first pages.
 SMALL_FILE_CHARS = 24_000
 FIRST_PAGES_CHARS = 16_000
+# Live final27m: a pointed question on 121 KB of text with planted facts. Once indexed, a text up to
+# this size goes whole whatever the question: about 50 thousand tokens, near a minute of prefill on
+# Heavy (about 925 tokens/s measured, final27k), cached for the follow-ups. Past it, it is searched
+# and the answer says so.
+WHOLE_FILE_CHARS = 160_000
+ATTACHED_NOTE = ("<earendel>A document is attached to this message: its text is in front of you or searchable with "
+                 "search_document. Answer from it; never ask the person to attach it or paste it again.</earendel>")
 READING_LINE = "Sto ancora leggendo il documento: rispondo dalle prime pagine."
 
 
@@ -235,11 +242,12 @@ async def choose_file_context(body, lookup=None, question=None, tables=None):
                         group[index] = {"type": "text", "name": item.get("name") or "tabella", "content": original}
                         continue
             if content is None or len(content) <= SMALL_FILE_CHARS or record.get("status") == "failed" \
-                    or (whole and fits_whole(content, model)):
+                    or (record.get("status") == "completed" and len(content) <= WHOLE_FILE_CHARS
+                        and fits_whole(content, model)) or (whole and fits_whole(content, model)):
                 item["context"] = "full"
             elif record.get("status") == "completed":
                 item.pop("context", None)
-                found["partial"] = found["partial"] or whole
+                found["partial"] = True
             else:
                 name = item.get("name") or "documento"
                 group[index] = {"type": "text", "name": name, "content": content[:FIRST_PAGES_CHARS]}
@@ -844,6 +852,8 @@ class Filter:
         figures = figures_note(tables)
         if figures:
             add_system_note(body, figures)
+        if any(isinstance(item, dict) and item.get("type") in ("file", "text") for group in file_groups(body) for item in group):
+            add_system_note(body, ATTACHED_NOTE)
         note = answer_note(found)
         if note:
             add_system_note(body, note)
