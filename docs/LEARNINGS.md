@@ -801,6 +801,17 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-02 — «Return a JSON» is an answer, not a file; and a failed file must say why.** Verifica
+  Earendel on final27, case `extraction` («Restituisci soltanto un oggetto JSON…»): Light chose
+  `create_file` (format json); the file model wrote the JSON in its reply, never called write_file (no
+  upload in open-webui.log, 11:41:34-41), the one recovery round did the same, and the turn ended
+  `terminal failed` with no reason in events.jsonl. Two fixes: a file chosen for a request to answer in
+  a text format with no file asked for (no file/save/export/download/attachment word, no document
+  format) is answered in the chat (`chat_agent::rescue_answer_format`, `rescued: answer_format`;
+  bench/routing f07, f16 stay files); every refusal of `file_proof` (task_loop/recall.rs) is written as
+  `file_reason` on the artifact event (`no_receipt` here). Lesson: a classifier word like "JSON" names
+  a format, not a destination; and a verifier that returns None without a reason hides the cause.
+
 - **2026-11-01 — A floating menu inside Open WebUI's composer must be its own layer on <body>.** The
   Ragionamento menu lived inside the composer: it took the composer's transparency and stacking and
   drew under Open WebUI's suggestions (final25). On <body>, `position: fixed`, its own opaque surface
