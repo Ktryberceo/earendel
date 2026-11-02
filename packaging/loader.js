@@ -907,6 +907,25 @@
   else document.addEventListener("DOMContentLoaded", start);
 })();
 
+// No model pulls through Ollama. Open WebUI 0.11.4's model selector offers «Scarica "…"» labelled
+// «Ollama» for any search when GET /ollama/api/version answers (live final27o), and Earendel's engine
+// answers it. Earendel never downloads through Ollama (it stays closed): the page gets no version,
+// so the row is never drawn, and a pull never leaves the page.
+(function () {
+  var BLOCKED = /^\/ollama\/api\/(version|pull)$/;
+  var original = window.fetch;
+  window.fetch = function (input, init) {
+    var url = typeof input === "string" ? input : (input && input.url) || "";
+    var path = "";
+    try { path = new URL(url, location.origin).pathname; } catch (e) { path = url; }
+    if (BLOCKED.test(path)) {
+      return Promise.resolve(new Response(JSON.stringify({ detail: "Earendel does not pull models through Ollama." }),
+        { status: 404, headers: { "Content-Type": "application/json" } }));
+    }
+    return original.apply(this, arguments);
+  };
+})();
+
 // Chat header (chat.css makes it solid): a hairline once the messages scroll under it.
 (function () {
   var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
