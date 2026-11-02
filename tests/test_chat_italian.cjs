@@ -35,6 +35,8 @@ test('the + menu and the chat chrome read in Italian', () => {
   assert.equal(it.say('Deleted 2 of 5 items'), 'Eliminati 2 elementi su 5');
   assert.equal(it.say('Attach Files'), null, 'strings Open WebUI already translates are left to it');
   assert.equal(it.say('Nuova chat'), 'Nuova sessione', 'the header says session, like the sidebar');
+  // final27: VoiceOver read the model selector as «Selected model: Arc Heavy».
+  assert.equal(it.say('Selected model: Arc Heavy'), 'Modello scelto: Arc Heavy');
   assert.equal(it.say('New chat'), 'Nuova sessione');
   assert.equal(it.say('Nuova sessione'), null, 'no loop on the translated text');
   const label = textNode('Attach Notes');
