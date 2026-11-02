@@ -130,9 +130,9 @@ pub struct CloudConfig {
     pub xai: ProviderConfig,
     /// Impostazioni › Fornitori › Endpoint personalizzati (Provider::Custom): no address until given.
     pub custom: ProviderConfig,
-    /// Arc's tools with the ChatGPT plan (design docs/design/cloud-tools.md §3.2): the format comes
-    /// from OpenAI's documentation and Codex CLI's source but has not been proven by a live call, so
-    /// it is off until one has; off, plan chats send no tools, as before.
+    /// Arc's tools with the ChatGPT plan (design docs/design/cloud-tools.md §3.2), the format of
+    /// OpenAI's documentation and Codex CLI's source. On since the live proof of 2026-11-02 (GPT-6.1
+    /// Sol: two web-search calls, answer with its source, no error); false sends no tools.
     pub chatgpt_tools: bool,
 }
 
@@ -163,7 +163,7 @@ impl Default for CloudConfig {
                 ],
             },
             custom: ProviderConfig { enabled: false, base_url: String::new(), models: vec![] },
-            chatgpt_tools: false,
+            chatgpt_tools: true,
         }
     }
 }

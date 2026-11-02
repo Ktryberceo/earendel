@@ -1272,8 +1272,8 @@ fn open_webui_web_search_reaches_openai_and_xai_and_their_calls_come_back_and_pa
 /// The ChatGPT plan with `chatgpt_tools` on (design docs/design/cloud-tools.md §3.2): Open WebUI's
 /// tools go as Codex CLI sends them on this route — one `additional_tools` item with the
 /// `functions` namespace, no top-level `tools` — the finished `function_call` comes back as an Ollama
-/// tool call with its `call_id`, and the next turn sends the call and its output as items. Off (the
-/// default), nothing about tools changes (`chatgpt_answers_through_the_public_responses_api…`).
+/// tool call with its `call_id`, and the next turn sends the call and its output as items. Off,
+/// nothing about tools changes (`chatgpt_answers_through_the_public_responses_api…`).
 #[test]
 fn chatgpt_tools_behind_the_flag_go_as_a_functions_namespace_and_calls_round_trip() {
     let (fake, log) = openai_fake();
@@ -1283,7 +1283,9 @@ fn chatgpt_tools_behind_the_flag_go_as_a_functions_namespace_and_calls_round_tri
     let model = "cloud/chatgpt/gpt-test";
     let sent = |n: usize| log.lock().unwrap().iter().filter(|s| s.path == "/v1/responses").nth(n).cloned().unwrap().json();
 
-    // Off: no tools, as before.
+    // Off (now chosen, since the default is on after the live proof): no tools.
+    let off = json!({"chatgpt_tools": false});
+    assert_eq!(request(w.port, "POST", "/earendel/cloud/config", Some(off), &[("X-Earendel-Admin", ADMIN)]).0, 200);
     assert_eq!(request(w.port, "POST", "/api/chat", Some(owui_turn(1, model, "")), &[]).0, 200);
     let off = sent(0);
     assert!(off.get("tools").is_none() && off["input"].as_array().unwrap().iter().all(|i| i["type"] != "additional_tools"), "{off}");

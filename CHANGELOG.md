@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### ChatGPT plan chats use Arc's tools
+- `chatgpt_tools` is on by default: proven live on 2026-11-02 with GPT-6.1 Sol (two web-search calls,
+  answer with its source, no error). Set it false in `cloud.json` to send no tools.
+
 ### A request to only run or check the project changes no file
 - «Esegui i test e dimmi se passano», «controlla se il progetto compila», «lancia i test e riassumi i
   risultati» (also from a routine) run the tests or the build and report: no file tool, no brief or
