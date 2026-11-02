@@ -175,10 +175,15 @@ final class SidebarActionRow: NSControl {
         describe(keys)
     }
 
+    /// Whose row this is, before the title in the tooltip and help (the person's name on
+    /// Impostazioni). Kept when the keys change (final27: show(keys:) dropped it).
+    var owner = "" { didSet { describe(keycaps.map(\.key)) } }
+
     private func describe(_ keys: [String]) {
         let shortcut = keys.joined()
-        toolTip = shortcut.isEmpty ? name : "\(name) (\(shortcut))"
-        setAccessibilityHelp(shortcut.isEmpty ? nil : "Scorciatoia \(shortcut)")
+        let lead = owner.isEmpty ? "" : "\(owner) · "
+        toolTip = lead + (shortcut.isEmpty ? name : "\(name) (\(shortcut))")
+        setAccessibilityHelp(shortcut.isEmpty ? (owner.isEmpty ? nil : owner) : "\(lead)Scorciatoia \(shortcut)")
     }
 
     required init?(coder: NSCoder) { nil }

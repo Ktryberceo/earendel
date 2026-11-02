@@ -761,8 +761,7 @@ final class SessionsSidebarView: NSView {
         }
         agentsRow.icon.setAccessibilityLabel("Avatar di Arc")
         settingsRow.icon.setAccessibilityLabel("Il tuo avatar")
-        let name = avatars.name
-        settingsRow.toolTip = name.isEmpty ? "Impostazioni (⌘,)" : "\(name) · Impostazioni (⌘,)"
+        settingsRow.owner = avatars.name
     }
 
     func show(rows: [SessionRow]?) {

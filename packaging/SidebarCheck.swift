@@ -113,6 +113,17 @@ enum SidebarCheck {
             expect(row.icon.image?.isTemplate == false && row.icon.image?.size == NSSize(width: 20, height: 20), "\(row.title.stringValue) shows an avatar")
         }
         let settings = sidebar.settingsRow
+        // The person's name stays on Impostazioni after the window draws the shortcut in use
+        // (final27: show(keys:) rewrote the tooltip, VoiceOver heard only «Scorciatoia ⌘,»).
+        sidebar.avatars = AvatarPrefs(defaults: defaults)
+        sidebar.avatars.name = "Giuseppe Albrizio"
+        sidebar.showAvatars()
+        settings.show(keys: ["⌘", ","])
+        expect(settings.toolTip == "Giuseppe Albrizio · Impostazioni (⌘,)", "tooltip keeps the name: \(settings.toolTip ?? "")")
+        expect(settings.accessibilityHelp() == "Giuseppe Albrizio · Scorciatoia ⌘,", "help keeps the name: \(settings.accessibilityHelp() ?? "")")
+        sidebar.avatars.name = ""
+        sidebar.showAvatars()
+        expect(settings.toolTip == "Impostazioni (⌘,)" && settings.accessibilityHelp() == "Scorciatoia ⌘,", "no name: \(settings.toolTip ?? "")")
         expect(settings.frame.height == 36 && settings.icon.alignmentRect(forFrame: settings.icon.frame).size == NSSize(width: 20, height: 20)
                && frame(settings, in: sidebar).minY == 8, "Impostazioni at the bottom, a row like the others: \(frame(settings, in: sidebar))")
         for (name, appearance) in [("light", NSAppearance(named: .aqua)!), ("dark", NSAppearance(named: .darkAqua)!)] {
