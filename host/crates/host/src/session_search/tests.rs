@@ -53,7 +53,7 @@ fn put_chat(db: &Connection, id: &str, user: &str, title: &str, updated: i64, te
 }
 
 fn sources(dir: &Path) -> Sources {
-    Sources { webui_db: dir.join("webui.db"), projects: dir.join("Projects") }
+    Sources { webui_db: dir.join("webui.db"), projects: dir.join("Projects"), memory: dir.join("memory") }
 }
 
 fn project(dir: &Path, user: &str, name: &str) -> PathBuf {
@@ -294,6 +294,33 @@ fn the_mcp_endpoint_lists_the_tool_and_answers_for_the_asker() {
     let sidebar = sidebar(&s, ANNA, "lievito").unwrap();
     let ids: Vec<&str> = sidebar["results"].as_array().unwrap().iter().map(|r| r["chat_id"].as_str().unwrap()).collect();
     assert_eq!(ids.len(), 2, "the sidebar keeps the open chat: {sidebar}");
+}
+
+/// Live test final26: the chat kept «uso Zed» with Open WebUI's add_memory, outside the Memoria
+/// page. The same tool server gives every Arc model `ricorda`, which proposes it in the asker's
+/// own Memoria profile.
+#[test]
+fn the_mcp_endpoint_proposes_a_memory_for_the_asker() {
+    let dir = scratch("mcp-memory");
+    let s = sources(&dir.0);
+    let rpc = |body: Value, user: Option<&str>| {
+        let (code, text) = mcp(&s, "POST", body.to_string().as_bytes(), user, Some("c-now"));
+        assert_eq!(code, 200);
+        serde_json::from_str::<Value>(&text).unwrap()
+    };
+    let listed = rpc(json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}), None);
+    let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, [TOOL, MEMORY_TOOL]);
+    let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": MEMORY_TOOL, "arguments": {"testo": "Usa Zed come editor"}}});
+    let anonymous = rpc(call.clone(), None);
+    assert_eq!(anonymous["result"]["isError"], json!(true));
+    assert!(!s.memory.exists(), "nobody asking writes nothing");
+    let done = rpc(call, Some(ANNA));
+    assert_eq!(done["result"]["isError"], json!(false));
+    assert!(done["result"]["content"][0]["text"].as_str().unwrap().contains("pagina Memoria"));
+    let saved = crate::personal_memory::load(&s.memory.join(format!("{}.json", crate::personal_memory::key(ANNA)))).unwrap();
+    assert_eq!(saved.entries.len(), 1);
+    assert_eq!((saved.entries[0].text.as_str(), saved.entries[0].confirmed), ("Usa Zed come editor", false));
 }
 
 #[test]

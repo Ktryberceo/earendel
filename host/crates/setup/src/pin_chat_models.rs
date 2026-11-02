@@ -52,10 +52,12 @@ Give this chat a short title in the same language as the user.
 
 const PSQL: [&str; 11] = chat_context::PSQL;
 
-const ENABLE_MEMORY_SQL: &str = "
-UPDATE config SET value = 'true'::json WHERE key = 'memories.enable';
+// One memory, Earendel's (founder's decision after live test final26): Open WebUI's own stays off.
+// This SQL once turned it back on after ensure_memories_off, and the chat's add_memory kept «uso Zed»
+// where the Memoria page never looks. Its rows stay; import_chat_memories proposes them on the page.
+const DISABLE_CHAT_MEMORY_SQL: &str = "
+UPDATE config SET value = 'false'::json WHERE key = 'memories.enable';
 UPDATE config SET value = 'false'::json WHERE key = 'memories.background_review.enable';
-UPDATE config SET value = '5'::json WHERE key = 'memories.review_interval_turns';
 UPDATE \"user\"
    SET settings = jsonb_set(
      CASE
@@ -63,9 +65,13 @@ UPDATE \"user\"
        ELSE settings::jsonb
      END,
      '{memory}',
-     'true'::jsonb
+     'false'::jsonb
    );
 ";
+
+/// Open WebUI's memories of every user as one JSON array of `[user_id, id, content]` (read only).
+const CHAT_MEMORIES_SQL: &str =
+    "SELECT COALESCE(json_agg(json_build_array(user_id, id, content) ORDER BY created_at), '[]'::json) FROM memory;";
 
 const FULL_FILE_CONTEXT_SQL: &str = "
 UPDATE \"user\"
@@ -114,15 +120,51 @@ UPDATE \"user\"
 const SQLITE_SETTINGS: &str =
     "CASE WHEN settings IS NULL OR json_valid(settings) = 0 OR json_type(settings) <> 'object' THEN '{}' ELSE settings END";
 
-fn enable_memory_sqlite() -> String {
+fn disable_chat_memory_sqlite() -> String {
     format!(
         "
-UPDATE config SET value = 'true' WHERE key = 'memories.enable';
+UPDATE config SET value = 'false' WHERE key = 'memories.enable';
 UPDATE config SET value = 'false' WHERE key = 'memories.background_review.enable';
-UPDATE config SET value = 5 WHERE key = 'memories.review_interval_turns';
-UPDATE \"user\" SET settings = json_set({SQLITE_SETTINGS}, '$.memory', json('true'));
+UPDATE \"user\" SET settings = json_set({SQLITE_SETTINGS}, '$.memory', json('false'));
 "
     )
+}
+
+/// Open WebUI's memories in its SQLite file, opened read-only: `[]` when it has no `memory` table.
+fn chat_memories_sqlite(path: &Path) -> Result<Vec<(String, String, String)>, String> {
+    let db = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| e.to_string())?;
+    db.busy_timeout(std::time::Duration::from_secs(30)).map_err(|e| e.to_string())?;
+    let present: i64 = db.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'memory'", [], |r| r.get(0)).map_err(|e| e.to_string())?;
+    if present == 0 {
+        return Ok(Vec::new());
+    }
+    let mut query = db.prepare("SELECT user_id, id, content FROM memory ORDER BY created_at").map_err(|e| e.to_string())?;
+    let rows = query
+        .query_map([], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, Option<String>>(2)?)))
+        .map_err(|e| e.to_string())?;
+    let mut found = Vec::new();
+    for row in rows {
+        if let (Some(user), Some(id), Some(content)) = row.map_err(|e| e.to_string())? {
+            found.push((user, id, content));
+        }
+    }
+    Ok(found)
+}
+
+/// `[[user_id, id, content], …]` as psql printed it.
+fn chat_memories_json(text: &str) -> Result<Vec<(String, String, String)>, String> {
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let value: serde_json::Value = serde_json::from_str(text.trim()).map_err(|e| e.to_string())?;
+    let rows = value.as_array().ok_or("not a list")?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            let part = |i: usize| row.get(i).and_then(serde_json::Value::as_str).map(str::to_string);
+            Some((part(0)?, part(1)?, part(2)?))
+        })
+        .collect())
 }
 
 fn full_file_context_sqlite() -> String {
@@ -468,7 +510,8 @@ impl Pins<'_> {
             meta.set("profile_image_url", s("/static/favicon.png"));
             let tools: Vec<(&str, Val)> = [
                 ("web_search", true),
-                ("memory", true),
+                // Open WebUI's add_memory: off, Earendel's `ricorda` proposes on the Memoria page.
+                ("memory", false),
                 ("files", true),
                 ("time", true),
                 ("user_input", false),
@@ -718,8 +761,36 @@ impl Pins<'_> {
         Ok(())
     }
 
-    pub fn enable_memory(&self) -> PyResult<()> {
-        self.run_sql(ENABLE_MEMORY_SQL, &enable_memory_sqlite(), "Non sono riuscito ad accendere la memoria.")
+    /// Open WebUI's own memory off, for the instance and every user (see DISABLE_CHAT_MEMORY_SQL).
+    pub fn disable_chat_memory(&self) -> PyResult<()> {
+        self.run_sql(DISABLE_CHAT_MEMORY_SQL, &disable_chat_memory_sqlite(), "Non sono riuscito a spegnere la memoria propria della chat.")
+    }
+
+    /// What the chat kept in Open WebUI's `memory` table becomes proposals on the Memoria page of
+    /// each user (`memory_dir`, personal_memory::dir), once per row. Open WebUI's rows are only read.
+    pub fn import_chat_memories(&self, memory_dir: &Path, now: i64) -> PyResult<()> {
+        let rows = match &self.chat_db {
+            Some(path) if !path.is_file() => return Ok(()),
+            Some(path) => chat_memories_sqlite(path),
+            None => {
+                let mut argv: Vec<&str> = PSQL.to_vec();
+                argv.extend(["-A", "-t", "-q"]);
+                let completed = self.docker.psql(&argv, CHAT_MEMORIES_SQL.as_bytes())?;
+                if completed.returncode != 0 {
+                    Err(String::from_utf8_lossy(&completed.stderr).trim().to_string())
+                } else {
+                    chat_memories_json(&String::from_utf8_lossy(&completed.stdout))
+                }
+            }
+        };
+        match rows {
+            Ok(rows) if !rows.is_empty() => {
+                earendel_host::personal_memory::import_open_webui(memory_dir, &rows, now);
+            }
+            Ok(_) => {}
+            Err(error) => self.say(&format!("Non sono riuscito a leggere i ricordi della chat: {error}")),
+        }
+        Ok(())
     }
 
     /// The window otherwise asks the model to search a file it already extracted.
@@ -810,7 +881,11 @@ impl Pins<'_> {
                 self.ensure(&token, &existing, &s(name), false, false)?;
             }
         }
-        self.enable_memory()?;
+        self.disable_chat_memory()?;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        // Tests never write the person's real Memoria.
+        let memory_dir = if cfg!(test) { std::env::temp_dir().join(format!("earendel-pins-memoria-{}", std::process::id())) } else { earendel_host::personal_memory::dir() };
+        self.import_chat_memories(&memory_dir, now)?;
         self.retire_saved_model()?;
         self.prefer_full_file_context()?;
         self.hide_release_notes()?;
@@ -1196,16 +1271,18 @@ mod tests {
         let value = |key: &str| -> String {
             db.query_row("SELECT CAST(value AS TEXT) FROM config WHERE key = ?1", [key], |r| r.get(0)).unwrap()
         };
-        assert_eq!(value("memories.enable"), "true");
+        // Live test final26: this SQL turned Open WebUI's memories back on after ensure_memories_off,
+        // and the chat kept «uso Zed» where the Memoria page never looks. One memory: Earendel's.
+        assert_eq!(value("memories.enable"), "false");
         assert_eq!(value("memories.background_review.enable"), "false");
-        assert_eq!(value("memories.review_interval_turns"), "5");
         assert_eq!(value("chat.context_compaction.enable"), "false");
         let defaults: serde_json::Value = serde_json::from_str(&value("models.default_params")).unwrap();
         assert_eq!(defaults["num_ctx"], 262144);
         let settings = |id: &str| -> serde_json::Value {
             serde_json::from_str(&db.query_row("SELECT settings FROM \"user\" WHERE id = ?1", [id], |r| r.get::<_, String>(0)).unwrap()).unwrap()
         };
-        assert_eq!(settings("a")["memory"], true);
+        assert_eq!(settings("a")["memory"], false);
+        assert_eq!(settings("b")["memory"], false);
         assert_eq!(settings("a")["ui"]["models"], serde_json::json!(["qwen3.5:9b"]));
         assert_eq!(settings("a")["ui"]["defaultUploadContext"], "full");
         assert_eq!(settings("b")["ui"]["defaultUploadContext"], "full");
@@ -1240,9 +1317,91 @@ mod tests {
             echo: false,
             chat_db: Some(missing.clone()),
         };
-        pins.enable_memory().unwrap();
-        assert_eq!(pins.messages.borrow().as_slice(), ["Non sono riuscito ad accendere la memoria."]);
+        pins.disable_chat_memory().unwrap();
+        assert_eq!(pins.messages.borrow().as_slice(), ["Non sono riuscito a spegnere la memoria propria della chat."]);
         assert!(!missing.exists());
+    }
+
+    /// What the chat kept in Open WebUI's own `memory` table before Earendel's memory was the only
+    /// one becomes proposals on the Memoria page, once; Open WebUI's rows stay as they are.
+    #[test]
+    fn open_webui_memories_move_to_the_memoria_page_as_proposals() {
+        let dir = std::env::temp_dir().join(format!("earendel-pins-memories-{}", io::uuid4_hex()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("webui.db");
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute_batch(
+            "CREATE TABLE memory (id VARCHAR PRIMARY KEY, user_id VARCHAR, content TEXT, updated_at BIGINT, created_at BIGINT, type VARCHAR, path TEXT, meta JSON);
+             INSERT INTO memory VALUES ('r1', 'user-a', 'Usa Zed come editor, non VS Code', 1, 1, 'context', NULL, NULL),
+                                       ('r2', 'user-b', 'Si chiama Anna', 2, 2, 'context', NULL, NULL);",
+        )
+        .unwrap();
+        let docker = NoDocker;
+        let pins = Pins {
+            chat_url: String::new(),
+            ollama_url: String::new(),
+            email: String::new(),
+            password: String::new(),
+            scripts: repo_scripts(),
+            profile: Profile::new(32768).unwrap(),
+            docker: &docker,
+            messages: RefCell::new(vec![]),
+            echo: false,
+            chat_db: Some(path.clone()),
+        };
+        let memory = dir.join("memory");
+        pins.import_chat_memories(&memory, 5).unwrap();
+        pins.import_chat_memories(&memory, 6).unwrap();
+        let profile = |user: &str| earendel_host::personal_memory::load(&memory.join(format!("{}.json", earendel_host::personal_memory::key(user)))).unwrap();
+        let a = profile("user-a");
+        assert_eq!(a.entries.len(), 1, "imported once");
+        assert_eq!((a.entries[0].text.as_str(), a.entries[0].confirmed, a.entries[0].source.as_str()), ("Usa Zed come editor, non VS Code", false, "proposal"));
+        assert_eq!(profile("user-b").entries[0].text, "Si chiama Anna");
+        let left: i64 = db.query_row("SELECT COUNT(*) FROM memory", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 2, "Open WebUI's rows are never deleted");
+        assert!(pins.messages.borrow().is_empty(), "{:?}", pins.messages.borrow());
+        // A chat database without the table (a fresh one) imports nothing and says nothing.
+        let empty = dir.join("empty.db");
+        rusqlite::Connection::open(&empty).unwrap().execute_batch("CREATE TABLE config (key TEXT);").unwrap();
+        let pins = Pins { chat_db: Some(empty), ..pins };
+        pins.import_chat_memories(&dir.join("other"), 7).unwrap();
+        assert!(!dir.join("other").exists());
+        drop(db);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The Docker chat keeps the same table in Postgres: read with one query, never written.
+    #[test]
+    fn open_webui_memories_of_the_docker_chat_are_read_with_psql() {
+        struct Rows(RefCell<Vec<(Vec<String>, String)>>);
+        impl Docker for Rows {
+            fn psql(&self, argv: &[&str], input: &[u8]) -> PyResult<io::Completed> {
+                self.0.borrow_mut().push((argv.iter().map(|a| a.to_string()).collect(), String::from_utf8_lossy(input).into_owned()));
+                Ok(io::Completed { returncode: 0, stdout: br#"[["user-a", "r1", "Usa Zed"]]"#.to_vec(), stderr: vec![] })
+            }
+        }
+        let docker = Rows(RefCell::new(vec![]));
+        let pins = Pins {
+            chat_url: String::new(),
+            ollama_url: String::new(),
+            email: String::new(),
+            password: String::new(),
+            scripts: repo_scripts(),
+            profile: Profile::new(32768).unwrap(),
+            docker: &docker,
+            messages: RefCell::new(vec![]),
+            echo: false,
+            chat_db: None,
+        };
+        let memory = std::env::temp_dir().join(format!("earendel-pins-pg-memories-{}", io::uuid4_hex()));
+        pins.import_chat_memories(&memory, 5).unwrap();
+        let saved = earendel_host::personal_memory::load(&memory.join(format!("{}.json", earendel_host::personal_memory::key("user-a")))).unwrap();
+        assert_eq!(saved.entries[0].text, "Usa Zed");
+        let calls = docker.0.borrow();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].1.trim_start().starts_with("SELECT") && calls[0].1.contains("FROM memory"), "{}", calls[0].1);
+        assert!(!calls[0].1.to_uppercase().contains("DELETE") && !calls[0].1.to_uppercase().contains("UPDATE"));
+        std::fs::remove_dir_all(&memory).unwrap();
     }
 
     #[test]
@@ -1283,6 +1442,11 @@ mod tests {
         };
         assert_eq!(tools(true), "[\"write_file\", \"server:mcp:earendel-sessioni\"]");
         assert_eq!(tools(false), "[\"server:mcp:earendel-sessioni\"]");
+        // Open WebUI's memory tools (add_memory) stay off on Arc's models: `ricorda` of the same tool
+        // server proposes on the Memoria page instead (live test final26).
+        let body = pins.model_body(&s("qwen3.5:9b"), true, true);
+        let builtin = get(&get(&body, "meta").unwrap().unwrap(), "builtinTools").unwrap().unwrap();
+        assert!(matches!(builtin.get("memory"), Some(Val::Bool(false))), "{}", py::dumps(&builtin, true, None));
         assert_eq!(SESSIONS_TOOL_ID, format!("server:mcp:{}", earendel_host::session_search::OPEN_WEBUI_ID));
     }
 

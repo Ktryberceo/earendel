@@ -1055,7 +1055,7 @@ fn test_the_session_search_routes_answer_their_own_callers() {
              INSERT INTO chat VALUES ('c-pane', 'user-http', 'Ricetta', 10, 0, '{\"messages\": [{\"role\": \"user\", \"content\": \"il lievito madre\"}]}');",
         )
         .unwrap();
-    *ss::TEST_SOURCES.lock().unwrap() = Some(ss::Sources { webui_db: dir.join("webui.db"), projects: dir.join("Projects") });
+    *ss::TEST_SOURCES.lock().unwrap() = Some(ss::Sources { webui_db: dir.join("webui.db"), projects: dir.join("Projects"), memory: dir.join("memory") });
     let local = "Host: 127.0.0.1:47321\r\n";
     let found = ask_raw(&host, format!("GET /earendel/sessions/search?q=lievito HTTP/1.1\r\n{local}Authorization: Bearer fixture\r\n\r\n").into_bytes());
     assert!(found.starts_with("HTTP/1.1 200") && found.contains("\"chat_id\": \"c-pane\""), "{found}");

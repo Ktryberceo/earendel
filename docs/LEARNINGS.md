@@ -1740,3 +1740,19 @@ saves the slot (≈7 s); and the filter's diagnostics log a tool as completed on
 stream starts, so «tool done → first word» in events.jsonl includes the next prompt's processing.
 Under swap a 31-token prompt took 8.5 s on Heavy. Pages are now held to 2 × 4000 characters per
 answer (chat_server.rs `CHAT_PAGE_CHARS`, `CHAT_PAGES_PER_ANSWER`).
+
+## 2026-11-02 — "Open WebUI's memories are off" was only half true: two switches, the later one won
+
+final26: «D'ora in poi tieni a mente che come editor uso Zed» went to Open WebUI's `memory` table
+(add_memory, "Ho preso nota"); the Memoria page showed nothing, yet a new chat remembered Zed. Setup
+turned `ENABLE_MEMORIES` off through the admin API (`memories.enable` row) and then, a few steps
+later in the same run, `enable_memory()` wrote `memories.enable = true` and every user's
+`settings.memory = true` by SQL; Arc's models also had `builtinTools.memory = true`. Open WebUI 0.11.4
+gives add_memory when `memories.enable`, the model's builtin category and the user's `memory`
+feature are all on (utils/tools.py). The host's prefix parser also missed the request: the opening
+came after a lead-in ("D'ora in poi"). Fix: one memory, Earendel's. Setup now writes all three off,
+the parser skips common lead-ins, the session MCP server gives every Arc model `ricorda` (a
+proposal in the asker's Memoria), and Open WebUI's old rows become proposals once (ids kept in the
+profile, rows left in place). Lesson: when two steps set the same switch, test the end state of the
+whole run, not each step. Evidence: `the_native_chat_is_configured_in_its_sqlite_file`,
+`the_mcp_endpoint_proposes_a_memory_for_the_asker`, `open_webui_memories_become_proposals_once`.
