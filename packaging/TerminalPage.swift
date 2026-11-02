@@ -15,10 +15,14 @@ struct TerminalState: Equatable {
     var agentsKnown: Bool
 }
 
-/// The running rows of the Agenti tree: the job and each helper still queued or working.
+/// The running rows of the Agenti tree: the job and each helper still queued or working, then the
+/// chat answers in progress (the turns the status bar counts).
 func terminalBackground(_ agents: AgentsState?) -> [AgentRowModel] {
-    (agents?.trees ?? []).flatMap { [$0.job] + $0.agents }.filter { $0.status == "working" || $0.status == "queued" }
+    (agents?.trees ?? []).flatMap { [$0.job] + $0.agents }.filter { $0.status == "working" || $0.status == "queued" } + (agents?.chat ?? [])
 }
+
+/// A chat answer's row (the host's `chat:` id): it belongs to no job, so no project narrows it away.
+func terminalChatRow(_ row: AgentRowModel) -> Bool { row.id.hasPrefix("chat:") }
 
 /// The Ferma of a running command: its job's row when the host lists it, else the only running job.
 func terminalStopID(for command: TerminalCommand, jobs: [AgentTree]) -> String? {
@@ -206,7 +210,7 @@ final class TerminalPageView: NSView {
         // The work in progress, on top, with Ferma (in the panel: this project's only).
         let ids = Set(jobs.map(\.jobID))
         let background = embedded
-            ? state.background.filter { row in trees.contains { tree in ids.contains(tree.job.id) && ([tree.job] + tree.agents).contains(row) } }
+            ? state.background.filter { row in terminalChatRow(row) || trees.contains { tree in ids.contains(tree.job.id) && ([tree.job] + tree.agents).contains(row) } }
             : state.background
         if stateFilter == nil || stateFilter == .running {
             add(sectionTitle(L("IN CORSO")))

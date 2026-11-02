@@ -22,7 +22,7 @@
 use super::handle::{progress_of, status_line};
 use super::http::reply_json;
 use super::services::{projects_dir, Writer};
-use super::state::{lock, Host};
+use super::state::{lock, Host, TurnRef};
 use super::view::{self, auth_from, dumps, Headers};
 use super::{monotonic, Res};
 use crate::language::{english, pick};
@@ -539,16 +539,52 @@ pub(super) async fn chats(host: &Host, auth: &Headers) -> Res<Vec<Value>> {
     Ok(rows)
 }
 
-/// The caller's live turns (a turn keeps the auth headers it came with).
-fn status_turns(host: &Host, auth: &Headers, now: f64) -> Vec<Value> {
+/// The caller's live turns with their data (a turn keeps the auth headers it came with): what the
+/// bar counts as «Arc al lavoro» and the panel lists in «IN CORSO».
+fn caller_turns(host: &Host, auth: &Headers) -> Vec<(TurnRef, Value)> {
     let caller = auth.get("authorization").filter(|v| truthy(v)).cloned();
     host.active_values()
         .into_iter()
-        .map(|t| lock(&t.data).clone())
-        .filter(|t| !truthy(get(t, "settled")) && caller.is_some() && get(get(t, "auth"), "authorization") == caller.as_ref().unwrap())
         .map(|t| {
+            let data = lock(&t.data).clone();
+            (t, data)
+        })
+        .filter(|(_, t)| !truthy(get(t, "settled")) && caller.is_some() && get(get(t, "auth"), "authorization") == caller.as_ref().unwrap())
+        .collect()
+}
+
+fn status_turns(host: &Host, auth: &Headers, now: f64) -> Vec<Value> {
+    caller_turns(host, auth)
+        .into_iter()
+        .map(|(_, t)| {
             let live = progress_of(&t, now, None);
             json!({"chat_id": get(&t, "chat_id"), "model": get(&t, "model"), "elapsed_ms": get(&live, "elapsed_ms")})
+        })
+        .collect()
+}
+
+/// The caller's live turns without a job board (a job's turn is its tree), as rows the panel
+/// draws in «IN CORSO»: the same turns the bar counts, so the two never disagree.
+fn chat_rows(host: &Host, auth: &Headers, now: f64) -> Vec<Value> {
+    caller_turns(host, auth)
+        .into_iter()
+        .filter(|(turn, _)| host.services.runtime.board(turn).is_none())
+        .map(|(turn, t)| {
+            let live = progress_of(&t, now, host.services.runtime.progress(&turn, now));
+            let model = get(&t, "model").as_str().unwrap_or("").to_string();
+            json!({
+                "id": format!("chat:{}", get(&t, "message_id").as_str().unwrap_or("")),
+                "chat_id": get(&t, "chat_id"),
+                "role_text": "Arc",
+                "goal": pick("Risponde in chat", "Answering in chat"),
+                "model": model,
+                "model_text": model_role(&model).0,
+                "status": "working",
+                "status_text": pick("Al lavoro", "Working"),
+                "elapsed_ms": get(&live, "elapsed_ms"),
+                "last_step": {"text": status_line(&live)},
+                "stoppable": false,
+            })
         })
         .collect()
 }
@@ -677,7 +713,9 @@ async fn agents_route(host: &Arc<Host>, account: &Path, auth: &Headers, method: 
                 tree
             })
             .collect();
-        return writer.write(&reply(200, agents_payload(trees))).await;
+        let mut payload = agents_payload(trees);
+        payload["chat"] = json!(chat_rows(host, auth, monotonic()));
+        return writer.write(&reply(200, payload)).await;
     }
     let id = route.strip_prefix("/earendel/agents/").and_then(|r| r.strip_suffix("/stop")).unwrap_or("");
     if method != "POST" || !chat_id_ok(id) {
@@ -1078,6 +1116,44 @@ mod tests {
         let (_, body) = ask(&host, &projects, "GET", AGENTS);
         assert_eq!(body["active"], json!(false));
         assert_eq!(body["jobs"][0]["agents"][1]["status_text"], "Fermato", "finished agents stay listed with their outcome");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// final27j live: after a chat answer the bar read «Arc al lavoro · Heavy» while «IN CORSO»
+    /// read «Arc non sta lavorando.»: the bar counts the caller's live chat turns, the panel only
+    /// job boards. Both now read the same turns, and a settled turn leaves both.
+    #[test]
+    fn the_bar_and_the_agents_route_agree_on_a_chat_turn() {
+        use super::super::state::Turn;
+        use super::super::testing::{host_with, ok, quiet_services, scratch};
+        let dir = scratch("bar-agrees");
+        let (host, _calls) = host_with(&dir, quiet_services(), Box::new(|call| match call.path.as_str() {
+            "/api/v1/auths/" => ok(200, br#"{"id": "user-1"}"#),
+            _ => ok(404, b"{}"),
+        }));
+        let projects = dir.join("Projects");
+        let auth = json!({"authorization": "Bearer t", "cookie": "token=t"});
+        let turn = Turn::new(json!({"chat_id": "c1", "message_id": "m1", "started_at": 1.0, "phase": "attesa", "model": "qwen3.6:35b-coding", "auth": auth}), true);
+        host.active_set("m1", turn.clone());
+        host.active_set("m2", Turn::new(json!({"chat_id": "c2", "started_at": 1.0, "model": "qwen3.5:9b", "auth": {"authorization": "Bearer other"}}), true));
+
+        let (_, status) = ask(&host, &projects, "GET", STATUS);
+        let (_, agents) = ask(&host, &projects, "GET", AGENTS);
+        assert_eq!(status["busy"].as_array().unwrap().len(), 1, "another account's turn is not the caller's");
+        let rows = agents["chat"].as_array().cloned().unwrap_or_default();
+        assert_eq!(rows.len(), 1, "the panel lists the turn the bar counts: {agents}");
+        let row = &rows[0];
+        assert_eq!((row["chat_id"].clone(), row["status"].clone(), row["role_text"].clone(), row["model_text"].clone()),
+                   (json!("c1"), json!("working"), json!("Arc"), json!("Heavy")));
+        assert_eq!(row["last_step"]["text"], json!("In attesa della risposta."));
+        assert_eq!(agents["active"], json!(false), "a chat turn is not a subagent: the Agenti panel stays as it was");
+
+        // The answer ends; the engine may keep working (a slot save, a primer): neither view counts it.
+        turn.set("settled", json!(true));
+        let (_, status) = ask(&host, &projects, "GET", STATUS);
+        let (_, agents) = ask(&host, &projects, "GET", AGENTS);
+        assert_eq!(status["busy"], json!([]));
+        assert_eq!(agents["chat"], json!([]));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
