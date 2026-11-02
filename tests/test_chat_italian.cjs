@@ -38,6 +38,20 @@ test('the + menu and the chat chrome read in Italian', () => {
   // final27: VoiceOver read the model selector as «Selected model: Arc Heavy».
   assert.equal(it.say('Selected model: Arc Heavy'), 'Modello scelto: Arc Heavy');
   assert.equal(it.say('New chat'), 'Nuova sessione');
+  // final27f-l: the attachment chip, the sources button, the search modal and the page landmarks
+  // were English; «Select a conversation to preview» came out half translated through the
+  // «Select {{name}}» pattern.
+  assert.equal(it.say('Remove File'), 'Rimuovi il file');
+  assert.equal(it.say('Toggle 1 source'), 'Mostra o nascondi 1 fonte');
+  assert.equal(it.say('Toggle 3 sources'), 'Mostra o nascondi 3 fonti');
+  assert.equal(it.say('search for folders'), 'cerca nelle cartelle');
+  assert.equal(it.say('search for pinned chats'), 'cerca nelle sessioni fissate');
+  assert.equal(it.say('search for shared chats'), 'cerca nelle sessioni condivise');
+  assert.equal(it.say('search for archived chats'), 'cerca nelle sessioni archiviate');
+  assert.equal(it.say('Select a conversation to preview'), 'Scegli una sessione da vedere in anteprima');
+  assert.equal(it.say('Select Arc Heavy model'), 'Scegli il modello Arc Heavy');
+  assert.equal(it.say('Skip to main content'), 'Vai al contenuto principale');
+  assert.equal(it.say('Chat Conversation'), 'Conversazione');
   assert.equal(it.say('Nuova sessione'), null, 'no loop on the translated text');
   const label = textNode('Attach Notes');
   const button = element({'aria-label': 'Scroll to bottom', title: 'Ask for approval'}, [label]);
