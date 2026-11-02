@@ -1756,3 +1756,16 @@ proposal in the asker's Memoria), and Open WebUI's old rows become proposals onc
 profile, rows left in place). Lesson: when two steps set the same switch, test the end state of the
 whole run, not each step. Evidence: `the_native_chat_is_configured_in_its_sqlite_file`,
 `the_mcp_endpoint_proposes_a_memory_for_the_asker`, `open_webui_memories_become_proposals_once`.
+## 2026-11-02 — macOS's memory level counts the models' own files as free
+
+`kern.memorystatus_level` counts file-backed pages as available, and llama.cpp maps the GGUF
+files: when macOS pages a loaded model out, its weights show up as "free" while the model will take
+them back at its next request (final26: «Libera adesso 48,8 GB» beside «In uso dai modelli 36,4 GB»
+on a 68.7 GB Mac). With swap almost full the level also overstates what can be freed (8.2 GB said,
+vm_stat 3.9, swap 35 993 of 36 864 MiB). One rule now (engine `memory.rs`): with swap ≥ 90 % only
+vm_stat's pages count; what is free beside the loaded models never exceeds the Mac less them
+(`free_beside_models`); `room_for` decides "enough to start", used by Verifica as well, which had
+its own gate (pressure level 1 and vm_stat ≥ 2 GiB) and refused while the page said 44 GB.
+Evidence: engine tests `available_memory_is_vm_stat_pages_alone_when_swap_is_almost_full`,
+`free_memory_beside_the_loaded_models_never_exceeds_the_mac`, verify
+`verification_admits_on_the_engines_criterion_and_says_why_not`.

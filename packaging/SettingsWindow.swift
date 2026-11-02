@@ -673,6 +673,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         modelSearch.request = { [weak self] method, path, body, done in self?.arc.request(method, path, body, done) ?? done(0, nil) }
         modelSearch.levelUsing = { [weak self] path in self?.machine?.changed.first { $0.value == path }?.key }
         modelSearch.onRemoved = { [weak self] in self?.refreshModels() }
+        modelSearch.onLevelChanged = { [weak self] in self?.refreshModels() }
         page.stack.addArrangedSubview(modelSearch.view)
         modelSearch.view.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         showMachine(nil)
@@ -1029,6 +1030,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         guard let role = sender.identifier?.rawValue else { return }
         arc.request("POST", "/earendel/models/use", ["role": role, "reset": true]) { [weak self] code, value in
             guard let self else { return }
+            if code == 200 { for offer in self.offers where offer.role == role { self.offerNotes[offer.file] = nil } }
             self.say(code == 200 ? levelChangeText(value, level: role.prefix(1).uppercased() + role.dropFirst(), model: nil) : "Non salvato: riprova.", problem: code != 200)
             self.refreshModels()
         }
@@ -1089,7 +1091,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             line = settingsState("Il motore non ha detto quanta memoria ha questo Mac: riprova quando è pronto.")
         }
         let budget = info?.budgetGB.map { "Fino a \(MachineInfo.gb($0)) per i modelli di Arc insieme: il resto resta a macOS e alle tue app." }
-        fill(machineSlot, SettingsGroup("Questo Mac", footnote: budget, style: .list(symbol: "desktopcomputer", tag: nil, accessory: nil), [line]))
+        let warning: [NSView] = info?.warning.map { [settingsState($0, problem: true)] } ?? []
+        let footnote = [budget, info == nil ? nil : MachineInfo.footnote].compactMap { $0 }.joined(separator: " ")
+        fill(machineSlot, SettingsGroup("Questo Mac", footnote: footnote.isEmpty ? nil : footnote, style: .list(symbol: "desktopcomputer", tag: nil, accessory: nil), warning + [line]))
         showModels(localRows)
     }
 

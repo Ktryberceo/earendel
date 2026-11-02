@@ -43,9 +43,9 @@ final class ProviderAccounts: NSObject {
         chatgptRow.accessory?.isHidden = true
         chatgptRow.identifier = NSUserInterfaceItemIdentifier("account-chatgpt")
         anthropicRow = SettingsRow(title: "Anthropic (Claude)",
-                                   detail: "Anthropic non consente di usare l’abbonamento Claude in altre app: per Claude serve una chiave API.", control: nil)
+                                   detail: "Anthropic non consente di usare l’abbonamento Claude in altre app: per Claude serve una chiave API, nella pagina Fornitori › Chiavi API.", control: nil)
         xaiRow = SettingsRow(title: "xAI (Grok)",
-                             detail: "Non disponibile: xAI non ha pubblicato una regola per l’accesso con l’abbonamento. Puoi usare una chiave API.", control: nil)
+                             detail: "Non disponibile: xAI non ha pubblicato una regola per l’accesso con l’abbonamento. Puoi usare una chiave API, nella pagina Fornitori › Chiavi API.", control: nil)
     }
 
     var connected: Bool { state?.chatgpt?.connected == true }
@@ -200,7 +200,7 @@ final class ProviderAccountsView: NSView {
         let others: [NSView] = (accounts.connected ? [] : [accounts.chatgptRow]) + [accounts.anthropicRow, accounts.xaiRow]
         fill(connectedSlot, SettingsGroup("Collegati", style: .list(symbol: nil, tag: nil, accessory: nil), connected))
         fill(otherSlot, SettingsGroup("Altri fornitori",
-                                      footnote: "Con ChatGPT le richieste contano nel limite del tuo piano, che vedi e cambi in ChatGPT › Impostazioni › Utilizzo: il budget in dollari vale solo per le chiavi API. Earendel non vede la tua password e non riceve le tue conversazioni di ChatGPT.",
+                                      footnote: "Con ChatGPT le richieste contano nel limite del tuo piano, che vedi e cambi in ChatGPT › Impostazioni › Utilizzo: il budget in dollari della pagina Chiavi API vale solo per le chiavi API. Earendel non vede la tua password e non riceve le tue conversazioni di ChatGPT.",
                                       style: .list(symbol: nil, tag: nil, accessory: nil), others))
         otherSlot.isHidden = !showingOthers
         more.title = showingOthers ? "Chiudi" : "Collega un altro fornitore"

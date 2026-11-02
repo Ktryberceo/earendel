@@ -483,6 +483,7 @@ version = "0.1.0"
 dependencies = [
  "earendel-core",
  "earendel-data",
+ "earendel-engine",
  "earendel-host",
  "earendel-job",
  "libc",

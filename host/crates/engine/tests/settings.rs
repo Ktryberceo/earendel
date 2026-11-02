@@ -177,3 +177,42 @@ fn available_memory_is_macos_own_estimate_when_it_gives_one() {
     assert!(available_gb_from(None, 68_719_476_736, Some(vm)).is_some_and(|g| g > 9.9));
     assert!(available_gb_from(Some("x"), 0, None).is_none());
 }
+
+/// final26, «Questo Mac»: 8.2 GB «libera» while vm_stat's free + inactive + speculative said 3.9 and
+/// swap held 35 993 of 36 864 MiB. With swap almost full macOS cannot move more out of memory, so
+/// its level (which counts the file cache, the models' own mapped weights included) is not free:
+/// only vm_stat's pages count, for the engine's budget and the page alike.
+#[test]
+fn available_memory_is_vm_stat_pages_alone_when_swap_is_almost_full() {
+    use earendel_engine::memory::{available_gb_with, swap_almost_full, swap_gb_in};
+    let swap = swap_gb_in("total = 36864.00M  used = 35993.25M  free = 870.75M  (encrypted)\n").unwrap();
+    assert!((swap.0 - 35993.25 * 1048576.0 / 1e9).abs() < 1e-6 && (swap.1 - 36864.0 * 1048576.0 / 1e9).abs() < 1e-6, "{swap:?}");
+    assert!(swap_almost_full(Some(swap)));
+    assert!(!swap_almost_full(swap_gb_in("total = 4096.00M  used = 1024.00M  free = 3072.00M  (encrypted)")));
+    assert!(!swap_almost_full(swap_gb_in("total = 0.00M  used = 0.00M  free = 0.00M  ")), "no swap file yet: nothing to warn about");
+    assert_eq!(swap_gb_in("total = 2.00G  used = 1.00G  free = 1.00G"), Some((1073741824.0 / 1e9, 2147483648.0 / 1e9)));
+    assert_eq!(swap_gb_in("nothing"), None);
+    // 3.9 GB of pages (16 KiB each), macOS's level at 12 % of 64 GiB (8.2 GB).
+    let pages = (3.9e9 / 16384.0) as u64;
+    let vm = format!("Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                   {}.\nPages inactive:                               {}.\nPages speculative:                                 0.\nPages purgeable:                                   0.\n", pages / 2, pages - pages / 2);
+    let full = available_gb_with(Some("12"), 68_719_476_736, Some(&vm), Some(swap)).unwrap();
+    assert!((full - 3.9).abs() < 0.01, "swap almost full: vm_stat's pages, not the level: {full}");
+    let roomy = available_gb_with(Some("12"), 68_719_476_736, Some(&vm), Some((1.0, 4.0))).unwrap();
+    assert!((roomy - 0.12 * 68_719_476_736.0 / 1e9).abs() < 1e-9, "swap with room: the larger of the two, as before: {roomy}");
+    assert!((available_gb_with(Some("12"), 68_719_476_736, None, Some(swap)).unwrap() - 8.25).abs() < 0.01, "no vm_stat: the level is all there is");
+}
+
+/// final26, «Questo Mac»: «Libera adesso 48,8 GB» beside «In uso dai modelli 36,4 GB» on a 68.7 GB
+/// Mac. macOS had paged the loaded models out, so their mapped files counted as free; the models
+/// take that memory back at their next request. What is free beside the loaded models never makes,
+/// with them, more than the Mac has.
+#[test]
+fn free_memory_beside_the_loaded_models_never_exceeds_the_mac() {
+    use earendel_engine::memory::free_beside_models;
+    let free = free_beside_models(Some(48.8), Some(68.72), 36.4).unwrap();
+    assert!((free - 32.32).abs() < 1e-9, "{free}");
+    assert_eq!(free_beside_models(Some(3.9), Some(68.72), 36.4), Some(3.9), "a smaller reading stays");
+    assert_eq!(free_beside_models(Some(10.0), None, 36.4), Some(10.0), "the Mac's size unknown: the reading");
+    assert_eq!(free_beside_models(None, Some(68.72), 36.4), None);
+    assert_eq!(free_beside_models(Some(5.0), Some(30.0), 40.0), Some(0.0), "never below zero");
+}

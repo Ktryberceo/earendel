@@ -26,6 +26,81 @@ pub fn available_gb_from(level: Option<&str>, memory_bytes: u64, vm_stat: Option
     }
 }
 
+/// Swap used at or past this share of the swap files is "almost full" (final26: 35 993 of 36 864
+/// MiB, the Mac slow, nothing said).
+pub const SWAP_ALMOST_FULL: f64 = 0.9;
+
+/// Swap (used, total) in GB from `sysctl vm.swapusage` ("total = 36864.00M  used = 35993.25M ...";
+/// M and G are binary units).
+pub fn swap_gb_in(text: &str) -> Option<(f64, f64)> {
+    let value = |label: &str| -> Option<f64> {
+        let rest = text.split(&format!("{label} = ")).nth(1)?.split_whitespace().next()?;
+        let (number, unit) = rest.split_at(rest.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(rest.len()));
+        let scale = match unit {
+            "K" => 1024.0,
+            "M" => 1024.0 * 1024.0,
+            "G" => 1024.0 * 1024.0 * 1024.0,
+            "" | "B" => 1.0,
+            _ => return None,
+        };
+        Some(number.parse::<f64>().ok()? * scale / 1e9)
+    };
+    Some((value("used")?, value("total")?))
+}
+
+/// Whether swap is almost full ([`SWAP_ALMOST_FULL`]); no swap files yet is not.
+pub fn swap_almost_full(swap: Option<(f64, f64)>) -> bool {
+    swap.is_some_and(|(used, total)| total > 0.0 && used >= SWAP_ALMOST_FULL * total)
+}
+
+/// [`available_gb_from`], except with swap almost full: then macOS cannot move more out of memory,
+/// and its level (which counts the file cache, the loaded models' mapped weights included) is not
+/// free; only `vm_stat`'s pages count (final26: the level said 8.2 GB, the pages 3.9, swap full).
+pub fn available_gb_with(level: Option<&str>, memory_bytes: u64, vm_stat: Option<&str>, swap: Option<(f64, f64)>) -> Option<f64> {
+    if swap_almost_full(swap) {
+        if let Some(pages) = vm_stat.and_then(available_gb_in) {
+            return Some(pages);
+        }
+    }
+    available_gb_from(level, memory_bytes, vm_stat)
+}
+
+/// What is free beside the loaded models: the reading, but never more than the Mac less what the
+/// loaded models take (final26: macOS had paged them out, their files counted as free, and «Libera
+/// adesso 48,8 GB» stood beside «In uso dai modelli 36,4 GB» on a 68.7 GB Mac; they take it back at
+/// their next request).
+pub fn free_beside_models(available_gb: Option<f64>, memory_gb: Option<f64>, models_gb: f64) -> Option<f64> {
+    let available = available_gb?;
+    Some(match memory_gb {
+        Some(memory) => available.min((memory - models_gb).max(0.0)),
+        None => available,
+    })
+}
+
+/// Whether `need_gb` fits in what is free now, and why not, in the person's words: the one
+/// criterion for «Questo Mac» and for anything that asks before it starts (Verifica Earendel).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Room {
+    pub allowed: bool,
+    pub free_gb: Option<f64>,
+    pub need_gb: f64,
+    pub swap_almost_full: bool,
+    /// Empty when allowed.
+    pub reason: String,
+}
+
+/// [`Room`] from what is free ([`free_beside_models`] of the engine's reading) and swap.
+pub fn room_for(need_gb: f64, free_gb: Option<f64>, swap: Option<(f64, f64)>) -> Room {
+    let full = swap_almost_full(swap);
+    let gb = |v: f64| format!("{v:.1}").replace('.', ",");
+    let (allowed, reason) = match free_gb {
+        None => (false, "macOS non ha detto quanta memoria è libera".to_string()),
+        Some(free) if free < need_gb => (false, format!("libera adesso {} GB, ne servono {}{}", gb(free), gb(need_gb), if full { "; lo swap è quasi pieno" } else { "" })),
+        Some(_) => (true, String::new()),
+    };
+    Room { allowed, free_gb, need_gb, swap_almost_full: full, reason }
+}
+
 fn output(program: &str, args: &[&str]) -> Option<String> {
     let out = std::process::Command::new(program).args(args).output().ok()?;
     String::from_utf8(out.stdout).ok()
@@ -37,8 +112,18 @@ pub fn pressure_level() -> Option<u32> {
     output("/usr/sbin/sysctl", &["-n", "kern.memorystatus_vm_pressure_level"])?.trim().parse().ok()
 }
 
-/// [`available_gb_from`] now; `None` when nothing can be read.
+/// Swap (used, total) in GB now; `None` when it cannot be read.
+pub fn swap_gb() -> Option<(f64, f64)> {
+    swap_gb_in(&output("/usr/sbin/sysctl", &["-n", "vm.swapusage"])?)
+}
+
+/// The Mac's memory in bytes (`hw.memsize`); `None` when it cannot be read.
+pub fn memory_bytes() -> Option<u64> {
+    output("/usr/sbin/sysctl", &["-n", "hw.memsize"]).and_then(|s| s.trim().parse().ok())
+}
+
+/// [`available_gb_with`] now; `None` when nothing can be read.
 pub fn available_gb() -> Option<f64> {
-    let memory = output("/usr/sbin/sysctl", &["-n", "hw.memsize"]).and_then(|s| s.trim().parse().ok()).unwrap_or(0);
-    available_gb_from(output("/usr/sbin/sysctl", &["-n", "kern.memorystatus_level"]).as_deref(), memory, output("/usr/bin/vm_stat", &[]).as_deref())
+    let memory = memory_bytes().unwrap_or(0);
+    available_gb_with(output("/usr/sbin/sysctl", &["-n", "kern.memorystatus_level"]).as_deref(), memory, output("/usr/bin/vm_stat", &[]).as_deref(), swap_gb())
 }

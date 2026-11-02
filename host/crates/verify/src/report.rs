@@ -119,30 +119,41 @@ pub fn atomic(path: &Path, data: &[u8]) -> PyResult<()> {
     outcome
 }
 
-/// `memory_admission()`: conservative macOS observation, fail closed when unavailable. No eviction.
+/// What a verification needs free before it starts and before each case: 2 GiB, as before.
+pub const VERIFICATION_NEED_GB: f64 = 2.0 * 1024.0 * 1024.0 * 1024.0 / 1e9;
+
+/// `memory_admission()`: the engine's own criterion (earendel_engine::memory::room_for) on the
+/// number «Questo Mac» shows (the engine's `/earendel/machine`), else on this Mac's reading; fail
+/// closed when neither can be read. No eviction here: «Libera memoria» is the person's choice.
+/// final26: the page said «Libera adesso 44,0 GB» while this gate refused on its own criterion
+/// (vm_stat's free + inactive + speculative and the pressure level).
 pub fn memory_admission() -> Val {
-    let observe = || -> Option<(i128, i128)> {
-        let pressure = io::native_check_output(&["sysctl", "-n", "kern.memorystatus_vm_pressure_level"], Some(2.0)).ok()?;
-        let pressure = io::py_int_bytes(&pressure)?;
-        let stats = io::native_check_output(&["vm_stat"], Some(2.0)).ok()?;
-        let stats = String::from_utf8(stats).ok()?;
-        let page = io::py_int(pyre!(r"page size of (\d+) bytes").search(&stats)?.group(1)?)?;
-        let mut pages = 0i128;
-        for name in ["free", "inactive", "speculative"] {
-            let pattern = format!(r"Pages {name}:\s+(\d+)");
-            let re = pycompat::re::Re::compile(&pattern, 0);
-            pages += io::py_int(re.search(&stats)?.group(1)?)?;
-        }
-        Some((pressure, page * pages))
+    use earendel_engine::memory;
+    let engine = earendel_engine::http::call(11434, "GET", "/earendel/machine", None, Some(std::time::Duration::from_secs(2)))
+        .ok()
+        .filter(|r| r.status == 200)
+        .and_then(|r| r.read_all().ok())
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    let (free, swap) = match engine {
+        Some(v) => (v["available_gb"].as_f64(), v["swap_used_gb"].as_f64().zip(v["swap_total_gb"].as_f64())),
+        None => (memory::available_gb(), memory::swap_gb()),
     };
-    match observe() {
-        Some((pressure, available)) => dict(vec![
-            ("allowed", Val::Bool(pressure == 1 && available >= 2 * 1024 * 1024 * 1024)),
-            ("pressure_level", Val::Int(pressure.into())),
-            ("reclaimable_bytes", Val::Int(available.into())),
-        ]),
-        None => dict(vec![("allowed", Val::Bool(false)), ("pressure_level", Val::Null), ("reclaimable_bytes", Val::Null)]),
-    }
+    let mut admission = admission_from(&memory::room_for(VERIFICATION_NEED_GB, free, swap));
+    // Recorded in the report, never a reason to refuse.
+    let pressure = memory::pressure_level();
+    admission.set("pressure_level", pressure.map_or(Val::Null, |p| Val::Int(i128::from(p).into())));
+    admission
+}
+
+/// The admission dict the runner and the report read, from the engine's [`Room`](earendel_engine::memory::Room).
+pub fn admission_from(room: &earendel_engine::memory::Room) -> Val {
+    dict(vec![
+        ("allowed", Val::Bool(room.allowed)),
+        ("pressure_level", Val::Null),
+        ("reclaimable_bytes", room.free_gb.map_or(Val::Null, |g| Val::Int(((g * 1e9) as i128).into()))),
+        ("swap_almost_full", Val::Bool(room.swap_almost_full)),
+        ("reason", s(&room.reason)),
+    ])
 }
 
 /// `red_png()`: a 128x128 red RGB PNG.
@@ -675,5 +686,20 @@ mod tests {
         assert!(timing(&[int(20)]).unwrap().get("stdev_ms").unwrap().is_none());
         assert_eq!(normalized(" ```json\n{\"a\": 1}\n``` "), "{\"a\": 1}");
         assert_eq!(normalized("PRONTO."), "PRONTO");
+    }
+
+    /// final26 live: Fornitori › Arc said «Libera adesso 44,0 GB» (swap 31.8 of 32.8 GB) while
+    /// Verifica refused with «memoria insufficiente o pressione di memoria elevata». One criterion
+    /// now, the engine's, on the page's number, with its reason in words.
+    #[test]
+    fn verification_admits_on_the_engines_criterion_and_says_why_not() {
+        use earendel_engine::memory::room_for;
+        let page = admission_from(&room_for(VERIFICATION_NEED_GB, Some(44.0), Some((31.8, 32.8))));
+        assert!(matches!(item(&page, "allowed").unwrap(), Val::Bool(true)), "the page's 44 GB are enough");
+        let low = admission_from(&room_for(VERIFICATION_NEED_GB, Some(1.2), Some((31.8, 32.8))));
+        assert!(matches!(item(&low, "allowed").unwrap(), Val::Bool(false)));
+        assert_eq!(item(&low, "reason").unwrap().as_str(), Some("libera adesso 1,2 GB, ne servono 2,1; lo swap è quasi pieno"));
+        let blind = admission_from(&room_for(VERIFICATION_NEED_GB, None, None));
+        assert!(matches!(item(&blind, "allowed").unwrap(), Val::Bool(false)), "fail closed");
     }
 }

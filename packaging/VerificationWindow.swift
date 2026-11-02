@@ -7,7 +7,23 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
     private let profile = NSPopUpButton(frame: .zero, pullsDown: false)
     private let progress = NSProgressIndicator()
     private let details = NSTextView()
-    private let start = NSButton(title: "Avvia verifica", target: nil, action: nil)
+    let start = NSButton(title: "Avvia verifica", target: nil, action: nil)
+    /// Shown after a refusal for memory: unloads the models no request is using (the engine's
+    /// `POST /earendel/models/unload-idle`), so the person can start again (final26).
+    let freeMemory = NSButton(title: "Libera memoria", target: nil, action: nil)
+    /// The host request (`/earendel/verification` + suffix); the check replaces it.
+    var send: ((String, String, @escaping (Int, [String: Any]) -> Void) -> Void)?
+    /// The engine's «unload the idle models»; the check replaces it.
+    lazy var unloadIdle: (@escaping (Int, [String: Any]) -> Void) -> Void = { done in
+        var req = URLRequest(url: URL(string: "http://127.0.0.1:11434/earendel/models/unload-idle")!)
+        req.httpMethod = "POST"; req.timeoutInterval = 60
+        URLSession.shared.dataTask(with: req) { data, response, _ in
+            let value = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+            DispatchQueue.main.async { done((response as? HTTPURLResponse)?.statusCode ?? 0, value) }
+        }.resume()
+    }
+    /// What the status line says now.
+    var statusText: String { status.stringValue }
     private let stop = NSButton(title: "Stop", target: nil, action: nil)
     private let report = NSButton(title: "Mostra report", target: nil, action: nil)
     private let export = NSButton(title: "Esporta report…", target: nil, action: nil)
@@ -32,7 +48,7 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
         details.string = "Copertura backend. Rendering, dialoghi di download e prove su un altro Mac sono verifiche separate."
         let scroll = NSScrollView()
         scroll.documentView = details; scroll.hasVerticalScroller = true
-        let buttons = NSStackView(views: [start, stop, report, export])
+        let buttons = NSStackView(views: [start, freeMemory, stop, report, export])
         buttons.orientation = .horizontal; buttons.spacing = 10
         profile.addItems(withTitles: ["Rapido · massimo 10 minuti", "Esteso · massimo 60 minuti"])
         profile.setAccessibilityLabel("Profilo di verifica")
@@ -49,7 +65,8 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
             progress.widthAnchor.constraint(equalTo: stack.widthAnchor),
             status.widthAnchor.constraint(equalTo: stack.widthAnchor)
         ])
-        for button in [start, stop, report, export] { button.target = self }
+        for button in [start, freeMemory, stop, report, export] { button.target = self }
+        freeMemory.action = #selector(freeMemoryPressed); freeMemory.isHidden = true
         start.action = #selector(begin); stop.action = #selector(cancel)
         report.action = #selector(showReport); export.action = #selector(exportReport)
         stop.isEnabled = false; report.isEnabled = false; export.isEnabled = false
@@ -79,6 +96,7 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
     func close() { panel.performClose(nil) }
 
     private func request(_ suffix: String, method: String = "GET", completion: @escaping (Int, [String: Any]) -> Void) {
+        if let send { return send(method, suffix, completion) }
         var req = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/verification" + suffix)!)
         req.httpMethod = method; req.timeoutInterval = 25
         if suffix == "/start" {
@@ -95,17 +113,40 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
 
     @objc private func begin() {
         start.isEnabled = false; profile.isEnabled = false
+        freeMemory.isHidden = true
         notice = nil
         request("/start", method: "POST") { [weak self] code, value in
             guard let self = self else { return }
             if code == 202 { self.render(value) }
             else {
                 let reason = value["reason"] as? String ?? ""
-                let messages = ["runtime_busy": "il runtime è occupato", "runtime_busy_or_unobservable": "il runtime è occupato o il suo stato non è verificabile", "memory_unavailable": "memoria insufficiente o pressione di memoria elevata", "authentication_required": "accesso alla chat non disponibile"]
+                // For memory, the engine's own reason (the criterion «Questo Mac» uses), and a way out.
+                let detail = (value["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                let messages = ["runtime_busy": "il runtime è occupato", "runtime_busy_or_unobservable": "il runtime è occupato o il suo stato non è verificabile", "memory_unavailable": detail ?? "memoria insufficiente", "authentication_required": "accesso alla chat non disponibile"]
                 self.notice = "Verifica non avviata: " + (messages[reason] ?? "backend non disponibile") + "."
                 self.status.stringValue = self.notice!
+                self.freeMemory.isHidden = reason != "memory_unavailable"
                 self.start.isEnabled = true; self.profile.isEnabled = true
             }
+        }
+    }
+
+    /// «Libera memoria»: the idle models leave memory; the line says what was freed.
+    @objc private func freeMemoryPressed() {
+        freeMemory.isEnabled = false
+        unloadIdle { [weak self] code, value in
+            guard let self = self else { return }
+            self.freeMemory.isEnabled = true
+            let names = value["unloaded"] as? [String] ?? []
+            if code == 200 {
+                let freed = String(format: "%.1f", (value["freed_gb"] as? NSNumber)?.doubleValue ?? 0).replacingOccurrences(of: ".", with: ",")
+                self.notice = names.isEmpty ? "Nessun modello inattivo da togliere dalla memoria: chiudi qualche app e riprova."
+                    : "Liberati \(freed) GB: \(names.joined(separator: ", ")). Puoi avviare la verifica."
+                self.freeMemory.isHidden = !names.isEmpty
+            } else {
+                self.notice = "Memoria non liberata: il motore non ha risposto."
+            }
+            self.status.stringValue = self.notice!
         }
     }
 

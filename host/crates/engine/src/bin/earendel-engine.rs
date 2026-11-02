@@ -244,6 +244,7 @@ fn serve() -> i32 {
     }));
     cfg.available_memory = Some(Arc::new(earendel_engine::memory::available_gb));
     cfg.pressure = Some(Arc::new(earendel_engine::memory::pressure_level));
+    cfg.swap = Some(Arc::new(earendel_engine::memory::swap_gb));
     let (sn, sr) = (slots_now.clone(), refresh.clone());
     cfg.on_slots = Some(Arc::new(move |id: &str, n: u32| {
         sn.lock().unwrap().insert(id.to_string(), n);

@@ -212,7 +212,9 @@ fn start_body(env: &dyn RunnerEnv, auth: &Val, owner: &Val, t: &mut Turn) -> Res
     let a = env.attrs();
     let memory = t.awaited(|| env.memory_admission().map_err(Raise::from))?;
     if !truthy(&item(&memory, "allowed")?) {
-        return Ok((409, dict(vec![("reason", s("memory_unavailable"))])));
+        // The reason in the person's words (earendel_engine::memory::room_for), for the window.
+        let detail = get_or(&memory, "reason", s(""))?;
+        return Ok((409, dict(vec![("reason", s("memory_unavailable")), ("detail", detail)])));
     }
     let backend = env.backend()?;
     if !truthy(&backend.available(auth, t)?) {
@@ -715,6 +717,21 @@ mod tests {
         let groups = report::list_of(&item(&r.report().unwrap(), "timing_groups").unwrap());
         let n: i64 = groups.iter().map(|g| num_traits::ToPrimitive::to_i64(g.get("n").unwrap().as_exact_int().unwrap()).unwrap()).sum();
         assert_eq!(n, 4);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// final26: a refusal for memory carries the engine's reason, which the window shows.
+    #[test]
+    fn a_memory_refusal_says_why() {
+        let root = scratch();
+        let cases = vec![dict(vec![("id", s("ok")), ("timeout", Val::Float(0.03))])];
+        let suite = dict(vec![("version", s("fixture.1")), ("budget_seconds", int(3)), ("cases", Val::List(cases))]);
+        let admission = Box::new(|| dict(vec![("allowed", Val::Bool(false)), ("reason", s("libera adesso 1,2 GB, ne servono 2,1"))]));
+        let r = Runner::with_admission(Arc::new(FakeBackend::default()), Some(root.clone()), Some(suite), Arc::new(FakeDiagnostics::default()), admission);
+        let (code, value) = r.start(&Val::Dict(vec![]), &s("window"), &Val::Null).unwrap();
+        assert_eq!(code, 409);
+        assert_eq!(item(&value, "reason").unwrap().as_str(), Some("memory_unavailable"));
+        assert_eq!(item(&value, "detail").unwrap().as_str(), Some("libera adesso 1,2 GB, ne servono 2,1"));
         let _ = std::fs::remove_dir_all(root);
     }
 
