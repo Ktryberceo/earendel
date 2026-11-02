@@ -841,7 +841,7 @@ impl Store {
              summary.json: configurazione, conteggi e limiti. Nessun invio automatico.\n\
              Tempi: millisecondi monotoni dalla ricezione nel modulo. first_content = prima osservazione nel polling backend, non rendering nativo.\n\
              service_available = endpoint versione Ollama raggiunto; downloaded = elenco modelli; resident = api/ps.\n\
-             response_verified = conclusione accettata dalla policy esistente, non verifica semantica universale.\n\
+             response_verified = risposta conclusa con un risultato controllato (artifact verified: file, comando o progetto); una risposta solo testo non lo è mai.\n\
              Strumenti: completed/failed sono stati strutturati; artifact verified richiede metadati e byte verificati.\n\
              Risorse: RSS di picco e CPU cumulativa del processo campionante; non RAM/CPU totali del Mac.\n\
              Non osservabili: rendering nativo, conteggi token/ragionamento, token/s, correttezza semantica.\n\
@@ -942,6 +942,8 @@ pub struct Trace {
     pub skill: Vec<(String, Val)>,
     pub model: String,
     pub session: String,
+    /// An `artifact` event said `verified`: something checked what the response delivered.
+    pub checked: bool,
 }
 
 impl Trace {
@@ -966,6 +968,7 @@ impl Trace {
             skill: vec![],
             model: model.clone(),
             session: session.to_string(),
+            checked: false,
         };
         let mut fields = ids;
         set(&mut fields, "model", Val::Str(model));
@@ -974,6 +977,9 @@ impl Trace {
     }
 
     pub fn emit(&mut self, event: &str, fields: Vec<(String, Val)>, sink: &dyn Sink) -> PyResult<()> {
+        if event == "artifact" && fields.iter().any(|(k, v)| k == "tool_outcome" && matches!(v, Val::Str(o) if o == "verified")) {
+            self.checked = true;
+        }
         let mut all = self.skill.clone();
         for (k, v) in fields {
             set(&mut all, &k, v);
@@ -993,7 +999,9 @@ impl Trace {
         self.ended = true;
         let mut all = vec![
             ("outcome".to_string(), outcome.clone()),
-            ("response_verified".to_string(), Val::Bool(matches!(outcome, Val::Str(o) if o == "succeeded"))),
+            // Live final27g: hand-added CSV totals, all wrong, were `true` when this only meant
+            // "succeeded". A model's prose is never verified by itself.
+            ("response_verified".to_string(), Val::Bool(self.checked && matches!(outcome, Val::Str(o) if o == "succeeded"))),
         ];
         for (k, v) in fields {
             if all.iter().any(|(key, _)| *key == k) {
@@ -1160,6 +1168,7 @@ fn trace_from(p: &Value) -> Trace {
         skill: pairs(&io::value_to_val(&t["skill"])),
         model: t["model"].as_str().unwrap_or("other").to_string(),
         session: t["session"].as_str().unwrap_or("").to_string(),
+        checked: t["checked"].as_bool().unwrap_or(false),
     }
 }
 
@@ -1167,6 +1176,7 @@ fn trace_value(t: &Trace) -> Value {
     json!({
         "request_id": t.request_id, "started": t.started, "ended": t.ended, "first": t.first, "phase": t.phase,
         "tools": t.tools.iter().map(|(a, b)| json!([a, b])).collect::<Vec<_>>(), "model": t.model,
+        "checked": t.checked,
     })
 }
 

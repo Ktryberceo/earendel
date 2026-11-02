@@ -119,3 +119,53 @@ def totals(columns, rows):
         if len(filled) < len(values):
             result[name]['empty'] = len(values) - len(filled)
     return result
+
+
+YEAR = re.compile(r'(?<!\d)(19\d{2}|20\d{2})(?!\d)')
+# A group by a column's values only when it has few: a key per row is no summary.
+MAX_GROUPS = 12
+
+
+def figures(text):
+    """The exact totals of a table's numeric columns: over all rows, by year of a date column, by
+    each column with 2-12 distinct values, and by year and such a column (at most 24 pairs).
+    None when the text is not a table or has no numeric column.
+
+    {'rows', 'columns', 'totals', 'groups': [{'by': [column, 'year' | 'value'], ..., 'values':
+    [{'key': [...], 'rows', 'totals'}]}]}"""
+    if delimiter(text) is None:
+        return None
+    table = parse(text)
+    columns, rows = table['columns'], table['rows']
+    sums = totals(columns, rows)
+    if not sums:
+        return None
+    numeric = list(sums)
+    keys = []
+    for name in columns:
+        if name in numeric:
+            continue
+        values = [row.get(name, '') for row in rows]
+        years = [YEAR.search(value) for value in values]
+        if all(years) and len({m.group(1) for m in years}) >= 2:
+            keys.append(((name, 'year'), [m.group(1) for m in years]))
+        if 2 <= len(set(values)) <= MAX_GROUPS:
+            keys.append(((name, 'value'), values))
+    by_year = [k for k in keys if k[0][1] == 'year']
+    pairs = [(year, other) for year in by_year for other in keys
+             if other[0][1] == 'value' and other[0][0] != year[0][0]
+             and len(set(year[1])) * len(set(other[1])) <= 2 * MAX_GROUPS]
+    groups = []
+    for parts in [[k] for k in keys] + [list(p) for p in pairs]:
+        order = []
+        for index in range(len(rows)):
+            key = tuple(part[1][index] for part in parts)
+            if key not in order:
+                order.append(key)
+        values = []
+        for key in order:
+            chosen = [row for index, row in enumerate(rows) if tuple(part[1][index] for part in parts) == key]
+            values.append({'key': list(key), 'rows': len(chosen), 'totals': totals(numeric, chosen)})
+        groups.append({'by': [part[0] for part in parts], 'values': values})
+    return {'rows': len(rows), 'columns': columns, 'totals': sums, 'groups': groups}
+

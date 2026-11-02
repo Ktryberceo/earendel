@@ -19,6 +19,11 @@ from file_contract import requested_file, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE, 
 from frontend_prototype import FRONTEND_ID, FRONTEND_INSTRUCTION
 from developer_intent import developer_request
 
+try:  # next to Open WebUI in the chat bundle (scripts/earendel_tabular.py)
+    import earendel_tabular
+except ImportError:  # an older bundle: no figures computed
+    earendel_tabular = None
+
 CHAT_NUM_CTX = 262144  # the profile; pin-chat-models writes the Mac's value here
 REPLY_RESERVE = min(4096, CHAT_NUM_CTX // 4)
 # Additional room for the model's chat template and provider-added metadata.
@@ -158,7 +163,29 @@ async def file_record(file_id):
     if not found:
         return None
     data = found.data if isinstance(found.data, dict) else {}
-    return {"status": data.get("status"), "content": data.get("content") or ""}
+    name = found.filename or ""
+    return {"status": data.get("status"), "content": data.get("content") or "", "name": name,
+            "original": _original_text(found) if name.lower().endswith(TABLE_SUFFIXES) else None}
+
+
+TABLE_SUFFIXES = (".csv", ".tsv")
+TABLE_CHARS = 4_000_000
+
+
+def _original_text(found):
+    """An uploaded table's own text, read through Open WebUI's storage; None when unreadable."""
+    try:
+        from open_webui.storage.provider import Storage
+        with open(Storage.get_file(found.path), "rb") as handle:
+            raw = handle.read(TABLE_CHARS)
+    except Exception:
+        return None
+    for encoding in ("utf-8-sig", "cp1252"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return None
 
 
 # A question about the whole document (a summary, a count or a total, every row, a comparison) is
@@ -181,19 +208,27 @@ def fits_whole(content, model=None):
     return len(content.encode("utf-8")) // 3 <= prompt_budget(model) // 2
 
 
-async def choose_file_context(body, lookup=None, question=None):
+async def choose_file_context(body, lookup=None, question=None, tables=None):
     """Each attached file as the answer should read it: {'reading': still being indexed, answered from
-    its first pages; 'partial': a question about the whole document answered from its pieces}."""
+    its first pages; 'partial': a question about the whole document answered from its pieces}. The
+    figures of each attached table (earendel_tabular.figures) are added to `tables` when given."""
     lookup = lookup or file_record
     whole = asks_whole_document(question)
     model = body.get("model")
     found = {"reading": False, "partial": False}
+    seen = []
     for group in file_groups(body):
         for index, item in enumerate(group):
             if not isinstance(item, dict) or item.get("type") != "file":
                 continue
             record = await lookup(item.get("id")) if item.get("id") else None
             content = record.get("content", "") if isinstance(record, dict) else None
+            original = record.get("original") if isinstance(record, dict) else None
+            if tables is not None and earendel_tabular is not None and isinstance(original, str) and item.get("id") not in seen:
+                seen.append(item.get("id"))
+                table = earendel_tabular.figures(original)
+                if table:
+                    tables.append(table)
             if content is None or len(content) <= SMALL_FILE_CHARS or record.get("status") == "failed" \
                     or (whole and fits_whole(content, model)):
                 item["context"] = "full"
@@ -215,6 +250,43 @@ def answer_note(found):
         return None
     return (f"<earendel>Only part of an attached document is in front of you. Begin the answer with exactly this "
             f"sentence: «{line}»</earendel>")
+
+
+# A label from the table (a column, a value) reaches the system message only when it is a short plain
+# word or phrase: it is the uploader's text (security review of the file name, 79753532).
+PLAIN_LABEL = re.compile(r"^[\w .,'’/€%()+-]{1,40}$")
+FIGURES_CHARS = 4000
+
+
+def _label(text, fallback):
+    return text if isinstance(text, str) and PLAIN_LABEL.match(text) else fallback
+
+
+def figures_note(tables):
+    """The system note with the exact figures of each attached table (earendel_tabular.figures);
+    live final27f/g: two models gave wrong yearly totals of a CSV as computed from the file."""
+    if not tables:
+        return None
+    lines = ["<earendel>Exact figures computed by Earendel from the attached tables. For any total, sum or count "
+             "over a table use these numbers as they are and do not add up rows yourself; for a figure not "
+             "listed, say that it was not computed."]
+    for number, table in enumerate(tables, 1):
+        names = {c: _label(c, f"column {i}") for i, c in enumerate(table["columns"], 1)}
+        def amounts(sums):
+            return ", ".join(f"{names[c]} {v['sum']}" for c, v in sums.items())
+        head = [f"Table {number} ({table['rows']} rows; columns: {', '.join(names.values())})",
+                f"- all rows: {amounts(table['totals'])} ({table['rows']} rows)"]
+        parts = []
+        for group in table["groups"]:
+            by = " and ".join(f"year of {names[c]}" if kind == "year" else names[c] for c, kind in group["by"])
+            items = "; ".join(f"{' '.join(_label(k, f'value {i}') for k in value['key'])}: {amounts(value['totals'])} "
+                              f"({value['rows']} rows)" for i, value in enumerate(group["values"], 1))
+            parts.append(f"- by {by}: {items}")
+        block = head + parts
+        while len("\n".join(lines + block)) > FIGURES_CHARS and len(block) > len(head):
+            block.pop()
+        lines += block
+    return "\n".join(lines) + "</earendel>"
 
 
 def add_system_note(body, note):
@@ -739,8 +811,12 @@ class Filter:
         if isinstance(__metadata__, dict):
             __metadata__['earendel_file_contract'] = contract
         question = next((_text_of(m.get("content")) for m in reversed(messages) if isinstance(m, dict) and m.get("role") == "user"), "")
-        found = await choose_file_context(body, question=question)
+        tables = []
+        found = await choose_file_context(body, question=question, tables=tables)
         arc_system(body, user=(__user__ or {}).get("id") if isinstance(__user__, dict) else None)
+        figures = figures_note(tables)
+        if figures:
+            add_system_note(body, figures)
         note = answer_note(found)
         if note:
             add_system_note(body, note)

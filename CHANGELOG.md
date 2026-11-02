@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Totals of an attached table come from Earendel, not from the model
+- When a CSV or TSV is attached, the chat filter computes its exact figures itself and gives them to
+  the model: the total of each numeric column over all rows, by year of a date column, by each
+  column with few values, and by year and such a column. No tool call is needed (live final27g:
+  Light added 18 of 24 amounts in prose and gave three wrong yearly totals). Labels from the table
+  reach the system message only when they are short plain words.
+- `response_verified` in the diagnostics is now true only when something checked the result (a
+  verified file, command result or project); a text answer, arithmetic included, never is.
+
 ### Sums over an attached table are computed, not guessed
 - The chat's `search_document` now gives, for a CSV or TSV, the exact sum of every numeric column
   over all the rows it found, not only those shown («totals», decimal commas and thousands dots

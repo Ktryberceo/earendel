@@ -1557,3 +1557,26 @@ fn the_app_commands_that_replaced_the_python_scripts_check_their_arguments() {
     assert_eq!(super::app::tool(&line(&["diagnostics", "export", "--other", "x"])), Some(2));
     assert_eq!(super::app::tool(&line(&["resident", "nothing"])), Some(1), "resident_model.py's usage error");
 }
+
+/// Live final27f/g: a chat answer that added the rows of a CSV by hand (three wrong yearly totals)
+/// ended with `response_verified: true`, which only meant that the turn ended normally. A response is
+/// verified only when something checked what it delivered (a verified file, command result or project).
+#[test]
+fn only_a_checked_result_makes_a_response_verified() {
+    let (host, _calls, _dir) = fixture(|_| ok(200, b"{}"));
+    let prose = host.new_trace(None);
+    prose.finish("succeeded");
+    let checked = host.new_trace(None);
+    checked.emit("artifact", &[("tool", json!("write_file")), ("tool_outcome", json!("verified"))]);
+    checked.finish("succeeded");
+    let failed_check = host.new_trace(None);
+    failed_check.emit("artifact", &[("tool", json!("write_file")), ("tool_outcome", json!("failed"))]);
+    failed_check.finish("succeeded");
+    let (events, _) = lock(&host.diagnostics.store).read(&crate::runtime_diagnostics::NativeSeams).unwrap();
+    let verified: Vec<bool> = events
+        .iter()
+        .filter(|e| e.iter().any(|(k, v)| k == "event" && matches!(v, earendel_data::pyjson::Val::Str(s) if s == "terminal")))
+        .map(|e| e.iter().any(|(k, v)| k == "response_verified" && matches!(v, earendel_data::pyjson::Val::Bool(true))))
+        .collect();
+    assert_eq!(verified, vec![false, true, false]);
+}
