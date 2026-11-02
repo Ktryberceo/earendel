@@ -1572,21 +1572,45 @@
     return words ? words.charAt(0).toUpperCase() + words.slice(1) : name;
   }
   var LINE = /^(Vedi risultato di|View Result from|Executing|Esecuzione di|Preparing|Preparazione di)\s+([A-Za-z0-9_-]+)(\.\.\.|…)?$/;
+  // Several calls fold under "Utilizzato" / "Utilizzando" (Explored / Exploring) with a summary
+  // "5 search_web, 2 fetch_url" in the next text node (final26 G-119).
+  var GROUP = /^(Utilizzato|Utilizzando|Explored|Exploring)$/;
+  var TOOL = /^(?:(\d+) )?([A-Za-z0-9_-]+)$/;
+  function summary(text) {
+    var changed = false;
+    var parts = String(text).split(", ").map(function (part) {
+      var m = part.trim().match(TOOL);
+      if (!m || !(NAMES[m[2]] || m[2].indexOf("_") >= 0)) return part;
+      changed = true;
+      return human(m[2]) + (m[1] ? " (" + m[1] + ")" : "");
+    });
+    return changed ? parts.join(", ") : null;
+  }
   // The call's line, in words; `technical` puts Open WebUI's own text back.
   function rename(root, product) {
     var walker = document.createTreeWalker ? document.createTreeWalker(root, 4) : null;
     var node;
+    var afterGroup = false;
     while (walker && (node = walker.nextNode())) {
-      var original = node.__earendelOriginal || node.nodeValue;
-      var match = String(original).trim().match(LINE);
-      if (!match) continue;
-      if (!node.__earendelOriginal) node.__earendelOriginal = original;
-      var running = !/^(Vedi|View)/.test(match[1]);
-      var want = product ? (running ? "Sta usando: " + human(match[2]) + "\u2026" : "Ha usato: " + human(match[2])) : node.__earendelOriginal;
+      // Open WebUI's own text: the one kept, unless the page wrote the node again since (a count
+      // that grows while the calls run).
+      var ours = node.__earendelOriginal && node.nodeValue === node.__earendelShown;
+      var original = ours ? node.__earendelOriginal : node.nodeValue;
+      var trimmed = String(original).trim();
+      if (!trimmed) continue;
+      var grouped = afterGroup ? summary(trimmed) : null;
+      afterGroup = GROUP.test(trimmed);
+      var match = grouped ? null : trimmed.match(LINE);
+      if (!grouped && !match) continue;
+      var want = original;
+      if (product && grouped) want = grouped;
+      else if (product) want = !/^(Vedi|View)/.test(match[1]) ? "Sta usando: " + human(match[2]) + "\u2026" : "Ha usato: " + human(match[2]);
+      node.__earendelOriginal = product ? original : null;
+      node.__earendelShown = product ? want : null;
       if (node.nodeValue !== want) node.nodeValue = want;
-      if (!product) node.__earendelOriginal = null;
     }
   }
+
 
   function mark() {
     var product = document.documentElement && document.documentElement.getAttribute("data-earendel-tools") === "product";

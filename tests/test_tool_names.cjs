@@ -50,4 +50,22 @@ assert.equal(running.nodeValue, 'Executing fetch_url...');
 html.attributes['data-earendel-tools'] = 'product';
 tools.mark();
 assert.equal(done.nodeValue, 'Ha usato: Ricerca sul web', 'and back');
+
+// final26 G-119: several calls fold into Open WebUI's "Utilizzato" (Explored) with a summary
+// "5 search_web, 2 fetch_url" in a text node of its own; Prodotto names them in words there too.
+const label = text('Utilizzato');
+const summary = text('5 search_web, 2 fetch_url, Ran 2 analyses');
+const loose = text('3 search_web');
+tools.mark();
+assert.equal(summary.nodeValue, 'Ricerca sul web (5), Lettura di una pagina web (2), Ran 2 analyses');
+assert.equal(label.nodeValue, 'Utilizzato');
+assert.equal(loose.nodeValue, '3 search_web', 'a summary only after the group label');
+html.attributes['data-earendel-tools'] = 'technical';
+tools.mark();
+assert.equal(summary.nodeValue, '5 search_web, 2 fetch_url, Ran 2 analyses', 'Tecnica: the summary as Open WebUI wrote it');
+html.attributes['data-earendel-tools'] = 'product';
+tools.mark();
+summary.nodeValue = '6 search_web, 2 fetch_url';
+tools.mark();
+assert.equal(summary.nodeValue, 'Ricerca sul web (6), Lettura di una pagina web (2)', 'a count the page wrote again is read again');
 console.log('ok');
