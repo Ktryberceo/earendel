@@ -35,6 +35,23 @@ enum RelaunchCheck {
         RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         expect(quits == 1, "accepted: this copy quits")
 
+        // The quit must be able to finish (live final27g: the old copy hung in terminate). With
+        // .terminateLater AppKit waits in a nested run loop for the reply. Even a reply sent the
+        // plain way (DispatchQueue.main.async) must arrive: the quit may not start inside a
+        // main-queue block, which would hold the serial main queue for the whole wait.
+        var replied: Bool?
+        Relaunch.start(open: { _, _, done in done(nil) }, quit: {
+            var arrived = false
+            DispatchQueue.main.async { arrived = true }
+            let deadline = Date().addingTimeInterval(1)
+            while !arrived && Date() < deadline {
+                RunLoop.current.run(mode: .modalPanel, before: Date().addingTimeInterval(0.05))
+            }
+            replied = arrived
+        })
+        RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+        expect(replied == true, "the quit gets its reply: \(String(describing: replied))")
+
         // Refused: this copy stays and says so.
         var refused = false
         quits = 0
