@@ -817,10 +817,11 @@ impl ProjectSessions {
                   "excluded_count": value["excluded_count"]}))
     }
 
-    /// The copy's recipe and its readable text (detected now when the copy has none yet).
+    /// The copy's recipe and its readable text (detected now when the copy has none yet). Like
+    /// the undo, any project of the account: imported or made by Arc (no import metadata).
     pub fn recipe(&self, user: &Value, project_id: &Value) -> Res<Value> {
         let _state = self.lock();
-        let (mut workspace, _) = self.project(user, project_id)?;
+        let mut workspace = self.workspace(&self.project_root(user, project_id)?)?;
         let recipe = match workspace.read_recipe()? {
             Some(recipe) => recipe,
             None => workspace.write_recipe()?,
@@ -832,7 +833,7 @@ impl ProjectSessions {
     /// The person's edit of the recipe commands (`{step: line}`, an empty line removes a step).
     pub fn edit_recipe(&self, resources: &dyn Resources, user: &Value, _window: &Value, project_id: &Value, commands: &Value) -> Res<Value> {
         let mut state = self.lock();
-        let (mut workspace, _) = self.project(user, project_id)?;
+        let mut workspace = self.workspace(&self.project_root(user, project_id)?)?;
         self.stop_project_locked(&mut state, resources, &workspace.root().to_string_lossy())?;
         let recipe = workspace.edit_recipe(commands)?.map_err(SessError::session)?;
         let text = earendel_sandbox::recipe::render(&recipe);

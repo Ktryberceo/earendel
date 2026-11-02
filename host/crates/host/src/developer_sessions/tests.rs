@@ -412,6 +412,30 @@ fn import_writes_the_recipe_into_the_copy_and_the_person_can_view_and_edit_it() 
     assert_eq!(std::fs::read_to_string(root.join(".earendel/recipe.json")).unwrap(), stored);
 }
 
+/// final27c, 2026-11-02: Ricetta on a project Arc made answered «La copia del progetto non è
+/// disponibile» (project_not_found: no import metadata), while Annulla on the same project worked.
+#[test]
+fn projects_arc_made_have_a_recipe_the_person_can_view_and_edit() {
+    let f = fixture();
+    let owner = f.controller.owner(&s("account")).unwrap();
+    let made = owner.join("progetto-2b3e8820e107");
+    std::fs::create_dir_all(made.join(".earendel")).unwrap();
+    std::fs::write(made.join("main.py"), "print('ciao')\n").unwrap();
+    std::fs::write(made.join("test_main.py"), "def test_ok():\n    assert True\n").unwrap();
+    let id = s("progetto-2b3e8820e107");
+    let shown = f.controller.recipe(&s("account"), &id).unwrap();
+    assert_eq!(shown["project_id"], id);
+    assert!(shown["text"].as_str().unwrap().starts_with("# Ricetta del progetto"));
+    let edited = f
+        .controller
+        .edit_recipe(&Recorder::default(), &s("account"), &s(WINDOW), &id, &json!({"test": "python3 -m pytest -q"}))
+        .unwrap();
+    assert_eq!(edited["recipe"]["commands"]["test"]["line"], "python3 -m pytest -q");
+    assert!(std::fs::read_to_string(made.join(".earendel/recipe.json")).unwrap().contains("pytest"));
+    // Another account still never reaches it.
+    assert_eq!(f.controller.recipe(&s("other-account"), &id).unwrap_err().message, "project_not_found");
+}
+
 #[test]
 fn imported_cargo_project_gets_its_cargo_commands() {
     let base = std::env::temp_dir().join(format!("earendel-sessions-recipe-{}", crate::resident_model::io::uuid4_hex()));
