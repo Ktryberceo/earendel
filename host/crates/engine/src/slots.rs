@@ -33,7 +33,151 @@ pub fn prefix_key(router_id: &str, request: &Value) -> Option<String> {
         h.update(part.to_string().as_bytes());
         h.update([0]);
     }
-    Some(h.finalize().iter().take(12).map(|b| format!("{b:02x}")).collect())
+    Some(hex(h))
+}
+
+fn hex(h: Sha256) -> String {
+    h.finalize().iter().take(12).map(|b| format!("{b:02x}")).collect()
+}
+
+/// A request's start at every message boundary: `[0]` hashes the model and the tools, `[i]` those and
+/// the first `i` messages. Two requests share their first `k` messages exactly when their first
+/// `k + 1` marks are equal. Hashes only: no text of the chat is kept or logged.
+pub fn marks(router_id: &str, request: &Value) -> Vec<String> {
+    let mut h = Sha256::new();
+    for part in [json!(router_id), request["tools"].clone()] {
+        h.update(part.to_string().as_bytes());
+        h.update([0]);
+    }
+    let mut out = vec![hex(h.clone())];
+    for m in request["messages"].as_array().into_iter().flatten() {
+        h.update(m.to_string().as_bytes());
+        h.update([0]);
+        out.push(hex(h.clone()));
+    }
+    out
+}
+
+/// Number of leading marks two requests share (0: other tools or another model).
+pub fn shared(a: &[String], b: &[String]) -> usize {
+    a.iter().zip(b).take_while(|(x, y)| x == y).count()
+}
+
+/// What the slot cache needs to know of a request, without its text.
+#[derive(Debug, Clone, Default)]
+pub struct Shape {
+    pub marks: Vec<String>,
+    /// The first user message's hash: the same question with another system or tools is the same
+    /// chat whose start changed, not another chat.
+    pub topic: String,
+    pub roles: Vec<String>,
+}
+
+impl Shape {
+    pub fn of(router_id: &str, request: &Value) -> Shape {
+        let messages = request["messages"].as_array().cloned().unwrap_or_default();
+        let topic = messages.iter().find(|m| m["role"] == "user").map(|m| {
+            let mut h = Sha256::new();
+            h.update(m["content"].to_string().as_bytes());
+            hex(h)
+        });
+        Shape {
+            marks: marks(router_id, request),
+            topic: topic.unwrap_or_default(),
+            roles: messages.iter().map(|m| m["role"].as_str().unwrap_or("?").to_string()).collect(),
+        }
+    }
+}
+
+/// llama-server's environment for `EARENDEL_SLOTS_DEBUG=1`: on a cache miss it logs the tokens
+/// around the divergence, old and new (`LLAMA_SERVER_SLOTS_DEBUG`). Off by default: they are the
+/// chat's text.
+pub fn debug_env(get: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    match get("EARENDEL_SLOTS_DEBUG").as_deref() {
+        Some(v) if !v.is_empty() && v != "0" => vec![("LLAMA_SERVER_SLOTS_DEBUG".into(), "1".into())],
+        _ => vec![],
+    }
+}
+
+/// What a slot holds, as far as this process knows: the marks of its last request and its tokens.
+#[derive(Debug, Clone, Default)]
+pub struct Held {
+    pub marks: Vec<String>,
+    pub topic: String,
+    pub tokens: i64,
+}
+
+/// An answer's prompt as llama-server reports it: all its tokens, and those taken from the slot.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub prompt: i64,
+    pub cached: Option<i64>,
+}
+
+impl Usage {
+    /// From a reply or a stream frame (`timings` on llama-server's last frame, `usage` otherwise).
+    pub fn of(v: &Value) -> Usage {
+        let t = &v["timings"];
+        match (t["prompt_n"].as_i64(), t["cache_n"].as_i64()) {
+            (None, None) => Usage {
+                prompt: v["usage"]["prompt_tokens"].as_i64().unwrap_or(0),
+                cached: v["usage"]["prompt_tokens_details"]["cached_tokens"].as_i64(),
+            },
+            (p, c) => Usage { prompt: p.unwrap_or(0) + c.unwrap_or(0), cached: c },
+        }
+    }
+
+    /// The fuller of two frames' counts.
+    pub fn merge(self, other: Usage) -> Usage {
+        if other.prompt >= self.prompt {
+            Usage { prompt: other.prompt, cached: other.cached.or(self.cached) }
+        } else {
+            self
+        }
+    }
+}
+
+/// Tokens read again below which a reply is not reported as a miss; also the room llama-server may
+/// roll back to its checkpoint near the end of the last prompt (4 + one 512-token batch).
+pub const MISS_TOKENS: i64 = 1024;
+
+/// The miss line of an answer that read again more of its prompt than the slot's content explains
+/// (ds4's diagnostics, 2026-11-02): tokens reused and read, what the slot held, the messages shared
+/// and where the prompt parted from it. Counts and roles only, never the chat's text: the tokens
+/// around the divergence go to llama-server's own log only with `EARENDEL_SLOTS_DEBUG=1`.
+pub fn miss_line(router_id: &str, slot: usize, shape: &Shape, held: Option<&Held>, usage: Usage) -> Option<String> {
+    let cached = usage.cached?;
+    let recomputed = usage.prompt - cached;
+    if recomputed < MISS_TOKENS || shape.marks.is_empty() {
+        return None;
+    }
+    let head = format!("cache miss {router_id} slot {slot}: {cached} of {} prompt tokens reused ({recomputed} read again)", usage.prompt);
+    let Some(h) = held else { return Some(format!("{head}; cold: the slot held nothing known")) };
+    if h.marks.is_empty() {
+        return Some(format!("{head}; the slot held {} tokens of unknown messages", h.tokens));
+    }
+    let depth = shared(&h.marks, &shape.marks);
+    let held_messages = h.marks.len() - 1;
+    let common = depth.saturating_sub(1);
+    let reason = if depth == 0 {
+        if h.topic == shape.topic { "tools changed".to_string() } else { "other chat".to_string() }
+    } else if common >= held_messages {
+        if cached + MISS_TOKENS >= h.tokens {
+            return None;
+        }
+        "same messages, fewer tokens: the template rendered earlier text differently, or llama-server went back to a checkpoint".to_string()
+    } else {
+        // Before the first question another question means another chat; at or after it the two
+        // cannot be told apart (LEARNINGS 2026-10-30: the document moved out of the first question).
+        let first_user = shape.roles.iter().position(|r| r == "user").unwrap_or(0);
+        let role = shape.roles.get(common).map_or("?", String::as_str);
+        match (h.topic == shape.topic, common < first_user) {
+            (true, _) => format!("message {common} ({role}) changed"),
+            (false, true) => "other chat".to_string(),
+            (false, false) => format!("message {common} ({role}) changed: another chat on the same start, or its first question rewritten"),
+        }
+    };
+    Some(format!("{head}; the slot held {} tokens, {held_messages} messages, {common} shared; {reason}", h.tokens))
 }
 
 /// The slot a request takes, and whether it already holds the request's chat.
@@ -62,6 +206,10 @@ pub struct Lease {
     pub key: String,
     /// What was restored, for the log.
     pub note: Option<String>,
+    pub shape: Shape,
+    /// What the slot held when the request was sent (after any restore).
+    pub held: Option<Held>,
+    pub started: std::time::Instant,
 }
 
 #[derive(Default)]
@@ -76,6 +224,7 @@ struct State {
     on_disk: HashMap<String, i64>,
     /// Bytes this process has written to the folder.
     written: u64,
+    held: HashMap<String, HashMap<usize, Held>>,
 }
 
 /// A chat's file is written again only with at least this many new tokens, or a tenth more: fewer
@@ -177,6 +326,18 @@ impl SlotCache {
     /// Before a request: take a free slot and restore this chat's saved slot into it when it holds
     /// something else.
     pub fn acquire(&self, router_port: u16, router_id: &str, key: &str) -> Lease {
+        self.take(router_port, router_id, key, Shape::default())
+    }
+
+    /// [`acquire`](Self::acquire) for an OpenAI request: its chat's key and its shape. `None`
+    /// without a user message.
+    pub fn acquire_request(&self, router_port: u16, router_id: &str, request: &Value) -> Option<Lease> {
+        let key = prefix_key(router_id, request)?;
+        Some(self.take(router_port, router_id, &key, Shape::of(router_id, request)))
+    }
+
+    fn take(&self, router_port: u16, router_id: &str, key: &str, shape: Shape) -> Lease {
+        let started = std::time::Instant::now();
         let chosen = {
             let mut st = self.state();
             let n = st.slots.get(router_id).copied().unwrap_or(1);
@@ -188,7 +349,7 @@ impl SlotCache {
             }
             chosen
         };
-        let Some(chosen) = chosen else { return Lease { slot: None, key: key.into(), note: None } };
+        let Some(chosen) = chosen else { return Lease { slot: None, key: key.into(), note: None, shape, held: None, started } };
         let mut note = None;
         // The slot still holds this chat when it is the one not saved since its last answer, though a
         // request ended without an answer made it unknown (final22: every question on a long document
@@ -214,6 +375,7 @@ impl SlotCache {
                     if let Some(n) = restored {
                         st.on_disk.insert(name.clone(), n);
                     }
+                    st.held.entry(router_id.into()).or_default().insert(chosen.slot, Held { tokens: restored.unwrap_or(0), ..Held::default() });
                     drop(st);
                     touch(&self.dir.join(&name));
                 }
@@ -221,15 +383,26 @@ impl SlotCache {
                 note = Some(note.map_or(line.clone(), |saved| format!("{saved}; {line}")));
             }
         }
-        Lease { slot: Some(chosen.slot), key: key.into(), note }
+        let held = self.state().held.get(router_id).and_then(|m| m.get(&chosen.slot)).cloned();
+        Lease { slot: Some(chosen.slot), key: key.into(), note, shape, held, started }
     }
 
     /// After an answer: the slot holds this chat and is free again. A long chat is marked unsaved:
     /// it is written only when needed (see the module docs), never here.
-    pub fn release(&self, _router_port: u16, router_id: &str, lease: &Lease, prompt_tokens: i64) -> Option<String> {
+    pub fn release(&self, router_port: u16, router_id: &str, lease: &Lease, prompt_tokens: i64) -> Option<String> {
+        self.release_with(router_port, router_id, lease, Usage { prompt: prompt_tokens, cached: None })
+    }
+
+    /// [`release`](Self::release) with llama-server's counts; the miss line, if the answer read
+    /// again more of its prompt than the slot's content explains ([`miss_line`]).
+    pub fn release_with(&self, _router_port: u16, router_id: &str, lease: &Lease, usage: Usage) -> Option<String> {
         let slot = lease.slot?;
+        let line = miss_line(router_id, slot, &lease.shape, lease.held.as_ref(), usage);
+        let prompt_tokens = usage.prompt;
         let mut st = self.state();
         st.holds.entry(router_id.into()).or_default().insert(slot, lease.key.clone());
+        let held = Held { marks: lease.shape.marks.clone(), topic: lease.shape.topic.clone(), tokens: prompt_tokens };
+        st.held.entry(router_id.into()).or_default().insert(slot, held);
         if let Some(busy) = st.busy.get_mut(router_id) {
             busy.retain(|s| *s != slot);
         }
@@ -239,7 +412,7 @@ impl SlotCache {
         } else {
             unsaved.remove(&slot);
         }
-        None
+        line
     }
 
     /// A request that failed before an answer: its slot is free again, holding nothing known.
@@ -252,12 +425,16 @@ impl SlotCache {
         if let Some(holds) = st.holds.get_mut(router_id) {
             holds.remove(&slot);
         }
+        if let Some(held) = st.held.get_mut(router_id) {
+            held.remove(&slot);
+        }
     }
 
     /// The model was loaded or unloaded: its slots are empty.
     pub fn forget(&self, router_id: &str) {
         let mut st = self.state();
         st.holds.remove(router_id);
+        st.held.remove(router_id);
         st.busy.remove(router_id);
         st.unsaved.remove(router_id);
     }

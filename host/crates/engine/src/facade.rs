@@ -1445,8 +1445,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     let guard = InFlight::new(inner, &id, &body["keep_alive"]);
     // The chat this request continues; its saved slot is restored if the model holds another one.
     let chat = match (&inner.cfg.slots, mode) {
-        (Some(c), Mode::Chat) => slots::prefix_key(&id, &request).map(|k| {
-            let lease = c.acquire(inner.cfg.router_port, &id, &k);
+        (Some(c), Mode::Chat) => c.acquire_request(inner.cfg.router_port, &id, &request).map(|lease| {
             if let Some(what) = &lease.note {
                 eprintln!("[earendel-engine] {what}");
             }
@@ -1532,7 +1531,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         };
         let mut s = Stream::new(&name, mode);
         s.push(&v);
-        save_slot(&inner.cfg, &id, &chat, prompt_tokens(&v));
+        save_slot(&inner.cfg, &id, &chat, slots::Usage::of(&v));
         slot_guard.disarm();
         let cut = s.cut();
         let mut answer = s.response();
@@ -1558,7 +1557,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             if let Some(n) = &note {
                 out.send(format!("{}\n", text_frame(&name, mode, n, false)).as_bytes())?;
             }
-            let mut prompt = 0;
+            let mut usage = slots::Usage::default();
             loop {
                 let read = up.line();
                 match ended(&watch) {
@@ -1581,7 +1580,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                     break;
                 }
                 let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
-                prompt = prompt_tokens(&v).max(prompt);
+                usage = usage.merge(slots::Usage::of(&v));
                 if let Some(err) = v.get("error") {
                     let msg = err["message"].as_str().map(str::to_string).unwrap_or_else(|| err.to_string());
                     return out.send(format!("{}\n", json!({"error": msg})).as_bytes());
@@ -1596,7 +1595,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             }
             out.send(format!("{}\n", s.finish()).as_bytes())?;
             // After the last frame: the caller has the answer while the slot is written.
-            save_slot(&inner.cfg, &id, &chat, prompt);
+            save_slot(&inner.cfg, &id, &chat, usage);
             slot_guard.disarm();
             Ok(())
         }),
@@ -1628,18 +1627,10 @@ fn text_answer(name: &str, mode: Mode, body: &Value, text: &str) -> Response {
     Response::raw(200, "application/x-ndjson", frames.into_bytes())
 }
 
-/// The whole prompt of an answer: tokens processed plus tokens taken from the cache.
-fn prompt_tokens(v: &Value) -> i64 {
-    let t = &v["timings"];
-    match (t["prompt_n"].as_i64(), t["cache_n"].as_i64()) {
-        (None, None) => v["usage"]["prompt_tokens"].as_i64().unwrap_or(0),
-        (p, c) => p.unwrap_or(0) + c.unwrap_or(0),
-    }
-}
-
-fn save_slot(cfg: &FacadeConfig, id: &str, chat: &Option<(Arc<SlotCache>, slots::Lease)>, prompt: i64) {
+/// After an answer: the slot is free again; a reply that read its prompt again says why (`slots::miss_line`).
+fn save_slot(cfg: &FacadeConfig, id: &str, chat: &Option<(Arc<SlotCache>, slots::Lease)>, usage: slots::Usage) {
     if let Some((c, lease)) = chat {
-        if let Some(what) = c.release(cfg.router_port, id, lease, prompt) {
+        if let Some(what) = c.release_with(cfg.router_port, id, lease, usage) {
             eprintln!("[earendel-engine] {what}");
         }
     }

@@ -279,6 +279,7 @@ fn serve() -> i32 {
     let mut spec = ProcessSpec::new(program, router_port, dir.join("llama-server.log"), dir.join("llama-server.pid"));
     spec.args = router_args(&RouterConfig { port: router_port, preset: preset.clone(), models_max, memory_margin_mib: margin, slot_save_path: Some(slot_dir) });
     spec.env = vec![("LLAMA_CACHE".into(), dir.join("cache").display().to_string())];
+    spec.env.extend(earendel_engine::slots::debug_env(&|k| std::env::var(k).ok()));
     let sup = Arc::new(Supervisor::start(spec));
     *status_slot.lock().unwrap() = Some(sup.clone());
     log(&format!("serving Ollama's API on 127.0.0.1:{}, llama.cpp {} router on {router_port}", facade.port(), earendel_engine::LLAMA_CPP_RELEASE));

@@ -117,3 +117,94 @@ fn a_chat_is_saved_again_only_with_enough_new_tokens() {
     assert!(!worth_saving(65_000 + 5_000, Some(65_000)), "a long chat needs a tenth more (6,500)");
     assert!(worth_saving(65_000 + 6_500, Some(65_000)));
 }
+
+fn chat(system: &str, turns: &[&str]) -> serde_json::Value {
+    let mut messages = vec![json!({"role": "system", "content": system})];
+    for (i, q) in turns.iter().enumerate() {
+        messages.push(json!({"role": "user", "content": q}));
+        if i + 1 < turns.len() {
+            messages.push(json!({"role": "assistant", "content": "risposta"}));
+        }
+    }
+    json!({"messages": messages})
+}
+
+/// ds4's cache-miss line (2026-11-02): three prefix divergences in LEARNINGS 2026-10-30 were found
+/// only by detokenizing slot files by hand. After each answer the engine compares the prompt with
+/// what the slot held and names, in one line without any of the chat's text, where they parted.
+#[test]
+fn a_reply_that_reread_its_prompt_says_where_it_parted_from_the_slot_without_the_chats_text() {
+    use earendel_engine::slots::Usage;
+    let cache = SlotCache::new(scratch("slot-miss"), 1 << 30, i64::MAX);
+    let first = chat("Arc. Oggi è lunedì 2 novembre, 10:01.", &["Riassumi il registro allegato"]);
+    let lease = cache.acquire_request(1, "heavy", &first).unwrap();
+    let line = cache.release_with(1, "heavy", &lease, Usage { prompt: 20_000, cached: Some(0) }).unwrap();
+    assert!(line.contains("cache miss heavy slot 0") && line.contains("cold"), "{line}");
+
+    // The same chat a minute later: the time in the system message changed the prefix.
+    let later = chat("Arc. Oggi è lunedì 2 novembre, 10:02.", &["Riassumi il registro allegato", "E il tetto?"]);
+    let lease = cache.acquire_request(1, "heavy", &later).unwrap();
+    let line = cache.release_with(1, "heavy", &lease, Usage { prompt: 20_100, cached: Some(3) }).unwrap();
+    assert!(line.contains("3 of 20100 prompt tokens reused") && line.contains("held 20000 tokens"), "{line}");
+    assert!(line.contains("message 0 (system) changed"), "{line}");
+    for private in ["Arc", "lunedì", "registro", "tetto", "10:02"] {
+        assert!(!line.contains(private), "no chat text in the log: {line}");
+    }
+
+    // The document moved from the first question into the last one.
+    let sys = "Arc.";
+    let doc_first = json!({"messages": [{"role": "system", "content": sys}, {"role": "user", "content": "<doc>registro</doc> Chi amministra?"}]});
+    let lease = cache.acquire_request(1, "heavy", &doc_first).unwrap();
+    cache.release_with(1, "heavy", &lease, Usage { prompt: 76_000, cached: Some(0) });
+    let doc_last = json!({"messages": [{"role": "system", "content": sys}, {"role": "user", "content": "Chi amministra?"},
+        {"role": "assistant", "content": "Venturi"}, {"role": "user", "content": "<doc>registro</doc> E il tetto?"}]});
+    let lease = cache.acquire_request(1, "heavy", &doc_last).unwrap();
+    let line = cache.release_with(1, "heavy", &lease, Usage { prompt: 76_100, cached: Some(20) }).unwrap();
+    assert!(line.contains("message 1 (user) changed") && line.contains("1 shared"), "{line}");
+
+    // Continuing the same messages: only the new question is read, no line.
+    let next = json!({"messages": [{"role": "system", "content": sys}, {"role": "user", "content": "Chi amministra?"},
+        {"role": "assistant", "content": "Venturi"}, {"role": "user", "content": "<doc>registro</doc> E il tetto?"},
+        {"role": "assistant", "content": "Sala"}, {"role": "user", "content": "Quanto costava?"}]});
+    let lease = cache.acquire_request(1, "heavy", &next).unwrap();
+    assert_eq!(cache.release_with(1, "heavy", &lease, Usage { prompt: 77_500, cached: Some(76_096) }), None);
+    // The same messages read again from far back: the template rendered earlier text differently.
+    let lease = cache.acquire_request(1, "heavy", &next).unwrap();
+    let line = cache.release_with(1, "heavy", &lease, Usage { prompt: 77_500, cached: Some(9_000) }).unwrap();
+    assert!(line.contains("same messages"), "{line}");
+
+    // Another chat, and the same question with other tools.
+    let other = chat("Altro.", &["Scrivi una poesia"]);
+    let lease = cache.acquire_request(1, "heavy", &other).unwrap();
+    let line = cache.release_with(1, "heavy", &lease, Usage { prompt: 5_000, cached: Some(2) }).unwrap();
+    assert!(line.contains("other chat"), "{line}");
+    let mut tooled = other.clone();
+    tooled["tools"] = json!([{"type": "function", "function": {"name": "search_web"}}]);
+    let lease = cache.acquire_request(1, "heavy", &tooled).unwrap();
+    let line = cache.release_with(1, "heavy", &lease, Usage { prompt: 5_200, cached: Some(0) }).unwrap();
+    assert!(line.contains("tools changed"), "{line}");
+    // A small reread is not a miss worth a line.
+    let lease = cache.acquire_request(1, "heavy", &other).unwrap();
+    assert_eq!(cache.release_with(1, "heavy", &lease, Usage { prompt: 900, cached: Some(0) }), None);
+}
+
+#[test]
+fn usage_reads_llama_servers_cached_tokens() {
+    use earendel_engine::slots::Usage;
+    let v = json!({"timings": {"prompt_n": 807, "cache_n": 73_922}});
+    assert_eq!(Usage::of(&v), Usage { prompt: 74_729, cached: Some(73_922) });
+    let v = json!({"usage": {"prompt_tokens": 50, "prompt_tokens_details": {"cached_tokens": 40}}});
+    assert_eq!(Usage::of(&v), Usage { prompt: 50, cached: Some(40) });
+    assert_eq!(Usage::of(&json!({"choices": []})), Usage::default());
+}
+
+/// The tokens around a divergence are the chat's text: llama-server logs them (its
+/// `LLAMA_SERVER_SLOTS_DEBUG`) only when Earendel's own debug setting asks for it.
+#[test]
+fn the_token_window_of_a_miss_is_logged_only_behind_the_debug_setting() {
+    use earendel_engine::slots::debug_env;
+    assert!(debug_env(&|_| None).is_empty());
+    assert!(debug_env(&|_| Some("0".into())).is_empty());
+    let on = debug_env(&|k| (k == "EARENDEL_SLOTS_DEBUG").then(|| "1".to_string()));
+    assert_eq!(on, vec![("LLAMA_SERVER_SLOTS_DEBUG".to_string(), "1".to_string())]);
+}
