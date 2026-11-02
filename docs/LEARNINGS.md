@@ -2056,3 +2056,21 @@ for that job. Evidence: `test_a_column_name_takes_every_row_and_the_tool_sums_it
 `test_sums_cover_every_row_found_and_only_numeric_columns`,
 `test_nothing_found_says_that_no_total_was_computed` (fail on the old tool); still to verify live.
 
+## 2026-11-02 — An exact tool is not enough when the model may not call it
+
+Live final27g, 17:53, same CSV and question as final27f («Quanto ho speso in totale per ogni
+anno?»), after `search_document` learned to sum (434b4ce2): Heavy was waiting for memory, Light
+answered. It never called the tool; it wrote the additions out («35,38 + 92,15 + …») and got
+1.603,68 / 1.782,68 / 1.762,00 € (the 2025 sum had 18 of 24 terms; truth 2064,54 / 1946,69 /
+2113,34). The turn still ended `response_verified: true`, which then meant only «succeeded». Fix:
+the chat filter (`context_budget.choose_file_context` → `earendel_tabular.figures`) reads each
+attached table's own file and puts its exact figures in the system message (totals over all rows,
+by year of a date column, by columns with 2-12 values, by year and such a column), so no model has
+to choose a tool or add numbers; table labels pass only as short plain words. The trace now marks
+a response verified only after an `artifact … verified` event. Lesson: when correctness depends on
+a model choosing a tool, a model that does not choose it (Light here) brings the defect back;
+compute what can be computed before the model answers. Not done: checking the reply's numbers
+against the figures. Evidence: `test_the_yearly_totals_of_an_attached_table_are_computed_by_the_host`,
+`test_a_cell_or_column_that_is_not_a_plain_label_never_reaches_the_system_message`,
+`only_a_checked_result_makes_a_response_verified` (fail before the fix); still to verify live.
+

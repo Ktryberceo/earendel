@@ -244,6 +244,7 @@ impl Trace {
                 skill: vec![],
                 model: "other".into(),
                 session: diagnostics.session.clone(),
+                checked: false,
             }
         });
         Arc::new(Trace { inner: Mutex::new(trace), diagnostics: diagnostics.clone(), prefix: Event::new() })
