@@ -2181,3 +2181,48 @@ it (saved in Open WebUI), not from a hand-made body. Evidence:
   retrieved pieces, and with no notice. Now a text up to 160 KB goes whole (about a minute of cold
   prefill on Heavy at about 925 tokens/s); past that it is searched, and the answer says so. A turn with a file
   gets a fixed note never to ask for it again (tests/test_document_context.py).
+
+## 2026-11-02 — Cloud chats had no web search: «Collega» rewrote the cloud records without Arc's tools
+
+Read-only look at the live `webui.db`: Arc's `qwen3.5:9b` has `toolIds` (`write_file`, sessions),
+`defaultFeatureIds: ["web_search"]` and `builtinTools` with only web, files and time on; every
+`cloud/*` record had only `capabilities`, tags and description. The host's `selector_record` writes
+them after each cloud settings change and overwrote the fuller record the start-up pinning makes.
+In Open WebUI 0.11.4 `search_web`/`fetch_url` are offered only when the request's
+`features.web_search` is on (`utils/tools.py:677-685`), which `defaultFeatureIds` sets by default,
+and a missing `builtinTools` turns every category on (`:536-540`). So cloud chats searched nothing
+unless the person switched it on, and sent memory, notes, channels and other tools each turn. The
+engine's tool conversion was right all along (fixtures). Lesson: when one thing is written in two
+places (setup at start, host after a change), a parity test across both writers; and read the
+real stored record before guessing at the composer. Evidence: `a_cloud_record_has_arcs_tools_and_composer`,
+`cloud_records_after_collega_match_the_ones_written_at_start`; live check in
+docs/design/cloud-tools.md §6.
+
+## 2026-11-02 — The ChatGPT plan's tool format: settled from Codex CLI's source, not from the docs alone
+
+OpenAI's SIWC preview limits say only «Group function/custom tools in namespaces or supply them
+through `additional_tools` input items»; the tool-search guide shows each shape separately. Codex CLI
+(openai/codex `ba0dfd38`, Apache-2.0) settles how they combine on this route: for models with
+`use_responses_lite` it sends no top-level `tools`, and puts one `additional_tools` item
+(`role: developer`) first in `input`, holding a namespace `functions` with an empty description
+(`codex-rs/core/src/client.rs:1053-1068`, `tools/src/tool_spec.rs:95-140`); calls come back whole in
+`response.output_item.done` as `function_call` items with `namespace` and `call_id`. Earendel copies
+that behind `chatgpt_tools` (off). Not settled: whether the plan's models accept it today (Codex
+reads the lite flag from OpenAI's model metadata per model). Lesson: when a protocol's docs are
+terse, the vendor's own open-source client is the reference; a sparse, depth-1 clone of the
+relevant folders takes seconds. Evidence: `chatgpt_tools_behind_the_flag_go_as_a_functions_namespace_and_calls_round_trip`.
+
+## 2026-11-02 — A project request in a cloud chat: refused or silently local; a job's budget needs a hold, not a check
+
+Two paths existed and neither said what happened. A chat set to a cloud model in the selector sends
+`model: cloud/…`; the developer runtime admits only Arc's models (`owned.rs` `CHAT_MODELS`) and
+answered 403 «Utente o modello locale non disponibile.». A chat set with the status-bar chip keeps
+Arc's model in the body (the choice is applied after dispatch), so its job ran locally without a
+word. Now the host marks the chat's cloud model (`cloud_projects::JOB_KEY`), the runtime admits the
+request as Arc's, and the job's model is decided once the project folder is known (consent, then
+the engine's hold). A plain «is there budget left?» check before a job is not enough: the job makes
+dozens of calls and a chat on another model can spend the rest meanwhile, so the engine holds the
+estimate per model name and the job's own calls draw from it. Evidence:
+`a_cloud_chats_project_job_runs_locally_without_consent_and_says_why`,
+`a_jobs_hold_is_kept_from_other_models_and_spent_by_its_own_calls`,
+`a_cloud_job_holds_its_estimate_and_its_calls_draw_from_it`; not run live.

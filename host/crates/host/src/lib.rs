@@ -5,6 +5,7 @@ pub mod arc_settings;
 pub mod at_references;
 pub mod bridge;
 pub mod capabilities;
+pub mod cloud_projects;
 pub mod chat_server;
 pub mod command_approval;
 pub mod cloud_gate;

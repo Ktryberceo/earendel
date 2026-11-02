@@ -1139,6 +1139,34 @@ mod tests {
         assert_eq!(written[0]["meta"]["tags"], serde_json::json!([{"name": "Nel cloud"}]));
     }
 
+    /// A cloud model's record after «Collega» (the host's `cloud_gate::selector_record`) carries the
+    /// same tool fields as the one written here at start (live final27l: the host's had none of them).
+    #[test]
+    fn cloud_records_after_collega_match_the_ones_written_at_start() {
+        let docker = OkDocker;
+        let pins = Pins {
+            chat_url: String::new(),
+            ollama_url: String::new(),
+            email: String::new(),
+            password: String::new(),
+            scripts: repo_scripts(),
+            profile: Profile::new(32768).unwrap(),
+            docker: &docker,
+            messages: RefCell::new(vec![]),
+            echo: false,
+            chat_db: None,
+        };
+        let at_start: serde_json::Value = serde_json::from_str(&py::dumps(&pins.cloud_model_body("cloud/xai/grok-4.3", "Grok 4.3", "xai", true), false, None)).unwrap();
+        let cloud_gate = earendel_host::cloud_gate::selector_record;
+        let after = cloud_gate("cloud/xai/grok-4.3", "Grok 4.3", "xAI", &earendel_host::cloud_gate::arc_tools(&serde_json::Value::Null));
+        for key in ["toolIds", "defaultFeatureIds", "capabilities", "builtinTools", "tags", "description", "profile_image_url"] {
+            assert_eq!(after["meta"][key], at_start["meta"][key], "{key}");
+        }
+        assert_eq!(after["name"], at_start["name"]);
+        assert_eq!(after["params"]["function_calling"], at_start["params"]["function_calling"]);
+        assert_eq!((FILE_TOOL_ID, SESSIONS_TOOL_ID), (earendel_host::cloud_gate::FILE_TOOL_ID, earendel_host::cloud_gate::SESSIONS_TOOL_ID));
+    }
+
     /// Founder's decision 2026-10-31: document search stays on. An install with the old bypass and
     /// full context is switched back; one already right is left alone. Fails if the bypass returns.
     #[test]

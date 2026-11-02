@@ -1,0 +1,84 @@
+{
+ "model": "MODEL",
+ "stream": true,
+ "messages": [
+  {
+   "role": "system",
+   "content": "Sei Arc, l'assistente di Earendel."
+  },
+  {
+   "role": "user",
+   "content": "Cerca sul web la versione più recente di SQLite e dimmi la data di rilascio."
+  }
+ ],
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "search_web",
+    "description": "Search the public web for information. Best for current events, external references, or topics not covered in internal documents.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "query": {
+       "type": "string",
+       "description": "The search query to look up"
+      },
+      "count": {
+       "type": "integer",
+       "description": "Number of results to return (default: admin-configured value)"
+      }
+     },
+     "required": [
+      "query"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "fetch_url",
+    "description": "Fetch and extract the main text content from a web page URL.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "url": {
+       "type": "string",
+       "description": "The URL to fetch content from"
+      }
+     },
+     "required": [
+      "url"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "write_file",
+    "description": "Scrive un file e lo restituisce alla chat.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "filename": {
+       "type": "string"
+      },
+      "content": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "filename",
+      "content"
+     ]
+    }
+   }
+  }
+ ],
+ "options": {
+  "num_ctx": 262144
+ },
+ "keep_alive": -1
+}

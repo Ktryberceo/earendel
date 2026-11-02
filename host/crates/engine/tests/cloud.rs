@@ -1180,3 +1180,184 @@ fn a_custom_endpoint_without_a_key_lists_its_models_and_answers() {
     let chat = seen.iter().find(|s| s.path == "/v1/chat/completions").expect("the chat went to the endpoint");
     assert!(!chat.headers.contains_key("authorization"), "no key, no Authorization header");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Arc's tools with cloud models (design docs/design/cloud-tools.md): Open WebUI's own request shape,
+// with its web search, through each provider and back (fixtures in tests/fixtures/cloud-tools).
+
+fn fixture(name: &str) -> String {
+    std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cloud-tools").join(name)).unwrap()
+}
+
+/// Open WebUI's turn `n` for `model`; the second answers the call `call_id` with the search's result.
+fn owui_turn(n: u8, model: &str, call_id: &str) -> Value {
+    serde_json::from_str(&fixture(&format!("openwebui-turn-{n}.json")).replace("MODEL", model).replace("CALL_ID", call_id)).unwrap()
+}
+
+fn stream_fixture(name: &str) -> Vec<String> {
+    fixture(name).split("\n\n").map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).collect()
+}
+
+/// The search call in the frames: its id, name and object arguments, as Open WebUI reads them.
+fn search_call(frames: &[Value]) -> (String, Value) {
+    let call = frames.iter().find_map(|f| f["message"]["tool_calls"].as_array().cloned()).expect("a tool call");
+    assert_eq!(call.len(), 1);
+    assert_eq!(call[0]["function"]["name"], "search_web");
+    assert_eq!(call[0]["function"]["arguments"], json!({"query": "SQLite latest release"}), "object arguments, as Ollama");
+    (call[0]["id"].as_str().expect("the call keeps its id, which Open WebUI echoes in the result").to_string(), call[0].clone())
+}
+
+#[test]
+fn open_webui_web_search_reaches_anthropic_and_its_call_comes_back_and_pairs_with_the_result() {
+    let (provider, calls) = fake(|_| Reply::Sse(stream_fixture("anthropic-search.sse")));
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(owui_turn(1, SONNET, "")), &[]);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let (id, _) = search_call(&lines(&body));
+    assert_eq!(id, "toolu_01Search");
+    let sent = calls.lock().unwrap()[0].json();
+    let names: Vec<&str> = sent["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["search_web", "fetch_url", "write_file"]);
+    assert_eq!(sent["tools"][0]["input_schema"]["required"], json!(["query"]));
+    assert!(sent["tools"][0]["description"].as_str().unwrap().starts_with("Search the public web"));
+
+    // Open WebUI ran the search and sends the result with the call's id.
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(owui_turn(2, SONNET, &id)), &[]);
+    assert_eq!(status, 200);
+    let second = calls.lock().unwrap()[1].json();
+    let m = second["messages"].as_array().unwrap();
+    assert_eq!(m[1]["content"][0], json!({"type": "tool_use", "id": "toolu_01Search", "name": "search_web", "input": {"query": "SQLite latest release"}}));
+    assert_eq!(m[2]["content"][0]["type"], "tool_result");
+    assert_eq!(m[2]["content"][0]["tool_use_id"], "toolu_01Search");
+    assert!(m[2]["content"][0]["content"].as_str().unwrap().contains("sqlite.org"));
+}
+
+#[test]
+fn open_webui_web_search_reaches_openai_and_xai_and_their_calls_come_back_and_pair_with_the_result() {
+    for (p, key, name) in [(Provider::OpenAI, FAKE_OPENAI_KEY, "cloud/openai/gpt-test"), (Provider::XAI, FAKE_XAI_KEY, "cloud/xai/grok-4.3")] {
+        let (provider, calls) = fake(|_| Reply::Sse(stream_fixture("openai-search.sse")));
+        let mut c = CloudConfig::default();
+        c.enabled = true;
+        let pc = match p {
+            Provider::OpenAI => &mut c.openai,
+            _ => &mut c.xai,
+        };
+        pc.enabled = true;
+        pc.base_url = format!("http://127.0.0.1:{provider}");
+        if p == Provider::OpenAI {
+            pc.models = vec![earendel_engine::cloud::config::ModelPrice::new("gpt-test", "GPT test", Some(1.0), Some(4.0))];
+        }
+        let w = world(Some(c), &[(p, key)]);
+        let (status, body) = request(w.port, "POST", "/api/chat", Some(owui_turn(1, name, "")), &[]);
+        assert_eq!(status, 200, "{p:?}: {}", String::from_utf8_lossy(&body));
+        let (id, _) = search_call(&lines(&body));
+        assert_eq!(id, "call_Search1", "{p:?}");
+        let sent = calls.lock().unwrap()[0].json();
+        let names: Vec<&str> = sent["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["search_web", "fetch_url", "write_file"], "{p:?}");
+        assert_eq!(sent["tools"][0]["type"], "function");
+
+        let (status, _) = request(w.port, "POST", "/api/chat", Some(owui_turn(2, name, &id)), &[]);
+        assert_eq!(status, 200);
+        let second = calls.lock().unwrap()[1].json();
+        let m = second["messages"].as_array().unwrap();
+        assert_eq!(m[2]["tool_calls"][0]["id"], "call_Search1", "{p:?}");
+        assert_eq!(m[2]["tool_calls"][0]["function"]["name"], "search_web");
+        let args: Value = serde_json::from_str(m[2]["tool_calls"][0]["function"]["arguments"].as_str().unwrap()).unwrap();
+        assert_eq!(args, json!({"query": "SQLite latest release"}), "OpenAI wants the arguments as a JSON string");
+        assert_eq!((m[3]["role"].clone(), m[3]["tool_call_id"].clone()), (json!("tool"), json!("call_Search1")), "{p:?}");
+    }
+}
+
+/// The ChatGPT plan with `chatgpt_tools` on (design docs/design/cloud-tools.md §3.2): Open WebUI's
+/// tools go as Codex CLI sends them on this route — one `additional_tools` item with the
+/// `functions` namespace, no top-level `tools` — the finished `function_call` comes back as an Ollama
+/// tool call with its `call_id`, and the next turn sends the call and its output as items. Off (the
+/// default), nothing about tools changes (`chatgpt_answers_through_the_public_responses_api…`).
+#[test]
+fn chatgpt_tools_behind_the_flag_go_as_a_functions_namespace_and_calls_round_trip() {
+    let (fake, log) = openai_fake();
+    *fake.responses.lock().unwrap() = Some(Reply::Sse(stream_fixture("chatgpt-search.sse")));
+    let w = chatgpt_world(&fake);
+    connect(&w, &fake);
+    let model = "cloud/chatgpt/gpt-test";
+    let sent = |n: usize| log.lock().unwrap().iter().filter(|s| s.path == "/v1/responses").nth(n).cloned().unwrap().json();
+
+    // Off: no tools, as before.
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(owui_turn(1, model, "")), &[]).0, 200);
+    let off = sent(0);
+    assert!(off.get("tools").is_none() && off["input"].as_array().unwrap().iter().all(|i| i["type"] != "additional_tools"), "{off}");
+
+    let on = json!({"chatgpt_tools": true});
+    assert_eq!(request(w.port, "POST", "/earendel/cloud/config", Some(on), &[("X-Earendel-Admin", ADMIN)]).0, 200);
+    assert_eq!(cloud_status(&w)["enabled"], true);
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(owui_turn(1, model, "")), &[]);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let frames = lines(&body);
+    let (id, _) = search_call(&frames);
+    assert_eq!(id, "call_Plan1");
+    assert_eq!(frames.last().unwrap()["done"], true);
+    let b = sent(1);
+    assert!(b.get("tools").is_none(), "no top-level tools on this route: {b}");
+    let first = &b["input"][0];
+    assert_eq!((first["type"].clone(), first["role"].clone()), (json!("additional_tools"), json!("developer")));
+    let ns = &first["tools"][0];
+    assert_eq!((ns["type"].clone(), ns["name"].clone()), (json!("namespace"), json!("functions")));
+    let names: Vec<&str> = ns["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["search_web", "fetch_url", "write_file"]);
+    assert_eq!(ns["tools"][0]["type"], "function");
+    assert_eq!(ns["tools"][0]["parameters"]["required"], json!(["query"]));
+    assert_eq!(b["input"][1], json!({"role": "user", "content": "Cerca sul web la versione più recente di SQLite e dimmi la data di rilascio."}));
+    assert_eq!((b["store"].clone(), b["stream"].clone()), (json!(false), json!(true)));
+
+    // Open WebUI ran the search: the call and its output go back as items, paired by call_id.
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(owui_turn(2, model, &id)), &[]).0, 200);
+    let input = sent(2)["input"].as_array().unwrap().clone();
+    let call = input.iter().find(|i| i["type"] == "function_call").unwrap();
+    assert_eq!(call, &json!({"type": "function_call", "name": "search_web", "namespace": "functions",
+                             "arguments": "{\"query\":\"SQLite latest release\"}", "call_id": "call_Plan1"}));
+    let output = input.iter().find(|i| i["type"] == "function_call_output").unwrap();
+    assert_eq!(output["call_id"], "call_Plan1");
+    assert!(output["output"].as_str().unwrap().contains("sqlite.org"));
+    assert!(input.iter().all(|i| !i["content"].as_str().unwrap_or("").contains("[strumento")), "not as text any more");
+}
+
+/// A developer job on a cloud model (design docs/design/cloud-tools.md §4): the host asks the gate
+/// to hold the job's estimate (turns × 20,000 in and 800 out at the model's prices); only the admin
+/// token may; a job that does not fit is refused with the reason (409) and stays local; the job's own
+/// calls still leave and write one egress record each; release frees what it did not spend.
+#[test]
+fn a_cloud_job_holds_its_estimate_and_its_calls_draw_from_it() {
+    let (provider, _calls) = fake(|_| Reply::Sse(anthropic_answer()));
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 1.0)), &[(Provider::Anthropic, FAKE_KEY)]);
+    let post = |path: &str, body: Value, admin: bool| {
+        let headers: &[(&str, &str)] = if admin { &[("X-Earendel-Admin", ADMIN)] } else { &[] };
+        let (code, b) = request(w.port, "POST", path, Some(body), headers);
+        (code, serde_json::from_slice::<Value>(&b).unwrap_or(Value::Null))
+    };
+    assert_eq!(post("/earendel/cloud/job", json!({"model": SONNET, "turns": 10}), false).0, 403, "only Earendel's host");
+    // Sonnet 5.5 at $2 / $10: 10 × (20,000 × 2 + 800 × 10) / 1e6 = $0.48 of $1.
+    let (code, job) = post("/earendel/cloud/job", json!({"model": SONNET, "turns": 10}), true);
+    assert_eq!(code, 200, "{job}");
+    assert!((job["estimate_usd"].as_f64().unwrap() - 0.48).abs() < 1e-9, "{job}");
+    let (code, second) = post("/earendel/cloud/job", json!({"model": SONNET, "turns": 20}), true);
+    assert_eq!(code, 409, "$0.96 does not fit in the $0.52 left");
+    assert!(second["reason"].as_str().unwrap().contains("supera il budget"), "{second}");
+    assert!((cloud_status(&w)["today"]["held_usd"].as_f64().unwrap() - 0.48).abs() < 1e-9);
+
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
+    assert_eq!(status, 200);
+    assert!(text_of(&lines(&body)).ends_with("Ciao Giuseppe"), "the job's call left the Mac");
+    let egress = std::fs::read_to_string(w.dir.join(earendel_engine::cloud::egress::FILE)).unwrap();
+    assert_eq!(egress.lines().count(), 1, "one record per call");
+    // 1000 in and 500 out at $2 / $10 = $0.007, drawn from the hold.
+    let held = cloud_status(&w)["today"]["held_usd"].as_f64().unwrap();
+    assert!((held - 0.473).abs() < 1e-9, "{held}");
+
+    assert_eq!(post("/earendel/cloud/job/release", json!({"id": job["id"]}), true).1["released"], true);
+    assert_eq!(cloud_status(&w)["today"]["held_usd"], 0.0);
+    let (code, plan) = post("/earendel/cloud/job", json!({"model": "cloud/chatgpt/gpt-test", "turns": 10}), true);
+    assert_eq!(code, 409, "a plan model that is not connected: {plan}");
+    let (code, off) = post("/earendel/cloud/job", json!({"model": "cloud/openai/gpt-x", "turns": 10}), true);
+    assert_eq!(code, 409, "{off}");
+}

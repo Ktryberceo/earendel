@@ -780,7 +780,7 @@ impl ChatGpt {
                        else { "ChatGPT non è collegato".into() });
         }
         let label = self.models().into_iter().find(|(s, _)| *s == slug).map(|(_, l)| l).ok_or_else(|| format!("{slug} non è tra i modelli del tuo account ChatGPT"))?;
-        let payload = responses_request(body, &slug)?;
+        let payload = if cloud.config().chatgpt_tools { responses_request_with_tools(body, &slug)? } else { responses_request(body, &slug)? };
         let bytes = payload.to_string().into_bytes();
         let mut token = self.access_token()?;
         let started = Instant::now();
@@ -863,9 +863,13 @@ impl ChatGpt {
         };
         if !streaming {
             let mut text = notice.clone().unwrap_or_default();
+            let mut calls: Option<Value> = None;
             let mut s = run(&mut |f: Value| -> std::io::Result<()> {
                 if let Some(t) = f["message"]["content"].as_str().or_else(|| f["response"].as_str()) {
                     text.push_str(t);
+                }
+                if let Some(c) = f["message"].get("tool_calls") {
+                    calls = Some(c.clone());
                 }
                 Ok(())
             }, &mut record)
@@ -873,6 +877,9 @@ impl ChatGpt {
             cloud.finish_plan(&mut record, started, &label);
             drop(guard);
             let mut answer = s.response();
+            if let (Mode::Chat, Some(c)) = (mode, calls) {
+                answer["message"]["tool_calls"] = c;
+            }
             match mode {
                 Mode::Chat => answer["message"]["content"] = json!(text),
                 Mode::Generate => answer["response"] = json!(text),
@@ -978,12 +985,44 @@ fn short(s: &str) -> String {
 
 // MARK: - The Responses API
 
+/// The namespace Codex CLI puts every function tool in on this route (`DEFAULT_FUNCTION_NAMESPACE`,
+/// codex-rs/protocol/src/tool_name.rs).
+pub const TOOL_NAMESPACE: &str = "functions";
+
 /// Ollama's chat or generate body as a Responses request (Models and inference; Preview
 /// limitations): `instructions` from the system messages, the rest as `input`, `store: false`,
-/// `stream: true`, none of the unsupported fields. Images go as `input_image`. Tools are not sent:
-/// on this route function tools must be grouped in namespaces, a format the documentation does not
-/// spell out; earlier tool calls and results are kept as text.
+/// `stream: true`, none of the unsupported fields. Images go as `input_image`. Tools are not sent and
+/// earlier tool calls and results are kept as text; [`responses_request_with_tools`] sends them.
 pub fn responses_request(body: &Value, slug: &str) -> Result<Value, String> {
+    responses_request_with(body, slug, false)
+}
+
+/// [`responses_request`] with the body's function tools (`chatgpt_tools` in cloud.json, design
+/// docs/design/cloud-tools.md §3.2). The preview limits say: «Group function/custom tools in
+/// namespaces or supply them through `additional_tools` input items». Done as Codex CLI does it
+/// (codex-rs/core/src/client.rs, `use_responses_lite`): one `additional_tools` item with
+/// `role: developer` first in `input`, holding one namespace `functions` with every tool, and no
+/// top-level `tools`. Earlier calls and results become `function_call` and `function_call_output`
+/// items paired by `call_id` (codex-rs/protocol/src/models.rs).
+pub fn responses_request_with_tools(body: &Value, slug: &str) -> Result<Value, String> {
+    responses_request_with(body, slug, true)
+}
+
+fn namespace_of(tools: &[Value]) -> Option<Value> {
+    let functions: Vec<Value> = tools
+        .iter()
+        .filter_map(|t| {
+            let f = if t["function"].is_object() { &t["function"] } else { t };
+            let name = f["name"].as_str().filter(|n| !n.is_empty())?;
+            let parameters = if f["parameters"].is_object() { f["parameters"].clone() } else { json!({"type": "object", "properties": {}}) };
+            Some(json!({"type": "function", "name": name, "description": f["description"].as_str().unwrap_or(""), "strict": false, "parameters": parameters}))
+        })
+        .collect();
+    (!functions.is_empty()).then(|| json!({"type": "additional_tools", "role": "developer",
+        "tools": [{"type": "namespace", "name": TOOL_NAMESPACE, "description": "", "tools": functions}]}))
+}
+
+fn responses_request_with(body: &Value, slug: &str, tools: bool) -> Result<Value, String> {
     let empty = Map::new();
     let translated = if body["messages"].is_array() { translate::chat_request(body, &empty, slug)? } else { translate::generate_request(body, &empty, slug)? };
     let mut instructions = vec![];
@@ -1020,6 +1059,18 @@ pub fn responses_request(body: &Value, slug: &str) -> Result<Value, String> {
                     instructions.push(text);
                 }
             }
+            "assistant" if tools => {
+                if !text.is_empty() {
+                    input.push(json!({"role": "assistant", "content": text}));
+                }
+                for c in m["tool_calls"].as_array().into_iter().flatten() {
+                    let f = &c["function"];
+                    let arguments = f["arguments"].as_str().map(str::to_string).unwrap_or_else(|| f["arguments"].to_string());
+                    input.push(json!({"type": "function_call", "name": f["name"].as_str().unwrap_or(""), "namespace": TOOL_NAMESPACE,
+                                      "arguments": arguments, "call_id": c["id"].as_str().unwrap_or("")}));
+                }
+            }
+            "tool" if tools => input.push(json!({"type": "function_call_output", "call_id": m["tool_call_id"].as_str().unwrap_or(""), "output": text})),
             "assistant" => {
                 let mut t = text;
                 for c in m["tool_calls"].as_array().into_iter().flatten() {
@@ -1045,6 +1096,11 @@ pub fn responses_request(body: &Value, slug: &str) -> Result<Value, String> {
             }
         }
     }
+    if tools {
+        if let Some(item) = body["tools"].as_array().and_then(|t| namespace_of(t)) {
+            input.insert(0, item);
+        }
+    }
     let mut out = json!({"model": slug, "input": input, "store": false, "stream": true});
     if !instructions.is_empty() {
         out["instructions"] = json!(instructions.join("\n\n"));
@@ -1061,6 +1117,8 @@ pub fn responses_request(body: &Value, slug: &str) -> Result<Value, String> {
 /// only on `response.completed` (Models and inference §3).
 #[derive(Default)]
 pub struct Events {
+    /// Function calls seen so far (each becomes one Ollama tool call).
+    calls: usize,
     pub input_tokens: u64,
     pub output_tokens: u64,
     completed: bool,
@@ -1081,10 +1139,20 @@ impl Events {
                 let d = v["delta"].as_str().unwrap_or("");
                 if d.is_empty() { vec![] } else { vec![json!({"choices": [{"index": 0, "delta": {"reasoning_content": d}}]})] }
             }
+            // A finished function call (codex-rs/codex-api/src/sse/responses.rs reads calls here too):
+            // its arguments are whole, so it goes out as one tool call with its `call_id`.
+            "response.output_item.done" if v["item"]["type"] == "function_call" => {
+                let item = &v["item"];
+                let index = self.calls;
+                self.calls += 1;
+                vec![json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": index, "id": item["call_id"], "type": "function",
+                    "function": {"name": item["name"].as_str().unwrap_or(""), "arguments": item["arguments"].as_str().unwrap_or("{}")}}]}}]})]
+            }
             "response.completed" => {
                 self.completed = true;
                 self.usage(&v["response"]["usage"]);
-                vec![json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})]
+                let finish = if self.calls > 0 { "tool_calls" } else { "stop" };
+                vec![json!({"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]})]
             }
             "response.incomplete" => {
                 self.usage(&v["response"]["usage"]);
@@ -1184,6 +1252,18 @@ mod tests {
         assert!(input[1]["content"].as_str().unwrap().contains("look"));
         assert_eq!(input[3]["content"][1]["type"], "input_image");
         assert!(input[3]["content"][1]["image_url"].as_str().unwrap().starts_with("data:image/png;base64,"));
+    }
+
+    #[test]
+    fn with_tools_a_finished_call_is_one_tool_call_and_the_answer_ends_for_tools() {
+        let mut e = Events::default();
+        assert!(e.push(&json!({"type": "response.output_item.done", "item": {"type": "message", "content": []}})).is_empty());
+        let c = e.push(&json!({"type": "response.output_item.done", "item": {"type": "function_call", "call_id": "call_1", "name": "f", "namespace": "functions", "arguments": "{}"}}));
+        assert_eq!(c[0]["choices"][0]["delta"]["tool_calls"][0]["id"], "call_1");
+        let end = e.push(&json!({"type": "response.completed", "response": {"usage": {}}}));
+        assert_eq!(end[0]["choices"][0]["finish_reason"], "tool_calls");
+        let plain = responses_request_with_tools(&json!({"messages": [{"role": "user", "content": "x"}]}), "m").unwrap();
+        assert_eq!(plain["input"], json!([{"role": "user", "content": "x"}]), "no tools, no additional_tools item");
     }
 
     #[test]

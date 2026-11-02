@@ -29,6 +29,33 @@
   read only parts. A turn with an attached file tells the model never to ask for it again (live
   final27m: «Allega il file… oppure copia e incolla il contenuto»).
 
+### Projects on cloud models, with consent per folder
+- Progetti › «Consenti il cloud…» shows the project's folder and asks before letting a cloud model
+  work on it; «Ritira il consenso cloud» takes it back. The consent lives in the project's
+  `.earendel/cloud.json` and holds only for that folder.
+- A project request in a chat set to a cloud model runs on that model when the project has consent
+  and the day's budget holds the job's estimate (turns × 20,000 in and 800 out at its prices);
+  otherwise on Arc's model, and the delivery says why and which folder would have left the Mac.
+  Before, such a request was refused («modello locale non disponibile») or silently ran locally.
+- The engine holds a job's estimate (`POST /earendel/cloud/job`, admin): other models cannot spend
+  it, the job's own calls draw from it, and it is released when the job ends. Each call still writes
+  its own egress record.
+
+### ChatGPT plan: Arc's tools behind a switch (off)
+- With `"chatgpt_tools": true` in `cloud.json`, a chat on a ChatGPT plan model sends Open WebUI's tools
+  as OpenAI's preview limits ask and Codex CLI does: one `additional_tools` item with a `functions`
+  namespace. A finished `function_call` comes back as a tool call; earlier calls and results go as
+  `function_call` / `function_call_output` items instead of text. Off by default until a live call
+  proves the format (docs/design/cloud-tools.md §6).
+
+### Cloud models get Arc's tools in the chat
+- A cloud model's record in the chat (written after «Collega» or a key change) now carries Arc's own
+  tool fields: web search on from the first message, `write_file` and the sessions search, and only
+  web, files and time among Open WebUI's built-in tools. Before, every built-in category (memory,
+  notes, channels…) went to the provider and web search started off (live final27l, Grok).
+- Tests with Open WebUI's real request shape: `search_web` reaches Anthropic, OpenAI and xAI in each
+  one's format, the call comes back with its id, and the result pairs with it on the next turn.
+
 ### Chiavi API: «Crea una chiave…» for each provider
 - Anthropic, OpenAI and xAI each have a «Nuova chiave» row whose «Crea una chiave…» opens that
   provider's own API-key page in the browser (URLs in one table, verified on the providers' docs on
