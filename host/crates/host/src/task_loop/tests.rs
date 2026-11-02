@@ -603,6 +603,33 @@ fn the_composer_thinking_level_travels_in_the_body_from_its_header_only() {
     });
 }
 
+/// final26: «Profondo» by default reasoned 20 s before a three-line answer on warm Heavy. When the
+/// person has not chosen a level (the menu says "auto"), the host picks it from the message; a level
+/// the person picked always wins.
+#[test]
+fn an_automatic_thinking_level_is_chosen_from_the_message() {
+    let dir = scratch("thinking-auto");
+    let mut services = quiet_services();
+    services.route_model = Box::new(Recording(Arc::new(Mutex::new(Vec::new()))));
+    let (host, _calls) = host_with(&dir, services, Box::new(|_| ok(404, b"{}")));
+    run(&host, async {
+        let sent = |text: &str, level: &str| {
+            let host = host.clone();
+            let raw = super::view::dumps(&json!({"user_message": text, "model": "qwen3.6:35b-coding"}));
+            let h = headers(&[("authorization", "Bearer t"), ("x-earendel-thinking", level)]);
+            async move { serde_json::from_slice::<Value>(&route_entry(&host, &raw, &h, None).await.unwrap()).unwrap() }
+        };
+        let simple = sent("In tre righe: che differenza pratica c'è tra un mutex e un semaforo?", "auto").await;
+        assert_eq!(simple[crate::chat_agent::THINKING_KEY], json!("minimo"));
+        let greeting = sent("Ciao", "auto").await;
+        assert_eq!(greeting[crate::chat_agent::THINKING_KEY], json!("spento"));
+        let deep = sent("Pensaci bene: conviene il mutuo fisso o variabile?", "auto").await;
+        assert_eq!(deep[crate::chat_agent::THINKING_KEY], json!("alto"));
+        let chosen = sent("Ciao", "alto").await;
+        assert_eq!(chosen[crate::chat_agent::THINKING_KEY], json!("alto"), "the person's level wins");
+    });
+}
+
 struct Receipt;
 
 impl DeveloperRuntime for Receipt {
@@ -937,6 +964,12 @@ fn test_the_route_and_who_chose_it_are_named() {
                             "elapsed_ms": 45000, "route": "file", "route_source": "model"})),
         "File: il modello scrive il contenuto dell'allegato. · Tempo trascorso 0:45 · Percorso: file (scelto dal modello)"
     );
+    assert_eq!(
+        status_line(&json!({"kind": "chat", "phase": "attesa", "label": "In attesa della risposta.", "elapsed_ms": 3000, "route": "chat", "route_source": "rule"})),
+        "In attesa della risposta. · Tempo trascorso 0:03 · Percorso: chat (una domanda da chat, riconosciuta dalle regole)"
+    );
+    let cleaned = crate::runtime_diagnostics::clean(&[("route_source".into(), crate::resident_model::io::Val::Str("rule".into()))]);
+    assert_eq!(cleaned.len(), 1, "the diagnostics keep the rules as a route source");
     assert_eq!(
         status_line(&json!({"kind": "routing", "phase": "instradamento", "label": "Arc legge la richiesta e sceglie cosa fare.",
                             "elapsed_ms": 2000, "route": "bogus", "route_source": "x"})),

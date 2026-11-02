@@ -1,0 +1,218 @@
+//! The rules that settle a clear chat question without the classifier, the classifier's cost, and the
+//! chat's adaptive thinking level (live final26, 2026-11-01: a three-line question waited 11.6 s for
+//! the router and 20 s of «Profondo» reasoning on warm Heavy before its first word).
+
+use super::*;
+
+struct Recorder {
+    sent: Vec<Value>,
+}
+
+impl ModelStream for Recorder {
+    fn start(&mut self, payload: &Value, _timeout: f64) -> Result<(), StreamError> {
+        self.sent.push(payload.clone());
+        Ok(())
+    }
+    fn next_chunk(&mut self) -> Result<Option<Value>, StreamError> {
+        Ok(Some(json!({"message": {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "reply", "arguments": {"kind": "answer"}}}]}, "done": true})))
+    }
+}
+
+fn user(text: &str) -> Value {
+    json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": text}]})
+}
+
+fn routed(body: &mut Value, project_mode: bool, routes: &mut Routes) -> (Option<Value>, usize) {
+    let mut asked = 0;
+    let mut decide = |_: Value, _: bool| {
+        asked += 1;
+        Ok(Value::Object(empty_action("develop")))
+    };
+    let mut idle = Recorder { sent: Vec::new() };
+    let route = route_request(body, project_mode, None, Some(&mut decide), routes, None, &mut idle).unwrap();
+    (route, asked)
+}
+
+/// final26: «In tre righe: …mutex e un semaforo?» waited 11.6 s for the classifier although the
+/// keyword route already said chat. A clear question in a plain chat is settled by the rules.
+#[test]
+fn a_clear_chat_question_is_settled_by_the_rules_without_the_classifier() {
+    for text in [
+        "In tre righe: che differenza pratica c'è tra un mutex e un semaforo?",
+        "Che differenza c'è tra un mutex e un semaforo?",
+        "Perché il cielo è blu?",
+        "How does a hash map work?",
+        "What's the difference between TCP and UDP?",
+        "e quale conviene adesso?",
+        "Ciao",
+        "Grazie mille!",
+        "thanks",
+    ] {
+        let mut routes = Routes::new();
+        let mut body = user(text);
+        let (route, asked) = routed(&mut body, false, &mut routes);
+        let route = route.unwrap_or_else(|| panic!("{text}: no route"));
+        assert_eq!(asked, 0, "{text}: the classifier was asked");
+        assert_eq!((route["route"].as_str(), route["source"].as_str(), route["keyword"].as_str()), (Some("chat"), Some("rule"), Some("chat")), "{text}");
+        assert_eq!(body[ROUTE_KEY], route, "{text}: the route travels in the body");
+        assert_eq!(di::route_of(&body, None, &routes).unwrap().value["source"], json!("rule"), "{text}");
+    }
+}
+
+/// Everything the rules cannot settle still goes to the classifier: requests for software, files or
+/// commands, questions that ask for something to be made, questions about attachments, questions in a
+/// chat with a delivered project, and the Progetto switch.
+#[test]
+fn a_request_the_rules_cannot_settle_still_reaches_the_classifier() {
+    for text in [
+        "costruiscimi un gioco snake in rust",
+        "Fammi un PDF con il menù della cena",
+        "Puoi scrivermi uno script che rinomina le foto?",
+        "Mi fai un'app per le bollette?",
+        "Can you write a program that counts words?",
+        "Come converto video.mov in mp4?",
+        "Cosa c'è in ~/Desktop/note.txt?",
+        "Scrivi un programma in Rust. Come lo chiamiamo?",
+        "Converti",
+        "Spiegami il codice del progetto ricette",
+    ] {
+        let mut routes = Routes::new();
+        let (_, asked) = routed(&mut user(text), false, &mut routes);
+        assert_eq!(asked, 1, "{text}: settled by the rules");
+    }
+    let mut attached = user("Quanto dura questo video?");
+    attached["files"] = json!([{"type": "file", "id": "f1", "name": "gita.mov"}]);
+    assert_eq!(routed(&mut attached, false, &mut Routes::new()).1, 1, "a question about an attachment");
+    let mut image = json!({"messages": [{"role": "user", "content": [{"type": "text", "text": "Cosa vedi?"}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA"}}]}]});
+    assert_eq!(routed(&mut image, false, &mut Routes::new()).1, 1, "a question about an image");
+    let mut delivered = user("come faccio a lanciarlo su un'altra cartella?");
+    delivered[DELIVERED_KEY] = json!({"root": "/x", "files": ["conta.py"]});
+    assert_eq!(routed(&mut delivered, false, &mut Routes::new()).1, 1, "a question in a chat with a delivered project");
+    let mut remembered = Routes::new();
+    remembered.remember("mi scrivi un programma python che conta le parole?", json!({"route": "develop", "runtime": "python"}));
+    let mut project = json!({"messages": [{"role": "user", "content": "mi scrivi un programma python che conta le parole?"},
+                                          {"role": "assistant", "content": "Fatto."},
+                                          {"role": "user", "content": "perché non conta le righe vuote?"}]});
+    assert_eq!(routed(&mut project, false, &mut remembered).1, 1, "a question in a chat whose project this host started");
+    assert_eq!(routed(&mut user("Perché il cielo è blu?"), true, &mut Routes::new()).1, 1, "the Progetto switch");
+}
+
+/// The classifier is Light whatever the chat model, without thinking, with a tight output cap: the
+/// longest tool call recorded on bench/routing (199 Light rows) is 345 characters of arguments.
+#[test]
+fn the_classifier_is_light_without_thinking_inside_a_tight_cap() {
+    for model in CHAT_MODELS {
+        let mut body = json!({"model": model, "messages": [{"role": "user", "content": "fammi un gioco snake in rust"}]});
+        let mut stream = Recorder { sent: Vec::new() };
+        let route = route_request(&mut body, false, None, None, &mut Routes::new(), None, &mut stream);
+        if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
+            assert_eq!(route.unwrap(), None);
+            continue;
+        }
+        let route = route.unwrap().unwrap();
+        assert_eq!(route["model"], json!(ROUTER_MODEL), "{model}");
+        assert_eq!(stream.sent.len(), 1, "{model}: one call, no retry");
+        let sent = &stream.sent[0];
+        assert_eq!(sent["model"], json!(ROUTER_MODEL), "{model}");
+        assert_eq!(sent["think"], json!(false), "{model}");
+        assert_eq!(sent["options"]["num_predict"], json!(ROUTER_OUTPUT_TOKENS), "{model}");
+        assert!(sent["options"].get("thinking_budget_tokens").is_none());
+    }
+    assert_eq!(agent_model(&json!({"model": "qwen3.8:27b"})), ROUTER_MODEL);
+    assert_eq!(ROUTER_MODEL, "qwen3.5:9b");
+    // 345 characters of arguments are about 120 tokens; the cap leaves room for twice that.
+    assert!((256..=384).contains(&ROUTER_OUTPUT_TOKENS), "{ROUTER_OUTPUT_TOKENS}");
+}
+
+/// One bench/routing case as the router sees it: the earlier turns, attachments as files, and a
+/// delivered project when the case carries the project note.
+fn bench_cases() -> Vec<(String, String, String, Vec<String>, Value)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bench/routing");
+    let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+    files.sort();
+    let mut out = Vec::new();
+    for path in files {
+        let value: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let rows = value.as_array().cloned().or_else(|| value["requests"].as_array().cloned()).unwrap_or_default();
+        let set = path.file_stem().unwrap().to_string_lossy().to_string();
+        for row in rows {
+            let mut messages: Vec<Value> = row["history"].as_array().cloned().unwrap_or_default();
+            messages.push(json!({"role": "user", "content": row["text"].as_str().unwrap_or("")}));
+            let mut body = json!({"model": "qwen3.6:35b-coding", "messages": messages});
+            if let Some(names) = row["attachments"].as_array().filter(|a| !a.is_empty()) {
+                body["files"] = Value::Array(names.iter().enumerate().map(|(i, n)| json!({"type": "file", "id": format!("eval-{i}"), "name": n})).collect());
+            }
+            if row["note"].as_str().is_some_and(|n| !n.is_empty()) {
+                body[DELIVERED_KEY] = json!({"root": "/progetto", "files": ["main.py"]});
+            }
+            let expected = &row["expected"];
+            let route = expected["route"].as_str().unwrap_or("").to_string();
+            let accept = expected["accept"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            out.push((set.clone(), row["id"].as_str().unwrap_or("").to_string(), route, accept, body));
+        }
+    }
+    out
+}
+
+/// bench/routing, all 376 cases: the rules settle only cases whose expected path is the chat, and
+/// every other case reaches the classifier as before. `cargo test … -- --nocapture` prints the
+/// counts per expected path.
+#[test]
+fn the_rules_settle_no_bench_routing_case_on_a_wrong_path() {
+    let cases = bench_cases();
+    assert_eq!(cases.len(), 376);
+    let mut by: std::collections::BTreeMap<String, [usize; 3]> = Default::default();
+    let mut wrong = Vec::new();
+    for (set, id, expected, accept, body) in &cases {
+        let decided = rule_route(body, None, &Routes::new()).unwrap();
+        let counts = by.entry(expected.clone()).or_default();
+        counts[0] += 1;
+        match decided {
+            None => counts[2] += 1,
+            Some(route) if route == expected || accept.iter().any(|a| a == route) => counts[1] += 1,
+            Some(route) => wrong.push(format!("{set}/{id}: {expected} -> {route}")),
+        }
+    }
+    for (path, [n, rule, classifier]) in &by {
+        println!("ROUTING {path}: {n} cases, rules {rule}, classifier {classifier}");
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+    assert_eq!(by["develop"][0], 127);
+    assert!(by["chat"][1] >= 40, "{by:?}");
+    assert_eq!(by["develop"][1] + by["file"][1] + by["command"][1], 0, "{by:?}");
+}
+
+/// The chat's thinking when the person has not chosen a level: none for a greeting, short for a
+/// plain or brief question, more for code, maths or several steps, the deepest when asked for.
+#[test]
+fn the_adaptive_thinking_level_follows_the_question() {
+    let cases: &[(&str, &str)] = &[
+        ("Ciao", "spento"),
+        ("Grazie mille!", "spento"),
+        ("thanks!", "spento"),
+        ("In tre righe: che differenza pratica c'è tra un mutex e un semaforo?", "minimo"),
+        ("Qual è la capitale del Canada?", "minimo"),
+        ("What is a hash map?", "minimo"),
+        ("In breve: cos'è Kubernetes?", "minimo"),
+        ("Briefly, what's the difference between TCP and UDP?", "minimo"),
+        ("Rispondi in una parola: Roma è in Italia?", "minimo"),
+        ("Perché questo codice va in panic? ```let v = vec![1]; v[3];```", "medio"),
+        ("Why does my Rust code say \"borrowed value does not live long enough\"?", "medio"),
+        ("Calcola la derivata di x^2 * sin(x)", "medio"),
+        ("Solve 3x + 5 = 20 for x", "medio"),
+        ("Confronta Rust, Go e Zig per un server web: pro e contro di ciascuno", "medio"),
+        ("Compare PostgreSQL and SQLite for a small app, pros and cons", "medio"),
+        ("Fammi un piano di allenamento di 8 settimane per la maratona", "medio"),
+        ("Pensaci bene: conviene il mutuo fisso o variabile?", "alto"),
+        ("Think carefully: is it better to rent or buy a flat?", "alto"),
+        ("Spiegami passo passo come funziona l'handshake TCP", "alto"),
+        ("Analizza questo algoritmo e calcola la sua complessità", "alto"),
+        ("Pensaci bene, ma rispondi in breve: quale linguaggio per un'app desktop?", "alto"),
+    ];
+    for (text, level) in cases {
+        assert_eq!(adaptive_thinking_level(text), *level, "{text}");
+    }
+    let letter = "Ho ricevuto questa lettera dal condominio e vorrei capire cosa mi chiedono. ".repeat(6);
+    assert_eq!(adaptive_thinking_level(&letter), "basso", "a longer plain message");
+    assert_eq!(adaptive_thinking_level(&"parola ".repeat(300)), "medio", "a very long message");
+}

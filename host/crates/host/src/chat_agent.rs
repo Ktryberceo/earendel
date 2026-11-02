@@ -57,6 +57,13 @@ pub fn agent_timeout_s() -> f64 {
 /// Text longer than this without a tool call is an answer: stop and let the chat path write it.
 pub const ANSWER_CHARS: usize = 160;
 pub const OUTPUT_TOKENS: u64 = 600;
+/// The classifier for every chat model: Light, without thinking (founder decision 2026-11-02: the
+/// classifier must stay under about 2 s). Live final26: Light thinking first put a short question's
+/// route at 11.6 s on warm Heavy.
+pub const ROUTER_MODEL: &str = "qwen3.5:9b";
+/// The output cap of a classifier call without thinking: the longest tool call recorded on
+/// bench/routing (199 Light rows) is 345 characters of arguments, about 120 tokens.
+pub const ROUTER_OUTPUT_TOKENS: u64 = 320;
 /// Reasoning tokens before the first action (the engine closes the reasoning with ROUTER_CLOSE).
 /// Light reasoned to the output cap and was retried without it: 12-15 s to route a CSV (live
 /// final7). Provisional until bench/routing is measured with it (evaluate.py --router-budget).
@@ -347,26 +354,6 @@ pub fn first_action_with(
     Ok(action)
 }
 
-/// Whether the router thinks before this turn's first action. A chat with a project always does:
-/// on bench/routing/followups-f1 (Light, 32 x 2) thinking changed the choice only for a correction
-/// of a delivered project. Otherwise it does not on a follow-up (on a long document it was 9.4 s of
-/// 17.5 s to the first word, live final6), nor when every attachment is small text the chat reads
-/// whole: a command that only reads it is never run, and routing a 241-byte CSV took 12-15 s
-/// (live final7).
-pub fn router_thinks(model: &Value, body: &Value, history: Option<&Value>, routes: &Routes) -> Result<bool, Raise> {
-    if !think_for(model) {
-        return Ok(false);
-    }
-    let current = di::current(body);
-    let earlier = match history {
-        Some(h) => iterate(h)?,
-        None => body_messages(body)?,
-    };
-    let follow_up = earlier.iter().any(|m| get(m, "role").as_str() == Some("assistant"));
-    let project = !project_note(body, &current, history, routes)?.is_empty() || !crate::chat_commands::delivered_note(body)?.is_empty();
-    Ok(project || (!follow_up && !whole_text_in_chat(body)))
-}
-
 /// The text of the last user message (plain or in parts).
 fn last_user_text(messages: &[Value]) -> String {
     let Some(m) = messages.iter().rev().find(|m| get(m, "role").as_str() == Some("user")) else { return String::new() };
@@ -422,7 +409,8 @@ pub fn payload(messages: &Value, model: &Value, project_mode: bool, think: &Valu
     all.extend(messages.iter().cloned());
     // Ollama emits a tool call only once it is complete: the cap must leave room
     // for the arguments (200 tokens cut long calls off, bench/routing 2026-10-18).
-    let mut options = json!({"temperature": 0, "num_predict": OUTPUT_TOKENS});
+    let cap = if think == &json!(true) { OUTPUT_TOKENS } else { ROUTER_OUTPUT_TOKENS };
+    let mut options = json!({"temperature": 0, "num_predict": cap});
     if think == &json!(true) {
         options["thinking_budget_tokens"] = json!(ROUTER_THINKING);
         options["reasoning_budget_message"] = json!(ROUTER_CLOSE);
@@ -761,9 +749,9 @@ pub fn chat_model(body: &Value) -> &str {
     }
 }
 
-pub fn agent_model(body: &Value) -> &str {
-    let model = chat_model(body);
-    AGENT_MODELS.iter().find(|(chat, _)| *chat == model).map(|(_, agent)| *agent).unwrap_or(model)
+/// The classifier for this body's chat: [`ROUTER_MODEL`] for every chat model.
+pub fn agent_model(_body: &Value) -> &'static str {
+    ROUTER_MODEL
 }
 
 /// What `route_request` did to its caller's state, also when it raised.
@@ -795,16 +783,25 @@ pub fn route_request(
     if di::normalize_developer_intent(&Value::String(current.clone())).is_empty() {
         return Ok(None);
     }
+    if !project_mode {
+        if let Some(path) = rule_route(body, history, routes)? {
+            let mut route = empty_action(path);
+            route.insert("reply".into(), json!("answer"));
+            route.insert("source".into(), json!("rule"));
+            route.insert("model".into(), json!(""));
+            route.insert("text_sha256".into(), json!(text_sha256(Some(&current))));
+            route.insert("elapsed_ms".into(), json!(0));
+            route.insert("keyword".into(), json!(path));
+            return keep_route(body, &current, Value::Object(route), routes, routes_file).map(Some);
+        }
+    }
     let model = agent_model(body).to_string();
     let started = monotonic();
     let mut reason = String::new();
     let messages = conversation(body, history, routes)?;
     let decided = match decide {
         Some(decide) => decide(messages.clone(), project_mode),
-        None => {
-            let think = router_thinks(&json!(model), body, history, routes)?;
-            first_action_with(&messages, &json!(model), project_mode, agent_timeout_s(), stream, think)
-        }
+        None => first_action_with(&messages, &json!(model), project_mode, agent_timeout_s(), stream, false),
     };
     capture_routing(&messages, &decided);
     let (mut action, source) = match decided {
@@ -834,17 +831,157 @@ pub fn route_request(
     if !reason.is_empty() {
         route.insert("unavailable_reason".into(), json!(reason));
     }
-    let route = Value::Object(route);
+    keep_route(body, &current, Value::Object(route), routes, routes_file).map(Some)
+}
+
+/// Put the route in the body and remember it by text; a project route is also saved to the file.
+fn keep_route(body: &mut Value, current: &str, route: Value, routes: &mut Routes, routes_file: Option<&Path>) -> Result<Value, Raise> {
     if let Value::Object(map) = body {
         map.insert(ROUTE_KEY.into(), route.clone());
     }
-    routes.remember(&current, route.clone());
+    routes.remember(current, route.clone());
     match route.get("route") {
         None => return Err(Raise::key("route")),
         Some(r) if r == "develop" => save_routes(routes, routes_file)?,
         Some(_) => {}
     }
-    Ok(Some(route))
+    Ok(route)
+}
+
+/// Words that open a question.
+const QUESTION_STARTS: [&str; 31] = [
+    "cosa", "cos", "che", "chi", "come", "dove", "quando", "quale", "quali", "qual", "quanto", "quanta", "quanti", "quante",
+    "perché", "perche", "what", "whats", "how", "why", "which", "when", "where", "who", "whom", "whose", "is", "are", "does",
+    "do", "did",
+];
+/// Words a follow-up question may start with before its question word ("e quale conviene?").
+const QUESTION_LEADS: [&str; 8] = ["e", "ma", "and", "but", "allora", "ok", "okay", "so"];
+/// Phrases that ask Arc to make or do something, also inside a question ("mi fai un'app?").
+const ASKS_FOR_WORK: [&str; 26] = [
+    "puoi", "potresti", "riesci", "riusciresti", "mi fai", "mi crei", "mi scrivi", "mi generi", "mi prepari", "mi esporti",
+    "mi converti", "fammi", "creami", "scrivimi", "che ne dici di", "ti va di", "vuoi", "can you", "could you", "would you",
+    "will you", "please", "per favore", "how about", "what about", "let s",
+];
+/// Verbs of making or running that turn a lead-in ("Scrivi un programma: …") into a request.
+const WORK_VERBS: [&str; 24] = [
+    "crea", "scrivi", "fai", "genera", "costruisci", "converti", "esegui", "salva", "esporta", "prepara", "rinomina", "sposta",
+    "make", "build", "create", "write", "generate", "convert", "run", "save", "export", "prepare", "rename", "move",
+];
+/// Words of a greeting or a thank-you; at least one of the first eleven must be there.
+const GREETING_WORDS: [&str; 24] = [
+    "ciao", "salve", "buongiorno", "buonasera", "buonanotte", "grazie", "hi", "hello", "hey", "thanks", "thank", "mille", "tante",
+    "perfetto", "ottimo", "ok", "okay", "you", "great", "good", "morning", "evening", "così", "cosi",
+];
+/// A clear chat question is short: longer messages carry content the classifier should read.
+pub const CLEAR_CHAT_CHARS: usize = 280;
+
+fn plain_words(text: &str) -> Vec<String> {
+    text.to_lowercase().replace('’', "'").split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect()
+}
+
+fn has_phrase(words: &[String], phrases: &[&str]) -> bool {
+    let joined = format!(" {} ", words.join(" "));
+    phrases.iter().any(|p| joined.contains(&format!(" {p} ")))
+}
+
+/// A word that names a file or a place on disk: a path, a URL or `name.ext` (not a version like 3.13).
+fn names_file_or_place(text: &str) -> bool {
+    text.split_whitespace().any(|token| {
+        let token = token.trim_matches(|c: char| matches!(c, '"' | '\'' | '(' | ')' | '?' | '!' | ',' | ';' | ':' | '«' | '»' | '`'));
+        let token = token.trim_end_matches('.');
+        token.starts_with('/')
+            || token.starts_with('~')
+            || token.contains("://")
+            || token.rsplit_once('.').is_some_and(|(stem, ext)| {
+                !stem.is_empty()
+                    && (1..=5).contains(&ext.len())
+                    && ext.chars().all(|c| c.is_ascii_alphanumeric())
+                    && !ext.chars().all(|c| c.is_ascii_digit())
+            })
+    })
+}
+
+/// The message is a clear chat turn by its words alone: a greeting or thank-you, or one short
+/// question that asks for an answer and nothing to be made, naming no file and no place on disk. An
+/// optional short lead-in before a colon ("In tre righe: …") is allowed when it asks for no work.
+/// Generic: no words of any bench request.
+pub fn clear_chat_text(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || text::len(trimmed) > CLEAR_CHAT_CHARS || trimmed.contains('\n') {
+        return false;
+    }
+    if names_file_or_place(trimmed) || !crate::at_references::tokens(trimmed).is_empty() {
+        return false;
+    }
+    let words = plain_words(trimmed);
+    if words.len() <= 6
+        && words.iter().all(|w| GREETING_WORDS.contains(&w.as_str()))
+        && words.iter().any(|w| GREETING_WORDS[..11].contains(&w.as_str()))
+    {
+        return true;
+    }
+    if has_phrase(&words, &ASKS_FOR_WORK) {
+        return false;
+    }
+    let question = match trimmed.rsplit_once(':') {
+        Some((lead, rest)) => {
+            let lead = plain_words(lead);
+            if lead.len() > 6 || lead.iter().any(|w| WORK_VERBS.contains(&w.as_str())) {
+                return false;
+            }
+            rest.trim()
+        }
+        None => trimmed,
+    };
+    let Some(inner) = question.strip_suffix('?') else { return false };
+    let breaks = inner.char_indices().any(|(i, c)| matches!(c, '.' | '!' | ';' | '?') && inner[i + c.len_utf8()..].starts_with(char::is_whitespace));
+    if breaks {
+        return false;
+    }
+    let words = plain_words(question);
+    let first = words.iter().position(|w| !QUESTION_LEADS.contains(&w.as_str()));
+    first.is_some_and(|i| QUESTION_STARTS.contains(&words[i].as_str()))
+}
+
+/// Any message of the body or the saved history carries an image or files.
+fn carries_media(body: &Value, history: Option<&Value>) -> bool {
+    let mut messages: Vec<&Value> = Vec::new();
+    for source in [get(body, "messages"), history.unwrap_or(&Value::Null)] {
+        if let Value::Array(items) = source {
+            messages.extend(items.iter());
+        }
+    }
+    let direct = get(body, "user_message");
+    if direct.is_object() {
+        messages.push(direct);
+    }
+    messages.iter().any(|m| {
+        let parts = match get(m, "content") {
+            Value::Array(parts) => parts.iter().any(|p| p.get("type").and_then(Value::as_str).is_some_and(|t| t != "text")),
+            _ => false,
+        };
+        parts || truthy(get(m, "files")) || truthy(get(m, "images"))
+    })
+}
+
+/// The path the rules settle without the classifier, or None (the classifier decides). Only a clear
+/// chat turn ([`clear_chat_text`]) in a chat without attachments, images or a project of this host,
+/// on which the keyword rules agree, is settled: as the chat.
+pub fn rule_route(body: &Value, history: Option<&Value>, routes: &Routes) -> Result<Option<&'static str>, Raise> {
+    let current = di::current(body);
+    if !clear_chat_text(&current) || asks_to_change_files(&current) {
+        return Ok(None);
+    }
+    if !crate::chat_commands::attachments(body)?.is_empty() || carries_media(body, history) {
+        return Ok(None);
+    }
+    if !project_note(body, &current, history, routes)?.is_empty() || !crate::chat_commands::delivered_note(body)?.is_empty() {
+        return Ok(None);
+    }
+    if keyword_opinion(body, routes)? != "chat" {
+        return Ok(None);
+    }
+    Ok(Some("chat"))
 }
 
 /// With `EARENDEL_ROUTER_CAPTURE=<file>` (a debugging launch only, never set by the app), each
@@ -945,6 +1082,90 @@ pub fn thinking_level(headers: &Value) -> Option<String> {
     (!level.is_empty() && level.len() <= 16 && level.bytes().all(|b| b.is_ascii_lowercase())).then_some(level)
 }
 
+/// The composer's level when the person has not chosen one (loader.js "Automatico"): the host picks
+/// it from the message ([`adaptive_thinking_level`]).
+pub const AUTO_THINKING: &str = "auto";
+
+/// The person asks for careful reasoning.
+const DEEP_ASKS: [&str; 18] = [
+    "pensaci bene", "pensa bene", "pensaci su", "ragionaci", "ragiona bene", "rifletti", "con calma", "passo passo",
+    "passo dopo passo", "in dettaglio", "approfondisci", "think carefully", "think hard", "think it through", "step by step",
+    "take your time", "in depth", "in detail",
+];
+/// The person asks for a short answer.
+const BRIEF_ASKS: [&str; 16] = [
+    "in breve", "brevemente", "in poche parole", "in una parola", "in una riga", "in una frase", "rispondi solo", "solo il numero",
+    "velocemente", "briefly", "in short", "in a word", "in one line", "in one sentence", "one word", "quick question",
+];
+/// Words of code and errors.
+const CODE_WORDS: [&str; 24] = [
+    "codice", "code", "funzione", "function", "script", "bug", "errore", "error", "eccezione", "exception", "traceback", "panic",
+    "compila", "compile", "compiler", "regex", "sql", "query", "algoritmo", "algorithm", "complessità", "complexity", "debug",
+    "segfault",
+];
+/// Words of mathematics.
+const MATH_WORDS: [&str; 16] = [
+    "calcola", "calculate", "derivata", "derivative", "integrale", "integral", "equazione", "equation", "dimostra", "prove",
+    "probabilità", "probability", "solve", "risolvi", "matrice", "matrix",
+];
+/// Words of a task with several steps.
+const STEP_WORDS: [&str; 18] = [
+    "confronta", "compare", "analizza", "analyze", "analyse", "pro e contro", "pros and cons", "piano", "plan", "strategia",
+    "strategy", "progetta", "design", "ottimizza", "optimize", "valuta", "evaluate", "architettura",
+];
+
+/// The chat's thinking level for a message when the person has not chosen one: none for a greeting,
+/// short for a plain or brief question, more for code, maths or several steps (and for a long
+/// message), the deepest when the person asks for careful reasoning or two of those kinds meet. A
+/// level only caps thinking: the chat filter never turns thinking on for a request that does not
+/// think (context_budget.cap_chat_thinking). Live final26: «Profondo» by default reasoned 20 s
+/// before a three-line answer on warm Heavy. Generic: no words of any bench request.
+pub fn adaptive_thinking_level(text: &str) -> &'static str {
+    let trimmed = text.trim();
+    let words = plain_words(trimmed);
+    if words.is_empty() {
+        return "minimo";
+    }
+    if has_phrase(&words, &DEEP_ASKS) {
+        return "alto";
+    }
+    if words.len() <= 6
+        && words.iter().all(|w| GREETING_WORDS.contains(&w.as_str()))
+        && words.iter().any(|w| GREETING_WORDS[..11].contains(&w.as_str()))
+    {
+        return "spento";
+    }
+    if has_phrase(&words, &BRIEF_ASKS) || brief_by_count(&words) {
+        return "minimo";
+    }
+    let code = has_phrase(&words, &CODE_WORDS) || trimmed.contains("```") || trimmed.contains("=>") || trimmed.contains("();");
+    let maths = has_phrase(&words, &MATH_WORDS) || has_formula(trimmed);
+    let steps = has_phrase(&words, &STEP_WORDS) || trimmed.matches('?').count() >= 3;
+    let kinds = [code, maths, steps].iter().filter(|k| **k).count();
+    let length = text::len(trimmed);
+    match kinds {
+        0 if length <= 200 => "minimo",
+        0 if length <= 1500 => "basso",
+        0 | 1 => "medio",
+        _ => "alto",
+    }
+}
+
+/// "in tre righe", "in 2 frasi", "in five words": the person sets a small size for the answer.
+fn brief_by_count(words: &[String]) -> bool {
+    const COUNTS: [&str; 12] = ["1", "2", "3", "due", "tre", "quattro", "cinque", "two", "three", "four", "five", "una"];
+    const UNITS: [&str; 10] = ["righe", "frasi", "parole", "punti", "battute", "lines", "sentences", "words", "points", "bullets"];
+    words.windows(3).any(|w| (w[0] == "in" || w[0] == "with") && COUNTS.contains(&w[1].as_str()) && UNITS.contains(&w[2].as_str()))
+}
+
+/// A formula: a power, or an operator with a number beside it ("3x + 5 = 20", "x^2"). Slashes and
+/// dashes are left out (dates, paths, ranges).
+fn has_formula(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let operator = |c: char| matches!(c, '^' | '=' | '*' | '+');
+    chars.windows(2).any(|w| w[0] == '^' || (operator(w[0]) && w[1].is_ascii_digit()) || (w[0].is_ascii_digit() && operator(w[1])))
+}
+
 // ---- bridge (test tooling) -------------------------------------------------------------------
 
 mod bridge_impl;
@@ -952,6 +1173,9 @@ pub use bridge_impl::bridge;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod rule_tests;
 
 #[cfg(test)]
 mod project_command_tests {

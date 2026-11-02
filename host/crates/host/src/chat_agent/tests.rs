@@ -124,7 +124,7 @@ fn chat_agent_route_memo_and_routes_file() {
     let mut decide = |_: Value, _: bool| Ok(started.clone());
     let mut idle = Script::new(vec![]);
     let route = route_request(&mut body, false, None, Some(&mut decide), &mut routes, Some(&file), &mut idle).unwrap().unwrap();
-    assert_eq!((route["route"].clone(), route["source"].clone(), route["model"].clone()), (json!("develop"), json!("model"), json!("qwen3.8:27b")));
+    assert_eq!((route["route"].clone(), route["source"].clone(), route["model"].clone()), (json!("develop"), json!("model"), json!(ROUTER_MODEL)));
     assert_eq!(body[ROUTE_KEY], route);
     use std::os::unix::fs::PermissionsExt;
     assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
@@ -157,7 +157,7 @@ fn chat_agent_history_is_bounded() {
 fn chat_agent_models_and_project_header() {
     assert_eq!(chat_model(&json!({"model": "unknown"})), DEFAULT_MODEL);
     assert_eq!(agent_model(&json!({"model": "qwen3.6:35b-coding"})), "qwen3.5:9b");
-    assert_eq!(agent_model(&json!({"model": "qwen3.8:27b"})), "qwen3.8:27b");
+    assert_eq!(agent_model(&json!({"model": "qwen3.8:27b"})), "qwen3.5:9b", "Medium hands the first action to Light too");
     assert!(think_for(&json!("qwen3.5:9b")) && !think_for(&json!("qwen3.8:27b")));
     assert!(project_mode_requested(&json!({"x-earendel-project": " 1 "})).unwrap());
     assert!(!project_mode_requested(&json!({"x-earendel-project": "yes"})).unwrap());
@@ -298,33 +298,40 @@ fn chat_agent_a_small_text_file_is_read_in_the_chat_whole() {
     assert_eq!(action["route"], json!("command"), "larger files keep the exact command");
 }
 
-/// Live final6 (2026-10-30): on a long document's follow-up the router took 9.4 s of 17.5 s to the
-/// first word. bench/routing/followups-f1 on Light, 32 x 2: thinking 96.9 % (median 4.0 s), without
-/// 93.8 % (1.7 s); the only extra error was a correction of a delivered project (f22) answered in
-/// the chat. A follow-up in a chat without a project therefore routes without thinking.
+/// The classifier never thinks (founder decision 2026-11-02: under about 2 s; live final26 routed a
+/// short question in 11.6 s with Light thinking first). Before it, thinking was kept for a first
+/// message, a chat with a project and larger attachments; bench/routing/followups-f1 (Light, 32 x 2)
+/// measured 96.9 % with thinking and 93.8 % without (f22, a correction of a delivered project, was
+/// the extra error). Every kind of chat now routes in one call without thinking.
 #[test]
-fn a_follow_up_in_a_chat_without_a_project_routes_without_thinking() {
-    let light = json!("qwen3.5:9b");
-    let routes = Routes::new();
-    let first = json!({"messages": [{"role": "user", "content": "che differenza c'è tra mutuo fisso e variabile?"}]});
-    assert!(router_thinks(&light, &first, None, &routes).unwrap(), "a first message thinks");
+fn every_chat_routes_without_thinking() {
+    if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
+        return;
+    }
+    let first = json!({"messages": [{"role": "user", "content": "fammi un confronto tra mutuo fisso e variabile"}]});
     let follow = json!({"messages": [{"role": "user", "content": "che differenza c'è tra mutuo fisso e variabile?"},
                                      {"role": "assistant", "content": "Il fisso resta uguale."},
-                                     {"role": "user", "content": "e quale conviene adesso?"}]});
-    assert!(!router_thinks(&light, &follow, None, &routes).unwrap(), "a chat follow-up does not");
-    assert!(!router_thinks(&json!("qwen3.8:27b"), &first, None, &routes).unwrap(), "Medium never thinks to route");
-    // A chat with a project keeps thinking: corrections must reach the project (f22).
+                                     {"role": "user", "content": "fammi un esempio con 150.000 euro"}]});
     let mut delivered = follow.clone();
     delivered[DELIVERED_KEY] = json!({"files": ["scadenza.py"]});
-    assert!(router_thinks(&light, &delivered, None, &routes).unwrap());
     let mut remembered = Routes::new();
     remembered.remember("mi scrivi un programma python che conta le parole?", json!({"route": "develop", "runtime": "python"}));
     let project = json!({"messages": [{"role": "user", "content": "mi scrivi un programma python che conta le parole?"},
                                       {"role": "assistant", "content": "Fatto."},
                                       {"role": "user", "content": "non funziona con i file in latin-1, sistemalo"}]});
-    assert!(router_thinks(&light, &project, None, &remembered).unwrap());
-    // The payload follows it.
-    assert_eq!(payload(&json!([]), &light, false, &json!(false)).unwrap()["think"], json!(false));
+    let pdf = json!({"files": [{"type": "file", "id": "p1", "name": "contratto.pdf"}],
+                     "messages": [{"role": "user", "content": "quanto dura questo contratto?"}]});
+    for (body, routes) in [(first, Routes::new()), (follow, Routes::new()), (delivered, Routes::new()), (project, remembered), (pdf, Routes::new())] {
+        for model in CHAT_MODELS {
+            let mut body = body.clone();
+            body["model"] = json!(model);
+            let mut routes = routes.clone();
+            let mut stream = Script::new(vec![call("reply", json!({"kind": "answer"}))]);
+            route_request(&mut body, false, None, None, &mut routes, None, &mut stream).unwrap().unwrap();
+            assert_eq!(stream.sent.len(), 1, "{body}");
+            assert_eq!((stream.sent[0]["model"].clone(), stream.sent[0]["think"].clone()), (json!(ROUTER_MODEL), json!(false)), "{body}");
+        }
+    }
 }
 
 /// Live final7 (2026-10-30, router capture): for scontrini-ottobre.csv (241 bytes, note "la risposta
@@ -348,34 +355,6 @@ fn inputs_that_copy_an_attachment_do_not_keep_a_reading_command() {
     typed.insert("inputs".into(), json!([{"name": "numeri.txt", "text": "1\n2"}]));
     read_small_text_in_chat(&mut typed, &body);
     assert_eq!(typed["route"], json!("command"));
-}
-
-/// Live final7 (2026-10-30): routing a 241-byte CSV took 12-15 s, though the chat reads it whole and
-/// a command that only reads it is never run (read_small_text_in_chat). The router's thinking then
-/// decides only between a program, a file made from it and a chat answer: a new chat whose
-/// attachments are all small text routes without it. Larger or non-text files keep thinking.
-#[test]
-fn a_new_chat_on_small_text_files_routes_without_thinking() {
-    let light = json!("qwen3.5:9b");
-    let routes = Routes::new();
-    let csv = "data;negozio;importo\n03/10/2026;Esselunga;87,45\n";
-    let small = json!({"files": [{"type": "file", "id": "f1", "name": "scontrini.csv"}],
-                       "messages": [{"role": "user", "content": "fammi i totali per negozio"}],
-                       TEXT_KEY: {"f1": {"name": "scontrini.csv", "text": csv}}});
-    assert!(!router_thinks(&light, &small, None, &routes).unwrap(), "small text files: no thinking");
-    let mut big = small.clone();
-    big[TEXT_KEY]["f1"]["text"] = json!("1;2\n".repeat(2000));
-    assert!(router_thinks(&light, &big, None, &routes).unwrap(), "a larger file keeps thinking");
-    let pdf = json!({"files": [{"type": "file", "id": "p1", "name": "contratto.pdf"}],
-                     "messages": [{"role": "user", "content": "quanto dura questo contratto?"}]});
-    assert!(router_thinks(&light, &pdf, None, &routes).unwrap(), "a file the chat does not read whole keeps thinking");
-    let mut mixed = small.clone();
-    mixed["files"].as_array_mut().unwrap().push(json!({"type": "file", "id": "p1", "name": "contratto.pdf"}));
-    assert!(router_thinks(&light, &mixed, None, &routes).unwrap(), "one other file keeps thinking");
-    // A chat whose project was delivered keeps thinking, attachments or not (f22).
-    let mut delivered = small.clone();
-    delivered[DELIVERED_KEY] = json!({"files": ["totali.py"]});
-    assert!(router_thinks(&light, &delivered, None, &routes).unwrap());
 }
 
 /// Reasoning cut at the output cap and retried without it cost the whole cap first; the action says

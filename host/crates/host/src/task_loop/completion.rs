@@ -439,7 +439,15 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
             crate::at_references::apply(&mut body, job, &note);
         }
     }
-    if let (Some(level), Value::Object(m)) = (crate::chat_agent::thinking_level(&Value::Object(headers.clone())), &mut body) {
+    // "auto": the person has not chosen a level, so the host picks it from the message.
+    let level = crate::chat_agent::thinking_level(&Value::Object(headers.clone())).map(|level| {
+        if level == crate::chat_agent::AUTO_THINKING {
+            crate::chat_agent::adaptive_thinking_level(&di::current(&body)).to_string()
+        } else {
+            level
+        }
+    });
+    if let (Some(level), Value::Object(m)) = (level, &mut body) {
         m.insert(crate::chat_agent::THINKING_KEY.into(), json!(level));
     }
     dumps_utf8(&body)
