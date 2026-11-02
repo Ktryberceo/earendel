@@ -1084,6 +1084,7 @@ except (SyntaxError, ValueError) as e:
         request.stdin = stdin;
         request.test_ports = ports.as_mut();
         request.path = shell_bin.map(|p| p.to_string_lossy().into_owned());
+        request.live = self.live.clone();
         let outcome = self.execute(request)?;
         let result = Report {
             artifacts: Some(Vec::new()),

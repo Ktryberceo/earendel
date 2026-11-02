@@ -516,6 +516,10 @@ impl<'a> Subagent<'a> {
             Err(error) if error.is("ValueError") => return Ok(refusal(error.message(), vec![])),
             Err(error) => return Err(error),
         };
+        // A background command belongs to Arc's own turns: a helper's would outlive its report.
+        if name == "run_command" && py::str_or_empty(get(&arguments, "background")) == "true" {
+            return Ok(refusal("background_not_for_subagent", vec![]));
+        }
         if let Some(part) = &self.part {
             if let Some(refused) = part.refuse_outside(&name, &arguments) {
                 return Ok(refused);

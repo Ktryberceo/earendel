@@ -18,9 +18,28 @@ use pycompat::text;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap};
 
+/// A command started with `run_command background` (docs/design/tool-parity.md G4).
+#[derive(Clone)]
+pub struct BackgroundRun {
+    pub id: u64,
+    pub command: String,
+    pub handle: std::sync::Arc<dyn crate::jobs_host::Background>,
+    /// Output bytes already shown to the model.
+    pub read: usize,
+}
+
+impl std::fmt::Debug for BackgroundRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BackgroundRun").field("id", &self.id).field("command", &self.command).field("read", &self.read).finish()
+    }
+}
+
 /// The tool loop's own attributes (ToolLoopJob.__init__ and those set later by the job).
 #[derive(Debug, Clone, Default)]
 pub struct ToolState {
+    /// Background commands not yet reported as ended, and the last id given.
+    pub background: Vec<BackgroundRun>,
+    pub background_ids: u64,
     pub max_turns: i64,
     pub cfg: ToolsConfig,
     /// The opening (system prompt and first user message); `messages` is this plus every
@@ -1751,6 +1770,23 @@ impl Job {
                 let bytes = py::encode(&t)?;
                 Ok((Some(dict(vec![("ok", json!(true)), ("path", path), ("bytes", json!(bytes.len())), ("sha256", s(&py::sha256_hex(&bytes)))])), None))
             }
+            "run_command" if py::str_or_empty(&arg("background")) == "true" => {
+                let stdin = if py::has(arguments, "stdin") { arg("stdin") } else { Value::Null };
+                Ok((Some(self.start_background(h, &py::str_of(&arg("command")), turn, &stdin).await?), None))
+            }
+            "run_check" | "run_command" | "try_input_variants" | "observe_app" | "check_web" if self.background_running().is_some() => {
+                let id = self.background_running().unwrap_or(0);
+                Ok((Some(dict(vec![
+                    ("ok", json!(false)),
+                    ("reason", s("background_running")),
+                    ("id", json!(id)),
+                    ("detail", s(&format!("Background command {id} is still running and the sandbox runs one command at a time: read it with command_status, or stop it with command_status stop=\"true\"."))),
+                ])), None))
+            }
+            dt::COMMAND_STATUS => {
+                let stop = py::str_or_empty(&arg("stop")) == "true";
+                Ok((Some(self.command_status(h, &py::str_or_empty(&arg("id")), stop)), None))
+            }
             "delete_file" => Ok((Some(self.delete_file(h, &arg("path"), turn)?), None)),
             dt::VIEW_IMAGE => Ok((Some(self.view_image(h, &py::str_or_empty(&arg("path")), &py::str_or_empty(&arg("question"))).await?), None)),
             "run_check" | "run_command" if !(on == "current" || on == "previous") => {
@@ -1857,6 +1893,8 @@ impl Job {
                 Ok((Some(run.await?), None))
             }
             _ => {
+                // The final checks need the sandbox: a command still running in the background stops.
+                self.stop_background();
                 let memory = if py::has(arguments, "memory") { arg("memory") } else { Value::Null };
                 let summary = self.with_web_sources(&arg("summary"));
                 self.tl(|t| {
@@ -2306,6 +2344,129 @@ impl Job {
         self.run_command_with(h, command, turn, stdin, true).await
     }
 
+    /// The id of a background command that has not ended yet.
+    pub fn background_running(&self) -> Option<u64> {
+        self.st().tl.background.iter().find(|r| r.handle.finished().is_none()).map(|r| r.id)
+    }
+
+    /// Stop every background command (finish, the job's end); their results are no longer read.
+    pub fn stop_background(&self) {
+        let runs = std::mem::take(&mut self.st().tl.background);
+        for run in &runs {
+            run.handle.stop();
+        }
+        // The sandbox is free again only once each run has ended (its process group is killed at once).
+        let started = std::time::Instant::now();
+        while runs.iter().any(|r| r.handle.finished().is_none()) && started.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    /// `run_command` with background "true": the same approval and sandbox, at most
+    /// [`dt::BACKGROUND_LIMIT_S`], and the turn goes on; command_status reads it.
+    pub async fn start_background(&self, h: &Host<'_>, command: &str, turn: i64, stdin: &Value) -> JR<Value> {
+        let refuse = |reason: &str, detail: &str| dict(vec![("ok", json!(false)), ("reason", s(reason)), ("detail", s(detail))]);
+        if !self.a().shell {
+            return Ok(refuse("background_unavailable", "This job runs one program at a time without a shell: run the command without background."));
+        }
+        if let Some(id) = self.background_running() {
+            return Ok(refuse("background_running", &format!("Background command {id} is still running: read it with command_status, or stop it first.")));
+        }
+        if text::strip(command).is_empty() || command.contains('\0') {
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command"))]));
+        }
+        if !stdin.is_null() && !py::is_str(stdin) {
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command_input"))]));
+        }
+        let argv = match self.command_argv(command) {
+            Ok(argv) => argv,
+            Err(e) if e.is_exception() => return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command"))])),
+            Err(e) => return Err(e),
+        };
+        if let Some(denied) = self.approve(h, &argv, command, turn).await? {
+            return Ok(denied);
+        }
+        let stdin_bytes = if stdin.is_null() { None } else { Some(py::encode(stdin)?) };
+        let limit = (dt::BACKGROUND_LIMIT_S as f64).min(self.remaining(h)?.max(1.0));
+        let Some(handle) = h.workspace.start_shell(command, limit, stdin_bytes)? else {
+            return Ok(refuse("background_unavailable", "This workspace cannot run commands in the background: run the command without background."));
+        };
+        let id = self.tl(|t| {
+            t.background_ids += 1;
+            let id = t.background_ids;
+            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0 });
+            id
+        });
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("background")), ("id", json!(id)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
+        Ok(dict(vec![
+            ("ok", json!(true)),
+            ("id", json!(id)),
+            ("running", json!(true)),
+            ("detail", s(&format!("Started. Read its output with command_status id=\"{id}\"; it stops after {} minutes, at finish, or with stop=\"true\".", dt::BACKGROUND_LIMIT_S / 60))),
+        ]))
+    }
+
+    /// `command_status`: what a background command printed since the last call and, once it has
+    /// ended, how; `stop` ends it first. An ended command is reported once, then forgotten.
+    pub fn command_status(&self, h: &Host<'_>, id: &str, stop: bool) -> Value {
+        let found = id.trim().parse::<u64>().ok().and_then(|n| self.st().tl.background.iter().find(|r| r.id == n).cloned());
+        let Some(run) = found else {
+            let ids: Vec<u64> = self.st().tl.background.iter().map(|r| r.id).collect();
+            return dict(vec![("ok", json!(false)), ("reason", s("unknown_command_id")), ("running", json!(ids))]);
+        };
+        if stop {
+            run.handle.stop();
+            // The process group is killed at once; wait briefly for the run to report.
+            let started = std::time::Instant::now();
+            while run.handle.finished().is_none() && started.elapsed() < std::time::Duration::from_secs(5) {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+        let ended = run.handle.finished();
+        let (text, next, missed) = run.handle.output_since(run.read);
+        let root = self.root_prefix(h).unwrap_or_default();
+        let mut out = dict(vec![("ok", json!(true)), ("id", json!(run.id)), ("running", json!(ended.is_none()))]);
+        let cap = self.tcfg().output_excerpt_bytes;
+        py::set(&mut out, "output", s(&dt::excerpt(&without_root(&s(&text), &root), cap)));
+        if missed > 0 {
+            py::set(&mut out, "missed_bytes", json!(missed));
+        }
+        self.tl(|t| {
+            if let Some(r) = t.background.iter_mut().find(|r| r.id == run.id) {
+                r.read = next;
+            }
+            if ended.is_some() {
+                t.background.retain(|r| r.id != run.id);
+            }
+        });
+        if let Some(result) = ended {
+            for key in ["exit_code", "timed_out", "cancelled", "reason"] {
+                if !get(&result, key).is_null() {
+                    py::set(&mut out, key, get(&result, key).clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// Impostazioni › Sicurezza › Approvazione dei comandi for one command: None when it may run,
+    /// else the result the model reads.
+    async fn approve(&self, h: &Host<'_>, argv: &[Value], command: &str, turn: i64) -> JR<Option<Value>> {
+        let Some(gate) = crate::command_approval::installed() else { return Ok(None) };
+        let words: Vec<String> = argv.iter().map(py::str_of).collect();
+        let left = (self.remaining(h)? - 30.0).max(0.0);
+        let cancel = h.cancel;
+        let chat = self.st().tl.chat_id.clone();
+        if crate::command_approval::approved_with(gate, &words, "lavoro", &chat, left, &|| cancel.is_set()).await {
+            return Ok(None);
+        }
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("command_denied")), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
+        if h.cancel.is_set() {
+            return Err(JobError::cancelled());
+        }
+        Ok(Some(dict(vec![("ok", json!(false)), ("reason", s(crate::command_approval::DENIED)), ("detail", s(crate::command_approval::DENIED_DETAIL))])))
+    }
+
     /// `run_command(command, turn, stdin, rebuild)`.
     pub async fn run_command_with(&self, h: &Host<'_>, command: &str, turn: i64, stdin: &Value, rebuild: bool) -> JR<Value> {
         let argv = match self.command_argv(command) {
@@ -2326,18 +2487,8 @@ impl Job {
         }
         // Impostazioni › Sicurezza › Approvazione dei comandi: the job waits for the person's yes
         // (never past its deadline); a no is a result the model reads, and nothing runs.
-        if let Some(gate) = crate::command_approval::installed() {
-            let words: Vec<String> = argv.iter().map(py::str_of).collect();
-            let left = (self.remaining(h)? - 30.0).max(0.0);
-            let cancel = h.cancel;
-            let chat = self.st().tl.chat_id.clone();
-            if !crate::command_approval::approved_with(gate, &words, "lavoro", &chat, left, &|| cancel.is_set()).await {
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("command_denied")), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
-                if h.cancel.is_set() {
-                    return Err(JobError::cancelled());
-                }
-                return Ok(dict(vec![("ok", json!(false)), ("reason", s(crate::command_approval::DENIED)), ("detail", s(crate::command_approval::DENIED_DETAIL))]));
-            }
+        if let Some(denied) = self.approve(h, &argv, command, turn).await? {
+            return Ok(denied);
         }
         let stdin_bytes = if stdin.is_null() { Value::Null } else { py::bytes_value(&py::encode(stdin)?) };
         let timeout = py_min(json!(120), py::float(self.remaining(h)?));
@@ -3589,7 +3740,10 @@ impl Job {
 
     /// `ToolLoopJob.run`.
     pub async fn run_tool_loop(&self, h: &Host<'_>) -> JR<Value> {
-        match self.run_turns(h).await {
+        let outcome = self.run_turns(h).await;
+        // Nothing the job started outlives it.
+        self.stop_background();
+        match outcome {
             Ok(value) => Ok(value),
             Err(error) if error.is_cancelled() => {
                 {

@@ -13,6 +13,12 @@
   the same answer for every job model, text-only and cloud; the image stays on the Mac (G3).
   Capacità lists «Guardare un'immagine».
 - A line-range read never returns more than the read limit, even for one very long line.
+- Background commands: `run_command` with `background: "true"` starts a shell line in the same
+  sandbox and approval as any command and returns an id; `command_status {id, stop?}` gives what it
+  printed since the last call and, once ended, its exit code. Files can be read, searched and
+  written meanwhile; another run waits for it (the sandbox runs one at a time). It stops after 10
+  minutes, at finish and at the job's end. Shell jobs only; subagents cannot start one (G4).
+  Sandbox: `Workspace::command_runner` (a twin on the shared run state) and live output (`exec::Live`).
 
 ### ChatGPT plan chats use Arc's tools
 - `chatgpt_tools` is on by default: proven live on 2026-11-02 with GPT-6.1 Sol (two web-search calls,

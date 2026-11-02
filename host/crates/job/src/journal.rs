@@ -589,6 +589,9 @@ impl Workspace for Journaled<'_> {
     fn has(&self, name: &str) -> bool {
         self.inner.has(name)
     }
+    fn start_shell(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>) -> JR<Option<std::sync::Arc<dyn crate::jobs_host::Background>>> {
+        self.inner.start_shell(line, timeout, stdin)
+    }
     fn root(&self) -> JR<Option<String>> {
         self.inner.root()
     }

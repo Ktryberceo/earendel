@@ -42,6 +42,34 @@ struct MemWs {
     log: Arc<Mutex<Vec<String>>>,
     /// Files under build/ as read_output_bytes reads them (view_image).
     outputs: Mutex<BTreeMap<String, Vec<u8>>>,
+    /// What start_shell hands out (None: background unavailable), and the lines it was given.
+    background: Mutex<Option<Arc<FakeRun>>>,
+    started: Mutex<Vec<String>>,
+}
+
+/// A background command the test drives: what it printed so far, its result once ended.
+#[derive(Default)]
+struct FakeRun {
+    printed: Mutex<String>,
+    result: Mutex<Option<Value>>,
+    stopped: AtomicBool,
+}
+
+impl crate::jobs_host::Background for FakeRun {
+    fn output_since(&self, from: usize) -> (String, usize, usize) {
+        let printed = self.printed.lock().unwrap();
+        (printed[from.min(printed.len())..].to_string(), printed.len(), 0)
+    }
+    fn finished(&self) -> Option<Value> {
+        self.result.lock().unwrap().clone()
+    }
+    fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        let mut result = self.result.lock().unwrap();
+        if result.is_none() {
+            *result = Some(json!({"ok": false, "cancelled": true, "exit_code": -9}));
+        }
+    }
 }
 
 impl MemWs {
@@ -96,6 +124,10 @@ impl Workspace for MemWs {
     }
     fn read_output(&self, _path: &Value, _limit: usize) -> JR<Value> {
         not_here("read_output")
+    }
+    fn start_shell(&self, line: &str, _timeout: f64, _stdin: Option<Vec<u8>>) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
+        self.started.lock().unwrap().push(line.to_string());
+        Ok(self.background.lock().unwrap().clone().map(|r| r as Arc<dyn crate::jobs_host::Background>))
     }
     fn read_output_bytes(&self, path: &str, limit: usize) -> JR<Option<Vec<u8>>> {
         Ok(self.outputs.lock().unwrap().get(path).map(|b| b[..b.len().min(limit)].to_vec()))
@@ -1092,6 +1124,59 @@ fn read_file_returns_an_attached_document_page_by_page() {
     assert_eq!(missing["reason"], json!("file_missing"));
     // Sources read as before.
     assert_eq!(read(&job, &h, json!({"path": "main.py"}))["content"], json!("print('ok')\n"));
+}
+
+#[test]
+fn a_background_command_runs_while_the_job_works_and_is_read_in_parts() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let run = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(run.clone());
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |name: &str, arguments: Value| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
+    };
+    let started = call("run_command", json!({"command": "python3 -m unittest -v", "background": "true"}));
+    assert_eq!((started["ok"].clone(), started["id"].clone(), started["running"].clone()), (json!(true), json!(1), json!(true)), "{started}");
+    assert_eq!(*ws.started.lock().unwrap(), vec!["python3 -m unittest -v".to_string()]);
+
+    // Reading and writing go on; another run waits for this one.
+    assert_eq!(call("read_file", json!({"path": "main.py"}))["content"], json!("print('ok')\n"));
+    let busy = call("run_check", json!({"profile": "python_test", "path": ""}));
+    assert_eq!((busy["reason"].clone(), busy["id"].clone()), (json!("background_running"), json!(1)), "{busy}");
+    assert_eq!(call("run_command", json!({"command": "ls", "background": "true"}))["reason"], json!("background_running"));
+
+    *run.printed.lock().unwrap() = "test_a ... ok\n".into();
+    let first = call("command_status", json!({"id": "1"}));
+    assert_eq!((first["output"].clone(), first["running"].clone()), (json!("test_a ... ok\n"), json!(true)), "{first}");
+    run.printed.lock().unwrap().push_str("test_b ... ok\nOK\n");
+    *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
+    let done = call("command_status", json!({"id": "1"}));
+    assert_eq!((done["output"].clone(), done["running"].clone(), done["exit_code"].clone()), (json!("test_b ... ok\nOK\n"), json!(false), json!(0)), "{done}");
+    assert_eq!(call("command_status", json!({"id": "1"}))["reason"], json!("unknown_command_id"), "an ended command is reported once");
+
+    // stop="true" ends it; the job's end stops whatever is still running.
+    let second = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(second.clone());
+    assert_eq!(call("run_command", json!({"command": "python3 server.py", "background": "true"}))["id"], json!(2));
+    let stopped = call("command_status", json!({"id": "2", "stop": "true"}));
+    assert_eq!((stopped["running"].clone(), stopped["cancelled"].clone()), (json!(false), json!(true)), "{stopped}");
+    let third = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(third.clone());
+    call("run_command", json!({"command": "sleep 100", "background": "true"}));
+    job.stop_background();
+    assert!(third.stopped.load(Ordering::SeqCst) && job.background_running().is_none());
+
+    // Offered with the shell only; a workspace that cannot run in the background says so.
+    let names = |t: &Value| t.as_array().unwrap().iter().map(|x| x["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert!(names(crate::developer_tools::tools()).contains(&"command_status".to_string()));
+    assert!(!names(crate::developer_tools::no_shell_tools()).contains(&"command_status".to_string()));
+    *ws.background.lock().unwrap() = None;
+    assert_eq!(call("run_command", json!({"command": "ls", "background": "true"}))["reason"], json!("background_unavailable"));
 }
 
 /// The vision model as the job's chat callable sees it: records (model, messages), answers `saw`.

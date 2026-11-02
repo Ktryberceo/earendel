@@ -101,6 +101,38 @@ impl std::fmt::Debug for Event {
 // ---------------------------------------------------------------------------------------------
 // Output capture
 
+/// The last bytes a run printed, stdout and stderr in arrival order, while it runs: a job's
+/// background command reads them in parts. `seen` counts every byte, so a reader that fell more
+/// than [`Live::KEEP`] behind knows how much it missed.
+#[derive(Debug, Default)]
+pub struct Live {
+    tail: Vec<u8>,
+    seen: usize,
+}
+
+pub type LiveOutput = Arc<Mutex<Live>>;
+
+impl Live {
+    pub const KEEP: usize = 64 * 1024;
+
+    pub fn push(&mut self, chunk: &[u8]) {
+        self.seen += chunk.len();
+        self.tail.extend_from_slice(chunk);
+        if self.tail.len() > Self::KEEP {
+            let excess = self.tail.len() - Self::KEEP;
+            self.tail.drain(..excess);
+        }
+    }
+
+    /// What arrived after the first `from` bytes: (text, the next `from`, bytes no longer kept).
+    pub fn since(&self, from: usize) -> (String, usize, usize) {
+        let kept_from = self.seen - self.tail.len();
+        let start = from.clamp(kept_from, self.seen);
+        let text = String::from_utf8_lossy(&self.tail[start - kept_from..]).into_owned();
+        (text, self.seen, start.saturating_sub(from.min(self.seen)))
+    }
+}
+
 /// One output stream's `drain`: the first and the last `MAX_OUTPUT_BYTES / 2` bytes and the count.
 #[derive(Debug, Clone, Default)]
 pub struct Capture {
@@ -204,6 +236,8 @@ pub struct Request<'a> {
     pub probe_env: Vec<(String, String)>,
     pub test_ports: Option<&'a mut TestPorts>,
     pub path: Option<String>,
+    /// Where the output also goes while the run lasts (a background command), besides the capture.
+    pub live: Option<LiveOutput>,
 }
 
 impl<'a> Request<'a> {
@@ -229,6 +263,7 @@ impl<'a> Request<'a> {
             probe_env: Vec::new(),
             test_ports: None,
             path: None,
+            live: None,
         }
     }
 }
@@ -715,7 +750,7 @@ impl Child {
         });
         let pid = Pid::from_raw(raw).ok_or_else(|| StartError::Os("start: pid 0".into()))?;
         let wake = Arc::new(Wake::default());
-        let io = match Drains::start(out_r, err_r, input, wake_r, wake_w) {
+        let io = match Drains::start(out_r, err_r, input, wake_r, wake_w, request.live.clone()) {
             Ok(io) => io,
             Err(error) => {
                 kill_group(pid);
@@ -780,12 +815,13 @@ impl Drains {
         input: Option<(OwnedFd, Vec<u8>)>,
         wake_r: OwnedFd,
         wake_w: OwnedFd,
+        live: Option<LiveOutput>,
     ) -> io::Result<Drains> {
         let (sender, done) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("earendel-exec-io".into())
             .spawn(move || {
-                let result = pump(out_r, err_r, input, wake_r);
+                let result = pump(out_r, err_r, input, wake_r, live);
                 let _ = sender.send(());
                 result
             })?;
@@ -810,6 +846,7 @@ fn pump(
     err_r: OwnedFd,
     input: Option<(OwnedFd, Vec<u8>)>,
     wake_r: OwnedFd,
+    live: Option<LiveOutput>,
 ) -> (Option<String>, Option<String>) {
     let mut outputs = [
         (Some(out_r), Capture::default()),
@@ -861,7 +898,12 @@ fn pump(
                     let Some(open) = fd.as_ref() else { continue };
                     match rustix::io::read(open, &mut buffer) {
                         Ok(0) => *fd = None,
-                        Ok(n) => capture.push(&buffer[..n]),
+                        Ok(n) => {
+                            capture.push(&buffer[..n]);
+                            if let Some(live) = &live {
+                                live.lock().unwrap_or_else(|e| e.into_inner()).push(&buffer[..n]);
+                            }
+                        }
                         Err(Errno::INTR) | Err(Errno::AGAIN) => {}
                         Err(_) => *fd = None,
                     }

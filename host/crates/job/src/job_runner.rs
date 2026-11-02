@@ -449,9 +449,47 @@ impl RustWs {
     }
 }
 
+/// A background `run_shell` on a [`earendel_sandbox::Workspace::command_runner`] twin, on a
+/// thread of its own: the job's workspace lock is free while it runs.
+struct ShellRun {
+    live: earendel_sandbox::exec::LiveOutput,
+    stop: earendel_sandbox::exec::Event,
+    result: Arc<Mutex<Option<Value>>>,
+}
+
+impl crate::jobs_host::Background for ShellRun {
+    fn output_since(&self, from: usize) -> (String, usize, usize) {
+        self.live.lock().unwrap_or_else(|e| e.into_inner()).since(from)
+    }
+    fn finished(&self) -> Option<Value> {
+        self.result.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    fn stop(&self) {
+        self.stop.set();
+    }
+}
+
 impl Workspace for RustWs {
     fn has(&self, _name: &str) -> bool {
         true
+    }
+    fn start_shell(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
+        let live = earendel_sandbox::exec::LiveOutput::default();
+        let mut runner = self.ws.lock().unwrap_or_else(|e| e.into_inner()).command_runner(live.clone());
+        let run = ShellRun { live, stop: earendel_sandbox::exec::Event::new(), result: Arc::new(Mutex::new(None)) };
+        let (stop, result, line) = (run.stop.clone(), run.result.clone(), line.to_string());
+        let input = stdin.map(Input::Bytes).unwrap_or(Input::None);
+        std::thread::Builder::new()
+            .name("earendel-background".into())
+            .spawn(move || {
+                let report = match runner.run_shell(Some(&line), Some(&stop), timeout, &input) {
+                    Ok(report) => tags_to_py(report.to_json()),
+                    Err(_) => serde_json::json!({"ok": false, "reason": "workspace_io_error", "exit_code": null, "stdout": "", "stderr": ""}),
+                };
+                *result.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
+            })
+            .map_err(|e| JobError::raise("OSError", e.to_string()))?;
+        Ok(Some(Arc::new(run)))
     }
     fn root(&self) -> JR<Option<String>> {
         Ok(Some(self.root.clone()))
@@ -646,6 +684,9 @@ fn unit(outcome: JR<()>) -> JR<Value> {
 impl Workspace for Traced<'_> {
     fn has(&self, name: &str) -> bool {
         self.inner.has(name)
+    }
+    fn start_shell(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>) -> JR<Option<std::sync::Arc<dyn crate::jobs_host::Background>>> {
+        self.inner.start_shell(line, timeout, stdin)
     }
     fn root(&self) -> JR<Option<String>> {
         self.inner.root()

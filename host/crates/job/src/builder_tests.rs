@@ -358,3 +358,34 @@ fn a_contract_that_failed_before_the_code_is_asked_again_and_run_at_finish() {
     assert_eq!(seen.len(), 2, "asked once before the code and once more at finish");
     assert!(seen[1].contains("<planned_files>main.py</planned_files>"), "the second ask names the delivered program: {}", seen[1]);
 }
+
+/// A background command on the real sandbox through the job's workspace: its output arrives while
+/// it runs, the workspace's lock stays free for files, a foreground run waits its turn, stop ends it.
+#[test]
+fn a_background_shell_line_leaves_the_workspace_free_and_stops_on_request() {
+    use crate::jobs_host::Workspace as _;
+    let root = std::env::temp_dir().join(format!("earendel-background-{}-{}", std::process::id(), crate::journal::new_job_id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = Temp(root.canonicalize().unwrap());
+    std::fs::write(root.0.join("main.py"), "print('main')\n").unwrap();
+    let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
+    let ws = RustWs::open(&root.0, &config, None, earendel_sandbox::exec::Event::new()).unwrap();
+    let run = ws.start_shell("echo begin; sleep 30; echo never", 60.0, None).unwrap().expect("background");
+    let started = std::time::Instant::now();
+    while !run.output_since(0).0.contains("begin") && started.elapsed() < std::time::Duration::from_secs(20) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(run.output_since(0).0, "begin\n");
+    assert_eq!(ws.read_file(&s("main.py")).unwrap(), s("print('main')\n"));
+    let busy = crate::bridge::block_on(ws.run_shell(s("echo now"), Value::Null, json!(10), Value::Null)).unwrap();
+    assert_eq!(busy["reason"], json!("workspace_busy"), "{busy}");
+    run.stop();
+    let asked = std::time::Instant::now();
+    while run.finished().is_none() && asked.elapsed() < std::time::Duration::from_secs(10) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let result = run.finished().expect("ended");
+    assert_eq!((result["ok"].clone(), result["cancelled"].clone()), (json!(false), json!(true)), "{result}");
+    let after = crate::bridge::block_on(ws.run_shell(s("echo again"), Value::Null, json!(10), Value::Null)).unwrap();
+    assert_eq!(after["stdout"], json!("again\n"), "{after}");
+}

@@ -2,7 +2,7 @@
 
 Status: 2026-11-02, written from the code and from primary sources only. **Built on
 `ai/arc-tool-parity`, verified with fakes only:** G1 `search_files` and G2 `read_file` by lines
-(c3421103), G3 `view_image` (b54f7896). G4 needs a sandbox change first (see G4). G5 and G6 not built. Nothing here was run
+(c3421103), G3 `view_image` (b54f7896), G4 background commands (see G4 for what was built). G5 and G6 not built. Nothing here was run
 against a model, the running app or the engine. Each Earendel claim cites `path:line`; each
 reference claim cites the page or the source file it comes from.
 
@@ -165,6 +165,13 @@ its output.
   status call reads, and a registry in the job that sets each run's cancel `Event` at stop, after
   10 minutes and at the job's end. A server the model then queries needs a loopback port lease
   (`sessions.rs:59-100`), as `check_web` has. A step of its own, with sandbox tests.
+- Built: `Workspace::command_runner(live)` (`sandbox/src/workspace.rs`), a twin that shares the
+  run state, so `begin` still refuses a second run; `exec::Live` gets every output byte as it comes;
+  `RustWs::start_shell` runs the twin on a thread of its own, outside the job's lock. The job keeps a
+  registry (`tool_loop.rs` `BackgroundRun`), refuses other runs with `background_running`, and stops
+  every run at finish and at the end of `run_tool_loop`, waiting until the sandbox is free. One run at
+  a time, as the sandbox already enforced; a server queried by a second command still needs both in
+  one shell line (`python3 server.py & sleep 1; curl …`), which works today.
 
 ### G5 — ask the person during a job. Product choice, not built.
 
