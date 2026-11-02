@@ -152,6 +152,22 @@ enum SettingsCheck {
         let machineTexts = all(settings.pages[.providers]![3]).compactMap { ($0 as? NSTextField)?.stringValue }
         expect(machineTexts.contains { $0.hasPrefix("Swap quasi pieno") } && machineTexts.contains { $0.contains("stessi contatori di macOS") },
                "Questo Mac shows the swap warning and says where «Libera adesso» comes from")
+        // final27 (2026-11-02, live at 1100 pt): «Libera adesso 5,8» without «GB»: the one-line facts
+        // squeezed the text. Every fact is whole at the least window size.
+        fixtures["/earendel/machine"] = (200, ["memory_gb": 68.72, "budget_gb": 41.23, "available_gb": 5.8, "used_gb": 36.4, "disk_free_gb": 166.2,
+                                               "loaded": [["label": "Arc Medium", "gb": 25.3], ["label": "Arc Light", "gb": 11.1]], "roles": []])
+        settings.refreshModels()
+        // With a mouse, macOS shows the scroll bar beside the page (15 pt less for the column).
+        (settings.pages[.providers]![3] as? NSScrollView)?.scrollerStyle = .legacy
+        settings.window?.layoutIfNeeded()
+        expect(settings.window?.contentView?.frame.width == 1100, "the least width: \(String(describing: settings.window?.contentView?.frame.width))")
+        let factLabels = all(settings.pages[.providers]![3]).first { $0.identifier?.rawValue == "machine-facts" }.map { all($0).compactMap { $0 as? NSTextField } } ?? []
+        expect(factLabels.map(\.stringValue) == ["68,7 GB di memoria", "In uso dai modelli 36,4 GB", "Libera adesso 5,8 GB", "Disco libero 166,2 GB", "Memoria unificata"],
+               "Questo Mac's facts: \(factLabels.map(\.stringValue))")
+        for label in factLabels {
+            expect(label.frame.width >= label.intrinsicContentSize.width - 0.5,
+                   "«\(label.stringValue)» whole: \(label.frame.width) pt shown of \(label.intrinsicContentSize.width)")
+        }
         fixtures["/earendel/status"] = (0, nil)
         settings.refreshModels()
         expect(settings.localRows.map(\.status) == ["Stato non disponibile", "Stato non disponibile", "Stato non disponibile"], "no downloads: \(settings.localRows.map(\.status))")
