@@ -293,3 +293,68 @@ fn a_finish_that_changed_nothing_is_not_held_to_the_checker() {
     let changed = run(vec![turn(vec![call("write_file", json!({"path": "main.py", "content": "print('altro')\n"})), finish])]);
     assert!(changed.iter().any(|r| r["phase"] == "checker"), "a change is checked as before: {changed:?}");
 }
+
+/// The contract model's answers in order; an `Err` is a call that fails as the engine reports it.
+struct Contracts {
+    answers: Mutex<Vec<Result<Value, String>>>,
+    seen: Mutex<Vec<String>>,
+}
+
+impl Callable for Contracts {
+    fn identity(&self) -> u64 {
+        self as *const Contracts as u64
+    }
+    fn call<'a>(&'a self, args: Vec<Value>, _kwargs: Map<String, Value>, _scope: Scope) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            self.seen.lock().unwrap().push(args.first().cloned().unwrap_or(Value::Null).to_string());
+            let mut answers = self.answers.lock().unwrap();
+            match if answers.is_empty() { Err("review_output_limit".to_string()) } else { answers.remove(0) } {
+                Ok(value) => Ok(py::tuple(vec![value, json!({"eval_count": 1})])),
+                Err(reason) => Err(crate::jobs_host::JobError::raise("OutputLimit", reason)),
+            }
+        })
+    }
+    fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
+        Ok(Value::Null)
+    }
+}
+
+/// Live test final27 (progetto-2b3e8820e107, 2026-11-02): «un programma Python da riga di comando
+/// che legge un file di testo e mostra le dieci parole più usate». The contract, asked before any
+/// code, ran into the 8000-token cap (`review_output_limit`); nobody asked again, so a word counter
+/// that a person's checks found right was delivered «Con riserve» as `no_contract`. A contract that
+/// failed is asked once more when the checker would run, with the programs Arc delivered, and the
+/// checker runs it.
+#[test]
+fn a_contract_that_failed_before_the_code_is_asked_again_and_run_at_finish() {
+    let root = std::env::temp_dir().join(format!("earendel-late-contract-{}-{}", std::process::id(), crate::journal::new_job_id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = Temp(root.canonicalize().unwrap());
+    let program = "import collections, re, sys\n\ndef main():\n    if len(sys.argv) != 2:\n        print('Uso: python3 main.py <file>', file=sys.stderr)\n        return 2\n    try:\n        text = open(sys.argv[1], encoding='utf-8').read()\n    except OSError as error:\n        print(f'Errore: {error.strerror}: {sys.argv[1]}', file=sys.stderr)\n        return 1\n    words = re.findall(r'[^\\W\\d_]+', text.lower())\n    for word, count in collections.Counter(words).most_common(10):\n        print(f'{word}: {count}')\n    return 0\n\nif __name__ == '__main__':\n    sys.exit(main())\n";
+    let contract = json!({"kind": "cli", "command": ["python3", "main.py"], "output": "", "checks": [
+        {"given": {"args": ["testo.txt"], "stdin": "", "keys": "", "steps": [], "files": [{"name": "testo.txt", "text": "Parole parole PAROLE file\n"}]},
+         "sees": "Mostra parole con 3 e file con 1.", "shows": ["parole"]},
+        {"given": {"args": ["altro.txt"], "stdin": "", "keys": "", "steps": [], "files": [{"name": "altro.txt", "text": "file File mondo\n"}]},
+         "sees": "Mostra file con 2 e mondo con 1.", "shows": ["file"]}]});
+    let contracts = Contracts { answers: Mutex::new(vec![Err("review_output_limit".into()), Ok(contract)]), seen: Mutex::new(vec![]) };
+    let finish = call("finish", json!({"summary": "Conta le parole."}));
+    let model = Model { arc: Mutex::new(vec![turn(vec![call("write_file", json!({"path": "main.py", "content": program})), finish])]), parts: Mutex::new(vec![]) };
+    let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
+    let ws = RustWs::open(&root.0, &config, None, earendel_sandbox::exec::Event::new()).unwrap();
+    let cancel = Flag::default();
+    let mut h = host(&ws, &cancel, &model);
+    h.contract_generate = Some(&contracts);
+    let request = json!({"request": "Crea un nuovo progetto: un programma Python da riga di comando che legge un file di testo e mostra le dieci parole più usate con quante volte compaiono, senza distinguere maiuscole e minuscole. Aggiungi i test.",
+                         "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { contract_first: true, ..ClassAttrs::default() }, JobsConfig::default(), request, s("fixture-model"), Value::Null);
+    crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    let _ = crate::bridge::block_on(job.run_tool_loop(&h));
+    let history = job.history();
+    let checker = history.iter().find(|r| r["phase"] == "checker").unwrap_or_else(|| panic!("no checker: {history:?}"));
+    assert_ne!(checker["reason"], "no_contract", "{history:?}");
+    assert_eq!(checker["state"], "observed_pass", "{checker:?}");
+    let seen = contracts.seen.lock().unwrap();
+    assert_eq!(seen.len(), 2, "asked once before the code and once more at finish");
+    assert!(seen[1].contains("<planned_files>main.py</planned_files>"), "the second ask names the delivered program: {}", seen[1]);
+}
