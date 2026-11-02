@@ -5,6 +5,16 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-02 — A model only the person can pick is an explicit choice, in a chat as in a preload.**
+  final27o, Verifica 14/15: the «medium» case failed (deterministic_mismatch, 4.6 s) because the
+  chat that named qwen3.8:27b was answered by Heavy with the stand-in note (engine.log: «qwen3.8-27b
+  does not fit beside the resident models (26.6 GB, 15.9 GB left of 41.2): qwen3.6-35b-coding
+  answers»). Only a preload counted as explicit, yet nothing but the person (the chat's selector,
+  Verifica, an MCP `model` argument) asks for Medium. A chat naming a non-resident chat model now
+  enters like a preload. Only with a plan: without one every model is non-resident, and the first try
+  let a Light chat send the kept Heavy away (caught by
+  `a_job_s_timed_keep_does_not_end_heavy_s_keep_forever`).
+
 - **2026-11-02 — Swap's level is not a stop; its growth is.** final27m, 21:10: Verifica refused
   with «libera adesso 0,0 GB, ne servono 2,1; lo swap è quasi pieno» while Heavy answered. macOS
   said about 65 % free, and swap was 15.5 of 16.4 GB used and steady (old swap). With swap almost

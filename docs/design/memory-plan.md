@@ -68,7 +68,8 @@ count it in `memory_of` for CPU placement. On the GPU it counts 3.77 and waits w
   con Arc Heavy._». A non-chat model (vision, embedding on the GPU) gets 503 with the same
   reason and what it waits for: «Non lo carico per non mandare il Mac in swap: aspetto che un
   modello non residente lasci la memoria. Riprova tra qualche minuto.»
-- Explicit entry: a preload (Ollama's empty request) of a non-resident model is the person's
+- Explicit entry: a preload (Ollama's empty request) of a non-resident model, or a chat that names a
+  non-resident chat model (Medium, which only the person picks: the chat's selector, Verifica; final27o), is the person's
   choice. Idle residents in its way are unloaded and logged as «unloaded explicitly». When the
   non-resident leaves (its keep_alive ends), `rewarm` loads the residents again.
 - Unchanged, already explicit and logged: a developer job holding Light out under pressure

@@ -1654,8 +1654,11 @@ fn light_and_heavy_never_unload_each_other_even_when_macos_reads_little_memory()
     assert_eq!(unloads_of(&w, "qwen3.6-35b-coding"), 0, "Light never sends Heavy away");
 }
 
+/// final27o, Verifica's «medium» case: a chat that names Arc Medium was answered by Heavy with a note
+/// (deterministic_mismatch). Naming Medium is the person's choice, like a preload: the idle Heavy is
+/// unloaded explicitly, Medium loads and answers, Light stays.
 #[test]
-fn medium_that_does_not_fit_beside_the_residents_is_answered_by_heavy_with_a_note() {
+fn a_chat_that_names_medium_unloads_the_idle_heavy_explicitly_and_medium_answers() {
     let w = world_plan(40.0);
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
@@ -1663,11 +1666,26 @@ fn medium_that_does_not_fit_beside_the_residents_is_answered_by_heavy_with_a_not
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     let v: Value = serde_json::from_slice(&body).unwrap();
     let text = v["message"]["content"].as_str().unwrap();
-    assert!(text.starts_with("_Arc Medium non entra adesso in memoria") && text.contains("rispondo con Arc Heavy"), "{text}");
-    assert!(text.ends_with('4'), "{text}");
+    assert!(!text.contains("non entra"), "no stand-in note: {text}");
+    assert_eq!(unloads_of(&w, "qwen3.6-35b-coding"), 1);
+    assert_eq!(unloads_of(&w, "qwen3.5-9b"), 0);
     let seen = w.seen.lock().unwrap();
     let routed: Vec<Value> = seen.iter().filter(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b["model"].clone()).collect();
-    assert_eq!(routed, vec![json!("qwen3.6-35b-coding")]);
+    assert_eq!(routed, vec![json!("qwen3.8-27b")]);
+}
+
+/// When Medium cannot fit even once the idle Heavy left (here a 30 GB budget: Light 11.1 + Medium
+/// 26.6), the answer comes from a resident and says so plainly; nothing is unloaded.
+#[test]
+fn medium_that_cannot_fit_even_alone_is_answered_by_a_resident_that_says_so() {
+    let w = world_plan(30.0);
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.8:27b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    let text = v["message"]["content"].as_str().unwrap();
+    assert!(text.starts_with("_Arc Medium non entra adesso in memoria") && text.contains("rispondo con Arc Light"), "{text}");
+    let seen = w.seen.lock().unwrap();
     assert!(!seen.iter().any(|(_, p, _)| p == "/models/unload"), "nothing unloaded");
     assert!(!seen.iter().any(|(_, p, b)| p == "/models/load" && b["model"] == "qwen3.8-27b"));
 }

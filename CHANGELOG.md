@@ -121,6 +121,9 @@
   which ds4-agent mechanisms were not adopted and why.
 
 ### Memory plan: the models Arc needs stay loaded
+- Choosing Arc Medium gets Arc Medium: a chat that names it unloads the idle Heavy (logged «unloaded
+  explicitly»), loads Medium and answers; Heavy comes back when Medium leaves. Only when Medium cannot
+  fit even then does a resident answer, with a note that says so.
 - Verifica Earendel no longer refuses to start because swap is almost full. It starts when the
   larger of the engine's reading and macOS's own estimate covers the 2.1 GB it needs, and it waits
   only while swap is growing (more than 0.5 GB in the last minute, now in `/earendel/machine` as
