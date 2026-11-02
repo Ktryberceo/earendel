@@ -7,6 +7,9 @@
   fonte»), the search modal's hints and «Scegli una sessione da vedere in anteprima» (it came out as
   «Seleziona a conversation…» through a looser pattern; the most specific pattern now wins) and the
   page landmarks («Vai al contenuto principale», «Conversazione») read in Italian.
+- English app: the status bar («Arc ready · Light + Heavy», «Arc is working», loading and download
+  texts, «Data leaving the Mac for the cloud») and the sidebar rows' states («Work delivered», «The
+  work failed or was interrupted») follow the language; they were always Italian.
 
 ### Chiavi API: «Crea una chiave…» for each provider
 - Anthropic, OpenAI and xAI each have a «Nuova chiave» row whose «Crea una chiave…» opens that

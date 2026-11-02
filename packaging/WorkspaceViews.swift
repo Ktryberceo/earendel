@@ -282,7 +282,8 @@ final class StatusBarView: NSView {
         line.stringValue = status["line"] as? String ?? ""
         line.textColor = tone == "down" ? .systemRed : .secondaryLabelColor
         // The chip already says what downloads; the host's activity text would repeat it.
-        if downloads?.visible == true, (status["activity"] as? String)?.hasPrefix("Scarico ") == true {
+        if downloads?.visible == true, let activity = status["activity"] as? String,
+           activity.hasPrefix("Scarico ") || activity.hasPrefix("Downloading ") {  // i18n: keep
             status["activity"] = nil
         }
         right.stringValue = statusRightText(status: status, mode: mode, chat: chat)

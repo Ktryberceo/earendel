@@ -25,6 +25,7 @@ use super::services::{projects_dir, Writer};
 use super::state::{lock, Host};
 use super::view::{self, auth_from, dumps, Headers};
 use super::{monotonic, Res};
+use crate::language::{english, pick};
 use earendel_core::py::{get, truthy};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -87,25 +88,26 @@ pub fn status_payload(resident: Option<&[String]>, heavy: &Value, turns: &[Value
     };
     let mut activity = Vec::new();
     if let Some(model) = loading.first() {
-        activity.push(format!("Carico {} in memoria\u{2026}", model_role(model).0));
+        let role = model_role(model).0;
+        activity.push(if english() { format!("Loading {role} into memory\u{2026}") } else { format!("Carico {role} in memoria\u{2026}") });
     }
     match get(heavy, "state").as_str() {
         Some("downloading") => activity.push(match get(heavy, "percent").as_f64() {
-            Some(p) => format!("Scarico Heavy \u{b7} {}%", p.round() as i64),
-            None => "Scarico Heavy\u{2026}".to_string(),
+            Some(p) => format!("{} Heavy \u{b7} {}%", pick("Scarico", "Downloading"), p.round() as i64),
+            None => pick("Scarico Heavy\u{2026}", "Downloading Heavy\u{2026}").to_string(),
         }),
-        Some("interrupted") => activity.push("Download di Heavy interrotto".to_string()),
-        Some("error") => activity.push("Download di Heavy non riuscito".to_string()),
+        Some("interrupted") => activity.push(pick("Download di Heavy interrotto", "Heavy download interrupted").to_string()),
+        Some("error") => activity.push(pick("Download di Heavy non riuscito", "Heavy download failed").to_string()),
         _ => {}
     }
     let chat: Vec<&str> = roles.iter().filter(|r| r["chat"] == json!(true)).filter_map(|r| r["role"].as_str()).collect();
     let (tone, line) = match resident {
-        None => ("down", "Motore non raggiungibile".to_string()),
-        Some(_) if !loading.is_empty() => ("loading", "Arc \u{b7} carico il modello".to_string()),
-        Some(_) if chat.is_empty() => ("idle", "Arc \u{b7} modello non caricato".to_string()),
+        None => ("down", pick("Motore non raggiungibile", "Engine not reachable").to_string()),
+        Some(_) if !loading.is_empty() => ("loading", pick("Arc \u{b7} carico il modello", "Arc \u{b7} loading the model").to_string()),
+        Some(_) if chat.is_empty() => ("idle", pick("Arc \u{b7} modello non caricato", "Arc \u{b7} no model loaded").to_string()),
         // A turn or a job running on a resident model: Arc is working, not waiting (final26 live).
-        Some(_) if !turns.is_empty() => ("ready", format!("Arc al lavoro \u{b7} {}", chat.join(" + "))),
-        Some(_) => ("ready", format!("Arc pronto \u{b7} {}", chat.join(" + "))),
+        Some(_) if !turns.is_empty() => ("ready", format!("{} \u{b7} {}", pick("Arc al lavoro", "Arc is working"), chat.join(" + "))),
+        Some(_) => ("ready", format!("{} \u{b7} {}", pick("Arc pronto", "Arc ready"), chat.join(" + "))),
     };
     let busy: Vec<Value> = turns
         .iter()
@@ -129,18 +131,19 @@ pub fn with_downloads(mut payload: Value, downloads: Option<&Value>) -> Value {
     let models = d["models"].as_array().cloned().unwrap_or_default();
     let row = |name: &str| models.iter().find(|m| m["name"] == name).cloned();
     if let Some(active) = d["active"].as_str().and_then(row) {
-        let mut text = format!("Scarico {}", active["label"].as_str().unwrap_or(""));
+        let mut text = format!("{} {}", pick("Scarico", "Downloading"), active["label"].as_str().unwrap_or(""));
         if let Some(p) = active["percent"].as_f64() {
             text.push_str(&format!(" \u{b7} {}%", p.floor() as i64));
         }
         if let Some(eta) = active["eta_s"].as_f64() {
-            text.push_str(&format!(" \u{b7} circa {} min", ((eta / 60.0).ceil() as i64).max(1)));
+            text.push_str(&format!(" \u{b7} {} {} min", pick("circa", "about"), ((eta / 60.0).ceil() as i64).max(1)));
         }
         let heavy_usable = models.iter().any(|m| m["role"] == "heavy" && m["usable"] == json!(true));
         if !heavy_usable {
             let stand_in = ["medium", "light"].iter().find_map(|r| models.iter().find(|m| m["role"] == *r && m["usable"] == json!(true)));
             if let Some(m) = stand_in {
-                text.push_str(&format!(" \u{b7} intanto risponde {}", m["label"].as_str().unwrap_or("")));
+                let label = m["label"].as_str().unwrap_or("");
+                text.push_str(&if english() { format!(" \u{b7} {label} answers meanwhile") } else { format!(" \u{b7} intanto risponde {label}") });
             }
         }
         let activity = payload["activity"].as_str().unwrap_or("").to_string();
@@ -158,7 +161,7 @@ pub fn with_cloud(mut payload: Value, cloud: Option<&Value>) -> Value {
     let Some(c) = cloud.filter(|c| c.get("providers").is_some()) else { return payload };
     if c["active"].as_u64().unwrap_or(0) > 0 {
         let activity = payload["activity"].as_str().unwrap_or("").to_string();
-        let text = "Dati in uscita dal Mac verso il cloud";
+        let text = pick("Dati in uscita dal Mac verso il cloud", "Data leaving the Mac for the cloud");
         payload["activity"] = json!(if activity.is_empty() { text.to_string() } else { format!("{text} \u{b7} {activity}") });
     }
     payload["cloud"] = c.clone();
@@ -203,11 +206,11 @@ pub fn session_state(working: bool, receipt: Option<&Receipt>, updated_at: f64, 
 
 pub fn state_text(state: &str) -> &'static str {
     match state {
-        "working" => "Arc sta lavorando",
-        "needs_input" => "Aspetta una tua risposta",
-        "failed" => "Il lavoro non è riuscito o si è interrotto",
-        "unread" => "Novità da leggere",
-        "done" => "Lavoro consegnato",
+        "working" => pick("Arc sta lavorando", "Arc is working"),
+        "needs_input" => pick("Aspetta una tua risposta", "Waiting for your answer"),
+        "failed" => pick("Il lavoro non è riuscito o si è interrotto", "The work failed or was interrupted"),
+        "unread" => pick("Novità da leggere", "New to read"),
+        "done" => pick("Lavoro consegnato", "Work delivered"),
         _ => "",
     }
 }
@@ -760,6 +763,25 @@ mod tests {
         assert_eq!((got["tone"].clone(), got["activity"].clone()), (json!("ready"), json!("")));
         // final26 live: with a job running the bar still said «Arc pronto · Heavy».
         assert_eq!(got["line"], json!("Arc al lavoro · Heavy"));
+    }
+
+    #[test]
+    fn the_bar_and_the_sidebar_states_follow_the_language() {
+        // final27: with the app in English the bar read «Arc pronto · Light + Heavy» and VoiceOver
+        // read the sidebar rows as «Lavoro consegnato».
+        crate::language::FORCED.with(|f| f.set(Some(true)));
+        let names = vec!["qwen3.5:9b".to_string(), "qwen3.6:35b-coding".to_string()];
+        assert_eq!(status_payload(Some(&names), &json!({}), &[])["line"], json!("Arc ready · Light + Heavy"));
+        assert_eq!(status_payload(Some(&names), &json!({}), &[turn("c", "qwen3.5:9b")])["line"], json!("Arc is working · Light + Heavy"));
+        assert_eq!(status_payload(None, &json!({}), &[])["line"], json!("Engine not reachable"));
+        assert_eq!(status_payload(Some(&[]), &json!({"state": "downloading", "percent": 41.6}), &[turn("c", "qwen3.6:35b-coding")])["activity"],
+                   json!("Loading Heavy into memory… · Downloading Heavy · 42%"));
+        assert_eq!(state_text("done"), "Work delivered");
+        assert_eq!(state_text("failed"), "The work failed or was interrupted");
+        crate::language::FORCED.with(|f| f.set(Some(false)));
+        assert_eq!(status_payload(Some(&names), &json!({}), &[])["line"], json!("Arc pronto · Light + Heavy"));
+        assert_eq!(state_text("done"), "Lavoro consegnato");
+        crate::language::FORCED.with(|f| f.set(None));
     }
 
     fn receipt(state: &str, at: f64) -> Receipt {
