@@ -1752,6 +1752,7 @@ impl Job {
                 Ok((Some(dict(vec![("ok", json!(true)), ("path", path), ("bytes", json!(bytes.len())), ("sha256", s(&py::sha256_hex(&bytes)))])), None))
             }
             "delete_file" => Ok((Some(self.delete_file(h, &arg("path"), turn)?), None)),
+            dt::VIEW_IMAGE => Ok((Some(self.view_image(h, &py::str_or_empty(&arg("path")), &py::str_or_empty(&arg("question"))).await?), None)),
             "run_check" | "run_command" if !(on == "current" || on == "previous") => {
                 Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("invalid_on")), ("allowed", json!(["current", "previous"]))])), None))
             }
@@ -1864,6 +1865,34 @@ impl Job {
                 });
                 self.finish(h, &summary, turn).await
             }
+        }
+    }
+
+    /// `view_image`: an image under build/ through the checker's vision path (the host's vision
+    /// model, qwen3-vl). A vision failure is a result the model reads, never the job's error.
+    async fn view_image(&self, h: &Host<'_>, path: &str, question: &str) -> JR<Value> {
+        let refused = |reason: &str, detail: &str| dict(vec![("ok", json!(false)), ("reason", s(reason)), ("path", s(path)), ("detail", s(detail))]);
+        let lower = path.to_lowercase();
+        if !crate::developer_checker::IMAGE_SUFFIXES.iter().any(|x| lower.ends_with(x)) {
+            return Ok(refused("not_an_image", "Give a .png, .jpg, .jpeg, .gif, .webp, .bmp or .tif file."));
+        }
+        if !path.starts_with("build/") {
+            return Ok(refused("image_outside_build", "Only images under build/ can be viewed: write or copy the image there first."));
+        }
+        let Some(image) = h.workspace.read_output_bytes(path, dt::VIEW_IMAGE_BYTES + 1).ok().flatten() else {
+            return Ok(refused("file_missing", "No such image under build/."));
+        };
+        if image.len() > dt::VIEW_IMAGE_BYTES {
+            return Ok(refused("image_too_large", "The image is over 10 MB: save a smaller copy and view that."));
+        }
+        let asked = if question.trim().is_empty() { dt::VIEW_IMAGE_DEFAULT_QUESTION } else { question.trim() };
+        let prompt = dt::VIEW_IMAGE_PROMPT.replace("{question}", text::head(asked, 500));
+        match crate::developer_checker::Vision::see(&CheckerVision { h }, prompt, image).await {
+            Ok(seen) => Ok(dict(vec![("ok", json!(true)), ("path", s(path)), ("saw", get(&seen, "saw").clone()), ("matches", get(&seen, "matches").clone())])),
+            Err(error) if error.is_exception() && !h.cancel.is_set() => {
+                Ok(refused("vision_unavailable", "The vision model could not look at the image now; continue with other checks."))
+            }
+            Err(error) => Err(error),
         }
     }
 

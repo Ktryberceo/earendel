@@ -156,12 +156,32 @@ pub fn tools() -> &'static Value {
     CELL.get_or_init(|| with_shared_tools(serde_json::from_str(include_str!("jobs_texts/tools_tools.json")).expect("tools")))
 }
 
+pub const VIEW_IMAGE: &str = "view_image";
+/// The largest image view_image sends to the vision model.
+pub const VIEW_IMAGE_BYTES: usize = 10 * 1024 * 1024;
+/// The vision model's question for view_image; `{question}` is the model's own, or a general one.
+pub const VIEW_IMAGE_PROMPT: &str = "Describe what this image shows and copy the text it contains (saw). Then say whether it shows this (matches): {question}";
+pub const VIEW_IMAGE_DEFAULT_QUESTION: &str = "a readable picture with visible content";
+
+/// `view_image` (docs/design/tool-parity.md G3): the local vision model looks at an image the
+/// job can read, so every job model, text-only or cloud, gets the same answer and the image stays
+/// on the Mac.
+pub fn view_image_tool() -> Value {
+    json!({"type": "function", "function": {"name": VIEW_IMAGE,
+        "description": "Look at an image under build/ (a screenshot, a chart your program wrote, a photo attached in build/in/): a local vision model describes it, copies its text and answers your question.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string", "description": "Workspace-relative path of a .png, .jpg, .gif, .webp, .bmp or .tif file under build/."},
+            "question": {"type": "string", "description": "What to check in the image, e.g. the chart has three bars labelled 2024, 2025, 2026 (optional)."}
+        }, "required": ["path"]}}})
+}
+
 /// The tools added after the port (docs/design/tool-parity.md), each defined once in its own
 /// module, placed after read_file in both tables.
 fn with_shared_tools(mut table: Value) -> Value {
     if let Value::Array(list) = &mut table {
         let at = list.iter().position(|t| t["function"]["name"] == "read_file").map_or(list.len(), |i| i + 1);
         list.insert(at, crate::search_files::tool().clone());
+        list.insert(at + 1, view_image_tool());
     }
     table
 }
@@ -185,10 +205,11 @@ pub fn no_shell_tools() -> &'static Value {
 
 /// Exact argument contract per tool: (required, optional). `delegate` (developer_subagent) is
 /// offered and accepted only when the job's `delegate` is on.
-pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 16] = [
+pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 17] = [
     ("list_files", &[], &[]),
     ("read_file", &["path"], &["page", "from_line", "lines"]),
     (crate::search_files::NAME, crate::search_files::ARGUMENTS.0, crate::search_files::ARGUMENTS.1),
+    (VIEW_IMAGE, &["path"], &["question"]),
     ("write_file", &["path", "content"], &[]),
     ("apply_edit", &["path", "old", "new"], &[]),
     ("delete_file", &["path"], &[]),
@@ -495,14 +516,25 @@ pub fn read_lines(path: &Value, sha: &Value, content: &str, from_line: &str, lin
     }
     let mut out = String::new();
     let mut last = first - 1;
+    let mut cut = false;
     for line in all.iter().skip(first - 1).take(count.min(READ_LINES_MAX)) {
-        if !out.is_empty() && out.len() + line.len() > cap {
+        if out.len() + line.len() > cap {
+            // One line over the cap (minified code) is cut, never sent whole.
+            if out.is_empty() {
+                let end = (0..=cap.min(line.len())).rev().find(|&i| line.is_char_boundary(i)).unwrap_or(0);
+                out.push_str(&line[..end]);
+                last += 1;
+                cut = true;
+            }
             break;
         }
         out.push_str(line);
         last += 1;
     }
     let mut result = json!({"ok": true, "path": path, "sha256": sha, "first_line": first, "last_line": last, "total_lines": all.len(), "content": out});
+    if cut {
+        result["line_cut"] = json!(true);
+    }
     if last < all.len() {
         result["next_line"] = json!(last + 1);
     }
@@ -811,6 +843,7 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
     let what = match name {
         "list_files" => "guarda i file del progetto".to_string(),
         "read_file" => format!("legge {}", code(&arg("path"), 80)),
+        "view_image" => format!("guarda l\u{2019}immagine {}", code(&arg("path"), 80)),
         "search_files" => format!("cerca nei file: {}", code(&if py::truthy(&arg("pattern")) { arg("pattern") } else { arg("glob") }, 80)),
         "write_file" => format!("scrive {}", code(&arg("path"), 80)),
         "apply_edit" => format!("modifica {}", code(&arg("path"), 80)),
