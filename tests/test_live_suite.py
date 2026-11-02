@@ -195,6 +195,73 @@ class TextEntry(unittest.TestCase):
             self.entered(False, no_pasteboard=True)
 
 
+class MenusAsTheyAreNow(unittest.TestCase):
+    class Menus(FakeDriver):
+        def __init__(self, items):
+            super().__init__("", [])
+            self.items = items
+
+        menu = livekit.Driver.menu
+
+        def menu_bars(self):
+            return list(self.items)
+
+        def menu_items(self, bar):
+            return self.items[bar]
+
+    def test_the_title_with_or_without_ellipsis(self):
+        d = self.Menus({"Earendel": {"Impostazioni…": True, "Lingua…": True}, "Vista": {}})
+        with mock.patch("time.sleep"):
+            d.menu("Lingua", bar="Earendel")
+        self.assertIn(("menu", "Earendel", "Lingua…"), d.actions)
+
+    def test_an_unreadable_menu_bar_says_so(self):
+        with self.assertRaisesRegex(livekit.Blocked, "not answering accessibility"):
+            self.Menus({}).menu("Lingua")
+
+
+class SendingIsProvedByTheHost(unittest.TestCase):
+    def test_falls_back_to_the_send_button_when_return_sends_nothing(self):
+        events = Path(tempfile.mkdtemp()) / "events.jsonl"
+        events.write_text("")
+
+        class Page(FakeDriver):
+            def press(self, role, match, **kw):
+                self.actions.append(("press", role, match))
+                if match == "#send-message-button":
+                    events.write_text('{"event":"request","request_id":"x"}\n')
+                return True
+
+        d = Page("", [])
+        ctx = ctx_with(d)
+        ctx.events = livekit.Tail(events)
+        ctx.composer_text = lambda: "[prova] ciao"
+        with mock.patch("time.sleep"):
+            ctx.submit("[prova] ciao", ctx.events.mark(), "pasted")
+        self.assertEqual([a[0] for a in d.actions if a[0] in ("key", "press")][-1], "press")
+        self.assertIn("send button", ctx.result.checks[-1].detail)
+
+
+class Foreground(unittest.TestCase):
+    def test_stops_when_someone_touches_the_mac(self):
+        d = livekit.Driver(foreground=True)
+        with mock.patch.object(d, "idle_seconds", return_value=1.0), self.assertRaises(livekit.PersonBack):
+            d.wait(lambda: False, 5)
+
+    def test_background_runs_never_check(self):
+        d = livekit.Driver(foreground=False)
+        with mock.patch.object(d, "idle_seconds", side_effect=AssertionError("checked")):
+            self.assertEqual(d.wait(lambda: "ok", 1), "ok")
+
+    def test_refused_unless_the_mac_was_idle(self):
+        d = livekit.Driver(foreground=True)
+        opts = scenarios.Options(foreground=True, idle_min_s=600)
+        with mock.patch.object(d, "idle_seconds", return_value=42.0), mock.patch.object(livekit.Driver, "run", return_value=(0, "yes")), \
+                mock.patch.object(livekit.Driver, "app_pids", return_value=[]):
+            reasons = suite.preflight(d, ctx_with(d), opts)
+        self.assertTrue(any("nobody at the Mac" in r for r in reasons), reasons)
+
+
 @unittest.skipUnless(sys.platform == "darwin" and livekit.TOOL.exists(), "needs the built driver (tests/live/run.sh)")
 class PasteboardRoundTrip(unittest.TestCase):
     """On a private pasteboard (LIVE_PASTEBOARD), never the person's."""

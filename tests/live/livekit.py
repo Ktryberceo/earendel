@@ -35,6 +35,10 @@ class Blocked(Exception):
     """The suite could not drive the app here (an element missing, a sheet not shown): no verdict."""
 
 
+class PersonBack(Exception):
+    """--foreground only: someone touched the keyboard or the mouse; the foreground part stops."""
+
+
 class Skipped(Exception):
     """The scenario does not apply to this run (a flag not given, no cloud model, budget)."""
 
@@ -60,7 +64,9 @@ class Driver:
     dry: bool = False
     trace: list[str] = field(default_factory=list)
     language: str = "it"
+    foreground: bool = False  # --foreground: Earendel may come to the front (nobody at the Mac)
     _pid: int | None = None
+    _own_hid_at: float = 0.0
 
     def L(self, italian: str) -> str:
         """The native text the app shows now (packaging/en.lproj when Earendel runs in English)."""
@@ -200,19 +206,27 @@ class Driver:
         return items
 
     def menu(self, item: str, bar: str | None = None) -> None:
-        """Presses a menu item by its exact title, in `bar` or in whichever menu holds it."""
+        """Presses a menu item by its title as the menu shows it now: exact first, then the same
+        words with or without a trailing «…», in `bar` or in whichever menu holds it."""
         if self.dry:
             self.run("menu", bar or "?", item)
             return
-        bars = [bar] if bar else self.menu_bars()
-        for b in bars:
-            if item in self.menu_items(b):
-                code, out = self.run("menu", b, item)
-                if code != 0:
-                    raise Blocked(out)
-                time.sleep(0.6)
-                return
-        raise Blocked(f"no menu item {item!r}")
+        bars = self.menu_bars()
+        if not bars:
+            raise Blocked("Earendel's menu bar is not readable (the app is not answering accessibility)")
+        bare = item.rstrip("…").strip()
+        for exact in (True, False):
+            for b in ([bar] if bar else []) + [x for x in bars if x != bar]:
+                items = self.menu_items(b)
+                title = item if exact and item in items else \
+                    next((t for t in items if not exact and t.rstrip("…").strip() == bare), None)
+                if title:
+                    code, out = self.run("menu", b, title)
+                    if code != 0:
+                        raise Blocked(out)
+                    time.sleep(0.6)
+                    return
+        raise Blocked(f"no menu item {item!r} (menus: {', '.join(bars)})")
 
     def paste(self, text: str | None = None, file: Path | None = None, scratch: Path | None = None) -> None:
         """⌘V to the pid with `text` or `file` on the pasteboard; the person's pasteboard is saved
@@ -234,7 +248,41 @@ class Driver:
         return not self.dry and self.run("frontmost", pid=False, quiet=True)[1] == str(self.pid)
 
     def hidkey(self, code: int, mods: str) -> None:
+        self._own_hid_at = time.monotonic()
         self.run("hidkey", str(code), mods, pid=False)
+
+    def idle_seconds(self) -> float:
+        """Seconds since the last real input event (posted-to-pid events do not count)."""
+        if self.dry:
+            return 1e9
+        try:
+            return float(self.run("idle", pid=False, quiet=True)[1])
+        except ValueError:
+            return 0.0
+
+    def watch(self) -> None:
+        """--foreground: raises PersonBack as soon as a real input event happened (not our own HID key)."""
+        if self.foreground and not self.dry and time.monotonic() - self._own_hid_at > 3 and self.idle_seconds() < 5:
+            raise PersonBack("a keyboard or mouse event: someone is at the Mac")
+
+    def activate(self) -> None:
+        if self.foreground:
+            self.watch()
+            self.run("activate")
+            time.sleep(0.5)
+
+    def responsive(self) -> tuple[bool, float]:
+        """Whether the app answers accessibility now, and how long one window listing took."""
+        t0 = time.monotonic()
+        wins = self.windows()
+        took = time.monotonic() - t0
+        return bool(wins) and took < 3, took
+
+    def sample(self, path: Path) -> bool:
+        """macOS `sample` of the app for 3 s: where its main thread is when it does not answer."""
+        if self.dry:
+            return False
+        return subprocess.run(["sample", str(self.pid), "3", "-file", str(path)], capture_output=True, timeout=60).returncode == 0
 
     def screenshot(self, path: Path) -> bool:
         """The app's windows only (screencapture -l), never the person's screen."""
@@ -255,6 +303,7 @@ class Driver:
             return None
         end = time.monotonic() + timeout
         while True:
+            self.watch()
             got = check()
             if got:
                 return got
@@ -408,7 +457,7 @@ class Result:
     reason: str = ""
 
 
-STATUS_ORDER = {"FAIL": 0, "BLOCKED": 1, "PASS": 2, "DRY": 3, "SKIP": 4}
+STATUS_ORDER = {"FAIL": 0, "BLOCKED": 1, "STOPPED": 2, "PASS": 3, "DRY": 4, "SKIP": 5}
 
 
 def write_report(path: Path, header: dict, results: list[Result], swap: list[tuple[str, float]]) -> None:

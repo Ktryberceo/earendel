@@ -1,7 +1,8 @@
 """Runs the live scenarios against the running Earendel.app and writes a dated report.
 
 Called by run.sh (which builds the Swift driver first). Exit codes: 0 every scenario passed or
-was skipped, 1 a check failed, 2 refused to start, 3 something could not be driven (BLOCKED).
+was skipped, 1 a check failed, 2 refused to start, 3 something could not be driven (BLOCKED),
+4 a --foreground run stopped because someone came back to the Mac.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import scenarios as sc  # noqa: E402
-from livekit import (ROOT, TOOL, Blocked, Driver, Result, Skipped, Tail, EVENTS, defaults_read,  # noqa: E402
+from livekit import (ROOT, TOOL, Blocked, PersonBack, Driver, Result, Skipped, Tail, EVENTS, defaults_read,  # noqa: E402
                      open_requests, other_model_jobs, swap_used_mb, write_report)
 
 
@@ -31,6 +32,11 @@ def preflight(d: Driver, ctx: sc.Ctx, opts: sc.Options) -> list[str]:
         reasons.append("another model job is running: " + "; ".join(j[:120] for j in jobs))
     if opts.dry:
         return reasons
+    if opts.foreground:
+        idle = d.idle_seconds()
+        if idle < opts.idle_min_s:
+            reasons.append(f"--foreground needs nobody at the Mac: last keyboard/mouse event {idle:.0f} s ago "
+                           f"(needs {opts.idle_min_s:.0f} s, LIVE_IDLE_MIN_S)")
     if d.run("trusted", pid=False, quiet=True)[1] != "yes":
         reasons.append("this terminal has no Accessibility permission (System Settings › Privacy › Accessibility)")
     pids = d.app_pids()
@@ -58,6 +64,8 @@ def main() -> int:
     p.add_argument("--launch", help="path of the Earendel.app to open (and time) when it is not running")
     p.add_argument("--relaunch", action="store_true", help="with --launch: quit the running copy first")
     p.add_argument("--hid-hotkey", action="store_true", help="allow the one HID key event of Quick Entry")
+    p.add_argument("--foreground", action="store_true",
+                   help="unattended runs only: Earendel may come to the front (refused unless the Mac had no input for 10 min; stops when someone comes back)")
     p.add_argument("--no-pasteboard", action="store_true",
                    help="never use the pasteboard (no paste fallback for text, no background attachments)")
     p.add_argument("--report-dir", default=str(ROOT / "output" / "live"))
@@ -69,7 +77,8 @@ def main() -> int:
         return 0
 
     opts = sc.Options(quick=a.quick, dry=a.dry_run, launch=a.launch, relaunch=a.relaunch,
-                      hid_hotkey=a.hid_hotkey, no_pasteboard=a.no_pasteboard,
+                      hid_hotkey=a.hid_hotkey, no_pasteboard=a.no_pasteboard, foreground=a.foreground,
+                      idle_min_s=float(os.environ.get("LIVE_IDLE_MIN_S", 600)),
                       first_text_limit_s=float(os.environ.get("LIVE_FIRST_TEXT_LIMIT_S", 10)),
                       start_limit_s=float(os.environ.get("LIVE_START_LIMIT_S", 60)),
                       swap_tolerance_mb=float(os.environ.get("LIVE_SWAP_TOLERANCE_MB", 512)),
@@ -79,7 +88,7 @@ def main() -> int:
     run_dir = Path(a.report_dir) / (stamp + ("-dry" if opts.dry else ""))
     run_dir.mkdir(parents=True, exist_ok=True)
     seed = int(os.environ.get("LIVE_SEED", secrets.randbits(32)))
-    d = Driver(dry=opts.dry)
+    d = Driver(dry=opts.dry, foreground=opts.foreground)
     ctx = sc.Ctx(d=d, opts=opts, run_dir=run_dir, run_id=run_id, rng=random.Random(seed))
 
     lock = Path(a.report_dir) / ".lock"
@@ -115,7 +124,7 @@ def _run(a, opts, d, ctx, run_dir, stamp, run_id, seed) -> int:
     header = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": ("quick" if opts.quick else "full") + (" · dry run" if opts.dry else ""),
               "run id": run_id, "seed": seed, "commit": _git("rev-parse", "--short", "HEAD"),
               "app": d.app_pids() and _app_path(d.app_pids()[0]) or (opts.launch or "—"),
-              "language": d.language, "flags": " ".join(f for f, on in (("--hid-hotkey", opts.hid_hotkey), ("--no-pasteboard", opts.no_pasteboard)) if on) or "none"}
+              "language": d.language, "flags": " ".join(f for f, on in (("--hid-hotkey", opts.hid_hotkey), ("--no-pasteboard", opts.no_pasteboard), ("--foreground", opts.foreground)) if on) or "none"}
     if reasons:
         print("REFUSED:\n  " + "\n  ".join(reasons))
         if not opts.dry:
@@ -130,12 +139,21 @@ def _run(a, opts, d, ctx, run_dir, stamp, run_id, seed) -> int:
     results: list[Result] = []
     steps = [(n, t, f) for n, t, _, f in chosen] + [("sweep", "Cleanup: no «[prova]» session left", sc.sweep),
                                                     ("memory", "Memory: no swap growth during the suite", sc.memory)]
+    stopped = ""
     for name, title, fn in steps:
+        if stopped and name not in ("sweep", "memory"):
+            results.append(Result(name=name, title=title, status="SKIP", reason=f"not run: {stopped}"))
+            continue
         ctx.result = Result(name=name, title=title)
         print(f"▶ {title}", flush=True)
         t0 = time.monotonic()
         try:
             fn(ctx)
+        except PersonBack as e:
+            # Foreground part over: the person is back. Cleanup and memory still run, background only.
+            stopped = f"stopped at {time.strftime('%H:%M:%S')}: {e}"
+            d.foreground = False
+            ctx.result.status, ctx.result.reason = "STOPPED", stopped
         except Skipped as e:
             ctx.result.status, ctx.result.reason = "SKIP", str(e)
         except Blocked as e:
@@ -164,13 +182,25 @@ def _run(a, opts, d, ctx, run_dir, stamp, run_id, seed) -> int:
     print(f"report: {report}")
     if any(r.status == "FAIL" for r in results):
         return 1
+    if stopped:
+        return 4
     if any(r.status == "BLOCKED" for r in results):
         return 3
     return 0
 
 
 def _capture(ctx: sc.Ctx) -> None:
-    """On a failure: the app's windows as pictures, and the chat's accessibility text (not the sidebar)."""
+    """On a failure: the app's windows as pictures, and the chat's accessibility text (not the sidebar).
+    When the app does not answer accessibility at all, a `sample` of it says where it is stuck."""
+    if not ctx.d.dry:
+        alive, took = ctx.d.responsive()
+        if not alive:
+            path = ctx.run_dir / f"{ctx.result.name}-sample.txt"
+            sampled = ctx.d.sample(path)
+            if sampled:
+                ctx.result.evidence.append(path.name)
+            ctx.result.reason += (f" — Earendel is not answering accessibility (window list {took:.1f} s, empty or slow)"
+                                  + ("; see the sample of its threads" if sampled else ""))
     shot = ctx.run_dir / f"{ctx.result.name}-window.png"
     if ctx.d.screenshot(shot):
         ctx.result.evidence.append(shot.name.replace(".png", "-*.png"))
