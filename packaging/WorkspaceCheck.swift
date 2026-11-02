@@ -102,6 +102,13 @@ enum WorkspaceCheck {
         // Projects by their latest activity: d (30 s, no project) is newest but loose sessions go last.
         expect(sections.map(\.title) == ["FISSATE", "ORTO", "SPESE", "SENZA PROGETTO"], "by project: \(sections.map(\.title))")
         expect(sections[1].rows.map(\.chatID) == ["a", "c"] && sections[0].rows.map(\.chatID) == ["p"], "pinned stay apart, newest first")
+        // A project's section carries the name the app gives it elsewhere (Nuova routine), not its
+        // folder (final27: «PROGETTO-2B3E8820E107»); the search finds it by that name too.
+        let names = ["orto": "Arc · 2026-11-02 11:21 · main.py"]
+        sections = sessionSections(rows, now: now, calendar: calendar, options: options, projectNames: names)
+        expect(sections.map(\.title) == ["FISSATE", "ARC · 2026-11-02 11:21 · MAIN.PY", "SPESE", "SENZA PROGETTO"], "named: \(sections.map(\.title))")
+        expect(sessionSections(rows, now: now, calendar: calendar, filter: "main.py", options: options, projectNames: names).flatMap(\.rows).map(\.chatID) == ["p", "a", "c"],
+               "found by the project's name")
         options.order = .title
         sections = sessionSections(rows, now: now, calendar: calendar, options: options)
         expect(sections[1].rows.map(\.title) == ["Beta", "Zeta"], "by title inside a project: \(sections[1].rows.map(\.title))")

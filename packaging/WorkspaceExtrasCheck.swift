@@ -411,6 +411,17 @@ extension WorkspaceExtrasCheck {
         // Filters: by state and by project.
         expect(terminal.statePopup.itemTitles == ["Tutti gli stati", "In corso", "Finiti", "Fermati", "Non riusciti", "Annullati"], "state filter: \(terminal.statePopup.itemTitles)")
         expect(terminal.projectPopup.itemTitles == ["Tutti i progetti", "progetto-1"], "project filter")
+        // With the projects' names (the same as Nuova routine), the folder's code is gone (final27).
+        terminal.projectNames = ["progetto-1": "Arc · 2026-11-02 11:21 · spese.csv"]
+        shown = texts(terminal)
+        expect(shown.contains("ARC · 2026-11-02 11:21 · SPESE.CSV · Spese di casa") && !shown.contains { $0.contains("PROGETTO-1") },
+               "the project's name: \(shown)")
+        expect(terminal.projectPopup.itemTitles == ["Tutti i progetti", "Arc · 2026-11-02 11:21 · spese.csv"], "named project filter")
+        terminal.projectPopup.selectItem(at: 1)
+        _ = terminal.projectPopup.target?.perform(terminal.projectPopup.action, with: terminal.projectPopup)
+        expect(terminal.projectFilter == "progetto-1", "the filter keeps the folder: \(terminal.projectFilter ?? "nil")")
+        terminal.projectFilter = nil
+        terminal.projectNames = [:]
         terminal.stateFilter = .done
         shown = texts(terminal)
         expect(!shown.contains("Somma le spese del CSV") && shown.contains("Nessun lavoro con questi filtri.") && !shown.contains("IN CORSO"),
