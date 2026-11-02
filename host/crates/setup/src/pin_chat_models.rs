@@ -459,12 +459,13 @@ impl Pins<'_> {
         for model in iterate(&models)? {
             let text = |v: Option<Val>| v.and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
             let name = text(get(&model, "name")?);
-            if !name.starts_with(CLOUD_PREFIX) || text(get(&model, "format")?) != "cloud" {
+            // The engine writes format, family and label under `details`, as Ollama does (facade.rs `tags`).
+            let details = get(&model, "details")?.unwrap_or(Val::Null);
+            if !name.starts_with(CLOUD_PREFIX) || text(get(&details, "format").ok().flatten()) != "cloud" {
                 continue;
             }
-            let details = get(&model, "details")?.unwrap_or(Val::Null);
             let label = text(get(&details, "label").ok().flatten());
-            let family = text(get(&model, "family")?);
+            let family = text(get(&details, "family").ok().flatten());
             found.push((name.clone(), if label.is_empty() { name[CLOUD_PREFIX.len()..].to_string() } else { label }, family));
         }
         Ok(found)
@@ -1092,6 +1093,50 @@ mod tests {
             .map(|b| b["id"].as_str().unwrap_or("").to_string())
             .collect();
         assert_eq!(active, vec!["qwen3.5:9b"]);
+    }
+
+    /// final27f: a usable cloud model, listed by the engine's `/api/tags` as facade.rs `tags` writes
+    /// it (format, family and label under `details`), stays active in «Nel cloud» after the app's
+    /// start. Reading `format` at the top level turned it off at every start.
+    #[test]
+    fn a_listed_cloud_model_stays_in_the_selector_after_start() {
+        use crate::testing::{respond, FakeServer};
+        let server = FakeServer::start(|seen, stream| {
+            let body: &[u8] = match seen.path.as_str() {
+                "/api/v1/auths/signin" => b"{\"token\": \"test\"}",
+                "/api/tags" => b"{\"models\": [{\"name\": \"qwen3.5:9b\"}, {\"name\": \"cloud/anthropic/claude-haiku-5-5\", \"model\": \"cloud/anthropic/claude-haiku-5-5\", \"size\": 0, \"digest\": \"\", \"details\": {\"parent_model\": \"\", \"format\": \"cloud\", \"family\": \"anthropic\", \"families\": [\"anthropic\"], \"parameter_size\": \"\", \"quantization_level\": \"\", \"label\": \"Claude Haiku 5.5\"}}]}",
+                "/api/v1/models/all" => b"[{\"id\": \"cloud/anthropic/claude-haiku-5-5\", \"is_active\": false}]",
+                "/api/v1/models/create" | "/api/v1/models/model/update" => b"{\"is_active\": true}",
+                _ => b"{\"data\": [{\"id\": \"qwen3.5:9b\"}], \"RAG_FULL_CONTEXT\": true, \"BYPASS_EMBEDDING_AND_RETRIEVAL\": true}",
+            };
+            respond(stream, 200, body);
+        });
+        let docker = OkDocker;
+        let pins = Pins {
+            chat_url: server.url.clone(),
+            ollama_url: server.url.clone(),
+            email: "test".into(),
+            password: "test".into(),
+            scripts: repo_scripts(),
+            profile: Profile::new(32768).unwrap(),
+            docker: &docker,
+            messages: RefCell::new(vec![]),
+            echo: false,
+            chat_db: None,
+        };
+        assert_eq!(pins.cloud_models().unwrap(), vec![("cloud/anthropic/claude-haiku-5-5".to_string(), "Claude Haiku 5.5".to_string(), "anthropic".to_string())]);
+        pins.main().unwrap();
+        let written: Vec<serde_json::Value> = server
+            .requests()
+            .iter()
+            .filter(|r| r.path.starts_with("/api/v1/models/create") || r.path.starts_with("/api/v1/models/model/update"))
+            .map(|r| r.json())
+            .filter(|b| b["id"] == "cloud/anthropic/claude-haiku-5-5")
+            .collect();
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0]["is_active"], true);
+        assert_eq!(written[0]["name"], "Claude Haiku 5.5 · Anthropic · esce dal Mac");
+        assert_eq!(written[0]["meta"]["tags"], serde_json::json!([{"name": "Nel cloud"}]));
     }
 
     /// Founder's decision 2026-10-31: document search stays on. An install with the old bypass and

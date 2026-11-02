@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Cloud models stay in the chat's selector after a restart
+- The start-up pinning (earendel-setup `pin-chat-models`) read a cloud model's `format` and `family`
+  at the top of the engine's `/api/tags` entry, where the engine puts them under `details`: it saw no
+  cloud model and turned every listed `cloud/*` record off, so the selector showed only Arc Light,
+  Medium and Heavy until a cloud setting was saved again (final27f). It now reads `details`.
+- «Usa i modelli cloud» says whether it is on («Accesi: …» / «Spenti: …») instead of «Spenti finché
+  non li accendi.» in both states; a failed save keeps its error visible.
+
 ### Cloud chats start without the local classifier
 - A turn sent to a cloud model is the chat at once when nothing in it points to other work (no
   attachment or image, no project of this chat, no request to change files, keyword rules say chat):
