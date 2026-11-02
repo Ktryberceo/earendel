@@ -195,16 +195,75 @@ pub fn status_line(live: &Value) -> String {
             }
         }
     }
+    // A long prompt being read (the engine's `/earendel/reading`): how far, in tokens.
+    if let (Some(done), Some(total)) = (count(get(get(live, "reading"), "processed"), 10_000_000), count(get(get(live, "reading"), "total"), 10_000_000)) {
+        text = if en {
+            format!("Arc is reading the document: {} of {} tokens", grouped(done, ','), grouped(total, ','))
+        } else {
+            format!("Arc legge il documento: {} di {} token", grouped(done, '.'), grouped(total, '.'))
+        };
+    }
     if text.is_empty() {
         return String::new();
     }
     std::iter::once(text).chain(detail).collect::<Vec<_>>().join(" \u{b7} ")
 }
 
+/// `n` with its thousands marked by `mark`: 12.000.
+fn grouped(n: i64, mark: char) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(mark);
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Prompts shorter than this are read in a few seconds: no reading line.
+pub const READING_MIN_TOKENS: i64 = 4096;
+
+/// `reading` (the engine's `/earendel/reading`) on a chat answer still waiting for its first text:
+/// the status line says how far the model read. Only one prompt is read at a time per model.
+pub fn with_reading(live: &mut Value, reading: &Value) {
+    let waiting = matches!(get(live, "phase").as_str(), Some("inoltro" | "attesa")) && get(live, "developer_progress").is_null();
+    let (Some(total), Some(done)) = (get(reading, "total").as_i64(), get(reading, "processed").as_i64()) else { return };
+    if waiting && total >= READING_MIN_TOKENS && done < total {
+        live["reading"] = json!({"processed": done, "total": total});
+    }
+}
+
+/// What the engine is reading now; `{}` when nothing (or the engine does not answer in time).
+/// Never asked from the unit tests: they must not reach a running engine.
+async fn engine_reading() -> Value {
+    if cfg!(test) {
+        return json!({});
+    }
+    let url = format!("{}/earendel/reading", crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into()));
+    tokio::task::spawn_blocking(move || {
+        let request = crate::resident_model::io::HttpRequest::get(url, 0.5);
+        crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok().and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| json!({}))
+}
+
 /// `status_targets(now)`: every answer that should show a status line now, or `None` when its line
 /// must go (text has arrived, the turn settled, or a project's live view took over the answer).
 pub fn status_targets(host: &Host, now: f64) -> Vec<(String, Option<(String, Value, String)>)> {
-    let mut targets: Vec<(String, Option<(String, Value, String)>)> = Vec::new();
+    status_targets_reading(host, now, &json!({}))
+}
+
+/// An answer's status line: its message id, then (chat id, login, line) or `None` to hide it.
+type Target = (String, Option<(String, Value, String)>);
+
+/// [`status_targets`] with what the engine is reading now ([`with_reading`]).
+pub fn status_targets_reading(host: &Host, now: f64, reading: &Value) -> Vec<Target> {
+    let mut targets: Vec<Target> = Vec::new();
     let mut put = |key: String, target| match targets.iter_mut().find(|(k, _)| *k == key) {
         Some(slot) => slot.1 = target,
         None => targets.push((key, target)),
@@ -228,7 +287,9 @@ pub fn status_targets(host: &Host, now: f64) -> Vec<(String, Option<(String, Val
             put(key, None);
             continue;
         }
-        let line = status_line(&progress_of(&turn, now, progress));
+        let mut live = progress_of(&turn, now, progress);
+        with_reading(&mut live, reading);
+        let line = status_line(&live);
         put(key, if line.is_empty() { None } else { Some((chat_id, auth, line)) });
     }
     targets
@@ -245,7 +306,10 @@ async fn post_status(host: &Host, chat_id: &str, message_id: &str, auth: &Value,
 /// `status_tick(now)`: once a second, post a line only when it changed and hide it once it is
 /// no longer wanted. A status event sits above the answer's text, so a late one never replaces it.
 pub async fn status_tick(host: &Host, shown: &mut Vec<(String, (String, Value, String))>, now: f64) {
-    let targets = status_targets(host, now);
+    // Asked only while some answer waits for its first text.
+    let waiting = host.active_values().iter().any(|t| matches!(t.get("phase").as_str(), Some("inoltro" | "attesa")) && !t.truthy("shown_chars"));
+    let reading = if waiting { engine_reading().await } else { json!({}) };
+    let targets = status_targets_reading(host, now, &reading);
     let wanted = |id: &str| targets.iter().find(|(k, _)| k == id).and_then(|(_, t)| t.clone());
     let gone: Vec<(String, (String, Value, String))> = shown.iter().filter(|(id, _)| wanted(id).is_none()).cloned().collect();
     for (id, (chat_id, auth, _)) in gone {
@@ -889,6 +953,7 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             writer.write(&reply_json(403, &text(&json!({"reason": "other_account"})))).await?;
         } else {
             let user = user.unwrap_or_default();
+            super::prewarm::window_closed(&window_id);
             let runner = &host.services.verification;
             let owner = lock(&host.last).verification_user.clone();
             if runner.busy() && runner.owner() == json!(window_id) && owner.as_deref() == Some(user.as_str()) {
@@ -954,6 +1019,14 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
     let forwarded_path = web::replace_first(&path, &route, &asset);
     let ex = host.exchange(&method, &forwarded_path, &headers, if body.is_empty() { None } else { Some(&body) }, super::CHAT_TIMEOUT).await?;
     let (status, mut response_headers, mut payload) = (ex.status, ex.headers, ex.payload);
+    // An attached document is read while the person types the question (prewarm.rs).
+    if method == "POST" && matches!(route.as_str(), "/api/v1/files/" | "/api/v1/files") && status == 200 {
+        super::prewarm::upload_seen(host, &headers, header(&headers, WINDOW_HEADER), &payload);
+    } else if method == "DELETE" && status == 200 {
+        if let Some(file) = route.strip_prefix("/api/v1/files/").filter(|f| !f.is_empty() && !f.contains('/')) {
+            super::prewarm::file_removed(file);
+        }
+    }
     if method == "GET" && asset == literal_input::CHUNK && status == 200 {
         payload = literal_input::patch_chunk(&payload).map_err(super::fail_of_exc)?;
         response_headers.retain(|k, _| k != "etag" && k != "last-modified");

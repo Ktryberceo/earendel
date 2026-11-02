@@ -798,6 +798,12 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
     if !trace.validation_run() && !skill && !cloud_turn {
         pin_chat_model(host, &raw);
     }
+    if !skill && !cloud_turn {
+        // The settings the next attached document will be read ahead with (prewarm.rs).
+        if let Some(body) = ids_of(&raw).2 {
+            super::prewarm::remember(headers, &body);
+        }
+    }
     let (message_id, chat_id, body) = ids_of(&raw);
     let (images, image_bytes) = image_facts(&raw);
     let _ = (images, image_bytes);

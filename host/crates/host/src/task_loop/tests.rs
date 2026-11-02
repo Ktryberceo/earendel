@@ -1611,3 +1611,76 @@ fn only_a_checked_result_makes_a_response_verified() {
         .collect();
     assert_eq!(verified, vec![false, true, false]);
 }
+
+/// Live final27o/p: the first question on a 29K-token document showed only «In attesa della
+/// risposta» for 75 s. While the engine reads a long prompt the line says how far it is.
+#[test]
+fn test_a_long_first_read_shows_how_far_the_model_read() {
+    use super::handle::{status_line, with_reading};
+    let waiting = json!({"kind": "chat", "phase": "attesa", "label": "In attesa della risposta.", "elapsed_ms": 31000, "route": "chat", "route_source": "rule"});
+    let mut live = waiting.clone();
+    with_reading(&mut live, &json!({"model": "qwen3.6-35b-coding", "total": 29035, "cache": 0, "processed": 12000}));
+    assert_eq!(status_line(&live), "Arc legge il documento: 12.000 di 29.035 token · Tempo trascorso 0:31 · Percorso: chat (una domanda da chat, riconosciuta dalle regole)");
+    // Short prompts, a finished read, no reading, or an answer already writing: the usual line.
+    for reading in [json!({"total": 900, "processed": 300}), json!({"total": 29035, "processed": 29035}), json!({})] {
+        let mut live = waiting.clone();
+        with_reading(&mut live, &reading);
+        assert!(status_line(&live).starts_with("In attesa della risposta."), "{reading}");
+    }
+    let mut writing = waiting.clone();
+    writing["phase"] = json!("risposta");
+    with_reading(&mut writing, &json!({"total": 29035, "processed": 12000}));
+    assert!(writing.get("reading").is_none());
+}
+
+/// The prewarm's trigger: after an upload the host waits for Open WebUI to finish processing the
+/// file, then sends the question-to-be with the mark, with the person's login and last settings; a
+/// file removed before that sends nothing.
+#[test]
+fn test_an_uploaded_text_is_read_ahead_once_processed_unless_removed() {
+    use super::prewarm::{file_removed, remember, upload_seen, MARK};
+    let polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let seen = polls.clone();
+    let (host, calls, _dir) = fixture(move |c| {
+        if c.method == "GET" && c.path.starts_with("/api/v1/files/") {
+            let n = seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let status = if n == 0 { "processing" } else { "completed" };
+            let content = if n == 0 { String::new() } else { "Il faro di Capo Sorbo. ".repeat(5000) };
+            return ok(200, &serde_json::to_vec(&json!({"id": "f9", "data": {"status": status, "content": content}})).unwrap());
+        }
+        ok(200, b"{}")
+    });
+    let login = headers(&[("authorization", "Bearer prewarm-test"), ("x-earendel-window", "w1")]);
+    remember(&login, &json!({"model": "qwen3.6:35b-coding", "chat_id": "c0", "tool_ids": ["web"], "messages": [{"role": "user", "content": "ciao"}]}));
+    let upload = serde_json::to_vec(&json!({"id": "f9", "filename": "cronaca-faro.txt", "meta": {"name": "cronaca-faro.txt", "size": 118500}})).unwrap();
+    run(&host, async {
+        upload_seen(&host, &login, "w1", &upload);
+        for _ in 0..50 {
+            if paths(&calls).iter().any(|p| p == "/api/chat/completions") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    });
+    let all = lock(&calls).clone();
+    let sent: Vec<_> = all.iter().filter(|c| c.path == "/api/chat/completions").collect();
+    assert_eq!(sent.len(), 1, "{:?}", paths(&calls));
+    assert!(all.iter().filter(|c| c.method == "GET").count() >= 2, "it waited for the processing");
+    let body = body_json(sent[0]);
+    assert_eq!(body["messages"], json!([{"role": "user", "content": MARK}]));
+    assert_eq!(body["files"][0]["id"], "f9");
+    assert_eq!(body["tool_ids"], json!(["web"]));
+    assert!(body.get("chat_id").is_none());
+    assert_eq!(sent[0].headers.get("authorization"), Some(&json!("Bearer prewarm-test")));
+
+    // Removed while Open WebUI still processes it: nothing is sent.
+    polls.store(0, std::sync::atomic::Ordering::SeqCst);
+    let before = lock(&calls).len();
+    run(&host, async {
+        upload_seen(&host, &login, "w1", &upload);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(file_removed("f9"));
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    });
+    assert!(lock(&calls)[before..].iter().all(|c| c.path != "/api/chat/completions"), "{:?}", paths(&calls));
+}
