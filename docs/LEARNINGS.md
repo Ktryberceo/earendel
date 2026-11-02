@@ -5,6 +5,19 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-02 — free + inactive is too strict with swap full: file pages are reclaimable.** final27g,
+  only Light loaded: vm_stat free 0.1 GB, active 21.7, inactive 21.6, wired 20.4, compressor 4.0;
+  `memory_pressure` 64 % free; swap 18.5 of 20.5 GB. The engine's swap-almost-full rule (final26)
+  used free + inactive + speculative + purgeable (22.1 GB), so Heavy (30.4 GB with the margin) waited
+  for good. File-backed pages (`vm_stat` «File-backed pages») are dropped, never swapped, on either
+  list; the figure is now free + file-backed + purgeable, less the loaded models' own weight files,
+  and the stop signal is swap growing (> 0.5 GB in 60 s). The note and the log had disagreed
+  (30,4/22,1 vs 41,4/32,1) because they were two moments, before and after Light loaded; both now
+  print one sentence built once. A router call added to the memory reading waited 90 s for a router
+  that was not there (voice test, 180 s): read the router once with a short timeout, never through
+  the retrying path. Tests: `settings::with_swap_almost_full_file_backed_pages_count_as_reclaimable`,
+  `facade::a_waiting_heavy_does_not_load_while_swap_is_growing_and_loads_once_it_holds`.
+
 - **2026-11-02 — The fixed budget let both residents through a Mac that did not have the room.**
   final27f start (Docker off): «qwen3.6-35b-coding loads beside the resident models by the plan (25.4
   GB; 25.9 GB available)», then Light «(11.1 GB; 7.6 GB available, 25.4 GB loaded)»; swap 12.4 ->

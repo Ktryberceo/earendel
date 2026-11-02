@@ -15,6 +15,26 @@ pub fn available_gb_in(text: &str) -> Option<f64> {
     Some(pages * page / 1e9)
 }
 
+/// GB that can be taken back without swap, from `vm_stat`'s output: free, file-backed (dropped, not
+/// swapped, whatever list they sit on) and purgeable pages. `None` without a «File-backed pages» line.
+/// final27g: free + inactive said 22.1 GB with 37.5 GB of file pages, a good part Heavy's own GGUF
+/// from its previous load, and Heavy waited for good.
+pub fn reclaimable_gb_in(text: &str) -> Option<f64> {
+    let page: f64 = text.split("page size of ").nth(1)?.split_whitespace().next()?.parse().ok()?;
+    let count = |label: &str| -> Option<f64> {
+        let line = text.lines().find(|l| l.trim_start().starts_with(label))?;
+        line.rsplit(':').next()?.trim().trim_end_matches('.').parse().ok()
+    };
+    let pages: f64 = ["Pages free:", "File-backed pages:", "Pages purgeable:"].iter().map(|l| count(l)).sum::<Option<f64>>()?;
+    Some(pages * page / 1e9)
+}
+
+/// What is free once the loaded models' own weights (`weights_gb`, file-backed and in use) are not
+/// counted as reclaimable.
+pub fn beside_loaded_weights(available_gb: f64, weights_gb: f64) -> f64 {
+    (available_gb - weights_gb).max(0.0)
+}
+
 /// GB available from macOS's level (per cent of `memory_bytes`) and `vm_stat`'s output, the larger
 /// of the two (the level is coarse: one per cent of 64 GiB is 0.69 GB); either may be missing.
 pub fn available_gb_from(level: Option<&str>, memory_bytes: u64, vm_stat: Option<&str>) -> Option<f64> {
@@ -53,11 +73,16 @@ pub fn swap_almost_full(swap: Option<(f64, f64)>) -> bool {
     swap.is_some_and(|(used, total)| total > 0.0 && used >= SWAP_ALMOST_FULL * total)
 }
 
-/// [`available_gb_from`], except with swap almost full: then macOS cannot move more out of memory,
-/// and its level (which counts the file cache, the loaded models' mapped weights included) is not
-/// free; only `vm_stat`'s pages count (final26: the level said 8.2 GB, the pages 3.9, swap full).
+/// [`available_gb_from`], except with swap almost full: then macOS cannot move more anonymous memory
+/// out, and its level is not free; what counts is free, file-backed and purgeable pages
+/// ([`reclaimable_gb_in`]), else `vm_stat`'s free and inactive pages (final26: the level said 8.2 GB,
+/// the pages 3.9, swap full). The loaded models' own weights are file-backed too: the engine takes
+/// them off ([`beside_loaded_weights`]).
 pub fn available_gb_with(level: Option<&str>, memory_bytes: u64, vm_stat: Option<&str>, swap: Option<(f64, f64)>) -> Option<f64> {
     if swap_almost_full(swap) {
+        if let Some(reclaimable) = vm_stat.and_then(reclaimable_gb_in) {
+            return Some(reclaimable);
+        }
         if let Some(pages) = vm_stat.and_then(available_gb_in) {
             return Some(pages);
         }

@@ -87,6 +87,18 @@ Light, macOS ne ha liberi 25,9): rispondo con Arc Light._», and `rewarm` loads 
 it fits. Light is the floor: it always loads. engine.log says each decision («… waits for memory»,
 «… preload deferred», «…: N slots for this load»).
 
+### What counts as available (final27g)
+
+On final27g Heavy never loaded: with swap almost full (18.5 of 20.5 GB) the reading was vm_stat's
+free + inactive + speculative + purgeable (22.1 GB), while `memory_pressure` said 64 % free and much
+of the memory was file pages (a good part Heavy's own GGUF from its previous load). File-backed
+pages are dropped, never swapped, so the figure is now free + file-backed + purgeable pages, less the
+weight files of the models loaded now (also file-backed, but in use). Heavy's own cached file pages
+count as available, which is right: loading Heavy reuses them. The no-swap guarantee is the swap
+trend: swap grown by more than 0.5 GB in the last minute keeps a waiting resident out whatever the
+reading says. The chat note and engine.log print the same sentence with the same numbers, and
+engine.log says «… was waiting for memory: it loads now» when a waiting resident loads.
+
 ## Router flags and host decisions
 
 | Today | With the plan |

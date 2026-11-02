@@ -123,9 +123,12 @@ fn a_model_marked_for_mlock_keeps_its_weights_in_memory_and_only_that_one() {
 #[test]
 fn a_resident_that_waits_for_memory_says_what_it_waits_for() {
     let plan = Plan::new(budget_gb(gib(64), None), &pinned(3).entries);
+    let w = earendel_engine::plan::Wait { need_gb: 30.35, available_gb: 22.1, swap_growth_gb: None };
     assert_eq!(
-        plan.wait_note(Role::Heavy, 41.44, 25.9, Role::Light),
-        "_Arc Heavy aspetta che il Mac liberi memoria (servono 41,4 GB insieme ad Arc Light, macOS ne ha liberi 25,9): rispondo con Arc Light._\n\n"
+        plan.wait_note(Role::Heavy, &w, Role::Light),
+        "_Arc Heavy aspetta che il Mac liberi memoria (servono 30,4 GB compreso il margine, macOS ne ha liberi 22,1): rispondo con Arc Light._\n\n"
     );
-    assert!(plan.wait_reason(Role::Heavy, 41.44, 25.9).ends_with("Non lo carico per non mandare il Mac in swap: si carica da solo appena c'è spazio."));
+    assert!(plan.wait_reason(Role::Heavy, &w).ends_with("Non lo carico per non mandare il Mac in swap: si carica da solo appena c'è spazio."));
+    let grew = earendel_engine::plan::Wait { swap_growth_gb: Some(2.0), available_gb: 37.7, ..w };
+    assert_eq!(plan.wait_why(Role::Heavy, &grew), "Arc Heavy aspetta che il Mac liberi memoria: lo swap è cresciuto di 2,0 GB di recente (servono 30,4 GB compreso il margine, macOS ne ha liberi 37,7)");
 }

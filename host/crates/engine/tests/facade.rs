@@ -1590,6 +1590,10 @@ fn world_plan(available: f64) -> World {
 
 /// [`world_plan`] with a reading the test changes.
 fn world_plan_reading(available: Arc<Mutex<f64>>) -> World {
+    world_plan_with(available, |_| {})
+}
+
+fn world_plan_with(available: Arc<Mutex<f64>>, tweak: impl FnOnce(&mut FacadeConfig)) -> World {
     let dir = scratch("facade-plan");
     let ollama = FakeOllama::new(&dir.join("ollama"));
     let heavy = ollama.model_v2("qwen3.6", "35b-coding", b"H", Some(b"HP"), json!({"draft_num_predict": 2}));
@@ -1608,6 +1612,7 @@ fn world_plan_reading(available: Arc<Mutex<f64>>) -> World {
     cfg.registry = String::new();
     cfg.memory_budget_gb = Some(earendel_engine::plan::budget_gb(64 * 1024 * 1024 * 1024, None));
     cfg.available_memory = Some(Arc::new(move || Some(*available.lock().unwrap())));
+    tweak(&mut cfg);
     let facade = Facade::start(cfg).unwrap();
     World { port: facade.port(), seen, _facade: facade }
 }
@@ -1715,4 +1720,36 @@ fn heavy_waits_while_light_and_heavy_do_not_fit_in_the_memory_macos_has_and_load
     }
     assert_eq!(loads("qwen3.6-35b-coding"), 1, "Heavy loads by itself once it fits");
     assert!(!w.seen.lock().unwrap().iter().any(|(_, p, _)| p == "/models/unload"), "nothing unloaded");
+}
+
+#[test]
+fn a_waiting_heavy_does_not_load_while_swap_is_growing_and_loads_once_it_holds() {
+    // The no-swap guarantee with reclaimable memory counted: the stop signal is swap growing. Light is
+    // loaded and the reading has room for Heavy (25.35 + 5 <= 40), but swap grew by 2 GB in the
+    // window: Heavy waits. Once swap holds still for the window, Heavy loads by itself.
+    let swap = Arc::new(Mutex::new(10.0));
+    let read = swap.clone();
+    let w = world_plan_with(Arc::new(Mutex::new(40.0)), move |c| {
+        c.swap = Some(Arc::new(move || Some((*read.lock().unwrap(), 20.0))));
+        c.swap_window = Duration::from_millis(800);
+    });
+    let loads = |m: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/load" && b["model"] == m).count();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    std::thread::sleep(Duration::from_millis(300));
+    *swap.lock().unwrap() = 12.0;
+    std::thread::sleep(Duration::from_millis(300));
+    let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["done_reason"], "deferred", "{v}");
+    assert_eq!(loads("qwen3.6-35b-coding"), 0, "swap growing: Heavy waits");
+    let (_, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    let text = v["message"]["content"].as_str().unwrap();
+    assert!(text.starts_with("_Arc Heavy aspetta") && text.contains("lo swap è cresciuto di 2,0 GB"), "{text}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while loads("qwen3.6-35b-coding") == 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(loads("qwen3.6-35b-coding"), 1, "swap still: Heavy loads by itself");
 }

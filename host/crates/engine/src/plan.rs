@@ -26,6 +26,15 @@ pub fn budget_gb(memory_bytes: u64, reserve_gb: Option<f64>) -> f64 {
     (ram - reserve).max(0.0)
 }
 
+/// Why a resident waits to load: GB it needs (with Light still to load and the margin), GB macOS has
+/// free beside the loaded models, and how much swap grew in the recent window when that stops it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wait {
+    pub need_gb: f64,
+    pub available_gb: f64,
+    pub swap_growth_gb: Option<f64>,
+}
+
 /// A model kept loaded by the plan.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Resident {
@@ -91,19 +100,24 @@ impl Plan {
         format!("_{}: rispondo con {}._\n\n", self.why(asked, need_gb, free_gb), answering.label())
     }
 
-    fn wait_why(&self, asked: Role, need_gb: f64, available_gb: f64) -> String {
+    /// Why `asked`, a resident, waits: the same words in the chat's note and in engine.log.
+    pub fn wait_why(&self, asked: Role, w: &Wait) -> String {
         let gb = |v: f64| format!("{v:.1}").replace('.', ",");
-        format!("{} aspetta che il Mac liberi memoria (servono {} GB insieme ad Arc Light, macOS ne ha liberi {})", asked.label(), gb(need_gb), gb(available_gb))
+        let numbers = format!("servono {} GB compreso il margine, macOS ne ha liberi {}", gb(w.need_gb), gb(w.available_gb));
+        match w.swap_growth_gb {
+            Some(g) => format!("{} aspetta che il Mac liberi memoria: lo swap è cresciuto di {} GB di recente ({numbers})", asked.label(), gb(g)),
+            None => format!("{} aspetta che il Mac liberi memoria ({numbers})", asked.label()),
+        }
     }
 
     /// The note that opens an answer given by `answering` while `asked`, a resident, waits for memory.
-    pub fn wait_note(&self, asked: Role, need_gb: f64, available_gb: f64, answering: Role) -> String {
-        format!("_{}: rispondo con {}._\n\n", self.wait_why(asked, need_gb, available_gb), answering.label())
+    pub fn wait_note(&self, asked: Role, w: &Wait, answering: Role) -> String {
+        format!("_{}: rispondo con {}._\n\n", self.wait_why(asked, w), answering.label())
     }
 
     /// Why a resident is not loaded now, with no other model to answer.
-    pub fn wait_reason(&self, asked: Role, need_gb: f64, available_gb: f64) -> String {
-        format!("{}. Non lo carico per non mandare il Mac in swap: si carica da solo appena c'è spazio.", self.wait_why(asked, need_gb, available_gb))
+    pub fn wait_reason(&self, asked: Role, w: &Wait) -> String {
+        format!("{}. Non lo carico per non mandare il Mac in swap: si carica da solo appena c'è spazio.", self.wait_why(asked, w))
     }
 
     /// Why a model with no stand-in (images, documents) is not loaded now, and what it waits for.
