@@ -4055,7 +4055,9 @@ fn ascii_word_class(text: &str) -> bool {
             j += if chars[j] == '\\' { 2 } else { 1 };
         }
         if j >= chars.len() || chars[j] != ']' {
-            return false;
+            // Not a class (a list over several lines, a quoted «[»): go on from the line's end.
+            i = j;
+            continue;
         }
         let class: String = chars[start..j].iter().collect();
         let rest = class.replace("a-z", "").replace("A-Z", "").replace("\\'", "").replace("\\-", "");
@@ -4130,6 +4132,14 @@ mod helper_tests {
         ] {
             assert!(ascii_word_files(&f(path, text)).is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn a_bracket_left_open_on_its_line_does_not_hide_the_pattern_below() {
+        // A list written over several lines («STOP = [» then its items) opens a bracket the line
+        // does not close: the scan must go on to the next line, not stop for the whole file.
+        let text = "STOP = [\n    \"il\",\n    \"la\",\n]\nprint('[')\nparole = re.findall(r\"[a-z]+\", testo.lower())\n";
+        assert_eq!(ascii_word_files(&[("main.py".to_string(), text.to_string())]), vec!["main.py".to_string()]);
     }
 
     #[test]
