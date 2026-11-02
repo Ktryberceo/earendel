@@ -216,3 +216,46 @@ fn the_adaptive_thinking_level_follows_the_question() {
     assert_eq!(adaptive_thinking_level(&letter), "basso", "a longer plain message");
     assert_eq!(adaptive_thinking_level(&"parola ".repeat(300)), "medio", "a very long message");
 }
+
+/// The live measure of the routing sets through this host's router (rules, then Light without
+/// thinking): `EARENDEL_LIVE_ROUTING=<out.jsonl> cargo test -p earendel-host --lib live_routing_sets
+/// -- --ignored`, with the engine on 127.0.0.1:11434 and no other model job. One JSON line per case:
+/// set, id, expected route and runtime, the route chosen, who chose it and the time.
+#[test]
+#[ignore]
+fn live_routing_sets() {
+    let Ok(out) = std::env::var("EARENDEL_LIVE_ROUTING") else { return };
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bench/routing");
+    let only: Vec<String> = std::env::var("EARENDEL_LIVE_ROUTING_SETS").unwrap_or_default().split(',').filter(|s| !s.is_empty()).map(str::to_string).collect();
+    let mut lines = Vec::new();
+    for set in ["requests", "heldout-h1", "heldout-h1-en", "attachments-a1", "commands-c1", "followups-f1"] {
+        if !only.is_empty() && !only.iter().any(|s| s == set) {
+            continue;
+        }
+        let value: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(format!("{set}.json"))).unwrap()).unwrap();
+        let rows = value.as_array().cloned().or_else(|| value["cases"].as_array().cloned()).or_else(|| value["requests"].as_array().cloned()).unwrap_or_default();
+        for row in rows {
+            let text = row["text"].as_str().unwrap_or("");
+            let files: Vec<Value> = row["attachments"].as_array().cloned().unwrap_or_default().iter().enumerate()
+                .map(|(i, name)| json!({"type": "file", "id": format!("eval-{i}"), "name": name})).collect();
+            let mut messages: Vec<Value> = row["history"].as_array().cloned().unwrap_or_default();
+            messages.push(json!({"role": "user", "content": text}));
+            let mut body = json!({"model": "qwen3.6:35b-coding", "messages": messages, "files": files});
+            let mut routes = Routes::new();
+            let mut stream = OllamaHttp::new("http://127.0.0.1:11434");
+            let started = monotonic();
+            let route = route_request(&mut body, false, None, None, &mut routes, None, &mut stream);
+            let seconds = monotonic() - started;
+            let (chosen, runtime, source) = match &route {
+                Ok(Some(r)) => (r["route"].clone(), r["runtime"].clone(), r["source"].clone()),
+                Ok(None) => (json!("none"), Value::Null, Value::Null),
+                Err(e) => (json!(format!("error: {e:?}")), Value::Null, Value::Null),
+            };
+            let expected = if row["expected"].is_string() { json!({"route": row["expected"]}) } else { row["expected"].clone() };
+            let line = json!({"set": set, "id": row["id"], "expected": expected, "route": chosen, "runtime": runtime, "source": source, "seconds": (seconds * 100.0).round() / 100.0});
+            println!("{line}");
+            lines.push(line.to_string());
+        }
+    }
+    std::fs::write(&out, lines.join("\n") + "\n").unwrap();
+}
