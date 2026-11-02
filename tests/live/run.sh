@@ -2,7 +2,7 @@
 # Earendel live suite: drives the running Earendel.app in the background (accessibility and key
 # events posted to its pid, never the person's mouse or keyboard) and writes a dated report to
 # output/live/<date>/report.md. Usage: tests/live/run.sh [--quick] [--dry-run] [--only a,b] [--list]
-#   [--launch /path/Earendel.app [--relaunch]] [--hid-hotkey] [--pasteboard-attach]
+#   [--launch /path/Earendel.app [--relaunch]] [--hid-hotkey] [--no-pasteboard]
 # Exit: 0 all passed or skipped, 1 a check failed, 2 refused to start, 3 could not drive the app.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"

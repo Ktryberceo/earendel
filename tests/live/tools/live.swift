@@ -168,8 +168,11 @@ func menuItems(_ barItem: AXUIElement) -> [AXUIElement] {
     children(barItem).flatMap { children($0) }.filter { attr($0, "AXRole") == "AXMenuItem" }
 }
 
+/// The general pasteboard, or a private one named by LIVE_PASTEBOARD (tests/test_live_suite.py).
+let board = ProcessInfo.processInfo.environment["LIVE_PASTEBOARD"].map { NSPasteboard(name: NSPasteboard.Name($0)) } ?? .general
+
 guard let command = args.first else {
-    fail(2, "usage: live <windows|tree|find|press|focus|raise|set|value|texts|menu|menuitems|key|type|cgwindows|hidkey|pasteboard-save|pasteboard-restore|pasteboard-file> …")
+    fail(2, "usage: live <windows|tree|find|press|focus|raise|set|value|texts|menu|menuitems|key|type|cgwindows|frontmost|hidkey|pasteboard-save|pasteboard-restore|pasteboard-file|pasteboard-text> …")
 }
 let o = parse(Array(args.dropFirst()))
 
@@ -308,30 +311,48 @@ case "hidkey":
 case "pasteboard-save":
     // pasteboard-save <file>: every item and type of the general pasteboard, to put back later.
     guard o.positional.count >= 1 else { fail(2, "usage: pasteboard-save <file>") }
-    let items = (NSPasteboard.general.pasteboardItems ?? []).map { item in
+    let items = (board.pasteboardItems ?? []).map { item in
         Dictionary(uniqueKeysWithValues: item.types.compactMap { t in item.data(forType: t).map { (t.rawValue, $0) } })
     }
     let data = try! PropertyListSerialization.data(fromPropertyList: items, format: .binary, options: 0)
     try! data.write(to: URL(fileURLWithPath: o.positional[0]))
-    print("saved \(items.count) items")
+    print("saved \(items.count) items, change \(board.changeCount)")
 
 case "pasteboard-restore":
-    guard o.positional.count >= 1, let data = FileManager.default.contents(atPath: o.positional[0]),
-          let items = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [[String: Data]] else { fail(2, "usage: pasteboard-restore <file>") }
-    NSPasteboard.general.clearContents()
+    // pasteboard-restore <file> <change>: puts the saved items back, but only while the pasteboard
+    // still holds what this tool wrote (change count <change>): a copy the person made since wins.
+    guard o.positional.count >= 2, let expected = Int(o.positional[1]),
+          let data = FileManager.default.contents(atPath: o.positional[0]),
+          let items = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [[String: Data]] else {
+        fail(2, "usage: pasteboard-restore <file> <change count>")
+    }
+    if board.changeCount != expected {
+        print("kept: the pasteboard changed since (\(board.changeCount) ≠ \(expected))")
+        exit(0)
+    }
+    board.clearContents()
     let restored = items.map { types -> NSPasteboardItem in
         let item = NSPasteboardItem()
         for (t, d) in types { item.setData(d, forType: NSPasteboard.PasteboardType(t)) }
         return item
     }
-    NSPasteboard.general.writeObjects(restored)
+    if !restored.isEmpty { board.writeObjects(restored) }
     print("restored \(restored.count) items")
 
-case "pasteboard-file":
-    guard o.positional.count >= 1 else { fail(2, "usage: pasteboard-file <path>") }
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.writeObjects([URL(fileURLWithPath: o.positional[0]) as NSURL])
-    print("pasteboard holds \(o.positional[0])")
+case "pasteboard-file", "pasteboard-text":
+    // pasteboard-file <path> / pasteboard-text <text>: what ⌘V will paste; prints the change count.
+    guard o.positional.count >= 1 else { fail(2, "usage: \(command) <path|text>") }
+    board.clearContents()
+    if command == "pasteboard-file" {
+        board.writeObjects([URL(fileURLWithPath: o.positional[0]) as NSURL])
+    } else {
+        board.setString(o.positional[0], forType: .string)
+    }
+    print(board.changeCount)
+
+case "frontmost":
+    // frontmost: the pid of the app in front (the open panel shows only when Earendel is).
+    print(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1)
 
 default:
     fail(2, "unknown command \(command)")

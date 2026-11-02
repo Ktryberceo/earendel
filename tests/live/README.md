@@ -22,6 +22,9 @@ tests/live/run.sh --list
 tests/live/run.sh --launch output/dist-…/Earendel.app --relaunch   # quit, open in the background, time the start
 ```
 
+The flags: `--hid-hotkey` allows Quick Entry's one HID key event; `--no-pasteboard` forbids every
+use of the pasteboard (then attachments and the text fallback are BLOCKED).
+
 `run.sh` builds the Swift driver (`tools/live.swift` → `.build/live`, ignored by git) when its
 source changed, then runs `suite.py`. The terminal that runs it needs the Accessibility
 permission (System Settings › Privacy & Security › Accessibility).
@@ -58,7 +61,7 @@ run's files and questions).
 | `terminal` | quick | Nuovo terminale; `echo` of an arithmetic expansion; `sleep 100` + Stop; `exit`; closes the tab | the computed value appears; the shell answers again after Stop; «[Shell terminata.» and a «terminata» tab; the tab closes |
 | `rename-delete` | quick | one short question, Vista › Rinomina la sessione…, Elimina la sessione… | the new name in the sidebar and the tab; the sheet names it; it leaves the sidebar |
 | `quick-entry` | full, `--hid-hotkey` | the stored shortcut (default ⌃⌥Space) as one HID key event, a product question, Invia | the panel opens, the host answers, the exact product is on the page |
-| `settings` | quick | Impostazioni…; every section (full set: all 46 pages); 8 Earendel menu items that open a page; Chiudi | each page's «Percorso» is the expected breadcrumb; the window closes |
+| `settings` | quick | Impostazioni…; every section (full set: every page); the Earendel menu items that open a page; Chiudi. Pages, names and menu items are read from `packaging/SettingsSections.swift` at each run (`settings_pages.py`) | each page's «Percorso» is the expected breadcrumb; the window closes |
 | `language` | full | Lingua › English › «Riavvia ora», then Italiano › «Restart now» | the old copy quits and one new copy runs (one host, one hold) for 10 s; ready again; menus in the new language |
 | sweep | always | deletes any «[prova]» session still in the sidebar | none left |
 | memory | always | swap at the start and the end (`sysctl vm.swapusage`) | growth ≤ 512 MB |
@@ -79,10 +82,18 @@ run's files and questions).
   is what the keyboard feeds. `--hid-hotkey` allows that one synthetic event; Carbon consumes it,
   but if the shortcut is not registered it reaches the frontmost app, and the panel activates
   Earendel. Use it when the person is away.
-- **Attachments** go through the composer's «+» › «Allega un file dal Mac» and the open panel
-  (⌘⇧G, the path, Return); the panel opens a file only when it shows this run's file name.
-  `--pasteboard-attach` adds a fallback that puts the file on the pasteboard and pastes it: the
-  pasteboard's contents are saved first and put back after.
+- **Text entry**: Unicode key events to the pid, checked on the screen (the composer's value, the
+  terminal's command line) before Return. When they do not land (live run 2026-11-03: after
+  `open -a` or «Riavvia ora» they reach neither the composer nor the terminal, while key codes
+  like ⌘N and Return always do), the suite clears what may have arrived and pastes instead: ⌘V to
+  the pid. Once typing failed in a run, it pastes from then on.
+- **The pasteboard** is used for that paste and for attachments. Before each use every item and
+  type on it is saved; after the ⌘V it is put back exactly, unless its change count moved, which
+  means the person copied something meanwhile, and their copy wins. `--no-pasteboard` turns it off.
+- **Attachments** go in the background as a pasted file URL into the composer (a chip with the
+  file's name must appear). The open panel («+» › «Allega un file dal Mac», ⌘⇧G, the path, Return)
+  is tried only when Earendel is in front, since it does not show otherwise, and it opens a file
+  only when the panel shows this run's file name.
 - **Cloud spend**: one Haiku-sized question in the full set, skipped when today's budget left in
   `cloud-usage.json` is under 0.10 USD (and never counted against more than the 20 USD test line).
 
@@ -106,8 +117,9 @@ run's files and questions).
 | `suite.py` | preflight, lock, the scenario loop, the report, exit code |
 | `scenarios.py` | the scenarios and the session helpers (send, attach, rename, delete, sweep) |
 | `livekit.py` | the driver wrapper, the log tails (`events.jsonl`, `engine.log`, `cloud-egress.jsonl`), the report writer |
+| `settings_pages.py` | the settings pages and the menu items that open them, parsed from `packaging/SettingsSections.swift` |
 | `known_answers.py` | generated inputs with their answers, and number reading («2.064,54» = 2064.54) |
-| `tools/live.swift` | the driver: `windows tree find press focus raise set value texts menu menuitems key type cgwindows hidkey pasteboard-*`; element match syntax at the top of the file |
+| `tools/live.swift` | the driver: `windows tree find press focus raise set value texts menu menuitems key type cgwindows frontmost hidkey pasteboard-*` (`LIVE_PASTEBOARD=<name>` makes the pasteboard commands use a private pasteboard, for tests); element match syntax at the top of the file |
 
 The driver comes from the coordinator's tools of 2026-11-02 (`ax`, `key`, `typeto`, `winid`,
 `hidkey`); the pointer tools (`click`, `drag`, `move`) were left out on purpose.

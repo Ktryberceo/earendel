@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "live"))
 
 import known_answers as fixtures  # noqa: E402
 import livekit  # noqa: E402
+import settings_pages  # noqa: E402
 import scenarios  # noqa: E402
 import suite  # noqa: E402
 
@@ -130,6 +131,86 @@ class OnlyTestSessions(unittest.TestCase):
 
     def test_messages_carry_the_test_prefix(self):
         self.assertEqual(livekit.TEST_PREFIX, "[prova]")
+
+
+class SettingsFromTheSource(unittest.TestCase):
+    def test_pages_follow_the_app(self):
+        pages = dict(settings_pages.pages())
+        self.assertEqual(list(pages)[0], "Generale")
+        self.assertIn("Sotto-agenti", pages["Modelli"])
+        self.assertNotIn("Aiutanti", [s for subs in pages.values() for s in subs])
+        self.assertEqual(pages["Scorciatoie"], ["Scorciatoie"])
+        self.assertEqual(len(pages), 16)
+
+    def test_menu_entries_land_on_their_page(self):
+        menu = dict(settings_pages.menu_pages())
+        self.assertEqual(menu["Modelli cloud…"], ["Fornitori", "Chiavi API"])
+        self.assertEqual(menu["Progetti locali…"], ["Progetti"])
+        self.assertFalse(any(k.startswith(("Esporta", "Verifica")) for k in menu))
+
+    def test_a_renamed_page_is_expected_at_once(self):
+        source = settings_pages.SOURCE.read_text().replace('L("Sotto-agenti")', 'L("Agenti di supporto")')
+        self.assertIn("Agenti di supporto", dict(settings_pages.pages(source))["Modelli"])
+
+
+class TextEntry(unittest.TestCase):
+    """Unicode keys first; when they do not land, ⌘V of the text, the pasteboard put back."""
+
+    class Field(FakeDriver):
+        def __init__(self, typing_lands: bool):
+            super().__init__("", [])
+            self.field, self.typing_lands = "", typing_lands
+
+        def type(self, text):
+            self.actions.append(("type", text))
+            if self.typing_lands:
+                self.field += text
+
+        def paste(self, text=None, file=None, scratch=None):
+            self.actions.append(("paste", text))
+            self.field += text or ""
+
+    def entered(self, typing_lands: bool, no_pasteboard: bool = False):
+        d = self.Field(typing_lands)
+        ctx = ctx_with(d)
+        ctx.opts.no_pasteboard = no_pasteboard
+        how = ctx.enter("[prova] ciao", lambda: "[prova] ciao" in d.field, lambda: None)
+        return how, d, ctx
+
+    def test_typed_when_the_keys_land(self):
+        how, d, ctx = self.entered(True)
+        self.assertEqual(how, "typed")
+        self.assertFalse(any(a[0] == "paste" for a in d.actions))
+
+    def test_pasted_when_they_do_not_and_from_then_on(self):
+        how, d, ctx = self.entered(False)
+        self.assertEqual(how, "pasted")
+        self.assertFalse(ctx.typing_works)
+        d.field = ""
+        self.assertEqual(ctx.enter("[prova] due", lambda: "[prova] due" in d.field, lambda: None), "pasted")
+        self.assertEqual([a[0] for a in d.actions].count("type"), 1)
+
+    def test_no_pasteboard_means_blocked(self):
+        with self.assertRaises(livekit.Blocked):
+            self.entered(False, no_pasteboard=True)
+
+
+@unittest.skipUnless(sys.platform == "darwin" and livekit.TOOL.exists(), "needs the built driver (tests/live/run.sh)")
+class PasteboardRoundTrip(unittest.TestCase):
+    """On a private pasteboard (LIVE_PASTEBOARD), never the person's."""
+
+    def tool(self, *args):
+        env = dict(__import__("os").environ, LIVE_PASTEBOARD=f"earendel-live-test-{id(self)}")
+        return livekit.subprocess.run([str(livekit.TOOL), *args], capture_output=True, text=True, env=env).stdout.strip()
+
+    def test_put_back_exactly_unless_the_person_copied_since(self):
+        saved = Path(tempfile.mkdtemp()) / "pb.plist"
+        self.tool("pasteboard-text", "testo della persona: perché")
+        self.tool("pasteboard-save", str(saved))
+        change = self.tool("pasteboard-text", "[prova] incollato")
+        self.assertTrue(self.tool("pasteboard-restore", str(saved), change).startswith("restored 1"))
+        self.tool("pasteboard-text", "copiato dalla persona nel frattempo")
+        self.assertTrue(self.tool("pasteboard-restore", str(saved), change).startswith("kept"))
 
 
 class DryRun(unittest.TestCase):
