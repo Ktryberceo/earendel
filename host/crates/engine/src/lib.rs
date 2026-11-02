@@ -32,6 +32,7 @@ pub mod model_search;
 pub mod offer_downloads;
 pub mod offers;
 pub mod plan;
+pub mod prewarm;
 pub mod preset;
 pub mod role_files;
 pub mod pull;

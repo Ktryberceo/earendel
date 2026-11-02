@@ -128,6 +128,8 @@ pub struct Held {
     pub marks: Vec<String>,
     pub topic: String,
     pub tokens: i64,
+    /// Read ahead by a prewarm (`crate::prewarm`): only the start, for the question to come.
+    pub warm: bool,
 }
 
 /// An answer's prompt as llama-server reports it: all its tokens, and those taken from the slot.
@@ -203,6 +205,19 @@ pub fn miss_line(router_id: &str, slot: usize, shape: &Shape, held: Option<&Held
     Some(format!("{head}; the slot held {} tokens, {held_messages} messages, {common} shared; {reason}", h.tokens))
 }
 
+/// After an answer whose slot a prewarm filled: how much of its prompt it reused (the cache line).
+pub fn reuse_line(router_id: &str, lease: &Lease, usage: Usage) -> Option<String> {
+    let held = lease.held.as_ref().filter(|h| h.warm)?;
+    let cached = usage.cached?;
+    Some(format!(
+        "cache {router_id} slot {}: reused {cached} of {} prompt tokens from the prewarm ({} held), read {}",
+        lease.slot.unwrap_or(0),
+        usage.prompt,
+        held.tokens,
+        usage.prompt - cached
+    ))
+}
+
 /// The slot a request takes, and whether it already holds the request's chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pick {
@@ -233,6 +248,8 @@ pub struct Lease {
     /// What the slot held when the request was sent (after any restore).
     pub held: Option<Held>,
     pub started: std::time::Instant,
+    /// A prewarm's lease: its slot will hold the start only ([`SlotCache::acquire_start`]).
+    pub warm: bool,
 }
 
 struct Unsaved {
@@ -417,7 +434,7 @@ impl SlotCache {
             }
             chosen
         };
-        let Some(chosen) = chosen else { return Lease { slot: None, key: key.into(), note: None, shape, held: None, started } };
+        let Some(chosen) = chosen else { return Lease { slot: None, key: key.into(), note: None, shape, held: None, started, warm: false } };
         let mut note = None;
         // The slot still holds this chat when it is the one not saved since its last answer, though a
         // request ended without an answer made it unknown (final22: every question on a long document
@@ -430,7 +447,22 @@ impl SlotCache {
             }
             same
         };
-        if !chosen.holds_key && !unsaved_here {
+        // A prewarm read this request's start into the slot (no other chat is in it): the request
+        // continues it as it is, nothing saved or restored; its own answer is saved when needed.
+        let warm_start = {
+            let mut st = self.state();
+            let held = st.held.get(router_id).and_then(|m| m.get(&chosen.slot)).cloned();
+            let starts_here = !chosen.holds_key && held.as_ref().is_some_and(|h| h.warm && h.marks.len() > 1 && shared(&h.marks, &shape.marks) == h.marks.len());
+            if let (true, Some(h)) = (starts_here, held) {
+                st.holds.entry(router_id.into()).or_default().insert(chosen.slot, key.into());
+                if let Some(m) = st.unsaved.get_mut(router_id) {
+                    m.remove(&chosen.slot);
+                }
+                note = Some(format!("slot {} holds this request's start (prewarmed, {} tokens, {} messages): kept as it is", chosen.slot, h.tokens, h.marks.len() - 1));
+            }
+            starts_here
+        };
+        if !chosen.holds_key && !unsaved_here && !warm_start {
             // The chat the slot holds now is saved before this one replaces it.
             note = self.save_unsaved(router_port, router_id, chosen.slot);
             let name = Self::file_name(router_id, key);
@@ -470,7 +502,23 @@ impl SlotCache {
             }
         }
         let held = self.state().held.get(router_id).and_then(|m| m.get(&chosen.slot)).cloned();
-        Lease { slot: Some(chosen.slot), key: key.into(), note, shape, held, started }
+        Lease { slot: Some(chosen.slot), key: key.into(), note, shape, held, started, warm: false }
+    }
+
+    /// Before a prewarm (`crate::prewarm`): a slot for `request`'s start only, the messages before
+    /// its first question, kept as that start's anchor. `None` without a user message.
+    pub fn acquire_start(&self, router_port: u16, router_id: &str, request: &Value) -> Option<Lease> {
+        let mut shape = Shape::of(router_id, request);
+        if shape.stable >= shape.roles.len() {
+            return None;
+        }
+        shape.marks.truncate(shape.stable + 1);
+        shape.roles.truncate(shape.stable);
+        shape.topic = String::new();
+        let key = format!("anchor-{}", shape.marks[shape.stable]);
+        let mut lease = self.take(router_port, router_id, &key, shape);
+        lease.warm = true;
+        Some(lease)
     }
 
     /// After an answer: the slot holds this chat and is free again. A long chat is marked unsaved:
@@ -492,7 +540,7 @@ impl SlotCache {
         let anchor = prompt_tokens < self.min_tokens && prompt_tokens >= ANCHOR_TOKENS && self.needs_anchor(router_id, &lease.shape);
         let mut st = self.state();
         st.holds.entry(router_id.into()).or_default().insert(slot, lease.key.clone());
-        let held = Held { marks: lease.shape.marks.clone(), topic: lease.shape.topic.clone(), tokens: prompt_tokens };
+        let held = Held { marks: lease.shape.marks.clone(), topic: lease.shape.topic.clone(), tokens: prompt_tokens, warm: lease.warm };
         st.held.entry(router_id.into()).or_default().insert(slot, held);
         if let Some(busy) = st.busy.get_mut(router_id) {
             busy.retain(|s| *s != slot);
@@ -523,7 +571,7 @@ impl SlotCache {
             busy.retain(|s| *s != slot);
         }
         st.holds.entry(router_id.into()).or_default().insert(slot, lease.key.clone());
-        let held = Held { marks: lease.shape.marks.clone(), topic: lease.shape.topic.clone(), tokens: 0 };
+        let held = Held { marks: lease.shape.marks.clone(), topic: lease.shape.topic.clone(), tokens: 0, warm: lease.warm };
         st.held.entry(router_id.into()).or_default().insert(slot, held);
         st.unsaved.entry(router_id.into()).or_default().insert(slot, Unsaved::of(&lease.key, UNKNOWN_TOKENS, &lease.shape));
     }
@@ -570,7 +618,7 @@ impl SlotCache {
                 }
                 let bytes = std::fs::metadata(self.dir.join(&name)).ok()?.len();
                 let marks = v["marks"].as_array()?.iter().filter_map(|m| m.as_str().map(str::to_string)).collect();
-                let held = Held { marks, topic: v["topic"].as_str().unwrap_or("").into(), tokens: v["tokens"].as_i64().unwrap_or(0) };
+                let held = Held { marks, topic: v["topic"].as_str().unwrap_or("").into(), tokens: v["tokens"].as_i64().unwrap_or(0), warm: false };
                 Some(Saved { name, held, bytes, slots: v["slots"].as_u64().map(|n| n as usize) })
             })
             .collect()

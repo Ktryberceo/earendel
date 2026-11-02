@@ -1,0 +1,197 @@
+//! Reading an attached document while the person types the question (2026-11-02).
+//!
+//! Live final27o/p: the first question on a 118.5 KB text read 28,840 tokens at 383 tok/s, 75 s
+//! before the first word; the follow-ups reused the slot. The person usually attaches, then types for
+//! 10-30 s. As soon as the upload is processed the host sends Open WebUI the request the question
+//! will become, with [`MARK`] for the question: Open WebUI's own pipeline (the context filter, the
+//! document in the system message, the tools) builds it, so its start is the start the question will
+//! have, by construction. The facade reads that start into the slot and writes nothing ([`request`]):
+//! llama-server keeps a checkpoint at the first user message's start, which is where the two prompts
+//! part, so the question reuses everything before it.
+//!
+//! A prewarm never delays other work: it starts only while its model has no request and no job
+//! ([`crate::facade`] waits), and a request that does not share its start cancels it ([`yield_for`]);
+//! a request sharing it waits for it, since it would read the same tokens anyway. The host cancels it
+//! when the file is removed or the window closed (`POST /earendel/prewarm/cancel`).
+
+use serde_json::{json, Value};
+use std::net::{Shutdown, TcpStream};
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+/// The question of a prewarm request (the host's, which sends it).
+pub const MARK: &str = earendel_host::task_loop::prewarm::MARK;
+
+/// Whether an Ollama or OpenAI request is a prewarm: its last message is the user's [`MARK`].
+pub fn is_prewarm(body: &Value) -> bool {
+    body["messages"].as_array().and_then(|m| m.last()).is_some_and(|m| m["role"] == "user" && m["content"] == MARK)
+}
+
+/// The llama-server request that reads `translated`'s prompt into the slot and writes nothing
+/// (`n_predict` 0, cached). Messages and tools stay exactly as translated. Streamed with llama-server's
+/// progress, so a question waiting for it shows how far the reading is.
+pub fn request(translated: &Value) -> Value {
+    let mut out = translated.clone();
+    if let Some(m) = out.as_object_mut() {
+        for k in ["max_tokens", "max_completion_tokens", "stream_options"] {
+            m.remove(k);
+        }
+        m.insert("n_predict".into(), json!(0));
+        m.insert("stream".into(), json!(true));
+        m.insert("return_progress".into(), json!(true));
+        m.insert("cache_prompt".into(), json!(true));
+    }
+    out
+}
+
+/// What a request does about a running prewarm of `warming` (its model and start marks).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Yield {
+    /// Another model, or none running: go.
+    Go,
+    /// Same model, and the request starts with the prewarmed start: wait, then reuse it.
+    Wait,
+    /// Same model, another start: the prewarm stops.
+    Cancel,
+}
+
+pub fn yield_for(warming: Option<(&str, &[String])>, model: &str, marks: &[String]) -> Yield {
+    match warming {
+        Some((m, start)) if m == model => {
+            if !start.is_empty() && crate::slots::shared(start, marks) == start.len() {
+                Yield::Wait
+            } else {
+                Yield::Cancel
+            }
+        }
+        _ => Yield::Go,
+    }
+}
+
+struct Running {
+    ticket: u64,
+    model: String,
+    start: Vec<String>,
+    cancelled: bool,
+    upstream: Option<TcpStream>,
+}
+
+/// The prewarm running now (at most one).
+#[derive(Default)]
+pub struct Warming {
+    now: Mutex<(u64, Option<Running>)>,
+    changed: Condvar,
+}
+
+impl Warming {
+    fn state(&self) -> std::sync::MutexGuard<'_, (u64, Option<Running>)> {
+        self.now.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A new prewarm of `start` on `model`; an older one still running is cancelled.
+    pub fn begin(&self, model: &str, start: Vec<String>) -> u64 {
+        self.cancel_all();
+        let mut st = self.state();
+        while st.1.is_some() {
+            st = self.changed.wait_timeout(st, Duration::from_millis(200)).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+        }
+        st.0 += 1;
+        let ticket = st.0;
+        st.1 = Some(Running { ticket, model: model.into(), start, cancelled: false, upstream: None });
+        ticket
+    }
+
+    /// The upstream request of `ticket`: shut down if it is cancelled.
+    pub fn attach(&self, ticket: u64, upstream: TcpStream) {
+        let mut st = self.state();
+        match st.1.as_mut().filter(|r| r.ticket == ticket) {
+            Some(r) if r.cancelled => {
+                let _ = upstream.shutdown(Shutdown::Both);
+            }
+            Some(r) => r.upstream = Some(upstream),
+            None => {}
+        }
+    }
+
+    pub fn cancelled(&self, ticket: u64) -> bool {
+        self.state().1.as_ref().is_none_or(|r| r.ticket != ticket || r.cancelled)
+    }
+
+    pub fn end(&self, ticket: u64) {
+        let mut st = self.state();
+        if st.1.as_ref().is_some_and(|r| r.ticket == ticket) {
+            st.1 = None;
+        }
+        self.changed.notify_all();
+    }
+
+    /// Stops every prewarm; whether one was running.
+    pub fn cancel_all(&self) -> bool {
+        let mut st = self.state();
+        let Some(r) = st.1.as_mut() else { return false };
+        r.cancelled = true;
+        if let Some(u) = r.upstream.take() {
+            let _ = u.shutdown(Shutdown::Both);
+        }
+        self.changed.notify_all();
+        true
+    }
+
+    /// Before a request of `model` starting with `marks`: waits for a prewarm of its start, cancels
+    /// one of another start, at most `limit`. What it did, for the log.
+    pub fn make_way(&self, model: &str, marks: &[String], limit: Duration) -> Yield {
+        let until = Instant::now() + limit;
+        let decided = {
+            let st = self.state();
+            yield_for(st.1.as_ref().map(|r| (r.model.as_str(), r.start.as_slice())), model, marks)
+        };
+        if decided == Yield::Cancel {
+            self.cancel_all();
+        }
+        if decided != Yield::Go {
+            let mut st = self.state();
+            while st.1.as_ref().is_some_and(|r| r.model == model) && Instant::now() < until {
+                st = self.changed.wait_timeout(st, Duration::from_millis(200)).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+            }
+        }
+        decided
+    }
+}
+
+/// A long prompt being read now: llama-server's `prompt_progress` of a streamed request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Progress {
+    pub total: i64,
+    pub cache: i64,
+    pub processed: i64,
+}
+
+/// `prompt_progress` of one stream chunk (`return_progress`), if it carries one.
+pub fn progress_of(chunk: &Value) -> Option<Progress> {
+    let p = &chunk["prompt_progress"];
+    Some(Progress { total: p["total"].as_i64()?, cache: p["cache"].as_i64().unwrap_or(0), processed: p["processed"].as_i64()? })
+}
+
+/// The answer of `GET /earendel/reading`: the model reading a long prompt now and how far it is.
+#[derive(Default)]
+pub struct Reading(Mutex<Option<(String, Progress)>>);
+
+impl Reading {
+    pub fn set(&self, model: &str, p: Progress) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((model.into(), p));
+    }
+
+    pub fn clear(&self, model: &str) {
+        let mut now = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if now.as_ref().is_some_and(|(m, _)| m == model) {
+            *now = None;
+        }
+    }
+
+    pub fn value(&self) -> Value {
+        match &*self.0.lock().unwrap_or_else(|e| e.into_inner()) {
+            Some((model, p)) => json!({"model": model, "total": p.total, "cache": p.cache, "processed": p.processed}),
+            None => json!({}),
+        }
+    }
+}

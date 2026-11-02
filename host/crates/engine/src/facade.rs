@@ -241,6 +241,10 @@ struct Inner {
     waiting: Mutex<std::collections::HashSet<String>>,
     /// Since when Light has yielded its room to Heavy ([`waits_for_memory`]): its requests go to Heavy.
     light_yields: Mutex<Option<Instant>>,
+    /// The attached document read before its question ([`prewarm_local`]).
+    warming: crate::prewarm::Warming,
+    /// The long prompt being read now, for the status line under the message (`/earendel/reading`).
+    reading: crate::prewarm::Reading,
 }
 
 pub struct Facade {
@@ -288,6 +292,8 @@ impl Facade {
             swap_seen: Mutex::new(std::collections::VecDeque::new()),
             waiting: Mutex::new(std::collections::HashSet::new()),
             light_yields: Mutex::new(None),
+            warming: Default::default(),
+            reading: Default::default(),
         });
         let stop = Arc::new(AtomicBool::new(false));
         let handler_inner = inner.clone();
@@ -1543,6 +1549,10 @@ fn upstream_error(status: u16, body: &[u8]) -> Response {
 /// request is the local engine's.
 fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::net::TcpStream>>) -> Response {
     let name = body["model"].as_str().unwrap_or("").to_string();
+    if name.starts_with(crate::cloud::PREFIX) && crate::prewarm::is_prewarm(&body) {
+        // Nothing to read ahead on the Mac for a cloud model.
+        return text_answer(&name, mode, &body, "");
+    }
     if !name.starts_with(crate::cloud::PREFIX) {
         return complete_local(inner, body, mode, peer, None);
     }
@@ -1795,7 +1805,29 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         Ok(v) => v,
         Err(e) => return Response::error(400, &e),
     };
+    if mode == Mode::Chat && crate::prewarm::is_prewarm(&body) {
+        if note.is_some() {
+            // Another model would stand in: its slot is not the question's.
+            return text_answer(&name, mode, &body, "");
+        }
+        return prewarm_local(inner, &name, &id, &body, request, peer);
+    }
+    // A prewarm of this request's start is waited for; one of another start stops.
+    if mode == Mode::Chat {
+        let marks = slots::Shape::of(&id, &request).marks;
+        let waited = Instant::now();
+        match inner.warming.make_way(&id, &marks, PREWARM_WAIT) {
+            crate::prewarm::Yield::Wait => eprintln!("[earendel-engine] {id}: waited {:.1} s for the prewarm of this request's start", waited.elapsed().as_secs_f64()),
+            crate::prewarm::Yield::Cancel => eprintln!("[earendel-engine] {id}: a request of another start stopped the prewarm"),
+            crate::prewarm::Yield::Go => {}
+        }
+    }
+    let mut request = request;
     let streaming = request["stream"] == true;
+    if streaming && mode == Mode::Chat {
+        // llama-server reports how far it read a long prompt: the status line shows it.
+        request["return_progress"] = json!(true);
+    }
     // Bounded by the facade (no bound of the caller's): a cut answer says so, and a time limit holds.
     let bounded_here = translate::default_cap(&body, &r.params);
     let say_cut = bounded_here && body["format"].is_null();
@@ -1916,6 +1948,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                 out.send(format!("{}\n", text_frame(&name, mode, n, false)).as_bytes())?;
             }
             let mut usage = slots::Usage::default();
+            let _reading = ReadingEnd(&inner, &id);
             loop {
                 let read = up.line();
                 match ended(&watch) {
@@ -1938,12 +1971,17 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                     break;
                 }
                 let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+                if let Some(p) = crate::prewarm::progress_of(&v) {
+                    inner.reading.set(&id, p);
+                    continue;
+                }
                 usage = usage.merge(slots::Usage::of(&v));
                 if let Some(err) = v.get("error") {
                     let msg = err["message"].as_str().map(str::to_string).unwrap_or_else(|| err.to_string());
                     return out.send(format!("{}\n", json!({"error": msg})).as_bytes());
                 }
                 for f in s.push(&v) {
+                    inner.reading.clear(&id);
                     out.send(format!("{f}\n").as_bytes())?;
                 }
             }
@@ -1958,6 +1996,126 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             Ok(())
         }),
     )
+}
+
+/// How long a question waits for the prewarm of its start (≤160 KB of text: ≈55K tokens at ≈400
+/// tok/s), and a prewarm waits for its model and the jobs to be idle.
+const PREWARM_WAIT: Duration = Duration::from_secs(300);
+
+/// The reading shown for `id` ends with its request, however it ends.
+struct ReadingEnd<'a>(&'a Inner, &'a str);
+
+impl Drop for ReadingEnd<'_> {
+    fn drop(&mut self) {
+        self.0.reading.clear(self.1);
+    }
+}
+
+/// The prewarm ends (`Warming::end`) however its request ends.
+struct WarmEnd<'a>(&'a Inner, u64);
+
+impl Drop for WarmEnd<'_> {
+    fn drop(&mut self) {
+        self.0.warming.end(self.1);
+    }
+}
+
+/// Whether any model is answering or a developer job is open: a prewarm waits.
+fn engine_busy(inner: &Inner) -> bool {
+    inner.keep.lock().unwrap_or_else(|e| e.into_inner()).values().any(|k| k.inflight > 0) || !inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+}
+
+/// An attached document read before its question (`crate::prewarm`): `request` (as translated for
+/// the question to come, with the mark for the question) is read into a slot with `n_predict` 0
+/// once the engine is idle, and the slot keeps the start for the question. Answers an empty turn.
+fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request: Value, peer: Option<Arc<std::net::TcpStream>>) -> Response {
+    let mut request = crate::prewarm::request(&request);
+    let shape = slots::Shape::of(id, &request);
+    let start = shape.marks[..=shape.stable.min(shape.marks.len().saturating_sub(1))].to_vec();
+    let ticket = inner.warming.begin(id, start);
+    let _end = WarmEnd(inner, ticket);
+    let done = |why: &str| {
+        eprintln!("[earendel-engine] prewarm {id}: {why}");
+        text_answer(name, Mode::Chat, body, "")
+    };
+    let asked = Instant::now();
+    while engine_busy(inner) {
+        if inner.warming.cancelled(ticket) || peer.as_deref().is_some_and(http::gone) {
+            return done("cancelled while waiting for the engine");
+        }
+        if asked.elapsed() >= PREWARM_WAIT {
+            return done("the engine stayed busy: not read ahead");
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    if inner.warming.cancelled(ticket) {
+        return done("cancelled");
+    }
+    let waited = asked.elapsed().as_secs_f64();
+    let guard = InFlight::new(inner, id, &body["keep_alive"]);
+    let chat = inner.cfg.slots.as_ref().and_then(|c| {
+        c.acquire_start(inner.cfg.router_port, id, &request).map(|lease| {
+            if let Some(what) = &lease.note {
+                eprintln!("[earendel-engine] {what}");
+            }
+            (c.clone(), lease)
+        })
+    });
+    if let Some((c, lease)) = &chat {
+        if let (Some(slot), true) = (lease.slot, c.slots(id) > 1) {
+            request["id_slot"] = json!(slot);
+        }
+    }
+    let mut slot_guard = SlotGuard(chat.clone(), id.to_string());
+    let _reading = ReadingEnd(inner, id);
+    let started = Instant::now();
+    let sent = match router_send(inner, "POST", "/v1/chat/completions", Some(request.to_string().as_bytes())) {
+        Ok(s) => s,
+        Err(e) => return done(&format!("llama-server: {e}")),
+    };
+    let watch = sent.socket().ok().map(|socket| http::Watch::start(peer.clone(), socket, None));
+    if let Ok(socket) = sent.socket() {
+        inner.warming.attach(ticket, socket);
+    }
+    let mut up = match sent.response() {
+        Ok(u) if u.status == 200 => u,
+        Ok(u) => return done(&format!("llama-server answered {}", u.status)),
+        Err(e) => return done(&format!("llama-server: {e}")),
+    };
+    let mut usage = slots::Usage::default();
+    loop {
+        match up.line() {
+            Ok(Some(line)) => {
+                let Some(data) = line.strip_prefix("data:").map(str::trim) else { continue };
+                if data == "[DONE]" {
+                    break;
+                }
+                let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+                match crate::prewarm::progress_of(&v) {
+                    Some(p) => inner.reading.set(id, p),
+                    None => usage = usage.merge(slots::Usage::of(&v)),
+                }
+            }
+            Ok(None) => break,
+            Err(_) => break,
+        }
+    }
+    drop(watch);
+    if inner.warming.cancelled(ticket) || usage.prompt <= 0 {
+        // The slot keeps what it read, as a cut request does (`SlotCache::abandon`).
+        return done(&format!("stopped after {:.1} s", started.elapsed().as_secs_f64()));
+    }
+    let cached = usage.cached.unwrap_or(0);
+    eprintln!(
+        "[earendel-engine] prewarm {id}: read {} of {} prompt tokens ({cached} already in the slot) in {:.1} s, after {waited:.1} s waiting for the engine; the question on this start reuses them",
+        usage.prompt - cached,
+        usage.prompt,
+        started.elapsed().as_secs_f64()
+    );
+    save_slot(&inner.cfg, id, &chat, usage);
+    slot_guard.disarm();
+    drop(guard);
+    text_answer(name, Mode::Chat, body, "")
 }
 
 /// Appended to an answer the facade's bound or time limit cut.
@@ -1985,9 +2143,13 @@ fn text_answer(name: &str, mode: Mode, body: &Value, text: &str) -> Response {
     Response::raw(200, "application/x-ndjson", frames.into_bytes())
 }
 
-/// After an answer: the slot is free again; a reply that read its prompt again says why (`slots::miss_line`).
+/// After an answer: the slot is free again; a reply that read its prompt again says why (`slots::miss_line`),
+/// one that continued a prewarm says how much it reused (`slots::reuse_line`).
 fn save_slot(cfg: &FacadeConfig, id: &str, chat: &Option<(Arc<SlotCache>, slots::Lease)>, usage: slots::Usage) {
     if let Some((c, lease)) = chat {
+        if let Some(what) = slots::reuse_line(id, lease, usage) {
+            eprintln!("[earendel-engine] {what}");
+        }
         if let Some(what) = c.release_with(cfg.router_port, id, lease, usage) {
             eprintln!("[earendel-engine] {what}");
         }
@@ -2674,6 +2836,9 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             }
         }
         ("GET", "/earendel/engine") => engine_status(inner),
+        ("GET", "/earendel/reading") => Response::json(200, &inner.reading.value()),
+        // The host: the file was removed, a newer one attached or the window closed.
+        ("POST", "/earendel/prewarm/cancel") => Response::json(200, &json!({"cancelled": inner.warming.cancel_all()})),
         ("GET", "/earendel/downloads") => downloads_status(inner),
         ("GET", "/earendel/machine") => Response::json(200, &machine(inner)),
         ("POST", "/earendel/models/use") => {
