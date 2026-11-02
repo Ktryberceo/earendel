@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Cloud models get Arc's tools in the chat
+- A cloud model's record in the chat (written after «Collega» or a key change) now carries Arc's own
+  tool fields: web search on from the first message, `write_file` and the sessions search, and only
+  web, files and time among Open WebUI's built-in tools. Before, every built-in category (memory,
+  notes, channels…) went to the provider and web search started off (live final27l, Grok).
+- Tests with Open WebUI's real request shape: `search_web` reaches Anthropic, OpenAI and xAI in each
+  one's format, the call comes back with its id, and the result pairs with it on the next turn.
+
 ### Chiavi API: «Crea una chiave…» for each provider
 - Anthropic, OpenAI and xAI each have a «Nuova chiave» row whose «Crea una chiave…» opens that
   provider's own API-key page in the browser (URLs in one table, verified on the providers' docs on

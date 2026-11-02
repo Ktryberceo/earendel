@@ -292,10 +292,48 @@ pub fn answer_in(dir: &Path, port: Option<u16>, account: &str, method: &str, rou
 // ---------------------------------------------------------------------------------------------
 // The chat's model selector after «Collega» (final26 point 26)
 
+/// Arc's tools in the chat when nothing better is known: what earendel-setup's pinning writes for
+/// Arc's own models at start (pin_chat_models.rs `model_body`, with the file tool installed).
+pub const FILE_TOOL_ID: &str = "write_file";
+pub const SESSIONS_TOOL_ID: &str = "server:mcp:earendel-sessioni";
+
+fn default_arc_tools() -> Value {
+    json!({
+        "toolIds": [FILE_TOOL_ID, SESSIONS_TOOL_ID],
+        "defaultFeatureIds": ["web_search"],
+        "capabilities": {"web_search": true, "file_upload": true, "vision": true},
+        "builtinTools": {"web_search": true, "memory": false, "files": true, "time": true, "user_input": false, "knowledge": false,
+                         "chats": false, "subagents": false, "image_generation": false, "code_interpreter": false, "notes": false,
+                         "channels": false, "tasks": false, "automations": false, "calendar": false, "notifications": false},
+    })
+}
+
+/// The tool fields of Arc's own record in Open WebUI (`existing` is `/api/v1/models/all`), so a
+/// cloud model gets the same composer and the same tools as Arc (design docs/design/cloud-tools.md
+/// §3.1): web search on by default, `write_file` and the sessions search, and only web, files and
+/// time among Open WebUI's built-in tools (a record without `builtinTools` turns every built-in
+/// category on). Arc's first active model with these fields wins; the start-up values otherwise.
+pub fn arc_tools(existing: &Value) -> Value {
+    let mut tools = default_arc_tools();
+    let arc = existing.as_array().into_iter().flatten().find(|r| {
+        r["is_active"] == json!(true)
+            && r["id"].as_str().is_some_and(|id| crate::chat_agent::CHAT_MODELS.contains(&id))
+            && r["meta"]["builtinTools"].is_object()
+    });
+    if let Some(meta) = arc.map(|r| &r["meta"]) {
+        for key in ["toolIds", "defaultFeatureIds", "capabilities", "builtinTools"] {
+            if !meta[key].is_null() {
+                tools[key] = meta[key].clone();
+            }
+        }
+    }
+    tools
+}
+
 /// The selector's record of a cloud model, as earendel-setup's pinning writes it at start
 /// (pin_chat_models.rs `cloud_model_body`): active, in «Nel cloud», named with the provider and
-/// the warning that the messages leave the Mac.
-pub fn selector_record(name: &str, label: &str, provider: &str) -> Value {
+/// the warning that the messages leave the Mac, with Arc's tools ([`arc_tools`]).
+pub fn selector_record(name: &str, label: &str, provider: &str, arc: &Value) -> Value {
     // A model of the person's ChatGPT plan (ai/chatgpt-signin) has its own group, as at start.
     let plan = name.starts_with("cloud/chatgpt/");
     let (title, group, about) = if plan {
@@ -303,12 +341,15 @@ pub fn selector_record(name: &str, label: &str, provider: &str) -> Value {
     } else {
         (format!("{label} · {provider} · esce dal Mac"), "Nel cloud", format!("Nel cloud: i messaggi di questa chat vanno a {provider}."))
     };
+    let mut meta = json!({"tags": [{"name": group}], "description": about, "profile_image_url": "/static/favicon.png"});
+    for key in ["toolIds", "defaultFeatureIds", "capabilities", "builtinTools"] {
+        meta[key] = arc[key].clone();
+    }
     json!({
         "id": name,
         "name": title,
         "base_model_id": null,
-        "meta": {"tags": [{"name": group}], "description": about,
-                 "capabilities": {"web_search": true, "file_upload": true, "vision": true}},
+        "meta": meta,
         "params": {"function_calling": "native"},
         "is_active": true,
         "access_grants": [{"principal_type": "anyone", "principal_id": "*", "permission": "read"}],
@@ -321,6 +362,7 @@ pub fn selector_record(name: &str, label: &str, provider: &str) -> Value {
 pub fn selector_updates(status: &Value, existing: &Value) -> Vec<(&'static str, Value)> {
     let known = |id: &str| existing.as_array().is_some_and(|a| a.iter().any(|r| r["id"] == id));
     let usable: Vec<&Value> = status["models"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    let arc = arc_tools(existing);
     let mut out = Vec::new();
     for m in &usable {
         let (Some(name), Some(label)) = (m["name"].as_str(), m["label"].as_str()) else { continue };
@@ -328,7 +370,7 @@ pub fn selector_updates(status: &Value, existing: &Value) -> Vec<(&'static str, 
             continue;
         }
         let path = if known(name) { "/api/v1/models/model/update" } else { "/api/v1/models/create" };
-        out.push((path, selector_record(name, label, m["provider"].as_str().unwrap_or(""))));
+        out.push((path, selector_record(name, label, m["provider"].as_str().unwrap_or(""), &arc)));
     }
     for r in existing.as_array().into_iter().flatten() {
         let Some(id) = r["id"].as_str().filter(|id| id.starts_with("cloud/")) else { continue };
@@ -370,8 +412,60 @@ mod selector_tests {
         assert_eq!(opus["name"], "Claude Opus 5.5 · Anthropic · esce dal Mac");
         assert_eq!(opus["meta"]["tags"], json!([{"name": "Nel cloud"}]));
         assert!(selector_updates(&json!({"models": []}), &json!([])).is_empty());
-        let plan = selector_record("cloud/chatgpt/gpt-test", "GPT Test", "ChatGPT");
+        let plan = selector_record("cloud/chatgpt/gpt-test", "GPT Test", "ChatGPT", &arc_tools(&json!([])));
         assert_eq!((plan["meta"]["tags"].clone(), plan["name"].clone()), (json!([{"name": "Nel cloud · ChatGPT"}]), json!("GPT Test · con il tuo piano ChatGPT · esce dal Mac")));
+    }
+}
+
+#[cfg(test)]
+mod arc_tools_tests {
+    use super::*;
+
+    /// Arc's record as the live final27 chat database holds it (read-only, 2026-11-02).
+    fn arc_record() -> Value {
+        json!({"id": "qwen3.5:9b", "is_active": true, "meta": {
+            "capabilities": {"web_search": true, "file_upload": true, "vision": true}, "tags": [{"name": "Sul Mac"}],
+            "toolIds": ["write_file", "server:mcp:earendel-sessioni"], "defaultFeatureIds": ["web_search"],
+            "builtinTools": {"web_search": true, "memory": false, "files": true, "time": true, "user_input": false, "knowledge": false,
+                             "chats": false, "subagents": false, "image_generation": false, "code_interpreter": false, "notes": false,
+                             "channels": false, "tasks": false, "automations": false, "calendar": false, "notifications": false}}})
+    }
+
+    /// Live final27l: the cloud records written after «Collega» had no `toolIds`, `builtinTools` or
+    /// `defaultFeatureIds`, so a cloud chat had no web search by default, no `write_file`, and every
+    /// Open WebUI built-in tool (memory, notes, channels…) went to the provider. Now each cloud
+    /// record carries Arc's own tool fields.
+    #[test]
+    fn a_cloud_record_has_arcs_tools_and_composer() {
+        let mut arc = arc_record();
+        arc["meta"]["toolIds"] = json!(["server:mcp:earendel-sessioni"]); // this Mac without the file tool
+        let existing = json!([{"id": "cloud/xai/grok-4.3", "is_active": true, "meta": {"capabilities": {"web_search": true}}}, arc,
+                              {"id": "qwen3-vl:8b", "is_active": true, "meta": {"builtinTools": {"memory": true}}}]);
+        let status = json!({"models": [{"name": "cloud/xai/grok-4.3", "label": "Grok 4.3", "provider": "xAI"},
+                                       {"name": "cloud/chatgpt/gpt-test", "label": "GPT Test", "provider": "ChatGPT"}]});
+        let updates = selector_updates(&status, &existing);
+        assert_eq!(updates.len(), 2);
+        for (_, record) in &updates {
+            let meta = &record["meta"];
+            assert_eq!(meta["toolIds"], arc["meta"]["toolIds"], "Arc's tools, as this Mac has them");
+            assert_eq!(meta["defaultFeatureIds"], json!(["web_search"]), "web search on from the first message");
+            assert_eq!(meta["builtinTools"], arc["meta"]["builtinTools"], "not every built-in category");
+            assert_eq!(meta["capabilities"], arc["meta"]["capabilities"]);
+            assert_eq!(record["params"]["function_calling"], "native", "tools travel in the request");
+        }
+        assert_eq!(updates[0].1["meta"]["description"], "Nel cloud: i messaggi di questa chat vanno a xAI.", "the notice stays");
+        assert_eq!(updates[1].1["meta"]["tags"], json!([{"name": "Nel cloud · ChatGPT"}]));
+    }
+
+    #[test]
+    fn without_arcs_record_the_start_up_values_are_used() {
+        let tools = arc_tools(&json!([{"id": "qwen3.5:9b", "is_active": false, "meta": {"builtinTools": {"memory": true}}}]));
+        assert_eq!(tools, arc_tools(&json!(null)));
+        assert_eq!(tools["toolIds"], json!([FILE_TOOL_ID, SESSIONS_TOOL_ID]));
+        assert_eq!(tools["defaultFeatureIds"], json!(["web_search"]));
+        let on: Vec<&String> = tools["builtinTools"].as_object().unwrap().iter().filter(|(_, v)| **v == json!(true)).map(|(k, _)| k).collect();
+        assert_eq!(on, ["web_search", "files", "time"]);
+        assert_eq!(arc_tools(&json!([arc_record()]))["builtinTools"], tools["builtinTools"], "the same values Arc's live record has");
     }
 }
 

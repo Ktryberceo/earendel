@@ -40,9 +40,9 @@ verificato**. The privacy rules are those of [cloud-models.md §5](cloud-models.
 | | Anthropic (key) | OpenAI (key) | xAI (key) | ChatGPT plan |
 |---|---|---|---|---|
 | Route | `POST /v1/messages` (`anthropic.rs`) | `POST /v1/chat/completions` (`openai.rs`) | same, `max_tokens` (`openai.rs:47-55`) | `POST /v1/responses` (`chatgpt.rs:774`) |
-| Function tools | converted to `{name, description, input_schema}` (`anthropic.rs:198-216`) | kept as sent (`openai.rs:12`, `KEPT`) | as OpenAI | **not sent** (`chatgpt.rs:981-986`) |
+| Function tools | converted to `{name, description, input_schema}` (`anthropic.rs:177-195`) | kept as sent (`openai.rs:12`, `KEPT`) | as OpenAI | **not sent** (`chatgpt.rs:981-986`) |
 | Tool calls back | `tool_use` → Ollama `tool_calls`, object arguments (`anthropic.rs` `Events`) | OpenAI deltas → Ollama frames (`translate::Stream`) | as OpenAI | not read |
-| Earlier calls and results | `tool_use` / `tool_result` paired by id (`anthropic.rs:118-148`) | `tool_calls` / `tool` with ids | as OpenAI | flattened to text («[strumento …]») |
+| Earlier calls and results | `tool_use` / `tool_result` paired by id (`anthropic.rs:109-147`) | `tool_calls` / `tool` with ids | as OpenAI | flattened to text («[strumento …]») |
 | Images | base64 `image` blocks | `image_url` data URLs | as OpenAI | `input_image` |
 | Attachments (files) | as text Open WebUI puts in the messages (document search, `RAG`) | same | same | same |
 | Web search | only through Open WebUI's `search_web` / `fetch_url` function tools | same | same | none |
@@ -56,7 +56,7 @@ So the engine's conversion for API keys exists and is tested. Verified live: **n
 Arc's `qwen3.5:9b` carries `toolIds: ["write_file", "server:mcp:earendel-sessioni"]`,
 `defaultFeatureIds: ["web_search"]` and `builtinTools` with only web, files and time on. Every
 `cloud/*` record (Anthropic, xAI, ChatGPT) has only `capabilities`, `tags` and `description`.
-The records are written by `cloud_gate::selector_record` (`cloud_gate.rs:306-318`) after every
+The records are written by `cloud_gate::selector_record` (`cloud_gate.rs:298-318`) after every
 settings change («Collega», keys), which overwrites the fuller record the start-up pinning writes
 (`setup/src/pin_chat_models.rs:476-493`, built from Arc's `model_body`). Consequences, from Open
 WebUI 0.11.4's own source (the bundled wheel):

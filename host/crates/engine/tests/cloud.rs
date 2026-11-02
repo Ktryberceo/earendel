@@ -1180,3 +1180,91 @@ fn a_custom_endpoint_without_a_key_lists_its_models_and_answers() {
     let chat = seen.iter().find(|s| s.path == "/v1/chat/completions").expect("the chat went to the endpoint");
     assert!(!chat.headers.contains_key("authorization"), "no key, no Authorization header");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Arc's tools with cloud models (design docs/design/cloud-tools.md): Open WebUI's own request shape,
+// with its web search, through each provider and back (fixtures in tests/fixtures/cloud-tools).
+
+fn fixture(name: &str) -> String {
+    std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cloud-tools").join(name)).unwrap()
+}
+
+/// Open WebUI's turn `n` for `model`; the second answers the call `call_id` with the search's result.
+fn owui_turn(n: u8, model: &str, call_id: &str) -> Value {
+    serde_json::from_str(&fixture(&format!("openwebui-turn-{n}.json")).replace("MODEL", model).replace("CALL_ID", call_id)).unwrap()
+}
+
+fn stream_fixture(name: &str) -> Vec<String> {
+    fixture(name).split("\n\n").map(|e| e.trim().to_string()).filter(|e| !e.is_empty()).collect()
+}
+
+/// The search call in the frames: its id, name and object arguments, as Open WebUI reads them.
+fn search_call(frames: &[Value]) -> (String, Value) {
+    let call = frames.iter().find_map(|f| f["message"]["tool_calls"].as_array().cloned()).expect("a tool call");
+    assert_eq!(call.len(), 1);
+    assert_eq!(call[0]["function"]["name"], "search_web");
+    assert_eq!(call[0]["function"]["arguments"], json!({"query": "SQLite latest release"}), "object arguments, as Ollama");
+    (call[0]["id"].as_str().expect("the call keeps its id, which Open WebUI echoes in the result").to_string(), call[0].clone())
+}
+
+#[test]
+fn open_webui_web_search_reaches_anthropic_and_its_call_comes_back_and_pairs_with_the_result() {
+    let (provider, calls) = fake(|_| Reply::Sse(stream_fixture("anthropic-search.sse")));
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(owui_turn(1, SONNET, "")), &[]);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let (id, _) = search_call(&lines(&body));
+    assert_eq!(id, "toolu_01Search");
+    let sent = calls.lock().unwrap()[0].json();
+    let names: Vec<&str> = sent["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["search_web", "fetch_url", "write_file"]);
+    assert_eq!(sent["tools"][0]["input_schema"]["required"], json!(["query"]));
+    assert!(sent["tools"][0]["description"].as_str().unwrap().starts_with("Search the public web"));
+
+    // Open WebUI ran the search and sends the result with the call's id.
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(owui_turn(2, SONNET, &id)), &[]);
+    assert_eq!(status, 200);
+    let second = calls.lock().unwrap()[1].json();
+    let m = second["messages"].as_array().unwrap();
+    assert_eq!(m[1]["content"][0], json!({"type": "tool_use", "id": "toolu_01Search", "name": "search_web", "input": {"query": "SQLite latest release"}}));
+    assert_eq!(m[2]["content"][0]["type"], "tool_result");
+    assert_eq!(m[2]["content"][0]["tool_use_id"], "toolu_01Search");
+    assert!(m[2]["content"][0]["content"].as_str().unwrap().contains("sqlite.org"));
+}
+
+#[test]
+fn open_webui_web_search_reaches_openai_and_xai_and_their_calls_come_back_and_pair_with_the_result() {
+    for (p, key, name) in [(Provider::OpenAI, FAKE_OPENAI_KEY, "cloud/openai/gpt-test"), (Provider::XAI, FAKE_XAI_KEY, "cloud/xai/grok-4.3")] {
+        let (provider, calls) = fake(|_| Reply::Sse(stream_fixture("openai-search.sse")));
+        let mut c = CloudConfig::default();
+        c.enabled = true;
+        let pc = match p {
+            Provider::OpenAI => &mut c.openai,
+            _ => &mut c.xai,
+        };
+        pc.enabled = true;
+        pc.base_url = format!("http://127.0.0.1:{provider}");
+        if p == Provider::OpenAI {
+            pc.models = vec![earendel_engine::cloud::config::ModelPrice::new("gpt-test", "GPT test", Some(1.0), Some(4.0))];
+        }
+        let w = world(Some(c), &[(p, key)]);
+        let (status, body) = request(w.port, "POST", "/api/chat", Some(owui_turn(1, name, "")), &[]);
+        assert_eq!(status, 200, "{p:?}: {}", String::from_utf8_lossy(&body));
+        let (id, _) = search_call(&lines(&body));
+        assert_eq!(id, "call_Search1", "{p:?}");
+        let sent = calls.lock().unwrap()[0].json();
+        let names: Vec<&str> = sent["tools"].as_array().unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["search_web", "fetch_url", "write_file"], "{p:?}");
+        assert_eq!(sent["tools"][0]["type"], "function");
+
+        let (status, _) = request(w.port, "POST", "/api/chat", Some(owui_turn(2, name, &id)), &[]);
+        assert_eq!(status, 200);
+        let second = calls.lock().unwrap()[1].json();
+        let m = second["messages"].as_array().unwrap();
+        assert_eq!(m[2]["tool_calls"][0]["id"], "call_Search1", "{p:?}");
+        assert_eq!(m[2]["tool_calls"][0]["function"]["name"], "search_web");
+        let args: Value = serde_json::from_str(m[2]["tool_calls"][0]["function"]["arguments"].as_str().unwrap()).unwrap();
+        assert_eq!(args, json!({"query": "SQLite latest release"}), "OpenAI wants the arguments as a JSON string");
+        assert_eq!((m[3]["role"].clone(), m[3]["tool_call_id"].clone()), (json!("tool"), json!("call_Search1")), "{p:?}");
+    }
+}

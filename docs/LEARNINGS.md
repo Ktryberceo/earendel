@@ -2154,3 +2154,18 @@ it (saved in Open WebUI), not from a hand-made body. Evidence:
 `the_live_request_shape_of_a_total_over_an_attached_csv_is_settled_by_the_rules`,
 `an_answer_from_the_table_figures_does_not_think_unless_the_person_chose_it`.
 
+## 2026-11-02 — Cloud chats had no web search: «Collega» rewrote the cloud records without Arc's tools
+
+Read-only look at the live `webui.db`: Arc's `qwen3.5:9b` has `toolIds` (`write_file`, sessions),
+`defaultFeatureIds: ["web_search"]` and `builtinTools` with only web, files and time on; every
+`cloud/*` record had only `capabilities`, tags and description. The host's `selector_record` writes
+them after each cloud settings change and overwrote the fuller record the start-up pinning makes.
+In Open WebUI 0.11.4 `search_web`/`fetch_url` are offered only when the request's
+`features.web_search` is on (`utils/tools.py:677-685`), which `defaultFeatureIds` sets by default,
+and a missing `builtinTools` turns every category on (`:536-540`). So cloud chats searched nothing
+unless the person switched it on, and sent memory, notes, channels and other tools each turn. The
+engine's tool conversion was right all along (fixtures). Lesson: when one thing is written in two
+places (setup at start, host after a change), a parity test across both writers; and read the
+real stored record before guessing at the composer. Evidence: `a_cloud_record_has_arcs_tools_and_composer`,
+`cloud_records_after_collega_match_the_ones_written_at_start`; live check in
+docs/design/cloud-tools.md §6.
