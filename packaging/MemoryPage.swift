@@ -202,7 +202,7 @@ final class MemoryRowView: NSView, NSTextFieldDelegate {
 }
 
 final class MemoryPageView: NSView, NSTextFieldDelegate {
-    let heading = NSTextField(labelWithString: "Memoria: cosa Arc sa di te")
+    let heading = NSTextField(wrappingLabelWithString: "Memoria: cosa Arc sa di te")
     let summary = NSTextField(wrappingLabelWithString: "La usano tutte le chat e i progetti. In una chat, «Salva in memoria che …» aggiunge subito una voce; «ricorda che …» la propone qui, da confermare.")
     let close = NSButton(title: "Torna alla conversazione", target: nil, action: nil)
     let newEntry: NSTextField = SettingsField(string: "")
@@ -266,26 +266,27 @@ final class MemoryPageView: NSView, NSTextFieldDelegate {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.documentView = document
-        let top = NSStackView(views: [heading, NSView(), close])
         let adding = NSStackView(views: [newEntry, addButton])
         adding.spacing = 8
-        let cloudRow = NSStackView(views: [cloud, cloudLabel])
-        cloudRow.spacing = 8
-        let footer = NSStackView(views: [usage, NSView(), cloudRow])
-        footer.spacing = 12
-        // In a narrow chat column these truncate rather than widen the window (live on final20).
-        for label in [heading, usage, cloudLabel] {
-            label.lineBreakMode = .byTruncatingTail
+        // In a narrow chat column the title and the switch's label wrap, never widen the window (live on
+        // final20) and never lose words (final27 cut them at «Memoria: cosa Ar…» and «… (og…»).
+        for label in [heading, cloudLabel] {
             label.setContentCompressionResistancePriority(.wish, for: .horizontal)
         }
-        [top, summary, adding, status, scroll, footer].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        close.setContentCompressionResistancePriority(.required, for: .horizontal)
+        [heading, close, summary, adding, status, scroll, cloud, cloudLabel, usage].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        // The usage line sits right under the switch's label, or under the switch when that is taller.
+        let snug = usage.topAnchor.constraint(equalTo: cloudLabel.bottomAnchor, constant: 6)
+        snug.priority = .defaultLow
         let width = list.widthAnchor.constraint(equalToConstant: 720)
         width.priority = .wish
         NSLayoutConstraint.activate([
-            top.topAnchor.constraint(equalTo: topAnchor, constant: 24),
-            top.leadingAnchor.constraint(equalTo: list.leadingAnchor),
-            top.trailingAnchor.constraint(equalTo: list.trailingAnchor),
-            summary.topAnchor.constraint(equalTo: top.bottomAnchor, constant: 6),
+            heading.topAnchor.constraint(equalTo: topAnchor, constant: 24),
+            heading.leadingAnchor.constraint(equalTo: list.leadingAnchor),
+            heading.trailingAnchor.constraint(equalTo: close.leadingAnchor, constant: -12),
+            close.firstBaselineAnchor.constraint(equalTo: heading.firstBaselineAnchor),
+            close.trailingAnchor.constraint(equalTo: list.trailingAnchor),
+            summary.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 6),
             summary.leadingAnchor.constraint(equalTo: list.leadingAnchor),
             summary.trailingAnchor.constraint(equalTo: list.trailingAnchor),
             adding.topAnchor.constraint(equalTo: summary.bottomAnchor, constant: 14),
@@ -297,10 +298,17 @@ final class MemoryPageView: NSView, NSTextFieldDelegate {
             scroll.topAnchor.constraint(equalTo: status.bottomAnchor, constant: 6),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            footer.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 8),
-            footer.leadingAnchor.constraint(equalTo: list.leadingAnchor),
-            footer.trailingAnchor.constraint(equalTo: list.trailingAnchor),
-            footer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -20),
+            cloud.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 8),
+            cloud.leadingAnchor.constraint(equalTo: list.leadingAnchor),
+            cloudLabel.topAnchor.constraint(equalTo: cloud.topAnchor, constant: 1),
+            cloudLabel.leadingAnchor.constraint(equalTo: cloud.trailingAnchor, constant: 8),
+            cloudLabel.trailingAnchor.constraint(equalTo: list.trailingAnchor),
+            usage.topAnchor.constraint(greaterThanOrEqualTo: cloudLabel.bottomAnchor, constant: 6),
+            usage.topAnchor.constraint(greaterThanOrEqualTo: cloud.bottomAnchor, constant: 6),
+            snug,
+            usage.leadingAnchor.constraint(equalTo: list.leadingAnchor),
+            usage.trailingAnchor.constraint(lessThanOrEqualTo: list.trailingAnchor),
+            usage.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -20),
             document.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             document.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
             document.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
