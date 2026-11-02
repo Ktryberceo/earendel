@@ -225,6 +225,18 @@ fn grouped(n: i64, mark: char) -> String {
 /// Prompts shorter than this are read in a few seconds: no reading line.
 pub const READING_MIN_TOKENS: i64 = 4096;
 
+/// The reading a waiting answer of `auth` may see, or `{}`. The engine's reading names no chat, so
+/// another account's never reaches it: a prewarm's goes only to the login that started it, a
+/// question's only when it is the one answer waiting (a request of another start stops a prewarm).
+pub fn reading_for(reading: &Value, auth: &Value, waiting: usize, started_by: impl Fn(&Value) -> bool) -> Value {
+    let mine = if get(reading, "prewarm") == &json!(true) { started_by(auth) } else { waiting == 1 };
+    if mine {
+        reading.clone()
+    } else {
+        json!({})
+    }
+}
+
 /// `reading` (the engine's `/earendel/reading`) on a chat answer still waiting for its first text:
 /// the status line says how far the model read. Only one prompt is read at a time per model.
 pub fn with_reading(live: &mut Value, reading: &Value) {
@@ -264,6 +276,7 @@ type Target = (String, Option<(String, Value, String)>);
 /// [`status_targets`] with what the engine is reading now ([`with_reading`]).
 pub fn status_targets_reading(host: &Host, now: f64, reading: &Value) -> Vec<Target> {
     let mut targets: Vec<Target> = Vec::new();
+    let waiting = host.active_values().iter().filter(|t| matches!(t.get("phase").as_str(), Some("inoltro" | "attesa")) && !t.truthy("shown_chars")).count();
     let mut put = |key: String, target| match targets.iter_mut().find(|(k, _)| *k == key) {
         Some(slot) => slot.1 = target,
         None => targets.push((key, target)),
@@ -288,7 +301,7 @@ pub fn status_targets_reading(host: &Host, now: f64, reading: &Value) -> Vec<Tar
             continue;
         }
         let mut live = progress_of(&turn, now, progress);
-        with_reading(&mut live, reading);
+        with_reading(&mut live, &reading_for(reading, &auth, waiting, super::prewarm::started_by));
         let line = status_line(&live);
         put(key, if line.is_empty() { None } else { Some((chat_id, auth, line)) });
     }

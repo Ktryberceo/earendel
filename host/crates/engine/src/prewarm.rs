@@ -172,25 +172,26 @@ pub fn progress_of(chunk: &Value) -> Option<Progress> {
     Some(Progress { total: p["total"].as_i64()?, cache: p["cache"].as_i64().unwrap_or(0), processed: p["processed"].as_i64()? })
 }
 
-/// The answer of `GET /earendel/reading`: the model reading a long prompt now and how far it is.
+/// The answer of `GET /earendel/reading`: the model reading a long prompt now, how far it is, and
+/// whether it is a prewarm (the host shows that one only to the login that started it).
 #[derive(Default)]
-pub struct Reading(Mutex<Option<(String, Progress)>>);
+pub struct Reading(Mutex<Option<(String, Progress, bool)>>);
 
 impl Reading {
-    pub fn set(&self, model: &str, p: Progress) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((model.into(), p));
+    pub fn set(&self, model: &str, p: Progress, prewarm: bool) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((model.into(), p, prewarm));
     }
 
     pub fn clear(&self, model: &str) {
         let mut now = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if now.as_ref().is_some_and(|(m, _)| m == model) {
+        if now.as_ref().is_some_and(|(m, _, _)| m == model) {
             *now = None;
         }
     }
 
     pub fn value(&self) -> Value {
         match &*self.0.lock().unwrap_or_else(|e| e.into_inner()) {
-            Some((model, p)) => json!({"model": model, "total": p.total, "cache": p.cache, "processed": p.processed}),
+            Some((model, p, prewarm)) => json!({"model": model, "total": p.total, "cache": p.cache, "processed": p.processed, "prewarm": prewarm}),
             None => json!({}),
         }
     }

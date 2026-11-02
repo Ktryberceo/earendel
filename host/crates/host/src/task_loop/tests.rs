@@ -1684,3 +1684,19 @@ fn test_an_uploaded_text_is_read_ahead_once_processed_unless_removed() {
     });
     assert!(lock(&calls)[before..].iter().all(|c| c.path != "/api/chat/completions"), "{:?}", paths(&calls));
 }
+
+/// Security review 2026-11-02: the engine's reading names no chat, so it must not reach another
+/// account's answer. A prewarm's goes only to the login that started it; a question's only when its
+/// answer is the one waiting.
+#[test]
+fn test_a_reading_reaches_only_its_own_answer() {
+    use super::handle::reading_for;
+    let (mine, other) = (json!({"authorization": "Bearer a"}), json!({"authorization": "Bearer b"}));
+    let started = |auth: &Value| *auth == json!({"authorization": "Bearer a"});
+    let warm = json!({"total": 29035, "processed": 12000, "prewarm": true});
+    assert_eq!(reading_for(&warm, &mine, 2, started), warm);
+    assert_eq!(reading_for(&warm, &other, 1, started), json!({}));
+    let question = json!({"total": 29035, "processed": 12000, "prewarm": false});
+    assert_eq!(reading_for(&question, &other, 1, started), question);
+    assert_eq!(reading_for(&question, &mine, 2, started), json!({}), "two answers waiting: whose is it?");
+}

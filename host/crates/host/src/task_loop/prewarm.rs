@@ -81,6 +81,8 @@ pub fn worth(record: &Value) -> Option<bool> {
 struct Running {
     file: String,
     window: String,
+    /// The login that uploaded the file: the only one shown this prewarm's reading.
+    auth: Headers,
     task: tokio::task::AbortHandle,
 }
 
@@ -115,6 +117,7 @@ pub fn upload_seen(host: &Arc<Host>, headers: &Headers, window: &str, payload: &
     let Ok(upload) = serde_json::from_slice::<Value>(payload) else { return };
     let Some(file) = get(&upload, "id").as_str().map(str::to_string) else { return };
     let auth = auth_from(headers);
+    let uploader = auth.clone();
     let Some(settings) = registry().settings.iter().find(|(a, _)| *a == auth).map(|(_, s)| s.clone()) else {
         eprintln!("[earendel-host] prewarm skipped: no local chat settings of this login yet");
         return;
@@ -129,7 +132,7 @@ pub fn upload_seen(host: &Arc<Host>, headers: &Headers, window: &str, payload: &
     });
     // One prewarm at a time: a newer upload is the one the person is about to ask about.
     cancel_where(|_| true);
-    registry().running.push(Running { file, window: window.to_string(), task: task.abort_handle() });
+    registry().running.push(Running { file, window: window.to_string(), auth: uploader, task: task.abort_handle() });
 }
 
 async fn run(host: &Host, auth: &Headers, file: &str, body: &Value) -> String {
@@ -184,6 +187,11 @@ fn cancel_in_engine() {
     request.method = Some("POST".into());
     request.data = Some(b"{}".to_vec());
     let _ = crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request);
+}
+
+/// Whether `auth` (a turn's login) started a prewarm still running.
+pub fn started_by(auth: &Value) -> bool {
+    registry().running.iter().any(|r| Value::Object(r.auth.clone()) == *auth)
 }
 
 /// `DELETE /api/v1/files/{id}`: its prewarm stops.

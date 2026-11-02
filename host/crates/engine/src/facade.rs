@@ -1972,7 +1972,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                 }
                 let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
                 if let Some(p) = crate::prewarm::progress_of(&v) {
-                    inner.reading.set(&id, p);
+                    inner.reading.set(&id, p, false);
                     continue;
                 }
                 usage = usage.merge(slots::Usage::of(&v));
@@ -2092,7 +2092,7 @@ fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request
                 }
                 let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
                 match crate::prewarm::progress_of(&v) {
-                    Some(p) => inner.reading.set(id, p),
+                    Some(p) => inner.reading.set(id, p, true),
                     None => usage = usage.merge(slots::Usage::of(&v)),
                 }
             }

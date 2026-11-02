@@ -148,8 +148,8 @@ fn a_long_read_reports_its_progress() {
     assert_eq!(prewarm::progress_of(&json!({"choices": [{"delta": {"content": "Il"}}]})), None);
     let reading = prewarm::Reading::default();
     assert_eq!(reading.value(), json!({}));
-    reading.set("heavy", Progress { total: 29035, cache: 0, processed: 12288 });
-    assert_eq!(reading.value(), json!({"model": "heavy", "total": 29035, "cache": 0, "processed": 12288}));
+    reading.set("heavy", Progress { total: 29035, cache: 0, processed: 12288 }, true);
+    assert_eq!(reading.value(), json!({"model": "heavy", "total": 29035, "cache": 0, "processed": 12288, "prewarm": true}));
     reading.clear("light");
     assert_eq!(reading.value()["processed"], 12288);
     reading.clear("heavy");
