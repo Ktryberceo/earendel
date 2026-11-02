@@ -197,6 +197,7 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
 | 2026-10-16 | Take over Earendel; builds, signing, notarization; downloading open-weight models and open-source tools |
 | 2026-10-16 | Integrate open-source agents/components rather than writing from scratch |
 | 2026-10-17 | Full autonomy between input and output: decisions come from this roadmap, LEARNINGS and the bench, not from the founder |
+| 2026-11-02 | Cloud model tests with the founder's own Anthropic key (set by him in Impostazioni › Chiavi API): at most **20 USD in total**, sparingly; spent so far in `~/Library/Application Support/Earendel/cloud-usage.json` |
 | — | **Budget for paid services: none yet.** M6/M8 need one (EAR-121 estimate: ≈ 13 USD minimal Light pilot, ≈ 51 USD Light, ≈ 129 USD Medium) |
 
 **Authorizations needed** (sessions append here; the founder answers when convenient):
