@@ -397,7 +397,8 @@
 "https://… oppure http://127.0.0.1:1234" = "https://… or http://127.0.0.1:1234";
 "Salva indirizzo" = "Save address";
 "Usa i modelli cloud" = "Use cloud models";
-"Spenti finché non li accendi." = "Off until you turn them on.";
+"Spenti: tutto resta sul Mac finché non li accendi." = "Off: everything stays on the Mac until you turn them on.";
+"Accesi: ogni chat può scegliere un modello cloud nel selettore, nel gruppo «Nel cloud»." = "On: each chat can choose a cloud model in the model picker, in the “In the cloud” group.";
 "Endpoint personalizzati" = "Custom endpoints";
 "Un server compatibile con OpenAI (LM Studio, un proxy della tua azienda…): incolli l’indirizzo, la chiave se serve, premi Collega." = "A server compatible with OpenAI (LM Studio, your company’s proxy…): paste the address, the key if needed, press Connect.";
 "Earendel non verifica questi server: i messaggi di una chat vanno all’indirizzo che scrivi, che li tratta secondo le sue regole. Su questo Mac (http://127.0.0.1…) niente esce dal Mac e non costa niente; altrove ogni modello conta nel budget al prezzo più alto noto di OpenAI." = "Earendel does not check these servers: a chat’s messages go to the address you write, which handles them by its own rules. On this Mac (http://127.0.0.1…) nothing leaves the Mac and nothing costs anything; elsewhere every model counts toward the budget at OpenAI’s highest known price.";

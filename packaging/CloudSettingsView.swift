@@ -67,7 +67,7 @@ final class CloudSettingsView: NSView {
     private func build() {
         master.target = self
         master.action = #selector(toggleMaster(_:))
-        masterRow = SettingsRow(title: L("Usa i modelli cloud"), detail: L("Spenti finché non li accendi."), control: master, item: settingsItem(custom ? "customEndpoint" : "cloud"))
+        masterRow = SettingsRow(title: L("Usa i modelli cloud"), detail: L("Spenti: tutto resta sul Mac finché non li accendi."), control: master, item: settingsItem(custom ? "customEndpoint" : "cloud"))
         let page = custom
             ? SettingsPageView(title: L("Endpoint personalizzati"), summary: L("Un server compatibile con OpenAI (LM Studio, un proxy della tua azienda…): incolli l’indirizzo, la chiave se serve, premi Collega."), groups: [
                 SettingsGroup(L("Endpoint personalizzati"), footnote: L("Earendel non verifica questi server: i messaggi di una chat vanno all’indirizzo che scrivi, che li tratta secondo le sue regole. Su questo Mac (http://127.0.0.1…) niente esce dal Mac e non costa niente; altrove ogni modello conta nel budget al prezzo più alto noto di OpenAI."), [masterRow]),
@@ -149,16 +149,26 @@ final class CloudSettingsView: NSView {
 
     // MARK: - State
 
-    func reload() {
+    /// Reads the settings again; the first row then says whether the cloud is on, unless it shows
+    /// why a save failed (`keepMessage`).
+    func reload(keepMessage: Bool = false) {
         request("GET", "/earendel/cloud", nil) { [weak self] code, value in
             guard let self else { return }
             if code == 200, let s = CloudState(value) {
                 self.state = s
                 self.render()
+                if !keepMessage { self.say(self.masterDetail) }
             } else {
                 self.say(code == 404 ? L("Il motore dei modelli in uso non ha il cloud (serve il motore integrato di Earendel).") : L("Impostazioni cloud non disponibili (\(code))."), error: true)
             }
         }
+    }
+
+    /// The first row's description: what «Usa i modelli cloud» does now (final27f: it said «Spenti»
+    /// while on).
+    private var masterDetail: String {
+        state?.enabled == true ? L("Accesi: ogni chat può scegliere un modello cloud nel selettore, nel gruppo «Nel cloud».")
+                               : L("Spenti: tutto resta sul Mac finché non li accendi.")
     }
 
     private func render() {
@@ -241,7 +251,7 @@ final class CloudSettingsView: NSView {
             } else {
                 let error = (value?["error"] as? String) ?? (value?["reason"] as? String) ?? L("errore \(code)")
                 self.say(L("Non salvato: \(error)"), error: true)
-                self.reload()
+                self.reload(keepMessage: true)
             }
         }
     }

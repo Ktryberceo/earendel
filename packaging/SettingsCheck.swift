@@ -527,8 +527,11 @@ enum SettingsCheck {
             expect(!section.enabled.isEnabled && section.activeRow.detailLabel.stringValue.contains("Accendi prima «Usa i modelli cloud»"),
                    "\(id): the cloud off, Attivo says to turn it on: \(section.activeRow.detailLabel.stringValue)")
         }
+        // final27f: «Usa i modelli cloud» said «Spenti finché non li accendi.» while on.
+        expect(cloud.message.hasPrefix("Spenti"), "the master's detail, off: \(cloud.message)")
         cloudState["enabled"] = true
         cloud.reload()
+        expect(cloud.message.hasPrefix("Accesi"), "the master's detail, on: \(cloud.message)")
         expect(anthropic.enabled.isEnabled && !cloud.sections["openai"]!.enabled.isEnabled
                && cloud.sections["openai"]!.activeRow.detailLabel.stringValue.contains("Salva prima la chiave"), "the cloud on: Attivo needs the key")
         anthropic.enabled.state = .on
