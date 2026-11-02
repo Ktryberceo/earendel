@@ -2137,6 +2137,23 @@ then the restore costs time and llama-server reads everything again; the miss li
 checkpoint rollback, which is what the miss line reports. Not yet measured live: route time with
 Light cold after an anchor exists, a long attachment asked again after a timeout.
 
+## 2026-11-02 — A saved slot loads only with the slot count it was saved with; anchors filled the budget
+
+Live final27p (engine.log, llama-server.log): every restore of a Heavy anchor failed with HTTP 400
+«Unable to restore slot: No available space in KV cache or invalid slot save file», on each request.
+The real message is in llama-server.log: `llama_state_seq_load_file: … n_stream mismatch`. The
+server runs with `kv_unified = false`, one KV stream per slot, and the memory plan loads Heavy with 1
+or 2 slots, so a file saved under one count never loads under the other (its size or token count do
+not matter). The marks file now records `slots`; other counts are skipped (kept for a load that
+matches), and a file the server refuses is removed. Second defect, same build: a 28,920-token chat
+on an attached document saved at 21:54 was gone at 22:16, and its follow-up read 29,035 tokens again
+(45.5 s). Not deleted by the restart: the 6 GiB budget dropped every chat before any anchor, and
+twenty Heavy anchors (one per distinct system and tools, 270-620 MB each, since a hybrid state
+carries its recurrent cells and checkpoints) held 5.6 GB, so each later save pruned the oldest
+chats. Anchors now keep at most half of the budget and count half their age. Tests:
+`a_file_is_restored_only_with_the_slot_count_it_was_saved_with_and_dropped_when_it_fails`,
+`many_old_anchors_do_not_push_out_a_recent_chat`.
+
 ## 2026-11-02 — "Sum with search_document" sent the model to a tool that could not sum
 
 Live final27f, Arc Heavy, `utenze-2023-2025.csv` (72 rows, `data;voce;importo`), «Quanto ho speso

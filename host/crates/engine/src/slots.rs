@@ -255,6 +255,8 @@ struct Saved {
     name: String,
     held: Held,
     bytes: u64,
+    /// The slot count of the load that saved it; `None` from an engine before 2026-11-02.
+    slots: Option<usize>,
 }
 
 #[derive(Default)]
@@ -338,7 +340,9 @@ impl SlotCache {
                 let saved = reply["n_saved"].as_i64().unwrap_or(if tokens == UNKNOWN_TOKENS { 0 } else { tokens });
                 st.on_disk.insert(name.clone(), saved);
                 // Beside the file, its start: hashes only, for the longest-start lookup after a restart.
-                let start = json!({"model": router_id, "marks": marks, "topic": topic, "tokens": saved});
+                // and the slot count: llama-server keeps one KV stream per slot and refuses a file of
+                // another count («n_stream mismatch»).
+                let start = json!({"model": router_id, "marks": marks, "topic": topic, "tokens": saved, "slots": st.slots.get(router_id).copied().unwrap_or(1)});
                 let _ = std::fs::write(self.dir.join(marks_name(&name)), start.to_string());
             }
             st.written as f64 / 1e9
@@ -430,8 +434,9 @@ impl SlotCache {
             // The chat the slot holds now is saved before this one replaces it.
             note = self.save_unsaved(router_port, router_id, chosen.slot);
             let name = Self::file_name(router_id, key);
-            if self.dir.join(&name).is_file() {
-                let outcome = slot_action(router_port, router_id, chosen.slot, "restore", &name);
+            let fits = self.saved(router_id).iter().find(|f| f.name == name).is_none_or(|f| self.fits(router_id, f));
+            if self.dir.join(&name).is_file() && fits {
+                let outcome = self.restore(router_port, router_id, chosen.slot, &name);
                 if let Ok(text) = &outcome {
                     let restored = serde_json::from_str::<Value>(text).ok().and_then(|v| v["n_restored"].as_i64());
                     let mut st = self.state();
@@ -449,7 +454,7 @@ impl SlotCache {
             } else if let Some(best) = self.longest_start(router_id, chosen.slot, &shape) {
                 // No file of this chat: the one sharing the longest start (an anchor, or another chat
                 // on the same system and tools), when it shares more than the slot holds now.
-                let outcome = slot_action(router_port, router_id, chosen.slot, "restore", &best.name);
+                let outcome = self.restore(router_port, router_id, chosen.slot, &best.name);
                 let common = shared(&best.held.marks, &shape.marks) - 1;
                 if let Ok(text) = &outcome {
                     let restored = serde_json::from_str::<Value>(text).ok().and_then(|v| v["n_restored"].as_i64());
@@ -566,9 +571,29 @@ impl SlotCache {
                 let bytes = std::fs::metadata(self.dir.join(&name)).ok()?.len();
                 let marks = v["marks"].as_array()?.iter().filter_map(|m| m.as_str().map(str::to_string)).collect();
                 let held = Held { marks, topic: v["topic"].as_str().unwrap_or("").into(), tokens: v["tokens"].as_i64().unwrap_or(0) };
-                Some(Saved { name, held, bytes })
+                Some(Saved { name, held, bytes, slots: v["slots"].as_u64().map(|n| n as usize) })
             })
             .collect()
+    }
+
+    /// `file` can be restored into the current load of `router_id`: saved with its slot count, or
+    /// with no count known (tried once, see [`restore`](Self::restore)).
+    fn fits(&self, router_id: &str, file: &Saved) -> bool {
+        file.slots.is_none_or(|n| n == self.slots(router_id))
+    }
+
+    /// Restores `name` into `slot`; a file llama-server refuses to load («Unable to restore slot»)
+    /// is removed with its marks, so it is not tried again on every request.
+    fn restore(&self, router_port: u16, router_id: &str, slot: usize, name: &str) -> Result<String, String> {
+        let outcome = slot_action(router_port, router_id, slot, "restore", name);
+        if let Err(e) = &outcome {
+            if e.contains("Unable to restore slot") && std::fs::remove_file(self.dir.join(name)).is_ok() {
+                let _ = std::fs::remove_file(self.dir.join(marks_name(name)));
+                self.state().on_disk.remove(name);
+                return Err(format!("{e} (file removed)"));
+            }
+        }
+        outcome
     }
 
     /// The saved file sharing the most messages with `shape`, at least its whole stable start and
@@ -582,42 +607,63 @@ impl SlotCache {
         let in_slot = self.state().held.get(router_id).and_then(|m| m.get(&slot)).map_or(0, |h| shared(&h.marks, &shape.marks).saturating_sub(1));
         self.saved(router_id)
             .into_iter()
+            .filter(|f| self.fits(router_id, f))
             .map(|f| (shared(&f.held.marks, &shape.marks).saturating_sub(1), f))
             .filter(|(common, _)| *common >= shape.stable && *common > in_slot)
             .max_by(|(a, f), (b, g)| a.cmp(b).then(g.bytes.cmp(&f.bytes)))
             .map(|(_, f)| f)
     }
 
-    /// No saved file holds this stable start yet.
+    /// No saved file of the current slot count holds this stable start yet (one of another count is
+    /// replaced: the anchor's name is the same).
     fn needs_anchor(&self, router_id: &str, shape: &Shape) -> bool {
         shape.stable > 0
             && shape.marks.len() > shape.stable
-            && !self.saved(router_id).iter().any(|f| f.held.marks.get(shape.stable) == shape.marks.get(shape.stable))
+            && !self.saved(router_id).iter().any(|f| self.fits(router_id, f) && f.held.marks.get(shape.stable) == shape.marks.get(shape.stable))
     }
 
-    /// Keeps the folder under `max_bytes`, removing the least recently used chats first and anchors
-    /// last (an anchor serves every chat on its start; ds4 weighs them double), each file's marks
-    /// with it, and marks left without their file.
+    /// Keeps the folder under `max_bytes`, each file's marks with it, and marks left without their
+    /// file. Anchors keep at most half of it, the oldest going first; past that the least recently
+    /// used file goes, an anchor counting half its age (it serves every chat on its start; ds4 weighs
+    /// them double). Anchors before chats outright let twenty of them push out every chat (final27).
     pub fn prune(&self) {
         let Ok(entries) = std::fs::read_dir(&self.dir) else { return };
         let paths: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
-        let mut files: Vec<(bool, std::time::SystemTime, u64, PathBuf)> = paths
+        let now = std::time::SystemTime::now();
+        // (age weighted, anchor, size, path), the first to go first.
+        let mut files: Vec<(Duration, bool, u64, PathBuf)> = paths
             .iter()
             .filter(|p| p.extension().is_some_and(|x| x == "bin"))
             .filter_map(|p| {
                 let m = p.metadata().ok()?;
                 let anchor = p.file_name()?.to_string_lossy().contains("-anchor-");
-                Some((anchor, m.modified().ok()?, m.len(), p.clone()))
+                let age = now.duration_since(m.modified().ok()?).unwrap_or_default();
+                Some((if anchor { age / 2 } else { age }, anchor, m.len(), p.clone()))
             })
             .collect();
-        files.sort();
+        files.sort_by_key(|f| std::cmp::Reverse(f.0));
         let mut total: u64 = files.iter().map(|f| f.2).sum();
-        for (_, _, size, path) in files {
+        let mut anchors: u64 = files.iter().filter(|f| f.1).map(|f| f.2).sum();
+        let remove = |f: &(Duration, bool, u64, PathBuf), total: &mut u64, anchors: &mut u64| {
+            if std::fs::remove_file(&f.3).is_ok() {
+                *total -= f.2;
+                if f.1 {
+                    *anchors -= f.2;
+                }
+            }
+        };
+        for f in files.iter().filter(|f| f.1) {
+            if anchors <= self.max_bytes / 2 {
+                break;
+            }
+            remove(f, &mut total, &mut anchors);
+        }
+        for f in &files {
             if total <= self.max_bytes {
                 break;
             }
-            if std::fs::remove_file(&path).is_ok() {
-                total -= size;
+            if f.3.is_file() {
+                remove(f, &mut total, &mut anchors);
             }
         }
         for marks in paths.iter().filter(|p| p.extension().is_some_and(|x| x == "marks")) {
