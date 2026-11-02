@@ -11,8 +11,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
+import tempfile
 import time
 import urllib.request
 from dataclasses import dataclass, field
@@ -216,18 +218,25 @@ class Driver:
 
     def paste(self, text: str | None = None, file: Path | None = None, scratch: Path | None = None) -> None:
         """⌘V to the pid with `text` or `file` on the pasteboard; the person's pasteboard is saved
-        first (every item and type) and put back after, unless they copied something meanwhile."""
-        saved = (scratch or Path("/tmp")) / f"pasteboard-{os.getpid()}.plist"
-        self.run("pasteboard-save", str(saved), pid=False)
+        first (every item and type) and put back after, unless they copied something meanwhile.
+
+        The saved copy may hold whatever the person copied (a password included), so it lives in a
+        folder of its own, readable by this account only, never in the report folder or a shared
+        /tmp name, and goes with the folder (security review 2026-11-02, S3). `scratch` is kept for
+        the callers and not used."""
+        private = Path(tempfile.mkdtemp(prefix="earendel-live-pasteboard-"))
+        saved = private / "pasteboard.plist"
+        change = ""
         try:
+            self.run("pasteboard-save", str(saved), pid=False)
             what = ("pasteboard-file", str(file)) if file else ("pasteboard-text", text or "")
             code, change = self.run(*what, pid=False, quiet=True)
             self.key(9, "cmd")  # ⌘V
             time.sleep(0.6)
         finally:
-            if not self.dry:
+            if not self.dry and saved.exists():
                 self.run("pasteboard-restore", str(saved), change.strip() or "-1", pid=False)
-            saved.unlink(missing_ok=True)
+            shutil.rmtree(private, ignore_errors=True)
 
     def frontmost(self) -> bool:
         """True when Earendel is the app in front (the open panel shows only then)."""

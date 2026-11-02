@@ -195,6 +195,38 @@ class TextEntry(unittest.TestCase):
             self.entered(False, no_pasteboard=True)
 
 
+class PasteboardCopy(unittest.TestCase):
+    """Security review 2026-11-02 (S3): the person's saved pasteboard (a password, perhaps) was
+    written to the report folder or /tmp/pasteboard-<pid>.plist with the default mode, and stayed
+    there when the run was killed. Now: a folder of this account only, removed after the paste."""
+
+    def test_the_saved_copy_is_private_and_removed(self):
+        seen = {}
+
+        def run(*args, pid=True, quiet=False):
+            if args[0] == "pasteboard-save":
+                path = Path(args[1])
+                seen["dir_mode"] = path.parent.stat().st_mode & 0o777
+                seen["path"] = path
+                path.write_bytes(b"copia della persona")
+            if args[0] == "pasteboard-text":
+                return 0, "7"
+            if args[0] == "pasteboard-restore":
+                seen["restored"] = args[1:]
+            return 0, ""
+
+        d = livekit.Driver(_pid=123)
+        report = Path(tempfile.mkdtemp())
+        with mock.patch.object(d, "run", side_effect=run), mock.patch("time.sleep"):
+            d.paste(text="[prova] ciao", scratch=report)
+        self.assertEqual(seen["dir_mode"], 0o700)
+        self.assertFalse(str(seen["path"]).startswith(str(report)), "never in the report folder")
+        self.assertNotEqual(seen["path"].parent, Path("/tmp"))
+        self.assertEqual(seen["restored"], (str(seen["path"]), "7"))
+        self.assertFalse(seen["path"].parent.exists(), "the copy goes with its folder")
+        self.assertEqual(list(report.iterdir()), [])
+
+
 @unittest.skipUnless(sys.platform == "darwin" and livekit.TOOL.exists(), "needs the built driver (tests/live/run.sh)")
 class PasteboardRoundTrip(unittest.TestCase):
     """On a private pasteboard (LIVE_PASTEBOARD), never the person's."""
