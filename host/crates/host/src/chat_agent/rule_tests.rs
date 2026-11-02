@@ -474,3 +474,32 @@ fn an_aggregate_question_on_attached_tables_is_chat_without_the_classifier() {
         assert_eq!(routed(&mut with_files(text, &names), false, &mut Routes::new()).1, 1, "{text}: still the classifier");
     }
 }
+
+/// Live final27k, 19:12: the same question still waited 10.2 s for the classifier. The request names
+/// the file in `files`, in `user_message.files` and in the message's own `files`, and the task loop
+/// adds the table's preview and text before routing: a message carrying files counted as one
+/// carrying images. This is that request's shape.
+#[test]
+fn the_live_request_shape_of_a_total_over_an_attached_csv_is_settled_by_the_rules() {
+    let text = "Quanto ho speso in totale per ogni anno?";
+    let item = json!({"type": "file", "file": {"id": "39bce0bf", "filename": "utenze-2023-2025.csv",
+                      "meta": {"name": "utenze-2023-2025.csv", "content_type": "text/csv", "size": 1761}},
+                      "id": "39bce0bf", "url": "39bce0bf", "name": "utenze-2023-2025.csv", "status": "uploaded",
+                      "size": 1761, "error": "", "itemId": "d1e84f84", "context": "full", "content_type": "text/csv"});
+    let csv = "data;voce;importo\n2023-01-15;acqua;35,38\n2024-01-15;acqua;128,92\n";
+    let mut body = json!({"model": "qwen3.6:35b-coding", "chat_id": "c119fd56", "id": "m1", "files": [item.clone()],
+                          "user_message": {"id": "u1", "parentId": null, "role": "user", "content": text, "files": [item.clone()]},
+                          "messages": [{"role": "user", "content": text, "files": [item.clone()]}]});
+    body[PREVIEW_KEY] = json!({"39bce0bf": ["data;voce;importo", "2023-01-15;acqua;35,38"]});
+    body[TEXT_KEY] = json!({"39bce0bf": {"name": "utenze-2023-2025.csv", "text": csv}});
+    let (route, asked) = routed(&mut body, false, &mut Routes::new());
+    let route = route.unwrap();
+    assert_eq!((route["source"].clone(), asked), (json!("rule"), 0));
+    assert_eq!(route["figures"], json!(true), "the answer comes from the filter's figures");
+    let (plain, _) = routed(&mut user("Che differenza c'è tra TCP e UDP?"), false, &mut Routes::new());
+    assert!(plain.unwrap().get("figures").is_none());
+    // An image still goes to the classifier, however the question is worded.
+    let mut image = body.clone();
+    image["messages"][0]["content"] = json!([{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA"}}]);
+    assert_eq!(routed(&mut image, false, &mut Routes::new()).1, 1);
+}

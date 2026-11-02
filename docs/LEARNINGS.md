@@ -2137,3 +2137,20 @@ the figures exist; r11 already did. Expected: no route wait, one round of about 
 `an_aggregate_question_on_attached_tables_is_chat_without_the_classifier`,
 `test_the_figures_answer_without_a_tool_round_and_the_table_goes_as_its_own_text`.
 
+## 2026-11-02 — The table rule missed the app's request shape
+
+Live final27k, 19:12, Heavy, same CSV and question: right totals, first text 17.6 s, but the route
+still took 10.2 s by `model`. The app's request names the file three times: `files`,
+`user_message.files` and the message's own `files`. `carries_media` treats any non-empty `files`
+list on a message as media, so the turn looked like one with an image and the table rule
+(b75f8ca9) never applied; its test had put the file only at the top level. Fix: for a question on
+tables only, just real images count (`carries_images`); the test now uses the live shape, with the
+preview and text the task loop adds. The rest, from the saved usage and engine.log: 4,183 prompt
+tokens all read again (4.5 s; slot 0 held the router's 1,159-token anchor, and this build's
+changed system text had no chat anchor yet, likely a first turn after the build, not proven),
+then about 2 s of reasoning before the first word; reasoning is now off for answers from the
+figures when the level is «auto». Lesson: write a routing test from the request as the app sends
+it (saved in Open WebUI), not from a hand-made body. Evidence:
+`the_live_request_shape_of_a_total_over_an_attached_csv_is_settled_by_the_rules`,
+`an_answer_from_the_table_figures_does_not_think_unless_the_person_chose_it`.
+

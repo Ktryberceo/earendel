@@ -961,6 +961,10 @@ pub fn route_request(
             route.insert("text_sha256".into(), json!(text_sha256(Some(&current))));
             route.insert("elapsed_ms".into(), json!(0));
             route.insert("keyword".into(), json!(path));
+            if asks_table_figures(body, &current)? {
+                // The chat filter computes the answer's figures (context_budget.figures_note).
+                route.insert("figures".into(), json!(true));
+            }
             return keep_route(body, &current, Value::Object(route), routes, routes_file).map(Some);
         }
         // A cloud chat starts as fast as the cloud allows: with no sign of other work it is the
@@ -1147,6 +1151,15 @@ pub fn clear_chat_text(text: &str) -> bool {
 
 /// Any message of the body or the saved history carries an image or files.
 fn carries_media(body: &Value, history: Option<&Value>) -> bool {
+    carries(body, history, true)
+}
+
+/// Images only: a non-text part, `images`, or a file entry of type image (attached files left out).
+fn carries_images(body: &Value, history: Option<&Value>) -> bool {
+    carries(body, history, false)
+}
+
+fn carries(body: &Value, history: Option<&Value>, any_file: bool) -> bool {
     let mut messages: Vec<&Value> = Vec::new();
     for source in [get(body, "messages"), history.unwrap_or(&Value::Null)] {
         if let Value::Array(items) = source {
@@ -1162,7 +1175,11 @@ fn carries_media(body: &Value, history: Option<&Value>) -> bool {
             Value::Array(parts) => parts.iter().any(|p| p.get("type").and_then(Value::as_str).is_some_and(|t| t != "text")),
             _ => false,
         };
-        parts || truthy(get(m, "files")) || truthy(get(m, "images"))
+        let files = match get(m, "files") {
+            Value::Array(items) if !any_file => items.iter().any(|f| get(f, "type") == &json!("image")),
+            other => truthy(other),
+        };
+        parts || files || truthy(get(m, "images"))
     })
 }
 
@@ -1184,7 +1201,8 @@ pub fn rule_route(body: &Value, history: Option<&Value>, routes: &Routes) -> Res
 fn shows_other_work(body: &Value, current: &str, history: Option<&Value>, routes: &Routes, tables: bool) -> Result<bool, Raise> {
     Ok(asks_to_change_files(current)
         || (!tables && !crate::chat_commands::attachments(body)?.is_empty())
-        || carries_media(body, history)
+        // Live final27k: the message's own `files` (the CSV) counted as media.
+        || if tables { carries_images(body, history) } else { carries_media(body, history) }
         || !project_note(body, current, history, routes)?.is_empty()
         || !crate::chat_commands::delivered_note(body)?.is_empty()
         || keyword_opinion(body, routes)? != "chat")
