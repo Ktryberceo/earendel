@@ -900,6 +900,19 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-02 — On the M2 Max, Heavy is faster without its MTP draft; bigger prefill batches barely help.**
+  Measured with the bundled llama-server (b11960), Earendel closed, one server at a time, q8_0 KV,
+  ctx 32768, thinking off, 400 tokens at temperature 0.6, two runs each (DwarfStar study ideas 3 and
+  7, `output/dwarfstar-studio/RAPPORTO.md`). Generation, prose / code tokens per second: no draft
+  56.7, 49.2 / 50.9, 47.5; n-max 1 47.3, 41.9 / 47.5, 43.2 (accepted 169/229, 184/214); n-max 2 (the
+  setting until now) 42.1, 36.7 / 42.5, 40.4; n-max 3 24.5, 20.3 / 23.4, 19.3. The draft is accepted
+  often but each check costs more than it saves on this GPU, so `mtp` is off for every role
+  (catalog.rs); the 512 MiB of the MTP head are saved too. Prefill on 7,552 tokens: Heavy 1,057 tok/s
+  at ubatch 512, 1,117 at 1024, 1,132 at 2048 (+0.5 GB RSS); Light 525 at 512, 511 at 2048: batch stays
+  512. The 81 tok/s Heavy prefill seen on final27d was swap, not batch size. Re-measure on another Mac
+  before turning MTP back on there; long-context jobs (20K tokens) were not measured.
+
+
 - **2026-11-02 — A reply Open WebUI has closed with no text is finished, not slow.** Live final27c,
   `utenze-2023-2025.csv` (1.7 KB, `context: full`, so the CSV reached the model whole): Heavy made
   three calls ending ≈44 s in (llama-server.log), two native Open WebUI tools ran (events.jsonl `tool

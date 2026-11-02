@@ -129,8 +129,7 @@ fn preset_serves_every_role_at_its_context_with_mtp_for_heavy() {
     assert!(h.contains(&format!("model = {}", heavy.model_path.display())));
     assert!(h.contains(&format!("mmproj = {}", heavy.projector_path.as_ref().unwrap().display())));
     assert!(h.contains("ctx-size = 262144"));
-    assert!(h.contains("spec-type = draft-mtp"));
-    assert!(h.contains("spec-draft-n-max = 2"), "draft depth from the model's params:\n{h}");
+    assert!(!h.contains("spec-type"), "Heavy runs without the MTP draft: slower with it on the M2 Max (2026-11-02):\n{h}");
     let m = section("qwen3.8-27b");
     assert!(m.contains("ctx-size = 262144"));
     assert!(!m.contains("spec-type"), "Medium has no draft setting in its Modelfile today");
