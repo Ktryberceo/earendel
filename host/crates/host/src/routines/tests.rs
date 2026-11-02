@@ -554,6 +554,39 @@ mod service_flow {
     }
 
     #[test]
+    fn a_chat_turn_that_expired_is_recorded_as_expired_never_as_answered() {
+        // Live final26: the routine's request went the chat path, timed out at 76 s with no answer
+        // («Questa richiesta è scaduta»), and the card said «Risposto in chat»: the quiet chat was
+        // taken for an answer. The chat turn's own end decides.
+        let (_root, svc) = setup("expired");
+        let id = create(&svc, "ogni giorno alle 9", rome(2026, 10, 30, 8, 0));
+        svc.run_now(OWNER, &json!({"id": id}), rome(2026, 10, 30, 8, 1)).unwrap();
+        let t = rome(2026, 10, 30, 8, 2);
+        svc.tick(&idle(), t);
+        let run = svc.claim(OWNER, t).unwrap()["run"].clone();
+        svc.started(OWNER, &json!({"token": run["token"], "chat_id": "chat-7"}), t + 5, 3).unwrap();
+        svc.tick(&HostView { working_chats: vec!["chat-7".into()], ..idle() }, t + 30);
+        svc.tick(&HostView { finished: vec![(4, "chat-7".into(), "timed_out".into())], ..idle() }, t + 81);
+        assert_eq!(last(&svc)["outcome"], "failed");
+        assert_eq!(last(&svc)["detail"], "expired");
+        assert_eq!(svc.list(OWNER).unwrap()["running"], Value::Null);
+    }
+
+    #[test]
+    fn a_chat_turn_that_answered_ends_the_run_at_once() {
+        let (_root, svc) = setup("answered");
+        let id = create(&svc, "ogni giorno alle 9", rome(2026, 10, 30, 8, 0));
+        svc.run_now(OWNER, &json!({"id": id}), rome(2026, 10, 30, 8, 1)).unwrap();
+        let t = rome(2026, 10, 30, 8, 2);
+        svc.tick(&idle(), t);
+        let run = svc.claim(OWNER, t).unwrap()["run"].clone();
+        svc.started(OWNER, &json!({"token": run["token"], "chat_id": "chat-8"}), t + 5, 3).unwrap();
+        svc.tick(&HostView { finished: vec![(4, "chat-8".into(), "answered".into())], ..idle() }, t + 40);
+        assert_eq!(last(&svc)["outcome"], "answered");
+        assert_eq!(last(&svc)["detail"], Value::Null);
+    }
+
+    #[test]
     fn the_notepad_and_the_monitor_are_saved_and_sent_with_the_run() {
         let (root, svc) = setup("notes");
         let now = rome(2026, 11, 1, 8, 0);

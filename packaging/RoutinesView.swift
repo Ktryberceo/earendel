@@ -171,6 +171,7 @@ enum RoutineText {
         case "app_not_open"?: return "Earendel non era aperto con l'accesso"
         case "app_could_not_start"?: return "la chat non si è aperta"
         case "timeout"?: return "oltre sei ore"
+        case "expired"?: return "la richiesta è scaduta senza una risposta"
         case "baseline"?: return "prima lettura salvata"
         case let code? where code.hasPrefix("monitor_failed: "):
             let reason = String(code.dropFirst("monitor_failed: ".count))

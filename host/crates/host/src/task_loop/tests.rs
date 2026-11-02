@@ -1095,6 +1095,23 @@ fn test_job_result_follows_the_delivery_headline() {
 }
 
 #[test]
+fn a_finished_chat_turn_is_told_to_the_routines_but_not_to_the_app() {
+    // Live final26: a routine's chat turn expired and its card said «Risposto in chat»; the
+    // routines learn each chat turn's end, the app's job notifications stay for jobs only.
+    let (host, _calls, _dir) = fixture(|_| ok(200, b"{}"));
+    for (message, chat, outcome) in [("m0", "c0", "scaduta"), ("m1", "c1", "risposta"), ("m2", "c2", "annullata"), ("m3", "c3", "fallita")] {
+        host.remember(&Turn::new(json!({"message_id": message, "chat_id": chat, "outcome": outcome}), true));
+    }
+    host.remember(&Turn::new(json!({"message_id": "m4", "chat_id": "", "outcome": "risposta"}), true));
+    let finished = crate::routines::http::view(&host).finished;
+    let ends: Vec<(String, String)> = finished.iter().map(|(_, chat, result)| (chat.clone(), result.clone())).collect();
+    assert_eq!(ends, vec![("c0".into(), "timed_out".into()), ("c1".into(), "answered".into()), ("c2".into(), "cancelled".into()), ("c3".into(), "failed".into())]);
+    let seqs: Vec<u64> = finished.iter().map(|(seq, _, _)| *seq).collect();
+    assert!(seqs.windows(2).all(|w| w[0] < w[1]), "one counter with the jobs: {seqs:?}");
+    assert_eq!(super::handle::finished_jobs(&host), json!({"finished": []}), "no job notification for a chat turn");
+}
+
+#[test]
 fn test_a_finished_developer_job_is_listed_once_for_the_app() {
     let (host, _calls, _dir) = fixture(|_| ok(200, b"{}"));
     let chat = Turn::new(json!({"message_id": "m0", "chat_id": "c0", "outcome": "risposta"}), true);
@@ -1106,13 +1123,14 @@ fn test_a_finished_developer_job_is_listed_once_for_the_app() {
     job.set("delivery", json!("verified"));
     host.remember(&job); // remembered twice: one entry, with the last result
     let listed = super::handle::finished_jobs(&host);
-    assert_eq!(listed, json!({"finished": [{"seq": 2, "chat_id": "c1", "result": "verified"}]}));
+    // The chat turn took seq 1 (the routines' counter is shared), not a place in this list.
+    assert_eq!(listed, json!({"finished": [{"seq": 3, "chat_id": "c1", "result": "verified"}]}));
     for n in 0..25 {
         lock(&host.last).finish_job(&format!("x{n}"), "c", "failed");
     }
     let jobs = &lock(&host.last).jobs;
     assert_eq!(jobs.len(), super::state::FINISHED_JOBS);
-    assert_eq!(jobs.last().unwrap().seq, 27);
+    assert_eq!(jobs.last().unwrap().seq, 28);
 }
 
 #[test]

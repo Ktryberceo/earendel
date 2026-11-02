@@ -29,7 +29,12 @@ pub fn now() -> i64 {
 pub fn view(host: &Host) -> HostView {
     let active = host.active_values();
     let working: Vec<_> = active.iter().filter(|t| turn_busy(Some(t))).collect();
-    let finished = lock(&host.last).jobs.iter().map(|j| (j.seq, j.chat_id.clone(), j.result.to_string())).collect();
+    let finished = {
+        let last = lock(&host.last);
+        let mut ends: Vec<(u64, String, String)> = last.jobs.iter().chain(&last.turns).map(|j| (j.seq, j.chat_id.clone(), j.result.to_string())).collect();
+        ends.sort_by_key(|(seq, _, _)| *seq);
+        ends
+    };
     let (python, support) = (host.services_python(), host.scripts.join("developer-support"));
     let probe: super::service::Probe = Arc::new(move |dir: &std::path::Path, command: &str| monitor_probe(dir, command, &python, &support));
     HostView {

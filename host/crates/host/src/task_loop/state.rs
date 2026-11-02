@@ -412,6 +412,10 @@ pub struct Last {
     pub at: f64,
     /// Finished developer jobs, oldest first, for the native app's notification (`GET /earendel/jobs`).
     pub jobs: Vec<FinishedJob>,
+    /// Finished chat turns (no job), for the routines: a routine's request answered in the chat
+    /// ends with its turn, not when the chat goes quiet (final26: an expired turn read «Risposto»).
+    /// Numbered with the jobs' counter.
+    pub turns: Vec<FinishedJob>,
     pub job_seq: u64,
     /// The Open WebUI user who started the verification run: only that account sees or stops it.
     pub verification_user: Option<String>,
@@ -441,7 +445,28 @@ pub fn job_result(outcome: &str, delivery: &str) -> &'static str {
     }
 }
 
+/// A chat turn's end for the routines: the outcome word of [`Last::turns`]; None while it has none.
+pub fn turn_result(outcome: &str) -> Option<&'static str> {
+    match outcome {
+        "risposta" => Some("answered"),
+        "annullata" => Some("cancelled"),
+        "scaduta" => Some("timed_out"),
+        "fallita" => Some("failed"),
+        _ => None,
+    }
+}
+
 impl Last {
+    /// Record a chat turn's end ([`Last::turns`]), the last [`FINISHED_JOBS`] kept.
+    pub fn finish_turn(&mut self, message_id: &str, chat_id: &str, result: &'static str) {
+        self.turns.retain(|j| j.message_id != message_id);
+        self.job_seq += 1;
+        self.turns.push(FinishedJob { seq: self.job_seq, message_id: message_id.into(), chat_id: chat_id.into(), result });
+        if self.turns.len() > FINISHED_JOBS {
+            self.turns.remove(0);
+        }
+    }
+
     /// Record a developer job's end; a turn remembered twice keeps one entry, with its last result.
     pub fn finish_job(&mut self, message_id: &str, chat_id: &str, result: &'static str) {
         self.jobs.retain(|j| j.message_id != message_id);
@@ -659,6 +684,8 @@ impl Host {
         if turn.truthy("developer_contract") && !turn.str("chat_id").is_empty() {
             let result = job_result(&turn.str("outcome"), &turn.str("delivery"));
             last.finish_job(&turn.str("message_id"), &turn.str("chat_id"), result);
+        } else if let Some(result) = turn_result(&turn.str("outcome")).filter(|_| !turn.str("chat_id").is_empty()) {
+            last.finish_turn(&turn.str("message_id"), &turn.str("chat_id"), result);
         }
     }
 

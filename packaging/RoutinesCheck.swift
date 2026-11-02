@@ -287,6 +287,7 @@ enum RoutinesCheck {
         expect(RoutineText.outcome("unchanged") == "Nessun cambiamento", "unchanged outcome")
         expect(RoutineText.detail("baseline") == "prima lettura salvata", "baseline detail")
         expect(RoutineText.detail("monitor_failed: timeout") == "il comando di controllo non ha risposto (timeout)", "monitor failure detail")
+        expect(RoutineText.detail("expired") == "la richiesta è scaduta senza una risposta", "an expired chat turn is said (final26 read «Risposto in chat»)")
         expect(RoutineText.failure("invalid_monitor_command").hasPrefix("Il comando di controllo"), "monitor failure wording")
         // The editor with every field still fits the window.
         page.openEditor(nil)

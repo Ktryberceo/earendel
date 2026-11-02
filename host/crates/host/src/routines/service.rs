@@ -476,7 +476,8 @@ impl<Z: Zone> Service<Z> {
             let record = view.finished.iter().find(|(seq, chat, _)| *chat == flight.chat && *seq > flight.seq_floor);
             let working = view.working_chats.contains(&flight.chat);
             let end = if let Some((_, _, result)) = record {
-                Some((outcome_of(result), None))
+                // A chat turn that expired has no answer (final26: it read «Risposto in chat»).
+                Some((outcome_of(result), (result == "timed_out").then_some("expired")))
             } else if now - flight.since > LONGEST {
                 Some((Outcome::Failed, Some("timeout")))
             } else if !working && flight.quiet_since.is_some_and(|q| now - q >= QUIET) {
