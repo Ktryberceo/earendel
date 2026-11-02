@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Chiavi API: «Crea una chiave…» for each provider
+- Anthropic, OpenAI and xAI each have a «Nuova chiave» row whose «Crea una chiave…» opens that
+  provider's own API-key page in the browser (URLs in one table, verified on the providers' docs on
+  2026-11-02). Fornitori › Account: the ChatGPT plan's note now sits under the group that holds the
+  ChatGPT row (Collegati once connected), not always under Altri fornitori.
+
 ### A total over an attached table starts at once
 - The rule that sends such a question straight to the chat now also holds when the file comes, as
   it does in the app, inside the message itself (live final27k: the message's own file counted as

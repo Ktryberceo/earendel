@@ -397,6 +397,9 @@
 "https://… oppure http://127.0.0.1:1234" = "https://… or http://127.0.0.1:1234";
 "Salva indirizzo" = "Save address";
 "Usa i modelli cloud" = "Use cloud models";
+"Crea una chiave…" = "Create a key…";
+"Nuova chiave" = "New key";
+"Si crea sul sito di %@, con il tuo account: poi incollala qui sotto." = "You create it on the %@ website, with your account: then paste it below.";
 "Spenti: tutto resta sul Mac finché non li accendi." = "Off: everything stays on the Mac until you turn them on.";
 "Accesi: ogni chat può scegliere un modello cloud nel selettore, nel gruppo «Nel cloud»." = "On: each chat can choose a cloud model in the model picker, in the “In the cloud” group.";
 "Endpoint personalizzati" = "Custom endpoints";

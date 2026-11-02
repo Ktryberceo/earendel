@@ -198,10 +198,11 @@ final class ProviderAccountsView: NSView {
     func layOut() {
         let connected: [NSView] = accounts.connected ? [accounts.chatgptRow] : [settingsState(L("Nessun account collegato: collegane uno qui sotto."))]
         let others: [NSView] = (accounts.connected ? [] : [accounts.chatgptRow]) + [accounts.anthropicRow, accounts.xaiRow]
-        fill(connectedSlot, SettingsGroup(L("Collegati"), style: .list(symbol: nil, tag: nil, accessory: nil), connected))
-        fill(otherSlot, SettingsGroup(L("Altri fornitori"),
-                                      footnote: L("Con ChatGPT le richieste contano nel limite del tuo piano, che vedi e cambi in ChatGPT › Impostazioni › Utilizzo: il budget in dollari della pagina Chiavi API vale solo per le chiavi API. Earendel non vede la tua password e non riceve le tue conversazioni di ChatGPT."),
-                                      style: .list(symbol: nil, tag: nil, accessory: nil), others))
+        // The plan's note goes with the group that holds the ChatGPT row (final27l: it stayed under
+        // Altri fornitori while ChatGPT was in Collegati).
+        let plan = L("Con ChatGPT le richieste contano nel limite del tuo piano, che vedi e cambi in ChatGPT › Impostazioni › Utilizzo: il budget in dollari della pagina Chiavi API vale solo per le chiavi API. Earendel non vede la tua password e non riceve le tue conversazioni di ChatGPT.")
+        fill(connectedSlot, SettingsGroup(L("Collegati"), footnote: accounts.connected ? plan : nil, style: .list(symbol: nil, tag: nil, accessory: nil), connected))
+        fill(otherSlot, SettingsGroup(L("Altri fornitori"), footnote: accounts.connected ? nil : plan, style: .list(symbol: nil, tag: nil, accessory: nil), others))
         otherSlot.isHidden = !showingOthers
         more.title = showingOthers ? L("Chiudi") : L("Collega un altro fornitore")
         more.symbol = showingOthers ? "chevron.up" : "chevron.down"
