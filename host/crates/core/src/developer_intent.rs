@@ -279,6 +279,37 @@ pub fn source_verification_requested(value: &Value) -> bool {
     pyre!(r"(?:^|[.;!?]|\b(?:e|poi|and|then))\s*(?:please\s+)?(?:verifica|verify|check)\b", I).is_search(&intent)
 }
 
+/// A request that only asks to run or check the project and report: run or check verbs with
+/// something a project runs (its tests, its build, the program), and no verb that asks to change,
+/// create or fix anything. Live final27, 2026-11-02: «Esegui i test del progetto e dimmi in una riga
+/// se passano» ran the tests, then edited main.py for 10 minutes. Generic: no words of any test request.
+pub fn run_only_requested(text: &str) -> bool {
+    let intent = normalize_developer_intent(&py::s(text));
+    if intent.is_empty() || cancel().is_search(&intent) {
+        return false;
+    }
+    let changes = pyre!(concat!(
+        r"\b(?:aggiung\w*|add|adding|crea\w*|create|genera\w*|generate|implement\w*|ripar\w*|repair|corregg\w*|corrett\w*|correct|",
+        r"fix\w*|riscriv\w*|rewrite|scriv\w*|write|svilupp\w*|develop|modific\w*|modify|edit\w*|cambi\w*|change|aggiorn\w*|update|",
+        r"sistem\w*|risolv\w*|resolve|solve|migliora\w*|improve|refactor\w*|rinomin\w*|rename|cancell\w*|elimin\w*|delete|",
+        r"rimuov\w*|remove|sposta\w*|move|install\w*|convert\w*|traduc\w*|translate|fai\s+passare|make\s+(?:it|them|the)\b)"
+    ), I);
+    if changes.is_search(&intent) {
+        return false;
+    }
+    let runs = pyre!(r"\b(?:esegu\w*|lanci\w*|avvi\w*|run|execute|launch|start|controll\w*|verific\w*|check|verify|testa|compil\w*|compile|build)\b", I);
+    let runnable = pyre!(r"\b(?:test|tests|build|compila|compile|compiles|progetto|project|programma|program|app|suite|script|pytest|cargo|npm|make)\b", I);
+    runs.is_search(&intent) && runnable.is_search(&intent)
+}
+
+/// The message the person wrote last: a follow-up's own text; never answers to a project's questions.
+fn last_request(request: &str) -> Option<&str> {
+    if request.contains(CLARIFIED_LABEL) {
+        return None;
+    }
+    request.rsplit(FOLLOW_LABEL).next()
+}
+
 /// Keep narrow secondary source-preservation constraints out of selection.
 ///
 /// Only an earlier explicit positive project action permits masking. Leading
@@ -413,6 +444,7 @@ pub fn contract(request: &str) -> Value {
     let request_value = py::s(request);
     result.insert("needs_migration".into(), Value::Bool(migration_requested(&request_value)));
     result.insert("source_readonly".into(), Value::Bool(source_verification_requested(&request_value)));
+    result.insert("run_only".into(), Value::Bool(last_request(request).is_some_and(run_only_requested)));
     result.insert("limit_s".into(), json!(DEVELOPER_LIMIT_S));
     result.insert("prerequisites".into(), prerequisites(runtime));
     let names: Vec<String> = pyre!(r#"\b(?:progetto|project)\s+(?:chiamato|denominato|named)\s+("[^"\n]*"|“[^”\n]*”|\S+)"#, I)
@@ -834,6 +866,31 @@ mod tests {
         let mut routes = Routes::new();
         routes.remember(text, route);
         developer_request(&json!({"user_message": text}), true, &routes).unwrap()
+    }
+
+    /// Live final27, 2026-11-02: a routine's «Esegui i test del progetto e dimmi in una riga se passano»
+    /// ran the tests and then edited main.py for 10 minutes. Only the current message decides.
+    #[test]
+    fn a_request_only_to_run_or_check_is_run_only() {
+        for text in ["Esegui i test del progetto e dimmi in una riga se passano", "controlla se il progetto compila",
+                     "lancia i test e riassumi i risultati", "Run the tests and tell me if they pass"] {
+            assert!(run_only_requested(text), "{text}");
+            assert_eq!(contract(text)["run_only"], json!(true), "{text}");
+        }
+        for text in ["Esegui i test e correggi quelli che falliscono", "Crea un programma che conta le parole ed esegui i test",
+                     "Esegui un riassunto del documento", "Controlla il codice e sistema i bug", "Modifica main.py e lancia i test",
+                     "Aggiungi i test e lanciali", "Fix the build and run the tests", "Esegui i test, se falliscono riparali"] {
+            assert!(!run_only_requested(text), "{text}");
+            assert_eq!(contract(text)["run_only"], json!(false), "{text}");
+        }
+        let follow = format!("Crea un programma che conta le parole{FOLLOW_LABEL}lancia i test e riassumi i risultati");
+        assert_eq!(contract(&follow)["run_only"], json!(true));
+        let follow = format!("lancia i test{FOLLOW_LABEL}ora aggiungi un test per i file vuoti");
+        assert_eq!(contract(&follow)["run_only"], json!(false));
+        let c = routed("Esegui i test del progetto e dimmi in una riga se passano", develop(json!("python"), false));
+        assert_eq!(c["run_only"], json!(true), "{c}");
+        let clarified = format!("Crea un programma che conta le parole{CLARIFIED_LABEL}esegui i test");
+        assert_eq!(contract(&clarified)["run_only"], json!(false));
     }
 
     #[test]
