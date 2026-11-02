@@ -17,6 +17,12 @@ enum ShortcutKeysCheck {
     final class Target: NSObject {
         var steps: [ZoomStep] = []
         var terminal = 0
+        var tabs = 0
+        var help = 0
+        var copied = 0
+        @objc func nextTab(_ sender: NSMenuItem) { tabs += 1 }
+        @objc func showHelp(_ sender: NSMenuItem) { help += 1 }
+        @objc func copyText(_ sender: NSMenuItem) { copied += 1 }
         @objc func zoomInterface(_ sender: NSMenuItem) { if let step = ZoomStep.of(sender) { steps.append(step) } }
         @objc func toggleTerminal(_ sender: NSMenuItem) { terminal += 1 }
     }
@@ -40,6 +46,22 @@ enum ShortcutKeysCheck {
             item.target = target
         }
         view.addItem(AppShortcuts.zoomInPlusItem(target: target, action: #selector(Target.zoomInterface(_:))))
+        let tab = view.insertItem(withTitle: "Tab successiva", action: #selector(Target.nextTab(_:)), keyEquivalent: "\t", at: view.items.count - 1)
+        tab.keyEquivalentModifierMask = [.control]
+        tab.target = target
+        // Modifica and Aiuto as installMenus builds them: the editing items carry their ids.
+        let editTop = NSMenuItem()
+        main.insertItem(editTop, at: 0)
+        let edit = NSMenu(title: "Modifica")
+        editTop.submenu = edit
+        let copy = edit.addItem(withTitle: "Copia", action: #selector(Target.copyText(_:)), keyEquivalent: "c")
+        copy.identifier = NSUserInterfaceItemIdentifier("copy")
+        copy.target = target
+        let helpTop = NSMenuItem()
+        main.addItem(helpTop)
+        let helpMenu = NSMenu(title: "Aiuto")
+        helpTop.submenu = helpMenu
+        helpMenu.addItem(withTitle: "Aiuto di Earendel", action: #selector(Target.showHelp(_:)), keyEquivalent: "?").target = target
         AppShortcuts.apply(to: main, defaults)
         func item(_ id: String) -> NSMenuItem { view.items.first { $0.identifier?.rawValue == id }! }
 
@@ -92,6 +114,22 @@ enum ShortcutKeysCheck {
         target.steps = []
         expect(!press("*", kVK_ANSI_RightBracket, [.command, .shift]) && target.steps.isEmpty, "⌘* no longer zooms: \(target.steps)")
         expect(press("`", kVK_ANSI_Grave, [.control]) && target.terminal == 1, "⌃` toggles the terminal")
+
+        // final26 (focus in the chat): the web view took ⇧⌘? («Chat temporanea»), ⌃Tab one press in
+        // two and ⌃⇧Tab always. While the focus is in the chat the menus are tried first, all but
+        // Modifica, whose copy and undo stay with the page.
+        let routed = AppShortcuts.routedMenus(main)
+        expect(routed.map(\.title) == ["Vista", "Aiuto"], "menus tried before the chat page: \(routed.map(\.title))")
+        func first(_ characters: String, _ code: Int, _ modifiers: NSEvent.ModifierFlags) -> Bool {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
+                                         characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: UInt16(code))!
+            return AppShortcuts.menuFirst(event, menus: routed)
+        }
+        expect(first("\t", kVK_Tab, [.control]) && target.tabs == 1, "⌃Tab reaches Tab successiva first")
+        expect(first("?", kVK_ANSI_Slash, [.command, .shift]) && target.help == 1, "US ⇧⌘? opens the help first")
+        expect(first("?", kVK_ANSI_Minus, [.command, .shift]) && target.help == 2, "IT ⇧⌘? (⇧⌘') opens the help first")
+        expect(!first("c", kVK_ANSI_C, [.command]) && target.copied == 0, "⌘C stays with the page")
+        expect(!first("a", kVK_ANSI_A, []) && !first("A", kVK_ANSI_A, [.shift]), "typing never reaches the menus first")
 
         // A key the person chose is a key position (a key code), so AppKit's localization applies again.
         AppShortcuts.set("zoomIn", QuickEntryShortcut(keyCode: UInt32(kVK_ANSI_K), modifiers: [.command]), defaults)
