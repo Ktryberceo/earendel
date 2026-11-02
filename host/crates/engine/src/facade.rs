@@ -2758,7 +2758,8 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             Some(c) => Response::json(200, &c.status()),
             None => Response::json(200, &json!({"enabled": false, "available": false})),
         },
-        ("POST", "/earendel/cloud/config") | ("POST", "/earendel/cloud/key") | ("POST", "/earendel/cloud/connect") | ("POST", "/earendel/cloud/chatgpt/connect") | ("POST", "/earendel/cloud/chatgpt/disconnect") => {
+        ("POST", "/earendel/cloud/config") | ("POST", "/earendel/cloud/key") | ("POST", "/earendel/cloud/connect") | ("POST", "/earendel/cloud/chatgpt/connect") | ("POST", "/earendel/cloud/chatgpt/disconnect")
+        | ("POST", "/earendel/cloud/job") | ("POST", "/earendel/cloud/job/release") => {
             let Some(cloud) = &inner.cfg.cloud else { return Response::error(404, "cloud gate not available") };
             if !cloud.admin(req.header(crate::cloud::ADMIN_HEADER)) {
                 return Response::error(403, "forbidden: Earendel's settings only");
@@ -2768,6 +2769,12 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
                 "/earendel/cloud/connect" => cloud.connect(&body),
                 "/earendel/cloud/chatgpt/connect" => cloud.chatgpt_connect(),
                 "/earendel/cloud/chatgpt/disconnect" => cloud.chatgpt_disconnect(),
+                // A developer job's hold (design docs/design/cloud-tools.md §4): 409 says why it stays local.
+                "/earendel/cloud/job" => return match cloud.job_hold(&body) {
+                    Ok(v) => Response::json(200, &v),
+                    Err(e) => Response::json(409, &json!({"reason": e})),
+                },
+                "/earendel/cloud/job/release" => cloud.job_release(&body),
                 _ => cloud.set_config(&body),
             };
             match changed {

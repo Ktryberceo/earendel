@@ -2183,3 +2183,18 @@ that behind `chatgpt_tools` (off). Not settled: whether the plan's models accept
 reads the lite flag from OpenAI's model metadata per model). Lesson: when a protocol's docs are
 terse, the vendor's own open-source client is the reference; a sparse, depth-1 clone of the
 relevant folders takes seconds. Evidence: `chatgpt_tools_behind_the_flag_go_as_a_functions_namespace_and_calls_round_trip`.
+
+## 2026-11-02 — A project request in a cloud chat: refused or silently local; a job's budget needs a hold, not a check
+
+Two paths existed and neither said what happened. A chat set to a cloud model in the selector sends
+`model: cloud/…`; the developer runtime admits only Arc's models (`owned.rs` `CHAT_MODELS`) and
+answered 403 «Utente o modello locale non disponibile.». A chat set with the status-bar chip keeps
+Arc's model in the body (the choice is applied after dispatch), so its job ran locally without a
+word. Now the host marks the chat's cloud model (`cloud_projects::JOB_KEY`), the runtime admits the
+request as Arc's, and the job's model is decided once the project folder is known (consent, then
+the engine's hold). A plain «is there budget left?» check before a job is not enough: the job makes
+dozens of calls and a chat on another model can spend the rest meanwhile, so the engine holds the
+estimate per model name and the job's own calls draw from it. Evidence:
+`a_cloud_chats_project_job_runs_locally_without_consent_and_says_why`,
+`a_jobs_hold_is_kept_from_other_models_and_spent_by_its_own_calls`,
+`a_cloud_job_holds_its_estimate_and_its_calls_draw_from_it`; not run live.

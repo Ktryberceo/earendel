@@ -1455,3 +1455,14 @@
 /* Relaunch.swift, EarendelWindow.swift: «Riavvia ora» refused */
 "Earendel non si è riaperto da solo." = "Earendel did not open again by itself.";
 "Esci da Earendel e riaprilo: la nuova lingua vale da lì." = "Quit Earendel and open it again: the new language applies from there.";
+
+/* DeveloperWindow.swift: Progetti › consent for cloud models (host cloud_projects.rs) */
+"Consenti il cloud…" = "Allow the cloud…";
+"Consenti o ritira il permesso di far lavorare un modello cloud su questo progetto" = "Allow or withdraw permission for a cloud model to work on this project";
+"Ritira il consenso cloud" = "Withdraw cloud consent";
+"Salvo il consenso…" = "Saving consent…";
+"Ritiro il consenso…" = "Withdrawing consent…";
+"Consenso dato: un modello cloud scelto in chat può lavorare su %@." = "Consent given: a cloud model chosen in chat may work on %@.";
+"Consenso ritirato: questo progetto resta sul Mac." = "Consent withdrawn: this project stays on the Mac.";
+"Far lavorare un modello cloud su questo progetto?" = "Let a cloud model work on this project?";
+"Quando in chat scegli un modello cloud e gli chiedi di lavorare su questo progetto, i file di questa cartella usciranno dal Mac verso il suo fornitore:\n\n%@\n\nOgni chiamata resta registrata e conta nel budget del giorno. Puoi ritirare il consenso qui in ogni momento." = "When you choose a cloud model in chat and ask it to work on this project, the files in this folder will leave the Mac for its provider:\n\n%@\n\nEvery call is recorded and counts against the day's budget. You can withdraw consent here at any time.";

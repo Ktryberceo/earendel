@@ -1,0 +1,284 @@
+//! Project work on cloud models (design docs/design/cloud-tools.md §4, cloud-models.md §5 rule 3).
+//!
+//! A developer job sends the project's files to its model through tool results, so a cloud model
+//! may work on a project only with the person's consent for that project's folder:
+//! `<project>/.earendel/cloud.json` = `{"format": 1, "cloud_consent": true, "folder", "granted_at"}`,
+//! host-owned (the sandbox never lets a model write `.earendel`), valid only for the folder it
+//! names (a moved or copied project asks again). It is set or withdrawn by the project's owner
+//! from the app (`/earendel/cloud/projects`, the Progetti window), never by a message's text.
+//!
+//! A project request in a chat set to a cloud model then runs on that model when the project has
+//! consent and the engine holds the job's estimated cost in today's budget
+//! (`POST /earendel/cloud/job`); otherwise on Arc's own model, and the delivery says why. The
+//! hold is released when the job ends; each call still reserves its own cost and writes its own
+//! egress record in the engine.
+
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+pub const FILE: &str = ".earendel/cloud.json";
+pub const ROUTE: &str = "/earendel/cloud/projects";
+/// Set by the host on a chat request whose chat uses a cloud model: that model's name. A client's
+/// copy is discarded on arrival (`completion::route_entry`).
+pub const JOB_KEY: &str = "earendel_cloud_job";
+
+/// The consent for `project`, when it exists and names this very folder.
+pub fn consent(project: &Path) -> Option<Value> {
+    let text = std::fs::read_to_string(project.join(FILE)).ok()?;
+    let v: Value = serde_json::from_str(&text).ok()?;
+    let here = std::fs::canonicalize(project).ok()?;
+    (v["format"] == 1 && v["cloud_consent"] == json!(true) && v["folder"].as_str() == Some(here.to_string_lossy().as_ref())).then_some(v)
+}
+
+/// Gives (`allow`) or withdraws consent for `project`: written whole, readable by this account only.
+pub fn set_consent(project: &Path, allow: bool, now: u64) -> Result<Value, String> {
+    let path = project.join(FILE);
+    if !allow {
+        return match std::fs::remove_file(&path) {
+            Ok(()) => Ok(json!({"cloud_consent": false})),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({"cloud_consent": false})),
+            Err(e) => Err(e.to_string()),
+        };
+    }
+    let here = std::fs::canonicalize(project).map_err(|e| e.to_string())?;
+    let body = json!({"format": 1, "cloud_consent": true, "folder": here.to_string_lossy(), "granted_at": now});
+    let dir = path.parent().ok_or("no folder")?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let temp = dir.join(format!(".cloud.{}.tmp", std::process::id()));
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&temp).map_err(|e| e.to_string())?;
+        f.write_all(format!("{body:#}\n").as_bytes()).map_err(|e| e.to_string())?;
+    }
+    std::fs::rename(&temp, &path).map_err(|e| {
+        let _ = std::fs::remove_file(&temp);
+        e.to_string()
+    })?;
+    Ok(body)
+}
+
+/// The model a job runs on, and what the delivery says about it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Decision {
+    pub model: String,
+    /// The engine's hold for the job's estimate (empty: none, as for the ChatGPT plan).
+    pub hold: String,
+    pub estimate_usd: f64,
+    /// The line the delivery adds: why the project stayed on the Mac, or what left it.
+    pub note: String,
+}
+
+fn label_of(cloud: &str) -> &str {
+    cloud.rsplit('/').next().unwrap_or(cloud)
+}
+
+/// The job's model for `project` when the chat uses `cloud` (a `cloud/…` name), otherwise `local`.
+/// `hold` asks the engine to hold the job's estimate (`POST /earendel/cloud/job`): `Err` is the
+/// engine's reason. Without consent the engine is not asked at all.
+pub fn decide(project: &Path, cloud: Option<&str>, local: &str, turns: u64, hold: &dyn Fn(&Value) -> Result<Value, String>) -> Decision {
+    let stay = |note: String| Decision { model: local.to_string(), hold: String::new(), estimate_usd: 0.0, note };
+    let Some(cloud) = cloud.filter(|c| c.starts_with("cloud/")) else { return stay(String::new()) };
+    let folder = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
+    let name = label_of(cloud);
+    if consent(project).is_none() {
+        return stay(format!(
+            "\n\n_Il progetto è rimasto sul Mac: per farlo lavorare a {name} serve il tuo consenso per la cartella {} \
+             (Progetti › il progetto › «Consenti il cloud»), perché i suoi file uscirebbero dal Mac. L'ha fatto Arc sul Mac._",
+            folder.display()
+        ));
+    }
+    match hold(&json!({"model": cloud, "turns": turns})) {
+        Ok(v) => {
+            let estimate = v["estimate_usd"].as_f64().unwrap_or(0.0);
+            let cost = if v["plan"] == json!(true) { "con il tuo piano ChatGPT".to_string() } else { format!("stima prenotata sul budget di oggi: ${estimate:.2}") };
+            Decision {
+                model: cloud.to_string(),
+                hold: v["id"].as_str().unwrap_or("").to_string(),
+                estimate_usd: estimate,
+                note: format!("\n\n_Questo progetto l'ha fatto {name} nel cloud, con il tuo consenso per {}: i file letti sono usciti dal Mac ({cost})._", folder.display()),
+            }
+        }
+        Err(why) => stay(format!("\n\n_Il progetto è rimasto sul Mac: {why}. L'ha fatto Arc sul Mac._")),
+    }
+}
+
+static HOLDS: Mutex<Option<HashMap<PathBuf, String>>> = Mutex::new(None);
+
+/// Remembers the engine's hold for the job on `project` (released by [`release`]).
+pub fn remember(project: &Path, hold: &str) {
+    if !hold.is_empty() {
+        HOLDS.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(project.to_path_buf(), hold.to_string());
+    }
+}
+
+/// The job on `project` ended: its hold, if any, is taken back (the caller releases it in the engine).
+pub fn take(project: &Path) -> Option<String> {
+    HOLDS.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|m| m.remove(project))
+}
+
+/// The engine's hold for a job (`POST /earendel/cloud/job` with the admin token).
+pub fn engine_hold(request: &Value) -> Result<Value, String> {
+    let dir = crate::cloud_gate::support_dir();
+    let port = crate::cloud_gate::engine_port_for_jobs().ok_or("il motore dei modelli non risponde")?;
+    let token = crate::cloud_gate::admin_token_for_jobs(&dir).ok_or("manca il permesso del motore dei modelli")?;
+    match crate::cloud_gate::engine_call(port, "POST", "/earendel/cloud/job", Some(request), Some(&token)) {
+        Some((200, v)) => Ok(v),
+        Some((_, v)) => Err(v["reason"].as_str().unwrap_or("il cloud ha rifiutato il lavoro").to_string()),
+        None => Err("il motore dei modelli non risponde".into()),
+    }
+}
+
+/// Releases the job's hold on `project` in the engine (nothing to do without one).
+pub fn release(project: &Path) {
+    let Some(id) = take(project) else { return };
+    let dir = crate::cloud_gate::support_dir();
+    if let (Some(port), Some(token)) = (crate::cloud_gate::engine_port_for_jobs(), crate::cloud_gate::admin_token_for_jobs(&dir)) {
+        let _ = crate::cloud_gate::engine_call(port, "POST", "/earendel/cloud/job/release", Some(&json!({"id": id})), Some(&token));
+    }
+}
+
+/// `GET /earendel/cloud/projects` (the owner's projects with their consent and folder) and
+/// `POST /earendel/cloud/projects` `{project, allow}`, for the signed-in owner (`account`, the
+/// Projects folder `<root>/<account>`). Only `progetto-…` folders that exist.
+pub fn answer(root: &Path, account: &str, method: &str, body: &Value, now: u64) -> (u16, Value) {
+    if !crate::cloud_gate::account_ok(account) {
+        return (403, json!({}));
+    }
+    let owner = root.join(account);
+    match method {
+        "GET" => {
+            let mut rows: Vec<Value> = std::fs::read_dir(&owner)
+                .map(|rd| {
+                    rd.flatten()
+                        .filter_map(|e| e.file_name().into_string().ok())
+                        .filter(|n| project_ok(n))
+                        .map(|n| {
+                            let dir = owner.join(&n);
+                            let folder = std::fs::canonicalize(&dir).unwrap_or(dir.clone());
+                            json!({"project": n, "folder": folder.to_string_lossy(), "cloud_consent": consent(&dir).is_some()})
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            rows.sort_by(|a, b| a["project"].as_str().cmp(&b["project"].as_str()));
+            (200, json!({"projects": rows}))
+        }
+        "POST" => {
+            let (Some(project), Some(allow)) = (body["project"].as_str().filter(|p| project_ok(p)), body["allow"].as_bool()) else {
+                return (400, json!({"reason": "invalid_request"}));
+            };
+            let dir = owner.join(project);
+            if !dir.is_dir() || dir.is_symlink() {
+                return (404, json!({"reason": "project_not_found"}));
+            }
+            match set_consent(&dir, allow, now) {
+                Ok(v) => (200, json!({"project": project, "folder": v.get("folder").cloned().unwrap_or(json!(dir.to_string_lossy())), "cloud_consent": allow})),
+                Err(e) => (500, json!({"reason": "not_saved", "detail": e})),
+            }
+        }
+        _ => (404, json!({})),
+    }
+}
+
+fn project_ok(id: &str) -> bool {
+    id.len() == 21 && id.starts_with("progetto-") && id[9..].chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("earendel-cloud-projects-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::canonicalize(dir).unwrap()
+    }
+
+    const HAIKU: &str = "cloud/anthropic/claude-haiku-5-5";
+
+    #[test]
+    fn without_consent_the_job_stays_local_says_why_and_nothing_is_asked_of_the_engine() {
+        let project = scratch("none");
+        let asked = std::cell::Cell::new(false);
+        let d = decide(&project, Some(HAIKU), "qwen3.6:35b-coding", 40, &|_| {
+            asked.set(true);
+            Ok(json!({"id": "x"}))
+        });
+        assert_eq!(d.model, "qwen3.6:35b-coding");
+        assert!(!asked.get(), "no consent: the cloud is not even asked");
+        assert!(d.note.contains("rimasto sul Mac") && d.note.contains(&project.to_string_lossy().to_string()) && d.note.contains("Consenti il cloud"), "{}", d.note);
+        assert_eq!(decide(&project, None, "qwen3.5:9b", 40, &|_| unreachable!()).note, "", "a local chat says nothing");
+    }
+
+    #[test]
+    fn with_consent_the_job_runs_on_the_cloud_model_with_its_estimate_held() {
+        let project = scratch("yes");
+        set_consent(&project, true, 1_793_000_000).unwrap();
+        let file = project.join(FILE);
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        let seen = std::cell::RefCell::new(Value::Null);
+        let d = decide(&project, Some(HAIKU), "qwen3.6:35b-coding", 40, &|r| {
+            *seen.borrow_mut() = r.clone();
+            Ok(json!({"id": "hold-1", "estimate_usd": 0.096}))
+        });
+        assert_eq!(*seen.borrow(), json!({"model": HAIKU, "turns": 40}));
+        assert_eq!((d.model.as_str(), d.hold.as_str()), (HAIKU, "hold-1"));
+        assert!(d.note.contains("claude-haiku-5-5") && d.note.contains("$0.10") && d.note.contains("usciti dal Mac"), "{}", d.note);
+        // The engine refuses (budget): local, with the engine's reason.
+        let d = decide(&project, Some(HAIKU), "qwen3.6:35b-coding", 40, &|_| Err("la stima del lavoro ($3.80) supera il budget rimasto oggi ($2.00 di $2.00)".into()));
+        assert_eq!(d.model, "qwen3.6:35b-coding");
+        assert!(d.note.contains("supera il budget"), "{}", d.note);
+        // Withdrawn: local again.
+        set_consent(&project, false, 0).unwrap();
+        assert!(consent(&project).is_none() && !file.exists());
+    }
+
+    #[test]
+    fn consent_belongs_to_its_folder_a_copied_project_asks_again() {
+        let a = scratch("copy-a");
+        set_consent(&a, true, 1).unwrap();
+        let b = scratch("copy-b");
+        std::fs::create_dir_all(b.join(".earendel")).unwrap();
+        std::fs::copy(a.join(FILE), b.join(FILE)).unwrap();
+        assert!(consent(&a).is_some());
+        assert!(consent(&b).is_none(), "the file names another folder");
+        std::fs::write(a.join(FILE), r#"{"format": 1, "cloud_consent": "yes", "folder": "x"}"#).unwrap();
+        assert!(consent(&a).is_none(), "a damaged file is no consent");
+    }
+
+    #[test]
+    fn the_owner_lists_and_sets_consent_only_for_their_own_existing_projects() {
+        let root = scratch("routes");
+        let account = "0123456789abcdef01234567";
+        let project = "progetto-0123456789ab";
+        std::fs::create_dir_all(root.join(account).join(project)).unwrap();
+        std::fs::create_dir_all(root.join(account).join("not-a-project")).unwrap();
+        let (code, list) = answer(&root, account, "GET", &json!({}), 0);
+        assert_eq!(code, 200);
+        assert_eq!(list["projects"].as_array().unwrap().len(), 1);
+        assert_eq!(list["projects"][0]["cloud_consent"], false);
+        assert!(list["projects"][0]["folder"].as_str().unwrap().ends_with(project), "the folder that would leave is shown");
+        let (code, set) = answer(&root, account, "POST", &json!({"project": project, "allow": true}), 5);
+        assert_eq!((code, set["cloud_consent"].clone()), (200, json!(true)));
+        assert_eq!(answer(&root, account, "GET", &json!({}), 0).1["projects"][0]["cloud_consent"], true);
+        assert_eq!(answer(&root, account, "POST", &json!({"project": "../x", "allow": true}), 5).0, 400);
+        assert_eq!(answer(&root, account, "POST", &json!({"project": "progetto-ffffffffffff", "allow": true}), 5).0, 404);
+        assert_eq!(answer(&root, "../other", "GET", &json!({}), 0).0, 403);
+        assert_eq!(answer(&root, account, "POST", &json!({"project": project, "allow": false}), 5).1["cloud_consent"], false);
+    }
+
+    #[test]
+    fn a_hold_is_remembered_per_project_and_taken_once() {
+        let p = PathBuf::from("/tmp/earendel-hold-test-project");
+        remember(&p, "");
+        assert_eq!(take(&p), None, "no hold for the plan");
+        remember(&p, "hold-9");
+        assert_eq!(take(&p).as_deref(), Some("hold-9"));
+        assert_eq!(take(&p), None);
+    }
+}

@@ -71,13 +71,14 @@ async fn cloud_choices(host: &Host, headers: &Headers) -> Res<std::collections::
     Ok(crate::cloud_gate::load_choices(&dir, &crate::cloud_gate::account_key(&user)))
 }
 
-/// The turn goes to a cloud model: the request names one, or the person chose one for this chat.
-async fn cloud_turn(host: &Host, body: &Value, headers: &Headers) -> Res<bool> {
+/// The cloud model this turn goes to: the one the request names, or the one the person chose for
+/// this chat.
+async fn cloud_model(host: &Host, body: &Value, headers: &Headers) -> Res<Option<String>> {
     if crate::cloud_gate::names_cloud(body) {
-        return Ok(true);
+        return Ok(get(body, "model").as_str().map(str::to_string));
     }
     let chat_id = get(body, "chat_id").as_str().unwrap_or("").to_string();
-    Ok(crate::cloud_gate::choice_for(&cloud_choices(host, headers).await?, &chat_id).is_some())
+    Ok(crate::cloud_gate::choice_for(&cloud_choices(host, headers).await?, &chat_id).map(str::to_string))
 }
 
 /// Resolve elliptical requests from the saved branch used by the native client.
@@ -358,6 +359,7 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         m.shift_remove(crate::at_references::KEY);
         m.shift_remove(crate::chat_agent::THINKING_KEY);
         m.shift_remove(crate::chat_agent::CLOUD_KEY);
+        m.shift_remove(crate::cloud_projects::JOB_KEY);
     }
     // No credentials, no inference: Open WebUI and the developer runtime reject the request anyway.
     let exact = earendel_core::rea_intent::rea_request(&body).is_some_and(|v| truthy(&v))
@@ -429,8 +431,13 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
             }
             let project_mode = crate::chat_agent::project_mode_requested(&Value::Object(headers.clone())).map_err(|e| Fail::new(kind_static(&e.kind), e.message))?
                 || names_owned_project(host, &body, headers).await?;
-            if !project_mode && cloud_turn(host, &body, headers).await? {
-                body[crate::chat_agent::CLOUD_KEY] = json!(true);
+            if let Some(cloud) = cloud_model(host, &body, headers).await? {
+                if !project_mode {
+                    body[crate::chat_agent::CLOUD_KEY] = json!(true);
+                }
+                // A project request in this chat may run on the cloud model, with the project's
+                // consent (cloud_projects.rs); the developer runtime decides.
+                body[crate::cloud_projects::JOB_KEY] = json!(cloud);
             }
             let moved = std::mem::take(&mut body);
             let host2 = host.clone();

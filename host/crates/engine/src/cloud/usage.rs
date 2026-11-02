@@ -7,6 +7,11 @@
 //! budget. The answer's bound (`max_tokens`) is lowered to what the remaining budget pays for;
 //! below [`MIN_ANSWER_TOKENS`] the call is refused. At the end the reservation becomes the real cost
 //! ([`Usage::settle`]).
+//!
+//! A developer job on a cloud model first holds its estimated cost ([`Usage::hold`], design
+//! docs/design/cloud-tools.md §4): other models' calls cannot spend what is held, the job's own
+//! calls (same model name) draw from it as they settle, and the hold ends with the job
+//! ([`Usage::release`]) or at its time limit.
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -27,6 +32,30 @@ pub struct Day {
     pub largest_usd: f64,
     /// Calls in flight: their reservations, not saved.
     pub reserved_usd: f64,
+    /// Jobs' holds, not saved.
+    pub holds: Vec<Hold>,
+}
+
+/// What a job on a cloud model holds of today's budget.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hold {
+    pub id: String,
+    /// The cloud model name (`cloud/<provider>/<model>`) whose calls draw from it.
+    pub model: String,
+    pub left_usd: f64,
+    /// Unix seconds after which the hold lapses (a job that never released it).
+    pub until: u64,
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+impl Day {
+    /// What other models' holds keep from a call on `model`.
+    fn held_from(&self, model: &str) -> f64 {
+        self.holds.iter().filter(|h| h.model != model).map(|h| h.left_usd).sum()
+    }
 }
 
 /// What a call in flight holds against the budget.
@@ -47,7 +76,7 @@ impl Day {
         let n = |k: &str| v[k].as_f64().filter(|x| x.is_finite() && *x >= 0.0).unwrap_or(0.0);
         let u = |k: &str| v[k].as_u64().unwrap_or(0);
         Day { date: v["date"].as_str().unwrap_or("").to_string(), spent_usd: n("spent_usd"), calls: u("calls"),
-              input_tokens: u("input_tokens"), output_tokens: u("output_tokens"), largest_usd: n("largest_usd"), reserved_usd: 0.0 }
+              input_tokens: u("input_tokens"), output_tokens: u("output_tokens"), largest_usd: n("largest_usd"), reserved_usd: 0.0, holds: vec![] }
     }
 }
 
@@ -84,10 +113,12 @@ impl Usage {
         let mut day = self.day.lock().unwrap_or_else(|e| e.into_inner());
         let today = (self.today)();
         if day.date != today {
-            // Calls still in flight keep their reservations across midnight.
-            let reserved = day.reserved_usd;
-            *day = Day { date: today, reserved_usd: reserved, ..Day::default() };
+            // Calls still in flight and jobs still running keep their share across midnight.
+            let (reserved, holds) = (day.reserved_usd, std::mem::take(&mut day.holds));
+            *day = Day { date: today, reserved_usd: reserved, holds, ..Day::default() };
         }
+        let now = unix_now();
+        day.holds.retain(|h| h.until > now);
         day
     }
 
@@ -99,10 +130,12 @@ impl Usage {
     /// Reserves one call: its prompt costs `input_usd`, each answer token `output_usd_per_token`,
     /// and the caller wants at most `wanted_tokens`. The reservation's `max_tokens` is the bound to
     /// send (lowered to what the budget left pays for); the error is the sentence the person reads.
-    pub fn reserve(&self, budget: f64, input_usd: f64, output_usd_per_token: f64, wanted_tokens: u64) -> Result<Reservation, String> {
+    /// `model` is the cloud model's name: a job's hold on it is this call's to spend, other
+    /// models' holds are not.
+    pub fn reserve(&self, budget: f64, model: &str, input_usd: f64, output_usd_per_token: f64, wanted_tokens: u64) -> Result<Reservation, String> {
         let mut day = self.current();
-        let refused = |day: &Day| format!("budget giornaliero raggiunto ({} di {})", dollars(day.spent_usd + day.reserved_usd), dollars(budget));
-        let left = budget - day.spent_usd - day.reserved_usd - input_usd.max(0.0);
+        let refused = |day: &Day| format!("budget giornaliero raggiunto ({} di {})", dollars(day.spent_usd + day.reserved_usd + day.held_from(model)), dollars(budget));
+        let left = budget - day.spent_usd - day.reserved_usd - day.held_from(model) - input_usd.max(0.0);
         if !(budget > 0.0) || !left.is_finite() || left <= 0.0 {
             return Err(refused(&day));
         }
@@ -119,10 +152,17 @@ impl Usage {
 
     /// A call ended: its reservation is released, its tokens and cost are added and saved
     /// (`counted` false: it failed before any answer, nothing to count).
-    pub fn settle(&self, r: Reservation, cost_usd: f64, input_tokens: u64, output_tokens: u64, counted: bool) {
+    /// A call on `model` draws its cost from that model's holds first.
+    pub fn settle(&self, r: Reservation, model: &str, cost_usd: f64, input_tokens: u64, output_tokens: u64, counted: bool) {
         {
             let mut day = self.current();
             day.reserved_usd = (day.reserved_usd - r.usd).max(0.0);
+            let mut owed = if counted && cost_usd.is_finite() { cost_usd.max(0.0) } else { 0.0 };
+            for h in day.holds.iter_mut().filter(|h| h.model == model) {
+                let taken = owed.min(h.left_usd);
+                h.left_usd -= taken;
+                owed -= taken;
+            }
         }
         if counted {
             self.add(cost_usd, input_tokens, output_tokens);
@@ -145,12 +185,42 @@ impl Usage {
         }
     }
 
+    /// Holds `usd` of today's budget for a job on `model` for at most `seconds`: the hold's id, or
+    /// why it does not fit (the sentence the person reads).
+    pub fn hold(&self, budget: f64, model: &str, usd: f64, seconds: u64) -> Result<String, String> {
+        let mut day = self.current();
+        let free = budget - day.spent_usd - day.reserved_usd - day.holds.iter().map(|h| h.left_usd).sum::<f64>();
+        if !(usd.is_finite() && usd >= 0.0) || !(budget > 0.0) || usd > free {
+            return Err(format!("la stima del lavoro ({}) supera il budget rimasto oggi ({} di {})", dollars(usd), dollars(free.max(0.0)), dollars(budget)));
+        }
+        let id = format!("hold-{:016x}", rand_u64());
+        day.holds.push(Hold { id: id.clone(), model: model.to_string(), left_usd: usd, until: unix_now() + seconds.max(1) });
+        Ok(id)
+    }
+
+    /// The job ended: what it did not spend is free again.
+    pub fn release(&self, id: &str) -> bool {
+        let mut day = self.current();
+        let before = day.holds.len();
+        day.holds.retain(|h| h.id != id);
+        day.holds.len() != before
+    }
+
     pub fn to_json(&self) -> Value {
         let day = self.snapshot();
         let mut v = day.to_json();
         v["reserved_usd"] = json!(day.reserved_usd);
+        v["held_usd"] = json!(day.holds.iter().map(|h| h.left_usd).sum::<f64>());
         v
     }
+}
+
+fn rand_u64() -> u64 {
+    let mut bytes = [0u8; 8];
+    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
+        let _ = std::io::Read::read_exact(&mut f, &mut bytes);
+    }
+    u64::from_le_bytes(bytes) ^ unix_now()
 }
 
 #[cfg(test)]
@@ -168,33 +238,62 @@ mod tests {
     fn calls_in_flight_cannot_pass_the_budget_together() {
         let u = usage("inflight");
         // $1 budget, prompt $0.10, answers up to 100k tokens at $10/M ($1): lowered to fit.
-        let a = u.reserve(1.0, 0.10, 10.0 / 1e6, 100_000).unwrap();
+        let a = u.reserve(1.0, "m", 0.10, 10.0 / 1e6, 100_000).unwrap();
         assert_eq!(a.max_tokens, 90_000);
         assert!((a.usd - 1.0).abs() < 1e-9);
         // The first holds the whole budget: a second, concurrent call is refused before it leaves.
-        assert!(u.reserve(1.0, 0.10, 10.0 / 1e6, 100_000).unwrap_err().contains("budget"));
+        assert!(u.reserve(1.0, "m", 0.10, 10.0 / 1e6, 100_000).unwrap_err().contains("budget"));
         // It cost less than reserved: the rest is free again.
-        u.settle(a, 0.20, 1000, 10_000, true);
+        u.settle(a, "m", 0.20, 1000, 10_000, true);
         assert!((u.snapshot().spent_usd - 0.20).abs() < 1e-9 && u.snapshot().reserved_usd == 0.0);
-        let b = u.reserve(1.0, 0.10, 10.0 / 1e6, 100_000).unwrap();
+        let b = u.reserve(1.0, "m", 0.10, 10.0 / 1e6, 100_000).unwrap();
         assert_eq!(b.max_tokens, 70_000);
     }
 
     #[test]
     fn a_failed_call_releases_its_reservation_and_counts_nothing() {
         let u = usage("failed");
-        let r = u.reserve(2.0, 0.01, 1e-6, 1000).unwrap();
-        u.settle(r, 0.0, 0, 0, false);
+        let r = u.reserve(2.0, "m", 0.01, 1e-6, 1000).unwrap();
+        u.settle(r, "m", 0.0, 0, 0, false);
         let d = u.snapshot();
         assert_eq!((d.calls, d.reserved_usd, d.spent_usd), (0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn a_jobs_hold_is_kept_from_other_models_and_spent_by_its_own_calls() {
+        let u = usage("hold");
+        let job = u.hold(1.0, "cloud/anthropic/claude-haiku-5-5", 0.60, 3600).unwrap();
+        assert!(u.hold(1.0, "cloud/xai/grok-4.3", 0.50, 3600).unwrap_err().contains("supera il budget"), "only $0.40 left");
+        // Another model sees $0.40: its answer bound is lowered to fit.
+        let other = u.reserve(1.0, "cloud/xai/grok-4.3", 0.0, 10.0 / 1e6, 100_000).unwrap();
+        assert_eq!(other.max_tokens, 40_000);
+        u.settle(other, "cloud/xai/grok-4.3", 0.0, 0, 0, false);
+        // The job's own model sees the whole budget less what is spent.
+        let own = u.reserve(1.0, "cloud/anthropic/claude-haiku-5-5", 0.0, 10.0 / 1e6, 100_000).unwrap();
+        assert_eq!(own.max_tokens, 100_000);
+        u.settle(own, "cloud/anthropic/claude-haiku-5-5", 0.25, 1000, 100, true);
+        let d = u.snapshot();
+        assert!((d.holds[0].left_usd - 0.35).abs() < 1e-9, "the job's call drew from its hold: {d:?}");
+        assert!(u.release(&job) && !u.release(&job));
+        assert!(u.snapshot().holds.is_empty());
+        assert!(u.hold(0.0, "m", 0.0, 60).is_err(), "no budget, no hold");
+    }
+
+    #[test]
+    fn a_hold_lapses_at_its_time_limit() {
+        let u = usage("lapse");
+        u.hold(1.0, "m", 1.0, 3600).unwrap();
+        u.day.lock().unwrap().holds[0].until = 1;
+        assert!(u.snapshot().holds.is_empty());
+        assert!(u.reserve(1.0, "other", 0.0, 1e-6, 1000).is_ok());
     }
 
     #[test]
     fn too_little_left_for_a_useful_answer_is_refused() {
         let u = usage("little");
         u.add(0.999, 0, 0);
-        assert!(u.reserve(1.0, 0.0, 10.0 / 1e6, 16_384).is_err(), "100 tokens left: refused");
-        assert!(u.reserve(0.0, 0.0, 0.0, 10).is_err(), "a zero budget refuses everything");
+        assert!(u.reserve(1.0, "m", 0.0, 10.0 / 1e6, 16_384).is_err(), "100 tokens left: refused");
+        assert!(u.reserve(0.0, "m", 0.0, 0.0, 10).is_err(), "a zero budget refuses everything");
     }
 }
 

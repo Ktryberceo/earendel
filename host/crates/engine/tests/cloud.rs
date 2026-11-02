@@ -1321,3 +1321,43 @@ fn chatgpt_tools_behind_the_flag_go_as_a_functions_namespace_and_calls_round_tri
     assert!(output["output"].as_str().unwrap().contains("sqlite.org"));
     assert!(input.iter().all(|i| !i["content"].as_str().unwrap_or("").contains("[strumento")), "not as text any more");
 }
+
+/// A developer job on a cloud model (design docs/design/cloud-tools.md §4): the host asks the gate
+/// to hold the job's estimate (turns × 20,000 in and 800 out at the model's prices); only the admin
+/// token may; a job that does not fit is refused with the reason (409) and stays local; the job's own
+/// calls still leave and write one egress record each; release frees what it did not spend.
+#[test]
+fn a_cloud_job_holds_its_estimate_and_its_calls_draw_from_it() {
+    let (provider, _calls) = fake(|_| Reply::Sse(anthropic_answer()));
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 1.0)), &[(Provider::Anthropic, FAKE_KEY)]);
+    let post = |path: &str, body: Value, admin: bool| {
+        let headers: &[(&str, &str)] = if admin { &[("X-Earendel-Admin", ADMIN)] } else { &[] };
+        let (code, b) = request(w.port, "POST", path, Some(body), headers);
+        (code, serde_json::from_slice::<Value>(&b).unwrap_or(Value::Null))
+    };
+    assert_eq!(post("/earendel/cloud/job", json!({"model": SONNET, "turns": 10}), false).0, 403, "only Earendel's host");
+    // Sonnet 5.5 at $2 / $10: 10 × (20,000 × 2 + 800 × 10) / 1e6 = $0.48 of $1.
+    let (code, job) = post("/earendel/cloud/job", json!({"model": SONNET, "turns": 10}), true);
+    assert_eq!(code, 200, "{job}");
+    assert!((job["estimate_usd"].as_f64().unwrap() - 0.48).abs() < 1e-9, "{job}");
+    let (code, second) = post("/earendel/cloud/job", json!({"model": SONNET, "turns": 20}), true);
+    assert_eq!(code, 409, "$0.96 does not fit in the $0.52 left");
+    assert!(second["reason"].as_str().unwrap().contains("supera il budget"), "{second}");
+    assert!((cloud_status(&w)["today"]["held_usd"].as_f64().unwrap() - 0.48).abs() < 1e-9);
+
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
+    assert_eq!(status, 200);
+    assert!(text_of(&lines(&body)).ends_with("Ciao Giuseppe"), "the job's call left the Mac");
+    let egress = std::fs::read_to_string(w.dir.join(earendel_engine::cloud::egress::FILE)).unwrap();
+    assert_eq!(egress.lines().count(), 1, "one record per call");
+    // 1000 in and 500 out at $2 / $10 = $0.007, drawn from the hold.
+    let held = cloud_status(&w)["today"]["held_usd"].as_f64().unwrap();
+    assert!((held - 0.473).abs() < 1e-9, "{held}");
+
+    assert_eq!(post("/earendel/cloud/job/release", json!({"id": job["id"]}), true).1["released"], true);
+    assert_eq!(cloud_status(&w)["today"]["held_usd"], 0.0);
+    let (code, plan) = post("/earendel/cloud/job", json!({"model": "cloud/chatgpt/gpt-test", "turns": 10}), true);
+    assert_eq!(code, 409, "a plan model that is not connected: {plan}");
+    let (code, off) = post("/earendel/cloud/job", json!({"model": "cloud/openai/gpt-x", "turns": 10}), true);
+    assert_eq!(code, 409, "{off}");
+}

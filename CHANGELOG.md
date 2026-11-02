@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Projects on cloud models, with consent per folder
+- Progetti › «Consenti il cloud…» shows the project's folder and asks before letting a cloud model
+  work on it; «Ritira il consenso cloud» takes it back. The consent lives in the project's
+  `.earendel/cloud.json` and holds only for that folder.
+- A project request in a chat set to a cloud model runs on that model when the project has consent
+  and the day's budget holds the job's estimate (turns × 20,000 in and 800 out at its prices);
+  otherwise on Arc's model, and the delivery says why and which folder would have left the Mac.
+  Before, such a request was refused («modello locale non disponibile») or silently ran locally.
+- The engine holds a job's estimate (`POST /earendel/cloud/job`, admin): other models cannot spend
+  it, the job's own calls draw from it, and it is released when the job ends. Each call still writes
+  its own egress record.
+
 ### ChatGPT plan: Arc's tools behind a switch (off)
 - With `"chatgpt_tools": true` in `cloud.json`, a chat on a ChatGPT plan model sends Open WebUI's tools
   as OpenAI's preview limits ask and Codex CLI does: one `additional_tools` item with a `functions`

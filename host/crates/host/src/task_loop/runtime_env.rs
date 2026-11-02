@@ -65,6 +65,16 @@ pub struct NativeWs {
     pub cancel: earendel_sandbox::exec::Event,
 }
 
+/// While it lives, the job on this project may hold part of today's cloud budget
+/// (cloud_projects.rs); dropped when the job ends.
+struct CloudHold(PathBuf);
+
+impl Drop for CloudHold {
+    fn drop(&mut self) {
+        crate::cloud_projects::release(&self.0);
+    }
+}
+
 /// A Rust job with the attributes the app sets on the Python object.
 pub struct NativeJob {
     pub job: Job,
@@ -673,6 +683,8 @@ impl NativeEnv {
             }
             EngineJob::open()
         });
+        // A cloud job's hold in today's budget is released when the job ends, however it ended.
+        let _hold = earendel_job::jobs_host::Workspace::root(&job.workspace.rust).ok().flatten().map(|root| CloudHold(PathBuf::from(root)));
         let job2 = job.clone();
         let env = self.clone();
         self.await_job(

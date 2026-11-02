@@ -106,7 +106,7 @@ disponibile.», and a chat whose cloud choice came from the chip runs the job lo
 so (the choice is applied after the job is dispatched, `completion.rs:788-790`). There is no
 per-project consent (cloud-models.md §5 rule 3).
 
-## 4. The plan
+## 4. The plan (built 2026-11-02 on `ai/cloud-tools`; verified with fakes only)
 
 **Step 2 — chat tools with API keys.**
 - `selector_record` copies Arc's tool fields from Arc's own record in Open WebUI (`toolIds`,
@@ -129,17 +129,20 @@ per-project consent (cloud-models.md §5 rule 3).
 - Consent: `<project>/.earendel/cloud.json` = `{"format": 1, "cloud_consent": true, "folder": "<abs
   path>", "granted_at": <unix s>}`, host-owned (the sandbox never lets a model write `.earendel`).
   Valid only for the folder it names (a moved project asks again). Set or withdrawn by the
-  signed-in owner through `POST /earendel/projects/cloud` (the Progetti window), or answered when a
-  cloud chat first asks for work on that project: the answer names the folder that would leave the
-  Mac and how to allow it.
+  signed-in owner through `POST /earendel/cloud/projects` (Progetti › «Consenti il cloud…», which shows the
+  folder and asks first). When a cloud chat first asks for work on a project without consent, the job
+  runs on Arc and the delivery names the folder that would have left the Mac and how to allow it.
 - Routing: a project request in a chat set to a cloud model (picked or chosen in the chip) runs on
-  that cloud model when the project has consent; otherwise on Arc's model, and the job card says
-  why («il progetto resta sul Mac: manca il consenso per <cartella>»).
-- Cost: before the job, the host estimates it from the job's limits (turns × measured prompt and
-  answer sizes × the model's prices) and reserves it in the engine's daily budget
-  (`POST /earendel/cloud/reserve`, admin); a job whose estimate does not fit stays local and says
-  so; the reservation is released when the job ends. Each call still takes its own reservation and
-  writes one egress record (unchanged), so the limit holds even if the estimate is wrong.
+  that cloud model when the project has consent; otherwise on Arc's model (Heavy when installed),
+  and the delivery says why. A request in a chat set to a cloud model in the selector, refused
+  before (403), is now admitted this way.
+- Cost: before the job the engine estimates it from the job's turn limit (Impostazioni › Limiti di
+  Arc) at 20,000 input and 800 output tokens a turn and the model's prices, and holds it in today's
+  budget (`POST /earendel/cloud/job`, admin; `held_usd` in the status). Other models' calls cannot
+  spend the hold; the job's own calls draw from it as they settle. A job whose estimate does not fit
+  stays local and says so; the hold is released when the job ends (or lapses at its time limit).
+  Each call still takes its own reservation and writes one egress record, so the limit holds even
+  if the estimate is wrong.
 - The ChatGPT plan has no dollar budget: a job on a plan model needs consent but no reservation.
 
 ## 5. Costs and risks

@@ -42,6 +42,11 @@ pub const PREFIX: &str = "cloud/";
 /// file readable only by this account, made by the engine at its first start.
 pub const ADMIN_FILE: &str = "engine-admin-key";
 pub const ADMIN_HEADER: &str = "x-earendel-admin";
+/// A job's turn as the estimate counts it: measured developer jobs reach 56,632 prompt tokens and
+/// average far less (docs/LEARNINGS.md 2026-11-02, 397 job histories); 20,000 in and 800 out per turn
+/// is a prudent mean. The hold is only the plan: each call still reserves its own cost.
+pub const JOB_TURN_INPUT_TOKENS: u64 = 20_000;
+pub const JOB_TURN_OUTPUT_TOKENS: u64 = 800;
 /// Seconds a read from the provider may wait (between two events of a stream).
 const READ_TIMEOUT: f64 = 120.0;
 
@@ -424,6 +429,41 @@ impl Cloud {
         Ok(json!({"provider": p.id(), "models": rows, "verified_on": prices::VERIFIED_ON}))
     }
 
+    /// A developer job on cloud model `name` (`POST /earendel/cloud/job`, admin, design
+    /// docs/design/cloud-tools.md §4): checks the model may be used now, estimates the job's cost
+    /// from its turn limit and the model's prices ([`JOB_TURN_INPUT_TOKENS`], [`JOB_TURN_OUTPUT_TOKENS`])
+    /// and holds it in today's budget. `{id, estimate_usd}`; `id` is empty for the ChatGPT plan,
+    /// whose own limit applies. `Err` is why the job stays on the Mac.
+    pub fn job_hold(&self, v: &Value) -> Result<Value, String> {
+        let name = v["model"].as_str().unwrap_or("");
+        let turns = v["turns"].as_u64().filter(|t| (1..=1000).contains(t)).ok_or("numero di turni non valido")?;
+        let seconds = v["seconds"].as_u64().unwrap_or(4 * 3600).clamp(60, 24 * 3600);
+        let cfg = self.config();
+        if !cfg.enabled {
+            return Err("i modelli cloud sono spenti nelle Impostazioni".into());
+        }
+        if name.starts_with(chatgpt::PREFIX) {
+            if !self.plan_models().iter().any(|(n, _)| n == name) {
+                return Err("questo modello del piano ChatGPT non è disponibile ora".into());
+            }
+            return Ok(json!({"id": "", "estimate_usd": 0.0, "plan": true}));
+        }
+        let (provider, model_id) = parse_name(name).ok_or("nome di modello cloud non valido")?;
+        if !self.usable_models().iter().any(|(n, _, _)| n == name) {
+            return Err(format!("{model_id} non è utilizzabile ora (fornitore, chiave o prezzo nelle Impostazioni)"));
+        }
+        let price = cfg.provider(provider).model(&model_id).cloned().ok_or("modello senza prezzo")?.for_prompt(JOB_TURN_INPUT_TOKENS);
+        let estimate = turns as f64 * price.cost(JOB_TURN_INPUT_TOKENS, JOB_TURN_OUTPUT_TOKENS);
+        let id = self.usage.hold(cfg.daily_budget_usd, name, estimate, seconds)?;
+        Ok(json!({"id": id, "estimate_usd": estimate}))
+    }
+
+    /// `POST /earendel/cloud/job/release` (admin) `{id}`: the job ended, its unspent hold is free.
+    pub fn job_release(&self, v: &Value) -> Result<Value, String> {
+        let id = v["id"].as_str().unwrap_or("");
+        Ok(json!({"released": !id.is_empty() && self.usage.release(id)}))
+    }
+
     /// The fallback's local model and its role's name ("Light").
     pub fn fallback_model(&self) -> String {
         self.config().fallback_model
@@ -431,7 +471,7 @@ impl Cloud {
 
     fn finish(&self, e: Ended) {
         let cost = e.price.cost(e.input_tokens, e.output_tokens);
-        self.usage.settle(e.reservation, cost, e.input_tokens, e.output_tokens, e.outcome != "failed_before_answer");
+        self.usage.settle(e.reservation, &name_of(e.provider, &e.price.id), cost, e.input_tokens, e.output_tokens, e.outcome != "failed_before_answer");
         self.egress.append(&egress::Record {
             provider: e.provider.id().into(),
             model: e.price.id.clone(),
@@ -514,7 +554,7 @@ impl Cloud {
         let price = price.for_prompt(prompt_tokens);
         let input_usd = price.cost(prompt_tokens, 0);
         let per_token = price.output_per_mtok.unwrap_or(0.0) / 1e6;
-        let reservation = self.usage.reserve(cfg.daily_budget_usd, input_usd, per_token, wanted)?;
+        let reservation = self.usage.reserve(cfg.daily_budget_usd, &name_of(provider, &model_id), input_usd, per_token, wanted)?;
         payload[bound_key] = json!(reservation.max_tokens);
         let bytes = payload.to_string().into_bytes();
         let base = pc.base_url.trim_end_matches('/');

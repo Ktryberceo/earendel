@@ -92,6 +92,11 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private let importDataButton = NSButton(title: L("Copia database…"), target: nil, action: nil)
     private let inspectDataButton = NSButton(title: L("Stato dati"), target: nil, action: nil)
     private let rollbackDataButton = NSButton(title: L("Ripristina versione precedente"), target: nil, action: nil)
+    /// Whether a cloud model chosen in chat may work on this project (host cloud_projects.rs): the
+    /// project's folder leaves the Mac only with this consent, given here after seeing the folder.
+    private let cloudButton = NSButton(title: L("Consenti il cloud…"), target: nil, action: nil)
+    /// Each project's consent and the folder that would leave the Mac (`GET /earendel/cloud/projects`).
+    private var cloudConsent: [String: (allowed: Bool, folder: String)] = [:]
     private let status = NSTextField(wrappingLabelWithString: L("Seleziona una cartella per creare una copia di lavoro locale."))
     private let projectDetails = NSTextField(wrappingLabelWithString: L("Nessun progetto selezionato."))
     private let dataDetails = NSTextField(wrappingLabelWithString: L("Nessuna copia SQLite selezionata."))
@@ -151,7 +156,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         let analysisHelp = NSTextField(wrappingLabelWithString: L("Prepara una domanda sui sorgenti, senza avviare il progetto."))
         let analysisRow = NSStackView(views: [analyzeButton, analysisHelp])
         analysisRow.orientation = .horizontal; analysisRow.spacing = 10
-        let dataRow = NSStackView(views: [importDataButton, inspectDataButton, rollbackDataButton])
+        let dataRow = NSStackView(views: [importDataButton, inspectDataButton, rollbackDataButton, cloudButton])
         dataRow.orientation = .horizontal; dataRow.spacing = 10
         let stack = NSStackView(views: [introduction, projectRow, projectDetails, analysisRow, dataRow, dataDetails, actionRow, status, preview, previewConsole])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 14
@@ -176,7 +181,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         ])
         projectsMenu.setContentHuggingPriority(.defaultLow, for: .horizontal)
         for button in [importButton, refreshButton, copyButton, recipeButton, undoButton, analyzeButton, previewButton, stopButton,
-                       importDataButton, inspectDataButton, rollbackDataButton] { button.target = self }
+                       importDataButton, inspectDataButton, rollbackDataButton, cloudButton] { button.target = self }
         importButton.action = #selector(importProject)
         refreshButton.action = #selector(refreshProjects)
         copyButton.action = #selector(copyProjectName)
@@ -191,6 +196,8 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         importDataButton.action = #selector(importData)
         inspectDataButton.action = #selector(inspectData)
         rollbackDataButton.action = #selector(rollbackData)
+        cloudButton.action = #selector(toggleCloud)
+        cloudButton.setAccessibilityLabel(L("Consenti o ritira il permesso di far lavorare un modello cloud su questo progetto"))
         renderSelection(); updateControls(); WindowChrome.place(panel)
     }
 
@@ -244,6 +251,8 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         importDataButton.isEnabled = available && selectedProject != nil && !previewActive
         inspectDataButton.isEnabled = available && selectedProject != nil && !previewActive
         rollbackDataButton.isEnabled = available && selectedProject?.selectedData != nil && !previewActive
+        cloudButton.isEnabled = available && selectedProject.map { cloudConsent[$0.id] != nil } == true
+        cloudButton.title = selectedProject.flatMap { cloudConsent[$0.id] }?.allowed == true ? L("Ritira il consenso cloud") : L("Consenti il cloud…")
         stopButton.isEnabled = !stopRequested && (previewActive || busy || pickerOpen)
         if busy || stopRequested { activity.startAnimation(nil) } else { activity.stopAnimation(nil) }
     }
@@ -330,6 +339,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 let parsed = values.compactMap(Project.init)
                 if parsed.count == values.count {
                     self.replaceProjects(parsed, selectedID: previous)
+                    self.refreshCloud()
                     self.status.stringValue = parsed.isEmpty ? L("Nessuna copia di lavoro. Importa una cartella Frontend o Backend.") : "Progetti locali aggiornati."
                 } else { self.status.stringValue = L("Elenco progetti non valido. Riprova.") }
             } else { self.status.stringValue = self.failure(code, value) }
@@ -383,6 +393,62 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             self.endAction()
             if thenRefresh && (200...201).contains(code) { self.refreshProjects() }
         }
+    }
+
+    private func refreshCloud() {
+        cloudRequest(method: "GET", body: nil) { [weak self] code, value in
+            guard let self = self, code == 200, let rows = value["projects"] as? [[String: Any]] else { return }
+            var consent: [String: (allowed: Bool, folder: String)] = [:]
+            for row in rows {
+                if let id = row["project"] as? String, let folder = row["folder"] as? String {
+                    consent[id] = (row["cloud_consent"] as? Bool == true, folder)
+                }
+            }
+            self.cloudConsent = consent
+            self.updateControls()
+        }
+    }
+
+    @objc private func toggleCloud() {
+        guard let project = selectedProject, let current = cloudConsent[project.id] else { return }
+        let send = { [weak self] (allow: Bool) in
+            guard let self = self else { return }
+            self.begin(allow ? L("Salvo il consenso…") : L("Ritiro il consenso…"))
+            self.cloudRequest(method: "POST", body: ["project": project.id, "allow": allow]) { [weak self] code, value in
+                guard let self = self else { return }
+                if code == 200, let allowed = value["cloud_consent"] as? Bool {
+                    self.cloudConsent[project.id] = (allowed, current.folder)
+                    self.status.stringValue = allowed
+                        ? L("Consenso dato: un modello cloud scelto in chat può lavorare su \(current.folder).")
+                        : L("Consenso ritirato: questo progetto resta sul Mac.")
+                } else { self.status.stringValue = self.failure(code, value) }
+                self.endAction()
+            }
+        }
+        if current.allowed { send(false); return }
+        confirm(L("Far lavorare un modello cloud su questo progetto?"),
+                message: L("Quando in chat scegli un modello cloud e gli chiedi di lavorare su questo progetto, i file di questa cartella usciranno dal Mac verso il suo fornitore:\n\n\(current.folder)\n\nOgni chiamata resta registrata e conta nel budget del giorno. Puoi ritirare il consenso qui in ogni momento."),
+                button: L("Consenti")) { send(true) }
+    }
+
+    /// `/earendel/cloud/projects` on the host, with the same login as the other project requests.
+    private func cloudRequest(method: String, body: [String: Any]?, completion: @escaping (Int, [String: Any]) -> Void) {
+        guard !token.isEmpty else { DispatchQueue.main.async { completion(401, [:]) }; return }
+        var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/cloud/projects")!)
+        request.httpMethod = method; request.timeoutInterval = 30
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        if let body = body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        session.dataTask(with: request) { data, response, _ in
+            let value = data.flatMap { bytes -> [String: Any]? in
+                guard bytes.count <= 1_048_576 else { return nil }
+                return try? JSONSerialization.jsonObject(with: bytes) as? [String: Any]
+            } ?? [:]
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            DispatchQueue.main.async { completion(code, value) }
+        }.resume()
     }
 
     private func replaceProjects(_ list: [Project], selectedID: String?) {

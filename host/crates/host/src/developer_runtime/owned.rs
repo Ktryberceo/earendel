@@ -94,6 +94,45 @@ impl<'e> Rt<'e> {
         Ok(super::stand_in_notice(&model, &downloads, epoch - (monotonic() - started)))
     }
 
+    /// The request as the runtime admits it when the chat's model is a cloud model the host marked
+    /// (`cloud_projects::JOB_KEY`): the same body with Arc's model for a job (Heavy when installed,
+    /// else Arc's first chat model). `None`: nothing to change.
+    fn cloud_body(&self, lp: &Value, body: &Value) -> R<Option<Value>> {
+        let model = py::dget(body, "model")?;
+        let marked = py::dget(body, crate::cloud_projects::JOB_KEY)?;
+        if !model.as_str().is_some_and(|m| m.starts_with("cloud/") && marked.as_str() == Some(m)) {
+            return Ok(None);
+        }
+        let heavy = self.review_model()?;
+        let local = if py::truthy(&heavy) {
+            heavy
+        } else {
+            py::items(&self.chat_models(lp)?).and_then(|m| m.into_iter().next()).unwrap_or(Value::Null)
+        };
+        let mut copy = body.clone();
+        copy["model"] = local;
+        Ok(Some(copy))
+    }
+
+    /// The model the job on `root` runs on (design docs/design/cloud-tools.md §4): the chat's cloud
+    /// model when the project has consent and the engine holds the estimate, else the request's own
+    /// (local) model. Decided once per turn; the delivery's line says which and why.
+    pub(super) fn cloud_job_model(&self, turn: &Value, body: &Value, root: &str) -> R<Value> {
+        let decided = self.get(turn, "developer_job_model")?;
+        if py::truthy(&decided) {
+            return Ok(decided);
+        }
+        let local = py::str_of(&py::ditem(body, "model")?);
+        let cloud = py::dget(body, crate::cloud_projects::JOB_KEY)?;
+        let turns = crate::arc_settings::ArcSettings::current().max_turns.max(1) as u64;
+        let project = std::path::Path::new(root);
+        let d = crate::cloud_projects::decide(project, cloud.as_str(), &local, turns, &crate::cloud_projects::engine_hold);
+        crate::cloud_projects::remember(project, &d.hold);
+        self.set(turn, "developer_cloud_note", json!(d.note))?;
+        self.set(turn, "developer_job_model", json!(d.model))?;
+        Ok(json!(d.model))
+    }
+
     pub(super) fn deadline_of(&self, turn: &Value) -> R<()> {
         if self.contains_key(turn, "deadline")? {
             return Ok(());
@@ -220,7 +259,9 @@ impl<'e> Rt<'e> {
         if !selected.is_null() {
             kwargs.insert("migration_binding".into(), self.item(turn, "developer_selected_data")?);
         }
-        let args = vec![workspace.clone(), self.item(turn, "developer_contract")?, py::ditem(body, "model")?];
+        let decided = self.get(turn, "developer_job_model")?;
+        let model = if py::truthy(&decided) { decided } else { py::ditem(body, "model")? };
+        let args = vec![workspace.clone(), self.item(turn, "developer_contract")?, model];
         let job = self.sync_kw(&class, None, args, kwargs)?;
         *job_slot.borrow_mut() = job.clone();
         self.set(cell, "job", job.clone())?;
@@ -391,6 +432,8 @@ impl<'e> Rt<'e> {
         text = super::with_helpers(&text, &request, &rows);
         text.push_str(&self.migration_notice(turn)?);
         text.push_str(&self.stand_in_line(turn, body)?);
+        // Whether the project left the Mac for a cloud model, or stayed and why (cloud_projects.rs).
+        text.push_str(&py::str_of(&self.get(turn, "developer_cloud_note")?));
         let brief = self.attr_or_none(&job, "brief")?;
         let live = self.get(turn, "developer_live")?;
         if py::truthy(&brief) && !live.is_null() {
@@ -687,6 +730,17 @@ impl<'e> Rt<'e> {
             ];
             return Ok(py::truthy(&self.awaited(&g, None, args, Map::new())?));
         }
+        // A chat set to a cloud model in the selector names it in `model`; the host marked it
+        // (cloud_projects::JOB_KEY). Everything here runs as for Arc's own model, and only the job's
+        // model is decided, with the project's consent, once the project is known.
+        let local_body;
+        let body = match self.cloud_body(lp, body)? {
+            Some(b) => {
+                local_body = b;
+                &local_body
+            }
+            None => body,
+        };
         let (status, raw) = self.exchange(lp, "GET", "/api/v1/auths/", auth, None, Some(3.0))?;
         let user_id = if py::eq(&status, &json!(200)) {
             match py::loads(&raw) {
@@ -938,7 +992,8 @@ impl<'e> Rt<'e> {
                 if !self.get(turn, "developer_selected_data")?.is_null() {
                     kwargs.insert("migration_binding".into(), self.item(turn, "developer_selected_data")?);
                 }
-                let job = self.sync_kw(&job_class, None, vec![workspace.clone(), contract.clone(), py::ditem(body, "model")?], kwargs)?;
+                let model = self.cloud_job_model(turn, body, &root)?;
+                let job = self.sync_kw(&job_class, None, vec![workspace.clone(), contract.clone(), model], kwargs)?;
                 if self.has_attr(&job, "preferences_path")? {
                     // The person's language and formats, per account next to their projects (M1.16).
                     self.set_attr(&job, "preferences_path", py::path_value(&py::join(&owner, super::PREFERENCES_FILE)))?;

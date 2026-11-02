@@ -159,6 +159,16 @@ fn admin_token(dir: &Path) -> Option<String> {
     (t.len() == 64 && t.chars().all(|c| c.is_ascii_hexdigit())).then(|| t.to_string())
 }
 
+/// [`engine_port`] for a developer job's hold (cloud_projects.rs).
+pub(crate) fn engine_port_for_jobs() -> Option<u16> {
+    engine_port()
+}
+
+/// [`admin_token`] for a developer job's hold (cloud_projects.rs): the host asks the engine itself.
+pub(crate) fn admin_token_for_jobs(dir: &Path) -> Option<String> {
+    admin_token(dir)
+}
+
 /// The model engine's port (`OLLAMA_URL`), unless test isolation keeps the live one closed.
 fn engine_port() -> Option<u16> {
     let port = earendel_job::job_runner::Endpoint::parse(&crate::chat_agent::ollama_url()).ok()?.port;

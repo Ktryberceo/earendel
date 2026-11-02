@@ -100,6 +100,29 @@ fn reply(code: u16, value: &Value) -> Vec<u8> {
     reply_json(i64::from(code), &serde_json::to_string(value).unwrap_or_else(|_| "{}".into()))
 }
 
+/// `/earendel/cloud/projects` (cloud_projects.rs): the same caller rule as the routines (the app's
+/// Bearer login, no browser context), the owner's own projects only.
+pub async fn project_cloud(host: &Arc<Host>, method: &str, headers: &Headers, body: &[u8]) -> Res<Vec<u8>> {
+    project_cloud_in(root_dir(), host, method, headers, body).await
+}
+
+async fn project_cloud_in(root: std::path::PathBuf, host: &Arc<Host>, method: &str, headers: &Headers, body: &[u8]) -> Res<Vec<u8>> {
+    let Some(user) = user_of(host, headers).await? else { return Ok(reply(403, &json!({}))) };
+    let body: Value = if method == "POST" {
+        match serde_json::from_slice::<Value>(if body.is_empty() || body.len() > BODY_LIMIT { b"null" } else { body }) {
+            Ok(v) if v.is_object() => v,
+            _ => return Ok(reply(400, &json!({"reason": "invalid_request"}))),
+        }
+    } else {
+        json!({})
+    };
+    let (method, owner) = (method.to_string(), owner_of(&user));
+    let (code, value) = tokio::task::spawn_blocking(move || crate::cloud_projects::answer(&root, &owner, &method, &body, now() as u64))
+        .await
+        .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+    Ok(reply(code, &value))
+}
+
 /// One request on `/earendel/routines*`: the whole reply, status line included.
 pub async fn answer(host: &Arc<Host>, method: &str, route: &str, headers: &Headers, body: &[u8]) -> Res<Vec<u8>> {
     answer_with(shared(), host, method, route, headers, body).await
@@ -156,6 +179,37 @@ mod tests {
         let code = text.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
         let body = text.split("\r\n\r\n").nth(1).unwrap_or("{}");
         (code, serde_json::from_str(body).unwrap_or(Value::Null))
+    }
+
+    /// Progetti › «Consenti il cloud…»: only the app's own login, never a browser page.
+    #[test]
+    fn cloud_consent_needs_the_apps_login_and_reaches_only_that_accounts_projects() {
+        let dir = scratch("cloud-consent-http");
+        let root = dir.join("Projects");
+        std::fs::create_dir_all(root.join(owner_of("user-1")).join("progetto-aaaaaaaaaaaa")).unwrap();
+        std::fs::create_dir_all(root.join(owner_of("user-2")).join("progetto-bbbbbbbbbbbb")).unwrap();
+        let (host, _calls) = host_with(&dir, quiet_services(), Box::new(|call| {
+            let signed = call.headers.get("authorization").is_some_and(|v| v == "Bearer good");
+            if signed { ok(200, br#"{"id":"user-1"}"#) } else { ok(401, b"{}") }
+        }));
+        let mut good = Headers::new();
+        good.insert("authorization".into(), "Bearer good".into());
+        let mut page = good.clone();
+        page.insert("origin".into(), "http://127.0.0.1:47321".into());
+        let allow = br#"{"project":"progetto-aaaaaaaaaaaa","allow":true}"#;
+        run(&host, async {
+            assert_eq!(status(&project_cloud_in(root.clone(), &host, "POST", &Headers::new(), allow).await.unwrap()).0, 403);
+            assert_eq!(status(&project_cloud_in(root.clone(), &host, "POST", &page, allow).await.unwrap()).0, 403, "not from a page");
+            let (code, set) = status(&project_cloud_in(root.clone(), &host, "POST", &good, allow).await.unwrap());
+            assert_eq!((code, set["cloud_consent"].clone()), (200, json!(true)));
+            let (_, listed) = status(&project_cloud_in(root.clone(), &host, "GET", &good, b"").await.unwrap());
+            assert_eq!(listed["projects"].as_array().map(Vec::len), Some(1), "only user-1's projects: {listed}");
+            let other = br#"{"project":"progetto-bbbbbbbbbbbb","allow":true}"#;
+            assert_eq!(status(&project_cloud_in(root.clone(), &host, "POST", &good, other).await.unwrap()).0, 404, "another account's project");
+            assert_eq!(status(&project_cloud_in(root.clone(), &host, "POST", &good, b"[1]").await.unwrap()).0, 400);
+        });
+        assert!(crate::cloud_projects::consent(&root.join(owner_of("user-1")).join("progetto-aaaaaaaaaaaa")).is_some());
+        assert!(crate::cloud_projects::consent(&root.join(owner_of("user-2")).join("progetto-bbbbbbbbbbbb")).is_none());
     }
 
     #[test]

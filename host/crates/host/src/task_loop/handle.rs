@@ -541,6 +541,13 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         let io = ControlIo { reader: shared.clone(), writer: writer.clone(), method, route, headers, rest };
         return host.services.sessions.handle_control(host, io).await;
     }
+    if route == crate::cloud_projects::ROUTE {
+        // Progetti › «Consenti il cloud»: the signed-in owner, from the app only (as the routines).
+        let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
+        let answer = crate::routines::http::project_cloud(host, &method, &headers, &body).await?;
+        writer.write(&answer).await?;
+        return Ok(());
+    }
     if route.starts_with("/earendel/routines") {
         let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
         let answer = crate::routines::http::answer(host, &method, &route, &headers, &body).await?;

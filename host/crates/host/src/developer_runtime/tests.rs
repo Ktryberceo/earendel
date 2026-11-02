@@ -1100,3 +1100,41 @@ fn a_followup_given_back_to_the_chat_leaves_the_request_trace_open() {
     assert!(!finished.is_empty(), "the claim was released through the loop");
     assert!(finished.iter().all(Value::is_null), "the request's trace was finished by the released claim: {finished:?}");
 }
+
+/// A project request in a chat set to a cloud model (design docs/design/cloud-tools.md §4): without
+/// the project's consent the job runs on Arc's model and the delivery's line says which folder would
+/// have left the Mac and how to allow it; with consent, the engine is asked to hold the estimate, and
+/// when it cannot (here: the live engine is closed to tests) the job still stays local and says why.
+/// Decided once per turn: the validation build and the real job use the same model.
+#[test]
+fn a_cloud_chats_project_job_runs_locally_without_consent_and_says_why() {
+    let project = std::env::temp_dir().join(format!("earendel-cloud-job-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&project);
+    std::fs::create_dir_all(&project).unwrap();
+    let root = project.to_string_lossy().to_string();
+    let body = json!({"model": "qwen3.6:35b-coding", crate::cloud_projects::JOB_KEY: "cloud/anthropic/claude-haiku-5-5"});
+    let fresh = || ChatFollowupEnv { turn: RefCell::new(Map::new()), finished: RefCell::new(Vec::new()) };
+
+    let env = fresh();
+    let model = Rt::new(&env).cloud_job_model(&obj_ref("turn"), &body, &root).unwrap();
+    assert_eq!(model, "qwen3.6:35b-coding");
+    let note = env.turn.borrow()["developer_cloud_note"].as_str().unwrap().to_string();
+    assert!(note.contains("rimasto sul Mac") && note.contains("Consenti il cloud") && note.contains("claude-haiku-5-5"), "{note}");
+    // The real job asks again: the same answer, decided once.
+    env.turn.borrow_mut().insert("developer_cloud_note".into(), json!("kept"));
+    assert_eq!(Rt::new(&env).cloud_job_model(&obj_ref("turn"), &body, &root).unwrap(), "qwen3.6:35b-coding");
+    assert_eq!(env.turn.borrow()["developer_cloud_note"], "kept");
+
+    crate::cloud_projects::set_consent(&project, true, 1).unwrap();
+    let env = fresh();
+    let model = Rt::new(&env).cloud_job_model(&obj_ref("turn"), &body, &root).unwrap();
+    assert_eq!(model, "qwen3.6:35b-coding", "the engine could not hold the estimate");
+    let note = env.turn.borrow()["developer_cloud_note"].as_str().unwrap().to_string();
+    assert!(note.contains("rimasto sul Mac") && !note.contains("Consenti"), "{note}");
+
+    let env = fresh();
+    let local = json!({"model": "qwen3.6:35b-coding"});
+    assert_eq!(Rt::new(&env).cloud_job_model(&obj_ref("turn"), &local, &root).unwrap(), "qwen3.6:35b-coding");
+    assert_eq!(env.turn.borrow()["developer_cloud_note"], "", "a local chat's job says nothing");
+    let _ = std::fs::remove_dir_all(&project);
+}
