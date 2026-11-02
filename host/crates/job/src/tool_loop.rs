@@ -1505,6 +1505,10 @@ impl Job {
     }
 
     async fn guarded_call_unjournaled(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64, call_id: Option<&str>) -> JR<(Value, Option<Value>)> {
+        if self.run_only() && (crate::journal::effect(name) == "files" || name == "delegate") {
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("run_only")), ("tool", s(name)), ("ok", json!(false))]));
+            return Ok((dict(vec![("ok", json!(false)), ("reason", s("run_only")), ("detail", s(dt::RUN_ONLY_REFUSAL))]), None));
+        }
         let key = (name.to_string(), arguments_key(arguments)?);
         let state = self.source_state(h)?;
         let seen = self.st().tl.calls_seen.get(&key).cloned();
@@ -2704,6 +2708,9 @@ impl Job {
             return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("source_creation_required"))])), None));
         }
         self.tl(|t| t.finish_attempts += 1);
+        if self.run_only() {
+            return self.run_only_report(h, turn).await;
+        }
         self.progress_event(h, Some("check"), true, vec![]);
         self.phase(h, "Progetto: eseguo build e test.").await?;
         self.st().feedback = Vec::new();
@@ -2972,6 +2979,18 @@ impl Job {
         self.deliver(h, turn).await
     }
 
+    /// A run-only request's end: what ran is the model's report, delivered without a change check or a
+    /// review, because nothing was to change (live final27, 2026-11-02: finish's ASCII-words check on
+    /// the existing main.py sent a «run the tests» routine to edit it). A file a command changed is said.
+    async fn run_only_report(&self, h: &Host<'_>, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
+        let now_state = self.source_state(h)?;
+        let changed = self.st().tl.start_state.as_deref() != Some(now_state.as_str());
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("run_only")), ("ok", json!(true)), ("changed", json!(changed))]));
+        let detail = if changed { "a command changed files of the project" } else { "" };
+        self.tl(|t| t.checker_verdict = json!({"state": "run_only", "reason": "run_only", "detail": detail, "checks": 0, "ran": 0, "changed": changed, "source_state": now_state}));
+        self.deliver(h, turn).await
+    }
+
     pub async fn deliver(&self, h: &Host<'_>, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
         self.remaining(h)?;
         let contract = self.contract();
@@ -2982,7 +3001,7 @@ impl Job {
         self.phase(h, "Progetto: verifico gli artefatti.").await?;
         // Delivery needs the review of exactly this source, or its recorded breakdown on exactly this source.
         let unreviewed = || -> JR<bool> {
-            if !self.current_review(h)?.is_null() {
+            if self.run_only() || !self.current_review(h)?.is_null() {
                 return Ok(false);
             }
             let unavailable = self.st().tl.review_unavailable.clone();
@@ -3015,7 +3034,7 @@ impl Job {
             ("declared_output", s(&py::str_or_empty(get(&st.tl.acceptance_contract, "output")))),
         ]);
         drop(st);
-        if self.a().contract_first {
+        if self.a().contract_first || self.run_only() {
             py::set(&mut final_, "acceptance", self.acceptance_verdict(h)?);
         }
         let st = self.st();
@@ -3027,6 +3046,12 @@ impl Job {
             py::set(&mut final_, "finish_summary", st.tl.finish_summary.clone());
         }
         Ok((Some(dict(vec![("ok", json!(true)), ("verified", json!(true))])), Some(final_)))
+    }
+
+    /// The request only runs or checks the project and reports (developer_intent::run_only_requested):
+    /// no file tool, no brief or acceptance contract, no change checks or review at finish.
+    pub fn run_only(&self) -> bool {
+        self.contract_get("run_only") == json!(true)
     }
 
     /// A Python or Node command-line program: verified by running it, not by tests it wrote
@@ -3586,12 +3611,13 @@ impl Job {
             self.tl(|t| t.start_state = Some(state));
         }
         self.measure_existing_tests(h).await;
-        if self.a().brief_first && self.st().tl.brief.is_null() {
+        let run_only = self.run_only();
+        if self.a().brief_first && !run_only && self.st().tl.brief.is_null() {
             if let Some(stopped) = self.make_brief(h).await? {
                 return Ok(stopped);
             }
         }
-        if self.a().contract_first && !self.st().tl.contract_asked {
+        if self.a().contract_first && !run_only && !self.st().tl.contract_asked {
             self.make_contract(h).await?;
             let contract = self.st().tl.acceptance_contract.clone();
             if py::truthy(&contract) {
@@ -3599,7 +3625,7 @@ impl Job {
             }
         }
         // The brief's independent parts: the host starts a builder for each in the first turn.
-        if self.a().delegate {
+        if self.a().delegate && !run_only {
             let runtime = self.contract_get("runtime").as_str().unwrap_or("").to_string();
             let calls = crate::developer_builder::host_build_calls(&self.st().tl.brief, &runtime).unwrap_or_default();
             let host_builds = !calls.is_empty();
@@ -3617,6 +3643,9 @@ impl Job {
             t.elided.clear();
             t.dropped = 0;
         });
+        if run_only {
+            self.host_note(dt::RUN_ONLY_NOTE);
+        }
         let model = self.st().model.clone();
         let thinks = match h.thinking_supported {
             Some(f) => f.call(vec![model.clone()], Map::new(), Scope::default()).await?,

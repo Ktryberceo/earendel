@@ -2278,3 +2278,20 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
   idle.
 - Same run: the embedding model was refused («0.0 GB do not fit», 503), so Open WebUI marked the
   upload failed. The filter then sends a failed file whole, which is why the answer still worked.
+
+## 2026-11-02 — A request to only run the tests became a 10-minute editing job
+
+- Live final27 (13:53): the routine «Esegui i test del progetto e dimmi in una riga se passano» routed
+  develop in 12.3 s and the tests really ran; then `finish` ran its change checks on the project as it
+  was. `ascii_words` found `[a-z]+` in the existing main.py and answered "use [^\W\d_]+, add a test,
+  then finish", so the model edited main.py and run_tests.py. Nothing in the contract said that the
+  request asked for no change; `source_readonly` covers only "verify and keep every source byte for byte".
+- Fix: the contract carries `run_only` (developer_intent::run_only_requested, on the person's last
+  message only): run or check verbs with something a project runs, and no verb that changes, creates
+  or fixes. The tool loop then refuses file tools and `delegate`, skips the brief, the acceptance
+  contract and the builders, and `finish` delivers the report without change checks or review, with
+  the headline "Solo esecuzione…" (or that a command changed files).
+- Still open: `finish`'s ASCII-words and foreign-script checks read every source file, also the ones
+  the job never touched; a normal change request can be sent to edit files it did not ask about.
+- Tests: `developer_intent::tests::a_request_only_to_run_or_check_is_run_only`,
+  `job_tests::a_run_only_job_changes_no_file_and_delivers_its_report`.

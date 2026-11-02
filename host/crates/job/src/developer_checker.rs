@@ -1349,6 +1349,10 @@ pub fn labelled_verified(result: &Value) -> bool {
 /// The first sentence of a delivery whose job changed no file.
 pub const NO_CHANGES_HEADLINE: &str = "Nessuna modifica: non ho cambiato nessun file del progetto. Se la richiesta chiedeva di cambiare o costruire qualcosa, non è stato fatto; qui sotto c\u{2019}è solo la mia risposta.";
 
+/// The first sentence of a delivery for a request that only ran or checked the project.
+pub const RUN_ONLY_HEADLINE: &str = "Solo esecuzione, come chiedevi: non ho cambiato nessun file del progetto. Qui sotto c\u{2019}è quello che ho eseguito e visto; se propongo una correzione, non l\u{2019}ho applicata.";
+pub const RUN_ONLY_CHANGED_HEADLINE: &str = "Solo esecuzione, come chiedevi, ma un comando eseguito ha cambiato file del progetto: controllali in Rivedi o annulla. Qui sotto c\u{2019}è quello che ho eseguito e visto.";
+
 /// `reservation(acceptance)`: the host's sentence for a delivery not observed passing.
 pub fn reservation(acceptance: &Value) -> String {
     let code = get(acceptance, "reason").as_str().filter(|c| !c.is_empty()).unwrap_or("no_contract");
@@ -1363,6 +1367,9 @@ pub fn headline(verification: &str, concerns: &Value, acceptance: &Value) -> JR<
     // 2076f7a7: a request to change or build something that changed nothing must not look done).
     if get(acceptance, "state").as_str() == Some("no_changes") {
         return Ok(NO_CHANGES_HEADLINE.to_string());
+    }
+    if get(acceptance, "state").as_str() == Some("run_only") {
+        return Ok(if py::truthy(get(acceptance, "changed")) { RUN_ONLY_CHANGED_HEADLINE } else { RUN_ONLY_HEADLINE }.to_string());
     }
     let passed = get(acceptance, "state").as_str() == Some("observed_pass");
     if !py::truthy(concerns) && passed {

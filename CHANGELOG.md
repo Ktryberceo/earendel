@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### A request to only run or check the project changes no file
+- «Esegui i test e dimmi se passano», «controlla se il progetto compila», «lancia i test e riassumi i
+  risultati» (also from a routine) run the tests or the build and report: no file tool, no brief or
+  acceptance contract, no change checks or review at the end. A failure is reported with a proposed
+  fix that is not applied. Requests to fix, change or create still edit.
+
 ### The chat never offers an Ollama download
 - Searching the chat's model selector no longer shows «Scarica "…"» labelled «Ollama» (live
   final27o): the page gets no Ollama version, which is what draws that row, and a model pull never

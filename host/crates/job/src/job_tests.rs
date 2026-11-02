@@ -387,6 +387,46 @@ fn write_check_finish_reaches_review_and_export() {
     assert_eq!(tool_results(&seen[1])[0]["changed"], json!(true));
 }
 
+/// Live final27, 2026-11-02: «Esegui i test del progetto e dimmi in una riga se passano» ran the tests,
+/// then finish's checks (ASCII words in the existing main.py) sent the model to edit for 10 minutes.
+/// A run-only job refuses file tools, skips the brief, the acceptance contract, finish's change
+/// checks and the review, and delivers its report with no file changed.
+#[test]
+fn a_run_only_job_changes_no_file_and_delivers_its_report() {
+    let source = "import re\nWORDS = re.compile(r'[a-z]+')\nprint(len(WORDS.findall(open(0).read())))\n";
+    let ws = MemWs::with(&[("main.py", source)]);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("run_check", json!({"profile": "python_check", "path": "main.py"}))]),
+        turn(vec![call("apply_edit", json!({"path": "main.py", "old": "[a-z]+", "new": "[^\\W\\d_]+"}))]),
+        turn(vec![call("finish", json!({"summary": "I controlli passano. Proposta non applicata: leggere le parole con [^\\W\\d_]+."}))]),
+    ]);
+    let reviewer = Script::new(vec![]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let mut c = contract("python");
+    c["request"] = json!("Esegui i test del progetto e dimmi in una riga se passano");
+    c["run_only"] = json!(true);
+    let attrs = ClassAttrs { brief_first: true, acceptance_first: true, contract_first: true, ..ClassAttrs::default() };
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, attrs, cfg(), c, s("fixture-model"), Value::Null);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    assert_eq!(ws.files.lock().unwrap()["main.py"], source);
+    let seen = chat.seen.lock().unwrap();
+    assert_eq!(seen.len(), 3, "no brief or contract call before the turns");
+    let refused = last_result(&seen[2]);
+    assert_eq!((refused["ok"].clone(), refused["reason"].clone()), (json!(false), json!("run_only")), "{refused}");
+    assert!(reviewer.seen.lock().unwrap().is_empty(), "no review of unchanged code");
+    assert_eq!(result["acceptance"]["state"], json!("run_only"), "{result}");
+    let headline = crate::developer_checker::headline("controlli", &Value::Null, &result["acceptance"]).unwrap();
+    assert!(headline.starts_with("Solo esecuzione") && headline.contains("non ho cambiato nessun file"), "{headline}");
+    assert!(result["finish_summary"].as_str().unwrap().contains("Proposta non applicata"));
+    // The opening tells the model it only runs and reports.
+    let opening = serde_json::to_string(&seen[0]).unwrap();
+    assert!(opening.contains("do not change any file"), "{opening}");
+}
+
 /// The newest tool result the model saw in one request.
 fn last_result(messages: &Value) -> Value {
     let content = py::list(messages).iter().rev().find(|m| m["role"] == "tool").expect("a tool result")["content"].clone();
