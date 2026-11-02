@@ -444,5 +444,15 @@ extension WorkspaceExtrasCheck {
                && tab.stopButtons.keys.contains("agent:20261030T101500123Z-1a2b3c4d"), "this session's work: \(shown)")
         tab.projectFilter = nil
         expect(texts(tab).contains("Questa sessione non ha ancora un progetto: i lavori di Arc compaiono qui."), "a session without a project")
+        // final27j: the bar said «Arc al lavoro» for a chat answer while the tab said «Arc non sta
+        // lavorando.». The host lists the chat turns the bar counts; both views show them.
+        let answering = AgentsState.parse(["active": false, "jobs": [], "chat": [["id": "chat:m1", "chat_id": "c1", "status": "working", "role_text": "Arc",
+                                                                                 "goal": "Risponde in chat", "elapsed_ms": 4000, "last_step": ["text": "Scrive la risposta"]]]])!
+        tab.show(TerminalState(background: terminalBackground(answering), jobs: [], agentsKnown: true), trees: answering.trees)
+        shown = texts(tab)
+        expect(shown.contains("IN CORSO") && shown.contains("Risponde in chat · Scrive la risposta") && !shown.contains("Arc non sta lavorando.")
+               && tab.stopButtons.isEmpty, "a live chat answer is work in progress: \(shown)")
+        tab.show(TerminalState(background: terminalBackground(AgentsState.parse(["active": false, "jobs": [], "chat": []])!), jobs: [], agentsKnown: true), trees: [])
+        expect(texts(tab).contains("Arc non sta lavorando."), "the answer ended: nothing in progress")
     }
 }

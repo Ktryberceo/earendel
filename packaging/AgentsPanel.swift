@@ -44,6 +44,9 @@ struct AgentsState: Equatable {
     let active: Bool
     let trees: [AgentTree]
     let emptyText: String
+    /// The caller's live chat answers without a job (`chat`): the turns the status bar counts as
+    /// «Arc al lavoro», listed in «IN CORSO» so the two agree. Not drawn in the Agenti tree.
+    var chat: [AgentRowModel] = []
 
     static let idle = AgentsState(active: false, trees: [], emptyText: L("Nessun agente al lavoro"))
 
@@ -56,7 +59,8 @@ struct AgentsState: Equatable {
             return AgentTree(job: row, agents: agents)
         }
         return AgentsState(active: value["active"] as? Bool ?? false, trees: trees,
-                           emptyText: value["empty_text"] as? String ?? AgentsState.idle.emptyText)
+                           emptyText: value["empty_text"] as? String ?? AgentsState.idle.emptyText,
+                           chat: (value["chat"] as? [[String: Any]] ?? []).compactMap(AgentRowModel.init))
     }
 }
 

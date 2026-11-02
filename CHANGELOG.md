@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### The status bar and «IN CORSO» agree on a chat answer
+- `GET /earendel/agents` adds `chat`: the caller's live chat turns without a job, the same turns the
+  status bar counts as «Arc al lavoro»; Attività di Arc and the panel's «Comandi di Arc» list them in
+  «IN CORSO» («Arc · Risponde in chat · <step>»), so the panel no longer says «Arc non sta
+  lavorando.» while the bar says Arc works. A settled turn leaves both; engine background work
+  (slot save, primer, prewarm) never counted for either.
+
 ### Arc searches the project's files and reads long files by lines
 - New job tool `search_files {pattern?, glob?}` for every job model, local and cloud, and for every
   subagent kind (explore included): file paths by glob, or matching lines as `path:line: text`, at
