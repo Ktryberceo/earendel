@@ -50,11 +50,19 @@ async fn cloud_choice(host: &Host, raw: Vec<u8>, headers: &Headers) -> Res<(Vec<
     if !is_dict(&body) {
         return Ok((raw, false));
     }
-    let choices = cloud_choices(host, headers).await?;
-    if choices.is_empty() || !crate::cloud_gate::choose_model(&mut body, &choices) {
+    let named = crate::cloud_gate::names_cloud(&body);
+    let choices = if named { Default::default() } else { cloud_choices(host, headers).await? };
+    let chosen = !choices.is_empty() && crate::cloud_gate::choose_model(&mut body, &choices);
+    if !named && !chosen {
         return Ok((raw, false));
     }
-    Ok((dumps_utf8(&body)?, true))
+    // A cloud turn never carries the sessions search, whatever the client sent (security review
+    // 2026-11-02, S1).
+    let dropped = crate::cloud_gate::drop_cloud_tools(&mut body);
+    if !chosen && !dropped {
+        return Ok((raw, false));
+    }
+    Ok((dumps_utf8(&body)?, chosen))
 }
 
 /// The signed-in account's cloud choices per chat; empty when nobody chose one or the login is

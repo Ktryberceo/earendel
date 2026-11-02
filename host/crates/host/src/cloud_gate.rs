@@ -347,6 +347,17 @@ pub fn cloud_tool_ids(ids: &Value) -> Value {
     Value::Array(ids.as_array().into_iter().flatten().filter(|id| id.as_str() != Some(SESSIONS_TOOL_ID)).cloned().collect())
 }
 
+/// Takes the sessions search out of a request that goes to a cloud model (`tool_ids`, as Open
+/// WebUI's frontend sends them): the record's default is not enough, since a chat whose cloud model
+/// comes from the chip still sends the local model's tools, and a client may send any list. True
+/// when something was removed.
+pub fn drop_cloud_tools(body: &mut Value) -> bool {
+    let Some(ids) = body.get_mut("tool_ids").and_then(Value::as_array_mut) else { return false };
+    let before = ids.len();
+    ids.retain(|id| id.as_str() != Some(SESSIONS_TOOL_ID));
+    ids.len() != before
+}
+
 /// The selector's record of a cloud model, as earendel-setup's pinning writes it at start
 /// (pin_chat_models.rs `cloud_model_body`): active, in «Nel cloud», named with the provider and
 /// the warning that the messages leave the Mac, with Arc's tools ([`arc_tools`]).
@@ -530,6 +541,17 @@ mod arc_tools_tests {
             let record = selector_record("cloud/anthropic/claude-haiku-5-5", "Claude Haiku 5.5", "Anthropic", &arc_tools(&existing));
             assert_eq!(record["meta"]["toolIds"], json!([FILE_TOOL_ID]), "{existing}");
         }
+    }
+
+    /// The record is only the default: each request to a cloud model loses the sessions search
+    /// in the host (a chip-chosen chat sends the local model's `tool_ids`).
+    #[test]
+    fn a_cloud_request_loses_the_sessions_search() {
+        let mut body = json!({"model": "cloud/anthropic/claude-haiku-5-5", "tool_ids": [FILE_TOOL_ID, SESSIONS_TOOL_ID]});
+        assert!(drop_cloud_tools(&mut body));
+        assert_eq!(body["tool_ids"], json!([FILE_TOOL_ID]));
+        assert!(!drop_cloud_tools(&mut body), "nothing left to remove");
+        assert!(!drop_cloud_tools(&mut json!({"model": "cloud/xai/grok-4.3"})), "no tool_ids");
     }
 
     #[test]
