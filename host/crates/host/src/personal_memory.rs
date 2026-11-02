@@ -39,6 +39,9 @@ pub const MAX_CHARS: usize = 1500;
 pub const ENTRY_CHARS: usize = 300;
 /// Proposals waiting for the person, at most.
 pub const MAX_PENDING: usize = 10;
+/// Seconds after the host reads a chat message in which that chat's `ricorda` tool proposes nothing
+/// more: the answer to that message ([`tool_answer`]).
+pub const TURN_S: i64 = 300;
 /// Openings that ask to keep the rest in the person's memory (at the start of the message, any case).
 pub const EXPLICIT: [&str; 8] = [
     "salva in memoria che ", "aggiungi alla memoria che ", "ricorda di me che ", "ricordati di me che ",
@@ -62,6 +65,8 @@ pub struct Entry {
     pub source: String,
     pub confirmed: bool,
     pub added_at: i64,
+    /// The chat whose message last said it and when the host read it ([`keep_explicit`]).
+    pub said: Option<(String, i64)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -145,7 +150,7 @@ impl Memory {
             return Err("too_many_pending");
         }
         self.next += 1;
-        let entry = Entry { id: format!("m{}", self.next), text, source: source.to_string(), confirmed, added_at: now };
+        let entry = Entry { id: format!("m{}", self.next), text, source: source.to_string(), confirmed, added_at: now, said: None };
         self.entries.push(entry.clone());
         Ok(entry)
     }
@@ -249,7 +254,13 @@ fn without_lead_in(text: &str) -> &str {
 }
 
 pub fn to_value(memory: &Memory) -> Value {
-    let entry = |e: &Entry| json!({"id": e.id, "text": e.text, "source": e.source, "confirmed": e.confirmed, "added_at": e.added_at});
+    let entry = |e: &Entry| {
+        let mut value = json!({"id": e.id, "text": e.text, "source": e.source, "confirmed": e.confirmed, "added_at": e.added_at});
+        if let Some((chat, at)) = &e.said {
+            value["said_in"] = json!({"chat": chat, "at": at});
+        }
+        value
+    };
     json!({
         "version": 1,
         "cloud": memory.cloud,
@@ -273,6 +284,7 @@ pub fn from_value(value: &Value) -> Result<Memory, String> {
             source: text("source").unwrap_or_else(|| "page".into()),
             confirmed: item.get("confirmed").and_then(Value::as_bool).unwrap_or(false),
             added_at: item.get("added_at").and_then(Value::as_i64).unwrap_or(0),
+            said: item.get("said_in").and_then(|s| Some((s.get("chat")?.as_str()?.to_string(), s.get("at")?.as_i64()?))),
         });
     }
     Ok(memory)
@@ -305,15 +317,19 @@ pub fn save(path: &Path, memory: &Memory) -> std::io::Result<()> {
 
 /// A chat message that names the memory keeps the rest as a confirmed entry, before the chat answers
 /// (the filter then reads it); a plain "ricorda che …" proposes it. `Ok(None)` when the message asks
-/// for neither.
-pub fn keep_explicit(path: &Path, message: &str, now: i64) -> Result<Option<Entry>, String> {
+/// for neither. The entry remembers `chat`, so that chat's `ricorda` tool does not propose it again.
+pub fn keep_explicit(path: &Path, message: &str, now: i64, chat: Option<&str>) -> Result<Option<Entry>, String> {
     let (text, confirmed) = match (explicit_statement(message), proposed_statement(message)) {
         (Some(text), _) => (text, true),
         (None, Some(text)) => (text, false),
         (None, None) => return Ok(None),
     };
     let mut memory = load(path)?;
-    let entry = memory.add(&text, if confirmed { "chat" } else { "proposal" }, confirmed, now).map_err(str::to_string)?;
+    let mut entry = memory.add(&text, if confirmed { "chat" } else { "proposal" }, confirmed, now).map_err(str::to_string)?;
+    if let (Some(chat), Some(kept)) = (chat, memory.entries.iter_mut().find(|e| e.id == entry.id)) {
+        kept.said = Some((chat.to_string(), now));
+        entry = kept.clone();
+    }
     save(path, &memory).map_err(|e| e.to_string())?;
     Ok(Some(entry))
 }
@@ -328,8 +344,10 @@ pub const TOOL_DESCRIPTION: &str = concat!(
 
 /// The chat's `ricorda` tool: `arguments.testo` proposed in the asker's profile at `path`. A model's
 /// words are only proposed, as a plain "ricorda che …": the person confirms them on the Memoria page.
+/// In `chat`, within [`TURN_S`] of a message the host already kept or proposed, it adds nothing: the
+/// model would only say the same thing in other words (live test final27, m5 and m6).
 /// `(text for the model, is_error)`.
-pub fn tool_answer(path: &Path, arguments: &Value, now: i64) -> (String, bool) {
+pub fn tool_answer(path: &Path, arguments: &Value, now: i64, chat: Option<&str>) -> (String, bool) {
     let Some(text) = arguments.get("testo").and_then(Value::as_str).map(|t| t.trim().trim_end_matches(['.', '!']).trim()).filter(|t| !t.is_empty()) else {
         return ("Scrivi in testo che cosa ricordare.".into(), true);
     };
@@ -338,6 +356,14 @@ pub fn tool_answer(path: &Path, arguments: &Value, now: i64) -> (String, bool) {
     };
     if let Some(same) = memory.confirmed().find(|e| e.text.to_lowercase() == text.to_lowercase()) {
         return (format!("È già nella Memoria: «{}». Dillo in una frase.", same.text), false);
+    }
+    let this_turn = |e: &&Entry| chat.is_some_and(|chat| e.said.as_ref().is_some_and(|(c, at)| c == chat && now - at <= TURN_S));
+    if let Some(said) = memory.entries.iter().filter(this_turn).max_by_key(|e| e.said.as_ref().map(|(_, at)| *at)) {
+        return if said.confirmed {
+            (format!("È già nella Memoria: «{}». Dillo in una frase.", said.text), false)
+        } else {
+            (format!("È già proposto nella pagina Memoria: «{}». Non proporre altro. Rispondi in una frase: «L'ho proposto: confermalo nella pagina Memoria.»", said.text), false)
+        };
     }
     let entry = match memory.add(text, "proposal", false, now) {
         Ok(entry) => entry,
@@ -570,7 +596,7 @@ mod tests {
     #[test]
     fn the_chat_s_tool_only_proposes() {
         let file = scratch("tool");
-        let (text, error) = tool_answer(&file, &json!({"testo": "Usa Zed come editor, non VS Code."}), 4);
+        let (text, error) = tool_answer(&file, &json!({"testo": "Usa Zed come editor, non VS Code."}), 4, None);
         assert!(!error && text.contains("«Usa Zed come editor, non VS Code»") && text.contains("L'ho proposto: confermalo nella pagina Memoria."), "{text}");
         let memory = load(&file).unwrap();
         assert_eq!(memory.entries.len(), 1);
@@ -578,12 +604,34 @@ mod tests {
         assert_eq!((entry.text.as_str(), entry.source.as_str(), entry.confirmed, entry.added_at), ("Usa Zed come editor, non VS Code", "proposal", false, 4));
         assert_eq!(chat_text(&memory), "", "a proposal waits for the page");
         memory_confirm(&file, &entry.id);
-        let (text, error) = tool_answer(&file, &json!({"testo": "usa zed come editor, non vs code"}), 5);
+        let (text, error) = tool_answer(&file, &json!({"testo": "usa zed come editor, non vs code"}), 5, None);
         assert!(!error && text.contains("già nella Memoria"), "{text}");
-        let (text, error) = tool_answer(&file, &json!({}), 6);
+        let (text, error) = tool_answer(&file, &json!({}), 6, None);
         assert!(error && text.contains("testo"), "{text}");
-        let (_, error) = tool_answer(&file, &json!({"testo": "x".repeat(ENTRY_CHARS + 1)}), 6);
+        let (_, error) = tool_answer(&file, &json!({"testo": "x".repeat(ENTRY_CHARS + 1)}), 6, None);
         assert!(error);
+    }
+
+    /// Live test final27: «Tieni a mente che quando ti chiedo un esempio di codice lo voglio in Rust.»
+    /// was proposed by the host (m5) and, 8 s later and in other words, by the model's `ricorda` tool
+    /// (m6). In the chat whose message the host has just read, the tool proposes nothing more.
+    #[test]
+    fn the_tool_does_not_propose_again_what_the_message_already_proposed() {
+        let file = scratch("twice");
+        let said = keep_explicit(&file, "Tieni a mente che quando ti chiedo un esempio di codice lo voglio in Rust.", 100, Some("c1")).unwrap().unwrap();
+        let (text, error) = tool_answer(&file, &json!({"testo": "Quando chiede un esempio di codice, vuole che sia scritto in Rust"}), 108, Some("c1"));
+        assert!(!error && text.contains(&format!("«{}»", said.text)) && text.contains("L'ho proposto: confermalo nella pagina Memoria."), "{text}");
+        assert_eq!(load(&file).unwrap().entries.len(), 1, "one proposal, not two");
+        // Said with "salva in memoria che": already kept, nothing to propose.
+        let kept = keep_explicit(&file, "Salva in memoria che uso fish come shell", 200, Some("c3")).unwrap().unwrap();
+        let (text, error) = tool_answer(&file, &json!({"testo": "La sua shell è fish"}), 205, Some("c3"));
+        assert!(!error && text.contains(&format!("«{}»", kept.text)) && text.contains("già nella Memoria"), "{text}");
+        assert_eq!(load(&file).unwrap().entries.len(), 2);
+        // Another chat, a chat the tool cannot name, or the same chat in a later turn still propose.
+        assert!(!tool_answer(&file, &json!({"testo": "Usa Zed"}), 108, Some("c2")).1);
+        assert!(!tool_answer(&file, &json!({"testo": "Usa Helix"}), 108, None).1);
+        assert!(!tool_answer(&file, &json!({"testo": "Usa Vim"}), 100 + TURN_S + 1, Some("c1")).1);
+        assert_eq!(load(&file).unwrap().entries.len(), 5);
     }
 
     fn memory_confirm(file: &Path, id: &str) {
@@ -639,11 +687,11 @@ mod tests {
     #[test]
     fn an_explicit_message_is_saved_once_and_reaches_chat_and_jobs() {
         let file = scratch("explicit");
-        assert_eq!(keep_explicit(&file, "Scrivimi un parser in Rust", 1).unwrap(), None);
+        assert_eq!(keep_explicit(&file, "Scrivimi un parser in Rust", 1, None).unwrap(), None);
         assert!(!file.exists(), "a message that asks nothing writes nothing");
-        let kept = keep_explicit(&file, "Salva in memoria che lavoro con Rust e Swift", 1).unwrap().unwrap();
+        let kept = keep_explicit(&file, "Salva in memoria che lavoro con Rust e Swift", 1, None).unwrap().unwrap();
         assert_eq!((kept.text.as_str(), kept.source.as_str(), kept.confirmed), ("lavoro con Rust e Swift", "chat", true));
-        keep_explicit(&file, "salva in memoria che LAVORO con Rust e Swift", 2).unwrap();
+        keep_explicit(&file, "salva in memoria che LAVORO con Rust e Swift", 2, None).unwrap();
         let memory = load(&file).unwrap();
         assert_eq!(memory.entries.len(), 1, "the same thing said twice is one entry");
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
@@ -651,7 +699,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         assert!(job_line_at(&file, true).contains("- lavoro con Rust e Swift</person>"));
-        let proposed = keep_explicit(&file, "ricorda che il CSV usa il punto e virgola", 3).unwrap().unwrap();
+        let proposed = keep_explicit(&file, "ricorda che il CSV usa il punto e virgola", 3, None).unwrap().unwrap();
         assert!(!proposed.confirmed && proposed.source == "proposal");
         assert!(!job_line_at(&file, true).contains("punto e virgola"), "a proposal waits for the page");
     }
@@ -732,7 +780,7 @@ mod tests {
         let file = scratch("broken");
         std::fs::write(&file, "{not json").unwrap();
         assert_eq!(answer(&file, "POST", "/earendel/memory/entries", br#"{"text": "x"}"#, 1).0, 500);
-        assert!(keep_explicit(&file, "ricorda che x", 1).is_err());
+        assert!(keep_explicit(&file, "ricorda che x", 1, None).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{not json");
         assert_eq!(job_line_at(&file, true), "");
     }

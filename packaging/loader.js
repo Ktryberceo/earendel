@@ -763,6 +763,7 @@
     "Search skills": "Cerca competenze",
     "Select All": "Seleziona tutto",
     "Select {{name}}": "Seleziona {{name}}",
+    "Selected model: {{modelName}}": "Modello scelto: {{modelName}}",
     "Selected models define incompatible Chat Variables.": "I modelli scelti definiscono variabili della sessione incompatibili.",
     "Send now": "Invia ora",
     "Show Files": "Mostra i file",

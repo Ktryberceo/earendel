@@ -239,6 +239,21 @@ enum WorkspaceExtrasCheck {
                                       (409, "too_many_pending", "Ci sono già 10"), (500, "unreadable", "Il file della memoria")] as [(Int, String?, String)] {
             expect(memoryErrorText(code, reason: reason).hasPrefix(start), "error \(code) \(reason ?? "")")
         }
+        // Live on final27, a 1021 pt window cut the title («Memoria: cosa Ar…») and the switch's label
+        // («… (og…»), a column narrowed by a panel even more: each text shows whole, on more lines when it must.
+        for width in [1021.0, 780, 560, 460] as [CGFloat] {
+            let page = MemoryPageView()
+            page.frame = NSRect(x: 0, y: 0, width: width, height: 600)
+            page.show(state)
+            page.layoutSubtreeIfNeeded()
+            for label in [page.heading, page.summary, page.cloudLabel, page.usage] {
+                let font = label.font ?? .systemFont(ofSize: 13)
+                let room = max(label.frame.width - 4, 1)
+                let needed = (label.stringValue as NSString).boundingRect(with: NSSize(width: room, height: 10_000), options: [.usesLineFragmentOrigin], attributes: [.font: font])
+                expect(label.frame.width > 0 && ceil(needed.height) <= ceil(label.frame.height) + 1,
+                       "Memoria at \(width) pt: «\(label.stringValue)» is cut (\(label.frame.size), needs \(needed.size))")
+            }
+        }
 
         // Terminale: background work with Ferma, commands newest first, output on click.
         let helpers: [[String: Any]] = [["id": "a1-2", "status": "working", "role_text": "Esplora", "stoppable": true],
