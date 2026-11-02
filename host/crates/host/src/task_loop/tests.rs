@@ -405,6 +405,74 @@ fn test_reasoning_that_never_answers_expires_with_what_happened() {
     assert!(!saved.contains("Devo scrivere"));
 }
 
+/// A saved reply after two native tool calls (as Open WebUI keeps it): `done` and the text given.
+fn after_two_tools(text: &str, done: bool) -> Value {
+    json!({"role": "assistant", "content": text, "done": done, "output": [
+        {"type": "function_call", "call_id": "c1", "name": "query_knowledge_files", "status": "completed"},
+        {"type": "function_call_output", "call_id": "c1", "status": "completed", "output": [{"type": "input_text", "text": "..."}]},
+        {"type": "function_call", "call_id": "c2", "name": "query_knowledge_files", "status": "completed"},
+        {"type": "function_call_output", "call_id": "c2", "status": "completed", "output": [{"type": "input_text", "text": "..."}]},
+        {"type": "message", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": text}]}
+    ]})
+}
+
+fn saved_reply(message: Value) -> impl Fn(&Call) -> Res<Exchanged> + Send + Sync + 'static {
+    move |call: &Call| {
+        if call.method == "GET" && call.path.starts_with("/api/v1/chats/") {
+            return ok(200, &super::view::dumps(&json!({"chat": {"history": {"messages": {"asst": message.clone()}}}})));
+        }
+        if call.path.ends_with("/event") {
+            return ok(200, b"true");
+        }
+        ok(200, br#"{"status": true}"#)
+    }
+}
+
+/// Live final27c (2026-11-02, `utenze-2023-2025.csv`): Heavy answered three times in 44 s, two
+/// native tools ran, then Open WebUI closed the reply with no text; the host waited until the
+/// 150 s limit and said only "scaduta". A closed reply with nothing visible ends the turn at once.
+#[test]
+fn test_a_reply_closed_without_text_ends_at_once_and_says_so() {
+    let (host, calls, _dir) = fixture(saved_reply(after_two_tools("", true)));
+    fast(&host);
+    let turn = chat_turn("analysis", 5.0, monotonic());
+    let started = monotonic();
+    run(&host, async {
+        recall(host.clone(), json!({"id": "asst"}), headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), turn.clone(), Task::new()).await.unwrap();
+    });
+    assert!(monotonic() - started < 2.0, "waited {:.1} s for a reply already closed", monotonic() - started);
+    assert_eq!(turn.get("outcome"), json!("fallita"));
+    let saved = saved_text(&calls).unwrap();
+    assert!(saved.contains("senza scrivere una risposta") && saved.contains("2 strumenti"), "{saved}");
+    assert_eq!(turn.str("notice"), saved);
+}
+
+/// The same reply still open at the limit: the notice says tools ran and no answer was written.
+#[test]
+fn test_tools_that_never_lead_to_an_answer_expire_with_what_happened() {
+    let (host, calls, _dir) = fixture(saved_reply(after_two_tools("", false)));
+    fast(&host);
+    let turn = chat_turn("analysis", 0.3, monotonic());
+    run(&host, async {
+        recall(host.clone(), json!({"id": "asst"}), headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), turn.clone(), Task::new()).await.unwrap();
+    });
+    assert_eq!(turn.get("outcome"), json!("scaduta"));
+    let saved = saved_text(&calls).unwrap();
+    assert!(saved.contains("2 strumenti") && saved.contains("non aveva ancora scritto"), "{saved}");
+}
+
+/// A closed reply with its answer is still accepted as before.
+#[test]
+fn test_a_closed_reply_with_text_after_tools_is_the_answer() {
+    let (host, _calls, _dir) = fixture(saved_reply(after_two_tools("2023: 2064,54 €", true)));
+    fast(&host);
+    let turn = chat_turn("analysis", 5.0, monotonic());
+    run(&host, async {
+        recall(host.clone(), json!({"id": "asst"}), headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), turn.clone(), Task::new()).await.unwrap();
+    });
+    assert_eq!(turn.get("outcome"), json!("risposta"));
+}
+
 #[test]
 fn test_cancel_stops_the_wait() {
     let dir = scratch("cancel");

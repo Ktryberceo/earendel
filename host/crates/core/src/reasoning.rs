@@ -59,6 +59,10 @@ pub const INCOMPLETE: &str = "Risposta incompleta: il tempo è finito dopo {seco
 pub const THOUGHT_EXPIRED: &str = "Questa richiesta è scaduta dopo {seconds} s: Arc stava ancora ragionando e non aveva scritto \
 una risposta. Non uso un ragionamento interrotto come risposta. Prova con una domanda più \
 circoscritta; se ti serve un programma, usa Progetto.";
+pub const TOOLS_EXPIRED: &str = "Questa richiesta è scaduta dopo {seconds} s: Arc aveva usato {tools} strumenti ma non aveva \
+ancora scritto una risposta. Non uso una risposta parziale.";
+pub const ENDED_EMPTY: &str = "Arc ha terminato senza scrivere una risposta{after}. Non invento un risultato: \
+riprova la domanda.";
 pub const CANCELLED: &str = "Richiesta annullata.";
 pub const UNVERIFIED: &str = "Non ho un calcolo verificato per questa richiesta. Non invento il numero.";
 pub const FAILED: &str = "La richiesta non è riuscita.";
@@ -540,11 +544,28 @@ pub fn expired(turn: &Value, prose: &str, now: f64) -> Value {
         }
         return Value::Object(ordered);
     }
+    let tools = num(get(turn, "tools_seen")).unwrap_or(0.0) as i64;
+    if tools > 0 {
+        let text = TOOLS_EXPIRED.replace("{seconds}", &seconds.to_string()).replace("{tools}", &tools.to_string());
+        return outcome("scaduta", &text, false, false, true);
+    }
     if streaming && truthy(get(turn, "thought_seen")) {
         let text = THOUGHT_EXPIRED.replace("{seconds}", &seconds.to_string());
         return outcome("scaduta", &text, false, false, true);
     }
     outcome("scaduta", EXPIRED, false, false, true)
+}
+
+/// Open WebUI closed the reply with no visible text and no tool still running: nothing more will
+/// stream, so the turn ends now instead of at its limit (live final27c, 2026-11-02: 100 s of empty
+/// wait after the model's last call). A calculation still publishes its verified number.
+pub fn ended_empty(turn: &Value, now: f64) -> Value {
+    if kind_of(turn) == Some(CALCULATION) {
+        return resolution(turn, "", true, now);
+    }
+    let tools = num(get(turn, "tools_seen")).unwrap_or(0.0) as i64;
+    let after = if tools > 0 { format!(", dopo aver usato {tools} strumenti") } else { String::new() };
+    outcome("fallita", &ENDED_EMPTY.replace("{after}", &after), false, false, true)
 }
 
 /// What may be shown. A wrong number, a timeout, and a failure stay declared.

@@ -828,6 +828,17 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-02 — A reply Open WebUI has closed with no text is finished, not slow.** Live final27c,
+  `utenze-2023-2025.csv` (1.7 KB, `context: full`, so the CSV reached the model whole): Heavy made
+  three calls ending ≈44 s in (llama-server.log), two native Open WebUI tools ran (events.jsonl `tool
+  other` at 34.4/38.4 s), then no model call for 100 s and `terminal timed_out` at 150 s with no
+  `first_content`. `wait_message` (task_loop/recall.rs) returned only for a visible answer, an error
+  or the limit, and `reasoning::resolution` answers `wait` while there is no prose, so a reply closed
+  (`done: true`) with nothing visible and no tool pending waited out its whole limit. Now it ends at
+  once with `reasoning::ended_empty` («Arc ha terminato senza scrivere una risposta, dopo aver usato
+  N strumenti…»), and an expiry after tools says how many ran. Not verified: what the third call
+  wrote; the saved reply was overwritten by the timeout notice. Lesson: "done" is a fact to act on.
+
 - **2026-11-02 — «Return a JSON» is an answer, not a file; and a failed file must say why.** Verifica
   Earendel on final27, case `extraction` («Restituisci soltanto un oggetto JSON…»): Light chose
   `create_file` (format json); the file model wrote the JSON in its reply, never called write_file (no

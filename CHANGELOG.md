@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Chat replies closed without text
+- A reply Open WebUI closes with no visible text and no tool still running now ends at once with
+  «Arc ha terminato senza scrivere una risposta…» (and how many tools ran), instead of waiting until
+  the turn limit and saying only «scaduta» (live final27c: 100 s of empty wait on a small CSV).
+  A turn that expires after tools ran says how many ran and that no answer was written.
+
 ### Terminal shortcut
 - Vista › Mostra o nascondi il terminale is ⌃⌘T by default (was ⌃`): on an Italian keyboard ` needs
   ⌥, so ⌃` could not be pressed (live on final27c). A key chosen in Impostazioni › Scorciatoie stays.

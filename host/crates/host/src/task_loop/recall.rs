@@ -334,6 +334,7 @@ pub async fn wait_message(host: &Host, chat_id: &str, message_id: &str, headers:
     let deadline = || turn.deadline().unwrap_or(fallback);
     let (poll_first, poll_max) = *lock(&host.polls);
     let mut pause = poll_first;
+    let mut closed_empty: Option<String> = None;
     loop {
         if turn.truthy("cancelled") {
             return Ok(None);
@@ -349,6 +350,9 @@ pub async fn wait_message(host: &Host, chat_id: &str, message_id: &str, headers:
             let (prose, _closed) = prose_of(&message)?;
             let view = note_phase(turn, Some(&message), &prose)?;
             turn.set("shown", json!(shown_of(&message)?));
+            if let Some(tools) = get(&view, "tools").as_array().filter(|t| !t.is_empty()) {
+                turn.set("tools_seen", json!(tools.len()));
+            }
             if thought_only(&message, &prose)? {
                 turn.set("thought_seen", json!(true));
             }
@@ -383,6 +387,22 @@ pub async fn wait_message(host: &Host, chat_id: &str, message_id: &str, headers:
             if saw_change && get(&message, "done") == &json!(true) && truthy(&decided) && truthy(get(&decided, "accept")) {
                 message["_earendel"] = decided;
                 return Ok(Some(message));
+            }
+            // Closed with nothing visible and no tool running: no more text will come. Seen twice
+            // unchanged, so a save caught between `done` and its text is not judged.
+            let closed = saw_change
+                && get(&message, "done") == &json!(true)
+                && prose.is_empty()
+                && !truthy(get(&view, "pending"))
+                && !turn.truthy("file_contract")
+                && turn.get("kind").as_str() != Some("developer");
+            if !closed {
+                closed_empty = None;
+            } else if closed_empty.as_deref() == Some(current.as_str()) {
+                message["_earendel"] = reasoning::ended_empty(&lock(&turn.data), monotonic());
+                return Ok(Some(message));
+            } else {
+                closed_empty = Some(current);
             }
         }
         if late {
