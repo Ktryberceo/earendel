@@ -317,7 +317,8 @@ pub fn save(path: &Path, memory: &Memory) -> std::io::Result<()> {
 
 /// A chat message that names the memory keeps the rest as a confirmed entry, before the chat answers
 /// (the filter then reads it); a plain "ricorda che …" proposes it. `Ok(None)` when the message asks
-/// for neither. The entry remembers `chat`, so that chat's `ricorda` tool does not propose it again.
+/// for neither. The entry remembers `chat` (empty when the message had none), so that chat's `ricorda`
+/// tool does not propose it again.
 pub fn keep_explicit(path: &Path, message: &str, now: i64, chat: Option<&str>) -> Result<Option<Entry>, String> {
     let (text, confirmed) = match (explicit_statement(message), proposed_statement(message)) {
         (Some(text), _) => (text, true),
@@ -326,8 +327,10 @@ pub fn keep_explicit(path: &Path, message: &str, now: i64, chat: Option<&str>) -
     };
     let mut memory = load(path)?;
     let mut entry = memory.add(&text, if confirmed { "chat" } else { "proposal" }, confirmed, now).map_err(str::to_string)?;
-    if let (Some(chat), Some(kept)) = (chat, memory.entries.iter_mut().find(|e| e.id == entry.id)) {
-        kept.said = Some((chat.to_string(), now));
+    // The first message of a new chat comes without an id (Open WebUI assigns it afterwards): kept
+    // with an empty chat, it still counts for the tool in this turn.
+    if let Some(kept) = memory.entries.iter_mut().find(|e| e.id == entry.id) {
+        kept.said = Some((chat.unwrap_or("").to_string(), now));
         entry = kept.clone();
     }
     save(path, &memory).map_err(|e| e.to_string())?;
@@ -357,7 +360,7 @@ pub fn tool_answer(path: &Path, arguments: &Value, now: i64, chat: Option<&str>)
     if let Some(same) = memory.confirmed().find(|e| e.text.to_lowercase() == text.to_lowercase()) {
         return (format!("È già nella Memoria: «{}». Dillo in una frase.", same.text), false);
     }
-    let this_turn = |e: &&Entry| chat.is_some_and(|chat| e.said.as_ref().is_some_and(|(c, at)| c == chat && now - at <= TURN_S));
+    let this_turn = |e: &&Entry| e.said.as_ref().is_some_and(|(c, at)| (c.is_empty() || chat == Some(c.as_str())) && now - at <= TURN_S);
     if let Some(said) = memory.entries.iter().filter(this_turn).max_by_key(|e| e.said.as_ref().map(|(_, at)| *at)) {
         return if said.confirmed {
             (format!("È già nella Memoria: «{}». Dillo in una frase.", said.text), false)
@@ -632,6 +635,21 @@ mod tests {
         assert!(!tool_answer(&file, &json!({"testo": "Usa Helix"}), 108, None).1);
         assert!(!tool_answer(&file, &json!({"testo": "Usa Vim"}), 100 + TURN_S + 1, Some("c1")).1);
         assert_eq!(load(&file).unwrap().entries.len(), 5);
+    }
+
+    /// Live test final27c: the first message of a new chat (⌘N) reaches the host without a chat id,
+    /// which Open WebUI assigns afterwards; the tool then sees the new id. m8 had no `said_in` and
+    /// the tool proposed m9. A message read without a chat still counts for the next turn's tool.
+    #[test]
+    fn the_first_message_of_a_new_chat_is_not_proposed_twice() {
+        let file = scratch("new-chat");
+        let said = keep_explicit(&file, "Tieni a mente che preferisco le spiegazioni con un esempio pratico.", 100, None).unwrap().unwrap();
+        let (text, error) = tool_answer(&file, &json!({"testo": "Preferisce le spiegazioni con un esempio pratico"}), 114, Some("c-new"));
+        assert!(!error && text.contains(&format!("«{}»", said.text)) && text.contains("L'ho proposto: confermalo nella pagina Memoria."), "{text}");
+        assert_eq!(load(&file).unwrap().entries.len(), 1, "one proposal, not two");
+        // A later turn proposes again.
+        assert!(!tool_answer(&file, &json!({"testo": "Usa Vim"}), 100 + TURN_S + 1, Some("c-new")).1);
+        assert_eq!(load(&file).unwrap().entries.len(), 2);
     }
 
     fn memory_confirm(file: &Path, id: &str) {
