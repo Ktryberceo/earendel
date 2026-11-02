@@ -1585,6 +1585,11 @@ fn the_documents_model_goes_on_the_gpu_only_when_it_fits_without_unloading_anyth
 /// The memory plan's world (docs/design/memory-plan.md): Light, Medium and Heavy (cap two slots) on
 /// disk, the 64 GiB budget (41.23 GB), and macOS reading `available` GB free.
 fn world_plan(available: f64) -> World {
+    world_plan_reading(Arc::new(Mutex::new(available)))
+}
+
+/// [`world_plan`] with a reading the test changes.
+fn world_plan_reading(available: Arc<Mutex<f64>>) -> World {
     let dir = scratch("facade-plan");
     let ollama = FakeOllama::new(&dir.join("ollama"));
     let heavy = ollama.model_v2("qwen3.6", "35b-coding", b"H", Some(b"HP"), json!({"draft_num_predict": 2}));
@@ -1602,7 +1607,7 @@ fn world_plan(available: f64) -> World {
     cfg.reaper_interval = Duration::from_millis(100);
     cfg.registry = String::new();
     cfg.memory_budget_gb = Some(earendel_engine::plan::budget_gb(64 * 1024 * 1024 * 1024, None));
-    cfg.available_memory = Some(Arc::new(move || Some(available)));
+    cfg.available_memory = Some(Arc::new(move || Some(*available.lock().unwrap())));
     let facade = Facade::start(cfg).unwrap();
     World { port: facade.port(), seen, _facade: facade }
 }
@@ -1628,7 +1633,7 @@ fn light_and_heavy_never_unload_each_other_even_when_macos_reads_little_memory()
 
 #[test]
 fn medium_that_does_not_fit_beside_the_residents_is_answered_by_heavy_with_a_note() {
-    let w = world_plan(30.0);
+    let w = world_plan(40.0);
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
     let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.8:27b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
@@ -1646,7 +1651,7 @@ fn medium_that_does_not_fit_beside_the_residents_is_answered_by_heavy_with_a_not
 
 #[test]
 fn a_preload_of_medium_unloads_the_idle_heavy_explicitly_and_light_stays() {
-    let w = world_plan(30.0);
+    let w = world_plan(40.0);
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
     let (status, _) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.8:27b", "keep_alive": "5m"})));
@@ -1677,4 +1682,37 @@ fn light_loads_without_its_memory_lock_when_the_locked_load_fails_and_only_once(
     assert_eq!(status, 500);
     assert_eq!(loads("qwen3.6-35b-coding"), 1);
     assert_eq!(dropped.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn heavy_waits_while_light_and_heavy_do_not_fit_in_the_memory_macos_has_and_loads_once_they_do() {
+    // final27f start: «qwen3.6-35b-coding loads beside the resident models by the plan (25.4 GB; 25.9 GB
+    // available)», then Light «(11.1 GB; 7.6 GB available, 25.4 GB loaded)»: swap 12.4 -> 18.4 GB in 34 s.
+    // The fixed budget (41.2) let both through; what macOS had free did not. Heavy at one slot needs
+    // 25.35 + Light 11.09 + the 5 GB margin = 41.4 GB, so with 25.9 GB it waits, Light answers for it
+    // and says so, and Heavy loads by itself once the memory is there.
+    let available = Arc::new(Mutex::new(25.9));
+    let w = world_plan_reading(available.clone());
+    let loads = |m: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/load" && b["model"] == m).count();
+    let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(loads("qwen3.6-35b-coding"), 0, "Heavy does not take Light's room at start");
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    assert_eq!(loads("qwen3.5-9b"), 1, "Light, the floor of the plan, loads");
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    let text = v["message"]["content"].as_str().unwrap();
+    assert!(text.starts_with("_Arc Heavy aspetta che il Mac liberi memoria") && text.contains("rispondo con Arc Light"), "{text}");
+    let routed: Vec<Value> = w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b["model"].clone()).collect();
+    assert_eq!(routed, vec![json!("qwen3.5-9b")]);
+    assert_eq!(loads("qwen3.6-35b-coding"), 0);
+    // Light is loaded now: Heavy needs 25.35 + 5 beside it.
+    *available.lock().unwrap() = 31.0;
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while loads("qwen3.6-35b-coding") == 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(loads("qwen3.6-35b-coding"), 1, "Heavy loads by itself once it fits");
+    assert!(!w.seen.lock().unwrap().iter().any(|(_, p, _)| p == "/models/unload"), "nothing unloaded");
 }

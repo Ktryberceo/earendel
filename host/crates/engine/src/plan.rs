@@ -91,6 +91,21 @@ impl Plan {
         format!("_{}: rispondo con {}._\n\n", self.why(asked, need_gb, free_gb), answering.label())
     }
 
+    fn wait_why(&self, asked: Role, need_gb: f64, available_gb: f64) -> String {
+        let gb = |v: f64| format!("{v:.1}").replace('.', ",");
+        format!("{} aspetta che il Mac liberi memoria (servono {} GB insieme ad Arc Light, macOS ne ha liberi {})", asked.label(), gb(need_gb), gb(available_gb))
+    }
+
+    /// The note that opens an answer given by `answering` while `asked`, a resident, waits for memory.
+    pub fn wait_note(&self, asked: Role, need_gb: f64, available_gb: f64, answering: Role) -> String {
+        format!("_{}: rispondo con {}._\n\n", self.wait_why(asked, need_gb, available_gb), answering.label())
+    }
+
+    /// Why a resident is not loaded now, with no other model to answer.
+    pub fn wait_reason(&self, asked: Role, need_gb: f64, available_gb: f64) -> String {
+        format!("{}. Non lo carico per non mandare il Mac in swap: si carica da solo appena c'è spazio.", self.wait_why(asked, need_gb, available_gb))
+    }
+
     /// Why a model with no stand-in (images, documents) is not loaded now, and what it waits for.
     pub fn refusal(&self, asked: Role, need_gb: f64, free_gb: f64) -> String {
         format!("{}. Non lo carico per non mandare il Mac in swap: aspetto che un modello non residente lasci la memoria. Riprova tra qualche minuto.", self.why(asked, need_gb, free_gb))
