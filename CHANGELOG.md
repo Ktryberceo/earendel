@@ -2,10 +2,6 @@
 
 ## Unreleased
 
-### Heavy without speculative drafts
-- Heavy no longer runs its MTP draft (`spec-draft-n-max 2`): measured on the M2 Max it wrote 51
-  tokens/s without it and 40 with it. Prefill batch stays 512 (2048 gains under 7%).
-
 ### Chiavi API: «Crea una chiave…» for each provider
 - Anthropic, OpenAI and xAI each have a «Nuova chiave» row whose «Crea una chiave…» opens that
   provider's own API-key page in the browser (URLs in one table, verified on the providers' docs on

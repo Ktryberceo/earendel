@@ -158,9 +158,7 @@ impl Entry {
             tag: tag.into(),
             manifest_digest: manifest_digest.to_ascii_lowercase(),
             ctx: if role == Role::Embedding { EMBEDDING_CTX } else { NATIVE_CTX },
-            // Off for every role: on the M2 Max, Heavy wrote 51 tokens/s without the MTP draft and 40
-            // (n-max 2), 45 (1), 22 (3) with it (llama-server b11960, 400 tokens, 2026-11-02, LEARNINGS).
-            mtp: false,
+            mtp: role == Role::Heavy,
             needs_projector: role == Role::Vision,
             embedding: role == Role::Embedding,
             kv_cache: None,
