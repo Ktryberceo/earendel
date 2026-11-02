@@ -94,9 +94,13 @@ enum QuickEntryCheck {
         center.menuShortcuts = { [] }
         var fired = 0
         center.action = { fired += 1 }
+        // final27c: ⌃⌥Spazio opened nothing and Impostazioni showed no problem; the log says what macOS answered.
+        var logged: [String] = []
+        center.log = { logged.append($0) }
 
         expect(center.enabled && center.shortcut == .standard, "on, ⌃⌥Spazio by default")
         expect(center.start() == nil && registrar.registered == .standard && center.active, "registered at launch")
+        expect(logged.last == "control+option+49 registered (status 0)", "the registration's status is logged: \(logged)")
         registrar.action?()
         expect(fired == 1, "the shortcut runs the action")
         expect(defaults.string(forKey: QuickEntryHotKeyCenter.shortcutKey) == nil, "starting saves nothing")
@@ -106,11 +110,13 @@ enum QuickEntryCheck {
         expect(center.shortcut == k, "and is saved")
 
         expect(center.apply(spotlight, enabled: true)?.contains("macOS") == true, "a macOS shortcut is refused")
+        expect(logged.last?.hasPrefix("command+49 refused: ") == true, "a refusal is logged with its reason: \(logged)")
         expect(registrar.registered == k && center.shortcut == k && center.problem != nil, "the previous one stays active and saved")
 
         let taken = QuickEntryShortcut(keyCode: UInt32(kVK_ANSI_J), modifiers: [.control, .option])
         registrar.taken = [taken.stored]
         expect(center.apply(taken, enabled: true)?.contains("Un’altra app") == true, "another app's registration is reported")
+        expect(logged.contains("control+option+38 not registered (status \(eventHotKeyExistsErr))"), "with macOS's status: \(logged)")
         expect(registrar.registered == k && center.active && center.shortcut == k, "the previous one is registered again")
 
         expect(center.apply(k, enabled: false) == nil && registrar.registered == nil && !center.active, "off: nothing registered")
