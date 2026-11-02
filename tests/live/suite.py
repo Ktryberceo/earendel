@@ -1,0 +1,193 @@
+"""Runs the live scenarios against the running Earendel.app and writes a dated report.
+
+Called by run.sh (which builds the Swift driver first). Exit codes: 0 every scenario passed or
+was skipped, 1 a check failed, 2 refused to start, 3 something could not be driven (BLOCKED).
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import random
+import secrets
+import shutil
+import sys
+import time
+import traceback
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import scenarios as sc  # noqa: E402
+from livekit import (ROOT, TOOL, Blocked, Driver, Result, Skipped, Tail, EVENTS, defaults_read,  # noqa: E402
+                     open_requests, other_model_jobs, swap_used_mb, write_report)
+
+
+def preflight(d: Driver, ctx: sc.Ctx, opts: sc.Options) -> list[str]:
+    """Reasons not to start; empty when the Mac is free for one live run."""
+    reasons = []
+    jobs = other_model_jobs()
+    if jobs:
+        reasons.append("another model job is running: " + "; ".join(j[:120] for j in jobs))
+    if opts.dry:
+        return reasons
+    if d.run("trusted", pid=False, quiet=True)[1] != "yes":
+        reasons.append("this terminal has no Accessibility permission (System Settings › Privacy › Accessibility)")
+    pids = d.app_pids()
+    if not pids and not opts.launch:
+        reasons.append("Earendel is not running (open it, or pass --launch <path to Earendel.app>)")
+    if len(pids) > 1:
+        reasons.append(f"{len(pids)} copies of Earendel are running: {pids}")
+    if len(pids) == 1:
+        if d.find("AXStaticText", "v~Arc al lavoro", window=sc.WORK) or d.find("AXStaticText", "v~Arc is working", window=sc.WORK):
+            reasons.append("Arc is working (status bar): wait for it to finish")
+        busy = open_requests(Tail(EVENTS))
+        if busy:
+            reasons.append(f"{len(busy)} chat request(s) of the last 3 minutes have not ended: someone is using Arc")
+        if "Settings…" in d.menu_items("Earendel"):
+            d.language = "en"
+    return reasons
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description="Earendel live suite (tests/live/README.md)")
+    p.add_argument("--quick", action="store_true", help="the short set: no attachments, no restart")
+    p.add_argument("--dry-run", action="store_true", help="print every action, touch nothing")
+    p.add_argument("--only", default="", help="comma-separated scenario names")
+    p.add_argument("--list", action="store_true", help="list the scenarios and exit")
+    p.add_argument("--launch", help="path of the Earendel.app to open (and time) when it is not running")
+    p.add_argument("--relaunch", action="store_true", help="with --launch: quit the running copy first")
+    p.add_argument("--hid-hotkey", action="store_true", help="allow the one HID key event of Quick Entry")
+    p.add_argument("--pasteboard-attach", action="store_true", help="allow attaching through the pasteboard (saved and put back)")
+    p.add_argument("--report-dir", default=str(ROOT / "output" / "live"))
+    a = p.parse_args()
+
+    if a.list:
+        for name, title, quick, _ in sc.SCENARIOS:
+            print(f"{name:16} {'quick' if quick else 'full '}  {title}")
+        return 0
+
+    opts = sc.Options(quick=a.quick, dry=a.dry_run, launch=a.launch, relaunch=a.relaunch,
+                      hid_hotkey=a.hid_hotkey, pasteboard_attach=a.pasteboard_attach,
+                      first_text_limit_s=float(os.environ.get("LIVE_FIRST_TEXT_LIMIT_S", 10)),
+                      start_limit_s=float(os.environ.get("LIVE_START_LIMIT_S", 60)),
+                      swap_tolerance_mb=float(os.environ.get("LIVE_SWAP_TOLERANCE_MB", 512)),
+                      longdoc_kb=int(os.environ.get("LIVE_LONGDOC_KB", 120)))
+    stamp = time.strftime("%Y-%m-%d_%H%M%S")
+    run_id = "r" + secrets.token_hex(2)
+    run_dir = Path(a.report_dir) / (stamp + ("-dry" if opts.dry else ""))
+    run_dir.mkdir(parents=True, exist_ok=True)
+    seed = int(os.environ.get("LIVE_SEED", secrets.randbits(32)))
+    d = Driver(dry=opts.dry)
+    ctx = sc.Ctx(d=d, opts=opts, run_dir=run_dir, run_id=run_id, rng=random.Random(seed))
+
+    lock = Path(a.report_dir) / ".lock"
+    if not opts.dry:
+        try:
+            lock.mkdir()
+        except FileExistsError:
+            holder = (lock / "pid").read_text().strip() if (lock / "pid").exists() else "?"
+            alive = holder.isdigit() and _alive(int(holder))
+            if alive:
+                print(f"REFUSED: another live run (pid {holder}) holds {lock}")
+                return 2
+            shutil.rmtree(lock, ignore_errors=True)
+            lock.mkdir()
+        (lock / "pid").write_text(str(os.getpid()))
+    try:
+        return _run(a, opts, d, ctx, run_dir, stamp, run_id, seed)
+    finally:
+        if not opts.dry:
+            shutil.rmtree(lock, ignore_errors=True)
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _run(a, opts, d, ctx, run_dir, stamp, run_id, seed) -> int:
+    reasons = preflight(d, ctx, opts)
+    header = {"started": time.strftime("%Y-%m-%d %H:%M:%S"), "mode": ("quick" if opts.quick else "full") + (" · dry run" if opts.dry else ""),
+              "run id": run_id, "seed": seed, "commit": _git("rev-parse", "--short", "HEAD"),
+              "app": d.app_pids() and _app_path(d.app_pids()[0]) or (opts.launch or "—"),
+              "language": d.language, "flags": " ".join(f for f, on in (("--hid-hotkey", opts.hid_hotkey), ("--pasteboard-attach", opts.pasteboard_attach)) if on) or "none"}
+    if reasons:
+        print("REFUSED:\n  " + "\n  ".join(reasons))
+        if not opts.dry:
+            header["refused"] = "; ".join(reasons)
+            write_report(run_dir / "report.md", header, [], [])
+            return 2
+        header["would refuse"] = "; ".join(reasons)
+
+    chosen = [s for s in sc.SCENARIOS if (s[2] or not opts.quick) and (not a.only or s[0] in a.only.split(","))]
+    ctx.swap_start_mb = swap_used_mb()
+    ctx.swap.append(("start", ctx.swap_start_mb))
+    results: list[Result] = []
+    steps = [(n, t, f) for n, t, _, f in chosen] + [("sweep", "Cleanup: no «[prova]» session left", sc.sweep),
+                                                    ("memory", "Memory: no swap growth during the suite", sc.memory)]
+    for name, title, fn in steps:
+        ctx.result = Result(name=name, title=title)
+        print(f"▶ {title}", flush=True)
+        t0 = time.monotonic()
+        try:
+            fn(ctx)
+        except Skipped as e:
+            ctx.result.status, ctx.result.reason = "SKIP", str(e)
+        except Blocked as e:
+            ctx.result.status = "BLOCKED" if ctx.result.status != "FAIL" else "FAIL"
+            ctx.result.reason = f"could not drive the app: {e}"
+            _capture(ctx)
+        except Exception as e:  # a scenario bug is a failure of the suite, shown as such
+            ctx.result.status, ctx.result.reason = "FAIL", f"suite error: {e!r}"
+            ctx.evidence("traceback.txt", traceback.format_exc())
+        else:
+            if opts.dry and ctx.result.status == "PASS":
+                ctx.result.status = "DRY"
+            if ctx.result.status == "FAIL":
+                _capture(ctx)
+        ctx.result.seconds = time.monotonic() - t0
+        ctx.swap.append((name, swap_used_mb()))
+        print(f"  {ctx.result.status} {ctx.result.seconds:.1f} s {ctx.result.reason}", flush=True)
+        for c in ctx.result.checks:
+            print(f"    {c.status} {c.label}{': ' + c.detail if c.detail and c.status != 'PASS' else ''}")
+        results.append(ctx.result)
+
+    if opts.dry:
+        (run_dir / "actions.txt").write_text("\n".join(d.trace) + "\n")
+    report = run_dir / "report.md"
+    write_report(report, header, results, ctx.swap)
+    print(f"report: {report}")
+    if any(r.status == "FAIL" for r in results):
+        return 1
+    if any(r.status == "BLOCKED" for r in results):
+        return 3
+    return 0
+
+
+def _capture(ctx: sc.Ctx) -> None:
+    """On a failure: the app's windows as pictures, and the chat's accessibility text (not the sidebar)."""
+    shot = ctx.run_dir / f"{ctx.result.name}-window.png"
+    if ctx.d.screenshot(shot):
+        ctx.result.evidence.append(shot.name.replace(".png", "-*.png"))
+    if not ctx.d.dry:
+        ctx.evidence("chat-ax.txt", ctx.d.tree(window=sc.WORK, web=True) + "\n" + ctx.d.tree(sheet=True))
+
+
+def _git(*args: str) -> str:
+    import subprocess
+    p = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+    return p.stdout.strip() or "—"
+
+
+def _app_path(pid: int) -> str:
+    import subprocess
+    out = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return out.split("/Contents/MacOS/")[0] if out else "—"
+
+
+if __name__ == "__main__":
+    sys.exit(main())

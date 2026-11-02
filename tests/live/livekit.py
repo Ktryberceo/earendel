@@ -1,0 +1,416 @@
+"""The live suite's harness: the Swift driver, the app's own logs, the report.
+
+Everything here acts on one running Earendel.app through its pid (accessibility and key events
+posted to that pid) and reads back what the app wrote. Nothing moves the pointer or types on the
+person's keyboard; the one exception, a HID key for the Quick Entry hot key, exists only behind
+--hid-hotkey (see README.md).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import socket
+import subprocess
+import time
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+TOOL = Path(__file__).resolve().parent / ".build" / "live"
+SUPPORT = Path.home() / "Library" / "Application Support" / "Earendel"
+EVENTS = SUPPORT / "RuntimeDiagnostics" / "events.jsonl"
+ENGINE_LOG = SUPPORT / "engine.log"
+EGRESS = SUPPORT / "cloud-egress.jsonl"
+BUNDLE = "com.formray.earendel"
+TEST_PREFIX = "[prova]"
+
+KEY_RETURN, KEY_ESCAPE, KEY_DELETE, KEY_TAB = 36, 53, 51, 48
+KEY_A, KEY_C, KEY_G, KEY_N, KEY_W = 0, 8, 5, 45, 13
+
+
+class Blocked(Exception):
+    """The suite could not drive the app here (an element missing, a sheet not shown): no verdict."""
+
+
+class Skipped(Exception):
+    """The scenario does not apply to this run (a flag not given, no cloud model, budget)."""
+
+
+# --- English texts of the native windows ------------------------------------------------------
+
+def _english_table() -> dict[str, str]:
+    path = ROOT / "packaging" / "en.lproj" / "Localizable.strings"
+    table: dict[str, str] = {}
+    if path.is_file():
+        for m in re.finditer(r'^"((?:[^"\\]|\\.)*)"\s*=\s*"((?:[^"\\]|\\.)*)";', path.read_text(), re.M):
+            table[m.group(1).replace('\\"', '"')] = m.group(2).replace('\\"', '"')
+    return table
+
+
+ENGLISH = _english_table()
+
+
+# --- the driver -------------------------------------------------------------------------------
+
+@dataclass
+class Driver:
+    dry: bool = False
+    trace: list[str] = field(default_factory=list)
+    language: str = "it"
+    _pid: int | None = None
+
+    def L(self, italian: str) -> str:
+        """The native text the app shows now (packaging/en.lproj when Earendel runs in English)."""
+        return ENGLISH.get(italian, italian) if self.language == "en" else italian
+
+    # processes
+
+    @staticmethod
+    def app_pids() -> list[int]:
+        out = subprocess.run(["pgrep", "-x", "Earendel"], capture_output=True, text=True).stdout
+        return [int(p) for p in out.split()]
+
+    @staticmethod
+    def count(process: str) -> int:
+        out = subprocess.run(["pgrep", "-x", process], capture_output=True, text=True).stdout
+        return len(out.split())
+
+    @staticmethod
+    def hosts() -> tuple[int, int]:
+        """earendel-host processes: (serving, resident holds). One of each is normal."""
+        out = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True).stdout
+        rows = [l for l in out.splitlines() if re.search(r"/earendel-host( |$)", l)]
+        holds = sum("resident hold" in l for l in rows)
+        return len(rows) - holds, holds
+
+    @staticmethod
+    def ollama_processes() -> list[str]:
+        out = subprocess.run(["ps", "-axo", "pid=,comm="], capture_output=True, text=True).stdout
+        return [l.strip() for l in out.splitlines() if re.search(r"(^|/)ollama( |$)|Ollama\.app", l, re.I)]
+
+    @property
+    def pid(self) -> int:
+        if self.dry:
+            return self._pid or 0
+        pids = self.app_pids()
+        if self._pid not in pids:
+            self._pid = pids[0] if len(pids) == 1 else None
+        if self._pid is None:
+            raise Blocked(f"Earendel is not running as one copy (pids: {pids})")
+        return self._pid
+
+    def forget_pid(self) -> None:
+        self._pid = None
+
+    # the Swift tool
+
+    def run(self, *args: str, pid: bool = True, quiet: bool = False) -> tuple[int, str]:
+        argv = [str(TOOL), args[0]] + ([str(self.pid)] if pid else []) + [str(a) for a in args[1:]]
+        shown = " ".join(argv[1:])
+        if not quiet:
+            self.trace.append(shown)
+        if self.dry:
+            return 0, ""
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+        return p.returncode, (p.stdout + p.stderr).strip()
+
+    def _opts(self, window, sheet, web, within, nth) -> list[str]:
+        o: list[str] = []
+        if window is not None:
+            o += ["--window", window]
+        if sheet:
+            o.append("--sheet")
+        if web:
+            o.append("--web")
+        if within:
+            o += ["--within", within]
+        if nth != 1:
+            o += ["--nth", str(nth)]
+        return o
+
+    def find(self, role: str, match: str, window=None, sheet=False, web=False, within=None) -> list[dict]:
+        """Matching elements as dicts: window, role, title, desc, value, help, dom, sheet, web."""
+        code, out = self.run("find", role, match, "--json", *self._opts(window, sheet, web, within, 1), quiet=True)
+        rows = []
+        for l in out.splitlines() if code == 0 else []:
+            try:
+                rows.append(json.loads(l))
+            except ValueError:
+                pass
+        return rows
+
+    def exists(self, role: str, match: str, **kw) -> bool:
+        return self.dry or bool(self.find(role, match, **kw))
+
+    def act(self, verb: str, role: str, match: str, *extra: str, window=None, sheet=False, web=False,
+            within=None, nth=1, required: bool = True) -> bool:
+        code, out = self.run(verb, role, match, *extra, *self._opts(window, sheet, web, within, nth))
+        if code != 0 and required:
+            raise Blocked(f"{verb} {role} {match!r}: {out}")
+        return code == 0
+
+    def press(self, role, match, **kw) -> bool:
+        return self.act("press", role, match, **kw)
+
+    def focus(self, role, match, **kw) -> bool:
+        return self.act("focus", role, match, **kw)
+
+    def set(self, role, match, value, **kw) -> bool:
+        return self.act("set", role, match, value, **kw)
+
+    def value(self, role, match, window=None, sheet=False, web=False, within=None) -> str:
+        code, out = self.run("value", role, match, *self._opts(window, sheet, web, within, 1), quiet=True)
+        return out if code == 0 else ""
+
+    def texts(self, window=None, web=False, sheet=False, within=None) -> list[str]:
+        code, out = self.run("texts", *self._opts(window, sheet, web, within, 1), quiet=True)
+        return out.splitlines() if code == 0 else []
+
+    def tree(self, window=None, web=False, sheet=False, within=None) -> str:
+        return self.run("tree", *self._opts(window, sheet, web, within, 1), quiet=True)[1]
+
+    def windows(self) -> list[str]:
+        code, out = self.run("windows", quiet=True)
+        return [l.split("\t")[0] for l in out.splitlines()] if code == 0 else []
+
+    def raise_window(self, title: str) -> None:
+        self.run("raise", title)
+
+    def key(self, code: int, mods: str = "") -> None:
+        self.run("key", str(code), *([mods] if mods else []))
+        time.sleep(0.15)
+
+    def type(self, text: str) -> None:
+        self.run("type", text)
+        time.sleep(0.3)
+
+    def menu_bars(self) -> list[str]:
+        code, out = self.run("menuitems", "*", quiet=True)
+        return out.splitlines() if code == 0 else []
+
+    def menu_items(self, bar: str) -> dict[str, bool]:
+        code, out = self.run("menuitems", bar, quiet=True)
+        items = {}
+        for l in out.splitlines() if code == 0 else []:
+            title, _, enabled = l.partition("\tenabled=")
+            items[title] = enabled != "0"
+        return items
+
+    def menu(self, item: str, bar: str | None = None) -> None:
+        """Presses a menu item by its exact title, in `bar` or in whichever menu holds it."""
+        if self.dry:
+            self.run("menu", bar or "?", item)
+            return
+        bars = [bar] if bar else self.menu_bars()
+        for b in bars:
+            if item in self.menu_items(b):
+                code, out = self.run("menu", b, item)
+                if code != 0:
+                    raise Blocked(out)
+                time.sleep(0.6)
+                return
+        raise Blocked(f"no menu item {item!r}")
+
+    def hidkey(self, code: int, mods: str) -> None:
+        self.run("hidkey", str(code), mods, pid=False)
+
+    def screenshot(self, path: Path) -> bool:
+        """The app's windows only (screencapture -l), never the person's screen."""
+        if self.dry:
+            return False
+        code, out = self.run("cgwindows", quiet=True)
+        ok = False
+        for i, l in enumerate(out.splitlines()):
+            wid, name, _, onscreen = (l.split("\t") + ["", "", "", ""])[:4]
+            if onscreen == "onscreen=true":
+                target = path.with_name(f"{path.stem}-{i}.png")
+                ok |= subprocess.run(["screencapture", "-x", "-o", "-l", wid, str(target)]).returncode == 0
+        return ok
+
+    def wait(self, check, timeout: float, every: float = 0.5):
+        """check() until it returns something truthy, or None after timeout (at once when dry)."""
+        if self.dry:
+            return None
+        end = time.monotonic() + timeout
+        while True:
+            got = check()
+            if got:
+                return got
+            if time.monotonic() > end:
+                return None
+            time.sleep(every)
+
+
+# --- the app's logs ---------------------------------------------------------------------------
+
+class Tail:
+    """New lines of a log since mark(): the app's own record of what happened."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.offset = 0
+
+    def mark(self) -> int:
+        self.offset = self.path.stat().st_size if self.path.exists() else 0
+        return self.offset
+
+    def lines(self, since: int | None = None) -> list[str]:
+        if not self.path.exists():
+            return []
+        with self.path.open("rb") as f:
+            f.seek(self.offset if since is None else since)
+            return f.read().decode("utf-8", "replace").splitlines()
+
+    def records(self, since: int | None = None) -> list[dict]:
+        out = []
+        for l in self.lines(since):
+            try:
+                out.append(json.loads(l))
+            except ValueError:
+                pass
+        return out
+
+
+@dataclass
+class Turn:
+    """One message as the host recorded it, plus the answer as the chat shows it."""
+    question: str
+    request_id: str | None = None
+    route: str | None = None
+    route_source: str | None = None
+    route_ms: float | None = None
+    first_ms: float | None = None
+    total_ms: float | None = None
+    outcome: str | None = None
+    answer: str = ""
+    wall_s: float | None = None
+
+    def summary(self) -> str:
+        s = lambda ms: "—" if ms is None else f"{ms / 1000:.2f} s"
+        return (f"route {self.route or '—'}/{self.route_source or '—'} {s(self.route_ms)}, "
+                f"first text {s(self.first_ms)}, end {s(self.total_ms)}, outcome {self.outcome or '—'}")
+
+
+def follow_request(events: Tail, since: int, timeout: float, driver: Driver) -> Turn | None:
+    """The first request after `since`, followed to its terminal event."""
+    turn = Turn(question="")
+
+    def step():
+        recs = events.records(since)
+        if turn.request_id is None:
+            req = next((r for r in recs if r.get("event") == "request"), None)
+            if not req:
+                return None
+            turn.request_id = req.get("request_id")
+        mine = [r for r in recs if r.get("request_id") == turn.request_id]
+        for r in mine:
+            ev = r.get("event")
+            if ev == "route" and turn.route is None:
+                turn.route, turn.route_source, turn.route_ms = r.get("route"), r.get("route_source"), r.get("elapsed_ms")
+            elif ev == "first_content" and turn.first_ms is None:
+                turn.first_ms = r.get("elapsed_ms")
+            elif ev == "terminal":
+                turn.outcome, turn.total_ms = r.get("outcome"), r.get("elapsed_ms")
+                return True
+        return None
+
+    driver.wait(step, timeout)
+    return turn
+
+
+# --- the Mac ----------------------------------------------------------------------------------
+
+def swap_used_mb() -> float:
+    out = subprocess.run(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True).stdout
+    m = re.search(r"used = ([\d.]+)M", out)
+    return float(m.group(1)) if m else 0.0
+
+
+def port_open(port: int) -> bool:
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def http_ok(url: str) -> bool:
+    try:
+        with urllib.request.urlopen(url, timeout=3) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def other_model_jobs() -> list[str]:
+    """Bench, developer or review evaluations of another session (AGENTS.md §1.4)."""
+    out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True).stdout
+    me = str(os.getpid())
+    return [l.strip() for l in out.splitlines()
+            if re.search(r"bench/run|developer_evaluation|review_evaluation", l) and not l.strip().startswith(me)
+            and "grep" not in l]
+
+
+def open_requests(events: Tail, window_s: float = 180) -> list[str]:
+    """Requests of the last minutes with no terminal event: someone is using Arc right now."""
+    if not events.path.exists():
+        return []
+    size = events.path.stat().st_size
+    recs = events.records(max(0, size - 400_000))
+    now = time.time()
+    started = {r["request_id"]: r for r in recs if r.get("event") == "request" and now - r.get("timestamp", 0) < window_s}
+    ended = {r.get("request_id") for r in recs if r.get("event") == "terminal"}
+    return [rid for rid in started if rid not in ended]
+
+
+def defaults_read(key: str) -> str | None:
+    p = subprocess.run(["defaults", "read", BUNDLE, key], capture_output=True, text=True)
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
+# --- the report -------------------------------------------------------------------------------
+
+@dataclass
+class Check:
+    label: str
+    status: str  # PASS, FAIL, DRY, NOTE
+    detail: str = ""
+
+
+@dataclass
+class Result:
+    name: str
+    title: str
+    status: str = "PASS"
+    seconds: float = 0.0
+    checks: list[Check] = field(default_factory=list)
+    evidence: list[str] = field(default_factory=list)
+    reason: str = ""
+
+
+STATUS_ORDER = {"FAIL": 0, "BLOCKED": 1, "PASS": 2, "DRY": 3, "SKIP": 4}
+
+
+def write_report(path: Path, header: dict, results: list[Result], swap: list[tuple[str, float]]) -> None:
+    lines = [f"# Earendel live suite — {header['started']}", ""]
+    for k, v in header.items():
+        lines.append(f"- {k}: {v}")
+    counts = {s: sum(r.status == s for r in results) for s in STATUS_ORDER}
+    lines += ["", "**" + " · ".join(f"{s} {n}" for s, n in counts.items() if n) + "**", "",
+              "| Scenario | Result | Time | Key evidence |", "|---|---|---|---|"]
+    for r in results:
+        key = r.reason or next((c.detail for c in r.checks if c.status == "FAIL"), "") or \
+            "; ".join(c.detail for c in r.checks if c.status in ("PASS", "NOTE") and c.detail)[:220]
+        lines.append(f"| {r.title} | {r.status} | {r.seconds:.1f} s | {key.replace('|', '/')} |")
+    lines += ["", "## Swap during the run", "", "| After | Swap used |", "|---|---|"]
+    lines += [f"| {label} | {mb / 1024:.2f} GB |" for label, mb in swap]
+    for r in results:
+        lines += ["", f"## {r.title} — {r.status}", ""]
+        if r.reason:
+            lines += [r.reason, ""]
+        for c in r.checks:
+            lines.append(f"- {c.status} {c.label}" + (f": {c.detail}" if c.detail else ""))
+        for e in r.evidence:
+            lines.append(f"- evidence: {e}")
+    path.write_text("\n".join(lines) + "\n")
