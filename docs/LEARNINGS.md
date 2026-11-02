@@ -1836,3 +1836,16 @@ verb with tests, build, a script, a command, a file or the project) selects its 
 or a request that runs nothing stays in the chat. Not yet known: whether the developer job, given a
 run-only request on an existing project, leaves the sources untouched (it is not `source_readonly`);
 check live before trusting it with a nightly routine.
+
+## 2026-11-02 — Open WebUI's `chat.messages` stops at the first message; the conversation is in `history`
+
+A-058 (final27, live): the sidebar's search found no Arc answer and no second question, only titles
+and first messages. `webui.db`, read-only: in «Tieni a mente…» `json_array_length(chat.messages)`
+is 1 while `history.messages` has 4 (two questions, two answers); «Guarda in rete…» 1 against 2.
+`session_search::chat_parts` read `chat.messages` whenever it was not empty and fell back to the
+history only when it was, so every chat was indexed as its first message. `updated_at` did change
+on each answer, so the incremental refresh did reread the chat; it just read the wrong field.
+Rule: read a chat from `history`, the visible branch from `currentId` up the `parentId`s (a
+regenerated answer left behind is not visible text), by time when there is no `currentId`;
+`chat.messages` only when there is no history. The index schema went to 2, so indexes built before
+are rebuilt once at the next open. Evidence: `a_chat_is_found_by_arc_s_answer_and_by_a_later_question`.

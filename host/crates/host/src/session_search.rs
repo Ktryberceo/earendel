@@ -36,8 +36,9 @@ pub const TOOL: &str = "cerca_sessioni";
 /// Open WebUI's own memory tools are off (live test final26: add_memory kept «uso Zed» where the
 /// Memoria page never looks), so there is one memory, the one the person sees.
 pub const MEMORY_TOOL: &str = "ricorda";
-/// The index file's schema; another value rebuilds it from the sources.
-const SCHEMA: i64 = 1;
+/// The index file's schema; another value rebuilds it from the sources (2: chats read from their
+/// history, A-058, so indexes holding only first messages are made again once).
+const SCHEMA: i64 = 2;
 /// One message or journal part is indexed up to this many characters.
 const PART_CHARS: usize = 20_000;
 /// FTS rows read per search, before grouping them by session.
@@ -448,16 +449,29 @@ fn refresh_chats(
     Ok(())
 }
 
-/// A chat's messages as (role, text): `chat.messages`, or the history's messages by time.
+/// A chat's messages as (role, text): the history's visible branch, from `currentId` up its
+/// `parentId`s (without one, all its messages by time); `chat.messages` only when there is no
+/// history, because Open WebUI leaves it at the first message (A-058).
 /// Reasoning and tool-call blocks (`<details>`) are left out.
 pub fn chat_parts(body: &str) -> Vec<(String, String)> {
     let Ok(chat) = serde_json::from_str::<Value>(body) else { return Vec::new() };
-    let mut messages: Vec<Value> = chat.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
-    if messages.is_empty() {
-        if let Some(map) = chat.pointer("/history/messages").and_then(Value::as_object) {
+    let mut messages: Vec<Value> = Vec::new();
+    if let Some(map) = chat.pointer("/history/messages").and_then(Value::as_object).filter(|m| !m.is_empty()) {
+        let mut id = chat.pointer("/history/currentId").and_then(Value::as_str);
+        while let Some(message) = id.and_then(|i| map.get(i)) {
+            if messages.len() > map.len() {
+                break; // a parentId loop
+            }
+            messages.push(message.clone());
+            id = message["parentId"].as_str();
+        }
+        messages.reverse();
+        if messages.is_empty() || messages.len() > map.len() {
             messages = map.values().cloned().collect();
             messages.sort_by(|a, b| a["timestamp"].as_f64().unwrap_or(0.0).total_cmp(&b["timestamp"].as_f64().unwrap_or(0.0)));
         }
+    } else {
+        messages = chat.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
     }
     let mut parts = Vec::new();
     for message in messages {

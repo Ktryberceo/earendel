@@ -252,6 +252,41 @@ fn chat_parts_read_both_message_forms_and_leave_out_reasoning() {
     assert!(chat_parts("not json").is_empty());
 }
 
+/// Open WebUI's real shape (webui.db, 2026-11-02): `chat.messages` stays at the first message,
+/// `history` holds the whole conversation; the visible branch runs from `currentId` up the
+/// `parentId`s, and a regenerated answer left behind is a sibling off that branch.
+#[test]
+fn a_chat_is_found_by_arc_s_answer_and_by_a_later_question() {
+    let dir = scratch("history");
+    let chats = webui(&dir.0);
+    let body = json!({
+        "messages": [{"id": "q1", "role": "user", "content": "Tieni a mente che voglio esempi in Rust."}],
+        "history": {"currentId": "a2", "messages": {
+            "q1": {"id": "q1", "parentId": null, "role": "user", "timestamp": 1, "content": "Tieni a mente che voglio esempi in Rust."},
+            "old": {"id": "old", "parentId": "q1", "role": "assistant", "timestamp": 2, "content": "Risposta scartata con zanzibar"},
+            "a1": {"id": "a1", "parentId": "q1", "role": "assistant", "timestamp": 3, "content": "Certo. Uso BufReader per leggere."},
+            "q2": {"id": "q2", "parentId": "a1", "role": "user", "timestamp": 4, "content": "E adesso fammi vedere come si legge un file riga per riga."},
+            "a2": {"id": "a2", "parentId": "q2", "role": "assistant", "timestamp": 5, "content": "Con lines() su un BufReader."}
+        }}
+    });
+    chats
+        .execute(
+            "INSERT INTO chat (id, user_id, title, created_at, updated_at, archived, chat) VALUES ('rust', ?1, 'Tieni a mente', 100, 100, 0, ?2)",
+            params![ANNA, body.to_string()],
+        )
+        .unwrap();
+    let mut index = Index::open(&dir.0.join("index.sqlite3")).unwrap();
+    index.refresh(&sources(&dir.0), ANNA).unwrap();
+
+    for word in ["BufReader", "riga"] {
+        let hits = index.search(ANNA, word, 5, false, None).unwrap();
+        assert_eq!(hits.iter().map(|h| h.id.as_str()).collect::<Vec<_>>(), ["rust"], "{word}");
+    }
+    assert!(index.search(ANNA, "zanzibar", 5, false, None).unwrap().is_empty(), "a regenerated answer is not visible");
+    let roles: Vec<String> = index.session(ANNA, "rust").unwrap().unwrap().parts.into_iter().map(|(r, _)| r).collect();
+    assert_eq!(roles, ["persona", "arc", "persona", "arc"]);
+}
+
 #[test]
 fn query_words_become_safe_prefix_terms() {
     assert_eq!(words_of("Dove abbiamo parlato del parser \"CSV\"? (ottobre) OR *"), ["dove", "abbiamo", "parlato", "del", "parser", "csv", "ottobre", "or"]);
