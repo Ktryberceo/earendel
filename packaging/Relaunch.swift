@@ -43,6 +43,14 @@ enum Relaunch {
         return configuration
     }
 
+    /// Runs `work` on the main thread from the run loop, in the modes AppKit waits in during a quit
+    /// (.terminateLater) or a modal, never inside a main-queue block: the main queue is serial, so a
+    /// block that waits for another main-queue block waits forever (live final27g).
+    static func onMain(_ work: @escaping () -> Void) {
+        RunLoop.main.perform(inModes: [.default, .modalPanel, .eventTracking], block: work)
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
+
     /// Asks LaunchServices for the new copy, then quits this one; nothing quits when it refuses.
     static func start(bundle: URL = Bundle.main.bundleURL,
                       me: pid_t = ProcessInfo.processInfo.processIdentifier,
@@ -51,8 +59,10 @@ enum Relaunch {
                       },
                       quit: @escaping () -> Void = { NSApp.terminate(nil) },
                       failed: @escaping (Error) -> Void = { _ in }) {
+        // The answer comes on another queue; the quit starts from the run loop (onMain), so the
+        // reply applicationShouldTerminate sends later can still reach the main thread.
         open(bundle, configuration(me: me)) { error in
-            DispatchQueue.main.async {
+            onMain {
                 if let error { failed(error) } else { quit() }
             }
         }

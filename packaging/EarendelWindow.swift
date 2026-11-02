@@ -61,7 +61,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if error != nil || (response as? HTTPURLResponse)?.statusCode != 200 {
                 NSLog("Earendel: cancellation was not acknowledged on quit")
             }
-            DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) }
+            // From the run loop, not the main queue: a quit begun inside a main-queue block
+            // would otherwise never get its reply (Relaunch.onMain, live final27g).
+            Relaunch.onMain { sender.reply(toApplicationShouldTerminate: true) }
         }.resume()
         return .terminateLater
     }

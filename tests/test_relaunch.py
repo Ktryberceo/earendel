@@ -42,6 +42,11 @@ class Wiring(unittest.TestCase):
         launch = self.window[self.window.index('func applicationDidFinishLaunching'):self.window.index('func applicationShouldTerminateAfterLastWindowClosed')]
         self.assertLess(launch.index('Relaunch.predecessor()'), launch.index('focusExistingCopy()'))
 
+    def test_the_quit_reply_comes_from_the_run_loop(self):
+        should = self.window[self.window.index('func applicationShouldTerminate('):self.window.index('return .terminateLater')]
+        self.assertIn('Relaunch.onMain { sender.reply(toApplicationShouldTerminate: true) }', should)
+        self.assertNotIn('DispatchQueue.main.async { sender.reply', should)
+
     def test_the_build_compiles_it(self):
         build = (ROOT / 'scripts' / 'build-mac-app.sh').read_text()
         self.assertIn('packaging/Relaunch.swift', build)
