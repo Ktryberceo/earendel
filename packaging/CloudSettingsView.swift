@@ -167,13 +167,13 @@ final class CloudSettingsView: NSView {
         master.isEnabled = s != nil
         for (id, section) in sections {
             let p = s?.providers.first { $0.id == id }
-            // «Attivo» shows whether the chats can use this provider: on only with the page's switch on
-            // too. It needs the key (or the address), not the page's switch: turning it on turns that on.
+            // «Attivo» needs the page's «Usa i modelli cloud» on (founder decision, final27d: that switch
+            // stays the one gate) and the key or the address; its row says which is missing.
             let ready = id == "custom" ? !(p?.baseURL ?? "").isEmpty : p?.hasKey == true
-            section.enabled.state = s?.enabled == true && p?.enabled == true ? .on : .off
-            section.enabled.isEnabled = s != nil && ready
-            section.activeRow.say(!ready ? (id == "custom" ? "Salva prima l’indirizzo: poi lo accendi da qui." : "Salva prima la chiave: poi lo accendi da qui.")
-                                  : s?.enabled != true ? "Accenderlo accende anche «Usa i modelli cloud», in cima alla pagina."
+            section.enabled.state = p?.enabled == true ? .on : .off
+            section.enabled.isEnabled = s?.enabled == true && ready
+            section.activeRow.say(s?.enabled != true ? "Accendi prima «Usa i modelli cloud», in cima alla pagina: poi accendi \(section.label) da qui."
+                                  : !ready ? (id == "custom" ? "Salva prima l’indirizzo: poi lo accendi da qui." : "Salva prima la chiave: poi lo accendi da qui.")
                                   : "Le chat possono scegliere i modelli di \(section.label).")
             if id == "custom" {
                 if window?.firstResponder !== address.currentEditor() { address.stringValue = p?.baseURL ?? "" }
@@ -256,11 +256,8 @@ final class CloudSettingsView: NSView {
     @objc private func toggleProvider(_ sender: SettingsSwitch) {
         guard let id = sender.identifier?.rawValue else { return }
         let on = sender.state == .on
-        // Off, the page's switch stays as it is (the other providers keep theirs).
-        var body: [String: Any] = [id: ["enabled": on]]
-        if on && state?.enabled != true { body["enabled"] = true }
         let label = sections[id]?.label ?? id
-        post("/earendel/cloud/config", body, done: on ? "\(label) acceso: scegli il modello di ogni chat dal selettore, nel gruppo «Nel cloud»." : "\(label) spento.")
+        post("/earendel/cloud/config", [id: ["enabled": on]], done: on ? "\(label) acceso: scegli il modello di ogni chat dal selettore, nel gruppo «Nel cloud»." : "\(label) spento.")
     }
 
     @objc private func saveKey(_ sender: NSButton) {

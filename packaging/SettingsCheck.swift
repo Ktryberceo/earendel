@@ -517,27 +517,25 @@ enum SettingsCheck {
             }
         }
         settings.show(.providers, pane: 1)
-        // final27d: with the page's «Usa i modelli cloud» off, a saved key's «Attivo» still turns
-        // the provider on, and with it the cloud (one request); a provider without a key cannot.
+        // final27d: «Attivo» was greyed with nothing saying why. The page's «Usa i modelli cloud»
+        // stays the one gate (founder decision); while it is off, each provider's row says to turn
+        // it on first. With it on, a saved key's «Attivo» works; a provider without a key says so.
         cloudState["enabled"] = false
         cloud.reload()
         let anthropic = cloud.sections["anthropic"]!
-        expect(anthropic.enabled.isEnabled && anthropic.enabled.state == .off && !cloud.sections["openai"]!.enabled.isEnabled,
-               "Attivo usable once the key is saved, the cloud off")
+        for (id, section) in cloud.sections {
+            expect(!section.enabled.isEnabled && section.activeRow.detailLabel.stringValue.contains("Accendi prima «Usa i modelli cloud»"),
+                   "\(id): the cloud off, Attivo says to turn it on: \(section.activeRow.detailLabel.stringValue)")
+        }
+        cloudState["enabled"] = true
+        cloud.reload()
+        expect(anthropic.enabled.isEnabled && !cloud.sections["openai"]!.enabled.isEnabled
+               && cloud.sections["openai"]!.activeRow.detailLabel.stringValue.contains("Salva prima la chiave"), "the cloud on: Attivo needs the key")
         anthropic.enabled.state = .on
         cloud.perform(anthropic.enabled.action!, with: anthropic.enabled)
         let turnedOn = cloudSent.last { $0.0 == "/earendel/cloud/config" }?.1
-        expect(turnedOn?["enabled"] as? Bool == true && (turnedOn?["anthropic"] as? [String: Any])?["enabled"] as? Bool == true,
-               "Attivo turns on the provider and the cloud: \(turnedOn ?? [:])")
-        cloudState["enabled"] = true
-        cloudState["providers"] = ["anthropic": ["enabled": true, "has_key": true, "models": []], "openai": ["enabled": false, "has_key": false, "models": []],
-                                   "xai": ["enabled": false, "has_key": false, "models": []]]
-        cloud.reload()
-        expect(anthropic.enabled.state == .on && cloud.master.state == .on, "both on after Attivo")
-        anthropic.enabled.state = .off
-        cloud.perform(anthropic.enabled.action!, with: anthropic.enabled)
-        let turnedOff = cloudSent.last { $0.0 == "/earendel/cloud/config" }?.1
-        expect(turnedOff?["enabled"] == nil && (turnedOff?["anthropic"] as? [String: Any])?["enabled"] as? Bool == false, "Attivo off leaves the other providers: \(turnedOff ?? [:])")
+        expect(turnedOn?["enabled"] == nil && (turnedOn?["anthropic"] as? [String: Any])?["enabled"] as? Bool == true,
+               "Attivo turns on its provider only: \(turnedOn ?? [:])")
         // «Salva chiave» and «Rimuovi» whole inside their row and the page, at the window's least
         // width and with a mouse's scroll bar beside the page.
         anthropic.keyRow.enclosingScrollView?.scrollerStyle = .legacy
