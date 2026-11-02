@@ -1090,7 +1090,7 @@ fn job_reply(inner: &Inner) -> Response {
     let cat = catalog_now(inner);
     let limited: Vec<&str> = cat.entries.iter().filter(|e| slots(e) < e.slots.max(1)).map(|e| e.name.as_str()).collect();
     let open = inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).len();
-    Response::json(200, &json!({"jobs": open, "light_held": inner.light_held.load(Ordering::SeqCst), "models": models, "memory_limited": limited}))
+    Response::json(200, &json!({"jobs": open, "light_held": inner.light_held.load(Ordering::SeqCst), "light_yields": light_yields(inner), "models": models, "memory_limited": limited}))
 }
 
 /// Kept models (`keep_alive` forever: Light and Heavy) that were unloaded to make room are loaded
@@ -2743,7 +2743,8 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             // Fewer slots than the Mac's size allows because its memory is taken: helpers wait in turn.
             let cat = catalog_now(inner);
             let limited: Vec<&str> = cat.entries.iter().filter(|e| slots_of(inner, e) < e.slots.max(1)).map(|e| e.name.as_str()).collect();
-            Response::json(200, &json!({"models": models, "memory_limited": limited}))
+            // Light yielded its room to Heavy (memory plan): Heavy routes and answers until both fit.
+            Response::json(200, &json!({"models": models, "memory_limited": limited, "light_yields": light_yields(inner)}))
         }
         ("POST", "/earendel/job/open") => {
             job_open(inner);

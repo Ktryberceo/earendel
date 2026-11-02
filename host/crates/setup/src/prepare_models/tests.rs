@@ -31,6 +31,8 @@ struct Fake {
     loaded: Option<Vec<Val>>,
     dual: Option<bool>,
     embedded: bool,
+    /// The engine says Light yields its room to Heavy (memory plan).
+    yields: bool,
     /// The engine chosen is the embedded one (no `EARENDEL_MODEL_ENGINE=ollama`).
     embedded_chosen: bool,
     reports: RefCell<Vec<Report>>,
@@ -144,6 +146,10 @@ impl Prepare for Fake {
 
     fn embedded_engine(&self) -> PyResult<bool> {
         Ok(self.embedded)
+    }
+
+    fn light_yields(&self) -> PyResult<bool> {
+        Ok(self.yields)
     }
 
     fn ollama_chosen(&self) -> bool {
@@ -647,6 +653,33 @@ fn test_embedded_engine_first_start_waits_only_for_light() {
     let last = reports.last().unwrap();
     assert_eq!((last.0.as_str(), last.1.as_str()), ("ready", "Arc Light pronto."));
     assert!(last.2.contains("in background") && last.2.contains("Arc Heavy"), "{last:?}");
+}
+
+/// final27i: the engine's memory plan kept Heavy and deferred Light («roles swapped», «qwen3.5-9b
+/// preload deferred»); startup stopped at «Arc Light si è caricato ma il motore non lo tiene in
+/// memoria» and the chat never started. Heavy resident with Light yielding is ready: Heavy routes and
+/// answers, and the screen says why Light is not loaded.
+#[test]
+fn test_embedded_engine_is_ready_with_heavy_resident_while_light_yields_its_room() {
+    let mut fake = Fake::new(&closed_url());
+    fake.embedded = true;
+    fake.yields = true;
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    *fake.installed.borrow_mut() = vec![Ok(models(&[(LIGHT, "gguf"), (HEAVY, "gguf")]))].into();
+    fake.loaded = Some(vec![Val::Str(HEAVY.to_string())]);
+    fake.prepare().unwrap();
+    let reports = fake.reports.borrow();
+    let last = reports.last().unwrap();
+    assert_eq!((last.0.as_str(), last.1.as_str()), ("ready", "Arc Heavy pronto."), "{last:?}");
+    assert!(last.2.contains("Arc Light") && last.2.contains("torna da solo"), "{last:?}");
+    drop(reports);
+    // Without the engine's word, Light missing is still the failure it was.
+    let mut fake = Fake::new(&closed_url());
+    fake.embedded = true;
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    *fake.installed.borrow_mut() = vec![Ok(models(&[(LIGHT, "gguf"), (HEAVY, "gguf")]))].into();
+    fake.loaded = Some(vec![Val::Str(HEAVY.to_string())]);
+    assert!(fake.prepare().is_err());
 }
 
 #[test]

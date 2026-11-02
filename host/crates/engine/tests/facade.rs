@@ -1773,6 +1773,8 @@ fn when_light_and_heavy_do_not_both_fit_heavy_stays_and_light_s_requests_go_to_i
     *available.lock().unwrap() = 10.0;
     assert_eq!(count("/models/unload", "qwen3.5-9b"), 1, "Light yields its room once");
     assert_eq!(count("/models/load", "qwen3.6-35b-coding"), 1, "Heavy is resident");
+    // The setup and the host read it: Heavy resident with Light yielding is ready.
+    assert_eq!(slots_reply(w.port)["light_yields"], json!(true));
     // The classifier's call (Light, no thinking, tools) is answered by Heavy, with no note in it.
     let classifier = json!({"model": "qwen3.5:9b", "stream": false, "think": false, "messages": [{"role": "user", "content": "ciao"}],
         "tools": [{"type": "function", "function": {"name": "answer", "parameters": {"type": "object", "properties": {}}}}]});
