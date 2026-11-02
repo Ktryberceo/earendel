@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### The engine's slot cache learns from ds4
+- One `cache miss` line in engine.log after an answer that read its prompt again: tokens reused and
+  read, what the slot held, the messages shared and why (cold, other chat, tools changed, message N
+  changed, same messages with fewer tokens). Counts and roles only; `EARENDEL_SLOTS_DEBUG=1` makes
+  llama-server log the tokens around the divergence.
+- A long prompt cut before its answer (time limit, caller gone) keeps what it read in the slot and
+  is saved when another chat takes it, at unload or after the idle time.
+- Anchors: the system and tools of short prompts (the router's, short chats') are saved once per
+  model and restored into an empty slot; with no file of its own, a chat takes the saved file
+  sharing its longest start. The slot budget drops chats before anchors.
+
 ### Words read as ASCII letters only
 - The developer job's finish check `ascii_words` now also refuses `[a-zA-Z0-9]+` (digits or «_»
   beside the ASCII letters), `\w` under `re.ASCII` and `in string.ascii_letters` (live final27d:

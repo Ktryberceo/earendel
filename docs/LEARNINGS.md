@@ -1948,3 +1948,22 @@ look like a code pattern. Rule: digits and `_` are not letters; a class whose on
 ASCII splits words the ASCII way whatever digits it adds. Exempt only a whole-string check
 (`fullmatch`, a class right after `^`). `\w` with `re.ASCII` and `in string.ascii_letters` are the
 same split. Evidence: `digits_or_the_underscore_do_not_make_a_class_read_accents`.
+
+## 2026-11-02 — A saved slot of a hybrid model is reusable only at llama-server's checkpoints
+
+Read in llama.cpp b11960 (tools/server/server-context.cpp, the bundled release): `POST /slots/N?action=save`
+writes the sequence state at the slot's last token and then appends the slot's context checkpoints;
+`restore` loads both. For Qwen3.5/3.6 (recurrent layers) a new prompt sharing only part of the
+restored tokens cannot roll the state back token by token: the server takes the last checkpoint at or
+below the common prefix, else reads the whole prompt again ("forcing full prompt re-processing").
+Checkpoints are made at the start of a user message (always the first one and the last one, others
+at least `checkpoint_min_step` apart) and 4 + ubatch and 4 tokens before the prompt's end, at most
+`n_ctx_checkpoints`, oldest dropped first. Consequences for the slot cache (ds4 ideas, commits
+42f88a6a..f0195ac7): a file is worth restoring for another request only if it shares at least the
+messages before the first question (system, tools), so the lookup counts shared messages, not bytes;
+an anchor needs no special prefill stop as ds4 does, because the first user message's checkpoint is
+already in any saved file. A very long chat may have lost its first checkpoint (oldest dropped):
+then the restore costs time and llama-server reads everything again; the miss line shows it.
+`timings.cache_n` (or `usage.prompt_tokens_details.cached_tokens`) is the reused count after any
+checkpoint rollback, which is what the miss line reports. Not yet measured live: route time with
+Light cold after an anchor exists, a long attachment asked again after a timeout.

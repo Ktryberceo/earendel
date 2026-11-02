@@ -13,7 +13,22 @@
 //! 15 GB in the folder). Before a request whose key is not what the slot holds (another chat, or
 //! nothing since the engine started) the saved file is restored. llama-server still compares the
 //! restored tokens with the new prompt, so a stale file costs time, never a wrong answer. Short
-//! prompts are not saved, and the folder is kept under a byte limit, oldest file first.
+//! prompts are not saved, and the folder is kept under a byte limit, oldest chat first.
+//!
+//! From ds4's disk KV cache (2026-11-02, output/dwarfstar-studio/RAPPORTO.md §2 and §4):
+//! - every saved file has a `.marks` file beside it: hashes of the request at each message boundary
+//!   ([`marks`]), never its text;
+//! - with no file of its own chat, a request takes the file sharing the longest start with it, at
+//!   least its system messages ([`Shape::stable`]). This works for Qwen's hybrid layers because
+//!   llama-server (b11960, server-context.cpp) checkpoints the recurrent state at each user message's
+//!   start and near the prompt's end, appends those checkpoints to the slot file, and on a shorter
+//!   common prefix rolls back to the last checkpoint inside it;
+//! - a prompt of [`ANCHOR_TOKENS`] or more whose start no file holds is saved as that start's
+//!   anchor (`<model>-anchor-<mark>.bin`): the router's system and tools, a short chat's system;
+//! - a long request cut before its answer ([`CUT_AFTER`]) keeps what it read, saved when needed;
+//! - after each answer that read again more than [`MISS_TOKENS`] beyond its new tail, one log line
+//!   says what the slot held and where the prompt parted from it ([`miss_line`]);
+//! - the byte limit drops chats before anchors.
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
