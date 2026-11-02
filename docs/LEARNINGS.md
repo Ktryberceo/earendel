@@ -5,6 +5,16 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-02 — A note must print the numbers that decided, and an explicit choice needs the same
+  reading as a small start.** final27p, 22:18: Arc Medium chosen in the chat was answered by Heavy with
+  «servono 26,6 GB, ne restano 41,2 dei 41,2». The budget allowed Medium once the idle Heavy left, but
+  the reading rule refused it: Heavy had loaded with one slot (25.4 GB), so the strict reading (file
+  pages less Heavy's weights, about 6 GB) plus 25.4 fell a few tenths short of 26.6 + the 5 GB margin.
+  The note printed the budget's figure, not the reading's, so it contradicted itself. Now an explicit
+  entry counts the larger of the strict reading and macOS's own estimate while swap is not growing (as
+  Verifica does), and the note prints the smaller of the budget's room and the reading less the
+  margin. Evidence: engine.log lines «1 slots for this load (31.3 GB read)» and «26.6 GB, 41.2 GB left of 41.2».
+
 - **2026-11-02 — A model only the person can pick is an explicit choice, in a chat as in a preload.**
   final27o, Verifica 14/15: the «medium» case failed (deterministic_mismatch, 4.6 s) because the
   chat that named qwen3.8:27b was answered by Heavy with the stand-in note (engine.log: «qwen3.8-27b

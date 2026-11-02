@@ -139,6 +139,9 @@
   which ds4-agent mechanisms were not adopted and why.
 
 ### Memory plan: the models Arc needs stay loaded
+- Choosing Arc Medium while Heavy is loaded alone now gives Medium even when the strict memory reading
+  is low: an explicit choice also counts macOS's own estimate while swap is not growing. The note shown
+  when Medium still cannot load gives the numbers that decided it.
 - Choosing Arc Medium gets Arc Medium: a chat that names it unloads the idle Heavy (logged «unloaded
   explicitly»), loads Medium and answers; Heavy comes back when Medium leaves. Only when Medium cannot
   fit even then does a resident answer, with a note that says so.

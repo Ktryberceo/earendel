@@ -1690,6 +1690,59 @@ fn medium_that_cannot_fit_even_alone_is_answered_by_a_resident_that_says_so() {
     assert!(!seen.iter().any(|(_, p, b)| p == "/models/load" && b["model"] == "qwen3.8-27b"));
 }
 
+/// final27p, 22:18: Heavy resident (it loaded with one slot, 25.4 GB: «1 slots for this load (31.3
+/// GB read)»), Light yielding, budget 41.2, macOS about 65 % free, swap full and steady. «Arc Medium»
+/// chosen in the chat: «qwen3.8-27b does not fit beside the resident models (26.6 GB, 41.2 GB left of
+/// 41.2): qwen3.6-35b-coding answers». The strict reading (file pages less Heavy's weights, ≈6 GB)
+/// plus Heavy's 25.4 fell a few tenths short of Medium's 26.6 and the 5 GB margin. An explicit entry
+/// counts what macOS itself says is available too, and stops only while swap grows.
+#[test]
+fn medium_chosen_while_heavy_alone_is_resident_replaces_it_when_macos_has_room() {
+    let available = Arc::new(Mutex::new(23.0));
+    let swap = Arc::new(Mutex::new(15.5));
+    let read_swap = swap.clone();
+    let w = world_plan_with(available.clone(), move |c| {
+        c.macos_available = Some(Arc::new(|| Some(44.6)));
+        c.swap_window = Duration::from_millis(800);
+        c.swap = Some(Arc::new(move || Some((*read_swap.lock().unwrap(), 16.4))));
+    });
+    let count = |path: &str, m: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == path && b["model"] == m).count();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    assert_eq!(slots_reply(w.port)["light_yields"], json!(true), "the final27p state");
+    *available.lock().unwrap() = 6.0;
+    let medium = json!({"model": "qwen3.8:27b", "stream": false, "messages": [{"role": "user", "content": "Qual è la capitale del Canada?"}]});
+    // Swap growing now: the explicit entry waits, and the note says why with the numbers used.
+    *swap.lock().unwrap() = 16.3;
+    let (_, body) = request(w.port, "POST", "/api/chat", Some(medium.clone()));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert!(v["message"]["content"].as_str().unwrap().starts_with("_Arc Medium non entra adesso in memoria"), "{v}");
+    assert_eq!(count("/models/unload", "qwen3.6-35b-coding"), 0, "nothing unloads while swap grows");
+    // Steady again once the window has passed: Medium replaces the idle Heavy, which unloads once.
+    std::thread::sleep(Duration::from_millis(1200));
+    w.seen.lock().unwrap().clear();
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(medium));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert!(!v["message"]["content"].as_str().unwrap().contains("non entra"), "{v}");
+    assert_eq!(count("/models/unload", "qwen3.6-35b-coding"), 1, "Heavy unloads explicitly");
+    let routed: Vec<Value> = w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b["model"].clone()).collect();
+    assert_eq!(routed, vec![json!("qwen3.8-27b")]);
+}
+
+/// The note gives the numbers that decided: with Light alone loaded the budget leaves 30.1 GB, but
+/// macOS has 10 free, 5.0 once the margin is kept, so «ne restano 5,0», never more than it needs.
+#[test]
+fn the_note_for_medium_gives_the_numbers_that_refused_it() {
+    let w = world_plan(10.0);
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.8:27b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    let text = v["message"]["content"].as_str().unwrap();
+    assert!(text.starts_with("_Arc Medium non entra adesso in memoria accanto ai modelli che restano caricati (servono 26,6 GB, ne restano 5,0 dei 41,2 per i modelli): rispondo con Arc Light._"), "{text}");
+}
+
 #[test]
 fn a_preload_of_medium_unloads_the_idle_heavy_explicitly_and_light_stays() {
     let w = world_plan(40.0);

@@ -80,6 +80,9 @@ pub struct FacadeConfig {
     /// GB macOS has available now ([`crate::memory::available_gb`]): Heavy's slots are chosen from
     /// it before each load ([`crate::catalog::heavy_slots_available`]). `None` keeps the catalog's.
     pub available_memory: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
+    /// macOS's own estimate of what is available ([`crate::memory::macos_available_gb`]): an explicit
+    /// entry (a preload, a chat that names Medium) counts it too while swap is steady; `None` never looks.
+    pub macos_available: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
     /// Swap (used, total) in GB ([`crate::memory::swap_gb`]) for «Questo Mac»; `None` never looks.
     pub swap: Option<Arc<dyn Fn() -> Option<(f64, f64)> + Send + Sync>>,
     /// Called before a load whose slots change (router id, slots): the preset is rewritten and the
@@ -152,6 +155,7 @@ impl FacadeConfig {
             on_catalog: None,
             offers_base: crate::offer_downloads::HUGGING_FACE.to_string(),
             available_memory: None,
+            macos_available: None,
             swap: None,
             on_slots: None,
             on_placement: None,
@@ -578,7 +582,9 @@ fn in_memory(status: &str) -> bool {
 fn fits(inner: &Inner, available: Option<f64>, need: f64, used: f64, freed: f64) -> Option<bool> {
     // Both rules when both are known: macOS's reading over-counted on 2026-11-01 (documents + Light +
     // Heavy at two slots stayed loaded and swapped 9 GB), so the fixed budget is always a ceiling.
-    let by_reading = available.map(|a| need + crate::catalog::AVAILABLE_MARGIN_GB <= a + freed);
+    // A model no larger than what leaves for it never needs more memory than was in use (final27p:
+    // Medium, 26.6 GB, in the idle Heavy's 29.0 with a strict reading of 1.5 GB was refused).
+    let by_reading = available.map(|a| need + crate::catalog::AVAILABLE_MARGIN_GB <= a + freed || need <= freed);
     let by_budget = inner.cfg.memory_budget_gb.map(|budget| used - freed + need <= budget);
     match (by_reading, by_budget) {
         (Some(a), Some(b)) => Some(a && b),
@@ -591,6 +597,21 @@ fn fits(inner: &Inner, available: Option<f64>, need: f64, used: f64, freed: f64)
 fn available_now(inner: &Inner) -> Option<f64> {
     let read = inner.cfg.available_memory.as_ref().and_then(|read| read())?;
     Some(crate::memory::beside_loaded_weights(read, loaded_weights_gb(inner)))
+}
+
+/// What a load may count on: [`available_now`], and for an explicit entry (the person chose the
+/// model) the larger of it and macOS's own estimate while swap is not growing. final27p: Medium chosen
+/// in the chat, the strict reading ≈6 GB beside the idle Heavy's 25.4, macOS at 65 % free, swap full
+/// and steady; Heavy answered in its place.
+fn reading_for(inner: &Inner, explicit: bool) -> Option<f64> {
+    let strict = available_now(inner);
+    if !explicit || swap_growth(inner).is_some() {
+        return strict;
+    }
+    match (strict, inner.cfg.macos_available.as_ref().and_then(|read| read())) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
 }
 
 /// GB of the weight files (model and projector) of the models loaded now. One short look at the
@@ -696,8 +717,10 @@ fn does_not_fit(inner: &Inner, e: &Entry, explicit: bool) -> Option<(f64, f64)> 
         let plan = Some(plan.clone());
         loaded.iter().filter(|m| !protected(inner, &plan, m, explicit) && keep.get(**m).is_none_or(|k| k.inflight == 0)).filter_map(|m| memory_of(inner, m)).sum()
     };
-    match fits(inner, available_now(inner), need, used, freed) {
-        Some(false) => Some((need, plan.free_gb(used, freed))),
+    let available = reading_for(inner, explicit);
+    match fits(inner, available, need, used, freed) {
+        // The numbers that decided: the budget's room, or macOS's less the margin when smaller.
+        Some(false) => Some((need, available.map_or(plan.free_gb(used, freed), |a| plan.free_gb(used, freed).min((a + freed - crate::catalog::AVAILABLE_MARGIN_GB).max(0.0))))),
         _ => None,
     }
 }
@@ -855,10 +878,10 @@ fn make_room(inner: &Inner, id: &str, explicit: bool) {
     let recent = |m: &str| inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).get(m).is_some_and(|t| t.elapsed() < Duration::from_secs(30));
     let loaded: Vec<&String> = models.iter().filter(|(m, s)| m != id && in_memory(s) && !recent(m)).map(|(m, _)| m).collect();
     let used: f64 = loaded.iter().filter_map(|m| memory_of(inner, m)).sum();
-    let available = available_now(inner);
     let plan = plan(inner);
     // Only a model outside the plan is preloaded explicitly: a resident's room is already planned.
     let explicit = explicit && !plan.as_ref().is_some_and(|p| p.is_resident(id));
+    let available = reading_for(inner, explicit);
     let mut freed = 0.0;
     // Who makes room: models nobody keeps first, then kept ones from the smallest; a big kept model
     // never goes for a smaller one (2026-11-01: Heavy, 29 GB, went for the documents model's 3.8 and
