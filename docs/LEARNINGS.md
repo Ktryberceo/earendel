@@ -1788,3 +1788,18 @@ is the path final26 measured searching. Lesson: a level that only caps cannot fi
 switch is off upstream: read where `think` is set before tuning the cap. Evidence: test_reasoning
 `test_an_explicit_web_search_thinks`, core `an_explicit_web_search_thinks`,
 `the_adaptive_thinking_level_follows_the_question`.
+## 2026-11-02 — The first question after startup paid for the classifier's prompt
+
+Live final27: the first question of a session had its first word at 10.3 s; 3.3 s of it was Light
+reading the classifier's prompt (system message and tools, 1,171 tokens) from nothing
+(llama-server.log, Light task 4: slot chosen by LRU with the 25 tokens of startup's readiness
+question, `prompt processing n_tokens 1171, 3.32 s`). The next classifier call (task 49) found the
+prefix in the slot and read 41 tokens: llama.cpp reuses the shared start of Light's hybrid model
+across different questions, so one earlier request with the same system message and tools is
+enough. Fix: at its start the host sends that prompt once to Light, with a placeholder message and
+one token to generate, on a thread of its own while the chat server starts
+(`chat_agent::prime_router`). It never touches Heavy, and the engine's slot cache does not save
+it (below 4,096 tokens) nor restore anything over it. Evidence:
+`the_router_primer_sends_the_classifier_prompt_to_light_and_generates_one_token`; still to verify
+live: the host log line «classifier prompt on qwen3.5:9b: primed» and the first question's Light
+task reading tens of tokens, not 1,171.

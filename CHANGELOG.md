@@ -11,6 +11,8 @@
 - A request to look something up on the web («guarda in rete», «cerca online», «search the web»)
   always thinks, and its automatic level is at least «basso»: Heavy searched nothing and named a
   source it never opened when such a request had thinking off (live final27).
+- The host sends the classifier's prompt to Arc Light once at its start, so the first question of
+  a session no longer waits about 3 s for Light to read it (live final27: first word at 10.3 s).
 ### One memory: Earendel's Memoria
 - Open WebUI's own memory is really off now (setup no longer turns it back on; Arc's models have no
   add_memory). The chat proposes an entry on the Memoria page with the new `ricorda` tool, and «D'ora

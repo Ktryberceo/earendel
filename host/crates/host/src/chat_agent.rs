@@ -418,6 +418,36 @@ pub fn payload(messages: &Value, model: &Value, project_mode: bool, think: &Valu
     Ok(json!({"model": model, "stream": true, "think": think, "options": options, "tools": tools, "messages": all}))
 }
 
+/// How long the primer may take, a model load included.
+pub const PRIME_TIMEOUT_S: f64 = 180.0;
+
+/// Light read the classifier's system message and tools (1,171 tokens) from nothing at the first
+/// question after startup: 3.3 s before the route (live final27, 2026-11-02). One request with that
+/// prompt and a placeholder message, one token generated, leaves them in Light's slot; the engine
+/// reuses that prefix for the next classifier call. Light only, never Heavy.
+pub fn prime_router(stream: &mut dyn ModelStream) -> Result<(), StreamError> {
+    let messages = json!([{"role": "user", "content": "."}]);
+    let mut body = payload(&messages, &json!(ROUTER_MODEL), false, &json!(false)).map_err(StreamError::Raise)?;
+    body["options"]["num_predict"] = json!(1);
+    stream.start(&body, PRIME_TIMEOUT_S)?;
+    while stream.next_chunk()?.is_some() {}
+    Ok(())
+}
+
+/// [`prime_router`] on a thread of its own at the host's start (the chat server is still starting),
+/// against the model port; off in test runs, as the router itself.
+pub fn prime_router_in_background() {
+    if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
+        return;
+    }
+    std::thread::spawn(|| {
+        let started = monotonic();
+        let outcome = prime_router(&mut OllamaHttp::new(&ollama_url()));
+        let said = outcome.map_or_else(|e| format!("not primed: {e:?}"), |()| "primed".to_string());
+        eprintln!("[earendel-host] classifier prompt on {ROUTER_MODEL}: {said} in {:.1} s", monotonic() - started);
+    });
+}
+
 fn stream_error(error: StreamError) -> AgentError {
     match error {
         StreamError::Os(text) => AgentError::Unavailable(if text.contains("timed out") { "timeout" } else { "unreachable" }.into()),
