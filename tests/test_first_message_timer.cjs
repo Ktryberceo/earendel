@@ -85,7 +85,7 @@ test('a new session shows the routing line and the time from the send', async ()
   assert.equal(p.sent[0][1].body, body);
   p.messages['message-m1'] = answerBox().box;  // Open WebUI draws the answer's box
   p.tick();
-  const label = handle.match(/"instradamento" => "([^"]+)"/)[1];
+  const label = handle.match(/"instradamento" => (?:crate::language::pick\()?"([^"]+)"/)[1];
   assert.equal(p.line('m1').textContent, label + ' · Tempo trascorso 0:00', 'the host\'s own words');
   p.advance(9000);
   p.tick();

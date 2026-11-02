@@ -318,7 +318,7 @@ enum AppearanceCheck {
         // The number field: bounds kept, − and + step, the action once per change.
         final class Sink: NSObject { var count = 0; @objc func changed(_ sender: Any?) { count += 1 } }
         let sink = Sink()
-        let number = SettingsControl.number(3, min: 1, max: 4, unit: "aiutanti", sink, #selector(Sink.changed(_:)))
+        let number = SettingsControl.number(3, min: 1, max: 4, unit: "sotto-agenti", sink, #selector(Sink.changed(_:)))
         number.plus.performClick(nil)
         number.plus.performClick(nil)
         expect(number.intValue == 4 && sink.count == 1 && !number.plus.isEnabled && number.field.stringValue == "4", "+ stops at the maximum")

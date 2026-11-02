@@ -97,27 +97,30 @@ fn clock(ms: i64) -> String {
 /// Clocks alone never imply finished work; job counts appear only when they are consistent; no
 /// model text, path or id is read.
 pub fn status_line(live: &Value) -> String {
+    // In English the same words (crate::language); the Italian phase names stay the matched values.
+    let en = crate::language::english();
+    let say = |italian: &'static str, english: &'static str| if en { english } else { italian };
     let mut detail = Vec::new();
     if let Some(elapsed) = count(get(live, "elapsed_ms"), 3600000) {
-        detail.push(format!("Tempo trascorso {}", clock(elapsed)));
+        detail.push(format!("{} {}", say("Tempo trascorso", "Time elapsed"), clock(elapsed)));
     }
     let route = match get(live, "route").as_str() {
-        Some("develop") => Some("progetto"),
+        Some("develop") => Some(say("progetto", "project")),
         Some("file") => Some("file"),
         Some("chat") => Some("chat"),
         _ => None,
     };
     let source = match get(live, "route_source").as_str() {
-        Some("model") => Some("scelto dal modello"),
-        Some("rule") => Some("una domanda da chat, riconosciuta dalle regole"),
-        Some("project") => Some("modalità Progetto"),
-        Some("unavailable") => Some("il modello non ha scelto in tempo"),
-        Some("project_unavailable") => Some("modalità Progetto, il modello non ha risposto"),
-        Some("clarification") => Some("risposta alle domande del progetto"),
+        Some("model") => Some(say("scelto dal modello", "chosen by the model")),
+        Some("rule") => Some(say("una domanda da chat, riconosciuta dalle regole", "a chat question, recognized by the rules")),
+        Some("project") => Some(say("modalità Progetto", "Project mode")),
+        Some("unavailable") => Some(say("il modello non ha scelto in tempo", "the model did not choose in time")),
+        Some("project_unavailable") => Some(say("modalità Progetto, il modello non ha risposto", "Project mode, the model did not answer")),
+        Some("clarification") => Some(say("risposta alle domande del progetto", "answer to the project’s questions")),
         _ => None,
     };
     if let (Some(route), Some(source)) = (route, source) {
-        detail.push(format!("Percorso: {route} ({source})"));
+        detail.push(format!("{}: {route} ({source})", say("Percorso", "Path")));
     }
     let notice = get(live, "notice");
     let label = get(live, "label");
@@ -135,11 +138,23 @@ pub fn status_line(live: &Value) -> String {
     let terminal = truthy(get(live, "outcome"))
         || matches!(get(live, "phase").as_str(), Some("annullata" | "fallita" | "scaduta" | "risposta"));
     if let (false, true, Some(phase_text)) = (terminal, progress.is_object(), job_phase) {
-        let mut parts = vec![phase_text.to_string()];
+        let mut parts = vec![if en {
+            match phase_text {
+                "Progetto: preparo gli strumenti" => "Project: preparing the tools",
+                "Progetto: genero le modifiche" => "Project: generating the changes",
+                "Progetto: eseguo build e test" => "Project: running build and tests",
+                "Progetto: eseguo la review statica" => "Project: running the static review",
+                "Progetto: verifico gli artefatti" => "Project: checking the artifacts",
+                other => other,
+            }
+        } else {
+            phase_text
+        }
+        .to_string()];
         let (round, limit) = (count(get(progress, "round"), 1000), count(get(progress, "round_limit"), 1000));
         if let (Some(round), Some(limit)) = (round, limit) {
             if round != 0 && limit != 0 && round <= limit {
-                parts.push(format!("tentativo {round} di {limit}"));
+                parts.push(if en { format!("attempt {round} of {limit}") } else { format!("tentativo {round} di {limit}") });
             }
         }
         let checks = |key: &str| count(get(progress, key), 1000000);
@@ -147,12 +162,16 @@ pub fn status_line(live: &Value) -> String {
             (checks("checks_started"), checks("checks_completed"), checks("checks_passed"), checks("checks_failed"))
         {
             if started != 0 && completed <= started && passed + failed == completed {
-                parts.push(format!("verifiche totali concluse {completed}/{started} ({passed} riuscite, {failed} fallite)"));
+                parts.push(if en {
+                    format!("checks finished {completed}/{started} ({passed} passed, {failed} failed)")
+                } else {
+                    format!("verifiche totali concluse {completed}/{started} ({passed} riuscite, {failed} fallite)")
+                });
             }
         }
         text = parts.join(" \u{b7} ");
         if let Some(ms) = count(get(progress, "phase_elapsed_ms"), 3600000) {
-            detail.push(format!("Fase {}", clock(ms)));
+            detail.push(format!("{} {}", say("Fase", "Phase"), clock(ms)));
         }
         if let (Some(output), Some(thinking)) = (count(get(progress, "output_bytes"), 67108864), count(get(progress, "thinking_bytes"), 67108864)) {
             if output + thinking > 0 {
@@ -160,19 +179,19 @@ pub fn status_line(live: &Value) -> String {
                 let mut grouped = String::new();
                 for (i, c) in digits.chars().enumerate() {
                     if i > 0 && (digits.len() - i) % 3 == 0 {
-                        grouped.push('.');
+                        grouped.push(if en { ',' } else { '.' });
                     }
                     grouped.push(c);
                 }
-                detail.push(format!("Dati ricevuti {grouped} B"));
+                detail.push(format!("{} {grouped} B", say("Dati ricevuti", "Data received")));
             }
         }
         if matches!(job_phase, Some("Progetto: genero le modifiche" | "Progetto: eseguo la review statica")) {
             let raw = progress.get("last_fragment_age_ms");
             if raw.is_some_and(Value::is_null) {
-                detail.push("Attendo i primi dati dal modello".into());
+                detail.push(say("Attendo i primi dati dal modello", "Waiting for the model’s first data").into());
             } else if let Some(age) = count(get(progress, "last_fragment_age_ms"), 3600000) {
-                detail.push(format!("Ultimo dato dal modello {} s fa", age / 1000));
+                detail.push(if en { format!("Last data from the model {} s ago", age / 1000) } else { format!("Ultimo dato dal modello {} s fa", age / 1000) });
             }
         }
     }

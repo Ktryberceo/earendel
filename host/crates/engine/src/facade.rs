@@ -918,6 +918,7 @@ impl<'a> InFlight<'a> {
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {
         let default = self.inner.cfg.keep_alive_default;
+        let job_open = !self.inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
         let unload_now = {
             let mut keep = self.inner.keep.lock().unwrap_or_else(|e| e.into_inner());
             let k = keep.entry(self.id.clone()).or_default();
@@ -927,6 +928,9 @@ impl Drop for InFlight<'_> {
                     k.forever = true;
                     k.deadline = None;
                 }
+                // A job's turns ask for 30m: a model kept forever stays kept (live final27d: after the
+                // job the idle Heavy was unloaded for Light, then loaded again for the answer).
+                Some(Some(d)) if job_open && k.forever && !d.is_zero() => {}
                 Some(Some(d)) => {
                     k.deadline = Instant::now().checked_add(d);
                     k.forever = k.deadline.is_none();

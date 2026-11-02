@@ -17,6 +17,19 @@
 - tests/test_i18n.py fails when a text of the app or the chat page has no English, when an entry is
   unused or takes other values, or when an Italian text is left outside `L(…)`.
 
+### Words read as ASCII letters only
+- The developer job's finish check `ascii_words` now also refuses `[a-zA-Z0-9]+` (digits or «_»
+  beside the ASCII letters), `\w` under `re.ASCII` and `in string.ascii_letters` (live final27d:
+  «perché perché» counted as «perch 2», «È è» lost). A class with digits that checks a whole name
+  (`fullmatch`, `/^[a-z0-9-]+$/`) is still left alone.
+
+### Sotto-agenti, not aiutanti
+- Every text a person reads now calls Arc's subagents «sotto-agenti» (founder, 2026-11-02: «dove si
+  parla di sotto-agente scrivi sotto-agente»; «agente» stays for Arc and agents in general):
+  Impostazioni › Modelli › Sotto-agenti, the delivery's «Sotto-agenti:» line, the Agenti panel's queue
+  note, the job card, Aiuto, the Ferma tooltip and the chat's tool label «Un sotto-agente». The
+  delegate tool and the builder note say «subagent» to the model.
+
 ### Chat replies closed without text
 - A reply Open WebUI closes with no visible text and no tool still running now ends at once with
   «Arc ha terminato senza scrivere una risposta…» (and how many tools ran), instead of waiting until
@@ -40,6 +53,10 @@
   a session no longer waits about 3 s for Light to read it (live final27: first word at 10.3 s).
 - After a developer job, the host gives Arc Light the classifier's prompt again once the engine
   has loaded Light back, so the next question does not wait for Light to read it.
+- A developer job no longer takes away Arc Heavy's «kept in memory»: its 30-minute keep ended it,
+  so after the job the first question unloaded Heavy to load Light and then loaded Heavy again for
+  the answer (live final27d: first word at 14.1 s instead of 7). When the last job ends, the host
+  now loads Light beside the kept Heavy at once and gives it the classifier's prompt.
 ### One memory: Earendel's Memoria
 - Open WebUI's own memory is really off now (setup no longer turns it back on; Arc's models have no
   add_memory). The chat proposes an entry on the Memoria page with the new `ricorda` tool, and «D'ora

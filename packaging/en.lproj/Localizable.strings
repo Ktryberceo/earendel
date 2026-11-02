@@ -477,7 +477,7 @@
 "%@Scorciatoia %@" = "%@Shortcut %@";
 "Cancella la ricerca" = "Clear the search";
 "Fermare questo lavoro di Arc?" = "Stop this Arc job?";
-"Arc si ferma qui: quello che ha già scritto resta, e puoi riprendere con un nuovo messaggio. Fermare un aiutante non ferma il resto." = "Arc stops here: what it has already written stays, and you can carry on with a new message. Stopping a subagent does not stop the rest.";
+"Arc si ferma qui: quello che ha già scritto resta, e puoi riprendere con un nuovo messaggio. Fermare un sotto-agente non ferma il resto." = "Arc stops here: what it has already written stays, and you can carry on with a new message. Stopping a subagent does not stop the rest.";
 "Ferma" = "Stop";
 "Nascondi barra laterale" = "Hide sidebar";
 "Mostra barra laterale" = "Show sidebar";
@@ -805,10 +805,10 @@
 "Modello di riserva" = "Fallback model";
 "Risponde quando un modello cloud non può: senza rete, budget finito, servizio fermo." = "It answers when a cloud model cannot: no network, budget used up, service down.";
 "riserva fallback modello principale non risponde" = "fallback reserve main model not answering riserva modello principale non risponde";
-"Aiutanti in parallelo" = "Subagents in parallel";
-"Quanti aiutanti di Arc lavorano insieme. La memoria del Mac può permetterne meno." = "How many Arc subagents work at once. The Mac’s memory may allow fewer.";
-"Quanto pensa un aiutante" = "How much a subagent thinks";
-"Quanto pensa un aiutante prima di agire. Profondo è più lento." = "How much a subagent thinks before acting. Deep is slower.";
+"Sotto-agenti in parallelo" = "Subagents in parallel";
+"Quanti sotto-agenti di Arc lavorano insieme. La memoria del Mac può permetterne meno." = "How many Arc subagents work at once. The Mac’s memory may allow fewer.";
+"Quanto pensa un sotto-agente" = "How much a subagent thinks";
+"Quanto pensa un sotto-agente prima di agire. Profondo è più lento." = "How much a subagent thinks before acting. Deep is slower.";
 "Scorciatoia della dettatura" = "Dictation shortcut";
 "In Quick Entry: avvia e ferma la dettatura." = "In Quick Entry: starts and stops dictation.";
 "Lingua della dettatura" = "Dictation language";
@@ -1036,7 +1036,7 @@
 "Tutti i progetti" = "All projects";
 "Apri la chat" = "Open the chat";
 "Apri la chat " = "Open the chat ";
-"%@ aiutanti" = "%@ subagents";
+"%@ sotto-agenti" = "%@ subagents";
 "%@ passi prima di questi" = "%@ steps before these";
 " (%@ volte)" = " (%@ times)";
 "nascondi comando" = "hide command";
@@ -1180,7 +1180,7 @@
 "Lavorare su un progetto" = "Working on a project";
 "Importa una cartella tra i progetti di Arc dalla finestra Progetti, con «Importa cartella…». Con «Progetto» attivo sopra il campo di testo, i messaggi di quella sessione vanno al lavoro sul progetto, con build e test." = "Import a folder among Arc’s projects from the Projects window, with “Import folder…”. With “Project” on above the text field, that session’s messages go to the project job, with build and tests.";
 "Vedere cosa fa Arc" = "Seeing what Arc does";
-"Attività di Arc racconta i lavori passo per passo, con il comando esatto su richiesta. Agenti mostra gli aiutanti al lavoro. Ferma interrompe un lavoro e chiede prima conferma." = "Arc Activity tells the jobs step by step, with the exact command on request. Agents shows the subagents at work. Stop interrupts a job and asks for confirmation first.";
+"Attività di Arc racconta i lavori passo per passo, con il comando esatto su richiesta. Agenti mostra i sotto-agenti di Arc al lavoro. Ferma interrompe un lavoro e chiede prima conferma." = "Arc Activity tells the jobs step by step, with the exact command on request. Agents shows the subagents at work. Stop interrupts a job and asks for confirmation first.";
 "File e terminale" = "Files and terminal";
 "Il pannello del progetto mostra i file della sessione e i terminali. Mostra il terminale (⌃⌘T) lo apre o lo chiude; i terminali si chiudono quando esci da Earendel." = "The project panel shows the session’s files and terminals. Show terminal (⌃⌘T) opens or closes it; terminals close when you quit Earendel.";
 "Sessioni" = "Sessions";
@@ -1259,8 +1259,8 @@
 "Tentativi se il modello si interrompe" = "Retries if the model stops";
 "Lettura massima di un file (KB)" = "Maximum file read (KB)";
 "Uscita di un comando mostrata ad Arc (byte)" = "Command output shown to Arc (bytes)";
-"Passi massimi di un aiutante" = "Maximum steps of a subagent";
-"Tempo massimo di un aiutante (minuti)" = "Maximum time of a subagent (minutes)";
+"Passi massimi di un sotto-agente" = "Maximum steps of a subagent";
+"Tempo massimo di un sotto-agente (minuti)" = "Maximum time of a subagent (minutes)";
 "Normale" = "Normal";
 "Spento: risponde subito" = "Off: answers at once";
 "Profondo: pensa di più" = "Deep: thinks more";
@@ -1311,8 +1311,8 @@
 "I modelli sul Mac non mandano niente fuori; per loro il testo resta com’è." = "Models on the Mac send nothing out; for them the text stays as it is.";
 "Togli" = "Remove";
 "Nessuno: compaiono qui quando scegli «Consenti sempre»." = "None: they appear here when you choose “Always allow”.";
-"Aiutanti" = "Subagents";
-"Arc affida parti del lavoro ad aiutanti che leggono, cercano e scrivono per lui." = "Arc hands parts of the work to subagents that read, search and write for it.";
+"Sotto-agenti" = "Subagents";
+"Arc affida parti del lavoro a sotto-agenti che leggono, cercano e scrivono per lui." = "Arc hands parts of the work to subagents that read, search and write for it.";
 "Il motore li lancia insieme solo se la memoria libera basta; altrimenti uno alla volta. Valgono dal prossimo lavoro." = "The engine runs them together only if there is enough free memory; otherwise one at a time. They apply from the next job.";
 "Riserva" = "Fallback";
 "Chi risponde quando un modello cloud non può." = "Who answers when a cloud model cannot.";
@@ -1439,4 +1439,5 @@
 "1 strumento" = "1 tool";
 "1 richiesta alla volta" = "1 request at a time";
 "1 impostazione importata." = "1 setting imported.";
-"1 aiutante" = "1 subagent";
+"1 sotto-agente" = "1 subagent";
+"Come lavorano i modelli di Arc: i sotto-agenti e la riserva." = "How Arc’s models work: the subagents and the fallback.";

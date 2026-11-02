@@ -1869,7 +1869,7 @@ fn the_pieces_the_brief_found_are_built_by_helpers_the_host_starts() {
     let _ = block(job.run_tool_loop(&h));
     let seen = chat.seen.lock().unwrap().iter().map(|m| m.to_string()).collect::<Vec<_>>();
     let arc = seen.iter().find(|m| m.contains("<parts")).expect("Arc's opening");
-    assert!(arc.contains("temperature.py, tests/test_temperature.py") && arc.contains("2. Palindromi") && arc.contains("Helpers build these pieces now"), "{arc}");
+    assert!(arc.contains("temperature.py, tests/test_temperature.py") && arc.contains("2. Palindromi") && arc.contains("Subagents build these pieces now"), "{arc}");
     assert_eq!(delegate_rows(&job).len(), 2, "one helper per piece, started by the host");
 }
 
@@ -2052,7 +2052,7 @@ fn a_chosen_zone_gives_its_own_local_time() {
     assert_eq!(today_line_in("Marte/Base"), crate::developer_tools::today_line());
 }
 
-/// Impostazioni › Modelli › Aiutanti: a helper's steps and minutes come from the job's settings,
+/// Impostazioni › Modelli › Sotto-agenti: a subagent's steps and minutes come from the job's settings,
 /// today's by default; a builder part keeps its own larger budget.
 #[test]
 fn a_helper_takes_the_steps_and_minutes_the_person_chose() {

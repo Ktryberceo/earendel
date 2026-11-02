@@ -32,6 +32,7 @@
 
 /* First message and the status stack */
 "Arc legge la richiesta e sceglie cosa fare." = "Arc reads the request and chooses what to do.";
+"{{line}} · Tempo trascorso {{clock}}" = "{{line}} · Time elapsed {{clock}}";
 "verificato" = "verified";
 "non verificato" = "not verified";
 "da verificare" = "to be verified";
@@ -73,7 +74,7 @@
 "Memoria" = "Memory";
 "Data e ora" = "Date and time";
 "Calcolo di una data" = "Date calculation";
-"Un aiutante" = "A subagent";
+"Un sotto-agente" = "A subagent";
 "Piano di lavoro" = "Work plan";
 "Creazione di un'immagine" = "Creating an image";
 "Esecuzione di codice" = "Running code";

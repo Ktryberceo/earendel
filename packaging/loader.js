@@ -962,7 +962,7 @@
         item.line.style.cssText = "font-size:0.9375rem;padding:0.125rem 0";
         slot.insertBefore(item.line, slot.firstChild);
       }
-      item.line.textContent = ROUTING + " · Tempo trascorso " + clock(now - item.sent);
+      item.line.textContent = t("{{line}} · Tempo trascorso {{clock}}", {line: ROUTING, clock: clock(now - item.sent)});
     });
   }
 
@@ -1602,7 +1602,7 @@
     search_knowledge_files: t("Ricerca nei documenti"), search_documents: t("Ricerca nei documenti"),
     search_chats: t("Ricerca nelle chat"), search_notes: t("Ricerca nelle note"),
     add_memory: t("Memoria"), search_memories: t("Memoria"), replace_memory_content: t("Memoria"), delete_memory: t("Memoria"),
-    get_current_timestamp: t("Data e ora"), calculate_timestamp: t("Calcolo di una data"), delegate: t("Un aiutante"),
+    get_current_timestamp: t("Data e ora"), calculate_timestamp: t("Calcolo di una data"), delegate: t("Un sotto-agente"),
     update_plan: t("Piano di lavoro"), generate_image: t("Creazione di un'immagine"), execute_code: t("Esecuzione di codice"),
   };
   function human(name) {

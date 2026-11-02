@@ -150,7 +150,7 @@ pub fn existing_tests_limit(seconds: f64) -> f64 {
 }
 
 /// The Agenti panel's line when build parts wait in turn because the Mac's memory is taken.
-pub const QUEUED_FOR_MEMORY: &str = "aiutanti in coda: memoria del Mac occupata";
+pub const QUEUED_FOR_MEMORY: &str = "sotto-agenti in coda: memoria del Mac occupata";
 
 /// [`QUEUED_FOR_MEMORY`] when `parts` build parts run `cap` at a time for lack of memory.
 pub fn queued_note(parts: usize, cap: usize, memory_limited: bool) -> Option<&'static str> {
@@ -4023,7 +4023,7 @@ fn zip_names(bytes: &[u8]) -> Vec<String> {
 }
 
 /// What Arc reads when it may delegate (Rust only; the delegate tool says how).
-pub const TEAMWORK: &str = "<teamwork>When the request has parts that do not depend on each other, or the person asks for helpers or subagents: give each part to delegate with kind build (its files and its check), all in the same turn so they are built at the same time; then integrate them, run the checks and finish. Small or tightly coupled work you do yourself.</teamwork>";
+pub const TEAMWORK: &str = "<teamwork>When the request has parts that do not depend on each other, or the person asks for agents or subagents: give each part to delegate with kind build (its files and its check), all in the same turn so they are built at the same time; then integrate them, run the checks and finish. Small or tightly coupled work you do yourself.</teamwork>";
 
 /// `date.today().isoformat()` (local time).
 fn today() -> String {
@@ -4051,7 +4051,9 @@ pub fn foreign_script_files(sources: &[(String, String)], request: &str) -> Vec<
 /// Program files whose regular expressions read words as ASCII letters only (`[a-z]+`,
 /// `[A-Za-z']+`, `[^a-zA-Z]+`): on people's text they cut accented letters. Live final26:
 /// `re.findall(r"[a-z]+", ...)` counted «città» as «citt» and lost «è», and neither the review nor
-/// the model's own tests (ASCII words only) saw it. A class with digits or other letters is not one.
+/// the model's own tests (ASCII words only) saw it. Live final27d: `[a-zA-Z0-9]+` cut «perché» the
+/// same way, so digits and the underscore do not make a class read accents; a class with other
+/// letters does. `\w` under `re.ASCII` and `in string.ascii_letters` are the same split.
 pub fn ascii_word_files(sources: &[(String, String)]) -> Vec<String> {
     const CODE: [&str; 11] = ["py", "js", "mjs", "cjs", "ts", "rb", "php", "go", "java", "swift", "rs"];
     let code = |path: &str| path.rsplit_once('.').is_some_and(|(_, ext)| CODE.contains(&ext));
@@ -4059,6 +4061,12 @@ pub fn ascii_word_files(sources: &[(String, String)]) -> Vec<String> {
 }
 
 fn ascii_word_class(text: &str) -> bool {
+    let ascii_flag = |l: &str| {
+        l.contains("re.ASCII") || l.contains("(?a)") || ["re.A)", "re.A,", "re.A |", "re.A|", "|re.A", "| re.A"].iter().any(|f| l.contains(f))
+    };
+    if text.lines().any(|l| (l.contains("\\w") && ascii_flag(l)) || l.contains("in string.ascii_letters")) {
+        return true;
+    }
     let chars: Vec<char> = text.chars().collect();
     let mut i = 0;
     while i < chars.len() {
@@ -4081,10 +4089,18 @@ fn ascii_word_class(text: &str) -> bool {
         }
         let class: String = chars[start..j].iter().collect();
         let rest = class.replace("a-z", "").replace("A-Z", "").replace("\\'", "").replace("\\-", "");
+        let words = rest.replace("0-9", "").replace("\\d", "").replace('_', "");
         let letters = class.contains("a-z") || class.contains("A-Z");
         let repeated = matches!(chars.get(j + 1), Some('+' | '*' | '{'));
-        if letters && repeated && rest.chars().all(|c| matches!(c, '\'' | '’' | '-')) {
-            return true;
+        if letters && repeated && words.chars().all(|c| matches!(c, '\'' | '’' | '-')) {
+            // With digits or «_» it may check a code or a name whole ([a-z0-9_]+ in fullmatch,
+            // /^[a-z0-9-]+$/): that is not a word split.
+            let line_start = chars[..i].iter().rposition(|&c| c == '\n').map_or(0, |p| p + 1);
+            let line: String = chars[line_start..].iter().take_while(|&&c| c != '\n').collect();
+            let whole = line.contains("fullmatch") || (i > 0 && chars[i - 1] == '^');
+            if words == rest || !whole {
+                return true;
+            }
         }
         i = j + 1;
     }
@@ -4149,6 +4165,33 @@ mod helper_tests {
             ("main.py", "re.fullmatch(r\"[a-z0-9_]+\", name)"),
             ("words.js", "text.match(/\\p{L}+/gu)"),
             ("README.md", "usa [a-z]+ per le parole"),
+        ] {
+            assert!(ascii_word_files(&f(path, text)).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn digits_or_the_underscore_do_not_make_a_class_read_accents() {
+        // Live final27d: re.findall(r"[a-zA-Z0-9]+", text.lower()) turned «perché perché» into
+        // «perch 2» and lost «È è»; the 0-9 left in the class hid it from the check.
+        let f = |path: &str, text: &str| vec![(path.to_string(), text.to_string())];
+        for (path, text) in [
+            ("main.py", "    words = re.findall(r\"[a-zA-Z0-9]+\", text.lower())"),
+            ("main.py", "re.findall(r\"[a-z0-9_']+\", t)"),
+            ("main.py", "re.split(r\"[^a-z\\d]+\", t)"),
+            ("words.js", "const w = text.toLowerCase().match(/[a-z0-9]+/g);"),
+            ("main.py", "re.findall(r\"\\w+\", t, re.ASCII)"),
+            ("main.py", "WORD = re.compile(r\"\\w+\", flags=re.A)"),
+            ("main.py", "pulito = ''.join(c for c in t if c in string.ascii_letters or c.isspace())"),
+        ] {
+            assert_eq!(ascii_word_files(&f(path, text)), vec![path.to_string()], "{text}");
+        }
+        for (path, text) in [
+            ("main.py", "if not re.fullmatch(r\"[a-zA-Z0-9_]+\", name): raise ValueError(name)"),
+            ("check.js", "if (!/^[a-z0-9-]+$/.test(slug)) throw new Error(slug);"),
+            ("main.py", "re.findall(r\"\\w+\", t)"),
+            ("main.py", "re.compile(r\"\\d+\", re.ASCII)"),
+            ("main.py", "token = ''.join(random.choice(string.ascii_letters + string.digits) for _ in range(8))"),
         ] {
             assert!(ascii_word_files(&f(path, text)).is_empty(), "{text}");
         }

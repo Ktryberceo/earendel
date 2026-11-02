@@ -18,7 +18,7 @@ enum EarendelHelp {
         Section(title: L("Lavorare su un progetto"),
                 text: L("Importa una cartella tra i progetti di Arc dalla finestra Progetti, con «Importa cartella…». Con «Progetto» attivo sopra il campo di testo, i messaggi di quella sessione vanno al lavoro sul progetto, con build e test.")),
         Section(title: L("Vedere cosa fa Arc"),
-                text: L("Attività di Arc racconta i lavori passo per passo, con il comando esatto su richiesta. Agenti mostra gli aiutanti al lavoro. Ferma interrompe un lavoro e chiede prima conferma.")),
+                text: L("Attività di Arc racconta i lavori passo per passo, con il comando esatto su richiesta. Agenti mostra i sotto-agenti di Arc al lavoro. Ferma interrompe un lavoro e chiede prima conferma.")),
         Section(title: L("File e terminale"),
                 text: L("Il pannello del progetto mostra i file della sessione e i terminali. Mostra il terminale (⌃⌘T) lo apre o lo chiude; i terminali si chiudono quando esci da Earendel.")),
         Section(title: L("Sessioni"),

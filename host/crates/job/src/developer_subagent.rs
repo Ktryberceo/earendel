@@ -306,7 +306,7 @@ impl<'a> Subagent<'a> {
     pub(crate) fn budget(&self) -> (i64, usize, f64) {
         match self.part {
             Some(_) => (crate::developer_builder::BUILD_TURNS, crate::developer_builder::BUILD_CONTEXT_BYTES, crate::developer_builder::BUILD_WALL_S),
-            // Impostazioni › Modelli › Aiutanti: steps and minutes the person chose (today's by default).
+            // Impostazioni › Modelli › Sotto-agenti: steps and minutes the person chose (today's by default).
             None => {
                 let cfg = &self.job.st().tl.cfg;
                 (cfg.subagent_turns, CONTEXT_BYTES, cfg.subagent_wall_s)
@@ -398,7 +398,7 @@ impl<'a> Subagent<'a> {
             }
             let forced = budget.is_some();
             // thinks and not forced
-            // Aiutanti › Ragionamento «Spento» (no budget): the helper answers without thinking.
+            // Sotto-agenti › Ragionamento «Spento» (no budget): the subagent answers without thinking.
             let off = job.st().tl.cfg.subagent_think_bytes == 0;
             let think = if py::truthy(&thinks) { json!(!forced && !off) } else { thinks.clone() };
             let tools = if forced { json!([report().clone()]) } else { self.tools() };
@@ -573,7 +573,7 @@ mod tests {
     fn the_tool_says_it_is_the_helpers_a_person_asks_for() {
         let description = tool()["function"]["description"].as_str().unwrap();
         // Since builders (2026-10-30, founder): the helpers build parts, several in one turn at once.
-        assert!(description.contains("the person asks for helpers or subagents"), "{description}");
+        assert!(description.contains("the person asks for agents or subagents"), "{description}");
         assert!(description.contains("call delegate once per part in the same turn"), "{description}");
         assert!(description.contains("merges the files into the project when the check passes"), "{description}");
     }

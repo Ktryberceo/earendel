@@ -1867,6 +1867,32 @@ Heavy is not unloaded for it, and it stops when a job opens. Under memory pressu
 does not fit beside Heavy, nothing changes: the route still pays the swap. Evidence:
 `after_a_job_light_is_primed_once_it_is_back_in_memory` and its two siblings; still to verify live.
 
+## 2026-11-02 — A job's keep_alive 30m ended Heavy's keep forever
+
+Live final27d (15:59, a new chat right after a developer job): route 6.7 s, first word 14.1 s
+(normal 1.7 and 7.2 s). engine.log: «job closed: qwen3.5-9b may load again», then «qwen3.6-35b-coding
+unloaded to make room for qwen3.5-9b (11.1 GB; 11.5 GB available, 25.4 GB loaded)» and «qwen3.5-9b
+unloaded to make room for qwen3.6-35b-coding (25.4 GB; 23.5 GB available, 11.1 GB loaded)»; the
+same pair after the final27c job. Cause: every turn of a developer job asks the engine for
+`keep_alive` "30m" (`earendel_job::ollama::KEEP_ALIVE`), and the facade let the last request's keep
+win, so Heavy lost its keep forever; `make_room`'s rule that a big kept model never goes for a
+smaller one no longer protected it, and the classifier call on Light unloaded it. cb13b50e could not
+help: it waited for the engine to load Light back, which needs 11.1 + 5 GB margin free beside Heavy;
+macOS had that only at 16:02:26, three minutes later (its primer then fired on the chat's own load
+of Light, 51.9 s after the job). Side effect of the same cause, from the code, not seen live: once
+Heavy was no longer kept, the reaper unloaded it 30 minutes after the job (or 5 after the next chat,
+the default keep) and `rewarm` never loaded it back. Fix: while a job is open a timed keep never
+shortens a model kept forever (facade `InFlight::drop`; outside a job «5m» still applies, the
+window-closed soften); and when the last job closes the host primes Light at once when no loaded
+chat model has a timed keep (`chat_agent::router_may_prime` on `/api/ps`), so Light loads beside the
+kept Heavy, else it still waits for the engine. Cost: under pressure Light then loads with less than
+the 5 GB margin free (11.5 GB available for 11.1), as the first chat already did. Evidence:
+`a_job_s_timed_keep_does_not_end_heavy_s_keep_forever` (fails without the fix with expires_at 30
+min ahead), `light_is_primed_at_once_when_loading_it_unloads_no_chat_model`; still to verify live.
+Also measured: the developer request's 13.1 s route is the designed confirmation, not a fault: the
+quick classifier call (no thinking) said `develop` in 2.5 s (84 tokens), and every non-chat route is
+asked again with thinking (`quick_choice_stands`): 470 tokens at 45 tokens/s, 10.5 s.
+
 ## 2026-11-02 — A routine's end floor must be taken before its chat exists
 
 Live final27, routine «Controllo notturno dei test»: the chat turn ended at 11:28:27
@@ -1911,3 +1937,14 @@ so the box matched too; it contains «Allega file», a label to hide, and got `d
 Node test passed because its fake DOM had items only. Rule: a `[class*=…]` match on a Tailwind
 class can hit containers (`[&>x]:…` variants); act only on an element with no match inside it, and
 build fake DOMs from the real component's markup, wrapper included. Evidence: `tests/test_input_menu.cjs`.
+
+## 2026-11-02 — Digits in a letter class hid an ASCII-only word split
+
+Final27d, live: «le dieci parole più frequenti» ended `succeeded`, `response_verified: true`, with
+`re.findall(r"[a-zA-Z0-9]+", text.lower())` in `main.py`; on a known text «perché perché» became
+«perch 2» and «È è» vanished. The finish stage `ascii_words` did not fire: `ascii_word_class`
+accepted only apostrophes and dashes beside `a-z`/`A-Z`, so the `0-9` left in the class made it
+look like a code pattern. Rule: digits and `_` are not letters; a class whose only letters are
+ASCII splits words the ASCII way whatever digits it adds. Exempt only a whole-string check
+(`fullmatch`, a class right after `^`). `\w` with `re.ASCII` and `in string.ascii_letters` are the
+same split. Evidence: `digits_or_the_underscore_do_not_make_a_class_read_accents`.

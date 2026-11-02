@@ -38,7 +38,7 @@ enum SettingsSection: String, CaseIterable {
         switch self {
         case .general: return "La lingua, il lavoro di Arc e come vi vedete in chat."
         case .appearance: return "Tema, colore, caratteri e spazi: valgono subito per l’app e per la chat."
-        case .models: return "Come lavorano i modelli di Arc: gli aiutanti e la riserva."
+        case .models: return L("Come lavorano i modelli di Arc: i sotto-agenti e la riserva.")
         case .projects: return "Le cartelle di questo Mac su cui Arc lavora."
         case .connections: return "I servizi da cui Arc legge e le app che possono usare Arc."
         case .memory: return "Cosa Arc ricorda di te e la copia di sicurezza di tutto."
@@ -54,7 +54,7 @@ enum SettingsSection: String, CaseIterable {
         switch self {
         case .general: return ["Lingua", "Lavoro di Arc", "Il tuo avatar", "Avatar di Arc", "Quick Entry", "Presentazione"]
         case .appearance: return ["Anteprima", "Tema e colore", "Testo", "Codice", "Densità", "Chat", "Movimento", "Finestra"]
-        case .models: return ["Aiutanti", "Riserva"]
+        case .models: return [L("Sotto-agenti"), L("Riserva")]
         case .projects: return ["Progetti locali"]
         case .connections: return ["Connettori", "App collegate"]
         case .memory: return ["Memoria", "Copia di sicurezza"]
@@ -428,8 +428,8 @@ let arcSettingsItems: [SettingsItem] = [
     SettingsItem(id: "customEndpoint", title: L("Endpoint personalizzati"), detail: L("Un server compatibile con OpenAI: LM Studio sul Mac o un proxy della tua azienda."), keywords: "endpoint personalizzato openai compatibile lm studio server proxy indirizzo", section: .providers, sub: 2),
     SettingsItem(id: "accounts", title: L("Account con abbonamento"), detail: L("ChatGPT con il tuo piano; Anthropic e xAI solo con la chiave API, con il motivo."), keywords: "account abbonamento chatgpt openai plus pro accedi anthropic claude xai grok", section: .providers, sub: 0),
     SettingsItem(id: "fallbackModel", title: L("Modello di riserva"), detail: L("Risponde quando un modello cloud non può: senza rete, budget finito, servizio fermo."), keywords: L("riserva fallback modello principale non risponde"), section: .models, sub: 1),
-    SettingsItem(id: "maxHelpers", title: L("Aiutanti in parallelo"), detail: L("Quanti aiutanti di Arc lavorano insieme. La memoria del Mac può permetterne meno."), keywords: "aiutanti subagenti paralleli delega", section: .models, sub: 0),
-    SettingsItem(id: "helperEffort", title: L("Quanto pensa un aiutante"), detail: L("Quanto pensa un aiutante prima di agire. Profondo è più lento."), keywords: "aiutanti ragionamento sforzo pensiero subagenti", section: .models, sub: 0),
+    SettingsItem(id: "maxHelpers", title: L("Sotto-agenti in parallelo"), detail: L("Quanti sotto-agenti di Arc lavorano insieme. La memoria del Mac può permetterne meno."), keywords: "sotto-agenti sottoagenti subagenti paralleli delega", section: .models, sub: 0),
+    SettingsItem(id: "helperEffort", title: L("Quanto pensa un sotto-agente"), detail: L("Quanto pensa un sotto-agente prima di agire. Profondo è più lento."), keywords: "sotto-agenti sottoagenti ragionamento sforzo pensiero subagenti", section: .models, sub: 0),
     SettingsItem(id: "dictationShortcut", title: L("Scorciatoia della dettatura"), detail: L("In Quick Entry: avvia e ferma la dettatura."), keywords: "dettatura scorciatoia microfono", section: .voice, sub: 0),
     SettingsItem(id: "voiceLanguage", title: L("Lingua della dettatura"), detail: L("Automatica riconosce da sola italiano e inglese."), keywords: "lingua dettatura whisper italiano inglese", section: .voice, sub: 0),
     SettingsItem(id: "voiceMax", title: L("Durata massima della registrazione"), detail: L("Poi la dettatura si ferma da sola."), keywords: "durata registrazione massima secondi", section: .voice, sub: 0),
@@ -437,7 +437,7 @@ let arcSettingsItems: [SettingsItem] = [
     SettingsItem(id: "voiceName", title: L("Voce"), detail: L("La voce di Kokoro che legge le risposte."), keywords: "voce kokoro sara nicola", section: .voice, sub: 1),
 ] + ArcHostSettings.limits.map { limit in
     SettingsItem(id: "limit." + limit.key, title: limit.title, detail: L("Da \(limit.range.lowerBound) a \(limit.range.upperBound). Di solito \(limit.standard)."),
-                 keywords: ArcHostSettings.helperKeys.contains(limit.key) ? "aiutanti subagenti passi tempo minuti" : "limiti passi tentativi lettura comandi",
+                 keywords: ArcHostSettings.helperKeys.contains(limit.key) ? "sotto-agenti sottoagenti subagenti passi tempo minuti" : "limiti passi tentativi lettura comandi",
                  section: ArcHostSettings.helperKeys.contains(limit.key) ? .models : .advanced, sub: ArcHostSettings.helperKeys.contains(limit.key) ? 0 : 1)
 }.filter { $0.id != "limit.max_helpers" }
 
