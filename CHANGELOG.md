@@ -10,6 +10,9 @@
 - English app: the status bar («Arc ready · Light + Heavy», «Arc is working», loading and download
   texts, «Data leaving the Mac for the cloud») and the sidebar rows' states («Work delivered», «The
   work failed or was interrupted») follow the language; they were always Italian.
+- Answers from a table's figures quote each figure as it is (live: «ha superato gli 872,03 €» for a
+  total of exactly 872,03) and add no «[1]» source markers, which the chat drew as a chip followed
+  by a lone «.».
 
 ### Chiavi API: «Crea una chiave…» for each provider
 - Anthropic, OpenAI and xAI each have a «Nuova chiave» row whose «Crea una chiave…» opens that
