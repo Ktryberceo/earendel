@@ -258,13 +258,16 @@ final class CloudSettingsView: NSView {
 
     var message: String { masterRow.detailLabel.stringValue }
 
-    private func post(_ path: String, _ body: [String: Any], done: String) {
+    /// `done` says what the action did; the row then says whether the cloud is on, since this is
+    /// the row of «Usa i modelli cloud» (final27: «xAI spento.» left it unsaid). Nil: the master's
+    /// own switch, whose detail already says it.
+    private func post(_ path: String, _ body: [String: Any], done: String?) {
         request("POST", path, body) { [weak self] code, value in
             guard let self else { return }
             if code == 200, let s = CloudState(value) {
                 self.state = s
                 self.render()
-                self.say(done)
+                self.say(done.map { $0 + " " + (s.enabled ? L("Modelli cloud: accesi.") : L("Modelli cloud: spenti.")) } ?? self.masterDetail)
             } else {
                 let error = (value?["error"] as? String) ?? (value?["reason"] as? String) ?? L("errore \(code)")
                 self.say(L("Non salvato: \(error)"), error: true)
@@ -277,7 +280,7 @@ final class CloudSettingsView: NSView {
 
     @objc private func toggleMaster(_ sender: SettingsSwitch) {
         let on = sender.state == .on
-        post("/earendel/cloud/config", ["enabled": on], done: on ? L("Modelli cloud accesi: scegli il modello di ogni chat dal selettore, nel gruppo «Nel cloud».") : L("Modelli cloud spenti: tutto resta sul Mac."))
+        post("/earendel/cloud/config", ["enabled": on], done: nil)
     }
 
     @objc private func createPressed(_ sender: NSButton) {
@@ -306,7 +309,7 @@ final class CloudSettingsView: NSView {
         let label = sections[id]?.label ?? id
         SettingsConfirm.ask(window, title: L("Rimuovere la chiave di \(label)?"),
                             text: L("Le chat che usano \(label) risponderanno con Arc sul Mac finché non ne salvi un’altra."), action: L("Rimuovi la chiave")) { [weak self] in
-            self?.post("/earendel/cloud/key", ["provider": id, "remove": true], done: "Chiave rimossa dal Portachiavi.")
+            self?.post("/earendel/cloud/key", ["provider": id, "remove": true], done: L("Chiave rimossa dal Portachiavi."))
         }
     }
 
@@ -356,7 +359,7 @@ final class CloudSettingsView: NSView {
         if cloudBudgetChoices.indices.contains(index) {
             budgetField.isHidden = true
             budgetSave.isHidden = true
-            post("/earendel/cloud/config", ["daily_budget_usd": cloudBudgetChoices[index]], done: "Budget salvato.")
+            post("/earendel/cloud/config", ["daily_budget_usd": cloudBudgetChoices[index]], done: L("Budget salvato."))
         } else {
             budgetField.isHidden = false
             budgetSave.isHidden = false
@@ -368,6 +371,6 @@ final class CloudSettingsView: NSView {
         guard let value = parseBudget(budgetField.stringValue) else {
             return say(L("Scrivi un budget da 0 a 500 dollari, per esempio 2 o 2,50."), error: true)
         }
-        post("/earendel/cloud/config", ["daily_budget_usd": value], done: "Budget salvato.")
+        post("/earendel/cloud/config", ["daily_budget_usd": value], done: L("Budget salvato."))
     }
 }
