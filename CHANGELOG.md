@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### A total over an attached table starts at once
+- The rule that sends such a question straight to the chat now also holds when the file comes, as
+  it does in the app, inside the message itself (live final27k: the message's own file counted as
+  an image, and the classifier still took 10.2 s).
+- With the reasoning level on «auto», an answer from the table figures no longer thinks first
+  (about 2 s on Heavy); a level the person chose still applies.
+
 ### Faster totals over an attached table
 - A short question asking for a total, sum, count or average, with only CSV/TSV files attached and
   nothing to make or save, goes to the chat by rule: no classifier and no thinking confirmation

@@ -461,7 +461,11 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
     }
     // "auto": the person has not chosen a level, so the host picks it from the message.
     let level = crate::chat_agent::thinking_level(&Value::Object(headers.clone())).map(|level| {
-        if level == crate::chat_agent::AUTO_THINKING {
+        if level == crate::chat_agent::AUTO_THINKING && get(get(&body, crate::chat_agent::ROUTE_KEY), "figures") == &json!(true) {
+            // The answer copies the table figures the chat filter computed (live final27k: 2 s of
+            // reasoning before them).
+            "spento".to_string()
+        } else if level == crate::chat_agent::AUTO_THINKING {
             crate::chat_agent::adaptive_thinking_level(&di::current(&body)).to_string()
         } else {
             level

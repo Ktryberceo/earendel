@@ -704,6 +704,37 @@ fn the_composer_thinking_level_travels_in_the_body_from_its_header_only() {
     });
 }
 
+/// Routes like the rules do for a total over an attached table.
+struct FiguresRoute;
+
+impl RouteModel for FiguresRoute {
+    fn route_request(&self, _host: &Host, body: &mut Value, _project_mode: bool, _history: Option<&Value>) -> Res<Option<Value>> {
+        let route = json!({"route": "chat", "source": "rule", "keyword": "chat", "figures": true});
+        body[crate::chat_agent::ROUTE_KEY] = route.clone();
+        Ok(Some(route))
+    }
+}
+
+/// Live final27k: with the table's totals computed by the chat filter, Heavy still reasoned about 2 s
+/// before copying them. An answer from the figures thinks only when the person chose a level.
+#[test]
+fn an_answer_from_the_table_figures_does_not_think_unless_the_person_chose_it() {
+    let dir = scratch("thinking-figures");
+    let mut services = quiet_services();
+    services.route_model = Box::new(FiguresRoute);
+    let (host, _calls) = host_with(&dir, services, Box::new(|_| ok(404, b"{}")));
+    run(&host, async {
+        let sent = |level: &str| {
+            let host = host.clone();
+            let raw = super::view::dumps(&json!({"user_message": "Quanto ho speso in totale per ogni anno?", "model": "qwen3.6:35b-coding"}));
+            let h = headers(&[("authorization", "Bearer t"), ("x-earendel-thinking", level)]);
+            async move { serde_json::from_slice::<Value>(&route_entry(&host, &raw, &h, None).await.unwrap()).unwrap() }
+        };
+        assert_eq!(sent("auto").await[crate::chat_agent::THINKING_KEY], json!("spento"));
+        assert_eq!(sent("alto").await[crate::chat_agent::THINKING_KEY], json!("alto"), "the person's level wins");
+    });
+}
+
 /// final26: «Profondo» by default reasoned 20 s before a three-line answer on warm Heavy. When the
 /// person has not chosen a level (the menu says "auto"), the host picks it from the message; a level
 /// the person picked always wins.
