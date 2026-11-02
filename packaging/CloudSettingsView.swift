@@ -26,6 +26,7 @@ final class CloudSettingsView: NSView {
         let save = SettingsControl.button("Salva chiave", role: .primary)
         let remove = SettingsControl.button("Rimuovi", role: .danger)
         let connect = SettingsControl.button("Collega", role: .primary)
+        var activeRow: SettingsRow!
         var keyRow: SettingsRow!
         var connectRow: SettingsRow!
         let modelsSlot = NSStackView()
@@ -86,13 +87,16 @@ final class CloudSettingsView: NSView {
             s.key.placeholderString = "Incolla la chiave (\(placeholder))"
             s.key.translatesAutoresizingMaskIntoConstraints = false
             s.key.widthAnchor.constraint(equalToConstant: SettingsStyle.fieldWidth).isActive = true
-            s.keyRow = SettingsRow(title: "Chiave API", detail: "Nessuna chiave", control: line([s.key, s.save, s.remove]))
+            // The field under the words, the buttons in the control column: both stay whole at the
+            // window's least width (final27d: «Rimuovi» was cut by the page's edge).
+            s.keyRow = SettingsRow(title: "Chiave API", detail: "Nessuna chiave", control: line([s.save, s.remove]), below: s.key)
             s.connectRow = SettingsRow(title: "Modelli di \(label)", detail: "Premi Collega: Earendel chiede a \(label) quali modelli può usare la tua chiave.", control: s.connect)
             s.modelsSlot.orientation = .vertical
             s.modelsSlot.alignment = .leading
             s.modelsSlot.spacing = 0
             sections[id] = s
-            var rows: [NSView] = [SettingsRow(title: "Attivo", detail: "Le chat possono scegliere i modelli di \(label).", control: s.enabled), s.keyRow, s.connectRow, s.modelsSlot]
+            s.activeRow = SettingsRow(title: "Attivo", detail: "Le chat possono scegliere i modelli di \(label).", control: s.enabled)
+            var rows: [NSView] = [s.activeRow, s.keyRow, s.connectRow, s.modelsSlot]
             if custom {
                 saveAddress.target = self
                 saveAddress.action = #selector(saveAddressPressed(_:))
@@ -163,8 +167,14 @@ final class CloudSettingsView: NSView {
         master.isEnabled = s != nil
         for (id, section) in sections {
             let p = s?.providers.first { $0.id == id }
-            section.enabled.state = p?.enabled == true ? .on : .off
-            section.enabled.isEnabled = s?.enabled == true
+            // «Attivo» shows whether the chats can use this provider: on only with the page's switch on
+            // too. It needs the key (or the address), not the page's switch: turning it on turns that on.
+            let ready = id == "custom" ? !(p?.baseURL ?? "").isEmpty : p?.hasKey == true
+            section.enabled.state = s?.enabled == true && p?.enabled == true ? .on : .off
+            section.enabled.isEnabled = s != nil && ready
+            section.activeRow.say(!ready ? (id == "custom" ? "Salva prima l’indirizzo: poi lo accendi da qui." : "Salva prima la chiave: poi lo accendi da qui.")
+                                  : s?.enabled != true ? "Accenderlo accende anche «Usa i modelli cloud», in cima alla pagina."
+                                  : "Le chat possono scegliere i modelli di \(section.label).")
             if id == "custom" {
                 if window?.firstResponder !== address.currentEditor() { address.stringValue = p?.baseURL ?? "" }
                 section.connect.isEnabled = !(p?.baseURL ?? "").isEmpty
@@ -245,7 +255,12 @@ final class CloudSettingsView: NSView {
 
     @objc private func toggleProvider(_ sender: SettingsSwitch) {
         guard let id = sender.identifier?.rawValue else { return }
-        post("/earendel/cloud/config", [id: ["enabled": sender.state == .on]], done: "Salvato.")
+        let on = sender.state == .on
+        // Off, the page's switch stays as it is (the other providers keep theirs).
+        var body: [String: Any] = [id: ["enabled": on]]
+        if on && state?.enabled != true { body["enabled"] = true }
+        let label = sections[id]?.label ?? id
+        post("/earendel/cloud/config", body, done: on ? "\(label) acceso: scegli il modello di ogni chat dal selettore, nel gruppo «Nel cloud»." : "\(label) spento.")
     }
 
     @objc private func saveKey(_ sender: NSButton) {

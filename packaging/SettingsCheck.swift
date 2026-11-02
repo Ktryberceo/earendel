@@ -517,8 +517,42 @@ enum SettingsCheck {
             }
         }
         settings.show(.providers, pane: 1)
+        // final27d: with the page's «Usa i modelli cloud» off, a saved key's «Attivo» still turns
+        // the provider on, and with it the cloud (one request); a provider without a key cannot.
+        cloudState["enabled"] = false
         cloud.reload()
         let anthropic = cloud.sections["anthropic"]!
+        expect(anthropic.enabled.isEnabled && anthropic.enabled.state == .off && !cloud.sections["openai"]!.enabled.isEnabled,
+               "Attivo usable once the key is saved, the cloud off")
+        anthropic.enabled.state = .on
+        cloud.perform(anthropic.enabled.action!, with: anthropic.enabled)
+        let turnedOn = cloudSent.last { $0.0 == "/earendel/cloud/config" }?.1
+        expect(turnedOn?["enabled"] as? Bool == true && (turnedOn?["anthropic"] as? [String: Any])?["enabled"] as? Bool == true,
+               "Attivo turns on the provider and the cloud: \(turnedOn ?? [:])")
+        cloudState["enabled"] = true
+        cloudState["providers"] = ["anthropic": ["enabled": true, "has_key": true, "models": []], "openai": ["enabled": false, "has_key": false, "models": []],
+                                   "xai": ["enabled": false, "has_key": false, "models": []]]
+        cloud.reload()
+        expect(anthropic.enabled.state == .on && cloud.master.state == .on, "both on after Attivo")
+        anthropic.enabled.state = .off
+        cloud.perform(anthropic.enabled.action!, with: anthropic.enabled)
+        let turnedOff = cloudSent.last { $0.0 == "/earendel/cloud/config" }?.1
+        expect(turnedOff?["enabled"] == nil && (turnedOff?["anthropic"] as? [String: Any])?["enabled"] as? Bool == false, "Attivo off leaves the other providers: \(turnedOff ?? [:])")
+        // «Salva chiave» and «Rimuovi» whole inside their row and the page, at the window's least
+        // width and with a mouse's scroll bar beside the page.
+        anthropic.keyRow.enclosingScrollView?.scrollerStyle = .legacy
+        settings.window!.layoutIfNeeded()
+        expect(settings.window!.contentView!.frame.width == SettingsStyle.windowSize.width, "the least width")
+        let clip = anthropic.keyRow.enclosingScrollView!.contentView
+        let shown = clip.convert(clip.bounds, to: nil)
+        for button in [anthropic.save, anthropic.remove] {
+            let frame = button.convert(button.bounds, to: anthropic.keyRow)
+            let inWindow = button.convert(button.bounds, to: nil)
+            expect(!button.isHidden && frame.width >= button.intrinsicContentSize.width - 0.5 && anthropic.keyRow.bounds.contains(frame) && inWindow.minX >= shown.minX && inWindow.maxX <= shown.maxX + 0.5,
+                   "«\(button.title)» whole: \(frame) of \(button.intrinsicContentSize.width) in \(anthropic.keyRow.bounds), \(inWindow) in \(shown)")
+        }
+        let key = anthropic.key.convert(anthropic.key.bounds, to: anthropic.keyRow)
+        expect(anthropic.keyRow.bounds.contains(key) && key.width >= SettingsStyle.fieldWidth - 0.5, "the key field whole: \(key)")
         expect(anthropic.connect.isEnabled && !cloud.sections["openai"]!.connect.isEnabled, "Collega needs the key")
         anthropic.connect.performClick(nil)
         expect(anthropic.offers.map(\.id) == ["claude-opus-5-5", "claude-haiku-5-5"] && anthropic.offerSwitches.map(\.state) == [.on, .off], "the suggested one first")

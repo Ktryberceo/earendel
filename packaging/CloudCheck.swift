@@ -84,6 +84,12 @@ enum CloudCheck {
         ]])!
         expect(offers.map(\.id) == ["claude-opus-5-5", "claude-new-7"], "offers: \(offers.map(\.id))")
         expect(offers[0].priceLine.contains("Consigliato") && !offers[0].priceLine.contains("prudente") && offers[1].priceLine.contains("prezzo prudente"), "price lines")
+        // final27d: «… (ingresso / uscita) Consigliato dal fornitore.» lacked its full stop.
+        expect(offers[0].priceLine == "Per la maggior parte dei lavori. 4,00 $ / 20,00 $ per milione di token (ingresso / uscita). Consigliato dal fornitore.",
+               "suggested line: \(offers[0].priceLine)")
+        expect(offers[1].priceLine == "10,00 $ / 50,00 $ per milione di token (ingresso / uscita), prezzo prudente.", "unknown line: \(offers[1].priceLine)")
+        let bare = CloudOffer(["id": "m", "about": "Senza punto", "input_per_mtok": 1, "output_per_mtok": 2, "price_known": true])!
+        expect(bare.priceLine == "Senza punto. 1,00 $ / 2,00 $ per milione di token (ingresso / uscita).", "about gets its stop: \(bare.priceLine)")
         var picked = offers
         picked[1].chosen = true
         let saved = cloudChoice(picked)

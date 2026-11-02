@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Chiavi API: a saved key turns its provider on
+- «Attivo» works as soon as the provider's key is saved: switching it on also switches on «Usa i
+  modelli cloud» (one request); without a key the row says to save it first. «Salva chiave» and
+  «Rimuovi» are whole at the window's least width (the field moved under the row's words).
+- Claude Opus 4.5/4.6/4.7 priced from Anthropic's page ($5 / $25), and dated ids such as
+  `claude-haiku-4-5-20251001` match the table: no more «prezzo prudente» at Fable's price. Each
+  part of a model's detail line ends with its full stop (live final27d).
+
 ### Chat replies closed without text
 - A reply Open WebUI closes with no visible text and no tool still running now ends at once with
   «Arc ha terminato senza scrivere una risposta…» (and how many tools ran), instead of waiting until
