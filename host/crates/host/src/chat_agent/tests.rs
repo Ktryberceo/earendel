@@ -418,3 +418,30 @@ fn a_routine_naming_its_project_does_not_force_project_mode() {
     assert!(names_existing_project("Aggiungi i test a progetto-10387a89a3cc", &|_| true));
     assert!(!is_routine_text("Leggi (Routine «x» sul progetto progetto-10387a89a3cc) e poi altro"));
 }
+
+/// Live final27 (2026-11-02): the first question after startup waited 3.3 s for Light to read the
+/// classifier's prompt (1,171 tokens) from nothing. The host's start sends that prompt once, to
+/// Light only, generating one token, so the first classifier call finds it in Light's slot.
+#[test]
+fn the_router_primer_sends_the_classifier_prompt_to_light_and_generates_one_token() {
+    let mut script = Script::new(vec![text_reply(".")]);
+    prime_router(&mut script).unwrap();
+    assert_eq!(script.sent.len(), 1);
+    assert_eq!(script.read, 2, "the reply is read to its end");
+    let primer = &script.sent[0];
+    let question = payload(&json!([{"role": "user", "content": "Che differenza c'è tra un treno regionale e uno veloce?"}]), &json!(ROUTER_MODEL), false, &json!(false)).unwrap();
+    assert_eq!(primer["model"], json!(ROUTER_MODEL), "Light, never Heavy");
+    assert_eq!(primer["messages"][0], question["messages"][0], "the same system message");
+    assert_eq!(primer["tools"], question["tools"], "the same tools, rendered before the message");
+    assert_eq!(primer["think"], json!(false));
+    assert_eq!(primer["options"]["num_predict"], json!(1));
+    assert_eq!(primer["options"]["temperature"], question["options"]["temperature"]);
+    assert_eq!(primer["messages"].as_array().unwrap().len(), 2);
+}
+
+/// A primer that fails (engine not up yet) is only reported: it never stops the host.
+#[test]
+fn a_failed_router_primer_is_an_error_not_a_panic() {
+    let mut http = OllamaHttp::new("http://127.0.0.1:9");
+    assert!(prime_router(&mut http).is_err());
+}

@@ -70,10 +70,24 @@ fn tool_request() -> &'static Re {
     pyre!(concat!(
         r"(?i)(?:",
         r"\b(?:crea|creare|costruisc\w*|costruire|metti\w*|mettere|salva|salvare|esporta|esportare)\b.{0,48}\b(?:file|nota|pdf|documento|csv|foglio)\b|",
-        r"\b(?:create|save|export)\b.{0,48}\b(?:file|note|pdf|document|csv|sheet)\b|",
-        r"\b(?:cerca(?:re)?(?:\s+sul)?\s+web|cerca(?:re)?\s+online|search\s+the\s+web|search\s+online)\b",
+        r"\b(?:create|save|export)\b.{0,48}\b(?:file|note|pdf|document|csv|sheet)\b",
         r")"
     ))
+}
+
+/// The person asks to look something up on the web. The answer must come from the search, so the
+/// turn thinks: without thinking, Heavy answered from memory and named a source it never opened
+/// (live final27, 2026-11-02). A verb of looking, at most two words, then the place.
+fn web_request() -> &'static Re {
+    pyre!(concat!(
+        r"(?i)\b(?:cerca\w*|guarda\w*|controlla\w*|verifica\w*|search\w*|look|check)\b(?:\s+\w+){0,2}?\s+",
+        r"(?:(?:in|su|sulla)\s+rete|(?:sul|nel|on\s+the|the)\s+web|web|online|on-line|(?:su|in|on\s+the)\s+internet)\b"
+    ))
+}
+
+/// `WEB_REQUEST`: the message asks to search the web.
+pub fn asks_for_web(text: &str) -> bool {
+    web_request().is_search(text)
 }
 
 fn analysis_request() -> &'static Re {
@@ -171,6 +185,9 @@ pub fn choose(text: &str, has_files: bool, routed: bool, routes: &Routes) -> Dec
     }
     let found = extract(text, false);
     let embedded = extract(text, true);
+    if asks_for_web(text) {
+        return Decision::new(ANALYSIS);
+    }
     if tool_request().is_search(text) {
         let mut verified = "";
         let mut expression = "";
@@ -668,6 +685,23 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Live final27 (2026-11-02): a request to look something up on the web was an extraction, so
+    /// thinking was off and Heavy answered from memory, naming a source it never opened.
+    #[test]
+    fn an_explicit_web_search_thinks() {
+        let routes = Routes::default();
+        for text in ["Controlla online l'orario del prossimo treno per Bologna.", "Cerca su internet la ricetta del pesto e dimmela in breve.",
+                     "Guarda sul web quanto costa un abbonamento annuale al museo.", "Look it up online: when does the library open on Sunday.",
+                     "Search the web for the latest stable Rust release, in one line.", "Cerca sul web il prezzo del biglietto e dimmi solo la cifra che trovi."] {
+            let decision = choose(text, false, true, &routes);
+            assert_eq!(decision.kind, ANALYSIS, "{text}");
+            assert!(decision.think(), "{text}");
+        }
+        for text in ["Il mio negozio vende online.", "Correggi questa frase: lavoro online da casa.", "Ho controllato la rete wifi di casa."] {
+            assert!(!choose(text, false, true, &routes).think(), "{text}");
+        }
+    }
 
     /// rc1 trial 2026-10-29 (Q19): a 212 KB register was cut on the 120 s analysis limit while
     /// the model was still reading it; the limit now adds the attachments' reading time.
