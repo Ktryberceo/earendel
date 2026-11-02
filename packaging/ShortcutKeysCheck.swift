@@ -113,7 +113,27 @@ enum ShortcutKeysCheck {
         expect(press("0", kVK_ANSI_0, [.command]) && target.steps == [.zoomReset], "⌘0 resets: \(target.steps)")
         target.steps = []
         expect(!press("*", kVK_ANSI_RightBracket, [.command, .shift]) && target.steps.isEmpty, "⌘* no longer zooms: \(target.steps)")
-        expect(press("`", kVK_ANSI_Grave, [.control]) && target.terminal == 1, "⌃` toggles the terminal")
+
+        // final27c, «Italian - Pro»: the terminal's ⌃` could not be pressed, since ` has no key of its
+        // own there (⌥ and the key left of 1). The keys whose localization is off must be typed on
+        // that layout without ⌥, and the event it sends reaches the item. ⌃ with keys 10 and 50 (live:
+        // the one left of 1 and the one left of Z) sends \\ and <, never `.
+        let italian = KeyLayout("com.apple.keylayout.Italian-Pro")
+        expect(italian != nil, "the Italian - Pro layout ships with macOS")
+        expect(italian?.characters(UInt16(kVK_ISO_Section)) == "\\" && italian?.characters(UInt16(kVK_ANSI_Grave)) == "<", "Italian - Pro's keys 10 and 50")
+        for id in ["toggleTerminal", "zoomIn", "zoomOut", "zoomReset"] where !item(id).allowsAutomaticKeyEquivalentLocalization {
+            let character = item(id).keyEquivalent
+            let key = italian?.key(typing: character)
+            expect(key != nil, "\(id): \(item(id).keyEquivalentModifierMask) \(character.debugDescription) cannot be typed on Italian - Pro without ⌥")
+        }
+        if let terminal = AppShortcuts.current("toggleTerminal", defaults), let italian {
+            let character = item("toggleTerminal").keyEquivalent
+            let key = italian.key(typing: character) ?? (UInt16(terminal.keyCode), false)
+            let sent = italian.characters(key.code, shift: key.shift)
+            expect(press(sent, Int(key.code), terminal.modifiers.union(key.shift ? [.shift] : [])) && target.terminal == 1,
+                   "IT \(terminal.title) toggles the terminal (\(sent.debugDescription), code \(key.code))")
+            expect(AppShortcuts.keycaps("toggleTerminal", defaults).last?.lowercased() == sent.lowercased(), "the page shows the key pressed: \(AppShortcuts.keycaps("toggleTerminal", defaults))")
+        }
 
         // final26 (focus in the chat): the web view took ⇧⌘? («Chat temporanea»), ⌃Tab one press in
         // two and ⌃⇧Tab always. While the focus is in the chat the menus are tried first, all but
@@ -141,6 +161,36 @@ enum ShortcutKeysCheck {
         AppShortcuts.apply(to: main, defaults)
         expect(!item("zoomIn").allowsAutomaticKeyEquivalentLocalization && item("zoomIn").keyEquivalent == "=", "reset: ⌘= again")
         print("PASS")
+    }
+
+    /// A keyboard layout's characters (UCKeyTranslate), whatever layout this Mac is using.
+    struct KeyLayout {
+        let data: CFData
+
+        init?(_ id: String) {
+            let filter = [kTISPropertyInputSourceID as String: id] as CFDictionary
+            guard let source = (TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource])?.first,
+                  let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+            data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue()
+        }
+
+        func characters(_ code: UInt16, shift: Bool = false) -> String {
+            var dead: UInt32 = 0
+            var length = 0
+            var chars = [UniChar](repeating: 0, count: 4)
+            let layout = UnsafeRawPointer(CFDataGetBytePtr(data)!).assumingMemoryBound(to: UCKeyboardLayout.self)
+            UCKeyTranslate(layout, code, UInt16(kUCKeyActionDown), shift ? UInt32(shiftKey >> 8) : 0, UInt32(LMGetKbdType()),
+                           OptionBits(kUCKeyTranslateNoDeadKeysBit), &dead, 4, &length, &chars)
+            return String(utf16CodeUnits: chars, count: length)
+        }
+
+        /// The key that types `character` without ⌥ (with ⇧ when needed), or nil.
+        func key(typing character: String) -> (code: UInt16, shift: Bool)? {
+            for shift in [false, true] {
+                if let code = (0..<128).map(UInt16.init).first(where: { characters($0, shift: shift) == character }) { return (code, shift) }
+            }
+            return nil
+        }
     }
 
     static func layout() -> String {
