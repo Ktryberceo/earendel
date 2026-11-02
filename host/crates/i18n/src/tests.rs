@@ -1,0 +1,416 @@
+use super::*;
+use std::collections::{BTreeSet, HashSet};
+use std::path::Path;
+
+fn forced<T>(english: bool, f: impl FnOnce() -> T) -> T {
+    FORCED.with(|c| c.set(Some(english)));
+    let out = f();
+    FORCED.with(|c| c.set(None));
+    out
+}
+
+#[test]
+fn only_it_and_en_count() {
+    assert_eq!(parse("en\n"), Some(true));
+    assert_eq!(parse("it"), Some(false));
+    assert_eq!(parse("de"), None);
+    assert_eq!(parse(""), None);
+}
+
+#[test]
+fn render_fills_values_in_order_by_number_and_with_precision() {
+    let (a, b, x) = ("a", 7, 2.345_f64);
+    assert_eq!(render("{} and {}", &[&a, &b]), "a and 7");
+    assert_eq!(render("{1} before {0}", &[&a, &b]), "7 before a");
+    assert_eq!(render("{:.1} s, {{literal}}", &[&x]), "2.3 s, {literal}");
+    assert_eq!(render("{0:.2}/{0}", &[&x]), "2.35/2.345");
+    assert_eq!(render("missing {}", &[]), "missing {}");
+    assert_eq!(render("accents «è» {}", &[&"ok"]), "accents «è» ok");
+}
+
+#[test]
+fn italian_is_byte_identical_and_english_comes_from_the_table() {
+    let key = "Richiesta annullata.";
+    assert_eq!(forced(false, || tr(key)), key);
+    assert_eq!(forced(true, || tr(key)), "Request cancelled.");
+    assert_eq!(forced(true, || tr("Un testo che nessuno traduce.")), "Un testo che nessuno traduce.");
+    let (shown, state, seconds) = ("ls", "uscita 1", 1.25_f64);
+    let italian = format!("Il comando `{}` non è riuscito ({}, {:.1} s). Nessun file è stato pubblicato.", shown, state, seconds);
+    assert_eq!(forced(false, || trf!("Il comando `{}` non è riuscito ({}, {:.1} s). Nessun file è stato pubblicato.", shown, state, seconds)), italian);
+    assert_eq!(
+        forced(true, || trf!("Il comando `{}` non è riuscito ({}, {:.1} s). Nessun file è stato pubblicato.", shown, state, seconds)),
+        "The command `ls` failed (uscita 1, 1.2 s). No file was published."
+    );
+}
+
+#[test]
+fn a_process_that_did_not_install_it_stays_italian() {
+    if std::env::var("EARENDEL_LANGUAGE").is_err() {
+        assert!(!english());
+        assert_eq!(pick("Richiesta annullata.", "Request cancelled."), "Richiesta annullata.");
+    }
+}
+
+// ------------------------------------------------------------------ the guard over the sources
+
+/// One string literal in a source file: its decoded value and the 1-based line.
+struct Lit {
+    start: usize,
+    end: usize,
+    value: String,
+}
+
+fn decode(body: &str) -> String {
+    let mut out = String::new();
+    let mut it = body.chars().peekable();
+    while let Some(c) = it.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match it.next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('r') => out.push('\r'),
+            Some('0') => out.push('\0'),
+            Some('\\') => out.push('\\'),
+            Some('"') => out.push('"'),
+            Some('\'') => out.push('\''),
+            Some('x') => {
+                let hex: String = (0..2).filter_map(|_| it.next()).collect();
+                out.push(u8::from_str_radix(&hex, 16).map(char::from).unwrap_or('?'));
+            }
+            Some('u') => {
+                it.next();
+                let hex: String = it.by_ref().take_while(|c| *c != '}').collect();
+                out.push(u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32).unwrap_or('?'));
+            }
+            Some('\n') => {
+                while it.peek().is_some_and(|c| c.is_whitespace()) {
+                    it.next();
+                }
+            }
+            Some(other) => out.push(other),
+            None => {}
+        }
+    }
+    out
+}
+
+/// Every string literal outside comments, in order.
+fn literals(src: &str) -> Vec<Lit> {
+    let b = src.as_bytes();
+    let (mut i, mut out) = (0, Vec::new());
+    while i < b.len() {
+        if src[i..].starts_with("//") {
+            i = src[i..].find('\n').map_or(b.len(), |j| i + j);
+            continue;
+        }
+        if src[i..].starts_with("/*") {
+            i = src[i..].find("*/").map_or(b.len(), |j| i + j + 2);
+            continue;
+        }
+        let ident_before = i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+        if b[i] == b'\'' {
+            // A char literal ('"' included) or a lifetime.
+            let rest = &src[i + 1..];
+            let mut cs = rest.char_indices();
+            match cs.next() {
+                Some((_, '\\')) => {
+                    i += 1 + rest.find('\'').map_or(1, |j| if j == 0 { 2 } else { j + 1 });
+                    if rest.starts_with("\\'") {
+                        i += 1;
+                    }
+                }
+                Some((_, ch)) if rest[ch.len_utf8()..].starts_with('\'') => i += 2 + ch.len_utf8(),
+                _ => i += 1,
+            }
+            continue;
+        }
+        if !ident_before && (src[i..].starts_with("r\"") || src[i..].starts_with("r#")) {
+            let hashes = src[i + 1..].bytes().take_while(|c| *c == b'#').count();
+            if src[i + 1 + hashes..].starts_with('"') {
+                let open = i + 2 + hashes;
+                let close = format!("\"{}", "#".repeat(hashes));
+                let end = src[open..].find(&close).map_or(b.len(), |j| open + j);
+                out.push(Lit { start: i, end: end + close.len(), value: src[open..end].to_string() });
+                i = end + close.len();
+                continue;
+            }
+        }
+        if b[i] == b'"' {
+            let mut j = i + 1;
+            while j < b.len() && b[j] != b'"' {
+                j += if b[j] == b'\\' { 2 } else { 1 };
+            }
+            out.push(Lit { start: i, end: j + 1, value: decode(&src[i + 1..j]) });
+            i = j + 1;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
+/// A crate source without its `#[cfg(test)] mod …` block.
+fn product_code(src: &str) -> &str {
+    let mut at = 0;
+    while let Some(j) = src[at..].find("#[cfg(test)]") {
+        let after = src[at + j + 12..].trim_start();
+        if after.starts_with("mod ") || after.starts_with("pub mod ") {
+            return &src[..at + j];
+        }
+        at += j + 12;
+    }
+    src
+}
+
+struct Source {
+    path: String,
+    krate: String,
+    code: String,
+}
+
+fn sources() -> Vec<Source> {
+    fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                if p.file_name().is_some_and(|n| n != "tests") {
+                    walk(&p, out);
+                }
+            } else if p.extension().is_some_and(|e| e == "rs") {
+                out.push(p);
+            }
+        }
+    }
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&crates).unwrap().flatten() {
+        if entry.file_name() != "i18n" {
+            walk(&entry.path().join("src"), &mut files);
+        }
+    }
+    files.sort();
+    files
+        .into_iter()
+        .filter(|p| {
+            let name = p.file_name().unwrap().to_string_lossy();
+            name != "tests.rs" && !name.ends_with("_tests.rs")
+        })
+        .map(|p| {
+            let rel = p.strip_prefix(&crates).unwrap().to_string_lossy().into_owned();
+            let krate = rel.split('/').next().unwrap().to_string();
+            let code = product_code(&std::fs::read_to_string(&p).unwrap()).to_string();
+            Source { path: rel, krate, code }
+        })
+        .collect()
+}
+
+/// A key handed to `tr` / `trf!` and where.
+struct Use {
+    path: String,
+    key: String,
+    formatted: bool,
+}
+
+fn uses(sources: &[Source]) -> (Vec<Use>, Vec<String>) {
+    // Every `const NAME: &str = "…";` by name, for `tr(NAME)`.
+    let mut consts: Vec<(String, String, String, String)> = Vec::new(); // (krate, path, name, value)
+    for s in sources {
+        let lits = literals(&s.code);
+        let mut at = 0;
+        while let Some(j) = s.code[at..].find("const ") {
+            let start = at + j + 6;
+            at = start;
+            let rest = &s.code[start..];
+            let Some(colon) = rest.find(':') else { break };
+            let name = rest[..colon].trim();
+            if !name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') || name.is_empty() {
+                continue;
+            }
+            let after = rest[colon + 1..].trim_start();
+            if !after.starts_with("&str") && !after.starts_with("&'static str") {
+                continue;
+            }
+            let Some(eq) = rest.find('=') else { continue };
+            let value_at = start + eq + 1;
+            if let Some(lit) = lits.iter().find(|l| l.start >= value_at && s.code[value_at..l.start].trim().is_empty()) {
+                consts.push((s.krate.clone(), s.path.clone(), name.to_string(), lit.value.clone()));
+            }
+        }
+    }
+    let mut found = Vec::new();
+    let mut problems = Vec::new();
+    for s in sources {
+        let lits = literals(&s.code);
+        for (pat, formatted) in [("tr(", false), ("trf!(", true)] {
+            let mut at = 0;
+            while let Some(j) = s.code[at..].find(pat) {
+                let call = at + j;
+                at = call + pat.len();
+                let before = s.code[..call].chars().next_back();
+                if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.') {
+                    continue;
+                }
+                if lits.iter().any(|l| l.start < call && call < l.end) {
+                    continue;
+                }
+                let arg_at = call + pat.len();
+                let arg = s.code[arg_at..].trim_start();
+                if arg.starts_with('"') || arg.starts_with("r\"") || arg.starts_with("r#") {
+                    let lit = lits.iter().find(|l| l.start >= arg_at).unwrap();
+                    found.push(Use { path: s.path.clone(), key: lit.value.clone(), formatted });
+                    continue;
+                }
+                let name: String = arg.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == ':').collect();
+                let name = name.rsplit("::").next().unwrap_or("").to_string();
+                if formatted || name.is_empty() || !name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
+                    if !(pat == "tr(" && arg.starts_with(')')) && !s.code[..call].ends_with("fn ") {
+                        problems.push(format!("{}: tr/trf! needs a literal or a &str const, got `{}`", s.path, &arg[..arg.len().min(40)]));
+                    }
+                    continue;
+                }
+                let candidates: Vec<_> = {
+                    let same_file: Vec<_> = consts.iter().filter(|c| c.1 == s.path && c.2 == name).collect();
+                    let same_crate: Vec<_> = consts.iter().filter(|c| c.0 == s.krate && c.2 == name).collect();
+                    let anywhere: Vec<_> = consts.iter().filter(|c| c.2 == name).collect();
+                    if !same_file.is_empty() {
+                        same_file
+                    } else if !same_crate.is_empty() {
+                        same_crate
+                    } else {
+                        anywhere
+                    }
+                };
+                if candidates.is_empty() {
+                    problems.push(format!("{}: tr({name}): no &str const of that name", s.path));
+                }
+                for c in candidates {
+                    found.push(Use { path: s.path.clone(), key: c.3.clone(), formatted: false });
+                }
+            }
+        }
+    }
+    (found, problems)
+}
+
+/// The `{…}` placeholders of a template, `{{`/`}}` excluded.
+fn placeholders(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = text.replace("{{", "").replace("}}", "");
+    while let Some(i) = rest.find('{') {
+        let Some(j) = rest[i..].find('}') else { break };
+        out.push(rest[i + 1..i + j].to_string());
+        rest = rest[i + j + 1..].to_string();
+    }
+    out
+}
+
+fn same_values(key: &str, english: &str, formatted: bool) -> Result<(), String> {
+    let (it, en) = (placeholders(key), placeholders(english));
+    if formatted {
+        if let Some(named) = it.iter().find(|p| {
+            let index = p.split(':').next().unwrap();
+            !index.is_empty() && index.parse::<usize>().is_err()
+        }) {
+            return Err(format!("trf! key uses a named value {{{named}}}: pass it as an argument"));
+        }
+        let count = it.len();
+        let mut next = 0;
+        let mut used = BTreeSet::new();
+        for p in &en {
+            let index = p.split(':').next().unwrap();
+            let at = if index.is_empty() {
+                next += 1;
+                next - 1
+            } else {
+                index.parse::<usize>().map_err(|_| format!("English uses a named value {{{p}}}"))?
+            };
+            used.insert(at);
+        }
+        if used != (0..count).collect::<BTreeSet<_>>() {
+            return Err(format!("English takes values {used:?}, the Italian has {count}"));
+        }
+    } else {
+        let (a, b): (BTreeSet<_>, BTreeSet<_>) = (it.into_iter().collect(), en.into_iter().collect());
+        if a != b {
+            return Err(format!("placeholders differ: {a:?} vs {b:?}"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn every_text_has_english() {
+    let sources = sources();
+    let (uses, mut problems) = uses(&sources);
+    assert!(uses.len() > 50, "the scan found only {} texts: is it reading host/crates?", uses.len());
+    for u in &uses {
+        match english_of(&u.key) {
+            None => problems.push(format!("{}: no English for {:?}", u.path, u.key)),
+            Some(en) => {
+                if let Err(why) = same_values(&u.key, en, u.formatted) {
+                    problems.push(format!("{}: {:?}: {why}", u.path, u.key));
+                }
+                if en.trim().is_empty() {
+                    problems.push(format!("{}: empty English for {:?}", u.path, u.key));
+                }
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{} texts without a valid English:\n{}", problems.len(), problems.join("\n"));
+}
+
+#[test]
+fn the_table_has_no_duplicate_or_unused_entry() {
+    let mut seen = HashSet::new();
+    let duplicates: Vec<_> = en::EN.iter().filter(|(k, _)| !seen.insert(*k)).map(|(k, _)| *k).collect();
+    assert!(duplicates.is_empty(), "duplicate keys: {duplicates:?}");
+    let (uses, _) = uses(&sources());
+    let used: HashSet<_> = uses.iter().map(|u| u.key.as_str()).collect();
+    let unused: Vec<_> = en::EN.iter().map(|(k, _)| *k).filter(|k| !used.contains(k)).collect();
+    assert!(unused.is_empty(), "entries no code uses any more:\n{}", unused.join("\n"));
+}
+
+/// Files whose person-facing texts are all translated: an Italian-looking literal there must go
+/// through `tr`/`trf!` (or be a `const` handed to `tr`), or be listed in `KEEP` with its reason
+/// (a model prompt, a pattern matched in input, a value another program compares).
+const DONE: &[&str] = &[];
+
+/// (file, literal prefix) of Italian literals in DONE files that stay Italian on purpose.
+const KEEP: &[(&str, &str)] = &[];
+
+fn italian_looking(text: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "il", "lo", "la", "le", "gli", "non", "di", "per", "che", "una", "uno", "del", "della", "nel", "con", "sono", "ho",
+        "questo", "questa", "puoi", "ancora", "niente", "nessun", "nessuna", "errore", "richiesta", "risposta",
+    ];
+    if !text.contains(' ') || text.len() < 4 {
+        return false;
+    }
+    text.chars().any(|c| "àèéìòùÈ«»".contains(c))
+        || text.split(|c: char| !c.is_alphabetic()).any(|w| WORDS.contains(&w.to_lowercase().as_str()))
+}
+
+#[test]
+fn done_files_have_no_untranslated_italian() {
+    let sources = sources();
+    let (uses, _) = uses(&sources);
+    let keys: HashSet<_> = uses.iter().map(|u| u.key.as_str()).collect();
+    let mut problems = Vec::new();
+    for path in DONE {
+        let s = sources.iter().find(|s| s.path == *path).unwrap_or_else(|| panic!("DONE lists a missing file {path}"));
+        for lit in literals(&s.code) {
+            if !italian_looking(&lit.value) || keys.contains(lit.value.as_str()) {
+                continue;
+            }
+            if KEEP.iter().any(|(f, prefix)| f == path && lit.value.starts_with(prefix)) {
+                continue;
+            }
+            let line = s.code[..lit.start].matches('\n').count() + 1;
+            problems.push(format!("{path}:{line}: {:?}", lit.value.chars().take(90).collect::<String>()));
+        }
+    }
+    assert!(problems.is_empty(), "Italian texts without English (tr/trf!, or KEEP with a reason):\n{}", problems.join("\n"));
+}

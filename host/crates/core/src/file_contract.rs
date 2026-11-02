@@ -1,6 +1,7 @@
 //! Port of `scripts/file_contract.py`: conservative file-action intent and verifiable tool
 //! receipts; no model verdicts.
 
+use earendel_i18n::tr;
 use crate::developer_intent::{self as di, Routes};
 use crate::frontend_prototype::{
     bad_contract, bytes_arg, frontend_prototype, has_lone_surrogate, is_lone_surrogate, SURROGATE_BASE, py_json_loads, raise, verify_prototype, Loads,
@@ -300,17 +301,17 @@ pub fn skill_tool_error(message: &Value) -> Option<String> {
 
 pub fn skill_input_error(contract: &Value) -> &'static str {
     if get(contract, "skill_id").as_str() == Some(FRONTEND_ID) {
-        FRONTEND_INPUT_ERROR
+        tr(FRONTEND_INPUT_ERROR)
     } else {
-        SKILL_INPUT_ERROR
+        tr(SKILL_INPUT_ERROR)
     }
 }
 
 pub fn skill_unavailable(contract: &Value) -> &'static str {
     if get(contract, "skill_id").as_str() == Some(FRONTEND_ID) {
-        FRONTEND_UNAVAILABLE
+        tr(FRONTEND_UNAVAILABLE)
     } else {
-        SKILL_UNAVAILABLE
+        tr(SKILL_UNAVAILABLE)
     }
 }
 

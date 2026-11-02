@@ -17,6 +17,7 @@ name = "earendel-setup"
 path = "src/main.rs"
 
 [dependencies]
+earendel-i18n = { path = "../i18n" }
 earendel-host = { path = "../host" }
 earendel-core = { path = "../core" }
 earendel-data = { path = "../data" }

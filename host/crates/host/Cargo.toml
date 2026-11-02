@@ -16,6 +16,7 @@ path = "src/bin/earendel-preview-helper.rs"
 # The task module on 127.0.0.1:47321 and everything around it (seam S4): edge proxy, chat agent
 # and commands, project runtime, sessions, preview, API, diagnostics, verification, setup.
 [dependencies]
+earendel-i18n = { path = "../i18n" }
 earendel-core = { path = "../core" }
 earendel-job = { path = "../job" }
 earendel-sandbox = { path = "../sandbox" }

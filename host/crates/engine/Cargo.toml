@@ -21,6 +21,7 @@ name = "earendel-tts"
 path = "src/bin/earendel-tts.rs"
 
 [dependencies]
+earendel-i18n = { path = "../i18n" }
 # HTTPS model downloads from the pinned registry (rustls, see earendel-setup's http module).
 earendel-setup = { path = "../setup" }
 # log_rotation: the previous runs' llama-server.log is kept (already linked through earendel-setup).

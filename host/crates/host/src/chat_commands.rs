@@ -26,6 +26,7 @@ mod mime_defaults;
 pub mod mimetypes;
 mod sandbox;
 
+use crate::language::{tr, trf};
 use crate::chat_agent::support::{monotonic, path_name, py_path, py_str, truthy, Raise};
 use earendel_core::developer_context::pyobj;
 use earendel_core::py::get;
@@ -292,23 +293,23 @@ pub fn describe(command: &str, result: &Value, cards: &[Value], seconds: f64) ->
     if reason.as_str().is_some_and(|r| named.contains(&r)) || missing {
         let reason = reason.as_str().unwrap_or("");
         let why = match reason {
-            "command_not_allowed" => "il programma non è tra quelli consentiti (python3, node, rustc, ffmpeg, ffprobe)".to_string(),
-            "invalid_command" => "il comando non è scritto correttamente".to_string(),
-            "command_path_outside_project" => "il comando usa un percorso fuori dalla cartella della chat".to_string(),
-            "invalid_command_directory" => "la cartella della chat non è disponibile".to_string(),
-            other => format!("{} non è installato su questo Mac", other.strip_prefix("missing_").unwrap_or(other)),
+            "command_not_allowed" => tr("il programma non è tra quelli consentiti (python3, node, rustc, ffmpeg, ffprobe)").to_string(),
+            "invalid_command" => tr("il comando non è scritto correttamente").to_string(),
+            "command_path_outside_project" => tr("il comando usa un percorso fuori dalla cartella della chat").to_string(),
+            "invalid_command_directory" => tr("la cartella della chat non è disponibile").to_string(),
+            other => trf!("{} non è installato su questo Mac", other.strip_prefix("missing_").unwrap_or(other)),
         };
-        return Ok(format!("Non ho eseguito `{shown}`: {why}. Nessun file è stato creato."));
+        return Ok(trf!("Non ho eseguito `{}`: {}. Nessun file è stato creato.", shown, why));
     }
     let output = str_field(result, "stdout")?;
     let errors = str_field(result, "stderr")?;
     if !truthy(get(result, "ok")) {
         let state = if truthy(get(result, "timed_out")) {
-            "è scaduto il tempo".to_string()
+            tr("è scaduto il tempo").to_string()
         } else {
-            format!("uscita {}", py_str(get(result, "exit_code")))
+            trf!("uscita {}", py_str(get(result, "exit_code")))
         };
-        let mut out = format!("Il comando `{shown}` non è riuscito ({state}, {seconds:.1} s). Nessun file è stato pubblicato.");
+        let mut out = trf!("Il comando `{}` non è riuscito ({}, {:.1} s). Nessun file è stato pubblicato.", shown, state, seconds);
         let detail = if errors.is_empty() { &output } else { &errors };
         if !detail.is_empty() {
             out.push_str(&format!("\n\n```\n{}\n```", text::tail(detail, OUTPUT_EXCERPT_CHARS)));
@@ -327,7 +328,7 @@ pub fn describe(command: &str, result: &Value, cards: &[Value], seconds: f64) ->
             }
         });
     }
-    let mut detail = format!("`{shown}` nella cartella della chat (uscita 0, {seconds:.1} s).");
+    let mut detail = trf!("`{}` nella cartella della chat (uscita 0, {:.1} s).", shown, seconds);
     if !cards.is_empty() {
         let mut listed = Vec::new();
         for card in cards {
@@ -335,14 +336,14 @@ pub fn describe(command: &str, result: &Value, cards: &[Value], seconds: f64) ->
             let size = card.get("size").ok_or_else(|| Raise::key("size"))?;
             listed.push(format!("{} ({})", py_str(name), size_of(size)?));
         }
-        answer.insert(0, format!("File creati: {}. Usa Scarica per salvarli sul Mac.", listed.join(", ")));
+        answer.insert(0, trf!("File creati: {}. Usa Scarica per salvarli sul Mac.", listed.join(", ")));
     } else {
-        detail.push_str(" Non ha creato file.");
+        detail.push_str(tr(" Non ha creato file."));
     }
     if answer.is_empty() {
-        answer.push("Il comando è riuscito e non ha stampato nulla.".to_string());
+        answer.push(tr("Il comando è riuscito e non ha stampato nulla.").to_string());
     }
-    Ok(format!("{}\n\n<details>\n<summary>Comando eseguito</summary>\n\n{detail}\n</details>", answer.join("\n\n")))
+    Ok(format!("{}\n\n<details>\n<summary>{}</summary>\n\n{detail}\n</details>", answer.join("\n\n"), tr("Comando eseguito")))
 }
 
 /// Short prose output as chat text, line breaks kept and Markdown neutralised; `None` for
@@ -696,7 +697,7 @@ where
     let checkpoint = || if cancelled() { Err(ChatError::Cancelled) } else { Ok(()) };
     let trace = turn.trace()?;
     let outcome = (|| -> Result<(), ChatError> {
-        progress(lp, turn, "Comando: preparo gli allegati nella cartella della chat.")?;
+        progress(lp, turn, tr("Comando: preparo gli allegati nella cartella della chat."))?;
         checkpoint()?;
         // Construction resets in/ and out/ (never following links a previous command left).
         let chat_id = turn.item("chat_id")?;
@@ -739,7 +740,7 @@ where
             let argv = pycompat::shlex::split(command, false).map_err(ChatError::Value)?;
             argv.into_iter().next().unwrap_or_default()
         };
-        progress(lp, turn, &format!("Comando: eseguo {program} nella cartella della chat (senza rete)."))?;
+        progress(lp, turn, &trf!("Comando: eseguo {} nella cartella della chat (senza rete).", program))?;
         checkpoint()?;
         if let Some(trace) = &trace {
             trace.emit("phase", fields(vec![("phase", json!("tool")), ("operation", json!("tool"))]))?;
@@ -757,7 +758,7 @@ where
             attached.iter().map(|(name, data)| (name.clone(), std::str::from_utf8(data).ok().and_then(plain_table))).collect();
         let mut copied: Vec<String> = Vec::new();
         if ran_and_failed(&result) && plain.iter().any(|(_, p)| p.is_some()) && !named {
-            progress(lp, turn, "Comando: riprovo su una copia semplice della tabella.")?;
+            progress(lp, turn, tr("Comando: riprovo su una copia semplice della tabella."))?;
             sandbox.reset()?;
             for ((name, data), (_, table)) in attached.iter().zip(&plain) {
                 match table {
@@ -781,7 +782,7 @@ where
         }
         let mut cards = Vec::new();
         if !outputs.is_empty() {
-            progress(lp, turn, &format!("Comando: salvo e verifico {} file.", outputs.len()))?;
+            progress(lp, turn, &trf!("Comando: salvo e verifico {} file.", outputs.len()))?;
             checkpoint()?;
             for (name, data) in &outputs {
                 cards.push(upload(lp, turn, name, data, None)?);
@@ -791,7 +792,7 @@ where
         let mut reply = describe(command, &result, &cards, monotonic() - started)?;
         let mut answered = truthy(get(&result, "ok"));
         if answered && !copied.is_empty() {
-            reply.push_str(&format!(
+            reply.push_str(&trf!(
                 "\n\nIl comando non leggeva {} così com'era: l'ho eseguito su una copia con la virgola tra i campi e il punto decimale.",
                 copied.join(", ")
             ));
@@ -802,11 +803,11 @@ where
         let texts: Vec<(String, String)> =
             attached.iter().filter_map(|(name, data)| Some((name.clone(), String::from_utf8(data.clone()).ok()?))).collect();
         if !answered && !truthy(get(&result, "ok")) {
-            progress(lp, turn, if texts.is_empty() { "Il comando non è riuscito: rispondo qui." } else { "Il comando non è riuscito: leggo i file e rispondo qui." })?;
+            progress(lp, turn, if texts.is_empty() { tr("Il comando non è riuscito: rispondo qui.") } else { tr("Il comando non è riuscito: leggo i file e rispondo qui.") })?;
             let question = get(get(body, "user_message"), "content").as_str().unwrap_or("").to_string();
             if let Some(answer) = lp.answer_from_files(&question, body, &texts)?.filter(|a| !text::strip(a).is_empty()) {
                 checkpoint()?;
-                let how = if texts.is_empty() { "Comando non riuscito, risposta senza il comando" } else { "Comando non riuscito, risposta dal testo dei file" };
+                let how = if texts.is_empty() { tr("Comando non riuscito, risposta senza il comando") } else { tr("Comando non riuscito, risposta dal testo dei file") };
                 reply = format!("{answer}\n\n<details>\n<summary>{how}</summary>\n\n{reply}\n</details>");
                 answered = true;
             }
@@ -833,10 +834,10 @@ where
             turn.update(fields(vec![
                 ("outcome", json!("annullata")),
                 ("phase", json!("annullata")),
-                ("notice", json!(CANCELLED)),
+                ("notice", json!(tr(CANCELLED))),
                 ("settled", json!(true)),
             ]))?;
-            lp.declare_message(&turn.item("chat_id")?, &turn.item("message_id")?, &turn.item("auth")?, CANCELLED, &[])?;
+            lp.declare_message(&turn.item("chat_id")?, &turn.item("message_id")?, &turn.item("auth")?, tr(CANCELLED), &[])?;
             if let Some(trace) = &trace {
                 trace.finish("cancelled")?;
             }
@@ -848,9 +849,9 @@ where
             let text = error.text();
             let reason = if named.contains(&text.as_str()) { text.as_str() } else { "io_error" };
             let reply = match reason {
-                "attachments_too_large" => "Gli allegati superano 512 MB: non li ho copiati. Nessun comando eseguito.",
-                "attachment_unreadable" => "Non sono riuscito a leggere un allegato della chat. Nessun comando eseguito.",
-                _ => "Il comando non è stato completato e nessun file verificato è stato pubblicato.",
+                "attachments_too_large" => tr("Gli allegati superano 512 MB: non li ho copiati. Nessun comando eseguito."),
+                "attachment_unreadable" => tr("Non sono riuscito a leggere un allegato della chat. Nessun comando eseguito."),
+                _ => tr("Il comando non è stato completato e nessun file verificato è stato pubblicato."),
             };
             turn.update(fields(vec![
                 ("outcome", json!("fallita")),
@@ -902,7 +903,7 @@ pub fn dispatch<L: TaskLoop>(lp: &L, writer: &L::Writer, body: &Value, headers: 
     let direct = get(body, "user_message");
     let message_id = match message_id.as_str() {
         Some(m) if truthy(&auth) && !m.is_empty() && pyobj::is_dict(direct) => m.to_string(),
-        _ => return refuse(403, "Accesso Earendel richiesto per eseguire comandi."),
+        _ => return refuse(403, tr("Accesso Earendel richiesto per eseguire comandi.")),
     };
     let response = lp.exchange("GET", "/api/v1/auths/", &auth, None, Some(3.0))?;
     let user_id = if response.ok() {
@@ -914,11 +915,11 @@ pub fn dispatch<L: TaskLoop>(lp: &L, writer: &L::Writer, body: &Value, headers: 
     } else {
         Value::Null
     };
-    let Some(user_id) = user_id.as_str().map(str::to_string) else { return refuse(403, "Utente locale non disponibile.") };
+    let Some(user_id) = user_id.as_str().map(str::to_string) else { return refuse(403, tr("Utente locale non disponibile.")) };
     let chat_id = if truthy(get(body, "chat_id")) { get(body, "chat_id").clone() } else { json!("") };
     let (owned, turn) = lp.begin_turn(&message_id, &chat_id, headers)?;
     let Some(turn) = turn.filter(|_| owned) else {
-        return refuse(409, "Una richiesta è già in corso. Arrestala o attendi il risultato.");
+        return refuse(409, tr("Una richiesta è già in corso. Arrestala o attendi il risultato."));
     };
     let mut chat_id = chat_id;
     let mut user = Map::new();
@@ -931,7 +932,7 @@ pub fn dispatch<L: TaskLoop>(lp: &L, writer: &L::Writer, body: &Value, headers: 
     let (Some(user_key), true) = (user.get("id").and_then(Value::as_str).map(str::to_string), user.get("content").is_some_and(Value::is_string))
     else {
         lp.active_pop(&message_id)?;
-        return refuse(400, "Messaggio non valido.");
+        return refuse(400, tr("Messaggio non valido."));
     };
     let auth_json = headers_with(&auth, &[("content-type", "application/json")])?;
     if !truthy(&chat_id) {
@@ -944,14 +945,14 @@ pub fn dispatch<L: TaskLoop>(lp: &L, writer: &L::Writer, body: &Value, headers: 
         chat_id = if response.ok() { dict_get(&response.body.loads()?, "id")?.clone() } else { Value::Null };
         if !truthy(&chat_id) {
             lp.active_pop(&message_id)?;
-            return refuse(409, "Chat non disponibile.");
+            return refuse(409, tr("Chat non disponibile."));
         }
     }
     let response = lp.exchange("GET", &format!("/api/v1/chats/{}", quote_value(&chat_id)?), &auth, None, None)?;
     let saved = if response.ok() { dict_get(&response.body.loads()?, "chat")?.clone() } else { Value::Null };
     let (Value::Object(mut saved), true) = (saved.clone(), pyobj::is_dict(&saved)) else {
         lp.active_pop(&message_id)?;
-        return refuse(409, "Chat non disponibile.");
+        return refuse(409, tr("Chat non disponibile."));
     };
     let no_setdefault = |v: &Value| Raise::new("AttributeError", format!("'{}' object has no attribute 'setdefault'", pyobj::type_name(v)));
     let history_value = saved.entry("history").or_insert(json!({}));
@@ -985,7 +986,7 @@ pub fn dispatch<L: TaskLoop>(lp: &L, writer: &L::Writer, body: &Value, headers: 
     history.insert(
         message_id.clone(),
         json!({"id": message_id, "parentId": user_key, "childrenIds": [], "role": "assistant",
-               "model": get(body, "model"), "content": "Preparo il comando.", "done": false}),
+               "model": get(body, "model"), "content": tr("Preparo il comando."), "done": false}),
     );
     if let Some(Value::Object(h)) = saved.get_mut("history") {
         h.insert("currentId".into(), json!(message_id));
@@ -999,7 +1000,7 @@ pub fn dispatch<L: TaskLoop>(lp: &L, writer: &L::Writer, body: &Value, headers: 
     )?;
     if !response.ok() {
         lp.active_pop(&message_id)?;
-        return refuse(409, "Chat non disponibile.");
+        return refuse(409, tr("Chat non disponibile."));
     }
     let task_id = format!("earendel-command-{}", earendel_sandbox::exec::uuid4_hex());
     let now = monotonic();
@@ -1013,7 +1014,7 @@ pub fn dispatch<L: TaskLoop>(lp: &L, writer: &L::Writer, body: &Value, headers: 
             ("kind", json!("command")),
             ("phase", json!("strumento")),
             ("outcome", json!("")),
-            ("notice", json!("Comando: preparo gli allegati nella cartella della chat.")),
+            ("notice", json!(tr("Comando: preparo gli allegati nella cartella della chat."))),
             ("started_at", pycompat::json::float(now)),
             ("limit_s", json!(COMMAND_TIMEOUT_S as i64 + 120)),
             ("deadline", pycompat::json::float(now + COMMAND_TIMEOUT_S + 120.0)),

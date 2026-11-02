@@ -7,6 +7,7 @@
 //!
 //! `progress_of` stays with the task module (it reads a live job object and runtime diagnostics).
 
+use earendel_i18n::{tr, trf};
 use crate::calculator::{answer_matches, extract};
 use crate::developer_intent::{developer_instruction, developer_request, route_of, Routes, DEVELOPER_LIMIT_S};
 use crate::file_contract::{file_instruction, requested_file, restrict_text_export, FILE_FAILURE};
@@ -539,7 +540,7 @@ pub fn expired(turn: &Value, prose: &str, now: f64) -> Value {
         if shown.matches("```").count() % 2 == 1 {
             shown.push_str("\n```");
         }
-        let notice = INCOMPLETE.replace("{seconds}", &seconds.to_string());
+        let notice = tr(INCOMPLETE).replace("{seconds}", &seconds.to_string());
         let mut out = outcome("scaduta", &format!("{shown}\n\n---\n\n{notice}"), false, false, true);
         // Python's dict order: outcome, text, notice, accept, wait, replaced.
         let map = out.as_object_mut().unwrap();
@@ -555,14 +556,14 @@ pub fn expired(turn: &Value, prose: &str, now: f64) -> Value {
     }
     let tools = num(get(turn, "tools_seen")).unwrap_or(0.0) as i64;
     if tools > 0 {
-        let text = TOOLS_EXPIRED.replace("{seconds}", &seconds.to_string()).replace("{tools}", &tools.to_string());
+        let text = tr(TOOLS_EXPIRED).replace("{seconds}", &seconds.to_string()).replace("{tools}", &tools.to_string());
         return outcome("scaduta", &text, false, false, true);
     }
     if streaming && truthy(get(turn, "thought_seen")) {
-        let text = THOUGHT_EXPIRED.replace("{seconds}", &seconds.to_string());
+        let text = tr(THOUGHT_EXPIRED).replace("{seconds}", &seconds.to_string());
         return outcome("scaduta", &text, false, false, true);
     }
-    outcome("scaduta", EXPIRED, false, false, true)
+    outcome("scaduta", tr(EXPIRED), false, false, true)
 }
 
 /// Open WebUI closed the reply with no visible text and no tool still running: nothing more will
@@ -573,8 +574,8 @@ pub fn ended_empty(turn: &Value, now: f64) -> Value {
         return resolution(turn, "", true, now);
     }
     let tools = num(get(turn, "tools_seen")).unwrap_or(0.0) as i64;
-    let after = if tools > 0 { format!(", dopo aver usato {tools} strumenti") } else { String::new() };
-    outcome("fallita", &ENDED_EMPTY.replace("{after}", &after), false, false, true)
+    let after = if tools > 0 { trf!(", dopo aver usato {} strumenti", tools) } else { String::new() };
+    outcome("fallita", &tr(ENDED_EMPTY).replace("{after}", &after), false, false, true)
 }
 
 /// What may be shown. A wrong number, a timeout, and a failure stay declared.
@@ -582,7 +583,7 @@ pub fn resolution(turn: &Value, prose: &str, finished: bool, now: f64) -> Value 
     if get(turn, "outcome").as_str() == Some("annullata")
         || (truthy(get(turn, "cancelled")) && get(turn, "phase").as_str() == Some("annullata"))
     {
-        return outcome("annullata", CANCELLED, false, false, false);
+        return outcome("annullata", tr(CANCELLED), false, false, false);
     }
     let kind = kind_of(turn);
     let deadline = get(turn, "deadline");
@@ -594,7 +595,7 @@ pub fn resolution(turn: &Value, prose: &str, finished: bool, now: f64) -> Value 
 
     if kind == Some(DEVELOPER) {
         if late || truthy(get(turn, "error")) {
-            return outcome("fallita", DEVELOPER_FAILURE, false, false, true);
+            return outcome("fallita", tr(DEVELOPER_FAILURE), false, false, true);
         }
         // Only the host developer job can publish a verified project receipt.
         return outcome("", "", false, true, false);
@@ -604,7 +605,7 @@ pub fn resolution(turn: &Value, prose: &str, finished: bool, now: f64) -> Value 
             return outcome("", "", false, true, false);
         }
         if verified.is_empty() {
-            return outcome("fallita", UNVERIFIED, false, false, true);
+            return outcome("fallita", tr(UNVERIFIED), false, false, true);
         }
         if answer_matches(prose, &verified) {
             return outcome("risposta", &shown, true, false, false);
@@ -615,7 +616,7 @@ pub fn resolution(turn: &Value, prose: &str, finished: bool, now: f64) -> Value 
     }
     if truthy(get(turn, "file_contract")) {
         if late || truthy(get(turn, "error")) {
-            return outcome("fallita", FILE_FAILURE, false, false, true);
+            return outcome("fallita", tr(FILE_FAILURE), false, false, true);
         }
         return outcome("", "", false, true, false);
     }
@@ -626,7 +627,7 @@ pub fn resolution(turn: &Value, prose: &str, finished: bool, now: f64) -> Value 
         return outcome("risposta", prose, true, false, false);
     }
     if truthy(get(turn, "error")) {
-        return outcome("fallita", FAILED, false, false, true);
+        return outcome("fallita", tr(FAILED), false, false, true);
     }
     outcome("", "", false, true, false)
 }

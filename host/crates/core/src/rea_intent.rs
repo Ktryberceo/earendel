@@ -6,6 +6,7 @@
 //! No assistant text, metadata, previous turn, branch or target instruction grants
 //! permission. This module has no filesystem, process, network or model access.
 
+use earendel_i18n::tr;
 use crate::frontend_prototype::{has_lone_surrogate, raise};
 use crate::py::get;
 use pycompat::pyre;
@@ -184,15 +185,15 @@ pub fn rea_request(body: &Value) -> Option<Value> {
         error(
             &mut result,
             "unsupported_target",
-            "Chiedi solo l’analisi statica di una caratteristica; \
-avvio, compilazione e modifica del progetto richiedono una richiesta separata.",
+            tr("Chiedi solo l’analisi statica di una caratteristica; \
+avvio, compilazione e modifica del progetto richiedono una richiesta separata."),
         );
     } else if !valid_project {
-        error(&mut result, "project_not_selected", REA_INPUT_HELP);
+        error(&mut result, "project_not_selected", tr(REA_INPUT_HELP));
     } else if strip(&rea_unquoted(&question)).is_empty() {
-        error(&mut result, "feature_not_found", "Indica la caratteristica da analizzare dopo i due punti.");
+        error(&mut result, "feature_not_found", tr("Indica la caratteristica da analizzare dopo i due punti."));
     } else if question.len() > 4096 {
-        error(&mut result, "context_too_large", "Riduci la domanda di analisi statica a un massimo di 4096 byte.");
+        error(&mut result, "context_too_large", tr("Riduci la domanda di analisi statica a un massimo di 4096 byte."));
     }
     Some(Value::Object(result))
 }

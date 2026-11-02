@@ -1,0 +1,158 @@
+//! Earendel's language for the texts the host writes for the person (docs/i18n.md).
+//!
+//! The app writes "it" or "en" to `language` in the support folder at launch and when
+//! Impostazioni › Generale › Lingua changes; anything else, or no file, is Italian. Only the running
+//! server reads the file (`install`, called by `earendel-host`), so tests and the other binaries keep
+//! the Italian they assert; `EARENDEL_LANGUAGE` decides when set.
+//!
+//! Italian is the source: a text is written in Italian at its call site through `tr("…")` (a plain
+//! text) or `trf!("… {} …", value)` (a text with values), and its English is in `en.rs`, keyed by
+//! the Italian exactly as written. In Italian, or for a key with no English, the call returns the
+//! Italian built exactly as before, byte for byte. `tests::every_text_has_english` fails when a key
+//! used in `host/crates/*/src` has no English.
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::fmt::{Display, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+
+mod en;
+
+static INSTALLED: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// A test's language, for this thread only.
+    pub static FORCED: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// From now on this process follows the app's choice.
+pub fn install() {
+    INSTALLED.store(true, Ordering::Relaxed);
+}
+
+/// `EARENDEL_SUPPORT_DIR`, else the home's `Library/Application Support/Earendel`.
+pub fn support_dir() -> PathBuf {
+    match std::env::var("EARENDEL_SUPPORT_DIR") {
+        Ok(d) if !d.is_empty() => PathBuf::from(d),
+        _ => PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Library/Application Support/Earendel"),
+    }
+}
+
+/// The file the app writes.
+pub fn file() -> PathBuf {
+    support_dir().join("language")
+}
+
+/// "en" or "it" as written in a `language` file or `EARENDEL_LANGUAGE`; None for anything else.
+pub fn parse(text: &str) -> Option<bool> {
+    match text.trim() {
+        "en" => Some(true),
+        "it" => Some(false),
+        _ => None,
+    }
+}
+
+pub fn english() -> bool {
+    if let Some(forced) = FORCED.with(|f| f.get()) {
+        return forced;
+    }
+    if let Ok(forced) = std::env::var("EARENDEL_LANGUAGE") {
+        if let Some(english) = parse(&forced) {
+            return english;
+        }
+    }
+    INSTALLED.load(Ordering::Relaxed) && std::fs::read_to_string(file()).ok().and_then(|text| parse(&text)).unwrap_or(false)
+}
+
+/// The Italian or the English of one text, by Earendel's language (both written at the call site).
+pub fn pick(italian: &'static str, english: &'static str) -> &'static str {
+    if self::english() {
+        english
+    } else {
+        italian
+    }
+}
+
+fn table() -> &'static HashMap<&'static str, &'static str> {
+    static TABLE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+    TABLE.get_or_init(|| en::EN.iter().copied().collect())
+}
+
+/// The English of an Italian key, if the table has one.
+pub fn english_of(italian: &str) -> Option<&'static str> {
+    table().get(italian).copied()
+}
+
+/// One text in Earendel's language: the English from the table, else the Italian as given.
+pub fn tr(italian: &'static str) -> &'static str {
+    if english() {
+        english_of(italian).unwrap_or(italian)
+    } else {
+        italian
+    }
+}
+
+/// A `trf!` template with its values: `{}` takes the next value, `{0}` a numbered one, `{:.1}` /
+/// `{0:.1}` a precision; `{{` and `}}` are braces.
+pub fn render(template: &str, args: &[&dyn Display]) -> String {
+    let mut out = String::with_capacity(template.len() + 16);
+    let mut next = 0;
+    let mut chars = template.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '{' if template[i + 1..].starts_with('{') => {
+                chars.next();
+                out.push('{');
+            }
+            '}' if template[i + 1..].starts_with('}') => {
+                chars.next();
+                out.push('}');
+            }
+            '{' => {
+                let Some(close) = template[i..].find('}') else {
+                    out.push_str(&template[i..]);
+                    break;
+                };
+                let spec = &template[i + 1..i + close];
+                let (index, precision) = spec.split_once(':').unwrap_or((spec, ""));
+                let at = if index.is_empty() {
+                    next += 1;
+                    next - 1
+                } else {
+                    index.parse().unwrap_or(usize::MAX)
+                };
+                match (args.get(at), precision.strip_prefix('.').and_then(|p| p.parse::<usize>().ok())) {
+                    (Some(arg), Some(p)) => drop(write!(out, "{arg:.p$}")),
+                    (Some(arg), None) => drop(write!(out, "{arg}")),
+                    (None, _) => out.push_str(&template[i..=i + close]),
+                }
+                while chars.peek().is_some_and(|(j, _)| *j <= i + close) {
+                    chars.next();
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// `format!` in Earendel's language: `trf!("Il comando `{}` non è riuscito.", shown)`. The Italian
+/// literal is the key; only `{}`, `{N}` and a precision are allowed in it (no named values), so the
+/// English template from the table can take the same values.
+#[macro_export]
+macro_rules! trf {
+    ($it:literal $(,)?) => {
+        if $crate::english() { $crate::render($crate::tr($it), &[]) } else { format!($it) }
+    };
+    ($it:literal, $($arg:expr),+ $(,)?) => {
+        if $crate::english() {
+            $crate::render($crate::tr($it), &[$(&$arg as &dyn ::std::fmt::Display),+])
+        } else {
+            format!($it, $($arg),+)
+        }
+    };
+}
+
+#[cfg(test)]
+mod tests;
