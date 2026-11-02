@@ -1,0 +1,441 @@
+//! The memory policy (docs/design/memory-plan.md): who loads, who leaves and who answers, decided
+//! from a [`View`] of the models and of what macOS reads, with no I/O. The facade builds the view and
+//! carries out the decision; `tests/memory_sim.rs` runs the same decisions over recorded memory
+//! timelines and checks the invariants on every step. One rule for every load:
+//!
+//! - it fits: the model (and Light still to load beside it) plus [`AVAILABLE_MARGIN_GB`] within the
+//!   reading plus what idle models that may leave free, within the fixed budget, and swap is not
+//!   growing; or it takes the place of idle models at least as large;
+//! - only idle models leave: outside the plan always, residents only for the person's explicit
+//!   choice (never Light), and Light for Heavy when the two do not fit together (Heavy first);
+//!   Light's requests then go to the chat model loaded in its place, so roles never go back and
+//!   forth while memory stays the same;
+//! - otherwise a loaded chat model answers and says so, or the request is refused with the reason.
+//!   Nothing waits for memory: a resident that does not fit is loaded later by [`Policy::tick`].
+
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+use crate::catalog::{Role, AVAILABLE_MARGIN_GB};
+use crate::plan::{Plan, Wait};
+
+/// A kept model this large (Heavy) never leaves for a smaller one unless the person asks.
+pub const BIG_KEPT_GB: f64 = 20.0;
+/// After this long a waiting resident's note stops saying «aspetta» (final27g: Heavy waited for good).
+pub const WAIT_MAX: Duration = Duration::from_secs(600);
+
+const EPS: f64 = 1e-9;
+
+/// A model of the catalog as the decision sees it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Model {
+    /// The router id.
+    pub id: String,
+    pub role: Role,
+    /// GB it takes at the slots it has, or will load with; 0 on the CPU.
+    pub gb: f64,
+    pub loaded: bool,
+    /// A request runs on it now.
+    pub busy: bool,
+    /// In the plan's resident set.
+    pub resident: bool,
+    /// Kept loaded with no deadline.
+    pub kept: bool,
+    /// It reads images.
+    pub projector: bool,
+    pub last_used: Option<Instant>,
+}
+
+/// What macOS reads now: the engine's strict figure beside the loaded models, macOS's own estimate,
+/// and swap's growth in the recent window when it is past the stop threshold.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Reading {
+    pub strict_gb: Option<f64>,
+    pub macos_gb: Option<f64>,
+    pub swap_growth_gb: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct View {
+    pub budget_gb: Option<f64>,
+    pub models: Vec<Model>,
+    pub reading: Reading,
+    /// A developer job keeps Light out.
+    pub light_held: bool,
+}
+
+impl View {
+    pub fn model(&self, id: &str) -> Option<&Model> {
+        self.models.iter().find(|m| m.id == id)
+    }
+
+    pub fn role(&self, role: Role) -> Option<&Model> {
+        self.models.iter().find(|m| m.role == role)
+    }
+
+    fn used_gb(&self, except: &str) -> f64 {
+        self.models.iter().filter(|m| m.loaded && m.id != except).map(|m| m.gb).sum()
+    }
+
+    /// No rule: neither a budget nor a reading.
+    fn unruled(&self) -> bool {
+        self.budget_gb.is_none() && self.reading.strict_gb.is_none() && self.reading.macos_gb.is_none()
+    }
+}
+
+/// Whether a load fits, the numbers that decided, and who leaves first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fit {
+    pub ok: bool,
+    pub need_gb: f64,
+    /// GB left for it once every idle model that may leave has left: the smaller of the budget's room
+    /// and the reading's less the margin. When it does not fit and swap is steady, `need_gb > left_gb`.
+    pub left_gb: f64,
+    /// Idlest first, only as many as it takes; empty when it does not fit.
+    pub unload: Vec<String>,
+    pub swap_growth_gb: Option<f64>,
+}
+
+/// The one rule for a load of `need` GB for `want` (see the module's doc). `explicit`: the person
+/// chose it, so macOS's own estimate counts too while swap is steady (final27p).
+pub fn fit(v: &View, want: &str, need: f64, explicit: bool, may_leave: impl Fn(&Model) -> bool) -> Fit {
+    let growth = v.reading.swap_growth_gb;
+    let room = match (v.reading.strict_gb, v.reading.macos_gb) {
+        (Some(a), Some(b)) if explicit && growth.is_none() => Some(a.max(b)),
+        (None, b) if explicit && growth.is_none() => b,
+        (a, _) => a,
+    };
+    let used = v.used_gb(want);
+    let mut leaving: Vec<&Model> = v.models.iter().filter(|m| m.loaded && !m.busy && m.id != want && may_leave(m)).collect();
+    leaving.sort_by(|a, b| a.kept.cmp(&b.kept).then(a.gb.total_cmp(&b.gb)).then(a.last_used.cmp(&b.last_used)));
+    // Nothing to load on the GPU (a CPU model) fits unless swap grows: its KV is still memory.
+    let fits_with = |freed: f64| {
+        growth.is_none() && (need <= EPS || (room.is_none_or(|a| need + AVAILABLE_MARGIN_GB <= a + freed + EPS || need <= freed + EPS) && v.budget_gb.is_none_or(|b| used - freed + need <= b + EPS)))
+    };
+    let mut freed = 0.0;
+    let mut unload = Vec::new();
+    for m in &leaving {
+        if fits_with(freed) {
+            break;
+        }
+        freed += m.gb;
+        unload.push(m.id.clone());
+    }
+    let ok = fits_with(freed);
+    let all: f64 = leaving.iter().map(|m| m.gb).sum();
+    let left = [v.budget_gb.map(|b| b - used + all), room.map(|a| a + all - AVAILABLE_MARGIN_GB)].into_iter().flatten().fold(f64::INFINITY, f64::min);
+    Fit { ok, need_gb: need, left_gb: if left.is_finite() { left.max(0.0) } else { need }, unload: if ok { unload } else { Vec::new() }, swap_growth_gb: growth }
+}
+
+/// Why a model does not answer itself: the numbers of its [`Fit`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Note {
+    pub asked: Role,
+    pub need_gb: f64,
+    pub left_gb: f64,
+    pub swap_growth_gb: Option<f64>,
+    /// A resident: it loads by itself later ([`Policy::tick`]).
+    pub resident: bool,
+    /// It has waited longer than [`Policy::wait_max`]: the note no longer says it waits.
+    pub waited_long: bool,
+}
+
+impl Note {
+    fn of(asked: Role, f: &Fit, resident: bool, waited_long: bool) -> Note {
+        Note { asked, need_gb: f.need_gb, left_gb: f.left_gb, swap_growth_gb: f.swap_growth_gb, resident, waited_long }
+    }
+
+    fn wait(&self) -> Wait {
+        Wait { need_gb: self.need_gb + AVAILABLE_MARGIN_GB, available_gb: self.left_gb + AVAILABLE_MARGIN_GB, swap_growth_gb: self.swap_growth_gb }
+    }
+
+    /// The same sentence for the chat's note (`by` answers) and engine.log, or for a refusal (`None`).
+    pub fn why(&self, budget_gb: f64) -> String {
+        let p = Plan { budget_gb, resident: Vec::new() };
+        let gb = |v: f64| format!("{v:.1}").replace('.', ",");
+        if self.resident && !self.waited_long {
+            return p.wait_why(self.asked, &self.wait());
+        }
+        let w = self.wait();
+        match (self.resident, self.swap_growth_gb) {
+            (true, None) => format!("{} non entra in memoria con quello che il Mac ha aperto adesso (servono {} GB compreso il margine, macOS ne ha liberi {})", self.asked.label(), gb(w.need_gb), gb(w.available_gb)),
+            (true, Some(_)) => p.wait_why(self.asked, &w),
+            (false, Some(g)) => {
+                let name = if self.asked.chat() { self.asked.label().to_string() } else { format!("Il modello {}", self.asked.label()) };
+                format!("{name} non entra adesso in memoria: lo swap è cresciuto di {} GB di recente (servono {} GB, ne restano {})", gb(g), gb(self.need_gb), gb(self.left_gb))
+            }
+            (false, None) => p.why(self.asked, self.need_gb, self.left_gb),
+        }
+    }
+
+    /// The note that opens an answer given by `by`.
+    pub fn text(&self, budget_gb: f64, by: Role) -> String {
+        let tail = if self.resident && self.waited_long { " finché non si libera memoria" } else { "" };
+        format!("_{}: rispondo con {}{tail}._\n\n", self.why(budget_gb), by.label())
+    }
+
+    /// The reason of a refusal (no model can answer).
+    pub fn refusal(&self, budget_gb: f64) -> String {
+        if self.resident {
+            format!("{}. Non lo carico per non mandare il Mac in swap: si carica da solo appena c'è spazio.", self.why(budget_gb))
+        } else {
+            format!("{}. Non lo carico per non mandare il Mac in swap: aspetto che un modello non residente lasci la memoria. Riprova tra qualche minuto.", self.why(budget_gb))
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Decision {
+    /// Answer with `id` (the asked model, or a stand-in when `note` says why) once `unload` left.
+    /// `note` is `None` for Light's requests while it yields to Heavy: they go as they are.
+    Use { id: String, unload: Vec<String>, note: Option<Note> },
+    /// No model can answer without swap.
+    Refuse(Note),
+    /// A preload of a resident that does not fit now: it loads by itself later.
+    Defer(Option<Note>),
+}
+
+/// What [`Policy::tick`] does: at most one model a tick.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    /// Load `id` once `unload` (an idle Light yielding to Heavy) left.
+    Load { id: String, unload: Vec<String> },
+}
+
+/// The decisions that depend on time: Light yielding to Heavy, residents waiting.
+#[derive(Debug, Clone)]
+pub struct Policy {
+    pub wait_max: Duration,
+    pub light_return_after: Duration,
+    yields_since: Option<Instant>,
+    waiting: HashMap<String, Instant>,
+    told_long: HashSet<String>,
+    /// Lines for engine.log, taken by the caller ([`Policy::take_log`]).
+    log: Vec<String>,
+}
+
+impl Policy {
+    pub fn new(light_return_after: Duration) -> Policy {
+        Policy { wait_max: WAIT_MAX, light_return_after, yields_since: None, waiting: HashMap::new(), told_long: HashSet::new(), log: Vec::new() }
+    }
+
+    /// Whether Light has yielded its room to Heavy: its requests go to Heavy.
+    pub fn light_yields(&self) -> bool {
+        self.yields_since.is_some()
+    }
+
+    pub fn take_log(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.log)
+    }
+
+    /// Heavy first at a start (final27h): Light not loaded yet, Heavy not loaded, and the two do not fit
+    /// together while Heavy fits alone: Light yields before it loads, so it is not loaded to be sent
+    /// away a moment later.
+    fn heavy_first_at_start(&self, v: &View, tick: bool) -> bool {
+        let (Some(l), Some(h)) = (v.role(Role::Light), v.role(Role::Heavy)) else { return false };
+        if l.loaded || h.loaded || !h.resident || v.light_held || v.reading.swap_growth_gb.is_some() {
+            return false;
+        }
+        let rule = self.leaves_for(h, false);
+        let leaves = |m: &Model| !tick && rule(m);
+        !fit(v, &h.id, h.gb + l.gb, false, &leaves).ok && fit(v, &h.id, h.gb, false, &leaves).ok
+    }
+
+    /// Who may leave for `want` on a request: idle models outside the plan (a big kept one only for a
+    /// larger model or the person's choice); with the person's choice, idle residents but Light; and
+    /// Light for Heavy while it yields.
+    fn leaves_for<'a>(&self, want: &'a Model, explicit: bool) -> impl Fn(&Model) -> bool + 'a {
+        let yields = self.light_yields();
+        move |m: &Model| {
+            if m.resident {
+                (explicit && m.role != Role::Light) || (yields && want.role == Role::Heavy && m.role == Role::Light)
+            } else {
+                explicit || !m.kept || m.gb <= want.gb || m.gb < BIG_KEPT_GB
+            }
+        }
+    }
+
+    /// The idle models that leave so `id` loads now, for a caller that did not ask [`Policy::admit`]
+    /// (the facade's `make_room`); empty when it does not fit: it loads beside them or not at all.
+    pub fn room_for(&self, v: &View, id: &str, explicit: bool) -> Vec<String> {
+        let Some(want) = v.model(id) else { return Vec::new() };
+        if want.loaded || v.unruled() {
+            return Vec::new();
+        }
+        let explicit = explicit && !want.resident;
+        fit(v, id, want.gb, explicit, self.leaves_for(want, explicit)).unload
+    }
+
+    /// Light still to load beside `want`: it always stays beside Heavy unless a job holds it out or
+    /// it yields.
+    fn light_pending(&self, v: &View, want: &Model) -> f64 {
+        match v.role(Role::Light) {
+            Some(l) if want.role != Role::Light && want.resident && l.resident && !l.loaded && !v.light_held && !self.light_yields() => l.gb,
+            _ => 0.0,
+        }
+    }
+
+    /// A resident `want`, not loaded: it loads now (with who leaves), or it waits with the numbers.
+    /// `tick`: no request asks for it, so nothing leaves for it but Light for Heavy.
+    fn place(&mut self, v: &View, want: &Model, now: Instant, tick: bool) -> Result<Vec<String>, Note> {
+        let rule = self.leaves_for(want, false);
+        let leaves = |m: &Model| !tick && rule(m);
+        let f = fit(v, &want.id, want.gb + self.light_pending(v, want), false, &leaves);
+        if f.ok {
+            if self.waiting.remove(&want.id).is_some() {
+                self.log.push(format!("{} was waiting for memory: it loads now ({:.1} GB compreso il margine, {:.1} GB left)", want.id, f.need_gb + AVAILABLE_MARGIN_GB, f.left_gb + AVAILABLE_MARGIN_GB));
+            }
+            self.told_long.remove(&want.id);
+            return Ok(f.unload);
+        }
+        // Heavy first (final27h): Heavy does not fit beside Light but fits once an idle Light yields.
+        if want.role == Role::Heavy && f.swap_growth_gb.is_none() && !v.light_held {
+            if let Some(light) = v.role(Role::Light).filter(|l| !l.busy) {
+                let alone = fit(v, &want.id, want.gb, false, |m: &Model| m.id == light.id || leaves(m));
+                if alone.ok {
+                    self.yields_since = Some(now);
+                    self.waiting.remove(&want.id);
+                    self.log.push(format!(
+                        "roles swapped: {} stays resident and {} yields its room ({:.1} GB with Light, {:.1} left; {:.1} GB alone); Light's requests go to {} until both fit",
+                        want.id, light.id, f.need_gb, f.left_gb, want.gb, want.id
+                    ));
+                    return Ok(alone.unload);
+                }
+            }
+        }
+        let since = *self.waiting.entry(want.id.clone()).or_insert(now);
+        let long = now.duration_since(since) >= self.wait_max;
+        if long && self.told_long.insert(want.id.clone()) {
+            self.log.push(format!("{} has waited {:.0} min for memory: it stops waiting, the resident model answers until memory frees", want.id, self.wait_max.as_secs_f64() / 60.0));
+        }
+        Err(Note::of(want.role, &f, true, long))
+    }
+
+    /// A chat model already loaded (one that reads images for `asked` Vision), else a resident one
+    /// that fits now, answers for `asked` with `note`; else the request is refused.
+    fn stand_in(&mut self, v: &View, asked: &Model, note: Note, now: Instant) -> Decision {
+        if !asked.role.chat() && asked.role != Role::Vision {
+            return Decision::Refuse(note);
+        }
+        let can = |m: &&Model| m.id != asked.id && m.role.chat() && (asked.role != Role::Vision || m.projector);
+        let order = [Role::Heavy, Role::Light, Role::Medium];
+        if let Some(m) = order.iter().filter_map(|r| v.role(*r)).filter(can).find(|m| m.loaded) {
+            return Decision::Use { id: m.id.clone(), unload: Vec::new(), note: Some(note) };
+        }
+        for role in [Role::Light, Role::Heavy] {
+            let Some(m) = v.role(role).filter(can).filter(|m| m.resident && !(m.role == Role::Light && self.light_yields())) else { continue };
+            let m = m.clone();
+            let waiting = self.waiting.contains_key(&m.id);
+            match self.place(v, &m, now, false) {
+                Ok(unload) => return Decision::Use { id: m.id, unload, note: Some(note) },
+                Err(_) if !waiting => {
+                    self.waiting.remove(&m.id);
+                }
+                Err(_) => {}
+            }
+        }
+        Decision::Refuse(note)
+    }
+
+    /// A request for `asked`: `explicit` when the person chose it (a chat naming a model outside the
+    /// plan, a preload), `preload` for Ollama's empty request.
+    pub fn admit(&mut self, v: &View, asked: &str, explicit: bool, preload: bool, now: Instant) -> Decision {
+        let Some(m) = v.model(asked).cloned() else { return Decision::Use { id: asked.to_string(), unload: Vec::new(), note: None } };
+        if m.loaded || v.unruled() {
+            return Decision::Use { id: m.id, unload: Vec::new(), note: None };
+        }
+        // Light yielded its room: its requests (the classifier's among them) go as they are to the chat
+        // model loaded in its place, Heavy or the person's Medium; reloading Light for them would send
+        // that model away at the next answer (the simulator: Medium, Light, Heavy, Light, ...).
+        if m.role == Role::Light && !self.light_yields() && self.heavy_first_at_start(v, false) {
+            self.yields_since = Some(now);
+            self.log.push(format!("{} yields its room before it loads: it does not fit beside Heavy, Heavy fits alone", m.id));
+        }
+        if m.role == Role::Light && self.light_yields() {
+            if preload {
+                return Decision::Defer(None);
+            }
+            if let Some(h) = [Role::Heavy, Role::Medium].iter().filter_map(|r| v.role(*r)).find(|h| h.loaded) {
+                return Decision::Use { id: h.id.clone(), unload: Vec::new(), note: None };
+            }
+            // No chat model loaded in its place: Heavy, when it fits, rather than Light sent away later.
+            if let Some(h) = v.role(Role::Heavy).filter(|h| h.resident).cloned() {
+                if let Ok(unload) = self.place(v, &h, now, false) {
+                    return Decision::Use { id: h.id, unload, note: None };
+                }
+                self.waiting.remove(&h.id);
+            }
+        }
+        if m.resident {
+            return match self.place(v, &m, now, false) {
+                Ok(unload) => {
+                    if m.role == Role::Light && self.yields_since.take().is_some() {
+                        self.log.push(format!("{} loads again for a request: no chat model is loaded in its place", m.id));
+                    }
+                    Decision::Use { id: m.id, unload, note: None }
+                }
+                Err(note) if preload => Decision::Defer(Some(note)),
+                Err(note) if m.role == Role::Light && v.role(Role::Heavy).is_some_and(|h| h.loaded) => {
+                    // Light does not fit beside a loaded Heavy: it yields, its requests go to Heavy.
+                    self.yields_since = Some(now);
+                    self.waiting.remove(&m.id);
+                    self.log.push(format!("{} yields its room: {:.1} GB do not fit beside the loaded models ({:.1} left); Heavy answers", m.id, note.need_gb, note.left_gb));
+                    let h = v.role(Role::Heavy).map(|h| h.id.clone()).unwrap_or_default();
+                    Decision::Use { id: h, unload: Vec::new(), note: None }
+                }
+                Err(note) => self.stand_in(v, &m, note, now),
+            };
+        }
+        let explicit = explicit && m.role.chat() || preload;
+        let f = fit(v, &m.id, m.gb, explicit, self.leaves_for(&m, explicit));
+        if f.ok {
+            return Decision::Use { id: m.id, unload: f.unload, note: None };
+        }
+        let note = Note::of(m.role, &f, false, false);
+        if preload {
+            return Decision::Refuse(note);
+        }
+        self.stand_in(v, &m, note, now)
+    }
+
+    /// The reaper's turn, when no request runs: Light back beside a loaded Heavy after it yielded for
+    /// [`Policy::light_return_after`] and fits (with Heavy not loaded, Heavy loads first); else the first kept resident not loaded that fits,
+    /// Light first. Nothing leaves for them but Light for Heavy (Heavy first).
+    pub fn tick(&mut self, v: &View, now: Instant) -> Option<Action> {
+        if v.models.iter().any(|m| m.busy) || v.unruled() {
+            return None;
+        }
+        let light = v.role(Role::Light).cloned();
+        if light.as_ref().is_some_and(|l| l.kept) && !self.light_yields() && self.heavy_first_at_start(v, true) {
+            self.yields_since = Some(now);
+            self.log.push("Light yields its room before it loads: it does not fit beside Heavy, Heavy fits alone".to_string());
+        }
+        if let (Some(since), Some(l)) = (self.yields_since, &light) {
+            if l.loaded {
+                self.yields_since = None;
+            } else if !v.light_held && now.duration_since(since) >= self.light_return_after && v.role(Role::Heavy).is_some_and(|h| h.loaded) {
+                let f = fit(v, &l.id, l.gb, false, |_: &Model| false);
+                if f.ok {
+                    self.yields_since = None;
+                    self.log.push(format!("{} back beside Heavy ({:.1} GB with the margin fit in {:.1} left)", l.id, l.gb + AVAILABLE_MARGIN_GB, f.left_gb + AVAILABLE_MARGIN_GB));
+                    return Some(Action::Load { id: l.id.clone(), unload: Vec::new() });
+                }
+            }
+        }
+        let mut order: Vec<Model> = v.models.iter().filter(|m| m.kept && m.resident && !m.loaded).filter(|m| !(m.role == Role::Light && (v.light_held || self.light_yields()))).cloned().collect();
+        order.sort_by_key(|m| m.role != Role::Light);
+        for m in order {
+            if let Ok(unload) = self.place(v, &m, now, true) {
+                return Some(Action::Load { id: m.id, unload });
+            }
+        }
+        None
+    }
+
+    /// Light still yields after a load of Light done by someone else: clear the state.
+    pub fn loaded(&mut self, v: &View) {
+        if v.role(Role::Light).is_some_and(|l| l.loaded) {
+            self.yields_since = None;
+        }
+    }
+}

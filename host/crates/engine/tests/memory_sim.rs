@@ -1,0 +1,522 @@
+//! A deterministic simulator for the memory policy (docs/design/memory-plan.md, `policy.rs`): a Mac
+//! with the founder's RAM, the memory other apps hold, the compressor and swap, over recorded
+//! timelines (LEARNINGS 2026-11-02, output/final27-esiti.md), with sequences of requests. Every step
+//! checks the invariants:
+//!
+//! 1. no load ever grows swap (and none while swap grows);
+//! 2. no model serving a running request is unloaded;
+//! 3. Light and Heavy swap roles at most once per change of memory, and Light's own calls (the
+//!    classifier) never send away the chat model the person is using;
+//! 4. every note's numbers are the decision's, and say why (needed > left, or swap growing);
+//! 5. every request is answered in the step it arrives; a resident waits at most `WAIT_MAX`, then the
+//!    note says the resident model answers until memory frees;
+//! 6. the person's explicit choice (Medium) loads whenever it fits once idle models but Light left.
+//!
+//! The policy is the facade's own code; only the Mac and the request sequence are simulated.
+
+use std::collections::{HashMap, VecDeque};
+use std::time::{Duration, Instant};
+
+use earendel_engine::catalog::{heavy_slots_available, memory_gb, Role, AVAILABLE_MARGIN_GB};
+use earendel_engine::memory::room_for;
+use earendel_engine::plan::budget_gb;
+use earendel_engine::policy::{Action, Decision, Model, Note, Policy, Reading, View, WAIT_MAX};
+
+/// The founder's M2 Max: 64 GiB.
+const RAM: f64 = 68.72;
+const STEP: u64 = 60;
+
+/// What the Mac holds outside the models: wired and anonymous memory of macOS, Docker and the apps
+/// (`outside`), what the compressor can still absorb without swap (`compress`).
+#[derive(Debug, Clone, Copy)]
+struct Mem {
+    outside: f64,
+    compress: f64,
+}
+
+/// LEARNINGS 2026-11-02 and final27 esiti.
+/// Idle Mac, Docker off: ≈9 GB wired by macOS and the GPU, few apps.
+const IDLE: Mem = Mem { outside: 18.0, compress: 6.0 };
+/// The founder's apps (final27h): with Light loaded ≈23 GB left beside it, so 34.1 beside nothing;
+/// macOS ≈65 % free (44.6 GB) with Heavy loaded.
+const APPS: Mem = Mem { outside: 34.6, compress: 10.0 };
+/// Apps growing during a job: anonymous 17.7 → 25 GB, compressor up to 17 GB.
+const APPS_GROWN: Mem = Mem { outside: 42.0, compress: 4.0 };
+/// final27f: Docker on, ≈9 GB wired outside the models, 25.9 GB available at start.
+const DOCKER: Mem = Mem { outside: 42.8, compress: 3.0 };
+
+#[derive(Debug, Clone)]
+enum Ev {
+    Mem(Mem),
+    /// Swap grows by this much in the step whatever the models do (another app paging out).
+    SwapGrows(f64),
+    /// The engine starts: Light and Heavy kept forever (the host's preloads).
+    Start,
+    /// A person's chat: the classifier on Light, then the answer on this level.
+    Chat(Role),
+    Preload(Role),
+    /// A developer job on Heavy for this many minutes.
+    Job(u64),
+    /// An attached document: the embedding model, on the GPU when it fits, else the CPU.
+    Attach,
+    /// An attached image: the vision model.
+    Image,
+    /// A cloud chat: no local model may load or leave.
+    Cloud,
+    /// Held pressure: the facade's `relieve_pressure` unloads an idle Heavy, which comes back with one
+    /// slot; a chat arrives before the reaper runs.
+    Pressure,
+    /// Verifica asks for room to start (GB).
+    Verify(f64),
+    Wait(u64),
+}
+
+struct Sim {
+    name: &'static str,
+    t: u64,
+    base: Instant,
+    mem: Mem,
+    swap: f64,
+    swap_total: f64,
+    swap_seen: VecDeque<(u64, f64)>,
+    external_growth: f64,
+    budget: f64,
+    models: Vec<Model>,
+    policy: Policy,
+    /// Model id → step when its running request ends.
+    busy_until: HashMap<String, u64>,
+    held: bool,
+    /// Role swaps (Light leaving for Heavy, or coming back) since the last change of memory.
+    swaps: u32,
+    /// Since when each resident's requests have been answered by another model.
+    waiting_since: HashMap<&'static str, u64>,
+    answered: u32,
+    /// Whether Light yielded before the decision being carried out.
+    yielded: bool,
+    /// Model id → step of its last request (the reaper's keep_alive of 5 minutes).
+    last_used: HashMap<String, u64>,
+}
+
+fn model(id: &str, role: Role, resident: bool, projector: bool) -> Model {
+    Model { id: id.into(), role, gb: memory_gb(role, 1), loaded: false, busy: false, resident, kept: false, projector, last_used: None }
+}
+
+impl Sim {
+    fn new(name: &'static str, mem: Mem, swap: (f64, f64)) -> Sim {
+        Sim {
+            name,
+            t: 0,
+            base: Instant::now(),
+            mem,
+            swap: swap.0,
+            swap_total: swap.1,
+            swap_seen: VecDeque::new(),
+            external_growth: 0.0,
+            budget: budget_gb(64 * 1024 * 1024 * 1024, None),
+            models: vec![
+                model("light", Role::Light, true, true),
+                model("heavy", Role::Heavy, true, false),
+                model("medium", Role::Medium, false, false),
+                model("vision", Role::Vision, false, true),
+                model("embedding", Role::Embedding, false, false),
+            ],
+            policy: Policy::new(Duration::from_secs(300)),
+            busy_until: HashMap::new(),
+            held: false,
+            swaps: 0,
+            waiting_since: HashMap::new(),
+            answered: 0,
+            yielded: false,
+            last_used: HashMap::new(),
+        }
+    }
+
+    fn now(&self) -> Instant {
+        self.base + Duration::from_secs(self.t)
+    }
+
+    fn loaded_gb(&self) -> f64 {
+        self.models.iter().filter(|m| m.loaded).map(|m| m.gb).sum()
+    }
+
+    fn strict(&self) -> f64 {
+        (RAM - self.mem.outside - self.loaded_gb()).max(0.0)
+    }
+
+    /// Swap's growth within the last minute, past the engine's threshold (facade `SWAP_GROWTH_GB`).
+    fn growth(&self) -> Option<f64> {
+        let low = self.swap_seen.iter().filter(|(t, _)| self.t - t <= STEP).map(|(_, s)| *s).fold(self.swap, f64::min);
+        Some(self.swap - low).filter(|g| *g > 0.5)
+    }
+
+    fn get(&mut self, id: &str) -> &mut Model {
+        self.models.iter_mut().find(|m| m.id == id).unwrap()
+    }
+
+    fn role_id(&self, role: Role) -> String {
+        self.models.iter().find(|m| m.role == role).unwrap().id.clone()
+    }
+
+    /// The view the facade builds: Heavy not loaded counts the slots it would load with (cap two).
+    fn view(&mut self) -> View {
+        let strict = self.strict();
+        let light_pending = !self.held && !self.policy.light_yields() && !self.models.iter().any(|m| m.role == Role::Light && m.loaded);
+        let loaded = self.loaded_gb();
+        let budget = self.budget;
+        for m in self.models.iter_mut() {
+            m.busy = self.busy_until.get(&m.id).is_some_and(|until| *until > self.t);
+            if m.role == Role::Heavy && !m.loaded {
+                let pending = if light_pending { memory_gb(Role::Light, 1) } else { 0.0 };
+                let available = strict.min(budget - loaded + AVAILABLE_MARGIN_GB);
+                m.gb = memory_gb(Role::Heavy, heavy_slots_available(2, available, pending));
+            }
+        }
+        View {
+            budget_gb: Some(self.budget),
+            models: self.models.clone(),
+            reading: Reading { strict_gb: Some(strict), macos_gb: Some(strict + self.mem.compress), swap_growth_gb: self.growth() },
+            light_held: self.held,
+        }
+    }
+
+    fn fail(&self, what: String) -> ! {
+        panic!("[{} t={} min] {what}\nmodels: {:?}\nmem {:?} swap {:.1}", self.name, self.t / 60, self.models.iter().filter(|m| m.loaded).map(|m| (&m.id, m.gb)).collect::<Vec<_>>(), self.mem, self.swap)
+    }
+
+    /// Invariants 1 and 2 on every unload and load.
+    fn unload(&mut self, id: &str) {
+        if std::env::var("SIM_TRACE").is_ok() {
+            eprintln!("t={} unload {id}", self.t / 60);
+        }
+        let busy = self.busy_until.get(id).is_some_and(|until| *until > self.t);
+        if busy {
+            self.fail(format!("invariant 2: {id} unloaded while a request runs on it"));
+        }
+        let m = self.get(id);
+        assert!(m.loaded, "{id} unloaded but not loaded");
+        m.loaded = false;
+    }
+
+    /// Unloads `unload` for `by`: Light leaving for Heavy is a swap of roles.
+    fn make_room(&mut self, by: &str, unload: &[String]) {
+        for u in unload {
+            if self.role_id(Role::Light) == *u && self.role_id(Role::Heavy) == by {
+                self.swaps += 1;
+            }
+            self.unload(u);
+        }
+    }
+
+    fn load(&mut self, id: &str, gb: f64) {
+        if let Some(g) = self.growth() {
+            self.fail(format!("invariant 1: {id} loaded while swap grew {g:.1} GB"));
+        }
+        let after = self.mem.outside + self.loaded_gb() + gb;
+        if after > RAM + self.mem.compress + 1e-6 {
+            self.fail(format!("invariant 1: {id} ({gb:.1} GB) loaded with {:.1} GB available: {after:.1} GB > RAM + compressor {:.1}", self.strict() + self.mem.compress, RAM + self.mem.compress));
+        }
+        let yielded = self.yielded;
+        let m = self.get(id);
+        m.loaded = true;
+        m.gb = gb;
+        m.last_used = None;
+        if m.role == Role::Light && yielded {
+            self.swaps += 1;
+        }
+        if self.swaps > 1 {
+            self.fail(format!("invariant 3: Light and Heavy swapped roles {} times without a change of memory", self.swaps));
+        }
+    }
+
+    /// Invariant 4: the note's numbers are the decision's, and they say why.
+    fn check_note(&self, n: &Note, text: &str) {
+        let gb = |v: f64| format!("{v:.1}").replace('.', ",");
+        if !text.contains(&gb(n.need_gb)) && !text.contains(&gb(n.need_gb + AVAILABLE_MARGIN_GB)) {
+            self.fail(format!("invariant 4: note without the GB needed ({:.1}): {text}", n.need_gb));
+        }
+        if n.swap_growth_gb.is_some() {
+            if !text.contains("swap è cresciuto") {
+                self.fail(format!("invariant 4: swap growth decided but the note does not say it: {text}"));
+            }
+        } else if n.need_gb <= n.left_gb {
+            self.fail(format!("invariant 4: the note says {:.1} GB needed and {:.1} left, yet refused: {text}", n.need_gb, n.left_gb));
+        }
+    }
+
+    /// One request through the policy, carried out like the facade does. Returns who answered.
+    fn request(&mut self, asked: Role, explicit: bool, preload: bool, hold_for: u64) -> Option<String> {
+        let id = self.role_id(asked);
+        let v = self.view();
+        // Invariant 6's oracle: Medium fits once idle models but Light leave.
+        let medium_fits = (asked == Role::Medium && explicit && v.reading.swap_growth_gb.is_none()).then(|| {
+            let idle: f64 = v.models.iter().filter(|m| m.loaded && !m.busy && m.role != Role::Light).map(|m| m.gb).sum();
+            let room = v.reading.strict_gb.unwrap().max(v.reading.macos_gb.unwrap());
+            let need = memory_gb(Role::Medium, 1);
+            need + AVAILABLE_MARGIN_GB <= room + idle && self.loaded_gb() - idle + need <= self.budget
+        });
+        self.yielded = self.policy.light_yields();
+        let decision = self.policy.admit(&v, &id, explicit, preload, self.now());
+        if std::env::var("SIM_TRACE").is_ok() {
+            eprintln!("t={} {asked:?} explicit={explicit} preload={preload} strict={:.1} -> {decision:?} {:?}", self.t / 60, v.reading.strict_gb.unwrap(), self.policy.take_log());
+        }
+        self.answered += 1;
+        let used = match decision {
+            Decision::Use { id: by, unload, note } => {
+                if asked == Role::Light && unload.iter().any(|u| self.models.iter().any(|m| m.id == *u && m.role.chat())) {
+                    self.fail(format!("invariant 3: a call for Light sent away a chat model: {unload:?} for {by}"));
+                }
+                self.make_room(&by, &unload);
+                let by_model = self.models.iter().find(|m| m.id == by).unwrap().clone();
+                if !by_model.loaded {
+                    let gb = v.model(&by).map_or(by_model.gb, |m| m.gb);
+                    self.load(&by, gb);
+                }
+                if let Some(n) = &note {
+                    let text = n.text(self.budget, by_model.role);
+                    self.check_note(n, &text);
+                    if !text.contains(&format!("rispondo con {}", by_model.role.label())) {
+                        self.fail(format!("invariant 4: answered by {} but the note says otherwise: {text}", by_model.role.label()));
+                    }
+                    if n.resident {
+                        let since = *self.waiting_since.entry(asked.as_str()).or_insert(self.t);
+                        if self.t - since > WAIT_MAX.as_secs() + STEP && text.contains("aspetta") {
+                            self.fail(format!("invariant 5: {} still «aspetta» after {} min: {text}", asked.label(), (self.t - since) / 60));
+                        }
+                    }
+                } else if by != id && !(asked == Role::Light && self.policy.light_yields() && by_model.role.chat()) {
+                    self.fail(format!("invariant 4: {} answered for {} with no note", by, id));
+                }
+                if by == id {
+                    self.waiting_since.remove(asked.as_str());
+                }
+                if hold_for > 0 {
+                    self.busy_until.insert(by.clone(), self.t + hold_for);
+                }
+                self.last_used.insert(by.clone(), self.t + hold_for);
+                Some(by)
+            }
+            Decision::Refuse(n) => {
+                let text = n.refusal(self.budget);
+                self.check_note(&n, &text);
+                // Invariant 5: a chat is refused only when no chat model is loaded or fits.
+                if asked.chat() && !preload && self.models.iter().any(|m| m.loaded && m.role.chat()) {
+                    self.fail(format!("invariant 5: a chat for {} refused while a chat model is loaded: {text}", asked.label()));
+                }
+                None
+            }
+            Decision::Defer(n) => {
+                if let Some(n) = n {
+                    let text = n.refusal(self.budget);
+                    self.check_note(&n, &text);
+                }
+                self.get(&id).kept = true;
+                None
+            }
+        };
+        if medium_fits == Some(true) && used.as_deref() != Some("medium") {
+            self.fail(format!("invariant 6: Medium chosen and it fits once idle models leave, yet answered by {used:?}"));
+        }
+        used
+    }
+
+    fn tick(&mut self) {
+        let v = self.view();
+        self.yielded = self.policy.light_yields();
+        let action = self.policy.tick(&v, self.now());
+        if std::env::var("SIM_TRACE").is_ok() && action.is_some() {
+            eprintln!("t={} tick strict={:.1} -> {action:?} {:?}", self.t / 60, v.reading.strict_gb.unwrap(), self.policy.take_log());
+        }
+        if let Some(Action::Load { id, unload }) = action {
+            self.make_room(&id, &unload);
+            let gb = v.model(&id).unwrap().gb;
+            self.load(&id, gb);
+        }
+    }
+
+    /// One minute passes: the Mac pages out what does not fit, the reaper runs.
+    fn advance(&mut self) {
+        self.swap_seen.push_back((self.t, self.swap));
+        while self.swap_seen.front().is_some_and(|(t, _)| self.t - t > STEP) {
+            self.swap_seen.pop_front();
+        }
+        self.t += STEP;
+        let over = self.mem.outside + self.loaded_gb() - RAM - self.mem.compress;
+        self.swap = (self.swap + over.max(0.0) + self.external_growth).min(self.swap_total.max(self.swap + over.max(0.0) + self.external_growth));
+        let expired: Vec<String> = self
+            .models
+            .iter()
+            .filter(|m| m.loaded && !m.kept && !self.busy_until.get(&m.id).is_some_and(|u| *u > self.t))
+            .filter(|m| self.last_used.get(&m.id).is_none_or(|t| self.t - t >= 5 * STEP))
+            .map(|m| m.id.clone())
+            .collect();
+        for id in expired {
+            self.unload(&id);
+        }
+        if self.held && !self.models.iter().any(|m| m.role == Role::Heavy && self.busy_until.get(&m.id).is_some_and(|u| *u > self.t)) {
+            self.held = false;
+        }
+        self.tick();
+    }
+
+    fn run(&mut self, evs: &[Ev]) {
+        for ev in evs {
+            match ev.clone() {
+                Ev::Mem(m) => {
+                    self.mem = m;
+                    self.swaps = 0;
+                }
+                Ev::SwapGrows(g) => self.external_growth = g,
+                Ev::Start => {
+                    for role in [Role::Light, Role::Heavy] {
+                        let id = self.role_id(role);
+                        self.get(&id).kept = true;
+                        self.request(role, false, true, 0);
+                    }
+                }
+                Ev::Chat(role) => {
+                    self.request(Role::Light, false, false, 0);
+                    self.request(role, role == Role::Medium, false, 0);
+                }
+                Ev::Preload(role) => {
+                    self.request(role, true, true, 0);
+                }
+                Ev::Job(mins) => {
+                    let heavy = self.role_id(Role::Heavy);
+                    // The facade's job_open: with Heavy at one slot, Light is kept out and an idle one unloaded.
+                    if self.models.iter().any(|m| m.id == heavy && m.loaded && m.gb < memory_gb(Role::Heavy, 2)) {
+                        self.held = true;
+                        let light = self.role_id(Role::Light);
+                        if self.models.iter().any(|m| m.id == light && m.loaded) {
+                            self.unload(&light);
+                        }
+                    }
+                    let by = self.request(Role::Heavy, false, false, mins * STEP);
+                    assert!(by.is_some(), "[{}] a job got no model", self.name);
+                    for i in 0..mins {
+                        self.advance();
+                        // Chats during the job: the classifier, Medium chosen, an image.
+                        self.request(Role::Light, false, false, 0);
+                        match i % 3 {
+                            0 => self.request(Role::Medium, true, false, 0),
+                            1 => self.request(Role::Vision, false, false, 0),
+                            _ => self.request(Role::Heavy, false, false, 0),
+                        };
+                    }
+                }
+                Ev::Attach => {
+                    // place_documents_model: on the GPU only when it fits beside the loaded models.
+                    let v = self.view();
+                    let gpu = earendel_engine::policy::fit(&v, "embedding", memory_gb(Role::Embedding, 1), false, |_| false).ok;
+                    self.get("embedding").gb = if gpu { memory_gb(Role::Embedding, 1) } else { 0.0 };
+                    self.request(Role::Embedding, false, false, 0);
+                }
+                Ev::Pressure => {
+                    let heavy = self.role_id(Role::Heavy);
+                    if self.loaded(Role::Heavy) && !self.busy_until.get(&heavy).is_some_and(|u| *u > self.t) {
+                        self.unload(&heavy);
+                    }
+                    self.request(Role::Light, false, false, 0);
+                }
+                Ev::Image => {
+                    self.request(Role::Vision, false, false, 0);
+                }
+                Ev::Cloud => {
+                    let before: Vec<bool> = self.models.iter().map(|m| m.loaded).collect();
+                    self.answered += 1;
+                    assert_eq!(before, self.models.iter().map(|m| m.loaded).collect::<Vec<_>>());
+                }
+                Ev::Verify(need) => {
+                    let v = self.view();
+                    let room = room_for(need, v.reading.strict_gb, v.reading.macos_gb, Some((self.swap, self.swap_total)), v.reading.swap_growth_gb);
+                    let fits = v.reading.swap_growth_gb.is_none() && v.reading.macos_gb.unwrap() >= need;
+                    if room.allowed != fits {
+                        self.fail(format!("Verifica: allowed {} with {:.1} GB free by macOS and swap {:?}: {}", room.allowed, v.reading.macos_gb.unwrap(), v.reading.swap_growth_gb, room.reason));
+                    }
+                }
+                Ev::Wait(mins) => {
+                    for _ in 0..mins {
+                        self.advance();
+                    }
+                }
+            }
+            self.advance();
+        }
+    }
+
+    fn loaded(&self, role: Role) -> bool {
+        self.models.iter().any(|m| m.role == role && m.loaded)
+    }
+}
+
+use Ev::*;
+
+/// Every request of the day, on any Mac: chats on each level, a job with a chat during it, a
+/// document, an image, a cloud chat, Verifica.
+fn day() -> Vec<Ev> {
+    vec![Start, Wait(2), Chat(Role::Heavy), Chat(Role::Light), Attach, Image, Cloud, Chat(Role::Medium), Chat(Role::Medium), Wait(6), Chat(Role::Heavy), Job(8), Wait(6), Pressure, Chat(Role::Heavy), Verify(2.1), Preload(Role::Medium), Wait(6), Chat(Role::Heavy)]
+}
+
+fn scenario(name: &'static str, mem: Mem, swap: (f64, f64), middle: &[Ev]) -> Sim {
+    let mut s = Sim::new(name, mem, swap);
+    s.run(&day());
+    s.run(middle);
+    s.run(&day());
+    s
+}
+
+#[test]
+fn idle_mac_keeps_light_and_heavy_side_by_side() {
+    let s = scenario("idle", IDLE, (1.0, 2.0), &[]);
+    assert!(s.loaded(Role::Light) && s.loaded(Role::Heavy), "both resident on an idle Mac");
+}
+
+#[test]
+fn the_founders_apps_keep_heavy_and_light_yields_once() {
+    let s = scenario("apps", APPS, (18.0, 19.5), &[Wait(30)]);
+    assert!(s.loaded(Role::Heavy), "Heavy first with the founder's apps");
+    assert!(!s.loaded(Role::Light), "Light does not fit beside Heavy (34.1 GB for both + margin)");
+}
+
+#[test]
+fn apps_growing_during_a_job_never_bring_a_load_into_swap() {
+    let mut s = Sim::new("growing", APPS, (18.0, 19.5));
+    s.run(&day());
+    s.run(&[Job(3), Mem(APPS_GROWN), Wait(3), Chat(Role::Light), Chat(Role::Heavy), Chat(Role::Medium), Attach, Image, Wait(20), Chat(Role::Heavy)]);
+    s.run(&[Mem(APPS), Wait(8)]);
+    s.run(&day());
+}
+
+#[test]
+fn swap_full_but_steady_does_not_stop_anything_that_fits() {
+    let s = scenario("swap full steady", APPS, (15.5, 16.4), &[Verify(2.1), Wait(10), Verify(2.1)]);
+    assert!(s.loaded(Role::Heavy));
+}
+
+#[test]
+fn swap_growing_stops_every_load_and_every_chat_is_still_answered() {
+    let mut s = Sim::new("swap growing", IDLE, (5.0, 8.0));
+    s.run(&[Start, Wait(2), Chat(Role::Heavy)]);
+    s.run(&[Mem(DOCKER), SwapGrows(1.0), Wait(2), Chat(Role::Heavy), Chat(Role::Medium), Preload(Role::Medium), Attach, Image, Verify(2.1), Job(3), Wait(5)]);
+    s.run(&[SwapGrows(0.0), Mem(APPS), Wait(3)]);
+    s.run(&day());
+}
+
+#[test]
+fn docker_at_start_heavy_waits_then_stops_waiting_and_loads_when_memory_frees() {
+    // final27f: 25.9 GB available at start with Docker on.
+    let mut s = Sim::new("docker start", DOCKER, (12.4, 20.0));
+    s.run(&[Start, Wait(1), Chat(Role::Heavy), Wait(15), Chat(Role::Heavy), Chat(Role::Medium), Job(4)]);
+    assert!(!s.loaded(Role::Heavy));
+    s.run(&[Mem(IDLE), Wait(10), Chat(Role::Heavy)]);
+    assert!(s.loaded(Role::Heavy) && s.loaded(Role::Light), "Docker closed: both resident");
+}
+
+#[test]
+fn memory_going_up_and_down_swaps_roles_at_most_once_each_time() {
+    let mut s = Sim::new("oscillating", IDLE, (2.0, 4.0));
+    s.run(&[Start, Wait(2)]);
+    for mem in [APPS, IDLE, APPS, APPS_GROWN, IDLE, DOCKER, APPS, IDLE] {
+        s.run(&[Mem(mem), Chat(Role::Heavy), Wait(7), Chat(Role::Light), Chat(Role::Medium), Wait(7), Chat(Role::Heavy)]);
+    }
+    assert!(s.answered > 40);
+}

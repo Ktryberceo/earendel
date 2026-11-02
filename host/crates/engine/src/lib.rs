@@ -12,6 +12,7 @@
 //! - [`pull`]: missing models downloaded from the pinned registry, SHA-256 checked.
 //! - [`downloads`]: each model's download state (bytes, speed, time left) and lock.
 //! - [`plan`]: the memory plan, a budget and the models resident within it.
+//! - [`policy`]: the memory decisions (who loads, who leaves, who answers) with no I/O.
 //! - [`preset`]: the router's model presets and command line.
 //! - [`supervisor`]: start, health, restart after a crash, clean shutdown.
 //! - [`translate`] and [`facade`]: Ollama's API over llama-server's OpenAI-compatible one.
@@ -32,6 +33,7 @@ pub mod model_search;
 pub mod offer_downloads;
 pub mod offers;
 pub mod plan;
+pub mod policy;
 pub mod preset;
 pub mod role_files;
 pub mod pull;
