@@ -1769,3 +1769,22 @@ its own gate (pressure level 1 and vm_stat ≥ 2 GiB) and refused while the page
 Evidence: engine tests `available_memory_is_vm_stat_pages_alone_when_swap_is_almost_full`,
 `free_memory_beside_the_loaded_models_never_exceeds_the_mac`, verify
 `verification_admits_on_the_engines_criterion_and_says_why_not`.
+## 2026-11-02 — An explicit web search was an "extraction": no thinking, no search, an invented source
+
+Live final27: «Guarda in rete … dimmelo in una riga con la fonte» was answered by Heavy in 0.4 s,
+28 tokens, no `search_web` call, citing a site it never opened (events.jsonl request
+`c00516c5…`; llama-server.log task 375: 41 new prompt tokens, 28 generated). Cause: the chat filter
+decides `think` from `reasoning.choose`. The message has no «?» and no explain/compare verb, so it
+fell to EXTRACTION (`think: false`); «cerca sul web» went to TOOL, also `think: false` (a rule from
+2026-09-24, before native tools). The automatic level («minimo» from «in una riga») never mattered:
+`cap_chat_thinking` caps thinking, it never turns it on. Without thinking Qwen answers at once from
+memory; on final26 the same kind of request searched because a «?» made it ANALYSIS. Fix: a generic
+web-request rule (a verb of looking, then in rete / sul web / online / su internet) makes the turn
+ANALYSIS in both `reasoning.py` and core `reasoning.rs`, and `adaptive_thinking_level` never puts a
+web request below «basso» (128 tokens plus «Ora rispondo.» end thinking before a tool round of
+131-280 tokens). Chosen over a forced `tool_choice`: the engine's translation passes only `tools`,
+Open WebUI's Ollama path has no `tool_choice`, and a forced call needs per-round state; thinking-on
+is the path final26 measured searching. Lesson: a level that only caps cannot fix a turn whose
+switch is off upstream: read where `think` is set before tuning the cap. Evidence: test_reasoning
+`test_an_explicit_web_search_thinks`, core `an_explicit_web_search_thinks`,
+`the_adaptive_thinking_level_follows_the_question`.

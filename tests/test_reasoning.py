@@ -52,6 +52,20 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(summary.kind, "analysis")
         self.assertTrue(summary.think)
 
+    def test_an_explicit_web_search_thinks(self):
+        # Live final27 (2026-11-02): a request to look something up on the web was an extraction,
+        # so thinking was off; Heavy answered from memory with a source it never opened.
+        for text in ("Controlla online l'orario del prossimo treno per Bologna.",
+                     "Cerca su internet la ricetta del pesto e dimmela in breve.",
+                     "Guarda sul web quanto costa un abbonamento annuale al museo.",
+                     "Look it up online: when does the library open on Sunday.",
+                     "Search the web for the latest stable Rust release, in one line."):
+            decision = choose(text, routed=True)
+            self.assertEqual(decision.kind, "analysis", text)
+            self.assertTrue(decision.think, text)
+        for text in ("Il mio negozio vende online.", "Correggi questa frase: lavoro online da casa."):
+            self.assertFalse(choose(text, routed=True).think, text)
+
     def test_fast_wrong_answer_does_not_pass(self):
         sibling = "(3 + 9) * 4 / 2"
         self.assertEqual(choose(sibling).verified, "24")

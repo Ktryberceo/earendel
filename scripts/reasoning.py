@@ -83,9 +83,15 @@ FILE_PHASE_LABEL = {
 TOOL_REQUEST = re.compile(
     r"(?i)(?:"
     r"\b(?:crea|creare|costruisc\w*|costruire|metti\w*|mettere|salva|salvare|esporta|esportare)\b.{0,48}\b(?:file|nota|pdf|documento|csv|foglio)\b|"
-    r"\b(?:create|save|export)\b.{0,48}\b(?:file|note|pdf|document|csv|sheet)\b|"
-    r"\b(?:cerca(?:re)?(?:\s+sul)?\s+web|cerca(?:re)?\s+online|search\s+the\s+web|search\s+online)\b"
+    r"\b(?:create|save|export)\b.{0,48}\b(?:file|note|pdf|document|csv|sheet)\b"
     r")"
+)
+# The person asks to look something up on the web. The answer must come from the search, so the turn
+# thinks: without thinking, Heavy answered from memory and named a source it never opened (live
+# final27, 2026-11-02). A verb of looking, at most two words, then the place.
+WEB_REQUEST = re.compile(
+    r"(?i)\b(?:cerca\w*|guarda\w*|controlla\w*|verifica\w*|search\w*|look|check)\b(?:\s+\w+){0,2}?\s+"
+    r"(?:(?:in|su|sulla)\s+rete|(?:sul|nel|on\s+the|the)\s+web|web|online|on-line|(?:su|in|on\s+the)\s+internet)\b"
 )
 ANALYSIS_REQUEST = re.compile(
     r"(?i)(?:"
@@ -147,6 +153,8 @@ def choose(text, has_files=False, routed=False):
         return Decision(DEVELOPER)
     found = extract(body)
     embedded = extract(body, embedded=True)
+    if WEB_REQUEST.search(body):
+        return Decision(ANALYSIS)
     if TOOL_REQUEST.search(body):
         verified = ""
         expression = ""
@@ -551,10 +559,10 @@ CASES = [
     ("1 / 0", False, CALCULATION, False),
     ("Calcola il totale.", False, CALCULATION, False),
     ("Crea una nota breve, con un titolo e tre righe.", False, TOOL, False),
-    ("Search the web and give me only the point, in one sentence.", False, TOOL, False),
+    ("Search the web and give me only the point, in one sentence.", False, ANALYSIS, True),
     ("Esporta un PDF con il verbale di oggi.", False, TOOL, False),
     ("Salva questo elenco in un file csv.", False, TOOL, False),
-    ("Cerca sul web il prezzo del biglietto e dimmi solo la cifra che trovi.", False, TOOL, False),
+    ("Cerca sul web il prezzo del biglietto e dimmi solo la cifra che trovi.", False, ANALYSIS, True),
 ]
 
 VALUES = {

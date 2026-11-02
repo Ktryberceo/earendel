@@ -8,6 +8,9 @@
 - One answer reads at most two pages of 4000 characters (was: any number of 8000); after two pages
   fetch_url is no longer offered. Derived from the final26 timeline:
   docs/measurements/2026-11-final26-web-timing.md.
+- A request to look something up on the web («guarda in rete», «cerca online», «search the web»)
+  always thinks, and its automatic level is at least «basso»: Heavy searched nothing and named a
+  source it never opened when such a request had thinking off (live final27).
 ### One memory: Earendel's Memoria
 - Open WebUI's own memory is really off now (setup no longer turns it back on; Arc's models have no
   add_memory). The chat proposes an entry on the Memoria page with the new `ricorda` tool, and «D'ora

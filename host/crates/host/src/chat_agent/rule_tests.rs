@@ -208,6 +208,12 @@ fn the_adaptive_thinking_level_follows_the_question() {
         ("Spiegami passo passo come funziona l'handshake TCP", "alto"),
         ("Analizza questo algoritmo e calcola la sua complessità", "alto"),
         ("Pensaci bene, ma rispondi in breve: quale linguaggio per un'app desktop?", "alto"),
+        // A web search never drops to «minimo»: 128 tokens then «Ora rispondo.» end the turn before
+        // a tool round (131-280 tokens each on final26) and Heavy answers from memory (final27).
+        ("Controlla online l'orario del prossimo treno per Bologna, in una riga.", "basso"),
+        ("Cerca su internet chi ha scritto Il Gattopardo", "basso"),
+        ("Search the web for the latest stable Rust release, briefly.", "basso"),
+        ("Cerca in rete e confronta i pro e contro di due editor di testo", "medio"),
     ];
     for (text, level) in cases {
         assert_eq!(adaptive_thinking_level(text), *level, "{text}");

@@ -1139,7 +1139,18 @@ const STEP_WORDS: [&str; 18] = [
 /// level only caps thinking: the chat filter never turns thinking on for a request that does not
 /// think (context_budget.cap_chat_thinking). Live final26: «Profondo» by default reasoned 20 s
 /// before a three-line answer on warm Heavy. Generic: no words of any bench request.
+///
+/// A request to search the web never goes below «basso»: «minimo» stops thinking at 128 tokens with
+/// «Ora rispondo.», before a tool round (131-280 tokens each, final26), and Heavy answered from
+/// memory with a source it never opened (live final27, 2026-11-02).
 pub fn adaptive_thinking_level(text: &str) -> &'static str {
+    match level_for(text) {
+        "spento" | "minimo" if earendel_core::reasoning::asks_for_web(text) => "basso",
+        level => level,
+    }
+}
+
+fn level_for(text: &str) -> &'static str {
     let trimmed = text.trim();
     let words = plain_words(trimmed);
     if words.is_empty() {
