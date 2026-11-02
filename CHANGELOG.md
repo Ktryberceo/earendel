@@ -7,6 +7,13 @@
   final27o): the page gets no Ollama version, which is what draws that row, and a model pull never
   leaves the page. Earendel does not download through Ollama.
 
+### A cloud call without reported usage is never free
+- When a provider answers but reports no token counts (live final27o: every Grok call was recorded
+  at 0 tokens and $0, outside the daily budget), Earendel counts one token per 3 bytes each way at
+  the provider's highest known price, adds it to the day's budget and marks the egress record
+  `usage_estimated`. Reported usage (xAI's per-chunk object, OpenAI's final chunk, Anthropic's
+  events) is still counted exactly.
+
 ### Minor wording fixes from the final27 live test
 - Italian chat: the attachment chip («Rimuovi il file»), the sources button («Mostra o nascondi 1
   fonte»), the search modal's hints and «Scegli una sessione da vedere in anteprima» (it came out as

@@ -1361,3 +1361,78 @@ fn a_cloud_job_holds_its_estimate_and_its_calls_draw_from_it() {
     let (code, off) = post("/earendel/cloud/job", json!({"model": "cloud/openai/gpt-x", "turns": 10}), true);
     assert_eq!(code, 409, "{off}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Usage the provider does not report (live final27o: every xAI call recorded 0 tokens and $0, so
+// Grok's spending escaped the daily budget). Fixtures in tests/fixtures/cloud-usage.
+
+fn usage_fixture(name: &str) -> Vec<String> {
+    std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cloud-usage").join(name))
+        .unwrap()
+        .split("\n\n")
+        .map(|e| e.trim().to_string())
+        .filter(|e| !e.is_empty())
+        .collect()
+}
+
+fn xai_world(provider: u16) -> World {
+    let mut c = CloudConfig::default();
+    c.enabled = true;
+    c.xai.enabled = true;
+    c.xai.base_url = format!("http://127.0.0.1:{provider}");
+    world(Some(c), &[(Provider::XAI, FAKE_XAI_KEY)])
+}
+
+fn last_egress(w: &World) -> Value {
+    let text = std::fs::read_to_string(w.dir.join(earendel_engine::cloud::egress::FILE)).unwrap();
+    serde_json::from_str(text.lines().last().unwrap()).unwrap()
+}
+
+/// docs.x.ai's stream: cumulative usage in every chunk; the last one counts, exactly.
+#[test]
+fn xai_usage_from_its_documented_stream_is_counted_exactly() {
+    let (provider, _calls) = fake(|_| Reply::Sse(usage_fixture("xai-docs.sse")));
+    let w = xai_world(provider);
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(chat("cloud/xai/grok-4.3")), &[]);
+    assert_eq!(status, 200);
+    assert!(text_of(&lines(&body)).ends_with("Ciao Giuseppe"));
+    let r = last_egress(&w);
+    assert_eq!((r["input_tokens"].clone(), r["output_tokens"].clone(), r["usage_estimated"].clone()), (json!(41), json!(3), json!(false)));
+    // 41 in at $1.25/M and 3 out at $2.50/M.
+    assert!((r["cost_usd"].as_f64().unwrap() - (41.0 * 1.25 + 3.0 * 2.5) / 1e6).abs() < 1e-12, "{r}");
+}
+
+/// A stream with no usage at all is never free: tokens from the bytes each way (one per 3 bytes, as
+/// the reservation counts) at the provider's highest known price, counted in the budget and marked.
+#[test]
+fn a_call_without_reported_usage_counts_a_prudent_estimate_never_zero() {
+    let (provider, calls) = fake(|_| Reply::Sse(usage_fixture("xai-no-usage.sse")));
+    let w = xai_world(provider);
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(chat("cloud/xai/grok-4.7")), &[]);
+    assert_eq!(status, 200);
+    assert!(text_of(&lines(&body)).ends_with("Ciao Giuseppe"));
+    let r = last_egress(&w);
+    let sent = calls.lock().unwrap()[0].body.len() as u64;
+    assert_eq!(r["bytes_out"], sent);
+    assert_eq!(r["usage_estimated"], true, "{r}");
+    assert_eq!(r["input_tokens"], sent.div_ceil(3), "{r}");
+    assert!(r["output_tokens"].as_u64().unwrap() > 0 && r["cost_usd"].as_f64().unwrap() > 0.0, "{r}");
+    let (high_in, high_out) = earendel_engine::cloud::prices::prudent(Provider::XAI);
+    let expected = (r["input_tokens"].as_f64().unwrap() * high_in + r["output_tokens"].as_f64().unwrap() * high_out) / 1e6;
+    assert!((r["cost_usd"].as_f64().unwrap() - expected).abs() < 1e-12, "the highest known xAI price: {r}");
+    let spent = cloud_status(&w)["today"]["spent_usd"].as_f64().unwrap();
+    assert!((spent - expected).abs() < 1e-12, "the estimate counts in the day's budget: {spent}");
+
+    // OpenAI's stream without its final usage chunk: the same rule.
+    let (provider, _calls) = fake(|_| Reply::Sse(usage_fixture("openai-no-usage-chunk.sse")));
+    let mut c = CloudConfig::default();
+    c.enabled = true;
+    c.openai.enabled = true;
+    c.openai.base_url = format!("http://127.0.0.1:{provider}");
+    c.openai.models = vec![earendel_engine::cloud::config::ModelPrice::new("gpt-test", "GPT test", Some(1.0), Some(4.0))];
+    let w = world(Some(c), &[(Provider::OpenAI, FAKE_OPENAI_KEY)]);
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(chat("cloud/openai/gpt-test")), &[]).0, 200);
+    let r = last_egress(&w);
+    assert_eq!(r["usage_estimated"], true, "{r}");
+    assert!(r["cost_usd"].as_f64().unwrap() > 0.0 && r["input_tokens"].as_u64().unwrap() > 0, "{r}");
+}

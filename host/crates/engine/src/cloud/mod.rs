@@ -469,8 +469,19 @@ impl Cloud {
         self.config().fallback_model
     }
 
-    fn finish(&self, e: Ended) {
-        let cost = e.price.cost(e.input_tokens, e.output_tokens);
+    fn finish(&self, mut e: Ended) {
+        // A call that answered but reported no usage is never free (live final27o: every xAI call
+        // was recorded at 0 tokens and $0, outside the budget): tokens from the bytes each way, one
+        // per 3 bytes as the reservation counts, at the provider's highest known price.
+        let estimated = e.outcome != "failed_before_answer" && e.input_tokens == 0 && e.output_tokens == 0;
+        let price = if estimated {
+            e.input_tokens = e.bytes_out.div_ceil(3);
+            e.output_tokens = e.bytes_in.div_ceil(3);
+            prudent_price(e.provider, &e.price)
+        } else {
+            e.price.clone()
+        };
+        let cost = price.cost(e.input_tokens, e.output_tokens);
         self.usage.settle(e.reservation, &name_of(e.provider, &e.price.id), cost, e.input_tokens, e.output_tokens, e.outcome != "failed_before_answer");
         self.egress.append(&egress::Record {
             provider: e.provider.id().into(),
@@ -483,6 +494,7 @@ impl Cloud {
             request_id: e.request_id.clone(),
             outcome: e.outcome.into(),
             elapsed_ms: e.started.elapsed().as_millis() as u64,
+            usage_estimated: estimated,
         });
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(json!({
             "provider": e.provider.label(), "model": e.price.label, "outcome": e.outcome, "cost_usd": cost,
@@ -714,6 +726,18 @@ impl Cloud {
             }),
         ))
     }
+}
+
+/// The price an unreported call is counted at: the provider's highest known (never below the model's
+/// own); an endpoint on this Mac stays free, as its model's own price says.
+fn prudent_price(p: Provider, own: &ModelPrice) -> ModelPrice {
+    if own.input_per_mtok == Some(0.0) && own.output_per_mtok == Some(0.0) {
+        return own.clone();
+    }
+    let (high_in, high_out) = prices::prudent(p);
+    let input = own.input_per_mtok.unwrap_or(0.0).max(high_in);
+    let output = own.output_per_mtok.unwrap_or(0.0).max(high_out);
+    ModelPrice::new(&own.id, &own.label, Some(input), Some(output))
 }
 
 /// One frame of text written by Earendel inside a cloud answer.

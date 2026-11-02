@@ -14,3 +14,10 @@ descriptions Open WebUI derives from its built-in tools' docstrings (`tools/buil
 documented event format (Anthropic Messages streaming; OpenAI Chat Completions chunks, which xAI
 also sends; the Responses API's `response.output_item.done`), not captured from a live call: no
 provider was called. A live capture replaces them once the coordinator's live check has run.
+
+`cloud-usage/` (2026-11-02): `xai-docs.sse` is xAI's streamed Chat Completions as docs.x.ai's
+streaming guide shows it (a cumulative `usage` object in every chunk, `prompt_tokens_details`,
+`system_fingerprint`); `xai-no-usage.sse` is the same stream with no `usage` at all, as the live
+final27o egress records imply (grok-4.7 calls with bytes in and out but 0 tokens);
+`openai-no-usage-chunk.sse` is OpenAI's stream without the final usage chunk (an interrupted or
+non-reporting stream). Written from the documented formats, not captured.

@@ -1,0 +1,5 @@
+data: {"id": "x1", "object": "chat.completion.chunk", "created": 1793648035, "model": "grok-4.3", "system_fingerprint": "fp_x", "choices": [{"index": 0, "delta": {"content": "Ciao", "role": "assistant"}}]}
+
+data: {"id": "x1", "object": "chat.completion.chunk", "created": 1793648035, "model": "grok-4.3", "system_fingerprint": "fp_x", "choices": [{"index": 0, "delta": {"content": " Giuseppe"}, "finish_reason": "stop"}]}
+
+data: [DONE]
