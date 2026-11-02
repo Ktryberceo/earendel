@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Memory plan: the models Arc needs stay loaded
+- The engine keeps a memory plan (docs/design/memory-plan.md): the models' budget is the Mac less a
+  reserve for macOS, Docker and the apps (`memory_reserve_gb` in model-engine.json; default 40 %, at
+  least 16 GB: 41.2 GB on 64 GiB). Light and Heavy at the slots that fit (two on 64 GiB), and the
+  documents model when it fits too, are resident: they never unload to make room for another model,
+  and they come back by the budget whatever macOS reads at that moment (final27d: Heavy and Light
+  unloaded each other).
+- A chat for Arc Medium or Immagini that does not fit beside them is answered by Arc Heavy (or Arc
+  Light) with a note in Italian saying why; the documents model waits with the reason. Choosing a
+  model with a preload is explicit: it may unload Heavy, logged, never Light.
+- The router no longer evicts by count (`--models-max 0`). Light's weights are locked in memory
+  (`load-mode = mmap+mlock`, `mlock_light: false` turns it off); a load that fails with the lock is
+  tried once more without it.
+
 ### Words read as ASCII letters only
 - The developer job's finish check `ascii_words` now also refuses `[a-zA-Z0-9]+` (digits or «_»
   beside the ASCII letters), `\w` under `re.ASCII` and `in string.ascii_letters` (live final27d:
