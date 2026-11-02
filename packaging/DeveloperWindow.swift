@@ -58,6 +58,8 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         let name: String
         let files: Int
         let excluded: Int
+        /// "web", "node", "python", "rust" or "other", from the copy's files (host project_kind).
+        let kind: String
         var selectedData: SelectedData?
 
         init?(_ value: [String: Any]) {
@@ -67,6 +69,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                   let files = SelectedData.integer(value["file_count"]),
                   let excluded = SelectedData.integer(value["excluded_count"]) else { return nil }
             self.id = id; self.name = name; self.files = files; self.excluded = excluded
+            kind = value["kind"] as? String ?? "other"
             if let raw = value["selected_data"], !(raw is NSNull) {
                 guard let data = raw as? [String: Any], let selected = SelectedData(data) else { return nil }
                 selectedData = selected
@@ -140,7 +143,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         projectsMenu.target = self; projectsMenu.action = #selector(selectProject)
         projectDetails.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
         dataDetails.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-        let introduction = NSTextField(wrappingLabelWithString: "Earendel lavora su copie locali: gli originali restano invariati. REA è sperimentale: le spiegazioni possono contenere errori o citazioni insufficienti; verifica le affermazioni sui sorgenti. Per analizzare una caratteristica JavaScript/Electron, prepara una richiesta statica e incollala in chat. L’anteprima è un’azione separata per frontend e API locale.")
+        let introduction = NSTextField(wrappingLabelWithString: "Earendel lavora su copie locali: gli originali restano invariati. Scegli un progetto, copia il suo nome e chiedi ad Arc in chat cosa cambiare. Le spiegazioni sul codice possono contenere errori: controllale sui file.")
         let projectRow = NSStackView(views: [projectsMenu, refreshButton, importButton])
         projectRow.orientation = .horizontal; projectRow.spacing = 10
         let actionRow = NSStackView(views: [copyButton, recipeButton, undoButton, previewButton, stopButton, activity])
@@ -248,15 +251,26 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private func renderSelection() {
         if let project = selectedProject {
             let guidance = project.selectedData == nil
-                ? "Modifica il frontend o il backend Node del progetto chiamato \(project.id) …"
-                : "Modifica il backend Node del progetto chiamato \(project.id) e migra la copia SQLite selezionata …"
+                ? Self.suggestion(kind: project.kind, id: project.id)
+                : "Modifica il backend del progetto chiamato \(project.id) e migra la copia SQLite selezionata …"
             projectDetails.stringValue = "\(project.id) · \(project.files) file copiati · \(project.excluded) esclusi\nIn chat: \(guidance)"
             if let selected = project.selectedData {
                 dataDetails.stringValue = selected.summary + "\nOriginale preservato; le migrazioni conservano la versione precedente della copia."
             } else { dataDetails.stringValue = "Nessuna copia SQLite selezionata. Arresta l’anteprima prima di copiare un database chiuso." }
         } else {
-            projectDetails.stringValue = "Nessun progetto selezionato. Importa una cartella Frontend o Backend locale."
+            projectDetails.stringValue = "Nessun progetto selezionato. Importa una cartella locale o chiedi ad Arc di crearne uno in chat."
             dataDetails.stringValue = "Seleziona un progetto per lavorare su una copia SQLite."
+        }
+    }
+
+    /// The example request under the name, worded for what the project is.
+    static func suggestion(kind: String, id: String) -> String {
+        switch kind {
+        case "web": return "Modifica la pagina o il backend del progetto chiamato \(id) …"
+        case "node": return "Modifica il backend Node del progetto chiamato \(id) …"
+        case "python": return "Modifica il programma Python del progetto chiamato \(id) …"
+        case "rust": return "Modifica il programma Rust del progetto chiamato \(id) …"
+        default: return "Modifica il progetto chiamato \(id) …"
         }
     }
 

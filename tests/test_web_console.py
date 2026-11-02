@@ -32,6 +32,19 @@ class WebConsole(unittest.TestCase):
 
 
 class Wiring(unittest.TestCase):
+    def test_the_projects_window_speaks_plainly_and_suggests_for_the_projects_kind(self):
+        # final27c, 2026-11-02: the window opened with internal names (REA, JavaScript/Electron) and told
+        # a Python project Arc made to change "il frontend o il backend Node".
+        developer = (PACKAGING / 'DeveloperWindow.swift').read_text()
+        window = developer[:developer.index('final class WebConsoleView')]
+        for internal in ('REA', 'Electron', 'Modifica il frontend o il backend Node'):
+            self.assertNotIn(internal, window)
+        self.assertIn('kind = value["kind"] as? String ?? "other"', window)
+        self.assertIn('Self.suggestion(kind: project.kind, id: project.id)', window)
+        self.assertIn('case "python": return "Modifica il programma Python del progetto chiamato', window)
+        host = (ROOT / 'host/crates/host/src/developer_sessions.rs').read_text()
+        self.assertIn('pub fn project_kind', host)
+
     def test_both_previews_show_the_console_and_the_live_one_is_isolated(self):
         developer = (PACKAGING / 'DeveloperWindow.swift').read_text()
         self.assertIn('console.attach(to: configuration.userContentController)', developer)

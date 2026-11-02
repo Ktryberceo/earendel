@@ -449,6 +449,29 @@ fn fullmatch(pattern: &'static pycompat::re::Re, v: &Value) -> bool {
     plain_str(v).is_some_and(|s| pattern.fullmatch(s).is_some())
 }
 
+/// What kind of project the copy is, from its file names, so the window suggests a request that
+/// fits it (final27c: a Python project was told to change "il frontend o il backend Node").
+/// One of "web" (pages, maybe a Node backend), "node", "python", "rust", "other".
+pub fn project_kind<'a>(paths: impl IntoIterator<Item = &'a str>) -> &'static str {
+    let paths: Vec<&str> = paths.into_iter().collect();
+    let name = |p: &&str| p.rsplit('/').next().unwrap_or(p).to_ascii_lowercase();
+    let ends = |exts: &[&str]| paths.iter().any(|p| exts.iter().any(|e| name(p).ends_with(e)));
+    let named = |files: &[&str]| paths.iter().any(|p| files.contains(&name(p).as_str()));
+    if named(&["cargo.toml"]) {
+        "rust"
+    } else if ends(&[".html", ".htm"]) {
+        "web"
+    } else if named(&["package.json"]) || ends(&[".mjs", ".cjs", ".js", ".ts", ".jsx", ".tsx"]) {
+        "node"
+    } else if named(&["pyproject.toml", "requirements.txt"]) || ends(&[".py"]) {
+        "python"
+    } else if ends(&[".rs"]) {
+        "rust"
+    } else {
+        "other"
+    }
+}
+
 fn project_re() -> &'static pycompat::re::Re {
     pycompat::pyre!(r"progetto-[0-9a-f]{12}")
 }
@@ -602,6 +625,7 @@ impl ProjectSessions {
             project.insert("name".into(), item("name")?);
             project.insert("file_count".into(), json!(rows.len()));
             project.insert("excluded_count".into(), item("excluded_count")?);
+            project.insert("kind".into(), json!(project_kind(rows.iter().map(|row| row.path.as_str()))));
             if let Some(binding) = selected_data_binding(&workspace)? {
                 project.insert("selected_data".into(), binding);
             }
@@ -641,6 +665,7 @@ impl ProjectSessions {
             "name": format!("Arc · {year:04}-{month:02}-{day:02} {hour:02}:{minute:02} · {shown}{more}"),
             "file_count": rows.len(),
             "excluded_count": 0,
+            "kind": project_kind(rows.iter().map(|row| row.path.as_str())),
         })))
     }
 
@@ -817,10 +842,11 @@ impl ProjectSessions {
                   "excluded_count": value["excluded_count"]}))
     }
 
-    /// The copy's recipe and its readable text (detected now when the copy has none yet).
+    /// The copy's recipe and its readable text (detected now when the copy has none yet). Like
+    /// the undo, any project of the account: imported or made by Arc (no import metadata).
     pub fn recipe(&self, user: &Value, project_id: &Value) -> Res<Value> {
         let _state = self.lock();
-        let (mut workspace, _) = self.project(user, project_id)?;
+        let mut workspace = self.workspace(&self.project_root(user, project_id)?)?;
         let recipe = match workspace.read_recipe()? {
             Some(recipe) => recipe,
             None => workspace.write_recipe()?,
@@ -832,7 +858,7 @@ impl ProjectSessions {
     /// The person's edit of the recipe commands (`{step: line}`, an empty line removes a step).
     pub fn edit_recipe(&self, resources: &dyn Resources, user: &Value, _window: &Value, project_id: &Value, commands: &Value) -> Res<Value> {
         let mut state = self.lock();
-        let (mut workspace, _) = self.project(user, project_id)?;
+        let mut workspace = self.workspace(&self.project_root(user, project_id)?)?;
         self.stop_project_locked(&mut state, resources, &workspace.root().to_string_lossy())?;
         let recipe = workspace.edit_recipe(commands)?.map_err(SessError::session)?;
         let text = earendel_sandbox::recipe::render(&recipe);
