@@ -69,6 +69,9 @@ pub fn preset_ini(models: &[Resolved]) -> String {
             // A quantized V cache needs flash attention, which `auto` turns on with Metal.
             let _ = writeln!(out, "cache-type-k = {t}\ncache-type-v = {t}");
         }
+        if e.mlock {
+            let _ = writeln!(out, "load-mode = mmap+mlock");
+        }
         if e.on_cpu {
             // Half the threads llama.cpp would take: on all the performance cores the documents model
             // starved Heavy's own CPU work while it embedded a document (final25: first word at

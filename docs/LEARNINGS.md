@@ -5,6 +5,23 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-02 — Light and Heavy unloaded each other because macOS's reading decided for residents.**
+  final27d engine.log: «qwen3.6-35b-coding unloaded to make room for qwen3.5-9b (11.1 GB; 8.4 GB
+  available, 25.4 GB loaded)», then «qwen3.5-9b unloaded to make room for qwen3.6-35b-coding (25.4
+  GB; 19.1 GB available, 11.1 GB loaded)», four times in the session; 36.4 GB of models is within the
+  41.2 GB budget. The reading was low because of everything else: with 10.4 GB of llama-server RSS,
+  swap stood at 18.0 of 19.5 GB (2026-11-02 16:30, `sysctl vm.swapusage`, `ps`). Unloading a model
+  the next request needs moves the cost to that request (14 s first answer). Fix (memory plan,
+  docs/design/memory-plan.md, idea from DwarfStar): residents are planned within the fixed budget
+  and never make room; the reading only guards models outside the plan and Heavy's slots at load.
+  `--models-max 3` also let the router evict the least recently used model at the fourth; it is 0
+  now. llama-server b11960 takes `load-mode = mmap+mlock` per model in the router preset (checked
+  on a spare router: the child gets `--load-mode mmap+mlock`; an invalid value is not checked by the
+  router, only by the child at load). macOS memlock limit: unlimited. Tests:
+  `facade::light_and_heavy_never_unload_each_other_even_when_macos_reads_little_memory`,
+  `plan::on_64_gb_light_and_heavy_with_two_slots_are_resident_and_the_documents_model_is_not`.
+  Not measured live yet: swap over a session, Light's first answer after a job, mlock's effect.
+
 - **2026-11-01 — Voice: what decided the configuration.** Measured on the M2 Max with FLEURS Italian
   (docs/voice-comparison.md, docs/research/voice/results-2026-11-01/):
   - whisper.cpp large-v3-turbo q5_0 on the CPU alone takes 6 s for a 14 s sentence; with the Core ML

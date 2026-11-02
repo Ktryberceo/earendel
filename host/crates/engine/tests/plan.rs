@@ -1,0 +1,121 @@
+//! The memory plan (docs/design/memory-plan.md): budget, resident set and admission with fixed
+//! numbers for the Macs Earendel runs on.
+
+use earendel_engine::catalog::{Catalog, Role};
+use earendel_engine::plan::{budget_gb, default_reserve_gb, Plan};
+use earendel_engine::preset::{router_args, RouterConfig};
+
+fn gib(n: u64) -> u64 {
+    n * 1024 * 1024 * 1024
+}
+
+fn pinned(heavy_cap: u32) -> Catalog {
+    let mut c = Catalog::pinned();
+    for e in &mut c.entries {
+        if e.role == Role::Heavy {
+            e.slots = heavy_cap;
+        }
+    }
+    c
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 0.01
+}
+
+#[test]
+fn the_budget_is_the_mac_less_a_reserve_that_is_a_setting() {
+    assert!(near(default_reserve_gb(68.72), 27.49));
+    assert!(near(default_reserve_gb(34.36), 16.0));
+    assert!(near(budget_gb(gib(64), None), 41.23));
+    assert!(near(budget_gb(gib(32), None), 18.36));
+    assert!(near(budget_gb(gib(64), Some(20.0)), 48.72));
+    // Unreadable memory or a reserve larger than the Mac leaves nothing, never a negative budget.
+    assert_eq!(budget_gb(0, None), 0.0);
+    assert_eq!(budget_gb(gib(32), Some(99.0)), 0.0);
+    // A nonsense setting falls back to the default.
+    assert!(near(budget_gb(gib(64), Some(-3.0)), 41.23));
+}
+
+#[test]
+fn on_64_gb_light_and_heavy_with_two_slots_are_resident_and_the_documents_model_is_not() {
+    let plan = Plan::new(budget_gb(gib(64), None), &pinned(3).entries);
+    let resident: Vec<(Role, u32)> = plan.resident.iter().map(|r| (r.role, r.slots)).collect();
+    assert_eq!(resident, vec![(Role::Light, 1), (Role::Heavy, 2)]);
+    assert!(near(plan.resident_gb(), 40.05));
+    assert!(plan.is_resident("qwen3.5-9b") && plan.is_resident("qwen3.6-35b-coding"));
+    assert!(!plan.is_resident("qwen3.8-27b") && !plan.is_resident("qwen3-vl-8b") && !plan.is_resident("qwen3-embedding-4b"));
+    assert_eq!(plan.slots_for(Role::Heavy), Some(2));
+}
+
+#[test]
+fn on_32_gb_light_and_documents_are_resident_and_heavy_is_not() {
+    let plan = Plan::new(budget_gb(gib(32), None), &pinned(3).entries);
+    let resident: Vec<(Role, u32)> = plan.resident.iter().map(|r| (r.role, r.slots)).collect();
+    // Heavy (25.35) does not fit the 18.36 GB budget even alone; documents (3.77) fit beside Light.
+    assert_eq!(resident, vec![(Role::Light, 1), (Role::Embedding, 1)]);
+    assert_eq!(plan.slots_for(Role::Heavy), None);
+}
+
+#[test]
+fn on_128_gb_or_with_a_smaller_reserve_heavy_takes_three_slots_and_documents_stay_too() {
+    for budget in [budget_gb(gib(128), None), budget_gb(gib(64), Some(20.0))] {
+        let plan = Plan::new(budget, &pinned(3).entries);
+        let resident: Vec<(Role, u32)> = plan.resident.iter().map(|r| (r.role, r.slots)).collect();
+        assert_eq!(resident, vec![(Role::Light, 1), (Role::Heavy, 3), (Role::Embedding, 1)], "{budget}");
+        assert!(near(plan.resident_gb(), 47.43));
+    }
+}
+
+#[test]
+fn heavy_never_takes_more_slots_than_its_cap() {
+    let plan = Plan::new(budget_gb(gib(128), None), &pinned(1).entries);
+    assert_eq!(plan.slots_for(Role::Heavy), Some(1));
+}
+
+#[test]
+fn medium_fits_beside_light_alone_but_not_beside_the_residents() {
+    let plan = Plan::new(budget_gb(gib(64), None), &pinned(3).entries);
+    // Light + Heavy at two slots loaded: 1.18 GB left of 41.23.
+    assert!(near(plan.free_gb(40.05, 0.0), 1.18));
+    assert!(!plan.fits(26.56, 40.05, 0.0));
+    // Light alone: 30.14 left.
+    assert!(plan.fits(26.56, 11.09, 0.0));
+    // An idle Vision model (26.73) that would leave counts as freed room.
+    assert!(plan.fits(26.56, 11.09 + 26.73, 26.73));
+}
+
+#[test]
+fn the_note_says_in_italian_what_did_not_fit_and_who_answers() {
+    let plan = Plan::new(budget_gb(gib(64), None), &pinned(3).entries);
+    let note = plan.stand_in_note(Role::Medium, 26.56, 1.18, Role::Heavy);
+    assert_eq!(
+        note,
+        "_Arc Medium non entra adesso in memoria accanto ai modelli che restano caricati (servono 26,6 GB, ne restano 1,2 dei 41,2 per i modelli): rispondo con Arc Heavy._\n\n"
+    );
+    let reason = plan.refusal(Role::Vision, 26.73, 1.18);
+    assert_eq!(reason, "Il modello Immagini non entra adesso in memoria accanto ai modelli che restano caricati (servono 26,7 GB, ne restano 1,2 dei 41,2 per i modelli). Non lo carico per non mandare il Mac in swap: aspetto che un modello non residente lasci la memoria. Riprova tra qualche minuto.");
+}
+
+#[test]
+fn the_router_never_evicts_by_count() {
+    // `--models-max 0`: no count limit, only the host unloads (llama-server b11960: 0 = unlimited).
+    let a = router_args(&RouterConfig { port: 1, preset: "/p.ini".into(), models_max: earendel_engine::settings::Settings::default().models_max(), memory_margin_mib: 2048, slot_save_path: None });
+    let i = a.iter().position(|x| x == "--models-max").unwrap();
+    assert_eq!(a[i + 1], "0");
+}
+
+#[test]
+fn a_model_marked_for_mlock_keeps_its_weights_in_memory_and_only_that_one() {
+    use earendel_engine::catalog::Entry;
+    use earendel_engine::store::{Origin, Resolved};
+    let resolved = |name: &str, role: Role, mlock: bool| {
+        let mut entry = Entry::new(name, role, "r", "t", &"ab".repeat(32));
+        entry.mlock = mlock;
+        Resolved { entry, model: format!("/m/{name}").into(), model_hex: String::new(), projector: None, params: Default::default(), origin: Origin::Own, size: 0 }
+    };
+    let ini = earendel_engine::preset::preset_ini(&[resolved("qwen3.5:9b", Role::Light, true), resolved("qwen3.6:35b-coding", Role::Heavy, false)]);
+    let light = ini.split("[qwen3.6-35b-coding]").next().unwrap();
+    assert!(light.contains("[qwen3.5-9b]") && light.contains("load-mode = mmap+mlock"), "{ini}");
+    assert_eq!(ini.matches("load-mode").count(), 1, "{ini}");
+}
