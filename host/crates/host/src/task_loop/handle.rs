@@ -403,6 +403,12 @@ async fn caller(host: &Host, auth: &Headers) -> Res<Option<String>> {
     Ok(value.get("id").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_string))
 }
 
+/// Whether this login is Open WebUI's admin (the person who set up Earendel on this Mac).
+async fn caller_is_admin(host: &Host, auth: &Headers) -> Res<bool> {
+    let ex = host.exchange("GET", "/api/v1/auths/", auth, None, 3.0).await?;
+    Ok(ex.status == 200 && view::loads_bytes(&ex.payload).ok().and_then(|v| v.get("role").and_then(Value::as_str).map(|r| r == "admin")).unwrap_or(false))
+}
+
 /// The chats of `window` where a project job of `user` is running, in the order they started.
 async fn running_chats(host: &Host, window: &str, user: &str) -> Res<Vec<String>> {
     let mut known: Vec<(Value, bool)> = Vec::new();
@@ -652,6 +658,11 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
                     return Ok(());
                 }
             }
+        }
+        // Keys, models, downloads and removals change the engine for everyone: Open WebUI's admin only.
+        if crate::cloud_gate::admin_only(&method, &route) && !caller_is_admin(host, &auth).await? {
+            writer.write(&reply_json(403, &text(&json!({"reason": "admin_required"})))).await?;
+            return Ok(());
         }
         let account = crate::cloud_gate::account_key(&user);
         let (method, route) = (method.to_string(), route.to_string());
