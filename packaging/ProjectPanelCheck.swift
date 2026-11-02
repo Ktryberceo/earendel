@@ -175,7 +175,7 @@ enum ProjectPanelCheck {
     static func tree(_ folder: URL) {
         let manager = FileManager.default
         let project = folder.appendingPathComponent("progetto-orto", isDirectory: true)
-        for path in ["src", ".earendel/journal", ".git", "docs/vuota"] {
+        for path in ["src", ".earendel/journal", ".earendel-tmp/api-1", ".git", "docs/vuota"] {
             try! manager.createDirectory(at: project.appendingPathComponent(path), withIntermediateDirectories: true)
         }
         for path in ["src/main.py", "README.md", ".env", ".DS_Store", ".git/HEAD", "Zeta.txt", "alfa.txt"] {

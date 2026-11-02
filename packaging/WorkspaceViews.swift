@@ -586,6 +586,8 @@ final class SessionsSidebarView: NSView {
     private var contentQuery = ""
     private var searchPending: DispatchWorkItem?
     var mode: ViewMode = .simple { didSet { if mode != oldValue { rebuild() } } }
+    /// The projects' readable names by folder (`/earendel/projects`), for the sections by project.
+    var projectNames: [String: String] = [:] { didSet { if projectNames != oldValue { rebuild() } } }
     private(set) var rows: [SessionRow] = []
     /// Open WebUI's archived chats, shown last while the filter asks for them.
     private(set) var archived: [SessionRow] = []
@@ -761,8 +763,7 @@ final class SessionsSidebarView: NSView {
         }
         agentsRow.icon.setAccessibilityLabel("Avatar di Arc")
         settingsRow.icon.setAccessibilityLabel("Il tuo avatar")
-        let name = avatars.name
-        settingsRow.toolTip = name.isEmpty ? "Impostazioni (⌘,)" : "\(name) · Impostazioni (⌘,)"
+        settingsRow.owner = avatars.name
     }
 
     func show(rows: [SessionRow]?) {
@@ -814,7 +815,7 @@ final class SessionsSidebarView: NSView {
 
     /// The section titles the list shows now, for Comprimi tutto.
     var sectionTitles: [String] {
-        sessionSections(rows, now: Date(), filter: search.stringValue, options: filter, archived: archived).map(\.title)
+        sessionSections(rows, now: Date(), filter: search.stringValue, options: filter, archived: archived, projectNames: projectNames).map(\.title)
     }
 
     private func describeFilter() {
@@ -961,7 +962,8 @@ final class SessionsSidebarView: NSView {
             return
         }
         let now = Date()
-        let sections = sessionSections(rows, now: now, filter: search.stringValue, options: filter, archived: archived, content: contentMatches)
+        let sections = sessionSections(rows, now: now, filter: search.stringValue, options: filter, archived: archived, content: contentMatches,
+                                       projectNames: projectNames)
         for (index, section) in sections.enumerated() {
             let header = SectionHeaderView()
             let folded = filter.collapsed.contains(section.title)

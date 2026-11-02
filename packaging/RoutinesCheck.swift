@@ -198,6 +198,10 @@ enum RoutinesCheck {
         page.openEditor(items[1])
         root.layoutSubtreeIfNeeded()
         expect(!page.editor.isHidden && cards().allSatisfy { $0.isHiddenOrHasHiddenAncestor }, "editor replaces the list")
+        // Every menu of the form has a name for VoiceOver (final27: Progetto and Frequenza had none).
+        for (menu, name) in [(page.editor.project, "Progetto"), (page.editor.frequency, "Frequenza"), (page.editor.weekday, "Giorno")] {
+            expect(menu.accessibilityLabel() == name, "\(name) menu named: \(menu.accessibilityLabel() ?? "nil")")
+        }
         expect(page.editor.heading.stringValue == "Modifica routine" && page.editor.name.stringValue == "Controllo del venerdì", "editor filled")
         expect(page.editor.value == .weekly(weekday: 4, minute: 1080), "editor reads back the schedule: \(page.editor.value)")
         expect(!page.editor.project.isEnabled, "a routine stays on its project")

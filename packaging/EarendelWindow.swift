@@ -269,6 +269,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var workspaceTimer: Timer?
     private var workspaceTicks = 0
     private var sessionsPending = false
+    private var projectNamesPending = false
+    private var projectNamesAsked: Set<String> = []
     /// The last automatic archiving (Impostazioni › Sessioni), at most once a minute.
     fileprivate var lastAutoArchive = Date.distantPast
     private var statusPending = false
@@ -1733,7 +1735,24 @@ extension ChatWindow: NSMenuItemValidation {
             self.sidebar.select(self.shownChat)
             self.renderTabs()
             self.terminal.view.sessions = self.sidebar.rows
+            self.refreshProjectNames()
             self.statusBar.update(status: self.statusBar.status, mode: self.prefs.mode, chat: self.shownChat, project: self.projectOfShownChat())
+        }
+    }
+
+    /// The projects' readable names (the same list as Nuova routine), asked again only when a
+    /// session names a project the window has not asked about yet (one without sources has no name).
+    fileprivate func refreshProjectNames() {
+        let named = Set(sidebar.rows.compactMap(\.project).filter { !$0.isEmpty })
+        guard !projectNamesPending, !named.isSubset(of: projectNamesAsked) else { return }
+        projectNamesPending = true
+        projectNamesAsked.formUnion(named)
+        loadRoutineProjects(token: client.token) { [weak self] projects in
+            guard let self else { return }
+            self.projectNamesPending = false
+            let names = Dictionary(projects.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            self.sidebar.projectNames = names
+            self.terminal.view.projectNames = names
         }
     }
 

@@ -171,13 +171,14 @@ func sessionContentMatches(_ value: [String: Any]?) -> [String: String] {
 /// Sidebar sections, in order: pinned chats, then the others by recency (or by project), then,
 /// when asked, the archived ones. The pinned section is always there, for its hint. A filter
 /// keeps the rows whose title or project has it, and those the host found it in (`content`).
+/// `projectNames`: a project folder's readable name, as `/earendel/projects` gives it (Nuova routine).
 func sessionSections(_ rows: [SessionRow], now: Date, calendar: Calendar = .current, filter: String = "",
                      options: SessionFilter = SessionFilter(), archived: [SessionRow] = [],
-                     content: [String: String] = [:]) -> [(title: String, rows: [SessionRow])] {
+                     content: [String: String] = [:], projectNames: [String: String] = [:]) -> [(title: String, rows: [SessionRow])] {
     let needle = filter.trimmingCharacters(in: .whitespaces).lowercased()
     let matches = { (row: SessionRow) in
         needle.isEmpty || row.title.lowercased().contains(needle) || (row.project ?? "").lowercased().contains(needle)
-            || content[row.chatID] != nil
+            || (projectNames[row.project ?? ""] ?? "").lowercased().contains(needle) || content[row.chatID] != nil
     }
     let ordered = { (rows: [SessionRow]) -> [SessionRow] in
         switch options.order {
@@ -206,7 +207,7 @@ func sessionSections(_ rows: [SessionRow], now: Date, calendar: Calendar = .curr
         // Projects by their latest activity (rest is newest first), sessions without one last.
         var names: [String] = []
         for row in rest { if let name = row.project, !name.isEmpty, !names.contains(name) { names.append(name) } }
-        for name in names { sections.append((name.uppercased(), ordered(rest.filter { $0.project == name }))) }
+        for name in names { sections.append(((projectNames[name] ?? name).uppercased(), ordered(rest.filter { $0.project == name }))) }
         let loose = rest.filter { ($0.project ?? "").isEmpty }
         if !loose.isEmpty { sections.append(("SENZA PROGETTO", ordered(loose))) }
     }

@@ -122,6 +122,7 @@ final class CapabilityChip: NSView {
         let icon = NSImageView(image: NSImage(systemSymbolName: symbol, accessibilityDescription: nil) ?? NSImage())
         icon.symbolConfiguration = .init(pointSize: 10, weight: .medium)
         icon.contentTintColor = CapabilitiesPalette.quiet
+        icon.cell?.setAccessibilityElement(false)  // the chip's text says it; VoiceOver read the symbol's name
         label.font = .systemFont(ofSize: 11, weight: .medium)
         label.textColor = CapabilitiesPalette.quiet
         [icon, label].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
@@ -409,6 +410,7 @@ final class CapabilitiesView: NSView {
     private func modelRow(_ model: CapabilityModel) -> NSView {
         let icon = NSImageView(image: NSImage(systemSymbolName: "cpu", accessibilityDescription: nil) ?? NSImage())
         icon.contentTintColor = EarendelPalette.accent
+        icon.cell?.setAccessibilityElement(false)
         let name = NSTextField(labelWithString: model.name)
         name.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
         name.textColor = CapabilitiesPalette.text

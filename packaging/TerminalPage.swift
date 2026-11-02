@@ -46,6 +46,8 @@ final class TerminalPageView: NSView {
     var onOpenChat: ((String) -> Void)?
     /// The sidebar's sessions: which chat a project belongs to.
     var sessions: [SessionRow] = [] { didSet { if sessions != oldValue { redraw() } } }
+    /// The projects' readable names by folder, as Nuova routine shows them (final27: the folder's code).
+    var projectNames: [String: String] = [:] { didSet { if projectNames != oldValue { redraw() } } }
     /// Only this project's work (the panel's tab sets it; the page's filter too).
     var projectFilter: String? { didSet { if projectFilter != oldValue { redraw() } } }
     var stateFilter: ActivityState? { didSet { if stateFilter != oldValue { redraw() } } }
@@ -231,7 +233,8 @@ final class TerminalPageView: NSView {
             return
         }
         for project in orderedProjects(jobs) {
-            let title = sessionTitle(project).map { project.uppercased() + " · " + $0 } ?? project.uppercased()
+            let name = (projectNames[project] ?? project).uppercased()
+            let title = sessionTitle(project).map { name + " · " + $0 } ?? name
             add(sectionTitle(title))
             for job in jobs.filter({ $0.project == project }).sorted(by: newestFirst) {
                 add(jobCard(job, state: activityState(job, working: working, now: now)))
@@ -264,15 +267,18 @@ final class TerminalPageView: NSView {
         statePopup.selectItem(at: stateFilter.flatMap { ActivityState.allCases.firstIndex(of: $0) }.map { $0 + 1 } ?? 0)
         projectPopup.removeAllItems()
         projectPopup.addItem(withTitle: "Tutti i progetti")
-        projectPopup.addItems(withTitles: projects)
-        if let projectFilter, projects.contains(projectFilter) { projectPopup.selectItem(withTitle: projectFilter) }
+        for project in projects {
+            projectPopup.addItem(withTitle: projectNames[project] ?? project)
+            projectPopup.lastItem?.representedObject = project
+        }
+        if let projectFilter, let index = projects.firstIndex(of: projectFilter) { projectPopup.selectItem(at: index + 1) }
     }
 
     @objc private func filterChosen(_ sender: NSPopUpButton) {
         if sender === statePopup {
             stateFilter = sender.indexOfSelectedItem > 0 ? ActivityState.allCases[sender.indexOfSelectedItem - 1] : nil
         } else {
-            projectFilter = sender.indexOfSelectedItem > 0 ? sender.titleOfSelectedItem : nil
+            projectFilter = sender.indexOfSelectedItem > 0 ? sender.selectedItem?.representedObject as? String : nil
         }
     }
 

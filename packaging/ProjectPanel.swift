@@ -18,7 +18,7 @@ final class ProjectNode: NSObject {
     let isFolder: Bool
     private var loaded: [ProjectNode]?
     /// Names Earendel and git keep for themselves, and Finder's litter.
-    static let hidden: Set<String> = [".earendel", ".git", ".DS_Store"]
+    static let hidden: Set<String> = [".earendel", ".earendel-tmp", ".git", ".DS_Store"]
     static let limit = 2_000
 
     init(url: URL) {
