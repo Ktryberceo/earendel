@@ -99,6 +99,18 @@ trend: swap grown by more than 0.5 GB in the last minute keeps a waiting residen
 reading says. The chat note and engine.log print the same sentence with the same numbers, and
 engine.log says «… was waiting for memory: it loads now» when a waiting resident loads.
 
+### When Light and Heavy do not both fit: Heavy first (final27h)
+
+With the founder's apps open (anonymous 17.7 GB, wired 20.2 GB with Light) about 23 GB are left
+beside Light for Heavy's 25.4 plus the margin; two better measures of free memory did not change that
+(LEARNINGS 2026-11-02). So when Heavy does not fit beside Light but fits alone, Heavy has priority:
+an idle Light is unloaded once («roles swapped» in engine.log) and yields its room. Requests for Light,
+the classifier's among them, go to Heavy as they are (thinking stays off, no note in the answer), and
+a preload of Light answers `deferred`. Light comes back by itself after `light_return_after` (5 min)
+once it fits beside Heavy with the margin, within the budget, and swap is not growing. Nothing unloads
+Light or Heavy for the other in any other case, so there is at most one swap of roles per change of
+memory. The documents and images models still load only when they fit, else they wait and say so.
+
 ## Router flags and host decisions
 
 | Today | With the plan |

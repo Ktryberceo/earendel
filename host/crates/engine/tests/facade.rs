@@ -1704,6 +1704,9 @@ fn heavy_waits_while_light_and_heavy_do_not_fit_in_the_memory_macos_has_and_load
     assert_eq!(loads("qwen3.6-35b-coding"), 0, "Heavy does not take Light's room at start");
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
     assert_eq!(loads("qwen3.5-9b"), 1, "Light, the floor of the plan, loads");
+    // Light took its room: 15 GB left beside it. Heavy does not fit even without Light (15 + 11.09
+    // < 30.35), so the roles are not swapped and Heavy waits.
+    *available.lock().unwrap() = 15.0;
     let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
     assert_eq!(status, 200);
     let v: Value = serde_json::from_slice(&body).unwrap();
@@ -1752,4 +1755,68 @@ fn a_waiting_heavy_does_not_load_while_swap_is_growing_and_loads_once_it_holds()
         std::thread::sleep(Duration::from_millis(100));
     }
     assert_eq!(loads("qwen3.6-35b-coding"), 1, "swap still: Heavy loads by itself");
+}
+
+/// final27h: with Giuseppe's apps open (anonymous 17.7 GB, wired 20.2) Light and Heavy do not both fit
+/// (≈23 GB left beside Light for Heavy's 25.4 + margin). Heavy, the default chat model, has priority:
+/// Light is unloaded once, logged, and its requests (the classifier, no thinking) go to Heavy.
+#[test]
+fn when_light_and_heavy_do_not_both_fit_heavy_stays_and_light_s_requests_go_to_it() {
+    let available = Arc::new(Mutex::new(23.0));
+    let w = world_plan_reading(available.clone());
+    let count = |path: &str, m: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == path && b["model"] == m).count();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    assert_eq!(count("/models/load", "qwen3.5-9b"), 1);
+    // Heavy alone needs 25.35 + 5 = 30.35; beside Light 23 GB are free, without it 34.1.
+    let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    *available.lock().unwrap() = 10.0;
+    assert_eq!(count("/models/unload", "qwen3.5-9b"), 1, "Light yields its room once");
+    assert_eq!(count("/models/load", "qwen3.6-35b-coding"), 1, "Heavy is resident");
+    // The classifier's call (Light, no thinking, tools) is answered by Heavy, with no note in it.
+    let classifier = json!({"model": "qwen3.5:9b", "stream": false, "think": false, "messages": [{"role": "user", "content": "ciao"}],
+        "tools": [{"type": "function", "function": {"name": "answer", "parameters": {"type": "object", "properties": {}}}}]});
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(classifier));
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["message"]["content"], "4", "no note in a classifier's answer: {v}");
+    assert_eq!(v["model"], "qwen3.5:9b", "Ollama answers with the name asked for");
+    let routed: Vec<Value> = w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b["model"].clone()).collect();
+    assert_eq!(routed, vec![json!("qwen3.6-35b-coding")]);
+    // A preload of Light while it yields does not load it; nothing swaps back and forth.
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(count("/models/load", "qwen3.5-9b"), 1, "Light not loaded again while there is no room");
+    assert_eq!(count("/models/unload", "qwen3.6-35b-coding"), 0, "Heavy never unloaded");
+}
+
+/// Light comes back by itself once it fits beside Heavy, after it has yielded for a while; one swap of
+/// roles per change of memory, never back and forth.
+#[test]
+fn light_comes_back_beside_heavy_once_there_is_room_and_only_once() {
+    let available = Arc::new(Mutex::new(23.0));
+    let w = world_plan_with(available.clone(), |c| c.light_return_after = Duration::from_millis(400));
+    let count = |path: &str, m: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == path && b["model"] == m).count();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    *available.lock().unwrap() = 10.0;
+    assert_eq!(count("/models/unload", "qwen3.5-9b"), 1);
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(count("/models/load", "qwen3.5-9b"), 1, "10 GB beside Heavy: Light (11.09 + 5) still waits");
+    // Docker closed: Light fits beside Heavy again.
+    *available.lock().unwrap() = 20.0;
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while count("/models/load", "qwen3.5-9b") < 2 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(count("/models/load", "qwen3.5-9b"), 2, "Light back beside Heavy");
+    // Memory gets tight again: nothing unloads; the next swap needs Heavy to load again.
+    *available.lock().unwrap() = 3.0;
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(count("/models/unload", "qwen3.5-9b"), 1);
+    assert_eq!(count("/models/unload", "qwen3.6-35b-coding"), 0);
+    // And a Light request goes to Light again.
+    request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
+    let last = w.seen.lock().unwrap().iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b["model"].clone());
+    assert_eq!(last, Some(json!("qwen3.5-9b")));
 }
