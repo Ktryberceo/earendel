@@ -932,7 +932,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 }
                 control = button
             } else {
-                control = SettingsBadge("In uso", tone: .good, symbol: "checkmark")
+                control = SettingsBadge(offer.stateText, tone: .good, symbol: "checkmark")
             }
             if let trash {
                 let pair = NSStackView(views: [control, trash])
@@ -1070,7 +1070,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
     /// «Motore locale» and «Questo Mac»: the engine inside the app with its version, and this
-    /// Mac's memory on one line.
+    /// Mac's memory on one line, going on to a second when the page is narrower.
     private func showMachine(_ info: MachineInfo?) {
         machine = info
         let version = info?.runtime.map { String($0.split(separator: " ").last ?? "") }
@@ -1089,17 +1089,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 pair.spacing = 6
                 return pair
             } + [SettingsBadge("Memoria unificata")]
-            let facts = NSStackView(views: parts)
-            facts.spacing = 22
-            facts.alignment = .centerY
-            facts.translatesAutoresizingMaskIntoConstraints = false
+            let facts = SettingsFlow(parts, spacing: 22)
             let holder = NSView()
             holder.translatesAutoresizingMaskIntoConstraints = false
             holder.identifier = NSUserInterfaceItemIdentifier("machine-facts")
             holder.addSubview(facts)
             NSLayoutConstraint.activate([
                 facts.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: SettingsStyle.rowInset.left),
-                facts.trailingAnchor.constraint(lessThanOrEqualTo: holder.trailingAnchor, constant: -SettingsStyle.rowInset.right),
+                facts.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -SettingsStyle.rowInset.right),
                 facts.topAnchor.constraint(equalTo: holder.topAnchor, constant: 4),
                 facts.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -4),
             ])

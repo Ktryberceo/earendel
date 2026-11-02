@@ -1326,6 +1326,27 @@ fn the_catalog_of_equivalent_models_has_badges_for_this_mac() {
     assert_eq!((heavy["role"].clone(), heavy["fits"].clone()), (json!("heavy"), json!(false)), "{heavy}");
     assert!(heavy["need_gb"].as_f64().unwrap() > 21.0 && heavy["badges"][0] == "Troppo grande per questo Mac");
     assert!(heavy["source"].as_str().unwrap().starts_with("https://huggingface.co/ggml-org/Qwen3.6-35B-A3B-GGUF/blob/"));
+    let medium = offers.iter().find(|o| o["name"] == "Qwen3.8 27B").unwrap();
+    assert_eq!((medium["arc_level"].clone(), medium["in_use"].clone()), (Value::Null, json!(false)), "Arc Medium is not on this Mac: {medium}");
+}
+
+/// final27 (2026-11-02): «Qwen3.8 27B · Il modello di Arc Medium» offered «Scarica · 19,6 GB» while
+/// Arc Medium was on the Mac, «scaricato, pronto all'uso». Arc's own file is another GGUF of the same
+/// model (Ollama's, 16,8 GB), so the catalog's folder never has it: the offer says the level has it.
+#[test]
+fn the_catalog_does_not_offer_the_model_an_arc_level_already_has() {
+    let w = world_with(vec![], |cfg| {
+        let ollama = FakeOllama::new(cfg.store.ollama.as_ref().unwrap());
+        let medium = ollama.model_v2("qwen3.8", "27b", b"M", Some(b"MP"), json!({}));
+        cfg.catalog.entries.push(Entry::new("qwen3.8:27b", Role::Medium, "qwen3.8", "27b-q4_K_M", &medium.manifest));
+    });
+    let v: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/models/catalog", None).1).unwrap();
+    let offer = |name: &str| v["offers"].as_array().unwrap().iter().find(|o| o["name"] == name).cloned().unwrap();
+    let medium = offer("Qwen3.8 27B");
+    assert_eq!((medium["arc_level"].clone(), medium["in_use"].clone(), medium["installed"].clone()), (json!("medium"), json!(true), json!(false)), "{medium}");
+    // Arc Heavy's model is a coding build of this base: a different model, still offered.
+    let heavy = offer("Qwen3.6 35B-A3B");
+    assert_eq!((heavy["arc_level"].clone(), heavy["in_use"].clone()), (Value::Null, json!(false)), "{heavy}");
 }
 
 /// «Usa per» through the engine: admin only, the file checked and its fit said before anything is

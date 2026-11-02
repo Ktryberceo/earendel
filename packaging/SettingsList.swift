@@ -80,3 +80,66 @@ final class SettingsBadge: NSView {
         return line
     }
 }
+
+/// Views side by side at their own size, going on to the next line when the width runs out: a
+/// view is never squeezed («Questo Mac», final27: «Libera adesso 5,8» lost its «GB» at 1100 pt).
+final class SettingsFlow: NSView {
+    private let spacing: CGFloat
+    private let lineSpacing: CGFloat
+    private var laidWidth: CGFloat = -1
+
+    init(_ views: [NSView], spacing: CGFloat, lineSpacing: CGFloat = 8) {
+        self.spacing = spacing
+        self.lineSpacing = lineSpacing
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        for view in views {
+            view.translatesAutoresizingMaskIntoConstraints = true
+            addSubview(view)
+        }
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+
+    /// Each view's frame for `width`, lines centred vertically, and the height they take.
+    private func place(_ width: CGFloat) -> ([NSRect], CGFloat) {
+        var lines: [[(Int, NSSize)]] = [[]]
+        var x: CGFloat = 0
+        for (index, view) in subviews.enumerated() {
+            let size = view.fittingSize
+            if x > 0 && x + size.width > width {
+                lines.append([])
+                x = 0
+            }
+            lines[lines.count - 1].append((index, size))
+            x += size.width + spacing
+        }
+        var frames = [NSRect](repeating: .zero, count: subviews.count)
+        var y: CGFloat = 0
+        for line in lines where !line.isEmpty {
+            let height = line.map(\.1.height).max() ?? 0
+            var x: CGFloat = 0
+            for (index, size) in line {
+                frames[index] = NSRect(x: x, y: y + (height - size.height) / 2, width: size.width, height: size.height)
+                x += size.width + spacing
+            }
+            y += height + lineSpacing
+        }
+        return (frames, max(y - lineSpacing, 0))
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: place(bounds.width > 0 ? bounds.width : .greatestFiniteMagnitude).1)
+    }
+
+    override func layout() {
+        super.layout()
+        for (view, frame) in zip(subviews, place(bounds.width).0) { view.frame = frame }
+        if bounds.width != laidWidth {
+            laidWidth = bounds.width
+            invalidateIntrinsicContentSize()
+        }
+    }
+}
