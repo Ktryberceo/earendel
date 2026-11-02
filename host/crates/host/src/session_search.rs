@@ -898,7 +898,7 @@ pub fn mcp(sources: &Sources, method: &str, body: &[u8], user: Option<&str>, cha
                 return answer(tool_text("Non ho proposto nulla.".into(), true));
             };
             let now = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-            let (text, error) = crate::personal_memory::tool_answer(&path, params.get("arguments").unwrap_or(&Value::Null), now);
+            let (text, error) = crate::personal_memory::tool_answer(&path, params.get("arguments").unwrap_or(&Value::Null), now, chat);
             answer(tool_text(text, error))
         }
         "tools/call" => {
