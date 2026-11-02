@@ -15,19 +15,19 @@ use std::sync::Arc;
 use tokio::net::tcp::OwnedReadHalf;
 use tokio::net::{TcpListener, TcpStream};
 
-/// `reasoning.PHASE_LABEL`
+/// `reasoning.PHASE_LABEL`, in Earendel's language (crate::language).
 pub fn phase_label(phase: &str) -> &'static str {
     match phase {
-        "inoltro" => "Invio la richiesta.",
-        "attesa" => "In attesa della risposta.",
-        "calcolo" => "Verifico il calcolo.",
-        "strumento" => "Eseguo l'azione.",
-        "pensiero" => "Sto ragionando.",
+        "inoltro" => crate::language::pick("Invio la richiesta.", "Sending the request."),
+        "attesa" => crate::language::pick("In attesa della risposta.", "Waiting for the answer."),
+        "calcolo" => crate::language::pick("Verifico il calcolo.", "Checking the calculation."),
+        "strumento" => crate::language::pick("Eseguo l'azione.", "Running the action."),
+        "pensiero" => crate::language::pick("Sto ragionando.", "Thinking."),
         "risposta" => "",
-        "scaduta" => EXPIRED,
-        "annullata" => CANCELLED,
-        "fallita" => FAILED,
-        "instradamento" => "Arc legge la richiesta e sceglie cosa fare.",
+        "scaduta" => crate::language::pick(EXPIRED, "This request expired. I am not using a partial answer."),
+        "annullata" => crate::language::pick(CANCELLED, "Request cancelled."),
+        "fallita" => crate::language::pick(FAILED, "The request failed."),
+        "instradamento" => crate::language::pick("Arc legge la richiesta e sceglie cosa fare.", "Arc reads the request and chooses what to do."),
         _ => "",
     }
 }
@@ -35,10 +35,10 @@ pub fn phase_label(phase: &str) -> &'static str {
 /// `reasoning.FILE_PHASE_LABEL`
 pub fn file_phase_label(phase: &str) -> Option<&'static str> {
     Some(match phase {
-        "inoltro" => "File: invio la richiesta al modello.",
-        "attesa" => "File: il modello scrive il contenuto dell'allegato.",
-        "pensiero" => "File: il modello sta ragionando sul contenuto.",
-        "strumento" => "File: creo e verifico l'allegato.",
+        "inoltro" => crate::language::pick("File: invio la richiesta al modello.", "File: sending the request to the model."),
+        "attesa" => crate::language::pick("File: il modello scrive il contenuto dell'allegato.", "File: the model is writing the attachment’s content."),
+        "pensiero" => crate::language::pick("File: il modello sta ragionando sul contenuto.", "File: the model is thinking about the content."),
+        "strumento" => crate::language::pick("File: creo e verifico l'allegato.", "File: creating and checking the attachment."),
         _ => return None,
     })
 }
