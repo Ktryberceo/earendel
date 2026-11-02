@@ -466,8 +466,6 @@ fn an_aggregate_question_on_attached_tables_is_chat_without_the_classifier() {
     }
     for (text, names) in [
         ("Quanto ho speso in totale per ogni anno?", vec!["spese.xlsx"]),
-        ("Quanto ho speso in totale?", vec!["spese.csv", "scontrino.pdf"]),
-        ("Chi ha pagato la bolletta di marzo?", vec!["spese.csv"]),
         ("Calcola il totale per anno e salvalo in un file Excel", vec!["spese.csv"]),
         ("Converti il totale per anno in un grafico", vec!["spese.csv"]),
     ] {
@@ -502,4 +500,75 @@ fn the_live_request_shape_of_a_total_over_an_attached_csv_is_settled_by_the_rule
     let mut image = body.clone();
     image["messages"][0]["content"] = json!([{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA"}}]);
     assert_eq!(routed(&mut image, false, &mut Routes::new()).1, 1);
+}
+
+/// One attached file in the shape the app sends it: in `files`, in `user_message.files` and in the
+/// message's own `files`, with the preview and text the task loop adds before routing.
+fn live_attached(text: &str, name: &str) -> Value {
+    let item = json!({"type": "file", "file": {"id": "a1b2", "filename": name, "meta": {"name": name, "size": 121_000}},
+                      "id": "a1b2", "url": "a1b2", "name": name, "status": "uploaded", "size": 121_000, "error": "",
+                      "itemId": "i1", "context": "full"});
+    let mut body = json!({"model": "qwen3.6:35b-coding", "chat_id": "c1", "id": "m1", "files": [item.clone()],
+                          "user_message": {"id": "u1", "parentId": null, "role": "user", "content": text, "files": [item.clone()]},
+                          "messages": [{"role": "user", "content": text, "files": [item.clone()]}]});
+    body[PREVIEW_KEY] = json!({"a1b2": ["Capitolo primo.", "Il faro sorgeva sullo scoglio."]});
+    body[TEXT_KEY] = json!({"a1b2": {"name": name, "text": "Capitolo primo.\nIl faro sorgeva sullo scoglio.\n"}});
+    body
+}
+
+/// Live final27o (2026-11-02 21:52): a question on an attached 118 KB text waited 12.58 s for the
+/// classifier's thinking confirmation, its follow-up 11.28 s. A question about attached documents
+/// that asks for nothing to be made, run or saved is the chat, settled by the rules; the follow-up
+/// too, with the file only in the history.
+#[test]
+fn a_question_about_an_attached_document_is_chat_without_the_classifier() {
+    for (text, name) in [
+        ("Nel documento allegato: come si chiamava la guardiana del faro, in che anno fu acceso il faro e ogni quanti secondi suonava la campana di nebbia?", "cronaca-faro.txt"),
+        ("Dal file: chi firma la relazione?", "relazione.pdf"),
+        ("Cosa dice il contratto sul recesso?", "contratto.docx"),
+        ("Riassumi il documento in cinque punti", "verbale.md"),
+        ("Chi ha pagato la bolletta di marzo?", "spese.csv"),
+        ("What does the report say about the budget?", "report.pdf"),
+    ] {
+        let (route, asked) = routed(&mut live_attached(text, name), false, &mut Routes::new());
+        let route = route.unwrap();
+        assert_eq!((route["source"].clone(), route["route"].clone(), asked), (json!("rule"), json!("chat"), 0), "{text}");
+        assert!(route.get("figures").is_none(), "{text}: no table figures");
+    }
+    // The follow-up: the file is in the first message only; Open WebUI may or may not repeat it in `files`.
+    for repeat in [true, false] {
+        let first = live_attached("Nel documento: come si chiamava la guardiana?", "cronaca-faro.txt");
+        let item = first["files"][0].clone();
+        let follow = "E come si chiamava il gatto del faro, e da quale città veniva il dottor Fumagalli?";
+        let mut body = json!({"model": "qwen3.6:35b-coding", "chat_id": "c1", "id": "m3",
+                              "user_message": {"id": "u3", "role": "user", "content": follow, "files": []},
+                              "messages": [{"role": "user", "content": "Nel documento: come si chiamava la guardiana?", "files": [item.clone()]},
+                                           {"role": "assistant", "content": "Ottavia."},
+                                           {"role": "user", "content": follow}]});
+        if repeat {
+            body["files"] = json!([item]);
+        }
+        let (route, asked) = routed(&mut body, false, &mut Routes::new());
+        assert_eq!((route.unwrap()["source"].clone(), asked), (json!("rule"), 0), "follow-up, files repeated: {repeat}");
+    }
+}
+
+/// The same attachments with a request to build, run, change or save something still reach the
+/// classifier (and so the developer path), and so do code files and images.
+#[test]
+fn work_on_an_attached_file_still_goes_to_the_classifier() {
+    for (text, name) in [
+        ("Crea un programma che legge questo file e conta le parole", "cronaca-faro.txt"),
+        ("Scrivi uno script Python che estrae i nomi dal documento", "cronaca-faro.txt"),
+        ("Correggi questo codice", "main.py"),
+        ("Cosa fa questa funzione?", "main.rs"),
+        ("Correggi gli errori di battitura nel documento", "lettera.docx"),
+        ("Salva il riassunto del documento in un file", "verbale.md"),
+        ("Puoi tradurre il documento in inglese?", "verbale.md"),
+        ("Esegui il notebook allegato", "analisi.ipynb"),
+        ("Cosa c'è in questa foto?", "foto.png"),
+        ("Nel documento allegato: chi firma?\nPoi preparami una lettera di risposta.", "relazione.pdf"),
+    ] {
+        assert_eq!(routed(&mut live_attached(text, name), false, &mut Routes::new()).1, 1, "{text}: still the classifier");
+    }
 }

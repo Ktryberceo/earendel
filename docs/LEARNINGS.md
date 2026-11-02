@@ -2260,3 +2260,21 @@ live capture. Rule now: an answered call with no usage counts bytes/3 tokens eac
 provider's highest known price, marked `usage_estimated`. Lesson: a cost path must fail high, never
 to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
 `a_call_without_reported_usage_counts_a_prudent_estimate_never_zero`.
+
+## 2026-11-02 — Document questions route by rule; the 383 tok/s prefill was the whole process, not the file
+
+- Live final27o: every turn with an attached document waited 11–12.6 s for the classifier's
+  thinking confirmation, the same cost the table rule removed for totals. The rule now covers a
+  question about attached documents (`asks_about_documents`, chat_agent.rs). It gives way to any
+  verb of making, changing or running, any program word, any save or export word, code files and
+  images. The follow-up counts files of earlier messages too, since Open WebUI may not repeat them in
+  `files`. Tests: rule_tests.rs, with both kinds of request in the app's shape.
+- The 28,840-token prefill at 383 tok/s (llama-server.log, task 1991) ran in 512-token batches. It
+  started at 663 tok/s for the first 2,048 tokens and fell steadily as the context grew. In the same
+  process, short prompts of about 1,200 tokens also ran at only 470–700 tok/s, against 1,057
+  standalone (Earendel closed). So the whole process was slow, not the long file. The likely causes
+  are memory pressure or heat (15.9 GB free, a memory-pressure unload earlier in engine.log), plus
+  attention cost growing with length. Not proven: measure the same file in ABBA order with the app
+  idle.
+- Same run: the embedding model was refused («0.0 GB do not fit», 503), so Open WebUI marked the
+  upload failed. The filter then sends a failed file whole, which is why the answer still worked.

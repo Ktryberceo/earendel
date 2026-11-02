@@ -300,7 +300,8 @@ fn chat_agent_a_small_text_file_is_read_in_the_chat_whole() {
 
 /// The classifier's quick «chat» (Light, no thinking; founder decision 2026-11-02: under about 2 s)
 /// is one call for every chat without attachments; an attachment is decided again with thinking
-/// (measured live 2026-11-02: 3 commands on attachments stayed in the chat without it).
+/// (measured live 2026-11-02: 3 commands on attachments stayed in the chat without it). A plain question
+/// about an attached document is settled by the rules instead (rule_tests).
 #[test]
 fn a_chat_without_attachments_routes_in_one_quick_call() {
     if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
@@ -318,7 +319,7 @@ fn a_chat_without_attachments_routes_in_one_quick_call() {
                                       {"role": "assistant", "content": "Fatto."},
                                       {"role": "user", "content": "non funziona con i file in latin-1, sistemalo"}]});
     let pdf = json!({"files": [{"type": "file", "id": "p1", "name": "contratto.pdf"}],
-                     "messages": [{"role": "user", "content": "quanto dura questo contratto?"}]});
+                     "messages": [{"role": "user", "content": "riscrivi questo contratto in parole semplici"}]});
     for (body, routes) in [(first, Routes::new()), (follow, Routes::new()), (delivered, Routes::new()), (project, remembered), (pdf, Routes::new())] {
         for model in CHAT_MODELS {
             let mut body = body.clone();

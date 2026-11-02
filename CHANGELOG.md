@@ -14,6 +14,13 @@
   `usage_estimated`. Reported usage (xAI's per-chunk object, OpenAI's final chunk, Anthropic's
   events) is still counted exactly.
 
+### A question about an attached document skips the router's thinking pass
+- A short question about attached documents (text, PDF, Word, Markdown, tables), or a «Riassumi…»,
+  that asks for nothing to be built, run, changed or saved is now settled as chat by the rules,
+  follow-ups included (live final27o: 12.58 s and 11.28 s of classifier thinking before such
+  answers). Code files, notebooks, images and requests like «crea un programma che legge questo
+  file» or «correggi questo codice» still go to the classifier.
+
 ### Minor wording fixes from the final27 live test
 - Italian chat: the attachment chip («Rimuovi il file»), the sources button («Mostra o nascondi 1
   fonte»), the search modal's hints and «Scegli una sessione da vedere in anteprima» (it came out as
