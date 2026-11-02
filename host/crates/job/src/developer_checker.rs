@@ -1025,7 +1025,7 @@ const LISTING: &str = "import json, os\nr = 'build/checker-in'\nprint(json.dumps
 pub const RUN_DIR: &str = "build/checker-run";
 
 /// The file the program writes: the contract's `output`, else the one the check's arguments name
-/// after `-o`, `--output` or `--output=`.
+/// after `-o`, `--output` or `--output=`, else the last argument naming a file the check does not give.
 fn output_of(contract: &Value, given: &Value) -> String {
     let named = py::str_or_empty(get(contract, "output"));
     if !named.is_empty() {
@@ -1040,7 +1040,21 @@ fn output_of(contract: &Value, given: &Value) -> String {
             return args[i + 1].clone();
         }
     }
-    String::new()
+    // A file name no check gives, as a plain argument (`main.py in.csv out.csv`): the file the program
+    // writes. Live test final27c: the new CSV went there, stdout stayed empty for every input, and
+    // different data looked like the same result (input_ignored).
+    let mut inputs: Vec<String> = py::list(get(given, "files")).iter().map(|f| py::str_of(get(f, "name"))).collect();
+    inputs.extend(get(given, "attachment").as_str().map(str::to_string));
+    args.iter()
+        .rev()
+        .find(|a| {
+            let lower = a.to_lowercase();
+            pycompat::pyre!(r"[\w][\w-]*(\.[\w-]+)*\.[A-Za-z][A-Za-z0-9]{0,5}").is_fullmatch(a)
+                && !crate::developer_acceptance::SOURCE_SUFFIXES.iter().any(|x| lower.ends_with(x))
+                && !inputs.iter().any(|g| g == *a || g.starts_with(&format!("{a}/")))
+        })
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// A check whose program writes a named file ([`output_of`]).
@@ -1795,6 +1809,37 @@ mod tests {
         assert_eq!(better_contract(bnb.clone(), worse, &planned), bnb, "no better: the first stays");
         assert_eq!(better_contract(bnb.clone(), Value::Null, &planned), bnb, "the second failed: the first stays");
         assert!(uncovered_parts(&bnb, &["main.py".to_string()]).is_empty(), "one program: nothing to split");
+    }
+
+    /// The Celsius converter as delivered on final27c (progetto-b01f7c7b14ab): `main.py IN OUT`, the
+    /// new CSV in OUT, nothing on stdout.
+    fn fahrenheit(argv: &[String], _: &str, here: &Map<String, Value>) -> (String, i64, Option<(String, String)>) {
+        let (Some(input), Some(out)) = (argv.get(2), argv.get(3)) else { return ("usage: main.py input_csv output_csv\n".into(), 2, None) };
+        let Some(data) = here.get(input.as_str()).and_then(py::bytes_of) else { return (format!("Errore: file non trovato: {input}\n"), 1, None) };
+        let mut csv = "citta;c;f\n".to_string();
+        for line in String::from_utf8_lossy(&data).lines().skip(1) {
+            let (city, c) = line.split_once(';').unwrap();
+            let c: f64 = c.trim().parse().unwrap();
+            csv += &format!("{city};{c};{:.2}\n", c * 9.0 / 5.0 + 32.0);
+        }
+        (String::new(), 0, Some((out.clone(), csv)))
+    }
+
+    /// Live test final27c: a program that writes the file its last argument names, and prints nothing.
+    /// The checker read only stdout, empty for every input, so different data looked like the same
+    /// result. The file a positional argument names, when no check gives it, is the program's output.
+    #[test]
+    fn the_file_a_positional_argument_names_is_the_output_read() {
+        let ws = FolderFake { sources: vec![("main.py", "print(1)\n")], program: fahrenheit, files: Mutex::new(Map::new()), runs: Mutex::new(Vec::new()) };
+        let case = |text: &str, shows: &str| json!({"given": {"args": ["temperature.csv", "risultato.csv"], "stdin": "", "keys": "",
+            "files": [{"name": "temperature.csv", "text": text}]}, "sees": "Il nuovo CSV ha la colonna in Fahrenheit.", "shows": [shows]});
+        let contract = validate_contract(&json!({"kind": "cli", "command": ["python3", "main.py"], "output": "", "checks": [
+            case("citta;c\nRoma;100\nOslo;0\n", "212.00"), case("citta;c\nYakutsk;-40\n", "-40.00")]}));
+        assert_eq!(output_of(&contract, get(&py::list(get(&contract, "checks"))[0], "given")), "risultato.csv");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let verdict = rt.block_on(check(&ws, &contract, &[], None, None, &Value::Null, &s("state"))).unwrap();
+        assert_eq!(get(&verdict, "state"), &json!("observed_pass"), "{verdict}");
+        assert!(py::str_of(&get(&verdict, "observed")[0]["observed"]).contains("Roma;100;212.00"), "{verdict}");
     }
 
     #[test]
