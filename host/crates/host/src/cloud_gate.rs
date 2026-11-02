@@ -340,6 +340,13 @@ pub fn arc_tools(existing: &Value) -> Value {
     tools
 }
 
+/// Arc's tool ids a cloud model may have: all but the sessions search, whose results (the person's
+/// other chats, the journals of jobs on projects without cloud consent) would leave the Mac
+/// (security review 2026-11-02, S1; Memoria leaves only with its own «cloud» switch).
+pub fn cloud_tool_ids(ids: &Value) -> Value {
+    Value::Array(ids.as_array().into_iter().flatten().filter(|id| id.as_str() != Some(SESSIONS_TOOL_ID)).cloned().collect())
+}
+
 /// The selector's record of a cloud model, as earendel-setup's pinning writes it at start
 /// (pin_chat_models.rs `cloud_model_body`): active, in «Nel cloud», named with the provider and
 /// the warning that the messages leave the Mac, with Arc's tools ([`arc_tools`]).
@@ -355,6 +362,7 @@ pub fn selector_record(name: &str, label: &str, provider: &str, arc: &Value) -> 
     for key in ["toolIds", "defaultFeatureIds", "capabilities", "builtinTools"] {
         meta[key] = arc[key].clone();
     }
+    meta["toolIds"] = cloud_tool_ids(&arc["toolIds"]);
     json!({
         "id": name,
         "name": title,
@@ -502,7 +510,7 @@ mod arc_tools_tests {
         assert_eq!(updates.len(), 2);
         for (_, record) in &updates {
             let meta = &record["meta"];
-            assert_eq!(meta["toolIds"], arc["meta"]["toolIds"], "Arc's tools, as this Mac has them");
+            assert_eq!(meta["toolIds"], json!([]), "Arc's tools as this Mac has them, without the sessions search");
             assert_eq!(meta["defaultFeatureIds"], json!(["web_search"]), "web search on from the first message");
             assert_eq!(meta["builtinTools"], arc["meta"]["builtinTools"], "not every built-in category");
             assert_eq!(meta["capabilities"], arc["meta"]["capabilities"]);
@@ -510,6 +518,18 @@ mod arc_tools_tests {
         }
         assert_eq!(updates[0].1["meta"]["description"], "Nel cloud: i messaggi di questa chat vanno a xAI.", "the notice stays");
         assert_eq!(updates[1].1["meta"]["tags"], json!([{"name": "Nel cloud · ChatGPT"}]));
+    }
+
+    /// Security review 2026-11-02 (S1): a cloud record carried `server:mcp:earendel-sessioni`, so a
+    /// cloud model could call `cerca_sessioni` and receive the person's other chats and the journals
+    /// of jobs on projects without cloud consent. A cloud record keeps `write_file` (what comes in)
+    /// and never the sessions search (what would go out).
+    #[test]
+    fn a_cloud_record_never_carries_the_sessions_search() {
+        for existing in [json!([]), json!([arc_record()])] {
+            let record = selector_record("cloud/anthropic/claude-haiku-5-5", "Claude Haiku 5.5", "Anthropic", &arc_tools(&existing));
+            assert_eq!(record["meta"]["toolIds"], json!([FILE_TOOL_ID]), "{existing}");
+        }
     }
 
     #[test]
