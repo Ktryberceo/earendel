@@ -921,6 +921,29 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-02 — Live testing while the founder uses the Mac: what works in the background.**
+
+final27's live test ran behind Giuseppe's own windows (his rule: never his mouse or keyboard). Works with
+Earendel not frontmost: accessibility actions (AXPress on menu items, buttons, checkboxes, radio buttons,
+pop-up menus and their items; AXValue on native fields; AXFocused), key events posted to the app's pid
+(CGEvent.postToPid: ⌘N, ⌃Tab, ⌘+, Return, Esc, typed Unicode text into the focused field), reading
+everything back from the AX tree and `defaults read`, `screencapture -l <window id>` for native views.
+Does not work: Open WebUI's pop-up menus («Altro»/+, the menus under an answer) open only on a real
+pointer event; the web view does not paint while occluded (a window capture shows it blank); windows a
+menu item opens (Verifica, Progetti, Quick Entry, the undo sheets) are not ordered in while the app is
+inactive; ⌘X/⌘C in the web composer did not reach the pasteboard; AXShowMenu is unsupported on the
+sidebar rows. Two traps: `pbcopy` without a UTF-8 locale pasted «perché» as «perch√©»; a ⌘W sent with
+another app in front closes that app's window — send keys to the pid, never through System Events
+keystroke. Evidence: output/final27-esiti.md (2026-11-02).
+Learned later the same day: Open WebUI's model selector and its items do respond to AXPress («Modello
+scelto: …», «Scegli il modello …»), so models can be switched without a pointer; after an app restart
+started with `open -g`, Unicode text posted to the pid enters the composer again, but after
+«Riavvia ora» or `open -a` it did not (it fired Open WebUI's shortcuts instead: search, settings), so
+check the field's AXValue after typing; the accessibility tree splits a line around an inline chip
+(source citations, «Vedi fonte: …») and wraps alert text, which twice looked like a defect: confirm
+with a screenshot before reporting. Measure speed in ABBA order: on the M2 Max the same run lost ≈20 %
+within ten minutes from heat.
+
 - **2026-11-02 — Heavy's MTP draft: no measurable gain or loss on the M2 Max; thermal drift is larger
   than the difference, so measure in ABBA order.** DwarfStar study idea 7. Bundled llama-server
   b11960, Earendel closed, q8_0 KV, thinking off, 400 tokens at temperature 0.6. A first run at ctx
