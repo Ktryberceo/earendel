@@ -74,6 +74,9 @@ pub struct Shape {
     /// Tokens the messages would take, from their size (≈3 bytes per token; LEARNINGS 2026-10-29
     /// measured 2.8): a request cut before llama-server counted them is judged by this.
     pub estimate: i64,
+    /// Messages before the first question (the system's): with the tools, the start every request
+    /// of this kind repeats, and where llama-server keeps a checkpoint (the first user message).
+    pub stable: usize,
 }
 
 impl Shape {
@@ -89,6 +92,7 @@ impl Shape {
             topic: topic.unwrap_or_default(),
             roles: messages.iter().map(|m| m["role"].as_str().unwrap_or("?").to_string()).collect(),
             estimate: (json!(messages).to_string().len() / 3) as i64,
+            stable: messages.iter().position(|m| m["role"] == "user").unwrap_or(messages.len()),
         }
     }
 }
@@ -216,14 +220,36 @@ pub struct Lease {
     pub started: std::time::Instant,
 }
 
+struct Unsaved {
+    /// The file's key: the chat's, or `anchor-<mark>` for a stable start.
+    key: String,
+    at: std::time::Instant,
+    tokens: i64,
+    marks: Vec<String>,
+    topic: String,
+}
+
+impl Unsaved {
+    fn of(key: &str, tokens: i64, shape: &Shape) -> Unsaved {
+        Unsaved { key: key.into(), at: std::time::Instant::now(), tokens, marks: shape.marks.clone(), topic: shape.topic.clone() }
+    }
+}
+
+/// A saved file's start, from the marks file beside it.
+struct Saved {
+    name: String,
+    held: Held,
+    bytes: u64,
+}
+
 #[derive(Default)]
 struct State {
     /// What each model's slots hold now, as far as this process knows.
     holds: HashMap<String, HashMap<usize, String>>,
     busy: HashMap<String, Vec<usize>>,
     slots: HashMap<String, usize>,
-    /// Slots holding a long chat not saved since its last answer: (key, when it was answered, tokens).
-    unsaved: HashMap<String, HashMap<usize, (String, std::time::Instant, i64)>>,
+    /// Slots holding a long chat (or an anchor) not saved since its last answer.
+    unsaved: HashMap<String, HashMap<usize, Unsaved>>,
     /// Tokens in each chat's file on disk, by file name.
     on_disk: HashMap<String, i64>,
     /// Bytes this process has written to the folder.
@@ -243,6 +269,10 @@ pub const CUT_AFTER: Duration = Duration::from_secs(15);
 
 /// The tokens of a slot cut while reading: unknown until llama-server saves it (`n_saved`).
 const UNKNOWN_TOKENS: i64 = i64::MAX / 4;
+
+/// A prompt at least this long whose stable start no saved file holds is kept as that start's
+/// anchor (ds4 anchors prompts of 512-30000 tokens).
+pub const ANCHOR_TOKENS: i64 = 512;
 
 pub fn worth_saving(tokens: i64, on_disk: Option<i64>) -> bool {
     match on_disk {
@@ -275,7 +305,7 @@ impl SlotCache {
 
     /// Saves `slot` of `router_id` when it holds an unsaved chat; the log line, if any.
     fn save_unsaved(&self, router_port: u16, router_id: &str, slot: usize) -> Option<String> {
-        let (key, _, tokens) = self.state().unsaved.get_mut(router_id)?.remove(&slot)?;
+        let Unsaved { key, tokens, marks, topic, .. } = self.state().unsaved.get_mut(router_id)?.remove(&slot)?;
         let name = Self::file_name(router_id, &key);
         let on_disk = if self.dir.join(&name).is_file() { self.state().on_disk.get(&name).copied() } else { None };
         if !worth_saving(tokens, on_disk) {
@@ -287,7 +317,11 @@ impl SlotCache {
             if let Ok(text) = &outcome {
                 let reply: Value = serde_json::from_str(text).unwrap_or(Value::Null);
                 st.written += reply["n_written"].as_u64().unwrap_or(0);
-                st.on_disk.insert(name.clone(), reply["n_saved"].as_i64().unwrap_or(if tokens == UNKNOWN_TOKENS { 0 } else { tokens }));
+                let saved = reply["n_saved"].as_i64().unwrap_or(if tokens == UNKNOWN_TOKENS { 0 } else { tokens });
+                st.on_disk.insert(name.clone(), saved);
+                // Beside the file, its start: hashes only, for the longest-start lookup after a restart.
+                let start = json!({"model": router_id, "marks": marks, "topic": topic, "tokens": saved});
+                let _ = std::fs::write(self.dir.join(marks_name(&name)), start.to_string());
             }
             st.written as f64 / 1e9
         };
@@ -307,7 +341,7 @@ impl SlotCache {
             let st = self.state();
             st.unsaved
                 .iter()
-                .flat_map(|(id, m)| m.iter().filter(|(_, (_, at, _))| at.elapsed() >= self.idle).map(move |(s, _)| (id.clone(), *s)))
+                .flat_map(|(id, m)| m.iter().filter(|(_, u)| u.at.elapsed() >= self.idle).map(move |(s, _)| (id.clone(), *s)))
                 .filter(|(id, s)| !st.busy.get(id).is_some_and(|b| b.contains(s)))
                 .collect()
         };
@@ -368,7 +402,7 @@ impl SlotCache {
         // saved 65,000 tokens and restored the very file it had just written, 2.5-3.3 s each).
         let unsaved_here = {
             let mut st = self.state();
-            let same = st.unsaved.get(router_id).and_then(|m| m.get(&chosen.slot)).is_some_and(|(k, _, _)| k == key);
+            let same = st.unsaved.get(router_id).and_then(|m| m.get(&chosen.slot)).is_some_and(|u| u.key == key);
             if same && !chosen.holds_key {
                 st.holds.entry(router_id.into()).or_default().insert(chosen.slot, key.into());
             }
@@ -387,11 +421,28 @@ impl SlotCache {
                     if let Some(n) = restored {
                         st.on_disk.insert(name.clone(), n);
                     }
-                    st.held.entry(router_id.into()).or_default().insert(chosen.slot, Held { tokens: restored.unwrap_or(0), ..Held::default() });
                     drop(st);
+                    let start = self.saved(router_id).into_iter().find(|f| f.name == name).map(|f| f.held).unwrap_or_default();
+                    self.state().held.entry(router_id.into()).or_default().insert(chosen.slot, Held { tokens: restored.unwrap_or(0), ..start });
                     touch(&self.dir.join(&name));
                 }
                 let line = format!("restore {name} into slot {}: {}", chosen.slot, outcome.unwrap_or_else(|e| e));
+                note = Some(note.map_or(line.clone(), |saved| format!("{saved}; {line}")));
+            } else if let Some(best) = self.longest_start(router_id, chosen.slot, &shape) {
+                // No file of this chat: the one sharing the longest start (an anchor, or another chat
+                // on the same system and tools), when it shares more than the slot holds now.
+                let outcome = slot_action(router_port, router_id, chosen.slot, "restore", &best.name);
+                let common = shared(&best.held.marks, &shape.marks) - 1;
+                if let Ok(text) = &outcome {
+                    let restored = serde_json::from_str::<Value>(text).ok().and_then(|v| v["n_restored"].as_i64());
+                    let file_key = best.name.trim_start_matches(&format!("{router_id}-")).trim_end_matches(".bin").to_string();
+                    let mut st = self.state();
+                    st.holds.entry(router_id.into()).or_default().insert(chosen.slot, file_key);
+                    st.held.entry(router_id.into()).or_default().insert(chosen.slot, Held { tokens: restored.unwrap_or(best.held.tokens), ..best.held.clone() });
+                    drop(st);
+                    touch(&self.dir.join(&best.name));
+                }
+                let line = format!("restore {} into slot {} ({common} of {} messages shared): {}", best.name, chosen.slot, shape.roles.len(), outcome.unwrap_or_else(|e| e));
                 note = Some(note.map_or(line.clone(), |saved| format!("{saved}; {line}")));
             }
         }
@@ -415,6 +466,7 @@ impl SlotCache {
             return line;
         }
         let prompt_tokens = usage.prompt;
+        let anchor = prompt_tokens < self.min_tokens && prompt_tokens >= ANCHOR_TOKENS && self.needs_anchor(router_id, &lease.shape);
         let mut st = self.state();
         st.holds.entry(router_id.into()).or_default().insert(slot, lease.key.clone());
         let held = Held { marks: lease.shape.marks.clone(), topic: lease.shape.topic.clone(), tokens: prompt_tokens };
@@ -424,7 +476,11 @@ impl SlotCache {
         }
         let unsaved = st.unsaved.entry(router_id.into()).or_default();
         if prompt_tokens >= self.min_tokens {
-            unsaved.insert(slot, (lease.key.clone(), std::time::Instant::now(), prompt_tokens));
+            unsaved.insert(slot, Unsaved::of(&lease.key, prompt_tokens, &lease.shape));
+        } else if anchor {
+            // Short, but its stable start is on no file yet: kept as that start's anchor.
+            let key = format!("anchor-{}", lease.shape.marks[lease.shape.stable]);
+            unsaved.insert(slot, Unsaved::of(&key, prompt_tokens, &lease.shape));
         } else {
             unsaved.remove(&slot);
         }
@@ -446,7 +502,7 @@ impl SlotCache {
         st.holds.entry(router_id.into()).or_default().insert(slot, lease.key.clone());
         let held = Held { marks: lease.shape.marks.clone(), topic: lease.shape.topic.clone(), tokens: 0 };
         st.held.entry(router_id.into()).or_default().insert(slot, held);
-        st.unsaved.entry(router_id.into()).or_default().insert(slot, (lease.key.clone(), std::time::Instant::now(), UNKNOWN_TOKENS));
+        st.unsaved.entry(router_id.into()).or_default().insert(slot, Unsaved::of(&lease.key, UNKNOWN_TOKENS, &lease.shape));
     }
 
     /// A request that failed before an answer: its slot is free again, holding nothing known,
@@ -477,6 +533,50 @@ impl SlotCache {
         st.unsaved.remove(router_id);
     }
 
+    /// The saved files of `router_id` with their start (the marks file beside each).
+    fn saved(&self, router_id: &str) -> Vec<Saved> {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else { return vec![] };
+        entries
+            .filter_map(Result::ok)
+            .filter_map(|e| {
+                let file = e.file_name().to_string_lossy().to_string();
+                let name = format!("{}.bin", file.strip_suffix(".marks")?);
+                let v: Value = serde_json::from_slice(&std::fs::read(e.path()).ok()?).ok()?;
+                if v["model"] != router_id {
+                    return None;
+                }
+                let bytes = std::fs::metadata(self.dir.join(&name)).ok()?.len();
+                let marks = v["marks"].as_array()?.iter().filter_map(|m| m.as_str().map(str::to_string)).collect();
+                let held = Held { marks, topic: v["topic"].as_str().unwrap_or("").into(), tokens: v["tokens"].as_i64().unwrap_or(0) };
+                Some(Saved { name, held, bytes })
+            })
+            .collect()
+    }
+
+    /// The saved file sharing the most messages with `shape`, at least its whole stable start and
+    /// more than `slot` holds now; the smaller file on a tie. llama-server reuses a hybrid model's
+    /// state only at a checkpoint (the start of a user message, or near the prompt's end), so a
+    /// shorter shared start is no use.
+    fn longest_start(&self, router_id: &str, slot: usize, shape: &Shape) -> Option<Saved> {
+        if shape.stable == 0 || shape.marks.len() <= shape.stable {
+            return None;
+        }
+        let in_slot = self.state().held.get(router_id).and_then(|m| m.get(&slot)).map_or(0, |h| shared(&h.marks, &shape.marks).saturating_sub(1));
+        self.saved(router_id)
+            .into_iter()
+            .map(|f| (shared(&f.held.marks, &shape.marks).saturating_sub(1), f))
+            .filter(|(common, _)| *common >= shape.stable && *common > in_slot)
+            .max_by(|(a, f), (b, g)| a.cmp(b).then(g.bytes.cmp(&f.bytes)))
+            .map(|(_, f)| f)
+    }
+
+    /// No saved file holds this stable start yet.
+    fn needs_anchor(&self, router_id: &str, shape: &Shape) -> bool {
+        shape.stable > 0
+            && shape.marks.len() > shape.stable
+            && !self.saved(router_id).iter().any(|f| f.held.marks.get(shape.stable) == shape.marks.get(shape.stable))
+    }
+
     /// Keeps the folder under `max_bytes`, removing the least recently used files first.
     pub fn prune(&self) {
         let Ok(entries) = std::fs::read_dir(&self.dir) else { return };
@@ -499,6 +599,11 @@ impl SlotCache {
             }
         }
     }
+}
+
+/// The marks file beside a saved slot (`x.bin` → `x.marks`).
+fn marks_name(name: &str) -> String {
+    format!("{}.marks", name.strip_suffix(".bin").unwrap_or(name))
 }
 
 fn touch(path: &Path) {

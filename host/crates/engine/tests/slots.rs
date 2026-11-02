@@ -294,3 +294,82 @@ fn a_long_prompt_cut_before_its_answer_is_saved_before_another_chat_takes_the_sl
     cache.acquire_request(port, "heavy", &chat("Arc.", &["altro"])).unwrap();
     assert!(calls.lock().unwrap().is_empty(), "{:?}", calls.lock().unwrap());
 }
+
+/// ds4's anchors (2026-11-02): routing took 7-13 s with Light cold, rereading the same system and
+/// tools each time. A short prompt with a stable start (system + tools) no file holds yet is kept
+/// as that start's anchor, saved when needed, and restored into an empty slot for any request with
+/// the same start. llama-server keeps a checkpoint at each user message's start, also in the file,
+/// so the hybrid models' recurrent state is reusable exactly there.
+#[test]
+fn an_anchor_of_the_stable_start_is_saved_once_and_restored_into_an_empty_slot() {
+    let dir = scratch("slot-anchor");
+    let (port, calls) = fake_slots(dir.clone(), 1_500);
+    let cache = SlotCache::new(dir.clone(), 1 << 30, 4096);
+    let route = |q: &str| {
+        let mut r = chat("Sei il router di Arc.", &[q]);
+        r["tools"] = json!([{"type": "function", "function": {"name": "start_project"}}]);
+        r
+    };
+    let first = cache.acquire_request(port, "light", &route("che ore sono?")).unwrap();
+    cache.release_with(port, "light", &first, earendel_engine::slots::Usage { prompt: 1_500, cached: Some(0) });
+    // The model is unloaded: the anchor is saved.
+    let saved = cache.save_all(port, "light");
+    assert!(saved.len() == 1 && saved[0].starts_with("save light-anchor-"), "{saved:?}");
+    cache.forget("light");
+    let anchor = calls.lock().unwrap()[0].trim_start_matches("save ").to_string();
+    assert!(dir.join(&anchor).is_file());
+    // Loaded again: another question with the same start restores the anchor.
+    let second = cache.acquire_request(port, "light", &route("scrivi un programma")).unwrap();
+    assert_eq!(second.note.as_deref().map(|n| n.starts_with(&format!("restore {anchor} into slot 0"))), Some(true), "{:?}", second.note);
+    cache.release_with(port, "light", &second, earendel_engine::slots::Usage { prompt: 1_520, cached: Some(1_400) });
+    // The slot shares the start already: nothing restored, and the anchor is not written again.
+    let third = cache.acquire_request(port, "light", &route("cerca sul web")).unwrap();
+    assert!(third.note.is_none(), "{:?}", third.note);
+    cache.release_with(port, "light", &third, earendel_engine::slots::Usage { prompt: 1_510, cached: Some(1_400) });
+    assert!(cache.save_all(port, "light").is_empty());
+    // Another start (other tools) does not take this anchor.
+    cache.forget("light");
+    let mut other = route("ciao");
+    other["tools"] = json!([]);
+    assert!(cache.acquire_request(port, "light", &other).unwrap().note.is_none());
+    // Prompts too short to be worth it leave no anchor.
+    let tiny = cache.acquire_request(port, "light", &chat("Breve.", &["ciao"])).unwrap();
+    cache.release_with(port, "light", &tiny, earendel_engine::slots::Usage { prompt: 200, cached: Some(0) });
+    assert!(cache.save_all(port, "light").is_empty());
+}
+
+/// The longest saved start wins: the chat's own file first, else the file sharing the most messages
+/// (at least the whole stable start), the smaller one on a tie; another model's files never.
+#[test]
+fn an_empty_slot_takes_the_saved_file_sharing_the_longest_start() {
+    let dir = scratch("slot-longest");
+    let (port, calls) = fake_slots(dir.clone(), 9_000);
+    let cache = SlotCache::new(dir.clone(), 1 << 30, 4096);
+    let doc = "Arc.\n<context>registro</context>";
+    // A long chat on this start, saved when the model unloads.
+    let long = chat(doc, &["Chi amministra?"]);
+    let lease = cache.acquire_request(port, "heavy", &long).unwrap();
+    cache.release_with(port, "heavy", &lease, earendel_engine::slots::Usage { prompt: 9_000, cached: Some(0) });
+    cache.save_all(port, "heavy");
+    cache.forget("heavy");
+    let chat_file = SlotCache::file_name("heavy", &prefix_key("heavy", &long).unwrap());
+    assert!(dir.join(&chat_file).is_file());
+    // A new question on the same document: that chat's file shares the system message.
+    let new_q = cache.acquire_request(port, "heavy", &chat(doc, &["Quanto costa il tetto?"])).unwrap();
+    assert!(new_q.note.as_deref().is_some_and(|n| n.contains(&format!("restore {chat_file}"))), "{:?}", new_q.note);
+    cache.abandon("heavy", &new_q);
+    cache.forget("heavy");
+    // A smaller file sharing as much is preferred (cheaper to read).
+    std::fs::write(dir.join("heavy-small.bin"), [0u8; 3]).unwrap();
+    let marks = earendel_engine::slots::marks("heavy", &chat(doc, &["altro"]));
+    std::fs::write(dir.join("heavy-small.marks"), json!({"model": "heavy", "marks": marks, "topic": "x", "tokens": 8_000}).to_string()).unwrap();
+    let again = cache.acquire_request(port, "heavy", &chat(doc, &["Chi è il fornitore?"])).unwrap();
+    assert!(again.note.as_deref().is_some_and(|n| n.contains("restore heavy-small.bin")), "{:?}", again.note);
+    cache.abandon("heavy", &again);
+    // Another model's files and another document: nothing.
+    cache.forget("light");
+    assert!(cache.acquire_request(port, "light", &chat(doc, &["x"])).unwrap().note.is_none());
+    cache.forget("heavy");
+    assert!(cache.acquire_request(port, "heavy", &chat("Arc.\n<context>contratto</context>", &["x"])).unwrap().note.is_none());
+    assert!(!calls.lock().unwrap().iter().any(|c| c.contains("light")));
+}
