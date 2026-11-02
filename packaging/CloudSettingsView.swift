@@ -257,7 +257,7 @@ final class CloudSettingsView: NSView {
         guard let id = sender.identifier?.rawValue else { return }
         let on = sender.state == .on
         let label = sections[id]?.label ?? id
-        post("/earendel/cloud/config", [id: ["enabled": on]], done: on ? "\(label) acceso: scegli il modello di ogni chat dal selettore, nel gruppo «Nel cloud»." : "\(label) spento.")
+        post("/earendel/cloud/config", [id: ["enabled": on]], done: on ? L("\(label) acceso: scegli il modello di ogni chat dal selettore, nel gruppo «Nel cloud».") : L("\(label) spento."))
     }
 
     @objc private func saveKey(_ sender: NSButton) {

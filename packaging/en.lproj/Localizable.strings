@@ -1445,3 +1445,5 @@
 "Salva prima l’indirizzo: poi lo accendi da qui." = "Save the address first, then turn it on here.";
 "Salva prima la chiave: poi lo accendi da qui." = "Save the key first, then turn it on here.";
 "Consigliato dal fornitore" = "Recommended by the provider";
+"%@ spento." = "%@ off.";
+"%@ acceso: scegli il modello di ogni chat dal selettore, nel gruppo «Nel cloud»." = "%@ on: choose each chat’s model in the picker, in the “In the cloud” group.";
