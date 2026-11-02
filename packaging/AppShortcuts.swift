@@ -179,6 +179,36 @@ enum AppShortcuts {
         }
     }
 
+    /// The menus whose keys answer before the chat web view: all but Modifica, whose undo, copy and
+    /// paste stay with the page (its editor keeps its own history).
+    static func routedMenus(_ main: NSMenu?) -> [NSMenu] {
+        let editing: Set<String> = ["undo", "redo", "cut", "copy", "paste", "selectAll"]
+        return (main?.items ?? []).compactMap(\.submenu).filter { menu in
+            !menu.items.contains { editing.contains($0.identifier?.rawValue ?? "") }
+        }
+    }
+
+    /// One key press tried on `menus` first: true when one of their items took it. Only keys with ⌘
+    /// or ⌃, so typing never reaches here.
+    static func menuFirst(_ event: NSEvent, menus: [NSMenu]) -> Bool {
+        guard event.type == .keyDown else { return false }
+        guard !event.modifierFlags.intersection([.command, .control]).isEmpty else { return false }
+        return menus.contains { $0.performKeyEquivalent(with: event) }
+    }
+
+    /// Live on final26 (Italian - Pro, focus in the chat): the web view takes keys before the menu, so
+    /// ⇧⌘? opened Open WebUI's «Chat temporanea», ⌃Tab switched tab one press in two, ⌃⇧Tab never, and
+    /// ⌥⌘B sometimes waited for a click. While `focusIsWeb` says the focus is in a web view of `window`,
+    /// the app's menus answer first (a local key-down monitor, ahead of every view); elsewhere nothing
+    /// changes. Keep the returned monitor; NSEvent.removeMonitor stops it.
+    static func routeMenuFirst(in window: NSWindow, menus: @escaping () -> [NSMenu],
+                               focusIsWeb: @escaping (NSResponder?) -> Bool) -> Any? {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak window] event in
+            guard let window, event.window === window, window.attachedSheet == nil, focusIsWeb(window.firstResponder) else { return event }
+            return menuFirst(event, menus: menus()) ? nil : event
+        }
+    }
+
     /// The dictation key pressed in Quick Entry's field.
     static func isDictation(_ event: NSEvent, _ defaults: UserDefaults = .standard) -> Bool {
         guard let shortcut = current("dictation", defaults) else { return false }

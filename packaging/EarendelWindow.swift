@@ -309,6 +309,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     fileprivate let onboardingConnectors = ConnectorsPresenter()
     /// Drops the events meant for the chat while la presentazione is up.
     fileprivate var onboardingGuard: Any?
+    /// AppShortcuts.routeMenuFirst's monitor, for the window's whole life.
+    private var shortcutRoute: Any?
 
     @objc func showSettings(_ sender: Any?) {
         settings.show()
@@ -509,6 +511,18 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         window.center()
         setupView.onRetry = { [weak self] in self?.retrySetup(nil) }
         window.contentView = setupView
+        // The app's shortcuts before the chat page's own (final26: ⇧⌘? opened «Chat temporanea»,
+        // ⌃Tab and ⌃⇧Tab were lost in the web view).
+        shortcutRoute = AppShortcuts.routeMenuFirst(in: window, menus: { AppShortcuts.routedMenus(NSApp.mainMenu) }, focusIsWeb: { [weak self] responder in
+            // La presentazione covers the chat and drops its keys (onboardingGuard).
+            guard self?.onboarding == nil else { return false }
+            var view = responder as? NSView
+            while let current = view {
+                if current is WKWebView { return true }
+                view = current.superview
+            }
+            return false
+        })
     }
 
     func open() {
