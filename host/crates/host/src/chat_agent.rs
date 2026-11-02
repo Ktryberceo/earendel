@@ -791,6 +791,35 @@ pub fn rescue_project_command(action: &mut Map<String, Value>, body: &Value, cur
     action.insert("rescued".into(), json!("project_command"));
 }
 
+/// Verbs that ask for the answer itself, in the chat.
+const ANSWER_VERBS: [&str; 15] = ["restituisci", "restituiscimi", "rispondi", "rispondimi", "ritorna", "ritornami", "dammi", "dammelo",
+                                  "return", "respond", "reply", "answer", "output", "give me", "formatta"];
+/// Text formats an answer can be written in.
+const ANSWER_FORMATS: [&str; 8] = ["json", "csv", "tsv", "yaml", "yml", "xml", "toml", "markdown"];
+/// Words that ask for a file to keep, or name a document format that cannot be written in the chat.
+const FILE_ASKS: [&str; 25] = ["file", "allegato", "allegati", "scarica", "scaricare", "scaricabile", "download", "downloadable",
+                               "salva", "salvami", "salvare", "save", "esporta", "esportami", "export", "attachment", "attach",
+                               "pdf", "docx", "xlsx", "excel", "word", "pptx", "foglio", "spreadsheet"];
+
+/// The message asks for the answer in a text format (JSON, CSV, YAML…) and asks for no file: «Restituisci
+/// soltanto un oggetto JSON», «Answer in YAML». Generic: no words of any test request.
+pub fn asks_answer_in_format(text: &str) -> bool {
+    let words = plain_words(text);
+    has_phrase(&words, &ANSWER_VERBS) && has_phrase(&words, &ANSWER_FORMATS) && !has_phrase(&words, &FILE_ASKS)
+}
+
+/// Verifica Earendel final27 (2026-11-02, case `extraction`): «Restituisci soltanto un oggetto JSON» went
+/// to the file path, the model wrote the JSON in its reply and no attachment came: the turn failed. A
+/// file chosen for a request to answer in a text format, with no file asked for, is answered in the chat.
+pub fn rescue_answer_format(action: &mut Map<String, Value>, current: &str) {
+    if action.get("route") != Some(&json!("file")) || !asks_answer_in_format(current) {
+        return;
+    }
+    action.insert("route".into(), json!("chat"));
+    action.insert("file_format".into(), json!(""));
+    action.insert("rescued".into(), json!("answer_format"));
+}
+
 /// Which model takes the first action for each chat model. Heavy (a coding model) started
 /// projects or files for vague, read-only and writing requests (93-96 %), with or without
 /// thinking; Light thinking first chose right on all 157 measured requests. Heavy still
@@ -884,6 +913,7 @@ pub fn route_request(
     let Value::Object(mut route) = action.clone() else { return Err(not_mapping(&action)) };
     rescue_refused_command(&mut route, body, &current, routes);
     rescue_project_command(&mut route, body, &current, routes);
+    rescue_answer_format(&mut route, &current);
     read_small_text_in_chat(&mut route, body);
     route.insert("source".into(), json!(source));
     route.insert("model".into(), json!(model));
