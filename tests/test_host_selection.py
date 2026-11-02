@@ -471,7 +471,7 @@ class EngineDefault(unittest.TestCase):
             support = temp / 'home/Library/Application Support/Earendel'
             support.mkdir(parents=True)
             if settings:
-                (support / 'model-engine.json').write_text('{"engine": "ollama"}')
+                (support / 'model-engine.json').write_text(settings if isinstance(settings, str) else '{"engine": "ollama"}')
             script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', function('default_model_engine'),
                                  'default_model_engine', 'printf "%s" "${EARENDEL_MODEL_ENGINE:-}"'])
             run_env = {'PATH': '/usr/bin:/bin', 'HOME': str(temp / 'home'), **(env or {})}
@@ -484,6 +484,13 @@ class EngineDefault(unittest.TestCase):
     def test_the_persons_choice_wins(self):
         self.assertEqual(self.run_default(settings=True), '')
         self.assertEqual(self.run_default(env={'EARENDEL_MODEL_ENGINE': 'ollama'}), 'ollama')
+
+    def test_a_settings_file_without_an_engine_keeps_the_bundled_one(self):
+        # Live 2026-11-02: «Torna al modello di Arc» wrote {"roles": {}}; the file's mere presence
+        # dropped the default and the preparation opened the Ollama app.
+        self.assertEqual(self.run_default(settings='{\n  "roles": {}\n}'), 'embedded')
+        self.assertEqual(self.run_default(settings='{"engine": "embedded", "roles": {}}'), 'embedded')
+        self.assertEqual(self.run_default(settings='{ "engine" : "ollama" }'), '')
 
     def test_without_the_engine_nothing_changes(self):
         self.assertEqual(self.run_default(engine=False), '')

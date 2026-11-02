@@ -88,21 +88,24 @@ module_is_up() {
   [ "$code" = "200" ] || [ "$code" = "503" ]
 }
 
-# Which program runs the models: ollama (the default and the fallback) or embedded
-# (earendel-engine with the bundled llama.cpp), chosen in model-engine.json.
+# Which program runs the models: embedded (earendel-engine with the bundled llama.cpp, the default)
+# or ollama, only when model-engine.json names it; an app without earendel-engine has only Ollama.
 model_engine() {
   if [ -x "${SCRIPT_DIR}/earendel-engine" ]; then
-    "${SCRIPT_DIR}/earendel-engine" selected 2>/dev/null || printf 'ollama\n'
+    "${SCRIPT_DIR}/earendel-engine" selected 2>/dev/null || printf 'embedded\n'
   else
     printf 'ollama\n'
   fi
 }
 
 # The bundled engine is the default where it is shipped: an app with earendel-engine runs without
-# the Ollama app. Giuseppe's model-engine.json, or EARENDEL_MODEL_ENGINE for one launch, still wins.
+# the Ollama app. Only model-engine.json naming Ollama, or EARENDEL_MODEL_ENGINE for one launch,
+# chooses otherwise. Live 2026-11-02: «Torna al modello di Arc» wrote {"roles": {}}, and the file's
+# mere presence dropped this default, so the preparation opened the Ollama app.
 default_model_engine() {
+  local settings="${HOME}/Library/Application Support/Earendel/model-engine.json"
   if [ -z "${EARENDEL_MODEL_ENGINE:-}" ] && [ -x "${SCRIPT_DIR}/earendel-engine" ] \
-    && [ ! -f "${HOME}/Library/Application Support/Earendel/model-engine.json" ]; then
+    && ! grep -Eq '"engine"[[:space:]]*:[[:space:]]*"ollama"' "$settings" 2>/dev/null; then
     export EARENDEL_MODEL_ENGINE=embedded
   fi
 }

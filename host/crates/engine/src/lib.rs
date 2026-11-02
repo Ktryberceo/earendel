@@ -3,8 +3,8 @@
 //! `earendel-engine serve` runs llama.cpp's `llama-server` in router mode (one process that
 //! loads, evicts and routes to one child per model) and serves Ollama's HTTP API on
 //! 127.0.0.1:11434 in front of it, so the Rust host, the chat, Open WebUI and the setup keep the
-//! interface they use with Ollama. Ollama stays the default and the fallback: the engine runs only
-//! when `model-engine.json` says `{"engine": "embedded"}` (see [`settings`]).
+//! interface they use with Ollama. The engine is the default: Ollama runs only when
+//! `model-engine.json` says `{"engine": "ollama"}` (see [`settings`]).
 //!
 //! - [`catalog`]: the pinned models (role, registry source, manifest digest, context).
 //! - [`store`]: GGUF files resolved by digest, Earendel's own store first, then Ollama's

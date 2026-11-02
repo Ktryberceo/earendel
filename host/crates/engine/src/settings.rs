@@ -1,7 +1,8 @@
 //! `model-engine.json` in Earendel's support folder: which engine runs the models and the
-//! embedded engine's limits. Only `{"engine": "embedded"}` selects the embedded engine; a missing,
-//! damaged or unknown file means Ollama, which stays the fallback until the measurements and the
-//! real-app tests say otherwise. `EARENDEL_MODEL_ENGINE` overrides the file for one launch.
+//! embedded engine's limits. The embedded engine (the bundled llama.cpp) runs unless the file says
+//! `{"engine": "ollama"}`: a missing, damaged or unknown file, or one without "engine" (live
+//! 2026-11-02: «Torna al modello di Arc» left `{"roles": {}}` and the preparation opened Ollama),
+//! means embedded. `EARENDEL_MODEL_ENGINE` overrides the file for one launch.
 
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -44,12 +45,12 @@ pub fn support_dir() -> PathBuf {
 }
 
 /// The engine for this launch: `env` (the value of `EARENDEL_MODEL_ENGINE`) when valid, else the
-/// file, else Ollama.
+/// file, else the embedded engine.
 pub fn choose(file: &Path, env: Option<&str>) -> Choice {
     if let Some(c) = env.and_then(Choice::parse) {
         return c;
     }
-    Settings::read(file).engine.unwrap_or(Choice::Ollama)
+    Settings::read(file).engine.unwrap_or(Choice::Embedded)
 }
 
 #[derive(Debug, Clone)]

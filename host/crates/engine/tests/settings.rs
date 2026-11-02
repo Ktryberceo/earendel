@@ -1,4 +1,5 @@
-//! Which engine runs the models: `ollama` (the default and the fallback) or `embedded`.
+//! Which engine runs the models: `embedded` (the bundled llama.cpp, the default) or `ollama`, only
+//! when chosen by name.
 
 mod common;
 
@@ -6,19 +7,23 @@ use common::scratch;
 use earendel_engine::settings::{choose, Choice, Settings};
 
 #[test]
-fn ollama_unless_embedded_is_chosen_explicitly() {
+fn embedded_unless_ollama_is_chosen_by_name() {
     let dir = scratch("settings");
     let file = dir.join("model-engine.json");
-    assert_eq!(choose(&file, None), Choice::Ollama);
-    std::fs::write(&file, r#"{"engine": "embedded"}"#).unwrap();
     assert_eq!(choose(&file, None), Choice::Embedded);
+    // Live 2026-11-02: «Torna al modello di Arc» left {"roles": {}}; the file without "engine" chose
+    // Ollama and the preparation opened the Ollama app.
+    std::fs::write(&file, r#"{"roles": {}}"#).unwrap();
+    assert_eq!(choose(&file, None), Choice::Embedded);
+    std::fs::write(&file, r#"{"engine": "ollama"}"#).unwrap();
+    assert_eq!(choose(&file, None), Choice::Ollama);
     // The environment wins (one launch with the other engine, as EARENDEL_HOST does for the host).
-    assert_eq!(choose(&file, Some("ollama")), Choice::Ollama);
-    std::fs::write(&file, r#"{"engine": "mlx"}"#).unwrap();
-    assert_eq!(choose(&file, None), Choice::Ollama);
-    std::fs::write(&file, "not json").unwrap();
     assert_eq!(choose(&file, Some("embedded")), Choice::Embedded);
-    assert_eq!(choose(&file, None), Choice::Ollama);
+    std::fs::write(&file, r#"{"engine": "mlx"}"#).unwrap();
+    assert_eq!(choose(&file, None), Choice::Embedded);
+    std::fs::write(&file, "not json").unwrap();
+    assert_eq!(choose(&file, Some("ollama")), Choice::Ollama);
+    assert_eq!(choose(&file, None), Choice::Embedded);
 }
 
 #[test]
