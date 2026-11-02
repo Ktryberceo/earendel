@@ -675,9 +675,10 @@ fn protected(inner: &Inner, plan: &Option<crate::plan::Plan>, id: &str, explicit
 }
 
 /// A model outside the plan's resident set that is not loaded and does not fit now, beside the
-/// loaded models once the idle non-residents left: GB it needs and GB left of the budget. `None`
-/// when it may load (resident, loaded, no plan, or it fits).
-fn does_not_fit(inner: &Inner, e: &Entry) -> Option<(f64, f64)> {
+/// loaded models once the idle non-residents left (and, when `explicit`, the idle residents an
+/// explicit entry may send away, [`protected`]): GB it needs and GB left of the budget. `None` when
+/// it may load (resident, loaded, no plan, or it fits).
+fn does_not_fit(inner: &Inner, e: &Entry, explicit: bool) -> Option<(f64, f64)> {
     let plan = plan(inner)?;
     let id = e.router_id();
     if plan.is_resident(&id) {
@@ -692,7 +693,8 @@ fn does_not_fit(inner: &Inner, e: &Entry) -> Option<(f64, f64)> {
     let used: f64 = loaded.iter().filter_map(|m| memory_of(inner, m)).sum();
     let freed: f64 = {
         let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
-        loaded.iter().filter(|m| !plan.is_resident(m) && keep.get(**m).is_none_or(|k| k.inflight == 0)).filter_map(|m| memory_of(inner, m)).sum()
+        let plan = Some(plan.clone());
+        loaded.iter().filter(|m| !protected(inner, &plan, m, explicit) && keep.get(**m).is_none_or(|k| k.inflight == 0)).filter_map(|m| memory_of(inner, m)).sum()
     };
     match fits(inner, available_now(inner), need, used, freed) {
         Some(false) => Some((need, plan.free_gb(used, freed))),
@@ -1696,9 +1698,12 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         }
     }
     // The memory plan: a model outside the resident set that does not fit beside them is answered
-    // by a resident one, which says so; it never pushes the Mac into swap. A preload is explicit.
+    // by a resident one, which says so; it never pushes the Mac into swap. A preload is explicit, and
+    // so is a chat that names a chat model outside the plan (Medium: only the person picks it, in the
+    // chat's selector or Verifica): idle residents but Light may leave for it, logged (final27o).
+    let explicit = r.entry.role.chat() && plan(inner).is_some_and(|p| !p.is_resident(&id));
     if !empty {
-        if let (Some(p), Some((need, free))) = (plan(inner), does_not_fit(inner, &r.entry)) {
+        if let (Some(p), Some((need, free))) = (plan(inner), does_not_fit(inner, &r.entry, explicit)) {
             let asked = r.entry.role;
             let Some(s) = resident_stand_in(inner, &r.entry) else {
                 eprintln!("[earendel-engine] {id} not loaded: {need:.1} GB do not fit beside the resident models ({free:.1} GB left of {:.1})", p.budget_gb);
@@ -1772,7 +1777,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     let bounded_here = translate::default_cap(&body, &r.params);
     let say_cut = bounded_here && body["format"].is_null();
     let limit = bounded_here.then_some(inner.cfg.answer_time_limit);
-    let guard = InFlight::new(inner, &id, &body["keep_alive"]);
+    let guard = InFlight::enter(inner, &id, &body["keep_alive"], explicit && id == r.entry.router_id());
     // The chat this request continues; its saved slot is restored if the model holds another one.
     let chat = match (&inner.cfg.slots, mode) {
         (Some(c), Mode::Chat) => c.acquire_request(inner.cfg.router_port, &id, &request).map(|lease| {
@@ -1999,7 +2004,7 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
         let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
         place_documents_model(inner, &r.entry);
     }
-    if let (Some(p), Some((need, free))) = (plan(inner), does_not_fit(inner, &r.entry)) {
+    if let (Some(p), Some((need, free))) = (plan(inner), does_not_fit(inner, &r.entry, false)) {
         eprintln!("[earendel-engine] {id} not loaded: {need:.1} GB do not fit beside the resident models ({free:.1} GB left of {:.1})", p.budget_gb);
         return Response::error(503, &p.refusal(r.entry.role, need, free));
     }
