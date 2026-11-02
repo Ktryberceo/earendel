@@ -109,6 +109,7 @@ pub fn status_line(live: &Value) -> String {
     };
     let source = match get(live, "route_source").as_str() {
         Some("model") => Some("scelto dal modello"),
+        Some("rule") => Some("una domanda da chat, riconosciuta dalle regole"),
         Some("project") => Some("modalità Progetto"),
         Some("unavailable") => Some("il modello non ha scelto in tempo"),
         Some("project_unavailable") => Some("modalità Progetto, il modello non ha risposto"),

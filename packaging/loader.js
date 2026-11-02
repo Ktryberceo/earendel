@@ -272,13 +272,15 @@
 // the engine's thinking budget (context_budget.THINKING_LEVELS, where the token counts are derived).
 (function () {
   var LEVELS = [
-    // Names in words, the token budget as the detail (final26).
+    // Automatico: the person has not chosen, the host picks the level from the message
+    // (chat_agent::adaptive_thinking_level). Names in words, the token budget as the detail (final26).
+    { id: "auto", name: "Automatico", hint: "pensa quanto serve alla domanda" },
     { id: "minimo", name: "Rapido", hint: "risponde quasi subito · fino a 128 token" },
     { id: "basso", name: "Equilibrato", hint: "pensa un poco · fino a 384 token" },
     { id: "medio", name: "Accurato", hint: "pensa di più · fino a 768 token" },
     { id: "alto", name: "Profondo", hint: "pensa a fondo · fino a 1536 token, il tetto della chat" },
   ];
-  var DEFAULT = { on: true, level: "alto" };
+  var DEFAULT = { on: true, level: "auto" };
   var PREFIX = "earendel-thinking:";
   var NEXT = "earendel-thinking-next";
 
@@ -289,7 +291,11 @@
   function read(key) {
     try {
       var value = JSON.parse(localStorage.getItem(key) || "null");
-      if (value && typeof value.on === "boolean" && LEVELS.some(function (l) { return l.id === value.level; })) return value;
+      if (value && typeof value.on === "boolean" && LEVELS.some(function (l) { return l.id === value.level; })) {
+        // final26 saved its default (alto) for every chat it opened: only a picked level is a choice.
+        if (value.level === "alto" && value.picked !== true) return { on: value.on, level: "auto" };
+        return value;
+      }
     } catch (error) { /* default */ }
     return null;
   }
@@ -301,6 +307,7 @@
     return (id && read(PREFIX + id)) || read(NEXT) || DEFAULT;
   }
   function choose(value) {
+    value = { on: value.on, level: value.level, picked: true };
     var id = chatId();
     if (id) write(PREFIX + id, value);
     write(NEXT, value);

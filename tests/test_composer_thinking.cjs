@@ -69,32 +69,41 @@ const trigger = root.children[0];
 // Open WebUI's suggestions).
 const menu = body.children.find((c) => c.id === 'earendel-thinking-menu');
 assert.ok(menu && root.children.length === 1, 'the menu lives on <body>');
-assert.match(trigger.textContent, /^Profondo/, 'default: on, Profondo (alto: the chat ceiling measured on Heavy)');
+assert.match(trigger.textContent, /^Automatico/, 'default: on, Automatico (the host picks the level from the message)');
 assert.equal(menu.getAttribute('hidden'), '');
 const toggle = menu.children.find((c) => c.attributes.role === 'menuitemcheckbox');
 const levels = menu.children.filter((c) => c.attributes.role === 'menuitemradio');
-assert.deepEqual(levels.map((row) => row.children[0].textContent), ['Rapido', 'Equilibrato', 'Accurato', 'Profondo'], 'names in words');
-assert.ok(levels.every((row) => /token/.test(row.children[0].children[0].textContent)), 'the tokens as the detail');
+assert.deepEqual(levels.map((row) => row.children[0].textContent), ['Automatico', 'Rapido', 'Equilibrato', 'Accurato', 'Profondo'], 'names in words');
+assert.ok(levels.slice(1).every((row) => /token/.test(row.children[0].children[0].textContent)), 'the tokens as the detail');
 assert.equal(toggle.attributes['aria-checked'], 'true');
 
 const chat = 'http://127.0.0.1:47321/api/chat/completions';
 (async () => {
   await context.window.fetch(chat, {method: 'POST', body: '{"x":1}'});
-  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'alto');
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'auto', 'not chosen: the host decides');
   assert.equal(await sent.at(-1).text(), '{"x":1}', 'the body is untouched');
+  // final26 saved the old default (alto) for every chat it opened, unpicked: that still reads as automatic.
+  location.pathname = '/c/old-chat';
+  storage['earendel-thinking:old-chat'] = JSON.stringify({on: true, level: 'alto'});
+  await context.window.fetch(chat, {method: 'POST', body: '{}'});
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'auto');
+  storage['earendel-thinking:old-chat'] = JSON.stringify({on: true, level: 'alto', picked: true});
+  await context.window.fetch(chat, {method: 'POST', body: '{}'});
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'alto', 'a picked Profondo stays');
+  location.pathname = '/';
 
   // A new chat: the choice is kept as the next chats' start, and saved for the chat once it has an id.
   click(trigger);
   assert.equal(menu.getAttribute('hidden'), null);
-  click(levels[1]);
+  click(levels[2]);
   assert.equal(menu.getAttribute('hidden'), '', 'picking a level closes the menu');
   assert.match(trigger.textContent, /^Equilibrato/);
-  assert.equal(levels[1].attributes['aria-checked'], 'true');
+  assert.equal(levels[2].attributes['aria-checked'], 'true');
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
   assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'basso');
   location.pathname = '/c/chat-a';
   timers.forEach((tick) => tick());
-  assert.deepEqual(JSON.parse(storage['earendel-thinking:chat-a']), {on: true, level: 'basso'});
+  assert.deepEqual(JSON.parse(storage['earendel-thinking:chat-a']), {on: true, level: 'basso', picked: true});
 
   // Off for this chat: every level is unavailable and the request says "spento".
   click(toggle);
@@ -119,7 +128,7 @@ const chat = 'http://127.0.0.1:47321/api/chat/completions';
   storage['earendel-thinking:chat-a'] = '{"on":true,"level":"ultra"}';
   storage['earendel-thinking-next'] = 'not json';
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
-  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'alto');
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'auto');
 
   // Only same-origin chat requests carry it.
   await context.window.fetch('http://127.0.0.1:47321/api/v1/chats/1', {method: 'GET'});
