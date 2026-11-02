@@ -2035,3 +2035,24 @@ then the restore costs time and llama-server reads everything again; the miss li
 `timings.cache_n` (or `usage.prompt_tokens_details.cached_tokens`) is the reused count after any
 checkpoint rollback, which is what the miss line reports. Not yet measured live: route time with
 Light cold after an anchor exists, a long attachment asked again after a timeout.
+
+## 2026-11-02 — "Sum with search_document" sent the model to a tool that could not sum
+
+Live final27f, Arc Heavy, `utenze-2023-2025.csv` (72 rows, `data;voce;importo`), «Quanto ho speso
+in totale per ogni anno?» (request bce3b8ae…, chat b278e7ba…): the whole file was in the context
+(`context: full`; its indexing had failed because the engine refused the embedding model, «0.0 GB
+do not fit… 4.8 GB left»). The system rule says to sum an attached document's data with
+`search_document`, but that tool only found lines. The model searched «importo» with «2023»,
+«2024», «2025»: «importo» is the column name, in no row, so all three found 0 lines. It then wrote
+1.569,00 / 1.598,99 / 1.674,61 € «calcolato dai dati del file»; the truth is 2064,54 / 1946,69 /
+2113,34. The diagnostics' `response_verified: true` only means the turn ended normally (the export
+says so: «non verifica semantica»), never that the numbers were checked. Fix: on a table the tool
+sums every numeric column exactly over all rows found (`earendel_tabular.totals`), a column name
+takes every row, and an empty result says no total was computed. The 12.3 s route was the routing
+rule, from the code (not measured per call): with an attachment the classifier's quick «chat» never
+stands and is asked again with thinking (≈2 + 10 s, measured on 2026-11-02 for another request).
+Lesson: an instruction that names a tool for a job must be checked against what the tool returns
+for that job. Evidence: `test_a_column_name_takes_every_row_and_the_tool_sums_it`,
+`test_sums_cover_every_row_found_and_only_numeric_columns`,
+`test_nothing_found_says_that_no_total_was_computed` (fail on the old tool); still to verify live.
+

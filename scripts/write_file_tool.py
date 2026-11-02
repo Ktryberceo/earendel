@@ -59,16 +59,35 @@ def original_text(file):
 
 
 def search_table(original, text, also, ignore_case, offset=0, last=None):
-    """A table searched on its own rows: each line found keeps its text and gets its cells."""
+    """A table searched on its own rows: each line found keeps its text and gets its cells.
+
+    The name of a column takes every row (filtered by `also`), and the numeric columns of all the rows
+    found, not only those shown, are summed exactly in "totals"."""
     sep = earendel_tabular.delimiter(original)
     if sep is None:
         return None
-    columns = earendel_tabular.parse(original.split('\n', 1)[0], sep)['columns']
-    found = search_text(original.lstrip('\ufeff').replace('\r\n', '\n'), text, also, ignore_case,
-                        offset=offset, last=last)
+    body = original.lstrip('\ufeff').replace('\r\n', '\n')
+    columns = earendel_tabular.parse(body.split('\n', 1)[0], sep)['columns']
+    fold = (lambda value: value.casefold()) if ignore_case else (lambda value: value)
+    every_row = any(fold(name) == fold(text.strip()) for name in columns)
+    found = search_text(body, text, also, ignore_case, offset=offset, last=last, every_row=every_row)
     for line in [*found['lines'], found['first'], found['last']]:
         if line and line['line'] > 1 and 'cells' not in line:
             line['cells'] = earendel_tabular.parse_line(line['text'], sep, columns)
+    _, matches = _matches(body, text, also, ignore_case, every_row)
+    rows = [earendel_tabular.parse_line(line, sep, columns) for number, line in matches if number > 1]
+    sums = earendel_tabular.totals(columns, rows)
+    notes = [found['note']] if found.get('note') else []
+    if sums:
+        found['totals'] = sums
+        notes.append(f'Le somme in "totals" sono somme esatte calcolate su tutte le {len(rows)} righe trovate, '
+                     'anche quelle non mostrate: usale così come sono.')
+    elif not matches:
+        notes.append('Nessuna riga trovata: nessun totale calcolato, non dare numeri come calcolati dal file. '
+                     f'Colonne: {", ".join(columns)}; per sommare una colonna cerca il suo nome, con also per '
+                     'filtrare (per esempio un anno).')
+    if notes:
+        found['note'] = ' '.join(notes)
     return {'columns': columns, **found}
 
 
@@ -80,21 +99,33 @@ def _count(value, default, highest):
     return min(max(value, 0), highest)
 
 
-def search_text(content, text, also=None, ignore_case=True, limit=SEARCH_LINES, offset=0, last=None):
-    """Exact occurrences of `text` in `content`, line by line; with `also`, only lines containing it too.
-
-    At most `limit` lines are shown, from `offset` on (or the `last` ones). The first and the last line
-    found are always given, and a cut result says how to get the rest: on 2026-10-30 a model read the
-    60th of 61 lines as the last one and answered "Sezione 59" for the highest section."""
+def _matches(content, text, also=None, ignore_case=True, every_row=False):
+    """(occurrences, [(line number, line)]) of `text`; with `every_row`, every non-empty line after
+    the first (a table's rows, asked by column name), each counted once."""
     fold = (lambda value: value.casefold()) if ignore_case else (lambda value: value)
     needle, extra = fold(text), fold(also) if also else None
     occurrences, matches = 0, []
     for number, line in enumerate(content.split('\n'), 1):
         folded = fold(line)
-        if needle not in folded or (extra and extra not in folded):
+        if every_row:
+            if number == 1 or not line.strip() or (extra and extra not in folded):
+                continue
+            occurrences += 1
+        elif needle not in folded or (extra and extra not in folded):
             continue
-        occurrences += folded.count(needle)
+        else:
+            occurrences += folded.count(needle)
         matches.append((number, line))
+    return occurrences, matches
+
+
+def search_text(content, text, also=None, ignore_case=True, limit=SEARCH_LINES, offset=0, last=None, every_row=False):
+    """Exact occurrences of `text` in `content`, line by line; with `also`, only lines containing it too.
+
+    At most `limit` lines are shown, from `offset` on (or the `last` ones). The first and the last line
+    found are always given, and a cut result says how to get the rest: on 2026-10-30 a model read the
+    60th of 61 lines as the last one and answered "Sezione 59" for the highest section."""
+    occurrences, matches = _matches(content, text, also, ignore_case, every_row)
     found = len(matches)
     last = _count(last, 0, limit)
     start = max(found - last, 0) if last else _count(offset, 0, found)
@@ -130,8 +161,8 @@ class Tools:
         __user__=None,
     ) -> str:
         """
-        Cerca un testo esatto nei documenti allegati alla chat e conta le occorrenze, con le righe trovate. Usalo sempre per contare, elencare tutte le volte che compare qualcosa o sommare dati di un documento allegato: rispondi dal risultato, non contare a occhio.
-        :param text: Il testo da cercare, per esempio il nome di una ditta o di una persona
+        Cerca un testo esatto nei documenti allegati alla chat e conta le occorrenze, con le righe trovate. In una tabella dà anche le somme esatte delle colonne numeriche delle righe trovate. Usalo sempre per contare, elencare tutte le volte che compare qualcosa o sommare dati di un documento allegato: rispondi dal risultato, non contare a occhio.
+        :param text: Il testo da cercare, per esempio il nome di una ditta o di una persona; in una tabella, il nome di una colonna prende tutte le righe
         :param also: Facoltativo: un secondo testo che deve stare sulla stessa riga, per esempio un anno come 2016
         :param ignore_case: Se ignorare maiuscole e minuscole (di solito sì)
         :param offset: Facoltativo: quante righe trovate saltare, per leggere il seguito di un risultato parziale
