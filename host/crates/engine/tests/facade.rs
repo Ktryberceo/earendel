@@ -1133,6 +1133,31 @@ fn a_job_with_room_to_spare_leaves_light_loaded() {
     request(w.port, "POST", "/earendel/job/close", None);
 }
 
+/// Live final27d: the job's requests ask Heavy for `keep_alive` 30m; that ended Heavy's keep forever,
+/// so after the job the first chat's classifier call on Light unloaded the idle Heavy (11.5 GB
+/// available) and the answer loaded Heavy again in Light's place: first text 14.1 s instead of 7.
+/// While a job is open, a timed keep never shortens a model kept forever.
+#[test]
+fn a_job_s_timed_keep_does_not_end_heavy_s_keep_forever() {
+    let w = world_with(vec![], |c| c.available_memory = Some(Arc::new(|| Some(11.5))));
+    let count = |path: &str, model: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == path && b["model"] == model).count();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    request(w.port, "POST", "/earendel/job/open", None);
+    let job_turn = json!({"model": "qwen3.6:35b-coding", "stream": false, "keep_alive": "30m", "messages": [{"role": "user", "content": "x"}]});
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(job_turn)).0, 200);
+    request(w.port, "POST", "/earendel/job/close", None);
+    let ps: Value = serde_json::from_slice(&request(w.port, "GET", "/api/ps", None).1).unwrap();
+    assert_eq!(ps["models"][0]["expires_at"], json!("2318-01-01T00:00:00.000000000Z"), "still kept forever: {ps}");
+    let route = json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]});
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(route)).0, 200);
+    assert_eq!(count("/models/unload", "qwen3.6-35b-coding"), 0, "the kept Heavy never goes for Light");
+    // Outside a job a timed keep still applies as asked (the window closed: back to five minutes).
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": "5m"})));
+    let ps: Value = serde_json::from_slice(&request(w.port, "GET", "/api/ps", None).1).unwrap();
+    let heavy = ps["models"].as_array().unwrap().iter().find(|m| m["name"] == "qwen3.6:35b-coding").unwrap().clone();
+    assert_ne!(heavy["expires_at"], json!("2318-01-01T00:00:00.000000000Z"), "{heavy}");
+}
+
 /// final22: an attached document's embedding went past the 30 s the engine gives llama-server for a
 /// command ("os error 35") and the file was never indexed. Embeddings have the answer's time limit.
 #[test]

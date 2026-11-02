@@ -31,6 +31,10 @@
   a session no longer waits about 3 s for Light to read it (live final27: first word at 10.3 s).
 - After a developer job, the host gives Arc Light the classifier's prompt again once the engine
   has loaded Light back, so the next question does not wait for Light to read it.
+- A developer job no longer takes away Arc Heavy's «kept in memory»: its 30-minute keep ended it,
+  so after the job the first question unloaded Heavy to load Light and then loaded Heavy again for
+  the answer (live final27d: first word at 14.1 s instead of 7). When the last job ends, the host
+  now loads Light beside the kept Heavy at once and gives it the classifier's prompt.
 ### One memory: Earendel's Memoria
 - Open WebUI's own memory is really off now (setup no longer turns it back on; Arc's models have no
   add_memory). The chat proposes an entry on the Memoria page with the new `ricorda` tool, and «D'ora
