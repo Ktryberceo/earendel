@@ -228,17 +228,17 @@ impl Policy {
         std::mem::take(&mut self.log)
     }
 
-    /// Heavy first at a start (final27h): Light not loaded yet, Heavy not loaded, and the two do not fit
+    /// Heavy first at a start (final27h): Light not loaded yet, Heavy kept and not loaded, and the two do not fit
     /// together while Heavy fits alone: Light yields before it loads, so it is not loaded to be sent
     /// away a moment later.
     fn heavy_first_at_start(&self, v: &View, tick: bool) -> bool {
         let (Some(l), Some(h)) = (v.role(Role::Light), v.role(Role::Heavy)) else { return false };
-        if l.loaded || h.loaded || !h.resident || v.light_held || v.reading.swap_growth_gb.is_some() {
+        if l.loaded || h.loaded || !h.resident || !h.kept || v.light_held || v.reading.swap_growth_gb.is_some() {
             return false;
         }
         let rule = self.leaves_for(h, false);
         let leaves = |m: &Model| !tick && rule(m);
-        !fit(v, &h.id, h.gb + l.gb, false, &leaves).ok && fit(v, &h.id, h.gb, false, &leaves).ok
+        !fit(v, &h.id, h.gb + l.gb, false, leaves).ok && fit(v, &h.id, h.gb, false, leaves).ok
     }
 
     /// Who may leave for `want` on a request: idle models outside the plan (a big kept one only for a
@@ -280,7 +280,7 @@ impl Policy {
     fn place(&mut self, v: &View, want: &Model, now: Instant, tick: bool) -> Result<Vec<String>, Note> {
         let rule = self.leaves_for(want, false);
         let leaves = |m: &Model| !tick && rule(m);
-        let f = fit(v, &want.id, want.gb + self.light_pending(v, want), false, &leaves);
+        let f = fit(v, &want.id, want.gb + self.light_pending(v, want), false, leaves);
         if f.ok {
             if self.waiting.remove(&want.id).is_some() {
                 self.log.push(format!("{} was waiting for memory: it loads now ({:.1} GB compreso il margine, {:.1} GB left)", want.id, f.need_gb + AVAILABLE_MARGIN_GB, f.left_gb + AVAILABLE_MARGIN_GB));
@@ -422,7 +422,9 @@ impl Policy {
                 }
             }
         }
-        let mut order: Vec<Model> = v.models.iter().filter(|m| m.kept && m.resident && !m.loaded).filter(|m| !(m.role == Role::Light && (v.light_held || self.light_yields()))).cloned().collect();
+        // Without a plan every kept model comes back the same way.
+        let planned = v.models.iter().any(|m| m.resident);
+        let mut order: Vec<Model> = v.models.iter().filter(|m| m.kept && (m.resident || !planned) && !m.loaded).filter(|m| !(m.role == Role::Light && (v.light_held || self.light_yields()))).cloned().collect();
         order.sort_by_key(|m| m.role != Role::Light);
         for m in order {
             if let Ok(unload) = self.place(v, &m, now, true) {

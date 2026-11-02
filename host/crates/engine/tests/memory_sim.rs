@@ -367,10 +367,11 @@ impl Sim {
                 }
                 Ev::SwapGrows(g) => self.external_growth = g,
                 Ev::Start => {
+                    // The host's preloads, Light then Heavy, with keep_alive -1.
                     for role in [Role::Light, Role::Heavy] {
+                        self.request(role, false, true, 0);
                         let id = self.role_id(role);
                         self.get(&id).kept = true;
-                        self.request(role, false, true, 0);
                     }
                 }
                 Ev::Chat(role) => {

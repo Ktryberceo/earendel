@@ -237,10 +237,9 @@ struct Inner {
     mlock_dropped: Mutex<std::collections::HashSet<String>>,
     /// Swap used (GB) as the reaper read it, within [`FacadeConfig::swap_window`].
     swap_seen: Mutex<std::collections::VecDeque<(Instant, f64)>>,
-    /// Residents waiting for memory ([`waits_for_memory`]): their load is logged when it happens.
-    waiting: Mutex<std::collections::HashSet<String>>,
-    /// Since when Light has yielded its room to Heavy ([`waits_for_memory`]): its requests go to Heavy.
-    light_yields: Mutex<Option<Instant>>,
+    /// The memory decisions that depend on time: Light yielding to Heavy, residents waiting
+    /// ([`crate::policy`]).
+    policy: Mutex<crate::policy::Policy>,
 }
 
 pub struct Facade {
@@ -255,6 +254,7 @@ impl Facade {
         let listener = TcpListener::bind(("127.0.0.1", cfg.listen_port))?;
         let port = listener.local_addr()?.port();
         let interval = cfg.reaper_interval;
+        let light_return_after = cfg.light_return_after;
         // The slot cache knows how many slots each chat model has (`parallel` in the preset).
         if let Some(cache) = &cfg.slots {
             for e in &cfg.catalog.entries {
@@ -286,8 +286,7 @@ impl Facade {
             meta: Mutex::new(HashMap::new()),
             mlock_dropped: Mutex::new(std::collections::HashSet::new()),
             swap_seen: Mutex::new(std::collections::VecDeque::new()),
-            waiting: Mutex::new(std::collections::HashSet::new()),
-            light_yields: Mutex::new(None),
+            policy: Mutex::new(crate::policy::Policy::new(light_return_after)),
         });
         let stop = Arc::new(AtomicBool::new(false));
         let handler_inner = inner.clone();
@@ -599,21 +598,6 @@ fn available_now(inner: &Inner) -> Option<f64> {
     Some(crate::memory::beside_loaded_weights(read, loaded_weights_gb(inner)))
 }
 
-/// What a load may count on: [`available_now`], and for an explicit entry (the person chose the
-/// model) the larger of it and macOS's own estimate while swap is not growing. final27p: Medium chosen
-/// in the chat, the strict reading ≈6 GB beside the idle Heavy's 25.4, macOS at 65 % free, swap full
-/// and steady; Heavy answered in its place.
-fn reading_for(inner: &Inner, explicit: bool) -> Option<f64> {
-    let strict = available_now(inner);
-    if !explicit || swap_growth(inner).is_some() {
-        return strict;
-    }
-    match (strict, inner.cfg.macos_available.as_ref().and_then(|read| read())) {
-        (Some(a), Some(b)) => Some(a.max(b)),
-        (a, b) => a.or(b),
-    }
-}
-
 /// GB of the weight files (model and projector) of the models loaded now. One short look at the
 /// router, never a wait for one that is starting (voice requests read the memory too).
 fn loaded_weights_gb(inner: &Inner) -> f64 {
@@ -681,160 +665,76 @@ fn loading(inner: &Inner) {
     *inner.last_load.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
 }
 
-/// A kept model this large (Heavy) never unloads for a smaller one.
-const BIG_KEPT_GB: f64 = 20.0;
-
 /// The memory plan for the catalog as it is now; `None` without a fixed budget.
 fn plan(inner: &Inner) -> Option<crate::plan::Plan> {
     inner.cfg.memory_budget_gb.map(|budget| crate::plan::Plan::new(budget, &catalog_now(inner).entries))
 }
 
-/// Whether `id` may never unload to make room: a resident of the plan, except for an explicit
-/// preload, which may send any resident but Light away.
-fn protected(inner: &Inner, plan: &Option<crate::plan::Plan>, id: &str, explicit: bool) -> bool {
-    plan.as_ref().is_some_and(|p| p.is_resident(id)) && (!explicit || is_light(inner, id))
+/// What the memory policy decides from ([`crate::policy::View`]): the catalog's models on disk as the
+/// router lists them (`models`; one this engine unloaded in the last seconds counts as gone), Heavy
+/// not loaded at the slots it would load with now, and what macOS reads. Never called with
+/// `inner.keep` locked.
+fn view(inner: &Inner, models: &[(String, String)]) -> crate::policy::View {
+    let plan = plan(inner);
+    let cat = catalog_now(inner);
+    let recent = |m: &str| inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).get(m).is_some_and(|t| t.elapsed() < Duration::from_secs(30));
+    let loaded = |id: &str| models.iter().any(|(m, s)| m == id && in_memory(s)) && !recent(id);
+    let gb: Vec<f64> = cat
+        .entries
+        .iter()
+        .map(|e| match e.role {
+            Role::Heavy if !loaded(&e.router_id()) => planned_slots(inner, e, models).map_or_else(|| memory_of(inner, &e.router_id()).unwrap_or(0.0), |(n, ..)| crate::catalog::entry_memory_gb(e, n)),
+            _ => memory_of(inner, &e.router_id()).unwrap_or(0.0),
+        })
+        .collect();
+    let reading = crate::policy::Reading { strict_gb: available_now(inner), macos_gb: inner.cfg.macos_available.as_ref().and_then(|read| read()), swap_growth_gb: swap_growth(inner) };
+    let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+    let models = cat
+        .entries
+        .iter()
+        .zip(gb)
+        .filter_map(|(e, gb)| {
+            let r = inner.cfg.store.resolve(e).ok()?;
+            let id = e.router_id();
+            let k = keep.get(&id);
+            Some(crate::policy::Model {
+                loaded: loaded(&id),
+                busy: k.is_some_and(|k| k.inflight > 0),
+                resident: plan.as_ref().is_some_and(|p| p.is_resident(&id)),
+                kept: k.is_some_and(|k| k.forever),
+                projector: r.projector.is_some(),
+                last_used: k.and_then(|k| k.last_used),
+                role: e.role,
+                gb,
+                id,
+            })
+        })
+        .collect();
+    crate::policy::View { budget_gb: inner.cfg.memory_budget_gb, models, reading, light_held: inner.light_held.load(Ordering::SeqCst) }
 }
 
-/// A model outside the plan's resident set that is not loaded and does not fit now, beside the
-/// loaded models once the idle non-residents left (and, when `explicit`, the idle residents an
-/// explicit entry may send away, [`protected`]): GB it needs and GB left of the budget. `None` when
-/// it may load (resident, loaded, no plan, or it fits).
-fn does_not_fit(inner: &Inner, e: &Entry, explicit: bool) -> Option<(f64, f64)> {
-    let plan = plan(inner)?;
-    let id = e.router_id();
-    if plan.is_resident(&id) {
-        return None;
-    }
-    let models = router_models(inner).ok()?;
-    if models.iter().any(|(m, s)| *m == id && in_memory(s)) {
-        return None;
-    }
-    let need = memory_of(inner, &id)?;
-    let loaded: Vec<&String> = models.iter().filter(|(m, s)| *m != id && in_memory(s)).map(|(m, _)| m).collect();
-    let used: f64 = loaded.iter().filter_map(|m| memory_of(inner, m)).sum();
-    let freed: f64 = {
-        let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
-        let plan = Some(plan.clone());
-        loaded.iter().filter(|m| !protected(inner, &plan, m, explicit) && keep.get(**m).is_none_or(|k| k.inflight == 0)).filter_map(|m| memory_of(inner, m)).sum()
-    };
-    let available = reading_for(inner, explicit);
-    match fits(inner, available, need, used, freed) {
-        // The numbers that decided: the budget's room, or macOS's less the margin when smaller.
-        Some(false) => Some((need, available.map_or(plan.free_gb(used, freed), |a| plan.free_gb(used, freed).min((a + freed - crate::catalog::AVAILABLE_MARGIN_GB).max(0.0))))),
-        _ => None,
-    }
-}
-
-/// A resident other than Light, not loaded, that does not fit in the memory macOS has available now
-/// beside Light (loaded, or still to load unless a job holds it out) with
-/// [`crate::catalog::AVAILABLE_MARGIN_GB`], once idle non-residents left: GB it needs with Light and
-/// the margin, and GB available. The fixed budget planned its room; the Mac may hold less (final27f:
-/// Heavy loaded with 25.9 GB available, Light then with 7.6, swap 12.4 -> 18.4 GB at start). Light is
-/// the plan's floor and never waits. Swap growing ([`swap_growth`]) keeps it out too, whatever the
-/// reading says. `None` when it may load.
-fn waits_for_memory(inner: &Inner, e: &Entry) -> Option<crate::plan::Wait> {
-    let plan = plan(inner)?;
-    let id = e.router_id();
-    if !plan.is_resident(&id) || e.role == Role::Light {
-        return None;
-    }
-    let available = available_now(inner)?;
-    let models = router_models(inner).ok()?;
-    let loaded = |m: &str| models.iter().any(|(l, s)| l == m && in_memory(s));
-    if loaded(&id) {
-        return None;
-    }
-    let own = if e.role == Role::Heavy {
-        let slots = planned_slots(inner, e, &models).map_or(slots_of(inner, e), |(n, ..)| n);
-        crate::catalog::entry_memory_gb(e, slots)
-    } else {
-        memory_of(inner, &id)?
-    };
-    let held = inner.light_held.load(Ordering::SeqCst) || light_yields(inner);
-    let light: f64 = catalog_now(inner).entries.iter().filter(|l| l.role == Role::Light && !held && !loaded(&l.router_id())).map(|l| crate::catalog::entry_memory_gb(l, 1)).sum();
-    let freed: f64 = {
-        let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
-        models.iter().filter(|(m, s)| in_memory(s) && !plan.is_resident(m) && keep.get(m).is_none_or(|k| k.inflight == 0)).filter_map(|(m, _)| memory_of(inner, m)).sum()
-    };
-    let need = own + light + crate::catalog::AVAILABLE_MARGIN_GB;
-    let growth = swap_growth(inner);
-    let wait = crate::plan::Wait { need_gb: need, available_gb: available + freed, swap_growth_gb: growth };
-    if need > available + freed && growth.is_none() && e.role == Role::Heavy && !held && heavy_first(inner, &id, own, available + freed, need, &models) {
-        inner.waiting.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-        return None;
-    }
-    if need > available + freed || growth.is_some() {
-        inner.waiting.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
-        return Some(wait);
-    }
-    if inner.waiting.lock().unwrap_or_else(|e| e.into_inner()).remove(&id) {
-        eprintln!("[earendel-engine] {id} was waiting for memory: it loads now ({need:.1} GB compreso il margine, {:.1} GB available)", available + freed);
-    }
-    None
-}
-
-/// Whether Light has yielded its room to Heavy.
+/// Whether Light has yielded its room to Heavy ([`crate::policy`]): its requests go to Heavy.
 fn light_yields(inner: &Inner) -> bool {
-    inner.light_yields.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    inner.policy.lock().unwrap_or_else(|e| e.into_inner()).light_yields()
 }
 
-/// Heavy (`heavy`, needing `own` GB) does not fit beside Light in `available` GB but fits alone: Heavy,
-/// the default chat model, has priority. An idle Light is unloaded and yields its room; its requests
-/// (the classifier's among them) go to Heavy until [`light_return`] brings it back. final27h: with
-/// the person's apps open (anonymous 17.7 GB, wired 20.2) about 23 GB were left beside Light for
-/// Heavy's 25.4 plus the margin, and Heavy never answered. Whether the roles were swapped.
-fn heavy_first(inner: &Inner, heavy: &str, own: f64, available: f64, need: f64, models: &[(String, String)]) -> bool {
-    let cat = catalog_now(inner);
-    let Some(light) = cat.entries.iter().find(|e| e.role == Role::Light) else { return false };
-    let light_id = light.router_id();
-    let loaded = models.iter().any(|(m, s)| *m == light_id && in_memory(s));
-    let idle = inner.keep.lock().unwrap_or_else(|e| e.into_inner()).get(&light_id).is_none_or(|k| k.inflight == 0);
-    let alone = own + crate::catalog::AVAILABLE_MARGIN_GB;
-    let freed = if loaded { memory_of(inner, &light_id).unwrap_or(0.0) } else { 0.0 };
-    if !idle || alone > available + freed {
-        return false;
+/// The policy's engine.log lines.
+fn policy_log(inner: &Inner) {
+    for line in inner.policy.lock().unwrap_or_else(|e| e.into_inner()).take_log() {
+        eprintln!("[earendel-engine] {line}");
     }
-    *inner.light_yields.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
-    keep_forever(inner, &light_id);
-    eprintln!(
-        "[earendel-engine] roles swapped: {heavy} stays resident and {light_id} yields its room ({need:.1} GB with Light, {available:.1} available; {alone:.1} GB alone, {:.1} without Light); Light's requests go to {heavy} until both fit",
-        available + freed
-    );
-    if loaded {
-        unload(inner, &light_id);
-        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(light_id, Instant::now());
-    }
-    true
 }
 
-/// Light, after yielding for [`FacadeConfig::light_return_after`], is loaded again beside Heavy once it
-/// fits in the memory macOS has (with the margin), within the budget, and swap is not growing.
-/// Whether it tried to load Light now (the caller's list of loaded models is then out of date).
-fn light_return(inner: &Inner, models: &[(String, String)], used: f64) -> bool {
-    let since = *inner.light_yields.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(since) = since else { return false };
-    let cat = catalog_now(inner);
-    let Some(light) = cat.entries.iter().find(|e| e.role == Role::Light) else { return false };
-    let id = light.router_id();
-    if models.iter().any(|(m, s)| *m == id && in_memory(s)) {
-        *inner.light_yields.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        return false;
+/// Unloads the idle models a decision sends away so `id` loads; a resident leaves only for the
+/// person's choice or, Light, for Heavy.
+fn send_away(inner: &Inner, v: &crate::policy::View, id: &str, unload_ids: &[String]) {
+    for m in unload_ids {
+        let how = if v.model(m).is_some_and(|x| x.resident) { "unloaded explicitly" } else { "unloaded" };
+        let gb = v.model(m).map_or(0.0, |x| x.gb);
+        eprintln!("[earendel-engine] {m} {how} to make room for {id} ({gb:.1} GB; {} GB read)", v.reading.strict_gb.map_or("?".into(), |a| format!("{a:.1}")));
+        unload(inner, m);
+        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(m.clone(), Instant::now());
     }
-    if since.elapsed() < inner.cfg.light_return_after || inner.light_held.load(Ordering::SeqCst) {
-        return false;
-    }
-    let need = crate::catalog::entry_memory_gb(light, 1);
-    let Some(available) = available_now(inner) else { return false };
-    let in_budget = plan(inner).is_none_or(|p| p.fits(need, used, 0.0));
-    if need + crate::catalog::AVAILABLE_MARGIN_GB > available || !in_budget || swap_growth(inner).is_some() {
-        return false;
-    }
-    eprintln!("[earendel-engine] {id} back beside Heavy ({need:.1} GB with the margin fit in {available:.1} available, {used:.1} GB loaded)");
-    *inner.light_yields.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    if let Err(err) = load(inner, &id) {
-        eprintln!("[earendel-engine] {id} not loaded again: {err}");
-    }
-    true
 }
 
 /// `id` stays kept forever, so [`rewarm`] loads it once it fits.
@@ -845,29 +745,12 @@ fn keep_forever(inner: &Inner, id: &str) {
     k.deadline = None;
 }
 
-/// The resident chat model that answers for `asked` when it does not fit: a loaded one first, Heavy
-/// before Light, never `asked` itself; for images only one with a projector. `None` for documents.
-fn resident_stand_in(inner: &Inner, asked: &Entry) -> Option<Resolved> {
-    if !asked.role.chat() && asked.role != Role::Vision {
-        return None;
-    }
-    let plan = plan(inner)?;
-    let models = router_models(inner).unwrap_or_default();
-    let cat = catalog_now(inner);
-    let mut options: Vec<&Entry> = [Role::Heavy, Role::Light].iter().filter_map(|r| cat.entries.iter().find(|e| e.role == *r && plan.is_resident(&e.router_id()) && e.router_id() != asked.router_id())).collect();
-    options.sort_by_key(|e| !models.iter().any(|(m, s)| *m == e.router_id() && in_memory(s)));
-    options.into_iter().filter_map(|e| inner.cfg.store.resolve(e).ok()).find(|r| asked.role != Role::Vision || r.projector.is_some())
-}
-
-/// Before `id` is used: when it is not loaded and does not fit ([`fits`]), the idlest models
-/// without a running request are unloaded first, so the Mac never swaps. The plan's residents never
-/// go ([`protected`]); `explicit` (a preload) may send Heavy away. A kept model stays kept:
-/// [`rewarm`] loads it again once there is room.
+/// Before `id` is used by a caller that did not ask [`crate::policy::Policy::admit`]: the idle models
+/// the policy sends away so it fits ([`crate::policy::Policy::room_for`]), none when it cannot fit.
 fn make_room(inner: &Inner, id: &str, explicit: bool) {
     if inner.cfg.memory_budget_gb.is_none() && inner.cfg.available_memory.is_none() {
         return;
     }
-    let Some(need) = memory_of(inner, id) else { return };
     let Ok(models) = router_models(inner) else { return };
     if models.iter().any(|(m, s)| m == id && in_memory(s)) {
         return;
@@ -875,48 +758,9 @@ fn make_room(inner: &Inner, id: &str, explicit: bool) {
     if inner.light_held.load(Ordering::SeqCst) && is_light(inner, id) {
         eprintln!("[earendel-engine] {id} loaded on request during a job (a chat message)");
     }
-    let recent = |m: &str| inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).get(m).is_some_and(|t| t.elapsed() < Duration::from_secs(30));
-    let loaded: Vec<&String> = models.iter().filter(|(m, s)| m != id && in_memory(s) && !recent(m)).map(|(m, _)| m).collect();
-    let used: f64 = loaded.iter().filter_map(|m| memory_of(inner, m)).sum();
-    let plan = plan(inner);
-    // Only a model outside the plan is preloaded explicitly: a resident's room is already planned.
-    let explicit = explicit && !plan.as_ref().is_some_and(|p| p.is_resident(id));
-    let available = reading_for(inner, explicit);
-    let mut freed = 0.0;
-    // Who makes room: models nobody keeps first, then kept ones from the smallest; a big kept model
-    // never goes for a smaller one (2026-11-01: Heavy, 29 GB, went for the documents model's 3.8 and
-    // came back with one slot).
-    let mut idle: Vec<(bool, u64, Option<Instant>, String)> = {
-        let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
-        loaded
-            .iter()
-            .filter(|m| keep.get(**m).is_none_or(|k| k.inflight == 0))
-            .filter(|m| !protected(inner, &plan, m, explicit))
-            .map(|m| {
-                let kept = keep.get(*m).is_some_and(|k| k.forever);
-                let size = memory_of(inner, m).unwrap_or(0.0);
-                (kept, (size * 1000.0) as u64, keep.get(*m).and_then(|k| k.last_used), (*m).clone())
-            })
-            .filter(|(kept, size, _, _)| {
-                let gb = *size as f64 / 1000.0;
-                explicit || !*kept || gb <= need || gb < BIG_KEPT_GB
-            })
-            .collect()
-    };
-    idle.sort();
-    for (_, _, _, m) in idle {
-        if fits(inner, available, need, used, freed) != Some(false) {
-            break;
-        }
-        let how = if explicit && plan.as_ref().is_some_and(|p| p.is_resident(&m)) { "unloaded explicitly" } else { "unloaded" };
-        eprintln!("[earendel-engine] {m} {how} to make room for {id} ({need:.1} GB; {} GB available, {used:.1} GB loaded)", available.map_or("?".into(), |a| format!("{a:.1}")));
-        unload(inner, &m);
-        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(m.clone(), Instant::now());
-        freed += memory_of(inner, &m).unwrap_or(0.0);
-    }
-    if plan.as_ref().is_some_and(|p| p.is_resident(id)) && fits(inner, available, need, used, freed) == Some(false) {
-        eprintln!("[earendel-engine] {id} loads beside the resident models by the plan ({need:.1} GB; {} GB available, {used:.1} GB loaded)", available.map_or("?".into(), |a| format!("{a:.1}")));
-    }
+    let v = view(inner, &models);
+    let leave = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).room_for(&v, id, explicit);
+    send_away(inner, &v, id, &leave);
 }
 
 /// macOS's memory pressure held at "warn" or worse for [`FacadeConfig::pressure_hold`]: an idle
@@ -1118,59 +962,42 @@ fn job_reply(inner: &Inner) -> Response {
     Response::json(200, &json!({"jobs": open, "light_held": inner.light_held.load(Ordering::SeqCst), "light_yields": light_yields(inner), "models": models, "memory_limited": limited}))
 }
 
-/// Kept models (`keep_alive` forever: Light and Heavy) that were unloaded to make room are loaded
-/// again, Light first, once no request is running and they fit the budget. A timer never loads
-/// while a request runs: the load would queue behind it.
+/// Kept models (`keep_alive` forever: Light and Heavy) not loaded are loaded again once no request is
+/// running and they fit ([`crate::policy::Policy::tick`]: Light back beside Heavy, else the first
+/// kept resident that fits, Light first). A timer never loads while a request runs: the load would
+/// queue behind it.
 fn rewarm(inner: &Inner) {
     if inner.cfg.memory_budget_gb.is_none() && inner.cfg.available_memory.is_none() {
         return;
     }
-    let kept: Vec<String> = {
+    {
+        // Nothing kept: no need to ask the router (a voice-only engine has none to answer).
         let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
-        if keep.values().any(|k| k.inflight > 0) {
+        if keep.values().any(|k| k.inflight > 0) || !keep.values().any(|k| k.forever) {
             return;
         }
-        keep.iter().filter(|(_, k)| k.forever).map(|(id, _)| id.clone()).collect()
-    };
-    if kept.is_empty() {
-        return;
     }
+    light_still_held(inner);
     let Ok(models) = router_models(inner) else { return };
-    let mut used: f64 = models.iter().filter(|(_, s)| in_memory(s)).filter_map(|(m, _)| memory_of(inner, m)).sum();
-    if light_return(inner, &models, used) {
+    let v = view(inner, &models);
+    let action = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).tick(&v, Instant::now());
+    policy_log(inner);
+    let Some(crate::policy::Action::Load { id, unload: leave }) = action else { return };
+    if inner.rewarm_after.lock().unwrap_or_else(|e| e.into_inner()).get(&id).is_some_and(|t| Instant::now() < *t) {
         return;
     }
-    let held = light_still_held(inner) || light_yields(inner);
-    let cat = catalog_now(inner);
-    let mut order: Vec<&Entry> = cat.entries.iter().filter(|e| kept.contains(&e.router_id()) && !(held && e.role == Role::Light)).collect();
-    order.sort_by_key(|e| e.role != Role::Light);
-    for e in order {
-        let id = e.router_id();
-        choose_slots(inner, &id);
-        let need = crate::catalog::entry_memory_gb(e, slots_of(inner, e));
-        // A resident comes back by the plan's budget, whatever macOS reads now (final27d: the reading
-        // said 8.4 GB with other apps in swap, and Light stayed out until the next chat).
-        let fit = match plan(inner) {
-            Some(p) if p.is_resident(&id) => p.fits(need, used, 0.0) && waits_for_memory(inner, e).is_none(),
-            _ => fits(inner, available_now(inner), need, used, 0.0) == Some(true),
-        };
-        if models.iter().any(|(m, s)| *m == id && in_memory(s)) || !fit {
-            continue;
-        }
-        if inner.rewarm_after.lock().unwrap_or_else(|e| e.into_inner()).get(&id).is_some_and(|t| Instant::now() < *t) {
-            continue;
-        }
-        if inner.keep.lock().unwrap_or_else(|e| e.into_inner()).values().any(|k| k.inflight > 0) {
-            return;
-        }
-        eprintln!("[earendel-engine] {id} loaded again ({need:.1} GB, {used:.1} GB loaded)");
-        match load(inner, &id) {
-            Ok(()) => used += need,
-            Err(err) => {
-                eprintln!("[earendel-engine] {id} not loaded again: {err}");
-                inner.rewarm_after.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Instant::now() + RELOAD_WINDOW);
-            }
-        }
+    let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
+    if inner.keep.lock().unwrap_or_else(|e| e.into_inner()).values().any(|k| k.inflight > 0) {
+        return;
+    }
+    send_away(inner, &v, &id, &leave);
+    choose_slots(inner, &id);
+    let need = v.model(&id).map_or(0.0, |m| m.gb);
+    let used: f64 = v.models.iter().filter(|m| m.loaded).map(|m| m.gb).sum();
+    eprintln!("[earendel-engine] {id} loaded again ({need:.1} GB, {used:.1} GB loaded)");
+    if let Err(err) = load(inner, &id) {
+        eprintln!("[earendel-engine] {id} not loaded again: {err}");
+        inner.rewarm_after.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Instant::now() + RELOAD_WINDOW);
     }
 }
 
@@ -1202,6 +1029,8 @@ impl<'a> InFlight<'a> {
             let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
             choose_slots(inner, id);
             make_room(inner, id, explicit);
+            // The router loads it with this request if it is not loaded.
+            inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         }
         InFlight { inner, id: id.into(), keep: keep_alive(requested) }
     }
@@ -1449,6 +1278,8 @@ fn show(inner: &Inner, body: &Value) -> Response {
 /// Waits until the router reports `id` loaded (Ollama's preload answers after the load). A model
 /// whose weights are locked in memory loads once more without the lock when that fails.
 fn load(inner: &Inner, id: &str) -> Result<(), String> {
+    // Loaded again: no longer one the router may still list after an unload ([`view`]).
+    inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
     let result = load_once(inner, id);
     let locked = catalog_now(inner).entries.iter().any(|e| e.router_id() == id && e.mlock);
     let Err(why) = &result else { return result };
@@ -1710,52 +1541,60 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         Mode::Chat => body["messages"].as_array().is_none_or(|m| m.is_empty()),
         Mode::Generate => body["prompt"].as_str().is_none_or(str::is_empty) && body["images"].as_array().is_none_or(|i| i.is_empty()),
     };
-    // Light yielded its room to Heavy: its requests (the classifier's) go to Heavy, as they are.
-    let light_out = r.entry.role == Role::Light && light_yields(inner) && !router_models(inner).unwrap_or_default().iter().any(|(m, s)| *m == id && in_memory(s));
-    if light_out && !empty {
-        let heavy = catalog_now(inner).entries.iter().find(|e| e.role == Role::Heavy).and_then(|e| inner.cfg.store.resolve(e).ok());
-        if let Some(h) = heavy {
-            eprintln!("[earendel-engine] {id} yields its room: {} answers", h.entry.router_id());
-            id = h.entry.router_id();
-            r = h;
-        }
-    }
-    // The memory plan: a model outside the resident set that does not fit beside them is answered
-    // by a resident one, which says so; it never pushes the Mac into swap. A preload is explicit, and
-    // so is a chat that names a chat model outside the plan (Medium: only the person picks it, in the
-    // chat's selector or Verifica): idle residents but Light may leave for it, logged (final27o).
+    // The memory policy (docs/design/memory-plan.md): who answers when `id` is not loaded. A model
+    // that does not fit is answered by a loaded one, which says so; nothing loads into swap. A preload
+    // is explicit, and so is a chat that names a chat model outside the plan (Medium: only the person
+    // picks it, in the chat's selector or Verifica): idle residents but Light may leave for it (final27o).
     let explicit = r.entry.role.chat() && plan(inner).is_some_and(|p| !p.is_resident(&id));
-    if !empty {
-        if let (Some(p), Some((need, free))) = (plan(inner), does_not_fit(inner, &r.entry, explicit)) {
-            let asked = r.entry.role;
-            let Some(s) = resident_stand_in(inner, &r.entry) else {
-                eprintln!("[earendel-engine] {id} not loaded: {need:.1} GB do not fit beside the resident models ({free:.1} GB left of {:.1})", p.budget_gb);
-                return Response::error(503, &p.refusal(asked, need, free));
-            };
-            eprintln!("[earendel-engine] {id} does not fit beside the resident models ({need:.1} GB, {free:.1} GB left of {:.1}): {} answers", p.budget_gb, s.entry.router_id());
-            if body["format"].is_null() {
-                note = Some(format!("{}{}", note.unwrap_or_default(), p.stand_in_note(asked, need, free, s.entry.role)));
+    let unloading = empty && matches!(keep_alive(&body["keep_alive"]), Some(Some(d)) if d.is_zero());
+    let mut deferred = false;
+    if let (Some(p), false) = (plan(inner), unloading) {
+        let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
+        let models = router_models(inner).unwrap_or_default();
+        let v = view(inner, &models);
+        let decision = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).admit(&v, &id, explicit, empty, Instant::now());
+        policy_log(inner);
+        match decision {
+            crate::policy::Decision::Use { id: by, unload: leave, note: why } => {
+                send_away(inner, &v, &by, &leave);
+                if let Some(n) = &why {
+                    if n.resident {
+                        keep_forever(inner, &id);
+                    }
+                }
+                if by != id {
+                    let Some(s) = catalog_now(inner).entries.iter().find(|e| e.router_id() == by).and_then(|e| inner.cfg.store.resolve(e).ok()) else {
+                        return Response::error(503, &why.map_or_else(String::new, |n| n.refusal(p.budget_gb)));
+                    };
+                    match &why {
+                        Some(n) => {
+                            eprintln!("[earendel-engine] {id}: {}; {by} answers", n.why(p.budget_gb));
+                            if body["format"].is_null() {
+                                note = Some(format!("{}{}", note.unwrap_or_default(), n.text(p.budget_gb, s.entry.role)));
+                            }
+                        }
+                        None => eprintln!("[earendel-engine] {id} yields its room: {by} answers"),
+                    }
+                    id = by;
+                    r = s;
+                }
             }
-            id = s.entry.router_id();
-            r = s;
-        } else if let (Some(p), Some(w)) = (plan(inner), waits_for_memory(inner, &r.entry)) {
-            let asked = r.entry.role;
-            keep_forever(inner, &id);
-            let Some(s) = resident_stand_in(inner, &r.entry) else {
-                eprintln!("[earendel-engine] {id}: {}", p.wait_why(asked, &w));
-                return Response::error(503, &p.wait_reason(asked, &w));
-            };
-            eprintln!("[earendel-engine] {id}: {}; {} answers", p.wait_why(asked, &w), s.entry.router_id());
-            if body["format"].is_null() {
-                note = Some(format!("{}{}", note.unwrap_or_default(), p.wait_note(asked, &w, s.entry.role)));
+            crate::policy::Decision::Refuse(n) => {
+                eprintln!("[earendel-engine] {id} not loaded: {}", n.why(p.budget_gb));
+                return Response::error(503, &n.refusal(p.budget_gb));
             }
-            id = s.entry.router_id();
-            r = s;
+            crate::policy::Decision::Defer(n) => {
+                keep_forever(inner, &id);
+                match n {
+                    Some(n) => eprintln!("[earendel-engine] {id} preload deferred: {}; it loads by itself once it fits", n.why(p.budget_gb)),
+                    None => eprintln!("[earendel-engine] {id} preload deferred: it yields its room to Heavy until both fit"),
+                }
+                deferred = true;
+            }
         }
     }
     if empty {
         // A preload, or with keep_alive 0 an unload (Ollama's own conventions).
-        let unloading = matches!(keep_alive(&body["keep_alive"]), Some(Some(d)) if d.is_zero());
         let reason = if unloading {
             // Unloading a model still downloading never unloads its stand-in.
             if !stand_in_for_pending {
@@ -1763,13 +1602,8 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                 unload(inner, &id);
             }
             "unload"
-        } else if light_out {
-            eprintln!("[earendel-engine] {id} preload deferred: it yields its room to Heavy until both fit");
-            "deferred"
-        } else if let (Some(p), Some(w)) = (plan(inner), waits_for_memory(inner, &r.entry)) {
+        } else if deferred {
             // A resident that does not fit now is loaded by [`rewarm`] once it does.
-            keep_forever(inner, &id);
-            eprintln!("[earendel-engine] {id} preload deferred: {}; it loads by itself once it fits", p.wait_why(r.entry.role, &w));
             "deferred"
         } else {
             let guard = InFlight::preload(inner, &id, &body["keep_alive"]);
@@ -2027,9 +1861,20 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
         let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
         place_documents_model(inner, &r.entry);
     }
-    if let (Some(p), Some((need, free))) = (plan(inner), does_not_fit(inner, &r.entry, false)) {
-        eprintln!("[earendel-engine] {id} not loaded: {need:.1} GB do not fit beside the resident models ({free:.1} GB left of {:.1})", p.budget_gb);
-        return Response::error(503, &p.refusal(r.entry.role, need, free));
+    if let Some(p) = plan(inner) {
+        let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
+        let models = router_models(inner).unwrap_or_default();
+        let v = view(inner, &models);
+        let decision = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).admit(&v, &id, false, false, Instant::now());
+        policy_log(inner);
+        match decision {
+            crate::policy::Decision::Use { id: by, unload: leave, .. } if by == id => send_away(inner, &v, &id, &leave),
+            crate::policy::Decision::Refuse(n) => {
+                eprintln!("[earendel-engine] {id} not loaded: {}", n.why(p.budget_gb));
+                return Response::error(503, &n.refusal(p.budget_gb));
+            }
+            _ => {}
+        }
     }
     let request = match translate::embed_request(body, &id) {
         Ok(v) => v,
@@ -2174,9 +2019,9 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
             }
             match pull_tracked(inner, e, &mut |_| {}, &inner.cfg.downloads.pause) {
                 Ok(()) => {
-                    if inner.cfg.warm_after_download.contains(&e.name) && waits_for_memory(inner, e).is_some() {
+                    if inner.cfg.warm_after_download.contains(&e.name) && plan(inner).is_some_and(|p| p.is_resident(&e.router_id())) {
                         keep_forever(inner, &e.router_id());
-                        eprintln!("[earendel-engine] {} downloaded; it loads once it fits beside Light in the memory available", e.name);
+                        eprintln!("[earendel-engine] {} downloaded; it loads once it fits in the memory available", e.name);
                     } else if inner.cfg.warm_after_download.contains(&e.name) {
                         let id = e.router_id();
                         let guard = InFlight::new(inner, &id, &json!(-1));

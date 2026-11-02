@@ -807,9 +807,10 @@ fn heavy_goes_back_to_two_slots_at_its_next_load_once_memory_is_free() {
 #[test]
 fn documents_resident_in_the_plan_load_beside_light_and_heavy_whatever_macos_reads() {
     // A 45 GB budget holds Light 11.09 + Heavy 25.35 + documents 3.77 (40.21): all three are the
-    // plan's residents, so the documents model loads by the budget with 20 GB or 6 GB read, and
-    // nothing unloads (before the plan, with 6 GB read, Light made room).
-    for (available, status) in [(20.0, 200), (6.0, 200)] {
+    // plan's residents. Nothing unloads for it (before the plan, with 6 GB read, Light made room).
+    // With 20 GB read it loads; with 6 GB its 3.77 + the margin would go to swap, so it is refused
+    // and says why (memory simulator, invariant 1: the budget alone let residents into swap).
+    for (available, status) in [(20.0, 200), (6.0, 503)] {
         let w = world_with(vec![], move |c| {
             c.memory_budget_gb = Some(45.0);
             c.available_memory = Some(Arc::new(move || Some(available)));
@@ -1731,16 +1732,17 @@ fn medium_chosen_while_heavy_alone_is_resident_replaces_it_when_macos_has_room()
 }
 
 /// The note gives the numbers that decided: with Light alone loaded the budget leaves 30.1 GB, but
-/// macOS has 10 free, 5.0 once the margin is kept, so «ne restano 5,0», never more than it needs.
+/// macOS has 17 free, 12.0 once the margin is kept, so «ne restano 12,0», never more than it needs.
+/// (With 10 GB Light itself no longer loads: 11.09 + the margin would go to swap.)
 #[test]
 fn the_note_for_medium_gives_the_numbers_that_refused_it() {
-    let w = world_plan(10.0);
+    let w = world_plan(17.0);
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
     let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.8:27b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     let v: Value = serde_json::from_slice(&body).unwrap();
     let text = v["message"]["content"].as_str().unwrap();
-    assert!(text.starts_with("_Arc Medium non entra adesso in memoria accanto ai modelli che restano caricati (servono 26,6 GB, ne restano 5,0 dei 41,2 per i modelli): rispondo con Arc Light._"), "{text}");
+    assert!(text.starts_with("_Arc Medium non entra adesso in memoria accanto ai modelli che restano caricati (servono 26,6 GB, ne restano 12,0 dei 41,2 per i modelli): rispondo con Arc Light._"), "{text}");
 }
 
 #[test]
