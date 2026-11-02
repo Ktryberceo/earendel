@@ -2391,3 +2391,28 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
   source) and gives cell ids only from nbformat 4.5. It counts as a file change everywhere the three
   file tools are named (journal effect, builder parts, live summary, previous sources).
 
+
+## 2026-11-02 — The first question on a long attachment can be read before it is asked
+
+- Read in code: between the upload and the question nothing reaches the chat model. `POST
+  /api/v1/files/` goes through the host's proxy (handle.rs generic forward); Open WebUI extracts the
+  text and indexes it (status pending → processing → completed, or failed when the embedding model
+  is refused, as in final27o); the frontend polls it. The person then types for 10–30 s. Only the
+  question's request carries the file: the context filter marks a text ≤160 KB `full`, Open WebUI
+  puts it in the system message (`RAG_SYSTEM_CONTEXT`), and llama-server reads it all then
+  (final27o/p: 28,840 tokens, 75 s of 88 s to the first word).
+- The prompt's start (Arc's system line with the date, notes, Open WebUI's RAG template, the source
+  tags, the tools) is built by Open WebUI and the filter, so the host does not rebuild it: it sends
+  Open WebUI the question-to-be with an invisible mark (`prewarm::MARK`) and the person's last chat
+  settings, and the facade recognises the mark. Exact by construction as long as the question uses
+  the same model, tools and features; otherwise the question reads as before (never a wrong answer,
+  only no gain). Test: `the_prewarm_reads_exactly_the_start_the_question_will_send` compares the
+  rendered prompts byte for byte up to the first user message.
+- For Qwen's hybrid layers the reuse needs a checkpoint at or below the shared prefix: llama-server
+  makes one at the first user message's start, exactly where the prewarm and the question part. A
+  prewarm cut before its end leaves no checkpoint inside the system message, so it saves nothing.
+- Not yet verified live: that llama-server b11960 accepts `n_predict: 0` on `/v1/chat/completions`
+  with `stream` and `return_progress` (llama.cpp's README documents `n_predict` 0 as "the prompt is
+  evaluated into the cache"), the progress frames' shape (`prompt_progress` with `total`, `cache`,
+  `processed`), and that Open WebUI builds the same file source for the mark request as for the
+  frontend's. The engine log lines `prewarm …` and `cache … reused …` settle all three.

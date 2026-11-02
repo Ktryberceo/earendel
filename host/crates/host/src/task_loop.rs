@@ -37,6 +37,7 @@ pub mod handle;
 pub mod http;
 pub mod learn_source;
 pub mod pins;
+pub mod prewarm;
 pub mod recall;
 pub mod runtime_env;
 pub mod services;

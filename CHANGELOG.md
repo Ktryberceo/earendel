@@ -9,6 +9,20 @@
   lavorando.» while the bar says Arc works. A settled turn leaves both; engine background work
   (slot save, primer, prewarm) never counted for either.
 
+### An attached document is read while the person types the question
+- As soon as Open WebUI has processed an attached text (8 to 160 KB, the size that goes whole), the
+  host sends Open WebUI the question-to-be with an invisible mark for the question, using the
+  person's last chat settings; Open WebUI builds the same prompt start the question will have (the
+  document in the system message, the tools) and the engine reads it into the model's slot without
+  writing anything (`n_predict` 0). The question then reuses it: llama-server parts the two prompts
+  at the first user message, where it keeps a checkpoint.
+- The prewarm waits while any model answers or a job is open; a question on the same start waits for
+  it, any other request stops it; removing the file, a newer upload or closing the window cancels it.
+  The engine logs `prewarm <model>: read N of M prompt tokens …` and, on the question,
+  `cache <model> slot S: reused C of P prompt tokens from the prewarm`.
+- While a long prompt is read the status line under the message says «Arc legge il documento: 12.000
+  di 29.000 token», from llama-server's progress (`return_progress`, engine `GET /earendel/reading`).
+
 ### Arc searches the project's files and reads long files by lines
 - New job tool `search_files {pattern?, glob?}` for every job model, local and cloud, and for every
   subagent kind (explore included): file paths by glob, or matching lines as `path:line: text`, at

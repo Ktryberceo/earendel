@@ -131,6 +131,8 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
         ("POST", "/v1/chat/completions") => {
             write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
             let events = [
+                // llama-server's progress while it reads the prompt (`return_progress`): no frame of its own.
+                json!({"choices": [], "prompt_progress": {"total": 11, "cache": 0, "processed": 8, "time_ms": 3}}),
                 json!({"choices": [{"index": 0, "delta": {"role": "assistant", "reasoning_content": "think"}}]}),
                 json!({"choices": [{"index": 0, "delta": {"content": "Hel"}}]}),
                 json!({"choices": [{"index": 0, "delta": {"content": "lo"}}]}),
@@ -263,6 +265,36 @@ fn streamed_chat_reaches_the_router_and_returns_ollama_frames() {
     assert_eq!(sent["max_tokens"].as_f64(), Some(100.0));
     assert_eq!(sent["top_k"].as_f64(), Some(20.0), "model params are the defaults");
     assert_eq!(sent["temperature"].as_f64(), Some(0.6));
+}
+
+/// The prewarm (`prewarm`): Open WebUI's request with the mark for the question reads the prompt
+/// into the slot and writes nothing back; a question streams with llama-server's progress, which the
+/// engine shows at `/earendel/reading` while it reads.
+#[test]
+fn a_prewarm_reads_the_prompt_and_answers_nothing() {
+    let w = world(vec![]);
+    let system = json!({"role": "system", "content": "Sei Arc.\n<context>cronaca del faro</context>"});
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": true, "think": false,
+        "messages": [system, {"role": "user", "content": earendel_engine::prewarm::MARK}], "tools": [{"type": "function", "function": {"name": "search_web"}}]})));
+    assert_eq!(status, 200);
+    let text: String = lines(&body).iter().filter_map(|f| f["message"]["content"].as_str()).collect();
+    assert_eq!(text, "", "nothing reaches the chat");
+    assert_eq!(lines(&body).last().unwrap()["done"], true);
+    let sent = w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b.clone()).collect::<Vec<_>>();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["n_predict"], 0);
+    assert_eq!(sent[0]["cache_prompt"], true);
+    assert_eq!(sent[0]["messages"][0]["content"], system["content"]);
+
+    let (_, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "think": false,
+        "messages": [system, {"role": "user", "content": "Chi accese il faro?"}]})));
+    assert_eq!(lines(&body).iter().filter_map(|f| f["message"]["content"].as_str()).collect::<String>(), "Hello");
+    let question = w.seen.lock().unwrap().iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b.clone()).unwrap();
+    assert_eq!(question["return_progress"], true);
+    let (_, reading) = request(w.port, "GET", "/earendel/reading", None);
+    assert_eq!(serde_json::from_slice::<Value>(&reading).unwrap(), json!({}), "nothing is being read any more");
+    let (status, cancelled) = request(w.port, "POST", "/earendel/prewarm/cancel", Some(json!({})));
+    assert_eq!((status, serde_json::from_slice::<Value>(&cancelled).unwrap()), (200, json!({"cancelled": false})));
 }
 
 #[test]
