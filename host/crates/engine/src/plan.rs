@@ -89,7 +89,7 @@ impl Plan {
         need_gb <= self.free_gb(loaded_gb, freed_gb) + 1e-9
     }
 
-    fn why(&self, asked: Role, need_gb: f64, free_gb: f64) -> String {
+    pub(crate) fn why(&self, asked: Role, need_gb: f64, free_gb: f64) -> String {
         let gb = |v: f64| format!("{v:.1}").replace('.', ",");
         let name = if asked.chat() { asked.label().to_string() } else { format!("Il modello {}", asked.label()) };
         format!("{name} non entra adesso in memoria accanto ai modelli che restano caricati (servono {} GB, ne restano {} dei {} per i modelli)", gb(need_gb), gb(free_gb), gb(self.budget_gb))
