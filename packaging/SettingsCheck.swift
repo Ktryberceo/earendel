@@ -128,6 +128,14 @@ enum SettingsCheck {
                && settings.localRows[0].path?.hasSuffix("qwen3.5-9b.gguf") == true, "facts: \(settings.localRows[0].facts)")
         expect(settings.localRows[2].facts == "qwen3.6:35b-coding · Q4_K_M · contesto 256K · 2 richieste insieme" && settings.localRows[2].canDownload, "Heavy stopped: download here")
         expect(settings.row("model-light")?.detailLabel.stringValue.contains("~/Library/Application Support/Earendel/engine/models") == false, "the path is shown as written")
+        // final26 point 7: the row speaks of the model, not of its file: no path (…/blobs/sha256-…),
+        // no tag or quantization in sight; they are a hover away.
+        let lightRow = settings.row("model-light")!
+        let shownText = lightRow.detailLabel.stringValue
+        expect(!shownText.contains("/") && !shownText.contains("qwen3.5:9b") && !shownText.contains("Q4_K_M") && shownText.contains("contesto 256K"),
+               "Arc Light shows what the model is for and what it holds: \(shownText)")
+        expect(lightRow.toolTip?.contains("qwen3.5:9b · Q4_K_M") == true && lightRow.toolTip?.contains("qwen3.5-9b.gguf") == true,
+               "the tag and the file on hover: \(lightRow.toolTip ?? "none")")
         expect(settings.machine?.rows.map(\.0) == ["Memoria unificata", "Per i modelli di Arc", "Libera adesso", "In uso dai modelli"]
                && settings.machine?.rows[3].1 == "11,1 GB: Arc Light 11,1 GB", "Questo Mac: \(settings.machine?.rows ?? [])")
         expect(settings.machine?.warning == nil, "no swap word when swap has room")
@@ -626,6 +634,9 @@ enum SettingsCheck {
         expect(search.query.isDescendant(of: search.searchRow) && search.searchButton.isDescendant(of: search.searchRow), "the search field stays in its row after the list is drawn again")
         let useButtons = all(search.view).compactMap { $0 as? NSButton }.filter { $0.identifier?.rawValue.hasSuffix("|/Users/x/m.gguf") == true && $0.identifier?.rawValue.hasPrefix("remove|") == false }
         expect(useButtons.map(\.title) == ["Usa per Light", "Usa per Medium"], "Usa per only where it fits: \(useButtons.map(\.title))")
+        let mineRow = all(search.view).compactMap { $0 as? SettingsRow }.first { $0.identifier?.rawValue == "mine-/Users/x/m.gguf" }
+        expect(mineRow?.detailLabel.stringValue.contains("/") == false && mineRow?.toolTip == "/Users/x/m.gguf",
+               "a model's file is a hover away (final26 point 7): \(mineRow?.detailLabel.stringValue ?? "no row")")
         readsBefore = catalogReads
         useButtons[1].performClick(nil)
         // The page reads the engine again right after, so the use call is not the last request.

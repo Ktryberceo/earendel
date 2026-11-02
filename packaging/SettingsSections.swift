@@ -167,6 +167,16 @@ func localModelRows(_ downloads: DownloadsStatus?) -> [LocalModelRow] {
     }
 }
 
+/// What a person reads of `facts`: the tag (qwen3.5:9b) and the quantization (Q4_K_M) are left for
+/// the hover (final26 point 7); a model's own name (Qwen3.6 27B), its size, context and slots stay.
+func shownFacts(_ facts: String) -> String {
+    facts.components(separatedBy: " · ").filter { part in
+        let tag = part.contains(":") && !part.contains(" ") && part == part.lowercased()
+        let quant = part.range(of: "^(I?Q[0-9][0-9A-Z_]*|B?F(16|32)|MXFP4)$", options: .regularExpression) != nil
+        return !tag && !quant
+    }.joined(separator: " · ")
+}
+
 /// The model in one line: its name, quantization, size on disk, context and slots.
 func modelFacts(_ model: ModelDownload) -> String {
     var parts = [model.model ?? model.name]

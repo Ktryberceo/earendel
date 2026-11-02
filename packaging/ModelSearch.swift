@@ -213,16 +213,17 @@ final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
             let inspect = row["inspect"] as? [String: Any]
             let fits = inspect?["fits"] as? [String: Any] ?? [:]
             var badges: [SettingsBadge] = []
-            var detail = (path as NSString).abbreviatingWithTildeInPath
+            // The file's place is a hover away (final26 point 7: «…/blobs/sha256-…» in sight).
+            var detail = ""
             if let gb = inspect?["gb"] as? NSNumber, let arch = inspect?["architecture"] as? String {
                 let anywhere = ["light", "medium", "heavy"].contains { fits[$0] as? Bool == true }
                 badges = [SettingsBadge(anywhere ? "Ci sta sul tuo Mac" : "Troppo grande per questo Mac", tone: anywhere ? .good : .bad, symbol: anywhere ? "checkmark.circle" : "xmark.octagon"),
                           SettingsBadge("\(String(format: "%.1f", gb.doubleValue).replacingOccurrences(of: ".", with: ",")) GB caricato"),
                           SettingsBadge("Contesto fino a \(((inspect?["ctx"] as? NSNumber)?.intValue ?? 0) / 1024)K"), SettingsBadge(arch)]
             } else if let error = row["error"] as? String {
-                detail += "\n" + error
+                detail = error
             } else {
-                detail += "\nLo leggo…"
+                detail = "Lo leggo…"
             }
             let buttons: [NSView] = [("light", "Light"), ("medium", "Medium"), ("heavy", "Heavy")].compactMap { role, title in
                 guard fits[role] as? Bool == true else { return nil }
@@ -242,6 +243,7 @@ final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
             let r = SettingsRow(title: row["file"] as? String ?? (path as NSString).lastPathComponent, detail: detail, control: control,
                                 below: badges.isEmpty ? nil : SettingsBadge.row(badges))
             r.identifier = NSUserInterfaceItemIdentifier("mine-" + path)
+            r.toolTip = (path as NSString).abbreviatingWithTildeInPath
             mineRows.append(r)
         }
         if !mineRows.isEmpty {

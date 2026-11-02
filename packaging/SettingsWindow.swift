@@ -860,7 +860,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private func showModels(_ models: [LocalModelRow]) {
         localRows = models
         var rowViews: [NSView] = models.map { model in
-            let detail = [model.purpose, model.facts, model.path.map { ($0 as NSString).abbreviatingWithTildeInPath }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+            let detail = [model.purpose, shownFacts(model.facts)].filter { !$0.isEmpty }.joined(separator: "\n")
+            let hover = [model.facts, model.path.map { ($0 as NSString).abbreviatingWithTildeInPath }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
             var control: NSView
             if machine?.changed[model.role] != nil {
                 let back = SettingsControl.button("Torna al modello di Arc", self, #selector(resetRolePressed(_:)))
@@ -875,8 +876,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 state.alignment = .right
                 control = state
             }
-            let changed = machine?.changed[model.role].map { SettingsBadge("Cambiato: " + ($0 as NSString).lastPathComponent, tone: .accent) }
+            let changed = machine?.changed[model.role].map { file -> SettingsBadge in
+                let badge = SettingsBadge("Cambiato", tone: .accent)
+                badge.toolTip = (file as NSString).lastPathComponent
+                return badge
+            }
             let row = SettingsRow(title: model.title, detail: detail, control: control, accessory: changed)
+            row.toolTip = hover.isEmpty ? nil : hover
             row.identifier = NSUserInterfaceItemIdentifier("model-" + model.role)
             return row
         }
