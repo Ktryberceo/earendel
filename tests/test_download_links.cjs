@@ -2,7 +2,8 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const src = fs.readFileSync('packaging/loader.js', 'utf8').split('})();')[0] + '})();';
+const loader = fs.readFileSync('packaging/loader.js', 'utf8');
+const src = loader.slice(loader.indexOf('// Puts Scarica next to a file')).split('})();')[0] + '})();';
 const timers = [];
 function button(messageId) {
   const host = { nextElementSibling: null, inserted: [], insertAdjacentElement(_, link) {

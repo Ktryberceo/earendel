@@ -1,0 +1,94 @@
+/* The chat page's own texts in English (packaging/loader.js, t("…")), keyed by their Italian.
+   {{name}} stands for a value. The app passes this table to the page as window.__earendelEN. */
+
+/* Downloads and the file preview */
+"Scarica" = "Download";
+"Scarica {{name}}" = "Download {{name}}";
+"Chiudi" = "Close";
+"Non sono riuscito ad aprire il file." = "I could not open the file.";
+
+/* Ragionamento in the composer */
+"Automatico" = "Automatic";
+"pensa quanto serve alla domanda" = "thinks as much as the question needs";
+"Rapido" = "Quick";
+"risponde quasi subito · fino a 128 token" = "answers almost at once · up to 128 tokens";
+"Equilibrato" = "Balanced";
+"pensa un poco · fino a 384 token" = "thinks a little · up to 384 tokens";
+"Accurato" = "Careful";
+"pensa di più · fino a 768 token" = "thinks more · up to 768 tokens";
+"Profondo" = "Deep";
+"pensa a fondo · fino a 1536 token, il tetto della chat" = "thinks in depth · up to 1536 tokens, the chat’s ceiling";
+"Ragionamento" = "Reasoning";
+"OPZIONI" = "OPTIONS";
+"Spento" = "Off";
+"Ragionamento: {{name}} ({{hint}})" = "Reasoning: {{name}} ({{hint}})";
+"Ragionamento spento: Arc risponde subito" = "Reasoning off: Arc answers at once";
+
+/* Progetto mode */
+"Progetto" = "Project";
+"Disattiva: Arc torna a scegliere il percorso" = "Turn off: Arc goes back to choosing the path";
+"Attiva: i messaggi avviano il lavoro sul progetto" = "Turn on: messages start the project job";
+"Attivo: il messaggio va al lavoro sul progetto (build e test)." = "On: the message goes to the project job (build and tests).";
+
+/* First message and the status stack */
+"Arc legge la richiesta e sceglie cosa fare." = "Arc reads the request and chooses what to do.";
+"verificato" = "verified";
+"non verificato" = "not verified";
+"da verificare" = "to be verified";
+"Lavoro in corso" = "Job running";
+"Mostra il lavoro in corso" = "Show the running job";
+"Riduci" = "Collapse";
+"ADESSO" = "NOW";
+"Arc sta lavorando" = "Arc is working";
+"Agenti" = "Agents";
+"Arc e i suoi aiuti, con Ferma per ognuno" = "Arc and its subagents, with Stop for each one";
+
+/* @ references */
+"File del progetto" = "Project files";
+"File del progetto {{project}} · Invio per inserire, Esc per chiudere" = "Files of {{project}} · Return to insert, Esc to close";
+"Nessun file corrisponde a “{{query}}”." = "No file matches “{{query}}”.";
+"Riferimento al file, non allegato" = "Reference to the file, not attached";
+
+/* Diff cards */
+"Chiudi {{path}}, {{plus}} righe aggiunte, {{minus}} tolte" = "Close {{path}}, {{plus}} lines added, {{minus}} removed";
+"Apri {{path}}, {{plus}} righe aggiunte, {{minus}} tolte" = "Open {{path}}, {{plus}} lines added, {{minus}} removed";
+"Righe cambiate in {{path}}" = "Lines changed in {{path}}";
+"Mostra tutto ({{more}} righe in più)" = "Show all ({{more}} more lines)";
+
+/* Tool calls in Prodotto */
+"Ricerca sul web" = "Web search";
+"Lettura di una pagina web" = "Reading a web page";
+"Scrittura di un file" = "Writing a file";
+"Creazione di un file" = "Creating a file";
+"Lettura di un file" = "Reading a file";
+"Eliminazione di un file" = "Deleting a file";
+"Elenco dei file" = "Listing files";
+"Modifica di un file" = "Editing a file";
+"Comando sul Mac" = "Command on the Mac";
+"Controllo del progetto" = "Project check";
+"Avvio di un progetto" = "Starting a project";
+"Ricerca nei documenti" = "Document search";
+"Ricerca nelle chat" = "Chat search";
+"Ricerca nelle note" = "Notes search";
+"Memoria" = "Memory";
+"Data e ora" = "Date and time";
+"Calcolo di una data" = "Date calculation";
+"Un aiutante" = "A subagent";
+"Piano di lavoro" = "Work plan";
+"Creazione di un'immagine" = "Creating an image";
+"Esecuzione di codice" = "Running code";
+"Sta usando: {{tool}}…" = "Using: {{tool}}…";
+"Ha usato: {{tool}}" = "Used: {{tool}}";
+
+/* The + menu */
+"Allega un file dal Mac" = "Attach a file from the Mac";
+"Allega una pagina web (indirizzo)" = "Attach a web page (address)";
+"Allega un'altra chat" = "Attach another chat";
+
+/* ⓘ under an answer */
+"Risposta in {{seconds}} s" = "Answered in {{seconds}} s";
+"{{count}} letti" = "{{count}} read";
+"{{count}} scritti" = "{{count}} written";
+"Token: {{list}}" = "Tokens: {{list}}";
+"Velocità: {{speed}} token al secondo" = "Speed: {{speed}} tokens per second";
+"{{whole}},{{tenth}}" = "{{whole}}.{{tenth}}";
