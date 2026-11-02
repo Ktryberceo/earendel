@@ -103,7 +103,7 @@ pub fn free_beside_models(available_gb: Option<f64>, memory_gb: Option<f64>, mod
 }
 
 /// Whether `need_gb` fits in what is free now, and why not, in the person's words: the one
-/// criterion for «Questo Mac» and for anything that asks before it starts (Verifica Earendel).
+/// criterion for anything that asks before it starts (Verifica Earendel).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Room {
     pub allowed: bool,
@@ -114,16 +114,25 @@ pub struct Room {
     pub reason: String,
 }
 
-/// [`Room`] from what is free ([`free_beside_models`] of the engine's reading) and swap.
-pub fn room_for(need_gb: f64, free_gb: Option<f64>, swap: Option<(f64, f64)>) -> Room {
-    let full = swap_almost_full(swap);
+/// [`Room`] from the engine's reading (`free_gb`, [`free_beside_models`]: file pages less the loaded
+/// weights when swap is almost full), macOS's own estimate (`macos_gb`, [`macos_available_gb`]),
+/// the larger of the two, and how much swap grew in the last minute (`swap_growth_gb`, the engine's
+/// stop signal; `None` while steady). final27m: Verifica refused at «libera adesso 0,0 GB; lo swap è
+/// quasi pieno» with Heavy answering, macOS at 65 % free and 15.5 of 16.4 GB of old swap not growing.
+/// Swap's level is said (`swap_almost_full`), never a reason to refuse.
+pub fn room_for(need_gb: f64, free_gb: Option<f64>, macos_gb: Option<f64>, swap: Option<(f64, f64)>, swap_growth_gb: Option<f64>) -> Room {
     let gb = |v: f64| format!("{v:.1}").replace('.', ",");
-    let (allowed, reason) = match free_gb {
-        None => (false, "macOS non ha detto quanta memoria è libera".to_string()),
-        Some(free) if free < need_gb => (false, format!("libera adesso {} GB, ne servono {}{}", gb(free), gb(need_gb), if full { "; lo swap è quasi pieno" } else { "" })),
-        Some(_) => (true, String::new()),
+    let free = match (free_gb, macos_gb) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
     };
-    Room { allowed, free_gb, need_gb, swap_almost_full: full, reason }
+    let (allowed, reason) = match (free, swap_growth_gb) {
+        (None, _) => (false, "macOS non ha detto quanta memoria è libera".to_string()),
+        (_, Some(g)) => (false, format!("lo swap è cresciuto di {} GB nell'ultimo minuto: il Mac sta già spostando memoria su disco", gb(g))),
+        (Some(f), None) if f < need_gb => (false, format!("libera adesso {} GB, ne servono {}", gb(f), gb(need_gb))),
+        _ => (true, String::new()),
+    };
+    Room { allowed, free_gb: free, need_gb, swap_almost_full: swap_almost_full(swap), reason }
 }
 
 fn output(program: &str, args: &[&str]) -> Option<String> {
@@ -145,6 +154,12 @@ pub fn swap_gb() -> Option<(f64, f64)> {
 /// The Mac's memory in bytes (`hw.memsize`); `None` when it cannot be read.
 pub fn memory_bytes() -> Option<u64> {
     output("/usr/sbin/sysctl", &["-n", "hw.memsize"]).and_then(|s| s.trim().parse().ok())
+}
+
+/// macOS's own estimate now ([`available_gb_from`]: its level, what `memory_pressure` prints as
+/// free, or vm_stat's free and inactive pages), whatever swap holds; `None` when nothing can be read.
+pub fn macos_available_gb() -> Option<f64> {
+    available_gb_from(output("/usr/sbin/sysctl", &["-n", "kern.memorystatus_level"]).as_deref(), memory_bytes().unwrap_or(0), output("/usr/bin/vm_stat", &[]).as_deref())
 }
 
 /// [`available_gb_with`] now; `None` when nothing can be read.

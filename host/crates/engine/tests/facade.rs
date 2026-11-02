@@ -1241,6 +1241,24 @@ fn this_macs_free_and_used_memory_add_up_and_a_full_swap_is_said() {
     assert_eq!((v["available_gb"].clone(), v["swap_almost_full"].clone()), (json!(30.0), json!(false)), "{v}");
 }
 
+/// final27m: Verifica refused for a full swap that was old and not growing. «Questo Mac» says how
+/// much swap grew in the last minute (the stop signal the engine itself uses), null while steady.
+#[test]
+fn this_mac_says_when_swap_is_growing_and_null_while_it_is_steady() {
+    let used = Arc::new(Mutex::new(15.5));
+    let read = used.clone();
+    let w = world_with(vec![], move |cfg| {
+        cfg.memory_bytes = Some(64 * 1024 * 1024 * 1024);
+        cfg.available_memory = Some(Arc::new(|| Some(0.0)));
+        cfg.swap = Some(Arc::new(move || Some((*read.lock().unwrap(), 16.4))));
+    });
+    let v: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/machine", None).1).unwrap();
+    assert_eq!(v["swap_growth_gb"], Value::Null, "full but steady: {v}");
+    *used.lock().unwrap() = 16.7;
+    let v: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/machine", None).1).unwrap();
+    assert!((v["swap_growth_gb"].as_f64().unwrap_or(0.0) - 1.2).abs() < 1e-9, "{v}");
+}
+
 /// final26: Verifica Earendel refused for lack of memory and offered nothing to do about it. «Libera
 /// memoria» unloads the models no request is using.
 #[test]

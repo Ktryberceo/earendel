@@ -185,7 +185,7 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
         let repetition = value["active_repetition"] as? Int ?? 0
         let profileName = value["profile"] as? String == "extended" ? L("Esteso") : L("Rapido")
         progress.maxValue = Double(total)
-        status.stringValue = (notice.map { $0 + "\n" } ?? "") + L("\(profileName) · \(state) · \(cases.count)/\(total) · caso: \(active) · ripetizione \(repetition) · \(Int(elapsed)) s")
+        status.stringValue = (notice.map { $0 + "\n" } ?? "") + L("\(profileName) · \(VerificationWindow.stateWord(state)) · \(cases.count)/\(total) · caso: \(active) · ripetizione \(repetition) · \(Int(elapsed)) s")
         progress.doubleValue = Double(cases.count)
         details.string = cases.map { "\($0["id"] ?? ""): \($0["outcome"] ?? "") · \($0["reason"] ?? "")" }.joined(separator: "\n")
             + L("\n\nBackend: risultati per caso. Rendering nativo, download e altro Mac: non osservabili dal runner.")
@@ -193,6 +193,18 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
         start.isEnabled = !running && !pendingCleanup; stop.isEnabled = running || pendingCleanup
         profile.isEnabled = start.isEnabled
         report.isEnabled = runID != nil; export.isEnabled = runID != nil
+    }
+
+    /// The run's state in the person's words (final27m: «Rapido · finished · 15/15»).
+    static func stateWord(_ state: String) -> String {
+        switch state {
+        case "idle": return L("inattiva")
+        case "running": return L("in corso")
+        case "finished": return L("finita")
+        case "cancelled": return L("interrotta")
+        case "error": return L("errore")
+        default: return L("stato non osservabile")
+        }
     }
 
     private var root: URL {

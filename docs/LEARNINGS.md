@@ -5,6 +5,17 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-02 — Swap's level is not a stop; its growth is.** final27m, 21:10: Verifica refused
+  with «libera adesso 0,0 GB, ne servono 2,1; lo swap è quasi pieno» while Heavy answered. macOS
+  said about 65 % free, and swap was 15.5 of 16.4 GB used and steady (old swap). With swap almost
+  full the engine's reading switches to the strict figure (free + file-backed + purgeable pages, less
+  the loaded weights). With Heavy's 21.7 GB of weights taken from about 27 GB of file pages, that
+  figure falls to a few GB or zero. That is right for loading a 25 GB model, not for a 2 GB start.
+  macOS grows its swap files when it needs to, so a full swap file is old history. What predicts
+  trouble is swap growing now. Small admissions take the larger of the engine's reading and macOS's
+  estimate, and stop only on growth (`memory::room_for`, `swap_growth_gb`). Evidence: vm_stat at
+  21:20 (file-backed 26.8 GB, level 72 %), engine.log.
+
 - **2026-11-02 — A new engine rule must be checked against every caller that tests its old
   invariant.** c4cffcd9 let Light yield its room to Heavy; final27i then stopped at «Passo 3 di 5,
   Modelli: interrotto», «Arc Light si è caricato ma il motore non lo tiene in memoria», because the
