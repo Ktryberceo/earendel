@@ -206,10 +206,14 @@ final class CarbonHotKeyRegistrar: QuickEntryRegistrar {
             let installed = InstallEventHandler(GetApplicationEventTarget(), { _, _, data in
                 guard let data else { return noErr }
                 let registrar = Unmanaged<CarbonHotKeyRegistrar>.fromOpaque(data).takeUnretainedValue()
+                NSLog("Earendel: Quick Entry shortcut pressed")
                 DispatchQueue.main.async { registrar.action?() }
                 return noErr
             }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handler)
-            if installed != noErr { return installed }
+            if installed != noErr {
+                NSLog("Earendel: Quick Entry InstallEventHandler status %d", installed)
+                return installed
+            }
         }
         let id = EventHotKeyID(signature: Self.signature, id: 1)
         return RegisterEventHotKey(shortcut.keyCode, shortcut.carbonModifiers, id, GetApplicationEventTarget(), 0, &hotKey)
@@ -233,6 +237,9 @@ final class QuickEntryHotKeyCenter {
     var menuShortcuts: () -> [QuickEntryConflicts.MenuShortcut] = { QuickEntryConflicts.menu(NSApp?.mainMenu) }
     /// What the shortcut does; the app sets it to open the panel.
     var action: () -> Void = {}
+    /// Each registration's outcome, for Console (final27c: the shortcut opened nothing and the setting
+    /// showed no problem, so what macOS answered was nowhere to read).
+    var log: (String) -> Void = { NSLog("Earendel: Quick Entry %@", $0) }
     /// The last problem, shown under the setting; nil when the shortcut works or is off.
     private(set) var problem: String?
     private(set) var active = false
@@ -263,11 +270,14 @@ final class QuickEntryHotKeyCenter {
             return nil
         }
         if let refusal = next.problem ?? QuickEntryConflicts.find(next, system: systemShortcuts(), menu: menuShortcuts()) {
+            log("\(next.stored) refused: \(refusal)")
             problem = refusal
             return refusal
         }
         let previous = active ? shortcut : nil
-        if let refusal = QuickEntryConflicts.registration(registrar.register(next) { [weak self] in self?.action() }, next) {
+        let status = registrar.register(next) { [weak self] in self?.action() }
+        log("\(next.stored) \(status == noErr ? "registered" : "not registered") (status \(status))")
+        if let refusal = QuickEntryConflicts.registration(status, next) {
             problem = refusal
             active = false
             if let previous, previous != next {
@@ -500,6 +510,7 @@ final class QuickEntryPanel: NSObject, NSTextFieldDelegate {
         }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(field)
+        NSLog("Earendel: Quick Entry panel opened (visible %d, key %d)", window.isVisible ? 1 : 0, window.isKeyWindow ? 1 : 0)
     }
 
     func close() {
