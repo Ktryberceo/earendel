@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Words read as ASCII letters only
+- The developer job's finish check `ascii_words` now also refuses `[a-zA-Z0-9]+` (digits or «_»
+  beside the ASCII letters), `\w` under `re.ASCII` and `in string.ascii_letters` (live final27d:
+  «perché perché» counted as «perch 2», «È è» lost). A class with digits that checks a whole name
+  (`fullmatch`, `/^[a-z0-9-]+$/`) is still left alone.
+
 ### Chat replies closed without text
 - A reply Open WebUI closes with no visible text and no tool still running now ends at once with
   «Arc ha terminato senza scrivere una risposta…» (and how many tools ran), instead of waiting until

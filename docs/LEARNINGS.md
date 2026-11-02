@@ -1911,3 +1911,14 @@ so the box matched too; it contains «Allega file», a label to hide, and got `d
 Node test passed because its fake DOM had items only. Rule: a `[class*=…]` match on a Tailwind
 class can hit containers (`[&>x]:…` variants); act only on an element with no match inside it, and
 build fake DOMs from the real component's markup, wrapper included. Evidence: `tests/test_input_menu.cjs`.
+
+## 2026-11-02 — Digits in a letter class hid an ASCII-only word split
+
+Final27d, live: «le dieci parole più frequenti» ended `succeeded`, `response_verified: true`, with
+`re.findall(r"[a-zA-Z0-9]+", text.lower())` in `main.py`; on a known text «perché perché» became
+«perch 2» and «È è» vanished. The finish stage `ascii_words` did not fire: `ascii_word_class`
+accepted only apostrophes and dashes beside `a-z`/`A-Z`, so the `0-9` left in the class made it
+look like a code pattern. Rule: digits and `_` are not letters; a class whose only letters are
+ASCII splits words the ASCII way whatever digits it adds. Exempt only a whole-string check
+(`fullmatch`, a class right after `^`). `\w` with `re.ASCII` and `in string.ascii_letters` are the
+same split. Evidence: `digits_or_the_underscore_do_not_make_a_class_read_accents`.
