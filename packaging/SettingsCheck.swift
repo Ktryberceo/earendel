@@ -184,6 +184,14 @@ enum SettingsCheck {
         expect(SettingsWindowController.size(anchor: nil, screen: screen) == NSSize(width: 1628, height: 980), "alone: the screen less the margins")
         expect(SettingsWindowController.size(anchor: NSRect(x: 0, y: 0, width: 3000, height: 2000), screen: screen) == NSSize(width: 1728, height: 1080), "never above the screen")
         expect(SettingsStyle.windowSize.width >= 1100 && SettingsStyle.windowSize.height >= 760, "the least size: \(SettingsStyle.windowSize)")
+        // Centred on the work window, but whole on the screen: a 760×650 work window at the screen's
+        // corner would put a 1100×760 Impostazioni 170 pt past the left edge and 55 pt below.
+        expect(SettingsWindowController.origin(size: NSSize(width: 1500, height: 900), anchor: NSRect(x: 100, y: 50, width: 1600, height: 1000), screen: screen) == NSPoint(x: 150, y: 100),
+               "centred on the work window")
+        expect(SettingsWindowController.origin(size: SettingsStyle.windowSize, anchor: NSRect(x: 0, y: 0, width: 760, height: 650), screen: screen) == NSPoint(x: 0, y: 0),
+               "kept on the screen at its corner")
+        expect(SettingsWindowController.origin(size: SettingsStyle.windowSize, anchor: NSRect(x: 1700, y: 900, width: 760, height: 650), screen: screen) == NSPoint(x: 628, y: 320),
+               "kept on the screen at the far corner")
         expect(settings.close.symbol == "xmark" && settings.close.superview != nil, "✕ at the top right")
         for section in SettingsSection.allCases {
             for sub in section.subsections.indices {

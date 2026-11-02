@@ -182,6 +182,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         return NSSize(width: floor(size.width), height: floor(size.height))
     }
 
+    /// Centred on the work window, moved back inside `screen` where that would cut it (a small work
+    /// window at the screen's edge).
+    static func origin(size: NSSize, anchor: NSRect, screen: NSRect?) -> NSPoint {
+        var point = NSPoint(x: anchor.midX - size.width / 2, y: anchor.midY - size.height / 2)
+        if let screen {
+            point.x = min(max(point.x, screen.minX), screen.maxX - size.width)
+            point.y = min(max(point.y, screen.minY), screen.maxY - size.height)
+        }
+        return NSPoint(x: floor(point.x), y: floor(point.y))
+    }
+
     /// Gives the window `size` and keeps it there: the same size as its least and most.
     private func fit(_ size: NSSize) {
         guard let window else { return }
@@ -231,10 +242,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     func show(_ section: SettingsSection? = nil, pane: Int? = nil) {
         load()
         if window?.isVisible != true {
-            let anchor = anchorFrame()
-            fit(Self.size(anchor: anchor, screen: screenFrame()))
+            let (anchor, screen) = (anchorFrame(), screenFrame())
+            fit(Self.size(anchor: anchor, screen: screen))
             if let anchor, let window {
-                window.setFrameOrigin(NSPoint(x: anchor.midX - window.frame.width / 2, y: anchor.midY - window.frame.height / 2))
+                window.setFrameOrigin(Self.origin(size: window.frame.size, anchor: anchor, screen: screen))
             } else if let window {
                 WindowChrome.place(window)
             }
