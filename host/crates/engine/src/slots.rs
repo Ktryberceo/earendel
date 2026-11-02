@@ -294,7 +294,10 @@ pub struct SlotCache {
 impl SlotCache {
     pub fn new(dir: PathBuf, max_bytes: u64, min_tokens: i64) -> SlotCache {
         let _ = std::fs::create_dir_all(&dir);
-        SlotCache { dir, max_bytes, min_tokens, idle: Duration::from_secs(600), state: Mutex::new(State::default()) }
+        let cache = SlotCache { dir, max_bytes, min_tokens, idle: Duration::from_secs(600), state: Mutex::new(State::default()) };
+        // A folder left over the budget (a smaller budget, files of an older engine) is pruned now.
+        cache.prune();
+        cache
     }
 
     /// The same cache saving chats idle for `idle` instead of ten minutes.
@@ -577,25 +580,34 @@ impl SlotCache {
             && !self.saved(router_id).iter().any(|f| f.held.marks.get(shape.stable) == shape.marks.get(shape.stable))
     }
 
-    /// Keeps the folder under `max_bytes`, removing the least recently used files first.
+    /// Keeps the folder under `max_bytes`, removing the least recently used chats first and anchors
+    /// last (an anchor serves every chat on its start; ds4 weighs them double), each file's marks
+    /// with it, and marks left without their file.
     pub fn prune(&self) {
         let Ok(entries) = std::fs::read_dir(&self.dir) else { return };
-        let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = entries
-            .filter_map(Result::ok)
-            .filter(|e| e.path().extension().is_some_and(|x| x == "bin"))
-            .filter_map(|e| {
-                let m = e.metadata().ok()?;
-                Some((m.modified().ok()?, m.len(), e.path()))
+        let paths: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
+        let mut files: Vec<(bool, std::time::SystemTime, u64, PathBuf)> = paths
+            .iter()
+            .filter(|p| p.extension().is_some_and(|x| x == "bin"))
+            .filter_map(|p| {
+                let m = p.metadata().ok()?;
+                let anchor = p.file_name()?.to_string_lossy().contains("-anchor-");
+                Some((anchor, m.modified().ok()?, m.len(), p.clone()))
             })
             .collect();
         files.sort();
-        let mut total: u64 = files.iter().map(|f| f.1).sum();
-        for (_, size, path) in files {
+        let mut total: u64 = files.iter().map(|f| f.2).sum();
+        for (_, _, size, path) in files {
             if total <= self.max_bytes {
                 break;
             }
             if std::fs::remove_file(&path).is_ok() {
                 total -= size;
+            }
+        }
+        for marks in paths.iter().filter(|p| p.extension().is_some_and(|x| x == "marks")) {
+            if !marks.with_extension("bin").is_file() {
+                let _ = std::fs::remove_file(marks);
             }
         }
     }

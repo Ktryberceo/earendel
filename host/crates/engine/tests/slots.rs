@@ -373,3 +373,24 @@ fn an_empty_slot_takes_the_saved_file_sharing_the_longest_start() {
     assert!(cache.acquire_request(port, "heavy", &chat("Arc.\n<context>contratto</context>", &["x"])).unwrap().note.is_none());
     assert!(!calls.lock().unwrap().iter().any(|c| c.contains("light")));
 }
+
+/// ds4 keeps anchors over chats when its disk budget is short: an anchor serves every chat on its
+/// start. The marks beside a removed file go with it, and stray ones too.
+#[test]
+fn the_budget_drops_chats_before_anchors_and_their_marks_with_them() {
+    let dir = scratch("slot-budget");
+    let now = SystemTime::now();
+    for (i, name) in ["heavy-anchor-a.bin", "heavy-old.bin", "heavy-new.bin"].iter().enumerate() {
+        let f = std::fs::File::create(dir.join(name)).unwrap();
+        f.set_len(10).unwrap();
+        f.set_modified(now - Duration::from_secs(300 - 100 * i as u64)).unwrap();
+        std::fs::write(dir.join(name.replace(".bin", ".marks")), "{}").unwrap();
+    }
+    std::fs::write(dir.join("heavy-gone.marks"), "{}").unwrap();
+    // Built on a folder over its budget: pruned at once.
+    let _cache = SlotCache::new(dir.clone(), 20, 0);
+    assert!(dir.join("heavy-anchor-a.bin").exists(), "the oldest, but an anchor");
+    assert!(!dir.join("heavy-old.bin").exists() && !dir.join("heavy-old.marks").exists());
+    assert!(dir.join("heavy-new.bin").exists() && dir.join("heavy-new.marks").exists());
+    assert!(!dir.join("heavy-gone.marks").exists(), "marks without their file");
+}
