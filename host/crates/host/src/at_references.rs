@@ -241,6 +241,23 @@ pub fn resolve(root: Option<&Path>, message: &str) -> Vec<Reference> {
     out
 }
 
+/// The references a chat answered by a cloud model may carry: a project file's text leaves the Mac
+/// only with that project's cloud consent (cloud-models.md §5 rule 3, as a job's files; security
+/// review 2026-11-02, S2). A job keeps [`job_value`] of every reference: its model is decided with
+/// the same consent.
+pub fn for_cloud_chat(root: Option<&Path>, references: Vec<Reference>) -> Vec<Reference> {
+    if root.is_some_and(|r| crate::cloud_projects::consent(r).is_some()) {
+        return references;
+    }
+    references
+        .into_iter()
+        .map(|r| match r {
+            Reference::Read { path, .. } => Reference::Missing { path, why: "cloud_without_consent" },
+            other => other,
+        })
+        .collect()
+}
+
 /// Why a file was not read, as the person reads it.
 pub fn reason(why: &str) -> &'static str {
     match why {
@@ -253,6 +270,7 @@ pub fn reason(why: &str) -> &'static str {
         "not_text" => "non è un file di testo",
         "unreadable_document" => "non riesco a leggere il documento",
         "too_many" => "troppi file in un messaggio (al massimo 8)",
+        "cloud_without_consent" => "il progetto non ha il consenso al cloud e questa chat usa un modello nel cloud (Progetti › il progetto › «Consenti il cloud»)",
         "not_found" => "non esiste nel progetto",
         _ => "non riesco a leggerlo",
     }
@@ -428,6 +446,23 @@ mod tests {
         assert_eq!(text_of("logo.png", &read_bytes(&root, "logo.png").unwrap()), Err("not_text"));
         let notebook = text_of("analisi.ipynb", &read_bytes(&root, "analisi.ipynb").unwrap()).unwrap();
         assert!(notebook.contains("epochs = 12"), "documents go through earendel-documents: {notebook}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Security review 2026-11-02 (S2): in a chat set to a cloud model, `@path` put the project
+    /// file's text in the message that goes to the provider, though a job on the same project needs
+    /// the project's cloud consent (cloud-models.md §5 rule 3). Now the chat's note reads the file
+    /// only with that consent.
+    #[test]
+    fn a_cloud_chat_gets_project_files_only_with_the_projects_consent() {
+        let root = project("cloud");
+        let found = resolve(Some(&root), "Perché @src/main.rs non compila?");
+        let note = chat_note(&for_cloud_chat(Some(&root), found.clone()));
+        assert!(!note.contains("fn main()"), "{note}");
+        assert!(note.contains("[@src/main.rs: non letto, il progetto non ha il consenso al cloud"), "{note}");
+        assert_eq!(job_value(Some(&root), &found)["paths"], json!(["src/main.rs"]), "a job still gets it: its model is decided with the consent");
+        crate::cloud_projects::set_consent(&root, true, 1).unwrap();
+        assert!(chat_note(&for_cloud_chat(Some(&root), found)).contains("fn main()"), "with the consent the file goes");
         let _ = std::fs::remove_dir_all(&root);
     }
 

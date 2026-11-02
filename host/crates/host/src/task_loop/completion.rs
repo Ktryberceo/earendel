@@ -413,13 +413,18 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
             if let Some(delivered) = delivered_program(host, &body, headers).await? {
                 body[crate::chat_agent::DELIVERED_KEY] = delivered;
             }
-            // "@path" names files of the project this chat delivered (at_references).
+            let cloud = cloud_model(host, &body, headers).await?;
+            // "@path" names files of the project this chat delivered (at_references); a cloud chat's
+            // answer gets their text only with the project's cloud consent.
             let current = di::current(&body);
             if !crate::at_references::tokens(&current).is_empty() {
                 let root = get(get(&body, crate::chat_agent::DELIVERED_KEY), "root").as_str().map(std::path::PathBuf::from);
+                let in_cloud = cloud.is_some();
                 let read = tokio::task::spawn_blocking(move || {
                     let found = crate::at_references::resolve(root.as_deref(), &current);
-                    (crate::at_references::job_value(root.as_deref(), &found), crate::at_references::chat_note(&found))
+                    let job = crate::at_references::job_value(root.as_deref(), &found);
+                    let shown = if in_cloud { crate::at_references::for_cloud_chat(root.as_deref(), found) } else { found };
+                    (job, crate::at_references::chat_note(&shown))
                 });
                 references = Some(read.await.map_err(|e| Fail::new("RuntimeError", e.to_string()))?);
             }
@@ -431,7 +436,7 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
             }
             let project_mode = crate::chat_agent::project_mode_requested(&Value::Object(headers.clone())).map_err(|e| Fail::new(kind_static(&e.kind), e.message))?
                 || names_owned_project(host, &body, headers).await?;
-            if let Some(cloud) = cloud_model(host, &body, headers).await? {
+            if let Some(cloud) = cloud {
                 if !project_mode {
                     body[crate::chat_agent::CLOUD_KEY] = json!(true);
                 }
