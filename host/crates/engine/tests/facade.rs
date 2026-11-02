@@ -1663,6 +1663,9 @@ fn world_plan_with(available: Arc<Mutex<f64>>, tweak: impl FnOnce(&mut FacadeCon
     cfg.registry = String::new();
     cfg.memory_budget_gb = Some(earendel_engine::plan::budget_gb(64 * 1024 * 1024 * 1024, None));
     cfg.available_memory = Some(Arc::new(move || Some(*available.lock().unwrap())));
+    // These tests change the reading and expect the next decision to see it; the window of settled
+    // room has its own test (`room_free_for_a_moment_during_a_restart_loads_nothing`).
+    cfg.room_window = Duration::ZERO;
     tweak(&mut cfg);
     let facade = Facade::start(cfg).unwrap();
     World { port: facade.port(), seen, _facade: facade }
@@ -2031,3 +2034,35 @@ fn heavy_loads_on_macos_own_figure_while_swap_is_steady() {
     assert_eq!(unloads_of(&w, "qwen3.5-9b"), 0, "beside Light, nothing unloaded");
 }
 
+
+/// final27s, «Riavvia ora» twice in 43 s: with Heavy alone resident and Light yielding, the old app,
+/// host and Open WebUI quit and the reaper saw room for a moment: «qwen3.5-9b back beside Heavy (16.1
+/// GB with the margin fit in 20.9 left)»; the new copies took their memory back, swap +5.9 GB. Room
+/// counts only once it has held for the window.
+#[test]
+fn room_free_for_a_moment_during_a_restart_loads_nothing() {
+    let available = Arc::new(Mutex::new(23.0));
+    let w = world_plan_with(available.clone(), |c| {
+        c.light_return_after = Duration::from_millis(200);
+        c.room_window = Duration::from_millis(1500);
+    });
+    let loads = |m: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/load" && b["model"] == m).count();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    assert_eq!(unloads_of(&w, "qwen3.5-9b"), 1, "Light yields to Heavy");
+    *available.lock().unwrap() = 10.0;
+    std::thread::sleep(Duration::from_millis(1700));
+    // The restart's gap: 20 GB free for half a second, then the new copies take it back.
+    *available.lock().unwrap() = 20.0;
+    std::thread::sleep(Duration::from_millis(500));
+    *available.lock().unwrap() = 10.0;
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(loads("qwen3.5-9b"), 1, "Light not loaded into a moment's room");
+    // Room that holds: Light comes back once the window has passed.
+    *available.lock().unwrap() = 20.0;
+    let deadline = std::time::Instant::now() + Duration::from_secs(6);
+    while loads("qwen3.5-9b") < 2 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(loads("qwen3.5-9b"), 2, "Light back once the room held");
+}

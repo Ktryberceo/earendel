@@ -69,8 +69,11 @@ budget, and swap is not growing (> 0.5 GB in a minute); or it takes the place of
 least as large. The reading is the larger of the strict figure (free + file-backed + purgeable pages
 less the loaded weights) and macOS's own estimate (`memory_pressure`'s free percentage) while swap is
 steady, the strict figure alone while swap grows (final27r: the strict figure said 3.8 GB with macOS at
-53 % free and swap still, under eight compilers of other sessions, and Heavy waited). Swap growth is
-the guard: it stops every load. The same rule holds for every model, Light included: Light is no longer a floor that loads whatever macOS
+53 % free and swap still, under eight compilers of other sessions, and Heavy waited). Each figure is
+the lowest of the last two minutes (`ROOM_WINDOW`, sampled by the reaper every tick): room that appears
+for a moment is not room (final27s: during «Riavvia ora» the old app, host and Open WebUI had quit, the
+reaper loaded Light into their memory, the new copies took it back, swap +5.9 GB). Swap growth is the
+guard: it stops every load. The same rule holds for every model, Light included: Light is no longer a floor that loads whatever macOS
 reads (final27f: 7.6 GB available, swap +6 GB).
 
 **Who may leave**, only when idle and only as many as needed (none when the load would not fit
@@ -102,7 +105,8 @@ model on the GPU only when it fits (`place_documents_model`), «Libera memoria»
 
 Timelines: idle Mac, the founder's apps (≈23 GB beside Light by the strict figure, 44.6 by macOS's),
 the same apps with macOS's figure tight, apps growing during a job, Docker at start (25.9 GB
-available), compile load (final27r: strict 3.8 GB, macOS 36.4, swap steady), swap full but steady,
+available), compile load (final27r: strict 3.8 GB, macOS 36.4, swap steady), two app restarts with the old
+copy's memory free for a moment (final27s), swap full but steady,
 swap growing, memory going up and down. The simulator takes macOS's figure as memory that can be used
 without swap; only live use can confirm that. Requests:
 chats on each level, the classifier, a job with chats during it, a document, an image, a cloud chat,

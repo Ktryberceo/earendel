@@ -12,8 +12,10 @@
 //!   forth while memory stays the same;
 //! - otherwise a loaded chat model answers and says so, or the request is refused with the reason.
 //!   Nothing waits for memory: a resident that does not fit is loaded later by [`Policy::tick`].
+//! - the reading is the lowest of the last [`ROOM_WINDOW`] ([`Settle`]): room that appears for a
+//!   moment, while an app restarts, is not room.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use crate::catalog::{Role, AVAILABLE_MARGIN_GB};
@@ -53,6 +55,35 @@ pub struct Reading {
     pub strict_gb: Option<f64>,
     pub macos_gb: Option<f64>,
     pub swap_growth_gb: Option<f64>,
+}
+
+/// How long room must have been there before a load counts on it ([`Settle`]).
+pub const ROOM_WINDOW: Duration = Duration::from_secs(120);
+
+/// The readings of the last [`ROOM_WINDOW`]: decisions take the lowest, so memory free for a moment
+/// does not count. final27s, «Riavvia ora»: the old app, host and Open WebUI quit, the reaper saw room
+/// and loaded Light («back beside Heavy … 20.9 left»), the new copies took their memory back and swap
+/// grew 15.6 -> 21.5 GB. Swap's growth is the current one.
+#[derive(Debug, Clone)]
+pub struct Settle {
+    window: Duration,
+    seen: VecDeque<(Instant, Reading)>,
+}
+
+impl Settle {
+    pub fn new(window: Duration) -> Settle {
+        Settle { window, seen: VecDeque::new() }
+    }
+
+    /// Records `now`'s reading and returns the lowest of the window.
+    pub fn reading(&mut self, now: Instant, r: Reading) -> Reading {
+        self.seen.push_back((now, r));
+        while self.seen.front().is_some_and(|(t, _)| now.saturating_duration_since(*t) > self.window) {
+            self.seen.pop_front();
+        }
+        let low = |f: fn(&Reading) -> Option<f64>| self.seen.iter().filter_map(|(_, r)| f(r)).reduce(f64::min);
+        Reading { strict_gb: low(|r| r.strict_gb), macos_gb: low(|r| r.macos_gb), swap_growth_gb: r.swap_growth_gb }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
