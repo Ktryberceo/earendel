@@ -129,6 +129,15 @@ fn calc_intent() -> &'static Re {
     pyre!(r"(?i)\b(?:calcola|calculate|compute|quanto\s+fa|quanto\s+vale)\b")
 }
 
+/// Words that name code: a question about code that computes something («in quali righe si calcola la
+/// media») asks where it is computed, not for the value (live final27s, 2026-11-03).
+fn names_code() -> &'static Re {
+    pyre!(concat!(
+        r"(?i)\b(?:righ[ae]|line|lines|funzion\w*|function\w*|codice|code|script|progett\w*|project|modul\w*|module|",
+        r"metod\w*|method\w*|class[ei]|class|variabil\w*|variable\w*|sorgent\w*)\b"
+    ))
+}
+
 /// Asking for a calculation in more words ("…e fammi vedere i passaggi") still names one
 /// expression; a date is not one (2026-12-25 would compute 1989).
 fn calc_words() -> &'static Re {
@@ -211,7 +220,7 @@ pub fn choose(text: &str, has_files: bool, routed: bool, routes: &Routes) -> Dec
             return Decision::calculation(e);
         }
     }
-    if calc_intent().is_search(text) {
+    if calc_intent().is_search(text) && !names_code().is_search(text) {
         return Decision::new(CALCULATION);
     }
     if analysis_request().is_search(text) {
@@ -721,6 +730,21 @@ mod tests {
         }
         for text in ["Il mio negozio vende online.", "Correggi questa frase: lavoro online da casa.", "Ho controllato la rete wifi di casa."] {
             assert!(!choose(text, false, true, &routes).think(), "{text}");
+        }
+    }
+
+    /// Live final27s, 2026-11-03: «…in quali righe si calcola la media dei voti…» became a calculation
+    /// and ended «Non ho un calcolo verificato». A question about code that computes something is not a
+    /// request to compute it.
+    #[test]
+    fn a_question_about_code_that_computes_is_not_a_calculation() {
+        let routes = Routes::default();
+        for text in ["Nel progetto trova in quali file e in quali righe si calcola la media dei voti, e mostrami quelle righe senza cambiare nulla.",
+                     "In quale funzione si calcola il totale?", "Which function computes the average in the script?"] {
+            assert_ne!(choose(text, false, true, &routes).kind, CALCULATION, "{text}");
+        }
+        for text in ["Calcola la media di 4, 6 e 8", "calcola 17 * 23", "Calcola quanto spendo in un anno a 40 euro al mese"] {
+            assert_eq!(choose(text, false, true, &routes).kind, CALCULATION, "{text}");
         }
     }
 

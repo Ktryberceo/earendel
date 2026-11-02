@@ -572,3 +572,38 @@ fn work_on_an_attached_file_still_goes_to_the_classifier() {
         assert_eq!(routed(&mut live_attached(text, name), false, &mut Routes::new()).1, 1, "{text}: still the classifier");
     }
 }
+
+/// A chat whose project (a Python script) was built in its first turn, then `text`.
+fn project_chat(text: &str) -> (Value, Routes) {
+    let first = "Crea uno script Python che legge un file CSV di voti e stampa la media e il voto più alto";
+    let mut routes = Routes::new();
+    routes.remember(first, json!({"route": "develop", "runtime": "python", "graphical": false, "desktop": false, "source": "model"}));
+    let body = json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": first},
+                                                                   {"role": "assistant", "content": "Fatto: voti.py legge voti.csv."},
+                                                                   {"role": "user", "content": text}]});
+    (body, routes)
+}
+
+/// Live final27s (2026-11-03 00:23): in a project chat, «Nel progetto trova in quali file e in quali righe
+/// si calcola la media dei voti…» waited 8.69 s for the classifier, went to the chat and became a
+/// calculation. A read-only request about the project's code, in a chat that has a project, continues
+/// that project by rule (the job reads and searches, run_only); a general question is left to the classifier.
+#[test]
+fn a_read_only_request_about_the_projects_code_continues_the_project_by_rule() {
+    for text in [
+        "Nel progetto trova in quali file e in quali righe si calcola la media dei voti, e mostrami quelle righe senza cambiare nulla.",
+        "dove viene letto il file CSV nel progetto?",
+        "mostrami la funzione che stampa il voto più alto",
+    ] {
+        let (mut body, mut routes) = project_chat(text);
+        let (route, asked) = routed(&mut body, false, &mut routes);
+        let route = route.unwrap();
+        assert_eq!((route["route"].clone(), route["source"].clone(), asked), (json!("develop"), json!("rule"), 0), "{text}");
+        assert_eq!((route["runtime"].clone(), route["rescued"].clone()), (json!("python"), json!("project_read")), "{text}");
+    }
+    let (mut body, mut routes) = project_chat("Che differenza c'è tra una lista e una tupla?");
+    let (route, asked) = routed(&mut body, false, &mut routes);
+    assert_eq!((route.unwrap().get("rescued").cloned(), asked), (None, 1), "a general question is not the project's: the classifier decides");
+    // Without a project in the chat the same words reach the classifier.
+    assert_eq!(routed(&mut user("mostrami la funzione che stampa il voto più alto"), false, &mut Routes::new()).1, 1);
+}

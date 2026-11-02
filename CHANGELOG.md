@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### A question about the project's code reads the project, changes nothing
+- In a chat that has a project, a request to find or show its code («trova in quali file e righe…»,
+  «dove viene letto il file CSV nel progetto?», «mostrami la funzione che…») now continues the
+  project by rule, without the classifier. The job's contract marks it run-only, so it reads and
+  searches (read_file, search_files) and edits no file. «senza cambiare nulla» no longer counts as
+  a request to change. A question about code that computes something («in quali righe si calcola
+  la media») is no longer taken as a calculation (live final27s: «Non ho un calcolo verificato»).
+
 ### The status bar and «IN CORSO» agree on a chat answer
 - `GET /earendel/agents` adds `chat`: the caller's live chat turns without a job, the same turns the
   status bar counts as «Arc al lavoro»; Attività di Arc and the panel's «Comandi di Arc» list them in

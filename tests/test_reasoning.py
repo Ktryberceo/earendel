@@ -52,6 +52,14 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(summary.kind, "analysis")
         self.assertTrue(summary.think)
 
+    def test_a_question_about_code_that_computes_is_not_a_calculation(self):
+        """Live final27s, 2026-11-03: «…in quali righe si calcola la media dei voti…» became a calculation."""
+        for text in ("Nel progetto trova in quali file e in quali righe si calcola la media dei voti, e mostrami quelle righe senza cambiare nulla.",
+                     "In quale funzione si calcola il totale?", "Which function computes the average in the script?"):
+            self.assertNotEqual(choose(text, routed=True).kind, reasoning.CALCULATION, text)
+        for text in ("Calcola la media di 4, 6 e 8", "calcola 17 * 23", "Calcola quanto spendo in un anno a 40 euro al mese"):
+            self.assertEqual(choose(text, routed=True).kind, reasoning.CALCULATION, text)
+
     def test_an_explicit_web_search_thinks(self):
         # Live final27 (2026-11-02): a request to look something up on the web was an extraction,
         # so thinking was off; Heavy answered from memory with a source it never opened.
