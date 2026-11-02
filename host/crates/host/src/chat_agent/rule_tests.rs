@@ -179,7 +179,10 @@ fn the_rules_settle_no_bench_routing_case_on_a_wrong_path() {
     assert!(wrong.is_empty(), "{wrong:?}");
     assert_eq!(by["develop"][0], 127);
     assert!(by["chat"][1] >= 40, "{by:?}");
-    assert_eq!(by["develop"][1] + by["file"][1] + by["command"][1], 0, "{by:?}");
+    assert_eq!(by["develop"][1] + by["file"][1], 0, "{by:?}");
+    // A count or a sum over an attached CSV (r11, k06, k12) is answered exactly in the chat since the
+    // chat filter computes table figures (2026-11-02); those cases accept the chat. No other command.
+    assert!(by["command"][1] <= 3, "{by:?}");
 }
 
 /// The chat's thinking when the person has not chosen a level: none for a greeting, short for a
@@ -438,4 +441,36 @@ fn a_cloud_turn_with_signs_of_work_asks_the_classifier_once_without_thinking() {
     let mut attached = cloud("che cosa c'è qui dentro, a grandi linee, secondo te");
     attached["files"] = json!([{"type": "file", "id": "f1", "name": "note.pdf"}]);
     assert_eq!(run(&mut attached, vec![answer.clone(), answer]).1, vec![false]);
+}
+
+fn with_files(text: &str, names: &[&str]) -> Value {
+    let mut body = user(text);
+    body["files"] = json!(names.iter().enumerate().map(|(i, n)| json!({"type": "file", "id": format!("f{i}"), "name": n})).collect::<Vec<_>>());
+    body
+}
+
+/// Live final27j (2026-11-02): «Quanto ho speso in totale per ogni anno?» with a CSV attached waited
+/// 10.5 s for the classifier (an attachment always gets the thinking confirmation), although the
+/// chat filter computes such a table's totals itself. A total, sum, count or average over attached
+/// tables (CSV, TSV) and nothing else is the chat, settled by the rules.
+#[test]
+fn an_aggregate_question_on_attached_tables_is_chat_without_the_classifier() {
+    for (text, names) in [
+        ("Quanto ho speso in totale per ogni anno?", vec!["utenze-2023-2025.csv"]),
+        ("Somma gli importi per voce", vec!["spese.csv"]),
+        ("What is the average amount per month?", vec!["a.tsv", "b.csv"]),
+        ("Quante righe ci sono per ogni categoria?", vec!["dati.CSV"]),
+    ] {
+        let (route, asked) = routed(&mut with_files(text, &names), false, &mut Routes::new());
+        assert_eq!((route.unwrap()["source"].clone(), asked), (json!("rule"), 0), "{text}");
+    }
+    for (text, names) in [
+        ("Quanto ho speso in totale per ogni anno?", vec!["spese.xlsx"]),
+        ("Quanto ho speso in totale?", vec!["spese.csv", "scontrino.pdf"]),
+        ("Chi ha pagato la bolletta di marzo?", vec!["spese.csv"]),
+        ("Calcola il totale per anno e salvalo in un file Excel", vec!["spese.csv"]),
+        ("Converti il totale per anno in un grafico", vec!["spese.csv"]),
+    ] {
+        assert_eq!(routed(&mut with_files(text, &names), false, &mut Routes::new()).1, 1, "{text}: still the classifier");
+    }
 }

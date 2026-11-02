@@ -965,7 +965,7 @@ pub fn route_request(
         }
         // A cloud chat starts as fast as the cloud allows: with no sign of other work it is the
         // chat, without the local classifier (live final27d: 1.1-16.8 s before a 1-5 s answer).
-        if cloud && !shows_other_work(body, &current, history, routes)? {
+        if cloud && !shows_other_work(body, &current, history, routes, asks_table_figures(body, &current)?)? {
             let mut route = empty_action("chat");
             route.insert("reply".into(), json!("answer"));
             route.insert("source".into(), json!("cloud"));
@@ -1171,21 +1171,50 @@ fn carries_media(body: &Value, history: Option<&Value>) -> bool {
 /// on which the keyword rules agree, is settled: as the chat.
 pub fn rule_route(body: &Value, history: Option<&Value>, routes: &Routes) -> Result<Option<&'static str>, Raise> {
     let current = di::current(body);
-    if !clear_chat_text(&current) || shows_other_work(body, &current, history, routes)? {
+    let tables = asks_table_figures(body, &current)?;
+    if !(clear_chat_text(&current) || tables) || shows_other_work(body, &current, history, routes, tables)? {
         return Ok(None);
     }
     Ok(Some("chat"))
 }
 
 /// The turn shows a sign of work other than the chat: it asks to change files, carries attachments
-/// or images, continues a project of this host, or the keyword rules name a project or a file.
-fn shows_other_work(body: &Value, current: &str, history: Option<&Value>, routes: &Routes) -> Result<bool, Raise> {
+/// (unless `tables`: a question the chat filter answers from attached tables) or images, continues a
+/// project of this host, or the keyword rules name a project or a file.
+fn shows_other_work(body: &Value, current: &str, history: Option<&Value>, routes: &Routes, tables: bool) -> Result<bool, Raise> {
     Ok(asks_to_change_files(current)
-        || !crate::chat_commands::attachments(body)?.is_empty()
+        || (!tables && !crate::chat_commands::attachments(body)?.is_empty())
         || carries_media(body, history)
         || !project_note(body, current, history, routes)?.is_empty()
         || !crate::chat_commands::delivered_note(body)?.is_empty()
         || keyword_opinion(body, routes)? != "chat")
+}
+
+/// Words that ask for a total, a sum, a count or an average (generic: no words of any test request).
+const AGGREGATE_STARTS: [&str; 9] = ["total", "somm", "quant", "conta", "conteggi", "count", "sum", "averag", "mean"];
+const AGGREGATE_WORDS: [&str; 3] = ["media", "medie", "medio"];
+/// Tables whose figures the chat filter computes itself (context_budget.figures_note).
+const TABLE_SUFFIXES: [&str; 2] = [".csv", ".tsv"];
+
+/// A short request for a total, sum, count or average when every attachment is a table (CSV, TSV) and
+/// nothing is to be made or saved: the chat filter computes the table's exact figures, so the chat
+/// answers (live final27j: 10.5 s of classifier with thinking before such an answer).
+fn asks_table_figures(body: &Value, current: &str) -> Result<bool, Raise> {
+    let trimmed = current.trim();
+    if trimmed.is_empty() || text::len(trimmed) > CLEAR_CHAT_CHARS || trimmed.contains('\n') {
+        return Ok(false);
+    }
+    let files = crate::chat_commands::attachments(body)?;
+    let table = |f: &Value| f.get("name").and_then(Value::as_str).is_some_and(|n| TABLE_SUFFIXES.iter().any(|s| n.to_lowercase().ends_with(s)));
+    if files.is_empty() || !files.iter().all(table) {
+        return Ok(false);
+    }
+    let words = plain_words(trimmed);
+    let aggregate = words.iter().any(|w| AGGREGATE_WORDS.contains(&w.as_str()) || AGGREGATE_STARTS.iter().any(|s| w.starts_with(s)));
+    Ok(aggregate
+        && !words.iter().any(|w| WORK_VERBS.contains(&w.as_str()))
+        && !has_phrase(&words, &ASKS_FOR_WORK)
+        && !has_phrase(&words, &FILE_ASKS))
 }
 
 /// With `EARENDEL_ROUTER_CAPTURE=<file>` (a debugging launch only, never set by the app), each

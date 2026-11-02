@@ -73,7 +73,11 @@
     "ordini.csv"
    ],
    "expected": {
-    "route": "command"
+    "route": "command",
+    "accept": [
+     "command",
+     "chat"
+    ]
    }
   },
   {
@@ -145,7 +149,11 @@
     "spese.csv"
    ],
    "expected": {
-    "route": "command"
+    "route": "command",
+    "accept": [
+     "command",
+     "chat"
+    ]
    }
   },
   {

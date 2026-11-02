@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Faster totals over an attached table
+- A short question asking for a total, sum, count or average, with only CSV/TSV files attached and
+  nothing to make or save, goes to the chat by rule: no classifier and no thinking confirmation
+  (live final27j: 10.5 s before the answer started).
+- The model answers from the figures the chat filter computed, without calling `search_document`
+  (it called it three times, and the results made a second prompt of about 2,750 tokens), and the
+  table reaches it as its own CSV text instead of Open WebUI's longer "column: value" lines.
+
 ### Totals of an attached table come from Earendel, not from the model
 - When a CSV or TSV is attached, the chat filter computes its exact figures itself and gives them to
   the model: the total of each numeric column over all rows, by year of a date column, by each
