@@ -52,7 +52,8 @@ struct AvatarPrefs {
         }
         nonmutating set { defaults.set(newValue.rawValue, forKey: Self.personKey) }
     }
-    /// The name shown beside the avatar in the sidebar; empty until the person writes one.
+    /// The name the sidebar gives on hover over Impostazioni («Giuseppe · Impostazioni (⌘,)»); empty until
+    /// the person writes one.
     var name: String {
         get { defaults.string(forKey: Self.nameKey) ?? "" }
         nonmutating set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: Self.nameKey) }
