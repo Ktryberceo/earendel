@@ -2345,3 +2345,23 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
   the job never touched; a normal change request can be sent to edit files it did not ask about.
 - Tests: `developer_intent::tests::a_request_only_to_run_or_check_is_run_only`,
   `job_tests::a_run_only_job_changes_no_file_and_delivers_its_report`.
+
+## 2026-11-02 — Tool parity: Arc's job already had most of a coding agent; the gaps were search, long files, images, background runs
+
+- Compared with Claude Code's tools reference and Codex CLI's source (commit `db227aed`):
+  docs/design/tool-parity.md. The job's one tool table (`tools_tools.json` plus appended tools) goes
+  unchanged to local and cloud models (the engine converts it per provider), so a tool added there
+  reaches every model at once; the chat's tools are Open WebUI's and do not read Mac folders by design.
+- Missing and now built (fakes only, no live run): `search_files` (Grep+Glob; explore subagents had
+  no way to search at all), `read_file` with `from_line`/`lines` (over 32 KiB the middle of a file was
+  unreadable), `view_image` (the checker's vision path reused, so the image stays on the Mac).
+- Tool arguments must be strings (`tool_arguments`, `arguments_must_be_strings`): a boolean option
+  such as `ignore_case` would be refused for models that send JSON booleans; use `(?i)` in the pattern.
+- A range read must cap one long line too (minified code): the first version pushed a whole line
+  over the limit (security review, fixed with `read_lines` and its test).
+- Background commands are not a tool change: a run holds the workspace mutex until the process ends
+  (`job_runner.rs:417-423`), so it would block every other tool. It needs a sandbox spawn outside
+  the lock with a shared capture (docs/design/tool-parity.md G4).
+- Evidence: tests `search_files_finds_lines_in_sources_and_names_by_glob`,
+  `read_file_by_lines_reaches_the_middle_of_a_long_file`,
+  `view_image_asks_the_local_vision_model_about_an_image_under_build`, `search_files::tests`.

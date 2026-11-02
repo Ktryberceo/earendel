@@ -1,6 +1,8 @@
 # Arc's tools next to Claude Code's and Codex CLI's: what exists, what is missing, the order
 
-Status: 2026-11-02, written from the code and from primary sources only. Nothing here was run
+Status: 2026-11-02, written from the code and from primary sources only. **Built on
+`ai/arc-tool-parity`, verified with fakes only:** G1 `search_files` and G2 `read_file` by lines
+(c3421103), G3 `view_image` (b54f7896). G4 needs a sandbox change first (see G4). G5 and G6 not built. Nothing here was run
 against a model, the running app or the engine. Each Earendel claim cites `path:line`; each
 reference claim cites the page or the source file it comes from.
 
@@ -131,7 +133,7 @@ except by `sed` in a command. Claude Code reads pages with `offset`/`limit`.
 Why: `check_web` saves `build/web-check/screenshot.png` and a program may draw a chart, but no
 model can look at them; a person judges an app by what it shows.
 
-- Build: `view_image {path}` on a project image or one under `build/`. The host gives the image to
+- Build: `view_image {path, question?}` on an image under `build/` (sources hold text only). The host gives the image to
   the local vision model (`qwen3-vl:8b`, the one the chat's photo filter uses,
   `see_image_filter.py`, `capabilities.rs` `VISION_MODEL`) with a short generic question plus the
   model's own `question`, and returns its description and the text it reads. One path for every
@@ -154,6 +156,15 @@ its output.
 - Safety: the same approval gate as `run_command` (Impostazioni › Sicurezza); at most two at a
   time; each stops at the job's end and after 10 minutes; network stays off.
 - Cost: ≈ 100 tokens. Needs a sandbox method that returns a handle, so it is the largest of the four.
+- Found while building G1–G3: a run holds the workspace's mutex for its whole duration
+  (`job/src/job_runner.rs:417-423` locks inside `spawn_blocking`; `sandbox/src/runs.rs:1111`
+  `run_shell(&mut self, …)`), and the output is captured only when the process ends
+  (`sandbox/src/exec.rs:106` `Capture`). A background command on today's path would block every
+  other tool of the job. The change: spawn from a `Sandbox` snapshot (`sessions.rs:154`
+  `sandbox_snapshot`, already used outside the lock) with the same policy, a shared `Capture` the
+  status call reads, and a registry in the job that sets each run's cancel `Event` at stop, after
+  10 minutes and at the job's end. A server the model then queries needs a loopback port lease
+  (`sessions.rs:59-100`), as `check_web` has. A step of its own, with sandbox tests.
 
 ### G5 — ask the person during a job. Product choice, not built.
 
