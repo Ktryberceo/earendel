@@ -9,6 +9,14 @@ between fields, decimal commas and thousands dots kept as written.
 """
 import csv
 import io
+import re
+from decimal import Decimal
+
+# A number written with a decimal comma (thousands dots allowed), or with a decimal point (thousands
+# commas allowed); currency signs and spaces around it are ignored.
+COMMA_DECIMAL = re.compile(r'^[+-]?(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d+)?$')
+POINT_DECIMAL = re.compile(r'^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?$')
+AROUND_NUMBERS = '€$£ \u00a0\u202f'
 
 # Tried in this order: a file whose rows all hold one decimal comma is still ";"-separated.
 CANDIDATES = (';', '\t', '|', ',')
@@ -85,3 +93,29 @@ def row_documents(file_path, encoding):
     with open(file_path, newline='', encoding=encoding or 'utf-8') as file:
         table = parse(file.read())
     return ['\n'.join(f'{name}: {value}' for name, value in row.items()) for row in table['rows']]
+
+
+def totals(columns, rows):
+    """{column: {'sum', 'rows'[, 'empty']}} for each column whose every non-empty value is a number,
+    summed exactly (Decimal) and written as the file writes its numbers.
+
+    A column with a decimal comma anywhere is read the Italian way ("1.200,50"); otherwise a point is
+    the decimal mark. Live final27f (2026-11-02): asked for yearly totals of a CSV, the model found
+    no row and wrote three totals off by about 400 € each as "calcolato dai dati del file"."""
+    result = {}
+    for name in columns:
+        values = [(row.get(name) or '').strip(AROUND_NUMBERS) for row in rows]
+        filled = [value for value in values if value]
+        if not filled:
+            continue
+        if any(',' in value for value in filled) and all(COMMA_DECIMAL.match(value) for value in filled):
+            total = sum(Decimal(value.replace('.', '').replace(',', '.')) for value in filled)
+            text = format(total, 'f').replace('.', ',')
+        elif all(POINT_DECIMAL.match(value) for value in filled):
+            text = format(sum(Decimal(value.replace(',', '')) for value in filled), 'f')
+        else:
+            continue
+        result[name] = {'sum': text, 'rows': len(filled)}
+        if len(filled) < len(values):
+            result[name]['empty'] = len(values) - len(filled)
+    return result

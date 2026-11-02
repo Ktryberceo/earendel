@@ -22,6 +22,7 @@ import open_webui_serve as serve  # noqa: E402
 import write_file_tool as tool  # noqa: E402
 
 SPESE = DOCS / 'spese-ottobre.csv'
+UTENZE = DOCS / 'utenze-2023-2025.csv'
 TOTAL = Decimal('458.75')
 
 
@@ -85,7 +86,7 @@ class Ingestion(unittest.TestCase):
 
 
 class Tool(unittest.TestCase):
-    def run_tool(self, text, broken_content, original):
+    def run_tool(self, text, broken_content, original, also=None):
         file = types.SimpleNamespace(id='f1', filename='spese-ottobre.csv', path='uploads/f1_spese-ottobre.csv',
                                      data={'content': broken_content})
 
@@ -96,7 +97,7 @@ class Tool(unittest.TestCase):
         tool.ORIGINAL_TEXT = lambda f: original
         self.addCleanup(setattr, tool, 'ACCESSIBLE_FILES', None)
         self.addCleanup(setattr, tool, 'ORIGINAL_TEXT', None)
-        return json.loads(asyncio.run(tool.Tools().search_document(text, __files__=[{'type': 'file', 'id': 'f1'}], __user__={'id': 'u'})))
+        return json.loads(asyncio.run(tool.Tools().search_document(text, also=also, __files__=[{'type': 'file', 'id': 'f1'}], __user__={'id': 'u'})))
 
     def test_rows_come_from_the_file_not_from_the_broken_extraction(self):
         # What Open WebUI stored before this fix: the decimal comma split every amount.
@@ -108,6 +109,42 @@ class Tool(unittest.TestCase):
         self.assertEqual(rows['lines'][0]['text'], '05/10/2026;Spesa al mercato;Casa;79,50')
         self.assertEqual(sum(amount(line['cells']['Importo (€)']) for line in rows['lines']), TOTAL)
         self.assertNotIn('None', json.dumps(found))
+
+    def test_a_column_name_takes_every_row_and_the_tool_sums_it(self):
+        # Live final27f (2026-11-02, Arc Heavy): «Quanto ho speso in totale per ogni anno?» on this
+        # file. The model searched "importo" with each year, found nothing (the column name is in no
+        # row) and answered 1.569,00 / 1.598,99 / 1.674,61 € "calcolato dai dati del file". The
+        # exact totals (python csv) are these.
+        original = UTENZE.read_text(encoding='utf-8')
+        for year, total in (('2023', '2064,54'), ('2024', '1946,69'), ('2025', '2113,34')):
+            found = self.run_tool('importo', '', original, also=year)['files'][0]
+            self.assertEqual(found['lines_found'], 24, year)
+            self.assertEqual(found['totals'], {'importo': {'sum': total, 'rows': 24}}, year)
+            self.assertIn('somme esatte', found['note'])
+        everything = self.run_tool('Importo', '', original)['files'][0]
+        self.assertEqual(everything['lines_found'], 72, 'the header is not a row')
+        self.assertEqual(everything['totals']['importo']['sum'], '6124,57')
+
+    def test_sums_cover_every_row_found_and_only_numeric_columns(self):
+        count = tool.SEARCH_LINES + 20
+        rows = '\n'.join(f'2026-{n:03d};voce {n};1.000,{n % 100:02d}' for n in range(1, count + 1))
+        found = self.run_tool('2026', '', 'data;voce;importo\n' + rows + '\n')['files'][0]
+        self.assertTrue(found['truncated'], 'more rows than one page shows')
+        expected = sum(Decimal(1000) + Decimal(n % 100) / 100 for n in range(1, count + 1))
+        self.assertEqual(found['totals'], {'importo': {'sum': f'{expected}'.replace('.', ','), 'rows': count}})
+        dotted = self.run_tool('x', '', 'nome,prezzo\nx,10.5\nx,0.25\ny,3\n')['files'][0]
+        self.assertEqual(dotted['totals'], {'prezzo': {'sum': '10.75', 'rows': 2}})
+        mixed = self.run_tool('a', '', 'k;v\na;12\na;n.d.\n')['files'][0]
+        self.assertNotIn('totals', mixed, 'a column with a value that is not a number has no sum')
+        found = self.run_tool('/2026', '', SPESE.read_text(encoding='utf-8'))['files'][0]
+        self.assertEqual(amount(found['totals']['Importo (€)']['sum']), TOTAL)
+
+    def test_nothing_found_says_that_no_total_was_computed(self):
+        found = self.run_tool('gas', '', UTENZE.read_text(encoding='utf-8'), also='2023')['files'][0]
+        self.assertEqual(found['lines_found'], 0)
+        self.assertNotIn('totals', found)
+        self.assertIn('nessun totale', found['note'])
+        self.assertIn('data, voce, importo', found['note'])
 
     def test_a_text_document_is_searched_as_before(self):
         found = self.run_tool('mercato', 'Il mercato apre alle 8.\nChiude alle 13.', None)

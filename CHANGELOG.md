@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Sums over an attached table are computed, not guessed
+- The chat's `search_document` now gives, for a CSV or TSV, the exact sum of every numeric column
+  over all the rows it found, not only those shown («totals», decimal commas and thousands dots
+  read as written). A column's name («importo») takes every row, filtered by `also` (a year).
+  Live final27f: «Quanto ho speso in totale per ogni anno?» searched «importo» with each year, found
+  no row, and the answer gave three totals about 400 € too low as «calcolato dai dati del file».
+- When nothing is found, the tool says that no total was computed and lists the columns.
+
 ### Cloud chats start without the local classifier
 - A turn sent to a cloud model is the chat at once when nothing in it points to other work (no
   attachment or image, no project of this chat, no request to change files, keyword rules say chat):
