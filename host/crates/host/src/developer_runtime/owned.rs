@@ -555,6 +555,12 @@ impl<'e> Rt<'e> {
             })();
             finally(inside, self.env.release(&lock))
         })();
+        // Given back to the chat: the request's trace goes on with the chat turn, so releasing the
+        // claim must not end it (live final27d: `terminal partial` before `forward`, and the turn's
+        // real end never written).
+        if !borrowed && matches!(body_outcome, Ok(false)) {
+            self.set(&turn, "diagnostics", Value::Null)?;
+        }
         let cleanup = if borrowed { Ok(()) } else { self.release_claim(lp, &turn, &message_id) };
         finally(body_outcome, cleanup)
     }

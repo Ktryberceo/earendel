@@ -46,23 +46,38 @@ pub fn prepare_completion(host: &Host, raw: &[u8]) -> Res<Vec<u8>> {
 /// The chat's cloud choice applied to `raw` (the caller's own `cloud-chats/<account>.json`):
 /// (request, names a cloud model). The sign-in is looked up only when some choice exists.
 async fn cloud_choice(host: &Host, raw: Vec<u8>, headers: &Headers) -> Res<(Vec<u8>, bool)> {
-    let dir = crate::cloud_gate::support_dir();
-    if !crate::cloud_gate::any_choices(&dir) {
-        return Ok((raw, false));
-    }
     let Ok(mut body) = loads_utf8(&raw) else { return Ok((raw, false)) };
     if !is_dict(&body) {
         return Ok((raw, false));
     }
-    let auth = auth_from(headers);
-    let ex = host.exchange("GET", "/api/v1/auths/", &auth, None, 3.0).await?;
-    let user = if ex.status == 200 { loads_bytes(&ex.payload).ok().and_then(|v| get(&v, "id").as_str().map(str::to_string)) } else { None };
-    let Some(user) = user.filter(|u| !u.is_empty()) else { return Ok((raw, false)) };
-    let choices = crate::cloud_gate::load_choices(&dir, &crate::cloud_gate::account_key(&user));
+    let choices = cloud_choices(host, headers).await?;
     if choices.is_empty() || !crate::cloud_gate::choose_model(&mut body, &choices) {
         return Ok((raw, false));
     }
     Ok((dumps_utf8(&body)?, true))
+}
+
+/// The signed-in account's cloud choices per chat; empty when nobody chose one or the login is
+/// unknown (one local `/api/v1/auths/` call, only when some choice exists).
+async fn cloud_choices(host: &Host, headers: &Headers) -> Res<std::collections::BTreeMap<String, String>> {
+    let dir = crate::cloud_gate::support_dir();
+    if !crate::cloud_gate::any_choices(&dir) {
+        return Ok(Default::default());
+    }
+    let auth = auth_from(headers);
+    let ex = host.exchange("GET", "/api/v1/auths/", &auth, None, 3.0).await?;
+    let user = if ex.status == 200 { loads_bytes(&ex.payload).ok().and_then(|v| get(&v, "id").as_str().map(str::to_string)) } else { None };
+    let Some(user) = user.filter(|u| !u.is_empty()) else { return Ok(Default::default()) };
+    Ok(crate::cloud_gate::load_choices(&dir, &crate::cloud_gate::account_key(&user)))
+}
+
+/// The turn goes to a cloud model: the request names one, or the person chose one for this chat.
+async fn cloud_turn(host: &Host, body: &Value, headers: &Headers) -> Res<bool> {
+    if crate::cloud_gate::names_cloud(body) {
+        return Ok(true);
+    }
+    let chat_id = get(body, "chat_id").as_str().unwrap_or("").to_string();
+    Ok(crate::cloud_gate::choice_for(&cloud_choices(host, headers).await?, &chat_id).is_some())
 }
 
 /// Resolve elliptical requests from the saved branch used by the native client.
@@ -342,6 +357,7 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         m.shift_remove(crate::chat_agent::TEXT_KEY);
         m.shift_remove(crate::at_references::KEY);
         m.shift_remove(crate::chat_agent::THINKING_KEY);
+        m.shift_remove(crate::chat_agent::CLOUD_KEY);
     }
     // No credentials, no inference: Open WebUI and the developer runtime reject the request anyway.
     let exact = earendel_core::rea_intent::rea_request(&body).is_some_and(|v| truthy(&v))
@@ -413,6 +429,9 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
             }
             let project_mode = crate::chat_agent::project_mode_requested(&Value::Object(headers.clone())).map_err(|e| Fail::new(kind_static(&e.kind), e.message))?
                 || names_owned_project(host, &body, headers).await?;
+            if !project_mode && cloud_turn(host, &body, headers).await? {
+                body[crate::chat_agent::CLOUD_KEY] = json!(true);
+            }
             let moved = std::mem::take(&mut body);
             let host2 = host.clone();
             let (back, route) = tokio::task::spawn_blocking(move || {
@@ -434,6 +453,7 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         crate::chat_agent::with_exact_texts(&mut body);
         if let Value::Object(m) = &mut body {
             m.shift_remove(crate::chat_agent::TEXT_KEY);
+            m.shift_remove(crate::chat_agent::CLOUD_KEY);
         }
         if let Some((job, note)) = references {
             crate::at_references::apply(&mut body, job, &note);

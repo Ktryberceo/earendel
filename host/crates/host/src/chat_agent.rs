@@ -78,6 +78,9 @@ pub const ROUTE_KEY: &str = "earendel_route";
 /// The program this chat's nearest host receipt delivered (`{"root", "files"}`), set by the task
 /// loop before routing; a client copy is discarded like a client route.
 pub const DELIVERED_KEY: &str = "earendel_delivered";
+/// Set by the task loop before routing when the person chose a cloud model for this chat (the body
+/// may still name the local model until the cloud choice is applied); a client copy is discarded.
+pub const CLOUD_KEY: &str = "earendel_cloud";
 /// The first lines of this turn's text attachments (`{file id: lines}`), set by the task loop
 /// before routing; a client copy is discarded like a client route.
 pub const PREVIEW_KEY: &str = "earendel_previews";
@@ -940,6 +943,7 @@ pub fn route_request(
 ) -> Result<Option<Value>, Raise> {
     let Value::Object(map) = body else { return Ok(None) };
     map.shift_remove(ROUTE_KEY);
+    let cloud = map.shift_remove(CLOUD_KEY) == Some(json!(true)) || crate::cloud_gate::names_cloud(body);
     let current = di::current(body);
     // Test runs (scripts/check.sh) set this so no test reaches a live model.
     if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") && decide.is_none() {
@@ -959,6 +963,18 @@ pub fn route_request(
             route.insert("keyword".into(), json!(path));
             return keep_route(body, &current, Value::Object(route), routes, routes_file).map(Some);
         }
+        // A cloud chat starts as fast as the cloud allows: with no sign of other work it is the
+        // chat, without the local classifier (live final27d: 1.1-16.8 s before a 1-5 s answer).
+        if cloud && !shows_other_work(body, &current, history, routes)? {
+            let mut route = empty_action("chat");
+            route.insert("reply".into(), json!("answer"));
+            route.insert("source".into(), json!("cloud"));
+            route.insert("model".into(), json!(""));
+            route.insert("text_sha256".into(), json!(text_sha256(Some(&current))));
+            route.insert("elapsed_ms".into(), json!(0));
+            route.insert("keyword".into(), json!("chat"));
+            return keep_route(body, &current, Value::Object(route), routes, routes_file).map(Some);
+        }
     }
     let model = agent_model(body).to_string();
     let started = monotonic();
@@ -968,7 +984,8 @@ pub fn route_request(
         Some(decide) => decide(messages.clone(), project_mode),
         None => {
             let quick = first_action_with(&messages, &json!(model), project_mode, agent_timeout_s(), stream, false);
-            if quick_choice_stands(&quick, body, history)? {
+            // A cloud turn never waits for the thinking confirmation (10-14 s on Light).
+            if cloud || quick_choice_stands(&quick, body, history)? {
                 quick
             } else {
                 first_action_with(&messages, &json!(model), project_mode, agent_timeout_s(), stream, true)
@@ -1154,19 +1171,21 @@ fn carries_media(body: &Value, history: Option<&Value>) -> bool {
 /// on which the keyword rules agree, is settled: as the chat.
 pub fn rule_route(body: &Value, history: Option<&Value>, routes: &Routes) -> Result<Option<&'static str>, Raise> {
     let current = di::current(body);
-    if !clear_chat_text(&current) || asks_to_change_files(&current) {
-        return Ok(None);
-    }
-    if !crate::chat_commands::attachments(body)?.is_empty() || carries_media(body, history) {
-        return Ok(None);
-    }
-    if !project_note(body, &current, history, routes)?.is_empty() || !crate::chat_commands::delivered_note(body)?.is_empty() {
-        return Ok(None);
-    }
-    if keyword_opinion(body, routes)? != "chat" {
+    if !clear_chat_text(&current) || shows_other_work(body, &current, history, routes)? {
         return Ok(None);
     }
     Ok(Some("chat"))
+}
+
+/// The turn shows a sign of work other than the chat: it asks to change files, carries attachments
+/// or images, continues a project of this host, or the keyword rules name a project or a file.
+fn shows_other_work(body: &Value, current: &str, history: Option<&Value>, routes: &Routes) -> Result<bool, Raise> {
+    Ok(asks_to_change_files(current)
+        || !crate::chat_commands::attachments(body)?.is_empty()
+        || carries_media(body, history)
+        || !project_note(body, current, history, routes)?.is_empty()
+        || !crate::chat_commands::delivered_note(body)?.is_empty()
+        || keyword_opinion(body, routes)? != "chat")
 }
 
 /// With `EARENDEL_ROUTER_CAPTURE=<file>` (a debugging launch only, never set by the app), each

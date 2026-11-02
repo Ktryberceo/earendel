@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Cloud chats start without the local classifier
+- A turn sent to a cloud model is the chat at once when nothing in it points to other work (no
+  attachment or image, no project of this chat, no request to change files, keyword rules say chat):
+  the local classifier is no longer asked (live final27d, Claude Haiku: it added 1.1-3.5 s, once
+  16.8 s, before answers the cloud gave in 1-5.5 s). With a sign of other work it is asked once,
+  without the thinking confirmation. The free rules still apply first; project mode is unchanged.
+- A follow-up that opens like a project continuation («Ok, …», «Continua») but stays ordinary chat
+  no longer ends the request's diagnostics early: `terminal partial` came before `forward` and the
+  turn's real end was never written.
+
 ### Words read as ASCII letters only
 - The developer job's finish check `ascii_words` now also refuses `[a-zA-Z0-9]+` (digits or «_»
   beside the ASCII letters), `\w` under `re.ASCII` and `in string.ascii_letters` (live final27d:
