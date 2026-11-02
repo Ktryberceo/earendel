@@ -283,7 +283,7 @@ def figures_note(tables):
     lines = ["<earendel>Exact figures computed by Earendel from the attached tables. For any total, sum or count "
              "over a table use these numbers as they are: answer from them directly, without calling "
              "search_document, and do not add up rows yourself; quote each figure exactly as listed, never as "
-             "more or less than it, with no [n] source markers; for a figure not listed, say that it was not "
+             "more or less than it; for a figure not listed, say that it was not "
              "computed."]
     for number, table in enumerate(tables, 1):
         names = {c: _label(c, f"column {i}") for i, c in enumerate(table["columns"], 1)}
