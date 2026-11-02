@@ -70,7 +70,7 @@ count it in `memory_of` for CPU placement. On the GPU it counts 3.77 and waits w
   modello non residente lasci la memoria. Riprova tra qualche minuto.»
 - Explicit entry: a preload (Ollama's empty request) of a non-resident model, or a chat that names a
   non-resident chat model (Medium, which only the person picks: the chat's selector, Verifica; final27o), is the person's
-  choice. Idle residents in its way are unloaded and logged as «unloaded explicitly». When the
+  choice. An explicit entry counts macOS's own estimate of what is available too (the larger of it and the strict reading) while swap is not growing, and a model no larger than the idle residents leaving for it always fits the reading (final27p). Idle residents in its way are unloaded and logged as «unloaded explicitly». When the
   non-resident leaves (its keep_alive ends), `rewarm` loads the residents again.
 - Unchanged, already explicit and logged: a developer job holding Light out under pressure
   (`job_open`), held pressure bringing Heavy to one slot, «Libera memoria».
