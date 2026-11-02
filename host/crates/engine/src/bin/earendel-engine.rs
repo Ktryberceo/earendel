@@ -58,7 +58,8 @@ fn catalog(s: &Settings) -> Catalog {
     c
 }
 
-/// Arc's own models with this Mac's settings (context, cache, slots), before «Usa per».
+/// Arc's own models with this Mac's settings (context, cache, slots, Light's memory lock), before
+/// «Usa per». Heavy's slots are the memory plan's (docs/design/memory-plan.md), at most three.
 fn own_catalog(s: &Settings) -> Catalog {
     let mut c = Catalog::pinned();
     for e in &mut c.entries {
@@ -66,12 +67,24 @@ fn own_catalog(s: &Settings) -> Catalog {
             e.ctx = *ctx;
         }
         e.kv_cache = s.kv_cache_for(&e.name, e.embedding);
+        e.mlock = e.role == Role::Light && s.mlock_light;
+        if e.role == Role::Heavy {
+            e.slots = 3;
+        }
+    }
+    let plan = earendel_engine::plan::Plan::new(models_budget(s), &c.entries);
+    for e in &mut c.entries {
         let chosen = std::env::var("EARENDEL_ENGINE_SLOTS").ok().and_then(|v| earendel_engine::catalog::slots_from(&v, e.role));
         if !e.embedding {
-            e.slots = chosen.unwrap_or_else(|| earendel_engine::catalog::slots_for_memory(e.role, memory_bytes()));
+            e.slots = chosen.unwrap_or_else(|| plan.slots_for(e.role).unwrap_or(1));
         }
     }
     c
+}
+
+/// GB every model loaded at once may take: the Mac less the reserve (`memory_reserve_gb`).
+fn models_budget(s: &Settings) -> f64 {
+    earendel_engine::plan::budget_gb(memory_bytes(), s.memory_reserve_gb)
 }
 
 /// The Mac's memory (`sysctl -n hw.memsize`); 0 when it cannot be read (then one slot each).
@@ -192,7 +205,8 @@ fn serve() -> i32 {
     cfg.listen_port = env_port("EARENDEL_ENGINE_PORT", earendel_engine::OLLAMA_PORT);
     cfg.keep_alive_default = keep_default;
     // One budget for every model loaded at the same time (Light and Heavy kept side by side).
-    cfg.memory_budget_gb = Some(memory_bytes()).filter(|b| *b > 0).map(earendel_engine::catalog::models_budget_gb);
+    cfg.memory_budget_gb = Some(memory_bytes()).filter(|b| *b > 0).map(|_| models_budget(&s));
+    log(&format!("memory plan: {:.1} GB for the models, resident {}", models_budget(&s), earendel_engine::plan::Plan::new(models_budget(&s), &c.entries).resident.iter().map(|r| format!("{} ({} slot{}, {:.1} GB)", r.id, r.slots, if r.slots == 1 { "" } else { "s" }, r.gb)).collect::<Vec<_>>().join(", ")));
     cfg.memory_bytes = Some(memory_bytes()).filter(|b| *b > 0);
     cfg.settings_file = Some(settings_file());
     if !s.allow_pull {
@@ -217,9 +231,11 @@ fn serve() -> i32 {
     // is rewritten and the router reloads it.
     let slots_now: Arc<Mutex<BTreeMap<String, u32>>> = Arc::new(Mutex::new(BTreeMap::new()));
     let on_cpu_now: Arc<Mutex<BTreeMap<String, bool>>> = Arc::new(Mutex::new(BTreeMap::new()));
+    // Models whose locked load failed: written without the lock from then on.
+    let unlocked: Arc<Mutex<BTreeSet<String>>> = Arc::new(Mutex::new(BTreeSet::new()));
     // The catalog as «Usa per» left it (the facade's `on_catalog`), which the preset follows.
     let live = Arc::new(Mutex::new(c.clone()));
-    let (rc, rs, rb, rp, rn, ro) = (live.clone(), store.clone(), bad.clone(), preset.clone(), slots_now.clone(), on_cpu_now.clone());
+    let (rc, rs, rb, rp, rn, ro, ru) = (live.clone(), store.clone(), bad.clone(), preset.clone(), slots_now.clone(), on_cpu_now.clone(), unlocked.clone());
     let refresh: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
         let mut c = rc.lock().unwrap().clone();
         for e in &mut c.entries {
@@ -228,6 +244,9 @@ fn serve() -> i32 {
             }
             if let Some(cpu) = ro.lock().unwrap().get(&e.router_id()) {
                 e.on_cpu = *cpu;
+            }
+            if ru.lock().unwrap().contains(&e.router_id()) {
+                e.mlock = false;
             }
         }
         let models = resolved(&c, &rs, &rb.lock().unwrap());
@@ -249,6 +268,11 @@ fn serve() -> i32 {
     cfg.on_slots = Some(Arc::new(move |id: &str, n: u32| {
         sn.lock().unwrap().insert(id.to_string(), n);
         sr();
+    }));
+    let (un, ur) = (unlocked.clone(), refresh.clone());
+    cfg.on_mlock_failed = Some(Arc::new(move |id: &str| {
+        un.lock().unwrap().insert(id.to_string());
+        ur();
     }));
     let (pn, pr) = (on_cpu_now.clone(), refresh.clone());
     cfg.on_placement = Some(Arc::new(move |id: &str, cpu: bool| {
