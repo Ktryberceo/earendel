@@ -1674,6 +1674,9 @@
     var items = (root || document).querySelectorAll(ITEM);
     for (var i = 0; i < items.length; i++) {
       var item = items[i];
+      // The menu's own box (DropdownMenu.svelte) carries "[&>button]:h-[1.6875rem]" in its class and
+      // holds every label: hiding it hid the whole menu (final27c). Only an item with no item inside.
+      if (typeof item.querySelector === "function" && item.querySelector(ITEM)) continue;
       var texts = textNodes(item);
       for (var j = 0; j < texts.length; j++) {
         var label = String(texts[j].nodeValue || "").trim();
