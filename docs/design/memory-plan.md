@@ -66,9 +66,11 @@ timelines and checks six invariants on every step (below).
 **A load fits** when the model (with Light still to load beside a resident) plus the 5 GB margin
 is within the reading plus what idle models that may leave free, the loaded models stay within the
 budget, and swap is not growing (> 0.5 GB in a minute); or it takes the place of idle models at
-least as large. The reading is the strict figure (free + file-backed + purgeable pages less the
-loaded weights); for the person's explicit choice, the larger of it and macOS's own estimate. The same
-rule holds for every model, Light included: Light is no longer a floor that loads whatever macOS
+least as large. The reading is the larger of the strict figure (free + file-backed + purgeable pages
+less the loaded weights) and macOS's own estimate (`memory_pressure`'s free percentage) while swap is
+steady, the strict figure alone while swap grows (final27r: the strict figure said 3.8 GB with macOS at
+53 % free and swap still, under eight compilers of other sessions, and Heavy waited). Swap growth is
+the guard: it stops every load. The same rule holds for every model, Light included: Light is no longer a floor that loads whatever macOS
 reads (final27f: 7.6 GB available, swap +6 GB).
 
 **Who may leave**, only when idle and only as many as needed (none when the load would not fit
@@ -98,8 +100,11 @@ model on the GPU only when it fits (`place_documents_model`), «Libera memoria»
 
 ### Invariants the simulator checks
 
-Timelines: idle Mac, the founder's apps (≈23 GB beside Light), apps growing during a job, Docker at
-start (25.9 GB available), swap full but steady, swap growing, memory going up and down. Requests:
+Timelines: idle Mac, the founder's apps (≈23 GB beside Light by the strict figure, 44.6 by macOS's),
+the same apps with macOS's figure tight, apps growing during a job, Docker at start (25.9 GB
+available), compile load (final27r: strict 3.8 GB, macOS 36.4, swap steady), swap full but steady,
+swap growing, memory going up and down. The simulator takes macOS's figure as memory that can be used
+without swap; only live use can confirm that. Requests:
 chats on each level, the classifier, a job with chats during it, a document, an image, a cloud chat,
 Verifica, held pressure.
 
@@ -135,6 +140,11 @@ Light's 5.6 GB of weights out of swap, the cause of the 14 s first answer. It al
 5.6 GB from what macOS can page. Not measured live yet.
 
 ## What must be verified live
+
+First: with macOS's figure deciding, Light and Heavy both load beside the founder's apps and under
+compile load; watch swap and held pressure for a session (final27h: pressure held at «warn» with both
+loaded at two slots). If swap grows after such loads, the stop prevents the next load but does not
+undo this one: then lower the share of macOS's figure that counts.
 
 Swap growth over a session with the founder's apps (Light yields, Heavy alone, no swap growth at
 start); the classifier on Heavy (target ≈2 s); a Medium chat replacing the idle Heavy and Heavy back

@@ -4,7 +4,7 @@
 //! timelines and checks the invariants on every step. One rule for every load:
 //!
 //! - it fits: the model (and Light still to load beside it) plus [`AVAILABLE_MARGIN_GB`] within the
-//!   reading plus what idle models that may leave free, within the fixed budget, and swap is not
+//!   reading (macOS's own figure while swap is steady) plus what idle models that may leave free, within the fixed budget, and swap is not
 //!   growing; or it takes the place of idle models at least as large;
 //! - only idle models leave: outside the plan always, residents only for the person's explicit
 //!   choice (never Light), and Light for Heavy when the two do not fit together (Heavy first);
@@ -96,13 +96,17 @@ pub struct Fit {
     pub swap_growth_gb: Option<f64>,
 }
 
-/// The one rule for a load of `need` GB for `want` (see the module's doc). `explicit`: the person
-/// chose it, so macOS's own estimate counts too while swap is steady (final27p).
+/// The one rule for a load of `need` GB for `want` (see the module's doc). The room is the larger of
+/// the strict reading and macOS's own estimate while swap is steady, the strict reading while it grows.
+/// `explicit` (the person chose it) no longer changes the reading; it is kept for the callers.
 pub fn fit(v: &View, want: &str, need: f64, explicit: bool, may_leave: impl Fn(&Model) -> bool) -> Fit {
     let growth = v.reading.swap_growth_gb;
+    // macOS's own figure counts while swap is steady, for every load (final27r: the strict reading said
+    // 3.8 GB with `memory_pressure` at 53 % free and swap still, and Heavy waited); growth stops all.
+    let _ = explicit;
     let room = match (v.reading.strict_gb, v.reading.macos_gb) {
-        (Some(a), Some(b)) if explicit && growth.is_none() => Some(a.max(b)),
-        (None, b) if explicit && growth.is_none() => b,
+        (Some(a), Some(b)) if growth.is_none() => Some(a.max(b)),
+        (None, b) if growth.is_none() => b,
         (a, _) => a,
     };
     let used = v.used_gb(want);

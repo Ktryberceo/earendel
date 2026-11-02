@@ -37,11 +37,19 @@ struct Mem {
 /// LEARNINGS 2026-11-02 and final27 esiti.
 /// Idle Mac, Docker off: ≈9 GB wired by macOS and the GPU, few apps.
 const IDLE: Mem = Mem { outside: 18.0, compress: 6.0 };
-/// The founder's apps (final27h): with Light loaded ≈23 GB left beside it, so 34.1 beside nothing;
-/// macOS ≈65 % free (44.6 GB) with Heavy loaded.
-const APPS: Mem = Mem { outside: 34.6, compress: 10.0 };
+/// The founder's apps (final27h): with Light loaded ≈23 GB left beside it by the strict reading, so 34.1
+/// beside nothing; macOS ≈65 % free (44.6 GB) with Heavy alone loaded (final27p), so macOS's figure is
+/// the strict one plus ≈35.8 GB it can reclaim without swap. The simulator trusts that figure, as the
+/// engine does while swap is steady; live use must confirm it.
+const APPS: Mem = Mem { outside: 34.6, compress: 35.8 };
+/// The same apps when macOS's figure was only a little above the strict one (final27h, before the
+/// numbers above): Light and Heavy do not fit together.
+const APPS_TIGHT: Mem = Mem { outside: 34.6, compress: 6.0 };
 /// Apps growing during a job: anonymous 17.7 → 25 GB, compressor up to 17 GB.
 const APPS_GROWN: Mem = Mem { outside: 42.0, compress: 4.0 };
+/// final27r, 23:3x: eight compilers of other sessions; with Light loaded the strict reading said 3.8 GB,
+/// `memory_pressure` 53 % free (36.4 GB of 68.72), swap steady (16.78 -> 16.77 GB).
+const COMPILE: Mem = Mem { outside: 53.83, compress: 32.6 };
 /// final27f: Docker on, ≈9 GB wired outside the models, 25.9 GB available at start.
 const DOCKER: Mem = Mem { outside: 42.8, compress: 3.0 };
 
@@ -472,15 +480,21 @@ fn idle_mac_keeps_light_and_heavy_side_by_side() {
 }
 
 #[test]
-fn the_founders_apps_keep_heavy_and_light_yields_once() {
+fn the_founders_apps_keep_light_and_heavy_on_macos_s_figure() {
     let s = scenario("apps", APPS, (18.0, 19.5), &[Wait(30)]);
-    assert!(s.loaded(Role::Heavy), "Heavy first with the founder's apps");
-    assert!(!s.loaded(Role::Light), "Light does not fit beside Heavy (34.1 GB for both + margin)");
+    assert!(s.loaded(Role::Heavy) && s.loaded(Role::Light), "44.6 GB free by macOS: both resident");
+}
+
+#[test]
+fn tight_apps_keep_heavy_and_light_yields_once() {
+    let s = scenario("apps tight", APPS_TIGHT, (18.0, 19.5), &[Wait(30)]);
+    assert!(s.loaded(Role::Heavy), "Heavy first");
+    assert!(!s.loaded(Role::Light), "Light does not fit beside Heavy");
 }
 
 #[test]
 fn apps_growing_during_a_job_never_bring_a_load_into_swap() {
-    let mut s = Sim::new("growing", APPS, (18.0, 19.5));
+    let mut s = Sim::new("growing", APPS_TIGHT, (18.0, 19.5));
     s.run(&day());
     s.run(&[Job(3), Mem(APPS_GROWN), Wait(3), Chat(Role::Light), Chat(Role::Heavy), Chat(Role::Medium), Attach, Image, Wait(20), Chat(Role::Heavy)]);
     s.run(&[Mem(APPS), Wait(8)]);
@@ -516,8 +530,26 @@ fn docker_at_start_heavy_waits_then_stops_waiting_and_loads_when_memory_frees() 
 fn memory_going_up_and_down_swaps_roles_at_most_once_each_time() {
     let mut s = Sim::new("oscillating", IDLE, (2.0, 4.0));
     s.run(&[Start, Wait(2)]);
-    for mem in [APPS, IDLE, APPS, APPS_GROWN, IDLE, DOCKER, APPS, IDLE] {
+    for mem in [APPS, IDLE, APPS_TIGHT, APPS_GROWN, IDLE, DOCKER, APPS, APPS_TIGHT, IDLE] {
         s.run(&[Mem(mem), Chat(Role::Heavy), Wait(7), Chat(Role::Light), Chat(Role::Medium), Wait(7), Chat(Role::Heavy)]);
     }
     assert!(s.answered > 40);
 }
+
+/// final27r: «Arc Heavy aspetta che il Mac liberi memoria (servono 30,4 GB compreso il margine, macOS ne
+/// ha liberi 3,8)» while macOS said 53 % free and swap held still. Decisions use macOS's own figure,
+/// stopped only by swap growing: Heavy loads beside Light and the wait ends.
+#[test]
+fn compile_load_with_macos_half_free_and_swap_steady_lets_heavy_load() {
+    let mut s = Sim::new("compile", COMPILE, (16.78, 20.0));
+    s.models.iter_mut().filter(|m| m.role == Role::Light).for_each(|m| {
+        m.loaded = true;
+        m.kept = true;
+    });
+    let v = s.view();
+    assert!((v.reading.strict_gb.unwrap() - 3.8).abs() < 0.01 && (v.reading.macos_gb.unwrap() - 36.4).abs() < 0.01, "{:?}", v.reading);
+    s.run(&[Preload(Role::Heavy), Chat(Role::Heavy)]);
+    assert!(s.loaded(Role::Heavy) && s.loaded(Role::Light), "Heavy loads beside Light on macOS's 36.4 GB");
+    s.run(&day());
+}
+

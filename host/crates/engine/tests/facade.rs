@@ -1702,8 +1702,11 @@ fn medium_chosen_while_heavy_alone_is_resident_replaces_it_when_macos_has_room()
     let available = Arc::new(Mutex::new(23.0));
     let swap = Arc::new(Mutex::new(15.5));
     let read_swap = swap.clone();
+    // macOS too reads 23 GB while the final27p state is set up (every load counts its figure now).
+    let macos = Arc::new(Mutex::new(23.0));
+    let read_macos = macos.clone();
     let w = world_plan_with(available.clone(), move |c| {
-        c.macos_available = Some(Arc::new(|| Some(44.6)));
+        c.macos_available = Some(Arc::new(move || Some(*read_macos.lock().unwrap())));
         c.swap_window = Duration::from_millis(800);
         c.swap = Some(Arc::new(move || Some((*read_swap.lock().unwrap(), 16.4))));
     });
@@ -1712,6 +1715,7 @@ fn medium_chosen_while_heavy_alone_is_resident_replaces_it_when_macos_has_room()
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
     assert_eq!(slots_reply(w.port)["light_yields"], json!(true), "the final27p state");
     *available.lock().unwrap() = 6.0;
+    *macos.lock().unwrap() = 44.6;
     let medium = json!({"model": "qwen3.8:27b", "stream": false, "messages": [{"role": "user", "content": "Qual è la capitale del Canada?"}]});
     // Swap growing now: the explicit entry waits, and the note says why with the numbers used.
     *swap.lock().unwrap() = 16.3;
@@ -1964,3 +1968,34 @@ fn when_swap_growth_refuses_medium_the_note_says_so() {
     let text = v["message"]["content"].as_str().unwrap();
     assert!(text.starts_with("_Arc Medium non entra adesso in memoria: lo swap è cresciuto di 2,0 GB"), "{text}");
 }
+
+/// final27r: only Light loaded, the strict reading 3.8 GB, macOS 53 % free (36.4 GB), swap steady:
+/// Heavy waited («macOS ne ha liberi 3,8») with half the Mac free. It loads on macOS's figure; swap
+/// growing still stops it.
+#[test]
+fn heavy_loads_on_macos_own_figure_while_swap_is_steady() {
+    let swap = Arc::new(Mutex::new(16.78));
+    let read = swap.clone();
+    let w = world_plan_with(Arc::new(Mutex::new(3.8)), move |c| {
+        c.macos_available = Some(Arc::new(|| Some(36.4)));
+        c.swap = Some(Arc::new(move || Some((*read.lock().unwrap(), 20.0))));
+        c.swap_window = Duration::from_millis(800);
+    });
+    let loads = |m: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/load" && b["model"] == m).count();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    // Swap growing: Heavy waits whatever macOS says.
+    *swap.lock().unwrap() = 18.0;
+    let (_, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["done_reason"], "deferred", "{v}");
+    // Steady again (16.77 after 16.78 in the final27r log): Heavy loads by itself beside Light.
+    std::thread::sleep(Duration::from_millis(1000));
+    *swap.lock().unwrap() = 17.99;
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while loads("qwen3.6-35b-coding") == 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(loads("qwen3.6-35b-coding"), 1, "Heavy loads on macOS's 36.4 GB");
+    assert_eq!(unloads_of(&w, "qwen3.5-9b"), 0, "beside Light, nothing unloaded");
+}
+

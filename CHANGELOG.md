@@ -12,6 +12,8 @@
 - With the founder's apps open Light yields before it loads instead of loading and leaving a moment
   later; its classifier calls go to the chat model loaded in its place, never sending away the
   person's Medium; Light comes back only beside a loaded Heavy.
+- Every load counts macOS's own free figure (`memory_pressure`) while swap is steady, the strict one
+  while it grows: under compile load Heavy no longer waits with half the Mac free (final27r).
 - Notes say what decided: «lo swap è cresciuto di N GB» when growth refused, and after 10 minutes a
   waiting Heavy's note stops saying «aspetta» and says the resident answers until memory frees.
 

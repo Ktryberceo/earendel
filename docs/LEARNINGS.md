@@ -5,6 +5,16 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-02 — The strict reading kept Heavy out with half the Mac free.** final27r, 23:3x: «Arc
+  Heavy aspetta … (servono 30,4 GB compreso il margine, macOS ne ha liberi 3,8)», only Light loaded,
+  while `memory_pressure` said 53 % free and swap held still (16.78 → 16.77 GB) under eight compilers of
+  other sessions. The strict figure (free + file-backed + purgeable less the loaded weights) ignores what
+  macOS reclaims without swap. Decision (coordinator): every load takes the larger of the strict figure
+  and macOS's own while swap is steady; swap growing stops every load. Tests:
+  `memory_sim::compile_load_with_macos_half_free_and_swap_steady_lets_heavy_load`,
+  `facade::heavy_loads_on_macos_own_figure_while_swap_is_steady`. Risk to watch live: a load inside
+  macOS's figure that then grows swap is stopped only for the next load.
+
 - **2026-11-02 — Memory rules patched one live round at a time contradicted each other; a simulator
   of the Mac finds that in milliseconds.** Four live rounds on 2026-11-02 each fixed the last symptom
   (free-pages reading, reclaimable pages, Heavy first, explicit Medium), and each rule lived in its
