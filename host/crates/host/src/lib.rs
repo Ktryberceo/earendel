@@ -27,6 +27,7 @@ pub mod log_rotation;
 pub mod mcp;
 pub mod model_roles;
 pub mod personal_memory;
+pub mod person_questions;
 pub mod rea_adapter;
 pub mod resident_model;
 pub mod routines;

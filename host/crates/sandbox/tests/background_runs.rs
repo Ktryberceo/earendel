@@ -1,0 +1,81 @@
+//! A job's background command, for real in the workspace sandbox: a `command_runner` twin runs a
+//! shell line on its own thread while the workspace stays usable, its output arrives in parts,
+//! a second run is refused until it ends, and its cancel event stops it.
+
+use earendel_sandbox::exec::{Event, Live};
+use earendel_sandbox::runs::Input;
+use earendel_sandbox::workspace::{HostConfig, Workspace};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+struct Temp(PathBuf);
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn project() -> (Temp, Workspace) {
+    let id = format!("{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+    let root = std::env::temp_dir().join(format!("earendel-background-{id}"));
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("main.py"), "print('ok')\n").unwrap();
+    let root = root.canonicalize().unwrap();
+    let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].iter().find(|p| Path::new(p).exists()).expect("python3").to_string();
+    let workspace = Workspace::new(&root, &HostConfig { python, support_dir: None }).expect("workspace");
+    (Temp(root), workspace)
+}
+
+fn wait_for(live: &Arc<Mutex<Live>>, text: &str, limit: Duration) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < limit {
+        if live.lock().unwrap().since(0).0.contains(text) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+#[test]
+fn a_background_run_streams_output_blocks_a_second_run_and_stops_on_cancel() {
+    let (_temp, mut workspace) = project();
+    let live = Arc::new(Mutex::new(Live::default()));
+    let cancel = Event::new();
+    let mut runner = workspace.command_runner(live.clone());
+    let stop = cancel.clone();
+    let thread = std::thread::spawn(move || runner.run_shell(Some("echo started; sleep 30; echo never"), Some(&stop), 60.0, &Input::None).unwrap());
+
+    assert!(wait_for(&live, "started", Duration::from_secs(20)), "no output while running: {:?}", live.lock().unwrap().since(0));
+    let (first, next, missed) = live.lock().unwrap().since(0);
+    assert_eq!((first.as_str(), missed), ("started\n", 0));
+    assert_eq!(live.lock().unwrap().since(next).0, "", "only what is new");
+
+    // The workspace stays usable for files, and refuses a second run while this one lasts.
+    assert_eq!(workspace.read_file("main.py").unwrap(), "print('ok')\n");
+    let second = workspace.run_shell(Some("echo second"), None, 10.0, &Input::None).unwrap();
+    assert_eq!(second.reason.as_deref(), Some("workspace_busy"), "{second:?}");
+
+    let asked = Instant::now();
+    cancel.set();
+    let report = thread.join().unwrap();
+    assert!(report.cancelled && !report.ok, "{report:?}");
+    assert!(asked.elapsed() < Duration::from_secs(10), "stopped in {:?}", asked.elapsed());
+    assert!(!live.lock().unwrap().since(0).0.contains("never"));
+
+    let after = workspace.run_shell(Some("echo again"), None, 10.0, &Input::None).unwrap();
+    assert!(after.ok && after.stdout == "again\n", "{after:?}");
+}
+
+#[test]
+fn live_output_keeps_a_tail_and_counts_what_it_dropped() {
+    let mut live = Live::default();
+    live.push(b"abc");
+    assert_eq!(live.since(1), ("bc".to_string(), 3, 0));
+    live.push(&vec![b'x'; Live::KEEP]);
+    let (text, next, missed) = live.since(0);
+    assert_eq!((text.len(), next, missed), (Live::KEEP, Live::KEEP + 3, 3));
+    assert_eq!(live.since(next + 10), (String::new(), next, 0));
+}

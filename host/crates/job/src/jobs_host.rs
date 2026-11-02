@@ -162,6 +162,16 @@ pub trait Callable {
     fn call_sync(&self, args: Vec<Value>, kwargs: Map<String, Value>) -> JR<Value>;
 }
 
+/// A background command's handle.
+pub trait Background: Send + Sync {
+    /// What it printed after the first `from` bytes: (text, the next `from`, bytes no longer kept).
+    fn output_since(&self, from: usize) -> (String, usize, usize);
+    /// Its result, as `run_shell` returns it, once it has ended.
+    fn finished(&self) -> Option<Value>;
+    /// Stop it (its process group is killed); `finished` follows shortly.
+    fn stop(&self);
+}
+
 /// The workspace the job works in (Python `developer_workspace.Workspace` or a test fake).
 /// Methods mirror the Python calls the job makes, argument for argument; `cancel` is the job's
 /// cancellation event as the workspace receives it (`cancel_event=`).
@@ -203,6 +213,11 @@ pub trait Workspace {
         Box::pin(async { Ok(serde_json::json!({"ok": false, "reason": "cwd_unavailable", "exit_code": null, "stdout": "", "stderr": ""})) })
     }
     fn run_shell<'a>(&'a self, line: Value, cancel: Value, timeout: Value, stdin: Value) -> Fut<'a, JR<Value>>;
+    /// A shell line started in the background (docs/design/tool-parity.md G4): it runs in the
+    /// same sandbox as `run_shell` while the job keeps working. None: this workspace cannot.
+    fn start_shell(&self, _line: &str, _timeout: f64, _stdin: Option<Vec<u8>>) -> JR<Option<std::sync::Arc<dyn Background>>> {
+        Ok(None)
+    }
     fn observe_app<'a>(&'a self, seconds: Value, keys: Value, cancel: Value, screen: Value, screen_after: Value) -> Fut<'a, JR<Value>>;
     /// `check_web(path, steps, cancel)`: open the project's page in the host's browser and run
     /// the steps (Rust workspace only; `has("check_web")` is false elsewhere).

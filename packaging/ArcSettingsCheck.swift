@@ -151,6 +151,16 @@ enum ArcSettingsCheck {
         expect(longWrite.buttons == ["Nega"], "too long to show: deny only")
         expect(commandAnswer(0) == .deny && commandAnswer(1) == .allow && commandAnswer(2) == .allowAlways && commandAnswer(-1000) == .deny, "buttons")
         expect(CommandAnswer.deny.body["allow"] as? Bool == false && CommandAnswer.allowAlways.body["always"] as? Bool == true, "answers")
+        // A job's question (ask_person): «Decidi tu» first, then the options; the answer names the option.
+        let asked = Confirmation.list(commands: nil, connectors: nil,
+                                      questions: ["pending": [["id": "ask-1", "question": "Date giorno/mese\u{2028}o mese/giorno?", "options": ["giorno/mese", "mese/giorno"], "chat_id": "c-3", "seconds_left": 600],
+                                                              ["id": "ask-2", "question": "q", "options": ["solo"]], ["id": "evil", "question": "q", "options": ["a", "b"]]]])
+        expect(asked.map(\.id) == ["ask-1"] && asked[0].chatID == "c-3" && asked[0].buttons == ["Decidi tu", "giorno/mese", "mese/giorno"], "question card: \(asked.map(\.buttons))")
+        expect(!asked[0].text.contains("\u{2028}") && asked[0].text.contains("10 min"), "question text: \(asked[0].text)")
+        expect(asked[0].answerFor(2) == .choice(1) && asked[0].answerFor(0) == .choice(nil) && asked[0].answerFor(-1000) == .choice(nil), "question buttons")
+        expect(asked[0].answer(asked[0].answerFor(1)).path == "/earendel/questions/ask-1" && asked[0].answer(.choice(0)).body["choice"] as? Int == 0
+               && asked[0].answer(.choice(nil)).body["choice"] is NSNull, "question answer")
+        expect(cards[0].answerFor(1) == .allow && cards[0].answerFor(0) == .deny, "commands keep their buttons")
 
         // 4. Auto-archive: old chats only, never pinned, working or waiting ones; 0 is off.
         let now = Date(timeIntervalSince1970: 100 * 86_400)

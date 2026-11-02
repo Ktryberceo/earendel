@@ -1,10 +1,11 @@
 # Arc's tools next to Claude Code's and Codex CLI's: what exists, what is missing, the order
 
 Status: 2026-11-02, written from the code and from primary sources only. **Built on
-`ai/arc-tool-parity`, verified with fakes only:** G1 `search_files` and G2 `read_file` by lines
-(c3421103), G3 `view_image` (b54f7896). G4 needs a sandbox change first (see G4). G5 and G6 not built. Nothing here was run
-against a model, the running app or the engine. Each Earendel claim cites `path:line`; each
-reference claim cites the page or the source file it comes from.
+`ai/arc-tool-parity`:** G1 `search_files` and G2 `read_file` by lines, G3 `view_image`, G4 background
+commands (`run_command` background + `command_status`), G5 `ask_person`, G6 `notebook_edit`. Web
+fetch, plan and MCP were already at parity (§3). Verified with fakes and, for G4, with the real
+sandbox; nothing here was run against a model, the running app or the engine. Each Earendel claim
+cites `path:line`; each reference claim cites the page or the source file it comes from.
 
 ## Riassunto per Giuseppe
 
@@ -165,16 +166,30 @@ its output.
   status call reads, and a registry in the job that sets each run's cancel `Event` at stop, after
   10 minutes and at the job's end. A server the model then queries needs a loopback port lease
   (`sessions.rs:59-100`), as `check_web` has. A step of its own, with sandbox tests.
+- Built: `Workspace::command_runner(live)` (`sandbox/src/workspace.rs`), a twin that shares the
+  run state, so `begin` still refuses a second run; `exec::Live` gets every output byte as it comes;
+  `RustWs::start_shell` runs the twin on a thread of its own, outside the job's lock. The job keeps a
+  registry (`tool_loop.rs` `BackgroundRun`), refuses other runs with `background_running`, and stops
+  every run at finish and at the end of `run_tool_loop`, waiting until the sandbox is free. One run at
+  a time, as the sandbox already enforced; a server queried by a second command still needs both in
+  one shell line (`python3 server.py & sleep 1; curl …`), which works today.
 
 ### G5 — ask the person during a job. Product choice, not built.
 
 Codex's `request_user_input` and Claude Code's AskUserQuestion stop the agent for a choice. A job
 today delivers with its concerns or asks before it starts (the classifier's `reply`). Asking
-mid-job needs a card in the app and a timeout rule; to decide with the founder.
+mid-job needs a card in the app and a timeout rule; to decide with the founder. Built on the coordinator's request
+(2026-11-02): `ask_person {question, options}` (2–3 options) goes through a gate like the command
+approvals (`job/src/person_questions.rs`, host `person_questions.rs`, route `/earendel/questions`); the
+app shows the same confirmation card (`packaging/ArcActivity.swift` `Confirmation(question:)`) with
+«Decidi tu» first, the default and what an unanswered card counts as, within the approval wait. At
+most 3 questions a job; offered only when the host installed the gate, so the bench is unchanged.
+The question text and options are the model's and are shown as plain text (`cardSafe`).
 
 ### G6 — notebook cells. Value: low for this use.
 
-`notebook_edit {path, cell, mode, source}` over the `.ipynb` JSON, after G1–G4.
+Built: `notebook_edit {path, cell, mode, source?, cell_type?}` (`job/src/notebook_edit.rs`), cells by
+number from 1, nbformat's layout kept, a replaced code cell's outputs dropped.
 
 ## 5. Rules every new tool follows
 
@@ -186,6 +201,8 @@ mid-job needs a card in the app and a timeout rule; to decide with the founder.
   `every_tool_registered_for_arc_is_on_the_page`, `capabilities.rs:377`); host strings are Italian
   like every job card today (the English list is in the i18n work).
 - Prompt cost: today's job table is 7,724 bytes (≈ 2,000 tokens). Each tool added must be worth
-  its tokens on every turn of every model; G1–G4 together add ≈ 340 tokens.
+  its tokens on every turn of every model. Measured after G1–G6: 10,370 bytes, +2,646 (≈ 800–1,100
+tokens at the measured 2.4–3.3 bytes per token, LEARNINGS 2026-11-02), plus `ask_person` in the
+app's jobs; the test `the_tool_table_stays_within_its_prompt_budget` holds it under 12 KiB.
 - Bench: adding tools changes every job's prompt, including Arc Bench's. After merging, the
   coordinator runs the affected bench subset; a regression means revert or fix (AGENTS.md §3).

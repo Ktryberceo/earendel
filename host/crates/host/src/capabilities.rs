@@ -75,12 +75,12 @@ const fn entry(id: &'static str, group: Group, title: &'static str, description:
 pub const ENTRIES: &[Entry] = &[
     Entry { chat: &[], job: &["list_files", "read_file"], ..entry("read_files", Group::Files, "Leggere i file", "Elenca e legge i file del progetto, un pezzo alla volta.") },
     Entry { job: &["search_files"], ..entry("search_files", Group::Files, "Cercare nei file", "Trova i file per nome e le righe che contengono un testo, con il numero di riga.") },
-    Entry { job: &["write_file", "apply_edit", "delete_file"], ..entry("edit_files", Group::Files, "Scrivere e modificare", "Crea, modifica e cancella i file del progetto.") },
+    Entry { job: &["write_file", "apply_edit", "notebook_edit", "delete_file"], ..entry("edit_files", Group::Files, "Scrivere e modificare", "Crea, modifica e cancella i file del progetto, anche le celle dei notebook.") },
     Entry { chat: &["create_file"], ..entry("create_file", Group::Files, "Creare un documento", "Prepara un documento o un file di dati (PDF, DOCX, XLSX, CSV) da scaricare.") },
     Entry { feature_in_chat: true, ..entry("attachments", Group::Files, "Leggere gli allegati", "Legge i documenti allegati alla conversazione.") },
     Entry { chat: &["start_project"], ..entry("start_project", Group::Code, "Avviare un progetto", "Scrive, compila e prova il programma in uno spazio di lavoro controllato.") },
     Entry { chat: &["run_command"], check: Check::Programs(&[("ffmpeg", "ffmpeg")]), ..entry("chat_command", Group::Code, "Eseguire un programma", "Lancia una volta ffmpeg, python3 o node sui file allegati, senza rete.") },
-    Entry { job: &["run_command", "try_input_variants"], ..entry("job_command", Group::Code, "Comandi nel progetto", "Esegue comandi nella sandbox del progetto e prova il programma con input diversi.") },
+    Entry { job: &["run_command", "command_status", "try_input_variants"], ..entry("job_command", Group::Code, "Comandi nel progetto", "Esegue comandi nella sandbox del progetto e prova il programma con input diversi.") },
     Entry { job: &["run_check"], ..entry("run_check", Group::Code, "Compilare e testare", "Compila e lancia i test con i profili del linguaggio del progetto.") },
     Entry { job: &["install_package"], internet: true, ..entry("install_package", Group::Code, "Installare pacchetti", "Aggiunge una libreria al progetto (pip, npm, cargo).") },
     Entry { check: Check::WriteDiagnostics, ..entry("write_diagnostics", Group::Code, "Errori dopo ogni scrittura", "Controlla col compilatore ogni file appena scritto e riporta gli errori subito.") },
@@ -102,6 +102,7 @@ pub const ENTRIES: &[Entry] = &[
     Entry { feature_in_chat: true, check: Check::SkillLearning, ..entry("learn_source", Group::Memory, "Imparare da un manuale", "Con /learn e una cartella o un file del Mac scrive la bozza di una guida; /guide le mostra, /dimentica ne cancella una.") },
     Entry { job: &["finish"], ..entry("finish", Group::Memory, "Chiudere e ricordare", "Chiude il lavoro con un riepilogo e una nota per la memoria del progetto.") },
     Entry { chat: &["reply"], ..entry("reply", Group::Agents, "Rispondere", "Risponde in conversazione o fa una domanda quando la richiesta non è chiara.") },
+    Entry { job: &["ask_person"], ..entry("ask_person", Group::Agents, "Chiedere a te", "Durante un lavoro ti chiede di scegliere tra due o tre opzioni quando solo tu puoi decidere.") },
     Entry { job: &["update_plan"], ..entry("update_plan", Group::Agents, "Piano dei passi", "Tiene aggiornata la lista dei passi del lavoro.") },
     Entry { job: &["delegate"], check: Check::Delegate, ..entry("delegate", Group::Agents, "Sotto-agenti", "Affida a un agente separato una parte del lavoro da esplorare o provare.") },
 ];
@@ -382,7 +383,7 @@ mod tests {
         assert!(chat.contains("start_project") && chat.len() >= 4, "{chat:?}");
         use earendel_job::developer_tools as dt;
         let mut job: BTreeSet<String> = BTreeSet::new();
-        for tools in [dt::tools().clone(), dt::no_shell_tools().clone(), dt::web_tools().clone(), dt::web_tool(), earendel_job::developer_subagent::tool().clone()] {
+        for tools in [dt::tools().clone(), dt::no_shell_tools().clone(), dt::web_tools().clone(), dt::web_tool(), earendel_job::developer_subagent::tool().clone(), json!([earendel_job::person_questions::tool()])] {
             job.extend(names(&tools));
         }
         job.extend(dt::TOOL_ARGUMENTS.iter().chain(dt::WEB_TOOL_ARGUMENTS.iter()).map(|(n, _, _)| n.to_string()));

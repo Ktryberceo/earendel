@@ -42,6 +42,34 @@ struct MemWs {
     log: Arc<Mutex<Vec<String>>>,
     /// Files under build/ as read_output_bytes reads them (view_image).
     outputs: Mutex<BTreeMap<String, Vec<u8>>>,
+    /// What start_shell hands out (None: background unavailable), and the lines it was given.
+    background: Mutex<Option<Arc<FakeRun>>>,
+    started: Mutex<Vec<String>>,
+}
+
+/// A background command the test drives: what it printed so far, its result once ended.
+#[derive(Default)]
+struct FakeRun {
+    printed: Mutex<String>,
+    result: Mutex<Option<Value>>,
+    stopped: AtomicBool,
+}
+
+impl crate::jobs_host::Background for FakeRun {
+    fn output_since(&self, from: usize) -> (String, usize, usize) {
+        let printed = self.printed.lock().unwrap();
+        (printed[from.min(printed.len())..].to_string(), printed.len(), 0)
+    }
+    fn finished(&self) -> Option<Value> {
+        self.result.lock().unwrap().clone()
+    }
+    fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        let mut result = self.result.lock().unwrap();
+        if result.is_none() {
+            *result = Some(json!({"ok": false, "cancelled": true, "exit_code": -9}));
+        }
+    }
 }
 
 impl MemWs {
@@ -96,6 +124,10 @@ impl Workspace for MemWs {
     }
     fn read_output(&self, _path: &Value, _limit: usize) -> JR<Value> {
         not_here("read_output")
+    }
+    fn start_shell(&self, line: &str, _timeout: f64, _stdin: Option<Vec<u8>>) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
+        self.started.lock().unwrap().push(line.to_string());
+        Ok(self.background.lock().unwrap().clone().map(|r| r as Arc<dyn crate::jobs_host::Background>))
     }
     fn read_output_bytes(&self, path: &str, limit: usize) -> JR<Option<Vec<u8>>> {
         Ok(self.outputs.lock().unwrap().get(path).map(|b| b[..b.len().min(limit)].to_vec()))
@@ -1092,6 +1124,133 @@ fn read_file_returns_an_attached_document_page_by_page() {
     assert_eq!(missing["reason"], json!("file_missing"));
     // Sources read as before.
     assert_eq!(read(&job, &h, json!({"path": "main.py"}))["content"], json!("print('ok')\n"));
+}
+
+#[test]
+fn a_background_command_runs_while_the_job_works_and_is_read_in_parts() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let run = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(run.clone());
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |name: &str, arguments: Value| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
+    };
+    let started = call("run_command", json!({"command": "python3 -m unittest -v", "background": "true"}));
+    assert_eq!((started["ok"].clone(), started["id"].clone(), started["running"].clone()), (json!(true), json!(1), json!(true)), "{started}");
+    assert_eq!(*ws.started.lock().unwrap(), vec!["python3 -m unittest -v".to_string()]);
+
+    // Reading and writing go on; another run waits for this one.
+    assert_eq!(call("read_file", json!({"path": "main.py"}))["content"], json!("print('ok')\n"));
+    let busy = call("run_check", json!({"profile": "python_test", "path": ""}));
+    assert_eq!((busy["reason"].clone(), busy["id"].clone()), (json!("background_running"), json!(1)), "{busy}");
+    assert_eq!(call("run_command", json!({"command": "ls", "background": "true"}))["reason"], json!("background_running"));
+
+    *run.printed.lock().unwrap() = "test_a ... ok\n".into();
+    let first = call("command_status", json!({"id": "1"}));
+    assert_eq!((first["output"].clone(), first["running"].clone()), (json!("test_a ... ok\n"), json!(true)), "{first}");
+    run.printed.lock().unwrap().push_str("test_b ... ok\nOK\n");
+    *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
+    let done = call("command_status", json!({"id": "1"}));
+    assert_eq!((done["output"].clone(), done["running"].clone(), done["exit_code"].clone()), (json!("test_b ... ok\nOK\n"), json!(false), json!(0)), "{done}");
+    assert_eq!(call("command_status", json!({"id": "1"}))["reason"], json!("unknown_command_id"), "an ended command is reported once");
+
+    // stop="true" ends it; the job's end stops whatever is still running.
+    let second = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(second.clone());
+    assert_eq!(call("run_command", json!({"command": "python3 server.py", "background": "true"}))["id"], json!(2));
+    let stopped = call("command_status", json!({"id": "2", "stop": "true"}));
+    assert_eq!((stopped["running"].clone(), stopped["cancelled"].clone()), (json!(false), json!(true)), "{stopped}");
+    let third = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(third.clone());
+    call("run_command", json!({"command": "sleep 100", "background": "true"}));
+    job.stop_background();
+    assert!(third.stopped.load(Ordering::SeqCst) && job.background_running().is_none());
+
+    // Offered with the shell only; a workspace that cannot run in the background says so.
+    let names = |t: &Value| t.as_array().unwrap().iter().map(|x| x["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert!(names(crate::developer_tools::tools()).contains(&"command_status".to_string()));
+    assert!(!names(crate::developer_tools::no_shell_tools()).contains(&"command_status".to_string()));
+    *ws.background.lock().unwrap() = None;
+    assert_eq!(call("run_command", json!({"command": "ls", "background": "true"}))["reason"], json!("background_unavailable"));
+}
+
+#[test]
+fn notebook_edit_changes_one_cell_through_the_guarded_writer() {
+    let notebook = r#"{"cells": [{"cell_type": "code", "execution_count": 1, "metadata": {}, "outputs": [{"output_type": "stream", "name": "stdout", "text": ["2\n"]}], "source": ["print(1 + 1)"]}], "metadata": {}, "nbformat": 4, "nbformat_minor": 4}"#;
+    let ws = MemWs::with(&[("analisi.ipynb", notebook), ("main.py", "print('ok')\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |arguments: Value| {
+        let arguments = job.tool_arguments("notebook_edit", &arguments).unwrap();
+        block(job.call_tool(&h, "notebook_edit", &arguments, 1)).unwrap().0.unwrap()
+    };
+    let added = call(json!({"path": "analisi.ipynb", "cell": "0", "mode": "insert", "source": "# Somma", "cell_type": "markdown"}));
+    assert_eq!((added["ok"].clone(), added["cells"].clone()), (json!(true), json!(["1 markdown: # Somma", "2 code: print(1 + 1)"])), "{added}");
+    let replaced = call(json!({"path": "analisi.ipynb", "cell": "2", "mode": "replace", "source": "print(sum([1, 2]))"}));
+    assert_eq!(replaced["cell_count"], json!(2), "{replaced}");
+    let written: Value = serde_json::from_str(&ws.files.lock().unwrap()["analisi.ipynb"]).unwrap();
+    assert_eq!((written["cells"][1]["source"].clone(), written["cells"][1]["outputs"].clone()), (json!(["print(sum([1, 2]))"]), json!([])));
+    assert!(ws.log.lock().unwrap().iter().any(|l| l.ends_with(":write:analisi.ipynb")), "through the workspace writer");
+    assert_eq!(call(json!({"path": "main.py", "cell": "1", "mode": "delete"}))["reason"], json!("not_a_notebook"));
+    assert_eq!(call(json!({"path": "altro.ipynb", "cell": "1", "mode": "delete"}))["reason"], json!("edit_file_missing"));
+    assert_eq!(call(json!({"path": "analisi.ipynb", "cell": "9", "mode": "delete"}))["reason"], json!("cell_out_of_range"));
+    assert_eq!(crate::journal::effect("notebook_edit"), "files");
+}
+
+/// The app's question cards as a job sees them: records each question, answers from a script.
+struct AskFake {
+    asked: Mutex<Vec<(String, Vec<String>, String)>>,
+    answers: Mutex<VecDeque<Option<usize>>>,
+}
+
+impl crate::person_questions::Questions for AskFake {
+    fn ask(&self, question: &str, options: &[String], chat: &str) -> String {
+        self.asked.lock().unwrap().push((question.to_string(), options.to_vec(), chat.to_string()));
+        format!("ask-{}", self.asked.lock().unwrap().len())
+    }
+    fn answer(&self, _id: &str) -> Option<Option<usize>> {
+        Some(self.answers.lock().unwrap().pop_front().unwrap_or(None))
+    }
+    fn withdraw(&self, _id: &str) {}
+}
+
+#[test]
+fn ask_person_waits_for_a_choice_and_leaves_it_to_arc_otherwise() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    job.st().tl.chat_id = "chat-7".into();
+    let gate = AskFake { asked: Mutex::new(vec![]), answers: Mutex::new(VecDeque::from([Some(1), None])) };
+    let ask = |arguments: Value| {
+        let arguments = job.tool_arguments("ask_person", &arguments).unwrap();
+        block(job.ask_person_with(&gate, &h, &arguments, 1)).unwrap()
+    };
+    let chosen = ask(json!({"question": "Le date sono giorno/mese o mese/giorno?", "options": ["giorno/mese", "mese/giorno"]}));
+    assert_eq!((chosen["ok"].clone(), chosen["answer"].clone()), (json!(true), json!("mese/giorno")), "{chosen}");
+    assert_eq!(gate.asked.lock().unwrap()[0].2, "chat-7", "the card goes to the job's chat");
+    let left = ask(json!({"question": "Separatore?", "options": "; | ,"}));
+    assert!(left["answer"].is_null() && left["detail"].as_str().unwrap().contains("choose"), "{left}");
+    // Refusals cost no question; the third question is the last.
+    assert_eq!(ask(json!({"question": "?", "options": ["solo"]}))["reason"], json!("two_or_three_options"));
+    assert_eq!(ask(json!({"question": "", "options": ["a", "b"]}))["reason"], json!("invalid_question"));
+    ask(json!({"question": "Terza?", "options": ["a", "b"]}));
+    assert_eq!(ask(json!({"question": "Quarta?", "options": ["a", "b"]}))["reason"], json!("too_many_questions"));
+    assert_eq!(gate.asked.lock().unwrap().len(), 3);
+    // Without the app's gate (bench, bridge, tests) the tool is not there.
+    let refused = block(job.call_tool(&h, "ask_person", &json!({"question": "q", "options": ["a", "b"]}), 1)).unwrap().0.unwrap();
+    assert_eq!(refused["reason"], json!("unknown_tool"));
+    assert_eq!(crate::journal::effect("ask_person"), "none");
 }
 
 /// The vision model as the job's chat callable sees it: records (model, messages), answers `saw`.
@@ -2277,4 +2436,13 @@ fn a_helper_takes_the_steps_and_minutes_the_person_chose() {
     let part = crate::developer_builder::Part { files: vec!["a.py".into()], check: json!({"profile": "python_check", "path": "a.py"}) };
     let builder = crate::developer_subagent::Subagent::new(&job, &h, "Scrivi".into(), "build", 1, job.board().open("build", "Scrivi", "m")).with_part(part).budget();
     assert_eq!(builder.0, crate::developer_builder::BUILD_TURNS, "a builder keeps its budget");
+}
+
+/// Every turn of every model rereads the tool table (AGENTS.md §6: keep prompts short). Before the
+/// parity tools it was 7,724 bytes; this budget stops it from growing unnoticed.
+#[test]
+fn the_tool_table_stays_within_its_prompt_budget() {
+    let size = serde_json::to_string(crate::developer_tools::tools()).unwrap().len();
+    println!("tool table: {size} bytes");
+    assert!(size <= 12 * 1024, "the job's tool table is {size} bytes");
 }

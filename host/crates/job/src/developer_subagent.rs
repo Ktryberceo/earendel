@@ -20,10 +20,10 @@ use std::sync::OnceLock;
 pub const KINDS: [(&str, &[&str]); 4] = [
     ("explore", &["list_files", "read_file", "search_files", "view_image", "read_skill"]),
     ("diagnose", &["list_files", "read_file", "search_files", "view_image", "read_skill", "run_check", "run_command"]),
-    ("experiment", &["list_files", "read_file", "search_files", "view_image", "read_skill", "run_check", "run_command", "write_file", "apply_edit"]),
+    ("experiment", &["list_files", "read_file", "search_files", "view_image", "read_skill", "run_check", "run_command", "write_file", "apply_edit", "notebook_edit"]),
     // Rust only (2026-10-30, founder): a builder owns one part, in its own copy of the project;
     // its changes are kept when the part's check passes (developer_builder.rs).
-    ("build", &["list_files", "read_file", "search_files", "view_image", "read_skill", "run_check", "run_command", "write_file", "apply_edit", "delete_file"]),
+    ("build", &["list_files", "read_file", "search_files", "view_image", "read_skill", "run_check", "run_command", "write_file", "apply_edit", "notebook_edit", "delete_file"]),
 ];
 pub const MAX_TURNS: i64 = 10;
 pub const MAX_CALLS_PER_TURN: usize = 4;
@@ -516,6 +516,10 @@ impl<'a> Subagent<'a> {
             Err(error) if error.is("ValueError") => return Ok(refusal(error.message(), vec![])),
             Err(error) => return Err(error),
         };
+        // A background command belongs to Arc's own turns: a helper's would outlive its report.
+        if name == "run_command" && py::str_or_empty(get(&arguments, "background")) == "true" {
+            return Ok(refusal("background_not_for_subagent", vec![]));
+        }
         if let Some(part) = &self.part {
             if let Some(refused) = part.refuse_outside(&name, &arguments) {
                 return Ok(refused);

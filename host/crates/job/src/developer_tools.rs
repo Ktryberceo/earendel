@@ -153,10 +153,34 @@ pub fn runs_app(command: &str) -> bool {
 /// `TOOLS`: the tool table the actor receives.
 pub fn tools() -> &'static Value {
     static CELL: OnceLock<Value> = OnceLock::new();
-    CELL.get_or_init(|| with_shared_tools(serde_json::from_str(include_str!("jobs_texts/tools_tools.json")).expect("tools")))
+    CELL.get_or_init(|| {
+        let mut table = with_shared_tools(serde_json::from_str(include_str!("jobs_texts/tools_tools.json")).expect("tools"));
+        if let Value::Array(list) = &mut table {
+            if let Some(run) = list.iter_mut().find(|t| t["function"]["name"] == "run_command") {
+                run["function"]["parameters"]["properties"]["background"] = json!({"type": "string", "enum": ["true", "false"],
+                    "description": "true: start it and return at once with an id, for a long build, test or server; read it with command_status. One command runs at a time."});
+            }
+            let at = list.iter().position(|t| t["function"]["name"] == "run_command").map_or(list.len(), |i| i + 1);
+            list.insert(at, command_status_tool());
+        }
+        table
+    })
 }
 
 pub const VIEW_IMAGE: &str = "view_image";
+pub const COMMAND_STATUS: &str = "command_status";
+/// A background command stops after this many seconds (or at finish, or the job's end).
+pub const BACKGROUND_LIMIT_S: u64 = 600;
+
+/// `command_status` (docs/design/tool-parity.md G4), offered with the shell only.
+pub fn command_status_tool() -> Value {
+    json!({"type": "function", "function": {"name": COMMAND_STATUS,
+        "description": "For a command started with run_command background=\"true\": what it printed since your last call, and once it ended its exit code. stop=\"true\" stops it first.",
+        "parameters": {"type": "object", "properties": {
+            "id": {"type": "string", "description": "The id run_command returned."},
+            "stop": {"type": "string", "enum": ["true", "false"], "description": "true: stop the command (optional)."}
+        }, "required": ["id"]}}})
+}
 /// The largest image view_image sends to the vision model.
 pub const VIEW_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 /// The vision model's question for view_image; `{question}` is the model's own, or a general one.
@@ -182,6 +206,8 @@ fn with_shared_tools(mut table: Value) -> Value {
         let at = list.iter().position(|t| t["function"]["name"] == "read_file").map_or(list.len(), |i| i + 1);
         list.insert(at, crate::search_files::tool().clone());
         list.insert(at + 1, view_image_tool());
+        let edit = list.iter().position(|t| t["function"]["name"] == "apply_edit").map_or(list.len(), |i| i + 1);
+        list.insert(edit, crate::notebook_edit::tool().clone());
     }
     table
 }
@@ -205,16 +231,18 @@ pub fn no_shell_tools() -> &'static Value {
 
 /// Exact argument contract per tool: (required, optional). `delegate` (developer_subagent) is
 /// offered and accepted only when the job's `delegate` is on.
-pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 17] = [
+pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 19] = [
     ("list_files", &[], &[]),
     ("read_file", &["path"], &["page", "from_line", "lines"]),
     (crate::search_files::NAME, crate::search_files::ARGUMENTS.0, crate::search_files::ARGUMENTS.1),
     (VIEW_IMAGE, &["path"], &["question"]),
     ("write_file", &["path", "content"], &[]),
     ("apply_edit", &["path", "old", "new"], &[]),
+    (crate::notebook_edit::NAME, crate::notebook_edit::ARGUMENTS.0, crate::notebook_edit::ARGUMENTS.1),
     ("delete_file", &["path"], &[]),
     ("run_check", &["profile"], &["path", "on"]),
-    ("run_command", &["command"], &["stdin", "on"]),
+    ("run_command", &["command"], &["stdin", "on", "background"]),
+    (COMMAND_STATUS, &["id"], &["stop"]),
     ("try_input_variants", &["command", "input"], &["how"]),
     ("install_package", &["name"], &["ecosystem"]),
     ("observe_app", &[], &["seconds", "keys", "screen", "screen_after"]),
@@ -228,6 +256,9 @@ pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 17] = [
 pub fn tool_contract(name: &str) -> Option<(&'static [&'static str], &'static [&'static str])> {
     if name == crate::connector_tool::NAME {
         return Some(crate::connector_tool::ARGUMENTS);
+    }
+    if name == crate::person_questions::NAME {
+        return Some(crate::person_questions::ARGUMENTS);
     }
     TOOL_ARGUMENTS.iter().chain(WEB_TOOL_ARGUMENTS.iter()).find(|(n, _, _)| *n == name).map(|(_, r, o)| (*r, *o))
 }
@@ -843,6 +874,9 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
     let what = match name {
         "list_files" => "guarda i file del progetto".to_string(),
         "read_file" => format!("legge {}", code(&arg("path"), 80)),
+        "notebook_edit" => format!("modifica la cella {} di {}", py::str_of(&arg("cell")), code(&arg("path"), 80)),
+        "ask_person" => format!("chiede alla persona: {}", code(&arg("question"), 80)),
+        "command_status" => format!("guarda il comando in sottofondo {}", py::str_of(&arg("id"))),
         "view_image" => format!("guarda l\u{2019}immagine {}", code(&arg("path"), 80)),
         "search_files" => format!("cerca nei file: {}", code(&if py::truthy(&arg("pattern")) { arg("pattern") } else { arg("glob") }, 80)),
         "write_file" => format!("scrive {}", code(&arg("path"), 80)),

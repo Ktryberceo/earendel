@@ -44,6 +44,7 @@ fn main() {
     earendel_host::language::install();
     // Impostazioni › Sicurezza › Approvazione dei comandi: jobs and the chat ask through the host's store.
     earendel_host::command_approval::install();
+    earendel_host::person_questions::install();
     let scripts = earendel_host::task_loop::app::scripts_dir();
     let mut extras = earendel_host::task_loop::app::Extras::native(&scripts);
     extras.verification = Box::new(earendel_verify::native::LoopVerification::new());

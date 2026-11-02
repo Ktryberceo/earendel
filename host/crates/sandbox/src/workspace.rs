@@ -348,6 +348,8 @@ pub struct Workspace {
     pub(crate) migration_stages: HashMap<String, PendingStage>,
     /// Python's task cancellation of the running coroutine (see [`Workspace::set_abort`]).
     pub(crate) abort: Option<Event>,
+    /// A command runner's live output ([`Workspace::command_runner`]); None for a workspace.
+    pub(crate) live: Option<crate::exec::LiveOutput>,
     /// What Python tests reach with `patch.object` (crate unit tests only).
     #[cfg(test)]
     pub(crate) hooks: Mutex<Hooks>,
@@ -640,6 +642,7 @@ impl Workspace {
             data: None,
             data_factory: None,
             abort: None,
+            live: None,
             migration_stages: HashMap::new(),
             #[cfg(test)]
             hooks: Mutex::new(Hooks::default()),
@@ -658,6 +661,36 @@ impl Workspace {
             workspace.packaged_app = Some(receipt.packaged);
         }
         Ok(workspace)
+    }
+
+    /// A twin that runs one command beside this workspace while the caller keeps using it (a job's
+    /// background command): the same root, tools and shared run state, so a second run is still
+    /// refused (`workspace_busy`) until this one ends, and its output goes to `live` as it comes.
+    /// It has none of this workspace's history, verified artifacts or data store, and runs only
+    /// what `run_shell` runs: the sandbox lets it write in build/ only.
+    pub fn command_runner(&self, live: crate::exec::LiveOutput) -> Workspace {
+        Workspace {
+            root: self.root.clone(),
+            root_text: self.root_text.clone(),
+            tools: self.tools.clone(),
+            sdk: self.sdk.clone(),
+            node_isolation_supported: self.node_isolation_supported,
+            support_dir: self.support_dir.clone(),
+            history: HashMap::new(),
+            verified: Ordered::default(),
+            retired_app_files: Ordered::default(),
+            packaged_app: None,
+            seal_receipt: None,
+            last_test_ports: Vec::new(),
+            shared: self.shared.clone(),
+            data: None,
+            data_factory: None,
+            abort: None,
+            live: Some(live),
+            migration_stages: HashMap::new(),
+            #[cfg(test)]
+            hooks: Mutex::new(Hooks::default()),
+        }
     }
 
     /// `self.root`

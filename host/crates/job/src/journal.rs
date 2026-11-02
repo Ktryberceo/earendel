@@ -52,8 +52,8 @@ pub type Manifest = BTreeMap<String, String>;
 /// Effect class of a tool: `none` (read-only), `files`, `process` or `publish`.
 pub fn effect(tool: &str) -> &'static str {
     match tool {
-        "list_files" | "read_file" | "search_files" | "view_image" | "update_plan" | "read_skill" => "none",
-        "write_file" | "apply_edit" | "delete_file" => "files",
+        "list_files" | "read_file" | "search_files" | "view_image" | "ask_person" | "update_plan" | "read_skill" => "none",
+        "write_file" | "apply_edit" | "notebook_edit" | "delete_file" => "files",
         "finish" => "publish",
         _ => "process",
     }
@@ -588,6 +588,9 @@ impl<'w> Journaled<'w> {
 impl Workspace for Journaled<'_> {
     fn has(&self, name: &str) -> bool {
         self.inner.has(name)
+    }
+    fn start_shell(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>) -> JR<Option<std::sync::Arc<dyn crate::jobs_host::Background>>> {
+        self.inner.start_shell(line, timeout, stdin)
     }
     fn root(&self) -> JR<Option<String>> {
         self.inner.root()
