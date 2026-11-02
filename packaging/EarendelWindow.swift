@@ -439,7 +439,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         for (index, title) in card.buttons.enumerated() {
             alert.addButton(withTitle: title).keyEquivalent = index == 0 ? "\r" : ""
         }
-        let answer: (NSApplication.ModalResponse) -> Void = { response in done(commandAnswer(response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue)) }
+        let answer: (NSApplication.ModalResponse) -> Void = { response in done(card.answerFor(response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue)) }
         if window.attachedSheet == nil {
             alert.beginSheetModal(for: window, completionHandler: answer)
         } else {
@@ -1324,7 +1324,8 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
         let group = DispatchGroup()
         var commands: [String: Any]?
         var connectors: [String: Any]?
-        for (path, store) in [("/earendel/commands", 0), ("/earendel/connectors", 1)] {
+        var questions: [String: Any]?
+        for (path, store) in [("/earendel/commands", 0), ("/earendel/connectors", 1), ("/earendel/questions", 2)] {
             group.enter()
             var request = URLRequest(url: URL(string: "http://127.0.0.1:47321" + path)!)
             request.timeoutInterval = 6
@@ -1332,7 +1333,11 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
             URLSession.shared.dataTask(with: request) { data, response, _ in
                 let value = (response as? HTTPURLResponse)?.statusCode == 200 ? data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } : nil
                 DispatchQueue.main.async {
-                    if store == 0 { commands = value } else { connectors = value }
+                    switch store {
+                    case 0: commands = value
+                    case 1: connectors = value
+                    default: questions = value
+                    }
                     group.leave()
                 }
             }.resume()
@@ -1340,7 +1345,7 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
         group.notify(queue: .main) { [weak self] in
             guard let self else { return }
             self.confirmationsReading = false
-            let cards = Confirmation.list(commands: commands, connectors: connectors)
+            let cards = Confirmation.list(commands: commands, connectors: connectors, questions: questions)
             self.confirmationsPending = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             for card in cards where !self.confirmationsShown.contains(card.id) {
                 self.confirmationsShown.insert(card.id)

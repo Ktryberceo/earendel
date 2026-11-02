@@ -59,6 +59,10 @@
 "Strumento «%@»." = "Tool “%@”.";
 "\nDati: %@" = "\nData: %@";
 "\n\nArc è fermo finché rispondi." = "\n\nArc is waiting until you answer.";
+"Arc ti chiede di scegliere" = "Arc asks you to choose";
+" Tra %@ min decide Arc." = " In %@ min Arc decides.";
+"\n\nIl lavoro aspetta la tua risposta." = "\n\nThe job is waiting for your answer.";
+"Decidi tu" = "Let Arc decide";
 "Nega" = "Deny";
 "Consenti" = "Allow";
 "Consenti sempre questo comando" = "Always allow this command";

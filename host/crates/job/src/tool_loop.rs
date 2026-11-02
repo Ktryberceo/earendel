@@ -37,6 +37,8 @@ impl std::fmt::Debug for BackgroundRun {
 /// The tool loop's own attributes (ToolLoopJob.__init__ and those set later by the job).
 #[derive(Debug, Clone, Default)]
 pub struct ToolState {
+    /// Questions asked with ask_person in this job.
+    pub questions_asked: usize,
     /// Background commands not yet reported as ended, and the last id given.
     pub background: Vec<BackgroundRun>,
     pub background_ids: u64,
@@ -216,6 +218,11 @@ impl Generator for ActorGenerator<'_> {
                 }
             }
             crate::connector_tool::extend(&mut tools, self.h.connectors);
+            if crate::person_questions::installed().is_some() {
+                if let Some(list) = tools.as_array_mut() {
+                    list.push(crate::person_questions::tool().clone());
+                }
+            }
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
             kwargs.insert("think".into(), think);
@@ -1287,7 +1294,7 @@ impl Job {
             }
         }
         // A build part's files (a list) and check (an object) are structured (developer_builder.rs).
-        let structured = |k: &str| k == "steps" || (name == "delegate" && (k == "files" || k == "check"));
+        let structured = |k: &str| k == "steps" || (name == "delegate" && (k == "files" || k == "check")) || (name == crate::person_questions::NAME && k == "options");
         if !py::plain_dict(&arguments).expect("dict").iter().all(|(k, v)| structured(k) || py::is_str(v)) {
             return Err(JobError::value("arguments_must_be_strings"));
         }
@@ -1634,6 +1641,9 @@ impl Job {
         if name == crate::connector_tool::NAME {
             return Ok((Some(self.connector_tool(h, arguments, turn).await?), None));
         }
+        if name == crate::person_questions::NAME {
+            return Ok((Some(self.ask_person(h, arguments, turn).await?), None));
+        }
         let rows = h.workspace.list_files()?;
         let mut paths: Vec<(String, Value)> = Vec::new();
         for row in py::list(&rows) {
@@ -1904,6 +1914,50 @@ impl Job {
                 self.finish(h, &summary, turn).await
             }
         }
+    }
+
+    /// `ask_person`: a card in the app with the options and «Decidi tu»; the job waits within its
+    /// deadline. No answer, «Decidi tu» or a refusal is a result the model reads.
+    async fn ask_person(&self, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
+        let Some(gate) = crate::person_questions::installed() else {
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", dt::tool_names(self.a().delegate))]));
+        };
+        self.ask_person_with(gate, h, arguments, turn).await
+    }
+
+    /// [`Self::ask_person`] through `gate` (tests pass their own).
+    pub(crate) async fn ask_person_with(&self, gate: &dyn crate::person_questions::Questions, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
+        use crate::person_questions as pq;
+        let refused = |reason: &str, detail: &str| dict(vec![("ok", json!(false)), ("reason", s(reason)), ("detail", s(detail))]);
+        if self.st().tl.questions_asked >= pq::PER_JOB {
+            return Ok(refused("too_many_questions", "You already asked the person the most questions a job may: decide yourself and say which and why in finish."));
+        }
+        let question = text::strip(&py::str_or_empty(get(arguments, "question"))).to_string();
+        if question.is_empty() || question.chars().count() > pq::QUESTION_CHARS {
+            return Ok(refused("invalid_question", "Ask one short question (at most 500 characters)."));
+        }
+        let options = match pq::options(get(arguments, "options")) {
+            Ok(options) => options,
+            Err(reason) => return Ok(refused(reason, "Give 2 or 3 different short options (at most 80 characters each).")),
+        };
+        self.tl(|t| t.questions_asked += 1);
+        let chat = self.st().tl.chat_id.clone();
+        let left = (self.remaining(h)? - 30.0).max(0.0);
+        let cancel = h.cancel;
+        let chosen = pq::wait(gate, &question, &options, &chat, left, &|| cancel.is_set()).await;
+        if h.cancel.is_set() {
+            return Err(JobError::cancelled());
+        }
+        let answer = chosen.map(|i| options[i].clone());
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("question")), ("question", s(text::head(&question, 200))), ("answer", answer.clone().map_or(Value::Null, |a| s(&a)))]));
+        Ok(match answer {
+            Some(answer) => dict(vec![("ok", json!(true)), ("answer", s(&answer))]),
+            None => dict(vec![
+                ("ok", json!(true)),
+                ("answer", Value::Null),
+                ("detail", s("The person left the choice to you or did not answer in time: choose, and say which and why in finish.")),
+            ]),
+        })
     }
 
     /// `view_image`: an image under build/ through the checker's vision path (the host's vision

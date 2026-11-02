@@ -251,12 +251,15 @@ func cardSafe(_ text: String) -> String {
 /// The person's answer to a card, as `POST /earendel/commands/<id>` takes it.
 enum CommandAnswer: Equatable {
     case allow, deny, allowAlways
+    /// A job's question (`/earendel/questions`): the option chosen, nil for «Decidi tu».
+    case choice(Int?)
 
     var body: [String: Any] {
         switch self {
         case .allow: return ["allow": true]
         case .deny: return ["allow": false]
         case .allowAlways: return ["allow": true, "always": true]
+        case .choice(let index): return ["choice": index.map { $0 as Any } ?? NSNull()]
         }
     }
 }
@@ -313,7 +316,7 @@ func testNoticeBlocker(status: Int, alertStyle: Int, alerts: Int) -> TestNoticeR
 /// connected service (`GET /earendel/connectors` → pending). One card for both, in the chat that
 /// asked when the host says which.
 struct Confirmation: Equatable {
-    enum Kind: String { case command, connector }
+    enum Kind: String { case command, connector, question }
     let kind: Kind
     let id: String
     let chatID: String?
@@ -350,25 +353,56 @@ struct Confirmation: Equatable {
         denyOnly = arguments.count > CommandRequest.shownLimit
     }
 
+    /// A job's question (`ask_person`): `{id, question, options, chat_id?, seconds_left?}`; the
+    /// buttons are «Decidi tu» (the default) and the options.
+    init?(question value: [String: Any]) {
+        guard let id = value["id"] as? String, id.hasPrefix("ask-"), id.count <= 40,
+              let question = value["question"] as? String,
+              let options = value["options"] as? [String], (2...3).contains(options.count) else { return nil }
+        kind = .question
+        self.id = id
+        chatID = (value["chat_id"] as? String).flatMap { validChatID($0) ? $0 : nil }
+        title = L("Arc ti chiede di scegliere")
+        let minutes = (value["seconds_left"] as? Int).map { L(" Tra \(max(1, ($0 + 59) / 60)) min decide Arc.") } ?? ""
+        text = String(cardSafe(question).prefix(CommandRequest.shownLimit)) + L("\n\nIl lavoro aspetta la tua risposta.") + minutes
+        self.options = options.map { String(cardSafe($0).prefix(80)) }
+        canAlways = false
+        denyOnly = false
+    }
+
+    /// A question's options, in order (empty for commands and writes).
+    var options: [String] = []
+
     /// Where the answer goes, and its body.
     func answer(_ answer: CommandAnswer) -> (path: String, body: [String: Any]) {
         switch kind {
         case .command: return ("/earendel/commands/\(id)", answer.body)
         case .connector: return ("/earendel/connectors/pending/\(id)", ["allow": answer != .deny])
+        case .question: return ("/earendel/questions/\(id)", answer.body)
         }
     }
 
-    /// The card's buttons, Nega first (the default).
+    /// The answer of the card's button, counted from the first; anything else (the card closed by
+    /// the host's wait) is the first: Nega, or «Decidi tu».
+    func answerFor(_ button: Int) -> CommandAnswer {
+        guard kind == .question else { return commandAnswer(button) }
+        return .choice((1...options.count).contains(button) ? button - 1 : nil)
+    }
+
+    /// The card's buttons, Nega (or «Decidi tu») first: the default.
     var buttons: [String] {
+        if kind == .question { return [L("Decidi tu")] + options }
         if denyOnly { return [L("Nega")] }
         return [L("Nega"), L("Consenti")] + (canAlways ? [L("Consenti sempre questo comando")] : [])
     }
 
-    /// Commands from `/earendel/commands`, writes from `/earendel/connectors`.
-    static func list(commands: [String: Any]?, connectors: [String: Any]?) -> [Confirmation] {
+    /// Commands from `/earendel/commands`, writes from `/earendel/connectors`, a job's questions
+    /// from `/earendel/questions`.
+    static func list(commands: [String: Any]?, connectors: [String: Any]?, questions: [String: Any]? = nil) -> [Confirmation] {
         let rows = (commands?["pending"] as? [[String: Any]]) ?? []
         let fromCommands = rows.compactMap { row in CommandRequest(row).map { Confirmation(command: $0, chatID: row["chat_id"] as? String) } }
         let fromConnectors = ((connectors?["pending"] as? [[String: Any]]) ?? []).compactMap { Confirmation(connector: $0) }
-        return fromCommands + fromConnectors
+        let fromQuestions = ((questions?["pending"] as? [[String: Any]]) ?? []).compactMap { Confirmation(question: $0) }
+        return fromCommands + fromConnectors + fromQuestions
     }
 }

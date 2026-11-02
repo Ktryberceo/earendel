@@ -19,6 +19,11 @@
   written meanwhile; another run waits for it (the sandbox runs one at a time). It stops after 10
   minutes, at finish and at the job's end. Shell jobs only; subagents cannot start one (G4).
   Sandbox: `Workspace::command_runner` (a twin on the shared run state) and live output (`exec::Live`).
+- A job can ask the person: `ask_person {question, options}` (2 or 3 options) shows a card in the
+  app like a command approval, in the job's chat, with «Decidi tu» first; the job waits within the
+  approval wait (Impostazioni › Sicurezza) and an unanswered card counts as «Decidi tu». At most 3
+  questions a job; offered only in the app's jobs (never the bench). Host route `/earendel/questions`;
+  Capacità row «Chiedere a te»; English strings in en.lproj (G5).
 
 ### ChatGPT plan chats use Arc's tools
 - `chatgpt_tools` is on by default: proven live on 2026-11-02 with GPT-6.1 Sol (two web-search calls,

@@ -25,6 +25,7 @@ pub mod jobs_py;
 pub mod job_runner;
 pub mod journal;
 pub mod ollama;
+pub mod person_questions;
 pub mod plan_context;
 pub mod plan_engine;
 pub mod rea_job;

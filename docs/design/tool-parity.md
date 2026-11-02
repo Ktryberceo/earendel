@@ -2,7 +2,7 @@
 
 Status: 2026-11-02, written from the code and from primary sources only. **Built on
 `ai/arc-tool-parity`, verified with fakes only:** G1 `search_files` and G2 `read_file` by lines
-(c3421103), G3 `view_image` (b54f7896), G4 background commands (see G4 for what was built). G5 and G6 not built. Nothing here was run
+(c3421103), G3 `view_image` (b54f7896), G4 background commands (see G4 for what was built), G5 `ask_person` (see G5). G6 last. Nothing here was run
 against a model, the running app or the engine. Each Earendel claim cites `path:line`; each
 reference claim cites the page or the source file it comes from.
 
@@ -177,7 +177,13 @@ its output.
 
 Codex's `request_user_input` and Claude Code's AskUserQuestion stop the agent for a choice. A job
 today delivers with its concerns or asks before it starts (the classifier's `reply`). Asking
-mid-job needs a card in the app and a timeout rule; to decide with the founder.
+mid-job needs a card in the app and a timeout rule; to decide with the founder. Built on the coordinator's request
+(2026-11-02): `ask_person {question, options}` (2–3 options) goes through a gate like the command
+approvals (`job/src/person_questions.rs`, host `person_questions.rs`, route `/earendel/questions`); the
+app shows the same confirmation card (`packaging/ArcActivity.swift` `Confirmation(question:)`) with
+«Decidi tu» first, the default and what an unanswered card counts as, within the approval wait. At
+most 3 questions a job; offered only when the host installed the gate, so the bench is unchanged.
+The question text and options are the model's and are shown as plain text (`cardSafe`).
 
 ### G6 — notebook cells. Value: low for this use.
 

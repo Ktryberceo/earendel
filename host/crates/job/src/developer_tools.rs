@@ -254,6 +254,9 @@ pub fn tool_contract(name: &str) -> Option<(&'static [&'static str], &'static [&
     if name == crate::connector_tool::NAME {
         return Some(crate::connector_tool::ARGUMENTS);
     }
+    if name == crate::person_questions::NAME {
+        return Some(crate::person_questions::ARGUMENTS);
+    }
     TOOL_ARGUMENTS.iter().chain(WEB_TOOL_ARGUMENTS.iter()).find(|(n, _, _)| *n == name).map(|(_, r, o)| (*r, *o))
 }
 
@@ -868,6 +871,7 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
     let what = match name {
         "list_files" => "guarda i file del progetto".to_string(),
         "read_file" => format!("legge {}", code(&arg("path"), 80)),
+        "ask_person" => format!("chiede alla persona: {}", code(&arg("question"), 80)),
         "command_status" => format!("guarda il comando in sottofondo {}", py::str_of(&arg("id"))),
         "view_image" => format!("guarda l\u{2019}immagine {}", code(&arg("path"), 80)),
         "search_files" => format!("cerca nei file: {}", code(&if py::truthy(&arg("pattern")) { arg("pattern") } else { arg("glob") }, 80)),

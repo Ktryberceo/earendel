@@ -1179,6 +1179,54 @@ fn a_background_command_runs_while_the_job_works_and_is_read_in_parts() {
     assert_eq!(call("run_command", json!({"command": "ls", "background": "true"}))["reason"], json!("background_unavailable"));
 }
 
+/// The app's question cards as a job sees them: records each question, answers from a script.
+struct AskFake {
+    asked: Mutex<Vec<(String, Vec<String>, String)>>,
+    answers: Mutex<VecDeque<Option<usize>>>,
+}
+
+impl crate::person_questions::Questions for AskFake {
+    fn ask(&self, question: &str, options: &[String], chat: &str) -> String {
+        self.asked.lock().unwrap().push((question.to_string(), options.to_vec(), chat.to_string()));
+        format!("ask-{}", self.asked.lock().unwrap().len())
+    }
+    fn answer(&self, _id: &str) -> Option<Option<usize>> {
+        Some(self.answers.lock().unwrap().pop_front().unwrap_or(None))
+    }
+    fn withdraw(&self, _id: &str) {}
+}
+
+#[test]
+fn ask_person_waits_for_a_choice_and_leaves_it_to_arc_otherwise() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    job.st().tl.chat_id = "chat-7".into();
+    let gate = AskFake { asked: Mutex::new(vec![]), answers: Mutex::new(VecDeque::from([Some(1), None])) };
+    let ask = |arguments: Value| {
+        let arguments = job.tool_arguments("ask_person", &arguments).unwrap();
+        block(job.ask_person_with(&gate, &h, &arguments, 1)).unwrap()
+    };
+    let chosen = ask(json!({"question": "Le date sono giorno/mese o mese/giorno?", "options": ["giorno/mese", "mese/giorno"]}));
+    assert_eq!((chosen["ok"].clone(), chosen["answer"].clone()), (json!(true), json!("mese/giorno")), "{chosen}");
+    assert_eq!(gate.asked.lock().unwrap()[0].2, "chat-7", "the card goes to the job's chat");
+    let left = ask(json!({"question": "Separatore?", "options": "; | ,"}));
+    assert!(left["answer"].is_null() && left["detail"].as_str().unwrap().contains("choose"), "{left}");
+    // Refusals cost no question; the third question is the last.
+    assert_eq!(ask(json!({"question": "?", "options": ["solo"]}))["reason"], json!("two_or_three_options"));
+    assert_eq!(ask(json!({"question": "", "options": ["a", "b"]}))["reason"], json!("invalid_question"));
+    ask(json!({"question": "Terza?", "options": ["a", "b"]}));
+    assert_eq!(ask(json!({"question": "Quarta?", "options": ["a", "b"]}))["reason"], json!("too_many_questions"));
+    assert_eq!(gate.asked.lock().unwrap().len(), 3);
+    // Without the app's gate (bench, bridge, tests) the tool is not there.
+    let refused = block(job.call_tool(&h, "ask_person", &json!({"question": "q", "options": ["a", "b"]}), 1)).unwrap().0.unwrap();
+    assert_eq!(refused["reason"], json!("unknown_tool"));
+    assert_eq!(crate::journal::effect("ask_person"), "none");
+}
+
 /// The vision model as the job's chat callable sees it: records (model, messages), answers `saw`.
 struct SeeFake {
     calls: Mutex<Vec<(Value, Value)>>,

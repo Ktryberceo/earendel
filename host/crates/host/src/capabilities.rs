@@ -102,6 +102,7 @@ pub const ENTRIES: &[Entry] = &[
     Entry { feature_in_chat: true, check: Check::SkillLearning, ..entry("learn_source", Group::Memory, "Imparare da un manuale", "Con /learn e una cartella o un file del Mac scrive la bozza di una guida; /guide le mostra, /dimentica ne cancella una.") },
     Entry { job: &["finish"], ..entry("finish", Group::Memory, "Chiudere e ricordare", "Chiude il lavoro con un riepilogo e una nota per la memoria del progetto.") },
     Entry { chat: &["reply"], ..entry("reply", Group::Agents, "Rispondere", "Risponde in conversazione o fa una domanda quando la richiesta non è chiara.") },
+    Entry { job: &["ask_person"], ..entry("ask_person", Group::Agents, "Chiedere a te", "Durante un lavoro ti chiede di scegliere tra due o tre opzioni quando solo tu puoi decidere.") },
     Entry { job: &["update_plan"], ..entry("update_plan", Group::Agents, "Piano dei passi", "Tiene aggiornata la lista dei passi del lavoro.") },
     Entry { job: &["delegate"], check: Check::Delegate, ..entry("delegate", Group::Agents, "Sotto-agenti", "Affida a un agente separato una parte del lavoro da esplorare o provare.") },
 ];
@@ -382,7 +383,7 @@ mod tests {
         assert!(chat.contains("start_project") && chat.len() >= 4, "{chat:?}");
         use earendel_job::developer_tools as dt;
         let mut job: BTreeSet<String> = BTreeSet::new();
-        for tools in [dt::tools().clone(), dt::no_shell_tools().clone(), dt::web_tools().clone(), dt::web_tool(), earendel_job::developer_subagent::tool().clone()] {
+        for tools in [dt::tools().clone(), dt::no_shell_tools().clone(), dt::web_tools().clone(), dt::web_tool(), earendel_job::developer_subagent::tool().clone(), json!([earendel_job::person_questions::tool()])] {
             job.extend(names(&tools));
         }
         job.extend(dt::TOOL_ARGUMENTS.iter().chain(dt::WEB_TOOL_ARGUMENTS.iter()).map(|(n, _, _)| n.to_string()));
