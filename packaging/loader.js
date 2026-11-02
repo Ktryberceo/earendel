@@ -1699,3 +1699,27 @@
   }
   window.__earendelInputMenu = {tidy: tidy, HIDDEN: HIDDEN, NAMES: NAMES};
 })();
+
+// Dates in the chat's language (final27c): Open WebUI 0.11.4 writes the time under a message with
+// toLocaleString(undefined, …) (utils formatMessageTimestamp), in the web view's language, which
+// follows macOS's first language: «2 Nov at 13:28» in an Italian chat on a Mac set to en-IT. A date
+// asked without a locale takes the one chosen in the chat (localStorage "locale", Open WebUI's i18n);
+// an explicit locale, no choice or one the engine refuses keep the page's own behaviour.
+(function () {
+  function chosen() {
+    try { return localStorage.getItem("locale") || ""; } catch (e) { return ""; }
+  }
+  ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"].forEach(function (name) {
+    var original = Date.prototype[name];
+    if (!original || original.__earendel) return;
+    var wrapped = function (locales, options) {
+      var locale = locales === undefined ? chosen() : "";
+      if (locale) {
+        try { return original.call(this, locale, options); } catch (e) { /* not a locale: the page's own */ }
+      }
+      return original.apply(this, arguments);
+    };
+    wrapped.__earendel = true;
+    Date.prototype[name] = wrapped;
+  });
+})();
