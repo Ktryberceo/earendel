@@ -44,6 +44,8 @@ pub struct ToolState {
     pub helper_blocks: i64,
     /// Finishes refused because a source carries Chinese, Japanese or Korean text.
     pub script_blocks: i64,
+    /// Finishes refused because a program reads words as ASCII letters only ([`ascii_word_files`]).
+    pub ascii_word_blocks: i64,
     pub observed_state: Option<String>,
     pub failing_checks: i64,
     /// (tool, arguments) -> (source state, turn, short result).
@@ -2749,6 +2751,21 @@ impl Job {
                 ])), None));
             }
         }
+        if self.st().tl.ascii_word_blocks < 1 {
+            let sources: Vec<(String, String)> = self.source_snapshot(h)?.iter().map(|(p, t)| (p.clone(), py::str_of(t))).collect();
+            let ascii = ascii_word_files(&sources);
+            if !ascii.is_empty() {
+                self.tl(|t| t.ascii_word_blocks += 1);
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("ascii_words")), ("ok", json!(false)), ("files", json!(ascii))]));
+                return Ok((Some(dict(vec![
+                    ("ok", json!(false)),
+                    ("verified", json!(false)),
+                    ("stage", s("ascii_words")),
+                    ("files", json!(ascii)),
+                    ("note", s("These files match words with ASCII letters only ([a-z]+ or [A-Za-z]+). If they read people's text, accented letters are cut off: «città» becomes «citt», «è» is lost. Use [^\\W\\d_]+ in Python or /\\p{L}+/gu in JavaScript, add a test with accented words, then finish. If the pattern reads codes or identifiers, not words, leave it and finish.")),
+                ])), None));
+            }
+        }
         // The data helper (rc1 trial rows 34-35): "5,5" was dropped by a hand-written float(), and
         // the unused leggi_dati.py was delivered anyway.
         let helper = self.st().tl.data_helper.clone();
@@ -4011,6 +4028,47 @@ pub fn foreign_script_files(sources: &[(String, String)], request: &str) -> Vec<
     sources.iter().filter(|(_, t)| t.chars().any(cjk)).map(|(p, _)| p.clone()).collect()
 }
 
+/// Program files whose regular expressions read words as ASCII letters only (`[a-z]+`,
+/// `[A-Za-z']+`, `[^a-zA-Z]+`): on people's text they cut accented letters. Live final26:
+/// `re.findall(r"[a-z]+", ...)` counted «città» as «citt» and lost «è», and neither the review nor
+/// the model's own tests (ASCII words only) saw it. A class with digits or other letters is not one.
+pub fn ascii_word_files(sources: &[(String, String)]) -> Vec<String> {
+    const CODE: [&str; 11] = ["py", "js", "mjs", "cjs", "ts", "rb", "php", "go", "java", "swift", "rs"];
+    let code = |path: &str| path.rsplit_once('.').is_some_and(|(_, ext)| CODE.contains(&ext));
+    sources.iter().filter(|(p, t)| code(p) && ascii_word_class(t)).map(|(p, _)| p.clone()).collect()
+}
+
+fn ascii_word_class(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] != '[' {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        if chars.get(j) == Some(&'^') {
+            j += 1;
+        }
+        let start = j;
+        while j < chars.len() && chars[j] != ']' && chars[j] != '\n' {
+            j += if chars[j] == '\\' { 2 } else { 1 };
+        }
+        if j >= chars.len() || chars[j] != ']' {
+            return false;
+        }
+        let class: String = chars[start..j].iter().collect();
+        let rest = class.replace("a-z", "").replace("A-Z", "").replace("\\'", "").replace("\\-", "");
+        let letters = class.contains("a-z") || class.contains("A-Z");
+        let repeated = matches!(chars.get(j + 1), Some('+' | '*' | '{'));
+        if letters && repeated && rest.chars().all(|c| matches!(c, '\'' | '’' | '-')) {
+            return true;
+        }
+        i = j + 1;
+    }
+    false
+}
+
 /// What finish does with the seeded data helper.
 #[derive(Debug, PartialEq, Eq)]
 pub enum HelperVerdict {
@@ -4046,6 +4104,32 @@ mod helper_tests {
                            ("ok.py".to_string(), "# città, perché, € — ü\n".to_string())];
         assert_eq!(foreign_script_files(&sources, "rinomina le foto"), vec!["main.py".to_string()]);
         assert!(foreign_script_files(&sources, "traduci 你好 in italiano").is_empty());
+    }
+
+    #[test]
+    fn words_read_as_ascii_letters_only_are_found() {
+        // Live final26: re.findall(r"[a-z]+", text.lower()) counted «città» as «citt» and dropped
+        // «è»; the model's review and its own tests used ASCII words only.
+        let f = |path: &str, text: &str| vec![(path.to_string(), text.to_string())];
+        for (path, text) in [
+            ("main.py", "parole = re.findall(r\"[a-z]+\", testo.lower())"),
+            ("main.py", "re.findall(r'[A-Za-z]+', t)"),
+            ("main.py", "re.split(r\"[^a-zA-Z]+\", t)"),
+            ("words.js", "const w = text.match(/[a-z']+/g);"),
+            ("lib/count.py", "WORD = re.compile(r\"\\b[a-zA-Z-]+\\b\")"),
+        ] {
+            assert_eq!(ascii_word_files(&f(path, text)), vec![path.to_string()], "{text}");
+        }
+        for (path, text) in [
+            ("main.py", "re.findall(r\"[^\\W\\d_]+\", testo.lower())"),
+            ("main.py", "re.findall(r\"[a-zà-ÿ]+\", t)"),
+            ("main.py", "re.fullmatch(r\"[a-f0-9]+\", digest)"),
+            ("main.py", "re.fullmatch(r\"[a-z0-9_]+\", name)"),
+            ("words.js", "text.match(/\\p{L}+/gu)"),
+            ("README.md", "usa [a-z]+ per le parole"),
+        ] {
+            assert!(ascii_word_files(&f(path, text)).is_empty(), "{text}");
+        }
     }
 
     #[test]
