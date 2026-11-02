@@ -88,6 +88,11 @@ enum CapabilitiesCheck {
         expect(texts.contains("Motivo: toolchain Go non installata") && texts.contains("Motivo: riconoscimento vocale in verifica"), "reasons shown")
         expect(texts.contains("Chat e progetti") && texts.contains("Serve internet") && texts.contains("Senza internet") && texts.contains("Progetti"), "chips: \(texts)")
         expect(texts.contains("contesto 262.144 token") && texts.contains("contesto non applicabile"), "models with context")
+        // Icons are decoration: the text beside them says it all. VoiceOver read the symbols'
+        // names («sposta», «commento a sinistra», «Wi-Fi non attivo»; final27). The image view is
+        // ignored but its cell is what VoiceOver reads, so ask for the unignored elements.
+        let spoken = descendants(page).compactMap { $0 as? NSImageView }.filter { !NSAccessibility.unignoredChildren(from: [$0]).isEmpty }
+        expect(spoken.isEmpty, "decorative icons hidden from VoiceOver: \(spoken.count)")
         for row in page.rows {
             expect(row.toggle.isHidden == !row.tool.switchable, "a switch only where the host offers one: \(row.tool.id)")
             expect(row.reason.isHidden == (row.tool.reason == nil), "reason line: \(row.tool.id)")

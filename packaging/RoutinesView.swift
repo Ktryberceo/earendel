@@ -539,6 +539,8 @@ final class RoutineEditorView: NSView, NSTextFieldDelegate {
         templates.action = #selector(templateChosen(_:))
         templates.setAccessibilityLabel("Parti da un modello")
         frequency.addItems(withTitles: ["Ogni giorno", "Dal lunedì al venerdì", "Ogni settimana", "Ogni tot ore"])
+        // The rows' titles are separate labels: VoiceOver gave these menus no name (final27).
+        for (menu, name) in [(project, "Progetto"), (frequency, "Frequenza"), (weekday, "Giorno")] { menu.setAccessibilityLabel(name) }
         weekday.addItems(withTitles: RoutineText.weekdays.map { $0.prefix(1).uppercased() + $0.dropFirst() })
         // Typed as HH:MM, 24-hour, whatever the Mac's region (the schedule is local wall time).
         time.placeholderString = "09:00"
