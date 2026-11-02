@@ -3,12 +3,16 @@
 //!
 //! Offered only when the host passes a [`Connectors`] with at least one connected service, so a
 //! job with no connector (and every bench run, which passes none) has exactly the tools it had
-//! before. Read-only: the host refuses any tool the service does not mark read-only, and a job
-//! never writes to a service (the chat asks the person first; the job cannot ask).
+//! before. `connector_read` is read-only. `connector_write` (docs/design/tool-parity.md, MCP) runs
+//! a tool that changes data only after the person's yes on the app's card for exactly that call,
+//! every time: the job waits for it within its deadline, and a no or no answer is a result.
 
 use serde_json::{json, Value};
 
 pub const NAME: &str = "connector_read";
+pub const WRITE_NAME: &str = "connector_write";
+/// Writes a job may ask for: each one stops the job for the person.
+pub const WRITES_PER_JOB: usize = 10;
 /// `(required, optional)`: every argument is a string, as for every other job tool; `arguments`
 /// is the service tool's arguments as JSON text.
 pub const ARGUMENTS: (&[&str], &[&str]) = (&["connector", "tool"], &["arguments"]);
@@ -24,6 +28,43 @@ pub trait Connectors: Send + Sync {
     fn readable(&self) -> Vec<Value>;
     /// One read call; the JSON the model reads (`ok`, then `result` or `reason`).
     fn read(&self, connector: &str, tool: &str, arguments: &Value) -> Value;
+    /// The connected services and the tools that change data the person left on, as `readable`.
+    fn writable(&self) -> Vec<Value> {
+        Vec::new()
+    }
+    /// One write attempt for `chat`: done (`ok`), refused, or `{"ok": false, "reason":
+    /// "confirmation_needed", "pending": id}` while the card waits for the person.
+    fn write(&self, _connector: &str, _tool: &str, _arguments: &Value, _chat: &str) -> Value {
+        json!({"ok": false, "reason": "write_not_allowed"})
+    }
+    /// The person's answer on card `pending`: None waiting, Some(yes), Some(false) for a no or a
+    /// card that expired.
+    fn write_answer(&self, _pending: &str) -> Option<bool> {
+        Some(false)
+    }
+}
+
+/// `connector_write`'s definition for the services in `writable`.
+pub fn write_tool(writable: &[Value]) -> Value {
+    let services: Vec<String> = writable
+        .iter()
+        .filter_map(|service| {
+            let id = service.get("id")?.as_str()?;
+            let names: Vec<&str> = service.get("tools").and_then(Value::as_array).into_iter().flatten().filter_map(|t| t.get("name").and_then(Value::as_str)).take(LISTED_TOOLS).collect();
+            (!names.is_empty()).then(|| format!("{id} ({})", names.join(", ")))
+        })
+        .collect();
+    json!({"type": "function", "function": {
+        "name": WRITE_NAME,
+        "description": format!(
+            "Change data on a service the person connected (create an issue, comment, update a page). The person sees exactly this call and must allow it; the job waits. Only when the request asks for it. Writable: {}.",
+            services.join("; ")
+        ),
+        "parameters": {"type": "object", "properties": {
+            "connector": {"type": "string", "description": "The connector id."},
+            "tool": {"type": "string", "description": "The connector's tool name."},
+            "arguments": {"type": "string", "description": "The tool's arguments as a JSON object."}
+        }, "required": ["connector", "tool"]}}})
 }
 
 /// The tool's definition for the connected services in `readable`.
@@ -65,8 +106,12 @@ pub fn extend(tools: &mut Value, connectors: Option<&dyn Connectors>) {
     if readable.is_empty() {
         return;
     }
+    let writable: Vec<Value> = connectors.writable().into_iter().filter(|s| s.get("tools").and_then(Value::as_array).is_some_and(|t| !t.is_empty())).collect();
     if let Some(list) = tools.as_array_mut() {
         list.push(tool(&readable));
+        if !writable.is_empty() {
+            list.push(write_tool(&writable));
+        }
     }
 }
 
@@ -79,6 +124,12 @@ pub fn parse_arguments(text: &str) -> Result<Value, &'static str> {
         Ok(value) if value.is_object() => Ok(value),
         _ => Err("arguments_not_an_object"),
     }
+}
+
+/// The step line of a write.
+pub fn write_step_text(arguments: &Value) -> String {
+    let arg = |k: &str| arguments.get(k).and_then(Value::as_str).unwrap_or("").chars().take(60).collect::<String>();
+    format!("modifica su {}: {}", arg("connector"), arg("tool"))
 }
 
 /// The step line a person reads in the job's progress.
@@ -133,6 +184,32 @@ mod tests {
         extend(&mut tools, Some(&Fake(vec![json!({"id": "linear", "tools": [{"name": "get_issue"}]})])));
         assert_eq!(tools.as_array().unwrap().len(), 2);
         assert_eq!(tools[1]["function"]["name"], json!(NAME));
+    }
+
+    struct Writes;
+
+    impl Connectors for Writes {
+        fn readable(&self) -> Vec<Value> {
+            vec![json!({"id": "linear", "tools": [{"name": "get_issue"}]})]
+        }
+        fn read(&self, _connector: &str, _tool: &str, _arguments: &Value) -> Value {
+            json!({"ok": true})
+        }
+        fn writable(&self) -> Vec<Value> {
+            vec![json!({"id": "linear", "tools": [{"name": "create_issue"}]}), json!({"id": "sentry", "tools": []})]
+        }
+    }
+
+    #[test]
+    fn write_tools_come_only_with_a_writable_service_and_name_its_tools() {
+        let mut tools = json!([]);
+        extend(&mut tools, Some(&Writes));
+        assert_eq!((tools[0]["function"]["name"].clone(), tools[1]["function"]["name"].clone()), (json!(NAME), json!(WRITE_NAME)));
+        let description = tools[1]["function"]["description"].as_str().unwrap();
+        assert!(description.contains("linear (create_issue)") && !description.contains("sentry") && description.contains("must allow"), "{description}");
+        let mut only_reads = json!([]);
+        extend(&mut only_reads, Some(&Fake(vec![json!({"id": "linear", "tools": [{"name": "get_issue"}]})])));
+        assert_eq!(only_reads.as_array().unwrap().len(), 1, "no writable tool: no connector_write");
     }
 
     #[test]

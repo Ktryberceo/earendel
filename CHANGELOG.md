@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### A job can change data on a connected service, with your yes for each call
+- New job tool `connector_write {connector, tool, arguments}`, offered when a connected service has
+  a write tool the person ticked: the app's connector card shows exactly that call in the job's
+  chat, and the job waits for the answer within its deadline. Every job write asks, even with
+  «scrivi senza chiedere» on for the chat; a no or an expired card is a result. At most 10 writes a
+  job. `connector_read` stays read-only.
+
 ### A question about the project's code reads the project, changes nothing
 - In a chat that has a project, a request to find or show its code («trova in quali file e righe…»,
   «dove viene letto il file CSV nel progetto?», «mostrami la funzione che…») now continues the

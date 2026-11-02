@@ -412,6 +412,42 @@ fn among_equal_matches_the_name_closest_to_the_request_comes_first() {
     assert_eq!(service.search_tools("list issues", None)["trovati"][0]["nome"], json!("tracker__list_issues"));
 }
 
+/// A job's connector_write: the person allows exactly that call on the card, every time, even
+/// when the chat may write to that service without asking; a no is remembered for the waiting job.
+#[test]
+fn a_job_writes_only_after_the_persons_yes_for_that_call() {
+    let scratch = Scratch::new("job-write");
+    let fake = mcp_service(TOKEN);
+    let (service, _) = service(&scratch.0, vec![token_connector(&format!("{}/mcp", fake.base))]);
+    service.set_token("tracker", TOKEN).unwrap();
+    assert!(service.writable()[0]["tools"].as_array().unwrap().is_empty(), "a write the person did not tick is not offered");
+    service.set_tool("tracker", "create_issue", true).unwrap();
+    assert_eq!(service.writable()[0]["tools"][0]["name"], json!("create_issue"));
+
+    let waiting = service.write("tracker", "create_issue", &json!({"title": "x"}), "chat-job");
+    assert_eq!(waiting["reason"], json!("confirmation_needed"), "{waiting}");
+    let pending = waiting["pending"].as_str().unwrap().to_string();
+    assert_eq!(service.listing()["pending"][0]["chat_id"], json!("chat-job"), "the card goes to the job's chat");
+    assert_eq!(service.write_answer(&pending), None, "waiting");
+    let sent = || fake.seen().iter().filter(|s| s.json()["params"]["name"] == json!("create_issue")).count();
+    assert_eq!(sent(), 0, "nothing sent before the yes");
+    service.answer_pending(&pending, true).unwrap();
+    assert_eq!(service.write_answer(&pending), Some(true));
+    let done = service.write("tracker", "create_issue", &json!({"title": "x"}), "chat-job");
+    assert_eq!((done["ok"].clone(), sent()), (json!(true), 1), "{done}");
+
+    // «Scrivi senza chiedere» is for the chat: a job still asks.
+    service.set_writes("tracker", true).unwrap();
+    let asks = service.write("tracker", "create_issue", &json!({"title": "y"}), "");
+    assert_eq!(asks["reason"], json!("confirmation_needed"), "{asks}");
+    service.answer_pending(asks["pending"].as_str().unwrap(), false).unwrap();
+    assert_eq!(service.write_answer(asks["pending"].as_str().unwrap()), Some(false), "a no");
+    assert_eq!(service.write_answer("unknown"), Some(false), "an expired card is a no");
+    assert_eq!(sent(), 1);
+    // connector_read still never writes.
+    assert_eq!(service.read("tracker", "create_issue", &json!({"title": "z"}))["reason"], json!("write_not_allowed"));
+}
+
 #[test]
 fn reads_are_on_and_writes_off_until_the_person_ticks_them() {
     let scratch = Scratch::new("ticks");

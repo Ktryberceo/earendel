@@ -254,7 +254,7 @@ pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 19] = [
 ];
 
 pub fn tool_contract(name: &str) -> Option<(&'static [&'static str], &'static [&'static str])> {
-    if name == crate::connector_tool::NAME {
+    if name == crate::connector_tool::NAME || name == crate::connector_tool::WRITE_NAME {
         return Some(crate::connector_tool::ARGUMENTS);
     }
     if name == crate::person_questions::NAME {
@@ -893,6 +893,7 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
         "web_search" => format!("cerca sul web: {}", code(&arg("query"), 80)),
         "read_web_page" => format!("legge la pagina {}", code(&arg("url"), 80)),
         "connector_read" => crate::connector_tool::step_text(arguments),
+        "connector_write" => crate::connector_tool::write_step_text(arguments),
         "finish" => "chiede la verifica finale".to_string(),
         other => other.to_string(),
     };
