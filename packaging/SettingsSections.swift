@@ -439,6 +439,12 @@ struct MachineInfo: Equatable {
     var availableGB: Double?
     var usedGB: Double
     var loaded: [(label: String, gb: Double)]
+    /// «llama.cpp b11960»: the engine inside the app.
+    var runtime: String?
+    /// Levels given another file by «Usa per» (role → its path).
+    var changed: [String: String]
+    /// Free space on the disk that holds the models.
+    var diskFreeGB: Double?
 
     static func == (a: MachineInfo, b: MachineInfo) -> Bool {
         a.memoryGB == b.memoryGB && a.budgetGB == b.budgetGB && a.availableGB == b.availableGB && a.usedGB == b.usedGB && a.loaded.map(\.label) == b.loaded.map(\.label)
@@ -454,6 +460,22 @@ struct MachineInfo: Equatable {
             guard let label = row["label"] as? String else { return nil }
             return (label, (row["gb"] as? NSNumber)?.doubleValue ?? 0)
         }
+        runtime = value["runtime"] as? String
+        diskFreeGB = (value["disk_free_gb"] as? NSNumber)?.doubleValue
+        changed = Dictionary((value["roles"] as? [[String: Any]] ?? []).compactMap { row in
+            guard let role = row["role"] as? String, let file = row["file"] as? String, !file.isEmpty else { return nil }
+            return (role, file)
+        }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// «Questo Mac» on one line: (symbol, what it says).
+    var facts: [(String, String)] {
+        var out: [(String, String)] = []
+        if let memoryGB { out.append(("memorychip", Self.gb(memoryGB) + " di memoria")) }
+        out.append(("square.stack.3d.up", loaded.isEmpty ? "Nessun modello caricato" : "In uso dai modelli " + Self.gb(usedGB)))
+        if let availableGB { out.append(("gauge.with.dots.needle.33percent", "Libera adesso " + Self.gb(availableGB))) }
+        if let diskFreeGB { out.append(("internaldrive", "Disco libero " + Self.gb(diskFreeGB))) }
+        return out
     }
 
     static func gb(_ value: Double) -> String { String(format: "%.1f GB", value).replacingOccurrences(of: ".", with: ",") }
@@ -543,6 +565,30 @@ struct ModelOffer: Equatable {
     }
 
     var roleTitle: String { ["light": "Light", "medium": "Medium", "heavy": "Heavy"][role] ?? role }
+
+    var recommended: Bool { badges.contains("Consigliato") }
+
+    /// The badges under the row, coloured: green when it fits, red when it does not, the facts
+    /// quiet; «Consigliato» goes beside the name. The licence is the last fact.
+    var toned: [(String, SettingsTone, String?)] {
+        var out: [(String, SettingsTone, String?)] = badges.filter { $0 != "Consigliato" }.map { badge in
+            switch badge {
+            case "Ci sta sul tuo Mac": return (badge, .good, "checkmark.circle")
+            case "Troppo grande per questo Mac": return (badge, .bad, "xmark.octagon")
+            default: return (badge, .neutral, nil)
+            }
+        }
+        if !license.isEmpty { out.append((license, .neutral, nil)) }
+        return out
+    }
+
+    /// The one action's title: «Scarica · 17,3 GB», «Annulla · 45 %», «Usa per…»; nil when in use.
+    var actionTitle: String? {
+        if inUse { return nil }
+        if installed { return "Usa per…" }
+        if downloading, let d = download { return d.total > 0 ? "Annulla · \(Int(Double(d.done) / Double(d.total) * 100)) %" : "Annulla" }
+        return "Scarica · " + MachineInfo.gb(Double(size) / 1e9)
+    }
 
     static func list(_ value: [String: Any]?) -> [ModelOffer] {
         (value?["offers"] as? [[String: Any]] ?? []).compactMap(ModelOffer.init)

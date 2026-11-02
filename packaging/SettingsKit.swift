@@ -7,8 +7,11 @@ import Cocoa
 enum SettingsConfirm {
     /// Replaced by checks: answers without showing a sheet.
     static var answer: ((String) -> Bool)?
+    /// The last question's text, for checks.
+    private(set) static var lastText = ""
 
     static func ask(_ window: NSWindow?, title: String, text: String, action: String, then run: @escaping () -> Void) {
+        lastText = text
         if let answer {
             if answer(title) { run() }
             return
@@ -70,20 +73,43 @@ final class SettingsRow: NSView {
         self.init(title: item.title, detail: item.detail, control: control, item: item)
     }
 
-    init(title: String, detail: String, control: NSView?, item: SettingsItem? = nil, icon: String? = nil, tint: NSColor? = nil) {
+    /// Under the description: badges (SettingsList.swift) or a line of facts.
+    let below: NSView?
+
+    /// Beside the title: «Consigliato», «Collegato».
+    let accessory: NSView?
+
+    init(title: String, detail: String, control: NSView?, item: SettingsItem? = nil, icon: String? = nil, tint: NSColor? = nil,
+         below: NSView? = nil, accessory: NSView? = nil) {
         self.item = item
+        self.below = below
+        self.accessory = accessory
         self.control = control
         titleLabel = SettingsText.label(title, font: SettingsStyle.rowTitle, color: SettingsPalette.text, wraps: true)
         detailLabel = SettingsText.label(detail, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet, wraps: true)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         identifier = item.map { NSUserInterfaceItemIdentifier($0.id) }
-        let words = NSStackView(views: [titleLabel, detailLabel])
+        var titleLine: NSStackView?
+        if let accessory {
+            let spacer = NSView()
+            spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+            let line = NSStackView(views: [titleLabel, accessory, spacer])
+            line.spacing = 8
+            line.alignment = .centerY
+            titleLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+            titleLine = line
+        }
+        let words = NSStackView(views: [titleLine ?? titleLabel, detailLabel])
         words.orientation = .vertical
         words.alignment = .leading
         words.spacing = 2
         words.translatesAutoresizingMaskIntoConstraints = false
         detailLabel.isHidden = detail.isEmpty
+        if let below {
+            words.addArrangedSubview(below)
+            words.setCustomSpacing(8, after: detailLabel)
+        }
         var leading = leadingAnchor
         var leadingGap = SettingsStyle.rowInset.left
         if let icon {
@@ -132,7 +158,7 @@ final class SettingsRow: NSView {
             constraints.append(wide(words.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -SettingsStyle.rowInset.right)))
         }
         // The words use their whole width, so they wrap at the column, not where a label shrank to.
-        constraints += [titleLabel.widthAnchor.constraint(equalTo: words.widthAnchor), detailLabel.widthAnchor.constraint(equalTo: words.widthAnchor)]
+        constraints += [(titleLine ?? titleLabel).widthAnchor.constraint(equalTo: words.widthAnchor), detailLabel.widthAnchor.constraint(equalTo: words.widthAnchor)]
         NSLayoutConstraint.activate(constraints)
         setAccessibilityElement(false)
     }
@@ -142,8 +168,8 @@ final class SettingsRow: NSView {
     /// Wrapping labels keep the width they were first measured at; give them the words' real width.
     override func layout() {
         super.layout()
-        let width = titleLabel.superview?.frame.width ?? 0
-        for label in [titleLabel, detailLabel] where width > 0 && abs(label.preferredMaxLayoutWidth - width) > 0.5 {
+        let width = detailLabel.superview?.frame.width ?? 0
+        for label in accessory == nil ? [titleLabel, detailLabel] : [detailLabel] where width > 0 && abs(label.preferredMaxLayoutWidth - width) > 0.5 {
             label.preferredMaxLayoutWidth = width
             needsLayout = true
         }
@@ -185,6 +211,9 @@ func settingsState(_ text: String, problem: Bool = false) -> SettingsRow {
 
 /// The card that holds a group's rows, with hairlines between them.
 final class SettingsCard: NSView {
+    /// A list group's: no fill, no edge (SettingsGroup.Style.list).
+    var plain = false { didSet { needsDisplay = true } }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
@@ -196,9 +225,9 @@ final class SettingsCard: NSView {
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer?.backgroundColor = SettingsPalette.card.cgColor
+            layer?.backgroundColor = plain ? NSColor.clear.cgColor : SettingsPalette.card.cgColor
             layer?.borderColor = SettingsPalette.edge.cgColor
-            layer?.borderWidth = 1
+            layer?.borderWidth = plain ? 0 : 1
             layer?.cornerRadius = SettingsStyle.cornerRadius
         }
     }
@@ -221,30 +250,39 @@ final class SettingsSeparator: NSView {
 }
 
 /// A group: its header, the rows in a card, an optional footnote. `views` may hold rows or any
-/// view that brings its own layout (the avatar previews).
+/// view that brings its own layout (the avatar previews). The list style (Fornitori › Arc,
+/// Account) has a symbol and a title in the text colour, an optional tag and an action at the
+/// right, its note under the title, and rows without a card or hairlines, aligned with the title.
 final class SettingsGroup: NSStackView {
+    enum Style { case card, list(symbol: String?, tag: String?, accessory: NSView?) }
+
     let title: String
     let card = SettingsCard()
     let rows: [NSView]
+    let style: Style
     private(set) var header: NSTextField!
+    /// The list style's line: symbol, title, tag, action.
+    private(set) var headerRow: NSStackView?
     private(set) var footnote: NSTextField?
 
-    init(_ title: String, footnote: String? = nil, _ rows: [NSView]) {
+    var isList: Bool { if case .list = style { return true } else { return false } }
+
+    init(_ title: String, footnote: String? = nil, style: Style = .card, _ rows: [NSView]) {
         self.title = title
         self.rows = rows
+        self.style = style
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
         spacing = 8
         translatesAutoresizingMaskIntoConstraints = false
-        header = SettingsText.header(title)
         let column = NSStackView()
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = 0
         column.translatesAutoresizingMaskIntoConstraints = false
         for (index, row) in rows.enumerated() {
-            if index > 0 {
+            if index > 0 && !isList {
                 let line = SettingsSeparator()
                 column.addArrangedSubview(line)
                 line.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
@@ -253,20 +291,55 @@ final class SettingsGroup: NSStackView {
             row.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
         card.addSubview(column)
+        // A list's rows reach past the card by their own inset, so their words line up with the title.
+        let reach = isList ? SettingsStyle.rowInset.left : 0
         NSLayoutConstraint.activate([
             column.topAnchor.constraint(equalTo: card.topAnchor),
             column.bottomAnchor.constraint(equalTo: card.bottomAnchor),
-            column.leadingAnchor.constraint(equalTo: card.leadingAnchor),
-            column.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+            column.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: -reach),
+            column.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: reach),
         ])
-        addArrangedSubview(header)
-        addArrangedSubview(card)
-        card.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
-        if let footnote {
-            let note = SettingsText.label(footnote, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet, wraps: true)
-            self.footnote = note
-            addArrangedSubview(note)
-            note.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor).isActive = true
+        let note = footnote.map { SettingsText.label($0, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet, wraps: true) }
+        self.footnote = note
+        if case let .list(symbol, tag, accessory) = style {
+            card.plain = true
+            header = SettingsText.label(title, font: .systemFont(ofSize: 14, weight: .semibold), color: SettingsPalette.text)
+            header.setAccessibilityLabel(title)
+            let line = NSStackView()
+            line.spacing = 8
+            line.alignment = .centerY
+            line.translatesAutoresizingMaskIntoConstraints = false
+            if let symbol, let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
+                let mark = NSImageView(image: image)
+                mark.symbolConfiguration = .init(pointSize: 13, weight: .regular)
+                mark.contentTintColor = SettingsPalette.quiet
+                line.addArrangedSubview(mark)
+            }
+            line.addArrangedSubview(header)
+            if let tag { line.addArrangedSubview(SettingsBadge(tag)) }
+            let spacer = NSView()
+            spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+            line.addArrangedSubview(spacer)
+            if let accessory { line.addArrangedSubview(accessory) }
+            headerRow = line
+            addArrangedSubview(line)
+            line.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+            if let note {
+                addArrangedSubview(note)
+                note.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor).isActive = true
+            }
+            spacing = 10
+            addArrangedSubview(card)
+            card.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        } else {
+            header = SettingsText.header(title)
+            addArrangedSubview(header)
+            addArrangedSubview(card)
+            card.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+            if let note {
+                addArrangedSubview(note)
+                note.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor).isActive = true
+            }
         }
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
@@ -280,7 +353,8 @@ private final class SettingsFlipped: NSView {
     override var isFlipped: Bool { true }
 }
 
-/// A page: its title and summary, then groups, in a scroll view, at most 640 pt wide.
+/// A page: its title and summary, then groups, in a scroll view, a centred column at most
+/// `SettingsStyle.contentWidth` wide.
 final class SettingsPageView: NSScrollView {
     let stack = NSStackView()
     fileprivate(set) var groups: [SettingsGroup] = []
@@ -318,7 +392,9 @@ final class SettingsPageView: NSScrollView {
             document.widthAnchor.constraint(equalTo: contentView.widthAnchor),
             stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 12),
             stack.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -SettingsStyle.pageInset),
-            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: SettingsStyle.pageInset),
+            // The column is centred, as wide as `contentWidth` when the window allows it.
+            stack.centerXAnchor.constraint(equalTo: document.centerXAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: document.leadingAnchor, constant: SettingsStyle.pageInset),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: document.trailingAnchor, constant: -SettingsStyle.pageInset),
             width,
             about.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor),
@@ -353,6 +429,7 @@ final class SettingsPageView: NSScrollView {
         return buckets.map { bucket in
             let first = bucket[0] as? SettingsGroup
             first?.header.isHidden = true
+            first?.headerRow?.isHidden = true
             // The group's footnote, when it has one, says what this page is for: it moves under the title.
             let line = first?.footnote?.stringValue ?? summary
             first?.footnote?.isHidden = true

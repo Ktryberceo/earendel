@@ -54,6 +54,43 @@ pub fn found(models: &Path) -> Vec<Value> {
     out
 }
 
+/// The file «Rimuovi» may delete: a model `.gguf` Earendel downloaded, inside a repository's folder
+/// under `<models>/offers/`. A file anywhere else (one added from the Mac, Arc's own models) is refused.
+pub fn removable(models: &Path, gguf: &Path) -> Result<PathBuf, String> {
+    let root = models.join("offers").canonicalize().map_err(|_| "nessun modello scaricato da Earendel".to_string())?;
+    let file = gguf.canonicalize().map_err(|_| "il file non c'è più".to_string())?;
+    let name = file.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let inside = file.parent().is_some_and(|dir| dir != root && dir.starts_with(&root));
+    if !inside || !name.ends_with(".gguf") || name.contains("mmproj") {
+        return Err("Earendel rimuove solo i modelli che ha scaricato nella sua cartella".into());
+    }
+    Ok(file)
+}
+
+/// Removes a downloaded model ([`removable`]): the file, its recorded SHA-256, the folder's
+/// projector when no other model is left beside it, the folder when empty. The bytes freed.
+pub fn remove(models: &Path, gguf: &Path) -> Result<u64, String> {
+    let file = removable(models, gguf)?;
+    let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
+    let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    let mut freed = size(&file);
+    std::fs::remove_file(&file).map_err(|e| format!("non rimosso: {e}"))?;
+    let _ = std::fs::remove_file(file.with_extension("gguf.sha256"));
+    let left: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    let model_left = left.iter().any(|p| {
+        let n = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+        (n.ends_with(".gguf") || n.ends_with(".gguf.part")) && !n.contains("mmproj")
+    });
+    if !model_left {
+        for p in left {
+            freed += if p.extension().is_some_and(|e| e == "gguf") { size(&p) } else { 0 };
+            let _ = std::fs::remove_file(&p);
+        }
+        let _ = std::fs::remove_dir(&dir);
+    }
+    Ok(freed)
+}
+
 pub fn installed(models: &Path, offer: &Offer) -> Option<(PathBuf, Option<PathBuf>)> {
     let dir = folder(models, offer);
     let ok = |file: &str, size: u64, sha: &str| {

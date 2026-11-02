@@ -19,6 +19,10 @@ final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
 
     /// One request to the host (method, path, body); the window sets it, tests replace it.
     var request: (String, String, [String: Any]?, @escaping (Int, [String: Any]?) -> Void) -> Void = { _, _, _, done in done(0, nil) }
+    /// The level («light»…) whose file is this path now, from «Questo Mac»; the window sets it.
+    var levelUsing: (String) -> String? = { _ in nil }
+    /// After a removal: the page reads the engine again (Questo Mac, the catalog).
+    var onRemoved: () -> Void = {}
     /// The panel that picks a .gguf; the check answers without it.
     var pickFile: (@escaping (URL?) -> Void) -> Void = { done in
         let panel = NSOpenPanel()
@@ -36,11 +40,14 @@ final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
         super.init()
         view.orientation = .vertical
         view.alignment = .leading
-        view.spacing = SettingsStyle.groupSpacing
+        view.spacing = 32
         searchButton.target = self
         searchButton.action = #selector(searchPressed(_:))
         addFile.target = self
         addFile.action = #selector(addFilePressed(_:))
+        (addFile as? SettingsButton)?.symbol = "folder.badge.plus"
+        (searchButton as? SettingsButton)?.symbol = "magnifyingglass"
+        query.constraints.first { $0.firstAttribute == .width && $0.secondItem == nil }?.constant = 420
         render()
     }
 
@@ -122,40 +129,93 @@ final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
         }
     }
 
+    /// «Rimuovi»: a model Earendel downloaded is deleted by the engine; a file added from the Mac only
+    /// leaves this list, its file stays. Either way a level using it goes back to Arc's own model.
+    @objc func removePressed(_ sender: NSButton) {
+        guard let path = sender.identifier?.rawValue.split(separator: "|", maxSplits: 1).last.map(String.init),
+              let row = mine.first(where: { $0["path"] as? String == path }) else { return }
+        let added = row["added"] as? Bool == true
+        let name = row["file"] as? String ?? (path as NSString).lastPathComponent
+        let level = levelUsing(path)
+        let levelTitle = level.map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        let size = (row["size_bytes"] as? NSNumber)?.doubleValue ?? ((try? FileManager.default.attributesOfItem(atPath: path)[.size]) as? NSNumber)?.doubleValue ?? 0
+        let text = (added ? "Lo togli solo da questo elenco: il file resta sul Mac, dove l’hai messo."
+                          : "Si liberano \(String(format: "%.1f GB", size / 1e9).replacingOccurrences(of: ".", with: ",")) sul disco.")
+            + (levelTitle.map { " Arc \($0) lo sta usando: torna prima al modello di Arc." } ?? "")
+        SettingsConfirm.ask(view.window, title: added ? "Togliere \(name) dall’elenco?" : "Rimuovere \(name)?", text: text, action: added ? "Togli" : "Rimuovi") { [weak self] in
+            guard let self else { return }
+            if added {
+                let forget = {
+                    self.defaults.set((self.defaults.stringArray(forKey: Self.addedKey) ?? []).filter { $0 != path }, forKey: Self.addedKey)
+                    self.searchRow.say("\(name) tolto dall’elenco. Il file resta sul Mac.")
+                    self.refresh()
+                    self.onRemoved()
+                }
+                guard let level else { return forget() }
+                self.request("POST", "/earendel/models/use", ["role": level, "reset": true]) { code, value in
+                    if code == 200 { forget() } else { self.searchRow.say("Non tolto: \(value?["error"] as? String ?? "errore \(code)")", problem: true) }
+                }
+                return
+            }
+            self.request("POST", "/earendel/models/remove", ["gguf": path]) { code, value in
+                if code != 200 {
+                    self.searchRow.say("Non rimosso: \(value?["error"] as? String ?? "errore \(code)")", problem: true)
+                } else if value?["waiting"] as? Bool == true {
+                    self.searchRow.say("\(name) si rimuove appena finisce il lavoro in corso.")
+                } else {
+                    self.searchRow.say("\(name) rimosso dal Mac.")
+                }
+                self.refresh()
+                self.onRemoved()
+            }
+        }
+    }
+
     // MARK: - Layout
 
     private func render() {
         view.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let line = NSStackView(views: [query, searchButton])
-        line.spacing = 8
-        searchRow = searchRow ?? SettingsRow(title: "Trova altri modelli", detail: "Su Hugging Face, solo file GGUF. Non provati da Earendel.", control: line)
+        // The search line is made once: a new stack each time would take the field out of the row.
+        if searchRow == nil {
+            let line = NSStackView(views: [query, searchButton])
+            line.spacing = 8
+            searchRow = SettingsRow(title: "Cerca su Hugging Face", detail: "Solo file GGUF. Non provati da Earendel: leggi la licenza prima di usarli.", control: nil, below: line)
+        }
         var rows: [NSView] = [searchRow]
         for repo in results.prefix(20) {
             guard let name = repo["repo"] as? String else { continue }
             let licence = repo["license"] as? String ?? ""
             let button = SettingsControl.button("File…", self, #selector(filesPressed(_:)))
             button.identifier = NSUserInterfaceItemIdentifier(name)
-            rows.append(SettingsRow(title: name, detail: "Non provato da Earendel · licenza " + (licence.isEmpty ? "non indicata" : licence)
-                                    + ((repo["license_ok"] as? Bool) == true ? "" : " (da leggere: non è Apache 2.0 né MIT)"), control: button))
+            let ok = (repo["license_ok"] as? Bool) == true
+            let badges = SettingsBadge.row([SettingsBadge("Non provato da Earendel"),
+                                            SettingsBadge("Licenza " + (licence.isEmpty ? "non indicata" : licence), tone: ok ? .neutral : .bad)])
+            rows.append(SettingsRow(title: name, detail: ok ? "" : "Da leggere: non è Apache 2.0 né MIT.", control: button, below: badges))
         }
         if let files {
             for file in files.list {
                 guard let name = file["file"] as? String else { continue }
                 let size = ByteCountFormatter.string(fromByteCount: (file["size_bytes"] as? NSNumber)?.int64Value ?? 0, countStyle: .file)
-                let button = SettingsControl.button("Scarica", self, #selector(downloadFoundPressed(_:)))
+                let button = SettingsControl.button("Scarica · " + size, self, #selector(downloadFoundPressed(_:))) as! SettingsButton
+                button.symbol = "arrow.down.to.line"
                 button.identifier = NSUserInterfaceItemIdentifier(name)
-                rows.append(SettingsRow(title: name, detail: "\(files.repo) · \(size) · impronta SHA-256 di Hugging Face, controllata alla fine", control: button))
+                rows.append(SettingsRow(title: name, detail: "\(files.repo) · impronta SHA-256 di Hugging Face, controllata alla fine", control: button))
             }
         }
-        view.addArrangedSubview(group("Trova altri modelli", rows))
-        var mineRows: [NSView] = [SettingsRow(title: "Aggiungi file modello", detail: "Un .gguf che hai già sul Mac: Earendel lo legge e dice dove ci sta.", control: addFile)]
+        add(group("Trova altri modelli", symbol: "magnifyingglass", accessory: addFile,
+                                      note: "Cerca in tutto Hugging Face. Earendel misura ogni modello per questo Mac, ma non li ha provati.", rows))
+        var mineRows: [NSView] = []
         for row in mine {
             guard let path = row["path"] as? String else { continue }
             let inspect = row["inspect"] as? [String: Any]
             let fits = inspect?["fits"] as? [String: Any] ?? [:]
+            var badges: [SettingsBadge] = []
             var detail = (path as NSString).abbreviatingWithTildeInPath
             if let gb = inspect?["gb"] as? NSNumber, let arch = inspect?["architecture"] as? String {
-                detail += "\n\(arch) · \(String(format: "%.1f", gb.doubleValue).replacingOccurrences(of: ".", with: ",")) GB caricato · contesto \(((inspect?["ctx"] as? NSNumber)?.intValue ?? 0) / 1024)K"
+                let anywhere = ["light", "medium", "heavy"].contains { fits[$0] as? Bool == true }
+                badges = [SettingsBadge(anywhere ? "Ci sta sul tuo Mac" : "Troppo grande per questo Mac", tone: anywhere ? .good : .bad, symbol: anywhere ? "checkmark.circle" : "xmark.octagon"),
+                          SettingsBadge("\(String(format: "%.1f", gb.doubleValue).replacingOccurrences(of: ".", with: ",")) GB caricato"),
+                          SettingsBadge("Contesto fino a \(((inspect?["ctx"] as? NSNumber)?.intValue ?? 0) / 1024)K"), SettingsBadge(arch)]
             } else if let error = row["error"] as? String {
                 detail += "\n" + error
             } else {
@@ -167,24 +227,32 @@ final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
                 b.identifier = NSUserInterfaceItemIdentifier(role + "|" + path)
                 return b
             }
-            let control = NSStackView(views: buttons.isEmpty ? [SettingsText.label(inspect == nil ? "" : "Troppo grande", font: SettingsStyle.rowDetail, color: SettingsPalette.warning)] : buttons)
+            let trash = SettingsControl.button("", self, #selector(removePressed(_:))) as! SettingsButton
+            trash.symbol = "trash"
+            trash.role = .link
+            trash.toolTip = row["added"] as? Bool == true ? "Togli dall’elenco" : "Rimuovi dal Mac"
+            trash.identifier = NSUserInterfaceItemIdentifier("remove|" + path)
+            let control = NSStackView(views: buttons + [trash])
             control.orientation = .vertical
             control.alignment = .trailing
             control.spacing = 4
-            let r = SettingsRow(title: row["file"] as? String ?? (path as NSString).lastPathComponent, detail: detail, control: control)
+            let r = SettingsRow(title: row["file"] as? String ?? (path as NSString).lastPathComponent, detail: detail, control: control,
+                                below: badges.isEmpty ? nil : SettingsBadge.row(badges))
             r.identifier = NSUserInterfaceItemIdentifier("mine-" + path)
             mineRows.append(r)
         }
-        view.addArrangedSubview(group("I tuoi modelli", mineRows))
+        if !mineRows.isEmpty {
+            add(group("I tuoi modelli", symbol: "externaldrive", accessory: nil,
+                                          note: "Scaricati da Hugging Face o aggiunti dal Mac: «Usa per» solo dove ci stanno.", mineRows))
+        }
     }
 
-    private func group(_ title: String, _ rows: [NSView]) -> NSView {
-        let g = SettingsGroup(title, rows)
-        g.translatesAutoresizingMaskIntoConstraints = false
-        DispatchQueue.main.async { [weak self] in
-            guard let self, g.superview === self.view else { return }
-            g.widthAnchor.constraint(equalTo: self.view.widthAnchor).isActive = true
-        }
-        return g
+    private func add(_ group: NSView) {
+        view.addArrangedSubview(group)
+        group.widthAnchor.constraint(equalTo: view.widthAnchor).isActive = true
+    }
+
+    private func group(_ title: String, symbol: String, accessory: NSView?, note: String, _ rows: [NSView]) -> NSView {
+        SettingsGroup(title, footnote: note, style: .list(symbol: symbol, tag: nil, accessory: accessory), rows)
     }
 }

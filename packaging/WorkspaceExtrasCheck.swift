@@ -139,6 +139,8 @@ enum WorkspaceExtrasCheck {
 
         // Impostazioni, driven through its controls; no grey title bar.
         let settings = SettingsWindowController(prefs: prefs, defaults: defaults)
+        settings.anchorFrame = { nil }
+        settings.screenFrame = { nil }
         let window = settings.window!
         expect(window.titlebarAppearsTransparent && window.styleMask.contains(.fullSizeContentView), "no grey title bar")
         expect(window.title == "Impostazioni", "title")

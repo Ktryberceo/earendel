@@ -35,6 +35,8 @@ pub const DOWNLOAD: &str = "/earendel/models/download";
 pub const DOWNLOAD_CANCEL: &str = "/earendel/models/download/cancel";
 /// «Aggiungi file modello»: a GGUF on this Mac read and measured for each level (admin).
 pub const INSPECT: &str = "/earendel/models/inspect";
+/// «Rimuovi» on a downloaded model (the engine refuses any file it did not download).
+pub const REMOVE: &str = "/earendel/models/remove";
 pub const CHAT: &str = "/earendel/cloud/chat";
 pub const CHATGPT_CONNECT: &str = "/earendel/cloud/chatgpt/connect";
 pub const CHATGPT_DISCONNECT: &str = "/earendel/cloud/chatgpt/disconnect";
@@ -46,7 +48,7 @@ pub const ADMIN_FILE: &str = "engine-admin-key";
 const MAX_CHOICES: usize = 2000;
 
 pub fn is_route(route: &str) -> bool {
-    route == ROUTE || route == CONFIG || route == KEY || route == CHAT || route == CONNECT || route == USE_FOR || route == DOWNLOAD || route == DOWNLOAD_CANCEL || route == INSPECT || route == CHATGPT_CONNECT || route == CHATGPT_DISCONNECT
+    route == ROUTE || route == CONFIG || route == KEY || route == CHAT || route == CONNECT || route == USE_FOR || route == DOWNLOAD || route == DOWNLOAD_CANCEL || route == INSPECT || route == REMOVE || route == CHATGPT_CONNECT || route == CHATGPT_DISCONNECT
 }
 
 /// Earendel's support folder (`EARENDEL_SUPPORT_DIR`, as the engine reads it).
@@ -255,7 +257,7 @@ pub fn answer_in(dir: &Path, port: Option<u16>, account: &str, method: &str, rou
                 Err(e) => (500, json!({"reason": "not_saved", "detail": e.to_string()})),
             }
         }
-        ("GET", ROUTE) | ("POST", CONFIG) | ("POST", KEY) | ("POST", CONNECT) | ("POST", USE_FOR) | ("POST", DOWNLOAD) | ("POST", DOWNLOAD_CANCEL) | ("POST", INSPECT) | ("POST", CHATGPT_CONNECT) | ("POST", CHATGPT_DISCONNECT) => {
+        ("GET", ROUTE) | ("POST", CONFIG) | ("POST", KEY) | ("POST", CONNECT) | ("POST", USE_FOR) | ("POST", DOWNLOAD) | ("POST", DOWNLOAD_CANCEL) | ("POST", INSPECT) | ("POST", REMOVE) | ("POST", CHATGPT_CONNECT) | ("POST", CHATGPT_DISCONNECT) => {
             let Some(port) = port else { return (404, json!({"reason": "engine_unavailable"})) };
             let admin = if method == "POST" {
                 match admin_token(dir) {

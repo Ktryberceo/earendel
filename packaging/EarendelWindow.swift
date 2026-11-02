@@ -335,6 +335,9 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     private func makeSettings() -> SettingsWindowController {
         let settings = SettingsWindowController(client: client)
+        // Impostazioni opens over this window, as large as it less a margin (SettingsWindow.swift).
+        settings.anchorFrame = { [weak self] in self.flatMap { $0.window.isVisible ? $0.window.frame : nil } }
+        settings.screenFrame = { [weak self] in (self?.window.screen ?? NSScreen.main)?.visibleFrame }
         settings.token = { [weak self] in self?.client.token ?? "" }
         settings.fetch = { [weak self] path, done in
             guard let self else { return done(0, nil) }

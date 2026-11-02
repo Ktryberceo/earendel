@@ -175,6 +175,8 @@ struct Inner {
     /// Levels «Usa per» changed while a job or a turn was running on them: applied by the reaper
     /// as soon as that level is free ([`apply_pending`]).
     pending_roles: Mutex<Vec<Entry>>,
+    /// Downloaded models «Rimuovi» deletes once no level uses them any more ([`apply_pending`]).
+    pending_removals: Mutex<Vec<std::path::PathBuf>>,
     /// The catalog's downloads (offer_downloads.rs).
     offer_downloads: Arc<crate::offer_downloads::OfferDownloads>,
     /// When each model was last reloaded because its server had died (see [`revive`]).
@@ -233,6 +235,7 @@ impl Facade {
             catalog: RwLock::new(Arc::new(cfg.catalog.clone())),
             base: cfg.catalog_base.clone().unwrap_or_else(|| cfg.catalog.clone()),
             pending_roles: Mutex::new(Vec::new()),
+            pending_removals: Mutex::new(Vec::new()),
             offer_downloads: Arc::new(crate::offer_downloads::OfferDownloads::default()),
             cfg,
             reloads: Mutex::new(HashMap::new()),
@@ -1869,6 +1872,45 @@ fn apply_pending(inner: &Inner) {
             inner.pending_roles.lock().unwrap_or_else(|p| p.into_inner()).retain(|p| !(p.role == e.role && p.file == e.file));
         }
     }
+    let removals: Vec<std::path::PathBuf> = inner.pending_removals.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    for path in removals {
+        if level_using(inner, &path).is_some() {
+            continue;
+        }
+        match crate::offer_downloads::remove(&inner.cfg.store.own, &path) {
+            Ok(freed) => eprintln!("[earendel-engine] removed {} ({:.1} GB)", path.display(), freed as f64 / 1e9),
+            Err(why) => eprintln!("[earendel-engine] {} not removed: {why}", path.display()),
+        }
+        inner.pending_removals.lock().unwrap_or_else(|p| p.into_inner()).retain(|p| *p != path);
+    }
+}
+
+/// The level whose file is `path`, if one uses it now.
+fn level_using(inner: &Inner, path: &std::path::Path) -> Option<Role> {
+    let same = |p: &std::path::Path| p == path || p.canonicalize().ok().is_some_and(|c| path.canonicalize().ok().is_some_and(|d| c == d));
+    catalog_now(inner).entries.iter().find(|e| e.file.as_ref().is_some_and(|f| same(&f.gguf))).map(|e| e.role)
+}
+
+/// «Rimuovi» on a downloaded model: a level that uses it goes back to Arc's own model first (at once
+/// when free, after the work in progress otherwise), then the file is deleted.
+fn remove_model(inner: &Inner, body: &Value) -> Result<Value, String> {
+    let gguf = std::path::PathBuf::from(body["gguf"].as_str().ok_or("serve il percorso del modello")?);
+    let file = crate::offer_downloads::removable(&inner.cfg.store.own, &gguf)?;
+    let bytes = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+    let mut role = None;
+    if let Some(r) = level_using(inner, &file) {
+        role = Some(r.as_str());
+        if let Some(path) = &inner.cfg.settings_file {
+            crate::role_files::save(path, r, None).map_err(|e| format!("non salvato: {e}"))?;
+        }
+        let own = inner.base.entries.iter().find(|e| e.role == r).cloned().ok_or("questo livello non c'è")?;
+        if !change_level(inner, own) {
+            inner.pending_removals.lock().unwrap_or_else(|p| p.into_inner()).push(file.clone());
+            return Ok(json!({"removed": false, "waiting": true, "role": role, "bytes": bytes}));
+        }
+    }
+    let freed = crate::offer_downloads::remove(&inner.cfg.store.own, &file)?;
+    Ok(json!({"removed": true, "freed_bytes": freed, "role": role}))
 }
 
 /// «Questo Mac» (Impostazioni › Fornitori › Arc): the Mac's memory, what all models together may
@@ -1894,7 +1936,21 @@ fn machine(inner: &Inner) -> Value {
         "used_gb": used,
         "loaded": rows,
         "roles": roles,
+        "runtime": format!("llama.cpp {}", crate::LLAMA_CPP_RELEASE),
+        "disk_free_gb": disk_free_gb(&inner.cfg.store.own),
     })
+}
+
+/// GB free on the disk that holds Earendel's models, for «Questo Mac».
+fn disk_free_gb(path: &std::path::Path) -> Option<f64> {
+    let mut dir = path.to_path_buf();
+    while !dir.exists() {
+        dir = dir.parent()?.to_path_buf();
+    }
+    let c = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes()).ok()?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: a valid C string and a zeroed struct the call fills.
+    (unsafe { libc::statvfs(c.as_ptr(), &mut stat) } == 0).then(|| stat.f_bavail as f64 * stat.f_frsize as f64 / 1e9)
 }
 
 /// The quantization in a catalog tag ("35b-a3b-coding-mtp-q4_K_M" → "Q4_K_M"), "" when none.
@@ -2188,6 +2244,15 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
                 return Response::error(403, "forbidden: Earendel's settings only");
             }
             match crate::model_search::inspect(&body, crate::settings::DEFAULT_KV_CACHE, inner.cfg.memory_bytes) {
+                Ok(v) => Response::json(200, &v),
+                Err(e) => Response::error(400, &e),
+            }
+        }
+        ("POST", "/earendel/models/remove") => {
+            if !inner.cfg.cloud.as_ref().is_some_and(|c| c.admin(req.header(crate::cloud::ADMIN_HEADER))) {
+                return Response::error(403, "forbidden: Earendel's settings only");
+            }
+            match remove_model(inner, &body) {
                 Ok(v) => Response::json(200, &v),
                 Err(e) => Response::error(400, &e),
             }

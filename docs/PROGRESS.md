@@ -770,3 +770,12 @@ cambiato, risultato misurato, prossimo passo.
 - Fuso ai/chatgpt-signin c10b7925 (con ai/031-integration abf30856) al posto di 6435e0ab: runaway.rs verde.
 - Il motore tiene un catalogo vivo: «Usa per» e «Torna al modello di Arc» cambiano il livello subito se nessun lavoro o turno è in corso su di esso (modello scaricato, slot salvati di quel modello cancellati, preset riscritto, ricarica con lo stesso controllo di memoria); altrimenti «si applica appena finisce il lavoro in corso» e il reaper lo applica alla fine. La scelta resta salvata per il prossimo avvio.
 - Test: motore (facade.rs, lavoro aperto → cambio in attesa → applicato alla chiusura), Swift (testi). Non provato dal vivo.
+
+## 2026-11-02 — final26 correttiva: Impostazioni più grande, Fornitori come un catalogo (Claude, sessione laterale)
+
+- Ramo `ai/final26-settings-hermes` da `ai/031-integration` 78a4c109.
+- Finestra grande quanto la finestra principale meno 50 pt per lato (minimo 1100×760, mai oltre lo schermo), ✕ in alto a destra, colonna centrata fino a 860 pt; non ridimensionabile a mano.
+- Fornitori › Arc: Motore locale (llama.cpp incluso, versione dal motore), Questo Mac su una riga, Arc Light/Medium/Heavy con «Torna al modello di Arc», Modelli con badge colorati e un solo pulsante (Scarica · GB, Annulla · %, Usa per… con il livello), Trova altri modelli con Aggiungi file modello.
+- Account: Esegui i modelli in locale, Collegati, «Collega un altro fornitore», «Hai una chiave API?». Chiavi API ora usa il campo sicuro dell'app (il controllo esteso a tutte le pagine l'ha trovato).
+- Rimuovi: cestino accanto ai modelli scaricati (mai sui modelli di Arc), conferma con nome e GB; un livello che lo usa torna prima al modello di Arc (dopo il lavoro in corso); il motore cancella solo ciò che ha scaricato; un file aggiunto dal Mac esce solo dall'elenco. Questo Mac mostra il disco libero.
+- Prova: viste disegnate in SettingsCheck con dati finti (EARENDEL_SETTINGS_HERMES), chiaro e scuro, accanto a quelle di riferimento. Una prima prova con una finestra vera sullo schermo è stata chiusa: copriva la prova dal vivo di owui-native.

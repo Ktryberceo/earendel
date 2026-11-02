@@ -104,6 +104,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/AppearanceSettings.swift \
   packaging/SettingsControls.swift \
   packaging/SettingsKit.swift \
+  packaging/SettingsList.swift \
   packaging/SettingsWindow.swift \
   packaging/MemoryPage.swift \
   packaging/LayoutPresets.swift \

@@ -69,6 +69,9 @@ enum SettingsCheck {
         ]
         var asked: [String] = []
         let settings = SettingsWindowController(prefs: prefs, defaults: defaults)
+        // The check's window opens at its least size (no work window, no screen).
+        settings.anchorFrame = { nil }
+        settings.screenFrame = { nil }
         settings.fetch = { path, done in asked.append(path); let answer = fixtures[path] ?? (0, nil); done(answer.0, answer.1) }
         settings.arc.hostURL = temp.appendingPathComponent("support/arc-settings.json")
         expect(settings.current == .general, "a first open shows Generale")
@@ -148,10 +151,18 @@ enum SettingsCheck {
         settings.workSettingChanged(nil)
         expect(settings.notify is SettingsSwitch && settings.awake is SettingsSwitch && settings.onePlan is SettingsSwitch, "on/off is a switch")
 
-        // final26 #5–#8: fixed size; a page per subsection; only Impostazioni's own controls on its
-        // pages; every row's words stop at the same column.
+        // final26 #5–#8: not resizable by hand; a page per subsection; only Impostazioni's own
+        // controls on its pages; every row's words stop at the same column.
         expect(settings.window?.styleMask.contains(.resizable) == false && settings.window?.contentView?.frame.size == SettingsStyle.windowSize,
-               "a fixed size: \(String(describing: settings.window?.contentView?.frame.size))")
+               "the least size without a work window: \(String(describing: settings.window?.contentView?.frame.size))")
+        // As large as the work window less 50 pt a side, at least 1100×760, at most the screen.
+        let screen = NSRect(x: 0, y: 0, width: 1728, height: 1080)
+        expect(SettingsWindowController.size(anchor: NSRect(x: 0, y: 0, width: 1600, height: 1000), screen: screen) == NSSize(width: 1500, height: 900), "the work window's size less the margins")
+        expect(SettingsWindowController.size(anchor: NSRect(x: 0, y: 0, width: 900, height: 600), screen: screen) == SettingsStyle.windowSize, "never below the least size")
+        expect(SettingsWindowController.size(anchor: nil, screen: screen) == NSSize(width: 1628, height: 980), "alone: the screen less the margins")
+        expect(SettingsWindowController.size(anchor: NSRect(x: 0, y: 0, width: 3000, height: 2000), screen: screen) == NSSize(width: 1728, height: 1080), "never above the screen")
+        expect(SettingsStyle.windowSize.width >= 1100 && SettingsStyle.windowSize.height >= 760, "the least size: \(SettingsStyle.windowSize)")
+        expect(settings.close.symbol == "xmark" && settings.close.superview != nil, "✕ at the top right")
         for section in SettingsSection.allCases {
             for sub in section.subsections.indices {
                 settings.select(section, pane: sub)
@@ -165,13 +176,14 @@ enum SettingsCheck {
         func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
         settings.window?.layoutIfNeeded()
         for (section, list) in settings.pages {
-            for case let page as SettingsPageView in list {
+            // Every page, the embedded ones too (Account, Chiavi API, Endpoint personalizzati, Connettori, Memoria).
+            for page in list {
                 for view in views(page) {
                     let native = (view is NSSwitch) || (view is NSPopUpButton && !(view is SettingsPopUp))
                         || (view is NSSegmentedControl && !(view is SettingsPills))
                         || ((view as? NSButton).map { !($0 is SettingsButton) && !($0 is SettingsPopUp) && ($0.isBordered || $0.bezelStyle == .rounded) } ?? false)
-                        || (view is NSTextField && (view as! NSTextField).isEditable && !(view is SettingsField))
-                        || (view is NSTextView && (view as! NSTextView).isEditable && !sequence(first: view, next: \.superview).contains { $0 is SettingsTextArea })
+                        || (view is NSTextField && (view as! NSTextField).isEditable && !(view is SettingsField) && !(view is SettingsSecureField))
+                        || (view is NSTextView && (view as! NSTextView).isEditable && !sequence(first: view, next: \.superview).contains { $0 is SettingsTextArea || $0 is NSTextField })
                         || ((view as? NSScrollView).map { $0.borderType != .noBorder } ?? false)
                     expect(!native, "\(section): a native control on the page: \(type(of: view)) \((view as? NSButton)?.title ?? "")")
                 }
@@ -237,6 +249,9 @@ enum SettingsCheck {
         arcPages(settings, defaults: defaults, temp: temp)
         design(settings, defaults: defaults, temp: temp)
 
+        if let folder = ProcessInfo.processInfo.environment["EARENDEL_SETTINGS_HERMES"] {
+            renderProviders(URL(fileURLWithPath: folder), temp: temp)
+        }
         if let folder = ProcessInfo.processInfo.environment["EARENDEL_SETTINGS_RENDER"] {
             let window = settings.window!
             expect(window.contentView!.frame.size == SettingsStyle.windowSize, "render size \(window.contentView!.frame.size)")
@@ -461,7 +476,9 @@ enum SettingsCheck {
             switch path {
             case "/earendel/models/catalog":
                 done(200, ["offers": [
-                    ["role": "heavy", "name": "Qwen3-Coder 30B-A3B", "file": "coder.gguf", "size_bytes": 18_000_000_000, "fits": true, "badges": [], "installed": false],
+                    ["role": "heavy", "name": "Qwen3-Coder 30B-A3B", "file": "coder.gguf", "size_bytes": 18_000_000_000, "fits": true,
+                     "badges": ["Ci sta sul tuo Mac", "Contesto 256K pieno", "Consigliato"], "license": "apache-2.0", "installed": false],
+                    ["role": "heavy", "name": "Big One", "file": "big.gguf", "size_bytes": 91_900_000_000, "fits": false, "badges": ["Troppo grande per questo Mac"], "installed": false],
                     ["role": "heavy", "name": "GLM-4.7-Flash", "file": "glm.gguf", "size_bytes": 18_000_000_000, "fits": true, "badges": [],
                      "download": ["state": "downloading", "done": 9_000_000_000, "total": 18_000_000_000]],
                     ["role": "medium", "name": "Qwen3.6 27B", "file": "q27.gguf", "size_bytes": 19_000_000_000, "fits": true, "badges": [], "installed": true,
@@ -469,20 +486,39 @@ enum SettingsCheck {
                     ["role": "light", "name": "Granite 4.2 8B", "file": "g8.gguf", "size_bytes": 5_000_000_000, "fits": true, "badges": [], "installed": true,
                      "path": "/m/g8.gguf", "in_use": true],
                 ]])
+            case "/earendel/machine":
+                done(200, ["memory_gb": 68.7, "budget_gb": 41.2, "available_gb": 18.0, "used_gb": 23.1, "runtime": "llama.cpp b11960",
+                           "loaded": [["label": "Arc Light", "gb": 11.1]], "roles": [["role": "light", "file": "/m/g8.gguf"], ["role": "medium"], ["role": "heavy"]]])
             default: done(0, nil)
             }
         }
         settings.show(.providers, pane: 3)
         let page2 = settings.pages[.providers]![3]
         let button = { (file: String) in all(page2).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == file } }
-        expect(settings.offers.map(\.stateText) == ["Ci sta", "Scarico… 50%", "Scaricato e verificato", "In uso"], "states: \(settings.offers.map(\.stateText))")
-        expect(button("coder.gguf")?.title == "Scarica" && button("glm.gguf")?.title == "Annulla" && button("q27.gguf")?.title == "Usa per Medium" && button("g8.gguf") == nil, "one action per offer")
+        expect(settings.offers.map(\.stateText) == ["Ci sta", "Troppo grande", "Scarico… 50%", "Scaricato e verificato", "In uso"], "states: \(settings.offers.map(\.stateText))")
+        expect(button("coder.gguf")?.title == "Scarica · 18,0 GB" && button("glm.gguf")?.title == "Annulla · 50 %" && button("q27.gguf")?.title == "Usa per…"
+               && button("g8.gguf") == nil && button("big.gguf")?.isEnabled == false, "one action per offer: \(all(page2).compactMap { ($0 as? NSButton)?.title })")
+        // The catalog's grammar: badges coloured under the description, «Consigliato» beside the name,
+        // «Motore locale» with the engine's version, «Questo Mac» on one line.
+        let coder = settings.row("offer-coder.gguf")!
+        let badges = all(coder).compactMap { $0 as? SettingsBadge }
+        expect(badges.map(\.text) == ["Consigliato", "Ci sta sul tuo Mac", "Contesto 256K pieno", "APACHE 2.0".replacingOccurrences(of: "APACHE 2.0", with: "Apache 2.0")]
+               && badges.first { $0.text == "Ci sta sul tuo Mac" }?.tone == .good, "badges: \(badges.map(\.text))")
+        expect(all(settings.row("offer-big.gguf")!).compactMap { $0 as? SettingsBadge }.first?.tone == .bad, "too big in red")
+        expect(all(settings.row("runtime")!).compactMap { $0 as? SettingsBadge }.map(\.text) == ["Incluso · b11960"], "the bundled engine, no install")
+        let facts = all(page2).first { $0.identifier?.rawValue == "machine-facts" }
+        let factTexts = facts.map { all($0).compactMap { ($0 as? NSTextField)?.stringValue } } ?? []
+        expect(factTexts.contains("68,7 GB di memoria") && factTexts.contains("In uso dai modelli 23,1 GB") && factTexts.contains("Libera adesso 18,0 GB")
+               && factTexts.contains("Memoria unificata"), "Questo Mac on one line: \(factTexts)")
+        let groups = all(page2).compactMap { $0 as? SettingsGroup }
+        expect(groups.map(\.title).prefix(4) == ["Motore locale", "Questo Mac", "Arc Light, Medium e Heavy", "Modelli"] && groups.allSatisfy(\.isList)
+               && groups.first { $0.title == "Modelli" }?.headerRow.map { all($0).compactMap { $0 as? SettingsBadge }.map(\.text) } == ["5"], "groups: \(groups.map(\.title))")
         button("coder.gguf")?.performClick(nil)
         expect(sent.contains { $0.1 == "/earendel/models/download" && $0.2?["file"] as? String == "coder.gguf" }, "Scarica")
         button("glm.gguf")?.performClick(nil)
         expect(sent.contains { $0.1 == "/earendel/models/download/cancel" }, "Annulla")
         answers["/earendel/models/use"] = (200, ["applied": true])
-        button("q27.gguf")?.performClick(nil)
+        settings.useOffer("q27.gguf", role: "medium")
         let used = sent.last { $0.1 == "/earendel/models/use" }?.2
         expect(used?["role"] as? String == "medium" && used?["gguf"] as? String == "/m/q27.gguf" && used?["mmproj"] as? String == "/m/p.gguf", "Usa per: \(used ?? [:])")
         expect(settings.row("offer-q27.gguf")?.detailLabel.stringValue.contains("Arc Medium usa Qwen3.6 27B da ora.") == true, "a free level changes at once")
@@ -490,6 +526,37 @@ enum SettingsCheck {
                && levelChangeText(nil, level: "Light", model: nil) == "Arc Light torna al modello di Arc dal prossimo avvio di Earendel.", "during a job, and an engine that does not say")
         all(page2).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "light" }?.performClick(nil)
         expect(sent.contains { $0.1 == "/earendel/models/use" && $0.2?["reset"] as? Bool == true && $0.2?["role"] as? String == "light" }, "Torna al modello di Arc")
+
+        // «Rimuovi»: a trash beside each downloaded model, never on Arc's own levels; it asks with the
+        // name and the GB freed; a model in use waits for the work in progress, which the row says.
+        settings.show(.providers, pane: 3)
+        let trash = { (file: String) in all(page2).compactMap { $0 as? SettingsButton }.first { $0.identifier?.rawValue == "remove-" + file } }
+        expect(trash("q27.gguf")?.symbol == "trash" && trash("g8.gguf") != nil && trash("coder.gguf") == nil && trash("glm.gguf") == nil, "a trash on downloaded models only")
+        expect(["light", "medium", "heavy"].allSatisfy { role in all(settings.row("model-" + role)!).compactMap { $0 as? SettingsButton }.allSatisfy { $0.symbol != "trash" } },
+               "Arc's own models have no trash")
+        SettingsConfirm.answer = { _ in true }
+        answers["/earendel/models/remove"] = (200, ["removed": false, "waiting": true, "role": "light", "bytes": 5_000_000_000])
+        trash("g8.gguf")?.performClick(nil)
+        let removed = sent.last { $0.1 == "/earendel/models/remove" }?.2
+        expect(removed?["gguf"] as? String == "/m/g8.gguf" && SettingsConfirm.lastText.contains("5,0 GB") && SettingsConfirm.lastText.contains("Arc Light lo sta usando"),
+               "asks with the GB and the level: \(SettingsConfirm.lastText)")
+        expect(settings.row("offer-g8.gguf")?.detailLabel.stringValue.contains("appena finisce il lavoro in corso") == true, "in use: waits for the work")
+        answers["/earendel/models/remove"] = (200, ["removed": true, "freed_bytes": 19_000_000_000])
+        trash("q27.gguf")?.performClick(nil)
+        expect(settings.row("offer-q27.gguf")?.detailLabel.stringValue == "Rimosso: liberati 19,0 GB.", "removed: \(settings.row("offer-q27.gguf")?.detailLabel.stringValue ?? "")")
+        SettingsConfirm.answer = nil
+
+        // Fornitori › Account in the same grammar: Collega un account with Esegui i modelli in locale
+        // and «Hai una chiave API?», Collegati, then Altri fornitori behind «Collega un altro fornitore».
+        settings.select(.providers, pane: 0)
+        let accountGroups = { all(settings.accounts).compactMap { $0 as? SettingsGroup }.filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.title) }
+        expect(accountGroups() == ["Collega un account", "Collegati"] && settings.accounts.apiKeys.role == .link, "Account: \(accountGroups())")
+        settings.accounts.more.performClick(nil)
+        expect(accountGroups() == ["Collega un account", "Collegati", "Altri fornitori"] && settings.accounts.more.title == "Chiudi", "the other providers open: \(accountGroups())")
+        settings.accounts.apiKeys.performClick(nil)
+        expect(settings.current == .providers && settings.sub == 1, "«Hai una chiave API?» opens Chiavi API")
+        settings.accounts.local.performClick(nil)
+        expect(settings.current == .providers && settings.sub == 3, "Esegui i modelli in locale opens Arc")
 
         // Trova altri modelli and I tuoi modelli (ModelSearch.swift): search, a repository's files,
         // Scarica with its size and SHA-256, a file added from the Mac measured, Usa per where it fits.
@@ -516,10 +583,18 @@ enum SettingsCheck {
         search.pickFile = { $0(URL(fileURLWithPath: "/Users/x/m.gguf")) }
         search.addFile.performClick(nil)
         expect(defaults.stringArray(forKey: ModelSearchSection.addedKey) == ["/Users/x/m.gguf"] && search.mine.first?["inspect"] != nil, "added and measured")
-        let useButtons = all(search.view).compactMap { $0 as? NSButton }.filter { $0.identifier?.rawValue.hasSuffix("|/Users/x/m.gguf") == true }
+        expect(search.query.isDescendant(of: search.searchRow) && search.searchButton.isDescendant(of: search.searchRow), "the search field stays in its row after the list is drawn again")
+        let useButtons = all(search.view).compactMap { $0 as? NSButton }.filter { $0.identifier?.rawValue.hasSuffix("|/Users/x/m.gguf") == true && $0.identifier?.rawValue.hasPrefix("remove|") == false }
         expect(useButtons.map(\.title) == ["Usa per Light", "Usa per Medium"], "Usa per only where it fits: \(useButtons.map(\.title))")
         useButtons[1].performClick(nil)
         expect(searchSent.last?.0 == "/earendel/models/use" && searchSent.last?.1?["role"] as? String == "medium", "Usa per Medium")
+        // A file added from the Mac leaves the list only: nothing is deleted, the confirmation says so.
+        SettingsConfirm.answer = { _ in true }
+        let sentBefore = searchSent.count
+        all(search.view).compactMap { $0 as? SettingsButton }.first { $0.identifier?.rawValue == "remove|/Users/x/m.gguf" }?.performClick(nil)
+        expect(SettingsConfirm.lastText.contains("il file resta sul Mac") && defaults.stringArray(forKey: ModelSearchSection.addedKey) == []
+               && !searchSent.dropFirst(sentBefore).contains { $0.0 == "/earendel/models/remove" }, "an added file is only forgotten: \(SettingsConfirm.lastText)")
+        SettingsConfirm.answer = nil
 
         // Fornitori › Endpoint personalizzati: the address first, then Collega; no budget group here.
         let custom = settings.customCloud
@@ -585,6 +660,75 @@ enum SettingsCheck {
 
     /// The design system: rows measured, every indexed row on its page, search, AA colours,
     /// dangerous actions confirmed, export, import and reset.
+    /// Fornitori › Arc and Account drawn with made-up data (no engine, no app): a 1500×900 window, as
+    /// over a work window of 1600×1000, in both appearances.
+    static func renderProviders(_ folder: URL, temp: URL) {
+        let defaults = UserDefaults(suiteName: "earendel-render-\(ProcessInfo.processInfo.processIdentifier)")!
+        defaults.removePersistentDomain(forName: "earendel-render-\(ProcessInfo.processInfo.processIdentifier)")
+        let settings = SettingsWindowController(prefs: AvatarPrefs(defaults: defaults, folder: temp), defaults: defaults)
+        settings.anchorFrame = { NSRect(x: 0, y: 0, width: 1600, height: 1000) }
+        settings.screenFrame = { NSRect(x: 0, y: 0, width: 1728, height: 1080) }
+        func offer(_ role: String, _ name: String, _ about: String, _ gb: Double, fits: Bool, ctx: String, images: Bool, recommended: Bool = false, installed: Bool = false, inUse: Bool = false) -> [String: Any] {
+            var badges = [fits ? "Ci sta sul tuo Mac" : "Troppo grande per questo Mac", ctx] + (images ? ["Vede le immagini"] : [])
+            if recommended { badges.append("Consigliato") }
+            var row: [String: Any] = ["role": role, "name": name, "about": about, "file": name.lowercased().replacingOccurrences(of: " ", with: "-") + ".gguf",
+                                      "size_bytes": Int64(gb * 1e9), "fits": fits, "badges": badges, "license": "apache-2.0", "installed": installed, "in_use": inUse]
+            if installed { row["path"] = "/m/" + (row["file"] as! String) }
+            return row
+        }
+        let catalog: [String: Any] = ["offers": [
+            offer("light", "Ministral 3 8B", "Di Mistral: veloce, vede le immagini, contesto lungo.", 6.1, fits: true, ctx: "Contesto 256K pieno", images: true, recommended: true),
+            offer("light", "Qwen3 8B", "Di Qwen: generazione precedente, testo soltanto.", 5.0, fits: true, ctx: "Contesto fino a 40K", images: false, installed: true),
+            offer("medium", "Qwen3.8 27B", "Il modello di Arc Medium: ragiona, vede le immagini.", 19.6, fits: true, ctx: "Contesto 256K pieno", images: true, recommended: true),
+            offer("heavy", "Qwen3.6 35B-A3B", "La base di Arc Heavy: esperti misti, veloce, vede le immagini.", 21.0, fits: true, ctx: "Contesto 256K pieno", images: true, recommended: true, installed: true, inUse: true),
+            offer("heavy", "Qwen3-Coder 30B-A3B", "Di Qwen, fatto per il codice; testo soltanto.", 18.6, fits: true, ctx: "Contesto 256K pieno", images: false),
+            offer("heavy", "Granite 4.2 30B", "Di IBM: denso, quindi più lento per parola delle versioni a esperti.", 91.9, fits: false, ctx: "Contesto fino a 128K", images: false),
+        ]]
+        let blob = "/Users/persona/Library/Application Support/Earendel/models/blobs/sha256-"
+        let downloads: [String: Any] = ["downloads": ["downloads_on": true, "paused": false, "models": [
+            ["name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true, "quant": "Q4_K_M", "ctx": 262_144, "slots": 1, "size_bytes": 6_550_813_952, "path": blob + "02d45dc1"],
+            ["name": "qwen3.8:27b", "label": "Arc Medium", "role": "medium", "state": "downloaded", "usable": true, "quant": "Q4_K_M", "ctx": 262_144, "slots": 1, "size_bytes": 17_741_000_000, "path": blob + "f5f1dd89"],
+            ["name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "state": "loaded", "usable": true, "quant": "Q4_K_M", "ctx": 262_144, "slots": 1, "size_bytes": 22_620_000_000, "path": blob + "d372de8e"],
+        ]]]
+        let machine: [String: Any] = ["memory_gb": 68.7, "budget_gb": 41.2, "available_gb": 30.4, "used_gb": 36.4, "runtime": "llama.cpp b11960", "disk_free_gb": 412.6,
+                                      "loaded": [["label": "Arc Light", "gb": 11.1], ["label": "Arc Heavy", "gb": 25.3]],
+                                      "roles": [["role": "light"], ["role": "medium"], ["role": "heavy", "file": "/m/qwen3.6-35b-a3b.gguf"]]]
+        settings.fetch = { path, done in
+            switch path {
+            case "/earendel/models/catalog": done(200, catalog)
+            case "/earendel/machine": done(200, machine)
+            case "/earendel/status": done(200, downloads)
+            default: done(0, nil)
+            }
+        }
+        settings.modelSearch.request = { _, path, _, done in
+            path == "/earendel/models/found" ? done(200, ["found": [["repo": "org/Some-GGUF", "file": "some-Q4_K_M.gguf", "path": "/m/offers/org--Some-GGUF/some-Q4_K_M.gguf", "size_bytes": 5_200_000_000]]])
+            : path == "/earendel/models/inspect" ? done(200, ["architecture": "llama", "gb": 9.5, "ctx": 131_072, "fits": ["light": true, "medium": true, "heavy": false]]) : done(0, nil)
+        }
+        let cloud: [String: Any] = ["enabled": true, "daily_budget_usd": 2.0, "providers": ["anthropic": ["label": "Anthropic", "enabled": false, "has_key": false, "models": []]],
+                                    "chatgpt": ["state": "connected", "email": "persona@example.com", "plan_usage": true, "usage_url": "https://chatgpt.com/settings/usage"]]
+        settings.show(.providers, pane: 3)
+        let window = settings.window!
+        expect(window.contentView!.frame.size == NSSize(width: 1500, height: 900), "rendered at the work window's size less the margins: \(window.contentView!.frame.size)")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (look, suffix) in [(NSAppearance(named: .darkAqua)!, "scuro"), (NSAppearance(named: .aqua)!, "chiaro")] {
+            window.appearance = look
+            settings.select(.providers, pane: 3)
+            render(window.contentView!, folder.appendingPathComponent("fornitori-arc-\(suffix).png"))
+            if let page = settings.pages[.providers]?[3] as? SettingsPageView {
+                page.reveal(settings.modelSearch.view)
+                render(window.contentView!, folder.appendingPathComponent("fornitori-arc-fondo-\(suffix).png"))
+                page.reveal(page.stack)
+            }
+            settings.select(.providers, pane: 0)
+            if let state = CloudState(cloud) { settings.accounts.accounts.render(state) }
+            render(window.contentView!, folder.appendingPathComponent("fornitori-account-\(suffix).png"))
+            settings.accounts.morePressed(nil)
+            render(window.contentView!, folder.appendingPathComponent("fornitori-account-espanso-\(suffix).png"))
+            settings.accounts.morePressed(nil)
+        }
+    }
+
     static func design(_ settings: SettingsWindowController, defaults: UserDefaults, temp: URL) {
         let window = settings.window!
         // Every row the index names is on its page (the embedded pages and the footer are elsewhere).

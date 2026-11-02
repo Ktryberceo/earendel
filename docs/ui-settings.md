@@ -5,8 +5,10 @@ section never sets a font, a colour or a spacing of its own. `SettingsCheck.swif
 
 ## Structure
 
-- **Window**: a fixed size (920 × 640 pt content), not resizable; it opens with the cursor in the
-  search field. ⌘W closes it, not the chat behind.
+- **Window**: as large as the work window less 50 pt on each side (the screen's size less the same
+  margin when it opens alone), at least 1100 × 760 pt, never more than the screen; it opens centred
+  over the work window and cannot be resized by hand (`SettingsWindowController.size`). It opens
+  with the cursor in the search field. ⌘W and the ✕ at the top right close it, not the chat behind.
 - **Sidebar** (232 pt): search field on top, then the sections with their icon; the open section
   shows its subsections indented below it. At the bottom, apart: Esporta…, Importa…, Ripristina i
   predefiniti (in red). Esporta and Importa are a full row each, 10 pt apart, Ripristina 18 pt
@@ -14,7 +16,8 @@ section never sets a font, a colour or a spacing of its own. `SettingsCheck.swif
 - **Breadcrumb** at the top of the page, below the title bar: `Impostazioni › Modelli › Nel cloud`.
   Earlier parts are links (quiet), the last one is the text colour.
 - **Page**: title (22 pt semibold), one line of what the section is for (13 pt, quiet), then groups.
-  Content is at most 640 pt wide, 32 pt from the edges.
+  Content is a centred column at most 860 pt wide (`SettingsStyle.contentWidth`), at least 32 pt
+  from the edges; the breadcrumb starts where the column does.
 - **One page per subsection**, never a long page of several groups. A section's page is written as
   groups, one per subsection; `SettingsPageView.split` makes a page of each (a slot filled later,
   such as the archived sessions, counts when its first view is a group or its identifier names the
@@ -23,6 +26,15 @@ section never sets a font, a colour or a spacing of its own. `SettingsCheck.swif
   collegate, Memoria) are pages of their own too.
 
 ## Groups and rows
+
+- **List groups** (Fornitori › Arc and Account, the catalog pages): `SettingsGroup(style: .list)`,
+  a symbol and a title (14 pt semibold, text colour), an optional tag (a count, a version) and one
+  action at the right of the title, the note under the title; the rows have no card and no
+  hairlines and their words line up with the group's symbol. A row may carry a badge beside its
+  title (`accessory`: Consigliato, Collegato) and a line of badges under its description (`below`,
+  `SettingsBadge`): green when it fits this Mac, red when it does not, quiet for facts. One action
+  at the right; a download says its size (`Scarica · 17,3 GB`). The page title is not shown: the
+  breadcrumb names it. 32 pt between groups.
 
 - **Group**: a header in small caps (11 pt semibold, 1.2 kern, accent), an optional footnote below the
   card (12 pt quiet), the rows in a card (radius 10, 1 pt edge), separated by hairlines inset 16 pt.

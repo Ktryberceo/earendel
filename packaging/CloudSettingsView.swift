@@ -22,7 +22,7 @@ final class CloudSettingsView: NSView {
     /// One provider's controls and rows: the key, «Collega», then its models to choose.
     final class ProviderSection {
         let enabled = SettingsControl.toggle(nil, nil)
-        let key = NSSecureTextField(string: "")
+        let key = SettingsSecureField()
         let save = SettingsControl.button("Salva chiave", role: .primary)
         let remove = SettingsControl.button("Rimuovi", role: .danger)
         let connect = SettingsControl.button("Collega", role: .primary)
