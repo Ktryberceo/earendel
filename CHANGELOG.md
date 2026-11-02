@@ -49,7 +49,9 @@
 - Heavy loads only when it fits beside Light in the memory macOS has free at that moment (final27f:
   Heavy loaded with 25.9 GB available, Light then with 7.6, swap +6 GB at start). Until then Light
   answers for it with a note («Arc Heavy aspetta che il Mac liberi memoria…»), and Heavy loads by
-  itself once there is room.
+  itself once there is room. What counts as free includes file pages macOS can drop without swap
+  (final27g: Heavy waited for good with «free 64 %»), less the loaded models' weights; swap growing
+  in the last minute keeps it waiting. The note and engine.log give the same numbers.
 - The router no longer evicts by count (`--models-max 0`). Light's weights are locked in memory
   (`load-mode = mmap+mlock`, `mlock_light: false` turns it off); a load that fails with the lock is
   tried once more without it.

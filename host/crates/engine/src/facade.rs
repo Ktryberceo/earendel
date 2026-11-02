@@ -112,7 +112,12 @@ pub struct FacadeConfig {
     /// Called when a model whose weights are locked in memory (`mlock`) failed to load: the preset
     /// is rewritten without the lock and the load is tried once more.
     pub on_mlock_failed: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    /// Swap growing by more than [`SWAP_GROWTH_GB`] within this window keeps a waiting resident out.
+    pub swap_window: Duration,
 }
+
+/// Swap growth within [`FacadeConfig::swap_window`] that means the Mac is short of memory now.
+pub const SWAP_GROWTH_GB: f64 = 0.5;
 
 impl FacadeConfig {
     pub fn new(catalog: Catalog, store: Store, router_port: u16) -> FacadeConfig {
@@ -158,6 +163,7 @@ impl FacadeConfig {
             pressure_recover: Duration::from_secs(600),
             gone_retry: Duration::from_secs(1),
             on_mlock_failed: None,
+            swap_window: Duration::from_secs(60),
         }
     }
 }
@@ -221,6 +227,10 @@ struct Inner {
     meta: Mutex<HashMap<std::path::PathBuf, Option<Map<String, Value>>>>,
     /// Models that load without `mlock` since a load with it failed.
     mlock_dropped: Mutex<std::collections::HashSet<String>>,
+    /// Swap used (GB) as the reaper read it, within [`FacadeConfig::swap_window`].
+    swap_seen: Mutex<std::collections::VecDeque<(Instant, f64)>>,
+    /// Residents waiting for memory ([`waits_for_memory`]): their load is logged when it happens.
+    waiting: Mutex<std::collections::HashSet<String>>,
 }
 
 pub struct Facade {
@@ -265,6 +275,8 @@ impl Facade {
             light_held: AtomicBool::new(false),
             meta: Mutex::new(HashMap::new()),
             mlock_dropped: Mutex::new(std::collections::HashSet::new()),
+            swap_seen: Mutex::new(std::collections::VecDeque::new()),
+            waiting: Mutex::new(std::collections::HashSet::new()),
         });
         let stop = Arc::new(AtomicBool::new(false));
         let handler_inner = inner.clone();
@@ -277,6 +289,7 @@ impl Facade {
             while !s.load(Ordering::SeqCst) {
                 std::thread::sleep(interval);
                 reap(&reaper_inner);
+                swap_growth(&reaper_inner);
                 relieve_pressure(&reaper_inner);
                 apply_pending(&reaper_inner);
                 rewarm(&reaper_inner);
@@ -423,8 +436,11 @@ fn router_post_within(inner: &Inner, path: &str, body: &Value, timeout: Duration
 
 /// The router's model ids with their status (`loaded`, `loading`, `unloaded`, …).
 fn router_models(inner: &Inner) -> Result<Vec<(String, String)>, String> {
-    let v = router_get(inner, "/models")?;
-    Ok(v["data"]
+    Ok(models_in(&router_get(inner, "/models")?))
+}
+
+fn models_in(v: &Value) -> Vec<(String, String)> {
+    v["data"]
         .as_array()
         .map(|d| {
             d.iter()
@@ -438,7 +454,7 @@ fn router_models(inner: &Inner) -> Result<Vec<(String, String)>, String> {
                 })
                 .collect()
         })
-        .unwrap_or_default())
+        .unwrap_or_default()
 }
 
 fn unload(inner: &Inner, id: &str) {
@@ -515,8 +531,8 @@ fn choose_slots(inner: &Inner, id: &str) {
 /// budget, GB for kept models still to load. None when the memory cannot be read.
 fn planned_slots(inner: &Inner, e: &Entry, models: &[(String, String)]) -> Option<(u32, f64, f64, f64)> {
     let id = &e.router_id();
-    let read = inner.cfg.available_memory.as_ref()?;
-    let read_now = read()?;
+    // The same figure as every other decision: the loaded models' weights are not free.
+    let read_now = available_now(inner)?;
     // The fixed budget is a ceiling too: what it leaves beside the models already loaded.
     let loaded_now: f64 = models.iter().filter(|(m, s)| m != id && in_memory(s)).filter_map(|(m, _)| memory_of(inner, m)).sum();
     let available = match inner.cfg.memory_budget_gb {
@@ -563,8 +579,40 @@ fn fits(inner: &Inner, available: Option<f64>, need: f64, used: f64, freed: f64)
     }
 }
 
+/// What macOS has available now, less the weights of the models loaded (file-backed, in use): the
+/// figure counts file pages as reclaimable ([`crate::memory::reclaimable_gb_in`]).
 fn available_now(inner: &Inner) -> Option<f64> {
-    inner.cfg.available_memory.as_ref().and_then(|read| read())
+    let read = inner.cfg.available_memory.as_ref().and_then(|read| read())?;
+    Some(crate::memory::beside_loaded_weights(read, loaded_weights_gb(inner)))
+}
+
+/// GB of the weight files (model and projector) of the models loaded now. One short look at the
+/// router, never a wait for one that is starting (voice requests read the memory too).
+fn loaded_weights_gb(inner: &Inner) -> f64 {
+    let listed = http::call(inner.cfg.router_port, "GET", "/models", None, Some(Duration::from_secs(2))).ok().filter(|r| r.status == 200).and_then(|r| r.read_all().ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let Some(listed) = listed else { return 0.0 };
+    let models = models_in(&listed);
+    catalog_now(inner)
+        .entries
+        .iter()
+        .filter(|e| models.iter().any(|(m, s)| *m == e.router_id() && in_memory(s)))
+        .filter_map(|e| inner.cfg.store.resolve(e).ok())
+        .map(|r| r.size as f64 / 1e9)
+        .sum()
+}
+
+/// Reads swap now and returns how much it grew within [`FacadeConfig::swap_window`] when that is more
+/// than [`SWAP_GROWTH_GB`]: the Mac is paging out now, whatever the reading says.
+fn swap_growth(inner: &Inner) -> Option<f64> {
+    let used = inner.cfg.swap.as_ref().and_then(|read| read())?.0;
+    let mut seen = inner.swap_seen.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    seen.push_back((now, used));
+    while seen.front().is_some_and(|(t, _)| now.duration_since(*t) > inner.cfg.swap_window) {
+        seen.pop_front();
+    }
+    let low = seen.iter().map(|(_, u)| *u).fold(f64::INFINITY, f64::min);
+    Some(used - low).filter(|g| *g > SWAP_GROWTH_GB)
 }
 
 /// Whether `e` runs on the CPU now: a CPU model unless [`place_documents_model`] put it on the GPU.
@@ -650,8 +698,9 @@ fn does_not_fit(inner: &Inner, e: &Entry) -> Option<(f64, f64)> {
 /// [`crate::catalog::AVAILABLE_MARGIN_GB`], once idle non-residents left: GB it needs with Light and
 /// the margin, and GB available. The fixed budget planned its room; the Mac may hold less (final27f:
 /// Heavy loaded with 25.9 GB available, Light then with 7.6, swap 12.4 -> 18.4 GB at start). Light is
-/// the plan's floor and never waits. `None` when it may load.
-fn waits_for_memory(inner: &Inner, e: &Entry) -> Option<(f64, f64)> {
+/// the plan's floor and never waits. Swap growing ([`swap_growth`]) keeps it out too, whatever the
+/// reading says. `None` when it may load.
+fn waits_for_memory(inner: &Inner, e: &Entry) -> Option<crate::plan::Wait> {
     let plan = plan(inner)?;
     let id = e.router_id();
     if !plan.is_resident(&id) || e.role == Role::Light {
@@ -676,7 +725,16 @@ fn waits_for_memory(inner: &Inner, e: &Entry) -> Option<(f64, f64)> {
         models.iter().filter(|(m, s)| in_memory(s) && !plan.is_resident(m) && keep.get(m).is_none_or(|k| k.inflight == 0)).filter_map(|(m, _)| memory_of(inner, m)).sum()
     };
     let need = own + light + crate::catalog::AVAILABLE_MARGIN_GB;
-    (need > available + freed).then_some((need, available + freed))
+    let growth = swap_growth(inner);
+    let wait = crate::plan::Wait { need_gb: need, available_gb: available + freed, swap_growth_gb: growth };
+    if need > available + freed || growth.is_some() {
+        inner.waiting.lock().unwrap_or_else(|e| e.into_inner()).insert(id);
+        return Some(wait);
+    }
+    if inner.waiting.lock().unwrap_or_else(|e| e.into_inner()).remove(&id) {
+        eprintln!("[earendel-engine] {id} was waiting for memory: it loads now ({need:.1} GB compreso il margine, {:.1} GB available)", available + freed);
+    }
+    None
 }
 
 /// `id` stays kept forever, so [`rewarm`] loads it once it fits.
@@ -1564,16 +1622,16 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             }
             id = s.entry.router_id();
             r = s;
-        } else if let (Some(p), Some((need, available))) = (plan(inner), waits_for_memory(inner, &r.entry)) {
+        } else if let (Some(p), Some(w)) = (plan(inner), waits_for_memory(inner, &r.entry)) {
             let asked = r.entry.role;
             keep_forever(inner, &id);
             let Some(s) = resident_stand_in(inner, &r.entry) else {
-                eprintln!("[earendel-engine] {id} waits for memory: {need:.1} GB with Light and the margin, {available:.1} GB available");
-                return Response::error(503, &p.wait_reason(asked, need, available));
+                eprintln!("[earendel-engine] {id}: {}", p.wait_why(asked, &w));
+                return Response::error(503, &p.wait_reason(asked, &w));
             };
-            eprintln!("[earendel-engine] {id} waits for memory ({need:.1} GB with Light and the margin, {available:.1} GB available): {} answers", s.entry.router_id());
+            eprintln!("[earendel-engine] {id}: {}; {} answers", p.wait_why(asked, &w), s.entry.router_id());
             if body["format"].is_null() {
-                note = Some(format!("{}{}", note.unwrap_or_default(), p.wait_note(asked, need, available, s.entry.role)));
+                note = Some(format!("{}{}", note.unwrap_or_default(), p.wait_note(asked, &w, s.entry.role)));
             }
             id = s.entry.router_id();
             r = s;
@@ -1589,10 +1647,10 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                 unload(inner, &id);
             }
             "unload"
-        } else if let Some((need, available)) = waits_for_memory(inner, &r.entry) {
+        } else if let (Some(p), Some(w)) = (plan(inner), waits_for_memory(inner, &r.entry)) {
             // A resident that does not fit now is loaded by [`rewarm`] once it does.
             keep_forever(inner, &id);
-            eprintln!("[earendel-engine] {id} preload deferred: {need:.1} GB with Light and the margin, {available:.1} GB available; it loads once they fit");
+            eprintln!("[earendel-engine] {id} preload deferred: {}; it loads by itself once it fits", p.wait_why(r.entry.role, &w));
             "deferred"
         } else {
             let guard = InFlight::preload(inner, &id, &body["keep_alive"]);

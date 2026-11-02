@@ -226,3 +226,38 @@ fn free_memory_beside_the_loaded_models_never_exceeds_the_mac() {
     assert_eq!(free_beside_models(None, Some(68.72), 36.4), None);
     assert_eq!(free_beside_models(Some(5.0), Some(30.0), 40.0), Some(0.0), "never below zero");
 }
+
+/// final27g, only Light loaded: vm_stat free 0.1 GB, active 21.7, inactive 21.6, wired 20.4,
+/// compressor 4.0; memory_pressure «free 64 %»; swap 18.5 of 20.5 GB. The pages formula (free +
+/// inactive + speculative + purgeable, 22.1 GB) kept Heavy (30.4 GB with the margin) out for good.
+/// File-backed pages can be dropped without swap, whatever list they sit on (a good part is Heavy's
+/// own GGUF from its previous load): with swap almost full the figure is free + file-backed +
+/// purgeable. The loaded models' own weights are subtracted by the engine (facade), not here.
+#[test]
+fn with_swap_almost_full_file_backed_pages_count_as_reclaimable() {
+    use earendel_engine::memory::{available_gb_with, reclaimable_gb_in};
+    let page = 16384.0;
+    let pages = |gb: f64| (gb * 1e9 / page) as u64;
+    let vm = format!(
+        "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                   {}.\nPages active:                                 {}.\nPages inactive:                               {}.\nPages speculative:                              {}.\nPages throttled:                                   0.\nPages wired down:                             {}.\nPages purgeable:                                {}.\nFile-backed pages:                            {}.\nAnonymous pages:                              {}.\nPages occupied by compressor:                 {}.\n",
+        pages(0.1), pages(21.7), pages(21.6), pages(0.3), pages(20.4), pages(0.1), pages(37.5), pages(5.8), pages(4.0)
+    );
+    let reclaimable = reclaimable_gb_in(&vm).unwrap();
+    assert!((reclaimable - 37.7).abs() < 0.01, "{reclaimable}");
+    let swap = (18.5, 20.5);
+    let got = available_gb_with(Some("64"), 68_719_476_736, Some(&vm), Some(swap)).unwrap();
+    assert!((got - 37.7).abs() < 0.01, "file-backed pages count with swap almost full: {got}");
+    // Without the File-backed line (an older vm_stat), the pages formula stays.
+    let old = vm.lines().filter(|l| !l.starts_with("File-backed")).collect::<Vec<_>>().join("\n");
+    assert_eq!(reclaimable_gb_in(&old), None);
+    let got = available_gb_with(Some("64"), 68_719_476_736, Some(&old), Some(swap)).unwrap();
+    assert!((got - 22.1).abs() < 0.01, "{got}");
+}
+
+/// The loaded models' mapped weights are file-backed too, but in use: they are not free.
+#[test]
+fn the_loaded_models_weights_are_not_free_memory() {
+    use earendel_engine::memory::beside_loaded_weights;
+    assert!((beside_loaded_weights(37.7, 6.55) - 31.15).abs() < 1e-9);
+    assert_eq!(beside_loaded_weights(3.0, 6.55), 0.0);
+}
