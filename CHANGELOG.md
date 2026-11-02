@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### A developer job no longer pays minutes for answers it throws away
+- The review's thinking steps (trace, judge) stop when their thinking passes 24 000 bytes before
+  any answer, and the step is then asked without thinking, as it already was after the cap. On
+  2026-11-02 four of ten traces and one of eight judges thought to the 8000/11 000-token cap
+  (up to five minutes) before being discarded. A step that ran out once is asked without thinking
+  for the rest of the job. The contract has its own 2500-token cap: every finished contract was
+  under 600 tokens, and three of nine ran to 8000.
+- The lost time is now recorded: `thinking_lost_ms` on a fallback's metrics, `elapsed_s` on a
+  failed contract. Breakdown and expected savings (≈ 900 s over the eight jobs of 11-02, 2–5
+  minutes in each affected job) are in `docs/design/job-time.md`.
+
 ### A question about the project's code reads the project, changes nothing
 - In a chat that has a project, a request to find or show its code («trova in quali file e righe…»,
   «dove viene letto il file CSV nel progetto?», «mostrami la funzione che…») now continues the
