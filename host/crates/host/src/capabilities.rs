@@ -74,6 +74,7 @@ const fn entry(id: &'static str, group: Group, title: &'static str, description:
 
 pub const ENTRIES: &[Entry] = &[
     Entry { chat: &[], job: &["list_files", "read_file"], ..entry("read_files", Group::Files, "Leggere i file", "Elenca e legge i file del progetto, un pezzo alla volta.") },
+    Entry { job: &["search_files"], ..entry("search_files", Group::Files, "Cercare nei file", "Trova i file per nome e le righe che contengono un testo, con il numero di riga.") },
     Entry { job: &["write_file", "apply_edit", "delete_file"], ..entry("edit_files", Group::Files, "Scrivere e modificare", "Crea, modifica e cancella i file del progetto.") },
     Entry { chat: &["create_file"], ..entry("create_file", Group::Files, "Creare un documento", "Prepara un documento o un file di dati (PDF, DOCX, XLSX, CSV) da scaricare.") },
     Entry { feature_in_chat: true, ..entry("attachments", Group::Files, "Leggere gli allegati", "Legge i documenti allegati alla conversazione.") },
@@ -92,6 +93,7 @@ pub const ENTRIES: &[Entry] = &[
     Entry { job: &["read_web_page"], internet: true, check: Check::Web, ..entry("read_web_page", Group::Web, "Leggere una pagina", "Legge una pagina web pubblica come testo, con il suo indirizzo.") },
     Entry { job: &["check_web"], ..entry("check_web", Group::Web, "Provare una pagina del progetto", "Apre la pagina web del progetto in un browser locale e la usa come una persona.") },
     Entry { feature_in_chat: true, check: Check::Vision, ..entry("vision", Group::Media, "Vedere le immagini", "Descrive e legge le immagini allegate alla conversazione.") },
+    Entry { job: &["view_image"], check: Check::Vision, ..entry("view_image", Group::Media, "Guardare un\u{2019}immagine", "Guarda uno screenshot, un grafico o una foto del progetto con il modello visivo del Mac.") },
     Entry { job: &["observe_app"], ..entry("observe_app", Group::Media, "Osservare l'app", "Avvia l'app del progetto, preme i tasti e legge cosa mostra lo schermo.") },
     Entry { feature_in_chat: true, check: Check::Dictation, ..entry("dictation", Group::Media, "Dettatura", "Trascrive la voce in testo sul Mac, senza rete.") },
     Entry { feature_in_chat: true, check: Check::VoiceChat, ..entry("voice_chat", Group::Media, "Conversazione a voce", "Parli con Arc e ti risponde a voce; puoi interromperlo parlando. Tutto sul Mac.") },

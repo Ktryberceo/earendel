@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Arc searches the project's files and reads long files by lines
+- New job tool `search_files {pattern?, glob?}` for every job model, local and cloud, and for every
+  subagent kind (explore included): file paths by glob, or matching lines as `path:line: text`, at
+  most 50 lines with the total. Read-only, inside the project (docs/design/tool-parity.md G1).
+- `read_file` takes `from_line` and `lines`: the middle of a file over 32 KiB, lost before, can be
+  read; a cut whole-file read says how (G2). Capacità lists «Cercare nei file».
+- New job tool `view_image {path, question?}`: an image under build/ (a `check_web` screenshot, a
+  chart the program wrote, an attached photo) is described by the Mac's vision model (qwen3-vl),
+  the same answer for every job model, text-only and cloud; the image stays on the Mac (G3).
+  Capacità lists «Guardare un'immagine».
+- A line-range read never returns more than the read limit, even for one very long line.
+
 ### ChatGPT plan chats use Arc's tools
 - `chatgpt_tools` is on by default: proven live on 2026-11-02 with GPT-6.1 Sol (two web-search calls,
   answer with its source, no error). Set it false in `cloud.json` to send no tools.

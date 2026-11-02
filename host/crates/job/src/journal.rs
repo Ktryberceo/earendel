@@ -52,7 +52,7 @@ pub type Manifest = BTreeMap<String, String>;
 /// Effect class of a tool: `none` (read-only), `files`, `process` or `publish`.
 pub fn effect(tool: &str) -> &'static str {
     match tool {
-        "list_files" | "read_file" | "update_plan" | "read_skill" => "none",
+        "list_files" | "read_file" | "search_files" | "view_image" | "update_plan" | "read_skill" => "none",
         "write_file" | "apply_edit" | "delete_file" => "files",
         "finish" => "publish",
         _ => "process",

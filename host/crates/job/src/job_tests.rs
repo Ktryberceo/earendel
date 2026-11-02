@@ -40,6 +40,8 @@ struct MemWs {
     /// A check passes only when some file holds this text (a builder fixing its part); None: fixed results.
     pass_when: Mutex<Option<String>>,
     log: Arc<Mutex<Vec<String>>>,
+    /// Files under build/ as read_output_bytes reads them (view_image).
+    outputs: Mutex<BTreeMap<String, Vec<u8>>>,
 }
 
 impl MemWs {
@@ -94,6 +96,9 @@ impl Workspace for MemWs {
     }
     fn read_output(&self, _path: &Value, _limit: usize) -> JR<Value> {
         not_here("read_output")
+    }
+    fn read_output_bytes(&self, path: &str, limit: usize) -> JR<Option<Vec<u8>>> {
+        Ok(self.outputs.lock().unwrap().get(path).map(|b| b[..b.len().min(limit)].to_vec()))
     }
     fn parts(&self, path: &Value) -> JR<()> {
         JobsConfig::default().ws.parts(&py::str_of(path)).map(|_| ()).map_err(|e| JobError::raise("WorkspaceError", e))
@@ -1089,6 +1094,126 @@ fn read_file_returns_an_attached_document_page_by_page() {
     assert_eq!(read(&job, &h, json!({"path": "main.py"}))["content"], json!("print('ok')\n"));
 }
 
+/// The vision model as the job's chat callable sees it: records (model, messages), answers `saw`.
+struct SeeFake {
+    calls: Mutex<Vec<(Value, Value)>>,
+    fail: bool,
+}
+
+impl Callable for SeeFake {
+    fn identity(&self) -> u64 {
+        self as *const SeeFake as u64
+    }
+    fn call<'a>(&'a self, args: Vec<Value>, _kwargs: Map<String, Value>, _scope: Scope) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push((args[0].clone(), args[1].clone()));
+            if self.fail {
+                return Err(JobError::value("local_model_failed"));
+            }
+            let content = json!({"saw": "A bar chart with three bars labelled 2024, 2025, 2026.", "matches": true}).to_string();
+            Ok(py::tuple(vec![json!({"content": content}), json!({})]))
+        })
+    }
+    fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
+        Ok(Value::Null)
+    }
+}
+
+#[test]
+fn view_image_asks_the_local_vision_model_about_an_image_under_build() {
+    let ws = MemWs::with(&[("plot.py", "print('chart')\n")]);
+    ws.outputs.lock().unwrap().insert("build/chart.png".into(), b"\x89PNG fake".to_vec());
+    let cancel = Flag::default();
+    let see = SeeFake { calls: Mutex::new(vec![]), fail: false };
+    let h = host(&ws, &cancel, Some(&see), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |arguments: Value| {
+        let arguments = job.tool_arguments("view_image", &arguments).unwrap();
+        block(job.call_tool(&h, "view_image", &arguments, 1)).unwrap().0.unwrap()
+    };
+    let seen = call(json!({"path": "build/chart.png", "question": "three bars labelled by year"}));
+    assert_eq!((seen["ok"].clone(), seen["matches"].clone()), (json!(true), json!(true)), "{seen}");
+    assert!(seen["saw"].as_str().unwrap().contains("three bars"));
+    let calls = see.calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, json!(crate::developer_checker::VISION_MODEL), "the local vision model, whatever the job model");
+    let message = &calls[0].1[0];
+    assert!(message["content"].as_str().unwrap().ends_with("(matches): three bars labelled by year"), "{message}");
+    assert_eq!(message["images"].as_array().unwrap().len(), 1);
+    // Refusals the model can act on; none reaches the vision model.
+    assert_eq!(call(json!({"path": "plot.py"}))["reason"], json!("not_an_image"));
+    assert_eq!(call(json!({"path": "assets/logo.png"}))["reason"], json!("image_outside_build"));
+    assert_eq!(call(json!({"path": "build/other.png"}))["reason"], json!("file_missing"));
+    assert_eq!(see.calls.lock().unwrap().len(), 1);
+    // A vision model that fails is a result, not the job's error.
+    let broken = SeeFake { calls: Mutex::new(vec![]), fail: true };
+    let h = host(&ws, &cancel, Some(&broken), None, None);
+    let arguments = job.tool_arguments("view_image", &json!({"path": "build/chart.png"})).unwrap();
+    let failed = block(job.call_tool(&h, "view_image", &arguments, 2)).unwrap().0.unwrap();
+    assert_eq!(failed["reason"], json!("vision_unavailable"), "{failed}");
+    assert!(broken.calls.lock().unwrap()[0].1[0]["content"].as_str().unwrap().ends_with(crate::developer_tools::VIEW_IMAGE_DEFAULT_QUESTION));
+    assert_eq!(crate::journal::effect("view_image"), "none");
+}
+
+#[test]
+fn read_file_by_lines_reaches_the_middle_of_a_long_file() {
+    let long: String = (1..=3000).map(|i| format!("line {i} {}\n", "x".repeat(20))).collect();
+    let ws = MemWs::with(&[("big.py", long.as_str())]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |arguments: Value| read(&job, &h, job.tool_arguments("read_file", &arguments).unwrap());
+    // The whole-file read keeps head and tail only: line 1500 is lost there.
+    let whole = call(json!({"path": "big.py"}));
+    assert!(!whole["content"].as_str().unwrap().contains("line 1500 ") && whole["note"].as_str().unwrap().contains("from_line"), "{whole}");
+    let middle = call(json!({"path": "big.py", "from_line": 1500, "lines": "3"}));
+    assert_eq!(middle["content"], json!(format!("line 1500 {x}\nline 1501 {x}\nline 1502 {x}\n", x = "x".repeat(20))), "{middle}");
+    assert_eq!((middle["first_line"].clone(), middle["last_line"].clone(), middle["next_line"].clone(), middle["total_lines"].clone()), (json!(1500), json!(1502), json!(1503), json!(3000)));
+    // The default count stops at 300 lines; the last page has no next_line.
+    assert_eq!(call(json!({"path": "big.py", "from_line": "1"}))["last_line"], json!(300));
+    let end = call(json!({"path": "big.py", "from_line": "2999"}));
+    assert_eq!((end["last_line"].clone(), end.get("next_line").is_none()), (json!(3000), true));
+    assert_eq!(call(json!({"path": "big.py", "from_line": "4000"}))["reason"], json!("line_out_of_range"));
+    assert_eq!(call(json!({"path": "big.py", "from_line": "zero"}))["reason"], json!("invalid_line"));
+    // One line longer than a read is cut to the read's limit.
+    let one = crate::developer_tools::read_lines(&json!("min.js"), &json!(""), &"é".repeat(40_000), "1", "", 32 * 1024);
+    assert!(one["content"].as_str().unwrap().len() <= 32 * 1024 && one["line_cut"] == json!(true), "{}", one["content"].as_str().unwrap().len());
+}
+
+#[test]
+fn search_files_finds_lines_in_sources_and_names_by_glob() {
+    let ws = MemWs::with(&[("main.py", "from stats import mean\nprint(mean([1, 2]))\n"), ("stats.py", "def mean(xs):\n    return sum(xs) / len(xs)\n"), ("tests/test_stats.py", "from stats import mean\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |arguments: Value| {
+        let arguments = job.tool_arguments("search_files", &arguments).unwrap();
+        block(job.call_tool(&h, "search_files", &arguments, 1)).unwrap().0.unwrap()
+    };
+    let found = call(json!({"pattern": r"def \w+"}));
+    assert_eq!(found["matches"], json!(["stats.py:1: def mean(xs):"]), "{found}");
+    let imports = call(json!({"pattern": "import mean", "glob": "tests/**"}));
+    assert_eq!(imports["matches"], json!(["tests/test_stats.py:1: from stats import mean"]), "{imports}");
+    assert_eq!(call(json!({"glob": "*.py"}))["count"], json!(3));
+    // Arguments are strings like every tool's; a missing pattern and glob is a refusal, not an error.
+    assert_eq!(call(json!({}))["reason"], json!("missing_pattern"));
+    assert!(job.tool_arguments("search_files", &json!({"query": "x"})).is_err());
+    // Offered to every job and to the explore subagent, which can read but not run commands.
+    let names = |t: &Value| t.as_array().unwrap().iter().map(|x| x["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    for table in [crate::developer_tools::tools(), crate::developer_tools::no_shell_tools()] {
+        let n = names(table);
+        assert_eq!(n.iter().position(|x| x == "search_files"), n.iter().position(|x| x == "read_file").map(|i| i + 1), "{n:?}");
+    }
+    assert!(crate::developer_subagent::KINDS.iter().all(|(_, tools)| tools.contains(&"search_files")));
+    assert_eq!(crate::journal::effect("search_files"), "none", "read-only in the journal");
+}
+
 #[test]
 fn a_long_document_says_where_the_next_read_starts() {
     let ws = MemWs::with(&[]);
@@ -1162,7 +1287,7 @@ fn a_document_over_the_copy_limit_is_read_from_memory() {
 
 #[test]
 fn read_file_takes_an_optional_page() {
-    assert_eq!(crate::developer_tools::tool_contract("read_file"), Some((&["path"][..], &["page"][..])));
+    assert_eq!(crate::developer_tools::tool_contract("read_file"), Some((&["path"][..], &["page", "from_line", "lines"][..])));
     let table = crate::developer_tools::tools();
     let read_file = table.as_array().unwrap().iter().find(|t| t["function"]["name"] == "read_file").unwrap();
     assert_eq!(read_file["function"]["parameters"]["required"], json!(["path"]));

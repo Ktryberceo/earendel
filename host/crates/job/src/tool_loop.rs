@@ -1261,8 +1261,10 @@ impl Job {
             }
         }
         if name == "read_file" {
-            if let Some(page) = arguments.get("page").and_then(Value::as_u64) {
-                py::set(&mut arguments, "page", s(&page.to_string()));
+            for key in ["page", "from_line", "lines"] {
+                if let Some(n) = arguments.get(key).and_then(Value::as_u64) {
+                    py::set(&mut arguments, key, s(&n.to_string()));
+                }
             }
         }
         // A build part's files (a list) and check (an object) are structured (developer_builder.rs).
@@ -1646,6 +1648,16 @@ impl Job {
                     .collect();
                 return Ok((Some(dict(vec![("ok", json!(true)), ("files", Value::Array(files))])), None));
             }
+            crate::search_files::NAME => {
+                let (pattern, glob) = (py::str_or_empty(&arg("pattern")), py::str_or_empty(&arg("glob")));
+                let mut files = Vec::new();
+                for (path, _) in &paths {
+                    // Only a glob: no file is read. A file that is not text counts as skipped.
+                    let text = if pattern.is_empty() { None } else { h.workspace.read_file(&s(path)).ok().and_then(|c| py::text_of(&c)) };
+                    files.push((path.clone(), text));
+                }
+                return Ok((Some(crate::search_files::search(&files, &pattern, &glob)), None));
+            }
             "read_file" => {
                 let path = arg("path");
                 let Some(row) = find(&py::str_of(&path)) else {
@@ -1657,9 +1669,14 @@ impl Job {
                 let content = h.workspace.read_file(&path)?;
                 let t = py::text_of(&content).unwrap_or_default();
                 let limit = self.tcfg().read_limit_bytes;
+                if py::has(arguments, "from_line") || py::has(arguments, "lines") {
+                    let (from, lines) = (py::str_or_empty(&arg("from_line")), py::str_or_empty(&arg("lines")));
+                    return Ok((Some(dt::read_lines(&path, get(&row, "sha256"), &t, &from, &lines, limit)), None));
+                }
                 let mut out = dict(vec![("ok", json!(true)), ("path", path.clone()), ("sha256", get(&row, "sha256").clone()), ("content", s(&dt::excerpt(&t, limit)))]);
                 if py::encode(&content)?.len() > limit {
                     py::set(&mut out, "truncated", json!(true));
+                    py::set(&mut out, "note", s("The middle of the file is left out: read it with from_line, or find the lines with search_files."));
                 }
                 return Ok((Some(out), None));
             }
@@ -1735,6 +1752,7 @@ impl Job {
                 Ok((Some(dict(vec![("ok", json!(true)), ("path", path), ("bytes", json!(bytes.len())), ("sha256", s(&py::sha256_hex(&bytes)))])), None))
             }
             "delete_file" => Ok((Some(self.delete_file(h, &arg("path"), turn)?), None)),
+            dt::VIEW_IMAGE => Ok((Some(self.view_image(h, &py::str_or_empty(&arg("path")), &py::str_or_empty(&arg("question"))).await?), None)),
             "run_check" | "run_command" if !(on == "current" || on == "previous") => {
                 Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("invalid_on")), ("allowed", json!(["current", "previous"]))])), None))
             }
@@ -1847,6 +1865,34 @@ impl Job {
                 });
                 self.finish(h, &summary, turn).await
             }
+        }
+    }
+
+    /// `view_image`: an image under build/ through the checker's vision path (the host's vision
+    /// model, qwen3-vl). A vision failure is a result the model reads, never the job's error.
+    async fn view_image(&self, h: &Host<'_>, path: &str, question: &str) -> JR<Value> {
+        let refused = |reason: &str, detail: &str| dict(vec![("ok", json!(false)), ("reason", s(reason)), ("path", s(path)), ("detail", s(detail))]);
+        let lower = path.to_lowercase();
+        if !crate::developer_checker::IMAGE_SUFFIXES.iter().any(|x| lower.ends_with(x)) {
+            return Ok(refused("not_an_image", "Give a .png, .jpg, .jpeg, .gif, .webp, .bmp or .tif file."));
+        }
+        if !path.starts_with("build/") {
+            return Ok(refused("image_outside_build", "Only images under build/ can be viewed: write or copy the image there first."));
+        }
+        let Some(image) = h.workspace.read_output_bytes(path, dt::VIEW_IMAGE_BYTES + 1).ok().flatten() else {
+            return Ok(refused("file_missing", "No such image under build/."));
+        };
+        if image.len() > dt::VIEW_IMAGE_BYTES {
+            return Ok(refused("image_too_large", "The image is over 10 MB: save a smaller copy and view that."));
+        }
+        let asked = if question.trim().is_empty() { dt::VIEW_IMAGE_DEFAULT_QUESTION } else { question.trim() };
+        let prompt = dt::VIEW_IMAGE_PROMPT.replace("{question}", text::head(asked, 500));
+        match crate::developer_checker::Vision::see(&CheckerVision { h }, prompt, image).await {
+            Ok(seen) => Ok(dict(vec![("ok", json!(true)), ("path", s(path)), ("saw", get(&seen, "saw").clone()), ("matches", get(&seen, "matches").clone())])),
+            Err(error) if error.is_exception() && !h.cancel.is_set() => {
+                Ok(refused("vision_unavailable", "The vision model could not look at the image now; continue with other checks."))
+            }
+            Err(error) => Err(error),
         }
     }
 

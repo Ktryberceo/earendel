@@ -18,12 +18,12 @@ use serde_json::{json, Map, Value};
 use std::sync::OnceLock;
 
 pub const KINDS: [(&str, &[&str]); 4] = [
-    ("explore", &["list_files", "read_file", "read_skill"]),
-    ("diagnose", &["list_files", "read_file", "read_skill", "run_check", "run_command"]),
-    ("experiment", &["list_files", "read_file", "read_skill", "run_check", "run_command", "write_file", "apply_edit"]),
+    ("explore", &["list_files", "read_file", "search_files", "view_image", "read_skill"]),
+    ("diagnose", &["list_files", "read_file", "search_files", "view_image", "read_skill", "run_check", "run_command"]),
+    ("experiment", &["list_files", "read_file", "search_files", "view_image", "read_skill", "run_check", "run_command", "write_file", "apply_edit"]),
     // Rust only (2026-10-30, founder): a builder owns one part, in its own copy of the project;
     // its changes are kept when the part's check passes (developer_builder.rs).
-    ("build", &["list_files", "read_file", "read_skill", "run_check", "run_command", "write_file", "apply_edit", "delete_file"]),
+    ("build", &["list_files", "read_file", "search_files", "view_image", "read_skill", "run_check", "run_command", "write_file", "apply_edit", "delete_file"]),
 ];
 pub const MAX_TURNS: i64 = 10;
 pub const MAX_CALLS_PER_TURN: usize = 4;
