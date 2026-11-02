@@ -54,7 +54,7 @@ fn isolation_stops_sessions_and_projects_resolvers_before_any_access() {
 
 use super::completion::{handle_completion, prepare_completion, route_entry};
 use super::http::Exchanged;
-use super::recall::{apply_decision, declare_message, recall, verify_file_message, Declare};
+use super::recall::{apply_decision, declare_message, file_proof, recall, verify_file_message, Declare};
 use super::services::{Writer, *};
 use super::state::{lock, Host, LocalFuture, Task, TraceRef, Turn, TurnRef};
 use super::testing::{host_slow, host_with, ok, quiet_services, run, scratch, Call};
@@ -710,6 +710,40 @@ fn test_authorized_download_metadata_hash_and_pdf_required() {
         assert_eq!(verify_file_message(&host, &message, &contract, &auth).await.unwrap(), None);
     });
     assert!(lock(&calls).iter().all(|c| c.headers.get("authorization") == Some(&json!("Bearer fixture"))));
+}
+
+/// Verifica Earendel final27 (2026-11-02, case `extraction`): the file path ended `failed` twice with
+/// no reason. Each refused proof names why, and the diagnostics keep that reason.
+#[test]
+fn test_a_file_not_proven_names_why() {
+    let (message, payload, card) = pdf_proof();
+    let state = Arc::new(Mutex::new((200i128, payload.clone(), card.clone())));
+    let s2 = state.clone();
+    let name = card["name"].clone();
+    let (host, _calls, _dir) = fixture(move |c| {
+        let st = lock(&s2);
+        if c.path.ends_with("/content") {
+            return ok(st.0, &st.1);
+        }
+        ok(200, &super::view::dumps(&json!({"filename": name, "meta": st.2})))
+    });
+    let auth = headers(&[("authorization", "Bearer fixture")]);
+    run(&host, async {
+        let pdf = json!({"suffix": ".pdf"});
+        let prose = json!({"content": "{\"bulloni\": 7}", "done": true});
+        assert_eq!(file_proof(&host, &prose, &json!({"suffix": ".json"}), &auth).await.unwrap(), Err("no_receipt"));
+        assert_eq!(file_proof(&host, &message, &json!({"suffix": ".json"}), &auth).await.unwrap(), Err("wrong_suffix"));
+        assert_eq!(file_proof(&host, &message, &pdf, &auth).await.unwrap(), Ok(vec![card.clone()]));
+        lock(&state).1 = b"not a PDF".to_vec();
+        assert_eq!(file_proof(&host, &message, &pdf, &auth).await.unwrap(), Err("content_mismatch"));
+        lock(&state).1 = payload.clone();
+        lock(&state).2["size"] = json!(1);
+        assert_eq!(file_proof(&host, &message, &pdf, &auth).await.unwrap(), Err("metadata_mismatch"));
+    });
+    let event = vec![("event".to_string(), earendel_data::pyjson::Val::Str("artifact".into())),
+                     ("file_reason".to_string(), earendel_data::pyjson::Val::Str("no_receipt".into()))];
+    let kept: Vec<String> = crate::runtime_diagnostics::clean(&event).into_iter().map(|(k, _)| k).collect();
+    assert_eq!(kept, vec!["event", "file_reason"]);
 }
 
 #[test]

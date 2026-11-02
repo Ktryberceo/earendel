@@ -2,7 +2,7 @@
 //! ordinary chat forward with its watcher.
 
 use super::http::{reply_json, Exchanged};
-use super::recall::{created_text, declare_message, fetch_message, verify_file_message, Declare};
+use super::recall::{created_text, declare_message, fetch_message, file_proof, Declare};
 use super::services::Writer;
 use super::state::{lock, turn_busy, Host, TraceRef};
 use super::turns::{pin_chat_model, single_forward};
@@ -775,7 +775,9 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
         if !message_id.is_empty() && !chat_id.is_empty() && !turn_busy(host.active_get(&message_id).as_ref()) {
             let saved = fetch_message(host, &chat_id, &message_id, headers).await?;
             if let Some(saved) = saved.as_ref().filter(|s| truthy(s) && !fc::receipts(s).is_empty()) {
-                let cards = verify_file_message(host, saved, &contract, headers).await?;
+                let proof = file_proof(host, saved, &contract, headers).await?;
+                let why = proof.as_ref().err().copied();
+                let cards = proof.ok();
                 let text = match &cards {
                     Some(c) if !c.is_empty() => created_text(&c[0]),
                     _ => FILE_FAILURE.to_string(),
@@ -795,7 +797,10 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
                 }
                 let verified = cards.as_ref().is_some_and(|c| !c.is_empty());
                 trace.emit("duplicate", &[]);
-                trace.emit("artifact", &[("tool", json!("write_file")), ("tool_outcome", json!(if verified { "verified" } else { "failed" }))]);
+                match why {
+                    Some(why) => trace.emit("artifact", &[("tool", json!("write_file")), ("tool_outcome", json!("failed")), ("file_reason", json!(why))]),
+                    None => trace.emit("artifact", &[("tool", json!("write_file")), ("tool_outcome", json!(if verified { "verified" } else { "failed" }))]),
+                }
                 trace.finish(if verified && published { "replayed" } else { "failed" });
                 let answer = String::from_utf8(dumps(&json!({"status": true, "chat_id": chat_id, "task_ids": []}))).unwrap_or_default();
                 writer.write(&reply_json(200, &answer)).await?;
