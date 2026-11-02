@@ -552,6 +552,19 @@ enum SettingsCheck {
             expect(!button.isHidden && frame.width >= button.intrinsicContentSize.width - 0.5 && anthropic.keyRow.bounds.contains(frame) && inWindow.minX >= shown.minX && inWindow.maxX <= shown.maxX + 0.5,
                    "«\(button.title)» whole: \(frame) of \(button.intrinsicContentSize.width) in \(anthropic.keyRow.bounds), \(inWindow) in \(shown)")
         }
+        // «Crea una chiave…» (final27l): each provider's own API-key page, from the one table, whole in
+        // its row at the least width.
+        var keyPages: [URL] = []
+        cloud.open = { keyPages.append($0) }
+        for (id, section) in cloud.sections {
+            let frame = section.create.convert(section.create.bounds, to: section.createRow)
+            let inWindow = section.create.convert(section.create.bounds, to: nil)
+            expect(!section.create.isHidden && frame.width >= section.create.intrinsicContentSize.width - 0.5 && section.createRow.bounds.contains(frame)
+                   && inWindow.minX >= shown.minX && inWindow.maxX <= shown.maxX + 0.5, "\(id): «\(section.create.title)» whole: \(frame) in \(section.createRow.bounds)")
+            section.create.performClick(nil)
+            expect(keyPages.last == cloudKeyPages[id] && keyPages.last != nil, "\(id): opens its key page: \(keyPages.last?.absoluteString ?? "nothing")")
+        }
+        expect(Set(keyPages.compactMap { $0.host }) == ["platform.claude.com", "platform.openai.com", "console.x.ai"], "the providers' own sites: \(keyPages)")
         let key = anthropic.key.convert(anthropic.key.bounds, to: anthropic.keyRow)
         expect(anthropic.keyRow.bounds.contains(key) && key.width >= SettingsStyle.fieldWidth - 0.5, "the key field whole: \(key)")
         expect(anthropic.connect.isEnabled && !cloud.sections["openai"]!.connect.isEnabled, "Collega needs the key")
@@ -674,6 +687,15 @@ enum SettingsCheck {
         expect(accountGroups() == ["Collega un account", "Collegati"] && settings.accounts.apiKeys.role == .link, "Account: \(accountGroups())")
         settings.accounts.more.performClick(nil)
         expect(accountGroups() == ["Collega un account", "Collegati", "Altri fornitori"] && settings.accounts.more.title == "Chiudi", "the other providers open: \(accountGroups())")
+        // The ChatGPT plan's note goes with the ChatGPT row (final27l: it showed under Altri fornitori
+        // while ChatGPT was in Collegati).
+        let planNote = { (title: String) in all(settings.accounts).compactMap { $0 as? SettingsGroup }.first { $0.title == title }?.footnote?.stringValue.hasPrefix("Con ChatGPT") == true }
+        expect(!planNote("Collegati") && planNote("Altri fornitori"), "ChatGPT not connected: the note under Altri fornitori, beside its row")
+        if let state = CloudState(["enabled": true, "daily_budget_usd": 2.0, "providers": [:], "chatgpt": ["state": "connected", "email": "persona@example.com", "plan_usage": true]]) {
+            settings.accounts.accounts.render(state)
+        }
+        expect(settings.accounts.accounts.connected && planNote("Collegati") && !planNote("Altri fornitori"), "ChatGPT connected: the note under Collegati")
+        settings.accounts.accounts.render(nil)
         settings.accounts.apiKeys.performClick(nil)
         expect(settings.current == .providers && settings.sub == 1, "«Hai una chiave API?» opens Chiavi API")
         settings.accounts.local.performClick(nil)

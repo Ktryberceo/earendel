@@ -1,5 +1,14 @@
 import Cocoa
 
+/// Each provider's own page where an API key is created («Crea una chiave…»), verified on 2026-11-02:
+/// Anthropic in platform.claude.com/docs/en/get-api-key, OpenAI in its API reference overview
+/// (developers.openai.com/api/reference/overview), xAI in its quickstart (docs.x.ai/docs/tutorial).
+let cloudKeyPages: [String: URL] = [
+    "anthropic": URL(string: "https://platform.claude.com/settings/keys")!,
+    "openai": URL(string: "https://platform.openai.com/settings/organization/api-keys")!,
+    "xai": URL(string: "https://console.x.ai/team/default/api-keys")!,
+]
+
 /// Impostazioni › Modelli › Nel cloud (design docs/design/cloud-models.md §5). Everything is off
 /// until the person turns it on here. Keys go from this view to the host once, then into the
 /// Keychain through the model engine; the field is emptied at once and a key is never shown again.
@@ -16,6 +25,8 @@ final class CloudSettingsView: NSView {
     private var masterRow: SettingsRow!
     private(set) var budgetRow: SettingsRow!
     private(set) var sections: [String: ProviderSection] = [:]
+    /// Opens a provider's page in the default browser; the check replaces it.
+    var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// One request to the host (method, path, body); the check replaces it.
     var request: (String, String, [String: Any]?, @escaping (Int, [String: Any]?) -> Void) -> Void
 
@@ -26,7 +37,9 @@ final class CloudSettingsView: NSView {
         let save = SettingsControl.button(L("Salva chiave"), role: .primary)
         let remove = SettingsControl.button(L("Rimuovi"), role: .danger)
         let connect = SettingsControl.button(L("Collega"), role: .primary)
+        let create = SettingsControl.button(L("Crea una chiave…"))
         var activeRow: SettingsRow!
+        var createRow: SettingsRow!
         var keyRow: SettingsRow!
         var connectRow: SettingsRow!
         let modelsSlot = NSStackView()
@@ -79,7 +92,7 @@ final class CloudSettingsView: NSView {
         for (id, label, placeholder) in providers {
             let s = ProviderSection(label: label)
             for (control, action) in [(s.enabled, #selector(toggleProvider(_:))), (s.save, #selector(saveKey(_:))), (s.remove, #selector(removeKey(_:))),
-                                      (s.connect, #selector(connectPressed(_:)))] as [(NSControl, Selector)] {
+                                      (s.connect, #selector(connectPressed(_:))), (s.create, #selector(createPressed(_:)))] as [(NSControl, Selector)] {
                 control.target = self
                 control.action = action
                 control.identifier = NSUserInterfaceItemIdentifier(id)
@@ -97,6 +110,10 @@ final class CloudSettingsView: NSView {
             sections[id] = s
             s.activeRow = SettingsRow(title: L("Attivo"), detail: L("Le chat possono scegliere i modelli di \(label)."), control: s.enabled)
             var rows: [NSView] = [s.activeRow, s.keyRow, s.connectRow, s.modelsSlot]
+            if cloudKeyPages[id] != nil {
+                s.createRow = SettingsRow(title: L("Nuova chiave"), detail: L("Si crea sul sito di \(label), con il tuo account: poi incollala qui sotto."), control: s.create)
+                rows.insert(s.createRow, at: 1)
+            }
             if custom {
                 saveAddress.target = self
                 saveAddress.action = #selector(saveAddressPressed(_:))
@@ -261,6 +278,11 @@ final class CloudSettingsView: NSView {
     @objc private func toggleMaster(_ sender: SettingsSwitch) {
         let on = sender.state == .on
         post("/earendel/cloud/config", ["enabled": on], done: on ? L("Modelli cloud accesi: scegli il modello di ogni chat dal selettore, nel gruppo «Nel cloud».") : L("Modelli cloud spenti: tutto resta sul Mac."))
+    }
+
+    @objc private func createPressed(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue, let page = cloudKeyPages[id] else { return }
+        open(page)
     }
 
     @objc private func toggleProvider(_ sender: SettingsSwitch) {
