@@ -57,6 +57,9 @@
 - The host's status lines in the chat follow the language (host/crates/host/src/language.rs); in
   English Arc answers in English when a message does not show its language (one line in the chat
   filter). The rest of the host's texts are still Italian: docs/i18n.md lists them.
+- «Riavvia ora» opens Earendel again: the new copy is asked of LaunchServices before the quit and
+  waits for the old one to be gone (live final27f: it quit and never reopened, because its waiter
+  was a child process, which launchd ends with the app; packaging/Relaunch.swift).
 - tests/test_i18n.py fails when a text of the app or the chat page has no English, when an entry is
   unused or takes other values, or when an Italian text is left outside `L(…)`.
 

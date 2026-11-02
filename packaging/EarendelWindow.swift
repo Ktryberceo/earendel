@@ -19,6 +19,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Opened by «Riavvia ora»: the copy that asked waits on its quit; open once it has gone.
+        if let old = Relaunch.predecessor(), Relaunch.alive(old) {
+            Relaunch.afterExit(of: old) { [weak self] _ in self?.finishLaunching() }
+            return
+        }
+        finishLaunching()
+    }
+
+    private func finishLaunching() {
         if focusExistingCopy() {
             NSApp.terminate(nil)
             return
@@ -67,17 +76,16 @@ private func focusExistingCopy() -> Bool {
     return true
 }
 
-/// Quits and opens Earendel again once this copy has gone (focusExistingCopy would otherwise send
-/// the new copy back to this one). Used after a language change.
+/// «Riavvia ora» after a language change: a new copy through LaunchServices, then this one quits
+/// (Relaunch.swift says why a child process cannot do it).
 func relaunch() {
-    let path = Bundle.main.bundlePath
-    let pid = ProcessInfo.processInfo.processIdentifier
-    let script = "while /bin/kill -0 \(pid) 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \"$0\""
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/bin/sh")
-    process.arguments = ["-c", script, path]
-    do { try process.run() } catch { return }
-    NSApp.terminate(nil)
+    Relaunch.start(failed: { error in
+        NSLog("Earendel: relaunch refused: %@", error.localizedDescription)
+        let alert = NSAlert()
+        alert.messageText = L("Earendel non si è riaperto da solo.")
+        alert.informativeText = L("Esci da Earendel e riaprilo: la nuova lingua vale da lì.")
+        alert.runModal()
+    })
 }
 
 private func installMenus() {

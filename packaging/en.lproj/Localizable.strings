@@ -1447,3 +1447,7 @@
 "Consigliato dal fornitore" = "Recommended by the provider";
 "%@ spento." = "%@ off.";
 "%@ acceso: scegli il modello di ogni chat dal selettore, nel gruppo «Nel cloud»." = "%@ on: choose each chat’s model in the picker, in the “In the cloud” group.";
+
+/* Relaunch.swift, EarendelWindow.swift: «Riavvia ora» refused */
+"Earendel non si è riaperto da solo." = "Earendel did not open again by itself.";
+"Esci da Earendel e riaprilo: la nuova lingua vale da lì." = "Quit Earendel and open it again: the new language applies from there.";
