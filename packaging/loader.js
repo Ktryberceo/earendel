@@ -430,6 +430,7 @@
     trigger = node("button", "trigger");
     trigger.type = "button";
     trigger.setAttribute("aria-haspopup", "menu");
+    trigger.setAttribute("aria-expanded", "false");
     trigger.addEventListener("click", function (event) {
       event.preventDefault();
       event.stopPropagation();
@@ -482,9 +483,15 @@
     });
   }
 
+  // Redrawn only when the choice changes: rebuilding the button's text every second (ensure) took it
+  // away from VoiceOver as it read it (final27).
+  var painted = "";
   function paint() {
     if (!root) return;
     var value = current();
+    var key = (value.on ? "1" : "0") + value.level;
+    if (key === painted) return;
+    painted = key;
     var chosen = level(value.level);
     trigger.textContent = value.on ? chosen.name : "Spento";
     trigger.appendChild(node("span", "", "⌄"));
@@ -1669,7 +1676,28 @@
     return found;
   }
 
+  // The "+" (MessageInput.svelte): <button id="input-menu-button" aria-label="More"> inside the
+  // Tooltip's div inside Dropdown.svelte's <span role="button" aria-haspopup style="display:contents">,
+  // which has no name of its own and hides the button from VoiceOver (final27). The button keeps its
+  // role, gets a name in Italian and the menu's state; the wrapper becomes no role at all (its click
+  // and key handlers stay, so the menu opens as before).
+  function name(root) {
+    var plus = root && typeof root.getElementById === "function" ? root.getElementById("input-menu-button") : null;
+    if (!plus) return;
+    // Found by the state Svelte keeps on it (aria-expanded), above the button itself.
+    var up = plus.parentElement;
+    var wrapper = up && typeof up.closest === "function" ? up.closest("[aria-expanded]") : null;
+    var expanded = wrapper ? wrapper.getAttribute("aria-expanded") === "true" : false;
+    var wanted = {"aria-label": "Allega e altro", "aria-haspopup": "menu", "aria-expanded": expanded ? "true" : "false"};
+    for (var key in wanted) if (plus.getAttribute(key) !== wanted[key]) plus.setAttribute(key, wanted[key]);
+    if (wrapper) {
+      if (wrapper.getAttribute("role") !== "none") wrapper.setAttribute("role", "none");
+      if (wrapper.getAttribute("aria-haspopup") !== null) wrapper.removeAttribute("aria-haspopup");
+    }
+  }
+
   function tidy(root) {
+    name(root || document);
     var items = (root || document).querySelectorAll(ITEM);
     for (var i = 0; i < items.length; i++) {
       var item = items[i];
