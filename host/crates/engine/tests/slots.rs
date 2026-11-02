@@ -212,6 +212,12 @@ fn the_token_window_of_a_miss_is_logged_only_behind_the_debug_setting() {
 /// A llama-server stand-in for `/slots/<n>?action=save|restore`: a save writes the file (10 bytes)
 /// and reports `tokens`; a restore answers for any file present. Every call is recorded.
 fn fake_slots(dir: std::path::PathBuf, tokens: i64) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    fake_slots_failing(dir, tokens, vec![])
+}
+
+/// [`fake_slots`] whose restores of `failing` answer like llama-server on a file of another slot
+/// count (`n_stream mismatch` in its log).
+fn fake_slots_failing(dir: std::path::PathBuf, tokens: i64, failing: Vec<String>) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     use std::io::{BufRead, BufReader, Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -240,14 +246,16 @@ fn fake_slots(dir: std::path::PathBuf, tokens: i64) -> (u16, std::sync::Arc<std:
             let file = body["filename"].as_str().unwrap().to_string();
             let action = if path.contains("action=save") { "save" } else { "restore" };
             log.lock().unwrap().push(format!("{action} {file}"));
-            let reply = if action == "save" {
+            let (status, reply) = if action == "save" {
                 std::fs::write(dir.join(&file), [0u8; 10]).unwrap();
-                json!({"n_saved": tokens, "n_written": 10})
+                ("200 OK", json!({"n_saved": tokens, "n_written": 10}))
+            } else if failing.contains(&file) {
+                ("400 Bad Request", json!({"error": {"code": 400, "message": "Unable to restore slot: No available space in KV cache or invalid slot save file"}}))
             } else {
-                json!({"n_restored": tokens, "n_read": 10})
+                ("200 OK", json!({"n_restored": tokens, "n_read": 10}))
             };
             let b = reply.to_string();
-            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len()).unwrap();
+            write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len()).unwrap();
         }
     });
     (port, calls)
@@ -393,4 +401,76 @@ fn the_budget_drops_chats_before_anchors_and_their_marks_with_them() {
     assert!(!dir.join("heavy-old.bin").exists() && !dir.join("heavy-old.marks").exists());
     assert!(dir.join("heavy-new.bin").exists() && dir.join("heavy-new.marks").exists());
     assert!(!dir.join("heavy-gone.marks").exists(), "marks without their file");
+}
+
+/// final27 (2026-11-02): Heavy loaded with one slot, then two, and every anchor saved under the
+/// other count failed to restore («n_stream mismatch»: llama-server keeps one KV stream per slot),
+/// tried again on each request. A file is restored only into a load with the slot count it was
+/// saved with; a file whose restore fails is dropped, not tried again.
+#[test]
+fn a_file_is_restored_only_with_the_slot_count_it_was_saved_with_and_dropped_when_it_fails() {
+    let dir = scratch("slot-layout");
+    let (port, calls) = fake_slots_failing(dir.clone(), 9_000, vec!["heavy-old.bin".into()]);
+    let cache = SlotCache::new(dir.clone(), 1 << 30, 4096);
+    let doc = "Arc.\n<context>registro</context>";
+    let long = chat(doc, &["Chi amministra?"]);
+    cache.set_slots("heavy", 1);
+    let lease = cache.acquire_request(port, "heavy", &long).unwrap();
+    cache.release_with(port, "heavy", &lease, earendel_engine::slots::Usage { prompt: 9_000, cached: Some(0) });
+    cache.save_all(port, "heavy");
+    let name = SlotCache::file_name("heavy", &prefix_key("heavy", &long).unwrap());
+    // Loaded again with two slots: neither the chat's file nor its start is restored.
+    cache.forget("heavy");
+    cache.set_slots("heavy", 2);
+    let same = cache.acquire_request(port, "heavy", &long).unwrap();
+    assert!(same.note.is_none(), "{:?}", same.note);
+    cache.abandon("heavy", &same);
+    let other = cache.acquire_request(port, "heavy", &chat(doc, &["Quanto costa il tetto?"])).unwrap();
+    assert!(other.note.is_none(), "{:?}", other.note);
+    cache.abandon("heavy", &other);
+    assert!(dir.join(&name).is_file(), "kept for a load with one slot");
+    // One slot again: restored.
+    cache.forget("heavy");
+    cache.set_slots("heavy", 1);
+    let back = cache.acquire_request(port, "heavy", &long).unwrap();
+    assert!(back.note.as_deref().is_some_and(|n| n.starts_with(&format!("restore {name} into slot 0: {{"))), "{:?}", back.note);
+    cache.abandon("heavy", &back);
+    // A file of an older engine (no slot count) that fails is removed with its marks.
+    cache.forget("heavy");
+    std::fs::write(dir.join("heavy-old.bin"), [0u8; 3]).unwrap();
+    let marks = earendel_engine::slots::marks("heavy", &chat(doc, &["altro"]));
+    std::fs::write(dir.join("heavy-old.marks"), json!({"model": "heavy", "marks": marks, "topic": "x", "tokens": 9_500}).to_string()).unwrap();
+    let q = chat(doc, &["Chi è il fornitore?"]);
+    let failed = cache.acquire_request(port, "heavy", &q).unwrap();
+    assert!(failed.note.as_deref().is_some_and(|n| n.contains("restore heavy-old.bin") && n.contains("removed")), "{:?}", failed.note);
+    cache.abandon("heavy", &failed);
+    assert!(!dir.join("heavy-old.bin").exists() && !dir.join("heavy-old.marks").exists());
+    cache.forget("heavy");
+    cache.acquire_request(port, "heavy", &q).unwrap();
+    assert_eq!(calls.lock().unwrap().iter().filter(|c| c.contains("heavy-old")).count(), 1);
+}
+
+/// final27 (2026-11-02): twenty Heavy anchors (5.6 GB) filled the 6 GiB budget, so a 28,920-token
+/// chat on an attached document saved at 21:54 was removed by the next saves, and its follow-up
+/// read all 29,035 tokens again (45 s). Anchors keep at most half of the budget, and beyond that
+/// they only count as half their age against chats.
+#[test]
+fn many_old_anchors_do_not_push_out_a_recent_chat() {
+    let dir = scratch("slot-budget-anchors");
+    let now = SystemTime::now();
+    let file = |name: &str, len: u64, age: u64| {
+        let f = std::fs::File::create(dir.join(name)).unwrap();
+        f.set_len(len).unwrap();
+        f.set_modified(now - Duration::from_secs(age)).unwrap();
+    };
+    for i in 0..6 {
+        file(&format!("heavy-anchor-{i}.bin"), 10, 1_000 + 100 * i);
+    }
+    file("heavy-doc.bin", 30, 10);
+    file("heavy-stale.bin", 30, 2_000);
+    let _cache = SlotCache::new(dir.clone(), 100, 0);
+    assert!(dir.join("heavy-doc.bin").exists(), "the recent chat stays");
+    assert!(!dir.join("heavy-stale.bin").exists(), "older than any anchor at half its age");
+    assert!(!dir.join("heavy-anchor-5.bin").exists(), "anchors over half the budget, oldest first");
+    assert!((0..5).all(|i| dir.join(format!("heavy-anchor-{i}.bin")).exists()));
 }

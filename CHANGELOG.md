@@ -178,7 +178,11 @@
   is saved when another chat takes it, at unload or after the idle time.
 - Anchors: the system and tools of short prompts (the router's, short chats') are saved once per
   model and restored into an empty slot; with no file of its own, a chat takes the saved file
-  sharing its longest start. The slot budget drops chats before anchors.
+  sharing its longest start.
+- A saved slot is restored only into a load with the slot count it was saved with (llama-server
+  refuses another: `n_stream mismatch`); a file it refuses is removed instead of tried on every
+  request. Anchors keep at most half of the slot budget and count half their age against chats, so
+  a recent long chat is no longer pushed out by many old anchors.
 
 ### Earendel in English
 - Impostazioni › Generale › «Lingua / Language»: Italiano, English or «Come il Mac» (the first of
