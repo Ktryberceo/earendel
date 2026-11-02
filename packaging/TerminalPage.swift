@@ -321,7 +321,7 @@ final class TerminalPageView: NSView {
         if let started = job.started { meta.append(Self.when.string(from: started)) }
         let duration = activityDuration(job, state: state, now: now)
         if !duration.isEmpty { meta.append(duration) }
-        if job.helpers > 0 { meta.append(job.helpers == 1 ? "1 aiutante" : "\(job.helpers) aiutanti") }
+        if job.helpers > 0 { meta.append(job.helpers == 1 ? "1 sotto-agente" : "\(job.helpers) sotto-agenti") }
         var views: [NSView] = [row, quiet(meta.joined(separator: " · "), size: 12)]
         let steps = activitySteps(job, output: output)
         let shownSteps = steps.suffix(8)

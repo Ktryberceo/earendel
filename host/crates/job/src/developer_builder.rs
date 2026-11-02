@@ -245,7 +245,7 @@ pub fn parts_note_for(brief: &Value, host_builds: bool) -> Option<String> {
         })
         .collect();
     let what = if host_builds {
-        "Helpers build these pieces now, at the same time; their results come back to you as delegate results. Then you integrate: write the entry point, connect the pieces, run the checks and finish. A piece whose helper failed you build yourself."
+        "Subagents build these pieces now, at the same time; their results come back to you as delegate results. Then you integrate: write the entry point, connect the pieces, run the checks and finish. A piece whose subagent failed you build yourself."
     } else {
         "Build them at the same time: in your next turn call delegate with kind build once per piece (task, files, check), then integrate the pieces, run the checks and finish. If you see that they do depend on each other, build them yourself."
     };

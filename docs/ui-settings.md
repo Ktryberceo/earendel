@@ -104,7 +104,7 @@ A missing key is today's behaviour.
 | Sessioni | auto-archive, archived list, projects folder | `autoArchive` in refreshSessions; Open WebUI archive toggle; DeveloperWindow's import panel |
 | Spazio di lavoro | work folder, repository search, terminal variables | ProjectPanel's shell; `WorkspaceSettings.repositories` → DeveloperWindow import |
 | Sicurezza | command approval (Mai / Solo rischiosi / Sempre), commands always allowed, approval wait, Oscura i segreti | sandbox `command_risk.rs` classifies; host `command_approval.rs` keeps the requests (`/earendel/commands`); job `tool_loop` run_command and chat `sandbox.rs` wait; the work window's card (Nega is the default); connectors.rs `pending_ttl` (never above 30 min); engine `cloud/redact.rs` before a cloud request |
-| Modelli › Riserva e aiutanti | reserve model, helpers | engine `cloud.json` `fallback_model`; `tl.parallel` capped in runtime_env.rs |
+| Modelli › Sotto-agenti e Riserva | reserve model, subagents | engine `cloud.json` `fallback_model`; `tl.parallel` capped in runtime_env.rs |
 | Avanzate › Limiti di Arc | steps, retries, file read, command output | `construct_job` (`init_tool_loop`, `ToolsConfig`) |
 | Voce | dictation on/off, language, max length, read aloud, voice | QuickEntryDictation; Open WebUI user settings (`responseAutoPlayback`, `audio.tts.voice`) |
 

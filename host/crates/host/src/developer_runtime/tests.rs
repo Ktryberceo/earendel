@@ -650,10 +650,10 @@ fn the_delivery_says_which_helpers_really_worked() {
     let asked = "sono parti separate: falle fare in parallelo a più aiutanti";
     let none = super::with_helpers(text, asked, &[json!({"phase": "check", "ok": true})]);
     assert_eq!(none, "Progetto verificato.\n\nCosa ho fatto: Tre parti separate come richiesto, eseguite in parallelo.\n\n\
-        Aiutanti: nessuno. Ho scritto e verificato io ogni parte, una dopo l\u{2019}altra; in Earendel gli aiutanti \
+        Sotto-agenti: nessuno. Ho scritto e verificato io ogni parte, una dopo l\u{2019}altra; in Earendel i sotto-agenti \
         cercano, controllano e provano, ma il codice lo scrivo io.\n\nSe vuoi una copia, usa Scarica.");
     for request in ["usa dei sotto-agenti", "use subagents for this", "chiedi a un helper", "lavorate in più agenti"] {
-        assert!(super::with_helpers("Fatto.", request, &[]).contains("Aiutanti: nessuno."), "{request}");
+        assert!(super::with_helpers("Fatto.", request, &[]).contains("Sotto-agenti: nessuno."), "{request}");
     }
     assert_eq!(super::with_helpers(text, "uno strumento che conta le righe", &[]), text, "nobody asked, nothing ran: no line");
     let rows = [json!({"phase": "delegate", "kind": "explore", "ok": true, "turns": 3}),
@@ -661,7 +661,7 @@ fn the_delivery_says_which_helpers_really_worked() {
                 json!({"phase": "delegate", "kind": "diagnose", "ok": false, "reason": "stopped_by_person"}),
                 json!({"phase": "delegate", "kind": "experiment", "ok": false, "reason": "subagent_timeout"})];
     let used = super::with_helpers("Fatto.", "uno strumento", &rows);
-    assert_eq!(used, "Fatto.\n\nAiutanti: 3, uno alla volta: esplorazione (riuscita), controllo (fermato da te), esperimento (non riuscito).");
+    assert_eq!(used, "Fatto.\n\nSotto-agenti: 3, uno alla volta: esplorazione (riuscita), controllo (fermato da te), esperimento (non riuscito).");
 }
 
 /// Builder parts (2026-10-30): what each built, its check, whether it was merged, and whether
@@ -674,7 +674,7 @@ fn the_delivery_says_what_each_builder_built_and_whether_they_worked_together() 
         json!({"phase": "delegate", "kind": "build", "ok": false, "reason": "merge_conflict", "files": ["main.py"], "conflicts": ["main.py"], "check_ok": true, "started_at": 102.0, "ended_at": 170.0}),
     ];
     assert_eq!(super::with_helpers("Fatto.", "uno strumento", &rows),
-        "Fatto.\n\nAiutanti: 3, in parallelo: costruzione di parser.py, tests/test_parser.py (verifica superata, unita al progetto), \
+        "Fatto.\n\nSotto-agenti: 3, in parallelo: costruzione di parser.py, tests/test_parser.py (verifica superata, unita al progetto), \
          costruzione di report.py (verifica non superata, non unita), costruzione di main.py (in conflitto con il progetto, non unita).");
     let serial = [
         json!({"phase": "delegate", "kind": "build", "ok": true, "files": ["a.py"], "merged": ["a.py"], "check_ok": true, "started_at": 100.0, "ended_at": 110.0}),
@@ -682,7 +682,7 @@ fn the_delivery_says_what_each_builder_built_and_whether_they_worked_together() 
         json!({"phase": "delegate", "kind": "build", "ok": false, "reason": "stopped_by_person", "files": ["b.py"], "started_at": 120.0, "ended_at": 125.0}),
     ];
     assert_eq!(super::with_helpers("Fatto.", "uno strumento", &serial),
-        "Fatto.\n\nAiutanti: 3, uno alla volta: costruzione di a.py (verifica superata, unita al progetto), esplorazione (riuscita), \
+        "Fatto.\n\nSotto-agenti: 3, uno alla volta: costruzione di a.py (verifica superata, unita al progetto), esplorazione (riuscita), \
          costruzione di b.py (fermata da te).");
 }
 
@@ -696,11 +696,11 @@ fn a_failed_delivery_also_says_which_helpers_worked() {
     ];
     let text = super::failure_with_helpers("developer_deadline", &json!({}), &rows, "fai fare le parti a degli aiutanti").unwrap();
     assert!(text.starts_with("Il lavoro sul progetto ha raggiunto il limite di tempo totale."), "{text}");
-    assert!(text.ends_with("\n\nAiutanti: 2, uno alla volta: costruzione di iscritti.py (verifica superata, unita al progetto), \
+    assert!(text.ends_with("\n\nSotto-agenti: 2, uno alla volta: costruzione di iscritti.py (verifica superata, unita al progetto), \
         costruzione di corsi.py (verifica superata, unita al progetto)."), "{text}");
     let failed = super::failure_with_helpers("correction_limit", &json!({}), &[json!({"phase": "check", "ok": false})], "usa dei sotto-agenti").unwrap();
-    assert!(failed.contains("Aiutanti: nessuno."), "{failed}");
-    assert!(!super::failure_with_helpers("developer_deadline", &json!({}), &[], "uno strumento").unwrap().contains("Aiutanti"));
+    assert!(failed.contains("Sotto-agenti: nessuno."), "{failed}");
+    assert!(!super::failure_with_helpers("developer_deadline", &json!({}), &[], "uno strumento").unwrap().contains("Sotto-agenti"));
 }
 
 #[test]

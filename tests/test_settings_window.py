@@ -59,7 +59,7 @@ class Wiring(unittest.TestCase):
 
     def test_the_chats_heavy_link_opens_where_the_menus_arc_models_goes(self):
         """final26 inventory: the chat's /earendel/open-heavy link opened Modelli, page 0, which after
-        the Fornitori rework is Aiutanti; it must open Arc's models, as the menu item does."""
+        the Fornitori rework is Sotto-agenti; it must open Arc's models, as the menu item does."""
         block = self.window.split('url?.path == "/earendel/open-heavy"', 1)[1][:600]
         shown = re.search(r'settings\.show\(\.(\w+), pane: (\d+)\)', block)
         self.assertIsNotNone(shown, block)

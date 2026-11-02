@@ -2,7 +2,7 @@ import Carbon.HIToolbox
 import Cocoa
 
 /// The pages ai/settings-complete adds to Impostazioni: Notifiche, Scorciatoie, Chat, Sessioni,
-/// Spazio di lavoro, Sicurezza, Voce, plus Modelli › Riserva e aiutanti and Avanzate › Limiti di
+/// Spazio di lavoro, Sicurezza, Voce, plus Modelli › Sotto-agenti e Riserva and Avanzate › Limiti di
 /// Arc. Built from SettingsKit like the others; the window holds one of these (`arc`). App choices
 /// live in UserDefaults, the host's in arc-settings.json (ArcSettings.swift).
 final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelegate {
@@ -60,7 +60,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     private let allowedSlot = NSStackView()
     private(set) var allowedRows: [SettingsRow] = []
 
-    // Modelli › Riserva e aiutanti
+    // Modelli › Sotto-agenti e Riserva
     let fallbackModel = SettingsControl.popup(ArcSettingsPages.localModels.map(\.title), nil, nil)
     private(set) var fallbackRow: SettingsRow!
     static let localModels: [(id: String, title: String)] = [("qwen3.5:9b", "Arc Light"), ("qwen3.8:27b", "Arc Medium"), ("qwen3.6:35b-coding", "Arc Heavy")]
@@ -283,11 +283,11 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
 
     let helperEffort = SettingsControl.popup(ArcHostSettings.helperEfforts.map(\.title), nil, nil)
 
-    /// Modelli › Aiutanti: how many at once (never more than the memory allows), steps, minutes, thinking.
+    /// Modelli › Sotto-agenti: how many at once (never more than the memory allows), steps, minutes, thinking.
     func helpersPage() -> NSView {
         wire(helperEffort, #selector(hostChanged(_:)))
-        return SettingsPageView(title: "Aiutanti", summary: "Arc affida parti del lavoro ad aiutanti che leggono, cercano e scrivono per lui.", groups: [
-            SettingsGroup("Aiutanti", footnote: "Il motore li lancia insieme solo se la memoria libera basta; altrimenti uno alla volta. Valgono dal prossimo lavoro.", [
+        return SettingsPageView(title: "Sotto-agenti", summary: "Arc affida parti del lavoro a sotto-agenti che leggono, cercano e scrivono per lui.", groups: [
+            SettingsGroup("Sotto-agenti", footnote: "Il motore li lancia insieme solo se la memoria libera basta; altrimenti uno alla volta. Valgono dal prossimo lavoro.", [
                 SettingsRow("maxHelpers", control: limitPopup("max_helpers")),
                 SettingsRow("limit.helper_turns", control: limitPopup("helper_turns")),
                 SettingsRow("limit.helper_minutes", control: limitPopup("helper_minutes")),
