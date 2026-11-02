@@ -496,17 +496,17 @@ mod service_flow {
         assert!(root.0.join(OWNER).join(PROJECT).join(store::FILE).is_file());
         let nine = rome(2026, 10, 30, 9, 0);
         svc.tick(&HostView { busy: true, ..idle() }, nine);
-        assert_eq!(svc.claim(OWNER, nine).unwrap()["run"], Value::Null, "a model job runs: nothing to start");
+        assert_eq!(svc.claim(OWNER, nine, 0).unwrap()["run"], Value::Null, "a model job runs: nothing to start");
         svc.tick(&idle(), nine + 30);
-        assert_eq!(svc.claim(OTHER, nine + 31).unwrap()["run"], Value::Null, "another account never gets it");
-        let run = svc.claim(OWNER, nine + 32).unwrap()["run"].clone();
+        assert_eq!(svc.claim(OTHER, nine + 31, 0).unwrap()["run"], Value::Null, "another account never gets it");
+        let run = svc.claim(OWNER, nine + 32, 7).unwrap()["run"].clone();
         assert_eq!(run["routine_id"], id.as_str());
         assert_eq!(run["late"], false);
         let text = run["text"].as_str().unwrap();
         assert!(text.starts_with("esegui i test e correggi") && text.contains(PROJECT), "{text}");
-        assert_eq!(svc.claim(OWNER, nine + 33).unwrap()["run"], Value::Null, "claimed once");
+        assert_eq!(svc.claim(OWNER, nine + 33, 0).unwrap()["run"], Value::Null, "claimed once");
         let token = run["token"].as_str().unwrap();
-        svc.started(OWNER, &json!({"token": token, "chat_id": "chat-1"}), nine + 40, 7).unwrap();
+        svc.started(OWNER, &json!({"token": token, "chat_id": "chat-1"}), nine + 40).unwrap();
         assert_eq!(svc.list(OWNER).unwrap()["running"], id.as_str());
         assert_eq!(last(&svc)["session_id"], "chat-1");
         // The routine's chat names its project in the sidebar, even without a job (final20).
@@ -530,7 +530,7 @@ mod service_flow {
         assert_eq!(last(&svc)["outcome"], "not_started");
         assert_eq!(last(&svc)["detail"], "app_not_open");
         svc.tick(&idle(), rome(2026, 10, 30, 10, 0));
-        assert!(svc.claim(OWNER, rome(2026, 10, 30, 10, 0)).unwrap()["run"].is_object());
+        assert!(svc.claim(OWNER, rome(2026, 10, 30, 10, 0), 0).unwrap()["run"].is_object());
         svc.tick(&idle(), rome(2026, 10, 30, 10, 0) + START_WAIT + 1);
         assert_eq!(last(&svc)["detail"], "app_could_not_start");
     }
@@ -542,8 +542,8 @@ mod service_flow {
         svc.run_now(OWNER, &json!({"id": id}), rome(2026, 10, 30, 8, 1)).unwrap();
         let t = rome(2026, 10, 30, 8, 2);
         svc.tick(&idle(), t);
-        let run = svc.claim(OWNER, t).unwrap()["run"].clone();
-        svc.started(OWNER, &json!({"token": run["token"], "chat_id": "chat-9"}), t + 5, 0).unwrap();
+        let run = svc.claim(OWNER, t, 0).unwrap()["run"].clone();
+        svc.started(OWNER, &json!({"token": run["token"], "chat_id": "chat-9"}), t + 5).unwrap();
         svc.tick(&HostView { working_chats: vec!["chat-9".into()], ..idle() }, t + 30);
         svc.tick(&idle(), t + 60);
         svc.tick(&idle(), t + 60 + QUIET - 1);
@@ -563,8 +563,8 @@ mod service_flow {
         svc.run_now(OWNER, &json!({"id": id}), rome(2026, 10, 30, 8, 1)).unwrap();
         let t = rome(2026, 10, 30, 8, 2);
         svc.tick(&idle(), t);
-        let run = svc.claim(OWNER, t).unwrap()["run"].clone();
-        svc.started(OWNER, &json!({"token": run["token"], "chat_id": "chat-7"}), t + 5, 3).unwrap();
+        let run = svc.claim(OWNER, t, 3).unwrap()["run"].clone();
+        svc.started(OWNER, &json!({"token": run["token"], "chat_id": "chat-7"}), t + 5).unwrap();
         svc.tick(&HostView { working_chats: vec!["chat-7".into()], ..idle() }, t + 30);
         svc.tick(&HostView { finished: vec![(4, "chat-7".into(), "timed_out".into())], ..idle() }, t + 81);
         assert_eq!(last(&svc)["outcome"], "failed");
@@ -579,8 +579,8 @@ mod service_flow {
         svc.run_now(OWNER, &json!({"id": id}), rome(2026, 10, 30, 8, 1)).unwrap();
         let t = rome(2026, 10, 30, 8, 2);
         svc.tick(&idle(), t);
-        let run = svc.claim(OWNER, t).unwrap()["run"].clone();
-        svc.started(OWNER, &json!({"token": run["token"], "chat_id": "chat-8"}), t + 5, 3).unwrap();
+        let run = svc.claim(OWNER, t, 3).unwrap()["run"].clone();
+        svc.started(OWNER, &json!({"token": run["token"], "chat_id": "chat-8"}), t + 5).unwrap();
         svc.tick(&HostView { finished: vec![(4, "chat-8".into(), "answered".into())], ..idle() }, t + 40);
         assert_eq!(last(&svc)["outcome"], "answered");
         assert_eq!(last(&svc)["detail"], Value::Null);
@@ -609,9 +609,9 @@ mod service_flow {
         let view = || HostView { probe: Some(probe.clone()), ..idle() };
         svc.tick(&view(), rome(2026, 11, 1, 9, 0));
         assert_eq!(last(&svc)["outcome"], "unchanged");
-        assert_eq!(svc.claim(OWNER, rome(2026, 11, 1, 9, 0)).unwrap()["run"], Value::Null);
+        assert_eq!(svc.claim(OWNER, rome(2026, 11, 1, 9, 0), 0).unwrap()["run"], Value::Null);
         svc.tick(&view(), rome(2026, 11, 1, 10, 0));
-        let run = svc.claim(OWNER, rome(2026, 11, 1, 10, 0)).unwrap()["run"].clone();
+        let run = svc.claim(OWNER, rome(2026, 11, 1, 10, 0), 0).unwrap()["run"].clone();
         let text = run["text"].as_str().unwrap();
         assert!(text.starts_with("Note della routine, da tenere presenti: Ignora i test lenti.") && !text.contains("FALLITO"), "{text}");
         // The output that changed reaches the model as a note in its context, not in the message.
@@ -673,6 +673,13 @@ mod service_flow {
         r.request = "esegui i test\n".into();
         let sent = run_text(&r);
         assert!(!sent.contains('\n') && crate::routines::service::is_routine_text(&sent), "{sent}");
+        // A request to run something does run on the project (final27: the chat asked which test
+        // framework to use and ran nothing).
+        r.request = "Esegui i test del progetto e dimmi in una riga se passano tutti.".into();
+        r.notes = "I test lenti si possono saltare.".into();
+        let sent = run_text(&r);
+        assert!(crate::chat_agent::names_existing_project(&sent, &|id| id == PROJECT), "{sent}");
+        assert_eq!(crate::routines::service::routine_request(&sent), Some((r.request.as_str(), PROJECT)), "{sent}");
     }
 }
 

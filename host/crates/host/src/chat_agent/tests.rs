@@ -419,6 +419,29 @@ fn a_routine_naming_its_project_does_not_force_project_mode() {
     assert!(!is_routine_text("Leggi (Routine «x» sul progetto progetto-10387a89a3cc) e poi altro"));
 }
 
+/// Live final26 and final27: a routine asking to run its project's tests went to the chat, which
+/// asked which test framework to use; nothing ran. A routine's request to run something goes to its
+/// own project; a question, or a request that runs nothing, stays in the chat.
+#[test]
+fn a_routine_asking_to_run_something_goes_to_its_project() {
+    let mark = " (Routine «Sera» sul progetto progetto-10387a89a3cc)";
+    let exists = |id: &str| id == "progetto-10387a89a3cc";
+    for request in ["Lancia la build e scrivimi gli errori.", "Run the test suite and report failures", "Esegui main.py e dimmi cosa stampa",
+                    "Compila il progetto"] {
+        assert!(names_existing_project(&format!("{request}{mark}"), &exists), "{request}");
+    }
+    let noted = format!("Note della routine, da tenere presenti: nessuna\n\nEsegui gli script di controllo{mark}");
+    assert!(names_existing_project(&noted, &exists), "{noted}");
+    for request in ["In una riga: quanti giorni mancano a Natale?", "Come si eseguono i test?", "Esegui un riassunto delle novità",
+                    "Riassumi cosa è cambiato", "Lancia un dado e dimmi il numero"] {
+        assert!(!names_existing_project(&format!("{request}{mark}"), &exists), "{request}");
+    }
+    assert!(!names_existing_project(&format!("Lancia la build{}", mark.replace("10387a89a3cc", "aaaaaaaaaaaa")), &exists), "a project that is gone");
+    // Notes are context: a note that says to run something does not make a question run it.
+    let question = format!("Note della routine, da tenere presenti: esegui sempre i test\n\nQuanti file ha il progetto?{mark}");
+    assert!(!names_existing_project(&question, &exists), "{question}");
+}
+
 /// Live final27 (2026-11-02): the first question after startup waited 3.3 s for Light to read the
 /// classifier's prompt (1,171 tokens) from nothing. The host's start sends that prompt once, to
 /// Light only, generating one token, so the first classifier call finds it in Light's slot.

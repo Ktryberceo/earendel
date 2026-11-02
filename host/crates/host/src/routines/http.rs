@@ -131,8 +131,8 @@ pub async fn answer_with(svc: &'static Service<System>, host: &Arc<Host>, method
             ("POST", "/earendel/routines/pause") => Some(svc.pause(&owner, &body, t)),
             ("POST", "/earendel/routines/delete") => Some(svc.delete(&owner, &body)),
             ("POST", "/earendel/routines/run") => Some(svc.run_now(&owner, &body, t)),
-            ("POST", "/earendel/routines/claim") => Some(svc.claim(&owner, t)),
-            ("POST", "/earendel/routines/started") => Some(svc.started(&owner, &body, t, seq_floor)),
+            ("POST", "/earendel/routines/claim") => Some(svc.claim(&owner, t, seq_floor)),
+            ("POST", "/earendel/routines/started") => Some(svc.started(&owner, &body, t)),
             ("POST", "/earendel/routines/failed") => Some(svc.failed(&owner, &body, t)),
             _ => None,
         }
@@ -200,6 +200,38 @@ mod tests {
             }
             let (_, listed) = status(&answer_with(svc, &host, "GET", "/earendel/routines", &good, b"").await.unwrap());
             assert_eq!(listed["routines"].as_array().map(Vec::len), Some(1), "nothing was created by the refused calls");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_chat_turn_that_ends_before_the_app_reports_its_chat_still_ends_the_run() {
+        // Live final27: the page's address became /c/<id> only after the answer, so `started` came
+        // after the turn's end and the run waited for the 90 s quiet rule (11:28:27 → 11:30:09).
+        let dir = scratch("routines-late-start");
+        let root = dir.join("Projects");
+        std::fs::create_dir_all(root.join(owner_of("user-1")).join("progetto-aaaaaaaaaaaa")).unwrap();
+        let svc: &'static Service<System> = Box::leak(Box::new(Service::new(root, System)));
+        let (host, _calls) = host_with(&dir, quiet_services(), Box::new(|_| ok(200, br#"{"id":"user-1"}"#)));
+        let mut good = Headers::new();
+        good.insert("authorization".into(), "Bearer good".into());
+        let create = br#"{"name":"Notte","request":"esegui i test","project_id":"progetto-aaaaaaaaaaaa","schedule_text":"ogni giorno alle 3"}"#;
+        run(&host, async {
+            let (_, made) = status(&answer_with(svc, &host, "POST", "/earendel/routines/create", &good, create).await.unwrap());
+            let id = json!({"id": made["routine"]["id"]}).to_string();
+            answer_with(svc, &host, "POST", "/earendel/routines/run", &good, id.as_bytes()).await.unwrap();
+            svc.tick(&view(&host), now());
+            let (_, claim) = status(&answer_with(svc, &host, "POST", "/earendel/routines/claim", &good, b"").await.unwrap());
+            let token = claim["run"]["token"].as_str().expect("a run to start").to_string();
+            let turn = json!({"message_id": "m-1", "chat_id": "chat-late", "outcome": "risposta"});
+            host.remember(&crate::task_loop::state::Turn::new(turn, true));
+            let started = json!({"token": token, "chat_id": "chat-late"}).to_string();
+            let (code, _) = status(&answer_with(svc, &host, "POST", "/earendel/routines/started", &good, started.as_bytes()).await.unwrap());
+            assert_eq!(code, 200);
+            svc.tick(&view(&host), now());
+            let (_, listed) = status(&answer_with(svc, &host, "GET", "/earendel/routines", &good, b"").await.unwrap());
+            assert_eq!(listed["routines"][0]["last_run"]["outcome"], "answered", "{listed}");
+            assert_eq!(listed["running"], Value::Null, "the turn's end ends the run at once");
         });
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -34,6 +34,10 @@ struct Ready {
     late: bool,
     since: i64,
     claimed: Option<i64>,
+    /// The host's end counter when the app claimed the run, before its chat existed: every end of
+    /// that chat after it is this run's. Taken at `started` it missed a turn that ended before the
+    /// page's address showed the chat (live final27: 11:28:27 turn, 11:30:09 quiet rule).
+    seq_floor: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -80,9 +84,28 @@ pub struct Service<Z> {
 pub fn run_text(routine: &Routine) -> String {
     let mut before = String::new();
     if !routine.notes.trim().is_empty() {
-        before.push_str(&format!("Note della routine, da tenere presenti: {}\n\n", routine.notes.trim()));
+        before.push_str(&format!("{NOTES_LEAD}{}\n\n", routine.notes.trim()));
     }
     format!("{before}{} {ROUTINE_MARK}{}» sul progetto {})", routine.request.trim_end(), routine.name, routine.project)
+}
+
+/// How [`run_text`] opens the routine's notes, before its request.
+const NOTES_LEAD: &str = "Note della routine, da tenere presenti: ";
+
+/// A routine's text ([`is_routine_text`]) as its request, without the notes and the mark, and the
+/// project it runs on; None for any other text or a malformed project id.
+pub fn routine_request(text: &str) -> Option<(&str, &str)> {
+    if !is_routine_text(text) {
+        return None;
+    }
+    let at = text.rfind(ROUTINE_MARK)?;
+    let project = text[at..].rsplit_once("» sul progetto ")?.1.strip_suffix(')')?;
+    let request = &text[..at];
+    let request = match request.strip_prefix(NOTES_LEAD) {
+        Some(noted) => noted.split_once("\n\n").map_or("", |(_, rest)| rest),
+        None => request,
+    };
+    project_ok(project).then_some((request.trim(), project))
 }
 
 /// Lines in `now` and not in `before`, each line counted as many times as it appears.
@@ -208,6 +231,7 @@ impl Runner for Gate<'_, '_> {
             late,
             since: 0,
             claimed: None,
+            seq_floor: 0,
         });
         Ok(token)
     }
@@ -415,12 +439,13 @@ impl<Z: Zone> Service<Z> {
     }
 
     /// The app asks for a run to start; only the routine's owner gets it, once.
-    pub fn claim(&self, owner: &str, now: i64) -> Res {
+    pub fn claim(&self, owner: &str, now: i64, seq_floor: u64) -> Res {
         let mut desk = self.lock();
         let Some(ready) = desk.ready.as_mut().filter(|r| r.owner == owner && r.claimed.is_none()) else {
             return Ok(json!({"run": null}));
         };
         ready.claimed = Some(now);
+        ready.seq_floor = seq_floor;
         Ok(json!({"run": {
             "token": ready.token, "routine_id": ready.routine, "name": ready.name, "project_id": ready.project,
             "text": ready.text, "late": ready.late,
@@ -428,7 +453,7 @@ impl<Z: Zone> Service<Z> {
     }
 
     /// The app opened the chat for a claimed run.
-    pub fn started(&self, owner: &str, body: &Value, now: i64, seq_floor: u64) -> Res {
+    pub fn started(&self, owner: &str, body: &Value, now: i64) -> Res {
         let token = body["token"].as_str().ok_or((400, "invalid_run"))?;
         let chat = body["chat_id"].as_str().and_then(|c| plain(c, 64)).filter(|c| c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-')).ok_or((400, "invalid_run"))?;
         let mut desk = self.lock();
@@ -440,7 +465,7 @@ impl<Z: Zone> Service<Z> {
         }
         self.save(owner, &ready.project, &routines)?;
         desk.ready = None;
-        desk.flight = Some(Flight { owner: owner.into(), project: ready.project, routine: ready.routine, chat: chat.clone(), since: now, seq_floor, quiet_since: None });
+        desk.flight = Some(Flight { owner: owner.into(), project: ready.project, routine: ready.routine, chat: chat.clone(), since: now, seq_floor: ready.seq_floor, quiet_since: None });
         Ok(json!({"chat_id": chat}))
     }
 
