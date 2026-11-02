@@ -306,7 +306,7 @@ impl<'a> Subagent<'a> {
     pub(crate) fn budget(&self) -> (i64, usize, f64) {
         match self.part {
             Some(_) => (crate::developer_builder::BUILD_TURNS, crate::developer_builder::BUILD_CONTEXT_BYTES, crate::developer_builder::BUILD_WALL_S),
-            // Impostazioni › Modelli › Agenti: steps and minutes the person chose (today's by default).
+            // Impostazioni › Modelli › Sotto-agenti: steps and minutes the person chose (today's by default).
             None => {
                 let cfg = &self.job.st().tl.cfg;
                 (cfg.subagent_turns, CONTEXT_BYTES, cfg.subagent_wall_s)
@@ -398,7 +398,7 @@ impl<'a> Subagent<'a> {
             }
             let forced = budget.is_some();
             // thinks and not forced
-            // Agenti › Ragionamento «Spento» (no budget): the agent answers without thinking.
+            // Sotto-agenti › Ragionamento «Spento» (no budget): the subagent answers without thinking.
             let off = job.st().tl.cfg.subagent_think_bytes == 0;
             let think = if py::truthy(&thinks) { json!(!forced && !off) } else { thinks.clone() };
             let tools = if forced { json!([report().clone()]) } else { self.tools() };

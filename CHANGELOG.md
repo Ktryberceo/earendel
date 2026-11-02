@@ -2,10 +2,12 @@
 
 ## Unreleased
 
-### Agenti, not aiutanti
-- Every text a person reads now calls Arc's subagents «agenti»: Impostazioni › Modelli › Agenti, the
-  delivery's «Agenti:» line, the Agenti panel's queue note, the job card, Aiuto, the Ferma tooltip and
-  the chat's tool label «Un agente». The delegate tool and the builder note say «agent» to the model.
+### Sotto-agenti, not aiutanti
+- Every text a person reads now calls Arc's subagents «sotto-agenti» (founder, 2026-11-02: «dove si
+  parla di sotto-agente scrivi sotto-agente»; «agente» stays for Arc and agents in general):
+  Impostazioni › Modelli › Sotto-agenti, the delivery's «Sotto-agenti:» line, the Agenti panel's queue
+  note, the job card, Aiuto, the Ferma tooltip and the chat's tool label «Un sotto-agente». The
+  delegate tool and the builder note say «subagent» to the model.
 
 ### Chat replies closed without text
 - A reply Open WebUI closes with no visible text and no tool still running now ends at once with

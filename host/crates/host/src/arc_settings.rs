@@ -27,7 +27,7 @@ pub const LIMITS: [(&str, i64, i64, i64); 7] = [
     ("read_limit_kb", 8, 128, (earendel_job::developer_tools::READ_LIMIT_BYTES / 1024) as i64),
     ("output_excerpt_bytes", 1024, 16384, earendel_job::developer_tools::OUTPUT_EXCERPT_BYTES as i64),
     ("max_helpers", 1, 4, 4),
-    // Impostazioni › Modelli › Agenti: an agent's steps and minutes.
+    // Impostazioni › Modelli › Sotto-agenti: a subagent's steps and minutes.
     ("helper_turns", 4, 40, earendel_job::developer_subagent::MAX_TURNS),
     ("helper_minutes", 5, 60, (earendel_job::developer_subagent::WALL_LIMIT_S / 60.0) as i64),
 ];

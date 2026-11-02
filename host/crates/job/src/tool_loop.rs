@@ -150,7 +150,7 @@ pub fn existing_tests_limit(seconds: f64) -> f64 {
 }
 
 /// The Agenti panel's line when build parts wait in turn because the Mac's memory is taken.
-pub const QUEUED_FOR_MEMORY: &str = "agenti in coda: memoria del Mac occupata";
+pub const QUEUED_FOR_MEMORY: &str = "sotto-agenti in coda: memoria del Mac occupata";
 
 /// [`QUEUED_FOR_MEMORY`] when `parts` build parts run `cap` at a time for lack of memory.
 pub fn queued_note(parts: usize, cap: usize, memory_limited: bool) -> Option<&'static str> {

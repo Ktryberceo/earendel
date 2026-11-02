@@ -597,7 +597,7 @@ fn the_plan_is_journaled_before_the_first_call() {
     assert_eq!(row["goal"], "Tre strumenti");
     assert_eq!(row["parts"].as_array().unwrap().len(), 2);
     assert_eq!(row["host_builds"], true);
-    assert!(row["parts_note"].as_str().unwrap().contains("Agents build these pieces now"));
+    assert!(row["parts_note"].as_str().unwrap().contains("Subagents build these pieces now"));
     assert!(read.invalid.is_none() && !read.torn);
 }
 

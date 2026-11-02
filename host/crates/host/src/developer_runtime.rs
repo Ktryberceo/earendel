@@ -724,7 +724,7 @@ pub fn with_helpers(text: &str, request: &str, rows: &[Value]) -> String {
         if !HELPER_WORDS.iter().any(|w| lowered.contains(w)) {
             return text.to_string();
         }
-        "Agenti: nessuno. Ho scritto e verificato io ogni parte, una dopo l\u{2019}altra; in Earendel gli agenti \
+        "Sotto-agenti: nessuno. Ho scritto e verificato io ogni parte, una dopo l\u{2019}altra; in Earendel i sotto-agenti \
          cercano, controllano e provano, ma il codice lo scrivo io."
             .to_string()
     } else {
@@ -751,7 +751,7 @@ pub fn with_helpers(text: &str, request: &str, rows: &[Value]) -> String {
             })
             .collect();
         let how = if overlapped(&ran) { "in parallelo" } else { "uno alla volta" };
-        format!("Agenti: {}, {how}: {}.", ran.len(), parts.join(", "))
+        format!("Sotto-agenti: {}, {how}: {}.", ran.len(), parts.join(", "))
     };
     let tail = "\n\nSe vuoi una copia, usa Scarica.";
     match text.strip_suffix(tail) {
