@@ -501,14 +501,15 @@ class PreparationUnderTheEngine(unittest.TestCase):
     embedded engine it downloads nothing and warms Heavy and Light; with Ollama it first retires an
     older release's Python resident monitor. prepare_models.py is not shipped (2026-10-30)."""
 
-    def run_prepare(self, engine, step='prepare_models'):
+    def run_prepare(self, engine, step='prepare_models', show_engine=False):
         with tempfile.TemporaryDirectory() as temp:
             temp = Path(temp)
             scripts = temp / 'Resources'
             scripts.mkdir()
             log = temp / 'calls'
             (scripts / 'earendel-engine').write_text(f'#!/bin/sh\necho {engine}\n')
-            (scripts / 'earendel-setup').write_text(f'#!/bin/sh\necho "setup $*" >> {log}\n')
+            shown = ' engine=${EARENDEL_MODEL_ENGINE:-}' if show_engine else ''
+            (scripts / 'earendel-setup').write_text(f'#!/bin/sh\necho "setup $*{shown}" >> {log}\n')
             (scripts / 'prepare_models.py').write_text(f'import sys\nopen({str(log)!r}, "a").write("python " + " ".join(sys.argv[1:]) + "\\n")\n')
             for name in ('earendel-engine', 'earendel-setup'):
                 (scripts / name).chmod(0o755)
@@ -527,6 +528,15 @@ class PreparationUnderTheEngine(unittest.TestCase):
     def test_heavy_from_the_menu_is_the_rust_preparation(self):
         self.assertEqual(self.run_prepare('embedded', 'install_heavy'), ['setup prepare-models heavy'])
         self.assertEqual(self.run_prepare('ollama', 'install_heavy'), ['setup prepare-models heavy'])
+
+    def test_the_preparation_is_told_the_chosen_engine(self):
+        # Live 2026-11-02: the Ollama app pulled about 6.5 GB. The preparation pulls through Ollama
+        # only when told EARENDEL_MODEL_ENGINE=ollama, never because Ollama answers on the port.
+        for step in ('prepare_models', 'install_heavy'):
+            for engine in ('embedded', 'ollama'):
+                calls = self.run_prepare(engine, step, show_engine=True)
+                self.assertTrue(calls[-1].startswith('setup prepare-models '), calls)
+                self.assertTrue(calls[-1].endswith(f' engine={engine}'), (step, calls))
 
 
 class DockerChatDetection(unittest.TestCase):

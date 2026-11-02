@@ -31,6 +31,8 @@ struct Fake {
     loaded: Option<Vec<Val>>,
     dual: Option<bool>,
     embedded: bool,
+    /// The engine chosen is the embedded one (no `EARENDEL_MODEL_ENGINE=ollama`).
+    embedded_chosen: bool,
     reports: RefCell<Vec<Report>>,
     states: RefCell<Vec<(String, String)>>,
     metadata: Option<Val>,
@@ -142,6 +144,10 @@ impl Prepare for Fake {
 
     fn embedded_engine(&self) -> PyResult<bool> {
         Ok(self.embedded)
+    }
+
+    fn ollama_chosen(&self) -> bool {
+        !self.embedded_chosen
     }
 
     fn ownership(&self) -> PyResult<Box<dyn std::any::Any>> {
@@ -582,6 +588,8 @@ fn test_process_interruption_releases_lock_and_retry_reuses_partial() {
         c.args(["prepare-models", "heavy"])
             .env("HOME", home.path())
             .env("OLLAMA_URL", &server.url)
+            // The fake server is Ollama: the preparation pulls through it only when it is chosen.
+            .env("EARENDEL_MODEL_ENGINE", "ollama")
             .env("OLLAMA_MODELS", home.path())
             .env("EARENDEL_HEAVY_MANIFEST_URL", format!("{}/manifest", server.url))
             .stdout(std::process::Stdio::null())
@@ -707,4 +715,27 @@ fn test_download_line_carries_model_and_bytes_for_speed_and_time_left() {
         line,
         r#"EARENDEL_MODEL {"phase": "downloading", "message": "Scarico Arc Light…", "detail": "Arc Light: 3200 / 6550 MB", "percent": 48.9, "model": "qwen3.5:9b", "label": "Arc Light", "done_bytes": 3200000000, "total_bytes": 6550000000}"#
     );
+}
+
+/// Live 2026-11-02: the Ollama app pulled about 6.5 GB for a preparation that should have used the
+/// embedded engine. Whatever answers on the model port, only `EARENDEL_MODEL_ENGINE=ollama` lets
+/// startup or «Installa Arc Heavy» pull through Ollama; the embedded choice with no embedded
+/// engine answering is a failure that pulls nothing.
+#[test]
+fn test_embedded_choice_never_pulls_through_ollama() {
+    for args in [["startup"], ["heavy"]] {
+        let mut fake = Fake::new(&closed_url());
+        fake.embedded_chosen = true;
+        fake.embedded = false;
+        fake.pull_override = Some(Box::new(|_| Ok(())));
+        fake.installed_fixed = Some(vec![]);
+        fake.loaded = Some(vec![]);
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        assert_eq!(fake.main(&args), 1, "{args:?}");
+        assert!(fake.pull_calls.borrow().is_empty(), "{args:?}: {:?}", fake.pull_calls.borrow());
+        let reports = fake.reports.borrow();
+        let last = reports.last().unwrap();
+        assert_eq!(last.0, "error");
+        assert!(last.2.contains("motore integrato"), "{last:?}");
+    }
 }

@@ -303,6 +303,13 @@ pub trait Prepare {
         }
     }
 
+    /// Ollama is the engine only when `EARENDEL_MODEL_ENGINE` says `ollama` (mac-setup.sh passes
+    /// `earendel-engine selected`, whose rule is `settings::choose`); anything else is the embedded
+    /// engine, whatever answers on the model port.
+    fn ollama_chosen(&self) -> bool {
+        std::env::var("EARENDEL_MODEL_ENGINE").is_ok_and(|v| v.trim() == "ollama")
+    }
+
     /// Startup with the embedded engine: every model of the menu that is not on disk is
     /// downloaded through the engine (pinned manifest, SHA-256 per file, resumed after an
     /// interruption), Light first so the chat can start as soon as possible. Then Heavy and
@@ -650,6 +657,11 @@ pub trait Prepare {
 
     fn main(&self, args: &[String]) -> i32 {
         let outcome = (|| -> PyResult<()> {
+            // Pulls go through Ollama only when Ollama is the chosen engine, never because it is
+            // the program answering on the model port (live 2026-11-02: the Ollama app pulled 6.5 GB).
+            if !self.ollama_chosen() && !self.embedded_engine()? {
+                return Err(runtime("Il motore integrato non risponde. Il registro è in Application Support/Earendel/engine.log. Premi Riprova."));
+            }
             if args == ["heavy"] {
                 self.pull(HEAVY)?;
                 self.report("installed", "Arc Heavy scaricato.", "Aggiorno il menu dei modelli. Non lo carico in memoria.", Val::Null);
