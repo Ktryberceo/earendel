@@ -1129,6 +1129,12 @@ pub fn clear_chat_text(text: &str) -> bool {
     if has_phrase(&words, &ASKS_FOR_WORK) {
         return false;
     }
+    question_form(trimmed)
+}
+
+/// One question after an optional short lead-in that asks for no work ("In tre righe: …?"): a single
+/// sentence ending in '?' whose first word (after "e", "ma"…) is a question word.
+fn question_form(trimmed: &str) -> bool {
     let question = match trimmed.rsplit_once(':') {
         Some((lead, rest)) => {
             let lead = plain_words(lead);
@@ -1188,21 +1194,21 @@ fn carries(body: &Value, history: Option<&Value>, any_file: bool) -> bool {
 /// on which the keyword rules agree, is settled: as the chat.
 pub fn rule_route(body: &Value, history: Option<&Value>, routes: &Routes) -> Result<Option<&'static str>, Raise> {
     let current = di::current(body);
-    let tables = asks_table_figures(body, &current)?;
-    if !(clear_chat_text(&current) || tables) || shows_other_work(body, &current, history, routes, tables)? {
+    let reads = asks_table_figures(body, &current)? || asks_about_documents(body, &current, history)?;
+    if !(clear_chat_text(&current) || reads) || shows_other_work(body, &current, history, routes, reads)? {
         return Ok(None);
     }
     Ok(Some("chat"))
 }
 
 /// The turn shows a sign of work other than the chat: it asks to change files, carries attachments
-/// (unless `tables`: a question the chat filter answers from attached tables) or images, continues a
-/// project of this host, or the keyword rules name a project or a file.
-fn shows_other_work(body: &Value, current: &str, history: Option<&Value>, routes: &Routes, tables: bool) -> Result<bool, Raise> {
+/// (unless `reads`: a question the chat answers from attached documents or tables) or images,
+/// continues a project of this host, or the keyword rules name a project or a file.
+fn shows_other_work(body: &Value, current: &str, history: Option<&Value>, routes: &Routes, reads: bool) -> Result<bool, Raise> {
     Ok(asks_to_change_files(current)
-        || (!tables && !crate::chat_commands::attachments(body)?.is_empty())
+        || (!reads && !crate::chat_commands::attachments(body)?.is_empty())
         // Live final27k: the message's own `files` (the CSV) counted as media.
-        || if tables { carries_images(body, history) } else { carries_media(body, history) }
+        || if reads { carries_images(body, history) } else { carries_media(body, history) }
         || !project_note(body, current, history, routes)?.is_empty()
         || !crate::chat_commands::delivered_note(body)?.is_empty()
         || keyword_opinion(body, routes)? != "chat")
@@ -1233,6 +1239,59 @@ fn asks_table_figures(body: &Value, current: &str) -> Result<bool, Raise> {
         && !words.iter().any(|w| WORK_VERBS.contains(&w.as_str()))
         && !has_phrase(&words, &ASKS_FOR_WORK)
         && !has_phrase(&words, &FILE_ASKS))
+}
+
+/// Files the chat reads and answers from: text documents and tables, never code, notebooks or images.
+const DOCUMENT_SUFFIXES: [&str; 12] = [".txt", ".text", ".md", ".markdown", ".pdf", ".docx", ".doc", ".odt", ".rtf", ".epub", ".csv", ".tsv"];
+/// Verbs that change a document or a program, and words that name a program (generic: no test request).
+const CHANGE_VERBS: [&str; 16] = ["correggi", "modifica", "aggiorna", "sistema", "traduci", "riscrivi", "compila", "testa",
+                                  "fix", "edit", "update", "translate", "rewrite", "compile", "test", "debug"];
+const PROGRAM_WORDS: [&str; 10] = ["programma", "script", "codice", "app", "applicazione", "funzione", "program", "code", "function", "notebook"];
+/// Words that ask for a file to keep (FILE_ASKS without the words that only name the attached one).
+const KEEP_ASKS: [&str; 16] = ["scarica", "scaricare", "scaricabile", "download", "downloadable", "salva", "salvami", "salvare",
+                               "save", "esporta", "esportami", "export", "xlsx", "excel", "foglio", "spreadsheet"];
+/// An imperative that only reads a document ("Riassumi il documento").
+const READING_VERBS: [&str; 10] = ["riassumi", "sintetizza", "spiega", "elenca", "descrivi", "summarize", "summarise", "explain", "list", "describe"];
+
+/// The names of the files attached to this turn or to an earlier message of the chat.
+fn attached_names(body: &Value, history: Option<&Value>) -> Result<Vec<String>, Raise> {
+    let name = |f: &Value| {
+        let named = f.get("name").and_then(Value::as_str).filter(|n| !n.is_empty());
+        named.or_else(|| f.get("file").and_then(|n| n.get("filename")).and_then(Value::as_str)).unwrap_or("").to_lowercase()
+    };
+    let mut names: Vec<String> = crate::chat_commands::attachments(body)?.iter().map(name).collect();
+    for source in [get(body, "messages"), history.unwrap_or(&Value::Null)] {
+        for message in source.as_array().into_iter().flatten() {
+            names.extend(get(message, "files").as_array().into_iter().flatten().map(name));
+        }
+    }
+    Ok(names)
+}
+
+/// A short question about attached documents (text, PDF, Word, Markdown, tables) that asks for nothing
+/// to be made, run, changed or saved: the chat answers it from the documents' text (live final27o:
+/// 12.58 s and 11.28 s of classifier thinking before such answers). A request to build a program over
+/// the file, fix code or save a result still goes to the classifier.
+fn asks_about_documents(body: &Value, current: &str, history: Option<&Value>) -> Result<bool, Raise> {
+    let trimmed = current.trim();
+    if trimmed.is_empty() || text::len(trimmed) > CLEAR_CHAT_CHARS || trimmed.contains('\n') {
+        return Ok(false);
+    }
+    let names = attached_names(body, history)?;
+    if names.is_empty() || !names.iter().all(|n| DOCUMENT_SUFFIXES.iter().any(|s| n.ends_with(s))) {
+        return Ok(false);
+    }
+    let names_place = trimmed.split_whitespace().any(|t| t.starts_with('/') || t.starts_with('~') || t.contains("://"));
+    if names_place || !crate::at_references::tokens(trimmed).is_empty() {
+        return Ok(false);
+    }
+    let words = plain_words(trimmed);
+    let asks_work = words.iter().any(|w| WORK_VERBS.contains(&w.as_str()) || CHANGE_VERBS.contains(&w.as_str())
+        || PROGRAM_WORDS.contains(&w.as_str()))
+        || has_phrase(&words, &ASKS_FOR_WORK)
+        || has_phrase(&words, &KEEP_ASKS);
+    let reads = question_form(trimmed) || words.first().is_some_and(|w| READING_VERBS.contains(&w.as_str()));
+    Ok(reads && !asks_work)
 }
 
 /// With `EARENDEL_ROUTER_CAPTURE=<file>` (a debugging launch only, never set by the app), each
