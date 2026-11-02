@@ -340,6 +340,13 @@ enum SidebarCheck {
         pick(sidebar.filterMenu(), "Espandi tutto")
         expect(titles(sidebar).contains("Spese di casa") && titles(sidebar).contains("Irrigazione"), "all unfolded")
         expect(SessionFilter.load(defaults).collapsed.isEmpty, "folding is not saved")
+        // A project's readable name is spoken as it is, never capitalized word by word (final27c:
+        // «Main.Py, Testo.Txt E Altri 4»); the fixed sections in sentence case.
+        let named = "Arc · 2026-11-02 11:21 · main.py, testo.txt e altri 4"
+        sidebar.projectNames = ["orto": named]
+        let spoken = descendants(sidebar).filter { $0.accessibilityRole() == .button }.compactMap { $0.accessibilityLabel() }
+        expect(spoken.contains(named + ", espansa") && spoken.contains("Senza progetto, espansa"), "headers spoken: \(spoken)")
+        sidebar.projectNames = [:]
         // Archived: shown last when asked; the window fetches them on the change.
         sidebar.show(archived: [session("x", "Vecchio progetto", 40 * 86_400, project: nil, state: "idle")])
         expect(!titles(sidebar).contains("Vecchio progetto"), "archived hidden by default")
