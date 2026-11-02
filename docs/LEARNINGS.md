@@ -1890,3 +1890,13 @@ Rule: read a chat from `history`, the visible branch from `currentId` up the `pa
 regenerated answer left behind is not visible text), by time when there is no `currentId`;
 `chat.messages` only when there is no history. The index schema went to 2, so indexes built before
 are rebuilt once at the next open. Evidence: `a_chat_is_found_by_arc_s_answer_and_by_a_later_question`.
+
+## 2026-11-02 — A class substring selector also matches Tailwind's child variants: the «+» menu hid itself
+
+Final27c, live: the composer's «+» highlighted on click but its menu never showed; «Integrazioni»,
+same `Dropdown.svelte`, opened. loader.js found the menu's items with `[class*="h-[1.6875rem]"]`,
+but Open WebUI 0.11.4's `DropdownMenu.svelte` gives the menu's own box `[&>button]:h-[1.6875rem]`,
+so the box matched too; it contains «Allega file», a label to hide, and got `display:none`. The
+Node test passed because its fake DOM had items only. Rule: a `[class*=…]` match on a Tailwind
+class can hit containers (`[&>x]:…` variants); act only on an element with no match inside it, and
+build fake DOMs from the real component's markup, wrapper included. Evidence: `tests/test_input_menu.cjs`.
