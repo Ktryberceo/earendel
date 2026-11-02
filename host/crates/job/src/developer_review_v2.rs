@@ -41,11 +41,17 @@ pub const MAX_DEFECTS: usize = 8;
 /// (closing the stream makes Ollama stop) and repeated once without thinking.
 pub const THINK_CALL_LIMIT_S: i64 = 300;
 /// Output token caps per step (thinking counts toward the cap).
-pub const OUTPUT_TOKENS: [(&str, i64); 5] =
-    [("extract", 3000), ("trace", 9000), ("check", 900), ("judge", 6000), ("acceptance", 8000)];
+/// "contract": every contract that finished on 2026-11-02 was under 600 tokens, and three of nine ran
+/// to the 8000 of "acceptance" (2-3 minutes each, thrown away), so it has its own cap.
+pub const OUTPUT_TOKENS: [(&str, i64); 6] =
+    [("extract", 3000), ("trace", 9000), ("check", 900), ("judge", 6000), ("acceptance", 8000), ("contract", 2500)];
 pub const HOST_INPUT_DIR: &str = "build/in/";
 /// Reasoning room beyond the answer; 8000 let a runaway judge burn 300 s (2026-10-24).
 pub const THINK_TOKENS: i64 = 2000;
+/// Thinking bytes a thinking attempt may write before its answer starts. The largest thinking that
+/// finished on 2026-11-02 was 19 492 bytes (a judge); the runaways went on to the output cap, 8000 or
+/// 11 000 tokens and up to five minutes, before the answer was asked again without thinking.
+pub const THINK_BUDGET_BYTES: usize = 24_000;
 /// `developer_jobs.GENERATION_LIMIT_S`, the default `timeout` of [`run_review_v2`].
 pub const GENERATION_LIMIT_S: i64 = 900;
 
@@ -832,12 +838,27 @@ pub struct ReviewOptions {
     pub check_thinking: Value,
     pub timeout: Value,
     pub brief: Value,
+    /// Steps asked without thinking: their thinking ran out earlier in this job ([`runaway_steps`]).
+    pub no_thinking: Vec<String>,
 }
 
 impl Default for ReviewOptions {
     fn default() -> Self {
-        ReviewOptions { thinking: json!(true), check_thinking: json!(false), timeout: json!(GENERATION_LIMIT_S), brief: Value::Null }
+        ReviewOptions { thinking: json!(true), check_thinking: json!(false), timeout: json!(GENERATION_LIMIT_S), brief: Value::Null, no_thinking: Vec::new() }
     }
+}
+
+impl ReviewOptions {
+    fn thinking_for(&self, step: &str) -> Value {
+        if self.no_thinking.iter().any(|s| s == step) { json!(false) } else { self.thinking.clone() }
+    }
+}
+
+/// The steps of a review's `metrics` whose thinking attempt ran out and fell back (job-time
+/// 2026-11-02: the same step ran out again in the next review of the same job).
+pub fn runaway_steps(metrics: &Value) -> Vec<String> {
+    let Value::Object(steps) = metrics else { return Vec::new() };
+    steps.iter().filter(|(_, m)| m.get("thinking_fallback").is_some_and(|f| !f.is_null())).map(|(k, _)| k.clone()).collect()
 }
 
 fn s(v: &Value, key: &str) -> Result<String, PyFail> {
@@ -878,7 +899,7 @@ fn row(pairs: Vec<(&str, Value)>) -> Value {
 /// per-requirement difference searches are short focused questions without thinking.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_review_v2(generate: &dyn Generate, request: &Value, runtime: &Value, role: &Value, source: &Value, host_support: &Value, checks: &Value, options: &ReviewOptions) -> Result<Value, PyFail> {
-    let ReviewOptions { thinking, check_thinking, timeout, brief } = options;
+    let ReviewOptions { check_thinking, timeout, brief, .. } = options;
     let context = render_context(request, runtime, role, source, host_support, checks, brief)?;
     let mut metrics = Map::new();
     // Extraction reads only the request; thinking there tends to run into its cap and
@@ -912,7 +933,7 @@ pub async fn run_review_v2(generate: &dyn Generate, request: &Value, runtime: &V
     let requirements_v = Value::Array(requirements);
     let trace_v = validator_for(trace_schema());
     let (mut trace, m) = generate
-        .generate(trace_messages(&context, &requirements_v)?, trace_schema(), &trace_v, timeout.clone(), thinking.clone(), "trace")
+        .generate(trace_messages(&context, &requirements_v)?, trace_schema(), &trace_v, timeout.clone(), options.thinking_for("trace"), "trace")
         .await?;
     metrics.insert("trace".into(), m);
     // A trace covering under half the requirements is inconclusive: retried once, and the
@@ -923,7 +944,7 @@ pub async fn run_review_v2(generate: &dyn Generate, request: &Value, runtime: &V
     if 2 * traced < total {
         retried = true;
         match generate
-            .generate(trace_messages(&context, &requirements_v)?, trace_schema(), &trace_v, timeout.clone(), thinking.clone(), "trace")
+            .generate(trace_messages(&context, &requirements_v)?, trace_schema(), &trace_v, timeout.clone(), options.thinking_for("trace"), "trace")
             .await
         {
             Ok((retry, m)) => {
@@ -1047,7 +1068,7 @@ pub async fn run_review_v2(generate: &dyn Generate, request: &Value, runtime: &V
             candidates.iter().enumerate().map(|(n, c)| format!("{}. {}", n + 1, pyv::fstr(&c["text"]))).collect();
         let judge_v = validator_for(judge_schema());
         match generate
-            .generate(check_messages(JUDGE_INSTRUCTION, &context, &listing.join("\n")), judge_schema(), &judge_v, timeout.clone(), thinking.clone(), "judge")
+            .generate(check_messages(JUDGE_INSTRUCTION, &context, &listing.join("\n")), judge_schema(), &judge_v, timeout.clone(), options.thinking_for("judge"), "judge")
             .await
         {
             Ok((judged, m)) => {
@@ -1150,6 +1171,8 @@ pub struct ChatCall {
     pub format_schema: Value,
     pub think: Option<Value>,
     pub num_predict: Value,
+    /// Thinking bytes before the answer, past which the stream stops (`thinking_budget`).
+    pub think_budget: Option<f64>,
 }
 
 /// `chat_turn(model, messages, tools, timeout, ...) -> (reply, metrics)`.
@@ -1188,6 +1211,7 @@ impl OllamaGenerate<'_> {
             format_schema: schema.clone(),
             think: Some(json!(think)),
             num_predict: json!(tokens),
+            think_budget: think.then_some(THINK_BUDGET_BYTES as f64),
         };
         let (reply, metrics) = match self.chat.chat(&self.model, messages, json!([]), call).await {
             Ok(answer) => answer,
@@ -1195,6 +1219,9 @@ impl OllamaGenerate<'_> {
             // thinking run can trip it before num_predict does: same as an output cap.
             Err(error) if error.is("ValueError") && error.message() == "model_output_too_large" => {
                 return Err(PyFail::output_limit("review_output_limit"));
+            }
+            Err(error) if error.is("ValueError") && error.message() == earendel_core::ollama_stream::THINKING_BUDGET => {
+                return Err(PyFail::output_limit("review_thinking_budget"));
             }
             Err(error) => return Err(error),
         };
@@ -1237,8 +1264,11 @@ impl Generate for OllamaGenerate<'_> {
                     }
                     Err(error) => return Err(error),
                 };
-                let left = seconds - started.elapsed().as_secs_f64();
+                // The lost attempt's time, which the fallback's own metrics do not show.
+                let lost = started.elapsed().as_secs_f64();
+                let left = seconds - lost;
                 let (value, metrics) = self.once(messages, schema, validator, pycompat::json::float(left), false, tokens).await?;
+                let metrics = with_key(&metrics, "thinking_lost_ms", pycompat::json::float(lost * 1000.0))?;
                 return Ok((value, with_key(&metrics, "thinking_fallback", json!(fallback))?));
             }
             self.once(messages, schema, validator, timeout, false, tokens).await
@@ -1395,6 +1425,7 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
                 check_thinking: p["check_thinking"].clone(),
                 timeout: p["timeout"].clone(),
                 brief: p["brief"].clone(),
+                no_thinking: Vec::new(),
             };
             reply(crate::bridge::block_on(run_review_v2(
                 &generate, &p["request"], &p["runtime"], &p["role"], &p["source"], &p["host_support"], &p["checks"], &options,
@@ -1521,5 +1552,117 @@ mod tests {
         assert_eq!(result["finish"], json!(false));
         assert!(result["reasons"][0]["detail"].as_str().unwrap().contains("not judged"));
         assert_eq!(*model.steps.borrow(), vec!["extract", "trace", "judge"]);
+    }
+
+    /// A chat that records each call and answers from a script (an `Err` message is raised as
+    /// the transport's ValueError).
+    struct Calls {
+        answers: std::cell::RefCell<Vec<Result<Value, &'static str>>>,
+        calls: std::cell::RefCell<Vec<ChatCall>>,
+    }
+
+    impl Chat for Calls {
+        fn chat<'a>(&'a self, _model: &'a Value, _messages: Value, _tools: Value, call: ChatCall) -> Fut<'a, Generated> {
+            Box::pin(async move {
+                self.calls.borrow_mut().push(call);
+                match self.answers.borrow_mut().remove(0) {
+                    Ok(answer) => Ok((json!({"content": answer.to_string(), "done_reason": "stop"}), json!({"elapsed_ms": 1.0}))),
+                    Err(message) => Err(PyFail::raise("ValueError", message)),
+                }
+            })
+        }
+    }
+
+    fn calls(answers: Vec<Result<Value, &'static str>>) -> Calls {
+        Calls { answers: std::cell::RefCell::new(answers), calls: Default::default() }
+    }
+
+    /// job-time 2026-11-02: four of ten traces and one of eight judges thought until the output cap
+    /// (11 000 and 8 000 tokens, up to 4-5 minutes each) and were thrown away. A thinking attempt now
+    /// carries a thinking budget, so a runaway stops at it; the answer is asked again without
+    /// thinking, as before, and the time the lost attempt took is recorded.
+    #[test]
+    fn a_runaway_thinking_attempt_stops_at_the_thinking_budget_and_its_time_is_recorded() {
+        let verdicts = json!({"verdicts": []});
+        let chat = calls(vec![Err("thinking_budget"), Ok(verdicts.clone())]);
+        let generate = ollama_generate(json!("heavy"), json!(THINK_CALL_LIMIT_S), json!(11434), &chat);
+        let validator = validator_for(judge_schema());
+        let (value, metrics) =
+            crate::bridge::block_on(generate.generate(json!([]), judge_schema(), &validator, json!(GENERATION_LIMIT_S), json!(true), "judge")).unwrap();
+        assert_eq!(value, verdicts);
+        let calls = chat.calls.borrow();
+        assert_eq!(calls[0].think, Some(json!(true)));
+        assert_eq!(calls[0].think_budget, Some(THINK_BUDGET_BYTES as f64));
+        assert_eq!(calls[1].think, Some(json!(false)));
+        assert_eq!(calls[1].think_budget, None);
+        assert_eq!(metrics["thinking_fallback"], json!("review_thinking_budget"));
+        assert!(metrics["thinking_lost_ms"].as_f64().is_some(), "{metrics}");
+    }
+
+    /// The budget sits above every thinking that finished (largest measured 19 492 bytes, judge,
+    /// 2026-11-02) and below a run to the cap.
+    #[test]
+    fn the_thinking_budget_leaves_room_for_every_measured_thinking_that_finished() {
+        assert!(THINK_BUDGET_BYTES > 19_492);
+        assert!(THINK_BUDGET_BYTES < 4 * (tokens_for("judge").unwrap() + THINK_TOKENS) as usize);
+    }
+
+    /// job-time 2026-11-02: three of nine contracts ran to the shared 8 000-token cap of the
+    /// "acceptance" step (2-3 minutes each, the answer thrown away), while every contract that
+    /// finished was under 600 tokens. The contract has its own cap.
+    #[test]
+    fn the_contract_has_its_own_output_cap_fitted_to_measured_contracts() {
+        let contract = tokens_for("contract").unwrap();
+        assert!(contract >= 4 * 561, "{contract}");
+        assert!(contract < tokens_for("acceptance").unwrap());
+        let chat = calls(vec![Ok(json!({"verdicts": []}))]);
+        let generate = ollama_generate(json!("heavy"), json!(THINK_CALL_LIMIT_S), json!(11434), &chat);
+        let validator = validator_for(judge_schema());
+        crate::bridge::block_on(generate.generate(json!([]), judge_schema(), &validator, json!(600), json!(false), "contract")).unwrap();
+        assert_eq!(chat.calls.borrow()[0].num_predict, json!(contract));
+    }
+
+    struct Thinking {
+        answers: std::cell::RefCell<Vec<Value>>,
+        thinking: std::cell::RefCell<Vec<(String, Value)>>,
+    }
+
+    impl Generate for Thinking {
+        fn generate<'a>(&'a self, _messages: Value, _schema: &'a Value, validator: &'a dyn Validator, _timeout: Value, thinking: Value, step: &'a str) -> Fut<'a, Generated> {
+            Box::pin(async move {
+                self.thinking.borrow_mut().push((step.to_string(), thinking));
+                let answer = self.answers.borrow_mut().remove(0);
+                let metrics = if step == "trace" { json!({"thinking_fallback": "review_thinking_budget"}) } else { json!({}) };
+                Ok((validator.validate(answer)?, metrics))
+            })
+        }
+    }
+
+    /// job-time 2026-11-02 (job 20261102T125355): the trace thought to the cap in both reviews of
+    /// one job, about three minutes each time, and both answers came from the fallback. A step whose
+    /// thinking ran out once is asked without thinking for the rest of the job; the others keep it.
+    #[test]
+    fn a_step_whose_thinking_ran_out_is_asked_without_thinking_next_time() {
+        let script = || vec![
+            json!({"requirements": [{"requirement": "sum", "expected": "prints 5"}]}),
+            json!({"traces": [{"number": 1, "actual": "prints 4", "status": "not_met", "quote": ""}], "defects": []}),
+            json!({"verdicts": [{"claim": 1, "real": true, "material": true, "explanation": "prints 4", "code_meets_request": false}]}),
+        ];
+        let model = Thinking { answers: std::cell::RefCell::new(script()), thinking: Default::default() };
+        let first = crate::bridge::block_on(run_review_v2(
+            &model, &json!("Sum."), &json!("rust"), &json!("development"), &src(), &Value::Null, &json!([]), &ReviewOptions::default(),
+        ))
+        .unwrap();
+        assert_eq!(runaway_steps(&first["metrics"]), vec!["trace".to_string()]);
+        let options = ReviewOptions { no_thinking: runaway_steps(&first["metrics"]), ..Default::default() };
+        let model = Thinking { answers: std::cell::RefCell::new(script()), thinking: Default::default() };
+        crate::bridge::block_on(run_review_v2(&model, &json!("Sum."), &json!("rust"), &json!("development"), &src(), &Value::Null, &json!([]), &options))
+            .unwrap();
+        let thinking: Vec<(String, Value)> = model.thinking.borrow().clone();
+        assert_eq!(thinking, vec![(s_("extract"), json!(false)), (s_("trace"), json!(false)), (s_("judge"), json!(true))]);
+    }
+
+    fn s_(text: &str) -> String {
+        text.to_string()
     }
 }

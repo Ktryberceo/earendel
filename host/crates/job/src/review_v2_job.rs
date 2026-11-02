@@ -135,7 +135,8 @@ impl Job {
             let checks: Vec<Value> = st.feedback.iter().filter(|row| py::has(row, "profile")).cloned().collect();
             (st.support.clone(), checks, if self.kind.tool_loop { st.tl.brief.clone() } else { Value::Null })
         };
-        let options = v2::ReviewOptions { thinking: self.a().review_v2_thinking.clone(), brief, ..Default::default() };
+        let no_thinking = self.st().review_no_thinking.clone();
+        let options = v2::ReviewOptions { thinking: self.a().review_v2_thinking.clone(), brief, no_thinking, ..Default::default() };
         let result = v2::run_review_v2(
             &generate,
             py::idx(&contract, "request")?,
@@ -168,6 +169,11 @@ impl Job {
             ("summary_sha256", s(&py::sha_text(&summary)?)),
         ]);
         let mut st = self.st();
+        for runaway in v2::runaway_steps(get(&result, "metrics")) {
+            if !st.review_no_thinking.contains(&runaway) {
+                st.review_no_thinking.push(runaway);
+            }
+        }
         st.review_report = report.clone();
         st.report_gen += 1;
         st.review_status = if py::truthy(&finish) { "completed".into() } else { "concern".into() };

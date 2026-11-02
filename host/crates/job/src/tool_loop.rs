@@ -327,6 +327,8 @@ struct CheckerGenerator<'a> {
     name: &'static str,
     limit: i64,
     callable: Option<&'a dyn crate::jobs_host::Callable>,
+    /// The output cap's step: "contract" has its own ([`crate::developer_review_v2::OUTPUT_TOKENS`]).
+    step: &'static str,
 }
 
 impl Generator for CheckerGenerator<'_> {
@@ -336,7 +338,7 @@ impl Generator for CheckerGenerator<'_> {
             match self.callable {
                 Some(generate) => {
                     let (schema, validator) = crate::jobs_bridge::v2_schema_args(self.name, self.schema)?;
-                    generate.call(vec![self.messages.clone(), schema, validator, limit, json!(false), s("acceptance")], Map::new(), scope).await
+                    generate.call(vec![self.messages.clone(), schema, validator, limit, json!(false), s(self.step)], Map::new(), scope).await
                 }
                 None => {
                     let model = if py::truthy(&self.job.a().review_v2_model) { self.job.a().review_v2_model.clone() } else { self.job.st().model.clone() };
@@ -345,7 +347,7 @@ impl Generator for CheckerGenerator<'_> {
                     let validator = crate::developer_review_v2::validator_for(self.schema);
                     use crate::developer_review_v2::Generate;
                     let (value, metrics) = generate
-                        .generate(self.messages.clone(), self.schema, &validator, limit, json!(false), "acceptance")
+                        .generate(self.messages.clone(), self.schema, &validator, limit, json!(false), self.step)
                         .await
                         .map_err(JobError::from)?;
                     Ok(py::tuple(vec![value, metrics]))
@@ -366,7 +368,7 @@ impl crate::developer_checker::Judge for CheckerJudge<'_> {
         Box::pin(async move {
             let generator = CheckerGenerator {
                 job: self.job, h: self.h, messages, schema, name: "JUDGE_SCHEMA",
-                limit: crate::developer_checker::JUDGE_LIMIT_S, callable: self.h.judge_generate,
+                limit: crate::developer_checker::JUDGE_LIMIT_S, callable: self.h.judge_generate, step: "acceptance",
             };
             let (value, _) = py::unpack2(self.job.generation(self.h, &generator, json!([])).await?)?;
             Ok(value)
@@ -3566,7 +3568,7 @@ impl Job {
         let messages = checker::with_planned(messages, planned);
         let generator = CheckerGenerator {
             job: self, h, messages: messages.clone(), schema: checker::contract_schema(), name: "CONTRACT_SCHEMA",
-            limit: checker::CONTRACT_LIMIT_S, callable: h.contract_generate,
+            limit: checker::CONTRACT_LIMIT_S, callable: h.contract_generate, step: "contract",
         };
         let started = monotonic();
         let outcome = async { py::unpack2(self.generation(h, &generator, json!([])).await?) }.await;
@@ -3580,7 +3582,7 @@ impl Job {
                 } else {
                     let again = CheckerGenerator {
                         job: self, h, messages: checker::with_missing(messages, &missing), schema: checker::contract_schema(), name: "CONTRACT_SCHEMA",
-                        limit: checker::CONTRACT_LIMIT_S, callable: h.contract_generate,
+                        limit: checker::CONTRACT_LIMIT_S, callable: h.contract_generate, step: "contract",
                     };
                     let second = async { py::unpack2(self.generation(h, &again, json!([])).await?) }.await;
                     let second_value = match &second {
@@ -3613,7 +3615,9 @@ impl Job {
                     return Err(error);
                 }
                 let reason = py::or(error.message(), &error.type_name()).to_string();
-                self.history_push(dict(vec![("phase", s("contract")), ("ok", json!(false)), ("reason", s(&reason))]));
+                // The time a failed contract took, which no metrics show (job-time 2026-11-02).
+                let elapsed = py::float(dt::round1(monotonic() - started));
+                self.history_push(dict(vec![("phase", s("contract")), ("ok", json!(false)), ("reason", s(&reason)), ("elapsed_s", elapsed)]));
             }
             Err(error) => return Err(error),
         }

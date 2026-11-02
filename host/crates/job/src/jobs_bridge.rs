@@ -451,6 +451,9 @@ impl v2::Chat for NativeChat<'_> {
                 kwargs.insert("think".into(), think.clone());
             }
             kwargs.insert("num_predict".into(), call.num_predict.clone());
+            if let Some(budget) = call.think_budget {
+                kwargs.insert("think_budget".into(), pycompat::json::float(budget));
+            }
             let result = match self.python {
                 Some(f) => f.call(args, kwargs, self.scope.clone()).await,
                 None => native_chat(model, messages, tools, &call).await,
@@ -475,7 +478,7 @@ async fn native_chat(model: &Value, messages: Value, tools: Value, call: &ChatCa
         num_predict: call.num_predict.clone(),
         num_ctx: Value::Null,
         model_sampling: false,
-        think_budget: None,
+        think_budget: call.think_budget,
         actor_num_ctx: json!(crate::developer_tools::actor_num_ctx()),
         keep_alive: s(ollama::KEEP_ALIVE),
         stream_limit: crate::developer_tools::STREAM_LIMIT_BYTES,

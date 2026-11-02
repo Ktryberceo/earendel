@@ -298,6 +298,7 @@ fn a_finish_that_changed_nothing_is_not_held_to_the_checker() {
 struct Contracts {
     answers: Mutex<Vec<Result<Value, String>>>,
     seen: Mutex<Vec<String>>,
+    steps: Mutex<Vec<String>>,
 }
 
 impl Callable for Contracts {
@@ -307,6 +308,7 @@ impl Callable for Contracts {
     fn call<'a>(&'a self, args: Vec<Value>, _kwargs: Map<String, Value>, _scope: Scope) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
             self.seen.lock().unwrap().push(args.first().cloned().unwrap_or(Value::Null).to_string());
+            self.steps.lock().unwrap().push(args.get(5).map(py::str_of).unwrap_or_default());
             let mut answers = self.answers.lock().unwrap();
             match if answers.is_empty() { Err("review_output_limit".to_string()) } else { answers.remove(0) } {
                 Ok(value) => Ok(py::tuple(vec![value, json!({"eval_count": 1})])),
@@ -336,7 +338,7 @@ fn a_contract_that_failed_before_the_code_is_asked_again_and_run_at_finish() {
          "sees": "Mostra parole con 3 e file con 1.", "shows": ["parole"]},
         {"given": {"args": ["altro.txt"], "stdin": "", "keys": "", "steps": [], "files": [{"name": "altro.txt", "text": "file File mondo\n"}]},
          "sees": "Mostra file con 2 e mondo con 1.", "shows": ["file"]}]});
-    let contracts = Contracts { answers: Mutex::new(vec![Err("review_output_limit".into()), Ok(contract)]), seen: Mutex::new(vec![]) };
+    let contracts = Contracts { answers: Mutex::new(vec![Err("review_output_limit".into()), Ok(contract)]), seen: Mutex::new(vec![]), steps: Mutex::new(vec![]) };
     let finish = call("finish", json!({"summary": "Conta le parole."}));
     let model = Model { arc: Mutex::new(vec![turn(vec![call("write_file", json!({"path": "main.py", "content": program})), finish])]), parts: Mutex::new(vec![]) };
     let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
@@ -357,6 +359,8 @@ fn a_contract_that_failed_before_the_code_is_asked_again_and_run_at_finish() {
     let seen = contracts.seen.lock().unwrap();
     assert_eq!(seen.len(), 2, "asked once before the code and once more at finish");
     assert!(seen[1].contains("<planned_files>main.py</planned_files>"), "the second ask names the delivered program: {}", seen[1]);
+    // job-time 2026-11-02: the contract has its own output cap, not the acceptance spec's.
+    assert_eq!(*contracts.steps.lock().unwrap(), vec!["contract".to_string(), "contract".to_string()]);
 }
 
 /// A background command on the real sandbox through the job's workspace: its output arrives while
