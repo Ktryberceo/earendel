@@ -2005,3 +2005,22 @@ measured. Evidence: `a_cloud_turn_without_signs_of_work_is_chat_without_the_clas
 - Risk: a full 576 KiB view at 2.41 bytes/token is ≈ 245K tokens, ≈ 261K with the 16,384-token output.
 - Evidence: docs/design/job-context.md; tests `job_tests::a_tool_result_over_128_kib_keeps_head_and_tail`,
   `job_tests::the_newer_exchanges_give_way_before_the_context_is_too_large`.
+
+## 2026-11-02 — A saved slot of a hybrid model is reusable only at llama-server's checkpoints
+
+Read in llama.cpp b11960 (tools/server/server-context.cpp, the bundled release): `POST /slots/N?action=save`
+writes the sequence state at the slot's last token and then appends the slot's context checkpoints;
+`restore` loads both. For Qwen3.5/3.6 (recurrent layers) a new prompt sharing only part of the
+restored tokens cannot roll the state back token by token: the server takes the last checkpoint at or
+below the common prefix, else reads the whole prompt again ("forcing full prompt re-processing").
+Checkpoints are made at the start of a user message (always the first one and the last one, others
+at least `checkpoint_min_step` apart) and 4 + ubatch and 4 tokens before the prompt's end, at most
+`n_ctx_checkpoints`, oldest dropped first. Consequences for the slot cache (ds4 ideas, commits
+42f88a6a..f0195ac7): a file is worth restoring for another request only if it shares at least the
+messages before the first question (system, tools), so the lookup counts shared messages, not bytes;
+an anchor needs no special prefill stop as ds4 does, because the first user message's checkpoint is
+already in any saved file. A very long chat may have lost its first checkpoint (oldest dropped):
+then the restore costs time and llama-server reads everything again; the miss line shows it.
+`timings.cache_n` (or `usage.prompt_tokens_details.cached_tokens`) is the reused count after any
+checkpoint rollback, which is what the miss line reports. Not yet measured live: route time with
+Light cold after an anchor exists, a long attachment asked again after a timeout.

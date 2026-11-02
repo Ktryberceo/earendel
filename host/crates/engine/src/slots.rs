@@ -13,7 +13,22 @@
 //! 15 GB in the folder). Before a request whose key is not what the slot holds (another chat, or
 //! nothing since the engine started) the saved file is restored. llama-server still compares the
 //! restored tokens with the new prompt, so a stale file costs time, never a wrong answer. Short
-//! prompts are not saved, and the folder is kept under a byte limit, oldest file first.
+//! prompts are not saved, and the folder is kept under a byte limit, oldest chat first.
+//!
+//! From ds4's disk KV cache (2026-11-02, output/dwarfstar-studio/RAPPORTO.md §2 and §4):
+//! - every saved file has a `.marks` file beside it: hashes of the request at each message boundary
+//!   ([`marks`]), never its text;
+//! - with no file of its own chat, a request takes the file sharing the longest start with it, at
+//!   least its system messages ([`Shape::stable`]). This works for Qwen's hybrid layers because
+//!   llama-server (b11960, server-context.cpp) checkpoints the recurrent state at each user message's
+//!   start and near the prompt's end, appends those checkpoints to the slot file, and on a shorter
+//!   common prefix rolls back to the last checkpoint inside it;
+//! - a prompt of [`ANCHOR_TOKENS`] or more whose start no file holds is saved as that start's
+//!   anchor (`<model>-anchor-<mark>.bin`): the router's system and tools, a short chat's system;
+//! - a long request cut before its answer ([`CUT_AFTER`]) keeps what it read, saved when needed;
+//! - after each answer that read again more than [`MISS_TOKENS`] beyond its new tail, one log line
+//!   says what the slot held and where the prompt parted from it ([`miss_line`]);
+//! - the byte limit drops chats before anchors.
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -33,7 +48,159 @@ pub fn prefix_key(router_id: &str, request: &Value) -> Option<String> {
         h.update(part.to_string().as_bytes());
         h.update([0]);
     }
-    Some(h.finalize().iter().take(12).map(|b| format!("{b:02x}")).collect())
+    Some(hex(h))
+}
+
+fn hex(h: Sha256) -> String {
+    h.finalize().iter().take(12).map(|b| format!("{b:02x}")).collect()
+}
+
+/// A request's start at every message boundary: `[0]` hashes the model and the tools, `[i]` those and
+/// the first `i` messages. Two requests share their first `k` messages exactly when their first
+/// `k + 1` marks are equal. Hashes only: no text of the chat is kept or logged.
+pub fn marks(router_id: &str, request: &Value) -> Vec<String> {
+    let mut h = Sha256::new();
+    for part in [json!(router_id), request["tools"].clone()] {
+        h.update(part.to_string().as_bytes());
+        h.update([0]);
+    }
+    let mut out = vec![hex(h.clone())];
+    for m in request["messages"].as_array().into_iter().flatten() {
+        h.update(m.to_string().as_bytes());
+        h.update([0]);
+        out.push(hex(h.clone()));
+    }
+    out
+}
+
+/// Number of leading marks two requests share (0: other tools or another model).
+pub fn shared(a: &[String], b: &[String]) -> usize {
+    a.iter().zip(b).take_while(|(x, y)| x == y).count()
+}
+
+/// What the slot cache needs to know of a request, without its text.
+#[derive(Debug, Clone, Default)]
+pub struct Shape {
+    pub marks: Vec<String>,
+    /// The first user message's hash: the same question with another system or tools is the same
+    /// chat whose start changed, not another chat.
+    pub topic: String,
+    pub roles: Vec<String>,
+    /// Tokens the messages would take, from their size (≈3 bytes per token; LEARNINGS 2026-10-29
+    /// measured 2.8): a request cut before llama-server counted them is judged by this.
+    pub estimate: i64,
+    /// Messages before the first question (the system's): with the tools, the start every request
+    /// of this kind repeats, and where llama-server keeps a checkpoint (the first user message).
+    pub stable: usize,
+}
+
+impl Shape {
+    pub fn of(router_id: &str, request: &Value) -> Shape {
+        let messages = request["messages"].as_array().cloned().unwrap_or_default();
+        let topic = messages.iter().find(|m| m["role"] == "user").map(|m| {
+            let mut h = Sha256::new();
+            h.update(m["content"].to_string().as_bytes());
+            hex(h)
+        });
+        Shape {
+            marks: marks(router_id, request),
+            topic: topic.unwrap_or_default(),
+            roles: messages.iter().map(|m| m["role"].as_str().unwrap_or("?").to_string()).collect(),
+            estimate: (json!(messages).to_string().len() / 3) as i64,
+            stable: messages.iter().position(|m| m["role"] == "user").unwrap_or(messages.len()),
+        }
+    }
+}
+
+/// llama-server's environment for `EARENDEL_SLOTS_DEBUG=1`: on a cache miss it logs the tokens
+/// around the divergence, old and new (`LLAMA_SERVER_SLOTS_DEBUG`). Off by default: they are the
+/// chat's text.
+pub fn debug_env(get: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    match get("EARENDEL_SLOTS_DEBUG").as_deref() {
+        Some(v) if !v.is_empty() && v != "0" => vec![("LLAMA_SERVER_SLOTS_DEBUG".into(), "1".into())],
+        _ => vec![],
+    }
+}
+
+/// What a slot holds, as far as this process knows: the marks of its last request and its tokens.
+#[derive(Debug, Clone, Default)]
+pub struct Held {
+    pub marks: Vec<String>,
+    pub topic: String,
+    pub tokens: i64,
+}
+
+/// An answer's prompt as llama-server reports it: all its tokens, and those taken from the slot.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub prompt: i64,
+    pub cached: Option<i64>,
+}
+
+impl Usage {
+    /// From a reply or a stream frame (`timings` on llama-server's last frame, `usage` otherwise).
+    pub fn of(v: &Value) -> Usage {
+        let t = &v["timings"];
+        match (t["prompt_n"].as_i64(), t["cache_n"].as_i64()) {
+            (None, None) => Usage {
+                prompt: v["usage"]["prompt_tokens"].as_i64().unwrap_or(0),
+                cached: v["usage"]["prompt_tokens_details"]["cached_tokens"].as_i64(),
+            },
+            (p, c) => Usage { prompt: p.unwrap_or(0) + c.unwrap_or(0), cached: c },
+        }
+    }
+
+    /// The fuller of two frames' counts.
+    pub fn merge(self, other: Usage) -> Usage {
+        if other.prompt >= self.prompt {
+            Usage { prompt: other.prompt, cached: other.cached.or(self.cached) }
+        } else {
+            self
+        }
+    }
+}
+
+/// Tokens read again below which a reply is not reported as a miss; also the room llama-server may
+/// roll back to its checkpoint near the end of the last prompt (4 + one 512-token batch).
+pub const MISS_TOKENS: i64 = 1024;
+
+/// The miss line of an answer that read again more of its prompt than the slot's content explains
+/// (ds4's diagnostics, 2026-11-02): tokens reused and read, what the slot held, the messages shared
+/// and where the prompt parted from it. Counts and roles only, never the chat's text: the tokens
+/// around the divergence go to llama-server's own log only with `EARENDEL_SLOTS_DEBUG=1`.
+pub fn miss_line(router_id: &str, slot: usize, shape: &Shape, held: Option<&Held>, usage: Usage) -> Option<String> {
+    let cached = usage.cached?;
+    let recomputed = usage.prompt - cached;
+    if recomputed < MISS_TOKENS || shape.marks.is_empty() {
+        return None;
+    }
+    let head = format!("cache miss {router_id} slot {slot}: {cached} of {} prompt tokens reused ({recomputed} read again)", usage.prompt);
+    let Some(h) = held else { return Some(format!("{head}; cold: the slot held nothing known")) };
+    if h.marks.is_empty() {
+        return Some(format!("{head}; the slot held {} tokens of unknown messages", h.tokens));
+    }
+    let depth = shared(&h.marks, &shape.marks);
+    let held_messages = h.marks.len() - 1;
+    let common = depth.saturating_sub(1);
+    let reason = if depth == 0 {
+        if h.topic == shape.topic { "tools changed".to_string() } else { "other chat".to_string() }
+    } else if common >= held_messages {
+        if cached + MISS_TOKENS >= h.tokens {
+            return None;
+        }
+        "same messages, fewer tokens: the template rendered earlier text differently, or llama-server went back to a checkpoint".to_string()
+    } else {
+        // Before the first question another question means another chat; at or after it the two
+        // cannot be told apart (LEARNINGS 2026-10-30: the document moved out of the first question).
+        let first_user = shape.roles.iter().position(|r| r == "user").unwrap_or(0);
+        let role = shape.roles.get(common).map_or("?", String::as_str);
+        match (h.topic == shape.topic, common < first_user) {
+            (true, _) => format!("message {common} ({role}) changed"),
+            (false, true) => "other chat".to_string(),
+            (false, false) => format!("message {common} ({role}) changed: another chat on the same start, or its first question rewritten"),
+        }
+    };
+    Some(format!("{head}; the slot held {} tokens, {held_messages} messages, {common} shared; {reason}", h.tokens))
 }
 
 /// The slot a request takes, and whether it already holds the request's chat.
@@ -62,6 +229,32 @@ pub struct Lease {
     pub key: String,
     /// What was restored, for the log.
     pub note: Option<String>,
+    pub shape: Shape,
+    /// What the slot held when the request was sent (after any restore).
+    pub held: Option<Held>,
+    pub started: std::time::Instant,
+}
+
+struct Unsaved {
+    /// The file's key: the chat's, or `anchor-<mark>` for a stable start.
+    key: String,
+    at: std::time::Instant,
+    tokens: i64,
+    marks: Vec<String>,
+    topic: String,
+}
+
+impl Unsaved {
+    fn of(key: &str, tokens: i64, shape: &Shape) -> Unsaved {
+        Unsaved { key: key.into(), at: std::time::Instant::now(), tokens, marks: shape.marks.clone(), topic: shape.topic.clone() }
+    }
+}
+
+/// A saved file's start, from the marks file beside it.
+struct Saved {
+    name: String,
+    held: Held,
+    bytes: u64,
 }
 
 #[derive(Default)]
@@ -70,18 +263,31 @@ struct State {
     holds: HashMap<String, HashMap<usize, String>>,
     busy: HashMap<String, Vec<usize>>,
     slots: HashMap<String, usize>,
-    /// Slots holding a long chat not saved since its last answer: (key, when it was answered, tokens).
-    unsaved: HashMap<String, HashMap<usize, (String, std::time::Instant, i64)>>,
+    /// Slots holding a long chat (or an anchor) not saved since its last answer.
+    unsaved: HashMap<String, HashMap<usize, Unsaved>>,
     /// Tokens in each chat's file on disk, by file name.
     on_disk: HashMap<String, i64>,
     /// Bytes this process has written to the folder.
     written: u64,
+    held: HashMap<String, HashMap<usize, Held>>,
 }
 
 /// A chat's file is written again only with at least this many new tokens, or a tenth more: fewer
 /// are cheaper to reread after a restore than 1.5-2.9 GB of Heavy's slot to write (final25's day:
 /// 790 saves in engine.log).
 pub const RESAVE_TOKENS: i64 = 2048;
+
+/// A request this long that ended without its prompt counted (cut by the time limit, the caller
+/// gone) has read some of it into the slot: that is kept like an answered chat (2026-11-02, a 212 KB
+/// attachment read up to 52K tokens and lost at the 120 s limit).
+pub const CUT_AFTER: Duration = Duration::from_secs(15);
+
+/// The tokens of a slot cut while reading: unknown until llama-server saves it (`n_saved`).
+const UNKNOWN_TOKENS: i64 = i64::MAX / 4;
+
+/// A prompt at least this long whose stable start no saved file holds is kept as that start's
+/// anchor (ds4 anchors prompts of 512-30000 tokens).
+pub const ANCHOR_TOKENS: i64 = 512;
 
 pub fn worth_saving(tokens: i64, on_disk: Option<i64>) -> bool {
     match on_disk {
@@ -103,7 +309,10 @@ pub struct SlotCache {
 impl SlotCache {
     pub fn new(dir: PathBuf, max_bytes: u64, min_tokens: i64) -> SlotCache {
         let _ = std::fs::create_dir_all(&dir);
-        SlotCache { dir, max_bytes, min_tokens, idle: Duration::from_secs(600), state: Mutex::new(State::default()) }
+        let cache = SlotCache { dir, max_bytes, min_tokens, idle: Duration::from_secs(600), state: Mutex::new(State::default()) };
+        // A folder left over the budget (a smaller budget, files of an older engine) is pruned now.
+        cache.prune();
+        cache
     }
 
     /// The same cache saving chats idle for `idle` instead of ten minutes.
@@ -114,7 +323,7 @@ impl SlotCache {
 
     /// Saves `slot` of `router_id` when it holds an unsaved chat; the log line, if any.
     fn save_unsaved(&self, router_port: u16, router_id: &str, slot: usize) -> Option<String> {
-        let (key, _, tokens) = self.state().unsaved.get_mut(router_id)?.remove(&slot)?;
+        let Unsaved { key, tokens, marks, topic, .. } = self.state().unsaved.get_mut(router_id)?.remove(&slot)?;
         let name = Self::file_name(router_id, &key);
         let on_disk = if self.dir.join(&name).is_file() { self.state().on_disk.get(&name).copied() } else { None };
         if !worth_saving(tokens, on_disk) {
@@ -126,7 +335,11 @@ impl SlotCache {
             if let Ok(text) = &outcome {
                 let reply: Value = serde_json::from_str(text).unwrap_or(Value::Null);
                 st.written += reply["n_written"].as_u64().unwrap_or(0);
-                st.on_disk.insert(name.clone(), reply["n_saved"].as_i64().unwrap_or(tokens));
+                let saved = reply["n_saved"].as_i64().unwrap_or(if tokens == UNKNOWN_TOKENS { 0 } else { tokens });
+                st.on_disk.insert(name.clone(), saved);
+                // Beside the file, its start: hashes only, for the longest-start lookup after a restart.
+                let start = json!({"model": router_id, "marks": marks, "topic": topic, "tokens": saved});
+                let _ = std::fs::write(self.dir.join(marks_name(&name)), start.to_string());
             }
             st.written as f64 / 1e9
         };
@@ -146,7 +359,7 @@ impl SlotCache {
             let st = self.state();
             st.unsaved
                 .iter()
-                .flat_map(|(id, m)| m.iter().filter(|(_, (_, at, _))| at.elapsed() >= self.idle).map(move |(s, _)| (id.clone(), *s)))
+                .flat_map(|(id, m)| m.iter().filter(|(_, u)| u.at.elapsed() >= self.idle).map(move |(s, _)| (id.clone(), *s)))
                 .filter(|(id, s)| !st.busy.get(id).is_some_and(|b| b.contains(s)))
                 .collect()
         };
@@ -177,6 +390,18 @@ impl SlotCache {
     /// Before a request: take a free slot and restore this chat's saved slot into it when it holds
     /// something else.
     pub fn acquire(&self, router_port: u16, router_id: &str, key: &str) -> Lease {
+        self.take(router_port, router_id, key, Shape::default())
+    }
+
+    /// [`acquire`](Self::acquire) for an OpenAI request: its chat's key and its shape. `None`
+    /// without a user message.
+    pub fn acquire_request(&self, router_port: u16, router_id: &str, request: &Value) -> Option<Lease> {
+        let key = prefix_key(router_id, request)?;
+        Some(self.take(router_port, router_id, &key, Shape::of(router_id, request)))
+    }
+
+    fn take(&self, router_port: u16, router_id: &str, key: &str, shape: Shape) -> Lease {
+        let started = std::time::Instant::now();
         let chosen = {
             let mut st = self.state();
             let n = st.slots.get(router_id).copied().unwrap_or(1);
@@ -188,14 +413,14 @@ impl SlotCache {
             }
             chosen
         };
-        let Some(chosen) = chosen else { return Lease { slot: None, key: key.into(), note: None } };
+        let Some(chosen) = chosen else { return Lease { slot: None, key: key.into(), note: None, shape, held: None, started } };
         let mut note = None;
         // The slot still holds this chat when it is the one not saved since its last answer, though a
         // request ended without an answer made it unknown (final22: every question on a long document
         // saved 65,000 tokens and restored the very file it had just written, 2.5-3.3 s each).
         let unsaved_here = {
             let mut st = self.state();
-            let same = st.unsaved.get(router_id).and_then(|m| m.get(&chosen.slot)).is_some_and(|(k, _, _)| k == key);
+            let same = st.unsaved.get(router_id).and_then(|m| m.get(&chosen.slot)).is_some_and(|u| u.key == key);
             if same && !chosen.holds_key {
                 st.holds.entry(router_id.into()).or_default().insert(chosen.slot, key.into());
             }
@@ -215,36 +440,96 @@ impl SlotCache {
                         st.on_disk.insert(name.clone(), n);
                     }
                     drop(st);
+                    let start = self.saved(router_id).into_iter().find(|f| f.name == name).map(|f| f.held).unwrap_or_default();
+                    self.state().held.entry(router_id.into()).or_default().insert(chosen.slot, Held { tokens: restored.unwrap_or(0), ..start });
                     touch(&self.dir.join(&name));
                 }
                 let line = format!("restore {name} into slot {}: {}", chosen.slot, outcome.unwrap_or_else(|e| e));
                 note = Some(note.map_or(line.clone(), |saved| format!("{saved}; {line}")));
+            } else if let Some(best) = self.longest_start(router_id, chosen.slot, &shape) {
+                // No file of this chat: the one sharing the longest start (an anchor, or another chat
+                // on the same system and tools), when it shares more than the slot holds now.
+                let outcome = slot_action(router_port, router_id, chosen.slot, "restore", &best.name);
+                let common = shared(&best.held.marks, &shape.marks) - 1;
+                if let Ok(text) = &outcome {
+                    let restored = serde_json::from_str::<Value>(text).ok().and_then(|v| v["n_restored"].as_i64());
+                    let file_key = best.name.trim_start_matches(&format!("{router_id}-")).trim_end_matches(".bin").to_string();
+                    let mut st = self.state();
+                    st.holds.entry(router_id.into()).or_default().insert(chosen.slot, file_key);
+                    st.held.entry(router_id.into()).or_default().insert(chosen.slot, Held { tokens: restored.unwrap_or(best.held.tokens), ..best.held.clone() });
+                    drop(st);
+                    touch(&self.dir.join(&best.name));
+                }
+                let line = format!("restore {} into slot {} ({common} of {} messages shared): {}", best.name, chosen.slot, shape.roles.len(), outcome.unwrap_or_else(|e| e));
+                note = Some(note.map_or(line.clone(), |saved| format!("{saved}; {line}")));
             }
         }
-        Lease { slot: Some(chosen.slot), key: key.into(), note }
+        let held = self.state().held.get(router_id).and_then(|m| m.get(&chosen.slot)).cloned();
+        Lease { slot: Some(chosen.slot), key: key.into(), note, shape, held, started }
     }
 
     /// After an answer: the slot holds this chat and is free again. A long chat is marked unsaved:
     /// it is written only when needed (see the module docs), never here.
-    pub fn release(&self, _router_port: u16, router_id: &str, lease: &Lease, prompt_tokens: i64) -> Option<String> {
+    pub fn release(&self, router_port: u16, router_id: &str, lease: &Lease, prompt_tokens: i64) -> Option<String> {
+        self.release_with(router_port, router_id, lease, Usage { prompt: prompt_tokens, cached: None })
+    }
+
+    /// [`release`](Self::release) with llama-server's counts; the miss line, if the answer read
+    /// again more of its prompt than the slot's content explains ([`miss_line`]).
+    pub fn release_with(&self, _router_port: u16, router_id: &str, lease: &Lease, usage: Usage) -> Option<String> {
         let slot = lease.slot?;
+        let line = miss_line(router_id, slot, &lease.shape, lease.held.as_ref(), usage);
+        if usage.prompt <= 0 && self.was_cut(lease) {
+            self.keep_cut(router_id, slot, lease);
+            return line;
+        }
+        let prompt_tokens = usage.prompt;
+        let anchor = prompt_tokens < self.min_tokens && prompt_tokens >= ANCHOR_TOKENS && self.needs_anchor(router_id, &lease.shape);
         let mut st = self.state();
         st.holds.entry(router_id.into()).or_default().insert(slot, lease.key.clone());
+        let held = Held { marks: lease.shape.marks.clone(), topic: lease.shape.topic.clone(), tokens: prompt_tokens };
+        st.held.entry(router_id.into()).or_default().insert(slot, held);
         if let Some(busy) = st.busy.get_mut(router_id) {
             busy.retain(|s| *s != slot);
         }
         let unsaved = st.unsaved.entry(router_id.into()).or_default();
         if prompt_tokens >= self.min_tokens {
-            unsaved.insert(slot, (lease.key.clone(), std::time::Instant::now(), prompt_tokens));
+            unsaved.insert(slot, Unsaved::of(&lease.key, prompt_tokens, &lease.shape));
+        } else if anchor {
+            // Short, but its stable start is on no file yet: kept as that start's anchor.
+            let key = format!("anchor-{}", lease.shape.marks[lease.shape.stable]);
+            unsaved.insert(slot, Unsaved::of(&key, prompt_tokens, &lease.shape));
         } else {
             unsaved.remove(&slot);
         }
-        None
+        line
     }
 
-    /// A request that failed before an answer: its slot is free again, holding nothing known.
+    /// A long request that ended before its prompt was counted ([`CUT_AFTER`]).
+    fn was_cut(&self, lease: &Lease) -> bool {
+        lease.started.elapsed() >= CUT_AFTER && lease.shape.estimate >= self.min_tokens
+    }
+
+    /// The slot holds what the cut request read of its prompt: kept as that chat, unsaved, to be
+    /// written when needed like an answered one.
+    fn keep_cut(&self, router_id: &str, slot: usize, lease: &Lease) {
+        let mut st = self.state();
+        if let Some(busy) = st.busy.get_mut(router_id) {
+            busy.retain(|s| *s != slot);
+        }
+        st.holds.entry(router_id.into()).or_default().insert(slot, lease.key.clone());
+        let held = Held { marks: lease.shape.marks.clone(), topic: lease.shape.topic.clone(), tokens: 0 };
+        st.held.entry(router_id.into()).or_default().insert(slot, held);
+        st.unsaved.entry(router_id.into()).or_default().insert(slot, Unsaved::of(&lease.key, UNKNOWN_TOKENS, &lease.shape));
+    }
+
+    /// A request that failed before an answer: its slot is free again, holding nothing known,
+    /// unless it was long enough to have read part of its prompt ([`CUT_AFTER`]).
     pub fn abandon(&self, router_id: &str, lease: &Lease) {
         let Some(slot) = lease.slot else { return };
+        if self.was_cut(lease) {
+            return self.keep_cut(router_id, slot, lease);
+        }
         let mut st = self.state();
         if let Some(busy) = st.busy.get_mut(router_id) {
             busy.retain(|s| *s != slot);
@@ -252,30 +537,82 @@ impl SlotCache {
         if let Some(holds) = st.holds.get_mut(router_id) {
             holds.remove(&slot);
         }
+        if let Some(held) = st.held.get_mut(router_id) {
+            held.remove(&slot);
+        }
     }
 
     /// The model was loaded or unloaded: its slots are empty.
     pub fn forget(&self, router_id: &str) {
         let mut st = self.state();
         st.holds.remove(router_id);
+        st.held.remove(router_id);
         st.busy.remove(router_id);
         st.unsaved.remove(router_id);
     }
 
-    /// Keeps the folder under `max_bytes`, removing the least recently used files first.
+    /// The saved files of `router_id` with their start (the marks file beside each).
+    fn saved(&self, router_id: &str) -> Vec<Saved> {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else { return vec![] };
+        entries
+            .filter_map(Result::ok)
+            .filter_map(|e| {
+                let file = e.file_name().to_string_lossy().to_string();
+                let name = format!("{}.bin", file.strip_suffix(".marks")?);
+                let v: Value = serde_json::from_slice(&std::fs::read(e.path()).ok()?).ok()?;
+                if v["model"] != router_id {
+                    return None;
+                }
+                let bytes = std::fs::metadata(self.dir.join(&name)).ok()?.len();
+                let marks = v["marks"].as_array()?.iter().filter_map(|m| m.as_str().map(str::to_string)).collect();
+                let held = Held { marks, topic: v["topic"].as_str().unwrap_or("").into(), tokens: v["tokens"].as_i64().unwrap_or(0) };
+                Some(Saved { name, held, bytes })
+            })
+            .collect()
+    }
+
+    /// The saved file sharing the most messages with `shape`, at least its whole stable start and
+    /// more than `slot` holds now; the smaller file on a tie. llama-server reuses a hybrid model's
+    /// state only at a checkpoint (the start of a user message, or near the prompt's end), so a
+    /// shorter shared start is no use.
+    fn longest_start(&self, router_id: &str, slot: usize, shape: &Shape) -> Option<Saved> {
+        if shape.stable == 0 || shape.marks.len() <= shape.stable {
+            return None;
+        }
+        let in_slot = self.state().held.get(router_id).and_then(|m| m.get(&slot)).map_or(0, |h| shared(&h.marks, &shape.marks).saturating_sub(1));
+        self.saved(router_id)
+            .into_iter()
+            .map(|f| (shared(&f.held.marks, &shape.marks).saturating_sub(1), f))
+            .filter(|(common, _)| *common >= shape.stable && *common > in_slot)
+            .max_by(|(a, f), (b, g)| a.cmp(b).then(g.bytes.cmp(&f.bytes)))
+            .map(|(_, f)| f)
+    }
+
+    /// No saved file holds this stable start yet.
+    fn needs_anchor(&self, router_id: &str, shape: &Shape) -> bool {
+        shape.stable > 0
+            && shape.marks.len() > shape.stable
+            && !self.saved(router_id).iter().any(|f| f.held.marks.get(shape.stable) == shape.marks.get(shape.stable))
+    }
+
+    /// Keeps the folder under `max_bytes`, removing the least recently used chats first and anchors
+    /// last (an anchor serves every chat on its start; ds4 weighs them double), each file's marks
+    /// with it, and marks left without their file.
     pub fn prune(&self) {
         let Ok(entries) = std::fs::read_dir(&self.dir) else { return };
-        let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = entries
-            .filter_map(Result::ok)
-            .filter(|e| e.path().extension().is_some_and(|x| x == "bin"))
-            .filter_map(|e| {
-                let m = e.metadata().ok()?;
-                Some((m.modified().ok()?, m.len(), e.path()))
+        let paths: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
+        let mut files: Vec<(bool, std::time::SystemTime, u64, PathBuf)> = paths
+            .iter()
+            .filter(|p| p.extension().is_some_and(|x| x == "bin"))
+            .filter_map(|p| {
+                let m = p.metadata().ok()?;
+                let anchor = p.file_name()?.to_string_lossy().contains("-anchor-");
+                Some((anchor, m.modified().ok()?, m.len(), p.clone()))
             })
             .collect();
         files.sort();
-        let mut total: u64 = files.iter().map(|f| f.1).sum();
-        for (_, size, path) in files {
+        let mut total: u64 = files.iter().map(|f| f.2).sum();
+        for (_, _, size, path) in files {
             if total <= self.max_bytes {
                 break;
             }
@@ -283,7 +620,17 @@ impl SlotCache {
                 total -= size;
             }
         }
+        for marks in paths.iter().filter(|p| p.extension().is_some_and(|x| x == "marks")) {
+            if !marks.with_extension("bin").is_file() {
+                let _ = std::fs::remove_file(marks);
+            }
+        }
     }
+}
+
+/// The marks file beside a saved slot (`x.bin` → `x.marks`).
+fn marks_name(name: &str) -> String {
+    format!("{}.marks", name.strip_suffix(".bin").unwrap_or(name))
 }
 
 fn touch(path: &Path) {
