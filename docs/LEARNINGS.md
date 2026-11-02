@@ -225,6 +225,19 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-11-02 — The checker read only stdout of a program that writes `main.py IN OUT`.**
+  final27c, progetto-b01f7c7b14ab (Celsius→Fahrenheit CSV): `output_of` recognised an output file only
+  as the contract's `output` or after `-o`/`--output`, so a program that writes the file its last
+  argument names was judged on its empty stdout. Now the last argument naming a file no check gives
+  (not a source) is the output, read from the program's own run folder; test
+  `the_file_a_positional_argument_names_is_the_output_read`. This was not what failed that job,
+  though: its contract, written before the code, gave one argument (`input_temps.csv`), the delivered
+  program needs two, and all six runs printed argparse's «the following arguments are required:
+  output_csv» with exit 2; same text for different inputs became `input_ignored`. A contract whose
+  invocation the delivered program refuses is still open. Also: `shows_found` does not find a number
+  that follows a comma (`Roma,100,212.00`), on purpose (decimal comma), so CSV fields with `,` can only
+  be judged on `sees`.
+
 - **2026-11-02 — A contract that fails once before the code left a working program «Con riserve».**
   final27, progetto-2b3e8820e107 (word counter, 659 s): the job's evidence file
   (`.earendel-jobs/<id>-evidence.json`, history[1]) says `{"phase": "contract", "ok": false, "reason":
