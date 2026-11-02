@@ -439,7 +439,7 @@ one part), `builder_tests.rs` (two parts at once on the real sandbox), engine `t
   preferring the one that holds its chat, and goes with `id_slot`. N comes from `EARENDEL_ENGINE_SLOTS`
   (`heavy=2`) until the memory measured on the Mac decides it.
 - **Seen and said.** The Agenti panel lists each part (Costruzione) with its outcome; Stop drops that part
-  only. The delivery's "Aiutanti:" line says what each part built, its check, whether it was merged, and
+  only. The delivery's "Agenti:" line says what each part built, its check, whether it was merged, and
   "in parallelo" only when the recorded spans overlap.
 
 ## Measurement

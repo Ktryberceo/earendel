@@ -25,11 +25,11 @@ struct ArcHostSettings: Equatable {
         Limit(key: "generation_retries", title: "Tentativi se il modello si interrompe", range: 0...3, standard: 1, step: 1),
         Limit(key: "read_limit_kb", title: "Lettura massima di un file (KB)", range: 8...128, standard: 32, step: 8),
         Limit(key: "output_excerpt_bytes", title: "Uscita di un comando mostrata ad Arc (byte)", range: 1024...16384, standard: 3072, step: 1024),
-        Limit(key: "max_helpers", title: "Aiutanti in parallelo", range: 1...4, standard: 4, step: 1),
-        Limit(key: "helper_turns", title: "Passi massimi di un aiutante", range: 4...40, standard: 10, step: 2),
-        Limit(key: "helper_minutes", title: "Tempo massimo di un aiutante (minuti)", range: 5...60, standard: 15, step: 5),
+        Limit(key: "max_helpers", title: "Agenti in parallelo", range: 1...4, standard: 4, step: 1),
+        Limit(key: "helper_turns", title: "Passi massimi di un agente", range: 4...40, standard: 10, step: 2),
+        Limit(key: "helper_minutes", title: "Tempo massimo di un agente (minuti)", range: 5...60, standard: 15, step: 5),
     ]
-    /// The keys of Modelli › Aiutanti; the others are Avanzate › Limiti di Arc.
+    /// The keys of Modelli › Agenti; the others are Avanzate › Limiti di Arc.
     static let helperKeys: Set<String> = ["max_helpers", "helper_turns", "helper_minutes"]
     /// A helper's thinking (arc_settings.rs HELPER_EFFORTS).
     static let helperEfforts: [(id: String, title: String)] = [("normal", "Normale"), ("off", "Spento: risponde subito"), ("deep", "Profondo: pensa di più")]

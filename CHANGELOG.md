@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Agenti, not aiutanti
+- Every text a person reads now calls Arc's subagents «agenti»: Impostazioni › Modelli › Agenti, the
+  delivery's «Agenti:» line, the Agenti panel's queue note, the job card, Aiuto, the Ferma tooltip and
+  the chat's tool label «Un agente». The delegate tool and the builder note say «agent» to the model.
+
 ### Chat replies closed without text
 - A reply Open WebUI closes with no visible text and no tool still running now ends at once with
   «Arc ha terminato senza scrivere una risposta…» (and how many tools ran), instead of waiting until

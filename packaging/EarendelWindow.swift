@@ -783,7 +783,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         if webView === self.webView, url?.host == "127.0.0.1", url?.port == 47321,
            url?.path == "/earendel/open-heavy" {
             // The chat's Heavy link: Impostazioni › Fornitori › Arc, where the menu's «Modelli di Arc…»
-            // goes (the engine downloads Heavy itself). Modelli now holds only Aiutanti and Riserva.
+            // goes (the engine downloads Heavy itself). Modelli now holds only Agenti and Riserva.
             settings.show(.providers, pane: 3)
             decisionHandler(.cancel, preferences)
             return

@@ -723,7 +723,7 @@ impl NativeEnv {
         let arc = crate::arc_settings::ArcSettings::current();
         apply_limits(&mut job.st().tl.cfg, &arc);
         // Builder parts at once: as many as the engine's slots for this model (1 with Ollama), and
-        // never more than the person allows (Modelli › Aiutanti in parallelo).
+        // never more than the person allows (Modelli › Agenti in parallelo).
         let (parallel, memory_limited) = engine_slots(&model_name);
         job.st().tl.parallel = parallel.min(arc.max_helpers.max(1));
         job.st().tl.memory_limited = memory_limited;

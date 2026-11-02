@@ -1571,7 +1571,7 @@
     search_knowledge_files: "Ricerca nei documenti", search_documents: "Ricerca nei documenti",
     search_chats: "Ricerca nelle chat", search_notes: "Ricerca nelle note",
     add_memory: "Memoria", search_memories: "Memoria", replace_memory_content: "Memoria", delete_memory: "Memoria",
-    get_current_timestamp: "Data e ora", calculate_timestamp: "Calcolo di una data", delegate: "Un aiutante",
+    get_current_timestamp: "Data e ora", calculate_timestamp: "Calcolo di una data", delegate: "Un agente",
     update_plan: "Piano di lavoro", generate_image: "Creazione di un'immagine", execute_code: "Esecuzione di codice",
   };
   function human(name) {

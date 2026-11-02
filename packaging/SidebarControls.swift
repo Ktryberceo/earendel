@@ -369,7 +369,7 @@ enum ConfirmAction {
 /// Ferma, in Agenti and in Attività di Arc: asks first (final26), then stops.
 func confirmStop(_ window: NSWindow?, then run: @escaping () -> Void) {
     ConfirmAction.ask(window, title: "Fermare questo lavoro di Arc?",
-                      text: "Arc si ferma qui: quello che ha già scritto resta, e puoi riprendere con un nuovo messaggio. Fermare un aiutante non ferma il resto.",
+                      text: "Arc si ferma qui: quello che ha già scritto resta, e puoi riprendere con un nuovo messaggio. Fermare un agente non ferma il resto.",
                       action: "Ferma", then: run)
 }
 

@@ -150,7 +150,7 @@ pub fn existing_tests_limit(seconds: f64) -> f64 {
 }
 
 /// The Agenti panel's line when build parts wait in turn because the Mac's memory is taken.
-pub const QUEUED_FOR_MEMORY: &str = "aiutanti in coda: memoria del Mac occupata";
+pub const QUEUED_FOR_MEMORY: &str = "agenti in coda: memoria del Mac occupata";
 
 /// [`QUEUED_FOR_MEMORY`] when `parts` build parts run `cap` at a time for lack of memory.
 pub fn queued_note(parts: usize, cap: usize, memory_limited: bool) -> Option<&'static str> {
@@ -4023,7 +4023,7 @@ fn zip_names(bytes: &[u8]) -> Vec<String> {
 }
 
 /// What Arc reads when it may delegate (Rust only; the delegate tool says how).
-pub const TEAMWORK: &str = "<teamwork>When the request has parts that do not depend on each other, or the person asks for helpers or subagents: give each part to delegate with kind build (its files and its check), all in the same turn so they are built at the same time; then integrate them, run the checks and finish. Small or tightly coupled work you do yourself.</teamwork>";
+pub const TEAMWORK: &str = "<teamwork>When the request has parts that do not depend on each other, or the person asks for agents or subagents: give each part to delegate with kind build (its files and its check), all in the same turn so they are built at the same time; then integrate them, run the checks and finish. Small or tightly coupled work you do yourself.</teamwork>";
 
 /// `date.today().isoformat()` (local time).
 fn today() -> String {

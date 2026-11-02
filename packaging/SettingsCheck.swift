@@ -463,7 +463,7 @@ enum SettingsCheck {
         expect(WorkspaceSettings.env(defaults) == ["LANGUAGE": "it"] && arc.terminalEnvRow.detailLabel.stringValue.contains("segreto"), "env saved, secret refused")
 
         // Modelli › Riserva: the engine's cloud configuration.
-        // Modelli › Aiutanti: steps, minutes and thinking in arc-settings.json, today's shown first.
+        // Modelli › Agenti: steps, minutes and thinking in arc-settings.json, today's shown first.
         settings.show(.models, pane: 0)
         expect(arc.limitPopups["helper_turns"]?.titleOfSelectedItem == "10 (predefinito)" && arc.limitPopups["helper_minutes"]?.titleOfSelectedItem == "15 (predefinito)"
                && arc.helperEffort.indexOfSelectedItem == 0, "helpers as today")
