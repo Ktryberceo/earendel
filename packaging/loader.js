@@ -1723,3 +1723,60 @@
     Date.prototype[name] = wrapped;
   });
 })();
+
+// The ⓘ under an answer (final27c): Open WebUI 0.11.4 shows the model's usage as it came, in a
+// tooltip <pre> (ResponseMessage.svelte): «total_duration: 6103711166», nanoseconds and engine
+// names. The tooltip says in words what a person reads there: how long the answer took, the tokens
+// read and written, the speed. Both forms are read: the Ollama one (durations in nanoseconds) and
+// the OpenAI one (prompt_tokens, completion_tokens). Any other <pre> in a tooltip is left alone.
+(function () {
+  var NS = 1e9;
+
+  function parse(text) {
+    var usage = {};
+    String(text || "").split("\n").forEach(function (line) {
+      var match = /^\s*([\w\/.]+):\s*(-?\d+(?:\.\d+)?)\s*$/.exec(line);
+      if (match) usage[match[1]] = parseFloat(match[2]);
+    });
+    return usage;
+  }
+
+  function decimal(value) { return value.toFixed(1).replace(".", ","); }
+  function known(value) { return typeof value === "number" && isFinite(value); }
+
+  function summary(text) {
+    var usage = parse(text);
+    var read = known(usage.prompt_eval_count) ? usage.prompt_eval_count : usage.prompt_tokens;
+    var written = known(usage.eval_count) ? usage.eval_count : usage.completion_tokens;
+    var speed = usage["response_token/s"];
+    if (!known(speed) && known(usage.eval_count) && usage.eval_duration > 0) speed = usage.eval_count / (usage.eval_duration / NS);
+    var lines = [];
+    if (usage.total_duration > 0) lines.push("Risposta in " + decimal(usage.total_duration / NS) + " s");
+    var tokens = [];
+    if (known(read)) tokens.push(read + " letti");
+    if (known(written)) tokens.push(written + " scritti");
+    if (tokens.length) lines.push("Token: " + tokens.join(", "));
+    if (known(speed) && speed > 0) lines.push("Velocità: " + decimal(speed) + " token al secondo");
+    return lines.length ? lines.join("\n") : null;
+  }
+
+  function rewrite(root) {
+    var found = (root || document).querySelectorAll(".tippy-content pre");
+    for (var i = 0; i < found.length; i++) {
+      var pre = found[i];
+      if (pre.getAttribute("data-earendel-usage")) continue;
+      var words = summary(pre.textContent);
+      if (words === null) continue;
+      pre.setAttribute("data-earendel-usage", "true");
+      pre.textContent = words;
+    }
+  }
+
+  // In the observer itself, before the tooltip is painted: the raw numbers never show.
+  if (typeof MutationObserver === "function" && document.documentElement) {
+    new MutationObserver(function () { rewrite(document); }).observe(document.documentElement, {childList: true, subtree: true});
+  } else {
+    setInterval(function () { rewrite(document); }, 500);
+  }
+  window.__earendelUsage = {summary: summary, rewrite: rewrite};
+})();

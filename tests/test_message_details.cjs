@@ -36,3 +36,38 @@ test('an explicit locale, no choice, or a broken one change nothing', () => {
   // loader.js may run twice (the page and the app): one wrapper only.
   assert.equal(withDates('it-IT', `Date.prototype.toLocaleString.__earendel && new Date(2026, 10, 2).toLocaleDateString()`, 2), new Intl.DateTimeFormat('it-IT').format(new Date(2026, 10, 2)));
 });
+
+const usage = section('// The ⓘ under an answer');
+function withUsage() {
+  const window = {};
+  vm.runInNewContext(usage, {window, document: {documentElement: null}, setTimeout, MutationObserver: undefined, setInterval() {}});
+  return window.__earendelUsage;
+}
+
+// The <pre> Open WebUI 0.11.4 puts in the ⓘ tooltip (ResponseMessage.svelte: JSON without quotes or braces).
+const SEEN = ['total_duration: 6103711166', 'load_duration: 0', 'prompt_eval_count: 1888', 'prompt_eval_duration: 2646031000',
+  'eval_count: 64', 'eval_duration: 3400000000', 'approximate_total: "0h0m6s"'].join('\n');
+
+test('the ⓘ says in words how long, how many tokens and how fast', () => {
+  const words = withUsage().summary(SEEN);
+  assert.equal(words, 'Risposta in 6,1 s\nToken: 1888 letti, 64 scritti\nVelocità: 18,8 token al secondo');
+  assert.doesNotMatch(words, /_|duration|eval/);
+  // The OpenAI form of the same usage (llama.cpp through Open WebUI).
+  assert.equal(withUsage().summary('prompt_tokens: 120\ncompletion_tokens: 30\ntotal_tokens: 150\nprompt_tokens_details: {\n  cached_tokens: 0\n}'),
+    'Token: 120 letti, 30 scritti');
+  assert.equal(withUsage().summary('response_token/s: 21.37\neval_count: 10'), 'Token: 10 scritti\nVelocità: 21,4 token al secondo');
+  assert.equal(withUsage().summary('hello: world'), null, 'not the usage: left alone');
+});
+
+test('the tooltip is rewritten once, in place', () => {
+  const pre = {textContent: SEEN, attrs: {}, setAttribute(name, value) { this.attrs[name] = value; },
+    getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; }};
+  const other = {textContent: 'console.log(1)', attrs: {}, setAttribute() { throw new Error('touched'); }, getAttribute() { return null; }};
+  const root = {querySelectorAll: (selector) => (selector === '.tippy-content pre' ? [pre, other] : [])};
+  const ui = withUsage();
+  ui.rewrite(root);
+  assert.equal(pre.textContent, 'Risposta in 6,1 s\nToken: 1888 letti, 64 scritti\nVelocità: 18,8 token al secondo');
+  assert.equal(pre.attrs['data-earendel-usage'], 'true');
+  ui.rewrite(root);
+  assert.match(pre.textContent, /^Risposta in 6,1 s/, 'the summary is not read again as usage');
+});
