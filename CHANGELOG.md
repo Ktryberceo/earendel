@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Release notes and a user guide for 0.3.1
+- docs/releases/0.3.1.md (English and Italian): what changed for a person, requirements, known
+  limits with the live test's numbers. docs/guide/en.md and docs/guide/it.md: install to uninstall.
+  README's intro and quick start describe the app as it is now; docs/user-guide.md is kept as history.
+
 ### A question about the project's code reads the project, changes nothing
 - In a chat that has a project, a request to find or show its code («trova in quali file e righe…»,
   «dove viene letto il file CSV nel progetto?», «mostrami la funzione che…») now continues the

@@ -1,28 +1,40 @@
 # Earendel
 
-A local, offline-first workshop for macOS. Its assistant, **Arc**, runs open-weight models on
-your Mac through Ollama and turns requests into working, verified results: documents today,
-and increasingly software, neural networks, systems code and hardware interfaces.
-Principle: *"Domani sparisce internet"* — once prepared, Earendel keeps working without a
-network.
+Earendel is a workshop for your Mac. Its assistant, **Arc**, runs open-weight models on the Mac
+itself: it answers in the chat, reads your documents and builds or changes programs in your
+projects. Before it calls a project done, an independent checker runs the program the way you
+would. Cloud models are there when you want them, off until you turn them on, under a daily budget.
 
-- **Using the app:** [docs/user-guide.md](docs/user-guide.md)
-- **Developing Earendel (humans and AIs):** start with [AGENTS.md](AGENTS.md), then
-  [ROADMAP.md](ROADMAP.md). Any AI session can begin with
-  [docs/prompts/continue.md](docs/prompts/continue.md).
-- **How it works:** [docs/architecture.md](docs/architecture.md)
-- **How progress is measured:** [bench/](bench/) (Arc Bench)
-- **What changed:** [CHANGELOG.md](CHANGELOG.md), [docs/releases/](docs/releases/)
+Once its models are downloaded, Earendel keeps working without a network.
 
-## Install and run
+## Quick start
 
-Releases are signed, notarized ZIPs (`Earendel-<version>.zip`). Unzip, drag `Earendel.app` to
-Applications, open it. The first start installs Ollama models and the Docker services
-(Open WebUI, Postgres, Qdrant, SearXNG); it needs internet once. Developer projects also need
-Apple's command-line tools, and Rust or Node for those project types.
+You need a Mac with Apple Silicon, macOS 14 or later and about 70 GB of free disk. 64 GB of memory
+keeps Arc Light and Arc Heavy loaded together; with 32 GB, Arc Light answers for Heavy.
 
-Development machine: MacBook Pro M2 Max, 64 GB. Versioning is local git (no remote); the
-source version is in `VERSION`.
+1. Download `Earendel-<version>.zip`, a signed and notarized build, and check its SHA-256.
+2. Drag `Earendel.app` to Applications and open it.
+3. The first start downloads the models (about 56 GB in all). The window opens as soon as Arc Light
+   is ready; the rest continues in the background.
+4. Write to Arc. Attach a file with + or by dragging it on the chat. Ask for a program and Arc makes
+   a project for it.
+
+Nothing else to install: the chat, the model engine (llama.cpp) and web search are inside the app.
+Projects need the tools of their language on the Mac (Apple's Command Line Tools; Rust or Node for
+those projects).
+
+- **User guide:** [English](docs/guide/en.md) · [Italiano](docs/guide/it.md)
+- **What changed:** [0.3.1 release notes](docs/releases/0.3.1.md), [CHANGELOG.md](CHANGELOG.md)
+
+## Developing Earendel
+
+- Humans and AIs start with [AGENTS.md](AGENTS.md), then [ROADMAP.md](ROADMAP.md). Any AI session
+  can begin with [docs/prompts/continue.md](docs/prompts/continue.md).
+- How it works: [docs/architecture.md](docs/architecture.md). How progress is measured:
+  [bench/](bench/) (Arc Bench).
+- Build: `bash scripts/build-mac-app.sh`, then `bash scripts/notarize-mac-app.sh <dist-dir>`.
+  Checks: `scripts/check.sh` (needs Rust, Python 3.11 or later and Node 22 or later).
+- Development machine: MacBook Pro M2 Max, 64 GB. The source version is in `VERSION`.
 
 ## License
 
