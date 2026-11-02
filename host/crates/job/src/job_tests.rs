@@ -1258,6 +1258,11 @@ fn connector_write_waits_for_the_persons_yes_and_reports_a_no() {
             assert_eq!((result["reason"].clone(), calls.len()), (json!("write_denied"), 1), "{result}");
         }
         assert!(job.st().tl.connector_calls.iter().all(|c| c["write"] == json!(true)));
+        // The cap counts every write asked for, whatever the trimmed call history still holds.
+        job.st().tl.connector_writes = crate::connector_tool::WRITES_PER_JOB;
+        job.st().tl.connector_calls.clear();
+        let capped = block(job.call_tool(&h, "connector_write", &arguments, 2)).unwrap().0.unwrap();
+        assert_eq!(capped["reason"], json!("too_many_writes"), "{capped}");
     }
     let mut tools = json!([]);
     crate::connector_tool::extend(&mut tools, Some(&WriteService { calls: Mutex::new(vec![]), allow: true }));

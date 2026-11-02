@@ -39,6 +39,8 @@ impl std::fmt::Debug for BackgroundRun {
 pub struct ToolState {
     /// Questions asked with ask_person in this job.
     pub questions_asked: usize,
+    /// connector_write calls this job made (never reset: `connector_calls` keeps only the last 50).
+    pub connector_writes: usize,
     /// Background commands not yet reported as ended, and the last id given.
     pub background: Vec<BackgroundRun>,
     pub background_ids: u64,
@@ -2124,7 +2126,10 @@ impl Job {
             Ok(parsed) => parsed,
             Err(reason) => return Ok(dict(vec![("ok", json!(false)), ("reason", s(reason))])),
         };
-        let written = self.st().tl.connector_calls.iter().filter(|c| c["write"] == json!(true)).count();
+        let written = self.tl(|t| {
+            t.connector_writes += 1;
+            t.connector_writes - 1
+        });
         if written >= crate::connector_tool::WRITES_PER_JOB {
             return Ok(dict(vec![("ok", json!(false)), ("reason", s("too_many_writes")), ("detail", s("This job already asked for the most writes a job may: finish, and name what is left in the summary."))]));
         }
