@@ -121,6 +121,10 @@
   which ds4-agent mechanisms were not adopted and why.
 
 ### Memory plan: the models Arc needs stay loaded
+- Verifica Earendel no longer refuses to start because swap is almost full. It starts when the
+  larger of the engine's reading and macOS's own estimate covers the 2.1 GB it needs, and it waits
+  only while swap is growing (more than 0.5 GB in the last minute, now in `/earendel/machine` as
+  `swap_growth_gb`). The window shows the run's state in words («finita», «in corso», «interrotta»).
 - The engine keeps a memory plan (docs/design/memory-plan.md): the models' budget is the Mac less a
   reserve for macOS, Docker and the apps (`memory_reserve_gb` in model-engine.json; default 40 %, at
   least 16 GB: 41.2 GB on 64 GiB). Light and Heavy at the slots that fit (two on 64 GiB), and the

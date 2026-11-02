@@ -164,6 +164,12 @@
 "Esteso" = "Extended";
 "Rapido" = "Quick";
 "%@ · %@ · %@/%@ · caso: %@ · ripetizione %@ · %@ s" = "%@ · %@ · %@/%@ · case: %@ · repetition %@ · %@ s";
+"inattiva" = "idle";
+"in corso" = "running";
+"finita" = "finished";
+"interrotta" = "stopped";
+"errore" = "error";
+"stato non osservabile" = "state not observable";
 "\n\nBackend: risultati per caso. Rendering nativo, download e altro Mac: non osservabili dal runner." = "\n\nBackend: results per case. Native rendering, downloads and another Mac: not observable by the runner.";
 "parziale — stato backend da verificare" = "partial — backend state to be checked";
 "Esporta verifica Earendel" = "Export Earendel check";

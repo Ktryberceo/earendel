@@ -2346,6 +2346,8 @@ fn machine(inner: &Inner) -> Value {
         "swap_used_gb": swap.map(|s| s.0),
         "swap_total_gb": swap.map(|s| s.1),
         "swap_almost_full": crate::memory::swap_almost_full(swap),
+        // GB swap grew in the last minute, null while steady: the stop signal, not swap's level.
+        "swap_growth_gb": swap_growth(inner),
         "loaded": rows,
         "roles": roles,
         "runtime": format!("llama.cpp {}", crate::LLAMA_CPP_RELEASE),

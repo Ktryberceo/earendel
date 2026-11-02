@@ -123,10 +123,10 @@ pub fn atomic(path: &Path, data: &[u8]) -> PyResult<()> {
 pub const VERIFICATION_NEED_GB: f64 = 2.0 * 1024.0 * 1024.0 * 1024.0 / 1e9;
 
 /// `memory_admission()`: the engine's own criterion (earendel_engine::memory::room_for) on the
-/// number «Questo Mac» shows (the engine's `/earendel/machine`), else on this Mac's reading; fail
-/// closed when neither can be read. No eviction here: «Libera memoria» is the person's choice.
-/// final26: the page said «Libera adesso 44,0 GB» while this gate refused on its own criterion
-/// (vm_stat's free + inactive + speculative and the pressure level).
+/// number «Questo Mac» shows (the engine's `/earendel/machine`, else this Mac's reading) and on
+/// macOS's own estimate, with the engine's swap growth as the stop; fail closed when nothing can be
+/// read. No eviction here: «Libera memoria» is the person's choice. final27m: «libera adesso 0,0 GB;
+/// lo swap è quasi pieno» with Heavy answering and 15.5 of 16.4 GB of old swap not growing.
 pub fn memory_admission() -> Val {
     use earendel_engine::memory;
     let engine = earendel_engine::http::call(11434, "GET", "/earendel/machine", None, Some(std::time::Duration::from_secs(2)))
@@ -134,11 +134,11 @@ pub fn memory_admission() -> Val {
         .filter(|r| r.status == 200)
         .and_then(|r| r.read_all().ok())
         .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
-    let (free, swap) = match engine {
-        Some(v) => (v["available_gb"].as_f64(), v["swap_used_gb"].as_f64().zip(v["swap_total_gb"].as_f64())),
-        None => (memory::available_gb(), memory::swap_gb()),
+    let (free, swap, growth) = match engine {
+        Some(v) => (v["available_gb"].as_f64(), v["swap_used_gb"].as_f64().zip(v["swap_total_gb"].as_f64()), v["swap_growth_gb"].as_f64()),
+        None => (memory::available_gb(), memory::swap_gb(), None),
     };
-    let mut admission = admission_from(&memory::room_for(VERIFICATION_NEED_GB, free, swap));
+    let mut admission = admission_from(&memory::room_for(VERIFICATION_NEED_GB, free, memory::macos_available_gb(), swap, growth));
     // Recorded in the report, never a reason to refuse.
     let pressure = memory::pressure_level();
     admission.set("pressure_level", pressure.map_or(Val::Null, |p| Val::Int(i128::from(p).into())));
@@ -694,12 +694,18 @@ mod tests {
     #[test]
     fn verification_admits_on_the_engines_criterion_and_says_why_not() {
         use earendel_engine::memory::room_for;
-        let page = admission_from(&room_for(VERIFICATION_NEED_GB, Some(44.0), Some((31.8, 32.8))));
+        let page = admission_from(&room_for(VERIFICATION_NEED_GB, Some(44.0), None, Some((31.8, 32.8)), None));
         assert!(matches!(item(&page, "allowed").unwrap(), Val::Bool(true)), "the page's 44 GB are enough");
-        let low = admission_from(&room_for(VERIFICATION_NEED_GB, Some(1.2), Some((31.8, 32.8))));
+        let low = admission_from(&room_for(VERIFICATION_NEED_GB, Some(1.2), Some(0.8), Some((31.8, 32.8)), None));
         assert!(matches!(item(&low, "allowed").unwrap(), Val::Bool(false)));
-        assert_eq!(item(&low, "reason").unwrap().as_str(), Some("libera adesso 1,2 GB, ne servono 2,1; lo swap è quasi pieno"));
-        let blind = admission_from(&room_for(VERIFICATION_NEED_GB, None, None));
+        assert_eq!(item(&low, "reason").unwrap().as_str(), Some("libera adesso 1,2 GB, ne servono 2,1"));
+        // final27m: Heavy resident, the strict reading 0,0, macOS «65 % free», swap 15.5 of 16.4 GB
+        // and steady. Old swap is not a stop; swap growing now is.
+        let steady = admission_from(&room_for(VERIFICATION_NEED_GB, Some(0.0), Some(44.6), Some((15.5, 16.4)), None));
+        assert!(matches!(item(&steady, "allowed").unwrap(), Val::Bool(true)), "{steady:?}");
+        let growing = admission_from(&room_for(VERIFICATION_NEED_GB, Some(0.0), Some(44.6), Some((15.5, 16.4)), Some(1.2)));
+        assert!(matches!(item(&growing, "allowed").unwrap(), Val::Bool(false)));
+        let blind = admission_from(&room_for(VERIFICATION_NEED_GB, None, None, None, None));
         assert!(matches!(item(&blind, "allowed").unwrap(), Val::Bool(false)), "fail closed");
     }
 }

@@ -261,3 +261,27 @@ fn the_loaded_models_weights_are_not_free_memory() {
     assert!((beside_loaded_weights(37.7, 6.55) - 31.15).abs() < 1e-9);
     assert_eq!(beside_loaded_weights(3.0, 6.55), 0.0);
 }
+
+/// final27m, Verifica › «Avvia verifica»: «libera adesso 0,0 GB, ne servono 2,1; lo swap è quasi
+/// pieno» with Heavy resident and answering, memory_pressure about 65 % free, swap 15.5 of 16.4 GB
+/// used and not growing (old swap). The strict reading (file pages less Heavy's weights) said 0,0;
+/// macOS's own estimate said 44. A full swap that does not grow is not a stop: macOS still has room
+/// by its own count. Swap growing now is, whatever either reading says.
+#[test]
+fn a_full_but_steady_swap_does_not_stop_a_small_start_and_a_growing_one_does() {
+    use earendel_engine::memory::room_for;
+    let need = 2.0 * 1024.0 * 1024.0 * 1024.0 / 1e9;
+    let swap = Some((15.5, 16.4));
+    let steady = room_for(need, Some(0.0), Some(44.6), swap, None);
+    assert!(steady.allowed, "{steady:?}");
+    assert_eq!(steady.free_gb, Some(44.6), "the larger of the two readings is what is free");
+    assert!(steady.swap_almost_full, "still said, never a reason to refuse");
+    let growing = room_for(need, Some(0.0), Some(44.6), swap, Some(1.2));
+    assert!(!growing.allowed);
+    assert_eq!(growing.reason, "lo swap è cresciuto di 1,2 GB nell'ultimo minuto: il Mac sta già spostando memoria su disco");
+    let low = room_for(need, Some(1.2), Some(0.8), swap, None);
+    assert!(!low.allowed);
+    assert_eq!(low.reason, "libera adesso 1,2 GB, ne servono 2,1");
+    assert!(room_for(need, None, Some(44.6), swap, None).allowed, "macOS's estimate alone is enough");
+    assert!(!room_for(need, None, None, None, None).allowed, "fail closed");
+}
