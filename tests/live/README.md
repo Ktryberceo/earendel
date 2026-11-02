@@ -1,0 +1,113 @@
+# Live suite
+
+Drives a running **Earendel.app** the way a person would and checks what really happened: the
+answer on the page, the host's own events, the engine's log, the processes left. It turns the
+checks of 2026-11-02 (`output/final27-esiti.md`) into something any session can repeat on a new
+build. Most real defects that day showed up only here, never in unit tests.
+
+It works **in the background, behind the person's windows**: accessibility actions (AXPress,
+AXValue, AXFocused, AXRaise) and key events posted to Earendel's pid only (`CGEvent.postToPid`).
+It never moves the pointer and never types on the person's keyboard. It does not run inside
+`scripts/check.sh`; its own logic (known answers, number reading, the delete guard, the dry run)
+is tested by `tests/test_live_suite.py`, which does.
+
+## Run
+
+```bash
+tests/live/run.sh --quick            # about 5 minutes: no attachments, no restart
+tests/live/run.sh                    # everything except Quick Entry (see below)
+tests/live/run.sh --dry-run          # prints every action, touches nothing
+tests/live/run.sh --only chat,terminal
+tests/live/run.sh --list
+tests/live/run.sh --launch output/dist-…/Earendel.app --relaunch   # quit, open in the background, time the start
+```
+
+`run.sh` builds the Swift driver (`tools/live.swift` → `.build/live`, ignored by git) when its
+source changed, then runs `suite.py`. The terminal that runs it needs the Accessibility
+permission (System Settings › Privacy & Security › Accessibility).
+
+Report: `output/live/<date>_<time>/report.md` — a table (scenario, result, time, key evidence),
+the swap after each scenario, then every check with its detail. Next to it: the generated files,
+each turn's question, timings and answer, the engine log of the long-document follow-up, and on a
+failure pictures of Earendel's own windows (`screencapture -l`) plus the chat's accessibility text.
+
+Exit code: `0` all passed or skipped, `1` a check failed, `2` refused to start, `3` the suite
+could not drive something (BLOCKED: no verdict on the app, read the reason).
+
+Limits come from the environment: `LIVE_FIRST_TEXT_LIMIT_S` (10), `LIVE_START_LIMIT_S` (60),
+`LIVE_SWAP_TOLERANCE_MB` (512), `LIVE_LONGDOC_KB` (120), `LIVE_SEED` (random; set it to repeat a
+run's files and questions).
+
+## It refuses to start when
+
+- another model job runs (`bench/run`, `developer_evaluation`, `review_evaluation`, AGENTS.md §1.4);
+- Arc is working (status bar «Arc al lavoro») or a chat request of the last 3 minutes has not ended;
+- Earendel is not running (without `--launch`), or more than one copy runs;
+- the terminal lacks the Accessibility permission, or another live run holds `output/live/.lock`.
+
+## Scenarios
+
+| Name | Set | What it does | Passes when |
+|---|---|---|---|
+| `start` | quick | waits for readiness; with `--launch` opens the app with `open -g` and times it | host on 47321, chat `/health` 200, status bar «Arc pronto»; no Ollama process; one Earendel, one serving host, at most one `resident hold`; start ≤ 60 s when timed |
+| `chat` | quick | ⌘N, a product of two random numbers | first text (host event `first_content`) ≤ 10 s; the exact product in the answer; turn `succeeded` |
+| `new-session` | quick | ⌘N to the pid | the selected tab is «Nuova sessione» with an empty composer |
+| `model-selector` | quick | opens «Modello scelto», switches, switches back; full set: one cloud question | Arc Light, Medium, Heavy and the cloud models turned on in `cloud.json` are listed, no Ollama download row; the choice changes; full: a new `ok` line in `cloud-egress.jsonl` and the exact answer (skipped under 0.10 USD of budget left) |
+| `csv` | full | attaches a generated CSV (3 years × 10 months × 4 bills, `;` and decimal comma) | each yearly total exact |
+| `long-document` | full | attaches ~120 KB of generated chronicle with 7 planted facts; 3 questions, then a follow-up on 2 others | every fact right; the follow-up has no `cache miss` of ≥ 4096 tokens and no failed slot restore in `engine.log`, and its first text comes in at most half the time of the first |
+| `terminal` | quick | Nuovo terminale; `echo` of an arithmetic expansion; `sleep 100` + Stop; `exit`; closes the tab | the computed value appears; the shell answers again after Stop; «[Shell terminata.» and a «terminata» tab; the tab closes |
+| `rename-delete` | quick | one short question, Vista › Rinomina la sessione…, Elimina la sessione… | the new name in the sidebar and the tab; the sheet names it; it leaves the sidebar |
+| `quick-entry` | full, `--hid-hotkey` | the stored shortcut (default ⌃⌥Space) as one HID key event, a product question, Invia | the panel opens, the host answers, the exact product is on the page |
+| `settings` | quick | Impostazioni…; every section (full set: all 46 pages); 8 Earendel menu items that open a page; Chiudi | each page's «Percorso» is the expected breadcrumb; the window closes |
+| `language` | full | Lingua › English › «Riavvia ora», then Italiano › «Restart now» | the old copy quits and one new copy runs (one host, one hold) for 10 s; ready again; menus in the new language |
+| sweep | always | deletes any «[prova]» session still in the sidebar | none left |
+| memory | always | swap at the start and the end (`sysctl vm.swapusage`) | growth ≤ 512 MB |
+
+## Safety rules (built in)
+
+- **Only its own sessions.** Every message starts with «[prova]»; at the end of a scenario the
+  shown session is renamed «[prova] <scenario> <run id>» and deleted, but only after the page
+  shows the exact message this run wrote, and the delete goes ahead only when Earendel's own
+  confirmation sheet names a «[prova]» session; otherwise the suite presses Annulla and reports
+  a failure. The person's chats are never opened, renamed or deleted.
+- **Known answers are made by the scripts**, fresh each run from a seed (`known_answers.py`):
+  the model sees only the file or the question; totals, facts and products stay in the report.
+- **No real input devices.** Keys and text go to Earendel's pid only, never through System Events
+  (a ⌘W through System Events once closed another app's window). The menu bar's first menu (Apple:
+  Log Out, Restart, Shut Down) is never searched.
+- **Quick Entry is opt-in.** A global hot key is reachable only through the HID event stream, which
+  is what the keyboard feeds. `--hid-hotkey` allows that one synthetic event; Carbon consumes it,
+  but if the shortcut is not registered it reaches the frontmost app, and the panel activates
+  Earendel. Use it when the person is away.
+- **Attachments** go through the composer's «+» › «Allega un file dal Mac» and the open panel
+  (⌘⇧G, the path, Return); the panel opens a file only when it shows this run's file name.
+  `--pasteboard-attach` adds a fallback that puts the file on the pasteboard and pastes it: the
+  pasteboard's contents are saved first and put back after.
+- **Cloud spend**: one Haiku-sized question in the full set, skipped when today's budget left in
+  `cloud-usage.json` is under 0.10 USD (and never counted against more than the 20 USD test line).
+
+## Not covered (yet)
+
+- Whether the chosen Arc model is the one that answered (the host's events say `model: other`);
+  only a cloud switch is proven, through `cloud-egress.jsonl`.
+- Open WebUI's pop-up menus that open only on a real pointer event (menus under an answer, «Info»),
+  drag and drop of files, right-click menus on sidebar rows (AXShowMenu is unsupported there),
+  Verifica Earendel (its window is not ordered in while the app is inactive).
+- Developer jobs, routines, web search and memory proposals: long or networked, measured by the
+  bench and by hand.
+- Paint: the web view does not draw while occluded, so a window picture can be blank; assertions
+  read the accessibility tree instead.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `run.sh` | entry point: picks Python ≥ 3.11, builds the driver, runs the suite |
+| `suite.py` | preflight, lock, the scenario loop, the report, exit code |
+| `scenarios.py` | the scenarios and the session helpers (send, attach, rename, delete, sweep) |
+| `livekit.py` | the driver wrapper, the log tails (`events.jsonl`, `engine.log`, `cloud-egress.jsonl`), the report writer |
+| `known_answers.py` | generated inputs with their answers, and number reading («2.064,54» = 2064.54) |
+| `tools/live.swift` | the driver: `windows tree find press focus raise set value texts menu menuitems key type cgwindows hidkey pasteboard-*`; element match syntax at the top of the file |
+
+The driver comes from the coordinator's tools of 2026-11-02 (`ax`, `key`, `typeto`, `winid`,
+`hidkey`); the pointer tools (`click`, `drag`, `move`) were left out on purpose.

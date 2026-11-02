@@ -38,6 +38,16 @@
 - Notes say what decided: «lo swap è cresciuto di N GB» when growth refused, and after 10 minutes a
   waiting Heavy's note stops saying «aspetta» and says the resident answers until memory frees.
 
+### Live suite: the app driven in the background, checked on real outcomes
+- `tests/live/run.sh [--quick]` drives a running Earendel.app through accessibility and key events
+  posted to its pid only (never the pointer or the keyboard): start without Ollama, first text,
+  ⌘N, model selector, CSV yearly totals, long text with planted facts and the follow-up's cache,
+  terminal echo/Stop/exit, rename and delete, Quick Entry (`--hid-hotkey`), Settings pages,
+  English and back with «Riavvia ora», swap. Answers are generated per run and never shown to the
+  model; only «[prova]» sessions are touched and deleted. Dated report in `output/live/`.
+- `tests/test_live_suite.py` (in check.sh) covers the known answers, number reading, the delete
+  guard and a dry run that calls no tool.
+
 ### Arc searches the project's files and reads long files by lines
 - New job tool `search_files {pattern?, glob?}` for every job model, local and cloud, and for every
   subagent kind (explore included): file paths by glob, or matching lines as `path:line: text`, at
