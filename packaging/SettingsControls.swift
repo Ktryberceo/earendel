@@ -145,7 +145,7 @@ enum SettingsControl {
             button.controlSize = .regular
             if role == .primary { button.bezelColor = SettingsPalette.accent; button.keyEquivalent = "" }
         }
-        if role == .danger { button.setAccessibilityHelp("Azione da confermare") }
+        if role == .danger { button.setAccessibilityHelp(L("Azione da confermare")) }
         button.identifier = NSUserInterfaceItemIdentifier("role-\(role)")
     }
 }
@@ -541,7 +541,7 @@ final class SettingsNumberField: NSControl, NSTextFieldDelegate {
             button.target = self
             button.action = #selector(stepped(_:))
             button.widthAnchor.constraint(equalToConstant: 30).isActive = true
-            button.setAccessibilityLabel(sign < 0 ? "Diminuisci" : "Aumenta")
+            button.setAccessibilityLabel(sign < 0 ? L("Diminuisci") : L("Aumenta"))
         }
         let row = NSStackView(views: [field, minus, plus, self.unit])
         row.spacing = 6

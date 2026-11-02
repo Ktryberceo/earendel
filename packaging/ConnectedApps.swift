@@ -25,13 +25,13 @@ func pendingClients(_ data: Data?, answered: Set<String>) -> [PendingClient]? {
 
 /// The question the person answers, in the app's words.
 func clientPrompt(_ client: PendingClient) -> (title: String, detail: String) {
-    let title = "«\(client.name)» vuole usare Arc"
+    let title = L("«\(client.name)» vuole usare Arc")
     let detail = client.kind == "acp"
-        ? "Un editor chiede di usare Arc come agente di programmazione su questo Mac. Ogni modifica ai file arriva all'editor solo dopo il tuo permesso."
-        : "Un'app su questo Mac chiede di parlare con Arc, leggere i tuoi artefatti e avviare progetti a tuo nome. Tutto resta su questo Mac; puoi revocarla quando vuoi."
+        ? L("Un editor chiede di usare Arc come agente di programmazione su questo Mac. Ogni modifica ai file arriva all'editor solo dopo il tuo permesso.")
+        : L("Un'app su questo Mac chiede di parlare con Arc, leggere i tuoi artefatti e avviare progetti a tuo nome. Tutto resta su questo Mac; puoi revocarla quando vuoi.")
     var lines = [detail]
-    if !client.code.isEmpty { lines.append("Codice del collegamento: \(client.code).") }
-    if client.sameNameApproved { lines.append("Attenzione: un'app con questo nome è già collegata. Se non hai appena aggiunto «\(client.name)», non consentire.") }
+    if !client.code.isEmpty { lines.append(L("Codice del collegamento: \(client.code).")) }
+    if client.sameNameApproved { lines.append(L("Attenzione: un'app con questo nome è già collegata. Se non hai appena aggiunto «\(client.name)», non consentire.")) }
     return (title, lines.joined(separator: "\n\n"))
 }
 
@@ -75,19 +75,19 @@ func clientRow(_ client: ConnectedClient, now: Date = Date(), zone: TimeZone = .
     relative.locale = Locale(identifier: "it_IT")
     let title = "\(client.name) · \(kind)"
     guard let approved = client.approved else {
-        let asked = client.created.map { " dal \(day.string(from: $0))" } ?? ""
-        let code = client.code.isEmpty ? "" : " · codice \(client.code)"
-        return (title, "In attesa del tuo permesso\(asked)\(code)")
+        let asked = client.created.map { L(" dal \(day.string(from: $0))") } ?? ""
+        let code = client.code.isEmpty ? "" : L(" · codice \(client.code)")
+        return (title, L("In attesa del tuo permesso\(asked)\(code)"))
     }
-    let used = client.lastUsed.map { "ultimo uso \(relative.localizedString(for: $0, relativeTo: now))" } ?? "mai usata"
-    return (title, "Collegata il \(day.string(from: approved)) · \(used)")
+    let used = client.lastUsed.map { L("ultimo uso \(relative.localizedString(for: $0, relativeTo: now))") } ?? L("mai usata")
+    return (title, L("Collegata il \(day.string(from: approved)) · \(used)"))
 }
 
 /// The confirmation before a revoke.
 func revokePrompt(_ client: ConnectedClient) -> (title: String, detail: String) {
-    ("Revocare «\(client.name)»?",
-     "«\(client.name)» non potrà più usare Arc da questo Mac. Se la usi di nuovo, ti chiederà un nuovo permesso.")
+    (L("Revocare «\(client.name)»?"),
+     L("«\(client.name)» non potrà più usare Arc da questo Mac. Se la usi di nuovo, ti chiederà un nuovo permesso."))
 }
 
 /// Shown when no client is connected.
-let connectedAppsEmpty = "Nessuna app collegata. Per collegarne una, aggiungi Earendel alla sua configurazione con il comando earendel-host mcp (earendel-host acp per un editor): la prima volta ti chiederà il permesso qui."
+let connectedAppsEmpty = L("Nessuna app collegata. Per collegarne una, aggiungi Earendel alla sua configurazione con il comando earendel-host mcp (earendel-host acp per un editor): la prima volta ti chiederà il permesso qui.")

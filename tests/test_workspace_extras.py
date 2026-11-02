@@ -23,7 +23,7 @@ class WorkspaceExtras(unittest.TestCase):
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift',
                     'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'SettingsControls.swift', 'AgentsPanel.swift', 'SettingsSections.swift', 'AppearanceSettings.swift', 'SettingsKit.swift', 'SettingsList.swift',
-                    'CloudSettingsView.swift', 'ProviderAccounts.swift', 'ConnectedApps.swift', 'ConnectedAppsView.swift', 'ConnectorsPage.swift', 'AppShortcuts.swift', 'ArcSettings.swift', 'TerminalFont.swift', 'SettingsArcPages.swift', 'ArcActivity.swift', *NEW, 'WorkspaceExtrasCheck.swift')]
+                    'CloudSettingsView.swift', 'ProviderAccounts.swift', 'ConnectedApps.swift', 'ConnectedAppsView.swift', 'ConnectorsPage.swift', 'AppShortcuts.swift', 'ArcSettings.swift', 'TerminalFont.swift', 'SettingsArcPages.swift', 'ArcActivity.swift', *NEW, 'L10n.swift', 'WorkspaceExtrasCheck.swift')]
         render = os.environ.get('EARENDEL_EXTRAS_RENDER')
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'extras-check'
@@ -50,9 +50,9 @@ class Wiring(unittest.TestCase):
         self.assertLess(sources.index('packaging/Avatars.swift'), sources.index('packaging/WorkspaceViews.swift'))
 
     def test_the_sidebar_has_memoria_terminale_and_the_settings_row(self):
-        self.assertIn('SidebarActionRow(symbol: "brain.head.profile", title: "Memoria", keys: [])', self.views)
-        self.assertIn('SidebarActionRow(symbol: "list.bullet.clipboard", title: "Attività di Arc", keys: [])', self.views)
-        self.assertIn('SidebarActionRow(symbol: "gearshape", title: "Impostazioni", keys: ["⌘", ","])', self.views)
+        self.assertIn('SidebarActionRow(symbol: "brain.head.profile", title: L("Memoria"), keys: [])', self.views)
+        self.assertIn('SidebarActionRow(symbol: "list.bullet.clipboard", title: L("Attività di Arc"), keys: [])', self.views)
+        self.assertIn('SidebarActionRow(symbol: "gearshape", title: L("Impostazioni"), keys: ["⌘", ","])', self.views)
         # Arc's avatar on Agenti, the person's on Impostazioni, both following the saved choice.
         self.assertIn('(agentsRow, AvatarArt.arc(avatars.arc, side: 20))', self.views)
         self.assertIn('(settingsRow, AvatarArt.person(avatars, side: 20))', self.views)

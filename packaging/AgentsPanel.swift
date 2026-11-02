@@ -45,7 +45,7 @@ struct AgentsState: Equatable {
     let trees: [AgentTree]
     let emptyText: String
 
-    static let idle = AgentsState(active: false, trees: [], emptyText: "Nessun agente al lavoro")
+    static let idle = AgentsState(active: false, trees: [], emptyText: L("Nessun agente al lavoro"))
 
     /// The host's reply; nil when it is not one (the Python rollback host has no such route).
     static func parse(_ value: [String: Any]?) -> AgentsState? {
@@ -64,7 +64,7 @@ struct AgentsState: Equatable {
 func agentElapsedText(_ ms: Int) -> String {
     let seconds = max(0, ms / 1000)
     if seconds < 60 { return "\(seconds) s" }
-    if seconds < 3600 { return "\(seconds / 60) min \(seconds % 60) s" }
+    if seconds < 3600 { return L("\(seconds / 60) min \(seconds % 60) s") }
     return String(format: "%d h %02d min", seconds / 3600, (seconds % 3600) / 60)
 }
 
@@ -128,7 +128,7 @@ final class AgentRowView: NSView {
     init(_ model: AgentRowModel, child: Bool) {
         self.model = model
         self.child = child
-        stopButton = model.stoppable ? NSButton(title: "Ferma", target: nil, action: nil) : nil
+        stopButton = model.stoppable ? NSButton(title: L("Ferma"), target: nil, action: nil) : nil
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
 
@@ -168,8 +168,8 @@ final class AgentRowView: NSView {
             stop.controlSize = .small
             stop.target = self
             stop.action = #selector(stopPressed(_:))
-            stop.setAccessibilityLabel("Ferma \(model.roleText)")
-            stop.toolTip = child ? "Ferma solo questo aiuto: Arc continua il suo lavoro" : "Ferma tutto il lavoro di Arc"
+            stop.setAccessibilityLabel(L("Ferma \(model.roleText)"))
+            stop.toolTip = child ? L("Ferma solo questo aiuto: Arc continua il suo lavoro") : L("Ferma tutto il lavoro di Arc")
             stop.translatesAutoresizingMaskIntoConstraints = false
             stop.setContentHuggingPriority(.required, for: .horizontal)
             stop.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -220,10 +220,10 @@ final class AgentsView: NSView {
     var onStop: ((String) -> Void)?
     private(set) var state = AgentsState.idle
     private(set) var rowViews: [AgentRowView] = []
-    let title = label("Agenti", size: 20, weight: .semibold, color: AgentsPalette.text)
+    let title = label(L("Agenti"), size: 20, weight: .semibold, color: AgentsPalette.text)
     let subtitle = label("", size: 13, color: AgentsPalette.quiet, lines: 2)
     let emptyLabel = label("", size: 15, weight: .medium, color: AgentsPalette.text)
-    private let emptyHint = label("Quando Arc affida una parte del lavoro a un aiuto, lo vedi qui e puoi fermarlo.",
+    private let emptyHint = label(L("Quando Arc affida una parte del lavoro a un aiuto, lo vedi qui e puoi fermarlo."),
                                   size: 13, color: AgentsPalette.quiet, lines: 3)
     private let empty = NSStackView()
     private let list = NSStackView()
@@ -288,14 +288,14 @@ final class AgentsView: NSView {
 
     /// Draws `next`; nil means the host did not answer with the agents (shown as unavailable).
     func show(_ next: AgentsState?) {
-        let next = next ?? AgentsState(active: false, trees: [], emptyText: "Stato degli agenti non disponibile")
+        let next = next ?? AgentsState(active: false, trees: [], emptyText: L("Stato degli agenti non disponibile"))
         state = next
         emptyLabel.stringValue = next.emptyText
         empty.isHidden = !next.trees.isEmpty
         scroll.isHidden = next.trees.isEmpty
         subtitle.stringValue = next.trees.isEmpty ? "" : next.active
             ? "Arc e i suoi aiuti, in tempo reale."
-            : "\(next.emptyText). Qui sotto: gli agenti di questa sessione e com’è andata."
+            : L("\(next.emptyText). Qui sotto: gli agenti di questa sessione e com’è andata.")
         subtitle.isHidden = subtitle.stringValue.isEmpty
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }
         rowViews = []
@@ -315,7 +315,7 @@ final class AgentsView: NSView {
             list.addArrangedSubview(group)
             group.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
         }
-        setAccessibilityLabel(next.trees.isEmpty ? next.emptyText : "Agenti")
+        setAccessibilityLabel(next.trees.isEmpty ? next.emptyText : L("Agenti"))
     }
 }
 
@@ -331,7 +331,7 @@ final class AgentsPanel: NSObject, NSWindowDelegate {
 
     override init() {
         super.init()
-        panel.title = "Agenti"
+        panel.title = L("Agenti")
         panel.isReleasedWhenClosed = false
         panel.minSize = NSSize(width: 380, height: 320)
         panel.backgroundColor = AgentsPalette.ground

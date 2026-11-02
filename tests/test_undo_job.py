@@ -20,7 +20,7 @@ TARGET = ['-target', 'arm64-apple-macosx13.0']
 class UndoJob(unittest.TestCase):
     def test_review_texts_refusals_and_the_sheet(self):
         sources = [str(PACKAGING / name) for name in
-                   ('WindowChrome.swift', 'Palette.swift', 'DeveloperWindow.swift', 'ArcSettings.swift', 'UndoJob.swift', 'UndoJobCheck.swift')]
+                   ('WindowChrome.swift', 'Palette.swift', 'DeveloperWindow.swift', 'ArcSettings.swift', 'UndoJob.swift', 'L10n.swift', 'UndoJobCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'undo-check'
             built = subprocess.run(['swiftc', '-parse-as-library', *TARGET, '-o', str(binary), *sources,
@@ -45,10 +45,10 @@ class UndoJobWiring(unittest.TestCase):
         self.assertIn('var onProject: ((NSView) -> Void)?', (PACKAGING / 'WorkspaceViews.swift').read_text())
         window = (PACKAGING / 'EarendelWindow.swift').read_text()
         self.assertIn('statusBar.onProject = { [weak self] view in self?.showProjectMenu(view) }', window)
-        self.assertIn('"Annulla questo lavoro…"', window)
+        self.assertIn('L("Annulla questo lavoro…")', window)
         # Progetti: a button beside Ricetta.
         developer = (PACKAGING / 'DeveloperWindow.swift').read_text()
-        self.assertIn('NSButton(title: "Annulla questo lavoro…"', developer)
+        self.assertIn('NSButton(title: L("Annulla questo lavoro…")', developer)
         self.assertIn('undoButton.action = #selector(undoLastJob)', developer)
 
 

@@ -17,15 +17,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     let arcPreview = AvatarView(.arc, side: 40)
     let personKind = SettingsControl.pills(PersonAvatar.allCases.map(\.title))
     let arcKind = SettingsControl.pills(ArcAvatar.allCases.map(\.title))
-    let nameField = SettingsControl.field("Il tuo nome")
-    let initialsField = SettingsControl.field("Iniziali", short: true)
-    let chooseImage = SettingsControl.button("Scegli…")
-    let removeImage = SettingsControl.button("Rimuovi", role: .danger)
-    let language = SettingsControl.popup(["Italiano", "English"], nil, nil)
+    let nameField = SettingsControl.field(L("Il tuo nome"))
+    let initialsField = SettingsControl.field(L("Iniziali"), short: true)
+    let chooseImage = SettingsControl.button(L("Scegli…"))
+    let removeImage = SettingsControl.button(L("Rimuovi"), role: .danger)
+    let language = SettingsControl.popup(AppLanguage.allCases.map(\.title), nil, nil)
+    let restart = SettingsControl.button(L("Riavvia ora"), role: .primary)
     /// Impostazioni › Notifiche holds it now (SettingsArcPages.swift).
     var notify: SettingsSwitch { arc.notify }
     let awake = SettingsControl.toggle(nil, nil)
-    let redoOnboarding = SettingsControl.button("Rifai…")
+    let redoOnboarding = SettingsControl.button(L("Rifai…"))
     /// Aspetto › Finestra: the same three layouts as la presentazione (LayoutPresets.swift).
     let layoutPicker = LayoutPresetPicker(selected: nil, compact: true)
     private(set) var imageRow: SettingsRow!
@@ -36,7 +37,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     // Aspetto
     let appearancePreview = AppearancePreview()
     /// Light, dark or the Mac's, above the gallery (final26 #9).
-    let theme = SettingsControl.pills(["Sistema", "Chiaro", "Scuro"])
+    let theme = SettingsControl.pills([L("Sistema"), L("Chiaro"), L("Scuro")])
     let gallery = ThemeGallery()
     let accent = SettingsControl.popup(AccentChoice.allCases.map(\.title), nil, nil)
     let interfaceFont = SettingsControl.popup(InterfaceFont.allCases.map(\.title), nil, nil)
@@ -78,7 +79,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private(set) var localRows: [LocalModelRow] = []
 
     // Progetti
-    let openProjects = SettingsControl.button("Apri…")
+    let openProjects = SettingsControl.button(L("Apri…"))
 
     // Connessioni
     let connectors = ConnectorsPresenter()
@@ -87,13 +88,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     // Memoria e copia
     let memory = MemoryPresenter()
-    let backup = SettingsControl.button("Fai una copia ora…", role: .primary)
+    let backup = SettingsControl.button(L("Fai una copia ora…"), role: .primary)
     private(set) var backupRow: SettingsRow!
     private let memorySlot = NSView()
 
     // Diagnostica
-    let verify = SettingsControl.button("Verifica…")
-    let export = SettingsControl.button("Esporta…")
+    let verify = SettingsControl.button(L("Verifica…"))
+    let export = SettingsControl.button(L("Esporta…"))
 
     // Avanzate
     let onePlan = SettingsControl.toggle(nil, nil)
@@ -116,6 +117,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         didSet { connectors.token = token; memory.token = token }
     }
     var onLanguage: ((String) -> Void)?
+    /// «Riavvia ora» after a language change: Earendel quits and opens again.
+    var onRestart: (() -> Void)?
     var onWorkSettingsChanged: (() -> Void)?
     var onOpenProjects: (() -> Void)?
     /// Rifai la presentazione (OnboardingView.swift, over the work window's chat).
@@ -133,22 +136,22 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.png, .jpeg, .heic, .tiff]
         panel.allowsMultipleSelection = false
-        panel.prompt = "Usa questa immagine"
+        panel.prompt = L("Usa questa immagine")
         panel.begin { done($0 == .OK ? panel.url : nil) }
     }
     /// Where Esporta writes and Importa reads; the check answers without panels.
     var pickExport: (@escaping (URL?) -> Void) -> Void = { done in
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "Impostazioni Earendel.json"
-        panel.message = "Le scelte di questa finestra, senza chiavi né password."
+        panel.nameFieldStringValue = L("Impostazioni Earendel.json")
+        panel.message = L("Le scelte di questa finestra, senza chiavi né password.")
         panel.begin { done($0 == .OK ? panel.url : nil) }
     }
     var pickImport: (@escaping (URL?) -> Void) -> Void = { done in
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = false
-        panel.prompt = "Importa"
+        panel.prompt = L("Importa")
         panel.begin { done($0 == .OK ? panel.url : nil) }
     }
 
@@ -212,7 +215,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         arc = ArcSettingsPages(defaults: defaults)
         let window = WindowChrome.window(NSRect(origin: .zero, size: SettingsStyle.windowSize),
                                          style: [.titled, .closable, .miniaturizable, .fullSizeContentView])
-        window.title = "Impostazioni"
+        window.title = L("Impostazioni")
         window.isReleasedWhenClosed = false
         window.backgroundColor = SettingsPalette.page
         super.init(window: window)
@@ -317,9 +320,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         search.onChange = { [weak self] text in self?.searchChanged(text) }
         search.onSubmit = { [weak self] in self?.openFirstResult() }
         for (button, title, symbol, action, danger) in [
-            (exportSettings, "Esporta le impostazioni…", "square.and.arrow.up", #selector(exportPressed(_:)), false),
-            (importSettings, "Importa le impostazioni…", "square.and.arrow.down", #selector(importPressed(_:)), false),
-            (resetSettings, "Ripristina i predefiniti…", "arrow.counterclockwise", #selector(resetPressed(_:)), true),
+            (exportSettings, L("Esporta le impostazioni…"), "square.and.arrow.up", #selector(exportPressed(_:)), false),
+            (importSettings, L("Importa le impostazioni…"), "square.and.arrow.down", #selector(importPressed(_:)), false),
+            (resetSettings, L("Ripristina i predefiniti…"), "arrow.counterclockwise", #selector(resetPressed(_:)), true),
         ] {
             button.isBordered = false
             button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
@@ -352,8 +355,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         columnWidth.priority = .wish
         close.symbol = "xmark"
         close.role = .link
-        close.toolTip = "Chiudi"
-        close.setAccessibilityLabel("Chiudi le impostazioni")
+        close.toolTip = L("Chiudi")
+        close.setAccessibilityLabel(L("Chiudi le impostazioni"))
         close.target = self
         close.action = #selector(closePressed(_:))
         close.identifier = NSUserInterfaceItemIdentifier("settings-close")
@@ -508,8 +511,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         return row
     }()
 
+    private(set) lazy var languageRow: SettingsRow = {
+        let controls = NSStackView(views: [language, restart])
+        controls.spacing = 8
+        restart.isHidden = true
+        return SettingsRow("language", control: controls)
+    }()
+
     private func generalPage() -> NSView {
         wire(language, #selector(languageChanged(_:)))
+        wire(restart, #selector(restartPressed(_:)))
         wire(awake, #selector(workSettingChanged(_:)))
         wire(personKind, #selector(personKindChanged(_:)))
         wire(arcKind, #selector(arcKindChanged(_:)))
@@ -522,22 +533,22 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let images = NSStackView(views: [chooseImage, removeImage])
         images.spacing = 8
         imageRow = SettingsRow("image", control: images)
-        return SettingsPageView(title: "Generale", summary: SettingsSection.general.summary, groups: [
-            SettingsGroup("Lingua", [SettingsRow("language", control: language)]),
-            SettingsGroup("Lavoro di Arc", [SettingsRow("awake", control: awake)]),
-            SettingsGroup("Il tuo avatar", footnote: "Compare accanto ai tuoi messaggi e in fondo alla barra laterale.", [
-                SettingsRow(title: "Anteprima", detail: "Così compari in chat.", control: personPreview),
+        return SettingsPageView(title: L("Generale"), summary: SettingsSection.general.summary, groups: [
+            SettingsGroup(L("Lingua"), [languageRow]),
+            SettingsGroup(L("Lavoro di Arc"), [SettingsRow("awake", control: awake)]),
+            SettingsGroup(L("Il tuo avatar"), footnote: "Compare accanto ai tuoi messaggi e in fondo alla barra laterale.", [
+                SettingsRow(title: L("Anteprima"), detail: L("Così compari in chat."), control: personPreview),
                 SettingsRow("personKind", control: personKind), SettingsRow("name", control: nameField),
                 SettingsRow("initials", control: initialsField), imageRow,
             ]),
-            SettingsGroup("Avatar di Arc", [
-                SettingsRow(title: "Anteprima", detail: "Così compare Arc.", control: arcPreview), SettingsRow("arcKind", control: arcKind),
+            SettingsGroup(L("Avatar di Arc"), [
+                SettingsRow(title: L("Anteprima"), detail: L("Così compare Arc."), control: arcPreview), SettingsRow("arcKind", control: arcKind),
             ]),
             // ai/quick-entry's group, kept on ai/settings-design's page structure (its last subsection).
-            SettingsGroup("Quick Entry", footnote: "Scrivi ad Arc da qualunque app, senza aprire la finestra.", [
+            SettingsGroup("Quick Entry", footnote: L("Scrivi ad Arc da qualunque app, senza aprire la finestra."), [
                 SettingsRow("quickEntry", control: quickEntry.enabled), quickEntryRow,
             ]),
-            SettingsGroup("Presentazione", footnote: "Le risposte vanno nelle impostazioni e nella memoria, dove puoi cambiarle.", [
+            SettingsGroup(L("Presentazione"), footnote: L("Le risposte vanno nelle impostazioni e nella memoria, dove puoi cambiarle."), [
                 SettingsRow("redoOnboarding", control: redoOnboarding),
             ]),
         ])
@@ -575,20 +586,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             appearancePreview.topAnchor.constraint(equalTo: preview.topAnchor, constant: 12),
             appearancePreview.bottomAnchor.constraint(equalTo: preview.bottomAnchor, constant: -12),
         ])
-        return SettingsPageView(title: "Aspetto", summary: SettingsSection.appearance.summary, groups: [
-            SettingsGroup("Anteprima", footnote: "Cambia mentre scegli. La chat aperta si aggiorna subito.", [preview]),
-            SettingsGroup("Tema e colore", [SettingsRow("theme", control: self.theme), SettingsRow("accent", control: accent), themeRow]),
-            SettingsGroup("Testo", footnote: "Questa finestra resta nel carattere di sistema, perché resti sempre leggibile.", [
+        return SettingsPageView(title: L("Aspetto"), summary: SettingsSection.appearance.summary, groups: [
+            SettingsGroup(L("Anteprima"), footnote: L("Cambia mentre scegli. La chat aperta si aggiorna subito."), [preview]),
+            SettingsGroup(L("Tema e colore"), [SettingsRow("theme", control: self.theme), SettingsRow("accent", control: accent), themeRow]),
+            SettingsGroup(L("Testo"), footnote: L("Questa finestra resta nel carattere di sistema, perché resti sempre leggibile."), [
                 SettingsRow("interfaceFont", control: interfaceFont), SettingsRow("interfaceScale", control: interfaceScale),
                 SettingsRow("chatText", control: chatText),
                 SettingsRow("lineSpacing", control: lineSpacing),
             ]),
-            SettingsGroup("Codice", [SettingsRow("codeFont", control: codeFont), SettingsRow("codeSize", control: codeSize)]),
-            SettingsGroup("Densità", [SettingsRow("density", control: density)]),
+            SettingsGroup(L("Codice"), [SettingsRow("codeFont", control: codeFont), SettingsRow("codeSize", control: codeSize)]),
+            SettingsGroup(L("Densità"), [SettingsRow("density", control: density)]),
             SettingsGroup("Chat", [SettingsRow("chatWidth", control: chatWidth), SettingsRow("reasoningOpen", control: reasoningOpen),
                                      SettingsRow("toolView", control: toolView), SettingsRow("diffView", control: diffView)]),
-            SettingsGroup("Movimento", [reduceMotionRow]),
-            SettingsGroup("Finestra", footnote: "Come si dispone la finestra: sessioni, chat e pannello con file e terminale. Le larghezze restano quelle che hai trascinato.", layoutRows()),
+            SettingsGroup(L("Movimento"), [reduceMotionRow]),
+            SettingsGroup(L("Finestra"), footnote: L("Come si dispone la finestra: sessioni, chat e pannello con file e terminale. Le larghezze restano quelle che hai trascinato."), layoutRows()),
         ])
     }
 
@@ -649,9 +660,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         diffView.selectedSegment = DiffView.allCases.firstIndex(of: saved.diffView) ?? 0
         appearancePreview.settings = saved
         gallery.accent = saved.accent
-        accent.item(at: 0)?.title = saved.palette == .earendel ? AccentChoice.earendel.title : "Del tema"
+        accent.item(at: 0)?.title = saved.palette == .earendel ? AccentChoice.earendel.title : L("Del tema")
         let system = systemReduceMotion()
-        reduceMotionRow?.say(system ? "Riduci movimento è acceso sul Mac: le animazioni sono già ridotte." : "")
+        reduceMotionRow?.say(system ? L("Riduci movimento è acceso sul Mac: le animazioni sono già ridotte.") : "")
     }
 
     /// A choice changed: saved, then applied to the app and the chat at once.
@@ -663,14 +674,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         value.save(defaults)
         appearancePreview.settings = value
         gallery.accent = value.accent
-        accent.item(at: 0)?.title = value.palette == .earendel ? AccentChoice.earendel.title : "Del tema"
+        accent.item(at: 0)?.title = value.palette == .earendel ? AccentChoice.earendel.title : L("Del tema")
         applyAppearance(value, syncReasoning)
     }
 
     /// Fornitori › Arc, one column as in a catalog: Motore locale, Questo Mac, the three levels,
     /// Modelli with badges and one action each, Trova altri modelli.
     private func modelsPage() -> NSView {
-        let page = SettingsPageView(title: "Arc", summary: "I modelli che usa Arc sul Mac, senza internet, e quanto ne regge questo Mac.", groups: [])
+        let page = SettingsPageView(title: L("Arc"), summary: L("I modelli che usa Arc sul Mac, senza internet, e quanto ne regge questo Mac."), groups: [])
         // The breadcrumb names the page; the groups start under it.
         page.stack.arrangedSubviews.first?.isHidden = true
         page.stack.spacing = 32
@@ -702,25 +713,25 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     private func projectsPage() -> NSView {
         wire(openProjects, #selector(openProjectsPressed(_:)))
-        return SettingsPageView(title: "Progetti", summary: SettingsSection.projects.summary, groups: [
-            SettingsGroup("Progetti locali", footnote: "Si aprono in una finestra a parte, più grande.", [SettingsRow("projects", control: openProjects)]),
+        return SettingsPageView(title: L("Progetti"), summary: SettingsSection.projects.summary, groups: [
+            SettingsGroup(L("Progetti locali"), footnote: L("Si aprono in una finestra a parte, più grande."), [SettingsRow("projects", control: openProjects)]),
         ])
     }
 
     private func backupPage() -> NSView {
         wire(backup, #selector(backupPressed(_:)))
         backupRow = SettingsRow("backup", control: backup)
-        return SettingsPageView(title: "Copia di sicurezza", summary: "In Application Support/Earendel/backups. La chat resta aperta; i modelli restano dove sono.", groups: [
-            SettingsGroup("Copia di sicurezza", [backupRow]),
+        return SettingsPageView(title: L("Copia di sicurezza"), summary: L("In Application Support/Earendel/backups. La chat resta aperta; i modelli restano dove sono."), groups: [
+            SettingsGroup(L("Copia di sicurezza"), [backupRow]),
         ])
     }
 
     private func diagnosticsPage() -> NSView {
         wire(verify, #selector(verifyPressed(_:)))
         wire(export, #selector(exportDiagnosticsPressed(_:)))
-        return SettingsPageView(title: "Diagnostica", summary: SettingsSection.diagnostics.summary, groups: [
-            SettingsGroup("Verifica", footnote: "Parte quando la chat è pronta.", [SettingsRow("verify", control: verify)]),
-            SettingsGroup("Diagnostica runtime", footnote: "Incluse le richieste parziali o annullate. Niente viene inviato: puoi guardarlo prima di condividerlo.",
+        return SettingsPageView(title: L("Diagnostica"), summary: SettingsSection.diagnostics.summary, groups: [
+            SettingsGroup(L("Verifica"), footnote: L("Parte quando la chat è pronta."), [SettingsRow("verify", control: verify)]),
+            SettingsGroup(L("Diagnostica runtime"), footnote: L("Incluse le richieste parziali o annullate. Niente viene inviato: puoi guardarlo prima di condividerlo."),
                           [SettingsRow("export", control: export)]),
         ])
     }
@@ -728,9 +739,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private func advancedPage() -> NSView {
         wire(onePlan, #selector(onePlanChanged(_:)))
         onePlanRow = SettingsRow("onePlan", control: onePlan)
-        return SettingsPageView(title: "Avanzate", summary: SettingsSection.advanced.summary, groups: [
-            SettingsGroup("Motore dei progetti",
-                          footnote: "Di solito Arc lavora con gli strumenti: legge, scrive, esegue i controlli, e una revisione controlla ogni requisito. Il motore precedente resta finché il banco di prova non mostra che non serve più; migrazioni e verifiche senza modifiche lo usano sempre.",
+        return SettingsPageView(title: L("Avanzate"), summary: SettingsSection.advanced.summary, groups: [
+            SettingsGroup(L("Motore dei progetti"),
+                          footnote: L("Di solito Arc lavora con gli strumenti: legge, scrive, esegue i controlli, e una revisione controlla ogni requisito. Il motore precedente resta finché il banco di prova non mostra che non serve più; migrazioni e verifiche senza modifiche lo usano sempre."),
                           [onePlanRow]),
             arc.limitsGroup(),
         ])
@@ -743,7 +754,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         subRows = []
         if !search.stringValue.trimmingCharacters(in: .whitespaces).isEmpty {
             if results.isEmpty {
-                let none = SettingsText.label("Nessuna impostazione trovata. Prova con un’altra parola.", font: .systemFont(ofSize: 12),
+                let none = SettingsText.label(L("Nessuna impostazione trovata. Prova con un’altra parola."), font: .systemFont(ofSize: 12),
                                               color: SettingsPalette.quiet, wraps: true)
                 nav.addArrangedSubview(none)
                 none.widthAnchor.constraint(lessThanOrEqualTo: nav.widthAnchor, constant: -10).isActive = true
@@ -837,18 +848,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         arcKind.selectedSegment = ArcAvatar.allCases.firstIndex(of: prefs.arc) ?? 0
         nameField.stringValue = prefs.name
         initialsField.stringValue = prefs.defaults.string(forKey: AvatarPrefs.initialsKey) ?? ""
-        initialsField.placeholderString = avatarInitials(from: prefs.name).isEmpty ? "Iniziali" : avatarInitials(from: prefs.name)
+        initialsField.placeholderString = avatarInitials(from: prefs.name).isEmpty ? L("Iniziali") : avatarInitials(from: prefs.name)
         removeImage.isEnabled = prefs.personImage != nil
         initialsField.isEnabled = prefs.person == .initials
         personPreview.needsDisplay = true
         arcPreview.needsDisplay = true
-        language.selectItem(at: SettingsWindowController.chatLocale(defaults) == "en-US" ? 1 : 0)
+        language.selectItem(at: AppLanguage.allCases.firstIndex(of: L10n.choice(defaults)) ?? 0)
         defaults.register(defaults: [ArcWorkSettings.notifyKey: true, ArcWorkSettings.awakeKey: true])
         notify.state = defaults.bool(forKey: ArcWorkSettings.notifyKey) ? .on : .off
         awake.state = defaults.bool(forKey: ArcWorkSettings.awakeKey) ? .on : .off
         onePlan.state = engine.onePlanPerRound ? .on : .off
         onePlanRow?.say("")
-        backupRow?.say(latestBackup().map { "Ultima copia: \($0)" } ?? "Nessuna copia ancora.")
+        backupRow?.say(latestBackup().map { L("Ultima copia: \($0)") } ?? L("Nessuna copia ancora."))
         arc.load()
         loadAppearance()
     }
@@ -858,11 +869,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     var backupLine: NSTextField { backupRow.detailLabel }
     var message: NSTextField { imageRow.detailLabel }
 
-    /// The chat's language: the one picked here, else the Mac's.
-    static let localeKey = "chatLocale"
+    /// The chat's language: Earendel's (L10n), «Come il Mac» resolved now.
+    static let localeKey = L10n.legacyKey
     static func chatLocale(_ defaults: UserDefaults = .standard) -> String {
-        if let saved = defaults.string(forKey: localeKey), ["it-IT", "en-US"].contains(saved) { return saved }
-        return Locale.current.language.languageCode?.identifier == "it" ? "it-IT" : "en-US"
+        L10n.resolve(L10n.choice(defaults)) == "en" ? "en-US" : "it-IT"
     }
 
     /// Arc Light, Medium and Heavy: the model each one uses now, its state on the right;
@@ -875,11 +885,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             let hover = [model.facts, model.path.map { ($0 as NSString).abbreviatingWithTildeInPath }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
             var control: NSView
             if machine?.changed[model.role] != nil {
-                let back = SettingsControl.button("Torna al modello di Arc", self, #selector(resetRolePressed(_:)))
+                let back = SettingsControl.button(L("Torna al modello di Arc"), self, #selector(resetRolePressed(_:)))
                 back.identifier = NSUserInterfaceItemIdentifier(model.role)
                 control = back
             } else if model.canDownload {
-                let button = SettingsControl.button("Scarica e configura", role: .primary, self, #selector(downloadModelPressed(_:)))
+                let button = SettingsControl.button(L("Scarica e configura"), role: .primary, self, #selector(downloadModelPressed(_:)))
                 button.identifier = NSUserInterfaceItemIdentifier("download-" + model.role)
                 control = button
             } else {
@@ -888,7 +898,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 control = state
             }
             let changed = machine?.changed[model.role].map { file -> SettingsBadge in
-                let badge = SettingsBadge("Cambiato", tone: .accent)
+                let badge = SettingsBadge(L("Cambiato"), tone: .accent)
                 badge.toolTip = (file as NSString).lastPathComponent
                 return badge
             }
@@ -897,10 +907,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             row.identifier = NSUserInterfaceItemIdentifier("model-" + model.role)
             return row
         }
-        if models.allSatisfy({ $0.status == "Stato non disponibile" }) {
-            rowViews.insert(settingsState("Il motore non ha risposto: lo stato dei modelli tornerà appena è pronto.", problem: true), at: 0)
+        if models.allSatisfy({ $0.status == L("Stato non disponibile") }) {
+            rowViews.insert(settingsState(L("Il motore non ha risposto: lo stato dei modelli tornerà appena è pronto."), problem: true), at: 0)
         }
-        let group = SettingsGroup("Arc Light, Medium e Heavy", footnote: "Arc risponde con questi modelli, senza internet. Ognuno resta sul Mac; il motore li scarica e li carica da solo.",
+        let group = SettingsGroup("Arc Light, Medium e Heavy", footnote: L("Arc risponde con questi modelli, senza internet. Ognuno resta sul Mac; il motore li scarica e li carica da solo."),
                                   style: .list(symbol: "square.stack.3d.up", tag: nil, accessory: nil), rowViews)
         group.identifier = NSUserInterfaceItemIdentifier("localModels")
         fill(localGroupSlot, group)
@@ -910,15 +920,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// action at the right (Scarica, Annulla while it downloads, Usa per… once verified).
     private func showOffers(_ list: [ModelOffer]) {
         offers = list
-        let rows: [NSView] = list.isEmpty ? [settingsState("Il catalogo arriva dal motore appena è pronto.")] : list.map { offer in
+        let rows: [NSView] = list.isEmpty ? [settingsState(L("Il catalogo arriva dal motore appena è pronto."))] : list.map { offer in
             var control: NSView
             var trash: SettingsButton?
             if offer.installed {
                 trash = SettingsControl.button("", self, #selector(removeOfferPressed(_:))) as? SettingsButton
                 trash?.symbol = "trash"
                 trash?.role = .link
-                trash?.toolTip = "Rimuovi dal Mac"
-                trash?.setAccessibilityLabel("Rimuovi \(offer.name)")
+                trash?.toolTip = L("Rimuovi dal Mac")
+                trash?.setAccessibilityLabel(L("Rimuovi \(offer.name)"))
                 trash?.identifier = NSUserInterfaceItemIdentifier("remove-" + offer.file)
             }
             if let title = offer.actionTitle {
@@ -928,7 +938,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 button.identifier = NSUserInterfaceItemIdentifier(offer.file)
                 if !offer.installed && !offer.downloading && offer.fits == false {
                     button.isEnabled = false
-                    button.toolTip = "Troppo grande per la memoria di questo Mac."
+                    button.toolTip = L("Troppo grande per la memoria di questo Mac.")
                 }
                 control = button
             } else {
@@ -942,15 +952,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             }
             let badges = SettingsBadge.row(offer.toned.map { SettingsBadge($0.0, tone: $0.1, symbol: $0.2) })
             var detail = offer.about
-            if let d = offer.download, d.state == "failed" { detail = "Non riuscito: " + (d.error ?? "") }
+            if let d = offer.download, d.state == "failed" { detail = L("Non riuscito: ") + (d.error ?? "") }
             let row = SettingsRow(title: offer.name, detail: detail, control: control, below: badges,
-                                  accessory: offer.recommended ? SettingsBadge("Consigliato", tone: .accent) : nil)
+                                  accessory: offer.recommended ? SettingsBadge(L("Consigliato"), tone: .accent) : nil)
             if offer.download?.state == "failed" { row.say(detail, problem: true) }
             if let note = offerNotes[offer.file] { row.say(note.0, problem: note.1) }
             row.identifier = NSUserInterfaceItemIdentifier("offer-" + offer.file)
             return row
         }
-        let group = SettingsGroup("Modelli", footnote: "Modelli aperti verificati su Hugging Face: file, dimensione e impronta SHA-256 fissati. «Ci sta» viene dalla memoria di questo Mac.",
+        let group = SettingsGroup(L("Modelli"), footnote: L("Modelli aperti verificati su Hugging Face: file, dimensione e impronta SHA-256 fissati. «Ci sta» viene dalla memoria di questo Mac."),
                                   style: .list(symbol: "arrow.down.circle", tag: list.isEmpty ? nil : "\(list.count)", accessory: nil), rows)
         group.identifier = NSUserInterfaceItemIdentifier("offers")
         fill(offersSlot, group)
@@ -974,7 +984,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         guard let offer = offer(sender) else { return }
         arc.request("POST", "/earendel/models/download", ["file": offer.file]) { [weak self] code, value in
             guard let self else { return }
-            if code != 200 { return self.sayOffer(offer.file, "Non partito: \(value?["error"] as? String ?? "errore \(code)")", problem: true) }
+            if code != 200 { return self.sayOffer(offer.file, L("Non partito: \(value?["error"] as? String ?? "errore \(code)")"), problem: true) }
             self.followDownloads()
         }
     }
@@ -990,18 +1000,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         guard let file = sender.identifier?.rawValue.replacingOccurrences(of: "remove-", with: ""),
               let offer = offers.first(where: { $0.file == file }), let path = offer.path else { return }
         let level = machine?.changed.first { $0.value == path }.map { ["light": "Light", "medium": "Medium", "heavy": "Heavy"][$0.key] ?? $0.key }
-        let text = "Si liberano \(MachineInfo.gb(Double(offer.size) / 1e9)) sul disco. Puoi scaricarlo di nuovo quando vuoi."
-            + (level.map { " Arc \($0) lo sta usando: torna prima al modello di Arc e, se sta lavorando, la rimozione aspetta che finisca." } ?? "")
-        SettingsConfirm.ask(window, title: "Rimuovere \(offer.name)?", text: text, action: "Rimuovi") { [weak self] in
+        let text = L("Si liberano \(MachineInfo.gb(Double(offer.size) / 1e9)) sul disco. Puoi scaricarlo di nuovo quando vuoi.")
+            + (level.map { L(" Arc \($0) lo sta usando: torna prima al modello di Arc e, se sta lavorando, la rimozione aspetta che finisca.") } ?? "")
+        SettingsConfirm.ask(window, title: L("Rimuovere \(offer.name)?"), text: text, action: L("Rimuovi")) { [weak self] in
             self?.arc.request("POST", "/earendel/models/remove", ["gguf": path]) { code, value in
                 guard let self else { return }
                 if code != 200 {
-                    self.sayOffer(file, "Non rimosso: \(value?["error"] as? String ?? "errore \(code)")", problem: true)
+                    self.sayOffer(file, L("Non rimosso: \(value?["error"] as? String ?? "errore \(code)")"), problem: true)
                 } else if value?["waiting"] as? Bool == true {
-                    self.sayOffer(file, "Si rimuove appena finisce il lavoro in corso; intanto Arc \(level ?? "") torna al modello di Arc.")
+                    self.sayOffer(file, L("Si rimuove appena finisce il lavoro in corso; intanto Arc \(level ?? "") torna al modello di Arc."))
                 } else {
                     let freed = (value?["freed_bytes"] as? NSNumber).map { MachineInfo.gb($0.doubleValue / 1e9) } ?? MachineInfo.gb(Double(offer.size) / 1e9)
-                    self.sayOffer(file, "Rimosso: liberati \(freed).")
+                    self.sayOffer(file, L("Rimosso: liberati \(freed)."))
                 }
                 self.refreshModels()
             }
@@ -1013,7 +1023,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         guard let offer = offer(sender) else { return }
         let menu = NSMenu()
         for (role, title) in [("light", "Arc Light"), ("medium", "Arc Medium"), ("heavy", "Arc Heavy")] {
-            let item = NSMenuItem(title: role == offer.role ? "\(title) (pensato per questo)" : title, action: #selector(useOfferPicked(_:)), keyEquivalent: "")
+            let item = NSMenuItem(title: role == offer.role ? L("\(title) (pensato per questo)") : title, action: #selector(useOfferPicked(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = [offer.file, role]
             menu.addItem(item)
@@ -1038,7 +1048,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 self.sayOffer(offer.file, levelChangeText(value, level: level, model: offer.name))
                 self.refreshModels()
             } else {
-                self.sayOffer(offer.file, "Non scelto: \(value?["error"] as? String ?? "errore \(code)")", problem: true)
+                self.sayOffer(offer.file, L("Non scelto: \(value?["error"] as? String ?? "errore \(code)")"), problem: true)
             }
         }
     }
@@ -1048,7 +1058,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         arc.request("POST", "/earendel/models/use", ["role": role, "reset": true]) { [weak self] code, value in
             guard let self else { return }
             if code == 200 { for offer in self.offers where offer.role == role { self.offerNotes[offer.file] = nil } }
-            self.say(code == 200 ? levelChangeText(value, level: role.prefix(1).uppercased() + role.dropFirst(), model: nil) : "Non salvato: riprova.", problem: code != 200)
+            self.say(code == 200 ? levelChangeText(value, level: role.prefix(1).uppercased() + role.dropFirst(), model: nil) : L("Non salvato: riprova."), problem: code != 200)
             self.refreshModels()
         }
     }
@@ -1074,11 +1084,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private func showMachine(_ info: MachineInfo?) {
         machine = info
         let version = info?.runtime.map { String($0.split(separator: " ").last ?? "") }
-        let included = SettingsBadge("Incluso" + (version.map { " · " + $0 } ?? ""), tone: .good, symbol: "checkmark")
-        let engine = SettingsRow(title: "Incluso in Earendel", detail: "llama.cpp gira dentro l’app: i modelli scaricati qui funzionano solo su questo Mac, senza account e senza internet.",
+        let included = SettingsBadge(L("Incluso") + (version.map { " · " + $0 } ?? ""), tone: .good, symbol: "checkmark")
+        let engine = SettingsRow(title: L("Incluso in Earendel"), detail: L("llama.cpp gira dentro l’app: i modelli scaricati qui funzionano solo su questo Mac, senza account e senza internet."),
                                  control: included)
         engine.identifier = NSUserInterfaceItemIdentifier("runtime")
-        fill(runtimeSlot, SettingsGroup("Motore locale", style: .list(symbol: "bolt", tag: info?.runtime, accessory: nil), [engine]))
+        fill(runtimeSlot, SettingsGroup(L("Motore locale"), style: .list(symbol: "bolt", tag: info?.runtime, accessory: nil), [engine]))
         let line: NSView
         if let info {
             let parts: [NSView] = info.facts.map { symbol, text in
@@ -1088,7 +1098,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 let pair = NSStackView(views: [mark, SettingsText.label(text, font: .systemFont(ofSize: 13), color: SettingsPalette.text)])
                 pair.spacing = 6
                 return pair
-            } + [SettingsBadge("Memoria unificata")]
+            } + [SettingsBadge(L("Memoria unificata"))]
             let facts = SettingsFlow(parts, spacing: 22)
             let holder = NSView()
             holder.translatesAutoresizingMaskIntoConstraints = false
@@ -1102,12 +1112,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             ])
             line = holder
         } else {
-            line = settingsState("Il motore non ha detto quanta memoria ha questo Mac: riprova quando è pronto.")
+            line = settingsState(L("Il motore non ha detto quanta memoria ha questo Mac: riprova quando è pronto."))
         }
-        let budget = info?.budgetGB.map { "Fino a \(MachineInfo.gb($0)) per i modelli di Arc insieme: il resto resta a macOS e alle tue app." }
+        let budget = info?.budgetGB.map { L("Fino a \(MachineInfo.gb($0)) per i modelli di Arc insieme: il resto resta a macOS e alle tue app.") }
         let warning: [NSView] = info?.warning.map { [settingsState($0, problem: true)] } ?? []
         let footnote = [budget, info == nil ? nil : MachineInfo.footnote].compactMap { $0 }.joined(separator: " ")
-        fill(machineSlot, SettingsGroup("Questo Mac", footnote: footnote.isEmpty ? nil : footnote, style: .list(symbol: "desktopcomputer", tag: nil, accessory: nil), warning + [line]))
+        fill(machineSlot, SettingsGroup(L("Questo Mac"), footnote: footnote.isEmpty ? nil : footnote, style: .list(symbol: "desktopcomputer", tag: nil, accessory: nil), warning + [line]))
         showModels(localRows)
     }
 
@@ -1140,10 +1150,21 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         onRedoOnboarding?()
     }
 
+    /// The chat reloads in the new language at once; windows and menus are built at launch, so they
+    /// change when Earendel starts again, which «Riavvia ora» does.
     @objc func languageChanged(_ sender: Any?) {
-        let locale = language.indexOfSelectedItem == 1 ? "en-US" : "it-IT"
-        defaults.set(locale, forKey: SettingsWindowController.localeKey)
-        onLanguage?(locale)
+        let choice = AppLanguage.allCases[max(0, language.indexOfSelectedItem)]
+        L10n.save(choice, defaults: defaults)
+        let resolved = L10n.resolve(choice)
+        L10n.writeHostFile(resolved)
+        onLanguage?(SettingsWindowController.chatLocale(defaults))
+        let later = resolved != L10n.language
+        restart.isHidden = !later
+        languageRow.say(later ? L("La chat è già nella nuova lingua. Finestre e menu cambiano quando Earendel riparte.") : "")
+    }
+
+    @objc func restartPressed(_ sender: Any?) {
+        onRestart?()
     }
 
     @objc func workSettingChanged(_ sender: Any?) {
@@ -1156,10 +1177,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let on = onePlan.state == .on
         guard engine.save(onePlanPerRound: on) else {
             onePlan.state = on ? .off : .on
-            onePlanRow.say("Impostazione non salvata: controlla i permessi di Application Support/Earendel.", problem: true)
+            onePlanRow.say(L("Impostazione non salvata: controlla i permessi di Application Support/Earendel."), problem: true)
             return
         }
-        onePlanRow.say(on ? "Attivo dalla prossima richiesta di progetto." : "Spento: dalla prossima richiesta di progetto Arc lavora con gli strumenti.")
+        onePlanRow.say(on ? L("Attivo dalla prossima richiesta di progetto.") : L("Spento: dalla prossima richiesta di progetto Arc lavora con gli strumenti."))
     }
 
 
@@ -1184,9 +1205,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             guard let self, let url else { return }
             do {
                 try SettingsArchive.export(self.defaults, engine: self.engine, host: self.arc.hostURL).write(to: url, options: .atomic)
-                self.say("Impostazioni esportate in \(url.lastPathComponent).")
+                self.say(L("Impostazioni esportate in \(url.lastPathComponent)."))
             } catch {
-                self.say("Esportazione non riuscita: controlla la cartella scelta.", problem: true)
+                self.say(L("Esportazione non riuscita: controlla la cartella scelta."), problem: true)
             }
         }
     }
@@ -1194,15 +1215,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     @objc func importPressed(_ sender: Any?) {
         pickImport { [weak self] url in
             guard let self, let url else { return }
-            SettingsConfirm.ask(self.window, title: "Importare queste impostazioni?",
-                                text: "Le scelte del file prendono il posto di quelle attuali. Chiavi e password non sono nel file e restano come sono.",
-                                action: "Importa e sostituisci") {
+            SettingsConfirm.ask(self.window, title: L("Importare queste impostazioni?"),
+                                text: L("Le scelte del file prendono il posto di quelle attuali. Chiavi e password non sono nel file e restano come sono."),
+                                action: L("Importa e sostituisci")) {
                 guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count < 1_048_576 else {
-                    return self.say("Il file non si apre.", problem: true)
+                    return self.say(L("Il file non si apre."), problem: true)
                 }
                 switch SettingsArchive.apply(data, to: self.defaults, engine: self.engine, host: self.arc.hostURL) {
                 case .applied(let count):
-                    self.say(count == 1 ? "1 impostazione importata." : "\(count) impostazioni importate. Pannelli e filtri valgono dalla prossima apertura.")
+                    self.say(count == 1 ? L("1 impostazione importata.") : L("\(count) impostazioni importate. Pannelli e filtri valgono dalla prossima apertura."))
                     self.changedEverywhere()
                 case .refused(let reason):
                     self.say(reason, problem: true)
@@ -1214,13 +1235,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     @objc func resetPressed(_ sender: Any?) {
         // «Comandi sempre permessi» are the person's own answers: they go only when chosen apart.
         let allowed = ArcHostSettings(url: arc.hostURL).allowCommands.count
-        SettingsConfirm.choose(window, title: "Ripristinare i predefiniti?",
-                               text: "Lingua, avvisi, avatar, aspetto, vista, pannelli, filtri, scorciatoie, voce, scelte di Arc e motore dei progetti tornano alle scelte iniziali. Chat, progetti, memoria e chiavi restano."
-                                   + (allowed > 0 ? " I comandi sempre permessi (\(allowed)) restano, a meno che tu scelga di toglierli." : ""),
-                               actions: allowed > 0 ? ["Ripristina", "Ripristina e togli i comandi permessi"] : ["Ripristina"]) { [weak self] index in
+        SettingsConfirm.choose(window, title: L("Ripristinare i predefiniti?"),
+                               text: L("Lingua, avvisi, avatar, aspetto, vista, pannelli, filtri, scorciatoie, voce, scelte di Arc e motore dei progetti tornano alle scelte iniziali. Chat, progetti, memoria e chiavi restano.")
+                                   + (allowed > 0 ? L(" I comandi sempre permessi (\(allowed)) restano, a meno che tu scelga di toglierli.") : ""),
+                               actions: allowed > 0 ? [L("Ripristina", context: "reset"), L("Ripristina e togli i comandi permessi")] : [L("Ripristina", context: "reset")]) { [weak self] index in
             guard let self else { return }
             SettingsArchive.reset(self.defaults, engine: self.engine, host: self.arc.hostURL, keepAllowedCommands: index == 0)
-            self.say(index == 0 && allowed > 0 ? "Impostazioni riportate ai predefiniti. I comandi sempre permessi restano." : "Impostazioni riportate ai predefiniti.")
+            self.say(index == 0 && allowed > 0 ? L("Impostazioni riportate ai predefiniti. I comandi sempre permessi restano.") : L("Impostazioni riportate ai predefiniti."))
             self.changedEverywhere()
         }
     }
@@ -1260,13 +1281,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             var problem = false
             if let url { problem = !self.prefs.savePersonImage(from: url) }
             self.announce()
-            self.imageRow.say(problem ? "Questa immagine non si apre. Scegline un’altra." : "", problem: problem)
+            self.imageRow.say(problem ? L("Questa immagine non si apre. Scegline un’altra.") : "", problem: problem)
         }
     }
 
     @objc func remove(_ sender: Any?) {
-        SettingsConfirm.ask(window, title: "Rimuovere l’immagine?", text: "Il tuo avatar torna alle iniziali. L’immagine non resta sul Mac.",
-                            action: "Rimuovi") { [weak self] in
+        SettingsConfirm.ask(window, title: L("Rimuovere l’immagine?"), text: L("Il tuo avatar torna alle iniziali. L’immagine non resta sul Mac."),
+                            action: L("Rimuovi")) { [weak self] in
             guard let self else { return }
             self.prefs.removePersonImage()
             self.announce()
@@ -1280,7 +1301,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         } else {
             prefs.initials = initialsField.stringValue
         }
-        initialsField.placeholderString = avatarInitials(from: prefs.name).isEmpty ? "Iniziali" : avatarInitials(from: prefs.name)
+        initialsField.placeholderString = avatarInitials(from: prefs.name).isEmpty ? L("Iniziali") : avatarInitials(from: prefs.name)
         personPreview.needsDisplay = true
         NotificationCenter.default.post(name: AvatarPrefs.changed, object: nil)
     }

@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / 'packaging'
 SOURCES = ('Palette.swift', 'ArcSettings.swift', 'AppShortcuts.swift', 'QuickEntry.swift', 'ArcActivity.swift',
-           'TerminalScreen.swift', 'TerminalFont.swift', 'ShellTerminal.swift', 'ArcSettingsCheck.swift')
+           'TerminalScreen.swift', 'TerminalFont.swift', 'ShellTerminal.swift', 'L10n.swift', 'ArcSettingsCheck.swift')
 
 
 @unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')

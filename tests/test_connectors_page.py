@@ -21,7 +21,7 @@ class ConnectorsPage(unittest.TestCase):
     def test_the_page_draws_what_the_host_sends(self):
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift',
-                    'Avatars.swift', 'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'SettingsControls.swift', 'ConnectorsPage.swift', 'ConnectorsCheck.swift')]
+                    'Avatars.swift', 'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'SettingsControls.swift', 'ConnectorsPage.swift', 'L10n.swift', 'ConnectorsCheck.swift')]
         render = os.environ.get('EARENDEL_CONNECTORS_RENDER')
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'connectors-check'
@@ -40,7 +40,7 @@ class ConnectorsWiring(unittest.TestCase):
         self.assertIn('packaging/ConnectorsPage.swift', sources)
         self.assertNotIn('packaging/ConnectorsCheck.swift', sources)  # its own @main
         views = (PACKAGING / 'WorkspaceViews.swift').read_text()
-        self.assertIn('SidebarActionRow(symbol: "link", title: "Connettori", keys: [])', views)
+        self.assertIn('SidebarActionRow(symbol: "link", title: L("Connettori"), keys: [])', views)
         window = (PACKAGING / 'EarendelWindow.swift').read_text()
         self.assertIn('pages.register(.connectors)', window)
         self.assertIn('.connectors: { [weak self] in if let self, let chat = self.webView { self.connectors.show(over: chat) } }', window)

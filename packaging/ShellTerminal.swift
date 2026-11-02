@@ -179,7 +179,7 @@ final class ShellTerminalView: NSView {
         measure()
         setAccessibilityElement(true)
         setAccessibilityRole(.textArea)
-        setAccessibilityLabel("Terminale")
+        setAccessibilityLabel(L("Terminale"))
         fontObserver = NotificationCenter.default.addObserver(forName: TerminalFont.changed, object: nil, queue: .main) { [weak self] _ in
             self?.useFont(TerminalFont.font(), bold: TerminalFont.font(weight: .bold))
         }

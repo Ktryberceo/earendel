@@ -17,7 +17,7 @@ SOURCES = ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Work
            'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'SettingsControls.swift', 'AgentsPanel.swift', 'Avatars.swift',
            'WorkspaceLocal.swift', 'MemoryPage.swift', 'ConnectorsPage.swift', 'ConnectedApps.swift', 'ConnectedAppsView.swift',
            'CloudSettingsView.swift', 'ProviderAccounts.swift', 'SettingsSections.swift', 'AppearanceSettings.swift', 'SettingsKit.swift', 'SettingsList.swift', 'QuickEntry.swift', 'LayoutPresets.swift', 'AppShortcuts.swift', 'ArcSettings.swift', 'ArcActivity.swift',
-           'TerminalFont.swift', 'SettingsArcPages.swift', 'ModelSearch.swift', 'SettingsWindow.swift', 'SettingsCheck.swift')
+           'TerminalFont.swift', 'SettingsArcPages.swift', 'ModelSearch.swift', 'SettingsWindow.swift', 'L10n.swift', 'SettingsCheck.swift')
 
 
 @unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')
@@ -64,7 +64,7 @@ class Wiring(unittest.TestCase):
         shown = re.search(r'settings\.show\(\.(\w+), pane: (\d+)\)', block)
         self.assertIsNotNone(shown, block)
         sections = (PACKAGING / 'SettingsSections.swift').read_text()
-        entry = re.search(r'SettingsMenuEntry\(italian: "Modelli di Arc…"[^\n]*section: \.(\w+), pane: (\d+)\)', sections)
+        entry = re.search(r'SettingsMenuEntry\(italian: L\("Modelli di Arc…"\)[^\n]*section: \.(\w+), pane: (\d+)\)', sections)
         self.assertEqual(shown.groups(), entry.groups(), "the link and the menu item open the same page")
         section, pane = shown.group(1), int(shown.group(2))
         pages = re.search(rf'case \.{section}: return ArcSectionInfo\(.*?subsections: \[([^\]]*)\]', sections, re.S)

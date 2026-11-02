@@ -25,14 +25,14 @@ final class SetupView: NSView {
     private let progressArea = NSStackView()
     private let time = NSTextField(labelWithString: "")
     let hint = NSTextField(wrappingLabelWithString: "")
-    let retry = NSButton(title: "Riprova", target: nil, action: nil)
-    private let report = NSButton(title: "Mostra rapporto", target: nil, action: nil)
-    private let disclosure = NSButton(title: "Dettagli tecnici", target: nil, action: nil)
+    let retry = NSButton(title: L("Riprova"), target: nil, action: nil)
+    private let report = NSButton(title: L("Mostra rapporto"), target: nil, action: nil)
+    private let disclosure = NSButton(title: L("Dettagli tecnici"), target: nil, action: nil)
     private let logView = NSTextView()
     private let logScroll = NSScrollView()
     let skyChoice = SkyPicker(skies: SetupSky.allCases)
-    let pause = SetupQuietButton(symbol: "pause.fill", title: "Pausa sfondo", iconOnly: true, toggle: false)
-    let reduce = SetupQuietButton(symbol: "figure.walk.motion", title: "Movimento ridotto", iconOnly: false, toggle: true)
+    let pause = SetupQuietButton(symbol: "pause.fill", title: L("Pausa sfondo"), iconOnly: true, toggle: false)
+    let reduce = SetupQuietButton(symbol: "figure.walk.motion", title: L("Movimento ridotto"), iconOnly: false, toggle: true)
     let motionStatus = NSTextField(labelWithString: "")
     private(set) var dragArea: TitlebarDragArea!
     // The column's blocks, top to bottom; the layout check reads their frames.
@@ -74,7 +74,7 @@ final class SetupView: NSView {
         fix(symbol, width: 44, height: 44)
         wordmark.attributedStringValue = NSAttributedString(string: "earendel", attributes: [
             .font: NSFont.systemFont(ofSize: 32, weight: .medium), .kern: -1.3, .foregroundColor: NSColor(white: 0.96, alpha: 1)])
-        tagline = label("Il tuo spazio AI, su questo Mac.", size: 14,
+        tagline = label(L("Il tuo spazio AI, su questo Mac."), size: 14,
                             color: NSColor(srgbRed: 0xb7 / 255.0, green: 0xc8 / 255.0, blue: 0xd7 / 255.0, alpha: 1))
         let brand = stack([symbol, wordmark], spacing: 13, horizontal: true)
         let identity = stack([brand, tagline], spacing: 14)
@@ -89,7 +89,7 @@ final class SetupView: NSView {
         }
         steps.setAccessibilityElement(true)
         steps.setAccessibilityRole(.list)
-        steps.setAccessibilityLabel("Fasi di preparazione")
+        steps.setAccessibilityLabel(L("Fasi di preparazione"))
         fix(steps, width: 190)
 
         eyebrow.font = .systemFont(ofSize: 12, weight: .semibold); eyebrow.textColor = Self.ice
@@ -116,7 +116,7 @@ final class SetupView: NSView {
         disclosure.target = self; disclosure.action = #selector(toggleDetails)
         // The snapshot's summary: plain text in #c0d2e1 (AA on the sky), not a greyed inline bezel.
         disclosure.isBordered = false; disclosure.font = .systemFont(ofSize: 13)
-        showDisclosure("Dettagli tecnici")
+        showDisclosure(L("Dettagli tecnici"))
         logView.isEditable = false; logView.isSelectable = true
         logView.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         logView.backgroundColor = NSColor(srgbRed: 4 / 255.0, green: 10 / 255.0, blue: 20 / 255.0, alpha: 0.8)
@@ -150,13 +150,13 @@ final class SetupView: NSView {
 
         // Bottom: Sfondo (cloud Nebulosa · sparkles Polvere stellare) … (pause) (Movimento ridotto),
         // then one caption line: lock Diagnostica locale … motion status.
-        let legend = label("Sfondo", size: 11, color: Self.soft)
+        let legend = label(L("Sfondo"), size: 11, color: Self.soft)
         skyChoice.target = self; skyChoice.action = #selector(skyChanged)
-        skyChoice.setAccessibilityLabel("Sfondo")
-        skyChoice.toolTip = "Sfondo decorativo: non cambia il download"
+        skyChoice.setAccessibilityLabel(L("Sfondo"))
+        skyChoice.toolTip = L("Sfondo decorativo: non cambia il download")
         pause.target = self; pause.action = #selector(pausePressed)
         reduce.target = self; reduce.action = #selector(reduceChanged)
-        reduce.toolTip = "Ferma il movimento dello sfondo"
+        reduce.toolTip = L("Ferma il movimento dello sfondo")
         let choice = stack([legend, skyChoice], spacing: 12, horizontal: true)
         let motionControls = stack([pause, reduce], spacing: 8, horizontal: true)
         let controls = NSStackView()
@@ -166,7 +166,7 @@ final class SetupView: NSView {
         let lock = NSImageView(image: NSImage(systemSymbolName: "lock.fill", accessibilityDescription: nil) ?? NSImage())
         lock.symbolConfiguration = .init(pointSize: 9, weight: .regular)
         lock.contentTintColor = Self.soft.withAlphaComponent(0.75)
-        let privacy = label("Diagnostica locale · nessun invio automatico", size: 10, color: Self.soft.withAlphaComponent(0.85))
+        let privacy = label(L("Diagnostica locale · nessun invio automatico"), size: 10, color: Self.soft.withAlphaComponent(0.85))
         motionStatus.font = .systemFont(ofSize: 11)
         motionStatus.textColor = Self.soft.withAlphaComponent(0.6)
         motionStatus.alignment = .right
@@ -277,8 +277,8 @@ final class SetupView: NSView {
     func reset() {
         state = SetupState(); failed = false; reportURL = nil; lines = []
         logView.string = ""; report.isHidden = true
-        time.stringValue = "Avvio in corso…"
-        hint.stringValue = "Puoi chiudere l’app e riprendere in seguito. I download completati vengono conservati."
+        time.stringValue = L("Avvio in corso…")
+        hint.stringValue = L("Puoi chiudere l’app e riprendere in seguito. I download completati vengono conservati.")
         render()
     }
 
@@ -290,10 +290,10 @@ final class SetupView: NSView {
 
     func heartbeat(elapsed: Int, quiet: Int) {
         guard !failed else { return }
-        time.stringValue = "Tempo trascorso " + String(format: "%d:%02d", elapsed / 60, elapsed % 60)
+        time.stringValue = L("Tempo trascorso ") + String(format: "%d:%02d", elapsed / 60, elapsed % 60)
         if quiet >= 30 {
-            time.stringValue += " · nessun aggiornamento da \(quiet) s"
-            hint.stringValue = "Sto ancora lavorando. Se macOS mostra una richiesta, completala per proseguire."
+            time.stringValue += L(" · nessun aggiornamento da \(quiet) s")
+            hint.stringValue = L("Sto ancora lavorando. Se macOS mostra una richiesta, completala per proseguire.")
         }
     }
 
@@ -307,20 +307,20 @@ final class SetupView: NSView {
     func setReport(_ url: URL, uncompressed: Bool = false) {
         reportURL = url; report.isHidden = false
         hint.stringValue = uncompressed
-            ? "Il registro diagnostico è salvato. Mostra rapporto lo apre nel Finder."
-            : "Ho salvato un rapporto diagnostico. Mostra rapporto lo apre nel Finder: puoi inviarcelo se vuoi."
+            ? L("Il registro diagnostico è salvato. Mostra rapporto lo apre nel Finder.")
+            : L("Ho salvato un rapporto diagnostico. Mostra rapporto lo apre nel Finder: puoi inviarcelo se vuoi.")
     }
 
     func fail() {
         failed = true
         if !state.steps.contains(where: { $0.state == .failed }) { state.fail() }
-        if reportURL == nil { hint.stringValue = "Puoi riprovare senza perdere i componenti già scaricati." }
+        if reportURL == nil { hint.stringValue = L("Puoi riprovare senza perdere i componenti già scaricati.") }
         render()
     }
 
     private func render() {
-        eyebrow.stringValue = failed ? "SERVE UN NUOVO TENTATIVO"
-            : state.ready ? "PRONTO" : "PREPARAZIONE · \(min((state.current ?? 0) + 1, state.steps.count)) DI \(state.steps.count)"
+        eyebrow.stringValue = failed ? L("SERVE UN NUOVO TENTATIVO")
+            : state.ready ? L("PRONTO") : "PREPARAZIONE · \(min((state.current ?? 0) + 1, state.steps.count)) DI \(state.steps.count)"
         eyebrow.textColor = failed ? NSColor(srgbRed: 0xf1 / 255.0, green: 0xd2 / 255.0, blue: 0xbf / 255.0, alpha: 1) : Self.ice
         headline.attributedStringValue = NSAttributedString(string: state.heading, attributes: [
             .font: NSFont.systemFont(ofSize: 33, weight: .semibold), .kern: -1.1,
@@ -339,7 +339,7 @@ final class SetupView: NSView {
         if let download = state.download, !failed {
             progressArea.isHidden = false
             percentLabel.stringValue = download.percentText
-            paceLabel.stringValue = download.paceText.isEmpty ? "Misuro la velocità…" : download.paceText
+            paceLabel.stringValue = download.paceText.isEmpty ? L("Misuro la velocità…") : download.paceText
             meter.update(percent: download.percent, name: download.name)
         } else {
             progressArea.isHidden = true
@@ -366,7 +366,7 @@ final class SetupView: NSView {
         reduce.isEnabled = !motion.systemReduced
         motionStatus.stringValue = motion.status
         // The fallback is already said by the motion status; the corner note speaks only when the sky renders.
-        renderer.stringValue = motion.renderer ? "Rendering locale · nessun asset remoto" : ""
+        renderer.stringValue = motion.renderer ? L("Rendering locale · nessun asset remoto") : ""
         renderer.isHidden = !motion.renderer
     }
 
@@ -391,7 +391,7 @@ final class SetupView: NSView {
     }
     @objc private func toggleDetails() {
         logScroll.isHidden.toggle()
-        showDisclosure(logScroll.isHidden ? "Dettagli tecnici" : "Nascondi dettagli")
+        showDisclosure(logScroll.isHidden ? L("Dettagli tecnici") : L("Nascondi dettagli"))
     }
 
     // MARK: Small helpers
@@ -463,7 +463,7 @@ private final class SetupStepRow: NSView {
         case .warning: word = "da controllare"; title.textColor = NSColor(srgbRed: 0xe9 / 255.0, green: 0xbb / 255.0, blue: 0xa3 / 255.0, alpha: 1)
         case .failed: word = "interrotto"; title.textColor = NSColor(srgbRed: 0xf1 / 255.0, green: 0xd2 / 255.0, blue: 0xbf / 255.0, alpha: 1)
         }
-        setAccessibilityLabel("Passo \(position) di \(count), \(title.stringValue): \(word)")
+        setAccessibilityLabel(L("Passo \(position) di \(count), \(title.stringValue): \(word)"))
     }
 }
 
@@ -509,13 +509,13 @@ final class SetupMeter: NSView {
         heightAnchor.constraint(equalToConstant: 5).isActive = true
         setAccessibilityElement(true)
         setAccessibilityRole(.progressIndicator)
-        setAccessibilityLabel("Download")
+        setAccessibilityLabel(L("Download"))
     }
     required init?(coder: NSCoder) { fatalError() }
     func update(percent: Double?, name: String) {
         fraction = CGFloat(min(100, max(0, percent ?? 0)) / 100)
-        setAccessibilityLabel(name.isEmpty ? "Download" : "Download di \(name)")
-        setAccessibilityValue(percent.map { "\(Int($0.rounded(.down))) per cento" } ?? "")
+        setAccessibilityLabel(name.isEmpty ? "Download" : L("Download di \(name)"))
+        setAccessibilityValue(percent.map { L("\(Int($0.rounded(.down))) per cento") } ?? "")
         needsLayout = true
     }
     override func layout() {

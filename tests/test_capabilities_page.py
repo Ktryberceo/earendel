@@ -21,7 +21,7 @@ class CapabilitiesPage(unittest.TestCase):
     def test_the_page_draws_what_the_host_sends(self):
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift',
-                    'Avatars.swift', 'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'CapabilitiesCheck.swift')]
+                    'Avatars.swift', 'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'L10n.swift', 'CapabilitiesCheck.swift')]
         render = os.environ.get('EARENDEL_CAPABILITIES_RENDER')
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'capabilities-check'
@@ -40,7 +40,7 @@ class CapabilitiesWiring(unittest.TestCase):
         self.assertIn('packaging/CapabilitiesPage.swift', sources)
         self.assertNotIn('packaging/CapabilitiesCheck.swift', sources)  # its own @main
         views = (PACKAGING / 'WorkspaceViews.swift').read_text()
-        self.assertIn('SidebarActionRow(symbol: "square.grid.2x2", title: "Capacità", keys: [])', views)
+        self.assertIn('SidebarActionRow(symbol: "square.grid.2x2", title: L("Capacità"), keys: [])', views)
         window = (PACKAGING / 'EarendelWindow.swift').read_text()
         self.assertIn('.capabilities: { [weak self] in if let self, let chat = self.webView { self.capabilities.show(over: chat) } }', window)
         self.assertIn('sidebar.onCapabilities = ', (PACKAGING / 'WorkspacePages.swift').read_text())

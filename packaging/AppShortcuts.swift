@@ -36,32 +36,32 @@ enum AppShortcuts {
 
     /// In the order of the menus; the defaults are the keys the app had before this page.
     static let all: [AppShortcut] = [
-        AppShortcut("settings", "Impostazioni", "Earendel", kVK_ANSI_Comma),
-        AppShortcut("hide", "Nascondi Earendel", "Earendel", kVK_ANSI_H),
-        AppShortcut("quit", "Esci da Earendel", "Earendel", kVK_ANSI_Q),
-        AppShortcut("undo", "Annulla", "Modifica", kVK_ANSI_Z),
-        AppShortcut("redo", "Ripristina", "Modifica", kVK_ANSI_Z, [.command, .shift]),
-        AppShortcut("cut", "Taglia", "Modifica", kVK_ANSI_X),
-        AppShortcut("copy", "Copia", "Modifica", kVK_ANSI_C),
-        AppShortcut("paste", "Incolla", "Modifica", kVK_ANSI_V),
-        AppShortcut("selectAll", "Seleziona tutto", "Modifica", kVK_ANSI_A),
-        AppShortcut("newSession", "Nuova sessione", "Vista", kVK_ANSI_N),
-        AppShortcut("closeTab", "Chiudi tab", "Vista", kVK_ANSI_W),
-        AppShortcut("nextTab", "Tab successiva", "Vista", kVK_Tab, [.control]),
-        AppShortcut("previousTab", "Tab precedente", "Vista", kVK_Tab, [.control, .shift]),
-        AppShortcut("simpleView", "Vista semplice", "Vista", kVK_ANSI_1),
-        AppShortcut("advancedView", "Vista avanzata", "Vista", kVK_ANSI_2),
-        AppShortcut("toggleSessions", "Mostra o nascondi le sessioni", "Vista", kVK_ANSI_S, [.command, .control]),
-        AppShortcut("toggleRightColumn", "Mostra o nascondi il pannello", "Vista", kVK_ANSI_B, [.command, .option]),
+        AppShortcut("settings", L("Impostazioni"), "Earendel", kVK_ANSI_Comma),
+        AppShortcut("hide", L("Nascondi Earendel"), "Earendel", kVK_ANSI_H),
+        AppShortcut("quit", L("Esci da Earendel"), "Earendel", kVK_ANSI_Q),
+        AppShortcut("undo", L("Annulla", context: "undo"), L("Modifica"), kVK_ANSI_Z),
+        AppShortcut("redo", L("Ripristina", context: "redo"), L("Modifica"), kVK_ANSI_Z, [.command, .shift]),
+        AppShortcut("cut", L("Taglia"), L("Modifica"), kVK_ANSI_X),
+        AppShortcut("copy", L("Copia"), L("Modifica"), kVK_ANSI_C),
+        AppShortcut("paste", L("Incolla"), L("Modifica"), kVK_ANSI_V),
+        AppShortcut("selectAll", L("Seleziona tutto"), L("Modifica"), kVK_ANSI_A),
+        AppShortcut("newSession", L("Nuova sessione"), L("Vista"), kVK_ANSI_N),
+        AppShortcut("closeTab", L("Chiudi tab"), L("Vista"), kVK_ANSI_W),
+        AppShortcut("nextTab", L("Tab successiva"), L("Vista"), kVK_Tab, [.control]),
+        AppShortcut("previousTab", L("Tab precedente"), L("Vista"), kVK_Tab, [.control, .shift]),
+        AppShortcut("simpleView", L("Vista semplice"), L("Vista"), kVK_ANSI_1),
+        AppShortcut("advancedView", L("Vista avanzata"), L("Vista"), kVK_ANSI_2),
+        AppShortcut("toggleSessions", L("Mostra o nascondi le sessioni"), L("Vista"), kVK_ANSI_S, [.command, .control]),
+        AppShortcut("toggleRightColumn", L("Mostra o nascondi il pannello"), L("Vista"), kVK_ANSI_B, [.command, .option]),
         // ⌃⌘T beside ⌃⌘S: a letter, pressed on every layout. ⌃` (final26) needs ⌥ on Italian - Pro (final27c).
-        AppShortcut("toggleTerminal", "Mostra o nascondi il terminale", "Vista", kVK_ANSI_T, [.command, .control]),
+        AppShortcut("toggleTerminal", L("Mostra o nascondi il terminale"), L("Vista"), kVK_ANSI_T, [.command, .control]),
         // Aspetto's interface scale; ⌘+ stays beside the chosen key for Ingrandisci.
-        AppShortcut("zoomIn", "Ingrandisci", "Vista", kVK_ANSI_Equal),
-        AppShortcut("zoomOut", "Rimpicciolisci", "Vista", kVK_ANSI_Minus),
-        AppShortcut("zoomReset", "Dimensione reale", "Vista", kVK_ANSI_0),
-        AppShortcut("minimize", "Riduci a icona", "Finestra", kVK_ANSI_M),
-        AppShortcut("help", "Aiuto di Earendel", "Aiuto", kVK_ANSI_Slash, [.command, .shift]),
-        AppShortcut("dictation", "Detta in Quick Entry", "Quick Entry", kVK_ANSI_D),
+        AppShortcut("zoomIn", L("Ingrandisci"), L("Vista"), kVK_ANSI_Equal),
+        AppShortcut("zoomOut", L("Rimpicciolisci"), L("Vista"), kVK_ANSI_Minus),
+        AppShortcut("zoomReset", L("Dimensione reale"), L("Vista"), kVK_ANSI_0),
+        AppShortcut("minimize", L("Riduci a icona"), L("Finestra"), kVK_ANSI_M),
+        AppShortcut("help", L("Aiuto di Earendel"), L("Aiuto"), kVK_ANSI_Slash, [.command, .shift]),
+        AppShortcut("dictation", L("Detta in Quick Entry"), "Quick Entry", kVK_ANSI_D),
     ]
 
     static func item(_ id: String) -> AppShortcut? { all.first { $0.id == id } }
@@ -98,14 +98,14 @@ enum AppShortcuts {
     static func conflict(_ id: String, _ shortcut: QuickEntryShortcut, defaults: UserDefaults = .standard,
                          quickEntry: QuickEntryShortcut?, system: [QuickEntryShortcut]) -> String? {
         if shortcut.modifiers.intersection([.command, .control, .option]).isEmpty {
-            return "Usa almeno ⌘, ⌃ o ⌥: senza, il tasto si scriverebbe nel testo."
+            return L("Usa almeno ⌘, ⌃ o ⌥: senza, il tasto si scriverebbe nel testo.")
         }
-        if character(shortcut.keyCode) == nil { return "\(QuickEntryShortcut.keyName(shortcut.keyCode)) non può essere una scorciatoia di un menu." }
+        if character(shortcut.keyCode) == nil { return L("\(QuickEntryShortcut.keyName(shortcut.keyCode)) non può essere una scorciatoia di un menu.") }
         if let other = all.first(where: { $0.id != id && current($0.id, defaults) == shortcut }) {
-            return "\(shortcut.title) è già «\(other.title)». Cambia prima quella."
+            return L("\(shortcut.title) è già «\(other.title)». Cambia prima quella.")
         }
-        if shortcut == quickEntry { return "\(shortcut.title) apre già Quick Entry da qualunque app." }
-        if system.contains(shortcut) { return "\(shortcut.title) è già una scorciatoia di macOS (Impostazioni di Sistema › Tastiera › Abbreviazioni)." }
+        if shortcut == quickEntry { return L("\(shortcut.title) apre già Quick Entry da qualunque app.") }
+        if system.contains(shortcut) { return L("\(shortcut.title) è già una scorciatoia di macOS (Impostazioni di Sistema › Tastiera › Abbreviazioni).") }
         return nil
     }
 
@@ -153,7 +153,7 @@ enum AppShortcuts {
     /// Ingrandisci's second key, ⌘+: hidden, so the View menu shows one Ingrandisci (final26 #13), and
     /// answering while hidden. ⌘+ is ⌘⇧= on a US keyboard and a key of its own on an Italian one.
     static func zoomInPlusItem(target: AnyObject?, action: Selector) -> NSMenuItem {
-        let item = NSMenuItem(title: "Ingrandisci", action: action, keyEquivalent: "+")
+        let item = NSMenuItem(title: L("Ingrandisci"), action: action, keyEquivalent: "+")
         item.keyEquivalentModifierMask = [.command]
         item.target = target
         item.representedObject = ZoomStep.zoomIn.rawValue

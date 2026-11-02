@@ -41,8 +41,8 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = true
-        panel.prompt = "Usa questa cartella"
-        panel.message = "La cartella dove tieni i tuoi progetti. Earendel non la modifica."
+        panel.prompt = L("Usa questa cartella")
+        panel.message = L("La cartella dove tieni i tuoi progetti. Earendel non la modifica.")
         if let start { panel.directoryURL = URL(fileURLWithPath: start, isDirectory: true) }
         panel.begin { done($0 == .OK ? panel.url : nil) }
     }
@@ -79,24 +79,24 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     private let column = NSStackView()
     let header = SettingsText.label("", font: .systemFont(ofSize: 12, weight: .medium), color: OnboardingPalette.quiet)
     // The app's own controls only (SettingsControls.swift), no macOS button, choice or field.
-    let skip = SettingsButton(title: "Salta", target: nil, action: nil)
-    let back = SettingsButton(title: "Indietro", target: nil, action: nil)
-    let primary = SettingsButton(title: "Continua", target: nil, action: nil)
+    let skip = SettingsButton(title: L("Salta"), target: nil, action: nil)
+    let back = SettingsButton(title: L("Indietro"), target: nil, action: nil)
+    let primary = SettingsButton(title: L("Continua"), target: nil, action: nil)
 
     // The current step's controls
-    let nameField = OnboardingView.field("Il tuo nome")
-    let callField = OnboardingView.field("Come vuoi che ti chiami (facoltativo)")
+    let nameField = OnboardingView.field(L("Il tuo nome"))
+    let callField = OnboardingView.field(L("Come vuoi che ti chiami (facoltativo)"))
     private(set) var dots: [OnboardingDot] = []
     let accentName = SettingsText.label("", font: .systemFont(ofSize: 12), color: OnboardingPalette.quiet)
     let themeChoice = SettingsControl.pills(OnboardingTheme.allCases.map(\.title))
-    let languageChoice = SettingsControl.pills(["Italiano", "Inglese"])
-    let aboutField = OnboardingView.field("Per esempio: sviluppo app per il Mac e voglio un aiuto con i test.", lines: 3)
+    let languageChoice = SettingsControl.pills(["Italiano", L("Inglese")])
+    let aboutField = OnboardingView.field(L("Per esempio: sviluppo app per il Mac e voglio un aiuto con i test."), lines: 3)
     let folderLabel = SettingsText.label("", font: .systemFont(ofSize: 13), color: OnboardingPalette.text, wraps: true)
-    let chooseFolder = SettingsControl.button("Scegli…")
-    let voiceChoice = SettingsControl.pills(["Sì", "No"])
+    let chooseFolder = SettingsControl.button(L("Scegli…"))
+    let voiceChoice = SettingsControl.pills([L("Sì"), "No"])
     let layoutPicker = LayoutPresetPicker(selected: nil, wraps: true)
-    let allowScan = SettingsControl.button("Sì, dai un’occhiata", role: .primary)
-    let denyScan = SettingsControl.button("No, mostrami tutto")
+    let allowScan = SettingsControl.button(L("Sì, dai un’occhiata"), role: .primary)
+    let denyScan = SettingsControl.button(L("No, mostrami tutto"))
     let appsGrid = OnboardingAppsView()
     let scanNote = SettingsText.label("", font: .systemFont(ofSize: 12), color: OnboardingPalette.quiet, wraps: true)
     private(set) var editButtons: [OnboardingStep: NSButton] = [:]
@@ -251,8 +251,8 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         let found = scanMac()
         inventory = found
         let count = found.apps.count + found.tools.count
-        let tools = found.tools.count == 1 ? "1 strumento" : "\(found.tools.count) strumenti"
-        scanNote.stringValue = count == 0 ? "Non ho trovato app da collegare." : "Ho guardato \(found.apps.count) app e \(tools); i nomi restano qui."
+        let tools = found.tools.count == 1 ? L("1 strumento") : L("\(found.tools.count) strumenti")
+        scanNote.stringValue = count == 0 ? L("Non ho trovato app da collegare.") : L("Ho guardato \(found.apps.count) app e \(tools); i nomi restano qui.")
         connectorsAsked = false
         render()
     }
@@ -260,7 +260,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     @objc func denyScanPressed(_ sender: Any?) {
         flow.answers.scanAllowed = false
         inventory = nil
-        scanNote.stringValue = "Non guardo niente. Ecco tutti i servizi che posso collegare."
+        scanNote.stringValue = L("Non guardo niente. Ecco tutti i servizi che posso collegare.")
         connectorsAsked = false
         render()
     }
@@ -358,7 +358,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         wantsLayer = true
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel("Presentazione di Arc")
+        setAccessibilityLabel(L("Presentazione di Arc"))
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
@@ -374,7 +374,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         scroll.documentView = document
 
         skip.target = self; skip.action = #selector(skipPressed(_:))
-        skip.setAccessibilityHelp("Chiude la presentazione senza salvare niente")
+        skip.setAccessibilityHelp(L("Chiude la presentazione senza salvare niente"))
         back.target = self; back.action = #selector(backPressed(_:))
         SettingsControl.style(primary, role: .primary)
         primary.target = self; primary.action = #selector(continuePressed(_:))
@@ -454,10 +454,10 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         if finished {
             add(arcMessage(OnboardingStep.summary.question, controls: summaryControls(editable: false), quiet: true))
             var line = greeting
-            if !memoryFailures.isEmpty { line += "\n\nNon sono riuscito a salvare tutto in memoria: la trovi in Impostazioni › Memoria e copia." }
+            if !memoryFailures.isEmpty { line += L("\n\nNon sono riuscito a salvare tutto in memoria: la trovi in Impostazioni › Memoria e copia.") }
             add(arcMessage(line, controls: nil, quiet: false))
-            header.stringValue = "Presentazione completata"
-            primary.title = "Inizia"
+            header.stringValue = L("Presentazione completata")
+            primary.title = L("Inizia")
             primary.isEnabled = true
             skip.isHidden = true
             back.isHidden = true
@@ -465,8 +465,8 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
             let step = flow.step
             add(arcMessage(step.question, controls: controls(step), quiet: false, fills: step == .apps || step == .layout))
             let (at, of) = flow.progress
-            header.stringValue = step == .summary ? "Riepilogo" : "Presentazione · \(at) di \(of)"
-            primary.title = step == .summary ? "Salva" : "Continua"
+            header.stringValue = step == .summary ? L("Riepilogo") : L("Presentazione · \(at) di \(of)")
+            primary.title = step == .summary ? L("Salva") : L("Continua")
             primary.isEnabled = flow.canContinue
             skip.isHidden = false
             back.isHidden = flow.answered.isEmpty
@@ -498,7 +498,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         case .name:
             nameField.stringValue = answers.name
             callField.stringValue = answers.callName
-            return stack([labelled("Nome", nameField), labelled("Arc ti chiama", callField)], vertical: true)
+            return stack([labelled(L("Nome"), nameField), labelled(L("Arc ti chiama"), callField)], vertical: true)
         case .accent:
             refreshDots()
             let row = NSStackView(views: dots)
@@ -529,7 +529,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
             aboutField.stringValue = answers.about
             return aboutField
         case .folder:
-            folderLabel.stringValue = answers.folder.map(displayPath) ?? "Nessuna cartella scelta"
+            folderLabel.stringValue = answers.folder.map(displayPath) ?? L("Nessuna cartella scelta")
             return stack([folderLabel, chooseFolder], vertical: false)
         case .voice:
             voiceChoice.selectedSegment = answers.voice.map { $0 ? 0 : 1 } ?? -1
@@ -547,9 +547,9 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
             value.setContentHuggingPriority(.defaultLow, for: .horizontal)
             var views: [NSView] = [label, value]
             if editable {
-                let edit = SettingsButton(title: "Modifica", target: self, action: #selector(editPressed(_:)))
+                let edit = SettingsButton(title: L("Modifica"), target: self, action: #selector(editPressed(_:)))
                 edit.role = .link
-                edit.setAccessibilityLabel("Modifica \(step.label)")
+                edit.setAccessibilityLabel(L("Modifica \(step.label)"))
                 editButtons[step] = edit
                 views.append(edit)
             }

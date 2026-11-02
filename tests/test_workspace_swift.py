@@ -19,7 +19,7 @@ class WorkspaceSwift(unittest.TestCase):
             binary = Path(directory) / 'workspace-check'
             subprocess.run(['swiftc', '-parse-as-library', *TARGET, '-o', str(binary),
                             str(ROOT / 'packaging/WindowChrome.swift'), str(ROOT / 'packaging/Workspace.swift'),
-                            str(ROOT / 'packaging/WorkspaceCheck.swift')],
+                            str(ROOT / 'packaging/L10n.swift'), str(ROOT / 'packaging/WorkspaceCheck.swift')],
                            check=True, capture_output=True, timeout=300)
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)

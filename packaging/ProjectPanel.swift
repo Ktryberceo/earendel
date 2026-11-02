@@ -126,12 +126,12 @@ final class ProjectOutlineView: NSOutlineView, QLPreviewPanelDataSource, QLPrevi
         let menu = NSMenu()
         menu.autoenablesItems = false
         if !node.isFolder {
-            menu.addItem(FilterMenuItem(title: "Anteprima") { [weak self] in self?.togglePreview() })
+            menu.addItem(FilterMenuItem(title: L("Anteprima")) { [weak self] in self?.togglePreview() })
         }
         // Arc writes these files: a program, a script or an app is never launched from here, only
         // shown in the Finder, where macOS's own checks apply.
         if !node.isFolder, ProjectNode.openable(node.url) {
-            menu.addItem(FilterMenuItem(title: "Apri") {
+            menu.addItem(FilterMenuItem(title: L("Apri")) {
                 // The file may have changed since the menu was drawn: checked again before opening.
                 if ProjectNode.openableNow(node.url) {
                     NSWorkspace.shared.open(node.url)
@@ -140,9 +140,9 @@ final class ProjectOutlineView: NSOutlineView, QLPreviewPanelDataSource, QLPrevi
                 }
             })
         }
-        menu.addItem(FilterMenuItem(title: "Mostra nel Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) })
+        menu.addItem(FilterMenuItem(title: L("Mostra nel Finder")) { NSWorkspace.shared.activateFileViewerSelecting([node.url]) })
         menu.addItem(.separator())
-        menu.addItem(FilterMenuItem(title: "Copia il percorso") {
+        menu.addItem(FilterMenuItem(title: L("Copia il percorso")) {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(node.url.path, forType: .string)
         })
@@ -178,8 +178,8 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         title.textColor = EarendelPalette.accent
         title.lineBreakMode = .byTruncatingMiddle
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for (button, symbol, help, action) in [(reveal, "folder", "Mostra la cartella nel Finder", #selector(revealFolder(_:))),
-                                               (refresh, "arrow.clockwise", "Aggiorna l’elenco dei file", #selector(reloadTree(_:)))] {
+        for (button, symbol, help, action) in [(reveal, "folder", L("Mostra la cartella nel Finder"), #selector(revealFolder(_:))),
+                                               (refresh, "arrow.clockwise", L("Aggiorna l’elenco dei file"), #selector(reloadTree(_:)))] {
             button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: help)
             button.symbolConfiguration = .init(pointSize: 12, weight: .regular)
             button.isBordered = false
@@ -201,7 +201,7 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         outline.delegate = self
         outline.target = self
         outline.doubleAction = #selector(openItem(_:))
-        outline.setAccessibilityLabel("File del progetto")
+        outline.setAccessibilityLabel(L("File del progetto"))
         let scroll = NSScrollView()
         scroll.documentView = outline
         scroll.drawsBackground = false
@@ -289,7 +289,7 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         let same = folder?.standardizedFileURL == self.folder?.standardizedFileURL && root != nil
         self.folder = folder
         terminals.folder = folder
-        title.attributedStringValue = NSAttributedString(string: (name ?? "Nessun progetto").uppercased(), attributes: [
+        title.attributedStringValue = NSAttributedString(string: (name ?? L("Nessun progetto")).uppercased(), attributes: [
             .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .kern: 1.2, .foregroundColor: EarendelPalette.accent,
         ])
         title.toolTip = folder?.path
@@ -303,9 +303,9 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
 
     private func describeEmpty() {
         if folder == nil {
-            empty.stringValue = "Questa sessione non ha ancora una cartella di progetto. Quando Arc crea dei file, li vedi qui."
+            empty.stringValue = L("Questa sessione non ha ancora una cartella di progetto. Quando Arc crea dei file, li vedi qui.")
         } else if root?.children.isEmpty == true {
-            empty.stringValue = "La cartella del progetto è vuota."
+            empty.stringValue = L("La cartella del progetto è vuota.")
         } else {
             empty.stringValue = ""
         }
@@ -389,7 +389,7 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
         cell.imageView?.image = NSImage(systemSymbolName: node.isFolder ? "folder" : "doc", accessibilityDescription: nil)
         cell.imageView?.contentTintColor = node.isFolder ? EarendelPalette.accent : SidebarPalette.quiet
         cell.toolTip = node.url.path
-        cell.setAccessibilityLabel(node.isFolder ? "Cartella \(node.name)" : node.name)
+        cell.setAccessibilityLabel(node.isFolder ? L("Cartella \(node.name)") : node.name)
         return cell
     }
 
@@ -439,13 +439,13 @@ final class TerminalDockView: NSView {
         tabsBar.fitsTitles = true
         tabsBar.minTab = 64
         tabsBar.maxTab = 160
-        tabsBar.setAccessibilityLabel("Terminali")
+        tabsBar.setAccessibilityLabel(L("Terminali"))
         tabsBar.onSelect = { [weak self] index in self?.select(index) }
         tabsBar.onClose = { [weak self] index in self?.closeShell(index) }
         tabsBar.onNew = { [weak self] in self?.openShell() }
-        add.toolTip = "Nuovo terminale nella cartella del progetto"
-        add.setAccessibilityLabel("Nuovo terminale")
-        stop.title = "Stop"
+        add.toolTip = L("Nuovo terminale nella cartella del progetto")
+        add.setAccessibilityLabel(L("Nuovo terminale"))
+        stop.title = L("Stop")
         stop.image = NSImage(systemSymbolName: "stop.fill", accessibilityDescription: nil)
         stop.imagePosition = .imageLeading
         stop.symbolConfiguration = .init(pointSize: 9, weight: .regular)
@@ -522,12 +522,12 @@ final class TerminalDockView: NSView {
             view.onResize = { [weak session] columns, rows in session?.resize(columns: columns, rows: rows) }
             session.onOutput = { [weak view] data in view?.feed(data) }
             session.onExit = { [weak self, weak view] _ in
-                view?.feed(Data("\r\n[Shell terminata. Chiudi la tab o aprine un’altra con +.]\r\n".utf8))
+                view?.feed(Data(L("\r\n[Shell terminata. Chiudi la tab o aprine un’altra con +.]\r\n").utf8))
                 self?.render()
             }
             session.resize(columns: view.screen.columns, rows: view.screen.rows)
         } else {
-            view.feed(Data("Non riesco ad aprire un terminale qui.\r\n".utf8))
+            view.feed(Data(L("Non riesco ad aprire un terminale qui.\r\n").utf8))
         }
         view.toolTip = directory.path
         select(shells.count)
@@ -548,7 +548,7 @@ final class TerminalDockView: NSView {
     var activeShell: ShellSession? { active > 0 ? shells[active - 1].session : nil }
 
     private func render() {
-        let tabs = [SessionTabsBar.Tab(title: "Comandi di Arc", state: "idle", closable: false)] + shells.map {
+        let tabs = [SessionTabsBar.Tab(title: L("Comandi di Arc"), state: "idle", closable: false)] + shells.map {
             SessionTabsBar.Tab(title: $0.session?.exited == true ? $0.title + " · terminata" : $0.title,
                                state: $0.session?.exited == false ? "working" : "done")
         }
@@ -558,8 +558,8 @@ final class TerminalDockView: NSView {
         for (index, shell) in shells.enumerated() { shell.view.isHidden = active != index + 1 }
         let running = activeShell.map { !$0.exited } ?? false
         stop.isEnabled = running
-        stop.toolTip = active == 0 ? "Per fermare Arc usa Ferma accanto al suo comando" : "Interrompe il comando in corso (Ctrl-C)"
-        stop.setAccessibilityLabel("Interrompi il comando del terminale")
+        stop.toolTip = active == 0 ? L("Per fermare Arc usa Ferma accanto al suo comando") : L("Interrompe il comando in corso (Ctrl-C)")
+        stop.setAccessibilityLabel(L("Interrompi il comando del terminale"))
     }
 
     @objc private func addShell(_ sender: Any?) { openShell() }

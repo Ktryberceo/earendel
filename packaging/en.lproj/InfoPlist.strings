@@ -1,0 +1,2 @@
+/* Info.plist texts in English (docs/i18n.md). */
+"NSMicrophoneUsageDescription" = "Earendel uses the microphone only when you turn it on in the chat, for dictation and voice conversation. The audio stays on this Mac.";

@@ -1,0 +1,218 @@
+import Foundation
+
+/// Earendel's language: Impostazioni › Generale › «Lingua / Language» (docs/i18n.md).
+/// Italian is the source language: every text is written in Italian in the code, through `L("…")`,
+/// and the English comes from Resources/en.lproj/Localizable.strings, keyed by the Italian text.
+/// The language is fixed for the process; a change takes effect when Earendel starts again.
+enum AppLanguage: String, CaseIterable {
+    case it, en, system
+
+    /// The popup's rows, in the order of `allCases`; the same in both languages on purpose, so the
+    /// person can find their own language whatever the window shows.
+    var title: String {
+        switch self {
+        case .system: return L("Come il Mac")
+        case .it: return "Italiano"
+        case .en: return "English"
+        }
+    }
+}
+
+enum L10n {
+    static let key = "appLanguage"
+    /// The chat's language before this setting existed (Generale › Lingua della chat, onboarding).
+    static let legacyKey = "chatLocale"
+
+    /// The person's choice; an install that picked a chat language before keeps it.
+    static func choice(_ defaults: UserDefaults = .standard) -> AppLanguage {
+        if let saved = defaults.string(forKey: key).flatMap(AppLanguage.init(rawValue:)) { return saved }
+        switch defaults.string(forKey: legacyKey) {
+        case "it-IT": return .it
+        case "en-US": return .en
+        default: return .system
+        }
+    }
+
+    /// "it" or "en": the choice, or for «Come il Mac» the first of the Mac's languages that is
+    /// Italian or English, Italian when neither is.
+    static func resolve(_ choice: AppLanguage, preferred: [String] = macLanguages()) -> String {
+        switch choice {
+        case .it: return "it"
+        case .en: return "en"
+        case .system:
+            for tag in preferred {
+                let code = tag.lowercased().prefix(2)
+                if code == "it" || code == "en" { return String(code) }
+            }
+            return "it"
+        }
+    }
+
+    /// The Mac's preferred languages, not this app's override (AppleLanguages in its own defaults).
+    static func macLanguages() -> [String] {
+        CFPreferencesCopyValue("AppleLanguages" as CFString, kCFPreferencesAnyApplication,
+                               kCFPreferencesCurrentUser, kCFPreferencesAnyHost) as? [String] ?? Locale.preferredLanguages
+    }
+
+    /// The language of this process: "it" or "en". `EARENDEL_LANGUAGE` overrides it (checks).
+    static var language: String = {
+        if let forced = ProcessInfo.processInfo.environment["EARENDEL_LANGUAGE"], ["it", "en"].contains(forced) { return forced }
+        return resolve(choice())
+    }() {
+        didSet { table = loadTable() }
+    }
+
+    static var isEnglish: Bool { language == "en" }
+
+    /// "it-IT" or "en-US", for Open WebUI's `locale` and the formatters.
+    static var chatLocale: String { isEnglish ? "en-US" : "it-IT" }
+    static var locale: Locale { Locale(identifier: isEnglish ? "en_US" : "it_IT") }
+
+    /// Saves the choice, and the chat's locale as before, and tells macOS which language this app
+    /// uses for its own texts (open and save panels, standard menus) from the next start.
+    static func save(_ choice: AppLanguage, defaults: UserDefaults = .standard) {
+        defaults.set(choice.rawValue, forKey: key)
+        defaults.set(resolve(choice) == "en" ? "en-US" : "it-IT", forKey: legacyKey)
+        applyToSystem(choice, defaults: defaults)
+    }
+
+    static func applyToSystem(_ choice: AppLanguage, defaults: UserDefaults = .standard) {
+        if choice == .system { defaults.removeObject(forKey: "AppleLanguages") }
+        else { defaults.set([choice.rawValue], forKey: "AppleLanguages") }
+    }
+
+    /// At launch: AppKit's texts follow the choice, and the host learns the language.
+    static func bootstrap(defaults: UserDefaults = .standard) {
+        applyToSystem(choice(defaults), defaults: defaults)
+        writeHostFile()
+    }
+
+    /// `~/Library/Application Support/Earendel/language`: "it" or "en", for the host's texts.
+    static func hostFile(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+        home.appendingPathComponent("Library/Application Support/Earendel/language")
+    }
+
+    @discardableResult
+    static func writeHostFile(_ value: String? = nil, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
+        let url = hostFile(home: home)
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(((value ?? language) + "\n").utf8).write(to: url, options: .atomic)
+            return true
+        } catch { return false }
+    }
+
+    /// The English texts: `EARENDEL_L10N_DIR` (a folder holding Localizable.strings, for checks) or
+    /// the app's en.lproj. Empty in Italian.
+    static var table: [String: String] = loadTable()
+
+    static func loadTable() -> [String: String] {
+        guard isEnglish else { return [:] }
+        let url: URL?
+        if let dir = ProcessInfo.processInfo.environment["EARENDEL_L10N_DIR"] {
+            url = URL(fileURLWithPath: dir).appendingPathComponent("Localizable.strings")
+        } else {
+            url = Bundle.main.url(forResource: "Localizable", withExtension: "strings", subdirectory: nil, localization: "en")
+        }
+        guard let url, let dictionary = NSDictionary(contentsOf: url) as? [String: String] else { return [:] }
+        return dictionary
+    }
+
+    /// The chat page's English (Resources/en.lproj/Loader.strings) as a JSON object, in both
+    /// languages: the page picks it only when the chat is English, which can happen before a restart.
+    static func loaderTableJSON() -> String {
+        let url = ProcessInfo.processInfo.environment["EARENDEL_L10N_DIR"].map { URL(fileURLWithPath: $0).appendingPathComponent("Loader.strings") }
+            ?? Bundle.main.url(forResource: "Loader", withExtension: "strings", subdirectory: nil, localization: "en")
+        guard let url, let table = NSDictionary(contentsOf: url) as? [String: String],
+              let data = try? JSONSerialization.data(withJSONObject: table, options: [.sortedKeys]),
+              let json = String(data: data, encoding: .utf8) else { return "{}" }
+        // In a <script> nothing may close the tag.
+        return json.replacingOccurrences(of: "</", with: "<\\/")
+    }
+
+    /// The text in this process's language: the English entry for `text.key`, its `%@` / `%1$@`
+    /// filled with the interpolated values; the Italian text when Italian or when there is no entry.
+    static func text(_ text: LocalText) -> String {
+        guard isEnglish, let english = table[text.key] else { return text.italian }
+        return fill(english, text.values)
+    }
+
+    static func fill(_ format: String, _ values: [String]) -> String {
+        var result = ""
+        var next = 0
+        var index = format.startIndex
+        while index < format.endIndex {
+            let char = format[index]
+            guard char == "%" else { result.append(char); index = format.index(after: index); continue }
+            let rest = format[format.index(after: index)...]
+            if rest.hasPrefix("%") { result.append("%"); index = format.index(index, offsetBy: 2); continue }
+            if rest.hasPrefix("@") {
+                result += next < values.count ? values[next] : ""
+                next += 1
+                index = format.index(index, offsetBy: 2)
+                continue
+            }
+            let digits = rest.prefix { $0.isNumber }
+            if !digits.isEmpty, rest.dropFirst(digits.count).hasPrefix("$@"), let position = Int(digits) {
+                result += position >= 1 && position <= values.count ? values[position - 1] : ""
+                index = format.index(index, offsetBy: 1 + digits.count + 2)
+                continue
+            }
+            result.append(char)
+            index = format.index(after: index)
+        }
+        return result
+    }
+}
+
+/// A text written in Italian, with its interpolations kept apart: the key is the literal with
+/// `%@` where each value goes (and `%%` for a literal %), the Italian is the text as Swift builds it.
+struct LocalText: ExpressibleByStringInterpolation {
+    var key: String
+    var italian: String
+    var values: [String]
+
+    init(stringLiteral value: String) {
+        key = value.replacingOccurrences(of: "%", with: "%%")
+        italian = value
+        values = []
+    }
+
+    init(stringInterpolation: Interpolation) {
+        key = stringInterpolation.key
+        italian = stringInterpolation.italian
+        values = stringInterpolation.values
+    }
+
+    struct Interpolation: StringInterpolationProtocol {
+        var key = ""
+        var italian = ""
+        var values: [String] = []
+
+        init(literalCapacity: Int, interpolationCount: Int) {}
+
+        mutating func appendLiteral(_ literal: String) {
+            key += literal.replacingOccurrences(of: "%", with: "%%")
+            italian += literal
+        }
+
+        mutating func appendInterpolation<T>(_ value: T) {
+            let text = "\(value)"
+            key += "%@"
+            italian += text
+            values.append(text)
+        }
+    }
+}
+
+/// A text the person reads, in Earendel's language. Write it in Italian: `L("Chiudi")`,
+/// `L("Elimina «\(name)»?")`.
+func L(_ text: LocalText) -> String { L10n.text(text) }
+
+/// The same, for an Italian word with two meanings in English: the key is the text, then " #" and
+/// the context (`L("Annulla", context: "undo")` looks up `Annulla #undo`).
+func L(_ text: LocalText, context: String) -> String {
+    var keyed = text
+    keyed.key += " #" + context
+    return L10n.text(keyed)
+}

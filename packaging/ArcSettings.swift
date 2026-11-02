@@ -8,7 +8,7 @@ import Foundation
 struct ArcHostSettings: Equatable {
     /// One short line of tone, never a long prompt: "" is Arc as it is.
     static let personalities: [(id: String, title: String)] = [
-        ("", "Come sempre"), ("concisa", "Concisa"), ("calorosa", "Calorosa"), ("didattica", "Didattica"), ("tecnica", "Tecnica"),
+        ("", L("Come sempre")), ("concisa", L("Concisa")), ("calorosa", L("Calorosa")), ("didattica", L("Didattica")), ("tecnica", L("Tecnica")),
     ]
 
     /// A number with its safe range and today's value.
@@ -21,18 +21,18 @@ struct ArcHostSettings: Equatable {
     }
 
     static let limits: [Limit] = [
-        Limit(key: "max_turns", title: "Passi massimi di un lavoro", range: 20...200, standard: 80, step: 10),
-        Limit(key: "generation_retries", title: "Tentativi se il modello si interrompe", range: 0...3, standard: 1, step: 1),
-        Limit(key: "read_limit_kb", title: "Lettura massima di un file (KB)", range: 8...128, standard: 32, step: 8),
-        Limit(key: "output_excerpt_bytes", title: "Uscita di un comando mostrata ad Arc (byte)", range: 1024...16384, standard: 3072, step: 1024),
-        Limit(key: "max_helpers", title: "Aiutanti in parallelo", range: 1...4, standard: 4, step: 1),
-        Limit(key: "helper_turns", title: "Passi massimi di un aiutante", range: 4...40, standard: 10, step: 2),
-        Limit(key: "helper_minutes", title: "Tempo massimo di un aiutante (minuti)", range: 5...60, standard: 15, step: 5),
+        Limit(key: "max_turns", title: L("Passi massimi di un lavoro"), range: 20...200, standard: 80, step: 10),
+        Limit(key: "generation_retries", title: L("Tentativi se il modello si interrompe"), range: 0...3, standard: 1, step: 1),
+        Limit(key: "read_limit_kb", title: L("Lettura massima di un file (KB)"), range: 8...128, standard: 32, step: 8),
+        Limit(key: "output_excerpt_bytes", title: L("Uscita di un comando mostrata ad Arc (byte)"), range: 1024...16384, standard: 3072, step: 1024),
+        Limit(key: "max_helpers", title: L("Aiutanti in parallelo"), range: 1...4, standard: 4, step: 1),
+        Limit(key: "helper_turns", title: L("Passi massimi di un aiutante"), range: 4...40, standard: 10, step: 2),
+        Limit(key: "helper_minutes", title: L("Tempo massimo di un aiutante (minuti)"), range: 5...60, standard: 15, step: 5),
     ]
     /// The keys of Modelli › Aiutanti; the others are Avanzate › Limiti di Arc.
     static let helperKeys: Set<String> = ["max_helpers", "helper_turns", "helper_minutes"]
     /// A helper's thinking (arc_settings.rs HELPER_EFFORTS).
-    static let helperEfforts: [(id: String, title: String)] = [("normal", "Normale"), ("off", "Spento: risponde subito"), ("deep", "Profondo: pensa di più")]
+    static let helperEfforts: [(id: String, title: String)] = [("normal", L("Normale")), ("off", L("Spento: risponde subito")), ("deep", L("Profondo: pensa di più"))]
     var helperEffort = "normal"
 
     var personality = ""
@@ -45,7 +45,7 @@ struct ArcHostSettings: Equatable {
     var approvalMinutes = 30
     static let approvalRange = 2...30
     /// Approvazione dei comandi (host/crates/host/src/command_approval.rs): "never" is today's.
-    static let approvalModes: [(id: String, title: String)] = [("never", "Mai"), ("risky", "Solo rischiosi (consigliato)"), ("always", "Sempre")]
+    static let approvalModes: [(id: String, title: String)] = [("never", L("Mai")), ("risky", L("Solo rischiosi (consigliato)")), ("always", L("Sempre"))]
     var approvalMode = "never"
     /// «Consenti sempre», written by the host when the person answers a card. Never exported or
     /// imported: only the person's own answers on this Mac add to it.
@@ -162,14 +162,14 @@ enum WorkspaceSettings {
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             guard !line.isEmpty, !line.hasPrefix("#") else { continue }
-            guard let eq = line.firstIndex(of: "=") else { problems.append("«\(line)»: manca =."); continue }
+            guard let eq = line.firstIndex(of: "=") else { problems.append(L("«\(line)»: manca =.")); continue }
             let name = String(line[..<eq]).trimmingCharacters(in: .whitespaces)
             let value = String(line[line.index(after: eq)...])
-            guard name.range(of: #"^[A-Za-z_][A-Za-z0-9_]{0,63}$"#, options: .regularExpression) != nil else { problems.append("«\(name)» non è un nome di variabile."); continue }
-            if reserved.contains(name) || name.hasPrefix("EARENDEL_") { problems.append("\(name) lo imposta Earendel."); continue }
-            if runsCode(name) { problems.append("\(name) fa eseguire programmi alla shell: impostala nel tuo .zshrc se ti serve."); continue }
+            guard name.range(of: #"^[A-Za-z_][A-Za-z0-9_]{0,63}$"#, options: .regularExpression) != nil else { problems.append(L("«\(name)» non è un nome di variabile.")); continue }
+            if reserved.contains(name) || name.hasPrefix("EARENDEL_") { problems.append(L("\(name) lo imposta Earendel.")); continue }
+            if runsCode(name) { problems.append(L("\(name) fa eseguire programmi alla shell: impostala nel tuo .zshrc se ti serve.")); continue }
             if name.range(of: #"(KEY|TOKEN|SECRET|PASSWORD|PASSWD)"#, options: [.regularExpression, .caseInsensitive]) != nil {
-                problems.append("\(name) sembra un segreto: le chiavi non si salvano qui."); continue
+                problems.append(L("\(name) sembra un segreto: le chiavi non si salvano qui.")); continue
             }
             env[name] = String(value.prefix(1000))
         }
@@ -217,10 +217,10 @@ enum VoiceSettings {
     static let readAloudKey = "EarendelVoiceReadAloud"
     static let voiceKey = "EarendelVoiceName"
     static let maxSecondsKey = "EarendelVoiceMaxSeconds"
-    static let languages: [(id: String, title: String)] = [("auto", "Automatica"), ("it", "Italiano"), ("en", "English")]
+    static let languages: [(id: String, title: String)] = [("auto", L("Automatica")), ("it", "Italiano"), ("en", "English")]
     /// Kokoro's voices (engine/src/tts.rs kokoro_voice); "it" (Sara) is the chat's default.
-    static let voices: [(id: String, title: String)] = [("it", "Sara, italiana"), ("im_nicola", "Nicola, italiano"),
-                                                        ("af_heart", "Heart, inglese"), ("am_michael", "Michael, inglese")]
+    static let voices: [(id: String, title: String)] = [("it", L("Sara, italiana")), ("im_nicola", L("Nicola, italiano")),
+                                                        ("af_heart", L("Heart, inglese")), ("am_michael", L("Michael, inglese"))]
     static let durations = [0, 30, 60, 120, 300]
 
     static func register(_ defaults: UserDefaults) {

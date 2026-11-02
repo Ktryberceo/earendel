@@ -14,8 +14,8 @@ final class ConnectedAppsView: NSView {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = detail
-        alert.addButton(withTitle: "Revoca")
-        alert.addButton(withTitle: "Annulla")
+        alert.addButton(withTitle: L("Revoca"))
+        alert.addButton(withTitle: L("Annulla"))
         return alert.runModal() == .alertFirstButtonReturn
     }
 
@@ -35,8 +35,8 @@ final class ConnectedAppsView: NSView {
     }
 
     private func build() {
-        let heading = label("App collegate", size: 22, weight: .semibold)
-        let hint = label("Le app e gli editor di questo Mac che possono usare Arc a tuo nome. Revocane una e non potrà più farlo.", quiet: true)
+        let heading = label(L("App collegate"), size: 22, weight: .semibold)
+        let hint = label(L("Le app e gli editor di questo Mac che possono usare Arc a tuo nome. Revocane una e non potrà più farlo."), quiet: true)
         list.orientation = .vertical
         list.alignment = .leading
         list.spacing = 14
@@ -66,7 +66,7 @@ final class ConnectedAppsView: NSView {
             guard let self else { return }
             guard status == 200, let lists = connectedClients(data) else {
                 self.show(approved: [], pending: [])
-                self.message.stringValue = status == 0 ? "Earendel non risponde: riprova tra poco." : "Accedi a Earendel per vedere le app collegate."
+                self.message.stringValue = status == 0 ? L("Earendel non risponde: riprova tra poco.") : L("Accedi a Earendel per vedere le app collegate.")
                 return
             }
             self.message.stringValue = ""
@@ -84,16 +84,16 @@ final class ConnectedAppsView: NSView {
             return
         }
         if !pending.isEmpty {
-            list.addArrangedSubview(label("Richieste in attesa", size: 15, weight: .semibold))
+            list.addArrangedSubview(label(L("Richieste in attesa"), size: 15, weight: .semibold))
             pending.forEach { client in
-                row(client, buttons: [button("Consenti") { [weak self] in self?.answer(client, allow: true) },
-                                      button("Non consentire") { [weak self] in self?.answer(client, allow: false) }])
+                row(client, buttons: [button(L("Consenti")) { [weak self] in self?.answer(client, allow: true) },
+                                      button(L("Non consentire")) { [weak self] in self?.answer(client, allow: false) }])
             }
         }
         if !approved.isEmpty {
-            list.addArrangedSubview(label("Collegate", size: 15, weight: .semibold))
+            list.addArrangedSubview(label(L("Collegate"), size: 15, weight: .semibold))
             approved.forEach { client in
-                row(client, buttons: [button("Revoca") { [weak self] in self?.revoke(client) }])
+                row(client, buttons: [button(L("Revoca")) { [weak self] in self?.revoke(client) }])
             }
         }
     }
@@ -130,7 +130,7 @@ final class ConnectedAppsView: NSView {
 
     private func answer(_ client: ConnectedClient, allow: Bool) {
         send("POST", allow ? "/earendel/clients/approve" : "/earendel/clients/revoke", body: ["client_id": client.id]) { [weak self] status, _ in
-            self?.message.stringValue = status == 200 ? "" : "Non è riuscito: riprova."
+            self?.message.stringValue = status == 200 ? "" : L("Non è riuscito: riprova.")
             self?.reload()
         }
     }
@@ -139,7 +139,7 @@ final class ConnectedAppsView: NSView {
         let prompt = revokePrompt(client)
         guard confirm(prompt.title, prompt.detail) else { return }
         send("POST", "/earendel/clients/revoke", body: ["client_id": client.id]) { [weak self] status, _ in
-            self?.message.stringValue = status == 200 ? "«\(client.name)» è stata revocata." : "Non è riuscito: riprova."
+            self?.message.stringValue = status == 200 ? L("«\(client.name)» è stata revocata.") : L("Non è riuscito: riprova.")
             self?.reload()
         }
     }

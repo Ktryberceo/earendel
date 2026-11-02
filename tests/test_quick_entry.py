@@ -17,7 +17,7 @@ PACKAGING = ROOT / 'packaging'
 @unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')
 class QuickEntryCheck(unittest.TestCase):
     def test_shortcut_conflicts_targets_and_panel(self):
-        sources = [str(PACKAGING / name) for name in ('QuickEntry.swift', 'AppShortcuts.swift', 'QuickEntryCheck.swift')]
+        sources = [str(PACKAGING / name) for name in ('QuickEntry.swift', 'AppShortcuts.swift', 'L10n.swift', 'QuickEntryCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'quick-entry-check'
             built = subprocess.run(['swiftc', '-parse-as-library', '-target', 'arm64-apple-macosx13.0', '-o', str(binary),

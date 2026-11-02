@@ -9,9 +9,9 @@ final class CloudSettingsView: NSView {
     private var state: CloudState?
 
     let master = SettingsControl.toggle(nil, nil)
-    let budget = SettingsControl.popup(cloudBudgetChoices.map { "\(dollarsText($0)) al giorno" } + ["Altro…"], nil, nil)
+    let budget = SettingsControl.popup(cloudBudgetChoices.map { L("\(dollarsText($0)) al giorno") } + [L("Altro…")], nil, nil)
     private let budgetField = SettingsControl.field("2,00", short: true)
-    private let budgetSave = SettingsControl.button("Salva", role: .primary)
+    private let budgetSave = SettingsControl.button(L("Salva"), role: .primary)
     private let budgetBar = NSProgressIndicator()
     private var masterRow: SettingsRow!
     private(set) var budgetRow: SettingsRow!
@@ -23,9 +23,9 @@ final class CloudSettingsView: NSView {
     final class ProviderSection {
         let enabled = SettingsControl.toggle(nil, nil)
         let key = SettingsSecureField()
-        let save = SettingsControl.button("Salva chiave", role: .primary)
-        let remove = SettingsControl.button("Rimuovi", role: .danger)
-        let connect = SettingsControl.button("Collega", role: .primary)
+        let save = SettingsControl.button(L("Salva chiave"), role: .primary)
+        let remove = SettingsControl.button(L("Rimuovi"), role: .danger)
+        let connect = SettingsControl.button(L("Collega"), role: .primary)
         var keyRow: SettingsRow!
         var connectRow: SettingsRow!
         let modelsSlot = NSStackView()
@@ -37,8 +37,8 @@ final class CloudSettingsView: NSView {
 
     /// Fornitori › Endpoint personalizzati: the same flow for a server of one's own, with its address.
     let custom: Bool
-    let address = SettingsControl.field("https://… oppure http://127.0.0.1:1234")
-    let saveAddress = SettingsControl.button("Salva indirizzo", role: .primary)
+    let address = SettingsControl.field(L("https://… oppure http://127.0.0.1:1234"))
+    let saveAddress = SettingsControl.button(L("Salva indirizzo"), role: .primary)
     private(set) var addressRow: SettingsRow?
 
     init(client: WorkspaceClient, custom: Bool = false) {
@@ -66,15 +66,15 @@ final class CloudSettingsView: NSView {
     private func build() {
         master.target = self
         master.action = #selector(toggleMaster(_:))
-        masterRow = SettingsRow(title: "Usa i modelli cloud", detail: "Spenti finché non li accendi.", control: master, item: settingsItem(custom ? "customEndpoint" : "cloud"))
+        masterRow = SettingsRow(title: L("Usa i modelli cloud"), detail: L("Spenti finché non li accendi."), control: master, item: settingsItem(custom ? "customEndpoint" : "cloud"))
         let page = custom
-            ? SettingsPageView(title: "Endpoint personalizzati", summary: "Un server compatibile con OpenAI (LM Studio, un proxy della tua azienda…): incolli l’indirizzo, la chiave se serve, premi Collega.", groups: [
-                SettingsGroup("Endpoint personalizzati", footnote: "Earendel non verifica questi server: i messaggi di una chat vanno all’indirizzo che scrivi, che li tratta secondo le sue regole. Su questo Mac (http://127.0.0.1…) niente esce dal Mac e non costa niente; altrove ogni modello conta nel budget al prezzo più alto noto di OpenAI.", [masterRow]),
+            ? SettingsPageView(title: L("Endpoint personalizzati"), summary: L("Un server compatibile con OpenAI (LM Studio, un proxy della tua azienda…): incolli l’indirizzo, la chiave se serve, premi Collega."), groups: [
+                SettingsGroup(L("Endpoint personalizzati"), footnote: L("Earendel non verifica questi server: i messaggi di una chat vanno all’indirizzo che scrivi, che li tratta secondo le sue regole. Su questo Mac (http://127.0.0.1…) niente esce dal Mac e non costa niente; altrove ogni modello conta nel budget al prezzo più alto noto di OpenAI."), [masterRow]),
             ])
-            : SettingsPageView(title: "Chiavi API", summary: "Anthropic, OpenAI e xAI con le tue chiavi: incolli la chiave, premi Collega, scegli i modelli. Arc Light, Medium e Heavy restano sul Mac.", groups: [
-                SettingsGroup("Chiavi API", footnote: "Si scelgono nel selettore della chat, nel gruppo «Nel cloud». Con un modello cloud i messaggi di quella chat escono dal Mac e vanno al fornitore; i progetti e i loro file restano sul Mac. Se il cloud non risponde o il budget di oggi è finito, risponde Arc sul Mac e te lo dice.", [masterRow]),
+            : SettingsPageView(title: L("Chiavi API"), summary: L("Anthropic, OpenAI e xAI con le tue chiavi: incolli la chiave, premi Collega, scegli i modelli. Arc Light, Medium e Heavy restano sul Mac."), groups: [
+                SettingsGroup(L("Chiavi API"), footnote: L("Si scelgono nel selettore della chat, nel gruppo «Nel cloud». Con un modello cloud i messaggi di quella chat escono dal Mac e vanno al fornitore; i progetti e i loro file restano sul Mac. Se il cloud non risponde o il budget di oggi è finito, risponde Arc sul Mac e te lo dice."), [masterRow]),
             ])
-        let providers = custom ? [("custom", "Endpoint", "facoltativa")] : [("anthropic", "Anthropic", "sk-ant-…"), ("openai", "OpenAI", "sk-…"), ("xai", "xAI (Grok)", "xai-…")]
+        let providers = custom ? [("custom", "Endpoint", "facoltativa")] : [("anthropic", "Anthropic", L("sk-ant-…")), ("openai", "OpenAI", L("sk-…")), ("xai", "xAI (Grok)", L("xai-…"))]
         for (id, label, placeholder) in providers {
             let s = ProviderSection(label: label)
             for (control, action) in [(s.enabled, #selector(toggleProvider(_:))), (s.save, #selector(saveKey(_:))), (s.remove, #selector(removeKey(_:))),
@@ -83,27 +83,27 @@ final class CloudSettingsView: NSView {
                 control.action = action
                 control.identifier = NSUserInterfaceItemIdentifier(id)
             }
-            s.key.placeholderString = "Incolla la chiave (\(placeholder))"
+            s.key.placeholderString = L("Incolla la chiave (\(placeholder))")
             s.key.translatesAutoresizingMaskIntoConstraints = false
             s.key.widthAnchor.constraint(equalToConstant: SettingsStyle.fieldWidth).isActive = true
-            s.keyRow = SettingsRow(title: "Chiave API", detail: "Nessuna chiave", control: line([s.key, s.save, s.remove]))
-            s.connectRow = SettingsRow(title: "Modelli di \(label)", detail: "Premi Collega: Earendel chiede a \(label) quali modelli può usare la tua chiave.", control: s.connect)
+            s.keyRow = SettingsRow(title: L("Chiave API"), detail: L("Nessuna chiave"), control: line([s.key, s.save, s.remove]))
+            s.connectRow = SettingsRow(title: L("Modelli di \(label)"), detail: L("Premi Collega: Earendel chiede a \(label) quali modelli può usare la tua chiave."), control: s.connect)
             s.modelsSlot.orientation = .vertical
             s.modelsSlot.alignment = .leading
             s.modelsSlot.spacing = 0
             sections[id] = s
-            var rows: [NSView] = [SettingsRow(title: "Attivo", detail: "Le chat possono scegliere i modelli di \(label).", control: s.enabled), s.keyRow, s.connectRow, s.modelsSlot]
+            var rows: [NSView] = [SettingsRow(title: L("Attivo"), detail: L("Le chat possono scegliere i modelli di \(label)."), control: s.enabled), s.keyRow, s.connectRow, s.modelsSlot]
             if custom {
                 saveAddress.target = self
                 saveAddress.action = #selector(saveAddressPressed(_:))
                 let line = NSStackView(views: [address, saveAddress])
                 line.spacing = 8
-                let row = SettingsRow(title: "Indirizzo", detail: "Quello che il server dice per l’API compatibile con OpenAI, senza /v1.", control: line)
+                let row = SettingsRow(title: L("Indirizzo"), detail: L("Quello che il server dice per l’API compatibile con OpenAI, senza /v1."), control: line)
                 addressRow = row
                 rows.insert(row, at: 1)
-                s.keyRow.say("Facoltativa: solo se il server la chiede.")
+                s.keyRow.say(L("Facoltativa: solo se il server la chiede."))
             }
-            let group = SettingsGroup(custom ? "Il tuo endpoint" : label, rows)
+            let group = SettingsGroup(custom ? L("Il tuo endpoint") : label, rows)
             page.stack.addArrangedSubview(group)
             group.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
             s.modelsSlot.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
@@ -129,9 +129,9 @@ final class CloudSettingsView: NSView {
         budgetBar.widthAnchor.constraint(equalToConstant: 160).isActive = true
         budgetField.isHidden = true
         budgetSave.isHidden = true
-        budgetRow = SettingsRow(title: "Budget giornaliero", detail: "", control: line([budget, budgetField, budgetSave]))
-        let budgetGroup = SettingsGroup("Budget", footnote: "I fornitori fatturano in dollari. Arrivato al budget, le chat cloud rispondono con Arc sul Mac fino a domani.", [
-            budgetRow, SettingsRow(title: "Speso oggi", detail: "", control: budgetBar),
+        budgetRow = SettingsRow(title: L("Budget giornaliero"), detail: "", control: line([budget, budgetField, budgetSave]))
+        let budgetGroup = SettingsGroup("Budget", footnote: L("I fornitori fatturano in dollari. Arrivato al budget, le chat cloud rispondono con Arc sul Mac fino a domani."), [
+            budgetRow, SettingsRow(title: L("Speso oggi"), detail: "", control: budgetBar),
         ])
         page.stack.addArrangedSubview(budgetGroup)
         budgetGroup.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
@@ -152,7 +152,7 @@ final class CloudSettingsView: NSView {
                 self.state = s
                 self.render()
             } else {
-                self.say(code == 404 ? "Il motore dei modelli in uso non ha il cloud (serve il motore integrato di Earendel)." : "Impostazioni cloud non disponibili (\(code)).", error: true)
+                self.say(code == 404 ? L("Il motore dei modelli in uso non ha il cloud (serve il motore integrato di Earendel).") : L("Impostazioni cloud non disponibili (\(code))."), error: true)
             }
         }
     }
@@ -169,16 +169,16 @@ final class CloudSettingsView: NSView {
                 if window?.firstResponder !== address.currentEditor() { address.stringValue = p?.baseURL ?? "" }
                 section.connect.isEnabled = !(p?.baseURL ?? "").isEmpty
             } else {
-                section.keyRow.say(p?.hasKey == true ? "Salvata nel Portachiavi di macOS: non si vede più." : "Nessuna chiave")
+                section.keyRow.say(p?.hasKey == true ? L("Salvata nel Portachiavi di macOS: non si vede più.") : L("Nessuna chiave"))
                 section.remove.isHidden = p?.hasKey != true
                 section.connect.isEnabled = p?.hasKey == true
             }
             if section.offers.isEmpty {
                 let chosen = (p?.models ?? []).map(\.label)
-                section.connectRow.say(id == "custom" && (p?.baseURL ?? "").isEmpty ? "Scrivi prima l’indirizzo e premi Salva indirizzo."
-                                       : id != "custom" && p?.hasKey != true ? "Incolla prima la chiave e premi Salva chiave."
-                                       : chosen.isEmpty ? "Premi Collega: Earendel chiede a \(section.label) quali modelli può usare la tua chiave."
-                                       : "Scelti: " + chosen.joined(separator: ", ") + ". Premi Collega per cambiarli.")
+                section.connectRow.say(id == "custom" && (p?.baseURL ?? "").isEmpty ? L("Scrivi prima l’indirizzo e premi Salva indirizzo.")
+                                       : id != "custom" && p?.hasKey != true ? L("Incolla prima la chiave e premi Salva chiave.")
+                                       : chosen.isEmpty ? L("Premi Collega: Earendel chiede a \(section.label) quali modelli può usare la tua chiave.")
+                                       : L("Scelti: ") + chosen.joined(separator: ", ") + L(". Premi Collega per cambiarli."))
             }
         }
         if let s, !custom {
@@ -189,7 +189,7 @@ final class CloudSettingsView: NSView {
                 budgetSave.isHidden = quick != nil
                 budgetField.stringValue = dollarsText(s.budget).replacingOccurrences(of: " $", with: "").replacingOccurrences(of: "$", with: "")
             }
-            budgetRow.say("\(cloudBudgetText(s)) · \(s.calls) richieste")
+            budgetRow.say(L("\(cloudBudgetText(s)) · \(s.calls) richieste"))
             budgetBar.doubleValue = cloudBudgetFraction(s)
         }
     }
@@ -229,8 +229,8 @@ final class CloudSettingsView: NSView {
                 self.render()
                 self.say(done)
             } else {
-                let error = (value?["error"] as? String) ?? (value?["reason"] as? String) ?? "errore \(code)"
-                self.say("Non salvato: \(error)", error: true)
+                let error = (value?["error"] as? String) ?? (value?["reason"] as? String) ?? L("errore \(code)")
+                self.say(L("Non salvato: \(error)"), error: true)
                 self.reload()
             }
         }
@@ -240,7 +240,7 @@ final class CloudSettingsView: NSView {
 
     @objc private func toggleMaster(_ sender: SettingsSwitch) {
         let on = sender.state == .on
-        post("/earendel/cloud/config", ["enabled": on], done: on ? "Modelli cloud accesi: scegli il modello di ogni chat dal selettore, nel gruppo «Nel cloud»." : "Modelli cloud spenti: tutto resta sul Mac.")
+        post("/earendel/cloud/config", ["enabled": on], done: on ? L("Modelli cloud accesi: scegli il modello di ogni chat dal selettore, nel gruppo «Nel cloud».") : L("Modelli cloud spenti: tutto resta sul Mac."))
     }
 
     @objc private func toggleProvider(_ sender: SettingsSwitch) {
@@ -253,15 +253,15 @@ final class CloudSettingsView: NSView {
         let key = section.key.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         // The field is emptied before the request leaves: the key stays on screen no longer.
         section.key.stringValue = ""
-        guard !key.isEmpty else { return say("Incolla prima la chiave.", error: true) }
-        post("/earendel/cloud/key", ["provider": id, "key": key], done: "Chiave salvata nel Portachiavi di macOS. Ora premi Collega.")
+        guard !key.isEmpty else { return say(L("Incolla prima la chiave."), error: true) }
+        post("/earendel/cloud/key", ["provider": id, "key": key], done: L("Chiave salvata nel Portachiavi di macOS. Ora premi Collega."))
     }
 
     @objc private func removeKey(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue else { return }
         let label = sections[id]?.label ?? id
-        SettingsConfirm.ask(window, title: "Rimuovere la chiave di \(label)?",
-                            text: "Le chat che usano \(label) risponderanno con Arc sul Mac finché non ne salvi un’altra.", action: "Rimuovi la chiave") { [weak self] in
+        SettingsConfirm.ask(window, title: L("Rimuovere la chiave di \(label)?"),
+                            text: L("Le chat che usano \(label) risponderanno con Arc sul Mac finché non ne salvi un’altra."), action: L("Rimuovi la chiave")) { [weak self] in
             self?.post("/earendel/cloud/key", ["provider": id, "remove": true], done: "Chiave rimossa dal Portachiavi.")
         }
     }
@@ -269,17 +269,17 @@ final class CloudSettingsView: NSView {
     /// «Collega»: the provider's own list for this key, priced by Earendel's table.
     @objc func connectPressed(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue, let section = sections[id] else { return }
-        section.connectRow.say("Chiedo a \(section.label) quali modelli può usare la tua chiave…")
+        section.connectRow.say(L("Chiedo a \(section.label) quali modelli può usare la tua chiave…"))
         request("POST", "/earendel/cloud/connect", ["provider": id]) { [weak self] code, value in
             guard let self else { return }
             guard code == 200, let offers = CloudOffer.list(value) else {
-                let error = (value?["error"] as? String) ?? (value?["reason"] as? String) ?? "errore \(code)"
-                return section.connectRow.say("Non collegato: \(error)", problem: true)
+                let error = (value?["error"] as? String) ?? (value?["reason"] as? String) ?? L("errore \(code)")
+                return section.connectRow.say(L("Non collegato: \(error)"), problem: true)
             }
             // A first «Collega» picks the provider's suggested model.
             let first = !offers.contains(where: \.chosen)
             section.offers = offers.map { var o = $0; if first && o.suggested { o.chosen = true }; return o }
-            section.connectRow.say(offers.isEmpty ? "\(section.label) non offre modelli di chat a questa chiave." : "\(offers.count) modelli per la tua chiave. Accendi quelli che vuoi nel selettore della chat.")
+            section.connectRow.say(offers.isEmpty ? L("\(section.label) non offre modelli di chat a questa chiave.") : L("\(offers.count) modelli per la tua chiave. Accendi quelli che vuoi nel selettore della chat."))
             self.showOffers(id)
             if first && section.offers.contains(where: \.chosen) { self.saveOffers(id) }
         }
@@ -296,15 +296,15 @@ final class CloudSettingsView: NSView {
     private func saveOffers(_ id: String) {
         guard let section = sections[id] else { return }
         post("/earendel/cloud/config", [id: ["enabled": true, "models": cloudChoice(section.offers)]],
-             done: "Modelli di \(section.label) salvati: compaiono nel selettore della chat, nel gruppo «Nel cloud».")
+             done: L("Modelli di \(section.label) salvati: compaiono nel selettore della chat, nel gruppo «Nel cloud»."))
     }
 
     @objc func saveAddressPressed(_ sender: Any?) {
         let url = address.stringValue.trimmingCharacters(in: .whitespaces)
         guard url.hasPrefix("https://") || url.hasPrefix("http://127.0.0.1") || url.hasPrefix("http://localhost") || url.hasPrefix("http://[::1]") else {
-            return addressRow?.say("L’indirizzo inizia con https://, oppure con http://127.0.0.1 per un server su questo Mac.", problem: true) ?? ()
+            return addressRow?.say(L("L’indirizzo inizia con https://, oppure con http://127.0.0.1 per un server su questo Mac."), problem: true) ?? ()
         }
-        post("/earendel/cloud/config", ["custom": ["base_url": url, "enabled": true]], done: "Indirizzo salvato. Ora premi Collega.")
+        post("/earendel/cloud/config", ["custom": ["base_url": url, "enabled": true]], done: L("Indirizzo salvato. Ora premi Collega."))
     }
 
     @objc func budgetChosen(_ sender: Any?) {
@@ -322,7 +322,7 @@ final class CloudSettingsView: NSView {
 
     @objc private func saveBudget(_ sender: Any?) {
         guard let value = parseBudget(budgetField.stringValue) else {
-            return say("Scrivi un budget da 0 a 500 dollari, per esempio 2 o 2,50.", error: true)
+            return say(L("Scrivi un budget da 0 a 500 dollari, per esempio 2 o 2,50."), error: true)
         }
         post("/earendel/cloud/config", ["daily_budget_usd": value], done: "Budget salvato.")
     }

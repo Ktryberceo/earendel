@@ -70,7 +70,7 @@ struct SessionRow: Equatable {
         guard let id = value["chat_id"] as? String, !id.isEmpty else { return nil }
         chatID = id
         let raw = oneLine(value["title"] as? String ?? "")
-        title = raw.isEmpty ? "Sessione senza titolo" : raw
+        title = raw.isEmpty ? L("Sessione senza titolo") : raw
         updatedAt = (value["updated_at"] as? NSNumber)?.doubleValue ?? 0
         pinned = value["pinned"] as? Bool ?? false
         project = value["project"] as? String
@@ -83,12 +83,12 @@ struct SessionRow: Equatable {
 /// Saved in UserDefaults, except which sections are collapsed, which lasts while the app runs.
 enum SessionGrouping: String, CaseIterable {
     case date, project
-    var title: String { self == .date ? "Per data" : "Per progetto" }
+    var title: String { self == .date ? L("Per data") : L("Per progetto") }
 }
 
 enum SessionOrder: String, CaseIterable {
     case recent, title
-    var title: String { self == .recent ? "Ultima attività" : "Titolo (A–Z)" }
+    var title: String { self == .recent ? L("Ultima attività") : "Titolo (A–Z)" }
 }
 
 /// The host's states (`dotStyle`), grouped the way a person looks for them.
@@ -187,16 +187,16 @@ func sessionSections(_ rows: [SessionRow], now: Date, calendar: Calendar = .curr
         }
     }
     let shown = rows.filter { matches($0) && options.state.admits($0.state) }.sorted { $0.updatedAt > $1.updatedAt }
-    var sections: [(title: String, rows: [SessionRow])] = [("FISSATE", ordered(shown.filter { $0.pinned }))]
+    var sections: [(title: String, rows: [SessionRow])] = [(L("FISSATE"), ordered(shown.filter { $0.pinned }))]
     var rest = shown.filter { !$0.pinned }
     switch options.grouping {
     case .date:
         let today = calendar.startOfDay(for: now)
         let bands: [(String, Date)] = [
-            ("OGGI", today),
-            ("IERI", calendar.date(byAdding: .day, value: -1, to: today) ?? today),
+            (L("OGGI"), today),
+            (L("IERI"), calendar.date(byAdding: .day, value: -1, to: today) ?? today),
             ("ULTIMI 7 GIORNI", calendar.date(byAdding: .day, value: -7, to: today) ?? today),
-            ("PRECEDENTI", .distantPast),
+            (L("PRECEDENTI"), .distantPast),
         ]
         for (title, start) in bands {
             let inBand = rest.filter { Date(timeIntervalSince1970: $0.updatedAt) >= start }
@@ -209,10 +209,10 @@ func sessionSections(_ rows: [SessionRow], now: Date, calendar: Calendar = .curr
         for row in rest { if let name = row.project, !name.isEmpty, !names.contains(name) { names.append(name) } }
         for name in names { sections.append(((projectNames[name] ?? name).uppercased(), ordered(rest.filter { $0.project == name }))) }
         let loose = rest.filter { ($0.project ?? "").isEmpty }
-        if !loose.isEmpty { sections.append(("SENZA PROGETTO", ordered(loose))) }
+        if !loose.isEmpty { sections.append((L("SENZA PROGETTO"), ordered(loose))) }
     }
     if options.showArchived {
-        sections.append(("ARCHIVIATE", ordered(archived.filter(matches))))
+        sections.append((L("ARCHIVIATE"), ordered(archived.filter(matches))))
     }
     return sections
 }
@@ -425,7 +425,7 @@ func statusRightText(status: [String: Any], mode: ViewMode, chat: String?) -> St
     if mode == .advanced, let chat, let busy = status["busy"] as? [[String: Any]],
        let turn = busy.first(where: { $0["chat_id"] as? String == chat }),
        let elapsed = (turn["elapsed_ms"] as? NSNumber)?.doubleValue {
-        parts.append("In corso da \(clockText(milliseconds: elapsed))")
+        parts.append(L("In corso da \(clockText(milliseconds: elapsed))"))
     }
     return parts.joined(separator: "  ·  ")
 }

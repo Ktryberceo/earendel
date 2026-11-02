@@ -21,7 +21,7 @@ class DownloadsChip(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'downloads-check'
             built = subprocess.run(['swiftc', '-parse-as-library', *TARGET, '-o', str(binary),
-                                    str(PACKAGING / 'Downloads.swift'), str(PACKAGING / 'DownloadsCheck.swift')],
+                                    str(PACKAGING / 'Downloads.swift'), str(PACKAGING / 'L10n.swift'), str(PACKAGING / 'DownloadsCheck.swift')],
                                    capture_output=True, text=True, timeout=300)
             self.assertEqual(built.returncode, 0, built.stderr[-4000:])
             ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)

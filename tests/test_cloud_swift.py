@@ -18,7 +18,7 @@ class CloudSwift(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'cloud-check'
             subprocess.run(['swiftc', '-parse-as-library', *TARGET, '-o', str(binary),
-                            str(ROOT / 'packaging/CloudModels.swift'), str(ROOT / 'packaging/CloudCheck.swift')],
+                            str(ROOT / 'packaging/CloudModels.swift'), str(ROOT / 'packaging/L10n.swift'), str(ROOT / 'packaging/CloudCheck.swift')],
                            check=True, capture_output=True, timeout=300)
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)

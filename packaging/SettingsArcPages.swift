@@ -12,13 +12,13 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
 
     // Notifiche
     let notify = SettingsControl.toggle(nil, nil)
-    let testNotice = SettingsControl.button("Prova notifica")
+    let testNotice = SettingsControl.button(L("Prova notifica"))
     private(set) var testRow: SettingsRow!
     private(set) var notices: [ArcNotice: SettingsSwitch] = [:]
 
     // Scorciatoie
     let shortcutSearch = SettingsField(string: "")
-    let resetShortcuts = SettingsControl.button("Ripristina tutte", role: .danger)
+    let resetShortcuts = SettingsControl.button(L("Ripristina tutte"), role: .danger)
     private(set) var shortcutRows: [String: SettingsRow] = [:]
     private(set) var shortcutButtons: [String: NSButton] = [:]
     private let shortcutStack = NSStackView()
@@ -34,17 +34,17 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     private(set) var hostRows: [String: SettingsRow] = [:]
 
     // Sessioni
-    let autoArchive = SettingsControl.popup(SessionSettings.choices.map { $0 == 0 ? "Mai" : "Dopo \($0) giorni" }, nil, nil)
-    let projectsFolder = SettingsControl.button("Scegli…")
+    let autoArchive = SettingsControl.popup(SessionSettings.choices.map { $0 == 0 ? L("Mai") : L("Dopo \($0) giorni") }, nil, nil)
+    let projectsFolder = SettingsControl.button(L("Scegli…"))
     private(set) var projectsFolderRow: SettingsRow!
     private let archivedSlot = NSStackView()
     private(set) var archivedRows: [SettingsRow] = []
 
     // Spazio di lavoro
-    let workFolder = SettingsControl.button("Scegli…")
+    let workFolder = SettingsControl.button(L("Scegli…"))
     private(set) var workFolderRow: SettingsRow!
-    let repoRoots = SettingsControl.button("Aggiungi…")
-    let clearRoots = SettingsControl.button("Svuota", role: .danger)
+    let repoRoots = SettingsControl.button(L("Aggiungi…"))
+    let clearRoots = SettingsControl.button(L("Svuota"), role: .danger)
     private(set) var repoRootsRow: SettingsRow!
     let repoExcludes = SettingsControl.field("node_modules, build")
     private let repoSlot = NSStackView()
@@ -54,7 +54,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
 
     // Sicurezza
     let redactSecrets = SettingsControl.toggle(nil, nil)
-    let approvalTimeout = SettingsControl.popup(ArcSettingsPages.approvalChoices.map { "\($0) minuti" }, nil, nil)
+    let approvalTimeout = SettingsControl.popup(ArcSettingsPages.approvalChoices.map { L("\($0) minuti") }, nil, nil)
     static let approvalChoices = [2, 5, 10, 15, 30]
     let approvalMode = SettingsControl.popup(ArcHostSettings.approvalModes.map(\.title), nil, nil)
     private let allowedSlot = NSStackView()
@@ -71,7 +71,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     // Voce
     let dictationShortcut = SettingsButton(title: "", target: nil, action: nil)
     let voiceLanguage = SettingsControl.popup(VoiceSettings.languages.map(\.title), nil, nil)
-    let voiceMax = SettingsControl.popup(VoiceSettings.durations.map { $0 == 0 ? "Nessun limite" : $0 < 60 ? "\($0) secondi" : "\($0 / 60) minut\($0 == 60 ? "o" : "i")" }, nil, nil)
+    let voiceMax = SettingsControl.popup(VoiceSettings.durations.map { $0 == 0 ? L("Nessun limite") : $0 < 60 ? L("\($0) secondi") : ($0 == 60 ? L("1 minuto") : L("\($0 / 60) minuti")) }, nil, nil)
     let readAloud = SettingsControl.toggle(nil, nil)
     let voiceName = SettingsControl.popup(VoiceSettings.voices.map(\.title), nil, nil)
     private(set) var voiceRow: SettingsRow!
@@ -103,7 +103,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         super.init()
         let zones = [""] + TimeZone.knownTimeZoneIdentifiers.sorted()
         timeZone.removeAllItems()
-        timeZone.addItems(withTitles: zones.map { $0.isEmpty ? "Come il Mac (\(TimeZone.current.identifier))" : $0 })
+        timeZone.addItems(withTitles: zones.map { $0.isEmpty ? L("Come il Mac (\(TimeZone.current.identifier))") : $0 })
         for (index, zone) in zones.enumerated() { timeZone.item(at: index)?.representedObject = zone }
     }
 
@@ -126,15 +126,15 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
             notices[kind] = control
             kinds.append(SettingsRow("notice." + kind.rawValue, control: control))
         }
-        return SettingsPageView(title: "Notifiche", summary: SettingsSection.notifications.summary, groups: [
-            SettingsGroup("Notifiche di macOS", footnote: "La prima volta macOS chiede il permesso. Si cambia anche in Impostazioni di Sistema › Notifiche.",
+        return SettingsPageView(title: L("Notifiche"), summary: SettingsSection.notifications.summary, groups: [
+            SettingsGroup(L("Notifiche di macOS"), footnote: L("La prima volta macOS chiede il permesso. Si cambia anche in Impostazioni di Sistema › Notifiche."),
                           [SettingsRow("notify", control: notify), testRow]),
-            SettingsGroup("Per tipo", footnote: "Fare clic su una notifica apre la chat o la pagina dove rispondere.", kinds),
+            SettingsGroup(L("Per tipo"), footnote: L("Fare clic su una notifica apre la chat o la pagina dove rispondere."), kinds),
         ])
     }
 
     func shortcutsPage() -> NSView {
-        shortcutSearch.placeholderString = "Cerca: nome o tasti"
+        shortcutSearch.placeholderString = L("Cerca: nome o tasti")
         shortcutSearch.delegate = self
         shortcutSearch.translatesAutoresizingMaskIntoConstraints = false
         shortcutSearch.widthAnchor.constraint(equalToConstant: SettingsStyle.fieldWidth).isActive = true
@@ -142,8 +142,8 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         shortcutStack.orientation = .vertical
         shortcutStack.alignment = .leading
         shortcutStack.spacing = SettingsStyle.groupSpacing
-        let page = SettingsPageView(title: "Scorciatoie", summary: SettingsSection.shortcuts.summary, groups: [
-            SettingsGroup("Scorciatoie", footnote: "Esc mentre registri lascia la scorciatoia com’era. Quick Entry si sceglie in Generale.",
+        let page = SettingsPageView(title: L("Scorciatoie"), summary: SettingsSection.shortcuts.summary, groups: [
+            SettingsGroup(L("Scorciatoie"), footnote: L("Esc mentre registri lascia la scorciatoia com’era. Quick Entry si sceglie in Generale."),
                           [SettingsRow("shortcutSearch", control: shortcutSearch), SettingsRow("shortcutsReset", control: resetShortcuts)]),
         ])
         page.stack.addArrangedSubview(shortcutStack)
@@ -157,9 +157,9 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         wire(timeZone, #selector(hostChanged(_:)))
         hostRows["personality"] = SettingsRow("personality", control: personality)
         hostRows["timeZone"] = SettingsRow("timeZone", control: timeZone)
-        return SettingsPageView(title: "Chat", summary: SettingsSection.chat.summary, groups: [
-            SettingsGroup("Personalità", footnote: "Una riga sola di tono: Arc resta Arc, le sue regole non cambiano. Vale dal prossimo messaggio.", [hostRows["personality"]!]),
-            SettingsGroup("Fuso orario", footnote: "Arc lo usa per «oggi», «domani» e le date dei lavori.", [hostRows["timeZone"]!]),
+        return SettingsPageView(title: L("Chat"), summary: SettingsSection.chat.summary, groups: [
+            SettingsGroup(L("Personalità"), footnote: L("Una riga sola di tono: Arc resta Arc, le sue regole non cambiano. Vale dal prossimo messaggio."), [hostRows["personality"]!]),
+            SettingsGroup(L("Fuso orario"), footnote: L("Arc lo usa per «oggi», «domani» e le date dei lavori."), [hostRows["timeZone"]!]),
         ])
     }
 
@@ -169,13 +169,13 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         projectsFolderRow = SettingsRow("projectsFolder", control: projectsFolder)
         archivedSlot.orientation = .vertical
         archivedSlot.alignment = .leading
-        let page = SettingsPageView(title: "Sessioni", summary: SettingsSection.sessions.summary, groups: [
-            SettingsGroup("Archiviazione", footnote: "Una chat archiviata non si cancella: resta qui sotto e nella barra laterale tra le archiviate.",
+        let page = SettingsPageView(title: L("Sessioni"), summary: SettingsSection.sessions.summary, groups: [
+            SettingsGroup(L("Archiviazione"), footnote: L("Una chat archiviata non si cancella: resta qui sotto e nella barra laterale tra le archiviate."),
                           [SettingsRow("autoArchive", control: autoArchive)]),
         ])
         page.stack.addArrangedSubview(archivedSlot)
         archivedSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
-        page.stack.addArrangedSubview(SettingsGroup("Progetti nuovi", [projectsFolderRow]))
+        page.stack.addArrangedSubview(SettingsGroup(L("Progetti nuovi"), [projectsFolderRow]))
         page.stack.arrangedSubviews.last?.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         showArchived(nil)
         return page
@@ -195,12 +195,12 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         terminalEnvRow = SettingsRow("terminalEnv", control: SettingsTextArea(terminalEnv))
         repoSlot.orientation = .vertical
         repoSlot.alignment = .leading
-        let page = SettingsPageView(title: "Spazio di lavoro", summary: SettingsSection.workspace.summary, groups: [
-            SettingsGroup("Cartella di lavoro", [workFolderRow]),
+        let page = SettingsPageView(title: L("Spazio di lavoro"), summary: SettingsSection.workspace.summary, groups: [
+            SettingsGroup(L("Cartella di lavoro"), [workFolderRow]),
         ])
         page.stack.addArrangedSubview(repoSlot)
         repoSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
-        page.stack.addArrangedSubview(SettingsGroup("Terminale", footnote: "Le variabili valgono per i terminali che apri da adesso. PATH, HOME e le variabili di Earendel restano sue.",
+        page.stack.addArrangedSubview(SettingsGroup(L("Terminale"), footnote: L("Le variabili valgono per i terminali che apri da adesso. PATH, HOME e le variabili di Earendel restano sue."),
                                                     [terminalFontRow(), terminalEnvRow]))
         page.stack.arrangedSubviews.last?.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         showRepositories()
@@ -211,7 +211,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     /// prompt drawn in the chosen one; a choice applies at once to the open terminals.
     private func terminalFontRow() -> SettingsRow {
         let choices = TerminalFont.choices()
-        let menu = SettingsControl.popup(choices.map { $0 == TerminalFont.bundledFamily ? "\($0) (incluso)" : $0 }, nil, nil)
+        let menu = SettingsControl.popup(choices.map { $0 == TerminalFont.bundledFamily ? L("\($0) (incluso)") : $0 }, nil, nil)
         menu.identifier = NSUserInterfaceItemIdentifier("terminalFontMenu")
         menu.selectItem(at: choices.firstIndex(of: TerminalFont.chosen()) ?? 0)
         let preview = TerminalFontPreview(frame: .zero)
@@ -239,17 +239,17 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         allowedSlot.alignment = .leading
         hostRows["redactSecrets"] = SettingsRow("redactSecrets", control: redactSecrets)
         hostRows["approvalTimeout"] = SettingsRow("approvalTimeout", control: approvalTimeout)
-        let programs = "python3, node, rustc, ffmpeg, ffprobe in chat; nei progetti gli strumenti di sviluppo, solo nella cartella del progetto"
-        let page = SettingsPageView(title: "Sicurezza", summary: SettingsSection.security.summary, groups: [
-            SettingsGroup("Comandi di Arc", footnote: "Con un’approvazione il lavoro si ferma finché rispondi: Consenti, Nega o Consenti sempre. Una richiesta scaduta vale come Nega.", [
-                SettingsRow(title: settingsItem("commandPolicy").title, detail: settingsItem("commandPolicy").detail + " Programmi: " + programs + ".",
+        let programs = L("python3, node, rustc, ffmpeg, ffprobe in chat; nei progetti gli strumenti di sviluppo, solo nella cartella del progetto")
+        let page = SettingsPageView(title: L("Sicurezza"), summary: SettingsSection.security.summary, groups: [
+            SettingsGroup(L("Comandi di Arc"), footnote: L("Con un’approvazione il lavoro si ferma finché rispondi: Consenti, Nega o Consenti sempre. Una richiesta scaduta vale come Nega."), [
+                SettingsRow(title: settingsItem("commandPolicy").title, detail: settingsItem("commandPolicy").detail + L(" Programmi: ") + programs + ".",
                             control: nil, item: settingsItem("commandPolicy")),
                 hostRows["approvalMode"]!, hostRows["approvalTimeout"]!,
             ]),
         ])
         page.stack.addArrangedSubview(allowedSlot)
         allowedSlot.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
-        let secrets = SettingsGroup("Segreti", footnote: "I modelli sul Mac non mandano niente fuori; per loro il testo resta com’è.", [hostRows["redactSecrets"]!])
+        let secrets = SettingsGroup(L("Segreti"), footnote: L("I modelli sul Mac non mandano niente fuori; per loro il testo resta com’è."), [hostRows["redactSecrets"]!])
         page.stack.addArrangedSubview(secrets)
         secrets.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
         showAllowed([])
@@ -260,15 +260,15 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     private func showAllowed(_ commands: [String]) {
         allowedSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
         allowedRows = commands.map { command in
-            let remove = SettingsControl.button("Togli", role: .danger, self, #selector(removeAllowedPressed(_:)))
+            let remove = SettingsControl.button(L("Togli"), role: .danger, self, #selector(removeAllowedPressed(_:)))
             remove.toolTip = command
             let row = SettingsRow(title: command, detail: "", control: remove)
             row.titleLabel.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
             return row
         }
         let header = SettingsRow("allowedCommands", control: nil)
-        let rows: [NSView] = [header] + (allowedRows.isEmpty ? [settingsState("Nessuno: compaiono qui quando scegli «Consenti sempre».")] : allowedRows)
-        let group = SettingsGroup("Comandi sempre permessi", rows)
+        let rows: [NSView] = [header] + (allowedRows.isEmpty ? [settingsState(L("Nessuno: compaiono qui quando scegli «Consenti sempre»."))] : allowedRows)
+        let group = SettingsGroup(L("Comandi sempre permessi"), rows)
         allowedSlot.addArrangedSubview(group)
         group.widthAnchor.constraint(equalTo: allowedSlot.widthAnchor).isActive = true
     }
@@ -286,8 +286,8 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     /// Modelli › Aiutanti: how many at once (never more than the memory allows), steps, minutes, thinking.
     func helpersPage() -> NSView {
         wire(helperEffort, #selector(hostChanged(_:)))
-        return SettingsPageView(title: "Aiutanti", summary: "Arc affida parti del lavoro ad aiutanti che leggono, cercano e scrivono per lui.", groups: [
-            SettingsGroup("Aiutanti", footnote: "Il motore li lancia insieme solo se la memoria libera basta; altrimenti uno alla volta. Valgono dal prossimo lavoro.", [
+        return SettingsPageView(title: L("Aiutanti"), summary: L("Arc affida parti del lavoro ad aiutanti che leggono, cercano e scrivono per lui."), groups: [
+            SettingsGroup(L("Aiutanti"), footnote: L("Il motore li lancia insieme solo se la memoria libera basta; altrimenti uno alla volta. Valgono dal prossimo lavoro."), [
                 SettingsRow("maxHelpers", control: limitPopup("max_helpers")),
                 SettingsRow("limit.helper_turns", control: limitPopup("helper_turns")),
                 SettingsRow("limit.helper_minutes", control: limitPopup("helper_minutes")),
@@ -299,15 +299,15 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     func reservePage() -> NSView {
         wire(fallbackModel, #selector(fallbackChanged(_:)))
         fallbackRow = SettingsRow("fallbackModel", control: fallbackModel)
-        return SettingsPageView(title: "Riserva", summary: "Chi risponde quando un modello cloud non può.", groups: [
-            SettingsGroup("Modello di riserva", footnote: "Sempre un modello sul Mac: con la riserva niente esce dal Mac.", [fallbackRow]),
+        return SettingsPageView(title: L("Riserva"), summary: L("Chi risponde quando un modello cloud non può."), groups: [
+            SettingsGroup(L("Modello di riserva"), footnote: L("Sempre un modello sul Mac: con la riserva niente esce dal Mac."), [fallbackRow]),
         ])
     }
 
     /// Avanzate › Limiti di Arc: a group for the window's Avanzate page.
     func limitsGroup() -> SettingsGroup {
         let rows = ArcHostSettings.limits.filter { !ArcHostSettings.helperKeys.contains($0.key) }.map { SettingsRow("limit." + $0.key, control: limitPopup($0.key)) }
-        return SettingsGroup("Limiti di Arc", footnote: "Valgono dal prossimo lavoro. Più alti: lavori più lunghi e più memoria; i valori fuori dai limiti sicuri non si possono scegliere.", rows)
+        return SettingsGroup(L("Limiti di Arc"), footnote: L("Valgono dal prossimo lavoro. Più alti: lavori più lunghi e più memoria; i valori fuori dai limiti sicuri non si possono scegliere."), rows)
     }
 
     private func limitPopup(_ key: String) -> NSPopUpButton {
@@ -316,7 +316,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
             + (limit.range.contains(limit.standard) && (limit.standard - limit.range.lowerBound) % limit.step != 0 ? [limit.standard] : [])
         let popup = SettingsControl.popup([], self, #selector(hostChanged(_:)))
         for value in values.sorted() {
-            popup.addItem(withTitle: value == limit.standard ? "\(value) (predefinito)" : "\(value)")
+            popup.addItem(withTitle: value == limit.standard ? L("\(value) (predefinito)") : "\(value)")
             popup.lastItem?.representedObject = value
         }
         limitPopups[key] = popup
@@ -327,12 +327,12 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         wire(dictationShortcut, #selector(recordDictation(_:)))
         for control in [voiceLanguage, voiceMax, readAloud, voiceName] as [NSControl] { wire(control, #selector(voiceChanged(_:))) }
         voiceRow = SettingsRow("voiceName", control: voiceName)
-        return SettingsPageView(title: "Voce", summary: SettingsSection.voice.summary, groups: [
-            SettingsGroup("Dettatura", footnote: "Il riconoscimento della voce gira sul Mac: l’audio non esce.", [
+        return SettingsPageView(title: L("Voce"), summary: SettingsSection.voice.summary, groups: [
+            SettingsGroup(L("Dettatura"), footnote: L("Il riconoscimento della voce gira sul Mac: l’audio non esce."), [
                 SettingsRow("dictationShortcut", control: dictationShortcut), SettingsRow("voiceLanguage", control: voiceLanguage),
                 SettingsRow("voiceMax", control: voiceMax),
             ]),
-            SettingsGroup("Lettura ad alta voce", footnote: "Kokoro legge sul Mac. Valgono anche per la chat aperta.", [SettingsRow("readAloud", control: readAloud), voiceRow]),
+            SettingsGroup(L("Lettura ad alta voce"), footnote: L("Kokoro legge sul Mac. Valgono anche per la chat aperta."), [SettingsRow("readAloud", control: readAloud), voiceRow]),
         ])
     }
 
@@ -359,9 +359,9 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         }
         autoArchive.selectItem(at: SessionSettings.choices.firstIndex(of: SessionSettings.archiveDays(defaults)) ?? 0)
         let folder = defaults.string(forKey: SessionSettings.projectsFolderKey)
-        projectsFolderRow?.say(folder.map { "Si apre in \(($0 as NSString).abbreviatingWithTildeInPath)." } ?? "")
+        projectsFolderRow?.say(folder.map { L("Si apre in \(($0 as NSString).abbreviatingWithTildeInPath).") } ?? "")
         let work = defaults.string(forKey: WorkspaceSettings.folderKey)
-        workFolderRow?.say(work.map { "Il terminale si apre in \(($0 as NSString).abbreviatingWithTildeInPath)." } ?? "")
+        workFolderRow?.say(work.map { L("Il terminale si apre in \(($0 as NSString).abbreviatingWithTildeInPath).") } ?? "")
         repoExcludes.stringValue = (defaults.stringArray(forKey: WorkspaceSettings.excludesKey) ?? WorkspaceSettings.standardExcludes).joined(separator: ", ")
         terminalEnv.string = defaults.string(forKey: WorkspaceSettings.envKey) ?? ""
         VoiceSettings.register(defaults)
@@ -369,7 +369,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         voiceMax.selectItem(at: VoiceSettings.durations.firstIndex(of: defaults.integer(forKey: VoiceSettings.maxSecondsKey)) ?? 0)
         readAloud.state = defaults.bool(forKey: VoiceSettings.readAloudKey) ? .on : .off
         voiceName.selectItem(at: VoiceSettings.voices.firstIndex { $0.id == VoiceSettings.voice(defaults) } ?? 0)
-        dictationShortcut.title = recording == "dictation" ? "Premi la combinazione…" : AppShortcuts.current("dictation", defaults)?.title ?? "Nessuna"
+        dictationShortcut.title = recording == "dictation" ? L("Premi la combinazione…") : AppShortcuts.current("dictation", defaults)?.title ?? L("Nessuna")
         showShortcuts()
     }
 
@@ -398,8 +398,8 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     }
 
     @objc func testPressed(_ sender: Any?) {
-        guard let onTestNotification else { return testRow.say("La prova parte quando la finestra di Earendel è aperta.", problem: true) }
-        testRow.say("Controllo il permesso di macOS…")
+        guard let onTestNotification else { return testRow.say(L("La prova parte quando la finestra di Earendel è aperta."), problem: true) }
+        testRow.say(L("Controllo il permesso di macOS…"))
         onTestNotification { [weak self] result in
             guard let self else { return }
             self.testRow.say(result.text, problem: result.problem)
@@ -412,7 +412,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         let row = (sender as? NSView).flatMap { view in sequence(first: view, next: \.superview).first { $0 is SettingsRow } } as? SettingsRow
         guard hostChoice.save(to: hostURL) else {
             load()
-            row?.say("Impostazione non salvata: controlla i permessi di Application Support/Earendel.", problem: true)
+            row?.say(L("Impostazione non salvata: controlla i permessi di Application Support/Earendel."), problem: true)
             return
         }
         row?.say("")
@@ -421,7 +421,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     @objc func fallbackChanged(_ sender: Any?) {
         let model = Self.localModels[max(0, fallbackModel.indexOfSelectedItem)].id
         request("POST", "/earendel/cloud/config", ["fallback_model": model]) { [weak self] code, _ in
-            self?.fallbackRow.say(code == 200 ? "" : "Il motore non ha risposto: la riserva resta quella di prima.", problem: code != 200)
+            self?.fallbackRow.say(code == 200 ? "" : L("Il motore non ha risposto: la riserva resta quella di prima."), problem: code != 200)
             if code != 200 { self?.loadFallback() }
         }
     }
@@ -442,7 +442,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     }
 
     @objc func projectsFolderPressed(_ sender: Any?) {
-        pickFolder("Usa questa cartella") { [weak self] url in
+        pickFolder(L("Usa questa cartella")) { [weak self] url in
             guard let self, let url else { return }
             self.defaults.set(url.path, forKey: SessionSettings.projectsFolderKey)
             self.load()
@@ -460,17 +460,17 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         archivedSlot.arrangedSubviews.forEach { $0.removeFromSuperview() }
         archivedRows = (chats ?? []).prefix(50).compactMap { chat in
             guard let id = chat["id"] as? String, validChatID(id) else { return nil }
-            let restore = SettingsControl.button("Ripristina")
+            let restore = SettingsControl.button(L("Ripristina"))
             restore.identifier = NSUserInterfaceItemIdentifier("restore-" + id)
             restore.target = self
             restore.action = #selector(restorePressed(_:))
             let title = oneLine(chat["title"] as? String ?? "")
-            return SettingsRow(title: title.isEmpty ? "Sessione senza titolo" : title, detail: "", control: restore)
+            return SettingsRow(title: title.isEmpty ? L("Sessione senza titolo") : title, detail: "", control: restore)
         }
         var rows: [NSView] = archivedRows
-        if chats == nil { rows = [settingsState("La chat non è ancora pronta: l’elenco arriva appena risponde.")] }
-        else if rows.isEmpty { rows = [settingsState("Nessuna chat archiviata.")] }
-        let group = SettingsGroup("Archiviate", rows)
+        if chats == nil { rows = [settingsState(L("La chat non è ancora pronta: l’elenco arriva appena risponde."))] }
+        else if rows.isEmpty { rows = [settingsState(L("Nessuna chat archiviata."))] }
+        let group = SettingsGroup(L("Archiviate"), rows)
         group.identifier = NSUserInterfaceItemIdentifier("archived")
         archivedSlot.addArrangedSubview(group)
         group.widthAnchor.constraint(equalTo: archivedSlot.widthAnchor).isActive = true
@@ -483,7 +483,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     }
 
     @objc func workFolderPressed(_ sender: Any?) {
-        pickFolder("Usa questa cartella") { [weak self] url in
+        pickFolder(L("Usa questa cartella")) { [weak self] url in
             guard let self, let url else { return }
             self.defaults.set(url.path, forKey: WorkspaceSettings.folderKey)
             self.load()
@@ -491,7 +491,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     }
 
     @objc func addRootPressed(_ sender: Any?) {
-        pickFolder("Cerca qui") { [weak self] url in
+        pickFolder(L("Cerca qui")) { [weak self] url in
             guard let self, let url else { return }
             let roots = (self.defaults.stringArray(forKey: WorkspaceSettings.rootsKey) ?? []).filter { $0 != url.path } + [url.path]
             self.defaults.set(roots, forKey: WorkspaceSettings.rootsKey)
@@ -513,7 +513,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         clearRoots.isEnabled = !roots.isEmpty
         let found = WorkspaceSettings.repositories(roots: roots, excludes: excludes)
         repoRows = found.map { url in
-            let button = SettingsControl.button("Importa…")
+            let button = SettingsControl.button(L("Importa…"))
             button.identifier = NSUserInterfaceItemIdentifier("repo-" + url.path)
             button.target = self
             button.action = #selector(importRepositoryPressed(_:))
@@ -521,7 +521,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         }
         var rows: [NSView] = [repoRootsRow!, SettingsRow("repoExcludes", control: repoExcludes)]
         let listed = SettingsRow("repoList", control: nil)
-        listed.say(roots.isEmpty ? "Aggiungi una cartella per cercarli." : found.isEmpty ? "Nessun repository git in queste cartelle." : "\(found.count) trovat\(found.count == 1 ? "o" : "i").")
+        listed.say(roots.isEmpty ? L("Aggiungi una cartella per cercarli.") : found.isEmpty ? L("Nessun repository git in queste cartelle.") : (found.count == 1 ? L("1 trovato.") : L("\(found.count) trovati.")))
         rows.append(listed)
         rows += repoRows
         let group = SettingsGroup("Repository", rows)
@@ -550,8 +550,8 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     func saveTerminalEnv() {
         defaults.set(terminalEnv.string, forKey: WorkspaceSettings.envKey)
         let parsed = WorkspaceSettings.parse(terminalEnv.string)
-        terminalEnvRow.say(parsed.problems.isEmpty ? (parsed.env.isEmpty ? "" : "\(parsed.env.count) variabil\(parsed.env.count == 1 ? "e" : "i") per i prossimi terminali.")
-                           : "Non usate: " + parsed.problems.joined(separator: " "), problem: !parsed.problems.isEmpty)
+        terminalEnvRow.say(parsed.problems.isEmpty ? (parsed.env.isEmpty ? "" : (parsed.env.count == 1 ? L("1 variabile per i prossimi terminali.") : L("\(parsed.env.count) variabili per i prossimi terminali.")))
+                           : L("Non usate: ") + parsed.problems.joined(separator: " "), problem: !parsed.problems.isEmpty)
     }
 
     @objc func voiceChanged(_ sender: Any?) {
@@ -572,23 +572,23 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         let doubled = AppShortcuts.duplicates(defaults)
         var groups: [(String, [NSView])] = []
         for shortcut in shown {
-            let button = SettingsButton(title: recording == shortcut.id ? "Premi la combinazione…" : AppShortcuts.current(shortcut.id, defaults)?.title ?? "Nessuna",
+            let button = SettingsButton(title: recording == shortcut.id ? L("Premi la combinazione…") : AppShortcuts.current(shortcut.id, defaults)?.title ?? L("Nessuna"),
                                   target: self, action: #selector(recordPressed(_:)))
             button.identifier = NSUserInterfaceItemIdentifier("shortcut-" + shortcut.id)
-            let clear = NSButton(image: NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: "Togli") ?? NSImage(), target: self, action: #selector(clearPressed(_:)))
+            let clear = NSButton(image: NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: L("Togli")) ?? NSImage(), target: self, action: #selector(clearPressed(_:)))
             clear.isBordered = false
             clear.identifier = NSUserInterfaceItemIdentifier("clear-" + shortcut.id)
-            clear.toolTip = "Nessuna scorciatoia"
+            clear.toolTip = L("Nessuna scorciatoia")
             let control = NSStackView(views: [button, clear])
             control.spacing = 4
             let row = SettingsRow(title: shortcut.title, detail: "", control: control)
             row.identifier = NSUserInterfaceItemIdentifier("shortcut." + shortcut.id)
-            if doubled.contains(shortcut.id) { row.say("Usata due volte: cambiane una.", problem: true) }
+            if doubled.contains(shortcut.id) { row.say(L("Usata due volte: cambiane una."), problem: true) }
             shortcutRows[shortcut.id] = row
             shortcutButtons[shortcut.id] = button
             if let index = groups.firstIndex(where: { $0.0 == shortcut.group }) { groups[index].1.append(row) } else { groups.append((shortcut.group, [row])) }
         }
-        if groups.isEmpty { groups = [("Nessun risultato", [settingsState("Nessuna scorciatoia con queste parole.")])] }
+        if groups.isEmpty { groups = [(L("Nessun risultato"), [settingsState(L("Nessuna scorciatoia con queste parole."))])] }
         for (title, rows) in groups {
             let group = SettingsGroup(title, rows)
             shortcutStack.addArrangedSubview(group)
@@ -643,8 +643,8 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     }
 
     @objc func resetShortcutsPressed(_ sender: Any?) {
-        SettingsConfirm.ask(window, title: "Ripristinare tutte le scorciatoie?", text: "Ogni comando torna alla combinazione iniziale. Quick Entry resta com’è.",
-                            action: "Ripristina tutte") { [weak self] in
+        SettingsConfirm.ask(window, title: L("Ripristinare tutte le scorciatoie?"), text: L("Ogni comando torna alla combinazione iniziale. Quick Entry resta com’è."),
+                            action: L("Ripristina tutte")) { [weak self] in
             guard let self else { return }
             AppShortcuts.resetAll(self.defaults)
             self.load()

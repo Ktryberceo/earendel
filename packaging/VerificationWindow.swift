@@ -3,14 +3,14 @@ import Cocoa
 /// Native controls; backend checks require no Accessibility permissions.
 final class VerificationWindow: NSObject, NSWindowDelegate {
     private let panel = WindowChrome.panel(NSRect(x: 0, y: 0, width: 660, height: 450), style: [.titled, .closable, .resizable])
-    private let status = NSTextField(wrappingLabelWithString: "Rapido: massimo 10 minuti. Esteso: massimo 60 minuti, tre ripetizioni e pause. Solo dati sintetici; nessun invio automatico.")
+    private let status = NSTextField(wrappingLabelWithString: L("Rapido: massimo 10 minuti. Esteso: massimo 60 minuti, tre ripetizioni e pause. Solo dati sintetici; nessun invio automatico."))
     private let profile = NSPopUpButton(frame: .zero, pullsDown: false)
     private let progress = NSProgressIndicator()
     private let details = NSTextView()
-    let start = NSButton(title: "Avvia verifica", target: nil, action: nil)
+    let start = NSButton(title: L("Avvia verifica"), target: nil, action: nil)
     /// Shown after a refusal for memory: unloads the models no request is using (the engine's
     /// `POST /earendel/models/unload-idle`), so the person can start again (final26).
-    let freeMemory = NSButton(title: "Libera memoria", target: nil, action: nil)
+    let freeMemory = NSButton(title: L("Libera memoria"), target: nil, action: nil)
     /// The host request (`/earendel/verification` + suffix); the check replaces it.
     var send: ((String, String, @escaping (Int, [String: Any]) -> Void) -> Void)?
     /// The engine's «unload the idle models»; the check replaces it.
@@ -24,9 +24,9 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
     }
     /// What the status line says now.
     var statusText: String { status.stringValue }
-    private let stop = NSButton(title: "Stop", target: nil, action: nil)
-    private let report = NSButton(title: "Mostra report", target: nil, action: nil)
-    private let export = NSButton(title: "Esporta report…", target: nil, action: nil)
+    private let stop = NSButton(title: L("Stop"), target: nil, action: nil)
+    private let report = NSButton(title: L("Mostra report"), target: nil, action: nil)
+    private let export = NSButton(title: L("Esporta report…"), target: nil, action: nil)
     private var token = ""
     private var windowID = ""
     private var timer: Timer?
@@ -37,7 +37,7 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
 
     override init() {
         super.init()
-        panel.title = "Verifica Earendel"
+        panel.title = L("Verifica Earendel")
         panel.isReleasedWhenClosed = false
         panel.delegate = self
         panel.minSize = NSSize(width: 560, height: 380)
@@ -45,13 +45,13 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
         progress.minValue = 0; progress.maxValue = 15
         details.isEditable = false
         details.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-        details.string = "Copertura backend. Rendering, dialoghi di download e prove su un altro Mac sono verifiche separate."
+        details.string = L("Copertura backend. Rendering, dialoghi di download e prove su un altro Mac sono verifiche separate.")
         let scroll = NSScrollView()
         scroll.documentView = details; scroll.hasVerticalScroller = true
         let buttons = NSStackView(views: [start, freeMemory, stop, report, export])
         buttons.orientation = .horizontal; buttons.spacing = 10
         profile.addItems(withTitles: ["Rapido · massimo 10 minuti", "Esteso · massimo 60 minuti"])
-        profile.setAccessibilityLabel("Profilo di verifica")
+        profile.setAccessibilityLabel(L("Profilo di verifica"))
         let stack = NSStackView(views: [profile, status, progress, scroll, buttons])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 18
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -122,8 +122,8 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
                 let reason = value["reason"] as? String ?? ""
                 // For memory, the engine's own reason (the criterion «Questo Mac» uses), and a way out.
                 let detail = (value["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-                let messages = ["runtime_busy": "il runtime è occupato", "runtime_busy_or_unobservable": "il runtime è occupato o il suo stato non è verificabile", "memory_unavailable": detail ?? "memoria insufficiente", "authentication_required": "accesso alla chat non disponibile"]
-                self.notice = "Verifica non avviata: " + (messages[reason] ?? "backend non disponibile") + "."
+                let messages = ["runtime_busy": L("il runtime è occupato"), "runtime_busy_or_unobservable": L("il runtime è occupato o il suo stato non è verificabile"), "memory_unavailable": detail ?? L("memoria insufficiente"), "authentication_required": L("accesso alla chat non disponibile")]
+                self.notice = L("Verifica non avviata: ") + (messages[reason] ?? L("backend non disponibile")) + "."
                 self.status.stringValue = self.notice!
                 self.freeMemory.isHidden = reason != "memory_unavailable"
                 self.start.isEnabled = true; self.profile.isEnabled = true
@@ -140,11 +140,11 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
             let names = value["unloaded"] as? [String] ?? []
             if code == 200 {
                 let freed = String(format: "%.1f", (value["freed_gb"] as? NSNumber)?.doubleValue ?? 0).replacingOccurrences(of: ".", with: ",")
-                self.notice = names.isEmpty ? "Nessun modello inattivo da togliere dalla memoria: chiudi qualche app e riprova."
-                    : "Liberati \(freed) GB: \(names.joined(separator: ", ")). Puoi avviare la verifica."
+                self.notice = names.isEmpty ? L("Nessun modello inattivo da togliere dalla memoria: chiudi qualche app e riprova.")
+                    : L("Liberati \(freed) GB: \(names.joined(separator: ", ")). Puoi avviare la verifica.")
                 self.freeMemory.isHidden = !names.isEmpty
             } else {
-                self.notice = "Memoria non liberata: il motore non ha risposto."
+                self.notice = L("Memoria non liberata: il motore non ha risposto.")
             }
             self.status.stringValue = self.notice!
         }
@@ -153,9 +153,9 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
     @objc private func cancel() {
         stop.isEnabled = false
         notice = nil
-        status.stringValue = "Arresto del lavoro della verifica…"
+        status.stringValue = L("Arresto del lavoro della verifica…")
         request("/stop", method: "POST") { [weak self] code, _ in
-            if code != 200 { self?.status.stringValue = "Arresto non confermato. Il report parziale resta disponibile." }
+            if code != 200 { self?.status.stringValue = L("Arresto non confermato. Il report parziale resta disponibile.") }
             self?.refresh()
         }
     }
@@ -168,7 +168,7 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
             self.polling = false
             if code == 200, value["run_id"] != nil { self.render(value) }
             else if code == 0, self.running {
-                self.status.stringValue = "Backend non raggiungibile. Puoi esportare l’ultimo report parziale salvato."
+                self.status.stringValue = L("Backend non raggiungibile. Puoi esportare l’ultimo report parziale salvato.")
             }
         }
     }
@@ -183,12 +183,12 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
         let active = value["active_case"] as? String ?? "—"
         let total = value["total_cases"] as? Int ?? 15
         let repetition = value["active_repetition"] as? Int ?? 0
-        let profileName = value["profile"] as? String == "extended" ? "Esteso" : "Rapido"
+        let profileName = value["profile"] as? String == "extended" ? L("Esteso") : L("Rapido")
         progress.maxValue = Double(total)
-        status.stringValue = (notice.map { $0 + "\n" } ?? "") + "\(profileName) · \(state) · \(cases.count)/\(total) · caso: \(active) · ripetizione \(repetition) · \(Int(elapsed)) s"
+        status.stringValue = (notice.map { $0 + "\n" } ?? "") + L("\(profileName) · \(state) · \(cases.count)/\(total) · caso: \(active) · ripetizione \(repetition) · \(Int(elapsed)) s")
         progress.doubleValue = Double(cases.count)
         details.string = cases.map { "\($0["id"] ?? ""): \($0["outcome"] ?? "") · \($0["reason"] ?? "")" }.joined(separator: "\n")
-            + "\n\nBackend: risultati per caso. Rendering nativo, download e altro Mac: non osservabili dal runner."
+            + L("\n\nBackend: risultati per caso. Rendering nativo, download e altro Mac: non osservabili dal runner.")
         let pendingCleanup = value["cleanup_pending"] as? Bool ?? false
         start.isEnabled = !running && !pendingCleanup; stop.isEnabled = running || pendingCleanup
         profile.isEnabled = start.isEnabled
@@ -208,7 +208,7 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
         }.sorted { $0.1 > $1.1 }
         if let url = reports.first?.0, let data = try? Data(contentsOf: url),
            var value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            if value["state"] as? String == "running" { value["state"] = "parziale — stato backend da verificare" }
+            if value["state"] as? String == "running" { value["state"] = L("parziale — stato backend da verificare") }
             render(value)
         }
     }
@@ -221,8 +221,8 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
     @objc private func exportReport() {
         guard let id = runID else { return }
         let save = NSSavePanel()
-        save.title = "Esporta verifica Earendel"
-        save.message = "Risultati finali o parziali e diagnostica del singolo run. Senza conversazioni o documenti. Nessun invio automatico."
+        save.title = L("Esporta verifica Earendel")
+        save.message = L("Risultati finali o parziali e diagnostica del singolo run. Senza conversazioni o documenti. Nessun invio automatico.")
         save.nameFieldStringValue = "Earendel-verifica-\(id.prefix(8)).zip"
         save.beginSheetModal(for: panel) { [weak self] result in
             guard result == .OK, let destination = save.url, let self = self,
@@ -238,8 +238,8 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
                 DispatchQueue.main.async {
                     self.export.isEnabled = true
                     let alert = NSAlert()
-                    alert.messageText = success ? "Report esportato" : "Esportazione non riuscita"
-                    alert.informativeText = success ? "Archivio locale salvato. Puoi ispezionarlo prima di condividerlo." : "Scegli una cartella scrivibile e riprova."
+                    alert.messageText = success ? L("Report esportato") : L("Esportazione non riuscita")
+                    alert.informativeText = success ? L("Archivio locale salvato. Puoi ispezionarlo prima di condividerlo.") : L("Scegli una cartella scrivibile e riprova.")
                     alert.beginSheetModal(for: self.panel)
                 }
             }

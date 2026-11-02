@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let chat = ChatWindow()
 
     static func main() {
+        // The language before any window or menu: AppKit's own texts and the host's file (L10n.swift).
+        L10n.bootstrap()
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -65,13 +67,26 @@ private func focusExistingCopy() -> Bool {
     return true
 }
 
+/// Quits and opens Earendel again once this copy has gone (focusExistingCopy would otherwise send
+/// the new copy back to this one). Used after a language change.
+func relaunch() {
+    let path = Bundle.main.bundlePath
+    let pid = ProcessInfo.processInfo.processIdentifier
+    let script = "while /bin/kill -0 \(pid) 2>/dev/null; do /bin/sleep 0.2; done; /usr/bin/open \"$0\""
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = ["-c", script, path]
+    do { try process.run() } catch { return }
+    NSApp.terminate(nil)
+}
+
 private func installMenus() {
-    let italian = Locale.current.language.languageCode?.identifier == "it"
+    let italian = !L10n.isEnglish
     let main = NSMenu()
     let appItem = NSMenuItem()
     main.addItem(appItem)
     let appMenu = NSMenu()
-    appMenu.addItem(withTitle: italian ? "Impostazioni…" : "Settings…", action: #selector(ChatWindow.showSettings(_:)), keyEquivalent: ",").target = ChatWindow.current
+    appMenu.addItem(withTitle: L("Impostazioni…"), action: #selector(ChatWindow.showSettings(_:)), keyEquivalent: ",").target = ChatWindow.current
     appMenu.items.last?.identifier = NSUserInterfaceItemIdentifier("settings")
     appMenu.addItem(NSMenuItem.separator())
     // Every entry opens its section of Impostazioni (SettingsSections.swift); the settings live there.
@@ -82,54 +97,54 @@ private func installMenus() {
         appMenu.addItem(item)
     }
     appMenu.addItem(NSMenuItem.separator())
-    appMenu.addItem(withTitle: italian ? "Nascondi Earendel" : "Hide Earendel", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+    appMenu.addItem(withTitle: L("Nascondi Earendel"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
     appMenu.items.last?.identifier = NSUserInterfaceItemIdentifier("hide")
     appMenu.addItem(NSMenuItem.separator())
-    appMenu.addItem(withTitle: italian ? "Esci da Earendel" : "Quit Earendel", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    appMenu.addItem(withTitle: L("Esci da Earendel"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     appMenu.items.last?.identifier = NSUserInterfaceItemIdentifier("quit")
     appItem.submenu = appMenu
 
     let editItem = NSMenuItem()
     main.addItem(editItem)
-    let edit = NSMenu(title: "Modifica")
-    edit.addItem(withTitle: "Annulla", action: Selector(("undo:")), keyEquivalent: "z")
+    let edit = NSMenu(title: L("Modifica"))
+    edit.addItem(withTitle: L("Annulla", context: "undo"), action: Selector(("undo:")), keyEquivalent: "z")
     edit.items.last?.identifier = NSUserInterfaceItemIdentifier("undo")
-    edit.addItem(withTitle: "Ripristina", action: Selector(("redo:")), keyEquivalent: "Z")
+    edit.addItem(withTitle: L("Ripristina", context: "redo"), action: Selector(("redo:")), keyEquivalent: "Z")
     edit.items.last?.identifier = NSUserInterfaceItemIdentifier("redo")
     edit.addItem(NSMenuItem.separator())
-    edit.addItem(withTitle: "Taglia", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    edit.addItem(withTitle: L("Taglia"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
     edit.items.last?.identifier = NSUserInterfaceItemIdentifier("cut")
-    edit.addItem(withTitle: "Copia", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    edit.addItem(withTitle: L("Copia"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
     edit.items.last?.identifier = NSUserInterfaceItemIdentifier("copy")
-    edit.addItem(withTitle: "Incolla", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    edit.addItem(withTitle: L("Incolla"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
     edit.items.last?.identifier = NSUserInterfaceItemIdentifier("paste")
-    edit.addItem(withTitle: "Seleziona tutto", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    edit.addItem(withTitle: L("Seleziona tutto"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
     edit.items.last?.identifier = NSUserInterfaceItemIdentifier("selectAll")
     editItem.submenu = edit
 
     let viewItem = NSMenuItem()
     main.addItem(viewItem)
-    let view = NSMenu(title: "Vista")
+    let view = NSMenu(title: L("Vista"))
     let target = ChatWindow.current
-    view.addItem(withTitle: "Nuova sessione", action: #selector(ChatWindow.newConversation(_:)), keyEquivalent: "n").target = target
+    view.addItem(withTitle: L("Nuova sessione"), action: #selector(ChatWindow.newConversation(_:)), keyEquivalent: "n").target = target
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("newSession")
-    view.addItem(withTitle: "Chiudi tab", action: #selector(ChatWindow.closeTab(_:)), keyEquivalent: "w").target = target
+    view.addItem(withTitle: L("Chiudi tab"), action: #selector(ChatWindow.closeTab(_:)), keyEquivalent: "w").target = target
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("closeTab")
-    view.addItem(withTitle: "Rinomina la sessione…", action: #selector(ChatWindow.renameShownSession(_:)), keyEquivalent: "").target = target
-    view.addItem(withTitle: "Elimina la sessione…", action: #selector(ChatWindow.deleteShownSession(_:)), keyEquivalent: "").target = target
-    view.addItem(withTitle: "Tab successiva", action: #selector(ChatWindow.nextTab(_:)), keyEquivalent: "\t").keyEquivalentModifierMask = [.control]
+    view.addItem(withTitle: L("Rinomina la sessione…"), action: #selector(ChatWindow.renameShownSession(_:)), keyEquivalent: "").target = target
+    view.addItem(withTitle: L("Elimina la sessione…"), action: #selector(ChatWindow.deleteShownSession(_:)), keyEquivalent: "").target = target
+    view.addItem(withTitle: L("Tab successiva"), action: #selector(ChatWindow.nextTab(_:)), keyEquivalent: "\t").keyEquivalentModifierMask = [.control]
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("nextTab")
     view.items.last?.target = target
-    view.addItem(withTitle: "Tab precedente", action: #selector(ChatWindow.previousTab(_:)), keyEquivalent: "\u{19}").keyEquivalentModifierMask = [.control, .shift]
+    view.addItem(withTitle: L("Tab precedente"), action: #selector(ChatWindow.previousTab(_:)), keyEquivalent: "\u{19}").keyEquivalentModifierMask = [.control, .shift]
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("previousTab")
     view.items.last?.target = target
     view.addItem(NSMenuItem.separator())
-    let modes = NSMenuItem(title: "Cambia cosa vedi, non cosa sa fare Arc", action: nil, keyEquivalent: "")
+    let modes = NSMenuItem(title: L("Cambia cosa vedi, non cosa sa fare Arc"), action: nil, keyEquivalent: "")
     modes.isEnabled = false
     view.addItem(modes)
-    view.addItem(withTitle: "Semplice", action: #selector(ChatWindow.useSimpleView(_:)), keyEquivalent: "1").target = target
+    view.addItem(withTitle: L("Semplice"), action: #selector(ChatWindow.useSimpleView(_:)), keyEquivalent: "1").target = target
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("simpleView")
-    view.addItem(withTitle: "Avanzata", action: #selector(ChatWindow.useAdvancedView(_:)), keyEquivalent: "2").target = target
+    view.addItem(withTitle: L("Avanzata"), action: #selector(ChatWindow.useAdvancedView(_:)), keyEquivalent: "2").target = target
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("advancedView")
     view.addItem(NSMenuItem.separator())
     view.addItem(withTitle: SidebarToggleButton.title(shown: true), action: #selector(ChatWindow.toggleSessions(_:)), keyEquivalent: "s").keyEquivalentModifierMask = [.command, .control]
@@ -138,13 +153,13 @@ private func installMenus() {
     view.addItem(withTitle: PanelToggleButton.title(shown: false), action: #selector(ChatWindow.toggleRightColumn(_:)), keyEquivalent: "b").keyEquivalentModifierMask = [.command, .option]
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("toggleRightColumn")
     view.items.last?.target = target
-    view.addItem(withTitle: "Mostra il terminale", action: #selector(ChatWindow.toggleTerminal(_:)), keyEquivalent: "t").keyEquivalentModifierMask = [.command, .control]
+    view.addItem(withTitle: L("Mostra il terminale"), action: #selector(ChatWindow.toggleTerminal(_:)), keyEquivalent: "t").keyEquivalentModifierMask = [.command, .control]
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("toggleTerminal")
     view.items.last?.target = target
     view.addItem(NSMenuItem.separator())
-    let appearanceItem = NSMenuItem(title: "Aspetto", action: nil, keyEquivalent: "")
+    let appearanceItem = NSMenuItem(title: L("Aspetto"), action: nil, keyEquivalent: "")
     let appearance = NSMenu()
-    for (title, value) in [("Sistema", Appearance.system), ("Chiaro", .light), ("Scuro", .dark)] {
+    for (title, value) in [(L("Sistema"), Appearance.system), (L("Chiaro"), .light), (L("Scuro"), .dark)] {
         let item = NSMenuItem(title: title, action: #selector(ChatWindow.chooseAppearance(_:)), keyEquivalent: "")
         item.representedObject = value.rawValue
         item.target = target
@@ -156,39 +171,39 @@ private func installMenus() {
     // One Ingrandisci (final26 #13: an alternate "+" item showed as a second entry); its keys are
     // AppShortcuts' zoomIn, remappable in Impostazioni › Scorciatoie. ⌘+ answers beside it from a
     // hidden item; AppShortcuts.apply keeps AppKit from remapping ⌘= on other layouts (⌘* on Italian).
-    let zoomIn = view.addItem(withTitle: "Ingrandisci", action: #selector(ChatWindow.zoomInterface(_:)), keyEquivalent: "=")
+    let zoomIn = view.addItem(withTitle: L("Ingrandisci"), action: #selector(ChatWindow.zoomInterface(_:)), keyEquivalent: "=")
     zoomIn.target = target
     zoomIn.keyEquivalentModifierMask = [.command]
     zoomIn.identifier = NSUserInterfaceItemIdentifier("zoomIn")
     view.addItem(AppShortcuts.zoomInPlusItem(target: target, action: #selector(ChatWindow.zoomInterface(_:))))
-    view.addItem(withTitle: "Rimpicciolisci", action: #selector(ChatWindow.zoomInterface(_:)), keyEquivalent: "-").target = target
+    view.addItem(withTitle: L("Rimpicciolisci"), action: #selector(ChatWindow.zoomInterface(_:)), keyEquivalent: "-").target = target
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("zoomOut")
-    view.addItem(withTitle: "Dimensione reale", action: #selector(ChatWindow.zoomInterface(_:)), keyEquivalent: "0").target = target
+    view.addItem(withTitle: L("Dimensione reale"), action: #selector(ChatWindow.zoomInterface(_:)), keyEquivalent: "0").target = target
     view.items.last?.identifier = NSUserInterfaceItemIdentifier("zoomReset")
     view.addItem(NSMenuItem.separator())
-    view.addItem(withTitle: "Usa la barra laterale di Open WebUI", action: #selector(ChatWindow.toggleWebSidebar(_:)), keyEquivalent: "").target = target
+    view.addItem(withTitle: L("Usa la barra laterale di Open WebUI"), action: #selector(ChatWindow.toggleWebSidebar(_:)), keyEquivalent: "").target = target
     viewItem.submenu = view
 
     // Finestra and Aiuto, as every Mac app has them (final26); macOS lists the open windows in
     // Finestra and adds its search field to Aiuto.
     let windowItem = NSMenuItem()
     main.addItem(windowItem)
-    let window = NSMenu(title: "Finestra")
-    window.addItem(withTitle: "Riduci a icona", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    let window = NSMenu(title: L("Finestra"))
+    window.addItem(withTitle: L("Riduci a icona"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     window.items.last?.identifier = NSUserInterfaceItemIdentifier("minimize")
-    window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+    window.addItem(withTitle: L("Zoom"), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
     window.addItem(NSMenuItem.separator())
-    window.addItem(withTitle: "Porta tutto in primo piano", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+    window.addItem(withTitle: L("Porta tutto in primo piano"), action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
     windowItem.submenu = window
     NSApp.windowsMenu = window
 
     let helpItem = NSMenuItem()
     main.addItem(helpItem)
-    let help = NSMenu(title: "Aiuto")
+    let help = NSMenu(title: L("Aiuto"))
     help.addItem(withTitle: EarendelHelp.title, action: #selector(ChatWindow.showHelp(_:)), keyEquivalent: "?").target = target
     help.items.last?.identifier = NSUserInterfaceItemIdentifier("help")
-    help.addItem(withTitle: "Rivedi la presentazione", action: #selector(ChatWindow.replayOnboarding(_:)), keyEquivalent: "").target = target
-    help.addItem(withTitle: "Scorciatoie da tastiera", action: #selector(ChatWindow.showShortcutsSettings(_:)), keyEquivalent: "").target = target
+    help.addItem(withTitle: L("Rivedi la presentazione"), action: #selector(ChatWindow.replayOnboarding(_:)), keyEquivalent: "").target = target
+    help.addItem(withTitle: L("Scorciatoie da tastiera"), action: #selector(ChatWindow.showShortcutsSettings(_:)), keyEquivalent: "").target = target
     helpItem.submenu = help
     NSApp.helpMenu = help
 
@@ -352,6 +367,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         settings.onLanguage = { [weak self] locale in
             self?.webView?.evaluateJavaScript("localStorage.setItem('locale', '\(jsString(locale))'); location.reload();")
         }
+        settings.onRestart = { relaunch() }
         settings.onWorkSettingsChanged = { [weak self] in self?.arcActivity.settingsChanged() }
         settings.onTestNotification = { [weak self] done in self?.arcActivity.postTest(done) }
         settings.arc.request = { [weak self] method, path, body, done in
@@ -445,8 +461,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     func verifyEarendel(over host: NSWindow) {
         guard setupProcess?.isRunning != true else {
             let alert = NSAlert()
-            alert.messageText = "Attendi il termine della preparazione"
-            alert.informativeText = "La verifica può partire quando la chat è pronta."
+            alert.messageText = L("Attendi il termine della preparazione")
+            alert.informativeText = L("La verifica può partire quando la chat è pronta.")
             alert.beginSheetModal(for: host)
             return
         }
@@ -461,12 +477,10 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     /// Impostazioni › Diagnostica; the save panel and the result are sheets on `host`.
     func exportRuntimeDiagnostics(over host: NSWindow) {
         guard !diagnosticsExporting else { return }
-        let italian = Locale.current.language.languageCode?.identifier == "it"
+        let italian = !L10n.isEnglish
         let panel = NSSavePanel()
-        panel.title = italian ? "Esporta diagnostica runtime" : "Export runtime diagnostics"
-        panel.message = italian
-            ? "Ultime 24 ore, incluse richieste parziali o annullate. Senza conversazioni o documenti. Nessun invio automatico."
-            : "Last 24 hours, including partial or cancelled requests. No conversations or documents. No automatic upload."
+        panel.title = L("Esporta diagnostica runtime")
+        panel.message = L("Ultime 24 ore, incluse richieste parziali o annullate. Senza conversazioni o documenti. Nessun invio automatico.")
         panel.nameFieldStringValue = "Earendel-runtime-\(ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-" )).zip"
         panel.canCreateDirectories = true
         panel.beginSheetModal(for: host) { [weak self] result in
@@ -478,11 +492,11 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                     self.diagnosticsExporting = false
                     let alert = NSAlert()
                     alert.messageText = success
-                        ? (italian ? "Diagnostica esportata" : "Diagnostics exported")
-                        : (italian ? "Esportazione non riuscita" : "Export failed")
+                        ? L("Diagnostica esportata")
+                        : L("Esportazione non riuscita")
                     alert.informativeText = success
-                        ? (italian ? "Archivio locale salvato. Puoi ispezionarlo prima di condividerlo." : "Local archive saved. You can inspect it before sharing.")
-                        : (italian ? "Controlla lo spazio e i permessi della cartella, poi riprova. Il file precedente non è stato sostituito." : "Check free space and folder permissions, then retry. The previous file was not replaced.")
+                        ? L("Archivio locale salvato. Puoi ispezionarlo prima di condividerlo.")
+                        : L("Controlla lo spazio e i permessi della cartella, poi riprova. Il file precedente non è stato sostituito.")
                     alert.beginSheetModal(for: host)
                 }
             }
@@ -507,7 +521,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         look.activate()
         NSApp.appearance = look.nsAppearance
         window.appearance = windowAppearance(prefs.appearance)
-        window.title = "Earendel"
+        window.title = L("Earendel")
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 760, height: 650)
         window.setFrameAutosaveName("EarendelChat")
@@ -617,7 +631,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                     process.waitUntilExit()
                     continuation.resume(returning: process.terminationStatus)
                 } catch {
-                    DispatchQueue.main.async { self.preparationLine("Non riesco ad avviare la preparazione.") }
+                    DispatchQueue.main.async { self.preparationLine(L("Non riesco ad avviare la preparazione.")) }
                     continuation.resume(returning: 1)
                 }
             }
@@ -737,7 +751,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         }
         let panel = NSView()
         panel.translatesAutoresizingMaskIntoConstraints = false
-        let close = NSButton(title: "Chiudi", target: self, action: #selector(closeFile(_:)))
+        let close = NSButton(title: L("Chiudi"), target: self, action: #selector(closeFile(_:)))
         close.bezelStyle = .rounded
         close.translatesAutoresizingMaskIntoConstraints = false
         let configuration = WKWebViewConfiguration()
@@ -897,13 +911,13 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         }
         navigationFailures += 1
         if navigationFailures > 3 {
-            add(Locale.current.language.languageCode?.identifier == "it"
-                ? "La chat non risponde. Chiudi la finestra e riaprila."
+            add(!L10n.isEnglish
+                ? L("La chat non risponde. Chiudi la finestra e riaprila.")
                 : "The chat is not responding. Close the window and open it again.")
             return
         }
-        add(Locale.current.language.languageCode?.identifier == "it"
-            ? "La chat non risponde. Riprovo."
+        add(!L10n.isEnglish
+            ? L("La chat non risponde. Riprovo.")
             : "The chat is not responding. Trying again.")
         Task {
             let session = await localSession()
@@ -950,9 +964,9 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             panel.canCreateDirectories = true
             panel.nameFieldStringValue = name
             panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-            panel.message = Locale.current.language.languageCode?.identifier == "it"
-                ? "Scegli dove salvare il file."
-                : "Choose where to save the file."
+            panel.message = !L10n.isEnglish
+                ? L("Scegli dove salvare il file.")
+                : L("Choose where to save the file.")
             guard panel.runModal() == .OK, let url = panel.url else {
                 state.intent = .userCancelled
                 state.destinationDecisionPending = false
@@ -997,10 +1011,10 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             state.failurePending = false
             self.discardFilePreview(for: state)
             let alert = NSAlert()
-            alert.messageText = Locale.current.language.languageCode?.identifier == "it"
-                ? "Download non riuscito" : "Download failed"
-            alert.informativeText = Locale.current.language.languageCode?.identifier == "it"
-                ? "Il salvataggio non è stato completato. Riprova con Scarica dalla chat."
+            alert.messageText = !L10n.isEnglish
+                ? L("Download non riuscito") : "Download failed"
+            alert.informativeText = !L10n.isEnglish
+                ? L("Il salvataggio non è stato completato. Riprova con Scarica dalla chat.")
                 : "Saving did not complete. Try Download again from the chat."
             alert.runModal()
         }
@@ -1014,18 +1028,16 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     }
 
     @objc func makeBackup(_ sender: Any?) {
-        let italian = Locale.current.language.languageCode?.identifier == "it"
+        let italian = !L10n.isEnglish
         let ask = NSAlert()
-        ask.messageText = italian ? "Faccio una copia." : "Making a backup."
-        var detail = italian
-            ? "Copio la chat, i progetti e le impostazioni in un archivio cifrato in Application Support/Earendel/backups. La chat resta aperta. I modelli restano dove sono."
-            : "I copy the chat, the projects and the settings into an encrypted archive in Application Support/Earendel/backups. The chat stays open. The models stay where they are."
+        ask.messageText = L("Faccio una copia.")
+        var detail = L("Copio la chat, i progetti e le impostazioni in un archivio cifrato in Application Support/Earendel/backups. La chat resta aperta. I modelli restano dove sono.")
         if let latest = latestBackup() {
-            detail += italian ? "\n\nUltima copia: \(latest)" : "\n\nLatest backup: \(latest)"
+            detail += L("\n\nUltima copia: \(latest)")
         }
         ask.informativeText = detail
-        ask.addButton(withTitle: italian ? "Continua" : "Continue")
-        ask.addButton(withTitle: italian ? "Annulla" : "Cancel")
+        ask.addButton(withTitle: L("Continua"))
+        ask.addButton(withTitle: L("Annulla"))
         guard ask.runModal() == .alertFirstButtonReturn else { return }
         DispatchQueue.global(qos: .userInitiated).async {
             let result = runBackup()
@@ -1117,8 +1129,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     ) {
         let alert = NSAlert()
         alert.messageText = message
-        alert.addButton(withTitle: "Ok")
-        alert.addButton(withTitle: "Annulla")
+        alert.addButton(withTitle: L("Ok"))
+        alert.addButton(withTitle: L("Annulla"))
         completionHandler(alert.runModal() == .alertFirstButtonReturn)
     }
 }
@@ -1153,8 +1165,8 @@ final class ClientApprovals {
         let alert = NSAlert()
         alert.messageText = prompt.title
         alert.informativeText = prompt.detail
-        alert.addButton(withTitle: "Consenti")
-        alert.addButton(withTitle: "Non consentire")
+        alert.addButton(withTitle: L("Consenti"))
+        alert.addButton(withTitle: L("Non consentire"))
         NSApp.activate(ignoringOtherApps: true)
         let allow = alert.runModal() == .alertFirstButtonReturn
         answered.insert(client.id)
@@ -1188,7 +1200,7 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
     /// The notification of a confirmation, with its «Apri» button.
     static let confirmationCategory = "earendel.confirmation"
     static func registerCategories() {
-        let open = UNNotificationAction(identifier: "open", title: "Apri", options: [.foreground])
+        let open = UNNotificationAction(identifier: "open", title: L("Apri"), options: [.foreground])
         UNUserNotificationCenter.current().setNotificationCategories([UNNotificationCategory(identifier: confirmationCategory, actions: [open], intentIdentifiers: [])])
     }
     private var state = ArcActivity()
@@ -1254,7 +1266,7 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
     private func hold() {
         guard awake == nil else { return }
         awake = ProcessInfo.processInfo.beginActivity(
-            options: [.userInitiated, .idleSystemSleepDisabled], reason: "Arc sta lavorando")
+            options: [.userInitiated, .idleSystemSleepDisabled], reason: L("Arc sta lavorando"))
     }
 
     private func release() {
@@ -1371,7 +1383,7 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
                     return finish(blocker)
                 }
                 if settings.authorizationStatus == .notDetermined {
-                    return finish(.failed(error?.localizedDescription ?? "macOS non ha ancora risposto alla richiesta di permesso."))
+                    return finish(.failed(error?.localizedDescription ?? L("macOS non ha ancora risposto alla richiesta di permesso.")))
                 }
                 let id = "arc-test-\(UUID().uuidString)"
                 let content = UNMutableNotificationContent()
@@ -1406,7 +1418,7 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private func announce(_ job: FinishedArcJob) {
-        let italian = Locale.current.language.languageCode?.identifier == "it"
+        let italian = !L10n.isEnglish
         guard let notice = arcJobNotice(job.result, italian: italian) else { return }
         let content = UNMutableNotificationContent()
         content.title = notice.title
@@ -1566,12 +1578,12 @@ extension ChatWindow: NSMenuItemValidation {
     private func showProjectMenu(_ view: NSView) {
         guard let project = projectOfShownChat() else { return }
         let menu = NSMenu()
-        let undo = NSMenuItem(title: "Annulla questo lavoro…", action: #selector(undoShownJob(_:)), keyEquivalent: "")
+        let undo = NSMenuItem(title: L("Annulla questo lavoro…"), action: #selector(undoShownJob(_:)), keyEquivalent: "")
         undo.target = self
         undo.representedObject = project
         undo.isEnabled = !undoFlow.running
         menu.addItem(undo)
-        let projects = NSMenuItem(title: "Apri Progetti", action: #selector(openProjects(_:)), keyEquivalent: "")
+        let projects = NSMenuItem(title: L("Apri Progetti"), action: #selector(openProjects(_:)), keyEquivalent: "")
         projects.target = self
         menu.addItem(projects)
         menu.autoenablesItems = false
@@ -1694,8 +1706,8 @@ extension ChatWindow: NSMenuItemValidation {
 
     private func showCloudError(_ code: Int) {
         let alert = NSAlert()
-        alert.messageText = "Scelta del modello non salvata"
-        alert.informativeText = "Il motore non ha accettato la scelta (\(code)). La chat resta sul Mac."
+        alert.messageText = L("Scelta del modello non salvata")
+        alert.informativeText = L("Il motore non ha accettato la scelta (\(code)). La chat resta sul Mac.")
         alert.runModal()
     }
 
@@ -1797,9 +1809,9 @@ extension ChatWindow: NSMenuItemValidation {
         statusPopover?.close()
         let text = NSTextField(wrappingLabelWithString: statusBar.downloads?.details ?? "")
         text.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
-        let title = NSTextField(labelWithString: "Modelli")
+        let title = NSTextField(labelWithString: L("Modelli"))
         title.font = .systemFont(ofSize: 13, weight: .semibold)
-        let note = NSTextField(wrappingLabelWithString: "Scaricano in background. Intanto risponde Arc Light; ogni modello entra in uso appena è pronto.")
+        let note = NSTextField(wrappingLabelWithString: L("Scaricano in background. Intanto risponde Arc Light; ogni modello entra in uso appena è pronto."))
         note.font = .systemFont(ofSize: 12)
         note.textColor = .secondaryLabelColor
         let stack = NSStackView(views: [title, text, note])
@@ -1860,7 +1872,7 @@ extension ChatWindow: NSMenuItemValidation {
             guard let self else { return }
             guard code == 200, let link = value?["url"] as? String, let url = URL(string: link),
                   url.scheme == "http", url.host == "127.0.0.1", url.port != nil, url.port != 47321 else {
-                self.artifactsPage?.status.stringValue = "Anteprima dal vivo non disponibile per \(row.name)."
+                self.artifactsPage?.status.stringValue = L("Anteprima dal vivo non disponibile per \(row.name).")
                 return
             }
             let window = LivePreviewWindow(url: url, title: row.name)
@@ -1903,8 +1915,8 @@ extension ChatWindow: NSMenuItemValidation {
     private func renderTabs() {
         let known = sidebar.rows + sidebar.archived
         let shown = tabs.chats.map { chat -> SessionTabsBar.Tab in
-            guard let chat else { return .init(title: "Nuova sessione", state: "idle") }
-            guard let row = known.first(where: { $0.chatID == chat }) else { return .init(title: "Sessione", state: "idle") }
+            guard let chat else { return .init(title: L("Nuova sessione"), state: "idle") }
+            guard let row = known.first(where: { $0.chatID == chat }) else { return .init(title: L("Sessione"), state: "idle") }
             return .init(title: row.title, state: row.state)
         }
         workspaceLayout?.tabs.show(shown, active: tabs.active)
@@ -1934,7 +1946,7 @@ extension ChatWindow: NSMenuItemValidation {
     // MARK: Rinomina, Elimina (the sidebar's menu, a tab's menu, Vista)
 
     private func title(of chat: String) -> String {
-        (sidebar.rows + sidebar.archived).first { $0.chatID == chat }?.title ?? "questa sessione"
+        (sidebar.rows + sidebar.archived).first { $0.chatID == chat }?.title ?? L("questa sessione")
     }
 
     /// A session tab's right-click menu: Rinomina, Elimina, Chiudi (a new session has only Chiudi).
@@ -1943,13 +1955,13 @@ extension ChatWindow: NSMenuItemValidation {
         let menu = NSMenu()
         menu.autoenablesItems = false
         if let chat = tabs.chats[index] {
-            menu.addItem(FilterMenuItem(title: "Rinomina…") { [weak self] in self?.renameSession(chat, title: self?.title(of: chat) ?? "") })
-            let delete = FilterMenuItem(title: "Elimina…") { [weak self] in self?.deleteSession(chat, title: self?.title(of: chat) ?? "") }
-            delete.attributedTitle = NSAttributedString(string: "Elimina…", attributes: [.foregroundColor: NSColor.systemRed])
+            menu.addItem(FilterMenuItem(title: L("Rinomina…")) { [weak self] in self?.renameSession(chat, title: self?.title(of: chat) ?? "") })
+            let delete = FilterMenuItem(title: L("Elimina…")) { [weak self] in self?.deleteSession(chat, title: self?.title(of: chat) ?? "") }
+            delete.attributedTitle = NSAttributedString(string: L("Elimina…"), attributes: [.foregroundColor: NSColor.systemRed])
             menu.addItem(delete)
             menu.addItem(.separator())
         }
-        menu.addItem(FilterMenuItem(title: "Chiudi tab") { [weak self] in self?.closeTab(at: index) })
+        menu.addItem(FilterMenuItem(title: L("Chiudi tab")) { [weak self] in self?.closeTab(at: index) })
         return menu
     }
 
@@ -1981,19 +1993,19 @@ extension ChatWindow: NSMenuItemValidation {
     /// with the title only: the chat's history stays as it is, and it does not move up the list).
     private func renameSession(_ chat: String, title current: String) {
         let alert = NSAlert()
-        alert.messageText = "Rinomina la sessione"
-        alert.informativeText = "Il nuovo nome compare nella barra laterale e nelle schede."
+        alert.messageText = L("Rinomina la sessione")
+        alert.informativeText = L("Il nuovo nome compare nella barra laterale e nelle schede.")
         let field = NSTextField(string: current)
         field.frame = NSRect(x: 0, y: 0, width: 300, height: 24)
         alert.accessoryView = field
-        alert.addButton(withTitle: "Rinomina")
-        alert.addButton(withTitle: "Annulla").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: L("Rinomina"))
+        alert.addButton(withTitle: L("Annulla")).keyEquivalent = "\u{1b}"
         alert.window.initialFirstResponder = field
         alert.beginSheetModal(for: window) { [weak self] answer in
             guard answer == .alertFirstButtonReturn, let self, let title = renamedTitle(field.stringValue, current: current) else { return }
             self.client.send("POST", "/api/v1/chats/\(chat)", body: ["chat": ["title": title]]) { [weak self] code, _ in
                 guard let self else { return }
-                if code != 200 { self.tell("Nome non cambiato", "Il servizio della chat non ha risposto. Riprova tra poco.") }
+                if code != 200 { self.tell(L("Nome non cambiato"), L("Il servizio della chat non ha risposto. Riprova tra poco.")) }
                 self.refreshSessions()
                 // The page shows the title it loaded (final26 live): the shown chat reloads, unless an
                 // answer is still coming in it.
@@ -2005,14 +2017,14 @@ extension ChatWindow: NSMenuItemValidation {
 
     /// Asks first, always (Nega is the safe answer), then Open WebUI's delete; its tab closes.
     private func deleteSession(_ chat: String, title: String) {
-        ConfirmAction.ask(window, title: "Eliminare «\(title)»?",
-                          text: "La sessione e i suoi messaggi vengono cancellati. I progetti e i loro file restano sul Mac.",
-                          action: "Elimina") { [weak self] in
+        ConfirmAction.ask(window, title: L("Eliminare «\(title)»?"),
+                          text: L("La sessione e i suoi messaggi vengono cancellati. I progetti e i loro file restano sul Mac."),
+                          action: L("Elimina")) { [weak self] in
             guard let self else { return }
             self.client.request("DELETE", "/api/v1/chats/\(chat)") { [weak self] code, _ in
                 guard let self else { return }
                 guard code == 200 else {
-                    self.tell("Sessione non eliminata", "Il servizio della chat non ha risposto. Riprova tra poco.")
+                    self.tell(L("Sessione non eliminata"), L("Il servizio della chat non ha risposto. Riprova tra poco."))
                     return
                 }
                 if self.tabs.forget(chat) { self.navigate(to: self.tabs.activeChat.map { "/c/" + $0 } ?? "/") }
@@ -2180,7 +2192,7 @@ extension ChatWindow: NSMenuItemValidation {
             return webView != nil
         case #selector(toggleTerminal(_:)):
             let open = prefs.terminalBottom ? prefs.terminalShown : prefs.rightColumnOpen
-            menuItem.title = open ? "Nascondi il terminale" : "Mostra il terminale"
+            menuItem.title = open ? L("Nascondi il terminale") : L("Mostra il terminale")
             return webView != nil
         case #selector(renameShownSession(_:)), #selector(deleteShownSession(_:)):
             return webView != nil && shownChat != nil
@@ -2223,15 +2235,16 @@ private struct LocalSession {
     var locale: String
 }
 
+/// The chat's language: the one chosen in Impostazioni › Generale (L10n), «Come il Mac» resolved.
 private func preferredLocale() -> String {
-    Locale.current.language.languageCode?.identifier == "it" ? "it-IT" : "en-US"
+    SettingsWindowController.chatLocale()
 }
 
 private func startupScript(session: LocalSession?) -> WKUserScript {
     let tokenLine = session.map { "localStorage.setItem('token', '\(jsString($0.token))');" } ?? ""
     let italian = preferredLocale() == "it-IT"
-    let stopLabel = italian ? "Arresta il lavoro di Arc" : "Stop Arc's job"
-    let stoppingLabel = italian ? "Arresto in corso…" : "Stopping…"
+    let stopLabel = L("Arresta il lavoro di Arc")
+    let stoppingLabel = L("Arresto in corso…")
     let source = """
     (function() {
       var host = location.hostname;
@@ -2314,7 +2327,8 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
         setInterval(poll, 2000);
       })();
       \(tokenLine)
-      if (!localStorage.getItem('locale')) localStorage.setItem('locale', '\(preferredLocale())');
+      localStorage.setItem('locale', '\(preferredLocale())');
+      window.__earendelEN = \(L10n.loaderTableJSON());
     })();
     """
     return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
@@ -2448,13 +2462,13 @@ private func latestBackup() -> String? {
 // The copy is made by earendel-setup (host/crates/setup/src/native_backup.rs): the chat's SQLite and
 // Chroma files, the projects and the settings, AES-256-GCM, no Docker and no gpg.
 private func runBackup() -> String {
-    let italian = Locale.current.language.languageCode?.identifier == "it"
+    let italian = !L10n.isEnglish
     guard let resources = Bundle.main.resourceURL else {
-        return italian ? "Manca il programma della copia." : "The backup program is missing."
+        return L("Manca il programma della copia.")
     }
     let setup = resources.appendingPathComponent("earendel-setup")
     guard FileManager.default.isExecutableFile(atPath: setup.path) else {
-        return italian ? "Manca il programma della copia." : "The backup program is missing."
+        return L("Manca il programma della copia.")
     }
     let process = Process()
     process.executableURL = setup
@@ -2463,20 +2477,20 @@ private func runBackup() -> String {
     process.standardOutput = pipe
     process.standardError = pipe
     do { try process.run() } catch {
-        return italian ? "Non riesco a fare la copia." : "I cannot make the backup."
+        return L("Non riesco a fare la copia.")
     }
     let output = pipe.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
     let text = String(data: output, encoding: .utf8) ?? ""
     if process.terminationStatus != 0 {
         let last = text.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
-        return last.isEmpty ? (italian ? "La copia non è riuscita." : "The backup did not finish.") : last
+        return last.isEmpty ? L("La copia non è riuscita.") : last
     }
     if let line = text.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix("backup:") }) {
         let path = line.dropFirst("backup:".count).trimmingCharacters(in: .whitespaces)
-        return (italian ? "Copia fatta: " : "Backup finished: ") + URL(fileURLWithPath: path).lastPathComponent
+        return L("Copia fatta: ") + URL(fileURLWithPath: path).lastPathComponent
     }
-    return italian ? "Copia fatta." : "Backup finished."
+    return L("Copia fatta.")
 }
 
 private func isChat(_ url: URL) -> Bool {
@@ -2595,7 +2609,7 @@ extension ChatWindow {
             (self?.sidebar.rows ?? []).map { (id: $0.chatID, title: $0.title, updatedAt: $0.updatedAt) }
         }
         quickEntry.onSend = { [weak self] text, target, done in
-            guard let self else { return done(.failed("La chat non è ancora pronta: riprova tra poco.")) }
+            guard let self else { return done(.failed(L("La chat non è ancora pronta: riprova tra poco."))) }
             self.quickEntrySend(text, to: target, done: done)
         }
         if OnboardingStore.dictation() { QuickEntryDictation.attach(to: quickEntry) }
@@ -2607,7 +2621,7 @@ extension ChatWindow {
     /// a sidebar row), then the page's own box and send button (QuickEntrySend.script).
     fileprivate func quickEntrySend(_ text: String, to target: QuickEntryTarget, done: @escaping (QuickEntrySendResult) -> Void) {
         guard let webView, setupProcess?.isRunning != true else {
-            return done(.failed("La chat non è ancora pronta. Il testo è ancora qui: riprova tra poco."))
+            return done(.failed(L("La chat non è ancora pronta. Il testo è ancora qui: riprova tra poco.")))
         }
         switch target {
         case .new: newConversation(nil)

@@ -48,6 +48,11 @@ cp scripts/restore.sh "${APP}/Contents/Resources/restore.sh"
 cp scripts/install-ollama-limits.sh "${APP}/Contents/Resources/install-ollama-limits.sh"
 cp searxng/settings.yml.template "${APP}/Contents/Resources/searxng-settings.yml"
 cp packaging/loader.js "${APP}/Contents/Resources/loader.js"
+# English (docs/i18n.md): texts keyed by their Italian; Italian is the development region, its
+# folder only marks the app as Italian for macOS.
+mkdir -p "${APP}/Contents/Resources/en.lproj" "${APP}/Contents/Resources/it.lproj"
+cp packaging/en.lproj/*.strings "${APP}/Contents/Resources/en.lproj/"
+cp packaging/it.lproj/*.strings "${APP}/Contents/Resources/it.lproj/"
 # The terminal's font (OFL 1.1, packaging/fonts/SOURCE.md), registered by the app for itself only.
 mkdir -p "${APP}/Contents/Resources/fonts"
 cp packaging/fonts/*.ttf packaging/fonts/OFL.txt "${APP}/Contents/Resources/fonts/"
@@ -74,6 +79,7 @@ rm -rf "$(dirname "$ICONSET")"
 
 swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   -o "${APP}/Contents/MacOS/Earendel" \
+  packaging/L10n.swift \
   packaging/ChatPolicy.swift \
   packaging/Dictation.swift \
   packaging/QuickEntryDictation.swift \

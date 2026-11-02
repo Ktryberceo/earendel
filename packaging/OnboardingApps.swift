@@ -67,7 +67,7 @@ final class OnboardingAppsView: NSView, NSTextFieldDelegate {
     init() {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        search.placeholderString = "Cerca un servizio"
+        search.placeholderString = L("Cerca un servizio")
         search.delegate = self
         search.translatesAutoresizingMaskIntoConstraints = false
         search.widthAnchor.constraint(equalToConstant: 260).isActive = true
@@ -97,7 +97,7 @@ final class OnboardingAppsView: NSView, NSTextFieldDelegate {
     func show(_ connectors: [ConnectorRow]?, suggested: [String]) {
         self.connectors = connectors ?? []
         self.suggested = suggested
-        message = connectors == nil ? "Il modulo locale non risponde ancora: puoi collegare le app più tardi da Impostazioni › Connessioni." : nil
+        message = connectors == nil ? L("Il modulo locale non risponde ancora: puoi collegare le app più tardi da Impostazioni › Connessioni.") : nil
         render()
     }
 
@@ -119,11 +119,11 @@ final class OnboardingAppsView: NSView, NSTextFieldDelegate {
             return
         }
         let shown = shownIDs
-        if !shown.suggested.isEmpty { section("Suggeriti", shown.suggested) }
+        if !shown.suggested.isEmpty { section(L("Suggeriti"), shown.suggested) }
         if shown.all.isEmpty {
-            results.addArrangedSubview(SettingsText.label("Nessun servizio con questo nome.", font: .systemFont(ofSize: 12), color: CapabilitiesPalette.quiet))
+            results.addArrangedSubview(SettingsText.label(L("Nessun servizio con questo nome."), font: .systemFont(ofSize: 12), color: CapabilitiesPalette.quiet))
         } else {
-            section("Tutte", shown.all)
+            section(L("Tutte"), shown.all)
         }
     }
 
@@ -186,7 +186,7 @@ final class ConnectorTile: NSControl {
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
-        setAccessibilityLabel("Collega \(connector.title), \(connector.stateText)")
+        setAccessibilityLabel(L("Collega \(connector.title), \(connector.stateText)"))
         toolTip = connector.detail
     }
 

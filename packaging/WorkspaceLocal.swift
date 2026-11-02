@@ -76,11 +76,11 @@ struct TerminalCommand: Equatable {
 
     /// "In corso", "Uscita 0", "Scaduto", "Interrotto", "Uscita 2".
     var stateText: String {
-        if running { return "In corso" }
-        if timedOut { return "Tempo scaduto" }
-        if cancelled { return "Interrotto" }
-        if let exitCode { return "Uscita \(exitCode)" }
-        return "Non avviato"
+        if running { return L("In corso") }
+        if timedOut { return L("Tempo scaduto") }
+        if cancelled { return L("Interrotto") }
+        if let exitCode { return L("Uscita \(exitCode)") }
+        return L("Non avviato")
     }
 }
 
@@ -169,7 +169,7 @@ enum JournalReader {
             case "command":
                 var line = row["line"] as? String ?? ""
                 if line.isEmpty, let argv = row["argv"] as? [Any] { line = argv.map { "\($0)" }.joined(separator: " ") }
-                if line.isEmpty, let profile = row["profile"] as? String { line = "verifica \(profile)" }
+                if line.isEmpty, let profile = row["profile"] as? String { line = L("verifica \(profile)") }
                 let n = (row["stream"] as? NSNumber)?.intValue
                 commands.append(TerminalCommand(
                     jobID: jobID, callID: call, line: line, started: date(row["started"]), ended: date(row["ended"]),
@@ -216,8 +216,8 @@ enum JournalReader {
     private static func shownLine(tool: String, args: [String: Any]) -> String {
         if let command = args["command"] as? String, !command.isEmpty { return command }
         if let argv = args["command"] as? [Any] { return argv.map { "\($0)" }.joined(separator: " ") }
-        if let profile = args["profile"] as? String { return "verifica \(profile)" }
-        if let name = args["name"] as? String, tool == "install_package" { return "installa \(name)" }
+        if let profile = args["profile"] as? String { return L("verifica \(profile)") }
+        if let name = args["name"] as? String, tool == "install_package" { return L("installa \(name)") }
         return tool.replacingOccurrences(of: "_", with: " ")
     }
 
@@ -332,32 +332,32 @@ func activityText(_ command: TerminalCommand, output: (URL) -> String) -> (text:
     let verb: (done: String, doing: String)
     var counts: (passed: Int, failed: Int)?
     if profile == "diagnose" {
-        let what = command.path.map { $0.isEmpty ? "il codice" : $0 } ?? "il codice"
-        verb = ("Ha controllato " + what, "Sta controllando " + what)
+        let what = command.path.map { $0.isEmpty ? L("il codice") : $0 } ?? L("il codice")
+        verb = (L("Ha controllato ") + what, L("Sta controllando ") + what)
     } else if profile.contains("test") || has(["unittest", "pytest", "cargo test", "npm test", "go test", "swift test", "ctest", "make test", "node --test"]) {
-        verb = ("Ha eseguito i test", "Sta eseguendo i test")
+        verb = (L("Ha eseguito i test"), L("Sta eseguendo i test"))
         if !command.running, let stream = command.stream { counts = testCounts(output(stream)) }
     } else if !profile.isEmpty {
-        verb = ("Ha verificato il programma", "Sta verificando il programma")
+        verb = (L("Ha verificato il programma"), L("Sta verificando il programma"))
     } else if has(["pip install", "npm install", "npm ci", "cargo fetch", "cargo add", "brew install", "installa ", "uv add", "uv sync"]) {
-        verb = ("Ha installato le dipendenze", "Sta installando le dipendenze")
+        verb = (L("Ha installato le dipendenze"), L("Sta installando le dipendenze"))
     } else if has(["cargo build", "swift build", "swiftc", "go build", "npm run build", "make", "cmake", "clang", "gcc", "tsc", "xcodebuild"]) {
-        verb = ("Ha compilato il progetto", "Sta compilando il progetto")
+        verb = (L("Ha compilato il progetto"), L("Sta compilando il progetto"))
     } else if has(["python", "node ", "./", "cargo run", "go run", "swift run"]) {
-        verb = ("Ha avviato il programma", "Sta avviando il programma")
+        verb = (L("Ha avviato il programma"), L("Sta avviando il programma"))
     } else {
-        verb = ("Ha eseguito un comando", "Sta eseguendo un comando")
+        verb = (L("Ha eseguito un comando"), L("Sta eseguendo un comando"))
     }
     if command.running { return (verb.doing, nil) }
-    if command.timedOut { return (verb.done + ": tempo scaduto", false) }
-    if command.cancelled { return (verb.done + ": interrotto", false) }
+    if command.timedOut { return (verb.done + L(": tempo scaduto"), false) }
+    if command.cancelled { return (verb.done + L(": interrotto"), false) }
     if let counts {
         let total = counts.passed + counts.failed
         if counts.failed == 0 { return (verb.done + ": \(counts.passed) " + (counts.passed == 1 ? "passato" : "passati"), true) }
         return (verb.done + ": \(counts.failed) " + (counts.failed == 1 ? "fallito" : "falliti") + " su \(total)", false)
     }
     guard let code = command.exitCode else { return (verb.done, nil) }
-    return code == 0 ? (verb.done, true) : (verb.done + ": non riuscito", false)
+    return code == 0 ? (verb.done, true) : (verb.done + L(": non riuscito"), false)
 }
 
 /// The job's steps: its commands in order, the same line in a row folded, then what it wrote.
@@ -373,9 +373,9 @@ func activitySteps(_ job: TerminalJob, output: (URL) -> String = { JournalReader
         }
     }
     var wrote: [String] = []
-    if job.created > 0 { wrote.append(job.created == 1 ? "ha scritto 1 file" : "ha scritto \(job.created) file") }
-    if job.modified > 0 { wrote.append(job.modified == 1 ? "ha modificato 1 file" : "ha modificato \(job.modified) file") }
-    if job.deleted > 0 { wrote.append(job.deleted == 1 ? "ha tolto 1 file" : "ha tolto \(job.deleted) file") }
+    if job.created > 0 { wrote.append(job.created == 1 ? L("ha scritto 1 file") : L("ha scritto \(job.created) file")) }
+    if job.modified > 0 { wrote.append(job.modified == 1 ? L("ha modificato 1 file") : L("ha modificato \(job.modified) file")) }
+    if job.deleted > 0 { wrote.append(job.deleted == 1 ? L("ha tolto 1 file") : L("ha tolto \(job.deleted) file")) }
     if !wrote.isEmpty {
         let text = wrote.joined(separator: ", ")
         steps.append(ActivityStep(text: text.prefix(1).uppercased() + text.dropFirst(), ok: true, command: nil))

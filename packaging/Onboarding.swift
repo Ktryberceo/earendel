@@ -97,8 +97,8 @@ struct OnboardingAnswers: Equatable {
     func text(_ step: OnboardingStep, accents: [OnboardingAccent]) -> String {
         switch step {
         case .name:
-            if trimmedName.isEmpty { return "Non indicato" }
-            return trimmedCallName.isEmpty || trimmedCallName == trimmedName ? trimmedName : "\(trimmedName), per Arc \(trimmedCallName)"
+            if trimmedName.isEmpty { return L("Non indicato") }
+            return trimmedCallName.isEmpty || trimmedCallName == trimmedName ? trimmedName : L("\(trimmedName), per Arc \(trimmedCallName)")
         case .accent: return accents.first { $0.id == accent }?.title ?? accent
         case .theme: return theme.title
         case .layout: return layout.title
@@ -116,12 +116,12 @@ struct OnboardingAnswers: Equatable {
     var memory: [(key: String, text: String)] {
         var lines: [(key: String, text: String)] = []
         if !trimmedName.isEmpty {
-            let call = trimmedCallName.isEmpty || trimmedCallName == trimmedName ? "" : " Chiamami \(oneLine(trimmedCallName, limit: 60))."
-            lines.append(("name", "Mi chiamo \(oneLine(trimmedName, limit: 80)).\(call)"))
+            let call = trimmedCallName.isEmpty || trimmedCallName == trimmedName ? "" : L(" Chiamami \(oneLine(trimmedCallName, limit: 60)).")
+            lines.append(("name", L("Mi chiamo \(oneLine(trimmedName, limit: 80)).\(call)")))
         }
         lines.append(("language", language == "en-US" ? "Rispondimi in inglese." : "Rispondimi in italiano."))
-        if !trimmedAbout.isEmpty { lines.append(("about", "Di me e di Earendel: \(trimmedAbout)")) }
-        if let folder { lines.append(("folder", "I miei progetti sono in \(oneLine(displayPath(folder), limit: 200)).")) }
+        if !trimmedAbout.isEmpty { lines.append(("about", L("Di me e di Earendel: \(trimmedAbout)"))) }
+        if let folder { lines.append(("folder", L("I miei progetti sono in \(oneLine(displayPath(folder), limit: 200))."))) }
         return lines
     }
 }
@@ -206,11 +206,7 @@ struct OnboardingStore {
         answers.callName = defaults.string(forKey: Self.callNameKey) ?? ""
         answers.accent = accent
         answers.theme = theme
-        if let saved = defaults.string(forKey: Self.localeKey), ["it-IT", "en-US"].contains(saved) {
-            answers.language = saved
-        } else {
-            answers.language = Locale.current.language.languageCode?.identifier == "it" ? "it-IT" : "en-US"
-        }
+        answers.language = L10n.resolve(L10n.choice(defaults)) == "en" ? "en-US" : "it-IT"
         answers.about = defaults.string(forKey: Self.aboutKey) ?? ""
         answers.layout = LayoutPreset.current(defaults) ?? .simple
         answers.folder = defaults.string(forKey: Self.projectsFolderKey)
@@ -225,7 +221,7 @@ struct OnboardingStore {
     func save(_ answers: OnboardingAnswers, voiceShown: Bool) {
         defaults.set(answers.trimmedName, forKey: Self.nameKey)
         defaults.set(answers.trimmedCallName, forKey: Self.callNameKey)
-        defaults.set(answers.language, forKey: Self.localeKey)
+        L10n.save(answers.language == "en-US" ? .en : .it, defaults: defaults)
         defaults.set(answers.trimmedAbout, forKey: Self.aboutKey)
         if let folder = answers.folder { defaults.set(folder, forKey: Self.projectsFolderKey) }
         answers.layout.save(defaults)
@@ -315,14 +311,14 @@ enum OnboardingGreeting {
     static func fixed(_ answers: OnboardingAnswers) -> String {
         let name = answers.addressed
         if answers.language == "en-US" { return name.isEmpty ? "Nice to meet you. I'm ready when you are." : "Nice to meet you, \(name). I'm ready when you are." }
-        return name.isEmpty ? "Piacere di conoscerti. Quando vuoi, sono qui." : "Piacere, \(name). Quando vuoi, sono qui."
+        return name.isEmpty ? L("Piacere di conoscerti. Quando vuoi, sono qui.") : L("Piacere, \(name). Quando vuoi, sono qui.")
     }
 
     /// The model's prompt: only the name and the language, nothing else from the answers.
     static func prompt(_ answers: OnboardingAnswers) -> String {
-        let language = answers.language == "en-US" ? "in inglese" : "in italiano"
-        let name = answers.addressed.isEmpty ? "la persona" : oneLine(answers.addressed, limit: 60)
-        return "Sei Arc, l’assistente di Earendel. Saluta \(name) \(language), in una sola frase breve e calda, senza domande, senza emoji."
+        let language = answers.language == "en-US" ? L("in inglese") : L("in italiano")
+        let name = answers.addressed.isEmpty ? L("la persona") : oneLine(answers.addressed, limit: 60)
+        return L("Sei Arc, l’assistente di Earendel. Saluta \(name) \(language), in una sola frase breve e calda, senza domande, senza emoji.")
     }
 
     /// The model's reply made safe to show: one line, no markup or quotes, at most 160 characters;

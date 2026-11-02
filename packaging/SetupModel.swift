@@ -26,7 +26,7 @@ struct DownloadProgress: Equatable {
     /// "Arc Light · 3.200 di 6.550 MB"
     var amountText: String {
         guard let done else { return name }
-        if let total, total > 0 { return "\(name) · \(megabytes(done)) di \(megabytes(total)) MB" }
+        if let total, total > 0 { return L("\(name) · \(megabytes(done)) di \(megabytes(total)) MB") }
         return "\(name) · \(megabytes(done)) MB"
     }
     /// "48%", or empty when nothing was measured.
@@ -48,12 +48,12 @@ let setupStageStep: [String: String] = [
 ]
 
 struct SetupState {
-    static let steps = [("mac", "Questo Mac"), ("engine", "Motore AI"), ("models", "Modelli"),
-                        ("chat", "La tua chat"), ("search", "Ricerca web")]
+    static let steps = [("mac", L("Questo Mac")), ("engine", L("Motore AI")), ("models", L("Modelli")),
+                        ("chat", L("La tua chat")), ("search", L("Ricerca web"))]
 
     var steps = Self.steps.map { SetupStep(id: $0.0, title: $0.1) }
     var heading = "Prepariamo Earendel."
-    var detail = "Controllo questo Mac."
+    var detail = L("Controllo questo Mac.")
     var download: DownloadProgress?
     var error: String?
     var ready = false
@@ -69,8 +69,8 @@ struct SetupState {
         if stage == "ready" {
             for index in steps.indices where steps[index].state != .warning { steps[index].state = .done }
             ready = true; download = nil; error = nil
-            heading = message.isEmpty ? "Earendel è pronto." : message
-            self.detail = "Apro la finestra di lavoro."
+            heading = message.isEmpty ? L("Earendel è pronto.") : message
+            self.detail = L("Apro la finestra di lavoro.")
             return
         }
         if phase == "error" {
@@ -107,7 +107,7 @@ struct SetupState {
         steps[index].state = .failed
         if let message { error = message }
         if error == nil {
-            error = "Non ho completato il passo «\(steps[index].title)». Puoi riprovare: quello che è già scaricato resta."
+            error = L("Non ho completato il passo «\(steps[index].title)». Puoi riprovare: quello che è già scaricato resta.")
         }
         heading = "Preparazione interrotta."
         detail = ""
@@ -157,9 +157,10 @@ private func number(_ value: Any?) -> Double? {
 /// "Scarico Arc Medium…" -> "Arc Medium"
 private func modelName(in message: String) -> String {
     var name = message
-    for prefix in ["Scarico ", "Download di "] where name.hasPrefix(prefix) { name.removeFirst(prefix.count) }
+    // The setup script's words, in either language: matched, not shown.
+    for prefix in ["Scarico ", "Download di ", "Downloading "] where name.hasPrefix(prefix) { name.removeFirst(prefix.count) }  // i18n: keep
     name = name.trimmingCharacters(in: CharacterSet(charactersIn: ".… "))
-    return name.isEmpty ? "Modello" : name
+    return name.isEmpty ? L("Modello") : name
 }
 
 /// "8,24 / 17,74 GB" -> (8.24e9, 17.74e9)
@@ -191,10 +192,10 @@ func decimal(_ value: Double, digits: Int) -> String {
 
 func remainingText(_ seconds: Double) -> String {
     let s = max(0, Int(seconds.rounded()))
-    if s < 60 { return "meno di un minuto" }
-    if s < 3600 { return "circa \((s + 30) / 60) min" }
+    if s < 60 { return L("meno di un minuto") }
+    if s < 3600 { return L("circa \((s + 30) / 60) min") }
     let hours = s / 3600, minutes = (s % 3600 + 30) / 60
-    return minutes == 0 ? "circa \(hours) h" : "circa \(hours) h \(minutes) min"
+    return minutes == 0 ? L("circa \(hours) h") : L("circa \(hours) h \(minutes) min")
 }
 
 // MARK: - Background (decorative; it never reads or writes the state above)
@@ -203,10 +204,10 @@ enum SetupSky: String, CaseIterable {
     case nebulosa, polvere
     static let preferenceKey = "EarendelSetupSky"
 
-    var title: String { self == .nebulosa ? "Nebulosa" : "Polvere stellare" }
-    var caption: String { self == .nebulosa ? "NEBULOSA ANALOGICA" : "POLVERE STELLARE" }
+    var title: String { self == .nebulosa ? L("Nebulosa") : L("Polvere stellare") }
+    var caption: String { self == .nebulosa ? L("NEBULOSA ANALOGICA") : L("POLVERE STELLARE") }
     var mood: String {
-        self == .nebulosa ? "Una lenta deriva, come una pellicola cosmica." : "Una corrente di luce, in profondità."
+        self == .nebulosa ? L("Una lenta deriva, come una pellicola cosmica.") : L("Una corrente di luce, in profondità.")
     }
     /// The variant number of the approved shader (Orbite, 1, is not an option).
     var variant: Float { self == .nebulosa ? 0 : 2 }
@@ -230,14 +231,14 @@ struct BackdropMotion: Equatable {
     var reduced: Bool { systemReduced || manualReduced }
     var running: Bool { renderer && !paused && !reduced && visible }
     var pauseEnabled: Bool { renderer && !reduced }
-    var pauseTitle: String { paused ? "Riprendi sfondo" : "Pausa sfondo" }
+    var pauseTitle: String { paused ? L("Riprendi sfondo") : L("Pausa sfondo") }
     /// The crossfade between backgrounds: about 0.9 s, immediate with reduced motion.
     func fadeDuration(changing: Bool) -> Double { changing && renderer && !reduced ? 0.9 : 0 }
     var status: String {
-        if !renderer { return "Sfondo statico di riserva · animazione non disponibile" }
+        if !renderer { return L("Sfondo statico di riserva · animazione non disponibile") }
         if reduced { return "Movimento ridotto · composizione statica" }
-        if paused { return "Sfondo in pausa" }
-        if !visible { return "Animazione sospesa mentre la finestra non è visibile" }
-        return "Sfondo animato"
+        if paused { return L("Sfondo in pausa") }
+        if !visible { return L("Animazione sospesa mentre la finestra non è visibile") }
+        return L("Sfondo animato")
     }
 }

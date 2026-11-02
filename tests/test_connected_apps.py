@@ -19,7 +19,7 @@ class ConnectedAppsTests(unittest.TestCase):
             binary = Path(directory) / 'connected-apps-check'
             built = subprocess.run(
                 [swiftc, '-parse-as-library', str(PACKAGING / 'ConnectedApps.swift'),
-                 str(PACKAGING / 'ConnectedAppsCheck.swift'), '-o', str(binary)],
+                 str(PACKAGING / 'L10n.swift'), str(PACKAGING / 'ConnectedAppsCheck.swift'), '-o', str(binary)],
                 capture_output=True, text=True, timeout=300)
             self.assertEqual(built.returncode, 0, built.stderr)
             ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)

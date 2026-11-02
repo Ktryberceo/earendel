@@ -21,7 +21,7 @@ class ArtifactsPage(unittest.TestCase):
     def test_rows_tabs_search_empty_states_preview_and_contrast(self):
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'ArcActivity.swift', 'SidebarControls.swift', 'Workspace.swift',
-                    'Downloads.swift', 'Avatars.swift', 'CloudModels.swift', 'WorkspaceViews.swift', 'ArtifactsPage.swift', 'ArtifactsCheck.swift')]
+                    'Downloads.swift', 'Avatars.swift', 'CloudModels.swift', 'WorkspaceViews.swift', 'ArtifactsPage.swift', 'L10n.swift', 'ArtifactsCheck.swift')]
         render = os.environ.get('EARENDEL_ARTIFACTS_RENDER')
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'artifacts-check'
@@ -40,7 +40,7 @@ class ArtifactsWiring(unittest.TestCase):
         self.assertLess(sources.index('packaging/WorkspaceViews.swift'), sources.index('packaging/ArtifactsPage.swift'))
         self.assertNotIn('packaging/ArtifactsCheck.swift', sources)  # its own @main
         views = (PACKAGING / 'WorkspaceViews.swift').read_text()
-        self.assertIn('SidebarActionRow(symbol: "square.stack.3d.up", title: "Artefatti", keys: [])', views)
+        self.assertIn('SidebarActionRow(symbol: "square.stack.3d.up", title: L("Artefatti"), keys: [])', views)
         window = (PACKAGING / 'EarendelWindow.swift').read_text()
         self.assertIn('attachArtifactsPage(root: root, over: view, client: client)', window)
         # The row goes through WorkspacePages (one page at a time; test_workspace_pages.py drives it).

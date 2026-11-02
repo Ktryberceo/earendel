@@ -15,7 +15,7 @@ PACKAGING = ROOT / 'packaging'
 @unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')
 class HelpWindowCheck(unittest.TestCase):
     def test_the_help_window_opens_with_every_section(self):
-        sources = [str(PACKAGING / name) for name in ('WindowChrome.swift', 'HelpWindow.swift', 'HelpCheck.swift')]
+        sources = [str(PACKAGING / name) for name in ('WindowChrome.swift', 'HelpWindow.swift', 'L10n.swift', 'HelpCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'help-check'
             built = subprocess.run(['swiftc', '-parse-as-library', '-target', 'arm64-apple-macosx13.0', '-o', str(binary), *sources,
@@ -34,15 +34,16 @@ class Wiring(unittest.TestCase):
         self.window = window
 
     def test_finestra_has_the_standard_items_and_lists_the_windows(self):
-        finestra = self.menus[self.menus.index('NSMenu(title: "Finestra")'):self.menus.index('NSApp.windowsMenu = window')]
+        finestra = self.menus[self.menus.index('NSMenu(title: L("Finestra"))'):self.menus.index('NSApp.windowsMenu = window')]
         for title, selector in [('Riduci a icona', 'NSWindow.performMiniaturize'), ('Zoom', 'NSWindow.performZoom'),
                                 ('Porta tutto in primo piano', 'NSApplication.arrangeInFront')]:
-            self.assertRegex(finestra, re.escape(f'"{title}", action: #selector({selector}(_:))'))
+            # A text the person reads goes through L("…") (docs/i18n.md); Zoom is the same in both.
+            self.assertRegex(finestra, re.escape(f'"{title}"') + r'\)?' + re.escape(f', action: #selector({selector}(_:))'))
         self.assertIn('NSUserInterfaceItemIdentifier("minimize")', finestra)
         self.assertIn('NSApp.windowsMenu = window', self.menus)
 
     def test_aiuto_opens_earendels_help(self):
-        aiuto = self.menus[self.menus.index('NSMenu(title: "Aiuto")'):self.menus.index('NSApp.helpMenu = help')]
+        aiuto = self.menus[self.menus.index('NSMenu(title: L("Aiuto"))'):self.menus.index('NSApp.helpMenu = help')]
         self.assertIn('EarendelHelp.title, action: #selector(ChatWindow.showHelp(_:)), keyEquivalent: "?"', aiuto)
         self.assertIn('NSUserInterfaceItemIdentifier("help")', aiuto)
         self.assertIn('#selector(ChatWindow.replayOnboarding(_:))', aiuto)
@@ -52,8 +53,8 @@ class Wiring(unittest.TestCase):
         # The menus come before the person's keys are applied, so Scorciatoie covers them too.
         self.assertLess(self.menus.index('NSApp.helpMenu = help'), self.menus.index('AppShortcuts.apply(to: main)'))
         shortcuts = (PACKAGING / 'AppShortcuts.swift').read_text()
-        self.assertIn('AppShortcut("minimize", "Riduci a icona", "Finestra", kVK_ANSI_M)', shortcuts)
-        self.assertIn('AppShortcut("help", "Aiuto di Earendel", "Aiuto", kVK_ANSI_Slash, [.command, .shift])', shortcuts)
+        self.assertIn('AppShortcut("minimize", L("Riduci a icona"), L("Finestra"), kVK_ANSI_M)', shortcuts)
+        self.assertIn('AppShortcut("help", L("Aiuto di Earendel"), L("Aiuto"), kVK_ANSI_Slash, [.command, .shift])', shortcuts)
 
     def test_the_build_compiles_the_help(self):
         sources = re.findall(r'^\s+(packaging/\w+\.swift) \\$', (ROOT / 'scripts/build-mac-app.sh').read_text(), re.M)

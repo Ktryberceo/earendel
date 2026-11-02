@@ -40,7 +40,10 @@ class ArcStopButtonTests(unittest.TestCase):
 
     def test_the_button_is_named_in_the_persons_language(self):
         self.assertIn('Arresta il lavoro di Arc', self.script)
-        self.assertIn("Stop Arc's job", self.script)
+        # The English comes from the table, keyed by the Italian (docs/i18n.md).
+        self.assertIn('L("Arresta il lavoro di Arc")', self.script)
+        table = (ROOT / 'packaging' / 'en.lproj' / 'Localizable.strings').read_text()
+        self.assertIn('"Arresta il lavoro di Arc" = "Stop Arc\'s job";', table)
 
 
 if __name__ == '__main__':

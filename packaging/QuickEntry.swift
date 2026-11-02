@@ -72,16 +72,16 @@ struct QuickEntryShortcut: Equatable {
         return symbols.filter { modifiers.contains($0.0) }.map(\.1).joined() + Self.keyName(keyCode)
     }
 
-    static func keyName(_ code: UInt32) -> String { named[Int(code)] ?? "Tasto \(code)" }
+    static func keyName(_ code: UInt32) -> String { named[Int(code)] ?? L("Tasto \(code)") }
 
     private static let functionKeys = [kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10,
                                        kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20]
 
     private static let named: [Int: String] = {
         var names: [Int: String] = [
-            kVK_Space: "Spazio", kVK_Return: "Invio", kVK_Tab: "Tab", kVK_Delete: "⌫", kVK_ForwardDelete: "⌦",
+            kVK_Space: L("Spazio"), kVK_Return: L("Invio"), kVK_Tab: "Tab", kVK_Delete: "⌫", kVK_ForwardDelete: "⌦",
             kVK_Escape: "Esc", kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓",
-            kVK_Home: "Inizio", kVK_End: "Fine", kVK_PageUp: "Pagina su", kVK_PageDown: "Pagina giù",
+            kVK_Home: L("Inizio"), kVK_End: L("Fine"), kVK_PageUp: L("Pagina su"), kVK_PageDown: L("Pagina giù"),
             kVK_ANSI_Minus: "-", kVK_ANSI_Equal: "=", kVK_ANSI_LeftBracket: "[", kVK_ANSI_RightBracket: "]",
             kVK_ANSI_Semicolon: ";", kVK_ANSI_Quote: "'", kVK_ANSI_Comma: ",", kVK_ANSI_Period: ".",
             kVK_ANSI_Slash: "/", kVK_ANSI_Backslash: "\\", kVK_ANSI_Grave: "`",
@@ -104,10 +104,10 @@ struct QuickEntryShortcut: Equatable {
     /// Why this combination cannot be a global shortcut, or nil. Without ⌘, ⌃ or ⌥ it would take a
     /// key people type in every app (function keys alone are allowed); Esc closes the panel.
     var problem: String? {
-        if keyCode == UInt32(kVK_Escape) { return "Esc chiude Quick Entry: scegli un altro tasto." }
+        if keyCode == UInt32(kVK_Escape) { return L("Esc chiude Quick Entry: scegli un altro tasto.") }
         let typing = modifiers.intersection([.command, .control, .option]).isEmpty
         if typing && !Self.functionKeys.contains(Int(keyCode)) {
-            return "Usa almeno ⌘, ⌃ o ⌥: senza, la combinazione si scriverebbe in ogni campo di testo."
+            return L("Usa almeno ⌘, ⌃ o ⌥: senza, la combinazione si scriverebbe in ogni campo di testo.")
         }
         return nil
     }
@@ -166,10 +166,10 @@ enum QuickEntryConflicts {
     /// Mac says. Another app's registration shows only when registering (`registration`).
     static func find(_ shortcut: QuickEntryShortcut, system: [QuickEntryShortcut], menu: [MenuShortcut]) -> String? {
         if system.contains(shortcut) {
-            return "\(shortcut.title) è già una scorciatoia di macOS (Impostazioni di Sistema › Tastiera › Abbreviazioni). Scegline un’altra."
+            return L("\(shortcut.title) è già una scorciatoia di macOS (Impostazioni di Sistema › Tastiera › Abbreviazioni). Scegline un’altra.")
         }
         if let item = menu.first(where: { $0.shortcut == shortcut }) {
-            return "\(shortcut.title) è già il comando «\(item.title)» di Earendel. Scegline un’altra."
+            return L("\(shortcut.title) è già il comando «\(item.title)» di Earendel. Scegline un’altra.")
         }
         return nil
     }
@@ -179,7 +179,7 @@ enum QuickEntryConflicts {
         switch status {
         case noErr: return nil
         case OSStatus(eventHotKeyExistsErr): return "Un’altra app usa già \(shortcut.title). Scegline un’altra."
-        default: return "macOS non ha accettato \(shortcut.title) (errore \(status)). Scegline un’altra."
+        default: return L("macOS non ha accettato \(shortcut.title) (errore \(status)). Scegline un’altra.")
         }
     }
 }
@@ -322,7 +322,7 @@ enum QuickEntryTarget: Equatable {
         let rows = recent.filter { $0.id.range(of: "^[0-9A-Za-z-]{1,64}$", options: .regularExpression) != nil }
             .sorted { $0.updatedAt > $1.updatedAt }
             .prefix(recentLimit)
-        return [Option(target: .new, title: "Nuova sessione")] + rows.map { Option(target: .chat($0.id), title: $0.title) }
+        return [Option(target: .new, title: L("Nuova sessione"))] + rows.map { Option(target: .chat($0.id), title: $0.title) }
     }
 }
 
@@ -332,12 +332,12 @@ enum QuickEntrySendResult: Equatable {
     case failed(String)
 
     static func from(_ answer: Any?, error: Error?) -> QuickEntrySendResult {
-        if error != nil { return .failed("La chat non ha risposto. Il testo è ancora qui: riprova.") }
+        if error != nil { return .failed(L("La chat non ha risposto. Il testo è ancora qui: riprova.")) }
         switch answer as? String {
         case "sent": return .sent
         case "draft": return .failed("Nella sessione c’è già un testo non inviato: non l’ho toccato. Il testo è ancora qui.")
         case "busy": return .failed("Arc sta ancora rispondendo in quella sessione. Il testo è ancora qui: riprova tra poco.")
-        default: return .failed("La chat non era pronta. Il testo è ancora qui: riprova.")
+        default: return .failed(L("La chat non era pronta. Il testo è ancora qui: riprova."))
         }
     }
 }
@@ -402,7 +402,7 @@ final class QuickEntryPanel: NSObject, NSTextFieldDelegate {
     let window: QuickEntryWindow
     let field = NSTextField(string: "")
     let target = NSPopUpButton(frame: .zero, pullsDown: false)
-    let send = NSButton(title: "Invia", target: nil, action: nil)
+    let send = NSButton(title: L("Invia"), target: nil, action: nil)
     /// The microphone: hidden until `dictate` is set (the voice session's Dictation.swift).
     let microphone = NSButton(title: "", target: nil, action: nil)
     let status = NSTextField(wrappingLabelWithString: "")
@@ -411,7 +411,7 @@ final class QuickEntryPanel: NSObject, NSTextFieldDelegate {
     var recent: () -> [(id: String, title: String, updatedAt: Double)] = { [] }
     /// The chat window's send; it calls back once with what the page answered.
     var onSend: (String, QuickEntryTarget, @escaping (QuickEntrySendResult) -> Void) -> Void = { _, _, done in
-        done(.failed("La chat non è ancora pronta: riprova tra poco."))
+        done(.failed(L("La chat non è ancora pronta: riprova tra poco.")))
     }
     /// Where dictation comes in: it records and hands back the text, which goes after what is in
     /// the field, one space between. Nil leaves the microphone hidden.
@@ -443,21 +443,21 @@ final class QuickEntryPanel: NSObject, NSTextFieldDelegate {
     }
 
     private func layout() {
-        field.placeholderString = "Scrivi ad Arc…"
+        field.placeholderString = L("Scrivi ad Arc…")
         field.font = .systemFont(ofSize: 17)
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
         field.delegate = self
-        field.setAccessibilityLabel("Messaggio per Arc")
-        target.setAccessibilityLabel("Sessione")
+        field.setAccessibilityLabel(L("Messaggio per Arc"))
+        target.setAccessibilityLabel(L("Sessione"))
         send.bezelStyle = .rounded
         send.target = self
         send.action = #selector(submit(_:))
-        microphone.image = NSImage(systemSymbolName: "mic", accessibilityDescription: "Detta")
+        microphone.image = NSImage(systemSymbolName: "mic", accessibilityDescription: L("Detta"))
         microphone.isBordered = false
-        microphone.setAccessibilityLabel("Detta")
-        microphone.toolTip = "Detta"
+        microphone.setAccessibilityLabel(L("Detta"))
+        microphone.toolTip = L("Detta")
         microphone.target = self
         microphone.action = #selector(dictatePressed(_:))
         microphone.isHidden = true
@@ -467,8 +467,8 @@ final class QuickEntryPanel: NSObject, NSTextFieldDelegate {
 
         let top = NSStackView(views: [field, microphone])
         top.spacing = 8
-        let label = NSTextField(labelWithString: "Sessione")
-        let hint = NSTextField(labelWithString: "Invio per inviare · Esc per chiudere")
+        let label = NSTextField(labelWithString: L("Sessione"))
+        let hint = NSTextField(labelWithString: L("Invio per inviare · Esc per chiudere"))
         [label, hint].forEach { $0.textColor = .secondaryLabelColor; $0.font = .systemFont(ofSize: 12) }
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -533,7 +533,7 @@ final class QuickEntryPanel: NSObject, NSTextFieldDelegate {
         sending = true
         field.isEnabled = false
         send.isEnabled = false
-        show("Invio…")
+        show(L("Invio…"))
         onSend(text, destination) { [weak self] result in
             guard let self, mine == self.attempt else { return }
             self.finished(result, destination)
@@ -605,9 +605,9 @@ final class QuickEntryShortcutControl: NSStackView {
     init(center: QuickEntryHotKeyCenter = .shared, toggle: (any QuickEntryToggle)? = nil,
          button: (String) -> NSButton = { NSButton(title: $0, target: nil, action: nil) }, stacked: Bool = true) {
         self.center = center
-        enabled = toggle ?? NSButton(checkboxWithTitle: "Apri Quick Entry da qualunque app con", target: nil, action: nil)
+        enabled = toggle ?? NSButton(checkboxWithTitle: L("Apri Quick Entry da qualunque app con"), target: nil, action: nil)
         record = button("")
-        reset = button("Ripristina")
+        reset = button(L("Ripristina", context: "reset"))
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
@@ -617,7 +617,7 @@ final class QuickEntryShortcutControl: NSStackView {
         if toggle == nil { record.bezelStyle = .rounded; reset.bezelStyle = .rounded }
         record.target = self
         record.action = #selector(startRecording(_:))
-        record.setAccessibilityLabel("Scorciatoia di Quick Entry")
+        record.setAccessibilityLabel(L("Scorciatoia di Quick Entry"))
         reset.target = self
         reset.action = #selector(resetPressed(_:))
         message.font = .systemFont(ofSize: 12)
@@ -636,10 +636,10 @@ final class QuickEntryShortcutControl: NSStackView {
 
     func refresh(_ problem: String? = nil) {
         enabled.state = center.enabled ? .on : .off
-        record.title = recording ? "Premi la combinazione…" : center.shortcut.title
+        record.title = recording ? L("Premi la combinazione…") : center.shortcut.title
         record.isEnabled = center.enabled
         reset.isEnabled = center.enabled && center.shortcut != .standard
-        message.stringValue = problem ?? center.problem ?? "Un pannello sopra ogni app: scrivi, scegli la sessione, Invio."
+        message.stringValue = problem ?? center.problem ?? L("Un pannello sopra ogni app: scrivi, scegli la sessione, Invio.")
         onMessage?(message.stringValue)
     }
 
