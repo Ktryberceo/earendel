@@ -578,6 +578,13 @@ pub async fn handle_in(host: &Arc<Host>, projects: &Path, method: &str, route: &
         // With the embedded engine its downloads say what Heavy is doing (no second line).
         let heavy = if downloads.is_some() { json!({}) } else { heavy };
         let payload = with_downloads(status_payload(resident.as_deref(), &heavy, &turns), downloads.as_ref());
+        // The selector follows the cloud models as they change, also those that arrive without a
+        // config change (the ChatGPT plan's, read after the sign-in).
+        if let Some(c) = cloud.as_ref().filter(|c| crate::cloud_gate::selector_due(c)) {
+            if !super::handle::sync_selector(host, &auth, c).await {
+                crate::cloud_gate::selector_forget();
+            }
+        }
         return writer.write(&reply(200, with_cloud(payload, cloud.as_ref()))).await;
     }
     if route == AGENTS || route.starts_with("/earendel/agents/") {

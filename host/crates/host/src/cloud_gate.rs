@@ -315,6 +315,35 @@ pub fn selector_record(name: &str, label: &str, provider: &str) -> Value {
     })
 }
 
+/// The cloud models (names, sorted) the selector was last written for by the status bar's poll.
+static SELECTOR_SEEN: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+
+/// Whether the selector should be written again for the cloud models in `status`, kept in `seen`:
+/// true once per new set of names. The ChatGPT plan's models arrive after the sign-in, from a read
+/// in the background, after any config change (live final27: the chat's header showed
+/// «cloud/chatgpt/gpt-6.1-terra», a model without a selector record).
+pub fn selector_due_in(status: &Value, seen: &std::sync::Mutex<Option<Vec<String>>>) -> bool {
+    let Some(models) = status["models"].as_array() else { return false };
+    let mut names: Vec<String> = models.iter().filter_map(|m| m["name"].as_str().map(str::to_string)).collect();
+    names.sort();
+    let mut seen = seen.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.as_ref() == Some(&names) {
+        return false;
+    }
+    *seen = Some(names);
+    true
+}
+
+/// [`selector_due_in`] for this process.
+pub fn selector_due(status: &Value) -> bool {
+    selector_due_in(status, &SELECTOR_SEEN)
+}
+
+/// The selector could not be written (Open WebUI did not answer): the next poll tries again.
+pub fn selector_forget() {
+    *SELECTOR_SEEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// What to write so the selector matches the engine right after a change, without a restart:
 /// `(path, body)` for each usable cloud model (`status.models`), created or updated, and each
 /// cloud record the engine no longer offers, turned off. `existing` is `/api/v1/models/all`.
@@ -347,6 +376,22 @@ mod selector_tests {
 
     /// Changes to the engine for everyone (keys, models, downloads, removals) are an admin's; a
     /// chat's own choice and the reads are any signed-in person's.
+    #[test]
+    fn the_status_poll_writes_the_selector_once_per_new_set_of_cloud_models() {
+        let seen = std::sync::Mutex::new(None);
+        let keys = json!({"models": [{"name": "cloud/xai/grok-4.7", "label": "Grok 4.7", "provider": "xAI"}]});
+        assert!(selector_due_in(&keys, &seen));
+        assert!(!selector_due_in(&keys, &seen), "the same models: nothing to write");
+        // The plan's models come later, from the background read after the sign-in.
+        let plan = json!({"models": [{"name": "cloud/xai/grok-4.7", "label": "Grok 4.7", "provider": "xAI"},
+                                     {"name": "cloud/chatgpt/gpt-6.1-terra", "label": "GPT-6.1 Terra", "provider": "ChatGPT", "plan": true}]});
+        assert!(selector_due_in(&plan, &seen));
+        let created = selector_updates(&plan, &json!([]));
+        assert!(created.iter().any(|(path, r)| *path == "/api/v1/models/create" && r["id"] == "cloud/chatgpt/gpt-6.1-terra"
+            && r["name"] == "GPT-6.1 Terra · con il tuo piano ChatGPT · esce dal Mac"));
+        assert!(!selector_due_in(&json!({"providers": {}}), &seen), "no model list: nothing to decide");
+    }
+
     #[test]
     fn only_an_admin_changes_the_engine() {
         for route in [CONFIG, KEY, CONNECT, USE_FOR, DOWNLOAD, DOWNLOAD_CANCEL, INSPECT, REMOVE, CHATGPT_CONNECT, CHATGPT_DISCONNECT] {

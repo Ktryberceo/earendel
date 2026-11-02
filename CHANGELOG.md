@@ -13,6 +13,9 @@
 - Answers from a table's figures quote each figure as it is (live: «ha superato gli 872,03 €» for a
   total of exactly 872,03) and add no «[1]» source markers, which the chat drew as a chip followed
   by a lone «.».
+- A ChatGPT plan model gets its record in the chat's selector as soon as the status bar sees it
+  (live: the chat header showed «cloud/chatgpt/gpt-6.1-terra»). Its models arrive after the
+  sign-in, so the sync after a key or setting change never saw them.
 
 ### Chiavi API: «Crea una chiave…» for each provider
 - Anthropic, OpenAI and xAI each have a «Nuova chiave» row whose «Crea una chiave…» opens that
