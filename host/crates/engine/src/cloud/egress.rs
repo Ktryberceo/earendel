@@ -25,6 +25,8 @@ pub struct Record {
     /// `ok`, `failed_before_answer`, `interrupted` or `refused_by_provider`.
     pub outcome: String,
     pub elapsed_ms: u64,
+    /// The provider reported no usage: tokens and cost are Earendel's prudent estimate (mod.rs).
+    pub usage_estimated: bool,
 }
 
 impl Record {
@@ -35,7 +37,7 @@ impl Record {
             "bytes_out": self.bytes_out, "bytes_in": self.bytes_in,
             "input_tokens": self.input_tokens, "output_tokens": self.output_tokens,
             "cost_usd": self.cost_usd, "request_id": self.request_id,
-            "outcome": self.outcome, "elapsed_ms": self.elapsed_ms,
+            "outcome": self.outcome, "elapsed_ms": self.elapsed_ms, "usage_estimated": self.usage_estimated,
         })
     }
 }

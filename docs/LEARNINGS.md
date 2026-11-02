@@ -2237,3 +2237,16 @@ estimate per model name and the job's own calls draw from it. Evidence:
 `a_cloud_chats_project_job_runs_locally_without_consent_and_says_why`,
 `a_jobs_hold_is_kept_from_other_models_and_spent_by_its_own_calls`,
 `a_cloud_job_holds_its_estimate_and_its_calls_draw_from_it`; not run live.
+
+## 2026-11-02 — xAI calls cost $0 in the budget: a missing usage must never count as zero
+
+Live final27o: every grok-4.7 call in `cloud-egress.jsonl` had bytes each way, outcome ok, and
+0 input tokens, 0 output tokens, $0 — Grok's spending escaped the daily budget and the test budget.
+The gate reads usage from every Chat Completions chunk, and a stream shaped as docs.x.ai's streaming
+guide shows it (cumulative `usage` in each chunk) is counted exactly (test), so the live stream
+carried no usage at all; xAI's docs do not list `stream_options.include_usage`, so it is not sent
+(an undocumented field could be refused). The cause on xAI's side stays **non verificato** without a
+live capture. Rule now: an answered call with no usage counts bytes/3 tokens each way at the
+provider's highest known price, marked `usage_estimated`. Lesson: a cost path must fail high, never
+to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
+`a_call_without_reported_usage_counts_a_prudent_estimate_never_zero`.
