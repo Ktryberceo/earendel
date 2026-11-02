@@ -99,20 +99,21 @@ enum ArcSettingsCheck {
         var host = ArcHostSettings(url: file)
         host.personality = "concisa"
         host.timeZone = "America/New_York"
-        host.redactSecrets = true
+        expect(host.redactSecrets, "«Oscura i segreti» on from the start")
+        host.redactSecrets = false
         host.approvalMinutes = 5
         host.numbers["max_turns"] = 999
         host.numbers["read_limit_kb"] = 32
         expect(host.save(to: file), "saved")
         let written = try! JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
         expect(written["future"] as? Int == 1 && written["personality"] as? String == "concisa" && written["time_zone"] as? String == "America/New_York"
-               && written["redact_secrets"] as? Bool == true && written["approval_minutes"] as? Int == 5 && written["max_turns"] as? Int == 200
+               && written["redact_secrets"] as? Bool == false && written["approval_minutes"] as? Int == 5 && written["max_turns"] as? Int == 200
                && written["read_limit_kb"] == nil, "file: \(written)")
         let mode = (try! FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as! NSNumber).intValue
         expect(mode == 0o600, "owner only")
         try! #"{"personality": "lunga storia", "time_zone": "Marte/Base", "max_helpers": 0, "redact_secrets": 1, "approval_minutes": 600}"#.write(to: file, atomically: true, encoding: .utf8)
         let odd = ArcHostSettings(url: file)
-        expect(odd.personality == "" && odd.timeZone == "" && odd.number("max_helpers") == 1 && !odd.redactSecrets && odd.approvalMinutes == 30, "damaged values: \(odd)")
+        expect(odd.personality == "" && odd.timeZone == "" && odd.number("max_helpers") == 1 && odd.redactSecrets && odd.approvalMinutes == 30, "damaged values: \(odd)")
 
         // 5. Approvazione dei comandi: the mode saved, «Consenti sempre» kept from the host, the card.
         try! #"{"allow_commands": ["rm -rf build"], "approval_mode": "goose"}"#.write(to: file, atomically: true, encoding: .utf8)

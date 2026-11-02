@@ -199,7 +199,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     func show(_ section: SettingsSection? = nil, pane: Int? = nil) {
         load()
         select(section ?? current, pane: pane)
-        if window?.isVisible != true { window?.center() }
+        if window?.isVisible != true, let window { WindowChrome.place(window) }
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         // The first key press searches (final26 #38).

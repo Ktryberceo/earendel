@@ -1,6 +1,6 @@
 //! Impostazioni › Sicurezza › Oscura i segreti: before a request leaves for a cloud model, keys,
-//! tokens, passwords and private keys in its text become `[segreto]`. Off unless the person turns
-//! it on (`redact_secrets` in arc-settings.json, beside cloud.json); local models see the text
+//! tokens, passwords and private keys in its text become `[segreto]`. On unless the person turns
+//! it off (`redact_secrets` in arc-settings.json, beside cloud.json); local models see the text
 //! as it is, since nothing leaves the Mac.
 
 use fancy_regex::Regex;
@@ -10,13 +10,14 @@ use std::sync::OnceLock;
 
 pub const MARK: &str = "[segreto]";
 
-/// The person's switch, read at each request (a missing or damaged file is off).
+/// The person's switch, read at each request: on unless the person turned it off (a missing or
+/// damaged file is on; founder decision 2026-11-02, as in Hermes).
 pub fn enabled(dir: &Path) -> bool {
     std::fs::read_to_string(dir.join("arc-settings.json"))
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok())
         .and_then(|v| v.get("redact_secrets").and_then(Value::as_bool))
-        .unwrap_or(false)
+        .unwrap_or(true)
 }
 
 fn patterns() -> &'static [(Regex, &'static str)] {
@@ -99,15 +100,16 @@ mod tests {
         assert!(text.contains("c2stcHJvai0xMjM0NTY3ODkwYWJjZGVm") && body["options"]["temperature"] == json!(0.2));
     }
 
+    /// On from the start (founder decision 2026-11-02, as in Hermes): only the person's «off» stops it.
     #[test]
-    fn off_without_the_persons_choice() {
+    fn on_unless_the_person_turns_it_off() {
         let dir = std::env::temp_dir().join(format!("redact-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        assert!(!enabled(&dir));
-        std::fs::write(dir.join("arc-settings.json"), r#"{"redact_secrets": true}"#).unwrap();
         assert!(enabled(&dir));
-        std::fs::write(dir.join("arc-settings.json"), "rotto").unwrap();
+        std::fs::write(dir.join("arc-settings.json"), r#"{"redact_secrets": false}"#).unwrap();
         assert!(!enabled(&dir));
+        std::fs::write(dir.join("arc-settings.json"), "rotto").unwrap();
+        assert!(enabled(&dir));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

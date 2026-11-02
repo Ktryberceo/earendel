@@ -445,19 +445,6 @@ func webTheme(_ appearance: Appearance) -> String {
 
 // MARK: - Window frame
 
-/// The work window's frame brought back inside the screen's visible area: a frame saved larger
-/// than the screen (or on a screen no longer there) shrinks and moves in, never below `minimum`.
-/// Live on final22: a 1646 pt frame saved during the column-drag defect reopened past the screen.
-func fitWindowFrame(_ frame: CGRect, visible: CGRect?, minimum: CGSize) -> CGRect {
-    guard let visible, visible.width > 0, visible.height > 0 else { return frame }
-    var fitted = frame
-    fitted.size.width = max(min(frame.width, visible.width), min(minimum.width, visible.width))
-    fitted.size.height = max(min(frame.height, visible.height), min(minimum.height, visible.height))
-    fitted.origin.x = min(max(frame.minX, visible.minX), visible.maxX - fitted.width)
-    fitted.origin.y = min(max(frame.minY, visible.minY), visible.maxY - fitted.height)
-    return fitted
-}
-
 /// The status bar's project: the one the host reads for the chat's turn, else the newest job
 /// receipt's. Empty names count as none.
 func statusProject(files: String?, row: String?) -> String? {

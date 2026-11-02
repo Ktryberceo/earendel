@@ -65,7 +65,7 @@ pub fn model_role(model: &str) -> (&str, bool) {
 /// The status bar, from Ollama's resident models (`None`: Ollama did not answer), the Heavy
 /// download state and the live turns (`[{chat_id, model, elapsed_ms}]`).
 ///
-/// `line` is the left text, `tone` the dot (`ready`, `loading`, `idle`, `down`); `activity` says
+/// `line` is the left text («Arc al lavoro» while a turn or a job runs), `tone` the dot (`ready`, `loading`, `idle`, `down`); `activity` says
 /// what is being loaded or downloaded and is empty otherwise (S4 defect 3: text only while
 /// something happens).
 pub fn status_payload(resident: Option<&[String]>, heavy: &Value, turns: &[Value]) -> Value {
@@ -103,6 +103,8 @@ pub fn status_payload(resident: Option<&[String]>, heavy: &Value, turns: &[Value
         None => ("down", "Motore non raggiungibile".to_string()),
         Some(_) if !loading.is_empty() => ("loading", "Arc \u{b7} carico il modello".to_string()),
         Some(_) if chat.is_empty() => ("idle", "Arc \u{b7} modello non caricato".to_string()),
+        // A turn or a job running on a resident model: Arc is working, not waiting (final26 live).
+        Some(_) if !turns.is_empty() => ("ready", format!("Arc al lavoro \u{b7} {}", chat.join(" + "))),
         Some(_) => ("ready", format!("Arc pronto \u{b7} {}", chat.join(" + "))),
     };
     let busy: Vec<Value> = turns
@@ -756,6 +758,8 @@ mod tests {
         assert_eq!(got["busy"][0]["chat_id"], json!("c1"));
         let got = status_payload(Some(&["qwen3.6:35b-coding".to_string()]), &json!({"state": "installed"}), &[turn("c1", "qwen3.6:35b-coding")]);
         assert_eq!((got["tone"].clone(), got["activity"].clone()), (json!("ready"), json!("")));
+        // final26 live: with a job running the bar still said «Arc pronto · Heavy».
+        assert_eq!(got["line"], json!("Arc al lavoro · Heavy"));
     }
 
     fn receipt(state: &str, at: f64) -> Receipt {

@@ -338,7 +338,7 @@ final class AgentsPanel: NSObject, NSWindowDelegate {
         panel.contentView = view
         panel.delegate = self
         view.onStop = { [weak self] id in self?.stop(id) }
-        panel.center()
+        WindowChrome.place(panel)
     }
 
     func show(token: String) {

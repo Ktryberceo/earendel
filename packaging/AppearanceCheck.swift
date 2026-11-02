@@ -330,6 +330,15 @@ enum AppearanceCheck {
         expect(AppearanceSettings(defaults).theme == .light && applied.last?.0.theme == .light, "Chiaro picked")
         expect(ThemeChoice.allCases.count >= 10 && settings.gallery.card(0).width > 100 && settings.gallery.bounds.height == ThemeGallery.height,
                "the gallery: \(ThemeChoice.allCases.count) cards in \(settings.gallery.bounds)")
+        // Founder decision 2026-11-02: each card is a button of its own for VoiceOver (name, line,
+        // chosen or not), and pressing it picks that theme.
+        let cards = (settings.gallery.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+        expect(cards.count == ThemeChoice.allCases.count && cards.allSatisfy { $0.accessibilityRole() == .radioButton }
+               && cards.map { $0.accessibilityLabel() ?? "" } == ThemeChoice.allCases.map(\.title), "one button per theme card: \(cards.count)")
+        let nordCard = cards[ThemeChoice.allCases.firstIndex(of: .nord)!]
+        expect(nordCard.accessibilityPerformPress() && settings.gallery.selected == .nord && (nordCard.accessibilityValue() as? Int) == 1,
+               "pressing a card picks its theme")
+        settings.gallery.pick(0)
         settings.gallery.pick(ThemeChoice.allCases.firstIndex(of: .nord)!)
         expect(AppearanceSettings(defaults).palette == .nord && applied.last?.0.palette == .nord && settings.accent.item(at: 0)?.title == "Del tema",
                "a card picks Nord; the first accent reads Del tema")

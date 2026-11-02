@@ -32,19 +32,20 @@ struct ArcHostSettings: Equatable {
     /// The keys of Modelli › Aiutanti; the others are Avanzate › Limiti di Arc.
     static let helperKeys: Set<String> = ["max_helpers", "helper_turns", "helper_minutes"]
     /// A helper's thinking (arc_settings.rs HELPER_EFFORTS).
-    static let helperEfforts: [(id: String, title: String)] = [("normal", "Normale (come oggi)"), ("off", "Spento: risponde subito"), ("deep", "Profondo: pensa di più")]
+    static let helperEfforts: [(id: String, title: String)] = [("normal", "Normale"), ("off", "Spento: risponde subito"), ("deep", "Profondo: pensa di più")]
     var helperEffort = "normal"
 
     var personality = ""
     /// An IANA zone ("Europe/Rome"); "" is the Mac's.
     var timeZone = ""
-    var redactSecrets = false
+    /// On from the start (founder decision 2026-11-02, as in Hermes); the file keeps only an «off».
+    var redactSecrets = true
     /// How long a write to a connected service waits for the person's yes (connectors.rs PENDING_TTL):
     /// 30 minutes as before, or shorter; an unanswered request is a no.
     var approvalMinutes = 30
     static let approvalRange = 2...30
     /// Approvazione dei comandi (host/crates/host/src/command_approval.rs): "never" is today's.
-    static let approvalModes: [(id: String, title: String)] = [("never", "Mai (come oggi)"), ("risky", "Solo rischiosi (consigliato)"), ("always", "Sempre")]
+    static let approvalModes: [(id: String, title: String)] = [("never", "Mai"), ("risky", "Solo rischiosi (consigliato)"), ("always", "Sempre")]
     var approvalMode = "never"
     /// «Consenti sempre», written by the host when the person answers a card. Never exported or
     /// imported: only the person's own answers on this Mac add to it.
@@ -92,7 +93,7 @@ struct ArcHostSettings: Equatable {
         var value: [String: Any] = [:]
         if !personality.isEmpty { value["personality"] = personality }
         if !timeZone.isEmpty { value["time_zone"] = timeZone }
-        if redactSecrets { value["redact_secrets"] = true }
+        if !redactSecrets { value["redact_secrets"] = false }
         let minutes = min(max(approvalMinutes, Self.approvalRange.lowerBound), Self.approvalRange.upperBound)
         if minutes != 30 { value["approval_minutes"] = minutes }
         if approvalMode != "never" { value["approval_mode"] = approvalMode }

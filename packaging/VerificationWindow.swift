@@ -53,7 +53,7 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
         start.action = #selector(begin); stop.action = #selector(cancel)
         report.action = #selector(showReport); export.action = #selector(exportReport)
         stop.isEnabled = false; report.isEnabled = false; export.isEnabled = false
-        panel.center()
+        WindowChrome.place(panel)
     }
 
     func show(token: String, windowID: String) {

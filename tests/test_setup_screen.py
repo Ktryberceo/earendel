@@ -261,5 +261,33 @@ class FirstLogin(unittest.TestCase):
         self.assertEqual(built.returncode, 0, built.stderr)
 
 
+class FirstName(unittest.TestCase):
+    """final26: the first start waited 201 s on a «Come ti chiami?» dialog that could hide behind the
+    window. In the app's window nothing is asked: the macOS full name, else «Utente»."""
+
+    def ask(self, full_name, window=True):
+        script = (ROOT / 'scripts/mac-setup.sh').read_text()
+        function = re.search(r'^ask_name\(\) \{\n.*?^\}\n', script, re.M | re.S).group(0)
+        with tempfile.TemporaryDirectory() as directory:
+            calls = Path(directory) / 'calls'
+            (Path(directory) / 'osascript').write_text(f'#!/bin/bash\necho called >> "{calls}"\necho Utente\n')
+            (Path(directory) / 'id').write_text(f'#!/bin/bash\n[ "$1" = -F ] && printf %s "{full_name}"\n')
+            for name in ('osascript', 'id'):
+                (Path(directory) / name).chmod(0o755)
+            env = {**os.environ, 'PATH': f'{directory}:/usr/bin:/bin'}
+            env.pop('EARENDEL_WINDOW', None)
+            if window:
+                env['EARENDEL_WINDOW'] = '1'
+            out = subprocess.run(['/bin/bash', '-c', function + 'ask_name\n'], capture_output=True, text=True, timeout=30, env=env)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            return out.stdout, calls.exists()
+
+    def test_the_app_window_asks_nothing(self):
+        self.assertEqual(self.ask('Giuseppe Albrizio'), ('Giuseppe Albrizio', False))
+
+    def test_no_macos_name_gives_a_neutral_one(self):
+        self.assertEqual(self.ask(''), ('Utente', False))
+
+
 if __name__ == '__main__':
     unittest.main()

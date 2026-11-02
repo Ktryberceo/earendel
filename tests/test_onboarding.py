@@ -119,6 +119,14 @@ class Wiring(unittest.TestCase):
         for gone in ('contentsOf:', 'Data(contentsOf', 'URLSession', 'Process(', 'String(contentsOf'):
             self.assertNotIn(gone, apps)
 
+    def test_the_presentations_name_renames_the_chat_account(self):
+        # The chat account is named from macOS at the first start; the name written in la
+        # presentazione renames it (Open WebUI's own profile route, its picture kept).
+        block = self.window.split('view.onName = {', 1)[1][:900]
+        self.assertIn('"/api/v1/auths/"', block)
+        self.assertIn('"/api/v1/auths/update/profile"', block)
+        self.assertIn('"profile_image_url"', block)
+
     def test_new_settings_are_exported(self):
         sections = (PACKAGING / 'SettingsSections.swift').read_text()
         for key in ('EarendelCallName', 'EarendelAbout', 'EarendelProjectsFolder', 'EarendelVoiceReadAloud', 'EarendelVoiceDictation'):

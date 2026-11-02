@@ -49,6 +49,8 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     /// After Salva: the chat's language (it reloads), the voice in the chat, the end.
     var onLanguage: (String) -> Void = { _ in }
     var onVoice: (Bool) -> Void = { _ in }
+    /// After Salva: the person's name, for the chat's account (named from macOS at the first start).
+    var onName: (String) -> Void = { _ in }
     /// The window's own layout state changed (a pick, Salta putting it back): lay the window out.
     var onLayout: () -> Void = {}
     /// «Collega le tue app»: the host's connectors (nil: no answer), the Mac's app and tool names
@@ -322,6 +324,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         }
         if answers.language != startLanguage { onLanguage(answers.language) }
         if voiceShown, let voice = answers.voice { onVoice(voice) }
+        if !answers.trimmedName.isEmpty { onName(answers.trimmedName) }
         greet(answers) { [weak self] line in
             guard let self, let line else { return }
             self.greeting = line

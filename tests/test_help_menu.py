@@ -61,5 +61,16 @@ class Wiring(unittest.TestCase):
         self.assertNotIn('packaging/HelpCheck.swift', sources)
 
 
+
+class HelpText(unittest.TestCase):
+    def test_the_help_describes_this_app(self):
+        # final26 live: the help named Ollama (the engine is Earendel's own) and sent the person to
+        # Impostazioni › Spazio di lavoro to import a folder (it is the Progetti window's button).
+        help_text = (PACKAGING / 'HelpWindow.swift').read_text()
+        self.assertNotIn('Ollama', help_text)
+        self.assertNotIn('Spazio di lavoro', help_text)
+        self.assertIn('Importa cartella…', help_text)
+        self.assertIn('Importa cartella…', (PACKAGING / 'DeveloperWindow.swift').read_text())
+
 if __name__ == '__main__':
     unittest.main()

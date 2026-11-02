@@ -31,13 +31,24 @@ class WindowLimits(unittest.TestCase):
     def test_the_window_fits_its_saved_frame_to_the_screen(self):
         window = (ROOT / 'packaging/EarendelWindow.swift').read_text()
         autosave = window.index('window.setFrameAutosaveName("EarendelChat")')
-        fit = window.index('window.setFrame(fitWindowFrame(window.frame, visible: (window.screen ?? NSScreen.main)?.visibleFrame, minimum: window.minSize)')
+        # The saved size, fitted to the screen the person is on (WindowChrome.place → placeWindow).
+        fit = window.index('WindowChrome.place(window)')
         self.assertLess(autosave, fit)
         views = (ROOT / 'packaging/WorkspaceViews.swift').read_text()
         self.assertEqual(views.count('columnWidth('), 4)
         for name in ('CapabilitiesPage', 'ConnectorsPage', 'MemoryPage', 'TerminalPage', 'ArtifactsPage', 'WorkspacePages'):
             self.assertIn('pageTrailing(', (ROOT / f'packaging/{name}.swift').read_text(), name)
 
+
+
+class WindowPlacement(unittest.TestCase):
+    def test_no_window_is_centred_by_appkit(self):
+        # final26: center() followed a saved frame or AppKit's main screen onto the other display;
+        # every window opens through WindowChrome.place (placeWindow, checked in WorkspaceCheck).
+        for source in sorted((ROOT / 'packaging').glob('*.swift')):
+            if source.name.endswith(('Check.swift', 'Preview.swift')):
+                continue
+            self.assertNotIn('.center()', source.read_text(), source.name)
 
 if __name__ == '__main__':
     unittest.main()

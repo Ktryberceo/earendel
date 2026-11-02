@@ -98,3 +98,8 @@ class SessionRenameDelete(unittest.TestCase):
         rename = rename[:rename.index('\n    }\n')]
         self.assertIn('renamedTitle(field.stringValue, current: current)', rename)
         self.assertIn('body: ["chat": ["title": title]]', rename)
+        # final26 live: the tab and the sidebar took the new name, the title atop the chat kept the
+        # old one. The shown chat reloads once renamed, unless an answer is still coming in it.
+        self.assertIn('chat == self.shownChat', rename)
+        self.assertIn('self.webView?.reload()', rename)
+        self.assertIn('"busy"', rename)

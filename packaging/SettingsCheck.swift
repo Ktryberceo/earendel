@@ -335,16 +335,17 @@ enum SettingsCheck {
         let turns = arc.limitPopups["max_turns"]!
         turns.selectItem(at: turns.itemArray.firstIndex { $0.representedObject as? Int == 120 }!)
         arc.hostChanged(turns)
-        arc.redactSecrets.state = .on
+        expect(arc.redactSecrets.state == .on, "«Oscura i segreti» on from the start")
+        arc.redactSecrets.state = .off
         arc.hostChanged(arc.redactSecrets)
         arc.approvalTimeout.selectItem(at: 1)
         arc.hostChanged(arc.approvalTimeout)
-        expect(arc.approvalMode.titleOfSelectedItem == "Mai (come oggi)" && arc.approvalMode.itemTitles.contains("Solo rischiosi (consigliato)"), "today's default, the advised one named")
+        expect(arc.approvalMode.titleOfSelectedItem == "Mai" && arc.approvalMode.itemTitles.contains("Solo rischiosi (consigliato)"), "today's default, the advised one named")
         arc.approvalMode.selectItem(at: 1)
         arc.hostChanged(arc.approvalMode)
         var file = try! JSONSerialization.jsonObject(with: Data(contentsOf: host)) as! [String: Any]
         expect(file["personality"] as? String == "concisa" && file["time_zone"] as? String == "Asia/Tokyo" && file["max_turns"] as? Int == 120
-               && file["redact_secrets"] as? Bool == true && file["approval_minutes"] as? Int == 5 && file["max_helpers"] == nil
+               && file["redact_secrets"] as? Bool == false && file["approval_minutes"] as? Int == 5 && file["max_helpers"] == nil
                && file["approval_mode"] as? String == "risky", "host file: \(file)")
         // «Consenti sempre» as the host writes it: listed, Togli asks again.
         var withList = file

@@ -502,9 +502,9 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 760, height: 650)
         window.setFrameAutosaveName("EarendelChat")
-        // A frame saved larger than the screen (final22: 1646 pt on 1280) comes back inside it.
-        window.setFrame(fitWindowFrame(window.frame, visible: (window.screen ?? NSScreen.main)?.visibleFrame, minimum: window.minSize), display: false)
-        window.center()
+        // The saved size, on the screen the person is on and inside it (final22: 1646 pt on 1280;
+        // final26: after a reset it opened on the other display).
+        WindowChrome.place(window)
         setupView.onRetry = { [weak self] in self?.retrySetup(nil) }
         window.contentView = setupView
     }
@@ -1954,8 +1954,13 @@ extension ChatWindow: NSMenuItemValidation {
         alert.beginSheetModal(for: window) { [weak self] answer in
             guard answer == .alertFirstButtonReturn, let self, let title = renamedTitle(field.stringValue, current: current) else { return }
             self.client.send("POST", "/api/v1/chats/\(chat)", body: ["chat": ["title": title]]) { [weak self] code, _ in
-                if code != 200 { self?.tell("Nome non cambiato", "Il servizio della chat non ha risposto. Riprova tra poco.") }
-                self?.refreshSessions()
+                guard let self else { return }
+                if code != 200 { self.tell("Nome non cambiato", "Il servizio della chat non ha risposto. Riprova tra poco.") }
+                self.refreshSessions()
+                // The page shows the title it loaded (final26 live): the shown chat reloads, unless an
+                // answer is still coming in it.
+                let busy = (self.statusBar.status?["busy"] as? [[String: Any]] ?? []).contains { $0["chat_id"] as? String == chat }
+                if code == 200, chat == self.shownChat, !busy { self.webView?.reload() }
             }
         }
     }
@@ -2601,6 +2606,16 @@ extension ChatWindow {
             self?.webView?.evaluateJavaScript("localStorage.setItem('locale', '\(jsString(locale))'); location.reload();")
         }
         view.onVoice = { [weak self] on in self?.applyVoice(on) }
+        // The chat account was named from macOS at the first start: the name written here renames
+        // it (Open WebUI's profile route wants the picture too, so the saved one is sent back).
+        view.onName = { [weak self] name in
+            guard let self else { return }
+            self.client.request("GET", "/api/v1/auths/") { [weak self] code, profile in
+                guard let self, code == 200, let profile, (profile["name"] as? String) != name else { return }
+                let body: [String: Any] = ["name": name, "profile_image_url": profile["profile_image_url"] as? String ?? "/user.png"]
+                self.client.send("POST", "/api/v1/auths/update/profile", body: body) { _, _ in }
+            }
+        }
         view.onLayout = { [weak self] in self?.applyLayoutPreset() }
         // The host's list also looks for installed desktop apps (Blender…): asked only after the
         // person's answer, and their rows shown only after a yes.

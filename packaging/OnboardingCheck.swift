@@ -91,6 +91,7 @@ enum OnboardingCheck {
         redoEditsTheSameEntries()
         voiceStepOnlyWithThePackage()
         voiceWaitsForAnAnswer()
+        theNameReachesTheChatAccount()
         summaryEditReturnsToTheSummary()
         greetingWithoutAModel()
         theAppearanceIsAspettos()
@@ -253,6 +254,24 @@ enum OnboardingCheck {
     /// final26 (E-043): «No» arrived already chosen on the voice step, from a read-aloud setting
     /// saved before. The first presentation chooses nothing until the person does (as the apps' Sì
     /// and No, G-129); nothing chosen saves nothing; Rifai shows the saved choice.
+    /// The chat's account is named from macOS at the first start (no question there); the name
+    /// written here renames it at Salva. Salta renames nothing.
+    static func theNameReachesTheChatAccount() {
+        let view = make(fresh("account-name"), host: FakeMemoryHost(), log: LookLog(), voice: false)
+        var names: [String] = []
+        view.onName = { names.append($0) }
+        view.nameField.stringValue = "  Giuseppe Albrizio "
+        go(view, .summary)
+        view.continuePressed(nil)
+        expect(names == ["Giuseppe Albrizio"], "Salva renames the chat account: \(names)")
+        let skipped = make(fresh("account-skip"), host: FakeMemoryHost(), log: LookLog(), voice: false)
+        var none: [String] = []
+        skipped.onName = { none.append($0) }
+        skipped.nameField.stringValue = "Altro"
+        skipped.skipPressed(nil)
+        expect(none.isEmpty, "Salta renames nothing")
+    }
+
     static func voiceWaitsForAnAnswer() {
         for saved in [nil, false, true] as [Bool?] {
             let defaults = fresh("voice-first-\(String(describing: saved))")

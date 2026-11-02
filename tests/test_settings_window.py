@@ -71,6 +71,12 @@ class Wiring(unittest.TestCase):
         names = [n.strip().strip('"') for n in pages.group(1).split(',')]
         self.assertEqual(names[pane], "Arc", names)
 
+    def test_no_label_says_come_oggi(self):
+        # Founder decision 2026-11-02: «(come oggi)» leaves the labels; the default is just the default.
+        for source in sorted(PACKAGING.glob('*.swift')):
+            if not source.name.endswith('Check.swift'):
+                self.assertNotIn('(come oggi)', source.read_text(), source.name)
+
     def test_the_settings_window_gets_the_work_windows_actions(self):
         for hook in (                     'settings.onOpenProjects = { [weak self] in self?.openProjects(nil) }',
                      'settings.onVerify = { [weak self] host in self?.verifyEarendel(over: host) }',

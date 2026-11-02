@@ -645,6 +645,31 @@ final class AppearancePreview: NSView {
 
 // MARK: - Aspetto's theme gallery
 
+/// One theme card of the gallery, as VoiceOver sees it: a radio button.
+final class ThemeCardElement: NSAccessibilityElement {
+    private weak var gallery: ThemeGallery?
+    let index: Int
+
+    init(gallery: ThemeGallery, index: Int) {
+        self.gallery = gallery
+        self.index = index
+        super.init()
+        let theme = ThemeGallery.themes[index]
+        setAccessibilityRole(.radioButton)
+        setAccessibilityLabel(theme.title)
+        setAccessibilityHelp(theme.line)
+        setAccessibilityParent(gallery)
+    }
+
+    override func accessibilityValue() -> Any? { gallery?.indexOfSelectedItem == index ? 1 : 0 }
+    override func accessibilityFrame() -> NSRect { gallery?.screenRect(ofCard: index) ?? .zero }
+    override func accessibilityPerformPress() -> Bool {
+        guard let gallery else { return false }
+        gallery.pick(index)
+        return true
+    }
+}
+
 /// The themes as cards, four to a row: a small window in the theme (for the appearance on screen:
 /// light, dark, or the Mac's), its name and one line. The chosen one has a 2 pt edge in its accent.
 final class ThemeGallery: NSControl {
@@ -712,6 +737,17 @@ final class ThemeGallery: NSControl {
         }
     }
     override func accessibilityPerformPress() -> Bool { pick((indexOfSelectedItem + 1) % Self.themes.count); return true }
+
+    /// Each card a button of its own for VoiceOver (founder decision 2026-11-02): its name, its
+    /// line, chosen or not; pressing it picks that theme.
+    private lazy var cardElements: [ThemeCardElement] = Self.themes.indices.map { ThemeCardElement(gallery: self, index: $0) }
+    override func accessibilityChildren() -> [Any]? { cardElements }
+
+    /// The card's rect on screen, for VoiceOver's cursor.
+    func screenRect(ofCard index: Int) -> NSRect {
+        guard let window else { return .zero }
+        return window.convertToScreen(convert(card(index), to: nil))
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua

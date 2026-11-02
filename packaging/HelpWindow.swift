@@ -12,11 +12,11 @@ enum EarendelHelp {
 
     static let sections: [Section] = [
         Section(title: "Cosa fa Earendel",
-                text: "Arc, l'assistente di Earendel, lavora sul tuo Mac con modelli aperti eseguiti in locale da Ollama. Le sessioni, i progetti e i file restano sul Mac."),
+                text: "Arc, l'assistente di Earendel, lavora sul tuo Mac con modelli aperti eseguiti in locale dal motore integrato di Earendel. Le sessioni, i progetti e i file restano sul Mac."),
         Section(title: "Iniziare",
                 text: "Nuova sessione (⌘N) apre una conversazione. Scrivi cosa ti serve: Arc risponde, oppure avvia un lavoro sul progetto quando la richiesta lo chiede."),
         Section(title: "Lavorare su un progetto",
-                text: "Importa una cartella tra i progetti di Arc da Impostazioni › Spazio di lavoro. Con «Progetto» attivo sopra il campo di testo, i messaggi di quella sessione vanno al lavoro sul progetto, con build e test."),
+                text: "Importa una cartella tra i progetti di Arc dalla finestra Progetti, con «Importa cartella…». Con «Progetto» attivo sopra il campo di testo, i messaggi di quella sessione vanno al lavoro sul progetto, con build e test."),
         Section(title: "Vedere cosa fa Arc",
                 text: "Attività di Arc racconta i lavori passo per passo, con il comando esatto su richiesta. Agenti mostra gli aiutanti al lavoro. Ferma interrompe un lavoro e chiede prima conferma."),
         Section(title: "File e terminale",
@@ -78,7 +78,7 @@ final class HelpWindow: NSObject {
             scroll.topAnchor.constraint(equalTo: content.safeAreaLayoutGuide.topAnchor),
             scroll.bottomAnchor.constraint(equalTo: content.bottomAnchor),
         ])
-        panel.center()
+        WindowChrome.place(panel)
     }
 
     func show() {

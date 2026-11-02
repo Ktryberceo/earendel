@@ -216,6 +216,20 @@ enum WorkspaceCheck {
         fitted = fitWindowFrame(CGRect(x: 0, y: 0, width: 400, height: 300), visible: screen, minimum: minimum)
         expect(fitted.width == 760 && fitted.height == 650, "never below the minimum: \(fitted)")
         expect(fitWindowFrame(inside, visible: nil, minimum: minimum) == inside, "no screen known: unchanged")
+        // final26: after a clean reset the windows opened on the other display, above the laptop's
+        // (y beyond its top), where the person was not looking. A window opens centred on the screen
+        // the person is on: the one holding the window in use, else the pointer's.
+        let laptop = (frame: CGRect(x: 0, y: 0, width: 1512, height: 982), visible: CGRect(x: 0, y: 0, width: 1512, height: 949))
+        let studio = (frame: CGRect(x: -200, y: 982, width: 2560, height: 1440), visible: CGRect(x: -200, y: 982, width: 2560, height: 1415))
+        let screens = [studio, laptop]
+        var placed = placeWindow(size: CGSize(width: 1100, height: 760), minimum: minimum, screens: screens, using: nil, pointer: CGPoint(x: 700, y: 400))
+        expect(laptop.visible.contains(placed) && abs(placed.midX - laptop.visible.midX) < 1, "first window: on the pointer's screen, centred: \(placed)")
+        placed = placeWindow(size: CGSize(width: 1100, height: 760), minimum: minimum, screens: screens, using: CGRect(x: 300, y: 100, width: 900, height: 700), pointer: CGPoint(x: 900, y: 1500))
+        expect(laptop.visible.contains(placed), "a panel: on the screen of the window in use, not the pointer's: \(placed)")
+        placed = placeWindow(size: CGSize(width: 1646, height: 1200), minimum: minimum, screens: screens, using: nil, pointer: CGPoint(x: 10, y: 10))
+        expect(laptop.visible.contains(placed) && placed.width == 1512, "larger than the screen: fitted into it: \(placed)")
+        placed = placeWindow(size: CGSize(width: 600, height: 400), minimum: CGSize(width: 0, height: 0), screens: screens, using: nil, pointer: CGPoint(x: 5000, y: 5000))
+        expect(studio.visible.contains(placed), "pointer nowhere known: the first screen (the menu bar's): \(placed)")
     }
 
     /// The bottom terminal (layout Sviluppo): its height and its switches.

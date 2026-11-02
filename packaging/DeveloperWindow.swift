@@ -188,7 +188,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         importDataButton.action = #selector(importData)
         inspectDataButton.action = #selector(inspectData)
         rollbackDataButton.action = #selector(rollbackData)
-        renderSelection(); updateControls(); panel.center()
+        renderSelection(); updateControls(); WindowChrome.place(panel)
     }
 
     func show(token: String, windowID: String) {
@@ -957,7 +957,7 @@ final class LivePreviewWindow: NSObject, NSWindowDelegate, WKNavigationDelegate,
             self.page.configuration.userContentController.add(list)
             self.page.load(URLRequest(url: url))
         }
-        panel.center()
+        WindowChrome.place(panel)
     }
 
     func show() {

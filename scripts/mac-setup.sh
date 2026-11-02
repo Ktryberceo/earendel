@@ -507,9 +507,15 @@ start_existing() {
   chat_ready
 }
 
+# The chat account's name. In the app's window nothing is asked (final26: the first start waited
+# 201 s on a dialog that could hide behind the window): the macOS full name, else «Utente";
+# la presentazione renames the account with the name the person writes there.
 ask_name() {
   local answer
-  answer="$(osascript <<'EOF'
+  if [ -n "${EARENDEL_WINDOW:-}" ]; then
+    answer="$(id -F 2>/dev/null || true)"
+  else
+    answer="$(osascript <<'EOF'
 try
   set r to display dialog "Come ti chiami?" default answer "Utente" buttons {"Continua"} default button "Continua" with title "Earendel"
   return text returned of r
@@ -518,9 +524,10 @@ on error
 end try
 EOF
 )"
-  if [ "$answer" = "__cancel__" ]; then
-    printf '%s' "$answer"
-    return 0
+    if [ "$answer" = "__cancel__" ]; then
+      printf '%s' "$answer"
+      return 0
+    fi
   fi
   answer="$(printf '%s' "$answer" | tr -cd '[:alnum:][:space:]-' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
   if [ -z "$answer" ]; then

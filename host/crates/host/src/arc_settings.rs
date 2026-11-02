@@ -76,7 +76,8 @@ impl ArcSettings {
         ArcSettings {
             personality: personality.to_string(),
             time_zone: zone.to_string(),
-            redact_secrets: v.get("redact_secrets").and_then(Value::as_bool).unwrap_or(false),
+            // On from the start (founder decision 2026-11-02): only the person's «off» stops it.
+            redact_secrets: v.get("redact_secrets").and_then(Value::as_bool).unwrap_or(true),
             approval_minutes: v.get("approval_minutes").and_then(Value::as_u64).map(|n| n.clamp(2, 30)).unwrap_or(30),
             approval_mode: v.get("approval_mode").and_then(Value::as_str).filter(|m| ["never", "risky", "always"].contains(m)).unwrap_or("never").to_string(),
             allow_commands: v.get("allow_commands").and_then(Value::as_array)
@@ -134,7 +135,8 @@ mod tests {
         let today = ArcSettings::read_at(Path::new("/nonexistent/arc-settings.json"));
         assert_eq!(today, ArcSettings::default());
         assert_eq!((today.max_turns, today.generation_retries, today.read_limit_bytes, today.output_excerpt_bytes), (80, 1, 32 * 1024, 3072));
-        assert_eq!((today.max_helpers, today.approval_minutes, today.redact_secrets), (4, 30, false));
+        // «Oscura i segreti» on from the start (founder decision 2026-11-02).
+        assert_eq!((today.max_helpers, today.approval_minutes, today.redact_secrets), (4, 30, true));
         assert_eq!((today.helper_turns, today.helper_wall_s, today.helper_think_bytes), (10, 900.0, 8 * 1024));
         let helpers = ArcSettings::from_value(&json!({"helper_turns": 99, "helper_minutes": 2, "helper_effort": "off"}));
         assert_eq!((helpers.helper_turns, helpers.helper_wall_s, helpers.helper_think_bytes), (40, 300.0, 0));

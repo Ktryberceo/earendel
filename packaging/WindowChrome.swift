@@ -23,6 +23,15 @@ enum WindowChrome {
         return panel
     }
 
+    /// Opens `window` on the screen the person is on (placeWindow), instead of `center()`, which
+    /// follows a saved frame or AppKit's main screen to another display.
+    static func place(_ window: NSWindow) {
+        let using = [NSApp.keyWindow, NSApp.mainWindow].compactMap { $0 }.first { $0 !== window && $0.isVisible }?.frame
+        let screens = NSScreen.screens.map { (frame: $0.frame, visible: $0.visibleFrame) }
+        window.setFrame(placeWindow(size: window.frame.size, minimum: window.minSize, screens: screens, using: using, pointer: NSEvent.mouseLocation),
+                        display: false)
+    }
+
     static func apply(_ window: NSWindow) {
         window.styleMask.insert(.fullSizeContentView)
         window.titlebarAppearsTransparent = true
@@ -65,4 +74,33 @@ final class TitlebarDragArea: NSView {
     }
 
     override func isAccessibilityElement() -> Bool { false }
+}
+
+// MARK: - Where windows open
+
+/// The work window's frame brought back inside the screen's visible area: a frame saved larger
+/// than the screen (or on a screen no longer there) shrinks and moves in, never below `minimum`.
+/// Live on final22: a 1646 pt frame saved during the column-drag defect reopened past the screen.
+func fitWindowFrame(_ frame: CGRect, visible: CGRect?, minimum: CGSize) -> CGRect {
+    guard let visible, visible.width > 0, visible.height > 0 else { return frame }
+    var fitted = frame
+    fitted.size.width = max(min(frame.width, visible.width), min(minimum.width, visible.width))
+    fitted.size.height = max(min(frame.height, visible.height), min(minimum.height, visible.height))
+    fitted.origin.x = min(max(frame.minX, visible.minX), visible.maxX - fitted.width)
+    fitted.origin.y = min(max(frame.minY, visible.minY), visible.maxY - fitted.height)
+    return fitted
+}
+
+/// Where a window opens: centred on the screen the person is on, the one holding the window in use
+/// (`using`), else the pointer's, else the first (the menu bar's); fitted into it. final26: after a
+/// clean reset the windows opened on the other display, where the person was not looking.
+func placeWindow(size: CGSize, minimum: CGSize, screens: [(frame: CGRect, visible: CGRect)], using: CGRect?, pointer: CGPoint) -> CGRect {
+    func screen(holding rect: CGRect) -> (frame: CGRect, visible: CGRect)? {
+        screens.max { $0.frame.intersection(rect).width * $0.frame.intersection(rect).height < $1.frame.intersection(rect).width * $1.frame.intersection(rect).height }
+            .flatMap { $0.frame.intersects(rect) ? $0 : nil }
+    }
+    let chosen = using.flatMap(screen(holding:)) ?? screens.first { $0.frame.contains(pointer) } ?? screens.first
+    guard let visible = chosen?.visible else { return CGRect(origin: .zero, size: size) }
+    let centred = CGRect(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2, width: size.width, height: size.height)
+    return fitWindowFrame(centred, visible: visible, minimum: minimum)
 }
