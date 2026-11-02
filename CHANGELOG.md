@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Memory: one rule for every model, checked by a simulator
+- Every memory decision (who loads, who leaves, who answers) is now one pure policy
+  (`engine/src/policy.rs`, docs/design/memory-plan.md), run by the engine and by a deterministic
+  simulator over recorded memory timelines with six invariants checked on every step.
+- Nothing loads into swap: Light no longer loads whatever macOS reads (it yields and Heavy answers),
+  a preload of Medium that does not fit is refused with the reason, and idle models are not unloaded
+  for a load that would not fit anyway.
+- With the founder's apps open Light yields before it loads instead of loading and leaving a moment
+  later; its classifier calls go to the chat model loaded in its place, never sending away the
+  person's Medium; Light comes back only beside a loaded Heavy.
+- Notes say what decided: «lo swap è cresciuto di N GB» when growth refused, and after 10 minutes a
+  waiting Heavy's note stops saying «aspetta» and says the resident answers until memory frees.
+
 ### Arc searches the project's files and reads long files by lines
 - New job tool `search_files {pattern?, glob?}` for every job model, local and cloud, and for every
   subagent kind (explore included): file paths by glob, or matching lines as `path:line: text`, at

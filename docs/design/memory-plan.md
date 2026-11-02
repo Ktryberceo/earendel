@@ -1,6 +1,7 @@
 # Memory plan: the host decides what stays loaded
 
-Status: implemented in `host/crates/engine/src/plan.rs` (2026-11-02). Idea from DwarfStar (ds4,
+Status: implemented in `host/crates/engine/src/plan.rs` (the budget and the resident set) and
+`policy.rs` (every decision), 2026-11-02. Idea from DwarfStar (ds4,
 `output/dwarfstar-studio/RAPPORTO.md` §1); no code copied.
 
 ## Problem
@@ -55,62 +56,64 @@ On the CPU (the default placement) the facade counts it at 0 GB on the GPU budge
 llama-server child minus its file-backed pages, `footprint` or `vmmap --summary`). If it is larger,
 count it in `memory_of` for CPU placement. On the GPU it counts 3.77 and waits when it does not fit.
 
-## Rules
+## The decisions: one rule (since 2026-11-02, `policy.rs`)
 
-- A resident never makes room for another model, and never unloads for a non-resident one. A
-  resident always loads: the plan reserved its room within the budget, whatever macOS reads now.
-- Only idle non-residents (Medium, Vision, a non-resident embedding model) unload to make room,
-  idlest first, as before.
-- A non-resident chat model that does not fit beside the residents, after the idle non-residents left, is not
-  loaded. The chat request goes to a resident chat model (Heavy when loaded, else Light). The answer
-  starts with an Italian note, for example «_Arc Medium non entra adesso in memoria accanto ai
-  modelli che restano caricati (servono 26,6 GB, ne restano 1,2 dei 41,2 per i modelli): rispondo
-  con Arc Heavy._». A non-chat model (vision, embedding on the GPU) gets 503 with the same
-  reason and what it waits for: «Non lo carico per non mandare il Mac in swap: aspetto che un
-  modello non residente lasci la memoria. Riprova tra qualche minuto.»
-- Explicit entry: a preload (Ollama's empty request) of a non-resident model, or a chat that names a
-  non-resident chat model (Medium, which only the person picks: the chat's selector, Verifica; final27o), is the person's
-  choice. An explicit entry counts macOS's own estimate of what is available too (the larger of it and the strict reading) while swap is not growing, and a model no larger than the idle residents leaving for it always fits the reading (final27p). Idle residents in its way are unloaded and logged as «unloaded explicitly». When the
-  non-resident leaves (its keep_alive ends), `rewarm` loads the residents again.
-- Unchanged, already explicit and logged: a developer job holding Light out under pressure
-  (`job_open`), held pressure bringing Heavy to one slot, «Libera memoria».
+Every decision is a pure function of a view (the models: GB, loaded, busy, resident, kept; what
+macOS reads; swap's growth) in `host/crates/engine/src/policy.rs`. The facade only builds the view and
+carries the decision out. `tests/memory_sim.rs` runs the same functions over recorded memory
+timelines and checks six invariants on every step (below).
 
-## The fixed budget is a ceiling; what macOS has free decides each load
+**A load fits** when the model (with Light still to load beside a resident) plus the 5 GB margin
+is within the reading plus what idle models that may leave free, the loaded models stay within the
+budget, and swap is not growing (> 0.5 GB in a minute); or it takes the place of idle models at
+least as large. The reading is the strict figure (free + file-backed + purgeable pages less the
+loaded weights); for the person's explicit choice, the larger of it and macOS's own estimate. The same
+rule holds for every model, Light included: Light is no longer a floor that loads whatever macOS
+reads (final27f: 7.6 GB available, swap +6 GB).
 
-final27f (2026-11-02): with Docker off the plan let Heavy load with 25.9 GB available and Light
-then with 7.6, and swap went from 12.4 to 18.4 GB during the 34 s start (≈9 GB wired outside the
-models). So a resident other than Light loads only when it fits, beside Light (loaded, or still to
-load unless a job holds it out) and the 5 GB margin, in what macOS has available at that moment,
-after idle non-residents leave. Heavy's slots are chosen the same way (`planned_slots`). Until it
-fits, Heavy is kept and waits: a preload answers `done_reason: "deferred"`, a chat for Heavy is
-answered by Light with «_Arc Heavy aspetta che il Mac liberi memoria (servono 41,4 GB insieme ad Arc
-Light, macOS ne ha liberi 25,9): rispondo con Arc Light._», and `rewarm` loads Heavy by itself once
-it fits. Light is the floor: it always loads. engine.log says each decision («… waits for memory»,
-«… preload deferred», «…: N slots for this load»).
+**Who may leave**, only when idle and only as many as needed (none when the load would not fit
+anyway): models outside the plan, always (a kept one of 20 GB or more only for a larger model);
+residents but Light for the person's explicit choice (a preload, or a chat naming Medium); Light for
+Heavy when the two do not fit together and Heavy fits alone (Heavy first, final27h).
 
-### What counts as available (final27g)
+**Who answers** a request for a model that does not fit: a loaded chat model (Heavy, Light, Medium;
+for images one with a projector), else a resident that fits, with a note that opens the answer;
+otherwise 503 with the reason. Nothing waits for memory. Light's own requests (the classifier) while
+it yields go, without a note, to the chat model loaded in its place, Heavy or the person's Medium, so
+they never send that model away.
 
-On final27g Heavy never loaded: with swap almost full (18.5 of 20.5 GB) the reading was vm_stat's
-free + inactive + speculative + purgeable (22.1 GB), while `memory_pressure` said 64 % free and much
-of the memory was file pages (a good part Heavy's own GGUF from its previous load). File-backed
-pages are dropped, never swapped, so the figure is now free + file-backed + purgeable pages, less the
-weight files of the models loaded now (also file-backed, but in use). Heavy's own cached file pages
-count as available, which is right: loading Heavy reuses them. The no-swap guarantee is the swap
-trend: swap grown by more than 0.5 GB in the last minute keeps a waiting resident out whatever the
-reading says. The chat note and engine.log print the same sentence with the same numbers, and
-engine.log says «… was waiting for memory: it loads now» when a waiting resident loads.
+**Residents later**: the reaper (`Policy::tick`, only while no request runs) loads Light back beside
+a loaded Heavy after it has yielded for 5 minutes and fits, else the first kept resident that fits,
+Light first. At a start where Light and Heavy do not fit together but Heavy fits alone, Light yields
+before it loads. A resident that waits says «aspetta che il Mac liberi memoria» for 10 minutes
+(`WAIT_MAX`); then the note says the resident model answers «finché non si libera memoria».
 
-### When Light and Heavy do not both fit: Heavy first (final27h)
+**Notes** print the decision's own numbers: GB needed and GB left (the smaller of the budget's room
+and the reading's less the margin), so needed > left whenever memory refused; when swap growth
+refused, the note says so («lo swap è cresciuto di N GB»). engine.log prints the same sentence.
 
-With the founder's apps open (anonymous 17.7 GB, wired 20.2 GB with Light) about 23 GB are left
-beside Light for Heavy's 25.4 plus the margin; two better measures of free memory did not change that
-(LEARNINGS 2026-11-02). So when Heavy does not fit beside Light but fits alone, Heavy has priority:
-an idle Light is unloaded once («roles swapped» in engine.log) and yields its room. Requests for Light,
-the classifier's among them, go to Heavy as they are (thinking stays off, no note in the answer), and
-a preload of Light answers `deferred`. Light comes back by itself after `light_return_after` (5 min)
-once it fits beside Heavy with the margin, within the budget, and swap is not growing. Nothing unloads
-Light or Heavy for the other in any other case, so there is at most one swap of roles per change of
-memory. The documents and images models still load only when they fit, else they wait and say so.
+Unchanged and outside the policy: a developer job holding Light out under pressure (`job_open`),
+held pressure bringing Heavy to one slot, Heavy's slots at load (`planned_slots`), the documents
+model on the GPU only when it fits (`place_documents_model`), «Libera memoria».
+
+### Invariants the simulator checks
+
+Timelines: idle Mac, the founder's apps (≈23 GB beside Light), apps growing during a job, Docker at
+start (25.9 GB available), swap full but steady, swap growing, memory going up and down. Requests:
+chats on each level, the classifier, a job with chats during it, a document, an image, a cloud chat,
+Verifica, held pressure.
+
+1. No load grows swap, and none happens while swap grows.
+2. No model serving a running request is unloaded.
+3. Light and Heavy swap roles at most once per change of memory; Light's calls never send away the
+   chat model the person is using.
+4. Every note's numbers are the decision's and say why.
+5. Every request is answered in its step; a resident's note stops saying «aspetta» after `WAIT_MAX`.
+6. The person's explicit choice loads whenever it fits once idle models but Light left.
+
+Each invariant was checked against a mutation of the policy back to an old behaviour (Light always
+loads, growth ignored, waits forever, busy models evicted, the explicit choice unable to unload, the
+note printing the budget, Light reloaded under Medium, Light returning without Heavy): each breaks it.
 
 ## Router flags and host decisions
 
@@ -120,7 +123,7 @@ memory. The documents and images models still load only when they fit, else they
 | `--models-memory-margin 2048` | unchanged: a last-resort guard at Metal's 53 GiB, never reached within 41.2 |
 | keep_alive per request (`facade.rs`) | unchanged; Light and Heavy are kept forever, so the reaper never takes them |
 | Heavy's slots from 55 % of RAM, then the reading at load | the plan's slots are the cap; the reading at load may still lower them (`heavy_slots_available`) |
-| `make_room` reading-based for every model | residents by the budget only; non-residents by the budget and the reading |
+| `make_room` reading-based for every model | one rule for every model: the reading and the budget (`policy::fit`) |
 
 ## mlock for Light
 
@@ -133,7 +136,9 @@ Light's 5.6 GB of weights out of swap, the cause of the 14 s first answer. It al
 
 ## What must be verified live
 
-Swap growth over a session with Light and Heavy kept; Light still loaded after a developer job
-(first chat answer ≈7 s, not 14); a Medium request answered by Heavy with the note, and a Medium
-preload unloading Heavy explicitly and Heavy returning after it; `vmmap`/`footprint` of Light's
-process shows the weights wired.
+Swap growth over a session with the founder's apps (Light yields, Heavy alone, no swap growth at
+start); the classifier on Heavy (target ≈2 s); a Medium chat replacing the idle Heavy and Heavy back
+after Medium's keep_alive with no Light reload in between; Docker on at start: Light answers with the
+note, «finché non si libera memoria» after 10 minutes, Heavy loads by itself once Docker stops; a
+document attached with swap growing is refused with the reason (its CPU KV is not counted yet);
+`vmmap`/`footprint` of Light's process shows the weights wired.

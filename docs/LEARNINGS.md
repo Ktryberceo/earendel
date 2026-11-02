@@ -5,6 +5,24 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-02 — Memory rules patched one live round at a time contradicted each other; a simulator
+  of the Mac finds that in milliseconds.** Four live rounds on 2026-11-02 each fixed the last symptom
+  (free-pages reading, reclaimable pages, Heavy first, explicit Medium), and each rule lived in its
+  own function reading the router and macOS at its own moment. A deterministic simulator (RAM 68.72,
+  other apps, compressor, swap; timelines from the entries below) running the decisions as pure
+  functions found at once what the live rounds had not: Light, the «floor», loaded into swap beside
+  Heavy; a Medium preload skipped the check; make_room unloaded idle models for a load that still
+  did not fit; a growth-refused note printed «servono 26,6, ne restano 30,4»; and two cycles the
+  live runs had only hinted at: Light's classifier call reloading Light under the person's Medium,
+  then Heavy sending it away; Light «returning» with Heavy not loaded, then sent away again. Lesson:
+  memory decisions are one pure policy (`policy.rs`) with one rule for every load, and a new rule
+  enters only with a simulator scenario; an invariant counts only after a mutation of the policy
+  breaks it (the swap-role counter missed a cycle until checked that way). Tests:
+  `memory_sim` (7 scenarios, 6 invariants), `facade::light_never_loads_into_swap_beside_heavy_its_requests_go_to_heavy`,
+  `facade::a_preload_of_medium_that_does_not_fit_is_refused_and_nothing_loads`,
+  `facade::when_swap_growth_refuses_medium_the_note_says_so`. Not measured live yet: everything in
+  docs/design/memory-plan.md «What must be verified live».
+
 - **2026-11-02 — A note must print the numbers that decided, and an explicit choice needs the same
   reading as a small start.** final27p, 22:18: Arc Medium chosen in the chat was answered by Heavy with
   «servono 26,6 GB, ne restano 41,2 dei 41,2». The budget allowed Medium once the idle Heavy left, but
