@@ -900,6 +900,19 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-02 — Heavy's MTP draft: no measurable gain or loss on the M2 Max; thermal drift is larger
+  than the difference, so measure in ABBA order.** DwarfStar study idea 7. Bundled llama-server
+  b11960, Earendel closed, q8_0 KV, thinking off, 400 tokens at temperature 0.6. A first run at ctx
+  32768 (no draft first, then n-max 1, 2, 3) suggested 51 vs 40 tok/s against the draft, and was
+  committed (fd39745b) then reverted: the runs came in rising-heat order. At the app's own setting
+  (ctx 2 × 262144, 2 slots), two rounds of three runs each: median prose / code tok/s, n-max 2 41.7 /
+  42.5, no draft 39.3 / 43.8; the second round was ≈20 % slower for both (heat). n-max 3 was clearly
+  slower (≈22 tok/s at ctx 32768, accepted 222/528). Kept n-max 2. Prefill (idea 3), 7,552 tokens:
+  Heavy 1,057 tok/s at ubatch 512, 1,117 at 1024, 1,132 at 2048 (+0.5 GB RSS); Light 525 / 511: batch
+  stays 512; the 81 tok/s Heavy prefill on final27d was swap. Logs: scratchpad ubatch/ of session
+  8aa8eb65.
+
+
 - **2026-11-02 — A reply Open WebUI has closed with no text is finished, not slow.** Live final27c,
   `utenze-2023-2025.csv` (1.7 KB, `context: full`, so the CSV reached the model whole): Heavy made
   three calls ending ≈44 s in (llama-server.log), two native Open WebUI tools ran (events.jsonl `tool
