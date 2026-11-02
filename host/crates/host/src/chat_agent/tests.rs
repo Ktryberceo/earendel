@@ -298,13 +298,11 @@ fn chat_agent_a_small_text_file_is_read_in_the_chat_whole() {
     assert_eq!(action["route"], json!("command"), "larger files keep the exact command");
 }
 
-/// The classifier never thinks (founder decision 2026-11-02: under about 2 s; live final26 routed a
-/// short question in 11.6 s with Light thinking first). Before it, thinking was kept for a first
-/// message, a chat with a project and larger attachments; bench/routing/followups-f1 (Light, 32 x 2)
-/// measured 96.9 % with thinking and 93.8 % without (f22, a correction of a delivered project, was
-/// the extra error). Every kind of chat now routes in one call without thinking.
+/// The classifier's quick «chat» (Light, no thinking; founder decision 2026-11-02: under about 2 s)
+/// is one call for every chat without attachments; an attachment is decided again with thinking
+/// (measured live 2026-11-02: 3 commands on attachments stayed in the chat without it).
 #[test]
-fn every_chat_routes_without_thinking() {
+fn a_chat_without_attachments_routes_in_one_quick_call() {
     if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
         return;
     }
@@ -328,8 +326,12 @@ fn every_chat_routes_without_thinking() {
             let mut routes = routes.clone();
             let mut stream = Script::new(vec![call("reply", json!({"kind": "answer"}))]);
             route_request(&mut body, false, None, None, &mut routes, None, &mut stream).unwrap().unwrap();
-            assert_eq!(stream.sent.len(), 1, "{body}");
+            let attached = body.get("files").is_some();
+            assert_eq!(stream.sent.len(), if attached { 2 } else { 1 }, "{body}");
             assert_eq!((stream.sent[0]["model"].clone(), stream.sent[0]["think"].clone()), (json!(ROUTER_MODEL), json!(false)), "{body}");
+            if attached {
+                assert_eq!((stream.sent[1]["model"].clone(), stream.sent[1]["think"].clone()), (json!(ROUTER_MODEL), json!(true)), "{body}");
+            }
         }
     }
 }

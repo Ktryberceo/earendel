@@ -234,7 +234,11 @@ fn live_routing_sets() {
         }
         let value: Value = serde_json::from_str(&std::fs::read_to_string(dir.join(format!("{set}.json"))).unwrap()).unwrap();
         let rows = value.as_array().cloned().or_else(|| value["cases"].as_array().cloned()).or_else(|| value["requests"].as_array().cloned()).unwrap_or_default();
+        let ids: Vec<String> = std::env::var("EARENDEL_LIVE_ROUTING_IDS").unwrap_or_default().split(',').filter(|s| !s.is_empty()).map(str::to_string).collect();
         for row in rows {
+            if !ids.is_empty() && !ids.iter().any(|i| row["id"].as_str() == Some(i.as_str())) {
+                continue;
+            }
             let text = row["text"].as_str().unwrap_or("");
             let files: Vec<Value> = row["attachments"].as_array().cloned().unwrap_or_default().iter().enumerate()
                 .map(|(i, name)| json!({"type": "file", "id": format!("eval-{i}"), "name": name})).collect();
@@ -258,4 +262,48 @@ fn live_routing_sets() {
         }
     }
     std::fs::write(&out, lines.join("\n") + "\n").unwrap();
+}
+
+/// One scripted answer per classifier call, recording whether each call thought.
+struct Answers {
+    replies: Vec<Value>,
+    thinks: Vec<bool>,
+}
+
+impl ModelStream for Answers {
+    fn start(&mut self, payload: &Value, _timeout: f64) -> Result<(), StreamError> {
+        self.thinks.push(payload["think"] == json!(true));
+        Ok(())
+    }
+    fn next_chunk(&mut self) -> Result<Option<Value>, StreamError> {
+        let call = self.replies.get(self.thinks.len() - 1).cloned().unwrap_or(json!({"name": "reply", "arguments": {"kind": "answer"}}));
+        Ok(Some(json!({"message": {"role": "assistant", "content": "", "tool_calls": [{"function": call}]}, "done": true})))
+    }
+}
+
+/// Measured live 2026-11-02 (bench/routing, 279 cases, Light): without thinking the classifier took
+/// 2 s instead of about 12 but sent 9 chat requests to a project, a file or a command and kept 3
+/// commands on attachments in the chat. Its quick «chat» stands only without attachments; any other
+/// path, or any attachment, is decided again with thinking.
+#[test]
+fn a_quick_choice_stands_only_for_the_chat_without_attachments() {
+    let develop = json!({"name": "start_project", "arguments": {"runtime": "python", "graphical": false, "desktop": false}});
+    let answer = json!({"name": "reply", "arguments": {"kind": "answer"}});
+    let run = |body: &mut Value, replies: Vec<Value>| {
+        let mut stream = Answers { replies, thinks: Vec::new() };
+        let route = route_request(body, false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
+        (route["route"].as_str().unwrap_or("").to_string(), stream.thinks)
+    };
+    // A quick «chat»: one call, no thinking.
+    let mut chat = user("Vorrei imparare a programmare, da dove comincio secondo te e perché proprio da lì");
+    assert_eq!(run(&mut chat, vec![answer.clone()]), ("chat".to_string(), vec![false]));
+    // A quick «project» is checked with thinking, which decides.
+    let mut maybe = user("Vorrei imparare a programmare, da dove comincio secondo te e perché proprio da lì");
+    assert_eq!(run(&mut maybe, vec![develop.clone(), answer.clone()]), ("chat".to_string(), vec![false, true]));
+    let mut build = user("Costruiscimi un programma che rinomina le foto per data");
+    assert_eq!(run(&mut build, vec![develop.clone(), develop.clone()]).1, vec![false, true]);
+    // With an attachment even a quick «chat» is decided with thinking.
+    let mut attached = user("che cosa c'è qui dentro, a grandi linee, secondo te");
+    attached["files"] = json!([{"type": "file", "id": "f1", "name": "note.pdf"}]);
+    assert_eq!(run(&mut attached, vec![answer.clone(), answer]).1, vec![false, true]);
 }

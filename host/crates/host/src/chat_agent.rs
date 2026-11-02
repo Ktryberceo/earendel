@@ -801,7 +801,14 @@ pub fn route_request(
     let messages = conversation(body, history, routes)?;
     let decided = match decide {
         Some(decide) => decide(messages.clone(), project_mode),
-        None => first_action_with(&messages, &json!(model), project_mode, agent_timeout_s(), stream, false),
+        None => {
+            let quick = first_action_with(&messages, &json!(model), project_mode, agent_timeout_s(), stream, false);
+            if quick_choice_stands(&quick, body, history)? {
+                quick
+            } else {
+                first_action_with(&messages, &json!(model), project_mode, agent_timeout_s(), stream, true)
+            }
+        }
     };
     capture_routing(&messages, &decided);
     let (mut action, source) = match decided {
@@ -846,6 +853,18 @@ fn keep_route(body: &mut Value, current: &str, route: Value, routes: &mut Routes
         Some(_) => {}
     }
     Ok(route)
+}
+
+/// The classifier's quick answer (no thinking) stands only when it is the chat in a chat without
+/// attachments or images; any other path, or any attachment, is decided again with thinking. Live
+/// 2026-11-02 (bench/routing, 279 cases, Light): without thinking 2 s instead of about 12, but 9 chat
+/// requests went to a project, a file or a command and 3 commands on attachments stayed in the chat.
+fn quick_choice_stands(quick: &Result<Value, AgentError>, body: &Value, history: Option<&Value>) -> Result<bool, Raise> {
+    let Ok(action) = quick else { return Ok(false) };
+    if action.get("route").and_then(Value::as_str) != Some("chat") {
+        return Ok(false);
+    }
+    Ok(crate::chat_commands::attachments(body)?.is_empty() && !carries_media(body, history))
 }
 
 /// Words that open a question.
