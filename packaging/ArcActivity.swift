@@ -86,19 +86,19 @@ func arcJobNotice(_ result: String, italian: Bool) -> (title: String, body: Stri
     switch result {
     case "verified":
         return italian
-            ? ("Progetto verificato", "Arc ha finito e le prove indipendenti sono passate. Apri la chat per usarlo.")
+            ? (L("Progetto verificato"), L("Arc ha finito e le prove indipendenti sono passate. Apri la chat per usarlo."))
             : ("Project verified", "Arc finished and the independent checks passed. Open the chat to use it.")
     case "reserved":
         return italian
-            ? ("Consegnato con riserve", "Arc ha consegnato, ma qualcosa non è stato confermato. Apri la chat per i dettagli.")
-            : ("Delivered with reservations", "Arc delivered, but something was not confirmed. Open the chat for details.")
+            ? (L("Consegnato con riserve"), L("Arc ha consegnato, ma qualcosa non è stato confermato. Apri la chat per i dettagli."))
+            : (L("Delivered with reservations"), "Arc delivered, but something was not confirmed. Open the chat for details.")
     case "failed":
         return italian
-            ? ("Lavoro non riuscito", "Arc si è fermato senza consegnare. Apri la chat per vedere perché.")
-            : ("Job not completed", "Arc stopped without delivering. Open the chat to see why.")
+            ? (L("Lavoro non riuscito"), L("Arc si è fermato senza consegnare. Apri la chat per vedere perché."))
+            : (L("Job not completed"), "Arc stopped without delivering. Open the chat to see why.")
     case "answered":
         return italian
-            ? ("Arc ha risposto", "Apri la chat per leggere la risposta.")
+            ? (L("Arc ha risposto"), L("Apri la chat per leggere la risposta."))
             : ("Arc answered", "Open the chat to read the answer.")
     default:
         return nil
@@ -171,11 +171,11 @@ func sessionsAsking(before: [String: String]?, now: [String: String]) -> [(chat:
 func askingNotice(_ kind: ArcNotice, title: String) -> (title: String, body: String) {
     switch kind {
     case .approval: return ("Arc aspetta un’approvazione", "«\(title)»: apri la chat per approvare o rifiutare.")
-    default: return ("Arc ha una domanda per te", "«\(title)»: apri la chat per rispondere.")
+    default: return (L("Arc ha una domanda per te"), L("«\(title)»: apri la chat per rispondere."))
     }
 }
 
-let testNotice = (title: "Notifica di prova", body: "Le notifiche di Earendel arrivano così. Puoi scegliere quali in Impostazioni › Notifiche.")
+let testNotice = (title: L("Notifica di prova"), body: L("Le notifiche di Earendel arrivano così. Puoi scegliere quali in Impostazioni › Notifiche."))
 
 /// Connector writes waiting for the person's yes (`GET /earendel/connectors` → pending ids) that
 /// were not there at the last look; the first look tells nothing.
@@ -201,7 +201,7 @@ struct CommandRequest: Equatable {
         self.id = id
         self.command = command
         reason = value["reason"] as? String ?? ""
-        origin = value["origin"] as? String ?? "lavoro"
+        origin = value["origin"] as? String ?? L("lavoro")
         canAlways = value["can_always"] as? Bool ?? false
         secondsLeft = value["seconds_left"] as? Int ?? 0
     }
@@ -223,12 +223,12 @@ struct CommandRequest: Equatable {
     /// The card: what Arc wants to run and why it asks.
     var card: (title: String, text: String) {
         let minutes = max(1, (secondsLeft + 59) / 60)
-        let place = origin == "chat" ? "in chat" : "nel lavoro"
+        let place = origin == "chat" ? "in chat" : L("nel lavoro")
         if tooLong {
-            return ("Arc vuole eseguire un comando troppo lungo da mostrare",
-                    "\(shownCommand)…\n\nSono \(command.count) caratteri: si può solo negare. Arc è fermo \(place) finché rispondi.")
+            return (L("Arc vuole eseguire un comando troppo lungo da mostrare"),
+                    L("\(shownCommand)…\n\nSono \(command.count) caratteri: si può solo negare. Arc è fermo \(place) finché rispondi."))
         }
-        return ("Arc vuole eseguire un comando", "\(shownCommand)\n\nPerché te lo chiedo: \(reason). Arc è fermo \(place) finché rispondi; tra \(minutes) min vale come Nega.")
+        return (L("Arc vuole eseguire un comando"), L("\(shownCommand)\n\nPerché te lo chiedo: \(reason). Arc è fermo \(place) finché rispondi; tra \(minutes) min vale come Nega."))
     }
 }
 
@@ -339,13 +339,13 @@ struct Confirmation: Equatable {
         kind = .connector
         self.id = id
         chatID = (value["chat_id"] as? String).flatMap { validChatID($0) ? $0 : nil }
-        let service = String(cardSafe(value["connector_title"] as? String ?? value["connector"] as? String ?? "un servizio collegato").prefix(80))
+        let service = String(cardSafe(value["connector_title"] as? String ?? value["connector"] as? String ?? L("un servizio collegato")).prefix(80))
         let tool = String(cardSafe(rawTool).prefix(120))
         let arguments = cardSafe(value["arguments"] as? String ?? "")
-        title = "Arc vuole modificare dati su \(service)"
+        title = L("Arc vuole modificare dati su \(service)")
         let shown = arguments.count > CommandRequest.shownLimit ? String(arguments.prefix(CommandRequest.shownLimit)) + "…" : arguments
-        let minutes = (value["seconds_left"] as? Int).map { " Tra \(max(1, ($0 + 59) / 60)) min vale come Nega." } ?? ""
-        text = "Strumento «\(tool)»." + (shown.isEmpty ? "" : "\nDati: \(shown)") + "\n\nArc è fermo finché rispondi." + minutes
+        let minutes = (value["seconds_left"] as? Int).map { L(" Tra \(max(1, ($0 + 59) / 60)) min vale come Nega.") } ?? ""
+        text = L("Strumento «\(tool)».") + (shown.isEmpty ? "" : L("\nDati: \(shown)")) + L("\n\nArc è fermo finché rispondi.") + minutes
         canAlways = false
         denyOnly = arguments.count > CommandRequest.shownLimit
     }
@@ -360,8 +360,8 @@ struct Confirmation: Equatable {
 
     /// The card's buttons, Nega first (the default).
     var buttons: [String] {
-        if denyOnly { return ["Nega"] }
-        return ["Nega", "Consenti"] + (canAlways ? ["Consenti sempre questo comando"] : [])
+        if denyOnly { return [L("Nega")] }
+        return [L("Nega"), L("Consenti")] + (canAlways ? [L("Consenti sempre questo comando")] : [])
     }
 
     /// Commands from `/earendel/commands`, writes from `/earendel/connectors`.

@@ -61,7 +61,7 @@ struct MemoryState: Equatable {
     }
 
     /// "312 di 1500 caratteri usati".
-    var usageText: String { "\(used) di \(limit) caratteri usati" }
+    var usageText: String { L("\(used) di \(limit) caratteri usati") }
 }
 
 /// The host's reason, in Italian.
@@ -76,7 +76,7 @@ func memoryErrorText(_ code: Int, reason: String?) -> String {
     case (_, "unreadable"): return "Il file della memoria è danneggiato e non viene toccato. Esporta la diagnostica dal menu Earendel."
     case (404, _): return "Questa versione del modulo locale non ha ancora la memoria."
     case (500, _): return "La memoria non si è potuta salvare. Riprova."
-    default: return "Il modulo locale non risponde. Riprova tra qualche secondo."
+    default: return L("Il modulo locale non risponde. Riprova tra qualche secondo.")
     }
 }
 
@@ -97,8 +97,8 @@ final class MemoryRowView: NSView, NSTextFieldDelegate {
         self.proposal = proposal
         field = NSTextField(wrappingLabelWithString: entry.text)
         origin = NSTextField(labelWithString: entry.originText)
-        primary = SettingsButton(title: proposal ? "Conferma" : "Modifica", target: nil, action: nil)
-        secondary = SettingsButton(title: "Elimina", target: nil, action: nil)
+        primary = SettingsButton(title: proposal ? L("Conferma") : L("Modifica"), target: nil, action: nil)
+        secondary = SettingsButton(title: L("Elimina"), target: nil, action: nil)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 8
@@ -106,7 +106,7 @@ final class MemoryRowView: NSView, NSTextFieldDelegate {
         field.font = .systemFont(ofSize: 13)
         field.textColor = CapabilitiesPalette.text
         field.delegate = self
-        field.setAccessibilityLabel(proposal ? "Proposta" : "Voce della memoria")
+        field.setAccessibilityLabel(proposal ? L("Proposta") : L("Voce della memoria"))
         origin.font = .systemFont(ofSize: 11)
         origin.textColor = CapabilitiesPalette.quiet
         // Impostazioni's own pills (SettingsControls.swift); Elimina in red.
@@ -118,7 +118,7 @@ final class MemoryRowView: NSView, NSTextFieldDelegate {
         primary.action = #selector(primaryPressed(_:))
         secondary.action = #selector(secondaryPressed(_:))
         primary.setAccessibilityLabel("\(primary.title): \(entry.text)")
-        secondary.setAccessibilityLabel("Elimina: \(entry.text)")
+        secondary.setAccessibilityLabel(L("Elimina: \(entry.text)"))
         let text = NSStackView(views: [field, origin])
         text.orientation = .vertical
         text.alignment = .leading
@@ -154,8 +154,8 @@ final class MemoryRowView: NSView, NSTextFieldDelegate {
         field.isSelectable = true
         field.isBordered = true
         field.drawsBackground = true
-        primary.title = "Salva"
-        secondary.title = "Annulla"
+        primary.title = L("Salva")
+        secondary.title = L("Annulla")
         window?.makeFirstResponder(field)
     }
 
@@ -165,8 +165,8 @@ final class MemoryRowView: NSView, NSTextFieldDelegate {
         field.isEditable = false
         field.isBordered = false
         field.drawsBackground = false
-        primary.title = proposal ? "Conferma" : "Modifica"
-        secondary.title = "Elimina"
+        primary.title = proposal ? L("Conferma") : L("Modifica")
+        secondary.title = L("Elimina")
     }
 
     @objc func primaryPressed(_ sender: Any?) {
@@ -202,11 +202,11 @@ final class MemoryRowView: NSView, NSTextFieldDelegate {
 }
 
 final class MemoryPageView: NSView, NSTextFieldDelegate {
-    let heading = NSTextField(wrappingLabelWithString: "Memoria: cosa Arc sa di te")
-    let summary = NSTextField(wrappingLabelWithString: "La usano tutte le chat e i progetti. In una chat, «Salva in memoria che …» aggiunge subito una voce; «ricorda che …» la propone qui, da confermare.")
-    let close = NSButton(title: "Torna alla conversazione", target: nil, action: nil)
+    let heading = NSTextField(wrappingLabelWithString: L("Memoria: cosa Arc sa di te"))
+    let summary = NSTextField(wrappingLabelWithString: L("La usano tutte le chat e i progetti. In una chat, «Salva in memoria che …» aggiunge subito una voce; «ricorda che …» la propone qui, da confermare."))
+    let close = NSButton(title: L("Torna alla conversazione"), target: nil, action: nil)
     let newEntry: NSTextField = SettingsField(string: "")
-    let addButton = SettingsButton(title: "Aggiungi", target: nil, action: nil)
+    let addButton = SettingsButton(title: L("Aggiungi"), target: nil, action: nil)
     let usage = NSTextField(labelWithString: "")
     /// A dangerous action asks first (title, text, the button's name); tests replace it.
     var confirm: (String, String, String) -> Bool = { title, text, yes in
@@ -215,12 +215,12 @@ final class MemoryPageView: NSView, NSTextFieldDelegate {
         alert.informativeText = text
         alert.alertStyle = .warning
         alert.addButton(withTitle: yes).hasDestructiveAction = true
-        alert.addButton(withTitle: "Annulla").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: L("Annulla")).keyEquivalent = "\u{1b}"
         return alert.runModal() == .alertFirstButtonReturn
     }
     let status = NSTextField(wrappingLabelWithString: "")
     let cloud = SettingsSwitch()
-    let cloudLabel = NSTextField(wrappingLabelWithString: "Usa la memoria anche con modelli fuori da questo Mac (oggi tutti i modelli sono locali)")
+    let cloudLabel = NSTextField(wrappingLabelWithString: L("Usa la memoria anche con modelli fuori da questo Mac (oggi tutti i modelli sono locali)"))
     var onClose: (() -> Void)?
     /// (method, path, body): the presenter sends it and draws the answer.
     var onSend: ((String, String, [String: Any]?) -> Void)?
@@ -245,15 +245,15 @@ final class MemoryPageView: NSView, NSTextFieldDelegate {
         close.keyEquivalent = "\u{1b}"
         close.target = self
         close.action = #selector(goBack(_:))
-        newEntry.placeholderString = "Aggiungi qualcosa che Arc deve sapere di te"
+        newEntry.placeholderString = L("Aggiungi qualcosa che Arc deve sapere di te")
         newEntry.delegate = self
-        newEntry.setAccessibilityLabel("Nuova voce della memoria")
+        newEntry.setAccessibilityLabel(L("Nuova voce della memoria"))
         addButton.target = self
         addButton.action = #selector(addPressed(_:))
         addButton.isEnabled = false
         cloud.target = self
         cloud.action = #selector(cloudChanged(_:))
-        cloud.setAccessibilityLabel("Memoria con modelli fuori da questo Mac")
+        cloud.setAccessibilityLabel(L("Memoria con modelli fuori da questo Mac"))
         list.orientation = .vertical
         list.alignment = .leading
         list.spacing = 6
@@ -318,7 +318,7 @@ final class MemoryPageView: NSView, NSTextFieldDelegate {
             list.leadingAnchor.constraint(greaterThanOrEqualTo: document.leadingAnchor, constant: 32),
             width,
         ])
-        showMessage("Caricamento…")
+        showMessage(L("Caricamento…"))
     }
 
     required init?(coder: NSCoder) { nil }
@@ -349,12 +349,12 @@ final class MemoryPageView: NSView, NSTextFieldDelegate {
         rows = []
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if !state.pending.isEmpty {
-            add(section("DA CONFERMARE"))
+            add(section(L("DA CONFERMARE")))
             for entry in state.pending { add(row(entry, proposal: true)) }
         }
-        add(section("IN MEMORIA"))
+        add(section(L("IN MEMORIA")))
         if state.entries.isEmpty {
-            add(quiet("Arc non sa ancora niente di te. Aggiungi una voce qui sopra o chiedilo in una chat."))
+            add(quiet(L("Arc non sa ancora niente di te. Aggiungi una voce qui sopra o chiedilo in una chat.")))
         }
         for entry in state.entries { add(row(entry, proposal: false)) }
         updateAdd()
@@ -374,7 +374,7 @@ final class MemoryPageView: NSView, NSTextFieldDelegate {
         case "confirm": send("POST", path + "/confirm", nil)
         case "delete":
             // final26 point 45: Elimina asks first; a deleted memory does not come back.
-            guard confirm("Eliminare questo ricordo?", "«\(String(row.entry.text.prefix(160)))» non resta più nella memoria di Arc. Non si può annullare.", "Elimina") else { return }
+            guard confirm(L("Eliminare questo ricordo?"), L("«\(String(row.entry.text.prefix(160)))» non resta più nella memoria di Arc. Non si può annullare."), L("Elimina")) else { return }
             send("DELETE", path, nil)
         case "edit": send("POST", path, ["text": row.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)])
         default: break
@@ -382,7 +382,7 @@ final class MemoryPageView: NSView, NSTextFieldDelegate {
     }
 
     private func send(_ method: String, _ path: String, _ body: [String: Any]?) {
-        status.stringValue = "Salvataggio…"
+        status.stringValue = L("Salvataggio…")
         onSend?(method, path, body)
     }
 
@@ -398,7 +398,7 @@ final class MemoryPageView: NSView, NSTextFieldDelegate {
         let text = newEntry.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let limit = shown?.entryLimit ?? 300
         addButton.isEnabled = shown != nil && !text.isEmpty && text.count <= limit
-        if text.count > limit { status.stringValue = "Una voce può avere al massimo \(limit) caratteri." }
+        if text.count > limit { status.stringValue = L("Una voce può avere al massimo \(limit) caratteri.") }
     }
 
     @objc func addPressed(_ sender: Any?) {

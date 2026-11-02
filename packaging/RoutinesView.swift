@@ -116,30 +116,30 @@ struct RoutineTemplate: Equatable {
     let monitor: String?
 
     static let all: [RoutineTemplate] = [
-        RoutineTemplate(name: "Test di ogni mattina",
-                        request: "Esegui i test del progetto. Se qualcuno fallisce, trova la causa e correggila, poi dimmi cosa hai cambiato.",
+        RoutineTemplate(name: L("Test di ogni mattina"),
+                        request: L("Esegui i test del progetto. Se qualcuno fallisce, trova la causa e correggila, poi dimmi cosa hai cambiato."),
                         frequency: .weekdays(minute: 8 * 60), monitor: nil),
-        RoutineTemplate(name: "Riepilogo delle modifiche del giorno",
-                        request: "Riassumi in poche righe cosa è cambiato oggi nei file del progetto e cosa resta da fare. Non modificare file.",
+        RoutineTemplate(name: L("Riepilogo delle modifiche del giorno"),
+                        request: L("Riassumi in poche righe cosa è cambiato oggi nei file del progetto e cosa resta da fare. Non modificare file."),
                         frequency: .weekdays(minute: 18 * 60), monitor: nil),
-        RoutineTemplate(name: "Avvisa se i test cambiano esito",
-                        request: "L’esito dei test è cambiato: dimmi quali test sono cambiati e perché, senza modificare file.",
+        RoutineTemplate(name: L("Avvisa se i test cambiano esito"),
+                        request: L("L’esito dei test è cambiato: dimmi quali test sono cambiati e perché, senza modificare file."),
                         frequency: .hours(2), monitor: "python3 -m unittest"),
-        RoutineTemplate(name: "Avvisa se cambiano i file",
-                        request: "L’elenco dei file del progetto è cambiato: dimmi cosa è stato aggiunto, tolto o modificato, senza modificare file.",
+        RoutineTemplate(name: L("Avvisa se cambiano i file"),
+                        request: L("L’elenco dei file del progetto è cambiato: dimmi cosa è stato aggiunto, tolto o modificato, senza modificare file."),
                         frequency: .hours(1), monitor: "ls -lR"),
-        RoutineTemplate(name: "TODO aperti",
-                        request: "Elenca i TODO e i FIXME nel codice del progetto con file e riga, dal più importante. Non modificare file.",
+        RoutineTemplate(name: L("TODO aperti"),
+                        request: L("Elenca i TODO e i FIXME nel codice del progetto con file e riga, dal più importante. Non modificare file."),
                         frequency: .weekly(weekday: 0, minute: 9 * 60), monitor: nil),
-        RoutineTemplate(name: "Pulizia del venerdì",
-                        request: "Cerca codice duplicato o non usato e togli solo quello che è sicuro togliere, con i test che passano prima e dopo. Dimmi cosa hai tolto.",
+        RoutineTemplate(name: L("Pulizia del venerdì"),
+                        request: L("Cerca codice duplicato o non usato e togli solo quello che è sicuro togliere, con i test che passano prima e dopo. Dimmi cosa hai tolto."),
                         frequency: .weekly(weekday: 4, minute: 16 * 60), monitor: nil),
     ]
 }
 
 /// The page's Italian wording, kept apart so RoutinesCheck.swift can check it.
 enum RoutineText {
-    static let weekdays = ["lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"]
+    static let weekdays = [L("lunedì"), L("martedì"), L("mercoledì"), L("giovedì"), L("venerdì"), L("sabato"), L("domenica")]
 
     static func outcome(_ code: String) -> String {
         switch code {
@@ -151,7 +151,7 @@ enum RoutineText {
         case "stopped": return "Arrestato"
         case "not_started": return "Non partito"
         case "unchanged": return "Nessun cambiamento"
-        default: return "Sconosciuto"
+        default: return L("Sconosciuto")
         }
     }
 
@@ -175,7 +175,7 @@ enum RoutineText {
         case "baseline"?: return "prima lettura salvata"
         case let code? where code.hasPrefix("monitor_failed: "):
             let reason = String(code.dropFirst("monitor_failed: ".count))
-            return "il comando di controllo non ha risposto (\(reason))"
+            return L("il comando di controllo non ha risposto (\(reason))")
         case nil: return nil
         default: return nil
         }
@@ -185,25 +185,25 @@ enum RoutineText {
     static func when(_ time: Double, now: Date = Date(), calendar: Calendar = .current) -> String {
         let date = Date(timeIntervalSince1970: time)
         let clock = String(format: "%02d:%02d", calendar.component(.hour, from: date), calendar.component(.minute, from: date))
-        if calendar.isDate(date, inSameDayAs: now) { return "oggi alle \(clock)" }
+        if calendar.isDate(date, inSameDayAs: now) { return L("oggi alle \(clock)") }
         if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: tomorrow) {
-            return "domani alle \(clock)"
+            return L("domani alle \(clock)")
         }
         if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
-            return "ieri alle \(clock)"
+            return L("ieri alle \(clock)")
         }
         let months = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"]
         let weekday = (calendar.component(.weekday, from: date) + 5) % 7  // Calendar: Sunday = 1
         let day = calendar.component(.day, from: date)
         let month = months[calendar.component(.month, from: date) - 1]
         let year = calendar.component(.year, from: date) == calendar.component(.year, from: now) ? "" : " \(calendar.component(.year, from: date))"
-        return "\(weekdays[weekday]) \(day) \(month)\(year) alle \(clock)"
+        return L("\(weekdays[weekday]) \(day) \(month)\(year) alle \(clock)")
     }
 
     static func run(_ run: RoutineRun, now: Date = Date(), calendar: Calendar = .current) -> String {
         var parts = [outcome(run.outcome), when(run.started, now: now, calendar: calendar)]
-        if run.manual { parts.append("eseguita a mano") }
-        if run.late { parts.append("in ritardo") }
+        if run.manual { parts.append(L("eseguita a mano")) }
+        if run.late { parts.append(L("in ritardo")) }
         if let detail = detail(run.detail) { parts.append(detail) }
         return parts.joined(separator: " · ")
     }
@@ -219,7 +219,7 @@ enum RoutineText {
         case "routine_missing"?: return "La routine non esiste più."
         case "invalid_monitor_command"?: return "Il comando di controllo va su una riga sola, al massimo 500 caratteri."
         case "invalid_routine_notes"?: return "Le note possono avere al massimo 2000 caratteri."
-        default: return "Non è stato possibile salvare. Riprova tra poco."
+        default: return L("Non è stato possibile salvare. Riprova tra poco.")
         }
     }
 }
@@ -302,18 +302,18 @@ private func label(_ text: String, size: CGFloat, weight: NSFont.Weight = .regul
 
 final class RoutineCardView: NSView {
     let item: RoutineItem
-    let runNow = RoutineButton("Esegui ora", symbol: "play")
+    let runNow = RoutineButton(L("Esegui ora"), symbol: "play")
     let pause: RoutineButton
-    let edit = RoutineButton("Modifica", symbol: "pencil")
-    let remove = RoutineButton("Elimina", symbol: "trash")
+    let edit = RoutineButton(L("Modifica"), symbol: "pencil")
+    let remove = RoutineButton(L("Elimina"), symbol: "trash")
     let historyToggle: RoutineButton
     private let historyStack = NSStackView()
     private(set) var historyShown = false
 
     init(_ item: RoutineItem, project: String, running: Bool, now: Date = Date()) {
         self.item = item
-        pause = RoutineButton(item.enabled ? "Metti in pausa" : "Riprendi", symbol: item.enabled ? "pause" : "playpause")
-        historyToggle = RoutineButton("Storico (\(item.history.count))", symbol: "list.bullet")
+        pause = RoutineButton(item.enabled ? L("Metti in pausa") : L("Riprendi"), symbol: item.enabled ? "pause" : "playpause")
+        historyToggle = RoutineButton(L("Storico (\(item.history.count))"), symbol: "list.bullet")
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
@@ -326,13 +326,13 @@ final class RoutineCardView: NSView {
         let subtitle = label("\(item.scheduleText) · \(project)\(paused)", size: 12.5, color: RoutinePalette.quiet)
         let next: String
         if running {
-            next = "In corso adesso"
+            next = L("In corso adesso")
         } else if item.waiting {
-            next = "In coda: parte appena Arc è libero"
+            next = L("In coda: parte appena Arc è libero")
         } else if let at = item.nextRun {
-            next = "Prossima: \(RoutineText.when(at, now: now))"
+            next = L("Prossima: \(RoutineText.when(at, now: now))")
         } else {
-            next = "Nessuna esecuzione prevista"
+            next = L("Nessuna esecuzione prevista")
         }
         let nextLabel = label(next, size: 13, weight: .medium, color: RoutinePalette.accent)
         nextLabel.setAccessibilityIdentifier("routine-next")
@@ -341,17 +341,17 @@ final class RoutineCardView: NSView {
             let icon = NSImageView(image: NSImage(systemSymbolName: RoutineText.symbol(run.outcome), accessibilityDescription: nil) ?? NSImage())
             icon.contentTintColor = RoutinePalette.accent
             icon.translatesAutoresizingMaskIntoConstraints = false
-            let text = label("Ultima: " + RoutineText.run(run, now: now), size: 12.5, color: RoutinePalette.quiet)
+            let text = label(L("Ultima: ") + RoutineText.run(run, now: now), size: 12.5, color: RoutinePalette.quiet)
             text.setAccessibilityIdentifier("routine-last")
             let row = NSStackView(views: [icon, text])
             row.spacing = 6
             last = row
         } else {
-            last = label("Non è ancora stata eseguita.", size: 12.5, color: RoutinePalette.quiet)
+            last = label(L("Non è ancora stata eseguita."), size: 12.5, color: RoutinePalette.quiet)
         }
-        let watch = item.monitorCommand.map { label("Controlla: \($0)", size: 12, color: RoutinePalette.quiet) }
+        let watch = item.monitorCommand.map { label(L("Controlla: \($0)"), size: 12, color: RoutinePalette.quiet) }
         let invite = item.suggestPause
-            ? label("Non è riuscita \(item.failuresInRow) volte di fila: vuoi metterla in pausa?", size: 12.5, weight: .medium, color: RoutinePalette.accent)
+            ? label(L("Non è riuscita \(item.failuresInRow) volte di fila: vuoi metterla in pausa?"), size: 12.5, weight: .medium, color: RoutinePalette.accent)
             : nil
         invite?.setAccessibilityIdentifier("routine-suggest-pause")
         let request = label(item.request, size: 12.5, color: RoutinePalette.text)
@@ -454,7 +454,7 @@ func routineMinute(_ text: String) -> Int? {
 // MARK: - The editor
 
 final class RoutineEditorView: NSView, NSTextFieldDelegate {
-    let heading = label("Nuova routine", size: 22, weight: .bold)
+    let heading = label(L("Nuova routine"), size: 22, weight: .bold)
     let name = RoutineField()
     let request = NSTextView()
     let project = NSPopUpButton()
@@ -472,8 +472,8 @@ final class RoutineEditorView: NSView, NSTextFieldDelegate {
     /// Monitor mode: a command; the model runs only when its output changes.
     let monitor = RoutineField()
     private var templateRow: NSView!
-    let cancel = RoutineButton("Annulla")
-    let save = RoutineButton("Salva", filled: true)
+    let cancel = RoutineButton(L("Annulla"))
+    let save = RoutineButton(L("Salva"), filled: true)
     private var weekdayRow: NSView!
     private var timeRow: NSView!
     private var hoursRow: NSView!
@@ -485,8 +485,8 @@ final class RoutineEditorView: NSView, NSTextFieldDelegate {
         translatesAutoresizingMaskIntoConstraints = false
         // Typing a time updates the preview (live test final17: it stayed "alle 09:00").
         time.delegate = self
-        name.placeholderString = "Per esempio: Test di ogni mattina"
-        name.setAccessibilityLabel("Nome")
+        name.placeholderString = L("Per esempio: Test di ogni mattina")
+        name.setAccessibilityLabel(L("Nome"))
         let requestScroll = NSScrollView()
         requestScroll.documentView = request
         requestScroll.hasVerticalScroller = true
@@ -510,7 +510,7 @@ final class RoutineEditorView: NSView, NSTextFieldDelegate {
         request.isVerticallyResizable = true
         request.autoresizingMask = [.width]
         request.textContainer?.widthTracksTextView = true
-        request.setAccessibilityLabel("Richiesta")
+        request.setAccessibilityLabel(L("Richiesta"))
         let notesScroll = NSScrollView()
         notesScroll.documentView = notes
         notesScroll.hasVerticalScroller = true
@@ -530,22 +530,22 @@ final class RoutineEditorView: NSView, NSTextFieldDelegate {
         notes.isVerticallyResizable = true
         notes.autoresizingMask = [.width]
         notes.textContainer?.widthTracksTextView = true
-        notes.setAccessibilityLabel("Note della routine")
-        monitor.placeholderString = "Facoltativo: per esempio python3 -m unittest"
-        monitor.setAccessibilityLabel("Comando di controllo")
-        templates.addItem(withTitle: "Scegli un modello…")
+        notes.setAccessibilityLabel(L("Note della routine"))
+        monitor.placeholderString = L("Facoltativo: per esempio python3 -m unittest")
+        monitor.setAccessibilityLabel(L("Comando di controllo"))
+        templates.addItem(withTitle: L("Scegli un modello…"))
         templates.addItems(withTitles: RoutineTemplate.all.map(\.name))
         templates.target = self
         templates.action = #selector(templateChosen(_:))
-        templates.setAccessibilityLabel("Parti da un modello")
-        frequency.addItems(withTitles: ["Ogni giorno", "Dal lunedì al venerdì", "Ogni settimana", "Ogni tot ore"])
+        templates.setAccessibilityLabel(L("Parti da un modello"))
+        frequency.addItems(withTitles: [L("Ogni giorno"), L("Dal lunedì al venerdì"), L("Ogni settimana"), L("Ogni tot ore")])
         // The rows' titles are separate labels: VoiceOver gave these menus no name (final27).
-        for (menu, name) in [(project, "Progetto"), (frequency, "Frequenza"), (weekday, "Giorno")] { menu.setAccessibilityLabel(name) }
+        for (menu, name) in [(project, L("Progetto")), (frequency, L("Frequenza")), (weekday, L("Giorno"))] { menu.setAccessibilityLabel(name) }
         weekday.addItems(withTitles: RoutineText.weekdays.map { $0.prefix(1).uppercased() + $0.dropFirst() })
         // Typed as HH:MM, 24-hour, whatever the Mac's region (the schedule is local wall time).
         time.placeholderString = "09:00"
         time.alignment = .center
-        time.setAccessibilityLabel("Ora")
+        time.setAccessibilityLabel(L("Ora"))
         hours.stringValue = "4"
         hours.alignment = .right
         hoursStepper.minValue = 1
@@ -569,23 +569,23 @@ final class RoutineEditorView: NSView, NSTextFieldDelegate {
         }
         let hoursUnit = label("ore", size: 13)
         hours.widthAnchor.constraint(equalToConstant: 48).isActive = true
-        weekdayRow = row("Giorno", [weekday])
-        timeRow = row("Ora", [time, label("24 ore, per esempio 08:30", size: 12, color: RoutinePalette.quiet)])
-        hoursRow = row("Ogni", [hours, hoursStepper, hoursUnit])
-        let requestRow = NSStackView(views: [label("Richiesta", size: 12.5, weight: .semibold), requestScroll])
+        weekdayRow = row(L("Giorno"), [weekday])
+        timeRow = row(L("Ora"), [time, label(L("24 ore, per esempio 08:30"), size: 12, color: RoutinePalette.quiet)])
+        hoursRow = row(L("Ogni"), [hours, hoursStepper, hoursUnit])
+        let requestRow = NSStackView(views: [label(L("Richiesta"), size: 12.5, weight: .semibold), requestScroll])
         requestRow.orientation = .vertical
         requestRow.alignment = .leading
         requestRow.spacing = 6
-        let note = label("Arc la esegue sul progetto come una tua richiesta, con le stesse verifiche, una alla volta. "
-                         + "Se il Mac dorme o Earendel è chiuso, parte una volta sola alla riapertura, segnata «in ritardo». "
-                         + "Con un comando di controllo, Arc lavora solo quando la sua uscita cambia.",
+        let note = label(L("Arc la esegue sul progetto come una tua richiesta, con le stesse verifiche, una alla volta. ")
+                         + L("Se il Mac dorme o Earendel è chiuso, parte una volta sola alla riapertura, segnata «in ritardo». ")
+                         + L("Con un comando di controllo, Arc lavora solo quando la sua uscita cambia."),
                          size: 12, color: RoutinePalette.quiet)
-        templateRow = row("Modello", [templates])
+        templateRow = row(L("Modello"), [templates])
         let buttons = NSStackView(views: [NSView(), cancel, save])
         buttons.spacing = 8
-        let form = NSStackView(views: [heading, templateRow, row("Nome", [name]), requestRow, row("Progetto", [project]),
-                                       row("Frequenza", [frequency]), weekdayRow, timeRow, hoursRow, preview,
-                                       row("Controllo", [monitor]), row("Note", [notesScroll]), note, error, buttons])
+        let form = NSStackView(views: [heading, templateRow, row(L("Nome"), [name]), requestRow, row(L("Progetto"), [project]),
+                                       row(L("Frequenza"), [frequency]), weekdayRow, timeRow, hoursRow, preview,
+                                       row(L("Controllo"), [monitor]), row("Note", [notesScroll]), note, error, buttons])
         form.orientation = .vertical
         form.alignment = .leading
         form.spacing = 12
@@ -614,7 +614,7 @@ final class RoutineEditorView: NSView, NSTextFieldDelegate {
 
     func load(_ item: RoutineItem?, projects: [(id: String, name: String)]) {
         editing = item
-        heading.stringValue = item == nil ? "Nuova routine" : "Modifica routine"
+        heading.stringValue = item == nil ? L("Nuova routine") : L("Modifica routine")
         name.stringValue = item?.name ?? ""
         request.string = item?.request ?? ""
         project.removeAllItems()
@@ -626,7 +626,7 @@ final class RoutineEditorView: NSView, NSTextFieldDelegate {
             project.selectItem(at: index)
         }
         project.isEnabled = item == nil && !projects.isEmpty  // a routine stays on its project
-        if projects.isEmpty { project.addItem(withTitle: "Nessun progetto: importane uno da Progetti"); project.isEnabled = false }
+        if projects.isEmpty { project.addItem(withTitle: L("Nessun progetto: importane uno da Progetti")); project.isEnabled = false }
         set(item?.frequency ?? .daily(minute: 9 * 60))
         notes.string = item?.notes ?? ""
         monitor.stringValue = item?.monitorCommand ?? ""
@@ -721,10 +721,10 @@ final class RoutinesView: NSView {
     var onSave: ((RoutineItem?, [String: Any]) -> Void)?
     var onPreview: ((RoutineFrequency) -> Void)?
 
-    let heading = label("Routine", size: 26, weight: .bold)
-    let intro = label("Richieste salvate che Arc ripete da solo sui tuoi progetti, a orari fissi e una alla volta. "
-                      + "Ogni esecuzione è una sessione e arriva con la solita notifica.", size: 13, color: RoutinePalette.quiet)
-    let create = RoutineButton("Nuova routine", filled: true, symbol: "plus")
+    let heading = label(L("Routine"), size: 26, weight: .bold)
+    let intro = label(L("Richieste salvate che Arc ripete da solo sui tuoi progetti, a orari fissi e una alla volta. ")
+                      + L("Ogni esecuzione è una sessione e arriva con la solita notifica."), size: 13, color: RoutinePalette.quiet)
+    let create = RoutineButton(L("Nuova routine"), filled: true, symbol: "plus")
     let editor = RoutineEditorView(frame: .zero)
     private let list = NSStackView()
     private let scroll = NSScrollView()
@@ -750,12 +750,12 @@ final class RoutinesView: NSView {
         let symbol = NSImageView(image: NSImage(systemSymbolName: "clock.arrow.circlepath", accessibilityDescription: nil) ?? NSImage())
         symbol.symbolConfiguration = .init(pointSize: 34, weight: .light)
         symbol.contentTintColor = RoutinePalette.accent
-        let emptyTitle = label("Nessuna routine", size: 17, weight: .semibold)
-        let emptyText = label("Salva una richiesta e scegli quando ripeterla: per esempio i test ogni mattina alle 8 "
-                              + "o un controllo del progetto ogni venerdì.", size: 13, color: RoutinePalette.quiet)
+        let emptyTitle = label(L("Nessuna routine"), size: 17, weight: .semibold)
+        let emptyText = label(L("Salva una richiesta e scegli quando ripeterla: per esempio i test ogni mattina alle 8 ")
+                              + L("o un controllo del progetto ogni venerdì."), size: 13, color: RoutinePalette.quiet)
         emptyText.alignment = .center
         emptyText.preferredMaxLayoutWidth = 380
-        let emptyButton = RoutineButton("Crea la prima routine", filled: true)
+        let emptyButton = RoutineButton(L("Crea la prima routine"), filled: true)
         emptyButton.target = self
         emptyButton.action = #selector(newRoutine(_:))
         [symbol, emptyTitle, emptyText, emptyButton].forEach(empty.addArrangedSubview)
@@ -822,7 +822,7 @@ final class RoutinesView: NSView {
         showStatus(RoutinesView.loadingText)
     }
 
-    static let loadingText = "Carico le routine…"
+    static let loadingText = L("Carico le routine…")
     /// The host answered with the list at least once.
     private(set) var loaded = false
 
@@ -902,10 +902,10 @@ final class RoutinesView: NSView {
         case card.edit: openEditor(item)
         case card.remove:
             let alert = NSAlert()
-            alert.messageText = "Eliminare la routine «\(item.name)»?"
-            alert.informativeText = "Le sessioni già eseguite restano nella barra laterale."
-            alert.addButton(withTitle: "Elimina")
-            alert.addButton(withTitle: "Annulla")
+            alert.messageText = L("Eliminare la routine «\(item.name)»?")
+            alert.informativeText = L("Le sessioni già eseguite restano nella barra laterale.")
+            alert.addButton(withTitle: L("Elimina"))
+            alert.addButton(withTitle: L("Annulla"))
             if let window {
                 alert.beginSheetModal(for: window) { [weak self] answer in
                     if answer == .alertFirstButtonReturn { self?.onAction?("delete", ["id": item.id]) }
@@ -1015,7 +1015,7 @@ final class RoutinesController {
                 guard let self else { return }
                 let text = value["schedule_text"] as? String ?? ""
                 let next = (value["next_run"] as? Double ?? (value["next_run"] as? Int).map(Double.init)).map { RoutineText.when($0) }
-                self.view.editor.preview.stringValue = code == 200 ? "\(text). Prossima esecuzione: \(next ?? "—")." : ""
+                self.view.editor.preview.stringValue = code == 200 ? L("\(text). Prossima esecuzione: \(next ?? "—").") : ""
             }
         }
     }
@@ -1032,7 +1032,7 @@ final class RoutinesController {
         client.call("GET", "") { [weak self] code, value in
             guard let self else { return }
             guard code == 200 else {
-                self.view.showStatus(code == 403 || code == 401 ? "Accedi alla chat per vedere le routine." : "Il modulo di Earendel non risponde.")
+                self.view.showStatus(code == 403 || code == 401 ? L("Accedi alla chat per vedere le routine.") : L("Il modulo di Earendel non risponde."))
                 // Before the first list the page asks again by itself (the sign-in may still be on its way).
                 if !self.view.loaded && self.retries < RoutinesController.firstLoadRetries {
                     self.retries += 1
@@ -1043,7 +1043,7 @@ final class RoutinesController {
             self.retries = 0
             let routines = (value["routines"] as? [Any] ?? []).compactMap(RoutineItem.init)
             let damaged = (value["damaged"] as? [String] ?? []).count
-            self.view.showStatus(damaged > 0 ? "Le routine di \(damaged) progetto non si leggono: il file è danneggiato." : nil)
+            self.view.showStatus(damaged > 0 ? L("Le routine di \(damaged) progetto non si leggono: il file è danneggiato.") : nil)
             self.view.show(routines: routines, projects: self.projects, running: value["running"] as? String)
             // While a run is under way the cards follow it until it ends.
             if !self.watching && routinesNeedWatch(routines, running: value["running"] as? String, starting: value["starting"] as? String) {

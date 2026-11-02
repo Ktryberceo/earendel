@@ -10,6 +10,7 @@ const source = functionBody.split('let source = """')[1].split('    """')[0]
   .replaceAll('\\(windowSessionID)', '11111111-2222-3333-4444-555555555555')
   .replaceAll('\\(tokenLine)', '')
   .replaceAll('\\(preferredLocale())', 'it-IT')
+  .replaceAll('\\(L10n.loaderTableJSON())', '{}')
   // A Swift string literal writes a backslash as \\: the page receives one.
   .replaceAll('\\\\', '\\');
 function fixture(origin = 'http://127.0.0.1:47321') {

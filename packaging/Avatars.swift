@@ -219,7 +219,7 @@ final class AvatarView: NSView {
         translatesAutoresizingMaskIntoConstraints = false
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
-        setAccessibilityLabel(who == .arc ? "Avatar di Arc" : "Il tuo avatar")
+        setAccessibilityLabel(who == .arc ? L("Avatar di Arc") : L("Il tuo avatar"))
         NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: side), heightAnchor.constraint(equalToConstant: side)])
         observer = NotificationCenter.default.addObserver(forName: AvatarPrefs.changed, object: nil, queue: .main) { [weak self] _ in
             self?.needsDisplay = true

@@ -22,7 +22,7 @@ struct ConnectorTool: Equatable {
         on = value["on"] as? Bool ?? false
     }
 
-    var title: String { write ? "\(name) · modifica dati" : name }
+    var title: String { write ? L("\(name) · modifica dati") : name }
 }
 
 struct ConnectorRow: Equatable {
@@ -88,21 +88,21 @@ struct ConnectorRow: Equatable {
         case "connected": return "Collegato"
         case "needs_auth": return "Da collegare"
         case "off": return "Spento"
-        default: return "Non disponibile"
+        default: return L("Non disponibile")
         }
     }
 
     var toolsText: String? {
         guard state == "connected", toolsRead + toolsWrite > 0 else { return nil }
-        let reads = toolsRead == 1 ? "1 strumento di lettura" : "\(toolsRead) strumenti di lettura"
-        let writes = toolsWrite == 1 ? "1 di modifica" : "\(toolsWrite) di modifica"
+        let reads = toolsRead == 1 ? L("1 strumento di lettura") : L("\(toolsRead) strumenti di lettura")
+        let writes = toolsWrite == 1 ? L("1 di modifica") : L("\(toolsWrite) di modifica")
         return "\(reads), \(writes)"
     }
 
     /// The disclosure over the ticks: how many tools Arc may use.
     var choiceText: String {
         let on = tools.filter(\.on).count
-        return "Strumenti che Arc può usare: \(on) di \(tools.count)"
+        return L("Strumenti che Arc può usare: \(on) di \(tools.count)")
     }
 }
 
@@ -162,7 +162,7 @@ struct DesktopApp: Equatable {
     }
 
     /// The line for an installed app that has no connector yet.
-    var text: String { "\(title)\(version.map { " \($0)" } ?? "") è installato. \(later ?? "")" }
+    var text: String { L("\(title)\(version.map { " \($0)" } ?? "") è installato. \(later ?? "")") }
 }
 
 /// A write Arc asked for and the person has not answered yet.
@@ -182,7 +182,7 @@ struct ConnectorPending: Equatable {
     /// What would be sent, as the host shows it (cut).
     let arguments: String
 
-    var text: String { "Arc vuole usare «\(tool)» su \(connectorTitle). Modifica dati sul servizio." }
+    var text: String { L("Arc vuole usare «\(tool)» su \(connectorTitle). Modifica dati sul servizio.") }
 }
 
 struct ConnectorsListing: Equatable {
@@ -244,14 +244,14 @@ final class ConnectorRowView: NSView {
     let reason = NSTextField(wrappingLabelWithString: "")
     let tools = NSTextField(labelWithString: "")
     let toggle = SettingsSwitch()
-    let connect = SettingsButton(title: "Collega", target: nil, action: nil)
-    let disconnect = SettingsButton(title: "Scollega", target: nil, action: nil)
+    let connect = SettingsButton(title: L("Collega"), target: nil, action: nil)
+    let disconnect = SettingsButton(title: L("Scollega"), target: nil, action: nil)
     let tokenField = SettingsSecureField()
-    let saveToken = SettingsButton(title: "Salva token", target: nil, action: nil)
-    let help = SettingsButton(title: "Crea un token", target: nil, action: nil)
-    let writes = SettingsLabeledSwitch(title: "Modifiche permesse senza chiedere", target: nil, action: nil)
-    let install = SettingsButton(title: "Installa", target: nil, action: nil)
-    let uninstall = SettingsButton(title: "Disinstalla", target: nil, action: nil)
+    let saveToken = SettingsButton(title: L("Salva token"), target: nil, action: nil)
+    let help = SettingsButton(title: L("Crea un token"), target: nil, action: nil)
+    let writes = SettingsLabeledSwitch(title: L("Modifiche permesse senza chiedere"), target: nil, action: nil)
+    let install = SettingsButton(title: L("Installa"), target: nil, action: nil)
+    let uninstall = SettingsButton(title: L("Disinstalla"), target: nil, action: nil)
     /// What the person does in the app after installing (desktop).
     let after = NSTextField(wrappingLabelWithString: "")
     /// Opens and closes the ticks, one per tool (closed at first: GitHub alone has dozens).
@@ -281,9 +281,9 @@ final class ConnectorRowView: NSView {
         state.alignment = .right
         toggle.target = self
         toggle.action = #selector(flip(_:))
-        tokenField.placeholderString = "Incolla qui il token"
+        tokenField.placeholderString = L("Incolla qui il token")
         tokenField.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        tokenField.setAccessibilityLabel("Token di \(row.title)")
+        tokenField.setAccessibilityLabel(L("Token di \(row.title)"))
         for (button, selector) in [(connect, #selector(authorize(_:))), (disconnect, #selector(forget(_:))), (saveToken, #selector(store(_:))),
                                    (help, #selector(openHelp(_:))), (writes, #selector(allowWrites(_:))), (install, #selector(installProgram(_:))),
                                    (uninstall, #selector(removeProgram(_:)))] {
@@ -363,7 +363,7 @@ final class ConnectorRowView: NSView {
         help.isHidden = row.tokenHelp == nil
         if !needsToken { tokenField.stringValue = "" }
         connect.isHidden = !(row.enabled && row.auth == "oauth" && row.state != "connected")
-        connect.title = row.state == "unavailable" ? "Collega di nuovo" : "Collega"
+        connect.title = row.state == "unavailable" ? L("Collega di nuovo") : L("Collega")
         disconnect.isHidden = row.isDesktop || !(row.enabled && (row.state == "connected" || row.state == "unavailable") && !row.installable)
         // In an app every change is asked for: there is no switch to skip it.
         writes.isHidden = row.isDesktop || row.state != "connected"
@@ -373,16 +373,16 @@ final class ConnectorRowView: NSView {
         // Unity's connector goes into one project at a time: there is always another to add it to.
         install.isHidden = !(row.needsProject || (row.installable && (row.enabled || (row.isDesktop && row.plan != nil))))
         if row.needsProject {
-            install.title = row.installable ? "Installa in un progetto Unity\(row.installVersion.map { " (v\($0))" } ?? "")…" : "Aggiungi a un altro progetto…"
+            install.title = row.installable ? L("Installa in un progetto Unity\(row.installVersion.map { " (v\($0))" } ?? "")…") : L("Aggiungi a un altro progetto…")
         } else {
-            install.title = row.installVersion.map { row.isDesktop ? "Installa il connettore (v\($0))" : "Installa il server ufficiale (v\($0))" } ?? "Installa"
+            install.title = row.installVersion.map { row.isDesktop ? L("Installa il connettore (v\($0))") : L("Installa il server ufficiale (v\($0))") } ?? L("Installa")
         }
         install.isEnabled = true
         uninstall.isHidden = !(row.isDesktop && !row.installable)
         var then = row.isDesktop && !row.installable && row.state != "off" ? row.plan?.then ?? [] : []
         if row.needsProject && !row.installable {
             let names = row.installedProjects.map { URL(fileURLWithPath: $0).lastPathComponent }
-            then = (names.isEmpty ? [] : ["Nei progetti: \(names.joined(separator: ", "))."]) + ["In Unity: Window › MCP for Unity, trasporto «Stdio», poi avvia il bridge."]
+            then = (names.isEmpty ? [] : [L("Nei progetti: \(names.joined(separator: ", ")).")]) + [L("In Unity: Window › MCP for Unity, trasporto «Stdio», poi avvia il bridge.")]
         }
         after.stringValue = then.joined(separator: "\n")
         after.isHidden = then.isEmpty
@@ -403,7 +403,7 @@ final class ConnectorRowView: NSView {
             box.state = tool.on ? .on : .off
             box.toolTip = tool.detail.isEmpty ? nil : tool.detail
             box.identifier = NSUserInterfaceItemIdentifier(tool.name)
-            box.setAccessibilityLabel(tool.write ? "\(tool.name), modifica dati" : tool.name)
+            box.setAccessibilityLabel(tool.write ? L("\(tool.name), modifica dati") : tool.name)
             toolList.addArrangedSubview(box)
             return box
         }
@@ -454,7 +454,7 @@ final class ConnectorRowView: NSView {
 
     @objc private func installProgram(_ sender: NSButton) {
         sender.isEnabled = false
-        sender.title = "Installazione…"
+        sender.title = L("Installazione…")
         onAction?(row, .install)
     }
 
@@ -468,15 +468,15 @@ final class ConnectorRowView: NSView {
 final class ConnectorPendingView: NSView {
     let pending: ConnectorPending
     let text = NSTextField(wrappingLabelWithString: "")
-    let allow = SettingsButton(title: "Consenti", target: nil, action: nil)
-    let refuse = SettingsButton(title: "Rifiuta", target: nil, action: nil)
+    let allow = SettingsButton(title: L("Consenti"), target: nil, action: nil)
+    let refuse = SettingsButton(title: L("Rifiuta"), target: nil, action: nil)
     var onAnswer: ((ConnectorPending, Bool) -> Void)?
 
     init(pending: ConnectorPending) {
         self.pending = pending
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        text.stringValue = pending.arguments.isEmpty ? pending.text : "\(pending.text)\nDati: \(pending.arguments)"
+        text.stringValue = pending.arguments.isEmpty ? pending.text : L("\(pending.text)\nDati: \(pending.arguments)")
         text.font = .systemFont(ofSize: 13)
         text.textColor = CapabilitiesPalette.text
         allow.role = .primary
@@ -523,10 +523,10 @@ final class ConnectorPendingView: NSView {
 /// The page itself, drawn over the chat. `close` goes back to the conversation.
 final class ConnectorsView: NSView {
     private let list = NSStackView()
-    let heading = NSTextField(labelWithString: "Connettori")
+    let heading = NSTextField(labelWithString: L("Connettori"))
     let summary = NSTextField(wrappingLabelWithString:
-        "I servizi da cui Arc può leggere, in chat e nei progetti. Ognuno è spento finché non lo colleghi; le credenziali restano nel Portachiavi del Mac e ogni modifica a un servizio chiede prima la tua conferma. Per ogni servizio scegli gli strumenti che Arc può usare: quelli che modificano dati partono spenti.")
-    let close = NSButton(title: "Torna alla conversazione", target: nil, action: nil)
+        L("I servizi da cui Arc può leggere, in chat e nei progetti. Ognuno è spento finché non lo colleghi; le credenziali restano nel Portachiavi del Mac e ogni modifica a un servizio chiede prima la tua conferma. Per ogni servizio scegli gli strumenti che Arc può usare: quelli che modificano dati partono spenti."))
+    let close = NSButton(title: L("Torna alla conversazione"), target: nil, action: nil)
     var onClose: (() -> Void)?
     var onAction: ((ConnectorRow, ConnectorAction) -> Void)?
     var onAnswer: ((ConnectorPending, Bool) -> Void)?
@@ -598,7 +598,7 @@ final class ConnectorsView: NSView {
             list.leadingAnchor.constraint(greaterThanOrEqualTo: document.leadingAnchor, constant: 32),
             width,
         ])
-        showMessage("Caricamento…")
+        showMessage(L("Caricamento…"))
     }
 
     required init?(coder: NSCoder) { nil }
@@ -627,7 +627,7 @@ final class ConnectorsView: NSView {
         pendingViews = []
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if !listing.pending.isEmpty {
-            add(header("In attesa della tua conferma", first: true))
+            add(header(L("In attesa della tua conferma"), first: true))
             for pending in listing.pending {
                 let view = ConnectorPendingView(pending: pending)
                 view.onAnswer = { [weak self] pending, allow in self?.onAnswer?(pending, allow) }
@@ -635,14 +635,14 @@ final class ConnectorsView: NSView {
                 add(view)
             }
         }
-        add(header("Servizi", first: listing.pending.isEmpty))
+        add(header(L("Servizi"), first: listing.pending.isEmpty))
         listing.services.forEach(addRow)
-        add(header("App sul Mac", first: false))
+        add(header(L("App sul Mac"), first: false))
         listing.desktop.forEach(addRow)
         revealFocus()
         let notes = listing.waiting.map(\.text)
         let empty = listing.desktop.isEmpty && notes.isEmpty
-        for text in empty ? ["Nessuna app da collegare su questo Mac. Arc sa collegarsi a Blender; Unity e Unreal Engine arriveranno."] : notes {
+        for text in empty ? [L("Nessuna app da collegare su questo Mac. Arc sa collegarsi a Blender; Unity e Unreal Engine arriveranno.")] : notes {
             let label = NSTextField(wrappingLabelWithString: text)
             label.font = .systemFont(ofSize: 12)
             label.textColor = CapabilitiesPalette.quiet
@@ -715,20 +715,20 @@ final class ConnectorsPresenter {
         alert.messageText = title
         alert.informativeText = text
         alert.addButton(withTitle: yes)
-        alert.addButton(withTitle: "Annulla")
+        alert.addButton(withTitle: L("Annulla"))
         return alert.runModal() == .alertFirstButtonReturn
     }
     /// The Unity project to add the connector to (its folder), or nil when the person cancels; tests replace it.
     var pickProject: (ConnectorRow) -> String? = { row in
         let alert = NSAlert()
-        alert.messageText = "In quale progetto Unity?"
-        alert.informativeText = "Il connettore si aggiunge a un progetto alla volta: Earendel mette una riga nel suo Packages/manifest.json, dopo averne fatto una copia."
-        let other = "Altra cartella…"
+        alert.messageText = L("In quale progetto Unity?")
+        alert.informativeText = L("Il connettore si aggiunge a un progetto alla volta: Earendel mette una riga nel suo Packages/manifest.json, dopo averne fatto una copia.")
+        let other = L("Altra cartella…")
         let menu = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 26), pullsDown: false)
         menu.addItems(withTitles: row.projects.map(\.title) + [other])
         alert.accessoryView = menu
-        alert.addButton(withTitle: "Continua")
-        alert.addButton(withTitle: "Annulla")
+        alert.addButton(withTitle: L("Continua"))
+        alert.addButton(withTitle: L("Annulla"))
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
         let index = menu.indexOfSelectedItem
         if index >= 0 && index < row.projects.count { return row.projects[index].path }
@@ -736,7 +736,7 @@ final class ConnectorsPresenter {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
-        panel.prompt = "Scegli il progetto"
+        panel.prompt = L("Scegli il progetto")
         return panel.runModal() == .OK ? panel.url?.path : nil
     }
     /// Requests sent (method, path, body), for the checks.
@@ -791,7 +791,7 @@ final class ConnectorsPresenter {
             if code == 200, let value, let listing = ConnectorsListing(value) {
                 self.view.show(listing)
             } else {
-                self.view.showMessage(code == 403 ? "Accedi alla chat per vedere i connettori." : "Il modulo locale non risponde. Riprova tra qualche secondo.")
+                self.view.showMessage(code == 403 ? L("Accedi alla chat per vedere i connettori.") : L("Il modulo locale non risponde. Riprova tra qualche secondo."))
             }
         }
     }
@@ -816,7 +816,7 @@ final class ConnectorsPresenter {
         case .token(let token): post(path + "/token", ["token": token], row)
         case .disconnect:
             // final26 point 45: Scollega asks first; Arc stops reading the service until it is connected again.
-            guard confirm("Scollegare \(row.title)?", "Earendel dimentica l’accesso a \(row.title): Arc non potrà più leggerlo né modificarlo finché non lo colleghi di nuovo.", "Scollega")
+            guard confirm(L("Scollegare \(row.title)?"), L("Earendel dimentica l’accesso a \(row.title): Arc non potrà più leggerlo né modificarlo finché non lo colleghi di nuovo."), L("Scollega"))
             else { return view.update(row) }
             post(path + "/disconnect", [:], row)
         // The download and the checks take a while: the host answers when the program is in place.
@@ -827,9 +827,9 @@ final class ConnectorsPresenter {
             post(path + "/install", body, row, timeout: 300)
         case .uninstall:
             let text = row.needsProject
-                ? "Earendel toglie la riga di MCP for Unity dal manifest di ogni progetto in cui l'ha messa e cancella la cartella del connettore. Arc non potrà più usare Unity."
-                : "Earendel chiede a \(row.title) di togliere l'add-on e cancella la cartella del connettore. Arc non potrà più usare \(row.title)."
-            guard confirm("Disinstallare il connettore di \(row.title)?", text, "Disinstalla") else { return view.update(row) }
+                ? L("Earendel toglie la riga di MCP for Unity dal manifest di ogni progetto in cui l'ha messa e cancella la cartella del connettore. Arc non potrà più usare Unity.")
+                : L("Earendel chiede a \(row.title) di togliere l'add-on e cancella la cartella del connettore. Arc non potrà più usare \(row.title).")
+            guard confirm(L("Disinstallare il connettore di \(row.title)?"), text, L("Disinstalla")) else { return view.update(row) }
             post(path + "/uninstall", [:], row, timeout: 300)
         case .openHelp: if let help = row.tokenHelp, let url = URL(string: help), url.scheme == "https" { openLink(url) }
         case .authorize:
@@ -841,7 +841,7 @@ final class ConnectorsPresenter {
                     self.view.update(row)
                 } else {
                     var failed = row
-                    failed.reason = value?["detail"] as? String ?? "Il servizio non risponde. Riprova tra qualche secondo."
+                    failed.reason = value?["detail"] as? String ?? L("Il servizio non risponde. Riprova tra qualche secondo.")
                     self.view.update(failed)
                 }
             }
@@ -856,11 +856,11 @@ final class ConnectorsPresenter {
             guard let self else { return }
             guard code == 200, let value, let plan = ConnectorPlan(value) else {
                 var failed = row
-                failed.reason = value?["detail"] as? String ?? "Il modulo locale non risponde."
+                failed.reason = value?["detail"] as? String ?? L("Il modulo locale non risponde.")
                 return self.view.update(failed)
             }
             let name = (value["project"] as? [String: Any])?["name"] as? String ?? URL(fileURLWithPath: project).lastPathComponent
-            guard self.confirm("Aggiungere il connettore di Unity a «\(name)»?", plan.text, "Installa") else { return self.view.update(row) }
+            guard self.confirm(L("Aggiungere il connettore di Unity a «\(name)»?"), plan.text, L("Installa")) else { return self.view.update(row) }
             // Seventy-three pinned files to download and check: give it time.
             self.post(path + "/install", ["confirm": plan.token, "project": project], row, timeout: 900)
         }
@@ -870,7 +870,7 @@ final class ConnectorsPresenter {
     /// token goes back, so the host installs exactly what was shown); nil when they did not.
     func installBody(_ row: ConnectorRow) -> [String: Any]? {
         guard row.isDesktop else { return [:] }
-        guard let plan = row.plan, confirm("Installare il connettore di \(row.title)?", plan.text, "Installa") else { return nil }
+        guard let plan = row.plan, confirm(L("Installare il connettore di \(row.title)?"), plan.text, L("Installa")) else { return nil }
         return ["confirm": plan.token]
     }
 
@@ -881,7 +881,7 @@ final class ConnectorsPresenter {
                 self.view.update(updated)
             } else {
                 var failed = row
-                failed.reason = value?["detail"] as? String ?? "Il modulo locale non risponde."
+                failed.reason = value?["detail"] as? String ?? L("Il modulo locale non risponde.")
                 self.view.update(failed)
             }
         }

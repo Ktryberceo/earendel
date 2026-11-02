@@ -46,7 +46,7 @@ struct ArtifactRow: Equatable {
         chatTitle = (value["chat_title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
         let verification = value["verification"] as? [String: Any] ?? [:]
         verified = verification["verified"] as? Bool ?? false
-        label = verification["label"] as? String ?? (verified ? "Verificato" : "Con riserve")
+        label = verification["label"] as? String ?? (verified ? L("Verificato") : L("Con riserve"))
         detail = verification["detail"] as? String ?? ""
         desktopSaved = value["desktop_saved"] as? Bool ?? false
     }
@@ -58,7 +58,7 @@ private extension String {
 
 /// The page's tabs, in order; `all` shows every kind.
 let artifactFilters: [(kind: String, title: String)] = [
-    ("all", "Tutti"), ("program", "Programmi"), ("file", "File"), ("image", "Immagini"), ("document", "Documenti"), ("web", "Pagine web"),
+    ("all", L("Tutti")), ("program", L("Programmi")), ("file", L("File")), ("image", L("Immagini")), ("document", L("Documenti")), ("web", L("Pagine web")),
 ]
 
 func filterArtifacts(_ rows: [ArtifactRow], kind: String, query: String) -> [ArtifactRow] {
@@ -81,7 +81,7 @@ func artifactKindTitle(_ kind: String) -> String {
     case "image": return "Immagine"
     case "document": return "Documento"
     case "web": return "Pagina web"
-    default: return "File"
+    default: return L("File")
     }
 }
 
@@ -117,9 +117,9 @@ func artifactDate(_ seconds: Double, now: Date, calendar: Calendar = .current) -
     format.calendar = calendar
     format.timeZone = calendar.timeZone
     format.dateFormat = "HH:mm"
-    if calendar.isDate(date, inSameDayAs: now) { return "Oggi, \(format.string(from: date))" }
+    if calendar.isDate(date, inSameDayAs: now) { return L("Oggi, \(format.string(from: date))") }
     if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(date, inSameDayAs: yesterday) {
-        return "Ieri, \(format.string(from: date))"
+        return L("Ieri, \(format.string(from: date))")
     }
     format.dateFormat = "d MMM yyyy"
     return format.string(from: date)
@@ -312,19 +312,19 @@ final class ArtifactRowView: NSView {
         sourceButton.isBordered = false
         sourceButton.lineBreakMode = .byTruncatingTail
         sourceButton.isEnabled = row.chatID != nil
-        sourceButton.toolTip = row.chatID == nil ? "La conversazione non è più disponibile" : "Apri la conversazione"
-        sourceButton.setAccessibilityLabel(row.chatID == nil ? "Progetto \(row.project)" : "Apri la conversazione \(source)")
+        sourceButton.toolTip = row.chatID == nil ? L("La conversazione non è più disponibile") : L("Apri la conversazione")
+        sourceButton.setAccessibilityLabel(row.chatID == nil ? L("Progetto \(row.project)") : L("Apri la conversazione \(source)"))
         sourceButton.translatesAutoresizingMaskIntoConstraints = false
         sourceButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         sourceButton.target = self
         sourceButton.action = #selector(openChat(_:))
         let badge = VerificationBadge(label: row.label, verified: row.verified, detail: row.detail)
-        let preview = iconButton("eye", "Anteprima", target: self, action: #selector(preview(_:)))
+        let preview = iconButton("eye", L("Anteprima"), target: self, action: #selector(preview(_:)))
         preview.isEnabled = row.preview != nil
-        if row.preview == nil { preview.toolTip = "Anteprima non disponibile per questo tipo" }
-        let open = iconButton("arrow.up.forward.app", row.kind == "program" ? "Apri il programma" : "Apri", target: self, action: #selector(open(_:)))
-        let reveal = iconButton("folder", "Mostra nel Finder", target: self, action: #selector(reveal(_:)))
-        let desktop = iconButton("menubar.dock.rectangle", "Copia sulla Scrivania", target: self, action: #selector(copyToDesktop(_:)))
+        if row.preview == nil { preview.toolTip = L("Anteprima non disponibile per questo tipo") }
+        let open = iconButton("arrow.up.forward.app", row.kind == "program" ? L("Apri il programma") : L("Apri"), target: self, action: #selector(open(_:)))
+        let reveal = iconButton("folder", L("Mostra nel Finder"), target: self, action: #selector(reveal(_:)))
+        let desktop = iconButton("menubar.dock.rectangle", L("Copia sulla Scrivania"), target: self, action: #selector(copyToDesktop(_:)))
         let actions = NSStackView(views: [preview, open, reveal, desktop])
         actions.spacing = 2
         actions.translatesAutoresizingMaskIntoConstraints = false
@@ -397,8 +397,8 @@ final class ArtifactPreviewView: NSView, WKNavigationDelegate {
     override init(frame: NSRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        let close = iconButton("xmark", "Chiudi l’anteprima", target: self, action: #selector(close(_:)))
-        live = iconButton("play.rectangle", "Anteprima dal vivo, con la console", target: self, action: #selector(runLive(_:)))
+        let close = iconButton("xmark", L("Chiudi l’anteprima"), target: self, action: #selector(close(_:)))
+        live = iconButton("play.rectangle", L("Anteprima dal vivo, con la console"), target: self, action: #selector(runLive(_:)))
         live.isHidden = true
         body.translatesAutoresizingMaskIntoConstraints = false
         [title, facts, live, close, body].forEach(addSubview)
@@ -420,7 +420,7 @@ final class ArtifactPreviewView: NSView, WKNavigationDelegate {
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel("Anteprima")
+        setAccessibilityLabel(L("Anteprima"))
         WKContentRuleListStore.default()?.compileContentRuleList(
             forIdentifier: "earendel-artifact-preview", encodedContentRuleList: #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#
         ) { [weak self] list, _ in self?.blockAll = list }
@@ -480,13 +480,13 @@ final class ArtifactPreviewView: NSView, WKNavigationDelegate {
         begin(row)
         switch row.preview {
         case "image":
-            guard let image = NSImage(data: bytes) else { return message(row, "L’immagine non si apre in anteprima.") }
+            guard let image = NSImage(data: bytes) else { return message(row, L("L’immagine non si apre in anteprima.")) }
             let view = NSImageView(image: image)
             view.imageScaling = .scaleProportionallyUpOrDown
-            view.setAccessibilityLabel("Immagine \(row.name)")
+            view.setAccessibilityLabel(L("Immagine \(row.name)"))
             place(view)
         case "pdf":
-            guard let document = PDFDocument(data: bytes) else { return message(row, "Il PDF non si apre in anteprima.") }
+            guard let document = PDFDocument(data: bytes) else { return message(row, L("Il PDF non si apre in anteprima.")) }
             let view = PDFView()
             view.document = document
             view.autoScales = true
@@ -499,9 +499,9 @@ final class ArtifactPreviewView: NSView, WKNavigationDelegate {
             if let blockAll { configuration.userContentController.add(blockAll) }
             let view = WKWebView(frame: .zero, configuration: configuration)
             view.navigationDelegate = self
-            view.setAccessibilityLabel("Anteprima statica di \(row.name)")
+            view.setAccessibilityLabel(L("Anteprima statica di \(row.name)"))
             place(view)
-            guard blockAll != nil else { return message(row, "L’anteprima della pagina non è pronta: riprova tra un istante.") }
+            guard blockAll != nil else { return message(row, L("L’anteprima della pagina non è pronta: riprova tra un istante.")) }
             view.loadHTMLString(String(decoding: bytes, as: UTF8.self), baseURL: nil)
         default:
             let scroll = NSTextView.scrollableTextView()
@@ -511,7 +511,7 @@ final class ArtifactPreviewView: NSView, WKNavigationDelegate {
             text.textColor = ArtifactsPalette.ink
             text.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
             text.string = String(decoding: bytes.prefix(512 * 1024), as: UTF8.self)
-            text.setAccessibilityLabel("Testo di \(row.name)")
+            text.setAccessibilityLabel(L("Testo di \(row.name)"))
             scroll.drawsBackground = false
             place(scroll)
         }
@@ -530,7 +530,7 @@ final class ArtifactsPageView: NSView {
     /// A web page Arc delivered, run for real (EarendelWindow opens it).
     var onLive: ((ArtifactRow) -> Void)?
     let client: WorkspaceClient
-    let search = SidebarSearchField(placeholder: "Cerca negli artefatti…")
+    let search = SidebarSearchField(placeholder: L("Cerca negli artefatti…"))
     let preview = ArtifactPreviewView(frame: .zero)
     let status = label("", size: 12, color: ArtifactsPalette.quiet)
     private(set) var rows: [ArtifactRow] = []
@@ -556,10 +556,10 @@ final class ArtifactsPageView: NSView {
         translatesAutoresizingMaskIntoConstraints = false
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel("Artefatti")
-        let heading = label("Artefatti", size: 26, weight: .bold)
+        setAccessibilityLabel(L("Artefatti"))
+        let heading = label(L("Artefatti"), size: 26, weight: .bold)
         heading.setAccessibilityRole(.staticText)
-        let intro = label("Quello che Arc ha consegnato nelle tue sessioni: programmi, file, immagini, documenti e pagine web.",
+        let intro = label(L("Quello che Arc ha consegnato nelle tue sessioni: programmi, file, immagini, documenti e pagine web."),
                           size: 13, color: ArtifactsPalette.quiet)
         intro.lineBreakMode = .byTruncatingTail
         intro.setContentCompressionResistancePriority(.defaultLow - 1, for: .horizontal)
@@ -664,7 +664,7 @@ final class ArtifactsPageView: NSView {
             } else if code == 404 {
                 self.show(rows: nil)
             } else {
-                self.status.stringValue = "Non riesco a leggere gli artefatti dall’host. Riprova tra poco."
+                self.status.stringValue = L("Non riesco a leggere gli artefatti dall’host. Riprova tra poco.")
             }
         }
     }
@@ -709,12 +709,12 @@ final class ArtifactsPageView: NSView {
         }
         let (title, text): (String, String)
         if available == false {
-            (title, text) = ("Pagina non disponibile", "Questo motore non elenca gli artefatti. Con il motore predefinito di Earendel compaiono qui.")
+            (title, text) = (L("Pagina non disponibile"), L("Questo motore non elenca gli artefatti. Con il motore predefinito di Earendel compaiono qui."))
         } else if rows.isEmpty {
-            (title, text) = ("Ancora nessun artefatto",
-                             "Quando Arc consegna un lavoro verificato dall’host, qui trovi i programmi, i file, le immagini, i documenti e le pagine web che ha prodotto, con il link alla conversazione.")
+            (title, text) = (L("Ancora nessun artefatto"),
+                             L("Quando Arc consegna un lavoro verificato dall’host, qui trovi i programmi, i file, le immagini, i documenti e le pagine web che ha prodotto, con il link alla conversazione."))
         } else if shownRows.isEmpty {
-            (title, text) = ("Nessun risultato", "Nessun artefatto corrisponde a questa ricerca o a questo filtro.")
+            (title, text) = (L("Nessun risultato"), L("Nessun artefatto corrisponde a questa ricerca o a questo filtro."))
         } else {
             (title, text) = ("", "")
         }
@@ -732,11 +732,11 @@ final class ArtifactsPageView: NSView {
             openPreview(row)
         case "open", "reveal":
             guard let url = artifactURL(row) else {
-                status.stringValue = "\(row.name) non è più dove Arc l’ha consegnato."
+                status.stringValue = L("\(row.name) non è più dove Arc l’ha consegnato.")
                 return
             }
             if action == "open" {
-                if !NSWorkspace.shared.open(url) { status.stringValue = "Nessuna app apre \(row.name)." }
+                if !NSWorkspace.shared.open(url) { status.stringValue = L("Nessuna app apre \(row.name).") }
             } else {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             }
@@ -757,14 +757,14 @@ final class ArtifactsPageView: NSView {
     func openPreview(_ row: ArtifactRow) {
         guard row.preview != nil else { return }
         showPreviewPanel()
-        preview.message(row, "Carico l’anteprima…")
+        preview.message(row, L("Carico l’anteprima…"))
         rebuildSelection(row.id)
         session.dataTask(with: authorized("GET", "/earendel/artifacts/\(row.id)/content")) { [weak self] data, response, _ in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             DispatchQueue.main.async {
                 guard let self, self.preview.shown?.id == row.id else { return }
                 if code == 200, let data { self.preview.present(row, bytes: data) } else {
-                    self.preview.message(row, code == 404 ? "Il file non è più dove Arc l’ha consegnato." : "L’anteprima non è disponibile.")
+                    self.preview.message(row, code == 404 ? L("Il file non è più dove Arc l’ha consegnato.") : L("L’anteprima non è disponibile."))
                 }
             }
         }.resume()
@@ -787,14 +787,14 @@ final class ArtifactsPageView: NSView {
     }
 
     private func copyToDesktop(_ row: ArtifactRow) {
-        status.stringValue = "Copio \(row.name) sulla Scrivania…"
+        status.stringValue = L("Copio \(row.name) sulla Scrivania…")
         session.dataTask(with: authorized("POST", "/earendel/artifacts/\(row.id)/desktop")) { [weak self] data, response, _ in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let value = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             DispatchQueue.main.async {
                 guard let self else { return }
                 if code == 200, let name = value?["name"] as? String {
-                    self.status.stringValue = "Copiato sulla Scrivania come «\(name)»."
+                    self.status.stringValue = L("Copiato sulla Scrivania come «\(name)».")
                 } else {
                     self.status.stringValue = desktopFailure(value?["reason"] as? String, name: row.name)
                 }
@@ -811,7 +811,7 @@ func desktopFailure(_ reason: String?, name: String) -> String {
     case "too_large": return "\(name) è troppo grande per la copia sulla Scrivania."
     case "name_unavailable": return "Sulla Scrivania ci sono già troppe copie di \(name)."
     case "desktop_unavailable": return "La Scrivania non è raggiungibile."
-    default: return "Non sono riuscito a copiare \(name) sulla Scrivania."
+    default: return L("Non sono riuscito a copiare \(name) sulla Scrivania.")
     }
 }
 

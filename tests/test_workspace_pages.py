@@ -21,7 +21,7 @@ class WorkspacePages(unittest.TestCase):
                    ('WindowChrome.swift', 'Palette.swift', 'ArcActivity.swift', 'SidebarControls.swift', 'Workspace.swift',
                     'Downloads.swift', 'CapabilitiesPage.swift', 'SettingsControls.swift', 'Avatars.swift', 'CloudModels.swift', 'WorkspaceViews.swift', 'ArtifactsPage.swift',
                     'RoutinesView.swift', 'AgentsPanel.swift', 'WorkspaceLocal.swift', 'MemoryPage.swift', 'TerminalPage.swift',
-                    'WorkspacePages.swift', 'WorkspacePagesCheck.swift')]
+                    'WorkspacePages.swift', 'L10n.swift', 'WorkspacePagesCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'pages-check'
             built = subprocess.run(['swiftc', '-parse-as-library', '-target', 'arm64-apple-macosx13.0', '-o', str(binary),

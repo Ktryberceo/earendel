@@ -21,7 +21,7 @@ class AgentsPanel(unittest.TestCase):
     def test_the_tree_the_empty_state_and_the_stop(self):
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift',
-                    'Avatars.swift', 'CloudModels.swift', 'WorkspaceViews.swift', 'AgentsPanel.swift', 'AgentsPanelCheck.swift')]
+                    'Avatars.swift', 'CloudModels.swift', 'WorkspaceViews.swift', 'AgentsPanel.swift', 'L10n.swift', 'AgentsPanelCheck.swift')]
         render = os.environ.get('EARENDEL_AGENTS_RENDER')
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'agents-check'

@@ -17,7 +17,7 @@ SOURCES = ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Work
            'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'SettingsControls.swift', 'AgentsPanel.swift', 'Avatars.swift',
            'WorkspaceLocal.swift', 'MemoryPage.swift', 'ConnectorsPage.swift', 'ConnectedApps.swift', 'ConnectedAppsView.swift',
            'CloudSettingsView.swift', 'ProviderAccounts.swift', 'SettingsSections.swift', 'AppearanceSettings.swift', 'SettingsKit.swift', 'SettingsList.swift', 'QuickEntry.swift',
-           'LayoutPresets.swift', 'AppShortcuts.swift', 'ArcSettings.swift', 'ArcActivity.swift', 'TerminalFont.swift', 'SettingsArcPages.swift', 'ModelSearch.swift', 'SettingsWindow.swift', 'AppearanceCheck.swift')
+           'LayoutPresets.swift', 'AppShortcuts.swift', 'ArcSettings.swift', 'ArcActivity.swift', 'TerminalFont.swift', 'SettingsArcPages.swift', 'ModelSearch.swift', 'SettingsWindow.swift', 'L10n.swift', 'AppearanceCheck.swift')
 
 
 @unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')
@@ -60,8 +60,8 @@ class Wiring(unittest.TestCase):
         for key in ('"="', '"-"', '"0"'):
             self.assertRegex(self.window, r'#selector\(ChatWindow\.zoomInterface\(_:\)\), keyEquivalent: ' + re.escape(key))
         # One Ingrandisci only (final26 #13).
-        self.assertEqual(self.window.count('addItem(withTitle: "Ingrandisci"'), 1)
-        self.assertNotIn('isAlternate', self.window[self.window.index('let zoomIn'):self.window.index('"Rimpicciolisci"')])
+        self.assertEqual(self.window.count('addItem(withTitle: L("Ingrandisci")'), 1)
+        self.assertNotIn('isAlternate', self.window[self.window.index('let zoomIn'):self.window.index('L("Rimpicciolisci")')])
 
     def test_command_w_closes_the_window_in_front(self):
         close = self.window[self.window.index('@objc func closeTab(_ sender: Any?)'):]

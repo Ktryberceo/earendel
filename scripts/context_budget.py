@@ -266,6 +266,27 @@ def personality_line(choices=None):
     return PERSONALITIES.get(choices.get("personality"), "")
 
 
+# Earendel's language (Impostazioni › Generale, docs/i18n.md): the app writes "it" or "en" to the file
+# `language` in the support folder, beside arc-settings.json. ARC_SYSTEM already answers in the
+# message's language; in English this one line settles the messages that do not show one.
+LANGUAGE_LINES = {"en": "Se dalla richiesta la lingua non è chiara, rispondi in inglese."}
+
+
+def language_line(path=None):
+    """The answer-language line for Earendel's language, "" in Italian or without the file."""
+    if path is None:
+        settings = os.environ.get(ARC_SETTINGS_ENV)
+        if not settings:
+            return ""
+        path = os.path.join(os.path.dirname(settings), "language")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            language = handle.read(16).strip()
+    except OSError:
+        return ""
+    return LANGUAGE_LINES.get(language, "")
+
+
 def chosen_zone(choices=None):
     """The zone the person chose, None for the Mac's (or a zone this Mac does not know)."""
     choices = arc_choices() if choices is None else choices
@@ -427,7 +448,7 @@ def arc_system(body, now=None, zone=None, user=None):
     messages = body.get("messages")
     if not isinstance(messages, list):
         return False
-    head = "\n".join(part for part in (ARC_SYSTEM, personality_line(), today_line(now, zone), person_line(user, body.get("model"))) if part)
+    head = "\n".join(part for part in (ARC_SYSTEM, language_line(), personality_line(), today_line(now, zone), person_line(user, body.get("model"))) if part)
     first = messages[0] if messages else None
     if isinstance(first, dict) and first.get("role") == "system":
         content = first.get("content")

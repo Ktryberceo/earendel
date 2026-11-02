@@ -183,7 +183,7 @@ final class SidebarActionRow: NSControl {
         let shortcut = keys.joined()
         let lead = owner.isEmpty ? "" : "\(owner) · "
         toolTip = lead + (shortcut.isEmpty ? name : "\(name) (\(shortcut))")
-        setAccessibilityHelp(shortcut.isEmpty ? (owner.isEmpty ? nil : owner) : "\(lead)Scorciatoia \(shortcut)")
+        setAccessibilityHelp(shortcut.isEmpty ? (owner.isEmpty ? nil : owner) : L("\(lead)Scorciatoia \(shortcut)"))
     }
 
     required init?(coder: NSCoder) { nil }
@@ -276,10 +276,10 @@ final class SidebarSearchField: NSView, NSTextFieldDelegate {
         text.delegate = self
         text.onFocus = { [weak self] in self?.focused = $0 }
         text.setAccessibilityLabel(placeholder.trimmingCharacters(in: CharacterSet(charactersIn: "…")))
-        clear.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "Cancella la ricerca")
+        clear.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: L("Cancella la ricerca"))
         clear.isBordered = false
         clear.contentTintColor = SidebarPalette.quiet
-        clear.toolTip = "Cancella la ricerca"
+        clear.toolTip = L("Cancella la ricerca")
         clear.target = self
         clear.action = #selector(clearSearch(_:))
         clear.isHidden = true
@@ -357,7 +357,7 @@ enum ConfirmAction {
         alert.informativeText = text
         alert.alertStyle = .warning
         alert.addButton(withTitle: action).hasDestructiveAction = true
-        alert.addButton(withTitle: "Annulla").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: L("Annulla")).keyEquivalent = "\u{1b}"
         guard let window else {
             if alert.runModal() == .alertFirstButtonReturn { run() }
             return
@@ -368,9 +368,9 @@ enum ConfirmAction {
 
 /// Ferma, in Agenti and in Attività di Arc: asks first (final26), then stops.
 func confirmStop(_ window: NSWindow?, then run: @escaping () -> Void) {
-    ConfirmAction.ask(window, title: "Fermare questo lavoro di Arc?",
-                      text: "Arc si ferma qui: quello che ha già scritto resta, e puoi riprendere con un nuovo messaggio. Fermare un sotto-agente non ferma il resto.",
-                      action: "Ferma", then: run)
+    ConfirmAction.ask(window, title: L("Fermare questo lavoro di Arc?"),
+                      text: L("Arc si ferma qui: quello che ha già scritto resta, e puoi riprendere con un nuovo messaggio. Fermare un sotto-agente non ferma il resto."),
+                      action: L("Ferma"), then: run)
 }
 
 /// A control meant for the title bar (the sidebar and panel toggles, the session tabs): it, and
@@ -396,7 +396,7 @@ final class SidebarToggleButton: NSButton, TitlebarControl {
 
     required init?(coder: NSCoder) { nil }
 
-    static func title(shown: Bool) -> String { shown ? "Nascondi barra laterale" : "Mostra barra laterale" }
+    static func title(shown: Bool) -> String { shown ? L("Nascondi barra laterale") : L("Mostra barra laterale") }
 
     private func describe() {
         let title = Self.title(shown: shown)

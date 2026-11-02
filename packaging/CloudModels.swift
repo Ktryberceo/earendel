@@ -130,7 +130,7 @@ func dollarsText(_ value: Double) -> String {
 
 /// "Oggi 0,12 $ di 2,00 $".
 func cloudBudgetText(_ s: CloudState) -> String {
-    "Oggi \(dollarsText(s.spent)) di \(dollarsText(s.budget))"
+    L("Oggi \(dollarsText(s.spent)) di \(dollarsText(s.budget))")
 }
 
 /// Share of today's budget spent, 0...1.
@@ -143,27 +143,27 @@ func cloudBudgetFraction(_ s: CloudState) -> Double {
 /// out it says that data is leaving the Mac, whatever else is true.
 func cloudChipText(_ s: CloudState?, chat: String?) -> String? {
     guard let s else { return nil }
-    if s.active > 0 { return "Dati in uscita dal Mac" }
+    if s.active > 0 { return L("Dati in uscita dal Mac") }
     guard s.choosable else { return nil }
     if let c = s.choice(for: chat) {
         // The plan has its own limit, not the dollar budget (OpenAI's guidelines: "Using ChatGPT plan").
-        return c.plan ? "ChatGPT: \(c.label) · Usa il tuo piano" : "Cloud: \(c.label) · \(cloudBudgetText(s))"
+        return c.plan ? L("ChatGPT: \(c.label) · Usa il tuo piano") : L("Cloud: \(c.label) · \(cloudBudgetText(s))")
     }
-    return "Sul Mac"
+    return L("Sul Mac")
 }
 
 /// The chip's tooltip: what the choice means for the person's data.
 func cloudChipHelp(_ s: CloudState?, chat: String?) -> String {
     guard let s else { return "" }
-    if s.active > 0 { return "Una richiesta è in viaggio verso il fornitore cloud scelto." }
+    if s.active > 0 { return L("Una richiesta è in viaggio verso il fornitore cloud scelto.") }
     if let c = s.choice(for: chat), c.plan {
-        return "Questa chat usa \(c.label) con il tuo piano ChatGPT: i messaggi escono dal Mac verso OpenAI. Conta nel limite del piano, che vedi e cambi in ChatGPT › Impostazioni › Utilizzo. I progetti restano sempre sul Mac."
+        return L("Questa chat usa \(c.label) con il tuo piano ChatGPT: i messaggi escono dal Mac verso OpenAI. Conta nel limite del piano, che vedi e cambi in ChatGPT › Impostazioni › Utilizzo. I progetti restano sempre sul Mac.")
     }
     if let c = s.choice(for: chat) {
-        let who = c.provider.isEmpty ? "il fornitore" : c.provider
-        return "Questa chat usa \(c.label): i messaggi escono dal Mac verso \(who). I progetti restano sempre sul Mac."
+        let who = c.provider.isEmpty ? L("il fornitore") : c.provider
+        return L("Questa chat usa \(c.label): i messaggi escono dal Mac verso \(who). I progetti restano sempre sul Mac.")
     }
-    return "Questa chat resta sul Mac. Scegli un modello cloud solo se vuoi che i messaggi escano dal Mac."
+    return L("Questa chat resta sul Mac. Scegli un modello cloud solo se vuoi che i messaggi escano dal Mac.")
 }
 
 /// One line of the chip's menu: a model to choose (`name` nil: the Mac), or a section's title.
@@ -172,15 +172,15 @@ typealias CloudMenuItem = (title: String, name: String?, header: Bool)
 /// The chip's menu: the local choice first, then the models with an API key, then the ChatGPT
 /// plan's models under «Nel cloud · ChatGPT».
 func cloudMenuItems(_ s: CloudState) -> [CloudMenuItem] {
-    var items: [CloudMenuItem] = [("Sul Mac (Arc, niente esce dal Mac)", nil, false)]
+    var items: [CloudMenuItem] = [(L("Sul Mac (Arc, niente esce dal Mac)"), nil, false)]
     for m in s.models where !m.plan {
-        items.append(("\(m.label) · \(m.provider) (cloud, esce dal Mac)", m.name, false))
+        items.append((L("\(m.label) · \(m.provider) (cloud, esce dal Mac)"), m.name, false))
     }
     let plan = s.models.filter(\.plan)
     if !plan.isEmpty {
-        items.append(("Nel cloud · ChatGPT", nil, true))
+        items.append((L("Nel cloud · ChatGPT"), nil, true))
         for m in plan {
-            items.append(("\(m.label) (con il tuo piano, esce dal Mac)", m.name, false))
+            items.append((L("\(m.label) (con il tuo piano, esce dal Mac)"), m.name, false))
         }
     }
     return items
@@ -190,44 +190,44 @@ func cloudMenuItems(_ s: CloudState) -> [CloudMenuItem] {
 
 /// The ChatGPT row's description.
 func chatgptRowText(_ a: ChatGPTAccount?, cloudOn: Bool) -> String {
-    guard let a else { return "Non disponibile con questo motore dei modelli." }
-    let who = a.email.map { " come \($0)" } ?? ""
+    guard let a else { return L("Non disponibile con questo motore dei modelli.") }
+    let who = a.email.map { L(" come \($0)") } ?? ""
     switch a.state {
     case "connecting":
-        return "Accedi a ChatGPT nel browser che si è aperto, poi torna qui."
+        return L("Accedi a ChatGPT nel browser che si è aperto, poi torna qui.")
     case "connected":
-        var text = "Collegato\(who). Le chat possono usare il tuo piano: conta nel limite del piano, non nel budget in dollari."
-        if !cloudOn { text += " Accendi «Usa i modelli cloud» per sceglierli nella chat." }
-        if a.limitReached { text = "Limite di utilizzo raggiunto\(who): controllalo in ChatGPT › Impostazioni › Utilizzo." }
+        var text = L("Collegato\(who). Le chat possono usare il tuo piano: conta nel limite del piano, non nel budget in dollari.")
+        if !cloudOn { text += L(" Accendi «Usa i modelli cloud» per sceglierli nella chat.") }
+        if a.limitReached { text = L("Limite di utilizzo raggiunto\(who): controllalo in ChatGPT › Impostazioni › Utilizzo.") }
         return text
     case "plan_disabled":
-        return "Collegato\(who), ma senza il permesso di usare il piano: le chat non possono usarlo. Ricollega e consenti «Usa il tuo piano ChatGPT»."
+        return L("Collegato\(who), ma senza il permesso di usare il piano: le chat non possono usarlo. Ricollega e consenti «Usa il tuo piano ChatGPT».")
     case "needs_sign_in":
-        return "L’accesso\(who) è scaduto o è stato revocato: ricollega l’account."
+        return L("L’accesso\(who) è scaduto o è stato revocato: ricollega l’account.")
     default:
-        let base = "Usa il tuo abbonamento ChatGPT Plus o Pro nelle chat, senza chiave API."
-        return a.error.map { "\(base) Ultimo tentativo: \($0)." } ?? base
+        let base = L("Usa il tuo abbonamento ChatGPT Plus o Pro nelle chat, senza chiave API.")
+        return a.error.map { L("\(base) Ultimo tentativo: \($0).") } ?? base
     }
 }
 
 /// The ChatGPT row's main button: start the sign-in, or disconnect.
 func chatgptButtonTitle(_ a: ChatGPTAccount?) -> String {
-    guard let a else { return "Continua con ChatGPT" }
+    guard let a else { return L("Continua con ChatGPT") }
     switch a.state {
     case "connected": return "Scollega"
     case "connecting": return "Riprova"
     case "plan_disabled", "needs_sign_in": return "Ricollega"
-    default: return "Continua con ChatGPT"
+    default: return L("Continua con ChatGPT")
     }
 }
 
 /// "2,00 $ / 10,00 $ per milione di token", or why the model cannot be used.
 func cloudPriceText(_ p: CloudPrice) -> String {
-    guard let i = p.input, let o = p.output else { return "prezzo mancante: non verrà usato" }
-    let base = "\(dollarsText(i)) / \(dollarsText(o)) per milione di token"
+    guard let i = p.input, let o = p.output else { return L("prezzo mancante: non verrà usato") }
+    let base = L("\(dollarsText(i)) / \(dollarsText(o)) per milione di token")
     guard let f = p.longFrom, let x = p.longFactor else { return base }
     let factor = x == x.rounded() ? String(Int(x)) : String(format: "%.1f", x).replacingOccurrences(of: ".", with: ",")
-    return "\(base); ×\(factor) da \(f.formatted(.number.locale(Locale(identifier: "it_IT")))) token di prompt"
+    return L("\(base); ×\(factor) da \(f.formatted(.number.locale(Locale(identifier: "it_IT")))) token di prompt")
 }
 
 /// An optional price tier typed in the Modelli cloud window: both empty is no tier; a threshold of
@@ -298,9 +298,9 @@ struct CloudOffer: Equatable {
 
     /// "$4 / $20 per milione di token · consigliato"
     var priceLine: String {
-        let price = "\(dollarsText(input)) / \(dollarsText(output)) per milione di token (ingresso / uscita)" + (priceKnown ? "" : ", prezzo prudente")
+        let price = L("\(dollarsText(input)) / \(dollarsText(output)) per milione di token (ingresso / uscita)") + (priceKnown ? "" : L(", prezzo prudente"))
         // Each part a sentence of its own, ending with its full stop.
-        return [about, price, suggested ? "Consigliato dal fornitore" : ""].map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        return [about, price, suggested ? L("Consigliato dal fornitore") : ""].map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             .map { $0.hasSuffix(".") ? $0 : $0 + "." }.joined(separator: " ")
     }
 }

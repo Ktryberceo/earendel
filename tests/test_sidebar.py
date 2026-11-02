@@ -23,7 +23,7 @@ class Sidebar(unittest.TestCase):
     def test_the_sidebar_rows_search_and_sections(self):
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift',
-                    'Avatars.swift', 'CloudModels.swift', 'WorkspaceViews.swift', 'SidebarCheck.swift')]
+                    'Avatars.swift', 'CloudModels.swift', 'WorkspaceViews.swift', 'L10n.swift', 'SidebarCheck.swift')]
         render = os.environ.get('EARENDEL_SIDEBAR_RENDER')
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'sidebar-check'
@@ -44,12 +44,12 @@ class SidebarWiring(unittest.TestCase):
         views = (PACKAGING / 'WorkspaceViews.swift').read_text()
         self.assertIn('SidebarActionRow(symbol:', views)
         self.assertIn('let ring = ParticleRing()', views)
-        self.assertIn('title: "Nuova sessione"', views)
+        self.assertIn('title: L("Nuova sessione")', views)
         self.assertNotIn('Nuova conversazione', views + (PACKAGING / 'EarendelWindow.swift').read_text())
         # The list speaks of sessions too: no user-facing "conversazione" left in the sidebar strings.
         sidebar = views[views.index('final class SessionsSidebarView'):views.index('// MARK: - Title bar')]
         self.assertNotRegex('\n'.join(l for l in sidebar.splitlines() if '"' in l and '//' not in l), r'[Cc]onversazion')
-        self.assertIn('SidebarSearchField(placeholder: "Cerca…")', views)
+        self.assertIn('SidebarSearchField(placeholder: L("Cerca…"))', views)
         self.assertNotIn('NSSearchField()', views)
         # Wide enough for "Nuova sessione" beside its keycaps (SidebarCheck checks the fit at 260).
         self.assertIn('static let sidebarWidth: CGFloat = 260', views)
@@ -61,7 +61,7 @@ class SidebarWiring(unittest.TestCase):
         window = (PACKAGING / 'EarendelWindow.swift').read_text()
         controls = (PACKAGING / 'SidebarControls.swift').read_text()
         self.assertIn('"sidebar.left"', controls)
-        self.assertIn('"Nascondi barra laterale" : "Mostra barra laterale"', controls)
+        self.assertIn('L("Nascondi barra laterale") : L("Mostra barra laterale")', controls)
         self.assertRegex(window, r'SidebarToggleButton\.title\(shown: true\), action: #selector\(ChatWindow\.toggleSessions\(_:\)\), '
                                  r'keyEquivalent: "s"\)\.keyEquivalentModifierMask = \[\.command, \.control\]')
         self.assertIn('menuItem.title = SidebarToggleButton.title(shown: sessionsShown)', window)

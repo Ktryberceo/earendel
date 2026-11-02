@@ -22,7 +22,7 @@ enum SettingsConfirm {
         alert.alertStyle = .warning
         let go = alert.addButton(withTitle: action)
         go.hasDestructiveAction = true
-        alert.addButton(withTitle: "Annulla").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: L("Annulla")).keyEquivalent = "\u{1b}"
         guard let window else {
             if alert.runModal() == .alertFirstButtonReturn { run() }
             return
@@ -45,7 +45,7 @@ enum SettingsConfirm {
         alert.informativeText = text
         alert.alertStyle = .warning
         for action in actions { alert.addButton(withTitle: action).hasDestructiveAction = true }
-        alert.addButton(withTitle: "Annulla").keyEquivalent = "\u{1b}"
+        alert.addButton(withTitle: L("Annulla")).keyEquivalent = "\u{1b}"
         let picked = { (response: NSApplication.ModalResponse) in
             let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
             if actions.indices.contains(index) { run(index) }
@@ -478,7 +478,7 @@ final class SettingsBreadcrumb: NSStackView {
         translatesAutoresizingMaskIntoConstraints = false
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel("Percorso")
+        setAccessibilityLabel(L("Percorso"))
     }
 
     required init?(coder: NSCoder) { nil }
@@ -627,7 +627,7 @@ final class AppearancePreview: NSView {
         heightAnchor.constraint(equalToConstant: Self.height).isActive = true
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
-        setAccessibilityLabel("Anteprima dell’aspetto")
+        setAccessibilityLabel(L("Anteprima dell’aspetto"))
     }
 
     required init?(coder: NSCoder) { nil }
@@ -635,8 +635,8 @@ final class AppearancePreview: NSView {
     override var isFlipped: Bool { true }
 
     /// What the preview says; the check reads it.
-    static let sessions = ["Analisi del log di build", "Driver UART in Rust", "Rete per le cifre"]
-    static let message = "Ho letto il progetto e i test passano. Il problema è nel buffer circolare: ecco la correzione, poi puoi aprire il diff."
+    static let sessions = [L("Analisi del log di build"), "Driver UART in Rust", L("Rete per le cifre")]
+    static let message = L("Ho letto il progetto e i test passano. Il problema è nel buffer circolare: ecco la correzione, poi puoi aprire il diff.")
     static let code = "fn push(&mut self, byte: u8) {\n    self.buf[self.head] = byte;\n    self.head = (self.head + 1) % N;\n}"
 
     override func draw(_ dirtyRect: NSRect) {
@@ -682,7 +682,7 @@ final class AppearancePreview: NSView {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineHeightMultiple = settings.lineSpacing.value / 1.25
         let body = NSMutableAttributedString(string: Self.message, attributes: [.font: bodyFont, .foregroundColor: text, .paragraphStyle: paragraph])
-        if let link = Self.message.range(of: "aprire il diff") {
+        if let link = Self.message.range(of: L("aprire il diff")) {
             body.addAttributes([.foregroundColor: accent, .underlineStyle: NSUnderlineStyle.single.rawValue], range: NSRange(link, in: Self.message))
         }
         let bodyRect = body.boundingRect(with: NSSize(width: width, height: area.height), options: [.usesLineFragmentOrigin])
@@ -705,7 +705,7 @@ final class AppearancePreview: NSView {
 
         // A filled button, as the composer's Invia.
         let buttonFont = settings.font.font((12 * scale).rounded(), .medium)
-        let label = NSAttributedString(string: "Invia", attributes: [
+        let label = NSAttributedString(string: L("Invia"), attributes: [
             .font: buttonFont, .foregroundColor: EarendelPalette.rgb(resolved.onFill),
         ])
         let size = label.size()
@@ -768,7 +768,7 @@ final class ThemeGallery: NSControl {
         heightAnchor.constraint(equalToConstant: Self.height).isActive = true
         setAccessibilityElement(true)
         setAccessibilityRole(.radioGroup)
-        setAccessibilityLabel("Tema")
+        setAccessibilityLabel(L("Tema"))
         selectItem(at: 0)
     }
 

@@ -13,7 +13,7 @@ enum TerminalFont {
     static let bundledFamily = "JetBrainsMono Nerd Font Mono"
     static let size: CGFloat = 12
     /// A prompt the way a Powerline theme draws it: folder, git branch, arrows (U+E0B0, U+E0A0, …).
-    static let samplePrompt = "\u{F07C} ~/progetto \u{E0B0} \u{E0A0} main \u{E0B0} \u{276F} ls"
+    static let samplePrompt = L("\u{F07C} ~/progetto \u{E0B0} \u{E0A0} main \u{E0B0} \u{276F} ls")
     /// Private-use glyphs a Nerd Font has and a plain one lacks: the prompt's arrows and branch.
     static let promptGlyphs = "\u{E0B0}\u{E0A0}\u{F07C}"
 
@@ -98,7 +98,7 @@ enum TerminalFont {
 
 /// The preview beside the choice: the sample prompt in the terminal's colours and the chosen font.
 final class TerminalFontPreview: NSView {
-    var family: String = TerminalFont.chosen() { didSet { needsDisplay = true; setAccessibilityLabel("Anteprima del prompt in \(family)") } }
+    var family: String = TerminalFont.chosen() { didSet { needsDisplay = true; setAccessibilityLabel(L("Anteprima del prompt in \(family)")) } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -106,7 +106,7 @@ final class TerminalFontPreview: NSView {
         NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: 260), heightAnchor.constraint(equalToConstant: 30)])
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
-        setAccessibilityLabel("Anteprima del prompt in \(family)")
+        setAccessibilityLabel(L("Anteprima del prompt in \(family)"))
     }
 
     required init?(coder: NSCoder) { nil }

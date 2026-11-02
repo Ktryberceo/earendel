@@ -45,10 +45,10 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         var summary: String {
             var counts = tables.prefix(3).map {
                 let name = $0.name.count > 24 ? String($0.name.prefix(24)) + "…" : $0.name
-                return "\(name): \($0.rows) righe"
+                return L("\(name): \($0.rows) righe")
             }
-            if tables.count > 3 { counts.append("altre \(tables.count - 3) tabelle") }
-            return "SQLite · versione \(version) · \(tables.count) tabelle · generazione \(generation)"
+            if tables.count > 3 { counts.append(L("altre \(tables.count - 3) tabelle")) }
+            return L("SQLite · versione \(version) · \(tables.count) tabelle · generazione \(generation)")
                 + (counts.isEmpty ? "" : "\n" + counts.joined(separator: " · "))
         }
     }
@@ -79,22 +79,22 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
 
     private let panel = WindowChrome.panel(NSRect(x: 0, y: 0, width: 1020, height: 980), style: [.titled, .closable, .resizable])
     private let projectsMenu = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let importButton = NSButton(title: "Importa cartella…", target: nil, action: nil)
-    private let refreshButton = NSButton(title: "Aggiorna", target: nil, action: nil)
-    private let copyButton = NSButton(title: "Copia nome per la chat", target: nil, action: nil)
-    private let recipeButton = NSButton(title: "Ricetta…", target: nil, action: nil)
-    private let undoButton = NSButton(title: "Annulla questo lavoro…", target: nil, action: nil)
+    private let importButton = NSButton(title: L("Importa cartella…"), target: nil, action: nil)
+    private let refreshButton = NSButton(title: L("Aggiorna"), target: nil, action: nil)
+    private let copyButton = NSButton(title: L("Copia nome per la chat"), target: nil, action: nil)
+    private let recipeButton = NSButton(title: L("Ricetta…"), target: nil, action: nil)
+    private let undoButton = NSButton(title: L("Annulla questo lavoro…"), target: nil, action: nil)
     /// Annulla questo lavoro: the files of Arc's last job, then their restore (UndoJob.swift).
     private let undoFlow = UndoJobFlow()
-    private let analyzeButton = NSButton(title: "Analizza staticamente…", target: nil, action: nil)
-    private let previewButton = NSButton(title: "Avvia anteprima", target: nil, action: nil)
-    private let stopButton = NSButton(title: "Stop anteprima", target: nil, action: nil)
-    private let importDataButton = NSButton(title: "Copia database…", target: nil, action: nil)
-    private let inspectDataButton = NSButton(title: "Stato dati", target: nil, action: nil)
-    private let rollbackDataButton = NSButton(title: "Ripristina versione precedente", target: nil, action: nil)
-    private let status = NSTextField(wrappingLabelWithString: "Seleziona una cartella per creare una copia di lavoro locale.")
-    private let projectDetails = NSTextField(wrappingLabelWithString: "Nessun progetto selezionato.")
-    private let dataDetails = NSTextField(wrappingLabelWithString: "Nessuna copia SQLite selezionata.")
+    private let analyzeButton = NSButton(title: L("Analizza staticamente…"), target: nil, action: nil)
+    private let previewButton = NSButton(title: L("Avvia anteprima"), target: nil, action: nil)
+    private let stopButton = NSButton(title: L("Stop anteprima"), target: nil, action: nil)
+    private let importDataButton = NSButton(title: L("Copia database…"), target: nil, action: nil)
+    private let inspectDataButton = NSButton(title: L("Stato dati"), target: nil, action: nil)
+    private let rollbackDataButton = NSButton(title: L("Ripristina versione precedente"), target: nil, action: nil)
+    private let status = NSTextField(wrappingLabelWithString: L("Seleziona una cartella per creare una copia di lavoro locale."))
+    private let projectDetails = NSTextField(wrappingLabelWithString: L("Nessun progetto selezionato."))
+    private let dataDetails = NSTextField(wrappingLabelWithString: L("Nessuna copia SQLite selezionata."))
     private let activity = NSProgressIndicator()
     private let preview: WKWebView
     /// What the previewed page writes to its console, under the preview.
@@ -137,18 +137,18 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         panel.delegate = self
         preview.navigationDelegate = self
         preview.uiDelegate = self
-        preview.setAccessibilityLabel("Anteprima isolata del progetto")
+        preview.setAccessibilityLabel(L("Anteprima isolata del progetto"))
         activity.style = .spinning; activity.isDisplayedWhenStopped = false
-        projectsMenu.setAccessibilityLabel("Progetto di lavoro")
+        projectsMenu.setAccessibilityLabel(L("Progetto di lavoro"))
         projectsMenu.target = self; projectsMenu.action = #selector(selectProject)
         projectDetails.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
         dataDetails.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-        let introduction = NSTextField(wrappingLabelWithString: "Earendel lavora su copie locali: gli originali restano invariati. Scegli un progetto, copia il suo nome e chiedi ad Arc in chat cosa cambiare. Le spiegazioni sul codice possono contenere errori: controllale sui file.")
+        let introduction = NSTextField(wrappingLabelWithString: L("Earendel lavora su copie locali: gli originali restano invariati. Scegli un progetto, copia il suo nome e chiedi ad Arc in chat cosa cambiare. Le spiegazioni sul codice possono contenere errori: controllale sui file."))
         let projectRow = NSStackView(views: [projectsMenu, refreshButton, importButton])
         projectRow.orientation = .horizontal; projectRow.spacing = 10
         let actionRow = NSStackView(views: [copyButton, recipeButton, undoButton, previewButton, stopButton, activity])
         actionRow.orientation = .horizontal; actionRow.spacing = 10
-        let analysisHelp = NSTextField(wrappingLabelWithString: "Prepara una domanda sui sorgenti, senza avviare il progetto.")
+        let analysisHelp = NSTextField(wrappingLabelWithString: L("Prepara una domanda sui sorgenti, senza avviare il progetto."))
         let analysisRow = NSStackView(views: [analyzeButton, analysisHelp])
         analysisRow.orientation = .horizontal; analysisRow.spacing = 10
         let dataRow = NSStackView(views: [importDataButton, inspectDataButton, rollbackDataButton])
@@ -181,11 +181,11 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         refreshButton.action = #selector(refreshProjects)
         copyButton.action = #selector(copyProjectName)
         recipeButton.action = #selector(showRecipe)
-        recipeButton.setAccessibilityLabel("Mostra e modifica come Earendel costruisce e controlla il progetto")
+        recipeButton.setAccessibilityLabel(L("Mostra e modifica come Earendel costruisce e controlla il progetto"))
         undoButton.action = #selector(undoLastJob)
-        undoButton.setAccessibilityLabel("Mostra i file cambiati dall’ultimo lavoro di Arc e riportali come erano prima")
+        undoButton.setAccessibilityLabel(L("Mostra i file cambiati dall’ultimo lavoro di Arc e riportali come erano prima"))
         analyzeButton.action = #selector(copyStaticAnalysisRequest)
-        analyzeButton.setAccessibilityLabel("Prepara richiesta di analisi statica del progetto selezionato")
+        analyzeButton.setAccessibilityLabel(L("Prepara richiesta di analisi statica del progetto selezionato"))
         previewButton.action = #selector(startPreview)
         stopButton.action = #selector(stopPreview)
         importDataButton.action = #selector(importData)
@@ -215,7 +215,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             panel.endSheet(alert.window, returnCode: .cancel)
         }
         clearPreview()
-        status.stringValue = "Arresto dell’anteprima locale…"
+        status.stringValue = L("Arresto dell’anteprima locale…")
         updateControls()
         if !busy { performStop() }
     }
@@ -252,14 +252,14 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         if let project = selectedProject {
             let guidance = project.selectedData == nil
                 ? Self.suggestion(kind: project.kind, id: project.id)
-                : "Modifica il backend del progetto chiamato \(project.id) e migra la copia SQLite selezionata …"
-            projectDetails.stringValue = "\(project.id) · \(project.files) file copiati · \(project.excluded) esclusi\nIn chat: \(guidance)"
+                : L("Modifica il backend del progetto chiamato \(project.id) e migra la copia SQLite selezionata …")
+            projectDetails.stringValue = L("\(project.id) · \(project.files) file copiati · \(project.excluded) esclusi\nIn chat: \(guidance)")
             if let selected = project.selectedData {
-                dataDetails.stringValue = selected.summary + "\nOriginale preservato; le migrazioni conservano la versione precedente della copia."
-            } else { dataDetails.stringValue = "Nessuna copia SQLite selezionata. Arresta l’anteprima prima di copiare un database chiuso." }
+                dataDetails.stringValue = selected.summary + L("\nOriginale preservato; le migrazioni conservano la versione precedente della copia.")
+            } else { dataDetails.stringValue = L("Nessuna copia SQLite selezionata. Arresta l’anteprima prima di copiare un database chiuso.") }
         } else {
-            projectDetails.stringValue = "Nessun progetto selezionato. Importa una cartella locale o chiedi ad Arc di crearne uno in chat."
-            dataDetails.stringValue = "Seleziona un progetto per lavorare su una copia SQLite."
+            projectDetails.stringValue = L("Nessun progetto selezionato. Importa una cartella locale o chiedi ad Arc di crearne uno in chat.")
+            dataDetails.stringValue = L("Seleziona un progetto per lavorare su una copia SQLite.")
         }
     }
 
@@ -270,7 +270,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         case "node": return "Modifica il backend Node del progetto chiamato \(id) …"
         case "python": return "Modifica il programma Python del progetto chiamato \(id) …"
         case "rust": return "Modifica il programma Rust del progetto chiamato \(id) …"
-        default: return "Modifica il progetto chiamato \(id) …"
+        default: return L("Modifica il progetto chiamato \(id) …")
         }
     }
 
@@ -280,21 +280,21 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         guard !busy, !pickerOpen, !stopRequested, let project = selectedProject else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(project.id, forType: .string)
-        status.stringValue = "Nome copiato: \(project.id). Incollalo nella richiesta in chat."
+        status.stringValue = L("Nome copiato: \(project.id). Incollalo nella richiesta in chat.")
     }
 
     @objc private func copyStaticAnalysisRequest() {
         guard !busy, !pickerOpen, !previewActive, !stopRequested, !closeRequested,
               let project = selectedProject else { return }
         let alert = NSAlert()
-        alert.messageText = "Quale caratteristica vuoi analizzare?"
-        alert.informativeText = "Descrivi una sola caratteristica di \(project.id). La richiesta verrà copiata: incollala e inviala in chat per ottenere una spiegazione con riferimenti e un rapporto esportabile. Il progetto non viene avviato."
+        alert.messageText = L("Quale caratteristica vuoi analizzare?")
+        alert.informativeText = L("Descrivi una sola caratteristica di \(project.id). La richiesta verrà copiata: incollala e inviala in chat per ottenere una spiegazione con riferimenti e un rapporto esportabile. Il progetto non viene avviato.")
         let question = NSTextField(frame: NSRect(x: 0, y: 0, width: 480, height: 56))
-        question.placeholderString = "Descrivi la caratteristica e la domanda sui sorgenti"
-        question.setAccessibilityLabel("Domanda per l’analisi statica")
+        question.placeholderString = L("Descrivi la caratteristica e la domanda sui sorgenti")
+        question.setAccessibilityLabel(L("Domanda per l’analisi statica"))
         question.maximumNumberOfLines = 2
         alert.accessoryView = question
-        alert.addButton(withTitle: "Copia richiesta"); alert.addButton(withTitle: "Annulla")
+        alert.addButton(withTitle: L("Copia richiesta")); alert.addButton(withTitle: L("Annulla"))
         confirmationAlert = alert; pickerOpen = true
         let generation = dialogGeneration
         updateControls()
@@ -305,15 +305,15 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                   self.selectedProject?.id == project.id else { self.updateControls(); return }
             let text = question.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty, text.utf8.count <= 4096 else {
-                self.status.stringValue = "Indica una domanda per l’analisi statica, massimo 4096 byte."
+                self.status.stringValue = L("Indica una domanda per l’analisi statica, massimo 4096 byte.")
                 self.updateControls(); return
             }
             NSPasteboard.general.clearContents()
-            let request = "Analizza staticamente il progetto \(project.id): \(text)"
+            let request = L("Analizza staticamente il progetto \(project.id): \(text)")
             if NSPasteboard.general.setString(request, forType: .string) {
-                self.status.stringValue = "Richiesta statica copiata. Incollala e inviala in chat per analizzare \(project.id)."
+                self.status.stringValue = L("Richiesta statica copiata. Incollala e inviala in chat per analizzare \(project.id).")
             } else {
-                self.status.stringValue = "Copia non riuscita. Riprova a preparare la richiesta statica."
+                self.status.stringValue = L("Copia non riuscita. Riprova a preparare la richiesta statica.")
             }
             self.updateControls()
         }
@@ -323,15 +323,15 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     @objc private func refreshProjects() {
         guard !busy, !pickerOpen, !stopRequested else { return }
         let previous = selectedProject?.id
-        begin("Caricamento dei progetti locali…")
+        begin(L("Caricamento dei progetti locali…"))
         request("", method: "GET") { [weak self] code, value in
             guard let self = self else { return }
             if code == 200, let values = value["projects"] as? [[String: Any]] {
                 let parsed = values.compactMap(Project.init)
                 if parsed.count == values.count {
                     self.replaceProjects(parsed, selectedID: previous)
-                    self.status.stringValue = parsed.isEmpty ? "Nessuna copia di lavoro. Importa una cartella Frontend o Backend." : "Progetti locali aggiornati."
-                } else { self.status.stringValue = "Elenco progetti non valido. Riprova." }
+                    self.status.stringValue = parsed.isEmpty ? L("Nessuna copia di lavoro. Importa una cartella Frontend o Backend.") : "Progetti locali aggiornati."
+                } else { self.status.stringValue = L("Elenco progetti non valido. Riprova.") }
             } else { self.status.stringValue = self.failure(code, value) }
             self.endAction()
         }
@@ -340,9 +340,9 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     @objc private func importProject() {
         guard !busy, !pickerOpen, !previewActive, !stopRequested else { return }
         let picker = NSOpenPanel()
-        picker.title = "Crea una copia del progetto Frontend o Backend"
-        picker.message = "Scegli una sola cartella. Earendel copia i sorgenti ammessi nella propria area di lavoro, escludendo dipendenze, segreti e file non ammessi. L’originale resta invariato."
-        picker.prompt = "Crea copia"
+        picker.title = L("Crea una copia del progetto Frontend o Backend")
+        picker.message = L("Scegli una sola cartella. Earendel copia i sorgenti ammessi nella propria area di lavoro, escludendo dipendenze, segreti e file non ammessi. L’originale resta invariato.")
+        picker.prompt = L("Crea copia")
         picker.canChooseDirectories = true; picker.canChooseFiles = false
         picker.allowsMultipleSelection = false; picker.canCreateDirectories = false
         // Impostazioni › Sessioni › Cartella dei progetti nuovi, or the one chosen in la presentazione
@@ -372,13 +372,13 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     }
 
     private func copy(_ folder: URL, thenRefresh: Bool = false) {
-        begin("Creazione della copia di lavoro…")
+        begin(L("Creazione della copia di lavoro…"))
         request("/import", method: "POST", body: ["path": folder.path]) { [weak self] code, value in
             guard let self = self else { return }
             if (200...201).contains(code), let project = Project(value) {
                 var list = self.projects.filter { $0.id != project.id }; list.append(project)
                 self.replaceProjects(list, selectedID: project.id)
-                self.status.stringValue = "Copia pronta: \(project.files) file, \(project.excluded) esclusi. Originale preservato."
+                self.status.stringValue = L("Copia pronta: \(project.files) file, \(project.excluded) esclusi. Originale preservato.")
             } else { self.status.stringValue = self.failure(code, value) }
             self.endAction()
             if thenRefresh && (200...201).contains(code) { self.refreshProjects() }
@@ -397,9 +397,9 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         guard !busy, !pickerOpen, !previewActive, !stopRequested,
               let project = selectedProject else { return }
         let picker = NSOpenPanel()
-        picker.title = "Copia un database SQLite chiuso"
-        picker.message = "Scegli un solo file SQLite, massimo 8 MiB. Earendel userà una copia separata dai sorgenti e dagli ZIP; il database originale resta invariato."
-        picker.prompt = "Seleziona database"
+        picker.title = L("Copia un database SQLite chiuso")
+        picker.message = L("Scegli un solo file SQLite, massimo 8 MiB. Earendel userà una copia separata dai sorgenti e dagli ZIP; il database originale resta invariato.")
+        picker.prompt = L("Seleziona database")
         picker.canChooseFiles = true; picker.canChooseDirectories = false
         picker.allowsMultipleSelection = false; picker.canCreateDirectories = false
         picker.allowedContentTypes = ["sqlite", "sqlite3", "db"].compactMap { UTType(filenameExtension: $0) }
@@ -413,13 +413,13 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             guard response == .OK, let file = picker.url, file.isFileURL,
                   !self.stopRequested, !self.closeRequested,
                   self.selectedProject?.id == project.id else { self.updateControls(); return }
-            self.confirm("Il database è chiuso in tutte le app?",
-                         message: "Prima di continuare, chiudi tutte le app e i processi che usano questo database. Conferma soltanto quando è davvero chiuso. Earendel copia il file nella propria area dati; l’originale resta invariato.",
-                         button: "È chiuso: crea copia") { [weak self] in
+            self.confirm(L("Il database è chiuso in tutte le app?"),
+                         message: L("Prima di continuare, chiudi tutte le app e i processi che usano questo database. Conferma soltanto quando è davvero chiuso. Earendel copia il file nella propria area dati; l’originale resta invariato."),
+                         button: L("È chiuso: crea copia")) { [weak self] in
                 guard let self = self, self.selectedProject?.id == project.id else { return }
                 self.dataAction("/data/import", projectID: project.id,
                     body: ["project_id": project.id, "path": file.path, "closed_confirmed": true],
-                    progress: "Creazione della copia SQLite…", success: "Copia SQLite pronta.")
+                    progress: L("Creazione della copia SQLite…"), success: "Copia SQLite pronta.")
             }
         }
     }
@@ -427,7 +427,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     /// The recipe the host detected on import (build, test, run commands), shown and editable.
     @objc private func showRecipe() {
         guard !busy, !pickerOpen, !previewActive, !stopRequested, let project = selectedProject else { return }
-        begin("Lettura della ricetta…")
+        begin(L("Lettura della ricetta…"))
         request("/recipe", method: "POST", body: ["project_id": project.id]) { [weak self] code, value in
             guard let self = self else { return }
             self.endAction()
@@ -443,7 +443,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     @objc private func undoLastJob() {
         guard !busy, !pickerOpen, !previewActive, !stopRequested, let project = selectedProject else { return }
         pickerOpen = true
-        status.stringValue = "Lettura dell’ultimo lavoro di Arc…"
+        status.stringValue = L("Lettura dell’ultimo lavoro di Arc…")
         updateControls()
         undoFlow.start(projectID: project.id, over: panel, send: { [weak self] suffix, body, completion in
             guard let self else { return }
@@ -459,7 +459,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private func presentRecipe(project: Project, recipe: [String: Any], text: String) {
         guard !busy, !pickerOpen, !previewActive, !stopRequested, !closeRequested, selectedProject?.id == project.id else { return }
         let commands = recipe["commands"] as? [String: Any] ?? [:]
-        let steps = [("build", "Build"), ("test", "Test"), ("run", "Avvio")]
+        let steps = [("build", "Build"), ("test", "Test"), ("run", L("Avvio"))]
         var fields: [String: NSTextField] = [:]
         let document = NSTextView(frame: NSRect(x: 0, y: 0, width: 560, height: 220))
         document.isEditable = false; document.string = text
@@ -471,8 +471,8 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         for (step, label) in steps {
             let field = NSTextField(string: (commands[step] as? [String: Any])?["line"] as? String ?? "")
             field.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-            field.placeholderString = "nessun comando"
-            field.setAccessibilityLabel("Comando \(label)")
+            field.placeholderString = L("nessun comando")
+            field.setAccessibilityLabel(L("Comando \(label)"))
             field.widthAnchor.constraint(equalToConstant: 480).isActive = true
             let row = NSStackView(views: [NSTextField(labelWithString: label), field])
             row.orientation = .horizontal; row.spacing = 8
@@ -480,10 +480,10 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         }
         form.frame = NSRect(x: 0, y: 0, width: 560, height: 330)
         let alert = NSAlert()
-        alert.messageText = "Ricetta di \(project.name)"
-        alert.informativeText = "Comandi che Earendel usa per costruire e controllare questa copia, ricavati dai suoi file. Modificali se servono altri comandi; lascia vuoto un campo per toglierlo."
+        alert.messageText = L("Ricetta di \(project.name)")
+        alert.informativeText = L("Comandi che Earendel usa per costruire e controllare questa copia, ricavati dai suoi file. Modificali se servono altri comandi; lascia vuoto un campo per toglierlo.")
         alert.accessoryView = form
-        alert.addButton(withTitle: "Salva"); alert.addButton(withTitle: "Chiudi")
+        alert.addButton(withTitle: L("Salva")); alert.addButton(withTitle: L("Chiudi"))
         confirmationAlert = alert; pickerOpen = true
         let generation = dialogGeneration
         updateControls()
@@ -494,11 +494,11 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                   self.selectedProject?.id == project.id else { self.updateControls(); return }
             var changes: [String: String] = [:]
             for (step, _) in steps { changes[step] = fields[step]?.stringValue ?? "" }
-            self.begin("Salvataggio della ricetta…")
+            self.begin(L("Salvataggio della ricetta…"))
             self.request("/recipe/edit", method: "POST", body: ["project_id": project.id, "commands": changes]) { [weak self] code, value in
                 guard let self = self else { return }
                 self.status.stringValue = code == 200 && value["project_id"] as? String == project.id
-                    ? "Ricetta salvata. Le prossime richieste su questo progetto usano questi comandi."
+                    ? L("Ricetta salvata. Le prossime richieste su questo progetto usano questi comandi.")
                     : self.failure(code, value)
                 self.endAction()
             }
@@ -509,18 +509,18 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         guard !busy, !pickerOpen, !previewActive, !stopRequested,
               let project = selectedProject else { return }
         dataAction("/data/inspect", projectID: project.id, body: ["project_id": project.id],
-                   progress: "Verifica della copia SQLite…", success: "Stato dati aggiornato.", allowEmpty: true)
+                   progress: L("Verifica della copia SQLite…"), success: "Stato dati aggiornato.", allowEmpty: true)
     }
 
     @objc private func rollbackData() {
         guard !busy, !pickerOpen, !previewActive, !stopRequested,
               let project = selectedProject, project.selectedData != nil else { return }
-        confirm("Ripristinare la versione precedente della copia?",
-                message: "Se è disponibile una versione precedente, Earendel la rende corrente e conserva anche la copia attuale. Il database originale resta invariato. Questo cambia la versione usata dalle prossime migrazioni.",
-                button: "Ripristina copia precedente") { [weak self] in
+        confirm(L("Ripristinare la versione precedente della copia?"),
+                message: L("Se è disponibile una versione precedente, Earendel la rende corrente e conserva anche la copia attuale. Il database originale resta invariato. Questo cambia la versione usata dalle prossime migrazioni."),
+                button: L("Ripristina copia precedente")) { [weak self] in
             guard let self = self, self.selectedProject?.id == project.id else { return }
             self.dataAction("/data/rollback", projectID: project.id, body: ["project_id": project.id],
-                            progress: "Ripristino della copia SQLite…", success: "Versione precedente ripristinata.")
+                            progress: L("Ripristino della copia SQLite…"), success: "Versione precedente ripristinata.")
         }
     }
 
@@ -529,7 +529,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = title; alert.informativeText = message
-        alert.addButton(withTitle: button); alert.addButton(withTitle: "Annulla")
+        alert.addButton(withTitle: button); alert.addButton(withTitle: L("Annulla"))
         confirmationAlert = alert; pickerOpen = true
         let generation = dialogGeneration
         updateControls()
@@ -554,9 +554,9 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             if (200...201).contains(code), self.applyData(value, projectID: projectID, allowEmpty: allowEmpty) {
                 if let data = self.selectedProject?.selectedData {
                     self.status.stringValue = success + " " + data.summary.replacingOccurrences(of: "\n", with: " · ")
-                } else { self.status.stringValue = "Nessuna copia SQLite selezionata per questo progetto." }
+                } else { self.status.stringValue = L("Nessuna copia SQLite selezionata per questo progetto.") }
             } else if (200...299).contains(code) {
-                self.status.stringValue = "Il runtime non ha restituito uno stato dati valido. Riprova Stato dati."
+                self.status.stringValue = L("Il runtime non ha restituito uno stato dati valido. Riprova Stato dati.")
             } else { self.status.stringValue = self.failure(code, value) }
             self.endAction()
         }
@@ -581,7 +581,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
 
     @objc private func startPreview() {
         guard !busy, !previewActive, !stopRequested, let project = selectedProject else { return }
-        begin("Avvio dell’anteprima locale…")
+        begin(L("Avvio dell’anteprima locale…"))
         request("/preview", method: "POST", body: ["project_id": project.id]) { [weak self] code, value in
             guard let self = self else { return }
             if code == 200, let raw = value["url"] as? String, let url = URL(string: raw), self.validPreviewURL(url),
@@ -593,7 +593,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                     self.previewConsole.reset()
                     self.previewOrigin = url
                     self.preview.load(URLRequest(url: url))
-                    self.status.stringValue = "Caricamento dell’anteprima di \(project.name)…"
+                    self.status.stringValue = L("Caricamento dell’anteprima di \(project.name)…")
                 }
             } else {
                 self.status.stringValue = self.failure(code, value)
@@ -629,7 +629,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
             let acknowledged = code == 200 && value["stopped"] as? Bool == true
             if acknowledged { self.previewActive = false }
             self.busy = false; self.stopRequested = false
-            self.status.stringValue = acknowledged ? "Anteprima arrestata. Puoi modificare il progetto e riavviarla." : "Arresto non confermato dal runtime. Riprova Stop."
+            self.status.stringValue = acknowledged ? L("Anteprima arrestata. Puoi modificare il progetto e riavviarla.") : L("Arresto non confermato dal runtime. Riprova Stop.")
             self.updateControls()
             let completions = self.stopCompletions; self.stopCompletions.removeAll()
             if self.closeRequested { self.closeRequested = false; self.panel.orderOut(nil) }
@@ -664,42 +664,42 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private func nativeAccessKey() -> String? { earendelNativeAccessKey() }
 
     private func failure(_ code: Int, _ value: [String: Any]) -> String {
-        if code == 0 { return "Runtime locale non raggiungibile. Riprova quando Earendel è disponibile." }
-        if code == 401 || code == 403 { return "Accesso nativo ai progetti non disponibile. Riapri il pannello dalla chat autenticata." }
-        let reasons = ["runtime_busy": "Il runtime è occupato. Attendi la fine del lavoro attuale.",
-                       "project_busy": "Il progetto è in lavorazione. Attendi il risultato prima di cambiare la copia o avviare l’anteprima.",
-                       "missing_node": "Node non è disponibile sul Mac. Prepara gli strumenti locali prima di avviare l’API.",
-                       "sandbox_unavailable": "L’esecuzione protetta dell’API non è disponibile su questo Mac.",
-                       "api_entry_missing": "Il progetto non contiene il backend server.mjs.",
-                       "api_startup_failed": "API non avviata. Controlla che server.mjs esporti handleRequest e che le dipendenze siano disponibili localmente.",
-                       "api_startup_timeout": "L’API non ha completato l’avvio. Controlla il backend e riprova.",
-                       "api_source_changed": "Il progetto è cambiato durante l’avvio. Riavvia l’anteprima dopo aver completato le modifiche.",
-                       "api_stop_pending": "Arresto dell’API ancora da confermare. Riprova Stop.",
-                       "project_not_found": "La copia del progetto non è disponibile. Aggiorna l’elenco.",
-                       "preview_prerequisite": "Anteprima non avviata: verifica nel progetto i comandi frontend/API e le dipendenze locali.",
-                       "unsafe_project": "Cartella non ammessa. Scegli un progetto Frontend o Backend senza collegamenti o file sensibili.",
-                       "project_too_large": "Progetto oltre i limiti di importazione. Scegli una cartella sorgente più piccola.",
-                       "workspace_busy": "Il progetto è in lavorazione o ha un’anteprima attiva. Arrestala e attendi prima di modificare la copia dati.",
-                       "data_busy": "La copia SQLite è in lavorazione. Attendi la fine della migrazione prima di riprovare.",
-                       "closed_source_required": "Chiudi tutte le app e i processi che usano il database, poi conferma la copia del file chiuso.",
-                       "sqlite_sidecar": "Il database ha file di lavoro SQLite associati. Chiudilo completamente in tutte le app prima di riprovare.",
-                       "unsafe_file": "File non ammesso. Scegli un database SQLite locale di tua proprietà, senza collegamenti.",
-                       "unsafe_path": "Percorso non ammesso. Scegli un database locale senza collegamenti simbolici.",
-                       "file_changed": "Il file è cambiato durante l’operazione. Chiudi il database in tutte le app e riprova.",
-                       "file_limit": "Database oltre il limite di 8 MiB o file vuoto. Scegli un database SQLite più piccolo.",
-                       "invalid_sqlite": "Il file non è un database SQLite valido o non ha superato il controllo di integrità.",
-                       "unsupported_schema": "Questo schema SQLite contiene trigger o tabelle virtuali, attualmente non supportati.",
-                       "schema_identifier": "Lo schema SQLite usa nomi o tipi non supportati da questa copia di lavoro.",
-                       "schema_limit": "Lo schema SQLite supera i limiti di tabelle o colonne supportati.",
-                       "selected_data_required": "Seleziona prima una copia SQLite con Copia database.",
-                       "invalid_selected_data": "La selezione SQLite non è più valida. Aggiorna Stato dati prima di riprovare.",
-                       "invalid_receipt": "Il runtime non ha confermato l’integrità dello stato dati. Nessun ripristino confermato.",
-                       "invalid_recipe_line": "Comando non valido: una sola riga, al massimo 500 caratteri.",
-                       "invalid_recipe_step": "Passo della ricetta non riconosciuto.",
-                       "invalid_recipe_edit": "Modifica della ricetta non valida.",
-                       "previous_unavailable": "La copia SQLite non ha ancora una versione precedente da ripristinare.",
-                       "receipt_publication_failed": "Aggiornamento dello stato dati non confermato. Usa Stato dati per verificare la versione effettiva."]
-        return reasons[value["reason"] as? String ?? ""] ?? "Operazione non riuscita (HTTP \(code)). Il runtime non ha confermato il risultato."
+        if code == 0 { return L("Runtime locale non raggiungibile. Riprova quando Earendel è disponibile.") }
+        if code == 401 || code == 403 { return L("Accesso nativo ai progetti non disponibile. Riapri il pannello dalla chat autenticata.") }
+        let reasons = ["runtime_busy": L("Il runtime è occupato. Attendi la fine del lavoro attuale."),
+                       "project_busy": L("Il progetto è in lavorazione. Attendi il risultato prima di cambiare la copia o avviare l’anteprima."),
+                       "missing_node": L("Node non è disponibile sul Mac. Prepara gli strumenti locali prima di avviare l’API."),
+                       "sandbox_unavailable": L("L’esecuzione protetta dell’API non è disponibile su questo Mac."),
+                       "api_entry_missing": L("Il progetto non contiene il backend server.mjs."),
+                       "api_startup_failed": L("API non avviata. Controlla che server.mjs esporti handleRequest e che le dipendenze siano disponibili localmente."),
+                       "api_startup_timeout": L("L’API non ha completato l’avvio. Controlla il backend e riprova."),
+                       "api_source_changed": L("Il progetto è cambiato durante l’avvio. Riavvia l’anteprima dopo aver completato le modifiche."),
+                       "api_stop_pending": L("Arresto dell’API ancora da confermare. Riprova Stop."),
+                       "project_not_found": L("La copia del progetto non è disponibile. Aggiorna l’elenco."),
+                       "preview_prerequisite": L("Anteprima non avviata: verifica nel progetto i comandi frontend/API e le dipendenze locali."),
+                       "unsafe_project": L("Cartella non ammessa. Scegli un progetto Frontend o Backend senza collegamenti o file sensibili."),
+                       "project_too_large": L("Progetto oltre i limiti di importazione. Scegli una cartella sorgente più piccola."),
+                       "workspace_busy": L("Il progetto è in lavorazione o ha un’anteprima attiva. Arrestala e attendi prima di modificare la copia dati."),
+                       "data_busy": L("La copia SQLite è in lavorazione. Attendi la fine della migrazione prima di riprovare."),
+                       "closed_source_required": L("Chiudi tutte le app e i processi che usano il database, poi conferma la copia del file chiuso."),
+                       "sqlite_sidecar": L("Il database ha file di lavoro SQLite associati. Chiudilo completamente in tutte le app prima di riprovare."),
+                       "unsafe_file": L("File non ammesso. Scegli un database SQLite locale di tua proprietà, senza collegamenti."),
+                       "unsafe_path": L("Percorso non ammesso. Scegli un database locale senza collegamenti simbolici."),
+                       "file_changed": L("Il file è cambiato durante l’operazione. Chiudi il database in tutte le app e riprova."),
+                       "file_limit": L("Database oltre il limite di 8 MiB o file vuoto. Scegli un database SQLite più piccolo."),
+                       "invalid_sqlite": L("Il file non è un database SQLite valido o non ha superato il controllo di integrità."),
+                       "unsupported_schema": L("Questo schema SQLite contiene trigger o tabelle virtuali, attualmente non supportati."),
+                       "schema_identifier": L("Lo schema SQLite usa nomi o tipi non supportati da questa copia di lavoro."),
+                       "schema_limit": L("Lo schema SQLite supera i limiti di tabelle o colonne supportati."),
+                       "selected_data_required": L("Seleziona prima una copia SQLite con Copia database."),
+                       "invalid_selected_data": L("La selezione SQLite non è più valida. Aggiorna Stato dati prima di riprovare."),
+                       "invalid_receipt": L("Il runtime non ha confermato l’integrità dello stato dati. Nessun ripristino confermato."),
+                       "invalid_recipe_line": L("Comando non valido: una sola riga, al massimo 500 caratteri."),
+                       "invalid_recipe_step": L("Passo della ricetta non riconosciuto."),
+                       "invalid_recipe_edit": L("Modifica della ricetta non valida."),
+                       "previous_unavailable": L("La copia SQLite non ha ancora una versione precedente da ripristinare."),
+                       "receipt_publication_failed": L("Aggiornamento dello stato dati non confermato. Usa Stato dati per verificare la versione effettiva.")]
+        return reasons[value["reason"] as? String ?? ""] ?? L("Operazione non riuscita (HTTP \(code)). Il runtime non ha confermato il risultato.")
     }
 
     private func validPreviewURL(_ url: URL) -> Bool {
@@ -734,7 +734,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         let attachment = disposition.lowercased().contains("attachment")
         let failed = (response?.statusCode ?? 200) >= 400
         if failed && navigationResponse.isForMainFrame && previewOrigin != nil {
-            status.stringValue = "Il frontend ha risposto con un errore HTTP. Arresta l’anteprima e controlla il progetto."
+            status.stringValue = L("Il frontend ha risposto con un errore HTTP. Arresta l’anteprima e controlla il progetto.")
         }
         decisionHandler(!failed && !attachment && navigationResponse.canShowMIMEType && allowedNavigation(navigationResponse.response.url) ? .allow : .cancel)
     }
@@ -746,14 +746,14 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         guard previewOrigin != nil, previewActive, !stopRequested else { return }
         status.stringValue = apiConnected
             ? "Anteprima caricata. API locale avviata (durata massima 5 minuti)."
-            : "Anteprima caricata. Nessuna API locale avviata (durata massima 5 minuti)."
+            : L("Anteprima caricata. Nessuna API locale avviata (durata massima 5 minuti).")
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { previewFailed(error) }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { previewFailed(error) }
     private func previewFailed(_ error: Error) {
         guard previewOrigin != nil, !stopRequested, (error as NSError).code != NSURLErrorCancelled else { return }
-        status.stringValue = "Anteprima non caricata. Arresta l’anteprima, controlla il progetto e riprova."
+        status.stringValue = L("Anteprima non caricata. Arresta l’anteprima, controlla il progetto e riprova.")
     }
 }
 
@@ -837,7 +837,7 @@ final class WebConsoleView: NSView {
     private(set) var entries: [WebConsoleEntry] = []
     let heading = NSTextField(labelWithString: "Console")
     let counts = NSTextField(labelWithString: "")
-    let clear = NSButton(title: "Pulisci", target: nil, action: nil)
+    let clear = NSButton(title: L("Pulisci"), target: nil, action: nil)
     let text: NSTextView
     private let scroll: NSScrollView
     private let relay = WebConsoleRelay()
@@ -859,7 +859,7 @@ final class WebConsoleView: NSView {
         text.isEditable = false
         text.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         text.textContainerInset = NSSize(width: 6, height: 4)
-        text.setAccessibilityLabel("Console della pagina")
+        text.setAccessibilityLabel(L("Console della pagina"))
         scroll.borderType = .bezelBorder
         [heading, counts, clear, scroll].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         NSLayoutConstraint.activate([
@@ -902,7 +902,7 @@ final class WebConsoleView: NSView {
     private func render() {
         let errors = entries.filter { $0.level == "error" }.count
         let warnings = entries.filter { $0.level == "warn" }.count
-        counts.stringValue = entries.isEmpty ? "nessun messaggio" : "\(errors) errori · \(warnings) avvisi · \(entries.count) righe"
+        counts.stringValue = entries.isEmpty ? L("nessun messaggio") : L("\(errors) errori · \(warnings) avvisi · \(entries.count) righe")
         let output = NSMutableAttributedString()
         let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         for entry in entries {
@@ -911,7 +911,7 @@ final class WebConsoleView: NSView {
         }
         text.textStorage?.setAttributedString(output)
         text.scrollToEndOfDocument(nil)
-        setAccessibilityLabel("Console: \(counts.stringValue)")
+        setAccessibilityLabel(L("Console: \(counts.stringValue)"))
     }
 }
 
@@ -934,13 +934,13 @@ final class LivePreviewWindow: NSObject, NSWindowDelegate, WKNavigationDelegate,
         console.attach(to: configuration.userContentController)
         page = WKWebView(frame: .zero, configuration: configuration)
         super.init()
-        panel.title = "Anteprima dal vivo · \(title)"
+        panel.title = L("Anteprima dal vivo · \(title)")
         panel.isReleasedWhenClosed = false
         panel.minSize = NSSize(width: 640, height: 480)
         panel.delegate = self
         page.navigationDelegate = self
         page.uiDelegate = self
-        page.setAccessibilityLabel("Anteprima dal vivo di \(title)")
+        page.setAccessibilityLabel(L("Anteprima dal vivo di \(title)"))
         let content = panel.contentView!
         [page, console].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; content.addSubview($0) }
         NSLayoutConstraint.activate([
@@ -965,7 +965,7 @@ final class LivePreviewWindow: NSObject, NSWindowDelegate, WKNavigationDelegate,
         WKContentRuleListStore.default()?.compileContentRuleList(forIdentifier: "earendel-live-preview", encodedContentRuleList: rules) { [weak self] list, _ in
             guard let self else { return }
             guard let list else {
-                self.console.append(WebConsoleEntry(level: "error", text: "Anteprima non avviata: le regole che bloccano la rete non sono pronte."))
+                self.console.append(WebConsoleEntry(level: "error", text: L("Anteprima non avviata: le regole che bloccano la rete non sono pronte.")))
                 return
             }
             self.page.configuration.userContentController.add(list)
@@ -982,12 +982,12 @@ final class LivePreviewWindow: NSObject, NSWindowDelegate, WKNavigationDelegate,
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { return decisionHandler(.cancel) }
         let same = url.absoluteString.hasPrefix(origin + "/") || url.absoluteString == "about:blank"
-        if !same { console.append(WebConsoleEntry(level: "warn", text: "bloccato: \(url.absoluteString)")) }
+        if !same { console.append(WebConsoleEntry(level: "warn", text: L("bloccato: \(url.absoluteString)"))) }
         decisionHandler(same ? .allow : .cancel)
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        console.append(WebConsoleEntry(level: "warn", text: "finestra bloccata: \(navigationAction.request.url?.absoluteString ?? "")"))
+        console.append(WebConsoleEntry(level: "warn", text: L("finestra bloccata: \(navigationAction.request.url?.absoluteString ?? "")")))
         return nil
     }
 

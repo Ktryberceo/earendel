@@ -40,6 +40,8 @@ fn main() {
         let scripts = earendel_host::task_loop::app::scripts_dir();
         std::process::exit(earendel_verify::export::main(&args[2..], scripts));
     }
+    // Impostazioni › Generale › Lingua: the server writes its texts in the app's language.
+    earendel_host::language::install();
     // Impostazioni › Sicurezza › Approvazione dei comandi: jobs and the chat ask through the host's store.
     earendel_host::command_approval::install();
     let scripts = earendel_host::task_loop::app::scripts_dir();

@@ -14,8 +14,8 @@ final class ProviderAccounts: NSObject {
     private let reload: () -> Void
     private(set) var state: CloudState?
 
-    let chatgptButton = SettingsControl.button("Continua con ChatGPT", role: .primary)
-    let manageUsage = SettingsControl.button("Gestisci l’utilizzo")
+    let chatgptButton = SettingsControl.button(L("Continua con ChatGPT"), role: .primary)
+    let manageUsage = SettingsControl.button(L("Gestisci l’utilizzo"))
     private(set) var chatgptRow: SettingsRow!
     private(set) var anthropicRow: SettingsRow!
     private(set) var xaiRow: SettingsRow!
@@ -39,13 +39,13 @@ final class ProviderAccounts: NSObject {
         controls.orientation = .horizontal
         controls.spacing = 8
         chatgptRow = SettingsRow(title: "ChatGPT (Plus/Pro)", detail: chatgptRowText(nil, cloudOn: false), control: controls,
-                                 accessory: SettingsBadge("Collegato", tone: .good, symbol: "checkmark"))
+                                 accessory: SettingsBadge(L("Collegato"), tone: .good, symbol: "checkmark"))
         chatgptRow.accessory?.isHidden = true
         chatgptRow.identifier = NSUserInterfaceItemIdentifier("account-chatgpt")
         anthropicRow = SettingsRow(title: "Anthropic (Claude)",
-                                   detail: "Anthropic non consente di usare l’abbonamento Claude in altre app: per Claude serve una chiave API, nella pagina Fornitori › Chiavi API.", control: nil)
+                                   detail: L("Anthropic non consente di usare l’abbonamento Claude in altre app: per Claude serve una chiave API, nella pagina Fornitori › Chiavi API."), control: nil)
         xaiRow = SettingsRow(title: "xAI (Grok)",
-                             detail: "Non disponibile: xAI non ha pubblicato una regola per l’accesso con l’abbonamento. Puoi usare una chiave API, nella pagina Fornitori › Chiavi API.", control: nil)
+                             detail: L("Non disponibile: xAI non ha pubblicato una regola per l’accesso con l’abbonamento. Puoi usare una chiave API, nella pagina Fornitori › Chiavi API."), control: nil)
     }
 
     var connected: Bool { state?.chatgpt?.connected == true }
@@ -84,9 +84,9 @@ final class ProviderAccounts: NSObject {
 
     private func welcome() {
         let alert = NSAlert()
-        alert.messageText = "Stai usando il tuo piano ChatGPT"
-        alert.informativeText = "Le chat in cui scegli un modello ChatGPT usano il tuo piano Plus o Pro. Vedi e gestisci l’utilizzo in ChatGPT › Impostazioni › Utilizzo."
-        alert.addButton(withTitle: "Ho capito")
+        alert.messageText = L("Stai usando il tuo piano ChatGPT")
+        alert.informativeText = L("Le chat in cui scegli un modello ChatGPT usano il tuo piano Plus o Pro. Vedi e gestisci l’utilizzo in ChatGPT › Impostazioni › Utilizzo.")
+        alert.addButton(withTitle: L("Ho capito"))
         if let window = host?.window {
             alert.beginSheetModal(for: window)
         } else {
@@ -102,8 +102,8 @@ final class ProviderAccounts: NSObject {
                 self.render(s)
                 done(s, value ?? [:])
             } else {
-                let error = (value?["error"] as? String) ?? (value?["reason"] as? String) ?? "errore \(code)"
-                self.chatgptRow.say("Non riuscito: \(error)", problem: true)
+                let error = (value?["error"] as? String) ?? (value?["reason"] as? String) ?? L("errore \(code)")
+                self.chatgptRow.say(L("Non riuscito: \(error)"), problem: true)
                 self.chatgptButton.isEnabled = true
             }
         }
@@ -113,11 +113,11 @@ final class ProviderAccounts: NSObject {
 
     @objc private func chatgptAction(_ sender: NSButton) {
         if state?.chatgpt?.state == "connected" {
-            SettingsConfirm.ask(host?.window, title: "Scollegare ChatGPT?",
-                                text: "Earendel revoca l’accesso e lo toglie dal Portachiavi. Le chat che usano ChatGPT risponderanno con Arc sul Mac.", action: "Scollega") { [weak self] in
+            SettingsConfirm.ask(host?.window, title: L("Scollegare ChatGPT?"),
+                                text: L("Earendel revoca l’accesso e lo toglie dal Portachiavi. Le chat che usano ChatGPT risponderanno con Arc sul Mac."), action: L("Scollega")) { [weak self] in
                 self?.post("/earendel/cloud/chatgpt/disconnect") { [weak self] _, value in
                     if value["revoked"] as? Bool == false {
-                        self?.chatgptRow.say("Scollegato su questo Mac, ma OpenAI non ha confermato la revoca: scollega Earendel anche in ChatGPT › Impostazioni › Sicurezza e accesso.", problem: true)
+                        self?.chatgptRow.say(L("Scollegato su questo Mac, ma OpenAI non ha confermato la revoca: scollega Earendel anche in ChatGPT › Impostazioni › Sicurezza e accesso."), problem: true)
                     }
                 }
             }
@@ -140,8 +140,8 @@ final class ProviderAccountsView: NSView {
     private(set) var accounts: ProviderAccounts!
     private(set) var page: SettingsPageView!
     let local = SettingsControl.button("") as! SettingsButton
-    let apiKeys = SettingsControl.button("Hai una chiave API?", role: .link) as! SettingsButton
-    let more = SettingsControl.button("Collega un altro fornitore", role: .link) as! SettingsButton
+    let apiKeys = SettingsControl.button(L("Hai una chiave API?"), role: .link) as! SettingsButton
+    let more = SettingsControl.button(L("Collega un altro fornitore"), role: .link) as! SettingsButton
     private let connectedSlot = NSStackView()
     private let otherSlot = NSStackView()
     private(set) var showingOthers = false
@@ -154,12 +154,12 @@ final class ProviderAccountsView: NSView {
         super.init(frame: .zero)
         accounts = ProviderAccounts(client: client, host: self) { [weak self] in self?.reload() }
         accounts.onState = { [weak self] in self?.layOut() }
-        page = SettingsPageView(title: "Account", summary: "Accedi con l’abbonamento dove il fornitore lo consente.", groups: [])
+        page = SettingsPageView(title: L("Account"), summary: L("Accedi con l’abbonamento dove il fornitore lo consente."), groups: [])
         page.stack.arrangedSubviews.first?.isHidden = true
         page.stack.spacing = 28
         local.symbol = "chevron.right"
         local.role = .link
-        local.setAccessibilityLabel("Esegui i modelli in locale")
+        local.setAccessibilityLabel(L("Esegui i modelli in locale"))
         local.target = self
         local.action = #selector(localPressed(_:))
         apiKeys.target = self
@@ -167,10 +167,10 @@ final class ProviderAccountsView: NSView {
         more.symbol = "chevron.down"
         more.target = self
         more.action = #selector(morePressed(_:))
-        let localRow = SettingsRow(title: "Esegui i modelli in locale", detail: "Nessun account: scarica un modello e usalo su questo Mac, senza internet.", control: local)
+        let localRow = SettingsRow(title: L("Esegui i modelli in locale"), detail: L("Nessun account: scarica un modello e usalo su questo Mac, senza internet."), control: local)
         localRow.identifier = NSUserInterfaceItemIdentifier("account-local")
-        let first = SettingsGroup("Collega un account",
-                                  footnote: "Con l’abbonamento, dove il fornitore lo consente: niente chiavi da copiare. Earendel apre il browser e tiene il collegamento nel Portachiavi di questo Mac.",
+        let first = SettingsGroup(L("Collega un account"),
+                                  footnote: L("Con l’abbonamento, dove il fornitore lo consente: niente chiavi da copiare. Earendel apre il browser e tiene il collegamento nel Portachiavi di questo Mac."),
                                   style: .list(symbol: "key", tag: nil, accessory: apiKeys), [localRow])
         for view in [first, connectedSlot] as [NSView] {
             page.stack.addArrangedSubview(view)
@@ -196,14 +196,14 @@ final class ProviderAccountsView: NSView {
 
     /// Collegati holds the accounts in use; Altri fornitori the rest, shown on «Collega un altro fornitore».
     func layOut() {
-        let connected: [NSView] = accounts.connected ? [accounts.chatgptRow] : [settingsState("Nessun account collegato: collegane uno qui sotto.")]
+        let connected: [NSView] = accounts.connected ? [accounts.chatgptRow] : [settingsState(L("Nessun account collegato: collegane uno qui sotto."))]
         let others: [NSView] = (accounts.connected ? [] : [accounts.chatgptRow]) + [accounts.anthropicRow, accounts.xaiRow]
-        fill(connectedSlot, SettingsGroup("Collegati", style: .list(symbol: nil, tag: nil, accessory: nil), connected))
-        fill(otherSlot, SettingsGroup("Altri fornitori",
-                                      footnote: "Con ChatGPT le richieste contano nel limite del tuo piano, che vedi e cambi in ChatGPT › Impostazioni › Utilizzo: il budget in dollari della pagina Chiavi API vale solo per le chiavi API. Earendel non vede la tua password e non riceve le tue conversazioni di ChatGPT.",
+        fill(connectedSlot, SettingsGroup(L("Collegati"), style: .list(symbol: nil, tag: nil, accessory: nil), connected))
+        fill(otherSlot, SettingsGroup(L("Altri fornitori"),
+                                      footnote: L("Con ChatGPT le richieste contano nel limite del tuo piano, che vedi e cambi in ChatGPT › Impostazioni › Utilizzo: il budget in dollari della pagina Chiavi API vale solo per le chiavi API. Earendel non vede la tua password e non riceve le tue conversazioni di ChatGPT."),
                                       style: .list(symbol: nil, tag: nil, accessory: nil), others))
         otherSlot.isHidden = !showingOthers
-        more.title = showingOthers ? "Chiudi" : "Collega un altro fornitore"
+        more.title = showingOthers ? L("Chiudi") : L("Collega un altro fornitore")
         more.symbol = showingOthers ? "chevron.up" : "chevron.down"
     }
 
@@ -228,7 +228,7 @@ final class ProviderAccountsView: NSView {
                 self.accounts.render(s)
             } else {
                 self.accounts.render(nil)
-                self.accounts.chatgptRow.say(code == 404 ? "Il motore dei modelli in uso non ha il cloud (serve il motore integrato di Earendel)." : "Account non disponibili (\(code)).", problem: true)
+                self.accounts.chatgptRow.say(code == 404 ? L("Il motore dei modelli in uso non ha il cloud (serve il motore integrato di Earendel).") : L("Account non disponibili (\(code))."), problem: true)
             }
         }
     }

@@ -11,7 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGING = ROOT / 'packaging'
-SOURCES = ('AppShortcuts.swift', 'QuickEntry.swift', 'ShortcutKeysCheck.swift')
+SOURCES = ('AppShortcuts.swift', 'QuickEntry.swift', 'L10n.swift', 'ShortcutKeysCheck.swift')
 
 
 @unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')

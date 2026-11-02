@@ -19,7 +19,7 @@ class ArcActivityTests(unittest.TestCase):
             binary = Path(directory) / 'arc-activity-check'
             built = subprocess.run(
                 [swiftc, '-parse-as-library', str(PACKAGING / 'ArcActivity.swift'),
-                 str(PACKAGING / 'ArcActivityCheck.swift'), '-o', str(binary)],
+                 str(PACKAGING / 'L10n.swift'), str(PACKAGING / 'ArcActivityCheck.swift'), '-o', str(binary)],
                 capture_output=True, text=True, timeout=300)
             self.assertEqual(built.returncode, 0, built.stderr)
             ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)

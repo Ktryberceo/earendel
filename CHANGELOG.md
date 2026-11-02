@@ -45,6 +45,21 @@
   model and restored into an empty slot; with no file of its own, a chat takes the saved file
   sharing its longest start. The slot budget drops chats before anchors.
 
+### Earendel in English
+- Impostazioni › Generale › «Lingua / Language»: Italiano, English or «Come il Mac» (the first of
+  the Mac's languages that is Italian or English, else Italian; the default). An install that had
+  chosen a chat language keeps it. The chat reloads in the new language at once; windows and menus
+  change when Earendel restarts («Riavvia ora»). Italian texts are unchanged.
+- The native app in English: every window, menu, setting, tooltip, accessibility label, alert,
+  notification and the help window (≈1,430 texts in packaging/en.lproj/Localizable.strings, keyed
+  by the Italian; `L("…")` in packaging/L10n.swift). The chat page's own words in English too
+  (loader.js, en.lproj/Loader.strings); Open WebUI shows its own English.
+- The host's status lines in the chat follow the language (host/crates/host/src/language.rs); in
+  English Arc answers in English when a message does not show its language (one line in the chat
+  filter). The rest of the host's texts are still Italian: docs/i18n.md lists them.
+- tests/test_i18n.py fails when a text of the app or the chat page has no English, when an entry is
+  unused or takes other values, or when an Italian text is left outside `L(…)`.
+
 ### Words read as ASCII letters only
 - The developer job's finish check `ascii_words` now also refuses `[a-zA-Z0-9]+` (digits or «_»
   beside the ASCII letters), `\w` under `re.ASCII` and `in string.ascii_letters` (live final27d:

@@ -176,14 +176,14 @@ final class StatusBarView: NSView {
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
         right.alignment = .right
-        folder.image = NSImage(systemSymbolName: "folder", accessibilityDescription: "Progetto")
+        folder.image = NSImage(systemSymbolName: "folder", accessibilityDescription: L("Progetto"))
         folder.contentTintColor = .secondaryLabelColor
         folder.symbolConfiguration = .init(pointSize: 10, weight: .regular)
         folder.translatesAutoresizingMaskIntoConstraints = false
         let health = NSButton(title: "", target: self, action: #selector(details(_:)))
         health.isBordered = false
         health.translatesAutoresizingMaskIntoConstraints = false
-        health.setAccessibilityLabel("Stato del motore")
+        health.setAccessibilityLabel(L("Stato del motore"))
         projectButton.isBordered = false
         projectButton.target = self
         projectButton.action = #selector(projectMenu(_:))
@@ -192,8 +192,8 @@ final class StatusBarView: NSView {
         // empty size (final22: hugging at 250 tied with the label's resistance, the name was 4 pt).
         projectButton.setContentHuggingPriority(NSLayoutConstraint.Priority(1), for: .horizontal)
         projectButton.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(1), for: .horizontal)
-        projectButton.toolTip = "Progetto della chat: annulla l’ultimo lavoro di Arc"
-        projectButton.setAccessibilityLabel("Progetto della chat: annulla l’ultimo lavoro di Arc")
+        projectButton.toolTip = L("Progetto della chat: annulla l’ultimo lavoro di Arc")
+        projectButton.setAccessibilityLabel(L("Progetto della chat: annulla l’ultimo lavoro di Arc"))
         let separator = NSBox()
         separator.boxType = .separator
         separator.translatesAutoresizingMaskIntoConstraints = false
@@ -206,7 +206,7 @@ final class StatusBarView: NSView {
         downloadsChip.lineBreakMode = .byTruncatingTail
         downloadsChip.target = self
         downloadsChip.action = #selector(showDownloads(_:))
-        downloadsChip.toolTip = "Modelli in download: mostra l’elenco"
+        downloadsChip.toolTip = L("Modelli in download: mostra l’elenco")
         downloadsChip.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         downloadsPause.isBordered = false
         downloadsPause.imagePosition = .imageOnly
@@ -270,7 +270,7 @@ final class StatusBarView: NSView {
         guard var status else {
             dot.color = .tertiaryLabelColor
             dot.hollow = true
-            line.stringValue = "Stato di Arc non disponibile"
+            line.stringValue = L("Stato di Arc non disponibile")
             right.stringValue = ""
             showProject(name)
             return
@@ -297,13 +297,13 @@ final class StatusBarView: NSView {
         }
         downloadsChip.isHidden = false
         downloadsChip.title = downloads.chipText
-        downloadsChip.setAccessibilityLabel("Download dei modelli: " + downloads.chipText)
+        downloadsChip.setAccessibilityLabel(L("Download dei modelli: ") + downloads.chipText)
         let failed = downloads.current?.state == "failed"
         downloadsChip.contentTintColor = failed ? .systemOrange : downloads.paused ? .secondaryLabelColor : EarendelPalette.accent
         downloadsChip.image = NSImage(systemSymbolName: failed ? "exclamationmark.arrow.circlepath"
                                       : downloads.paused ? "pause.circle" : "arrow.down.circle", accessibilityDescription: nil)
         downloadsPause.isHidden = !pauseAvailable || !(downloads.canPause || downloads.canResume)
-        let title = downloads.canResume ? "Riprendi i download" : "Metti in pausa i download"
+        let title = downloads.canResume ? L("Riprendi i download") : L("Metti in pausa i download")
         downloadsPause.image = NSImage(systemSymbolName: downloads.canResume ? "play.fill" : "pause.fill", accessibilityDescription: title)
         downloadsPause.toolTip = title
         downloadsPause.setAccessibilityLabel(title)
@@ -350,7 +350,7 @@ final class StatusBarView: NSView {
         // A chat on the ChatGPT plan: where to see and change the plan's limit (OpenAI's guidelines).
         if let usage = cloud.chatgpt?.usageURL, cloud.choice(for: cloudChat)?.plan == true {
             menu.addItem(.separator())
-            let manage = NSMenuItem(title: "Gestisci l’utilizzo di ChatGPT…", action: #selector(openCloudUsage(_:)), keyEquivalent: "")
+            let manage = NSMenuItem(title: L("Gestisci l’utilizzo di ChatGPT…"), action: #selector(openCloudUsage(_:)), keyEquivalent: "")
             manage.target = self
             manage.representedObject = usage
             menu.addItem(manage)
@@ -391,15 +391,15 @@ final class StatusBarView: NSView {
 
 /// The text of the status popover: engine, resident models, what is happening.
 func statusDetails(_ status: [String: Any]?) -> String {
-    guard let status else { return "Il motore di Arc non risponde a questa richiesta di stato." }
+    guard let status else { return L("Il motore di Arc non risponde a questa richiesta di stato.") }
     var lines: [String] = []
     let reachable = (status["ollama"] as? [String: Any])?["reachable"] as? Bool ?? false
-    lines.append(reachable ? "Motore dei modelli: raggiungibile" : "Motore dei modelli: non raggiungibile")
+    lines.append(reachable ? L("Motore dei modelli: raggiungibile") : L("Motore dei modelli: non raggiungibile"))
     let resident = status["resident"] as? [[String: Any]] ?? []
     if resident.isEmpty {
-        lines.append("In memoria: nessun modello")
+        lines.append(L("In memoria: nessun modello"))
     } else {
-        lines.append("In memoria:")
+        lines.append(L("In memoria:"))
         for model in resident {
             lines.append("  \(model["role"] as? String ?? "") (\(model["model"] as? String ?? ""))")
         }
@@ -598,26 +598,26 @@ final class SessionsSidebarView: NSView {
     private var available = true
     private var selectedChat: String?
     private let list = NSStackView()
-    let newRow = SidebarActionRow(symbol: "square.and.pencil", title: "Nuova sessione", keys: ["⌘", "N"], prominent: true)
+    let newRow = SidebarActionRow(symbol: "square.and.pencil", title: L("Nuova sessione"), keys: ["⌘", "N"], prominent: true)
     /// Arc's job and its subagents (AgentsPanel.swift).
-    let agentsRow = SidebarActionRow(symbol: "point.3.connected.trianglepath.dotted", title: "Agenti", keys: [])
-    let artifactsRow = SidebarActionRow(symbol: "square.stack.3d.up", title: "Artefatti", keys: [])
-    let capabilitiesRow = SidebarActionRow(symbol: "square.grid.2x2", title: "Capacità", keys: [])
-    let routinesRow = SidebarActionRow(symbol: "clock.arrow.circlepath", title: "Routine", keys: [])
+    let agentsRow = SidebarActionRow(symbol: "point.3.connected.trianglepath.dotted", title: L("Agenti"), keys: [])
+    let artifactsRow = SidebarActionRow(symbol: "square.stack.3d.up", title: L("Artefatti"), keys: [])
+    let capabilitiesRow = SidebarActionRow(symbol: "square.grid.2x2", title: L("Capacità"), keys: [])
+    let routinesRow = SidebarActionRow(symbol: "clock.arrow.circlepath", title: L("Routine"), keys: [])
     /// The personal profile Arc keeps (MemoryPage.swift).
-    let memoryRow = SidebarActionRow(symbol: "brain.head.profile", title: "Memoria", keys: [])
+    let memoryRow = SidebarActionRow(symbol: "brain.head.profile", title: L("Memoria"), keys: [])
     /// What Arc did in every session, with its work in progress (TerminalPage.swift).
-    let terminalRow = SidebarActionRow(symbol: "list.bullet.clipboard", title: "Attività di Arc", keys: [])
+    let terminalRow = SidebarActionRow(symbol: "list.bullet.clipboard", title: L("Attività di Arc"), keys: [])
     /// At the bottom: the person's avatar and Impostazioni (SettingsWindow.swift).
-    let settingsRow = SidebarActionRow(symbol: "gearshape", title: "Impostazioni", keys: ["⌘", ","])
+    let settingsRow = SidebarActionRow(symbol: "gearshape", title: L("Impostazioni"), keys: ["⌘", ","])
     var avatars = AvatarPrefs() { didSet { showAvatars() } }
     private var avatarObserver: NSObjectProtocol?
     private var appearanceObserver: NSObjectProtocol?
     /// The theme's sidebar colour (SidebarPalette.background), hidden on Earendel's theme.
     let themeFill = SidebarFill()
     /// The services Arc reads from (ConnectorsPage.swift).
-    let connectorsRow = SidebarActionRow(symbol: "link", title: "Connettori", keys: [])
-    let search = SidebarSearchField(placeholder: "Cerca…")
+    let connectorsRow = SidebarActionRow(symbol: "link", title: L("Connettori"), keys: [])
+    let search = SidebarSearchField(placeholder: L("Cerca…"))
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -657,7 +657,7 @@ final class SessionsSidebarView: NSView {
         filterButton.imagePosition = .imageOnly
         filterButton.target = self
         filterButton.action = #selector(showFilterMenu(_:))
-        filterButton.setAccessibilityLabel("Raggruppa e filtra le sessioni")
+        filterButton.setAccessibilityLabel(L("Raggruppa e filtra le sessioni"))
         list.orientation = .vertical
         list.alignment = .leading
         list.spacing = 0
@@ -761,8 +761,8 @@ final class SessionsSidebarView: NSView {
             image.isTemplate = false
             row.icon.image = image
         }
-        agentsRow.icon.setAccessibilityLabel("Avatar di Arc")
-        settingsRow.icon.setAccessibilityLabel("Il tuo avatar")
+        agentsRow.icon.setAccessibilityLabel(L("Avatar di Arc"))
+        settingsRow.icon.setAccessibilityLabel(L("Il tuo avatar"))
         settingsRow.owner = avatars.name
     }
 
@@ -820,7 +820,7 @@ final class SessionsSidebarView: NSView {
 
     private func describeFilter() {
         filterButton.contentTintColor = filter.isCustom ? EarendelPalette.accent : SidebarPalette.quiet
-        filterButton.toolTip = filter.isCustom ? "Raggruppa e filtra le sessioni (filtro attivo)" : "Raggruppa e filtra le sessioni"
+        filterButton.toolTip = filter.isCustom ? L("Raggruppa e filtra le sessioni (filtro attivo)") : L("Raggruppa e filtra le sessioni")
     }
 
     /// The menu, built each time from the current filter.
@@ -845,13 +845,13 @@ final class SessionsSidebarView: NSView {
             item.attributedTitle = detail
             menu.addItem(item)
         }
-        submenu("Raggruppa", current: filter.grouping.title, SessionGrouping.allCases.map { value in
+        submenu(L("Raggruppa"), current: filter.grouping.title, SessionGrouping.allCases.map { value in
             (value.title, { $0.grouping = value }, filter.grouping == value) })
-        submenu("Ordina", current: filter.order.title, SessionOrder.allCases.map { value in
+        submenu(L("Ordina"), current: filter.order.title, SessionOrder.allCases.map { value in
             (value.title, { $0.order = value }, filter.order == value) })
-        submenu("Stato", current: filter.state.title, SessionStateFilter.allCases.map { value in
+        submenu(L("Stato"), current: filter.state.title, SessionStateFilter.allCases.map { value in
             (value.title, { $0.state = value }, filter.state == value) })
-        let archivedItem = FilterMenuItem(title: "Mostra le archiviate") { [weak self] in
+        let archivedItem = FilterMenuItem(title: L("Mostra le archiviate")) { [weak self] in
             guard let self else { return }
             var next = self.filter
             next.showArchived.toggle()
@@ -862,19 +862,19 @@ final class SessionsSidebarView: NSView {
         menu.addItem(.separator())
         let titles = sectionTitles
         let allFolded = !titles.isEmpty && titles.allSatisfy(filter.collapsed.contains)
-        menu.addItem(FilterMenuItem(title: allFolded ? "Espandi tutto" : "Comprimi tutto") { [weak self] in
+        menu.addItem(FilterMenuItem(title: allFolded ? L("Espandi tutto") : L("Comprimi tutto")) { [weak self] in
             guard let self else { return }
             var next = self.filter
             next.collapsed = allFolded ? [] : Set(self.sectionTitles)
             self.apply(next)
         })
         let unread = unreadSessions(rows)
-        let read = FilterMenuItem(title: "Segna tutte come lette") { [weak self] in self?.onMarkRead?(unread) }
+        let read = FilterMenuItem(title: L("Segna tutte come lette")) { [weak self] in self?.onMarkRead?(unread) }
         read.isEnabled = !unread.isEmpty
         menu.addItem(read)
         if filter.isCustom {
             menu.addItem(.separator())
-            menu.addItem(FilterMenuItem(title: "Ripristina i filtri") { [weak self] in
+            menu.addItem(FilterMenuItem(title: L("Ripristina i filtri")) { [weak self] in
                 guard let self else { return }
                 var next = SessionFilter()
                 next.collapsed = self.filter.collapsed
@@ -893,15 +893,15 @@ final class SessionsSidebarView: NSView {
     private func rowMenu(_ row: SessionRow, archived: Bool) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        menu.addItem(FilterMenuItem(title: "Apri") { [weak self] in self?.onOpen?(row.chatID) })
+        menu.addItem(FilterMenuItem(title: L("Apri")) { [weak self] in self?.onOpen?(row.chatID) })
         if !archived {
-            menu.addItem(FilterMenuItem(title: row.pinned ? "Togli dalle fissate" : "Fissa in alto") { [weak self] in self?.onPin?(row.chatID) })
+            menu.addItem(FilterMenuItem(title: row.pinned ? L("Togli dalle fissate") : L("Fissa in alto")) { [weak self] in self?.onPin?(row.chatID) })
         }
-        menu.addItem(FilterMenuItem(title: archived ? "Ripristina dall’archivio" : "Archivia") { [weak self] in self?.onArchive?(row.chatID) })
-        menu.addItem(FilterMenuItem(title: "Rinomina…") { [weak self] in self?.onRename?(row) })
+        menu.addItem(FilterMenuItem(title: archived ? L("Ripristina dall’archivio") : L("Archivia")) { [weak self] in self?.onArchive?(row.chatID) })
+        menu.addItem(FilterMenuItem(title: L("Rinomina…")) { [weak self] in self?.onRename?(row) })
         menu.addItem(.separator())
-        let delete = FilterMenuItem(title: "Elimina…") { [weak self] in self?.onDelete?(row) }
-        delete.attributedTitle = NSAttributedString(string: "Elimina…", attributes: [.foregroundColor: NSColor.systemRed])
+        let delete = FilterMenuItem(title: L("Elimina…")) { [weak self] in self?.onDelete?(row) }
+        delete.attributedTitle = NSAttributedString(string: L("Elimina…"), attributes: [.foregroundColor: NSColor.systemRed])
         menu.addItem(delete)
         return menu
     }
@@ -965,7 +965,7 @@ final class SessionsSidebarView: NSView {
     private func rebuild() {
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }
         guard available else {
-            add(hint("Elenco non disponibile con questo motore."))
+            add(hint(L("Elenco non disponibile con questo motore.")))
             return
         }
         let now = Date()
@@ -1003,16 +1003,16 @@ final class SessionsSidebarView: NSView {
             header.onToggle = { [weak self] in self?.toggleSection(section.title) }
             header.setAccessibilityElement(true)
             header.setAccessibilityRole(.button)
-            header.setAccessibilityLabel(spokenSection(section.title) + (folded ? ", compressa" : ", espansa"))
+            header.setAccessibilityLabel(spokenSection(section.title) + (folded ? L(", compressa") : L(", espansa")))
             add(header)
             if folded { continue }
-            let isArchive = section.title == "ARCHIVIATE" && index == sections.count - 1 && filter.showArchived
-            if section.rows.isEmpty, section.title == "FISSATE" {
+            let isArchive = section.title == L("ARCHIVIATE") && index == sections.count - 1 && filter.showArchived
+            if section.rows.isEmpty, section.title == L("FISSATE") {
                 add(hint(search.stringValue.isEmpty && filter.state == .all
-                         ? "Tieni premuto ⇧ e fai clic su una sessione per fissarla, o usa il menu del clic destro."
-                         : "Nessuna sessione fissata trovata."))
+                         ? L("Tieni premuto ⇧ e fai clic su una sessione per fissarla, o usa il menu del clic destro.")
+                         : L("Nessuna sessione fissata trovata.")))
             } else if section.rows.isEmpty, isArchive {
-                add(hint("Nessuna sessione archiviata."))
+                add(hint(L("Nessuna sessione archiviata.")))
             }
             for row in section.rows {
                 let view = SessionRowView(row: row, mode: mode, now: now)
@@ -1030,9 +1030,9 @@ final class SessionsSidebarView: NSView {
             }
         }
         if rows.isEmpty {
-            add(hint("Nessuna sessione. Scrivi un messaggio per iniziare."))
+            add(hint(L("Nessuna sessione. Scrivi un messaggio per iniziare.")))
         } else if sections.allSatisfy({ $0.rows.isEmpty }) {
-            add(hint(filter.state == .all ? "Nessuna sessione trovata." : "Nessuna sessione con questo stato."))
+            add(hint(filter.state == .all ? L("Nessuna sessione trovata.") : L("Nessuna sessione con questo stato.")))
         }
     }
 
@@ -1080,12 +1080,12 @@ final class SessionTabView: NSView {
         title.maximumNumberOfLines = 1
         title.usesSingleLineMode = true
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Chiudi la tab")
+        close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: L("Chiudi la tab"))
         close.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
         close.isBordered = false
         close.imagePosition = .imageOnly
         close.contentTintColor = SidebarPalette.quiet
-        close.toolTip = "Chiudi la tab (⌘W)"
+        close.toolTip = L("Chiudi la tab (⌘W)")
         close.target = self
         close.action = #selector(closePressed(_:))
         [dot, title, close].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
@@ -1200,18 +1200,18 @@ final class SessionTabsBar: NSView, TitlebarControl {
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
         layer?.masksToBounds = true
-        newTab.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "Nuova sessione")
+        newTab.image = NSImage(systemSymbolName: "plus", accessibilityDescription: L("Nuova sessione"))
         newTab.symbolConfiguration = .init(pointSize: 12, weight: .regular)
         newTab.isBordered = false
         newTab.imagePosition = .imageOnly
         newTab.contentTintColor = SidebarPalette.quiet
-        newTab.toolTip = "Nuova sessione (⌘N)"
+        newTab.toolTip = L("Nuova sessione (⌘N)")
         newTab.target = self
         newTab.action = #selector(newPressed(_:))
         addSubview(newTab)
         setAccessibilityElement(true)
         setAccessibilityRole(.tabGroup)
-        setAccessibilityLabel("Sessioni aperte")
+        setAccessibilityLabel(L("Sessioni aperte"))
     }
 
     required init?(coder: NSCoder) { nil }
@@ -1227,7 +1227,7 @@ final class SessionTabsBar: NSView, TitlebarControl {
                 view.onSelect = { [weak self] in self?.onSelect?(index) }
                 view.onClose = { [weak self] in self?.onClose?(index) }
                 view.onMenu = { [weak self] in self?.onMenu?(index) }
-                view.setAccessibilityHelp("Tab \(index + 1) di \(tabs.count)")
+                view.setAccessibilityHelp(L("Tab \(index + 1) di \(tabs.count)"))
                 addSubview(view)
                 return view
             }
@@ -1299,7 +1299,7 @@ final class PanelToggleButton: NSButton, TitlebarControl {
 
     required init?(coder: NSCoder) { nil }
 
-    static func title(shown: Bool) -> String { shown ? "Nascondi file e terminale" : "Mostra file e terminale" }
+    static func title(shown: Bool) -> String { shown ? L("Nascondi file e terminale") : L("Mostra file e terminale") }
 
     private func describe() {
         let title = Self.title(shown: shown)
@@ -1410,7 +1410,7 @@ final class WorkspaceLayout {
         }
         panelEdge.onReset = { [weak self] in self?.widths.panel = PaneWidths.panelDefault; self?.refit() }
         deckEdge.horizontal = true
-        deckEdge.setAccessibilityLabel("Bordo del terminale")
+        deckEdge.setAccessibilityLabel(L("Bordo del terminale"))
         deckEdge.onDrag = { [weak self] y in
             guard let self else { return }
             // y from the window's bottom: the terminal's top minus the status bar under it.
@@ -1418,8 +1418,8 @@ final class WorkspaceLayout {
             self.refit()
         }
         deckEdge.onReset = { [weak self] in self?.widths.terminal = PaneWidths.terminalDefault; self?.refit() }
-        sidebarEdge.setAccessibilityLabel("Bordo della barra laterale")
-        panelEdge.setAccessibilityLabel("Bordo del pannello file e terminale")
+        sidebarEdge.setAccessibilityLabel(L("Bordo della barra laterale"))
+        panelEdge.setAccessibilityLabel(L("Bordo del pannello file e terminale"))
     }
 
     /// Puts the toggle 8 pt after the zoom button, once the window holds the root view.
@@ -1530,7 +1530,7 @@ final class TerminalDeck: NSView {
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel("Terminale")
+        setAccessibilityLabel(L("Terminale"))
     }
 
     required init?(coder: NSCoder) { nil }

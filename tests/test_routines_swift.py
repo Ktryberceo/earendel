@@ -20,7 +20,7 @@ TARGET = ['-target', 'arm64-apple-macosx13.0']
 class RoutinesPage(unittest.TestCase):
     def test_list_editor_empty_state_and_contrast(self):
         sources = [str(PACKAGING / name) for name in
-                   ('Palette.swift', 'SidebarControls.swift', 'RoutinesView.swift', 'RoutinesCheck.swift')]
+                   ('Palette.swift', 'SidebarControls.swift', 'RoutinesView.swift', 'L10n.swift', 'RoutinesCheck.swift')]
         render = os.environ.get('EARENDEL_ROUTINES_RENDER')
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'routines-check'
@@ -39,7 +39,7 @@ class RoutinesWiring(unittest.TestCase):
         self.assertIn('packaging/RoutinesView.swift', sources)
         self.assertNotIn('packaging/RoutinesCheck.swift', sources)  # its own @main
         views = (PACKAGING / 'WorkspaceViews.swift').read_text()
-        self.assertIn('SidebarActionRow(symbol: "clock.arrow.circlepath", title: "Routine", keys: [])', views)
+        self.assertIn('SidebarActionRow(symbol: "clock.arrow.circlepath", title: L("Routine"), keys: [])', views)
         # The row sits under the other page rows, after Capacità (coordinator's order, 2026-10-30).
         self.assertIn('NSStackView(views: [newRow, agentsRow, artifactsRow, capabilitiesRow, routinesRow, memoryRow, terminalRow, connectorsRow])', views)
         window = (PACKAGING / 'EarendelWindow.swift').read_text()

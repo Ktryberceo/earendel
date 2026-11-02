@@ -33,7 +33,7 @@ struct CapabilityTool: Equatable {
         switch place {
         case "chat": return "Chat"
         case "projects": return "Progetti"
-        default: return "Chat e progetti"
+        default: return L("Chat e progetti")
         }
     }
 
@@ -41,7 +41,7 @@ struct CapabilityTool: Equatable {
         switch state {
         case "active": return "Attivo"
         case "off": return "Spento"
-        default: return "Non disponibile"
+        default: return L("Non disponibile")
         }
     }
 }
@@ -56,11 +56,11 @@ struct CapabilityModel: Equatable {
     let context: Int?
 
     var contextText: String {
-        guard let context else { return "contesto non applicabile" }
+        guard let context else { return L("contesto non applicabile") }
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
         formatter.locale = Locale(identifier: "it_IT")
-        return "contesto \(formatter.string(from: NSNumber(value: context)) ?? String(context)) token"
+        return L("contesto \(formatter.string(from: NSNumber(value: context)) ?? String(context)) token")
     }
 }
 
@@ -174,7 +174,7 @@ final class CapabilityRowView: NSView {
         toggle.target = self
         toggle.action = #selector(flip(_:))
         var chips: [NSView] = [CapabilityChip(symbol: tool.place == "projects" ? "folder" : "bubble.left", text: tool.placeText)]
-        chips.append(CapabilityChip(symbol: tool.internet ? "globe" : "wifi.slash", text: tool.internet ? "Serve internet" : "Senza internet"))
+        chips.append(CapabilityChip(symbol: tool.internet ? "globe" : "wifi.slash", text: tool.internet ? L("Serve internet") : L("Senza internet")))
         let chipRow = NSView()
         var previous: NSView?
         for chip in chips {
@@ -224,14 +224,14 @@ final class CapabilityRowView: NSView {
         detail.stringValue = tool.detail
         state.stringValue = tool.stateText
         state.textColor = tool.state == "active" ? EarendelPalette.accent : CapabilitiesPalette.quiet
-        reason.stringValue = tool.reason.map { "Motivo: \($0)" } ?? ""
+        reason.stringValue = tool.reason.map { L("Motivo: \($0)") } ?? ""
         reason.isHidden = tool.reason == nil
         toggle.isHidden = !tool.switchable
         toggle.isEnabled = true
         toggle.state = tool.state == "active" ? .on : .off
         toggle.setAccessibilityLabel(tool.title)
         let place = tool.placeText.lowercased()
-        let net = tool.internet ? "serve internet" : "senza internet"
+        let net = tool.internet ? L("serve internet") : L("senza internet")
         setAccessibilityLabel("\(tool.title). \(tool.detail) \(place), \(net). \(tool.stateText)\(tool.reason.map { ": \($0)" } ?? "")")
     }
 
@@ -255,9 +255,9 @@ final class CapabilityRowView: NSView {
 /// The page itself, drawn over the chat. `close` goes back to the conversation.
 final class CapabilitiesView: NSView {
     private let list = NSStackView()
-    let heading = NSTextField(labelWithString: "Capacità")
-    let summary = NSTextField(wrappingLabelWithString: "Cosa può fare Arc su questo Mac, dove funziona e cosa gli manca.")
-    let close = NSButton(title: "Torna alla conversazione", target: nil, action: nil)
+    let heading = NSTextField(labelWithString: L("Capacità"))
+    let summary = NSTextField(wrappingLabelWithString: L("Cosa può fare Arc su questo Mac, dove funziona e cosa gli manca."))
+    let close = NSButton(title: L("Torna alla conversazione"), target: nil, action: nil)
     var onClose: (() -> Void)?
     var onSwitch: ((CapabilityTool, Bool) -> Void)?
     private(set) var rows: [CapabilityRowView] = []
@@ -325,7 +325,7 @@ final class CapabilitiesView: NSView {
             list.leadingAnchor.constraint(greaterThanOrEqualTo: document.leadingAnchor, constant: 32),
             width,
         ])
-        showMessage("Caricamento…")
+        showMessage(L("Caricamento…"))
     }
 
     required init?(coder: NSCoder) { nil }
@@ -365,11 +365,11 @@ final class CapabilitiesView: NSView {
                 add(row)
             }
         }
-        add(header("Modelli installati", first: false))
+        add(header(L("Modelli installati"), first: false))
         if let models = capabilities.models, !models.isEmpty {
             for model in models { add(modelRow(model)) }
         } else {
-            let label = NSTextField(wrappingLabelWithString: capabilities.models == nil ? "Ollama non risponde: elenco dei modelli non disponibile." : "Nessun modello installato.")
+            let label = NSTextField(wrappingLabelWithString: capabilities.models == nil ? L("Ollama non risponde: elenco dei modelli non disponibile.") : L("Nessun modello installato."))
             label.font = .systemFont(ofSize: 12)
             label.textColor = CapabilitiesPalette.quiet
             add(label)
@@ -493,7 +493,7 @@ final class CapabilitiesPresenter {
             if code == 200, let value, let capabilities = Capabilities(value) {
                 self.view.show(capabilities)
             } else {
-                self.view.showMessage(code == 403 ? "Accedi alla chat per vedere le capacità." : "Il modulo locale non risponde. Riprova tra qualche secondo.")
+                self.view.showMessage(code == 403 ? L("Accedi alla chat per vedere le capacità.") : L("Il modulo locale non risponde. Riprova tra qualche secondo."))
             }
         }
     }

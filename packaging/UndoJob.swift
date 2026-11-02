@@ -39,8 +39,8 @@ struct UndoJobSummary: Equatable {
 
     /// «request» · N file, for lists.
     var title: String {
-        let text = request.isEmpty ? "Lavoro senza richiesta" : "«\(request.count > 70 ? String(request.prefix(70)) + "…" : request)»"
-        return "\(text) · \(files.count) file"
+        let text = request.isEmpty ? L("Lavoro senza richiesta") : "«\(request.count > 70 ? String(request.prefix(70)) + "…" : request)»"
+        return L("\(text) · \(files.count) file")
     }
 }
 
@@ -85,38 +85,38 @@ enum UndoPlan {
 
 private func listed(_ paths: [String]) -> String {
     let shown = paths.prefix(6).joined(separator: ", ")
-    return paths.count > 6 ? "\(shown) e altri \(paths.count - 6)" : shown
+    return paths.count > 6 ? L("\(shown) e altri \(paths.count - 6)") : shown
 }
 
 /// What the person reads before anything changes.
 func undoPlan(_ review: UndoReview) -> UndoPlan {
     guard review.jobID != nil, !review.files.isEmpty else {
         if let redo = review.redo {
-            return .redo("Rifare l’ultimo lavoro annullato?",
-                         "Hai annullato \(redo.title). Rifai rimette \(listed(redo.files)) come li aveva lasciati Arc.")
+            return .redo(L("Rifare l’ultimo lavoro annullato?"),
+                         L("Hai annullato \(redo.title). Rifai rimette \(listed(redo.files)) come li aveva lasciati Arc."))
         }
-        return .nothing("Nessun lavoro da annullare in questo progetto: Arc non ha ancora cambiato i suoi file, o li hai già riportati indietro.")
+        return .nothing(L("Nessun lavoro da annullare in questo progetto: Arc non ha ancora cambiato i suoi file, o li hai già riportati indietro."))
     }
-    let title = "Questo lavoro non si può annullare da qui"
+    let title = L("Questo lavoro non si può annullare da qui")
     let request = review.request.count > 160 ? String(review.request.prefix(160)) + "…" : review.request
-    let named = request.isEmpty ? "" : "Lavoro: «\(request)»\n\n"
+    let named = request.isEmpty ? "" : L("Lavoro: «\(request)»\n\n")
     if !review.changedOutside.isEmpty, review.openIntents.isEmpty, review.restorableSkipping {
         let back = review.files.count - review.changedOutside.count
-        return .confirm("Annullare questo lavoro?",
-                        "\(named)Dopo il lavoro di Arc hai cambiato \(listed(review.changedOutside)): \(review.changedOutside.count == 1 ? "resta" : "restano") come \(review.changedOutside.count == 1 ? "è" : "sono"). Gli altri \(back) file torneranno come erano prima del lavoro; qui sotto vedi cosa cambia.",
+        return .confirm(L("Annullare questo lavoro?"),
+                        L("\(named)Dopo il lavoro di Arc hai cambiato \(listed(review.changedOutside)): \(review.changedOutside.count == 1 ? "resta" : "restano") come \(review.changedOutside.count == 1 ? "è" : "sono"). Gli altri \(back) file torneranno come erano prima del lavoro; qui sotto vedi cosa cambia."),
                         skip: true)
     }
     if !review.changedOutside.isEmpty {
-        return .blocked(title, "Dopo il lavoro di Arc questi file sono stati cambiati fuori da Arc: \(listed(review.changedOutside)). Annullare cancellerebbe quelle modifiche, quindi non tocco niente.")
+        return .blocked(title, L("Dopo il lavoro di Arc questi file sono stati cambiati fuori da Arc: \(listed(review.changedOutside)). Annullare cancellerebbe quelle modifiche, quindi non tocco niente."))
     }
     if !review.openIntents.isEmpty {
-        return .blocked(title, "Il lavoro si è interrotto mentre scriveva un file e non so in che stato l’ha lasciato, quindi non tocco niente.")
+        return .blocked(title, L("Il lavoro si è interrotto mentre scriveva un file e non so in che stato l’ha lasciato, quindi non tocco niente."))
     }
     if !review.restorable {
-        return .blocked(title, "Manca la copia di prima di uno dei file: non posso riportarlo indietro con certezza, quindi non tocco niente.")
+        return .blocked(title, L("Manca la copia di prima di uno dei file: non posso riportarlo indietro con certezza, quindi non tocco niente."))
     }
-    return .confirm("Annullare questo lavoro?",
-                    "\(named)\(review.files.count) file torneranno come erano prima del lavoro; qui sotto vedi cosa cambia. Gli altri file del progetto restano come sono.",
+    return .confirm(L("Annullare questo lavoro?"),
+                    L("\(named)\(review.files.count) file torneranno come erano prima del lavoro; qui sotto vedi cosa cambia. Gli altri file del progetto restano come sono."),
                     skip: false)
 }
 
@@ -124,8 +124,8 @@ func undoPlan(_ review: UndoReview) -> UndoPlan {
 func undoThroughText(_ history: [UndoJobSummary], through jobID: String) -> String {
     guard let end = history.firstIndex(where: { $0.jobID == jobID }) else { return "" }
     let lines = history[...end].enumerated().map { "\($0.offset + 1). \($0.element.title)" }
-    return "Annullo questi \(lines.count) lavori, dal più recente al più vecchio:\n" + lines.joined(separator: "\n")
-        + "\n\nSe uno non si può annullare mi fermo lì: quelli già annullati restano annullati."
+    return L("Annullo questi \(lines.count) lavori, dal più recente al più vecchio:\n") + lines.joined(separator: "\n")
+        + L("\n\nSe uno non si può annullare mi fermo lì: quelli già annullati restano annullati.")
 }
 
 /// One file in the list: what Arc did and what undoing does.
@@ -135,35 +135,35 @@ func undoFileLine(_ file: UndoFile) -> String {
     case "deleted": return "\(file.path) · cancellato da Arc, verrà ricreato"
     default:
         let counts = file.plus.flatMap { plus in file.minus.map { "(+\(plus) −\($0))" } }
-        return "\(file.path) · modificato da Arc, torna com’era" + (counts.map { " " + $0 } ?? "")
+        return L("\(file.path) · modificato da Arc, torna com’era") + (counts.map { " " + $0 } ?? "")
     }
 }
 
 /// The restore's refusal, or a failed request, in plain words.
 func undoRefusal(code: Int, value: [String: Any]) -> String {
-    if code == 0 { return "Runtime locale non raggiungibile. Riprova quando Earendel è disponibile." }
-    if code == 401 || code == 403 { return "Accesso nativo ai progetti non disponibile. Riapri Earendel e riprova." }
+    if code == 0 { return L("Runtime locale non raggiungibile. Riprova quando Earendel è disponibile.") }
+    if code == 401 || code == 403 { return L("Accesso nativo ai progetti non disponibile. Riapri Earendel e riprova.") }
     let paths = listed(value["paths"] as? [String] ?? [])
-    let untouched = " Nessun file è stato toccato."
+    let untouched = L(" Nessun file è stato toccato.")
     switch value["reason"] as? String ?? "" {
     case "not_last_job":
-        return "Nel frattempo il progetto è cambiato con un altro lavoro: riapri Annulla per vedere quello giusto." + untouched
+        return L("Nel frattempo il progetto è cambiato con un altro lavoro: riapri Annulla per vedere quello giusto.") + untouched
     case "changed_outside_arc":
-        return "Dopo il lavoro di Arc alcuni file sono stati cambiati fuori da Arc: \(paths)." + untouched
+        return L("Dopo il lavoro di Arc alcuni file sono stati cambiati fuori da Arc: \(paths).") + untouched
     case "job_interrupted_during_write":
-        return "Il lavoro si è interrotto mentre scriveva \(paths.isEmpty ? "un file" : paths)." + untouched
+        return L("Il lavoro si è interrotto mentre scriveva \(paths.isEmpty ? "un file" : paths).") + untouched
     case "snapshot_missing":
-        return "Manca la copia di prima di \(paths.isEmpty ? "un file" : paths)." + untouched
+        return L("Manca la copia di prima di \(paths.isEmpty ? "un file" : paths).") + untouched
     case "project_busy":
-        return "Arc sta lavorando su questo progetto: aspetta che finisca, poi riprova."
+        return L("Arc sta lavorando su questo progetto: aspetta che finisca, poi riprova.")
     case "nothing_to_redo":
-        return "Non c’è un annullamento da rifare: riapri Annulla per vedere lo stato." + untouched
+        return L("Non c’è un annullamento da rifare: riapri Annulla per vedere lo stato.") + untouched
     case "newer_job":
-        return "Dopo l’annullamento Arc ha fatto un altro lavoro: rifare cancellerebbe quel lavoro." + untouched
+        return L("Dopo l’annullamento Arc ha fatto un altro lavoro: rifare cancellerebbe quel lavoro.") + untouched
     case "workspace_refused", "journal_unreadable":
-        return "Il progetto non ha accettato il ripristino." + untouched
+        return L("Il progetto non ha accettato il ripristino.") + untouched
     default:
-        return "Annullamento non riuscito (HTTP \(code)). Il runtime non ha confermato il risultato."
+        return L("Annullamento non riuscito (HTTP \(code)). Il runtime non ha confermato il risultato.")
     }
 }
 
@@ -173,17 +173,17 @@ func undoDone(_ value: [String: Any], jobID: String, projectID: String) -> Strin
     guard value["project_id"] as? String == projectID, value["job_id"] as? String == jobID else { return nil }
     if let undone = value["undone"] as? [[String: Any]] {
         let count = undone.count
-        var text = count == 1 ? "1 lavoro annullato." : "\(count) lavori annullati, dal più recente."
+        var text = count == 1 ? L("1 lavoro annullato.") : L("\(count) lavori annullati, dal più recente.")
         if let stopped = value["stopped"] as? [String: Any] {
-            text += " Poi mi sono fermato: " + undoRefusal(code: 409, value: stopped)
+            text += L(" Poi mi sono fermato: ") + undoRefusal(code: 409, value: stopped)
         }
         return text
     }
     guard let rows = value["restored"] as? [[String: Any]] else { return nil }
     let paths = rows.compactMap { $0["path"] as? String }
-    var text = "Lavoro annullato: \(paths.count) file \(paths.count == 1 ? "è" : "sono") di nuovo come prima (\(listed(paths)))."
+    var text = L("Lavoro annullato: \(paths.count) file \(paths.count == 1 ? "è" : "sono") di nuovo come prima (\(listed(paths))).")
     if let skipped = value["skipped"] as? [String], !skipped.isEmpty {
-        text += " Lasciati come li hai cambiati tu: \(listed(skipped))."
+        text += L(" Lasciati come li hai cambiati tu: \(listed(skipped)).")
     }
     return text
 }
@@ -192,7 +192,7 @@ func undoDone(_ value: [String: Any], jobID: String, projectID: String) -> Strin
 func undoRedone(_ value: [String: Any], jobID: String, projectID: String) -> String? {
     guard value["project_id"] as? String == projectID, value["job_id"] as? String == jobID,
           let paths = value["redone"] as? [String] else { return nil }
-    return "Lavoro rifatto: \(paths.count) file \(paths.count == 1 ? "è" : "sono") di nuovo come li aveva lasciati Arc (\(listed(paths)))."
+    return L("Lavoro rifatto: \(paths.count) file \(paths.count == 1 ? "è" : "sono") di nuovo come li aveva lasciati Arc (\(listed(paths))).")
 }
 
 let undoAddedColor = NSColor.systemGreen
@@ -233,7 +233,7 @@ func undoDetailsView(_ review: UndoReview) -> NSView {
     text.textStorage?.setAttributedString(undoDetails(review))
     text.backgroundColor = EarendelPalette.page
     text.textContainerInset = NSSize(width: 8, height: 8)
-    text.setAccessibilityLabel("File che cambieranno e differenze")
+    text.setAccessibilityLabel(L("File che cambieranno e differenze"))
     let scroll = NSScrollView(frame: frame)
     scroll.documentView = text
     scroll.hasVerticalScroller = true
@@ -277,7 +277,7 @@ final class UndoJobFlow {
         send("/review", ["project_id": projectID]) { [weak self] code, value in
             guard let self else { return }
             guard code == 200, let review = UndoReview(value, projectID: projectID) else {
-                self.finish(code == 200 ? "Il runtime non ha restituito un elenco valido dei file." : undoRefusal(code: code, value: value),
+                self.finish(code == 200 ? L("Il runtime non ha restituito un elenco valido dei file.") : undoRefusal(code: code, value: value),
                             over: window, report: report)
                 return
             }
@@ -290,7 +290,7 @@ final class UndoJobFlow {
                 self.confirm(review, projectID: projectID, title: title, text: text, skip: skip, over: window, send: send, report: report)
             case .redo(let title, let text):
                 guard let redo = review.redo else { return }
-                self.ask(title, text, button: "Rifai il lavoro", over: window, report: report) {
+                self.ask(title, text, button: L("Rifai il lavoro"), over: window, report: report) {
                     self.redo(redo.jobID, projectID: projectID, over: window, send: send, report: report)
                 }
             }
@@ -305,11 +305,11 @@ final class UndoJobFlow {
         alert.informativeText = text
         alert.accessoryView = accessory
         alert.addButton(withTitle: button)
-        alert.addButton(withTitle: "Lascia così")
+        alert.addButton(withTitle: L("Lascia così"))
         alert.beginSheetModal(for: window) { [weak self] response in
             guard response == .alertFirstButtonReturn else {
                 self?.running = false
-                report("Nessun file cambiato.")
+                report(L("Nessun file cambiato."))
                 return
             }
             action()
@@ -324,11 +324,11 @@ final class UndoJobFlow {
         alert.messageText = title
         alert.informativeText = text
         alert.accessoryView = undoDetailsView(review)
-        let undo = alert.addButton(withTitle: skip ? "Annulla gli altri file" : "Annulla questo lavoro")
+        let undo = alert.addButton(withTitle: skip ? L("Annulla gli altri file") : L("Annulla questo lavoro"))
         undo.hasDestructiveAction = true
-        alert.addButton(withTitle: "Lascia così")
+        alert.addButton(withTitle: L("Lascia così"))
         let earlier = review.history.count > 1
-        if earlier { alert.addButton(withTitle: "Lavori precedenti…") }
+        if earlier { alert.addButton(withTitle: L("Lavori precedenti…")) }
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self else { return }
             switch response {
@@ -343,7 +343,7 @@ final class UndoJobFlow {
                 DispatchQueue.main.async { self.chooseEarlier(review, projectID: projectID, over: window, send: send, report: report) }
             default:
                 self.running = false
-                report("Nessun file cambiato.")
+                report(L("Nessun file cambiato."))
             }
         }
     }
@@ -353,7 +353,7 @@ final class UndoJobFlow {
         guard let last = review.history.first?.jobID else { return }
         let menu = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 520, height: 26), pullsDown: false)
         for job in review.history.dropFirst() { menu.addItem(withTitle: job.title) }
-        menu.setAccessibilityLabel("Lavoro fino al quale annullare")
+        menu.setAccessibilityLabel(L("Lavoro fino al quale annullare"))
         let list = NSTextField(wrappingLabelWithString: undoThroughText(review.history, through: review.history[1].jobID))
         list.preferredMaxLayoutWidth = 520
         let stack = NSStackView(views: [menu, list])
@@ -366,17 +366,17 @@ final class UndoJobFlow {
         menu.target = update; menu.action = #selector(UndoMenuTarget.changed)
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Fino a quale lavoro annullare?"
-        alert.informativeText = "I lavori di Arc si annullano dal più recente. Scegli il più vecchio da annullare."
+        alert.messageText = L("Fino a quale lavoro annullare?")
+        alert.informativeText = L("I lavori di Arc si annullano dal più recente. Scegli il più vecchio da annullare.")
         alert.accessoryView = stack
-        alert.addButton(withTitle: "Annulla fino a qui").hasDestructiveAction = true
-        alert.addButton(withTitle: "Lascia così")
+        alert.addButton(withTitle: L("Annulla fino a qui")).hasDestructiveAction = true
+        alert.addButton(withTitle: L("Lascia così"))
         alert.beginSheetModal(for: window) { [weak self] response in
             _ = update
             guard let self else { return }
             guard response == .alertFirstButtonReturn else {
                 self.running = false
-                report("Nessun file cambiato.")
+                report(L("Nessun file cambiato."))
                 return
             }
             let target = review.history[menu.indexOfSelectedItem + 1].jobID
@@ -390,17 +390,17 @@ final class UndoJobFlow {
                         send: @escaping Send, report: @escaping (String) -> Void) {
         let done = code == 200 ? undoDone(value, jobID: jobID, projectID: projectID) : nil
         guard let done else {
-            finish(code == 200 ? "Il runtime non ha confermato quali file ha ripristinato. Riapri Annulla per controllare."
+            finish(code == 200 ? L("Il runtime non ha confermato quali file ha ripristinato. Riapri Annulla per controllare.")
                                : undoRefusal(code: code, value: value), over: window, report: report)
             return
         }
         guard redoable else { finish(done, over: window, report: report); return }
         report(done)
         let alert = NSAlert()
-        alert.messageText = "Annulla questo lavoro"
-        alert.informativeText = done + " Se hai cambiato idea, Rifai rimette il lavoro di Arc."
+        alert.messageText = L("Annulla questo lavoro")
+        alert.informativeText = done + L(" Se hai cambiato idea, Rifai rimette il lavoro di Arc.")
         alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Rifai")
+        alert.addButton(withTitle: L("Rifai"))
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self else { return }
             guard response == .alertSecondButtonReturn else { self.running = false; return }
@@ -411,12 +411,12 @@ final class UndoJobFlow {
     private func redo(_ jobID: String, projectID: String, over window: NSWindow, send: @escaping Send, report: @escaping (String) -> Void) {
         send("/review/redo", ["project_id": projectID, "job_id": jobID]) { [weak self] code, value in
             let done = code == 200 ? undoRedone(value, jobID: jobID, projectID: projectID) : nil
-            self?.finish(done ?? (code == 200 ? "Il runtime non ha confermato quali file ha rimesso." : undoRefusal(code: code, value: value)),
+            self?.finish(done ?? (code == 200 ? L("Il runtime non ha confermato quali file ha rimesso.") : undoRefusal(code: code, value: value)),
                          over: window, report: report)
         }
     }
 
-    private func finish(_ text: String, title: String = "Annulla questo lavoro", details: UndoReview? = nil,
+    private func finish(_ text: String, title: String = L("Annulla questo lavoro"), details: UndoReview? = nil,
                         over window: NSWindow, report: @escaping (String) -> Void) {
         report(text)
         let alert = NSAlert()

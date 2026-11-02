@@ -98,7 +98,7 @@ enum LineSpacing: String, CaseIterable {
 enum Density: String, CaseIterable {
     case comfortable, compact
 
-    var title: String { self == .compact ? "Compatta" : "Comoda" }
+    var title: String { self == .compact ? L("Compatta") : L("Comoda") }
 }
 
 enum ChatWidth: String, CaseIterable {
@@ -127,7 +127,7 @@ enum ChatWidth: String, CaseIterable {
 enum ToolView: String, CaseIterable {
     case technical, product
 
-    var title: String { self == .product ? "Prodotto" : "Tecnica" }
+    var title: String { self == .product ? L("Prodotto") : L("Tecnica") }
 }
 
 /// The cards of the files Arc changed (loader.js "Diff cards"): open, closed on their name and

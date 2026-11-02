@@ -36,9 +36,9 @@ func terminalDuration(_ command: TerminalCommand, now: Date) -> String {
 }
 
 final class TerminalPageView: NSView {
-    let heading = NSTextField(labelWithString: "Attività di Arc")
-    let summary = NSTextField(wrappingLabelWithString: "Cosa ha fatto Arc in tutte le sessioni, per progetto, con il lavoro in corso in alto.")
-    let close = NSButton(title: "Torna alla conversazione", target: nil, action: nil)
+    let heading = NSTextField(labelWithString: L("Attività di Arc"))
+    let summary = NSTextField(wrappingLabelWithString: L("Cosa ha fatto Arc in tutte le sessioni, per progetto, con il lavoro in corso in alto."))
+    let close = NSButton(title: L("Torna alla conversazione"), target: nil, action: nil)
     var onClose: (() -> Void)?
     var onStop: ((String) -> Void)?
     var output: (URL) -> String = { JournalReader.output($0) }
@@ -54,7 +54,7 @@ final class TerminalPageView: NSView {
     let statePopup = NSPopUpButton()
     let projectPopup = NSPopUpButton()
     private lazy var filters: NSStackView = {
-        let label = NSTextField(labelWithString: "Mostra")
+        let label = NSTextField(labelWithString: L("Mostra"))
         label.font = .systemFont(ofSize: 12)
         label.textColor = CapabilitiesPalette.quiet
         for popup in [statePopup, projectPopup] {
@@ -63,8 +63,8 @@ final class TerminalPageView: NSView {
             popup.target = self
             popup.action = #selector(filterChosen(_:))
         }
-        statePopup.setAccessibilityLabel("Filtra per stato")
-        projectPopup.setAccessibilityLabel("Filtra per progetto")
+        statePopup.setAccessibilityLabel(L("Filtra per stato"))
+        projectPopup.setAccessibilityLabel(L("Filtra per progetto"))
         return NSStackView(views: [label, statePopup, projectPopup])
     }()
     private var now = Date()
@@ -135,7 +135,7 @@ final class TerminalPageView: NSView {
             listInset,
             width,
         ])
-        showMessage("Caricamento…")
+        showMessage(L("Caricamento…"))
     }
 
     required init?(coder: NSCoder) { nil }
@@ -209,11 +209,11 @@ final class TerminalPageView: NSView {
             ? state.background.filter { row in trees.contains { tree in ids.contains(tree.job.id) && ([tree.job] + tree.agents).contains(row) } }
             : state.background
         if stateFilter == nil || stateFilter == .running {
-            add(sectionTitle("IN CORSO"))
+            add(sectionTitle(L("IN CORSO")))
             if !state.agentsKnown {
-                add(quiet("Il modulo locale non risponde: lavori in corso non disponibili."))
+                add(quiet(L("Il modulo locale non risponde: lavori in corso non disponibili.")))
             } else if background.isEmpty {
-                add(quiet("Arc non sta lavorando."))
+                add(quiet(L("Arc non sta lavorando.")))
             }
             for row in background {
                 add(card(title: row.roleText.isEmpty ? "Arc" : row.roleText, detail: [row.goal, row.lastStep].filter { !$0.isEmpty }.joined(separator: " · "),
@@ -222,13 +222,13 @@ final class TerminalPageView: NSView {
             }
         }
         if jobs.isEmpty {
-            add(sectionTitle(embedded ? "LAVORI DI QUESTA SESSIONE" : "CRONOLOGIA"))
-            add(quiet(embedded && projectFilter == nil ? "Questa sessione non ha ancora un progetto: i lavori di Arc compaiono qui."
-                      : stateFilter != nil || projectFilter != nil ? "Nessun lavoro con questi filtri." : "Arc non ha ancora lavorato a un progetto."))
+            add(sectionTitle(embedded ? L("LAVORI DI QUESTA SESSIONE") : L("CRONOLOGIA")))
+            add(quiet(embedded && projectFilter == nil ? L("Questa sessione non ha ancora un progetto: i lavori di Arc compaiono qui.")
+                      : stateFilter != nil || projectFilter != nil ? L("Nessun lavoro con questi filtri.") : L("Arc non ha ancora lavorato a un progetto.")))
             return
         }
         if embedded {
-            add(sectionTitle("LAVORI DI QUESTA SESSIONE"))
+            add(sectionTitle(L("LAVORI DI QUESTA SESSIONE")))
             for job in jobs.sorted(by: newestFirst) { add(jobCard(job, state: activityState(job, working: working, now: now))) }
             return
         }
@@ -262,11 +262,11 @@ final class TerminalPageView: NSView {
 
     private func fillFilters(projects: [String]) {
         statePopup.removeAllItems()
-        statePopup.addItem(withTitle: "Tutti gli stati")
+        statePopup.addItem(withTitle: L("Tutti gli stati"))
         ActivityState.allCases.forEach { statePopup.addItem(withTitle: $0.filterTitle) }
         statePopup.selectItem(at: stateFilter.flatMap { ActivityState.allCases.firstIndex(of: $0) }.map { $0 + 1 } ?? 0)
         projectPopup.removeAllItems()
-        projectPopup.addItem(withTitle: "Tutti i progetti")
+        projectPopup.addItem(withTitle: L("Tutti i progetti"))
         for project in projects {
             projectPopup.addItem(withTitle: projectNames[project] ?? project)
             projectPopup.lastItem?.representedObject = project
@@ -298,7 +298,7 @@ final class TerminalPageView: NSView {
         icon.contentTintColor = [.running: EarendelPalette.accent, .done: NSColor.systemGreen, .stopped: CapabilitiesPalette.quiet, .failed: NSColor.systemRed,
                                  .undone: CapabilitiesPalette.quiet][state]
         let request = job.request.split(separator: "\n").first.map { String($0).trimmingCharacters(in: .whitespaces) } ?? ""
-        let title = NSTextField(labelWithString: request.isEmpty ? "Lavoro senza richiesta" : request)
+        let title = NSTextField(labelWithString: request.isEmpty ? L("Lavoro senza richiesta") : request)
         title.font = .systemFont(ofSize: 13, weight: .semibold)
         title.textColor = CapabilitiesPalette.text
         title.lineBreakMode = .byTruncatingTail
@@ -307,10 +307,10 @@ final class TerminalPageView: NSView {
         var top: [NSView] = [icon, title]
         // The job's own session (its journal names it), else the project's newest.
         if !embedded, let chatID = job.chatID ?? session(job.project)?.chatID {
-            let open = NSButton(title: "Apri la chat", target: card, action: #selector(TerminalCard.openPressed(_:)))
+            let open = NSButton(title: L("Apri la chat"), target: card, action: #selector(TerminalCard.openPressed(_:)))
             open.bezelStyle = .rounded
             open.controlSize = .small
-            open.setAccessibilityLabel("Apri la chat " + (sessions.first { $0.chatID == chatID }?.title ?? job.project))
+            open.setAccessibilityLabel(L("Apri la chat ") + (sessions.first { $0.chatID == chatID }?.title ?? job.project))
             card.onOpen = { [weak self] in self?.onOpenChat?(chatID) }
             top.append(open)
         }
@@ -321,12 +321,12 @@ final class TerminalPageView: NSView {
         if let started = job.started { meta.append(Self.when.string(from: started)) }
         let duration = activityDuration(job, state: state, now: now)
         if !duration.isEmpty { meta.append(duration) }
-        if job.helpers > 0 { meta.append(job.helpers == 1 ? "1 sotto-agente" : "\(job.helpers) sotto-agenti") }
+        if job.helpers > 0 { meta.append(job.helpers == 1 ? L("1 sotto-agente") : L("\(job.helpers) sotto-agenti")) }
         var views: [NSView] = [row, quiet(meta.joined(separator: " · "), size: 12)]
         let steps = activitySteps(job, output: output)
         let shownSteps = steps.suffix(8)
         if steps.count > shownSteps.count {
-            views.append(quiet("\(steps.count - shownSteps.count) passi prima di questi", size: 11))
+            views.append(quiet(L("\(steps.count - shownSteps.count) passi prima di questi"), size: 11))
         }
         for step in shownSteps { views += stepViews(step) }
         let column = NSStackView(views: views)
@@ -357,7 +357,7 @@ final class TerminalPageView: NSView {
         mark.symbolConfiguration = .init(pointSize: step.ok == nil ? 5 : 10, weight: .semibold)
         mark.contentTintColor = step.ok == true ? .systemGreen : step.ok == false ? .systemRed : CapabilitiesPalette.quiet
         mark.widthAnchor.constraint(equalToConstant: 14).isActive = true
-        let words = NSTextField(labelWithString: step.times > 1 ? step.text + " (\(step.times) volte)" : step.text)
+        let words = NSTextField(labelWithString: step.times > 1 ? step.text + L(" (\(step.times) volte)") : step.text)
         words.font = .systemFont(ofSize: 12)
         words.textColor = CapabilitiesPalette.text
         words.lineBreakMode = .byTruncatingTail
@@ -366,11 +366,11 @@ final class TerminalPageView: NSView {
         var below: [NSView] = []
         if let command = step.command {
             let key = command.jobID + "/" + command.callID
-            let raw = NSButton(title: opened.contains(key) ? "nascondi comando" : "comando", target: nil, action: nil)
+            let raw = NSButton(title: opened.contains(key) ? L("nascondi comando") : "comando", target: nil, action: nil)
             raw.isBordered = false
             raw.font = .systemFont(ofSize: 11)
             raw.contentTintColor = EarendelPalette.accent
-            raw.setAccessibilityLabel("Mostra il comando di: " + step.text)
+            raw.setAccessibilityLabel(L("Mostra il comando di: ") + step.text)
             let holder = TerminalCard()
             holder.onClick = { [weak self] in self?.toggle(key) }
             raw.target = holder
@@ -378,11 +378,11 @@ final class TerminalPageView: NSView {
             objc_setAssociatedObject(raw, &Self.holderKey, holder, .OBJC_ASSOCIATION_RETAIN)
             row.append(raw)
             if let stop = terminalStopID(for: command, jobs: trees) {
-                let button = NSButton(title: "Ferma", target: holder, action: #selector(TerminalCard.stopPressed(_:)))
+                let button = NSButton(title: L("Ferma"), target: holder, action: #selector(TerminalCard.stopPressed(_:)))
                 button.bezelStyle = .rounded
                 button.controlSize = .small
-                button.setAccessibilityLabel("Ferma " + step.text)
-                button.toolTip = "Ferma il lavoro di Arc che esegue questo comando"
+                button.setAccessibilityLabel(L("Ferma ") + step.text)
+                button.toolTip = L("Ferma il lavoro di Arc che esegue questo comando")
                 holder.onStop = { [weak self, weak button] in
                     button?.isEnabled = false
                     self?.onStop?(stop)
@@ -459,11 +459,11 @@ final class TerminalPageView: NSView {
         stateLabel.setContentHuggingPriority(.required, for: .horizontal)
         var views: [NSView] = [titleLabel, stateLabel]
         if let stop {
-            let button = NSButton(title: "Ferma", target: card, action: #selector(TerminalCard.stopPressed(_:)))
+            let button = NSButton(title: L("Ferma"), target: card, action: #selector(TerminalCard.stopPressed(_:)))
             button.bezelStyle = .rounded
             button.controlSize = .small
-            button.setAccessibilityLabel("Ferma " + title)
-            button.toolTip = "Ferma il lavoro di Arc che esegue questo comando"
+            button.setAccessibilityLabel(L("Ferma ") + title)
+            button.toolTip = L("Ferma il lavoro di Arc che esegue questo comando")
             card.onStop = { [weak self, weak button] in
                 button?.isEnabled = false
                 self?.onStop?(stop)
@@ -494,7 +494,7 @@ final class TerminalPageView: NSView {
     }
 
     private func outputView(_ text: String) -> NSView {
-        let label = NSTextField(wrappingLabelWithString: text.isEmpty ? "Nessuna uscita." : text)
+        let label = NSTextField(wrappingLabelWithString: text.isEmpty ? L("Nessuna uscita.") : text)
         label.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         label.textColor = CapabilitiesPalette.text
         label.isSelectable = true
@@ -624,7 +624,7 @@ final class TerminalPresenter {
         guard let account else {
             client.request("GET", "/api/v1/auths/") { [weak self] code, value in
                 guard let self, code == 200, let id = value?["id"] as? String else {
-                    self?.view.showMessage("Accedi alla chat per vedere i comandi di Arc.")
+                    self?.view.showMessage(L("Accedi alla chat per vedere i comandi di Arc."))
                     return
                 }
                 self.account = WorkspaceLocal.accountFolder(userID: id)

@@ -102,7 +102,7 @@ struct DownloadsStatus: Equatable {
     var chipText: String {
         guard let current else { return "" }
         let more = pending.count - 1
-        return current.line + (more > 0 ? " · altri \(more)" : "")
+        return current.line + (more > 0 ? L(" · altri \(more)") : "")
     }
 
     /// Pause is offered while a download runs; resume while paused.
@@ -130,16 +130,16 @@ func readyNotice(_ model: ModelDownload) -> (title: String, body: String) {
     case "medium": body = "\(model.label) è pronto all’uso."
     case "embedding": body = "La ricerca nei documenti è pronta."
     case "vision": body = "Arc ora può leggere le immagini."
-    default: body = "\(model.label) è pronto all’uso."
+    default: body = L("\(model.label) è pronto all’uso.")
     }
-    return ("\(model.label) è pronto", body)
+    return (L("\(model.label) è pronto"), body)
 }
 
 /// "circa 6 min", the same words as the setup screen (SetupModel.swift has the twin for setup).
 private func downloadRemaining(_ seconds: Double) -> String {
-    if seconds < 60 { return "meno di un minuto" }
+    if seconds < 60 { return L("meno di un minuto") }
     let minutes = Int((seconds / 60).rounded())
-    if minutes < 60 { return "circa \(minutes) min" }
+    if minutes < 60 { return L("circa \(minutes) min") }
     let hours = minutes / 60, rest = minutes % 60
-    return rest == 0 ? "circa \(hours) h" : "circa \(hours) h \(rest) min"
+    return rest == 0 ? L("circa \(hours) h") : L("circa \(hours) h \(rest) min")
 }

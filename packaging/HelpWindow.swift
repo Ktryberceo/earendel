@@ -8,23 +8,23 @@ enum EarendelHelp {
         let text: String
     }
 
-    static let title = "Aiuto di Earendel"
+    static let title = L("Aiuto di Earendel")
 
     static let sections: [Section] = [
-        Section(title: "Cosa fa Earendel",
-                text: "Arc, l'assistente di Earendel, lavora sul tuo Mac con modelli aperti eseguiti in locale dal motore integrato di Earendel. Le sessioni, i progetti e i file restano sul Mac."),
-        Section(title: "Iniziare",
-                text: "Nuova sessione (⌘N) apre una conversazione. Scrivi cosa ti serve: Arc risponde, oppure avvia un lavoro sul progetto quando la richiesta lo chiede."),
-        Section(title: "Lavorare su un progetto",
-                text: "Importa una cartella tra i progetti di Arc dalla finestra Progetti, con «Importa cartella…». Con «Progetto» attivo sopra il campo di testo, i messaggi di quella sessione vanno al lavoro sul progetto, con build e test."),
-        Section(title: "Vedere cosa fa Arc",
-                text: "Attività di Arc racconta i lavori passo per passo, con il comando esatto su richiesta. Agenti mostra i sotto-agenti di Arc al lavoro. Ferma interrompe un lavoro e chiede prima conferma."),
-        Section(title: "File e terminale",
-                text: "Il pannello del progetto mostra i file della sessione e i terminali. Mostra il terminale (⌃⌘T) lo apre o lo chiude; i terminali si chiudono quando esci da Earendel."),
-        Section(title: "Sessioni",
-                text: "Fai clic con il tasto destro su una sessione, nella barra laterale o nelle schede, per rinominarla o eliminarla. Elimina chiede sempre conferma."),
-        Section(title: "Impostazioni",
-                text: "Impostazioni (⌘,) raccoglie modelli, aspetto, scorciatoie, sicurezza e voce. Cerca un'impostazione con ⌘F. Le scorciatoie si cambiano in Impostazioni › Scorciatoie."),
+        Section(title: L("Cosa fa Earendel"),
+                text: L("Arc, l'assistente di Earendel, lavora sul tuo Mac con modelli aperti eseguiti in locale dal motore integrato di Earendel. Le sessioni, i progetti e i file restano sul Mac.")),
+        Section(title: L("Iniziare"),
+                text: L("Nuova sessione (⌘N) apre una conversazione. Scrivi cosa ti serve: Arc risponde, oppure avvia un lavoro sul progetto quando la richiesta lo chiede.")),
+        Section(title: L("Lavorare su un progetto"),
+                text: L("Importa una cartella tra i progetti di Arc dalla finestra Progetti, con «Importa cartella…». Con «Progetto» attivo sopra il campo di testo, i messaggi di quella sessione vanno al lavoro sul progetto, con build e test.")),
+        Section(title: L("Vedere cosa fa Arc"),
+                text: L("Attività di Arc racconta i lavori passo per passo, con il comando esatto su richiesta. Agenti mostra i sotto-agenti di Arc al lavoro. Ferma interrompe un lavoro e chiede prima conferma.")),
+        Section(title: L("File e terminale"),
+                text: L("Il pannello del progetto mostra i file della sessione e i terminali. Mostra il terminale (⌃⌘T) lo apre o lo chiude; i terminali si chiudono quando esci da Earendel.")),
+        Section(title: L("Sessioni"),
+                text: L("Fai clic con il tasto destro su una sessione, nella barra laterale o nelle schede, per rinominarla o eliminarla. Elimina chiede sempre conferma.")),
+        Section(title: L("Impostazioni"),
+                text: L("Impostazioni (⌘,) raccoglie modelli, aspetto, scorciatoie, sicurezza e voce. Cerca un'impostazione con ⌘F. Le scorciatoie si cambiano in Impostazioni › Scorciatoie.")),
     ]
 
     /// The window's text: each section's title in bold, then its text.

@@ -23,7 +23,7 @@ class SetupScreenSwift(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'setup-check'
             built = subprocess.run(['swiftc', '-parse-as-library', *TARGET, '-o', str(binary),
-                                    str(PACKAGING / 'SetupModel.swift'), str(PACKAGING / 'SetupCheck.swift')],
+                                    str(PACKAGING / 'SetupModel.swift'), str(PACKAGING / 'L10n.swift'), str(PACKAGING / 'SetupCheck.swift')],
                                    capture_output=True, text=True, timeout=300)
             self.assertEqual(built.returncode, 0, built.stderr)
             ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
@@ -32,7 +32,7 @@ class SetupScreenSwift(unittest.TestCase):
 
     def test_the_screen_checks_pass(self):
         sources = [str(PACKAGING / name) for name in
-                   ('WindowChrome.swift', 'Palette.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupControls.swift', 'SetupView.swift', 'SetupViewCheck.swift')]
+                   ('WindowChrome.swift', 'Palette.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupControls.swift', 'SetupView.swift', 'L10n.swift', 'SetupViewCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'setup-view-check'
             built = subprocess.run(['swiftc', '-parse-as-library', *TARGET, '-o', str(binary), *sources,
@@ -48,7 +48,7 @@ class SetupScreenSwift(unittest.TestCase):
         # full-screen sizes, and with a long error and the details open (SetupLayoutCheck.swift).
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupControls.swift', 'SetupView.swift',
-                    'SetupLayoutCheck.swift')]
+                    'L10n.swift', 'SetupLayoutCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'setup-layout-check'
             built = subprocess.run(['swiftc', '-parse-as-library', *TARGET, '-o', str(binary), *sources,
@@ -65,7 +65,7 @@ class SetupScreenSwift(unittest.TestCase):
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupControls.swift', 'SetupView.swift',
                     'Workspace.swift', 'Downloads.swift', 'SidebarControls.swift', 'Avatars.swift', 'CloudModels.swift', 'WorkspaceViews.swift', 'DeveloperWindow.swift', 'ArcSettings.swift', 'UndoJob.swift', 'VerificationWindow.swift',
-                    'WindowChromeCheck.swift')]
+                    'L10n.swift', 'WindowChromeCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'window-chrome-check'
             built = subprocess.run(['swiftc', '-parse-as-library', *TARGET, '-o', str(binary), *sources,
@@ -80,7 +80,7 @@ class SetupScreenSwift(unittest.TestCase):
         result = subprocess.run(['swiftc', '-typecheck', '-parse-as-library', *TARGET,
                                  *(str(PACKAGING / name) for name in
                                    ('WindowChrome.swift', 'Palette.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupControls.swift', 'SetupView.swift',
-                                    'SetupPreview.swift'))],
+                                    'SetupPreview.swift', 'L10n.swift'))],
                                 capture_output=True, text=True, timeout=300)
         self.assertEqual(result.returncode, 0, result.stderr[-4000:])
 

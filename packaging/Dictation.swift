@@ -37,7 +37,7 @@ enum DictationRequest {
         if status == 200, let text = json?["text"] as? String {
             return .success(text.trimmingCharacters(in: .whitespacesAndNewlines))
         }
-        let message = ((json?["error"] as? [String: Any])?["message"] as? String) ?? "Dettatura non riuscita."
+        let message = ((json?["error"] as? [String: Any])?["message"] as? String) ?? L("Dettatura non riuscita.")
         return .failure(.engine(message))
     }
 
@@ -102,7 +102,7 @@ final class Dictation {
 
     /// Stops recording and transcribes; `completion` runs on the main queue.
     func stop(language: String? = nil, completion: @escaping (Result<String, DictationError>) -> Void) {
-        guard recording, let url else { return completion(.failure(.recording("nessuna registrazione"))) }
+        guard recording, let url else { return completion(.failure(.recording(L("nessuna registrazione")))) }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         recording = false
@@ -114,7 +114,7 @@ final class Dictation {
         URLSession.shared.dataTask(with: request) { data, response, error in
             let result: Result<String, DictationError>
             if let error {
-                result = .failure(.engine("Il motore non risponde: \(error.localizedDescription)"))
+                result = .failure(.engine(L("Il motore non risponde: \(error.localizedDescription)")))
             } else {
                 result = DictationRequest.text(status: (response as? HTTPURLResponse)?.statusCode ?? 0, data: data ?? Data())
             }

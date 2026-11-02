@@ -1,5 +1,23 @@
+// Earendel's own words on the chat page in the chat's language (docs/i18n.md). Each section writes
+// its text in Italian through t(…); when the chat is English (localStorage "locale", which the
+// app sets from Impostazioni › Generale) the English comes from window.__earendelEN, the app's
+// Resources/en.lproj/Loader.strings. {{name}} stands for a value: t("Scarica {{name}}", {name: n}).
+// A section that runs alone (a test) falls back to the Italian.
+(function () {
+  function english() {
+    try { return /^en/i.test(localStorage.getItem("locale") || ""); } catch (e) { return false; }
+  }
+  window.__earendelText = function (text, values) {
+    var table = window.__earendelEN || {};
+    var out = english() && typeof table[text] === "string" ? table[text] : text;
+    return out.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; });
+  };
+  window.__earendelEnglish = english;
+})();
+
 // Puts Scarica next to a file in the chat. Open WebUI loads this file.
 (function () {
+  var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   var cache = { id: "", files: [], at: 0 };
   var previewRequest = 0;
 
@@ -51,8 +69,8 @@
     link.dataset.fileId = file.id;
     link.href = "/api/v1/files/" + file.id + "/content?attachment=true";
     link.setAttribute("download", file.name);
-    link.textContent = "Scarica";
-    link.title = "Scarica " + file.name;
+    link.textContent = t("Scarica");
+    link.title = t("Scarica {{name}}", {name: file.name});
     link.style.cssText = [
       "display:inline-flex",
       // In a flex column (the attachment above a person's message) a link is stretched to the
@@ -164,7 +182,7 @@
       title.style.cssText = "flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 15px/1.3 system-ui,sans-serif";
       var close = document.createElement("button");
       close.type = "button";
-      close.textContent = "Chiudi";
+      close.textContent = t("Chiudi");
       close.style.cssText = "border:1px solid currentColor;background:transparent;color:inherit;border-radius:999px;padding:6px 12px;cursor:pointer;font:600 14px system-ui,sans-serif";
       close.addEventListener("click", function () {
         previewRequest += 1;
@@ -206,7 +224,7 @@
         });
       })
       .catch(function () {
-        if (current()) body.textContent = "Non sono riuscito ad aprire il file.";
+        if (current()) body.textContent = t("Non sono riuscito ad aprire il file.");
       });
   }
 
@@ -215,6 +233,7 @@
 })();
 
 (function () {
+  var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   fetch("/earendel/task-loop", { credentials: "same-origin" })
     .then(function (response) {
       if (!response.ok) clicker();
@@ -271,14 +290,15 @@
 // choice in X-Earendel-Thinking; the host copies it into the body and the chat filter turns it into
 // the engine's thinking budget (context_budget.THINKING_LEVELS, where the token counts are derived).
 (function () {
+  var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   var LEVELS = [
     // Automatico: the person has not chosen, the host picks the level from the message
     // (chat_agent::adaptive_thinking_level). Names in words, the token budget as the detail (final26).
-    { id: "auto", name: "Automatico", hint: "pensa quanto serve alla domanda" },
-    { id: "minimo", name: "Rapido", hint: "risponde quasi subito · fino a 128 token" },
-    { id: "basso", name: "Equilibrato", hint: "pensa un poco · fino a 384 token" },
-    { id: "medio", name: "Accurato", hint: "pensa di più · fino a 768 token" },
-    { id: "alto", name: "Profondo", hint: "pensa a fondo · fino a 1536 token, il tetto della chat" },
+    { id: "auto", name: t("Automatico"), hint: t("pensa quanto serve alla domanda") },
+    { id: "minimo", name: t("Rapido"), hint: t("risponde quasi subito · fino a 128 token") },
+    { id: "basso", name: t("Equilibrato"), hint: t("pensa un poco · fino a 384 token") },
+    { id: "medio", name: t("Accurato"), hint: t("pensa di più · fino a 768 token") },
+    { id: "alto", name: t("Profondo"), hint: t("pensa a fondo · fino a 1536 token, il tetto della chat") },
   ];
   var DEFAULT = { on: true, level: "auto" };
   var PREFIX = "earendel-thinking:";
@@ -440,14 +460,14 @@
     menu = node("div", "menu");
     menu.id = "earendel-thinking-menu";
     menu.setAttribute("role", "menu");
-    menu.setAttribute("aria-label", "Ragionamento");
+    menu.setAttribute("aria-label", t("Ragionamento"));
     menu.setAttribute("hidden", "");
     menu.addEventListener("click", function (event) { event.stopPropagation(); });
-    menu.appendChild(node("div", "label", "OPZIONI"));
+    menu.appendChild(node("div", "label", t("OPZIONI")));
     toggle = node("button", "row");
     toggle.type = "button";
     toggle.setAttribute("role", "menuitemcheckbox");
-    toggle.appendChild(node("span", "name", "Ragionamento"));
+    toggle.appendChild(node("span", "name", t("Ragionamento")));
     toggle.appendChild(node("span", "switch"));
     toggle.addEventListener("click", function (event) {
       event.preventDefault();
@@ -486,9 +506,9 @@
     if (!root) return;
     var value = current();
     var chosen = level(value.level);
-    trigger.textContent = value.on ? chosen.name : "Spento";
+    trigger.textContent = value.on ? chosen.name : t("Spento");
     trigger.appendChild(node("span", "", "⌄"));
-    trigger.title = value.on ? "Ragionamento: " + chosen.name + " (" + chosen.hint + ")" : "Ragionamento spento: Arc risponde subito";
+    trigger.title = value.on ? t("Ragionamento: {{name}} ({{hint}})", {name: chosen.name, hint: chosen.hint}) : t("Ragionamento spento: Arc risponde subito");
     trigger.setAttribute("aria-label", trigger.title);
     toggle.setAttribute("aria-checked", value.on ? "true" : "false");
     rows.forEach(function (row, index) {
@@ -525,6 +545,7 @@
 // open session only (final26): each chat keeps its own, a new chat starts off, and a choice made
 // before a new chat has its id goes with that chat once the id appears.
 (function () {
+  var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   var PREFIX = "earendel-project-mode:";
   var pending = null;
   function chatId() {
@@ -581,7 +602,7 @@
     button = document.createElement("button");
     button.type = "button";
     button.id = "earendel-project-toggle";
-    button.textContent = "Progetto";
+    button.textContent = t("Progetto");
     button.addEventListener("click", function (event) {
       event.preventDefault();
       event.stopPropagation();
@@ -597,7 +618,7 @@
     var active = on();
     shown = active;
     button.setAttribute("aria-pressed", active ? "true" : "false");
-    button.title = active ? "Disattiva: Arc torna a scegliere il percorso" : "Attiva: i messaggi avviano il lavoro sul progetto";
+    button.title = active ? t("Disattiva: Arc torna a scegliere il percorso") : t("Attiva: i messaggi avviano il lavoro sul progetto");
     button.style.cssText = [
       "border:1px solid " + (active ? "#1f5f7a" : "currentColor"),
       "background:" + (active ? "#1f5f7a" : "transparent"),
@@ -609,7 +630,7 @@
       "opacity:" + (active ? "1" : ".8"),
     ].join(";");
     hint.textContent = active
-      ? "Attivo: il messaggio va al lavoro sul progetto (build e test)."
+      ? t("Attivo: il messaggio va al lavoro sul progetto (build e test).")
       : "";
   }
   var shown = null;
@@ -636,6 +657,7 @@
 // where Open WebUI's differ; exact matches only, and
 // {{name}} stands for a value. Text, title, aria-label and placeholder are translated in place.
 (function () {
+  var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   var IT = {
     // Earendel calls a conversation a session, as the sidebar does: Open WebUI's own Italian
     // "Nuova chat" (header, shortcut list) reads "Nuova sessione" too.
@@ -860,6 +882,7 @@
 
 // Chat header (chat.css makes it solid): a hairline once the messages scroll under it.
 (function () {
+  var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   function update() {
     var nav = document.querySelector ? document.querySelector("nav.sticky.top-0.z-30") : null;
     if (!nav) return;
@@ -881,7 +904,8 @@
 // answer's text column, under the name, as the first child of ".chat-assistant > div", in the same
 // type as StatusItem.svelte, so the handover does not move it.
 (function () {
-  var ROUTING = "Arc legge la richiesta e sceglie cosa fare.";  // handle.rs, phase "instradamento"
+  var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
+  var ROUTING = t("Arc legge la richiesta e sceglie cosa fare.");  // handle.rs, phase "instradamento"
   var HANDOVER_MS = 2500;
   var pending = {};
 
@@ -938,7 +962,7 @@
         item.line.style.cssText = "font-size:0.9375rem;padding:0.125rem 0";
         slot.insertBefore(item.line, slot.firstChild);
       }
-      item.line.textContent = ROUTING + " · Tempo trascorso " + clock(now - item.sent);
+      item.line.textContent = t("{{line}} · Tempo trascorso {{clock}}", {line: ROUTING, clock: clock(now - item.sent)});
     });
   }
 
@@ -951,6 +975,7 @@
 // (/earendel/sessions/<chat>/stack); this only draws. A thin ridge folds it; the choice is per chat.
 // Also: a long reasoning or step block scrolls inside itself (S4 defect 4).
 (function () {
+  var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   var FOLD = "earendel-stack-folded:";
   var box = null;
   var shown = "";
@@ -1027,16 +1052,16 @@
     return node;
   }
 
-  var WORDS = { ok: "verificato", failed: "non verificato", pending: "da verificare", none: "" };
+  var WORDS = { ok: t("verificato"), failed: t("non verificato"), pending: t("da verificare"), none: "" };
 
   function build(id, data) {
     var root = element("div");
     root.id = "earendel-stack";
     root.setAttribute("role", "status");
-    root.setAttribute("aria-label", "Lavoro in corso");
+    root.setAttribute("aria-label", t("Lavoro in corso"));
     var ridge = element("button", "ridge");
     ridge.type = "button";
-    ridge.title = folded(id) ? "Mostra il lavoro in corso" : "Riduci";
+    ridge.title = folded(id) ? t("Mostra il lavoro in corso") : t("Riduci");
     ridge.setAttribute("aria-label", ridge.title);
     ridge.addEventListener("click", function (event) {
       event.preventDefault();
@@ -1046,8 +1071,8 @@
     });
     root.appendChild(ridge);
     var now = element("div", "section now");
-    now.appendChild(element("span", "label", "ADESSO"));
-    now.appendChild(element("span", "", data.step || "Arc sta lavorando"));
+    now.appendChild(element("span", "label", t("ADESSO")));
+    now.appendChild(element("span", "", data.step || t("Arc sta lavorando")));
     if (folded(id)) {
       root.appendChild(now);
       return root;
@@ -1093,9 +1118,9 @@
     }
     // The native Agenti panel (EarendelWindow intercepts this path; nothing loads). Folded, the
     // stack stays one line.
-    var agents = element("a", "agents", "Agenti");
+    var agents = element("a", "agents", t("Agenti"));
     agents.href = "/earendel/open-agents";
-    agents.title = "Arc e i suoi aiuti, con Ferma per ognuno";
+    agents.title = t("Arc e i suoi aiuti, con Ferma per ognuno");
     now.appendChild(agents);
     root.appendChild(now);
     if (advanced()) {
@@ -1150,6 +1175,7 @@
 // then. Only the answers' model image is changed: the person's avatar is their Open WebUI profile
 // image, which the app saves through Open WebUI's own route.
 (function () {
+  var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   if (typeof window === "undefined" || typeof document === "undefined" || typeof document.querySelectorAll !== "function" ||
       typeof window.addEventListener !== "function") return;
   var ARC = "img.assistant-message-profile-image";
@@ -1187,6 +1213,7 @@
 // is left as it is. While the list shows, the arrows, Invio, Tab and Esc are its own, and Open
 // WebUI's menu is hidden.
 (function () {
+  var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   if (typeof window === "undefined" || typeof document === "undefined" || typeof document.addEventListener !== "function" ||
       typeof document.createElement !== "function") return;
   var LIMIT = 8;
@@ -1254,19 +1281,19 @@
       menu = document.createElement("div");
       menu.id = "earendel-at-menu";
       menu.setAttribute("role", "listbox");
-      menu.setAttribute("aria-label", "File del progetto");
+      menu.setAttribute("aria-label", t("File del progetto"));
       menu.style.cssText = "position:absolute;left:12px;right:12px;bottom:100%;margin-bottom:6px;z-index:40;max-height:320px;" +
         "overflow:auto;padding:6px;border-radius:12px;background:var(--earendel-page,#fff);" +
         "border:1px solid rgba(127,127,127,.25);box-shadow:0 6px 24px rgba(0,0,0,.18);font-size:13px";
     }
     while (menu.firstChild) menu.removeChild(menu.firstChild);
     var title = document.createElement("div");
-    title.textContent = "File del progetto " + data.project + " · Invio per inserire, Esc per chiudere";
+    title.textContent = t("File del progetto {{project}} · Invio per inserire, Esc per chiudere", {project: data.project});
     title.style.cssText = "padding:4px 8px 6px;opacity:.75;font-size:12px";
     menu.appendChild(title);
     if (!state.items.length) {
       var none = document.createElement("div");
-      none.textContent = "Nessun file corrisponde a “" + state.query + "”.";
+      none.textContent = t("Nessun file corrisponde a “{{query}}”.", {query: state.query});
       none.style.cssText = "padding:6px 8px";
       menu.appendChild(none);
     }
@@ -1275,7 +1302,7 @@
       item.id = "earendel-at-" + index;
       item.setAttribute("role", "option");
       item.setAttribute("aria-selected", index === state.index ? "true" : "false");
-      item.title = "Riferimento al file, non allegato";
+      item.title = t("Riferimento al file, non allegato");
       item.textContent = path;
       item.style.cssText = "padding:6px 8px;border-radius:8px;cursor:pointer;font-family:ui-monospace,Menlo,monospace;" +
         (index === state.index ? "background:var(--earendel-accent,#1f5f7a);color:var(--earendel-on-fill,#fff)" : "");
@@ -1363,6 +1390,7 @@
 // WebUI's own re-rendering is untouched; without this script (the browser on 47322) the block is
 // still a highlighted diff.
 (function () {
+  var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   var COMPACT = 14;
 
   // A unified diff: the file's path, its counts and its lines with old and new numbers.
@@ -1414,7 +1442,9 @@
     var head = el("button", "head");
     head.type = "button";
     head.setAttribute("aria-expanded", open ? "true" : "false");
-    head.setAttribute("aria-label", (open ? "Chiudi " : "Apri ") + diff.path + ", " + diff.plus + " righe aggiunte, " + diff.minus + " tolte");
+    var counts = {path: diff.path, plus: diff.plus, minus: diff.minus};
+    head.setAttribute("aria-label", open ? t("Chiudi {{path}}, {{plus}} righe aggiunte, {{minus}} tolte", counts)
+      : t("Apri {{path}}, {{plus}} righe aggiunte, {{minus}} tolte", counts));
     head.appendChild(el("span", "icon"));
     head.appendChild(el("span", "name", diff.name));
     if (diff.folder) head.appendChild(el("span", "folder", diff.folder));
@@ -1427,7 +1457,7 @@
     var sign = {add: "+", del: "\u2212", ctx: "", hunk: "", note: ""};
     var lines = el("div", "lines");
     lines.setAttribute("role", "table");
-    lines.setAttribute("aria-label", "Righe cambiate in " + diff.path);
+    lines.setAttribute("aria-label", t("Righe cambiate in {{path}}", {path: diff.path}));
     shown.forEach(function (row) {
       var line = el("div", "line " + row.kind);
       line.appendChild(el("span", "num", row.old));
@@ -1439,7 +1469,7 @@
     card.appendChild(lines);
     var more = diff.rows.length - shown.length;
     if (more > 0) {
-      var button = el("button", "more", "Mostra tutto (" + more + " righe in pi\u00f9)");
+      var button = el("button", "more", t("Mostra tutto ({{more}} righe in più)", {more: more}));
       button.type = "button";
       card.appendChild(button);
     }
@@ -1558,21 +1588,22 @@
 // it is the "rounded-2xl p-2.5 space-y-2" that holds a .tool-call-body or the input rows, marked here
 // once with .earendel-tool-detail; the app's attribute on <html> decides whether it shows.
 (function () {
+  var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   // Prodotto also names each tool in words (final26: "search_web", "fetch_url" stayed technical).
   // The call's line is Open WebUI's "Vedi risultato di {{NAME}}" / "Executing {{NAME}}..." (it-IT has
   // the first, not the second); in Prodotto it reads "Ha usato: Ricerca sul web" or "Sta usando: …".
   var NAMES = {
-    search_web: "Ricerca sul web", web_search: "Ricerca sul web", fetch_url: "Lettura di una pagina web",
-    fetch_page: "Lettura di una pagina web", read_url: "Lettura di una pagina web", get_webpage: "Lettura di una pagina web",
-    write_file: "Scrittura di un file", create_file: "Creazione di un file", read_file: "Lettura di un file",
-    delete_file: "Eliminazione di un file", list_files: "Elenco dei file", apply_edit: "Modifica di un file",
-    run_command: "Comando sul Mac", run_check: "Controllo del progetto", start_project: "Avvio di un progetto",
-    query_knowledge_files: "Ricerca nei documenti", query_knowledge_bases: "Ricerca nei documenti",
-    search_knowledge_files: "Ricerca nei documenti", search_documents: "Ricerca nei documenti",
-    search_chats: "Ricerca nelle chat", search_notes: "Ricerca nelle note",
-    add_memory: "Memoria", search_memories: "Memoria", replace_memory_content: "Memoria", delete_memory: "Memoria",
-    get_current_timestamp: "Data e ora", calculate_timestamp: "Calcolo di una data", delegate: "Un sotto-agente",
-    update_plan: "Piano di lavoro", generate_image: "Creazione di un'immagine", execute_code: "Esecuzione di codice",
+    search_web: t("Ricerca sul web"), web_search: t("Ricerca sul web"), fetch_url: t("Lettura di una pagina web"),
+    fetch_page: t("Lettura di una pagina web"), read_url: t("Lettura di una pagina web"), get_webpage: t("Lettura di una pagina web"),
+    write_file: t("Scrittura di un file"), create_file: t("Creazione di un file"), read_file: t("Lettura di un file"),
+    delete_file: t("Eliminazione di un file"), list_files: t("Elenco dei file"), apply_edit: t("Modifica di un file"),
+    run_command: t("Comando sul Mac"), run_check: t("Controllo del progetto"), start_project: t("Avvio di un progetto"),
+    query_knowledge_files: t("Ricerca nei documenti"), query_knowledge_bases: t("Ricerca nei documenti"),
+    search_knowledge_files: t("Ricerca nei documenti"), search_documents: t("Ricerca nei documenti"),
+    search_chats: t("Ricerca nelle chat"), search_notes: t("Ricerca nelle note"),
+    add_memory: t("Memoria"), search_memories: t("Memoria"), replace_memory_content: t("Memoria"), delete_memory: t("Memoria"),
+    get_current_timestamp: t("Data e ora"), calculate_timestamp: t("Calcolo di una data"), delegate: t("Un sotto-agente"),
+    update_plan: t("Piano di lavoro"), generate_image: t("Creazione di un'immagine"), execute_code: t("Esecuzione di codice"),
   };
   function human(name) {
     if (NAMES[name]) return NAMES[name];
@@ -1612,7 +1643,7 @@
       if (!grouped && !match) continue;
       var want = original;
       if (product && grouped) want = grouped;
-      else if (product) want = !/^(Vedi|View)/.test(match[1]) ? "Sta usando: " + human(match[2]) + "\u2026" : "Ha usato: " + human(match[2]);
+      else if (product) want = !/^(Vedi|View)/.test(match[1]) ? t("Sta usando: {{tool}}…", {tool: human(match[2])}) : t("Ha usato: {{tool}}", {tool: human(match[2])});
       node.__earendelOriginal = product ? original : null;
       node.__earendelShown = product ? want : null;
       if (node.nodeValue !== want) node.nodeValue = want;
@@ -1652,11 +1683,12 @@
 // Items are found by their label (Italian or English, as Open WebUI shows them) whenever the menu
 // opens; labels are text, never markup.
 (function () {
+  var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   var HIDDEN = ["Capture", "Cattura", "Allega file", "Attach Files", "Allega note", "Attach Notes", "Allega conoscenza", "Attach Knowledge"];
   var NAMES = {
-    "Carica File": "Allega un file dal Mac", "Upload Files": "Allega un file dal Mac",
-    "Allega pagina web": "Allega una pagina web (indirizzo)", "Attach Webpage": "Allega una pagina web (indirizzo)",
-    "Riferimenti chat": "Allega un'altra chat", "Reference Chats": "Allega un'altra chat",
+    "Carica File": t("Allega un file dal Mac"), "Upload Files": t("Allega un file dal Mac"),
+    "Allega pagina web": t("Allega una pagina web (indirizzo)"), "Attach Webpage": t("Allega una pagina web (indirizzo)"),
+    "Riferimenti chat": t("Allega un'altra chat"), "Reference Chats": t("Allega un'altra chat"),
   };
   var ITEM = '[class*="h-[1.6875rem]"]';
 
@@ -1709,6 +1741,7 @@
 // asked without a locale takes the one chosen in the chat (localStorage "locale", Open WebUI's i18n);
 // an explicit locale, no choice or one the engine refuses keep the page's own behaviour.
 (function () {
+  var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   function chosen() {
     try { return localStorage.getItem("locale") || ""; } catch (e) { return ""; }
   }
@@ -1733,6 +1766,7 @@
 // read and written, the speed. Both forms are read: the Ollama one (durations in nanoseconds) and
 // the OpenAI one (prompt_tokens, completion_tokens). Any other <pre> in a tooltip is left alone.
 (function () {
+  var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   var NS = 1e9;
 
   function parse(text) {
@@ -1744,7 +1778,7 @@
     return usage;
   }
 
-  function decimal(value) { return value.toFixed(1).replace(".", ","); }
+  function decimal(value) { return t("{{whole}},{{tenth}}", {whole: value.toFixed(1).split(".")[0], tenth: value.toFixed(1).split(".")[1]}); }
   function known(value) { return typeof value === "number" && isFinite(value); }
 
   function summary(text) {
@@ -1754,12 +1788,12 @@
     var speed = usage["response_token/s"];
     if (!known(speed) && known(usage.eval_count) && usage.eval_duration > 0) speed = usage.eval_count / (usage.eval_duration / NS);
     var lines = [];
-    if (usage.total_duration > 0) lines.push("Risposta in " + decimal(usage.total_duration / NS) + " s");
+    if (usage.total_duration > 0) lines.push(t("Risposta in {{seconds}} s", {seconds: decimal(usage.total_duration / NS)}));
     var tokens = [];
-    if (known(read)) tokens.push(read + " letti");
-    if (known(written)) tokens.push(written + " scritti");
-    if (tokens.length) lines.push("Token: " + tokens.join(", "));
-    if (known(speed) && speed > 0) lines.push("Velocità: " + decimal(speed) + " token al secondo");
+    if (known(read)) tokens.push(t("{{count}} letti", {count: read}));
+    if (known(written)) tokens.push(t("{{count}} scritti", {count: written}));
+    if (tokens.length) lines.push(t("Token: {{list}}", {list: tokens.join(", ")}));
+    if (known(speed) && speed > 0) lines.push(t("Velocità: {{speed}} token al secondo", {speed: decimal(speed)}));
     return lines.length ? lines.join("\n") : null;
   }
 
