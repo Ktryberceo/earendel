@@ -150,6 +150,13 @@ pub fn uncovered_parts(contract: &Value, planned: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// The programs a person would run among the project's files: top-level sources that are not tests,
+/// as the brief's [`crate::developer_brief::planned_programs`] names them before any code.
+pub fn delivered_programs(sources: &[String]) -> Vec<String> {
+    let parts: Vec<Value> = sources.iter().map(|f| json!({"files": [f]})).collect();
+    crate::developer_brief::planned_programs(&json!({"parts": parts}))
+}
+
 /// The contract messages asking again, with the planned programs no check ran.
 pub fn with_missing(mut messages: Value, missing: &[String]) -> Value {
     let content = format!(
@@ -841,7 +848,7 @@ fn missing_script(contract: &Value, given: &Value, sources: &[String]) -> Option
     ]))
 }
 
-fn source_paths(workspace: &dyn Workspace) -> Vec<String> {
+pub fn source_paths(workspace: &dyn Workspace) -> Vec<String> {
     match workspace.list_files() {
         Ok(rows) => py::list(&rows).iter().filter_map(|r| get(r, "path").as_str().map(str::to_string)).collect(),
         Err(_) => Vec::new(),

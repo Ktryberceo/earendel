@@ -59,6 +59,8 @@ pub struct ToolState {
     /// The acceptance contract (developer_checker), Null when absent or invalid.
     pub acceptance_contract: Value,
     pub contract_asked: bool,
+    /// The contract was asked once more at the checker, after the first ask left none.
+    pub contract_again: bool,
     /// The checker's last verdict (with the source state it ran on), Null before it ran.
     pub checker_verdict: Value,
     pub checker_blocks: i64,
@@ -3219,11 +3221,20 @@ impl Job {
     /// alone, before any code. A failed call never blocks: nobody then observes the contract, and the
     /// delivery says so.
     pub async fn make_contract(&self, h: &Host<'_>) -> JR<()> {
-        use crate::developer_checker as checker;
         if self.st().tl.contract_asked {
             return Ok(());
         }
         self.tl(|t| t.contract_asked = true);
+        // The program files the brief plans, so the contract runs what Arc will write (live test
+        // 2026-10-30, b2: three separate tools planned, a contract on a main.py nobody wrote).
+        let planned = crate::developer_brief::planned_programs(&self.st().tl.brief);
+        self.ask_contract(h, &planned, true).await
+    }
+
+    /// One ask for the contract on `planned` program files; `cover_parts` asks a second time when a
+    /// planned program has no check.
+    async fn ask_contract(&self, h: &Host<'_>, planned: &[String], cover_parts: bool) -> JR<()> {
+        use crate::developer_checker as checker;
         let contract = self.contract();
         let files: Vec<(String, String)> = self
             .input_previews()
@@ -3232,10 +3243,7 @@ impl Job {
             .collect();
         let request = py::str_of(py::idx(&contract, "request")?);
         let messages = checker::contract_messages_on(&request, &py::str_of(py::idx(&contract, "runtime")?), &files, h.today.as_deref());
-        // The program files the brief plans, so the contract runs what Arc will write (live test
-        // 2026-10-30, b2: three separate tools planned, a contract on a main.py nobody wrote).
-        let planned = crate::developer_brief::planned_programs(&self.st().tl.brief);
-        let messages = checker::with_planned(messages, &planned);
+        let messages = checker::with_planned(messages, planned);
         let generator = CheckerGenerator {
             job: self, h, messages: messages.clone(), schema: checker::contract_schema(), name: "CONTRACT_SCHEMA",
             limit: checker::CONTRACT_LIMIT_S, callable: h.contract_generate,
@@ -3246,8 +3254,8 @@ impl Job {
         // checks on one module of three, and the wrong breakfast count was never run).
         let outcome = match outcome {
             Ok((value, metrics)) => {
-                let missing = checker::uncovered_parts(&checker::validate_contract(&value), &planned);
-                if missing.is_empty() {
+                let missing = checker::uncovered_parts(&checker::validate_contract(&value), planned);
+                if missing.is_empty() || !cover_parts {
                     Ok((value, metrics))
                 } else {
                     let again = CheckerGenerator {
@@ -3260,9 +3268,9 @@ impl Job {
                         Err(error) if error.message() == "developer_deadline" => return Err(second.unwrap_err()),
                         Err(_) => Value::Null,
                     };
-                    let chosen = checker::better_contract(checker::validate_contract(&value), second_value, &planned);
+                    let chosen = checker::better_contract(checker::validate_contract(&value), second_value, planned);
                     self.history_push(dict(vec![("phase", s("contract_retry")), ("missing", json!(missing)),
-                                                ("still_missing", json!(checker::uncovered_parts(&chosen, &planned)))]));
+                                                ("still_missing", json!(checker::uncovered_parts(&chosen, planned)))]));
                     Ok((chosen, metrics))
                 }
             }
@@ -3297,6 +3305,18 @@ impl Job {
     pub async fn run_checker(&self, h: &Host<'_>, turn: i64) -> JR<Option<Value>> {
         use crate::developer_checker as checker;
         self.phase(h, "Progetto: provo il programma come lo useresti tu.").await?;
+        // A contract asked before the code that came back with none (live test final27: the answer
+        // ran into the token cap, review_output_limit) is asked once more, now naming the programs
+        // Arc delivered; otherwise a working program goes out «Con riserve» as no_contract.
+        let again = {
+            let st = self.st();
+            st.tl.acceptance_contract.is_null() && st.tl.contract_asked && !st.tl.contract_again
+        };
+        if again {
+            self.tl(|t| t.contract_again = true);
+            let planned = checker::delivered_programs(&checker::source_paths(h.workspace));
+            self.ask_contract(h, &planned, false).await?;
+        }
         let attachments: Vec<(String, Vec<u8>)> = self
             .copied_inputs()
             .iter()
