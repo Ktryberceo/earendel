@@ -907,6 +907,58 @@ fn after_four_tool_rounds_in_a_turn_the_model_answers_without_tools() {
     assert!(last["content"].as_str().unwrap().contains("answer now from the results above"), "{last}");
 }
 
+/// Live test final26 (docs/measurements/2026-11-final26-web-timing.md): one fetched page added about
+/// 2.5k tokens and 10 s of prompt, and nothing limited the pages of one answer. The engine keeps two
+/// pages of 4000 characters per turn; a third page is replaced by a note, and after two pages
+/// fetch_url is no longer offered (search_web still is). Earlier turns do not count.
+#[test]
+fn a_chat_answer_reads_at_most_two_pages_of_four_thousand_characters() {
+    let w = world(vec!["qwen3.5-9b"]);
+    let tools = json!([
+        {"type": "function", "function": {"name": "search_web", "parameters": {"type": "object", "properties": {}}}},
+        {"type": "function", "function": {"name": "fetch_url", "parameters": {"type": "object", "properties": {}}}}
+    ]);
+    let page = |c: char| c.to_string().repeat(10_000);
+    let fetch = |id: &str| json!({"id": id, "function": {"name": "fetch_url", "arguments": {"url": "https://example.org"}}});
+    let earlier = vec![
+        json!({"role": "user", "content": "domanda di prima"}),
+        json!({"role": "assistant", "content": "", "tool_calls": [fetch("old1"), fetch("old2")]}),
+        json!({"role": "tool", "tool_call_id": "old1", "content": page('o')}),
+        json!({"role": "tool", "tool_call_id": "old2", "content": page('o')}),
+        json!({"role": "assistant", "content": "risposta di prima"}),
+        json!({"role": "user", "content": "e adesso?"}),
+    ];
+    let sent = |w: &World| w.seen.lock().unwrap().iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b.clone()).unwrap();
+    let names = |b: &Value| b["tools"].as_array().map(|t| t.iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>()).unwrap_or_default();
+    let tool_texts = |b: &Value| b["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "tool").map(|m| m["content"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+
+    // One page in this turn: cut to 4000 characters, fetch_url still offered.
+    let mut one = earlier.clone();
+    one.push(json!({"role": "assistant", "content": "", "tool_calls": [fetch("a")]}));
+    one.push(json!({"role": "tool", "tool_call_id": "a", "content": page('a')}));
+    request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": one, "tools": tools})));
+    let b = sent(&w);
+    assert_eq!(names(&b), ["search_web", "fetch_url"], "{b}");
+    let texts = tool_texts(&b);
+    assert_eq!(texts[0].chars().count(), 10_000, "an earlier turn's page is left as it was");
+    assert!(texts[2].starts_with(&"a".repeat(4000)) && !texts[2].contains(&"a".repeat(4001)), "{}", texts[2].len());
+
+    // Three pages in one round: two kept (cut), the third replaced, fetch_url no longer offered.
+    let mut three = earlier.clone();
+    three.push(json!({"role": "assistant", "content": "", "tool_calls": [fetch("a"), fetch("b"), fetch("c")]}));
+    for (id, c) in [("a", 'a'), ("b", 'b'), ("c", 'c')] {
+        three.push(json!({"role": "tool", "tool_call_id": id, "content": page(c)}));
+    }
+    request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": three, "tools": tools})));
+    let b = sent(&w);
+    assert_eq!(names(&b), ["search_web"], "{b}");
+    let texts = tool_texts(&b);
+    assert!(texts[2].starts_with(&"a".repeat(4000)) && texts[2].chars().count() < 4100);
+    assert!(texts[3].starts_with(&"b".repeat(4000)) && texts[3].chars().count() < 4100);
+    assert!(!texts[4].contains("ccc") && texts[4].chars().count() < 300, "the third page does not reach the model: {}", texts[4].len());
+    assert!(texts[4].contains("2 pages"), "{}", texts[4]);
+}
+
 /// Live test final20: a developer job is one long turn of tool calls; the cap took its tools away
 /// after four rounds, seventeen times. Only the chat's web searches count.
 #[test]

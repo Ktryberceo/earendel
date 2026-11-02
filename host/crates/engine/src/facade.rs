@@ -1282,9 +1282,79 @@ fn answer_now(body: &mut Value) -> bool {
     true
 }
 
+/// The chat's page tool (Open WebUI's), whose results [`limit_pages`] bounds.
+const CHAT_PAGE_TOOL: &str = "fetch_url";
+/// Open WebUI's own mark for a page it cut: the engine's cut ends the same way, so a page cut by
+/// both reads the same and the cached prompt stays the same from round to round.
+const PAGE_CUT_MARK: &str = "\n\n[Content truncated...]";
+
+/// A chat turn reads at most [`CHAT_PAGES_PER_ANSWER`] pages of [`CHAT_PAGE_CHARS`] characters
+/// (sizes derived from live test final26, see their documentation): since the person's last message
+/// each fetch_url result is cut to the page size, a result past the count is replaced by a short
+/// note, and once the count is reached fetch_url is no longer offered. The same input always gives
+/// the same prompt, so the engine's cached prefix survives the next round. True when it changed
+/// something.
+///
+/// [`CHAT_PAGES_PER_ANSWER`]: earendel_host::chat_server::CHAT_PAGES_PER_ANSWER
+/// [`CHAT_PAGE_CHARS`]: earendel_host::chat_server::CHAT_PAGE_CHARS
+fn limit_pages(body: &mut Value) -> bool {
+    use earendel_host::chat_server::{CHAT_PAGES_PER_ANSWER, CHAT_PAGE_CHARS};
+    let Some(messages) = body["messages"].as_array_mut() else { return false };
+    let start = messages.iter().rposition(|m| m["role"] == "user").map_or(0, |i| i + 1);
+    let mut changed = false;
+    let mut pages = 0;
+    // The calls a tool message answers, in order (as translate.rs pairs them): by id, else the next.
+    let mut pending: Vec<(Option<String>, bool)> = vec![];
+    for m in messages[start..].iter_mut() {
+        if m["role"] == "assistant" {
+            if let Some(calls) = m["tool_calls"].as_array().filter(|c| !c.is_empty()) {
+                pending = calls.iter().map(|c| (c["id"].as_str().map(str::to_string), c["function"]["name"] == CHAT_PAGE_TOOL)).collect();
+            }
+            continue;
+        }
+        if m["role"] != "tool" {
+            continue;
+        }
+        let is_page = match m["tool_call_id"].as_str().and_then(|id| pending.iter().position(|(p, _)| p.as_deref() == Some(id))) {
+            Some(i) => pending.remove(i).1,
+            None if !pending.is_empty() => pending.remove(0).1,
+            None => false,
+        };
+        if !is_page {
+            continue;
+        }
+        pages += 1;
+        let Some(text) = m["content"].as_str() else { continue };
+        let kept = if pages > CHAT_PAGES_PER_ANSWER {
+            format!("Not read: this answer already read {CHAT_PAGES_PER_ANSWER} pages. Answer from the pages above.")
+        } else if text.chars().count() > CHAT_PAGE_CHARS {
+            let mut cut: String = text.chars().take(CHAT_PAGE_CHARS).collect();
+            cut.push_str(PAGE_CUT_MARK);
+            cut
+        } else {
+            continue;
+        };
+        if kept != text {
+            m["content"] = json!(kept);
+            changed = true;
+        }
+    }
+    if pages >= CHAT_PAGES_PER_ANSWER {
+        if let Some(tools) = body["tools"].as_array_mut() {
+            let before = tools.len();
+            tools.retain(|t| t["function"]["name"] != CHAT_PAGE_TOOL);
+            changed |= tools.len() != before;
+        }
+    }
+    changed
+}
+
 /// The local engine's answer; `extra` is Earendel's own line put before it.
 fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::net::TcpStream>>, extra: Option<String>) -> Response {
     let mut body = body;
+    if mode == Mode::Chat && limit_pages(&mut body) {
+        eprintln!("[earendel-engine] web pages in this turn held to {} of {} characters", earendel_host::chat_server::CHAT_PAGES_PER_ANSWER, earendel_host::chat_server::CHAT_PAGE_CHARS);
+    }
     if mode == Mode::Chat && answer_now(&mut body) {
         eprintln!("[earendel-engine] {} tool rounds in this turn: answering without tools", MAX_TOOL_ROUNDS);
     }

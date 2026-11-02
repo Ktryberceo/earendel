@@ -594,12 +594,13 @@ fn a_large_chat_log_keeps_several_previous_runs_and_never_follows_a_link() {
 /// Open WebUI's fetch_url returns the whole page when `web.fetch.max_content_length` is unset (null
 /// in the live final7 database): one long page fills the Heavy context the answer reasons over. The
 /// chat reads at most what the host's own page tool shows, in the environment and in a database
-/// saved earlier (a saved value wins).
+/// saved earlier (a saved value wins). Since final26 that is 4000 characters, the chat's own page size
+/// (docs/measurements/2026-11-final26-web-timing.md: one 8000-character page cost about 10 s of prompt).
 #[test]
 fn a_fetched_page_reaches_the_chat_cut_to_the_page_tool_size() {
     let temp = Temp::new();
     let url = "http://127.0.0.1:47321/earendel/web/search".to_string();
-    let limit = earendel_web::DEFAULT_PAGE_CHARS.to_string();
+    let limit = "4000".to_string();
     let external = config(&temp.0, Search::External { url, key: "k".into() }).child_env(&[]);
     assert_eq!(get(&external, "WEB_FETCH_MAX_CONTENT_LENGTH"), Some(limit.as_str()));
     let cfg = config(&temp.0, Search::Off);
@@ -611,7 +612,7 @@ fn a_fetched_page_reaches_the_chat_cut_to_the_page_tool_size() {
     let stored: (i64, String) = db
         .query_row("SELECT value, typeof(value) FROM config WHERE key = 'web.fetch.max_content_length'", [], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap();
-    assert_eq!(stored, (earendel_web::DEFAULT_PAGE_CHARS as i64, "integer".to_string()));
+    assert_eq!(stored, (4000, "integer".to_string()));
 }
 
 /// The chat's filter reads the Memoria profiles from the folder the host keeps (personal_memory.rs).

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Web answers in the chat
+- Each search and each page read shows a status line at once («Cerco in rete…», «Leggo 2 pagine…»;
+  fixed words, no query or address), closed when the answer starts.
+- One answer reads at most two pages of 4000 characters (was: any number of 8000); after two pages
+  fetch_url is no longer offered. Derived from the final26 timeline:
+  docs/measurements/2026-11-final26-web-timing.md.
 ### Impostazioni for final26
 - Fornitori, as four pages: Account (sign-in with a subscription; Anthropic and xAI only by API key),
   Chiavi API (Collega), Endpoint personalizzati (an OpenAI-compatible server, free on this Mac) and
