@@ -516,7 +516,27 @@ def connector_notes(question, path=None):
     return notes
 
 
-def arc_system(body, now=None, zone=None, user=None):
+# The first sentence of ARC_SYSTEM, and the provider of each cloud family (`cloud/<family>/<model>`).
+ON_THE_MAC = "Sei Arc su questo Mac."
+CLOUD_PROVIDERS = {"anthropic": "Anthropic", "openai": "OpenAI", "xai": "xAI", "chatgpt": "OpenAI (piano ChatGPT)"}
+
+
+def identity(system, model, record=None):
+    """ARC_SYSTEM with a true first sentence: with a cloud model it names the model and its provider
+    (live final27: Grok answered «Sono Arc, non Grok.» to an Arc said to run on this Mac). The label is
+    the selector's own («Grok 4.7 · xAI · esce dal Mac»), else the model's id."""
+    if not isinstance(model, str) or not model.startswith("cloud/") or not system.startswith(ON_THE_MAC):
+        return system
+    parts = model.split("/", 2)
+    family, slug = (parts[1], parts[2]) if len(parts) == 3 else ("", model)
+    name = record.get("name") if isinstance(record, dict) else None
+    label = name.split(" \u00b7 ")[0].strip() if isinstance(name, str) and name.strip() else slug
+    provider = CLOUD_PROVIDERS.get(family, family)
+    said = f"Sei Arc, che in questa chat usa {label} di {provider}." if provider else f"Sei Arc, che in questa chat usa {label}."
+    return said + system[len(ON_THE_MAC):]
+
+
+def arc_system(body, now=None, zone=None, user=None, model_record=None):
     """Arc's instructions and today's date, first in the request's own system message.
 
     Open WebUI sends the call after a tool result with bypass_system_prompt: a system prompt kept on
@@ -527,7 +547,7 @@ def arc_system(body, now=None, zone=None, user=None):
     messages = body.get("messages")
     if not isinstance(messages, list):
         return False
-    head = "\n".join(part for part in (ARC_SYSTEM, language_line(), personality_line(), today_line(now, zone), person_line(user, body.get("model"))) if part)
+    head = "\n".join(part for part in (identity(ARC_SYSTEM, body.get("model"), model_record), language_line(), personality_line(), today_line(now, zone), person_line(user, body.get("model"))) if part)
     first = messages[0] if messages else None
     if isinstance(first, dict) and first.get("role") == "system":
         content = first.get("content")
@@ -792,7 +812,7 @@ class Filter:
                             delta.pop(field, None)
         return event
 
-    async def inlet(self, body, __user__=None, __metadata__=None, __chat_id__=None, __message_id__=None, __event_emitter__=None):
+    async def inlet(self, body, __user__=None, __metadata__=None, __chat_id__=None, __message_id__=None, __event_emitter__=None, __model__=None):
         # Genuine developer jobs are executed by the authenticated local host,
         # never this generic provider path. Caller metadata cannot bypass it.
         if developer_request(body):
@@ -820,7 +840,7 @@ class Filter:
         question = next((_text_of(m.get("content")) for m in reversed(messages) if isinstance(m, dict) and m.get("role") == "user"), "")
         tables = []
         found = await choose_file_context(body, question=question, tables=tables)
-        arc_system(body, user=(__user__ or {}).get("id") if isinstance(__user__, dict) else None)
+        arc_system(body, user=(__user__ or {}).get("id") if isinstance(__user__, dict) else None, model_record=__model__)
         figures = figures_note(tables)
         if figures:
             add_system_note(body, figures)

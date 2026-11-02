@@ -16,6 +16,8 @@
 - A ChatGPT plan model gets its record in the chat's selector as soon as the status bar sees it
   (live: the chat header showed «cloud/chatgpt/gpt-6.1-terra»). Its models arrive after the
   sign-in, so the sync after a key or setting change never saw them.
+- With a cloud model chosen, Arc's first instruction names it: «Sei Arc, che in questa chat usa
+  Grok 4.7 di xAI.» instead of «Sei Arc su questo Mac.» (live: «Ciao. Sono Arc, non Grok.»).
 
 ### Chiavi API: «Crea una chiave…» for each provider
 - Anthropic, OpenAI and xAI each have a «Nuova chiave» row whose «Crea una chiave…» opens that
