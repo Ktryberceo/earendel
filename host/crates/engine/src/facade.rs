@@ -2341,6 +2341,15 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
                         row["download"] = json!({"state": p.state, "done": p.done, "total": p.total, "error": p.error});
                     }
                     row["in_use"] = json!(catalog_now(inner).entries.iter().any(|e| e.file.as_ref().is_some_and(|f| done.as_ref().is_some_and(|(m, _)| *m == f.gguf))));
+                    // Arc's own model for the level, in its own file: on the Mac, nothing to download;
+                    // in use while «Usa per» has not given the level another file.
+                    let own = offer.arc.and_then(|name| inner.base.entries.iter().find(|e| e.name == name && e.role == offer.role));
+                    if let Some(e) = own.filter(|e| inner.cfg.store.resolve(e).is_ok()) {
+                        row["arc_level"] = json!(offer.role.as_str());
+                        if catalog_now(inner).entries.iter().any(|c| c.name == e.name && c.role == e.role && c.file.is_none()) {
+                            row["in_use"] = json!(true);
+                        }
+                    }
                 }
             }
             Response::json(200, &v)

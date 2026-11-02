@@ -564,10 +564,12 @@ struct ModelOffer: Equatable {
     var path: String?
     var mmprojPath: String?
     var inUse: Bool
+    /// The level whose own model this is, on the Mac in Arc's file (offers.rs `arc`): nothing to download.
+    var arcLevel: String?
     /// downloading, verifying, failed, cancelled, installed; done and total bytes.
     var download: (state: String, done: Int64, total: Int64, error: String?)?
 
-    static func == (a: ModelOffer, b: ModelOffer) -> Bool { a.file == b.file && a.installed == b.installed && a.inUse == b.inUse && a.download?.done == b.download?.done }
+    static func == (a: ModelOffer, b: ModelOffer) -> Bool { a.file == b.file && a.installed == b.installed && a.inUse == b.inUse && a.arcLevel == b.arcLevel && a.download?.done == b.download?.done }
 
     init?(_ value: [String: Any]) {
         guard let role = value["role"] as? String, ["light", "medium", "heavy"].contains(role), let name = value["name"] as? String,
@@ -586,6 +588,7 @@ struct ModelOffer: Equatable {
         path = value["path"] as? String
         mmprojPath = value["mmproj_path"] as? String
         inUse = value["in_use"] as? Bool ?? false
+        arcLevel = value["arc_level"] as? String
         download = (value["download"] as? [String: Any]).map { d in
             (d["state"] as? String ?? "", (d["done"] as? NSNumber)?.int64Value ?? 0, (d["total"] as? NSNumber)?.int64Value ?? 0, d["error"] as? String)
         }
@@ -596,6 +599,7 @@ struct ModelOffer: Equatable {
     /// What the row says on the right: in use, ready, the download's percent, or its error.
     var stateText: String {
         if inUse { return "In uso" }
+        if let level = arcLevel { return "Già sul Mac · Arc " + (["light": "Light", "medium": "Medium", "heavy": "Heavy"][level] ?? level) }
         if installed { return "Scaricato e verificato" }
         if let d = download {
             switch d.state {
@@ -626,9 +630,10 @@ struct ModelOffer: Equatable {
         return out
     }
 
-    /// The one action's title: «Scarica · 17,3 GB», «Annulla · 45 %», «Usa per…»; nil when in use.
+    /// The one action's title: «Scarica · 17,3 GB», «Annulla · 45 %», «Usa per…»; nil when in use
+    /// or already a level's own model.
     var actionTitle: String? {
-        if inUse { return nil }
+        if inUse || arcLevel != nil { return nil }
         if installed { return "Usa per…" }
         if downloading, let d = download { return d.total > 0 ? "Annulla · \(Int(Double(d.done) / Double(d.total) * 100)) %" : "Annulla" }
         return "Scarica · " + MachineInfo.gb(Double(size) / 1e9)

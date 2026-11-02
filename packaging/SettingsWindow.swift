@@ -932,7 +932,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 }
                 control = button
             } else {
-                control = SettingsBadge("In uso", tone: .good, symbol: "checkmark")
+                control = SettingsBadge(offer.stateText, tone: .good, symbol: "checkmark")
             }
             if let trash {
                 let pair = NSStackView(views: [control, trash])

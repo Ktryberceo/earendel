@@ -168,6 +168,20 @@ enum SettingsCheck {
             expect(label.frame.width >= label.intrinsicContentSize.width - 0.5,
                    "«\(label.stringValue)» whole: \(label.frame.width) pt shown of \(label.intrinsicContentSize.width)")
         }
+        // final27: «Qwen3.8 27B · Il modello di Arc Medium» offered «Scarica · 19,6 GB» with Arc Medium
+        // on the Mac. The engine says the level has it (`arc_level`): no download, said as present.
+        fixtures["/earendel/models/catalog"] = (200, ["offers": [
+            ["role": "medium", "name": "Qwen3.8 27B", "file": "q38.gguf", "size_bytes": 19_603_117_536, "fits": true, "badges": ["Consigliato"],
+             "installed": false, "in_use": false, "arc_level": "medium"],
+            ["role": "medium", "name": "Qwen3.8 27B in uso", "file": "q38-used.gguf", "size_bytes": 19_603_117_536, "fits": true, "badges": [],
+             "installed": false, "in_use": true, "arc_level": "medium"],
+        ]])
+        settings.refreshModels()
+        let ownButtons = all(settings.pages[.providers]![3]).compactMap { $0 as? NSButton }.filter { ["q38.gguf", "q38-used.gguf"].contains($0.identifier?.rawValue ?? "") }
+        expect(ownButtons.isEmpty && settings.offers.map(\.stateText) == ["Già sul Mac · Arc Medium", "In uso"]
+               && settings.offers.allSatisfy { $0.actionTitle == nil }, "Arc's own model is not offered again: \(ownButtons.map(\.title)), \(settings.offers.map(\.stateText))")
+        expect(all(settings.row("offer-q38.gguf")!).compactMap { $0 as? SettingsBadge }.map(\.text).contains("Già sul Mac · Arc Medium")
+               && all(settings.row("offer-q38.gguf")!).compactMap { $0 as? NSButton }.isEmpty, "said on the row, nothing to remove from the catalog")
         fixtures["/earendel/status"] = (0, nil)
         settings.refreshModels()
         expect(settings.localRows.map(\.status) == ["Stato non disponibile", "Stato non disponibile", "Stato non disponibile"], "no downloads: \(settings.localRows.map(\.status))")
