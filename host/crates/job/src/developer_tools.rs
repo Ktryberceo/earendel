@@ -153,7 +153,17 @@ pub fn runs_app(command: &str) -> bool {
 /// `TOOLS`: the tool table the actor receives.
 pub fn tools() -> &'static Value {
     static CELL: OnceLock<Value> = OnceLock::new();
-    CELL.get_or_init(|| serde_json::from_str(include_str!("jobs_texts/tools_tools.json")).expect("tools"))
+    CELL.get_or_init(|| with_shared_tools(serde_json::from_str(include_str!("jobs_texts/tools_tools.json")).expect("tools")))
+}
+
+/// The tools added after the port (docs/design/tool-parity.md), each defined once in its own
+/// module, placed after read_file in both tables.
+fn with_shared_tools(mut table: Value) -> Value {
+    if let Value::Array(list) = &mut table {
+        let at = list.iter().position(|t| t["function"]["name"] == "read_file").map_or(list.len(), |i| i + 1);
+        list.insert(at, crate::search_files::tool().clone());
+    }
+    table
 }
 
 /// `check_web`, offered only in web jobs (appended, so every other job's tool table is unchanged).
@@ -170,14 +180,15 @@ pub fn web_tool() -> Value {
 /// allowlisted program, no shell, exactly as before 2026-10-24.
 pub fn no_shell_tools() -> &'static Value {
     static CELL: OnceLock<Value> = OnceLock::new();
-    CELL.get_or_init(|| serde_json::from_str(include_str!("jobs_texts/tools_no_shell_tools.json")).expect("tools"))
+    CELL.get_or_init(|| with_shared_tools(serde_json::from_str(include_str!("jobs_texts/tools_no_shell_tools.json")).expect("tools")))
 }
 
 /// Exact argument contract per tool: (required, optional). `delegate` (developer_subagent) is
 /// offered and accepted only when the job's `delegate` is on.
-pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 15] = [
+pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 16] = [
     ("list_files", &[], &[]),
-    ("read_file", &["path"], &["page"]),
+    ("read_file", &["path"], &["page", "from_line", "lines"]),
+    (crate::search_files::NAME, crate::search_files::ARGUMENTS.0, crate::search_files::ARGUMENTS.1),
     ("write_file", &["path", "content"], &[]),
     ("apply_edit", &["path", "old", "new"], &[]),
     ("delete_file", &["path"], &[]),
@@ -464,6 +475,38 @@ pub fn capped_tool_result(text_value: &str) -> String {
         TOOL_RESULT_MAX_BYTES / 1024,
         &text_value[tail..]
     )
+}
+
+/// Lines of a read by range (`read_file` with from_line): the default count and the most one call returns.
+pub const READ_LINES: usize = 300;
+pub const READ_LINES_MAX: usize = 2000;
+
+/// `read_file` with `from_line` / `lines` (docs/design/tool-parity.md G2): the lines from
+/// `from_line` (1-based), at most `lines` and `cap` bytes, unnumbered so they can be copied into
+/// apply_edit; `first_line`, `last_line`, `total_lines` and, when more follows, `next_line`.
+pub fn read_lines(path: &Value, sha: &Value, content: &str, from_line: &str, lines: &str, cap: usize) -> Value {
+    let parse = |v: &str, default: usize| if v.trim().is_empty() { Some(default) } else { v.trim().parse::<usize>().ok().filter(|n| *n >= 1) };
+    let (Some(first), Some(count)) = (parse(from_line, 1), parse(lines, READ_LINES)) else {
+        return json!({"ok": false, "reason": "invalid_line", "detail": "from_line and lines are whole numbers from 1."});
+    };
+    let all: Vec<&str> = content.split_inclusive('\n').collect();
+    if first > all.len().max(1) {
+        return json!({"ok": false, "reason": "line_out_of_range", "total_lines": all.len()});
+    }
+    let mut out = String::new();
+    let mut last = first - 1;
+    for line in all.iter().skip(first - 1).take(count.min(READ_LINES_MAX)) {
+        if !out.is_empty() && out.len() + line.len() > cap {
+            break;
+        }
+        out.push_str(line);
+        last += 1;
+    }
+    let mut result = json!({"ok": true, "path": path, "sha256": sha, "first_line": first, "last_line": last, "total_lines": all.len(), "content": out});
+    if last < all.len() {
+        result["next_line"] = json!(last + 1);
+    }
+    result
 }
 
 /// Head and tail of real output, with the omitted byte count.
@@ -768,6 +811,7 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
     let what = match name {
         "list_files" => "guarda i file del progetto".to_string(),
         "read_file" => format!("legge {}", code(&arg("path"), 80)),
+        "search_files" => format!("cerca nei file: {}", code(&if py::truthy(&arg("pattern")) { arg("pattern") } else { arg("glob") }, 80)),
         "write_file" => format!("scrive {}", code(&arg("path"), 80)),
         "apply_edit" => format!("modifica {}", code(&arg("path"), 80)),
         "delete_file" => format!("elimina {}", code(&arg("path"), 80)),

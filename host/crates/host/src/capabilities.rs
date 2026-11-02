@@ -74,6 +74,7 @@ const fn entry(id: &'static str, group: Group, title: &'static str, description:
 
 pub const ENTRIES: &[Entry] = &[
     Entry { chat: &[], job: &["list_files", "read_file"], ..entry("read_files", Group::Files, "Leggere i file", "Elenca e legge i file del progetto, un pezzo alla volta.") },
+    Entry { job: &["search_files"], ..entry("search_files", Group::Files, "Cercare nei file", "Trova i file per nome e le righe che contengono un testo, con il numero di riga.") },
     Entry { job: &["write_file", "apply_edit", "delete_file"], ..entry("edit_files", Group::Files, "Scrivere e modificare", "Crea, modifica e cancella i file del progetto.") },
     Entry { chat: &["create_file"], ..entry("create_file", Group::Files, "Creare un documento", "Prepara un documento o un file di dati (PDF, DOCX, XLSX, CSV) da scaricare.") },
     Entry { feature_in_chat: true, ..entry("attachments", Group::Files, "Leggere gli allegati", "Legge i documenti allegati alla conversazione.") },

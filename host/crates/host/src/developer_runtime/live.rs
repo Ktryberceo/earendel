@@ -114,7 +114,7 @@ pub struct Tally {
 /// The summary's kind of a tool, or None for the ones it leaves out (plan, guides, finish).
 fn kind_of(tool: &str) -> Option<&'static str> {
     Some(match tool {
-        "read_file" | "list_files" => "read",
+        "read_file" | "list_files" | "search_files" => "read",
         "write_file" | "apply_edit" | "delete_file" => "change",
         "run_command" | "try_input_variants" => "command",
         "run_check" => "check",
