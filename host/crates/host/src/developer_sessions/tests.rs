@@ -313,6 +313,10 @@ fn projects_arc_made_are_listed_next_to_imported_ones() {
     assert_eq!((&arc["file_count"], &arc["excluded_count"]), (&json!(1), &json!(0)));
     let name = arc["name"].as_str().unwrap();
     assert!(name.starts_with("Arc · ") && name.ends_with("main.rs"), "{name}");
+    // The kind lets the window suggest a request that fits: the fixture has a page, this a .rs.
+    assert_eq!(arc["kind"], "rust");
+    let imported = projects.iter().find(|p| p["project_id"] == f.project_id).unwrap();
+    assert_eq!(imported["kind"], "web");
     assert!(f.controller.list_projects(&s("another")).unwrap()["projects"].as_array().unwrap().is_empty());
 }
 
@@ -410,6 +414,18 @@ fn import_writes_the_recipe_into_the_copy_and_the_person_can_view_and_edit_it() 
     let refused = f.controller.edit_recipe(&Recorder::default(), &s("account"), &s(WINDOW), &f.project_id, &json!({"deploy": "x"}));
     assert_eq!(refused.unwrap_err().message, "invalid_recipe_step");
     assert_eq!(std::fs::read_to_string(root.join(".earendel/recipe.json")).unwrap(), stored);
+}
+
+/// final27c, 2026-11-02: a Python project Arc made was told "Modifica il frontend o il backend Node".
+#[test]
+fn project_kind_follows_the_files() {
+    use super::project_kind;
+    assert_eq!(project_kind(["main.py", "testo.txt", "test_main.py"]), "python");
+    assert_eq!(project_kind(["index.html", "app.mjs"]), "web");
+    assert_eq!(project_kind(["package.json", "server.mjs"]), "node");
+    assert_eq!(project_kind(["Cargo.toml", "src/main.rs"]), "rust");
+    assert_eq!(project_kind(["notes.txt"]), "other");
+    assert_eq!(project_kind(std::iter::empty::<&str>()), "other");
 }
 
 /// final27c, 2026-11-02: Ricetta on a project Arc made answered «La copia del progetto non è
