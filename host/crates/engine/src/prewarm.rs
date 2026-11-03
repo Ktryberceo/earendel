@@ -137,6 +137,11 @@ impl Warming {
         true
     }
 
+    /// The start a prewarm of `model` is reading now, if one is.
+    pub fn running_start(&self, model: &str) -> Option<Vec<String>> {
+        self.state().1.as_ref().filter(|r| r.model == model).map(|r| r.start.clone())
+    }
+
     /// Before a request of `model` starting with `marks`: waits for a prewarm of its start, cancels
     /// one of another start, at most `limit`. What it did, for the log.
     pub fn make_way(&self, model: &str, marks: &[String], limit: Duration) -> Yield {
@@ -194,5 +199,14 @@ impl Reading {
             Some((model, p, prewarm)) => json!({"model": model, "total": p.total, "cache": p.cache, "processed": p.processed, "prewarm": prewarm}),
             None => json!({}),
         }
+    }
+}
+
+/// Where a request starting with `marks` parts from a prewarm's `start`, for the log: mark 0 is the
+/// model and tools, then one per message ([`crate::slots::marks`]).
+pub fn parting(start: &[String], marks: &[String]) -> String {
+    match crate::slots::shared(start, marks) {
+        0 => "its tools differ".into(),
+        n => format!("its message {} differs (of {} before the question)", n, start.len() - 1),
     }
 }

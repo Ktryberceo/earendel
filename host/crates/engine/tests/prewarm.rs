@@ -126,8 +126,14 @@ fn a_request_waits_for_a_prewarm_of_its_start_and_cancels_any_other() {
     assert_eq!(prewarm::yield_for(Some(("heavy", &start)), "heavy", &other), Yield::Cancel);
     assert_eq!(prewarm::yield_for(Some(("heavy", &start)), "light", &other), Yield::Go, "another model has its own slots");
 
+    // The log says where a stopping request parted (live final27z: the defaults had no tools).
+    assert_eq!(prewarm::parting(&start, &["u".to_string(), "s".to_string(), "q".to_string()]), "its tools differ");
+    assert_eq!(prewarm::parting(&start, &other), "its message 1 differs (of 1 before the question)");
+
     let warming = std::sync::Arc::new(Warming::default());
     let ticket = warming.begin("heavy", start.clone());
+    assert_eq!(warming.running_start("heavy"), Some(start.clone()));
+    assert_eq!(warming.running_start("light"), None);
     let w = warming.clone();
     let runner = std::thread::spawn(move || {
         while !w.cancelled(ticket) {

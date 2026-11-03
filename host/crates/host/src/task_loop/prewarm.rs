@@ -89,7 +89,8 @@ struct Running {
 #[derive(Default)]
 struct Registry {
     /// The last local chat settings of each login (`authorization` or cookie).
-    settings: Vec<(Headers, Value)>,
+    /// By [`login_key`].
+    settings: Vec<(String, Value)>,
     running: Vec<Running>,
 }
 
@@ -100,21 +101,24 @@ fn registry() -> std::sync::MutexGuard<'static, Registry> {
 
 /// A local chat request went to Open WebUI: its settings are the ones the next upload's question
 /// will most likely use. Kept on disk too, so the first upload after the app starts has them.
-pub fn remember(headers: &Headers, body: &Value) {
+/// `user` is the Open WebUI user id Open WebUI gave for this login (`GET /api/v1/auths/`), `None`
+/// when it is not known: then the settings are kept under the token, for this run only in effect.
+pub fn remember(user: Option<&str>, headers: &Headers, body: &Value) {
     let auth = auth_from(headers);
     if auth.is_empty() {
         return;
     }
     let settings = settings_of(body);
+    let key = user.map(user_key).unwrap_or_else(|| login_key(&auth));
     {
         let mut r = registry();
-        r.settings.retain(|(a, _)| *a != auth);
+        r.settings.retain(|(k, _)| *k != key);
         if let Some(s) = &settings {
-            r.settings.push((auth.clone(), s.clone()));
+            r.settings.push((key.clone(), s.clone()));
         }
     }
     if let (Some(path), Some(s)) = (settings_file(), settings) {
-        save_settings(&path, &login_key(&auth), &s);
+        save_settings(&path, &key, &s);
     }
 }
 
@@ -123,11 +127,21 @@ fn settings_file() -> Option<std::path::PathBuf> {
     (!cfg!(test)).then(|| crate::cloud_gate::support_dir().join("prewarm-settings.json"))
 }
 
-/// A login's name in the settings file: a hash of its token, never the token.
+/// A login's name in the settings file when its user is not known: a hash of its token, never the
+/// token. The token is new at every app start, so [`user_key`] is the one that lasts.
 pub fn login_key(auth: &Headers) -> String {
+    hashed(&Value::Object(auth.clone()).to_string())
+}
+
+/// The settings file's name for Open WebUI user `id`, as Open WebUI itself gave it (the upload's
+/// `user_id`, `GET /api/v1/auths/`): never a claim read from a token, which anyone can write.
+pub fn user_key(id: &str) -> String {
+    hashed(&format!("user:{id}"))
+}
+
+fn hashed(text: &str) -> String {
     use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(Value::Object(auth.clone()).to_string().as_bytes());
-    digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(text.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect()
 }
 
 /// `settings` under `key` in the file at `path` (0600; other logins' entries kept, at most 8).
@@ -168,10 +182,12 @@ pub fn upload_seen(host: &Arc<Host>, headers: &Headers, window: &str, payload: &
     let Some(file) = get(&upload, "id").as_str().map(str::to_string) else { return };
     let auth = auth_from(headers);
     let uploader = auth.clone();
-    let seen = registry().settings.iter().find(|(a, _)| *a == auth).map(|(_, s)| s.clone());
+    // Open WebUI's answer names the uploader (it checked the token).
+    let key = get(&upload, "user_id").as_str().filter(|id| !id.is_empty()).map(user_key).unwrap_or_else(|| login_key(&auth));
+    let seen = registry().settings.iter().find(|(k, _)| *k == key).map(|(_, s)| s.clone());
     let (settings, from) = match seen {
         Some(s) => (s, "this run's last chat request"),
-        None => match settings_file().and_then(|p| load_settings(&p, &login_key(&auth))) {
+        None => match settings_file().and_then(|p| load_settings(&p, &key)) {
             Some(s) => (s, "the last chat request of an earlier run"),
             None => {
                 let model = host.services.resident.remembered().unwrap_or_else(|| super::services::heavy_model_name().to_string());
@@ -349,5 +365,30 @@ mod saved_tests {
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(default_settings("qwen3.6:35b-coding"), json!({"model": "qwen3.6:35b-coding", "messages": []}));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Live final27z: prewarm-settings.json held four entries for one person, one per app start: the
+    /// key was the login's token, new at every start, so the upload after a restart got the defaults
+    /// (no tools), its start differed from the question's and the question stopped it. The key is
+    /// the user id Open WebUI gives (the upload's `user_id`, `GET /api/v1/auths/`), never a token's
+    /// own claim: a forged token naming another user must not reach that user's entry.
+    #[test]
+    fn settings_are_found_after_a_restart_by_the_person_not_the_token() {
+        let login = |v: &str| {
+            let mut h = Headers::new();
+            h.insert("authorization".into(), json!(v));
+            h
+        };
+        // Two runs' tokens of user u1, and a forged one claiming u1 ({"id":"u1"} unsigned).
+        let run1 = login("Bearer eyJhbGciOiJIUzI1NiJ9.eyJpZCI6InUxIiwiZXhwIjoxfQ.firma1");
+        let forged = login("Bearer eyJhbGciOiJub25lIn0.eyJpZCI6InUxIiwiZXhwIjoyfQ.");
+        let s = json!({"model": "qwen3.6:35b-coding", "tool_ids": ["web"], "messages": []});
+        remember(Some("u1"), &run1, &json!({"model": "qwen3.6:35b-coding", "tool_ids": ["web"], "messages": [{"role": "user", "content": "ciao"}]}));
+        assert_eq!(registry().settings.iter().find(|(k, _)| *k == user_key("u1")).map(|(_, v)| v.clone()), Some(s.clone()),
+                   "found by the next run's upload, whose user_id is u1");
+        assert_ne!(login_key(&forged), user_key("u1"), "a token's own claim never names the entry");
+        remember(None, &forged, &json!({"model": "qwen3.6:35b-coding", "tool_ids": [], "messages": [{"role": "system", "content": "altro"}]}));
+        assert_eq!(registry().settings.iter().find(|(k, _)| *k == user_key("u1")).map(|(_, v)| v.clone()), Some(s), "u1's entry unchanged");
+        assert!(!user_key("u1").contains("u1"), "the key names nobody");
     }
 }

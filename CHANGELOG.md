@@ -11,6 +11,15 @@
   the inlet's verdict on the body as sent, and the keyword rule leaves out the attached files' names and
   the words that point at them («il file allegato»).
 
+### Chat: the prewarm reads while the file is indexed, with the person's own settings
+- Live final27z (04:48): attached, waited 75 s, asked; the question still read 28,819 tokens cold
+  (first text 48.48 s). The prewarm waited «for the engine» the whole time because the documents
+  model was indexing the same file on the CPU, and the question then stopped it as «another start»:
+  its settings were the defaults (no tools), because the saved ones were keyed by the login token,
+  new at every app start. Indexing no longer counts as work a prewarm yields to, the settings are
+  found by the Open WebUI user id, and a stopping request logs where its start parted (tools or
+  which message).
+
 ### Chat: a long attached text goes whole while its index is still being built
 - Live final27y (04:27): a 118.5 KB text asked about 95 s after the upload got only its first pages,
   and the model searched an index not built yet until «Tool-call limit reached (6 iterations)». On

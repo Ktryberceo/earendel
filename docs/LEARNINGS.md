@@ -2628,3 +2628,21 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
 - Also: the route rule wanted a question word first; «in che anno…?» opens with a preposition.
   Tests: `tests/test_document_context.py`, `prewarm::tests::only_a_stored_text…`,
   `rule_tests::a_question_about_an_attached_document_is_chat_without_the_classifier`.
+
+## 2026-11-03 — The prewarm never helped: it yielded to indexing, and its settings key changed every start
+
+- Live final27z 04:48: «prewarm of 30a5f5e6…: starts», then nothing for 75 s. Open WebUI's log showed
+  the host's second file poll at 04:48:17 (text stored) and the prewarm's POST answered only at
+  04:49:33.5, after the question; engine.log: «prewarm …: cancelled while waiting for the engine»,
+  «a request of another start stopped the prewarm».
+- Wait: `engine_busy` counted every model's inflight requests, and the documents model
+  (models.ini: n-gpu-layers 0, 4 threads) spends 15-20 minutes on a 118 KB text. It shares no GPU
+  with the chat models, so it no longer counts.
+- Another start: prewarm-settings.json held four keys for one person. Open WebUI's token is a JWT
+  with `id`, `jti` and `iat` (`utils/auth.py create_token`), so a hash of the headers changed every
+  start and the upload fell back to the defaults, without tools. The key is now the user id as Open
+  WebUI gives it (the upload's own `user_id`, `GET /api/v1/auths/` on a chat request), never the id
+  claimed inside the token: its signature is not checked here, so a forged token could otherwise
+  write into another user's entry (security review of ee542cdd).
+- Lesson: a «waits for X» log line with nothing after it needs the other side's log read at once;
+  here Open WebUI's request times and the engine's two lines named both causes.
