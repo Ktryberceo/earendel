@@ -37,14 +37,13 @@ pub fn answer(method: &str, body: &[u8], caller: &crate::web_search::Caller, key
         return reply(401, json!({"detail": "unauthorized"}));
     }
     let Ok(request) = serde_json::from_slice::<Value>(body) else { return reply(400, json!({"detail": "invalid JSON"})) };
-    let path = PathBuf::from(request["path"].as_str().unwrap_or(""));
-    let inside = match (std::fs::canonicalize(&path), std::fs::canonicalize(uploads)) {
-        (Ok(file), Ok(root)) => file.starts_with(&root),
-        _ => false,
+    // The engine opens the checked, resolved path, never the one asked (security review: a link
+    // swapped in between would otherwise be followed).
+    let asked = PathBuf::from(request["path"].as_str().unwrap_or(""));
+    let path = match (std::fs::canonicalize(&asked), std::fs::canonicalize(uploads)) {
+        (Ok(file), Ok(root)) if file.starts_with(&root) => file,
+        _ => return reply(403, json!({"ok": false, "reason": "outside_uploads", "detail": "Only files attached to the chat are read."})),
     };
-    if !inside {
-        return reply(403, json!({"ok": false, "reason": "outside_uploads", "detail": "Only files attached to the chat are read."}));
-    }
     let tables = earendel_tables::Tables::shared();
     let sql = request["sql"].as_str().unwrap_or("").trim();
     if sql.is_empty() {
@@ -92,6 +91,9 @@ mod tests {
         assert_eq!(sums["rows"], json!([["Alfa", "1200.55"], ["Beta", "79.50"]]), "{sums}");
         assert_eq!(ask(json!({"path": outside}), &local(&key)).0, 403);
         assert_eq!(ask(json!({"path": uploads.join("../altro.csv")}), &local(&key)).0, 403);
+        // A link inside the uploads folder to a file outside it is refused too.
+        std::os::unix::fs::symlink(&outside, uploads.join("link.csv")).unwrap();
+        assert_eq!(ask(json!({"path": uploads.join("link.csv")}), &local(&key)).0, 403);
         assert_eq!(ask(json!({"path": file}), &local("wrong")).0, 401);
         let page = Caller { origin: "http://evil.example".into(), ..local(&key) };
         assert_eq!(ask(json!({"path": file}), &page).0, 403);
