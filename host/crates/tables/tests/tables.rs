@@ -549,14 +549,16 @@ fn an_sqlite_database_gives_each_table_read_only() {
     {
         let conn = rusqlite::Connection::open(&hostile).unwrap();
         conn.execute_batch("CREATE TABLE r (a INTEGER, b INTEGER GENERATED ALWAYS AS (a * 2) VIRTUAL, c INTEGER GENERATED ALWAYS AS (a + 1) STORED);
-            INSERT INTO r (a) VALUES (1), (2); CREATE VIRTUAL TABLE s USING rtree(id, x0, x1);").unwrap();
+            INSERT INTO r (a) VALUES (1), (2); CREATE VIRTUAL TABLE s USING rtree(id, x0, x1);
+            CREATE /* hidden */ VIRTUAL TABLE s2 USING rtree(id, x0, x1);").unwrap();
     }
     let card = tables.card(&hostile);
     assert_eq!(card["ok"], true, "{card}");
     let names: Vec<&str> = card["tables"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    // The virtual table is skipped; its shadow tables are plain stored data and stay.
-    assert!(!names.contains(&"s") && names.contains(&"r"), "no virtual table: {names:?}");
-    assert_eq!(rows(&tables.query(&hostile, "SELECT * FROM r ORDER BY a", None)), vec![vec!["1".to_string(), "2".to_string()], vec!["2".to_string(), "3".to_string()]], "a and the stored c only");
+    // Virtual tables (however their CREATE is written) and their shadow tables are skipped: r alone, named t.
+    assert_eq!(names, vec!["t"], "no virtual table: {names:?}");
+    assert_eq!(card["tables"][0]["sheet"], "r", "{card}");
+    assert_eq!(rows(&tables.query(&hostile, "SELECT * FROM t ORDER BY a", None)), vec![vec!["1".to_string(), "2".to_string()], vec!["2".to_string(), "3".to_string()]], "a and the stored c only");
     let fake = d.0.join("finto.db");
     write(&fake, b"not a database at all");
     assert_eq!(tables.card(&fake)["reason"], "not_a_table");

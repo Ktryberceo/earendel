@@ -148,7 +148,10 @@ pub fn sqlite_sources(path: &Path, work: &Path) -> Result<Vec<Source>, Failure> 
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false).map_err(|e| fail("unreadable", e.to_string()))?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(SQLITE_SECONDS);
     let mut list = conn
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND upper(coalesce(sql, '')) NOT LIKE 'CREATE VIRTUAL TABLE%' ORDER BY rowid")
+        // SQLite's parsed schema decides, never the CREATE text (a comment or a space would get past
+        // a text match): pragma_table_list says `virtual`, and a virtual table has no root page.
+        .prepare("SELECT m.name FROM sqlite_master m JOIN pragma_table_list l ON l.name = m.name AND l.schema = 'main' \
+                  WHERE m.type = 'table' AND l.type = 'table' AND m.rootpage > 0 AND m.name NOT LIKE 'sqlite_%' ORDER BY m.rowid")
         .map_err(|e| fail("unreadable", e.to_string()))?;
     let tables: Vec<String> = list.query_map([], |r| r.get::<_, String>(0)).map_err(|e| fail("unreadable", e.to_string()))?.filter_map(Result::ok).collect();
     if tables.is_empty() {
