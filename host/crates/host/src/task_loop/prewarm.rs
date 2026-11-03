@@ -99,17 +99,67 @@ fn registry() -> std::sync::MutexGuard<'static, Registry> {
 }
 
 /// A local chat request went to Open WebUI: its settings are the ones the next upload's question
-/// will most likely use.
+/// will most likely use. Kept on disk too, so the first upload after the app starts has them.
 pub fn remember(headers: &Headers, body: &Value) {
     let auth = auth_from(headers);
     if auth.is_empty() {
         return;
     }
-    let mut r = registry();
-    r.settings.retain(|(a, _)| *a != auth);
-    if let Some(s) = settings_of(body) {
-        r.settings.push((auth, s));
+    let settings = settings_of(body);
+    {
+        let mut r = registry();
+        r.settings.retain(|(a, _)| *a != auth);
+        if let Some(s) = &settings {
+            r.settings.push((auth.clone(), s.clone()));
+        }
     }
+    if let (Some(path), Some(s)) = (settings_file(), settings) {
+        save_settings(&path, &login_key(&auth), &s);
+    }
+}
+
+/// The settings file (`<support>/prewarm-settings.json`); none in the unit tests.
+fn settings_file() -> Option<std::path::PathBuf> {
+    (!cfg!(test)).then(|| crate::cloud_gate::support_dir().join("prewarm-settings.json"))
+}
+
+/// A login's name in the settings file: a hash of its token, never the token.
+pub fn login_key(auth: &Headers) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(Value::Object(auth.clone()).to_string().as_bytes());
+    digest.iter().take(16).map(|b| format!("{b:02x}")).collect()
+}
+
+/// `settings` under `key` in the file at `path` (0600; other logins' entries kept, at most 8).
+pub fn save_settings(path: &std::path::Path, key: &str, settings: &Value) {
+    let mut all: Map<String, Value> = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    if all.get(key) == Some(settings) {
+        return;
+    }
+    all.shift_remove(key);
+    while all.len() >= 8 {
+        let Some(oldest) = all.keys().next().cloned() else { break };
+        all.shift_remove(&oldest);
+    }
+    all.insert(key.into(), settings.clone());
+    let tmp = path.with_extension("json.tmp");
+    if std::fs::write(&tmp, Value::Object(all).to_string()).is_ok() {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
+pub fn load_settings(path: &std::path::Path, key: &str) -> Option<Value> {
+    let all: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    all.get(key).filter(|s| s.is_object()).cloned()
+}
+
+/// A login with no chat request seen yet: the chat model the person last used (Heavy if none), no
+/// system message of their own, Open WebUI's own tools. When the question's settings differ, the
+/// question simply reads its prompt as before.
+pub fn default_settings(model: &str) -> Value {
+    json!({"model": model, "messages": []})
 }
 
 /// `POST /api/v1/files/` answered `payload`: read the text before the question, when worth it.
@@ -118,11 +168,19 @@ pub fn upload_seen(host: &Arc<Host>, headers: &Headers, window: &str, payload: &
     let Some(file) = get(&upload, "id").as_str().map(str::to_string) else { return };
     let auth = auth_from(headers);
     let uploader = auth.clone();
-    let Some(settings) = registry().settings.iter().find(|(a, _)| *a == auth).map(|(_, s)| s.clone()) else {
-        eprintln!("[earendel-host] prewarm skipped: no local chat settings of this login yet");
-        return;
+    let seen = registry().settings.iter().find(|(a, _)| *a == auth).map(|(_, s)| s.clone());
+    let (settings, from) = match seen {
+        Some(s) => (s, "this run's last chat request"),
+        None => match settings_file().and_then(|p| load_settings(&p, &login_key(&auth))) {
+            Some(s) => (s, "the last chat request of an earlier run"),
+            None => {
+                let model = host.services.resident.remembered().unwrap_or_else(|| super::services::heavy_model_name().to_string());
+                (default_settings(&model), "the defaults")
+            }
+        },
     };
     let Some(body) = body_for(&settings, &upload) else { return };
+    eprintln!("[earendel-host] prewarm of {file}: starts, with {} and the settings of {from}; waits for Open WebUI to process it", get(&body, "model").as_str().unwrap_or("?"));
     let host = host.clone();
     let file2 = file.clone();
     let task = tokio::task::spawn_local(async move {
@@ -258,5 +316,33 @@ mod tests {
         assert_eq!(worth(&record("completed", 118_500)), Some(true));
         assert_eq!(worth(&record("completed", 2_000)), Some(false), "short: read in seconds anyway");
         assert_eq!(worth(&record("completed", 212_000)), Some(false), "searched, not sent whole");
+    }
+}
+
+#[cfg(test)]
+mod saved_tests {
+    use super::*;
+
+    #[test]
+    fn settings_survive_a_restart_by_login_without_its_token() {
+        let dir = std::env::temp_dir().join(format!("earendel-prewarm-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("prewarm-settings.json");
+        let _ = std::fs::remove_file(&path);
+        let mut a = Headers::new();
+        a.insert("authorization".into(), json!("Bearer secret-token-a"));
+        let mut b = Headers::new();
+        b.insert("authorization".into(), json!("Bearer secret-token-b"));
+        let s = json!({"model": "qwen3.6:35b-coding", "tool_ids": ["web"], "messages": []});
+        assert_eq!(load_settings(&path, &login_key(&a)), None);
+        save_settings(&path, &login_key(&a), &s);
+        assert_eq!(load_settings(&path, &login_key(&a)), Some(s));
+        assert_eq!(load_settings(&path, &login_key(&b)), None, "another login has its own");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("secret-token"), "{text}");
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(default_settings("qwen3.6:35b-coding"), json!({"model": "qwen3.6:35b-coding", "messages": []}));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
