@@ -1060,6 +1060,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-03 — The thinking call on attachments was kept for three commands it did not fix.**
+  `quick_choice_stands` asked again with thinking on every turn with an attachment because without it
+  3 commands on attachments stayed in the chat (bench/routing 2026-11-02: k06, k14, k18). The same
+  run's quick-then-think results have all three in the chat too (5.7-8.8 s each): the thinking call
+  did not rescue them, it only cost 10-14 s on every document question (final28c: 12,966 and
+  15,112 ms on a 120 KB text). Since then k06 is settled by the table rule. The quick «chat» now
+  stands on text documents (not tables, logs, images or code) when the message has no work word and
+  no other sign of work; k14 keeps both calls by its verb, k18 by its `.log`. Bench evidence: pending.
+
 - **2026-11-03 — A slow route on an attachment is the thinking call, not the attachment's size.**
   final28c, Light loaded: on a 120 KB (~28k-token) attached text, `route_source: model` took 12,966
   and 15,112 ms; a short chat 1,822 ms. The suspected cause, the document in the classifier's prompt,

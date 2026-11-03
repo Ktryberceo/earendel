@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Chat: a question on an attached document routes in one quick call
+- Every turn with an attachment waited for a second, thinking classifier call (13-15 s on a 120 KB
+  text in final28c). On text documents (PDF, Word, text, Markdown) a message with no work word and no
+  other sign of work now keeps the quick «chat». Tables, logs, images and code, and any request to
+  make, run, change or save something, are still decided with thinking.
+
 ### Chat: the classifier reads at most 3,000 characters of a long message
 - A text pasted whole into a message went whole to the classifier (126 KB for a 120 KB text); it now
   reads the first 2,000 and last 1,000 characters (7 KB). An attachment never reached it: its requests

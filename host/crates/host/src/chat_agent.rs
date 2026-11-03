@@ -1070,7 +1070,7 @@ pub fn route_request(
         None => {
             let quick = first_action_with(&messages, &json!(model), project_mode, agent_timeout_s(), stream, false);
             // A cloud turn never waits for the thinking confirmation (10-14 s on Light).
-            if cloud || quick_choice_stands(&quick, body, history)? {
+            if cloud || quick_choice_stands(&quick, body, &current, history, routes)? {
                 quick
             } else {
                 first_action_with(&messages, &json!(model), project_mode, agent_timeout_s(), stream, true)
@@ -1124,15 +1124,26 @@ fn keep_route(body: &mut Value, current: &str, route: Value, routes: &mut Routes
 }
 
 /// The classifier's quick answer (no thinking) stands only when it is the chat in a chat without
-/// attachments or images; any other path, or any attachment, is decided again with thinking. Live
-/// 2026-11-02 (bench/routing, 279 cases, Light): without thinking 2 s instead of about 12, but 9 chat
-/// requests went to a project, a file or a command and 3 commands on attachments stayed in the chat.
-fn quick_choice_stands(quick: &Result<Value, AgentError>, body: &Value, history: Option<&Value>) -> Result<bool, Raise> {
+/// attachments or images, or on attached text documents when the message asks for no work
+/// ([`asks_for_work`]) and shows no other ([`shows_other_work`] as a read); any other path is decided again with
+/// thinking. Live 2026-11-02 (bench/routing, 279 cases, Light): without thinking 2 s instead of about
+/// 12, but 9 chat requests went to a project, a file or a command and 3 commands on attachments stayed
+/// in the chat. Live final28c (2026-11-03): three questions on a 120 KB attached text waited 13-15 s
+/// for the thinking call although they asked for nothing but an answer.
+fn quick_choice_stands(quick: &Result<Value, AgentError>, body: &Value, current: &str, history: Option<&Value>, routes: &Routes) -> Result<bool, Raise> {
     let Ok(action) = quick else { return Ok(false) };
     if action.get("route").and_then(Value::as_str) != Some("chat") {
         return Ok(false);
     }
-    Ok(crate::chat_commands::attachments(body)?.is_empty() && !carries_media(body, history))
+    if crate::chat_commands::attachments(body)?.is_empty() && !carries_media(body, history) {
+        return Ok(true);
+    }
+    // Text documents only: a table's figures are computed by the chat only on the rules' path
+    // (asks_table_figures), and a log, an image or code may need a command (bench/routing k14, k18).
+    let names = attached_names(body, history)?;
+    let documents = !names.is_empty()
+        && names.iter().all(|n| DOCUMENT_SUFFIXES.iter().any(|s| n.ends_with(s)) && !TABLE_SUFFIXES.iter().any(|s| n.ends_with(s)));
+    Ok(documents && !asks_for_work(current) && !shows_other_work(body, current, history, routes, true)?)
 }
 
 /// Words that open a question.
