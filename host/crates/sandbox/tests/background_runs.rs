@@ -145,9 +145,50 @@ fn the_command_beside_stops_before_the_background_run_gives_its_ports_back() {
     // Its grant to the background run's ports must not outlive their lease.
     let asked = Instant::now();
     let beside = workspace.run_shell(Some("sleep 20; echo late"), None, 30.0, &Input::None).unwrap();
-    assert!(beside.cancelled && !beside.stdout.contains("late"), "{beside:?}");
+    // Its own caller did not cancel it: a failure with the reason, not a cancel.
+    assert!(!beside.ok && !beside.stdout.contains("late") && beside.reason.as_deref() == Some("background_ended"), "{beside:?}");
     assert!(asked.elapsed() < Duration::from_secs(12), "stopped in {:?}", asked.elapsed());
     later.join().unwrap();
     assert!(background.join().unwrap().cancelled);
     assert!(workspace.run_shell(Some("echo free"), None, 10.0, &Input::None).unwrap().ok);
+}
+
+/// Live 2026-11-03 (somma-web): the background shell line ended while `sleep 3` ran beside it, the
+/// stop it gives that command came back as `cancelled` and the job ended as if Stop was pressed.
+/// That stop is the command's failure, with its reason; only the caller's own cancel is a cancel.
+#[test]
+fn a_command_stopped_because_the_background_run_ended_is_not_a_cancel() {
+    let (_temp, mut workspace) = project();
+    let live = Arc::new(Mutex::new(Live::default()));
+    let mut runner = workspace.command_runner(live.clone());
+    let job_cancel = Event::new();
+    let background_cancel = job_cancel.clone();
+    let background = std::thread::spawn(move || runner.run_shell(Some("echo up; sleep 2"), Some(&background_cancel), 60.0, &Input::None).unwrap());
+    assert!(wait_for(&live, "up", Duration::from_secs(20)));
+    let beside = workspace.run_shell(Some("sleep 20; echo late"), Some(&job_cancel), 30.0, &Input::None).unwrap();
+    assert!(!beside.cancelled && !beside.ok && !beside.stdout.contains("late"), "{beside:?}");
+    assert_eq!(beside.reason.as_deref(), Some("background_ended"), "{beside:?}");
+    assert!(!job_cancel.is_set());
+    let ended = background.join().unwrap();
+    assert!(ended.ok && !ended.cancelled, "{ended:?}");
+}
+
+#[test]
+fn the_jobs_own_cancel_still_cancels_the_command_beside() {
+    let (_temp, mut workspace) = project();
+    let live = Arc::new(Mutex::new(Live::default()));
+    let mut runner = workspace.command_runner(live.clone());
+    let job_cancel = Event::new();
+    let background_cancel = job_cancel.clone();
+    let background = std::thread::spawn(move || runner.run_shell(Some("echo up; sleep 30"), Some(&background_cancel), 60.0, &Input::None).unwrap());
+    assert!(wait_for(&live, "up", Duration::from_secs(20)));
+    let stop = job_cancel.clone();
+    let later = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        stop.set();
+    });
+    let beside = workspace.run_shell(Some("sleep 20; echo late"), Some(&job_cancel), 30.0, &Input::None).unwrap();
+    assert!(beside.cancelled, "{beside:?}");
+    later.join().unwrap();
+    assert!(background.join().unwrap().cancelled);
 }

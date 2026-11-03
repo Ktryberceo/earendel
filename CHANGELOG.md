@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Job: a command cut short by its background server's end no longer cancels the job
+- Live final28d («somma-web»): the server started in the background ended while a `sleep 3` ran beside it;
+  the sandbox stops that command before releasing the server's ports, and reported it as cancelled, so the
+  whole job ended «annullata» after 4 min 44 s with nobody pressing Stop. That command now fails with
+  reason `background_ended` and the job goes on; only Stop, the job's own end or quitting the app cancel it.
+
 ### Chat: a question on an attached document routes in one quick call
 - Every turn with an attachment waited for a second, thinking classifier call (13-15 s on a 120 KB
   text in final28c). On text documents (PDF, Word, text, Markdown) a message with no work word and no
