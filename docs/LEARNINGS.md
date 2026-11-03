@@ -377,6 +377,25 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-11-03 — A third of a developer job was answers thrown away, invisible in every metric.**
+  Eight jobs of 11-02 (journal + evidence `metrics`, `docs/design/job-time.md`). Wall 5645 s:
+  actor turns 32 %, review 32 %, commands and checks 0.7 %, and ≈ 1630 s (29 %) that no recorded call
+  explained. The lost time lined up exactly with `thinking_fallback: review_output_limit` and failed
+  contracts. A thinking attempt that reaches the output cap is discarded and asked again without
+  thinking, and only the second call's metrics were kept. Four of ten traces ran out (11 000 tokens),
+  one of eight judges (8000), and three of nine contracts hit the shared 8000-token cap of
+  `acceptance` (finished contracts ≤ 561 tokens). One job ran out on the same trace in both reviews.
+  Fix: a 24 000-byte thinking budget on thinking attempts (largest finished thinking 19 492 bytes),
+  a 2500-token contract cap, no thinking for a step that already ran out in the job, and the lost
+  time recorded (`thinking_lost_ms`, `elapsed_s`). Tests:
+  `developer_review_v2::tests::a_runaway_thinking_attempt_stops_at_the_thinking_budget_and_its_time_is_recorded`,
+  `…::the_contract_has_its_own_output_cap_fitted_to_measured_contracts`,
+  `…::a_step_whose_thinking_ran_out_is_asked_without_thinking_next_time`, and the step assertion in
+  `builder_tests::a_contract_that_failed_before_the_code_is_asked_again_and_run_at_finish`.
+  Expected ≈ 900 s less over those eight jobs (arithmetic on recorded token counts, not yet measured
+  live). Lesson: a fallback must record what its failed attempt cost. When wall time and summed
+  metrics disagree, look for discarded calls first.
+
 - **2026-11-02 — The checker read only stdout of a program that writes `main.py IN OUT`.**
   final27c, progetto-b01f7c7b14ab (Celsius→Fahrenheit CSV): `output_of` recognised an output file only
   as the contract's `output` or after `-o`/`--output`, so a program that writes the file its last

@@ -474,6 +474,7 @@ pub async fn check_brief(model: &Value, request: &Value, brief: &Value, chat: &d
         format_schema: check_schema().clone(),
         think: None,
         num_predict: json!(CHECK_TOKENS),
+        think_budget: None,
     };
     let messages = check_messages(request, brief, runtime)?;
     let (reply, _) = chat.chat(model, messages, json!([]), call).await?;
@@ -568,6 +569,7 @@ pub async fn make_brief(model: &Value, request: &Value, runtime: &Value, timeout
         format_schema: brief_schema().clone(),
         think: None,
         num_predict: json!(BRIEF_TOKENS),
+        think_budget: None,
     };
     let messages = brief_messages_with(request, runtime, files, written)?;
     let (reply, metrics) = chat.chat(model, messages.clone(), json!([]), call).await?;
@@ -585,7 +587,7 @@ pub async fn make_brief(model: &Value, request: &Value, runtime: &Value, timeout
         let mut again = messages.as_array().cloned().unwrap_or_default();
         again.push(json!({"role": "assistant", "content": content}));
         again.push(json!({"role": "user", "content": format!("{problem} {SPLIT_BY_MODULE}")}));
-        let call = ChatCall { timeout: timeout.clone(), timeout_keyword: false, port: None, format_schema: brief_schema().clone(), think: None, num_predict: json!(BRIEF_TOKENS) };
+        let call = ChatCall { timeout: timeout.clone(), timeout_keyword: false, port: None, format_schema: brief_schema().clone(), think: None, num_predict: json!(BRIEF_TOKENS), think_budget: None };
         if let Ok((reply, _)) = chat.chat(model, Value::Array(again), json!([]), call).await {
             let text = pyv::get_or_null(&reply, "content").ok().filter(|c| truthy(c)).cloned().unwrap_or(json!(""));
             if let Some(second) = pyobj::loads(&text, &pyobj::Loads::default()).ok().and_then(|v| validate(&v).ok()).and_then(|v| sanitize(&v, request, runtime).ok()) {

@@ -193,6 +193,8 @@ pub struct State {
     pub tl: crate::tool_loop::ToolState,
     /// `_review_v2_refused` (ReviewV2Mixin).
     pub review_v2_refused: Option<BTreeMap<String, i64>>,
+    /// Review steps whose thinking ran out in this job: asked without thinking from then on.
+    pub review_no_thinking: Vec<String>,
     /// The action journal (Rust host only; None in the bridge and the differentials).
     pub journal: Option<std::sync::Arc<crate::journal::Journal>>,
     /// What `job_start` will record, until the job runs and opens its journal.
@@ -328,6 +330,7 @@ impl Job {
             live_active: false,
             tl: crate::tool_loop::ToolState::default(),
             review_v2_refused: None,
+            review_no_thinking: Vec::new(),
             journal: None,
             journal_fields: None,
             board: std::sync::Arc::default(),
