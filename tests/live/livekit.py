@@ -68,7 +68,9 @@ class Driver:
     language: str = "it"
     foreground: bool = False  # --foreground: Earendel may come to the front (nobody at the Mac)
     _pid: int | None = None
-    _own_hid_at: float = 0.0
+    clock: object = time.monotonic  # injectable for tests
+    own_input: list = field(default_factory=list)  # clock times of the suite's own posted events
+    GRACE_S = 3.0  # an input this soon after one of the suite's own events is taken as its echo
 
     def L(self, italian: str) -> str:
         """The native text the app shows now (packaging/en.lproj when Earendel runs in English)."""
@@ -116,6 +118,8 @@ class Driver:
     # the Swift tool
 
     def run(self, *args: str, pid: bool = True, quiet: bool = False) -> tuple[int, str]:
+        if args[0] in ("key", "type", "hidkey", "activate", "press", "focus", "set", "raise", "menu"):
+            self.own_input.append(self.clock())
         argv = [str(TOOL), args[0]] + ([str(self.pid)] if pid else []) + [str(a) for a in args[1:]]
         shown = " ".join(argv[1:])
         if not quiet:
@@ -257,7 +261,6 @@ class Driver:
         return not self.dry and self.run("frontmost", pid=False, quiet=True)[1] == str(self.pid)
 
     def hidkey(self, code: int, mods: str) -> None:
-        self._own_hid_at = time.monotonic()
         self.run("hidkey", str(code), mods, pid=False)
 
     def idle_seconds(self) -> float:
@@ -269,10 +272,34 @@ class Driver:
         except ValueError:
             return 0.0
 
+    def mark_own(self) -> None:
+        """Something the suite did that may count as input (an app launch, a window to the front)."""
+        self.own_input.append(self.clock())
+
+    def person_input_at(self) -> float | None:
+        """The clock time of the last input the suite did not cause, or None.
+
+        HID idle says when the last input happened; one within GRACE_S after any of the suite's own
+        events (a key it posted, an activation, a launch) is taken as that event's echo.
+        """
+        now = self.clock()
+        last = now - self.idle_seconds()
+        start = self.own_input[0] if self.own_input else now
+        if last < start - self.GRACE_S:
+            return None  # before the foreground part began: the preflight already judged it
+        if any(own - 0.5 <= last <= own + self.GRACE_S for own in self.own_input):
+            return None
+        return last
+
     def watch(self) -> None:
-        """--foreground: raises PersonBack as soon as a real input event happened (not our own HID key)."""
-        if self.foreground and not self.dry and time.monotonic() - self._own_hid_at > 3 and self.idle_seconds() < 5:
-            raise PersonBack("a keyboard or mouse event: someone is at the Mac")
+        """--foreground: raises PersonBack once an input arrives that the suite did not send."""
+        if not self.foreground or self.dry:
+            return
+        if not self.own_input:
+            self.mark_own()  # the foreground part starts now
+        last = self.person_input_at()
+        if last is not None:
+            raise PersonBack(f"a keyboard or mouse event the suite did not send, {self.clock() - last:.0f} s ago: someone is at the Mac")
 
     def activate(self) -> None:
         if self.foreground:

@@ -25,9 +25,12 @@ tests/live/run.sh --launch output/dist-…/Earendel.app --relaunch   # quit, ope
 
 The flags: `--foreground` is for runs with nobody at the Mac: it is refused unless the last real
 keyboard or mouse event is at least 10 minutes old (`LIVE_IDLE_MIN_S`), it activates Earendel
-before each step so menu-opened windows and the open panel show, and it stops the moment a real
-input event happens (exit 4, the rest marked «not run»; cleanup and the swap check still run,
-background only). Without it the suite never brings Earendel to the front. `--hid-hotkey` allows Quick Entry's one HID key event; `--no-pasteboard` forbids every
+before each step so menu-opened windows and the open panel show, and it stops at the first input
+the suite did not send (exit 4, the rest marked «not run»; cleanup and the swap check still run,
+background only). Its own key and text events come from a private event source, so they do not
+touch the HID idle time; anything else it does that may count as input (a key, an activation, a
+launch, a restart) is timestamped, and an input within 3 s after one of those is taken as its
+echo. Without it the suite never brings Earendel to the front. `--hid-hotkey` allows Quick Entry's one HID key event; `--no-pasteboard` forbids every
 use of the pasteboard (then attachments and the text fallback are BLOCKED).
 
 `run.sh` builds the Swift driver (`tools/live.swift` → `.build/live`, ignored by git) when its

@@ -168,6 +168,10 @@ func menuItems(_ barItem: AXUIElement) -> [AXUIElement] {
     children(barItem).flatMap { children($0) }.filter { attr($0, "AXRole") == "AXMenuItem" }
 }
 
+/// Key and text events to a pid come from a private event source: they never count as the
+/// person's input in the HID system state that `idle` reads (--foreground's guard).
+let privateSource = CGEventSource(stateID: .privateState)
+
 /// The general pasteboard, or a private one named by LIVE_PASTEBOARD (tests/test_live_suite.py).
 let board = ProcessInfo.processInfo.environment["LIVE_PASTEBOARD"].map { NSPasteboard(name: NSPasteboard.Name($0)) } ?? .general
 
@@ -268,7 +272,7 @@ case "key":
     guard o.positional.count >= 2, let code = CGKeyCode(o.positional[1]) else { fail(2, "usage: key <pid> <keycode> [mods]") }
     let f = flags(o.positional.count > 2 ? o.positional[2] : "")
     for down in [true, false] {
-        let e = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)!
+        let e = CGEvent(keyboardEventSource: privateSource, virtualKey: code, keyDown: down)!
         e.flags = f
         e.postToPid(pidArg(o))
         usleep(40_000)
@@ -279,7 +283,7 @@ case "type":
     guard o.positional.count >= 2 else { fail(2, "usage: type <pid> <text>") }
     for unit in o.positional[1].utf16 {
         for down in [true, false] {
-            let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)!
+            let e = CGEvent(keyboardEventSource: privateSource, virtualKey: 0, keyDown: down)!
             var c = unit
             e.keyboardSetUnicodeString(stringLength: 1, unicodeString: &c)
             e.postToPid(pidArg(o))
