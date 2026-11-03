@@ -388,6 +388,24 @@ func execute(_ args: [String]) throws -> String {
             out.append(text(raw))
         }
 
+    case "winbutton":
+        // winbutton <pid> <window title> <close|minimize|zoom|fullscreen> [press]: a window's traffic
+        // light through its own attribute (AXCloseButton…): they have no title or description, only a
+        // role description, so a match by name cannot find them (live run 2026-11-03, A-035…A-037).
+        guard o.positional.count >= 3 else { throw Failure(code: 2, message: "usage: winbutton <pid> <window> <kind> [press]") }
+        guard let w = windows(try pid(), o.positional[1]).first else { throw Failure(code: 3, message: "no window \(o.positional[1])") }
+        let names = ["close": "AXCloseButton", "minimize": "AXMinimizeButton", "zoom": "AXZoomButton", "fullscreen": "AXFullScreenButton"]
+        guard let name = names[o.positional[2]] else { throw Failure(code: 2, message: "kind: close, minimize, zoom or fullscreen") }
+        var raw: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(w, name as CFString, &raw) == .success, let raw,
+              CFGetTypeID(raw) == AXUIElementGetTypeID() else { throw Failure(code: 3, message: "no \(name) on \(o.positional[1])") }
+        let button = raw as! AXUIElement
+        if o.positional.count >= 4 {
+            let r = AXUIElementPerformAction(button, kAXPressAction as CFString)
+            if r != .success { throw Failure(code: 4, message: "press \(name) failed (\(r.rawValue))") }
+        }
+        out.append("\(name)\tenabled=\(attr(button, "AXEnabled"))")
+
     case "unhide":
         // unhide <pid> [check]: the app's windows back after «Nascondi Earendel», without activating
         // it; with "check" only says whether the app is hidden ("hidden=1").
