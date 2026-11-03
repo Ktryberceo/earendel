@@ -45,7 +45,7 @@ fn enum_values(key: &str) -> Option<&'static [&'static str]> {
         "skill_id" => &["document.text.export", "frontend.prototype.create", "developer.project", "rea.static.feature"],
         "skill_version" => &["1.0.0"],
         "route" => &["develop", "file", "chat", "command"],
-        "route_source" => &["model", "rule", "unavailable", "project", "project_unavailable", "clarification", "cloud"],
+        "route_source" => &["model", "rule", "unavailable", "project", "project_unavailable", "clarification", "cloud", "keyword"],
         "keyword_route" => &["develop", "file", "chat"],
         "file_reason" => &[
             "no_receipt", "skill_mismatch", "wrong_suffix", "metadata_unavailable", "metadata_mismatch", "content_mismatch", "not_a_pdf",

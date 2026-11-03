@@ -207,6 +207,11 @@ pub trait ModelStream {
     fn start(&mut self, payload: &Value, timeout: f64) -> Result<(), StreamError>;
     /// The next chunk (any JSON value; a non-dict is a model error), `None` at the end.
     fn next_chunk(&mut self) -> Result<Option<Value>, StreamError>;
+    /// A chat model stands in for [`ROUTER_MODEL`] ([`router_stands_in`]): the engine would run the
+    /// classifier in the slot that holds that model's chat.
+    fn router_away(&mut self) -> bool {
+        false
+    }
 }
 
 /// `hashlib.sha256((text or '').encode('utf-8')).hexdigest()`.
@@ -510,6 +515,14 @@ pub fn router_in_ps(reply: &[u8]) -> bool {
         .ok()
         .and_then(|v| v["models"].as_array().map(|m| m.iter().any(|e| e["name"] == json!(ROUTER_MODEL) || e["model"] == json!(ROUTER_MODEL))))
         .unwrap_or(false)
+}
+
+/// An `/api/ps` reply where [`ROUTER_MODEL`] is not loaded and a chat model is: Light yielded its room
+/// (Heavy first) and the engine gives its requests to that model, which has one slot for its chat.
+pub fn router_stands_in(reply: &[u8]) -> bool {
+    let Some(models) = serde_json::from_slice::<Value>(reply).ok().and_then(|v| v["models"].as_array().cloned()) else { return false };
+    let name = |e: &Value| e["name"].as_str().or(e["model"].as_str()).unwrap_or("").to_string();
+    !router_in_ps(reply) && models.iter().any(|e| CHAT_MODELS.contains(&name(e).as_str()))
 }
 
 static REPRIMING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1015,6 +1028,23 @@ pub fn route_request(
             return keep_route(body, &current, Value::Object(route), routes, routes_file).map(Some);
         }
     }
+    // Light yielded its room (Heavy first): the engine would run the classifier on the chat model in
+    // its place, in its only slot, sending the chat's cached context away (live final28b: 12-13 s per
+    // route, then 34k tokens read again). A turn that asks for no work is the chat then; one that does
+    // still asks the model (Heavy as classifier also chose projects for read-only requests, see
+    // AGENT_MODELS).
+    if !project_mode && decide.is_none() && !asks_for_work(&current) && !shows_other_work(body, &current, history, routes, true)?
+        && stream.router_away()
+    {
+        let mut route = empty_action("chat");
+        route.insert("reply".into(), json!("answer"));
+        route.insert("source".into(), json!("keyword"));
+        route.insert("model".into(), json!(""));
+        route.insert("text_sha256".into(), json!(text_sha256(Some(&current))));
+        route.insert("elapsed_ms".into(), json!(0));
+        route.insert("keyword".into(), json!("chat"));
+        return keep_route(body, &current, Value::Object(route), routes, routes_file).map(Some);
+    }
     let model = agent_model(body).to_string();
     let started = monotonic();
     let mut reason = String::new();
@@ -1368,12 +1398,18 @@ fn asks_about_documents(body: &Value, current: &str, history: Option<&Value>) ->
         return Ok(false);
     }
     let words = plain_words(trimmed);
-    let asks_work = words.iter().any(|w| WORK_VERBS.contains(&w.as_str()) || CHANGE_VERBS.contains(&w.as_str())
-        || PROGRAM_WORDS.contains(&w.as_str()))
-        || has_phrase(&words, &ASKS_FOR_WORK)
-        || has_phrase(&words, &KEEP_ASKS);
     let reads = question_form(trimmed) || words.first().is_some_and(|w| READING_VERBS.contains(&w.as_str()));
-    Ok(reads && !asks_work)
+    Ok(reads && !asks_for_work(trimmed))
+}
+
+/// A word that makes, changes, runs or keeps something, names a program, or asks a favour («puoi»,
+/// «fammi»): the turn may want work other than an answer.
+fn asks_for_work(text: &str) -> bool {
+    let words = plain_words(text);
+    words.iter().any(|w| WORK_VERBS.contains(&w.as_str()) || CHANGE_VERBS.contains(&w.as_str()) || PROGRAM_WORDS.contains(&w.as_str()))
+        || has_phrase(&words, &ASKS_FOR_WORK)
+        || has_phrase(&words, &KEEP_ASKS)
+        || asks_to_change_files(text)
 }
 
 /// With `EARENDEL_ROUTER_CAPTURE=<file>` (a debugging launch only, never set by the app), each

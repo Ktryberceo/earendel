@@ -1060,6 +1060,19 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-03 — With Light yielded, the classifier runs on Heavy's chat slot: route by the words.**
+  On final28b (long-document scenario), `route_source: model` took 12,962 and 12,081 ms. engine.log
+  shows Heavy, not Light, reading the classifier prompts: 5,338 tokens with «0 reused … slot held 967»,
+  then 1,954 tokens with «slot held 34443 tokens … other chat». The cause is engine `policy.rs`
+  `admit`: once Light yields (Heavy first), «its requests go … to the chat model loaded in its place».
+  On top, `chat_agent::quick_choice_stands` always adds a thinking call when there are attachments.
+  The rules missed the turns only because they accept one clear question of ≤280 characters, and the
+  scenario asks three. The host now checks `/api/ps`: when Light is away and a chat model is loaded, a
+  turn without work words (`asks_for_work`) and without signs of other work goes to the chat with no
+  model call. The keyword rules alone are not enough: `keyword_opinion` says «chat» for «Scrivimi un
+  programma Python…». Not verified: what the 5,338 classifier tokens held (no router capture).
+  Regression test: `a_chat_question_never_takes_the_chat_slot_of_the_model_standing_in_for_the_router`.
+
 - **2026-11-03 — Open WebUI's stream filters see the body after the files step: judge the request in the inlet.**
   final27y 04:26 (events `3e961321…`): routed chat by rule in 0.15 s, yet «terminato senza scrivere» twice.
   llama-server showed Heavy writing 104 and then 82 tokens (tasks 18 and 60), so the words were lost
