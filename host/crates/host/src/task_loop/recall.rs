@@ -203,10 +203,24 @@ pub fn failed_reasoning_dir() -> std::path::PathBuf {
     crate::runtime_diagnostics::default_directory().join("failed-reasoning")
 }
 
+/// The text an accepted answer is published with: as the model wrote it (`shown`, line breaks and
+/// tables kept), not the prose the decision compares, whose whitespace is collapsed. Live final28j:
+/// every saved answer had lost its newlines, so a markdown table reopened as one line of pipes.
+pub fn published_text(prose: &str, shown: &str, decided: &str) -> String {
+    let shown = shown.trim();
+    let collapsed = pycompat::pyre!(r"\s+").sub(" ", shown, 0);
+    if !shown.is_empty() && pycompat::text::strip(&collapsed) == prose && prose == decided {
+        shown.to_string()
+    } else {
+        decided.to_string()
+    }
+}
+
 pub async fn apply_decision(host: &Arc<Host>, turn: &TurnRef, headers: &Headers, chat_id: &str, message_id: &str, message: Option<&Value>, decided: &Value) -> Res<bool> {
-    let mut prose = String::new();
+    let (mut prose, mut shown) = (String::new(), String::new());
     if let Some(m) = message.filter(|m| truthy(m)) {
-        prose = prose_of(m)?.0;
+        let (p, _, s) = view::visible_of(m)?;
+        (prose, shown) = (p, s);
     }
     let mut text = if truthy(get(decided, "text")) { view::py_str(get(decided, "text")) } else { String::new() };
     let mut outcome = if truthy(get(decided, "outcome")) { view::py_str(get(decided, "outcome")) } else { String::new() };
@@ -224,6 +238,7 @@ pub async fn apply_decision(host: &Arc<Host>, turn: &TurnRef, headers: &Headers,
     let accepted = !calculation && outcome == "risposta" && truthy(get(decided, "accept")) && prose == text;
     if accepted {
         replace = true;
+        text = published_text(&prose, &shown, &text);
     }
     if replace || (!text.is_empty() && prose != text && !truthy(get(decided, "accept"))) {
         let stopped = stop_provider(host, turn).await?;
@@ -861,4 +876,23 @@ pub async fn recall(host: Arc<Host>, body: Value, headers: Headers, chat_id: Str
         }
     }
     result
+}
+
+#[cfg(test)]
+mod published_text_tests {
+    use super::*;
+
+    #[test]
+    fn an_accepted_answer_keeps_its_line_breaks_and_its_table() {
+        let answer = "Scaduto per agente:\n\n| Agente | Residuo |\n|---|---|\n| Rossi | 347.562.911,93 EUR |\n\n_Nota._";
+        let message = json!({"content": answer, "output": [{"type": "message", "content": [{"type": "output_text", "text": answer}]}]});
+        let (prose, _, shown) = view::visible_of(&message).unwrap();
+        assert!(!prose.contains('\n'), "the prose compares without line breaks");
+        assert_eq!(published_text(&prose, &shown, &prose), answer, "published byte for byte");
+        // A reasoning block is not published; a decision's own text (a replacement) is kept as decided.
+        let thought = format!("<think>conto</think>{answer}");
+        let (prose, _, shown) = view::visible_of(&json!({"content": thought})).unwrap();
+        assert_eq!(published_text(&prose, &shown, &prose), answer);
+        assert_eq!(published_text(&prose, &shown, "Testo sostituito."), "Testo sostituito.");
+    }
 }

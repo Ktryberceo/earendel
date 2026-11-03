@@ -294,3 +294,29 @@ class TableTurnReminder(unittest.TestCase):
         answer = body['messages'][1]
         self.assertEqual(answer['content'], tabular.REFUSAL)
         self.assertEqual(answer['output'][:2], calls, 'the evidence stays')
+
+
+class OutletKeepsTheAnswer(unittest.TestCase):
+    """Live final28j: a saved table answer reopened as one line of pipes. The outlet passes an answer
+    byte for byte; a note is only appended after it."""
+
+    TABLE = ('Scaduto per agente:\n\n| Agente | Residuo |\n|---|---|\n| Rossi | 347.562.911,93 EUR |\n'
+             '| Galli | 332.809.644,87 EUR |\n\n- prima riga\n- seconda riga\n')
+
+    def outlet(self, chat_id, answer):
+        body = {'chat_id': chat_id, 'messages': [{'role': 'user', 'content': 'per agente?'}, {'role': 'assistant', 'content': answer}]}
+        asyncio.run(cb.Filter().outlet(body, __user__={'id': 'u1'}))
+        return body['messages'][1]['content']
+
+    def test_a_table_answer_passes_byte_for_byte(self):
+        tabular.table_turn('bytes', True)
+        tabular.remember_figures('bytes', '[["Rossi", "347562911.93"], ["Galli", "332809644.87"]]', result=True)
+        self.assertEqual(self.outlet('bytes', self.TABLE), self.TABLE)
+        self.assertEqual(self.outlet('no-table-chat', self.TABLE), self.TABLE)
+
+    def test_a_note_is_only_appended(self):
+        tabular.table_turn('noted', True)
+        tabular.remember_figures('noted', '[["Rossi", "347562911.93"]]', result=True)
+        out = self.outlet('noted', self.TABLE)
+        self.assertTrue(out.startswith(self.TABLE), repr(out))
+        self.assertIn('332.809.644,87', out[len(self.TABLE):])
