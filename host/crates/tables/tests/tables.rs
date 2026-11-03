@@ -402,3 +402,56 @@ fn two_million_rows_answer_in_seconds() {
         peak_rss_mb()
     );
 }
+
+/// An XML export of invoices: attributes, nested fields, a list of lines in each record, decimal
+/// commas, an escaped «&». Generated here with invented names.
+pub fn invoices_xml(records: usize, seed: u64) -> (String, i64, BTreeMap<String, i64>, usize) {
+    let mut rng = Rng(seed);
+    let today = date_to_days(local_today());
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<export generato=\"2026-11-03\">\n");
+    let (mut total, mut by_client, mut lines) = (0i64, BTreeMap::new(), 0usize);
+    for n in 0..records {
+        let client = CLIENTS[rng.below(CLIENTS.len() as u64) as usize].replace("Bottega", "Bottega & Figli");
+        let count = 1 + rng.below(4) as usize;
+        let amounts: Vec<i64> = (0..count).map(|_| 500 + rng.below(200_000) as i64).collect();
+        let sum: i64 = amounts.iter().sum();
+        total += sum;
+        lines += count;
+        *by_client.entry(client.clone()).or_insert(0) += sum;
+        out.push_str(&format!("  <fattura numero=\"FT-{:04}\" data=\"{}\">\n    <cliente><nome>{}</nome><piva>0{:010}</piva></cliente>\n    <totale>{}</totale>\n    <righe>\n",
+            n + 1, dmy(today - rng.below(300) as i64), client.replace('&', "&amp;"), 7_654_321 + n, italian(sum)));
+        for (i, a) in amounts.iter().enumerate() {
+            out.push_str(&format!("      <riga><descrizione>Voce {}</descrizione><importo>{}</importo></riga>\n", i + 1, italian(*a)));
+        }
+        out.push_str("    </righe>\n  </fattura>\n");
+    }
+    out.push_str("</export>\n");
+    (out, total, by_client, lines)
+}
+
+#[test]
+fn an_xml_export_gives_its_records_and_their_nested_lines_as_tables() {
+    let d = dir("xml");
+    let file = d.0.join("fatture.xml");
+    let (text, total, by_client, lines) = invoices_xml(300, 21);
+    write(&file, text.as_bytes());
+    let tables = Tables::new(d.0.join("cache"));
+    let card = tables.card(&file);
+    assert_eq!(card["ok"], true, "{card}");
+    assert_eq!(card["format"], "xml");
+    assert_eq!((card["tables"][0]["name"].clone(), card["tables"][0]["element"].clone(), card["tables"][0]["rows"].clone()), (json!("t"), json!("fattura"), json!(300)));
+    assert_eq!(column(&card, 0, "numero")["type"], "text");
+    assert_eq!(column(&card, 0, "data")["type"], "date");
+    assert_eq!(column(&card, 0, "cliente/piva")["type"], "text");
+    assert_eq!(column(&card, 0, "totale")["decimal_comma"], true);
+    assert_eq!((card["tables"][1]["name"].clone(), card["tables"][1]["rows"].clone()), (json!("riga"), json!(lines)));
+    assert!(earendel_tables::card_text(&card).contains("one row per <fattura>"));
+    assert_eq!(rows(&tables.query(&file, "SELECT sum(totale) FROM t", None)), vec![vec![plain(total)]]);
+    // The lines add up to the same total, joined to their invoice by _record.
+    let joined = rows(&tables.query(&file, "SELECT t.\"cliente/nome\", sum(r.importo) FROM t JOIN riga r USING (_record) GROUP BY 1 ORDER BY 1", None));
+    let expected: Vec<Vec<String>> = by_client.iter().map(|(c, v)| vec![c.clone(), plain(*v)]).collect();
+    assert_eq!(joined, expected);
+    assert!(joined.iter().any(|r| r[0].contains("Bottega & Figli")), "the escaped & is read");
+}
+
+use serde_json::json;

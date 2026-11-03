@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+mod xml;
+
 /// Part of every cache key: a change in how files are prepared prepares them again.
 const VERSION: &str = "earendel-tables-2";
 /// Rows a query shows unless asked for more, and the most it ever shows.
@@ -40,12 +42,13 @@ const MAX_CELLS: u64 = 200_000_000;
 /// Excel's own limit (XFD).
 const MAX_COLUMNS: usize = 16_384;
 const TEXT_SUFFIXES: [&str; 3] = [".csv", ".tsv", ".txt"];
+const XML_SUFFIX: &str = ".xml";
 const BOOK_SUFFIXES: [&str; 5] = [".xlsx", ".xlsm", ".xlsb", ".xls", ".ods"];
 
 /// Whether `name` is a file this crate reads (by its suffix).
 pub fn is_table(name: &str) -> bool {
     let lower = name.to_lowercase();
-    TEXT_SUFFIXES.iter().chain(BOOK_SUFFIXES.iter()).any(|s| lower.ends_with(s))
+    TEXT_SUFFIXES.iter().chain(BOOK_SUFFIXES.iter()).any(|s| lower.ends_with(s)) || lower.ends_with(XML_SUFFIX)
 }
 
 pub struct Tables {
@@ -139,7 +142,7 @@ impl Tables {
         }
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         if !is_table(&name) {
-            return Err(fail("not_a_table", "Give a .csv, .tsv, .txt, .xlsx, .xlsm, .xls or .ods file."));
+            return Err(fail("not_a_table", "Give a .csv, .tsv, .txt, .xlsx, .xlsm, .xls, .ods or .xml file."));
         }
         let real = std::fs::canonicalize(path).map_err(|_| fail("file_missing", "No such file."))?;
         let modified = meta.modified().ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
@@ -174,7 +177,9 @@ impl Tables {
     fn build(&self, real: &Path, name: &str, work: &Path, db: &Path) -> Result<Value, Failure> {
         let lower = name.to_lowercase();
         let book = BOOK_SUFFIXES.iter().any(|s| lower.ends_with(s));
-        let (mut card, sources) = if book {
+        let (mut card, sources) = if lower.ends_with(XML_SUFFIX) {
+            (json!({"ok": true, "format": "xml"}), xml::sources(real, work)?)
+        } else if book {
             let sources = workbook(real, work)?;
             (json!({"ok": true, "format": lower.rsplit('.').next().unwrap_or("xlsx")}), sources)
         } else {
@@ -384,6 +389,8 @@ fn with_today(query: &str, (y, m, d): (i32, u32, u32)) -> String {
 struct Source {
     table: String,
     sheet: Option<String>,
+    /// The XML element whose occurrences are the rows.
+    element: Option<String>,
     path: PathBuf,
     delim: char,
     encoding: &'static str,
@@ -447,6 +454,7 @@ fn text_source(path: &Path, work: &Path, need_delim: bool) -> Result<Source, Fai
     Ok(Source {
         table: "t".into(),
         sheet: None,
+        element: None,
         path: source,
         delim,
         encoding,
@@ -776,7 +784,7 @@ fn workbook(path: &Path, work: &Path) -> Result<Vec<Source>, Failure> {
         let Some((names, titles)) = found else { continue };
         let table = sheet_table(&sheet, &taken, index);
         taken.push(table.clone());
-        sources.push(Source { table, sheet: Some(sheet), path: csv_path, delim: ',', encoding: "utf-8", skip: 1, names, title_lines: titles });
+        sources.push(Source { table, sheet: Some(sheet), element: None, path: csv_path, delim: ',', encoding: "utf-8", skip: 1, names, title_lines: titles });
     }
     if sources.is_empty() {
         return Err(fail("not_a_table", "No sheet holds a table."));
@@ -1023,6 +1031,9 @@ fn import(conn: &duckdb::Connection, source: &Source, work: &Path) -> Result<Val
     lap("describe");
     let steps: Map<String, Value> = steps.into_iter().map(|(k, v)| (k, json!(v))).collect();
     let mut out = json!({"name": source.table, "rows": rows, "columns": cards, "sample": sample, "steps_ms": steps});
+    if let Some(element) = &source.element {
+        out["element"] = json!(element);
+    }
     if let Some(sheet) = &source.sheet {
         out["sheet"] = json!(sheet);
         out["title_lines"] = json!(source.title_lines);
@@ -1054,7 +1065,9 @@ pub fn card_text(card: &Value) -> String {
     out.push_str(").\n");
     for table in card["tables"].as_array().into_iter().flatten() {
         let name = table["name"].as_str().unwrap_or("t");
-        let sheet = table["sheet"].as_str().map(|s| format!(" (sheet \"{s}\")")).unwrap_or_default();
+        let sheet = table["sheet"].as_str().map(|s| format!(" (sheet \"{s}\")"))
+            .or_else(|| table["element"].as_str().map(|e| format!(" (one row per <{e}>; {} joins a nested table to its record)", xml::RECORD_KEY)))
+            .unwrap_or_default();
         out.push_str(&format!("Table {name}{sheet}: {} rows. Columns:\n", table["rows"]));
         for c in table["columns"].as_array().into_iter().flatten() {
             let mut line = format!("- {} {}", ident(c["name"].as_str().unwrap_or("")), c["type"].as_str().unwrap_or("text"));
@@ -1069,7 +1082,7 @@ pub fn card_text(card: &Value) -> String {
             }
             if let Some(values) = c["values"].as_array() {
                 let shown: Vec<&str> = values.iter().filter_map(|v| v.as_str()).map(|v| head_str(v, 30)).collect();
-                line.push_str(&format!(", values: {}", shown.join(" | ")));
+                line.push_str(&format!(", {} distinct, values: {}", shown.len(), shown.join(" | ")));
             } else if let Some(d) = c["distinct"].as_i64() {
                 line.push_str(&format!(", {d} distinct"));
             }

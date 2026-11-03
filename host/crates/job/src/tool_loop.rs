@@ -2039,7 +2039,7 @@ impl Job {
     async fn query_table(&self, h: &Host<'_>, path: &str, sql: &str, limit: &str, listed: bool) -> JR<Value> {
         let refused = |reason: &str, detail: &str| dict(vec![("ok", json!(false)), ("reason", s(reason)), ("path", s(path)), ("detail", s(detail))]);
         if !earendel_tables::is_table(path) {
-            return Ok(refused("not_a_table", "Give a .csv, .tsv, .txt, .xlsx, .xlsm, .xls or .ods file."));
+            return Ok(refused("not_a_table", "Give a .csv, .tsv, .txt, .xlsx, .xlsm, .xls, .ods or .xml file."));
         }
         let Some(file) = self.table_file(h, path, listed)? else {
             return Ok(refused("file_missing", "No such table among the project's files or the person's files in build/in/."));

@@ -5,7 +5,7 @@ docs/design/big-tables.md). Fetched once at build time from crates.io, pinned wi
 `host/crates/tables/Cargo.toml` and by checksum in `host/Cargo.lock`; nothing is downloaded at run
 time. Every license is compatible with AGPL-3.0. License texts of the direct dependencies (in bold)
 not already listed for earendel-documents are in `scripts/licenses/` (`duckdb-MIT.txt`,
-`csv-MIT.txt`, `encoding_rs-MIT.txt` with `encoding_rs-WHATWG.txt`; calamine and zip are shared with earendel-documents).
+`csv-MIT.txt`, `encoding_rs-MIT.txt` with `encoding_rs-WHATWG.txt`; calamine, zip and quick-xml (XML exports, 0.41.0, MIT) are shared with earendel-documents).
 
 - DuckDB is compiled from the source tarball shipped inside `libduckdb-sys` (`bundled`): DuckDB
   1.5.x, MIT, Stichting DuckDB Foundation; its own third-party components are listed in DuckDB's

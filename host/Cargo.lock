@@ -822,6 +822,7 @@ dependencies = [
  "duckdb",
  "encoding_rs",
  "libc",
+ "quick-xml",
  "serde_json",
  "sha2",
  "zip 8.6.0",
