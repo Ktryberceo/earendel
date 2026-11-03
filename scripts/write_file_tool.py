@@ -259,9 +259,10 @@ class Tools:
         __files__=None,
         __user__=None,
         __event_emitter__=None,
+        __metadata__=None,
     ) -> str:
         """
-        Risponde da una tabella allegata (CSV, TSV, Excel) di qualunque dimensione senza leggerla tutta: senza sql dà colonne, tipi e prime righe; con sql esegue una SELECT (DuckDB) su tutte le righe e dà risultati esatti. Usalo per ogni totale, conteggio, classifica, filtro o raggruppamento per data su una tabella, e rispondi dal risultato.
+        Risponde da una tabella allegata (CSV, TSV, Excel, XML) di qualunque dimensione senza leggerla tutta: senza sql dà colonne, tipi e prime righe; con sql esegue una SELECT (DuckDB) su tutte le righe e dà risultati esatti. Usalo per ogni totale, conteggio, classifica, filtro o raggruppamento per data su una tabella, e rispondi dal risultato.
         :param sql: Una SELECT sulla tabella t (in un Excel, sui nomi dei fogli dati dalla scheda), nomi di colonna tra virgolette doppie, per esempio SELECT "Cliente", sum("Importo") FROM t GROUP BY ALL ORDER BY 2 DESC LIMIT 10; date: "Scadenza" < oggi() - INTERVAL 90 DAY
         :param file: Facoltativo: il nome del file, se sono allegate più tabelle
         :param limit: Facoltativo: quante righe mostrare, al massimo 200
@@ -272,7 +273,8 @@ class Tools:
         found = [(item, f) for item, f in await accessible(chat_files(__files__), __user__)
                  if earendel_tabular is not None and earendel_tabular.is_table_name(item.get('name') or f.filename or '')]
         if not found:
-            return json.dumps({'error': 'Nessuna tabella allegata (CSV, TSV, Excel) in questa chat.'}, ensure_ascii=False)
+            return json.dumps({'error': 'Nessuna tabella allegata (CSV, TSV, Excel, XML) in questa chat. Non dare cifre: '
+                                        "di' alla persona che la tabella non si è potuta leggere."}, ensure_ascii=False)
         names = [item.get('name') or f.filename for item, f in found]
         wanted = (file or '').strip().casefold()
         index = next((i for i, n in enumerate(names) if wanted and wanted in n.casefold()), 0)
@@ -282,7 +284,12 @@ class Tools:
         sql = sql.strip() if isinstance(sql, str) else ''
         result = await asyncio.to_thread(ask, path, name, sql or None, limit)
         if not isinstance(result, dict):
-            return json.dumps({'error': 'Il motore delle tabelle di Earendel non risponde ora: per contare o sommare usa search_document.'}, ensure_ascii=False)
+            return json.dumps({'error': 'Il motore delle tabelle di Earendel non risponde ora. Non dare cifre: di\' alla '
+                                        'persona che la tabella non si è potuta interrogare.'}, ensure_ascii=False)
+        chat_id = (__metadata__ or {}).get('chat_id') if isinstance(__metadata__, dict) else None
+        if result.get('ok'):
+            # The figures the answer may quote (earendel_tabular.guarded_answer, the filter's outlet).
+            earendel_tabular.remember_figures(chat_id, json.dumps(result.get('rows', [])) + result.get('card_text', ''), result=bool(sql))
         if sql and __event_emitter__ is not None:
             # The person sees the query the figures come from.
             await __event_emitter__({'type': 'status', 'data': {'description': f'Query su {name}: {sql[:300]}', 'done': True}})

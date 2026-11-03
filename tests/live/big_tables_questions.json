@@ -1,0 +1,50 @@
+{
+  "scadenziario.csv": [
+    "Dal file allegato: quanto c'è da incassare in totale?",
+    "Quanto di questo è già scaduto e quanto è oltre 90 giorni?",
+    "Quali sono i cinque clienti con più importo da incassare, con le cifre?",
+    "Quante fatture ci sono per ogni stato?",
+    "Quanti clienti diversi ci sono nello scadenziario?",
+    "Quanto da incassare ha ciascun agente, dal più alto al più basso?",
+    "Confronta l'importo fatturato nel 2025 con quello del 2024.",
+    "Mostrami le dieci fatture aperte più vecchie, con cliente e ritardo.",
+    "Qual è il ritardo medio delle fatture scadute, per zona?",
+    "Dammi tre insight concreti su questo scadenziario: cosa dovrei fare questa settimana per incassare prima?"
+  ],
+  "movimenti.csv": [
+    "Quante righe ha il file allegato?",
+    "Qual è l'importo totale dei movimenti?",
+    "Totale degli importi per agente, con le cifre esatte.",
+    "Quanto risulta non pagato con scadenza oltre 90 giorni fa?",
+    "Quali sono i tre clienti con l'importo più alto?",
+    "Quanti movimenti sono stati pagati e quanti no?",
+    "Importo totale per mese negli ultimi sei mesi.",
+    "Confronta il primo trimestre di quest'anno con lo stesso trimestre dell'anno scorso.",
+    "Qual è il movimento singolo più grande e di chi è?",
+    "Cosa noti di strano o interessante in questi movimenti?"
+  ],
+  "registro.xlsx": [
+    "Nel file Excel allegato, qual è il totale degli importi del foglio Fatture?",
+    "Quali sono i tre clienti con il totale più alto?",
+    "Quante fatture ci sono per categoria?",
+    "Quanto vale la somma del foglio Note?",
+    "Qual è la fattura più recente e di quanto è?",
+    "Totale per mese, dal più recente.",
+    "Quanti clienti diversi ci sono?",
+    "Confronta Servizi e Materiali: importo totale e numero di fatture.",
+    "Qual è l'importo medio per fattura?",
+    "Dammi un riassunto in tre punti di cosa dice questo registro."
+  ],
+  "fatture.xml": [
+    "Nell'XML allegato, quante fatture ci sono e qual è il totale?",
+    "Quante righe di dettaglio ci sono in tutto?",
+    "Quali sono i tre clienti con il totale più alto?",
+    "Qual è la fattura con più righe?",
+    "Totale per mese di emissione.",
+    "Le righe di ogni fattura sommano al suo totale? Dimmi se ce n'è qualcuna che non torna.",
+    "Quanti clienti diversi ci sono?",
+    "Qual è l'importo medio di una riga?",
+    "Elenca le cinque fatture più alte con numero, data e cliente.",
+    "Cosa dovrei sapere di questo export prima di mandarlo al commercialista?"
+  ]
+}

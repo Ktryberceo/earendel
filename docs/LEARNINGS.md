@@ -2864,3 +2864,7 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
   tables only becomes the chat. `approx_count_distinct` is HyperLogLog: a card's counts must be exact.
 - Read the saved message's `output` (function_call / function_call_output) before guessing: the
   tool calls and their answers are all there.
+- (2026-11-03, later) quick-xml's `trim_text(true)` also drops the spaces around an entity: «Bottega
+  &amp; Figli» became «Bottega&Figli». Trim a value whole at its end tag instead. In the routing
+  rules, words that name an attachment («file Excel», «foglio», «questo export») read as requests
+  for a file; on attached tables only verbs that save, download or export count.

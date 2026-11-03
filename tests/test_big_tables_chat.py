@@ -134,7 +134,7 @@ class QueryTool(unittest.TestCase):
         self.assertIn('Nessuna tabella', self.run_tool()['error'])
         self.setUp()
         tool.HOST_TABLE = lambda path, name, sql=None, limit=None: None
-        self.assertIn('search_document', self.run_tool(sql='SELECT 1')['error'])
+        self.assertIn('Non dare cifre', self.run_tool(sql='SELECT 1')['error'])
 
 
 class HostClient(unittest.TestCase):
@@ -242,3 +242,29 @@ class ToolsStillFindTheTable(unittest.TestCase):
             tool.ORIGINAL_TEXT = None
         self.assertNotIn('error', result, result)
         self.assertEqual(result['files'][0]['lines_found'], 3000)
+
+
+class FigureGuard(unittest.TestCase):
+    """earendel_tabular.guarded_answer: figures only from query results, the card or exact figures."""
+
+    def test_figures_are_read_either_way_and_years_dates_and_counts_are_not_figures(self):
+        found = tabular.figures_in('Totale 1.234.567,89 € (73538.96), 1,234.50 e 1.234; il 15/03/2026, nel 2026, il 35%, 5 clienti, 874 fatture, alle 10:30')
+        self.assertEqual(found['1.234.567,89'], {tabular.Decimal('1234567.89')})
+        self.assertEqual(found['1,234.50'], {tabular.Decimal('1234.50')})
+        self.assertEqual(found['1.234'], {tabular.Decimal('1.234'), tabular.Decimal('1234')})
+        self.assertIn('874', found)
+        for not_figure in ('2026', '15/03/2026', '35', '5', '10:30'):
+            self.assertNotIn(not_figure, found)
+
+    def test_a_verified_answer_passes_an_invented_figure_is_named_and_no_query_means_no_figure(self):
+        tabular.table_turn('g1', True)
+        tabular.remember_figures('g1', '[["Alfa", "73538.96"], ["Beta", "1234567.89"]]', result=True)
+        ok = 'Alfa ha 73.538,96 € e Beta circa 1.234.568 €.'
+        self.assertEqual(tabular.guarded_answer('g1', ok), ok)
+        self.assertIn('99.999,00', tabular.guarded_answer('g1', 'Gamma ha 99.999,00 €.').splitlines()[-1])
+        tabular.table_turn('g2', True)
+        tabular.remember_figures('g2', 'Table t: 874 rows')
+        self.assertEqual(tabular.guarded_answer('g2', 'In totale 5.000,00 €.'), tabular.REFUSAL)
+        self.assertEqual(tabular.guarded_answer('g2', 'Ci sono 874 righe.'), 'Ci sono 874 righe.', 'a figure of the card')
+        tabular.table_turn('g3', False)
+        self.assertEqual(tabular.guarded_answer('g3', 'Costa 5.000 €.'), 'Costa 5.000 €.', 'no table this turn: untouched')

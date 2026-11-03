@@ -101,6 +101,14 @@ beforehand»): Earendel converts Windows-1252 to UTF-8 itself (encoding_rs) befo
    an integer code with leading zeros stays text, a date when every filled cell is dd/mm/yyyy (or
    mm/dd/yyyy when a second part exceeds 12) or yyyy-mm-dd. Numbers become `DECIMAL(38, s)` with the
    largest scale seen, so sums are exact; dates `DATE`.
+4b. *XML exports* (`.xml`): two streaming passes (quick-xml). The first counts element paths; the
+   record is the outermost repeated element that carries fields (attributes or child elements), its
+   attributes and the text of its descendants are columns («cliente/nome», «cliente/attr»). An
+   element with fields that repeats inside a record (an invoice's lines) is a table of its own named
+   after the element; every table has `_record`, the record's number, so
+   `JOIN riga USING (_record)` joins lines to their invoice. A value repeated inside one record is
+   joined with «; ». The second pass writes one CSV per table, then the same typing as any CSV.
+   Declared encodings other than UTF-8 are not converted yet.
 5. *Card*: rows, per column type, filled and empty cells, min and max, a few distinct values for
    short text columns, 5 sample rows, and how the file was read. Its text form is about 1–3 KB.
 6. *Query*: one SQL statement, wrapped as `SELECT COLUMNS(*)::VARCHAR FROM (<sql>) LIMIT n+1`, on a
@@ -121,6 +129,26 @@ table attachment in the prompt (full context, so Open WebUI asks no search queri
 `query_table` method of the chat's tool module runs queries. `serve.py` replaces Open WebUI's CSV
 and Excel loaders by one that stores only the header and first lines, so a table is never embedded
 row by row. A small CSV (≤ 24,000 characters) still goes whole with its exact figures, as before.
+
+**Guard on figures.** An answer about an attached table quotes only numbers that came from a query
+result, the card or the filter's exact figures: the chat's `query_table` records each result per
+chat (`earendel_tabular.remember_figures`), the filter's inlet marks a turn that carries a table, and
+its outlet (`earendel_tabular.guarded_answer`) checks every figure of the answer (numbers of at least
+100 or with decimals, written the Italian or the English way, rounding to 0–2 decimals allowed;
+years, dates, percentages and small counts are not figures). No query result in the chat and a
+figure in the answer: the answer is replaced by a plain sentence that the table could not be
+queried and no figure is given. Figures no query gave beside verified ones: a note names them. The
+tools' errors and the system note also tell the model to give no figure when a query fails.
+
+**End-to-end check without a model** (`tests/test_big_tables_end_to_end.py`): for a ledger shaped
+like the live file, a movements CSV (100,000 rows; 2,000,000 with `EARENDEL_E2E_FULL=1`), a
+two-sheet workbook with a title row and decimal commas, and an XML export, the request Open WebUI
+sends goes through the host's real routing (with a classifier that answers run_command or
+start_project), the real filter, the chat tool under Open WebUI's file rule, the host's real tables
+route (`earendel-tables-check`, a test binary) and the outlet. It asserts the card and the system
+note are in the model's request with no file item left for retrieval and no row past the sample,
+that every question in `tests/live/big_tables_questions.json` routes to the chat, that the queries
+give the true figures, and that an invented figure is named or refused.
 
 ## 5. Safety
 

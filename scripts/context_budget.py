@@ -215,7 +215,8 @@ HOST_TABLE = None
 QUERY_NOTE = ("<earendel>Each attached table is described by its card: columns, types, ranges and first rows; its "
               "other rows are not in front of you. For any total, count, ranking, filter or date bucket call query_table "
               "with one SQL SELECT over all rows and answer only from its exact result, saying which query gave it. "
-              "Never estimate from the first rows.</earendel>")
+              "Never estimate from the first rows. If query_table fails or is not available, say plainly that the "
+              "table could not be queried and give no figure.</earendel>")
 
 
 CARD_WAIT_S = 45
@@ -303,6 +304,7 @@ async def choose_file_context(body, lookup=None, question=None, tables=None, use
                     group[index] = {"type": "text", "name": name, "content": card["card_text"], "context": "full",
                                     FILE_ID_KEY: item.get("id")}
                     found["cards"] = found.get("cards", 0) + 1
+                    found.setdefault("card_texts", []).append(card["card_text"])
                     continue
             if earendel_tabular is not None and isinstance(original, str) and earendel_tabular.delimiter(original):
                 if item.get("id") not in seen:
@@ -940,6 +942,13 @@ class Filter:
             add_system_note(body, figures)
         if found.get("cards"):
             add_system_note(body, QUERY_NOTE)
+        if earendel_tabular is not None:
+            # The outlet keeps this turn's answer to figures from queries, the card or the exact figures.
+            chat_id = (__metadata__ or {}).get("chat_id") if isinstance(__metadata__, dict) else None
+            chat_id = chat_id or __chat_id__ or body.get("chat_id")
+            earendel_tabular.table_turn(chat_id, bool(found.get("cards") or tables))
+            for text in found.get("card_texts", []) + ([figures] if figures else []):
+                earendel_tabular.remember_figures(chat_id, text)
         if any(isinstance(item, dict) and item.get("type") in ("file", "text") for group in file_groups(body) for item in group):
             add_system_note(body, ATTACHED_NOTE)
         note = answer_note(found)
@@ -1005,6 +1014,15 @@ class Filter:
             assistant["output"] = [{"type": "message", "role": "assistant", "status": "completed",
                                     "content": [{"type": "output_text", "text": text}]}]
             await _show(__event_emitter__, text)
+        if earendel_tabular is not None and isinstance(assistant, dict) and isinstance(assistant.get("content"), str):
+            # An answer about an attached table quotes only figures a query, the card or the exact
+            # figures gave (earendel_tabular.guarded_answer). Live final28h: invented client totals.
+            guarded = earendel_tabular.guarded_answer(body.get("chat_id"), assistant["content"])
+            if guarded != assistant["content"]:
+                assistant["content"] = guarded
+                assistant["output"] = [{"type": "message", "role": "assistant", "status": "completed",
+                                        "content": [{"type": "output_text", "text": guarded}]}]
+                await _show(__event_emitter__, guarded)
         decision = choose(question)
         if decision.kind == "calculation" and isinstance(assistant, dict):
             text = decision.shown or "Non ho un calcolo verificato per questa richiesta. Non invento il numero."

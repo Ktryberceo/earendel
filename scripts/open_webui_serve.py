@@ -76,6 +76,36 @@ def patch_excel_loader(loaders):
     return True
 
 
+def patch_xml_loader(loaders):
+    """XML: Open WebUI stores the whole text (TextLoader, `unstructured` is not in the bundle) and
+    embeds it. A larger file is stored as its first lines; the host reads its records as tables.
+    False when this Open WebUI differs."""
+    chooser = getattr(loaders, 'Loader', None)
+    document = getattr(loaders, 'Document', None)
+    if chooser is None or document is None or not hasattr(chooser, '_get_loader'):
+        return False
+    try:
+        import earendel_tabular
+    except ImportError:
+        return False
+    original = chooser._get_loader
+
+    class XmlLoader:
+        def __init__(self, file_path):
+            self.file_path = file_path
+
+        def load(self):
+            return [document(page_content=earendel_tabular.xml_text(self.file_path), metadata={'source': self.file_path})]
+
+    def _get_loader(self, filename, file_content_type, file_path):
+        if isinstance(filename, str) and filename.lower().endswith('.xml'):
+            return XmlLoader(file_path)
+        return original(self, filename, file_content_type, file_path)
+
+    chooser._get_loader = _get_loader
+    return True
+
+
 def arguments(argv):
     if len(argv) != 4 or argv[2] != '--port' or not argv[3].isdigit():
         raise SystemExit('usage: serve.py <site-packages> --port N')
@@ -95,6 +125,8 @@ def main(argv):
         print('[serve] CSV loader left as Open WebUI ships it', file=sys.stderr)
     if not patch_excel_loader(loaders):
         print('[serve] Excel loader left as Open WebUI ships it', file=sys.stderr)
+    if not patch_xml_loader(loaders):
+        print('[serve] XML loader left as Open WebUI ships it', file=sys.stderr)
     import uvicorn
     from open_webui.env import UVICORN_WS_PER_MESSAGE_DEFLATE
 

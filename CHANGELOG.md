@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Tables answered exactly, in chat and jobs: CSV, Excel and XML
+- Live final28h: with a real ledger attached, every `query_table` call answered «no table attached»
+  (Open WebUI's tools read only items of type "file", and the filter had replaced the table's item
+  with its card), the follow-up went to run_command and ranked single invoices as client totals, and
+  the card's client count was an estimate. Fixed: the card's item keeps the file id for the tools; a
+  question on attached tables is the chat by rule (any wording, CSV, Excel or XML; a noun that names
+  the attachment is not a request), and a classifier's run_command on tables only becomes the chat;
+  distinct counts are exact.
+- XML exports are tables: the outermost repeated element is a row, attributes and nested fields are
+  columns, a list inside each record (an invoice's lines) is a table of its own joined by `_record`.
+- A guard on figures: an answer about an attached table may quote only numbers a query, the card or
+  the exact figures gave. Without any query result the answer says plainly that the table could not
+  be queried and gives no figure; figures no query gave are named in a note.
+- `tests/test_big_tables_end_to_end.py` drives four fixtures (ledger, large CSV, two-sheet workbook,
+  XML) through the real routing, filter, chat tool, host route and outlet without a model;
+  `tests/live/BIG_TABLES.md` lists ten questions per fixture for the live run.
+
 ### CSV and spreadsheets of any size: Arc answers by queries, never by reading or indexing them
 - New table engine in the host (`earendel-tables`, docs/design/big-tables.md): DuckDB (MIT, compiled
   in, no extension, nothing downloaded) prepares a CSV/TSV or a workbook (.xlsx, .xls, .ods through

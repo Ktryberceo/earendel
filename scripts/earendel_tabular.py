@@ -15,7 +15,8 @@ import re
 import urllib.error
 import urllib.request
 from datetime import date
-from decimal import Decimal
+from collections import OrderedDict
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 # A number written with a decimal comma (thousands dots allowed), or with a decimal point (thousands
 # commas allowed); currency signs and spaces around it are ignored.
@@ -277,7 +278,7 @@ def figures(text):
 
 # Tables of any size are carded and queried by the host's DuckDB (docs/design/big-tables.md,
 # host/crates/host/src/tables_route.rs); the chat never embeds or reads them whole.
-TABLE_NAMES = ('.csv', '.tsv', '.xlsx', '.xlsm', '.xls', '.ods')
+TABLE_NAMES = ('.csv', '.tsv', '.xlsx', '.xlsm', '.xls', '.ods', '.xml')
 PREVIEW_LINES = 20
 PREVIEW_BYTES = 64 * 1024
 
@@ -354,3 +355,134 @@ def workbook_preview_text(file_path):
         book.close()
     return ('[A workbook; below, the first rows of each sheet. Earendel answers totals, counts and filters over '
             'all its rows with query_table.]\n' + '\n\n'.join(parts))
+
+
+XML_WHOLE_BYTES = 24_000
+
+
+def xml_text(file_path):
+    """What Open WebUI stores for an uploaded XML file: a small one whole (it may be a document, not
+    a table), a larger one as its first lines; the host answers over all its records."""
+    if os.path.getsize(file_path) <= XML_WHOLE_BYTES:
+        with open(file_path, 'rb') as handle:
+            return handle.read().decode('utf-8', 'replace')
+    return preview_text(file_path)
+
+
+# The guard on figures (docs/design/big-tables.md §5): an answer about an attached table quotes only
+# numbers that came from a query result, the card or the filter's exact figures. The chat's tool
+# records results per chat, the filter's outlet checks the answer. Live final28h: Arc listed single
+# invoices as client totals, stated as fact.
+TABLE_CHATS = OrderedDict()
+MAX_CHATS = 50
+NUMBER = re.compile(r'(?<![\w/:-])[-+]?\d[\d.,\u00a0\u202f]*(?<=\d)(?![\w/:]|\s?%)')
+NOT_A_FIGURE = re.compile(r'^(?:19|20)\d{2}$')
+REFUSAL = ('Non sono riuscito a interrogare la tabella allegata, quindi non do cifre: un numero che non viene '
+           'da una query sul file potrebbe essere sbagliato. Riprova la domanda; se succede ancora, il motore '
+           'delle tabelle di Earendel non risponde.')
+UNVERIFIED_NOTE = 'Attenzione: queste cifre non vengono da una query sulla tabella e vanno verificate: {}.'
+
+
+def _chat(chat_id):
+    entry = TABLE_CHATS.get(chat_id)
+    if entry is None:
+        entry = TABLE_CHATS[chat_id] = {'figures': set(), 'results': 0}
+        while len(TABLE_CHATS) > MAX_CHATS:
+            TABLE_CHATS.popitem(last=False)
+    TABLE_CHATS.move_to_end(chat_id)
+    return entry
+
+
+def readings(token):
+    """The values a written number may mean: «1.234» is 1234 in Italian and 1.234 in English."""
+    raw = token.replace('\u00a0', '').replace('\u202f', '').strip('+')
+    values = set()
+    candidates = []
+    if ',' in raw and '.' in raw:
+        decimal_mark = ',' if raw.rfind(',') > raw.rfind('.') else '.'
+        thousands = '.' if decimal_mark == ',' else ','
+        candidates.append(raw.replace(thousands, '').replace(decimal_mark, '.'))
+    elif ',' in raw:
+        candidates.append(raw.replace('.', '').replace(',', '.'))
+        if re.fullmatch(r'-?\d{1,3}(?:,\d{3})+', raw):
+            candidates.append(raw.replace(',', ''))
+    elif '.' in raw:
+        candidates.append(raw)
+        if re.fullmatch(r'-?\d{1,3}(?:\.\d{3})+', raw):
+            candidates.append(raw.replace('.', ''))
+    else:
+        candidates.append(raw)
+    for c in candidates:
+        try:
+            values.add(Decimal(c))
+        except InvalidOperation:
+            continue
+    return values
+
+
+def figures_in(text):
+    """{token: values} of the figures in `text`: numbers of at least 100 or with decimals; years,
+    dates, times, percentages and small counts are not figures."""
+    found = {}
+    for match in NUMBER.finditer(text or ''):
+        token = match.group(0).rstrip('.,')
+        if NOT_A_FIGURE.match(token):
+            continue
+        values = readings(token)
+        if values and any(abs(v) >= 100 or v != v.to_integral_value() for v in values):
+            found[token] = values
+    return found
+
+
+def remember_figures(chat_id, text, result=False):
+    """The numbers in `text` (a query result, a card, the filter's figures) may be quoted in `chat_id`."""
+    if not chat_id:
+        return
+    entry = _chat(chat_id)
+    for values in figures_in(text).values():
+        entry['figures'].update(values)
+    for match in NUMBER.finditer(text or ''):
+        entry['figures'].update(readings(match.group(0).rstrip('.,')))
+    if result:
+        entry['results'] += 1
+
+
+def _matches(value, allowed):
+    for known in allowed:
+        if value == known:
+            return True
+        for places in ('1', '0.1', '0.01'):
+            if value == known.quantize(Decimal(places), rounding=ROUND_HALF_UP):
+                return True
+    return False
+
+
+def table_turn(chat_id, on):
+    """Whether this turn of `chat_id` carries an attached table (set by the filter's inlet)."""
+    if chat_id:
+        _chat(chat_id)['active'] = bool(on)
+
+
+def unverified(chat_id, answer):
+    """None when `chat_id` had no table this turn; else (results, [figures of `answer` that no query
+    result, card or exact figure gave])."""
+    entry = TABLE_CHATS.get(chat_id)
+    if entry is None or not entry.get('active'):
+        return None
+    wrong = [token for token, values in figures_in(answer).items() if not any(_matches(v, entry['figures']) for v in values)]
+    return entry['results'], wrong
+
+
+def guarded_answer(chat_id, answer):
+    """The answer as it may reach the person: unchanged when every figure is verified; the plain
+    refusal when it quotes figures and no query ever answered; else with a note naming the
+    figures that no query gave."""
+    found = unverified(chat_id, answer)
+    if found is None:
+        return answer
+    results, wrong = found
+    if not wrong:
+        return answer
+    if results == 0:
+        return REFUSAL
+    return f'{answer.rstrip()}\n\n_{UNVERIFIED_NOTE.format(", ".join(wrong[:8]))}_'
