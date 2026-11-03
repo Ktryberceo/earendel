@@ -115,8 +115,8 @@ of the budget.
 | Segment | Time | What happened |
 |---|---|---|
 | route, brief, contract | 93 s | 40 s waiting for memory, brief, contract 11 s |
-| first build (rounds 1–28) | 268 s | main.py, tests, samples, unittest green, `python_check` green |
-| first finish → checker | 6 s | `not_matched`, prova 1 (see below), block 1 of 2 |
+| first build (rounds 1–28) | 220 s | main.py, tests, samples, unittest green, `python_check` green |
+| finish (rounds 28–29) → checker | 48 s | acceptance spec 24 s; `not_matched`, prova 1 (see below), block 1 of 2 |
 | rounds 30–53 | 900 s | Arc rewrites separator sniffing on a phantom bug; 4 turns lost to the thinking budget |
 | second finish → checker | 4 s | the same `not_matched`, block 2 of 2 |
 | rounds 55–71 | 970 s | more sniffing rewrites; 2 turns lost to the thinking budget; one turn re-read 37 217 prompt tokens (71 s) |
