@@ -364,7 +364,8 @@ fn a_contract_that_failed_before_the_code_is_asked_again_and_run_at_finish() {
 }
 
 /// A background command on the real sandbox through the job's workspace: its output arrives while
-/// it runs, the workspace's lock stays free for files, a foreground run waits its turn, stop ends it.
+/// it runs, the workspace's lock stays free for files and one command beside it, a check waits its
+/// turn, stop ends it.
 #[test]
 fn a_background_shell_line_leaves_the_workspace_free_and_stops_on_request() {
     use crate::jobs_host::Workspace as _;
@@ -381,8 +382,10 @@ fn a_background_shell_line_leaves_the_workspace_free_and_stops_on_request() {
     }
     assert_eq!(run.output_since(0).0, "begin\n");
     assert_eq!(ws.read_file(&s("main.py")).unwrap(), s("print('main')\n"));
-    let busy = crate::bridge::block_on(ws.run_shell(s("echo now"), Value::Null, json!(10), Value::Null)).unwrap();
-    assert_eq!(busy["reason"], json!("workspace_busy"), "{busy}");
+    let beside = crate::bridge::block_on(ws.run_shell(s("echo now"), Value::Null, json!(10), Value::Null)).unwrap();
+    assert_eq!(beside["stdout"], json!("now\n"), "one command runs beside it: {beside}");
+    let busy = crate::bridge::block_on(ws.run(s("python_check"), s("main.py"), Value::Null, json!(10))).unwrap();
+    assert_eq!(busy["reason"], json!("workspace_busy"), "a check waits its turn: {busy}");
     run.stop();
     let asked = std::time::Instant::now();
     while run.finished().is_none() && asked.elapsed() < std::time::Duration::from_secs(10) {
