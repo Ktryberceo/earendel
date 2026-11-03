@@ -53,8 +53,16 @@ native lookups skip the web area, chat text is read from `#messages-container`, 
 stop at the first match). On 2026-11-03 full walks of a long day's web view took 4–11 s each.
 
 Exit code: `0` all passed or skipped, `1` a check failed, `2` refused to start, `3` the suite
-could not drive something (BLOCKED: no verdict on the app, read the reason), `4` a `--foreground`
-run stopped because someone came back. When a step is BLOCKED and Earendel does not answer
+could not drive something (BLOCKED: no verdict on the app, read the reason) or the app answered
+but the suite did not see it (UNSEEN: the host's events.jsonl has the step's request and its end;
+a fault of the suite's reading), `4` a `--foreground` run stopped because someone came back.
+
+Each message is matched to its own request by request id in events.jsonl: the first request
+after the mark that no earlier step claimed. The host rewrites events.jsonl every 60 s once it
+holds events older than 24 h (a new file renamed over the old one), so after a rewrite the suite
+reads the whole file again and keeps the records timed from its mark on. A step starts only when
+every request this run made has ended (at most 10 minutes, noted in the report), so an answer a
+step gave up on never runs under the next step. When a step is BLOCKED and Earendel does not answer
 accessibility at all (an empty or slow window list), the report says so and holds a `sample` of
 the app's threads: that is a hang of the app, not of the suite.
 
