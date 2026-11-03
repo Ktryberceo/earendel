@@ -9,7 +9,11 @@ between fields, decimal commas and thousands dots kept as written.
 """
 import csv
 import io
+import json
+import os
 import re
+import urllib.error
+import urllib.request
 from datetime import date
 from decimal import Decimal
 
@@ -269,3 +273,84 @@ def figures(text):
         groups.append({'by': [part[0] for part in parts], 'values': values})
     return {'rows': len(rows), 'columns': columns, 'totals': sums, 'groups': groups}
 
+
+
+# Tables of any size are carded and queried by the host's DuckDB (docs/design/big-tables.md,
+# host/crates/host/src/tables_route.rs); the chat never embeds or reads them whole.
+TABLE_NAMES = ('.csv', '.tsv', '.xlsx', '.xlsm', '.xls', '.ods')
+PREVIEW_LINES = 20
+PREVIEW_BYTES = 64 * 1024
+
+
+def is_table_name(name):
+    return isinstance(name, str) and name.lower().endswith(TABLE_NAMES)
+
+
+def host_table(path, name=None, sql=None, limit=None, timeout=120):
+    """The host's answer for the table at `path` (an uploaded file): its card without `sql`, else the
+    query's result; None when the host is not reachable (a chat in Docker, an older host) or did not
+    answer within `timeout` (a first card of a file of several GB; the host goes on preparing it)."""
+    url, key = os.environ.get('EARENDEL_TABLES_URL'), os.environ.get('EARENDEL_TABLES_KEY')
+    if not url or not key or not path:
+        return None
+    body = {'path': str(path)}
+    if name:
+        body['name'] = name
+    if sql:
+        body['sql'] = sql
+    if limit:
+        body['limit'] = limit
+    request = urllib.request.Request(url, data=json.dumps(body).encode('utf-8'), method='POST',
+                                     headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {key}'})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=timeout) as reply:
+            return json.loads(reply.read())
+    except urllib.error.HTTPError as error:
+        try:
+            return json.loads(error.read())
+        except Exception:
+            return None
+    except Exception:
+        return None
+
+
+def preview_text(file_path, name=None):
+    """What Open WebUI stores (and indexes) for an uploaded CSV: its first lines, never one document
+    per row. Live final28f: 874 rows embedded on the CPU kept the chat waiting for twelve minutes."""
+    with open(file_path, 'rb') as handle:
+        raw = handle.read(PREVIEW_BYTES)
+    for encoding in ('utf-8-sig', 'cp1252'):
+        try:
+            text = raw.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+    else:
+        text = raw.decode('utf-8', 'replace')
+    lines = [line for line in text.replace('\r\n', '\n').split('\n') if line.strip()][:PREVIEW_LINES + 1]
+    head = (f'[A table; below, its first {max(len(lines) - 1, 0)} rows as written. Earendel answers totals, counts '
+            f'and filters over all its rows with query_table.]')
+    return head + '\n' + '\n'.join(lines)
+
+
+def workbook_preview_text(file_path):
+    """The first rows of each sheet of a workbook, for Open WebUI's store (openpyxl in read-only mode
+    streams them; the rest of the sheet is never loaded)."""
+    import openpyxl
+    book = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
+    parts = []
+    try:
+        for sheet in book.worksheets[:10]:
+            rows = []
+            for row in sheet.iter_rows(max_row=PREVIEW_LINES + 1, values_only=True):
+                cells = ['' if v is None else str(v) for v in row]
+                while cells and not cells[-1]:
+                    cells.pop()
+                if cells:
+                    rows.append('\t'.join(cells))
+            parts.append(f'Sheet: {sheet.title}\n' + '\n'.join(rows))
+    finally:
+        book.close()
+    return ('[A workbook; below, the first rows of each sheet. Earendel answers totals, counts and filters over '
+            'all its rows with query_table.]\n' + '\n\n'.join(parts))

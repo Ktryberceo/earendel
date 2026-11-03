@@ -632,6 +632,23 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         writer.write(&answer).await?;
         return Ok(());
     }
+    if route == crate::tables_route::ROUTE {
+        let caller = crate::web_search::Caller {
+            host: header(&headers, "host").to_string(),
+            origin: header(&headers, "origin").to_string(),
+            fetch_site: header(&headers, "sec-fetch-site").to_string(),
+            authorization: header(&headers, "authorization").to_string(),
+        };
+        let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
+        let method = method.to_string();
+        let (code, answer) = tokio::task::spawn_blocking(move || {
+            crate::tables_route::answer(&method, &body, &caller, crate::web_search::local_key(), &crate::tables_route::uploads())
+        })
+        .await
+        .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+        writer.write(&reply_json(code, &answer)).await?;
+        return Ok(());
+    }
     if route.starts_with("/earendel/web/") {
         let query = web::urlparse(&path)?.query;
         let caller = crate::web_search::Caller {

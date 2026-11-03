@@ -33,7 +33,18 @@ fn config(temp: &Path, search: Search) -> Config {
         voice: Voice::default(),
         connectors: None,
         sessions: None,
+        tables: None,
     }
+}
+
+#[test]
+fn the_chat_is_told_where_the_host_reads_tables() {
+    let temp = std::env::temp_dir().join(format!("earendel-chat-tables-{}", std::process::id()));
+    let off = config(&temp, Search::Off).child_env(&[]);
+    assert_eq!(get(&off, crate::tables_route::URL_ENV), None);
+    let on = Config { tables: Some(("http://127.0.0.1:47321/earendel/tables".into(), "k".repeat(64))), ..config(&temp, Search::Off) }.child_env(&[]);
+    assert_eq!(get(&on, crate::tables_route::URL_ENV), Some("http://127.0.0.1:47321/earendel/tables"));
+    assert_eq!(get(&on, crate::tables_route::KEY_ENV).map(str::len), Some(64));
 }
 
 fn get<'a>(env: &'a [(String, String)], key: &str) -> Option<&'a str> {

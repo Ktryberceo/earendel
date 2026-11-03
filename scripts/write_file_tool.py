@@ -39,6 +39,21 @@ ACCESSIBLE_FILES = None
 # The text of an uploaded file as the person wrote it (file -> str or None); tests replace it.
 ORIGINAL_TEXT = None
 TABLE_SUFFIXES = ('.csv', '.tsv')
+# The local path of an uploaded file (file -> str or None) and the host's table engine
+# (path, name, sql, limit -> dict or None); tests replace them.
+STORED_PATH = None
+HOST_TABLE = None
+
+
+def stored_path(file):
+    """Where Open WebUI keeps the uploaded file on this Mac; None when unknown."""
+    if STORED_PATH is not None:
+        return STORED_PATH(file)
+    try:
+        from open_webui.storage.provider import Storage
+        return Storage.get_file(file.path)
+    except Exception:
+        return None
 
 
 def original_text(file):
@@ -219,6 +234,48 @@ class Tools:
         if notes:
             summary['note'] = ' '.join(notes)
         return json.dumps(summary, ensure_ascii=False)
+
+    async def query_table(
+        self,
+        sql: str | None = None,
+        file: str | None = None,
+        limit: int | None = None,
+        __files__=None,
+        __user__=None,
+        __event_emitter__=None,
+    ) -> str:
+        """
+        Risponde da una tabella allegata (CSV, TSV, Excel) di qualunque dimensione senza leggerla tutta: senza sql dà colonne, tipi e prime righe; con sql esegue una SELECT (DuckDB) su tutte le righe e dà risultati esatti. Usalo per ogni totale, conteggio, classifica, filtro o raggruppamento per data su una tabella, e rispondi dal risultato.
+        :param sql: Una SELECT sulla tabella t (in un Excel, sui nomi dei fogli dati dalla scheda), nomi di colonna tra virgolette doppie, per esempio SELECT "Cliente", sum("Importo") FROM t GROUP BY ALL ORDER BY 2 DESC LIMIT 10; date: "Scadenza" < oggi() - INTERVAL 90 DAY
+        :param file: Facoltativo: il nome del file, se sono allegate più tabelle
+        :param limit: Facoltativo: quante righe mostrare, al massimo 200
+        """
+        accessible = ACCESSIBLE_FILES
+        if accessible is None:
+            from open_webui.tools.builtin import _get_accessible_chat_files as accessible
+        found = [(item, f) for item, f in await accessible(__files__, __user__)
+                 if earendel_tabular is not None and earendel_tabular.is_table_name(item.get('name') or f.filename or '')]
+        if not found:
+            return json.dumps({'error': 'Nessuna tabella allegata (CSV, TSV, Excel) in questa chat.'}, ensure_ascii=False)
+        names = [item.get('name') or f.filename for item, f in found]
+        wanted = (file or '').strip().casefold()
+        index = next((i for i, n in enumerate(names) if wanted and wanted in n.casefold()), 0)
+        name, chosen = names[index], found[index][1]
+        path = await asyncio.to_thread(stored_path, chosen)
+        ask = HOST_TABLE or earendel_tabular.host_table
+        sql = sql.strip() if isinstance(sql, str) else ''
+        result = await asyncio.to_thread(ask, path, name, sql or None, limit)
+        if not isinstance(result, dict):
+            return json.dumps({'error': 'Il motore delle tabelle di Earendel non risponde ora: per contare o sommare usa search_document.'}, ensure_ascii=False)
+        if sql and __event_emitter__ is not None:
+            # The person sees the query the figures come from.
+            await __event_emitter__({'type': 'status', 'data': {'description': f'Query su {name}: {sql[:300]}', 'done': True}})
+        if not sql and result.get('ok'):
+            result = {'ok': True, 'card': result.get('card_text', '')}
+        result['file'] = name
+        if len(names) > 1:
+            result['other_tables'] = [n for n in names if n != name]
+        return json.dumps(result, ensure_ascii=False)
 
     async def write_file(
         self,

@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### CSV and spreadsheets of any size: Arc answers by queries, never by reading or indexing them
+- New table engine in the host (`earendel-tables`, docs/design/big-tables.md): DuckDB (MIT, compiled
+  in, no extension, nothing downloaded) prepares a CSV/TSV or a workbook (.xlsx, .xls, .ods through
+  calamine) once into a typed copy in Application Support/Earendel/tables, with exact decimals and
+  real dates, and answers one read-only SQL query in milliseconds. Measured on a generated 2-million
+  -row, 369 MB invoice ledger: first card 16.2 s, then group-by, top-N and overdue >90 days about
+  25 ms each, totals exact to the cent.
+- Italian files read as they are: ";" and decimal commas with thousands dots, dd/mm/yyyy dates, BOM,
+  Windows-1252, title lines above the header, unnamed columns, codes with leading zeros kept as text,
+  several sheets, a header under merged cells.
+- Jobs: `query_table {path, sql?, limit?}` in the shared tool table, so local and cloud models and
+  the reading subagents get it; without `sql` it returns the table's card (columns, types, ranges,
+  first rows), with `sql` the capped result and the total row count.
+- Chat: an attached table larger than 24,000 characters (any workbook) goes as the host's card, and
+  the chat's `query_table` asks the host over every row; the query is shown as a status line. Open
+  WebUI stores and indexes only a table's first lines (CSV and Excel loaders in serve.py), so no
+  answer waits for row-by-row embedding. A small CSV still goes whole with its exact figures.
+- Safety: queries run on a read-only copy with external access off and the configuration locked (no
+  file reads or writes, no ATTACH, no INSTALL), with time and memory limits; the chat route takes only
+  files in the chat's uploads folder and the host's local key; a workbook is inflated under a real
+  byte budget and streamed cell by cell.
+
 ### A large table in chat answers in seconds, from Earendel's exact figures
 - Live final28f: a 174 KB receivables CSV (874 rows, 18 columns) and a question on what is still to
   collect, overdue and over 90 days: no answer after ten minutes. Being over 24,000 characters the

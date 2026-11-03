@@ -2832,3 +2832,22 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
   model never reads all the rows to add them up. Read the stored message's statusHistory before
   concluding a request never reached the model.
 
+
+## 2026-11-03 — Big tables: a query engine, not retrieval and not a sample
+
+- A table is answered by code over the file in Claude Code, Codex and Anthropic's xlsx skill; a
+  top-k of row chunks cannot give a total, a count or a ranking. Earendel now prepares a table once
+  with DuckDB (docs/design/big-tables.md) and the model gets a card plus one SQL tool. Measured
+  (release, M2 Max, generated 2,000,000 rows, 369 MB, 18 columns): card 16.2 s once (inference 8.9 s, typed copy 6.1 s), queries ~25 ms,
+  peak RSS 2.1 GB with `memory_limit` 4 GB.
+- DuckDB's `read_csv(skip = N)` counts blank lines, while the csv crate puts a record that follows
+  blank lines at the first of them and its line number skips them: count newlines before the
+  header's byte offset after stepping over blank lines (`tables::text_source`).
+- DuckDB without ICU reads `current_date` in UTC: the engine replaces `oggi()`, `today()` and
+  `current_date` with the Mac's local date before running a query.
+- `duckdb` (crate) always pulls arrow (≈ 70 crates) and its `libduckdb-sys` build script carries an
+  HTTP client used only when `bundled` is off; the bundled C++ build takes ≈ 5.5 min in debug and
+  ≈ 6.5 min in release at `CARGO_BUILD_JOBS=4`, once per profile.
+- A workbook's declared zip sizes are not a limit: inflate each entry yourself under a byte budget
+  into a stored copy, and stream `.xlsx` cells (`worksheet_cells_reader`) instead of a dense range
+  (security review 2026-11-03).

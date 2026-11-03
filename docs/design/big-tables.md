@@ -91,7 +91,9 @@ beforehand»): Earendel converts Windows-1252 to UTF-8 itself (encoding_rs) befo
    `earendel_tabular.delimiter`; the header is the first of the first 30 rows that is as wide as the
    table (lines above it are reported as title lines and skipped). Column names: as written, an
    empty name becomes `colonna_N`, duplicates get `_N`.
-3. *Spreadsheets* (`.xlsx`, `.xlsm`, `.xls`, `.ods`): calamine; every sheet becomes a normalised
+3. *Spreadsheets* (`.xlsx`, `.xlsm`, `.xls`, `.ods`, at most 512 MB): each archive entry is inflated
+   under a 2 GB byte budget into a stored copy, `.xlsx` cells are streamed (no dense sheet in memory,
+   at most 200 million cells), then calamine; every sheet becomes a normalised
    UTF-8 CSV (point decimals, ISO dates) and then a table named after the sheet; a header row under a
    row of merged cells becomes «gruppo / colonna».
 4. *Types* are decided on every row (one scan): a column is a number when every filled cell is one
@@ -105,8 +107,8 @@ beforehand»): Earendel converts Windows-1252 to UTF-8 itself (encoding_rs) befo
    read-only connection with `enable_external_access = false`, extension autoload and autoinstall
    off and the configuration locked (no file reads or writes, no network); `memory_limit`, 4 threads,
    a time limit (interrupt). Values come back as the engine prints them (exact decimals, ISO dates),
-   at most 50 rows (200 when asked), the total row count, the SQL as run. `oggi()` is a macro for
-   the local date.
+   at most 50 rows (200 when asked), the total row count, the SQL as run. `oggi()`, `today()` and
+   `current_date` are replaced by the Mac's local date (DuckDB without ICU reads UTC).
 
 **Job**: `query_table {path, sql?, limit?}` in the shared tool table (`developer_tools.rs`), for
 every model, local or cloud, and the subagents that read. Without `sql` it returns the card. The
@@ -123,7 +125,10 @@ row by row. A small CSV (≤ 24,000 characters) still goes whole with its exact 
 ## 5. Safety
 
 Read-only engine, external access off after the copy is built, locked configuration, one statement
-wrapped in a SELECT, time and memory limits, results capped. Cells from the file are the
+wrapped in a SELECT, time and memory limits, results capped. Workbooks: a size cap, a real inflate
+budget (declared zip sizes can lie) and streamed cells (security review 2026-11-03). Residual: the
+workbook is parsed in the host process, not in a helper process with its own memory limit as the
+documents crate does for read_file. Cells from the file are the
 uploader's text: they reach the model as data in the card or the result, never in the system
 message. The chat endpoint accepts only files under the chat's uploads folder.
 
@@ -138,5 +143,20 @@ message. The chat endpoint accepts only files under the chat's uploads folder.
 
 ## 7. Measurements
 
-See the end of this file, filled in by the measurement run (`cargo test -p earendel-tables --release
--- --ignored measure`).
+Release build, MacBook Pro M2 Max 64 GB, `memory_limit` 4 GB, 4 threads; generated invoice ledger
+(18 quoted columns, BOM, `;`, decimal commas, dd/mm/yyyy, invented names), 2026-11-03:
+`cargo test -p earendel-tables --release --test tables -- --ignored --nocapture two_million`.
+
+| Measure | 2,000,000 rows (369 MB) |
+|---|---|
+| First card (prepare once) | 16.2 s: read 0.95 s, type inference 8.9 s, typed copy 6.1 s, card 0.18 s |
+| Card again (cached) | < 1 ms |
+| Group-by total (`sum("Residuo")` by agent) | 24 ms, exact to the cent |
+| Top-N (5 clients by total) | 29 ms |
+| Date bucket (overdue > 90 days, `oggi()`) | 26 ms, exact to the cent |
+| Peak RSS of the test process | 2.1 GB |
+
+The 900-row ledger, the workbook and the Windows-1252 cases run in about 1.2 s together in a debug
+build. The inference is regex-bound: inferring on a sample and checking the whole column after the
+cast would cut the first card roughly in half (follow-up). Not measured here: the size added to
+`earendel-host` (DuckDB is linked statically) and a live chat turn (the coordinator's run).

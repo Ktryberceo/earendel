@@ -64,7 +64,9 @@ class Ingestion(unittest.TestCase):
         self.assertNotIn('None', '\n'.join(documents))
         self.assertIn('Descrizione: Bollette; luce e gas', documents[1])
 
-    def test_serve_replaces_the_comma_only_loader(self):
+    def test_serve_stores_a_table_as_its_first_lines_never_row_by_row(self):
+        """docs/design/big-tables.md: the host answers over every row; Open WebUI embeds one small
+        document (live final28f: 874 rows embedded on the CPU, twelve minutes without an answer)."""
         class Document:
             def __init__(self, page_content, metadata):
                 self.page_content, self.metadata = page_content, metadata
@@ -79,10 +81,42 @@ class Ingestion(unittest.TestCase):
         loaders = types.SimpleNamespace(CSVLoaderWithSummary=CSVLoaderWithSummary, Document=Document)
         self.assertTrue(serve.patch_csv_loader(loaders))
         docs = loaders.CSVLoaderWithSummary(str(SPESE), 'spese-ottobre.csv', 'utf-8').load()
-        self.assertEqual(len(docs), 5)
-        self.assertIn('Importo (€): 125,25', docs[2].page_content)
-        self.assertEqual(docs[2].metadata, {'source': str(SPESE), 'row': 2})
+        self.assertEqual(len(docs), 1)
+        self.assertIn('125,25', docs[0].page_content, 'the rows as written')
+        self.assertIn('query_table', docs[0].page_content)
+        self.assertEqual(docs[0].metadata, {'source': str(SPESE)})
         self.assertFalse(serve.patch_csv_loader(types.SimpleNamespace()), 'another Open WebUI: left as it is')
+
+    def test_a_big_csv_is_stored_as_twenty_lines(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'grande.csv'
+            path.write_text('a;b\n' + ''.join(f'{i};{i},5\n' for i in range(100_000)), encoding='utf-8')
+            text = tabular.preview_text(path)
+        self.assertEqual(len(text.splitlines()), 1 + 1 + tabular.PREVIEW_LINES)
+        self.assertLess(len(text), 1000)
+
+    def test_serve_stores_a_workbook_as_the_first_rows_of_each_sheet(self):
+        class Document:
+            def __init__(self, page_content, metadata):
+                self.page_content, self.metadata = page_content, metadata
+
+        class ExcelLoader:
+            def __init__(self, file_path):
+                self.file_path = file_path
+
+            def load(self):
+                return ['whole workbook']
+
+        loaders = types.SimpleNamespace(ExcelLoader=ExcelLoader, Document=Document)
+        saved = tabular.workbook_preview_text
+        try:
+            tabular.workbook_preview_text = lambda path: f'Sheet: Fatture\nCliente\tImporto ({path})'
+            self.assertTrue(serve.patch_excel_loader(loaders))
+            docs = loaders.ExcelLoader('/tmp/registro.xlsx').load()
+        finally:
+            tabular.workbook_preview_text = saved
+        self.assertEqual([d.page_content for d in docs], ['Sheet: Fatture\nCliente\tImporto (/tmp/registro.xlsx)'])
+        self.assertFalse(serve.patch_excel_loader(types.SimpleNamespace()))
 
 
 class Tool(unittest.TestCase):

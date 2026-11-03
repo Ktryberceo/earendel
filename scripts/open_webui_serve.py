@@ -26,9 +26,10 @@ def watch_parent(parent):
 
 
 def patch_csv_loader(loaders):
-    """Open WebUI reads every CSV as comma-separated (`csv.DictReader`): a ";" file with decimal
-    commas is stored split ("…;79" and "None: 50"). Its loader is replaced by one that detects the
-    separator and keeps each row whole (earendel_tabular). False when this Open WebUI differs."""
+    """Open WebUI stores and embeds a CSV one document per row (and read it as comma-separated).
+    A table is answered by the host's queries (docs/design/big-tables.md), so its loader keeps only
+    the first lines: one small document, embedded at once. Live final28f: 874 rows embedded on the
+    CPU kept the chat waiting for twelve minutes. False when this Open WebUI differs."""
     loader = getattr(loaders, 'CSVLoaderWithSummary', None)
     document = getattr(loaders, 'Document', None)
     if loader is None or document is None:
@@ -39,14 +40,37 @@ def patch_csv_loader(loaders):
         return False
 
     def load(self):
-        texts = earendel_tabular.row_documents(self.file_path, self.encoding)
-        docs = [document(page_content=text, metadata={'source': self.file_path, 'row': index}) for index, text in enumerate(texts)]
-        summary = getattr(loaders, 'get_csv_summary', None)
-        if summary and os.getenv('ENABLE_RAG_CSV_SUMMARY', 'False').lower() == 'true':
-            line = summary(self.filename, self.file_path, self.encoding)
-            if line:
-                docs.insert(0, document(page_content=line, metadata={'source': self.file_path, 'row': -1}))
-        return docs
+        text = earendel_tabular.preview_text(self.file_path)
+        return [document(page_content=text, metadata={'source': self.file_path})]
+
+    loader.load = load
+    return True
+
+
+def patch_excel_loader(loaders):
+    """The same for workbooks: Open WebUI's pandas fallback stores every sheet whole as text (the
+    `unstructured` loader is not in the bundle). False when this Open WebUI differs."""
+    loader = getattr(loaders, 'ExcelLoader', None)
+    document = getattr(loaders, 'Document', None)
+    if loader is None or document is None:
+        return False
+    try:
+        import earendel_tabular
+    except ImportError:
+        return False
+    original = loader.load
+
+    def load(self):
+        try:
+            text = earendel_tabular.workbook_preview_text(self.file_path)
+        except Exception:
+            try:  # .xls: pandas with xlrd, the first rows of each sheet only
+                import pandas as pd
+                sheets = pd.read_excel(self.file_path, sheet_name=None, nrows=earendel_tabular.PREVIEW_LINES)
+                text = '\n\n'.join(f'Sheet: {name}\n{frame.to_string(index=False)}' for name, frame in sheets.items())
+            except Exception:
+                return original(self)
+        return [document(page_content=text, metadata={'source': self.file_path})]
 
     loader.load = load
     return True
@@ -69,6 +93,8 @@ def main(argv):
     import open_webui.retrieval.loaders.main as loaders
     if not patch_csv_loader(loaders):
         print('[serve] CSV loader left as Open WebUI ships it', file=sys.stderr)
+    if not patch_excel_loader(loaders):
+        print('[serve] Excel loader left as Open WebUI ships it', file=sys.stderr)
     import uvicorn
     from open_webui.env import UVICORN_WS_PER_MESSAGE_DEFLATE
 

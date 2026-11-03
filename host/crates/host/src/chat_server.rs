@@ -68,6 +68,8 @@ pub struct Config {
     /// The host's session search for the chat (`session_search::open_webui_connection`), one more
     /// `TOOL_SERVER_CONNECTIONS` entry; `None` when its key could not be made.
     pub sessions: Option<serde_json::Value>,
+    /// The host's tables route for the chat's helpers (tables_route.rs): its URL and the local key.
+    pub tables: Option<(String, String)>,
 }
 
 /// Which speech servers the app ships beside the chat: `Resources/voice/voice.json`, written by
@@ -160,6 +162,8 @@ impl Config {
                 .flatten()
                 .map(|key| crate::connectors::open_webui_connection(crate::connectors::task_port(), key)),
             sessions: crate::session_search::local_key().map(|key| crate::session_search::open_webui_connection(crate::connectors::task_port(), key)),
+            tables: crate::web_search::local_key()
+                .map(|key| (format!("http://127.0.0.1:{}{}", crate::connectors::task_port(), crate::tables_route::ROUTE), key.to_string())),
         };
         Some(config.check().map(|()| config))
     }
@@ -259,6 +263,11 @@ impl Config {
             // Speaking over Arc stops it (Open WebUI's default keeps talking): every user's
             // default, which their own setting overrides.
             set("DEFAULT_INTERFACE_SETTINGS", &serde_json::json!({VOICE_INTERRUPTION: true}).to_string());
+        }
+        // Attached tables are carded and queried by the host (tables_route.rs), never embedded.
+        if let Some((url, key)) = &self.tables {
+            set(crate::tables_route::URL_ENV, url);
+            set(crate::tables_route::KEY_ENV, key);
         }
         // Memoria (personal_memory.rs): the chat's filter adds its saved profile to the system message.
         set(crate::personal_memory::ENV, &crate::personal_memory::dir().display().to_string());

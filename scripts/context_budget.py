@@ -7,6 +7,7 @@ of silently deleting the question, decisions, or history. Saved chats never
 change. UTF-8 bytes are a conservative text-token bound, not a tokenizer.
 """
 
+import asyncio
 import hashlib
 import json
 import os
@@ -192,8 +193,10 @@ async def file_record(file_id, user=None):
         return None
     data = found.data if isinstance(found.data, dict) else {}
     name = found.filename or ""
+    table = earendel_tabular is not None and earendel_tabular.is_table_name(name)
     return {"status": data.get("status"), "content": data.get("content") or "", "name": name,
-            "original": _original_text(found) if name.lower().endswith(TABLE_SUFFIXES) else None}
+            "original": _original_text(found) if name.lower().endswith(TABLE_SUFFIXES) else None,
+            "path": _stored_path(found) if table else None}
 
 
 TABLE_SUFFIXES = (".csv", ".tsv")
@@ -203,11 +206,39 @@ TABLE_CHARS = 4_000_000
 TABLE_SAMPLE_CHARS = 6_000
 
 
-def _original_text(found):
-    """An uploaded table's own text, read through Open WebUI's storage; None when unreadable."""
+# The host's table engine (path, name -> card or None); tests replace it.
+HOST_TABLE = None
+QUERY_NOTE = ("<earendel>Each attached table is described by its card: columns, types, ranges and first rows; its "
+              "other rows are not in front of you. For any total, count, ranking, filter or date bucket call query_table "
+              "with one SQL SELECT over all rows and answer only from its exact result, saying which query gave it. "
+              "Never estimate from the first rows.</earendel>")
+
+
+CARD_WAIT_S = 45
+
+
+def _card(path, name):
+    return earendel_tabular.host_table(path, name, timeout=CARD_WAIT_S)
+
+
+def _stored_path(found):
+    """Where Open WebUI keeps the uploaded file on this Mac; None when unknown."""
     try:
         from open_webui.storage.provider import Storage
-        with open(Storage.get_file(found.path), "rb") as handle:
+        return Storage.get_file(found.path)
+    except Exception:
+        return None
+
+
+def _original_text(found):
+    """An uploaded table's own text, read through Open WebUI's storage; None when unreadable or larger
+    than TABLE_CHARS (figures over the first part of a table would be wrong totals)."""
+    try:
+        from open_webui.storage.provider import Storage
+        path = Storage.get_file(found.path)
+        if os.path.getsize(path) > TABLE_CHARS:
+            return None
+        with open(path, "rb") as handle:
             raw = handle.read(TABLE_CHARS)
     except Exception:
         return None
@@ -255,6 +286,19 @@ async def choose_file_context(body, lookup=None, question=None, tables=None, use
             record = await lookup(item.get("id")) if item.get("id") else None
             content = record.get("content", "") if isinstance(record, dict) else None
             original = record.get("original") if isinstance(record, dict) else None
+            name = item.get("name") or (record.get("name") if isinstance(record, dict) else "") or ""
+            small = isinstance(original, str) and len(original) <= SMALL_FILE_CHARS
+            if earendel_tabular is not None and earendel_tabular.is_table_name(name) and not small \
+                    and isinstance(record, dict) and record.get("path"):
+                # A table of any size: the host's card (columns, types, ranges, first rows) and
+                # query_table over every row (docs/design/big-tables.md); never its rows in the prompt.
+                # At most CARD_WAIT_S: past it the stored first lines go, and query_table finds the
+                # copy the host goes on preparing.
+                card = await asyncio.to_thread(HOST_TABLE or _card, record["path"], name)
+                if isinstance(card, dict) and card.get("ok") and card.get("card_text"):
+                    group[index] = {"type": "text", "name": name, "content": card["card_text"], "context": "full"}
+                    found["cards"] = found.get("cards", 0) + 1
+                    continue
             if earendel_tabular is not None and isinstance(original, str) and earendel_tabular.delimiter(original):
                 if item.get("id") not in seen:
                     seen[item.get("id")] = earendel_tabular.figures(original)
@@ -888,6 +932,8 @@ class Filter:
         figures = figures_note(tables)
         if figures:
             add_system_note(body, figures)
+        if found.get("cards"):
+            add_system_note(body, QUERY_NOTE)
         if any(isinstance(item, dict) and item.get("type") in ("file", "text") for group in file_groups(body) for item in group):
             add_system_note(body, ATTACHED_NOTE)
         note = answer_note(found)

@@ -27,6 +27,8 @@ rusqlite = { version = "=0.40.0", default-features = false, features = ["bundled
 earendel-web = { path = "../web" }
 # at_references: documents named with "@" in a chat are read as attachments are.
 earendel-documents = { path = "../documents" }
+# POST /earendel/tables: the chat's attached tables (docs/design/big-tables.md).
+earendel-tables = { path = "../tables" }
 url = "=2.5.8"
 pycompat = { path = "../pycompat" }
 serde_json.workspace = true
