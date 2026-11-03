@@ -137,6 +137,17 @@ func line(_ n: Node) -> String {
     return "[\(n.window)]\(n.inSheet ? "[sheet]" : "") " + String(repeating: " ", count: min(n.depth, 14)) + s
 }
 
+/// The element's frame in screen points (top-left origin), nil when it has none.
+func frame(_ e: AXUIElement) -> CGRect? {
+    var p: CFTypeRef?, z: CFTypeRef?
+    var origin = CGPoint.zero, size = CGSize.zero
+    guard AXUIElementCopyAttributeValue(e, "AXPosition" as CFString, &p) == .success,
+          AXUIElementCopyAttributeValue(e, "AXSize" as CFString, &z) == .success,
+          AXValueGetValue(p as! AXValue, .cgPoint, &origin), AXValueGetValue(z as! AXValue, .cgSize, &size),
+          size.width > 0, size.height > 0 else { return nil }
+    return CGRect(origin: origin, size: size)
+}
+
 func json(_ n: Node) -> String {
     let row = ["window": n.window, "role": n.role, "title": n.title, "desc": n.desc, "value": n.value,
                "help": n.help, "dom": n.dom, "sheet": n.inSheet ? "1" : "0", "web": n.inWeb ? "1" : "0"]
@@ -348,13 +359,19 @@ func execute(_ args: [String]) throws -> String {
     case "center":
         // center <pid> <role> <match>: the element's middle in screen points, for `click`.
         let n = try target(try pid(), o)
-        var p: CFTypeRef?, z: CFTypeRef?
-        var origin = CGPoint.zero, size = CGSize.zero
-        guard AXUIElementCopyAttributeValue(n.element, "AXPosition" as CFString, &p) == .success,
-              AXUIElementCopyAttributeValue(n.element, "AXSize" as CFString, &z) == .success,
-              AXValueGetValue(p as! AXValue, .cgPoint, &origin), AXValueGetValue(z as! AXValue, .cgSize, &size),
-              size.width > 0, size.height > 0 else { throw Failure(code: 4, message: "no frame: \(line(n))") }
-        out.append("\(Int(origin.x + size.width / 2)) \(Int(origin.y + size.height / 2))")
+        guard let f = frame(n.element) else { throw Failure(code: 4, message: "no frame: \(line(n))") }
+        out.append("\(Int(f.midX)) \(Int(f.midY))")
+
+    case "frames":
+        // Like `tree`, each line led by the element's frame in screen points (x y w h): for checking
+        // where a click would land.
+        for (root, title, web) in try roots(try pid(), o) {
+            out += walk(root, window: title, web: web, enterWeb: web, depth: o.depth,
+                        keep: { !o.sheet || $0.inSheet }).map { n in
+                let f = frame(n.element).map { "\(Int($0.minX)) \(Int($0.minY)) \(Int($0.width)) \(Int($0.height))" } ?? "-"
+                return "\(f)  \(line(n))"
+            }
+        }
 
     case "texts":
         // Every static text (and text area value) in order, one per line: what a person reads.

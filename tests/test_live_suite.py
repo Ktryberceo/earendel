@@ -305,6 +305,28 @@ class ForegroundInput(unittest.TestCase):
             self.driver(False).click_element("AXButton", "=Invia")
 
 
+class AttachMenu(unittest.TestCase):
+    """Open WebUI's «+» («Altro») has a 10-pt strip as its frame: its middle is not the button
+    (run of 2026-11-03), so the menu is opened through accessibility before any pointer click."""
+
+    def test_the_plus_menu_is_pressed_before_a_click(self):
+        d = FakeDriver("", [])
+        d.foreground, d.frontmost = True, lambda: True
+        shown = {"menu": False}
+
+        def run(*args, pid=True, quiet=False):
+            d.actions.append(args)
+            if args[0] == "press" and args[2] == "^Altro":
+                shown["menu"] = True
+            return 0, ""
+        d.run = run
+        d.find = lambda role, match, **kw: [{"title": "Allega un file dal Mac"}] if match == "~Allega un file" and shown["menu"] else []
+        with mock.patch("time.sleep"):
+            self.assertTrue(ctx_with(d)._attach_menu())
+        self.assertEqual(d.actions[0][0], "press")
+        self.assertFalse(any(a[0] == "click" for a in d.actions))
+
+
 class EmptiedComposer(unittest.TestCase):
     def test_an_emptied_composer_waits_for_the_late_request(self):
         events = Path(tempfile.mkdtemp()) / "events.jsonl"
