@@ -365,7 +365,20 @@ mod server_tests {
         assert!(get(port, "/index.html", &own).starts_with("HTTP/1.1 404"), "the prefix is required");
         assert!(get(port, &format!("/{prefix}index.html"), &own).starts_with("HTTP/1.1 404"));
         server.stop();
-        assert!(TcpStream::connect(("127.0.0.1", port)).is_err(), "stopped");
+        // Another test may bind the freed port at once (seen under the parallel workspace run):
+        // what proves the stop is that nothing answers this server's secret address any more.
+        let after = TcpStream::connect(("127.0.0.1", port)).ok().map(|_| get_lossy(port, &format!("/{prefix}/index.html"), &own));
+        assert!(after.as_deref().is_none_or(|answer| !answer.starts_with("HTTP/1.1 200")), "stopped: {after:?}");
+    }
+
+    /// As [`get`], an empty answer when the port closes in between or the listener is not ours.
+    fn get_lossy(port: u16, target: &str, host: &str) -> String {
+        let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else { return String::new() };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5))); // another program may never answer
+        let _ = stream.write_all(format!("GET {target} HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes());
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer);
+        answer
     }
 
     #[test]
