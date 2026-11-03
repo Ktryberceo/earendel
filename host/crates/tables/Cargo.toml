@@ -1,0 +1,24 @@
+[package]
+name = "earendel-tables"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Big CSV and spreadsheet files read by queries, never by retrieval (docs/design/big-tables.md).
+# DuckDB (MIT) is compiled from the crate's bundled sources: nothing is downloaded at run time and
+# no extension is loaded. calamine (MIT) reads .xlsx/.xls/.ods. Pinned here and in Cargo.lock.
+[dependencies]
+serde_json.workspace = true
+sha2.workspace = true
+duckdb = { version = "=1.10506.1", features = ["bundled"] }
+calamine = { version = "=0.36.1", default-features = false }
+encoding_rs = "=0.8.35"
+csv = "=1.4.0"
+# The archive's declared sizes, checked before calamine opens a workbook (same version the
+# documents crate uses).
+zip = { version = "=8.6.0", default-features = false, features = ["deflate"] }
+libc.workspace = true
+
+[dev-dependencies]
+zip = { version = "=8.6.0", default-features = false, features = ["deflate"] }

@@ -1,0 +1,400 @@
+//! Big tables read by queries (docs/design/big-tables.md). Every fixture is generated here with
+//! invented names; no real file is read.
+
+use earendel_tables::{date_to_days, days_to_date, local_today, Tables};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+struct Dir(PathBuf);
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn dir(name: &str) -> Dir {
+    let path = std::env::temp_dir().join(format!("earendel-tables-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(path.join("cache")).unwrap();
+    Dir(path)
+}
+
+/// A small deterministic generator (xorshift64*).
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// 123456 cents as "1.234,56" (Italian), or "1234.56" (engine output).
+fn italian(cents: i64) -> String {
+    let (sign, abs) = if cents < 0 { ("-", -cents) } else { ("", cents) };
+    let units = (abs / 100).to_string();
+    let mut grouped = String::new();
+    for (i, c) in units.chars().enumerate() {
+        if i > 0 && (units.len() - i) % 3 == 0 {
+            grouped.push('.');
+        }
+        grouped.push(c);
+    }
+    format!("{sign}{grouped},{:02}", abs % 100)
+}
+
+fn plain(cents: i64) -> String {
+    let (sign, abs) = if cents < 0 { ("-", -cents) } else { ("", cents) };
+    format!("{sign}{}.{:02}", abs / 100, abs % 100)
+}
+
+fn dmy(days: i64) -> String {
+    let (y, m, d) = days_to_date(days);
+    format!("{d:02}/{m:02}/{y:04}")
+}
+
+const CLIENTS: [&str; 12] = [
+    "Alfa Ricambi Srl", "Bottega Verdi", "Ceramiche Luna", "Delta Impianti", "Edilnova Spa", "Fornaci Riunite",
+    "Gamma Trasporti", "Idraulica Neri", "Lattoneria Sole", "Meccanica Orsa", "Nautica Brezza", "Officine Pino",
+];
+const AGENTS: [&str; 4] = ["Agente Uno", "Agente Due", "Agente Tre", "Agente Quattro"];
+
+struct Ledger {
+    text: Vec<u8>,
+    residuo_by_agent: BTreeMap<String, i64>,
+    totale_by_client: BTreeMap<String, i64>,
+    overdue_90: i64,
+    rows: usize,
+}
+
+/// An invoice ledger shaped like the live file of final28f: BOM, ";", 18 quoted columns with
+/// Italian headers, one empty header, decimal commas with thousands dots, dd/mm/yyyy dates.
+fn ledger(rows: usize, seed: u64) -> Ledger {
+    let mut text = Vec::new();
+    let mut l = ledger_into(rows, seed, &mut text);
+    l.text = text;
+    l
+}
+
+/// The same ledger written as it is generated (two million rows never sit in memory).
+fn ledger_into(rows: usize, seed: u64, out: &mut dyn Write) -> Ledger {
+    let today = date_to_days(local_today());
+    let mut rng = Rng(seed);
+    let header = [
+        "Numero", "Data documento", "Cliente", "Partita IVA", "Città", "Agente", "Categoria", "Imponibile", "IVA",
+        "Totale", "Data scadenza", "Pagato", "Residuo", "Stato", "", "Note", "Codice", "Metodo",
+    ];
+    out.write_all(b"\xef\xbb\xbf").unwrap();
+    let quote = |v: &str| format!("\"{}\"", v.replace('"', "\"\""));
+    out.write_all(header.iter().map(|h| quote(h)).collect::<Vec<_>>().join(";").as_bytes()).unwrap();
+    out.write_all(b"\r\n").unwrap();
+    let (mut by_agent, mut by_client, mut overdue) = (BTreeMap::new(), BTreeMap::new(), 0i64);
+    for n in 0..rows {
+        let client = CLIENTS[rng.below(CLIENTS.len() as u64) as usize];
+        let agent = AGENTS[rng.below(AGENTS.len() as u64) as usize];
+        let imponibile = 1_000 + rng.below(900_000) as i64;
+        let iva = imponibile * 22 / 100;
+        let totale = imponibile + iva;
+        let issued = today - 400 + rng.below(390) as i64;
+        let due = issued + 30 * (1 + rng.below(3) as i64);
+        let pagato = if rng.below(3) == 0 { totale } else if rng.below(2) == 0 { totale / 2 } else { 0 };
+        let residuo = totale - pagato;
+        *by_agent.entry(agent.to_string()).or_insert(0) += residuo;
+        *by_client.entry(client.to_string()).or_insert(0) += totale;
+        if residuo > 0 && due < today - 90 {
+            overdue += residuo;
+        }
+        let stato = if residuo == 0 { "Pagata" } else if due < today { "Scaduta" } else { "Aperta" };
+        let note = if n % 7 == 0 { "consegna; parziale \"urgente\"" } else { "" };
+        let fields = [
+            format!("FT-{:05}", n + 1), dmy(issued), client.to_string(), format!("0{:010}", 1_234_567 + n),
+            "Forlì".to_string(), agent.to_string(), ["Servizi", "Materiali", "Noleggi"][n % 3].to_string(),
+            italian(imponibile), italian(iva), italian(totale), dmy(due), italian(pagato), italian(residuo),
+            stato.to_string(), String::new(), note.to_string(), format!("{:05}", n % 300), "Bonifico".to_string(),
+        ];
+        out.write_all(fields.iter().map(|f| quote(f)).collect::<Vec<_>>().join(";").as_bytes()).unwrap();
+        out.write_all(b"\r\n").unwrap();
+    }
+    Ledger { text: Vec::new(), residuo_by_agent: by_agent, totale_by_client: by_client, overdue_90: overdue, rows }
+}
+
+fn write(path: &Path, bytes: &[u8]) {
+    std::fs::File::create(path).unwrap().write_all(bytes).unwrap();
+}
+
+fn column<'a>(card: &'a Value, table: usize, name: &str) -> &'a Value {
+    card["tables"][table]["columns"].as_array().unwrap().iter().find(|c| c["name"] == name).unwrap_or_else(|| panic!("no column {name} in {card}"))
+}
+
+fn rows(result: &Value) -> Vec<Vec<String>> {
+    assert_eq!(result["ok"], true, "{result}");
+    result["rows"].as_array().unwrap().iter().map(|r| r.as_array().unwrap().iter().map(|v| v.as_str().unwrap_or("NULL").to_string()).collect()).collect()
+}
+
+#[test]
+fn an_italian_ledger_gets_a_card_with_its_types() {
+    let d = dir("card");
+    let file = d.0.join("fatture.csv");
+    let l = ledger(900, 7);
+    write(&file, &l.text);
+    let tables = Tables::new(d.0.join("cache"));
+    let card = tables.card(&file);
+    assert_eq!(card["ok"], true, "{card}");
+    assert_eq!(card["separator"], ";");
+    assert_eq!(card["encoding"], "utf-8 (BOM)");
+    assert_eq!(card["tables"][0]["name"], "t");
+    assert_eq!(card["tables"][0]["rows"], l.rows);
+    assert_eq!(card["tables"][0]["columns"].as_array().unwrap().len(), 18);
+    let totale = column(&card, 0, "Totale");
+    assert_eq!(totale["type"], "number");
+    assert_eq!(totale["decimal_comma"], true);
+    assert_eq!(column(&card, 0, "Data scadenza")["type"], "date");
+    assert_eq!(column(&card, 0, "Data scadenza")["format"], "dd/mm/yyyy");
+    // Codes with leading zeros stay text: a VAT number is not an amount.
+    assert_eq!(column(&card, 0, "Partita IVA")["type"], "text");
+    assert_eq!(column(&card, 0, "Codice")["type"], "text");
+    assert_eq!(column(&card, 0, "Città")["values"][0], "Forlì");
+    // The unnamed column gets a name and is reported empty.
+    assert_eq!(column(&card, 0, "colonna_15")["empty"], l.rows);
+    assert_eq!(card["tables"][0]["sample"].as_array().unwrap().len(), 5);
+    let text = earendel_tables::card_text(&card);
+    assert!(text.contains("\"Data scadenza\" date dd/mm/yyyy"), "{text}");
+    assert!(text.len() < 4000, "the card is {} characters:\n{text}", text.len());
+    // Prepared once: the second card comes from the cache.
+    assert_eq!(tables.card(&file)["cached"], true);
+}
+
+#[test]
+fn a_group_by_a_top_n_and_an_overdue_bucket_are_exact() {
+    let d = dir("queries");
+    let file = d.0.join("fatture.csv");
+    let l = ledger(900, 11);
+    write(&file, &l.text);
+    let tables = Tables::new(d.0.join("cache"));
+    let by_agent = rows(&tables.query(&file, "SELECT Agente, sum(Residuo) AS residuo FROM t GROUP BY Agente ORDER BY Agente", None));
+    let expected: Vec<Vec<String>> = l.residuo_by_agent.iter().map(|(a, c)| vec![a.clone(), plain(*c)]).collect();
+    assert_eq!(by_agent, expected);
+
+    let top = rows(&tables.query(&file, "SELECT Cliente, sum(Totale) AS totale FROM t GROUP BY ALL ORDER BY totale DESC LIMIT 3", None));
+    let mut ranked: Vec<(&String, &i64)> = l.totale_by_client.iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(a.1));
+    let expected: Vec<Vec<String>> = ranked.iter().take(3).map(|(c, v)| vec![c.to_string(), plain(**v)]).collect();
+    assert_eq!(top, expected);
+
+    let overdue = rows(&tables.query(&file, "SELECT sum(Residuo) FROM t WHERE Residuo > 0 AND \"Data scadenza\" < oggi() - INTERVAL 90 DAY;", None));
+    assert_eq!(overdue, vec![vec![plain(l.overdue_90)]]);
+}
+
+#[test]
+fn a_long_result_is_capped_and_says_how_many_rows_there_are() {
+    let d = dir("cap");
+    let file = d.0.join("fatture.csv");
+    write(&file, &ledger(120, 3).text);
+    let tables = Tables::new(d.0.join("cache"));
+    let result = tables.query(&file, "SELECT Numero, Totale FROM t", None);
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(result["rows"].as_array().unwrap().len(), 50);
+    assert_eq!(result["row_count"], 120);
+    assert_eq!(result["truncated"], true);
+    assert_eq!(result["sql"], "SELECT Numero, Totale FROM t");
+    assert_eq!(tables.query(&file, "SELECT Numero FROM t", Some(500))["rows"].as_array().unwrap().len(), 120);
+}
+
+#[test]
+fn a_query_cannot_read_write_or_reach_beyond_the_table() {
+    let d = dir("safety");
+    let file = d.0.join("fatture.csv");
+    write(&file, &ledger(20, 5).text);
+    let outside = d.0.join("secret.csv");
+    write(&outside, b"a;b\n1;2\n");
+    let tables = Tables::new(d.0.join("cache"));
+    for sql in [
+        format!("SELECT * FROM read_csv('{}')", outside.display()),
+        format!("SELECT * FROM '{}'", outside.display()),
+        format!("COPY t TO '{}/out.csv'", d.0.display()),
+        "DROP TABLE t".to_string(),
+        "SELECT 1; DROP TABLE t".to_string(),
+        "INSTALL httpfs".to_string(),
+        format!("ATTACH '{}/other.duckdb'", d.0.display()),
+        "SET enable_external_access = true".to_string(),
+    ] {
+        let result = tables.query(&file, &sql, None);
+        assert_eq!(result["ok"], false, "{sql} → {result}");
+        assert_eq!(result["reason"], "query_failed", "{sql} → {result}");
+    }
+    assert!(!d.0.join("out.csv").exists());
+    assert_eq!(rows(&tables.query(&file, "SELECT count(*) FROM t", None)), vec![vec!["20".to_string()]]);
+}
+
+#[test]
+fn a_windows_text_with_a_title_line_is_read_from_its_header() {
+    let d = dir("cp1252");
+    let file = d.0.join("vendite.csv");
+    // "Città" and "Forlì" in Windows-1252, a title line and a blank line above the header.
+    let mut bytes = b"Estratto vendite al 31/10/2026;;\r\n\r\nCitt\xe0;Importo;Quando\r\n".to_vec();
+    bytes.extend(b"Forl\xec;1.200,50;01/02/2026\r\nRavenna;79,50;15/03/2026\r\nForl\xec;0,05;31/12/2025\r\n");
+    write(&file, &bytes);
+    let tables = Tables::new(d.0.join("cache"));
+    let card = tables.card(&file);
+    assert_eq!(card["ok"], true, "{card}");
+    assert_eq!(card["encoding"], "windows-1252");
+    assert_eq!(card["title_lines"], 1);
+    assert_eq!(card["tables"][0]["rows"], 3);
+    assert_eq!(column(&card, 0, "Quando")["type"], "date");
+    let result = rows(&tables.query(&file, "SELECT \"Città\", sum(Importo) FROM t GROUP BY 1 ORDER BY 1", None));
+    assert_eq!(result, vec![vec!["Forlì".to_string(), "1200.55".to_string()], vec!["Ravenna".to_string(), "79.50".to_string()]]);
+    let year = rows(&tables.query(&file, "SELECT year(Quando) AS anno, count(*) FROM t GROUP BY 1 ORDER BY 1", None));
+    assert_eq!(year, vec![vec!["2025".to_string(), "1".to_string()], vec!["2026".to_string(), "2".to_string()]]);
+}
+
+/// A minimal .xlsx: inline strings and numbers, merged cells; enough for calamine.
+fn xlsx(sheets: &[(&str, Vec<Vec<Cell>>, &[&str])]) -> Vec<u8> {
+    use zip::write::SimpleFileOptions;
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default();
+    let mut put = |name: &str, body: String| {
+        zip.start_file(name, options).unwrap();
+        zip.write_all(body.as_bytes()).unwrap();
+    };
+    let overrides: String = (1..=sheets.len())
+        .map(|i| format!("<Override PartName=\"/xl/worksheets/sheet{i}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"))
+        .collect();
+    put("[Content_Types].xml", format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>{overrides}</Types>"));
+    put("_rels/.rels", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>".into());
+    let list: String = sheets.iter().enumerate().map(|(i, s)| format!("<sheet name=\"{}\" sheetId=\"{}\" r:id=\"rId{}\"/>", s.0, i + 1, i + 1)).collect();
+    put("xl/workbook.xml", format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets>{list}</sheets></workbook>"));
+    let rels: String = (1..=sheets.len())
+        .map(|i| format!("<Relationship Id=\"rId{i}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet{i}.xml\"/>"))
+        .collect();
+    put("xl/_rels/workbook.xml.rels", format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{rels}</Relationships>"));
+    for (i, (_, rows, merged)) in sheets.iter().enumerate() {
+        let mut data = String::new();
+        for (r, row) in rows.iter().enumerate() {
+            data.push_str(&format!("<row r=\"{}\">", r + 1));
+            for (c, cell) in row.iter().enumerate() {
+                let at = format!("{}{}", (b'A' + c as u8) as char, r + 1);
+                match cell {
+                    Cell::Empty => {}
+                    Cell::Text(t) => data.push_str(&format!("<c r=\"{at}\" t=\"inlineStr\"><is><t>{t}</t></is></c>")),
+                    Cell::Number(n) => data.push_str(&format!("<c r=\"{at}\"><v>{n}</v></c>")),
+                }
+            }
+            data.push_str("</row>");
+        }
+        let merges = if merged.is_empty() {
+            String::new()
+        } else {
+            format!("<mergeCells count=\"{}\">{}</mergeCells>", merged.len(), merged.iter().map(|m| format!("<mergeCell ref=\"{m}\"/>")).collect::<String>())
+        };
+        put(&format!("xl/worksheets/sheet{}.xml", i + 1), format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>{data}</sheetData>{merges}</worksheet>"));
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+enum Cell {
+    Empty,
+    Text(String),
+    Number(String),
+}
+
+#[test]
+fn a_workbook_gives_one_table_per_sheet_with_merged_headers_and_decimal_commas() {
+    let d = dir("xlsx");
+    let file = d.0.join("registro.xlsx");
+    let t = |v: &str| Cell::Text(v.to_string());
+    let n = |v: &str| Cell::Number(v.to_string());
+    let mut fatture = vec![
+        vec![t("Registro fatture 2026"), Cell::Empty, Cell::Empty, Cell::Empty],
+        vec![Cell::Empty, Cell::Empty, t("Importi"), Cell::Empty],
+        vec![t("Cliente"), t("Data"), t("Netto"), t("Lordo")],
+    ];
+    let mut netto = 0i64;
+    for i in 0..40 {
+        let cents = 1_000 + i * 37;
+        netto += cents;
+        fatture.push(vec![t(CLIENTS[i as usize % 3]), t(&format!("2026-0{}-1{}", 1 + i % 9, i % 10)), n(&plain(cents)), n(&plain(cents * 122 / 100))]);
+    }
+    let riepilogo = vec![vec![t("Voce"), t("Valore")], vec![t("Affitto"), t("1.234,50")], vec![t("Utenze"), t("98,75")]];
+    write(&file, &xlsx(&[("Fatture", fatture, &["C2:D2"]), ("Riepilogo", riepilogo, &[])]));
+    let tables = Tables::new(d.0.join("cache"));
+    let card = tables.card(&file);
+    assert_eq!(card["ok"], true, "{card}");
+    assert_eq!(card["format"], "xlsx");
+    assert_eq!(card["tables"][0]["name"], "fatture");
+    assert_eq!(card["tables"][0]["sheet"], "Fatture");
+    assert_eq!(card["tables"][0]["rows"], 40);
+    assert_eq!(card["tables"][0]["title_lines"], 1);
+    assert_eq!(column(&card, 0, "Importi / Netto")["type"], "number");
+    assert_eq!(column(&card, 0, "Data")["type"], "date");
+    assert_eq!(card["tables"][1]["name"], "riepilogo");
+    assert_eq!(column(&card, 1, "Valore")["decimal_comma"], true);
+    let sum = rows(&tables.query(&file, "SELECT sum(\"Importi / Netto\") FROM fatture", None));
+    assert_eq!(sum, vec![vec![plain(netto)]]);
+    let total = rows(&tables.query(&file, "SELECT sum(Valore) FROM riepilogo", None));
+    assert_eq!(total, vec![vec!["1333.25".to_string()]]);
+}
+
+#[test]
+fn a_file_that_is_not_a_table_says_so() {
+    let d = dir("not");
+    let file = d.0.join("note.csv");
+    write(&file, b"solo una riga di testo\n");
+    let card = Tables::new(d.0.join("cache")).card(&file);
+    assert_eq!(card["ok"], false, "{card}");
+    assert_eq!(card["reason"], "not_a_table");
+    let missing = Tables::new(d.0.join("cache")).card(&d.0.join("assente.csv"));
+    assert_eq!(missing["reason"], "file_missing");
+}
+
+fn peak_rss_mb() -> f64 {
+    let mut usage = std::mem::MaybeUninit::<libc::rusage>::uninit();
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()) };
+    // macOS reports bytes.
+    unsafe { usage.assume_init() }.ru_maxrss as f64 / 1_048_576.0
+}
+
+/// The measurement on two million rows (release build): `cargo test -p earendel-tables --release
+/// -- --ignored --nocapture two_million`.
+#[test]
+#[ignore]
+fn two_million_rows_answer_in_seconds() {
+    let d = dir("big");
+    let file = d.0.join("movimenti.csv");
+    let l = {
+        let mut out = std::io::BufWriter::new(std::fs::File::create(&file).unwrap());
+        ledger_into(2_000_000, 99, &mut out)
+    };
+    let size = std::fs::metadata(&file).unwrap().len();
+    let tables = Tables::new(d.0.join("cache"));
+    let start = Instant::now();
+    let card = tables.card(&file);
+    let card_s = start.elapsed().as_secs_f64();
+    assert_eq!(card["ok"], true, "{card}");
+    assert_eq!(card["tables"][0]["rows"], 2_000_000);
+    let timed = |sql: &str| {
+        let start = Instant::now();
+        let r = rows(&tables.query(&file, sql, None));
+        (r, start.elapsed().as_secs_f64())
+    };
+    let (by_agent, group_s) = timed("SELECT Agente, sum(Residuo) FROM t GROUP BY Agente ORDER BY Agente");
+    let expected: Vec<Vec<String>> = l.residuo_by_agent.iter().map(|(a, c)| vec![a.clone(), plain(*c)]).collect();
+    assert_eq!(by_agent, expected);
+    let (_, top_s) = timed("SELECT Cliente, sum(Totale) AS totale FROM t GROUP BY ALL ORDER BY totale DESC LIMIT 5");
+    let (overdue, overdue_s) = timed("SELECT sum(Residuo) FROM t WHERE Residuo > 0 AND \"Data scadenza\" < oggi() - INTERVAL 90 DAY");
+    assert_eq!(overdue, vec![vec![plain(l.overdue_90)]]);
+    let start = Instant::now();
+    assert_eq!(tables.card(&file)["cached"], true);
+    let cached_s = start.elapsed().as_secs_f64();
+    println!(
+        "MEASURE rows=2000000 csv_mb={:.0} card_s={card_s:.2} cached_card_s={cached_s:.3} group_by_s={group_s:.3} top_n_s={top_s:.3} overdue_s={overdue_s:.3} peak_rss_mb={:.0}",
+        size as f64 / 1_048_576.0,
+        peak_rss_mb()
+    );
+}

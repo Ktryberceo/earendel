@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/pycompat", "crates/core", "crates/bridge", "crates/data", "crates/job", "crates/host", "crates/sandbox", "crates/setup", "crates/verify", "crates/web", "crates/engine", "crates/documents", "crates/i18n"]
+members = ["crates/pycompat", "crates/core", "crates/bridge", "crates/data", "crates/job", "crates/host", "crates/sandbox", "crates/setup", "crates/verify", "crates/web", "crates/engine", "crates/documents", "crates/i18n", "crates/tables"]
 
 [workspace.package]
 edition = "2021"
