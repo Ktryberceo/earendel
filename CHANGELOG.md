@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Engine: a document's pieces wait for swap to settle instead of being refused in a loop
+- Live final28b (07:01, swap 20.9 of 20.5 GB): every piece of a long document asked for the documents
+  model and was refused on the spot («servono 0,0 GB, ne restano 0,0»), dozens of identical engine.log
+  lines within seconds. The pieces now reach the memory decision one at a time and, while swap grows,
+  wait for it with growing pauses (at most two growth windows, then one refusal for the document). On the
+  CPU the documents model is judged by its own size (3.8 GB), so with room by the strict figure it loads
+  at once. engine.log writes the memory notes in English whatever the app's language.
+
 ### Chat: reading an attached document ahead is off by default
 - Live final28a (05:15): attached, waited 75 s, asked. The prewarm read the document's 28,236 tokens
   in 70.4 s, but the question shared none of them (its tools differed from the prewarm's) and read

@@ -55,6 +55,10 @@ On the CPU (the default placement) the facade counts it at 0 GB on the GPU budge
 ≈1.3 GB (3.77 measured on the GPU less the weights): **da misurare dal vivo** (RSS of its
 llama-server child minus its file-backed pages, `footprint` or `vmmap --summary`). If it is larger,
 count it in `memory_of` for CPU placement. On the GPU it counts 3.77 and waits when it does not fit.
+While swap grows it is judged by its whole size on the CPU too (`Model::cpu_gb`, 3.77 with the
+margin against the strict figure), and a document's pieces wait for the growth to pass, one at a
+time with growing pauses, for at most two swap windows (final28b: each piece refused on the spot,
+«servono 0,0 GB», dozens of engine.log lines within seconds).
 
 ## The decisions: one rule (since 2026-11-02, `policy.rs`)
 
@@ -77,7 +81,7 @@ quit, the reaper loaded Light into their memory, the new copies took it back, sw
 the engine frees itself counts at once (final27u: a job unloaded Light and Heavy to bring Heavy back
 with two slots, and Heavy waited 2 min 15 s on the readings taken before). Swap growing (> 0.5 GB in
 the last minute) leaves only the strict figure: it stops a load that figure cannot hold with the
-margin, and a model on the CPU, but not one that fits in it (final27v: swap had grown 0.9 GB before a
+margin, and a model on the CPU whose own size it cannot hold, but not one that fits in it (final27v: swap had grown 0.9 GB before a
 job, from nothing the job loaded, and Heavy waited with 36.4 GB free for its 34.0). The same rule holds for every model, Light included: Light is no longer a floor that loads whatever macOS
 reads (final27f: 7.6 GB available, swap +6 GB).
 
@@ -128,8 +132,8 @@ without swap; only live use can confirm that. Requests:
 chats on each level, the classifier, a job with chats during it, a document, an image, a cloud chat,
 Verifica, held pressure.
 
-1. No load grows swap; while swap grows, a load leaves the margin by the strict figure alone, and
-   nothing loads on the CPU.
+1. No load grows swap; while swap grows, a load leaves the margin by the strict figure alone, a
+   model on the CPU by its own size.
 2. No model serving a running request is unloaded.
 3. Light and Heavy swap roles at most once per change of memory; Light's calls never send away the
    chat model the person is using.
@@ -178,5 +182,6 @@ Swap growth over a session with the founder's apps (Light yields, Heavy alone, n
 start); the classifier on Heavy (target ≈2 s); a Medium chat replacing the idle Heavy and Heavy back
 after Medium's keep_alive with no Light reload in between; Docker on at start: Light answers with the
 note, «finché non si libera memoria» after 10 minutes, Heavy loads by itself once Docker stops; a
-document attached with swap growing is refused with the reason (its CPU KV is not counted yet);
+document attached with swap growing waits for it to settle, and loads at once when the strict figure
+holds the documents model's 3.77 GB with the margin;
 `vmmap`/`footprint` of Light's process shows the weights wired.

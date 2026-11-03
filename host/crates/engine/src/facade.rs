@@ -213,8 +213,9 @@ struct Inner {
     reloads: Mutex<HashMap<String, Vec<Instant>>>,
     /// One reload at a time; when each model's last reload ended.
     revived: Mutex<HashMap<String, Instant>>,
-    /// Embedding requests reach llama-server one at a time (see [`embed`]).
-    embedding: Mutex<()>,
+    /// Embedding requests are decided and reach llama-server one at a time (see [`embed`]); when a
+    /// request last gave up waiting for swap to settle.
+    embedding: Mutex<Option<Instant>>,
     keep: Mutex<HashMap<String, Keep>>,
     /// A kept model whose reload failed is not tried again before this.
     rewarm_after: Mutex<HashMap<String, Instant>>,
@@ -288,7 +289,7 @@ impl Facade {
             cfg,
             reloads: Mutex::new(HashMap::new()),
             revived: Mutex::new(HashMap::new()),
-            embedding: Mutex::new(()),
+            embedding: Mutex::new(None),
             keep: Mutex::new(HashMap::new()),
             rewarm_after: Mutex::new(HashMap::new()),
             slots_now: Mutex::new(HashMap::new()),
@@ -733,6 +734,7 @@ fn view(inner: &Inner, models: &[(String, String)]) -> crate::policy::View {
                 last_used: k.and_then(|k| k.last_used),
                 role: e.role,
                 gb,
+                cpu_gb: if runs_on_cpu(inner, e) { crate::catalog::entry_memory_gb(e, 1) } else { 0.0 },
                 id,
             })
         })
@@ -796,7 +798,8 @@ fn send_away(inner: &Inner, v: &crate::policy::View, id: &str, unload_ids: &[Str
 fn says_it_loads(v: &crate::policy::View, id: &str) {
     let Some(m) = v.model(id).filter(|m| !m.loaded) else { return };
     let read = |r: Option<f64>| r.map_or("?".to_string(), |g| format!("{g:.1}"));
-    eprintln!("[earendel-engine] {id} loads for a request ({:.1} GB; {} GB read, {} by macOS)", m.gb, read(v.reading.strict_gb), read(v.reading.macos_gb));
+    let gb = if m.cpu_gb > 0.0 { format!("{:.1} GB on the CPU", m.cpu_gb) } else { format!("{:.1} GB", m.gb) };
+    eprintln!("[earendel-engine] {id} loads for a request ({gb}; {} GB read, {} by macOS)", read(v.reading.strict_gb), read(v.reading.macos_gb));
 }
 
 /// `id` stays kept forever, so [`rewarm`] loads it once it fits.
@@ -1678,7 +1681,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                     };
                     match &why {
                         Some(n) => {
-                            eprintln!("[earendel-engine] {id}: {}; {by} answers", n.why(p.budget_gb));
+                            eprintln!("[earendel-engine] {id}: {}; {by} answers", n.log_line(p.budget_gb));
                             if body["format"].is_null() {
                                 note = Some(format!("{}{}", note.unwrap_or_default(), n.text(p.budget_gb, s.entry.role)));
                             }
@@ -1690,13 +1693,13 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                 }
             }
             crate::policy::Decision::Refuse(n) => {
-                eprintln!("[earendel-engine] {id} not loaded: {}", n.why(p.budget_gb));
+                eprintln!("[earendel-engine] {id} not loaded: {}", n.log_line(p.budget_gb));
                 return Response::error(503, &n.refusal(p.budget_gb));
             }
             crate::policy::Decision::Defer(n) => {
                 keep_forever(inner, &id);
                 match n {
-                    Some(n) => eprintln!("[earendel-engine] {id} preload deferred: {}; it loads by itself once it fits", n.why(p.budget_gb)),
+                    Some(n) => eprintln!("[earendel-engine] {id} preload deferred: {}; it loads by itself once it fits", n.log_line(p.budget_gb)),
                     None => eprintln!("[earendel-engine] {id} preload deferred: it yields its room to Heavy until both fit"),
                 }
                 deferred = true;
@@ -2132,26 +2135,61 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
         },
     };
     let id = r.entry.router_id();
+    // When it arrived, before waiting its turn: a reload done meanwhile by another request counts.
+    let sent = Instant::now();
+    // One at a time, from the memory decision on: on the CPU nothing is gained by more, Open WebUI's
+    // dozens of requests at once were refused by the model's server, which the engine then took for
+    // dead (final25, 59:25), and each was refused on its own while swap grew (final28b).
+    let mut gave_up = inner.embedding.lock().unwrap_or_else(|e| e.into_inner());
     {
         let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
         place_documents_model(inner, &r.entry);
     }
     if let Some(p) = plan(inner) {
-        let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
-        let models = router_models(inner).unwrap_or_default();
-        let v = view(inner, &models);
-        let decision = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).admit(&v, &id, false, false, Instant::now());
-        policy_log(inner);
-        match decision {
-            crate::policy::Decision::Use { id: by, unload: leave, .. } if by == id => {
-                send_away(inner, &v, &id, &leave);
-                says_it_loads(&v, &id);
+        // While swap grows the pieces wait for it to settle, with growing pauses, for at most two
+        // growth windows from their arrival: the growth is measured over one. final28b: refused on the
+        // spot, a long document's pieces wrote dozens of identical lines within seconds.
+        let until = sent + inner.cfg.swap_window * 2;
+        let mut pause = Duration::from_millis(250);
+        let mut waited = false;
+        loop {
+            let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
+            let models = router_models(inner).unwrap_or_default();
+            let v = view(inner, &models);
+            let decision = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).admit(&v, &id, false, false, Instant::now());
+            policy_log(inner);
+            match decision {
+                crate::policy::Decision::Use { id: by, unload: leave, .. } if by == id => {
+                    send_away(inner, &v, &id, &leave);
+                    says_it_loads(&v, &id);
+                    if waited {
+                        eprintln!("[earendel-engine] {id} loads after waiting {:.0} s for swap to settle", sent.elapsed().as_secs_f64());
+                    }
+                    break;
+                }
+                crate::policy::Decision::Refuse(n) => {
+                    // A piece that arrived before the last one gave up is refused with it, quietly.
+                    let earlier = gave_up.is_some_and(|t| sent <= t);
+                    if n.swap_growth_gb.is_some() && !earlier && Instant::now() + pause <= until {
+                        if !waited {
+                            eprintln!("[earendel-engine] {id} waits for swap to settle: {}", n.log_line(p.budget_gb));
+                            waited = true;
+                        }
+                        drop(_one);
+                        std::thread::sleep(pause);
+                        pause = (pause * 2).min(Duration::from_secs(8));
+                        continue;
+                    }
+                    if n.swap_growth_gb.is_some() {
+                        *gave_up = Some(Instant::now());
+                    }
+                    if !earlier {
+                        eprintln!("[earendel-engine] {id} not loaded: {}", n.log_line(p.budget_gb));
+                    }
+                    return Response::error(503, &n.refusal(p.budget_gb));
+                }
+                _ => break,
             }
-            crate::policy::Decision::Refuse(n) => {
-                eprintln!("[earendel-engine] {id} not loaded: {}", n.why(p.budget_gb));
-                return Response::error(503, &n.refusal(p.budget_gb));
-            }
-            _ => {}
         }
     }
     let request = match translate::embed_request(body, &id) {
@@ -2162,11 +2200,6 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
     // A whole document's pieces on the CPU take longer than a command (final22: the 30 s of a
     // command cut the embedding twice, "os error 35", and the attached file was never indexed).
     let within = inner.cfg.answer_time_limit;
-    // One at a time: on the CPU nothing is gained by more, and Open WebUI's dozens of requests at once
-    // were refused by the model's server, which the engine then took for dead (final25, 59:25).
-    // When it arrived, before waiting its turn: a reload done meanwhile by another request counts.
-    let sent = Instant::now();
-    let _one = inner.embedding.lock().unwrap_or_else(|e| e.into_inner());
     let mut answer = router_post_within(inner, "/v1/embeddings", &request, within);
     if matches!(&answer, Ok((status, b)) if child_gone(*status, b)) {
         // A refused connection may be a busy server: ask once more before reloading it.

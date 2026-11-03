@@ -132,3 +132,19 @@ fn a_resident_that_waits_for_memory_says_what_it_waits_for() {
     let grew = earendel_engine::plan::Wait { swap_growth_gb: Some(2.0), available_gb: 37.7, ..w };
     assert_eq!(plan.wait_why(Role::Heavy, &grew), "Arc Heavy aspetta che il Mac liberi memoria: lo swap è cresciuto di 2,0 GB di recente (servono 30,4 GB compreso il margine, macOS ne ha liberi 37,7)");
 }
+
+/// final28b: engine.log read «qwen3-embedding-4b not loaded: Il modello Documenti non entra adesso in
+/// memoria…» with Earendel in Italian. The chat's note follows the app's language; engine.log is read
+/// by whoever debugs it beside its other lines, so its copy of the note is English in either.
+#[test]
+fn the_note_s_engine_log_line_is_english_in_either_language() {
+    use earendel_engine::policy::Note;
+    let note = Note { asked: Role::Embedding, need_gb: 3.77, left_gb: 0.0, swap_growth_gb: Some(1.3), resident: false, waited_long: false };
+    earendel_i18n::FORCED.with(|c| c.set(Some(false)));
+    let chat = note.why(41.23);
+    let log = note.log_line(41.23);
+    earendel_i18n::FORCED.with(|c| c.set(None));
+    assert!(chat.starts_with("Il modello Documenti non entra adesso in memoria"), "{chat}");
+    assert_eq!(log, "The model Documenti does not fit in memory right now: swap grew by 1.3 GB recently (it needs 3.8 GB, 0.0 are left)");
+    assert!(earendel_i18n::FORCED.with(|c| c.get()).is_none(), "the language is given back");
+}
