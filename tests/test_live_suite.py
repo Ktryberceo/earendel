@@ -715,6 +715,9 @@ class InventoryParts(unittest.TestCase):
     def test_part_a(self):
         self.check("A", 120)
 
+    def test_part_e(self):
+        self.check("E", 50)
+
 
 if __name__ == "__main__":
     unittest.main()
