@@ -50,6 +50,14 @@ pub fn preset_ini(models: &[Resolved]) -> String {
         "keep = 4",
         "load-on-startup = false",
         "stop-timeout = 10",
+        // llama-server keeps the prompt a slot gives up in RAM, up to 8192 MiB per model (b11960's
+        // `--cache-ram` default), and 32 context checkpoints per slot (62.8 MiB each for Heavy), both
+        // outside the measure the memory plan counts. final28l: Heavy held 7.6 GiB of it, 6.5 swapped,
+        // and swap grew ~4 GB per live suite. The engine saves a slot to disk before another chat takes
+        // it (slots.rs), the moment llama-server would copy it to RAM, so the RAM copy is off; 8
+        // checkpoints keep the last turns' starts (0.5 GB for Heavy, inside the 5 GB margin).
+        "cache-ram = 0",
+        "ctx-checkpoints = 8",
     ] {
         out.push_str(line);
         out.push('\n');

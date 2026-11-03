@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Memory: llama-server no longer keeps a second copy of chats in RAM
+- Live suites final28b–28l grew swap by 3–5 GB each with nothing failing. Heavy's llama-server held
+  7.6 GiB of heap (6.5 swapped) beside the 25.35 GB the memory plan counts: llama-server's RAM
+  prompt cache (8192 MiB per model by default) and 32 context checkpoints per slot. The engine
+  already saves chats to disk, so the preset now sets `cache-ram = 0` and `ctx-checkpoints = 8`.
+
 ### Table answers: each figure checked against its row, its label and its currency
 - Live final28k: an open «insight» answer quoted single invoices as clients' totals over 90 days,
   wrote a USD amount with €, and said «lunedì 3 novembre» for a Tuesday. The guard now checks a
