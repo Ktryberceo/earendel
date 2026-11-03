@@ -1700,3 +1700,36 @@ fn test_a_reading_reaches_only_its_own_answer() {
     assert_eq!(reading_for(&question, &other, 1, started), question);
     assert_eq!(reading_for(&question, &mine, 2, started), json!({}), "two answers waiting: whose is it?");
 }
+
+/// Live final27v (2026-11-03): after the app started, the first upload logged «prewarm skipped: no
+/// local chat settings of this login yet» and the question read 28,834 tokens (49 s). A login with no
+/// chat request since the host started is read ahead with the default settings: the chat model
+/// the person last used (or Heavy), no system message of their own.
+#[test]
+fn test_an_upload_before_any_chat_request_is_read_ahead_with_the_defaults() {
+    use super::prewarm::{upload_seen, MARK};
+    let (host, calls, _dir) = fixture(move |c| {
+        if c.method == "GET" && c.path.starts_with("/api/v1/files/") {
+            return ok(200, &serde_json::to_vec(&json!({"id": "f7", "data": {"status": "completed", "content": "Il faro. ".repeat(14000)}})).unwrap());
+        }
+        ok(200, b"{}")
+    });
+    let login = headers(&[("authorization", "Bearer never-chatted"), ("x-earendel-window", "w7")]);
+    let upload = serde_json::to_vec(&json!({"id": "f7", "filename": "cronaca-faro.txt", "meta": {"name": "cronaca-faro.txt"}})).unwrap();
+    run(&host, async {
+        upload_seen(&host, &login, "w7", &upload);
+        for _ in 0..50 {
+            if paths(&calls).iter().any(|p| p == "/api/chat/completions") {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    });
+    let all = lock(&calls).clone();
+    let sent: Vec<_> = all.iter().filter(|c| c.path == "/api/chat/completions").collect();
+    assert_eq!(sent.len(), 1, "{:?}", paths(&calls));
+    let body = body_json(sent[0]);
+    assert!(body["model"].as_str().is_some_and(|m| !m.is_empty()), "{body}");
+    assert_eq!(body["messages"], json!([{"role": "user", "content": MARK}]));
+    assert_eq!(body["files"][0]["id"], "f7");
+}

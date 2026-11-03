@@ -589,6 +589,13 @@ impl Resident<'_> {
     }
 }
 
+/// The chat model the person last used (`note`), or the default chat model.
+pub fn remembered_model() -> Option<String> {
+    let over = Overrides::none();
+    let r = Resident { cfg: Config::from_env().ok()?, sys: &Native, over: &over };
+    r.remembered().ok().filter(|m| !m.is_empty())
+}
+
 /// `python3 resident_model.py hold|warm|note MODEL|check`.
 pub fn main(args: &[String]) -> PyResult<()> {
     let over = Overrides::none();

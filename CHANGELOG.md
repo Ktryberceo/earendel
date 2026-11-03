@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### The first upload after the app starts is read ahead too
+- Live final27v: the prewarm was skipped («no local chat settings of this login yet») because the
+  settings it copies come from a chat request seen since the host started. They are now also kept
+  in `prewarm-settings.json` (by a hash of the login, never its token, 0600); with none, the prewarm
+  uses the chat model the person last used (Heavy if none) and Open WebUI's own tools.
+- Log lines: host `prewarm of <file>: starts, with <model> and the settings of …`, engine
+  `prewarm <model>: starts reading …`, `read N of M prompt tokens … in S s`, and on the question
+  `cache <model> slot S: reused C of P prompt tokens from the prewarm`.
+
 ### Security review of the 2026-11-02 changes (docs/security/review-2026-11-02.md)
 - A cloud model no longer gets the past-sessions search: its results (other chats, journals of
   projects without cloud consent) would have left the Mac. `write_file` stays.

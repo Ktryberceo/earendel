@@ -1934,6 +1934,7 @@ fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request
         return done("cancelled");
     }
     let waited = asked.elapsed().as_secs_f64();
+    eprintln!("[earendel-engine] prewarm {id}: starts reading after {waited:.1} s waiting for the engine");
     let guard = InFlight::new(inner, id, &body["keep_alive"]);
     let chat = inner.cfg.slots.as_ref().and_then(|c| {
         c.acquire_start(inner.cfg.router_port, id, &request).map(|lease| {

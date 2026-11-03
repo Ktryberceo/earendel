@@ -212,6 +212,10 @@ pub trait Sampler: Send + Sync {
 /// `subprocess.Popen([python, resident_model.py, "note", model])`: remember the chat model.
 pub trait Resident: Send + Sync {
     fn note(&self, model: &str) -> Res<()>;
+    /// The chat model the person last used, when known.
+    fn remembered(&self) -> Option<String> {
+        None
+    }
 }
 
 pub struct Services {
@@ -357,6 +361,10 @@ impl Sampler for NativeSampler {
 pub struct NativeResident;
 
 impl Resident for NativeResident {
+    fn remembered(&self) -> Option<String> {
+        crate::resident_model::remembered_model()
+    }
+
     fn note(&self, model: &str) -> Res<()> {
         let model = model.to_string();
         std::thread::Builder::new()

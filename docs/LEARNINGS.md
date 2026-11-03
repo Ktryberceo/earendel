@@ -2540,3 +2540,14 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
   turns unattended, so every write it makes is shown to the person.
 - Evidence: `a_job_writes_only_after_the_persons_yes_for_that_call` (host, fake MCP service),
   `connector_write_waits_for_the_persons_yes_and_reports_a_no` (job).
+
+## 2026-11-03 — The prewarm's settings were only in memory, so the first upload after a start had none
+
+- Live final27v: task-loop.log «prewarm skipped: no local chat settings of this login yet» twice;
+  the question then read 28,834 tokens (49 s, 586 tok/s). The "settings" are not Open WebUI's
+  per-account settings: they are the model, tools, features and own system messages of the last
+  chat request the host proxied for that login, kept in memory (prewarm.rs `remember`). A fresh host
+  (every app start, every build) had none until the person sent a message. Now they are also on
+  disk, and a login with none gets the defaults (last chat model, no own system message). Defaults
+  that differ from what the question sends cost nothing but the gain. Test:
+  `test_an_upload_before_any_chat_request_is_read_ahead_with_the_defaults` (red before the fix).
