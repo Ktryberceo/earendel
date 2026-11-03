@@ -13,32 +13,32 @@ enum OnboardingStep: String, CaseIterable {
     /// Arc's question, as it appears in the conversation.
     var question: String {
         switch self {
-        case .name: return "Ciao, sono Arc. Lavoro su questo Mac, anche senza internet. Come ti chiami, e come vuoi che ti chiami?"
-        case .accent: return "Scegli un colore: lo uso per pulsanti, link e selezione. Lo vedi subito."
-        case .theme: return "Chiaro, scuro, o come il Mac?"
-        case .layout: return "Come vuoi la finestra? Puoi cambiarla quando vuoi dalla barra in alto."
-        case .apps: return "Vuoi collegare le app che usi? Posso dare un’occhiata alle app e agli strumenti installati su questo Mac per suggerirti cosa collegare. Leggo solo i nomi, e niente esce dal Mac."
-        case .language: return "In che lingua ti rispondo?"
-        case .about: return "Di cosa ti occupi, e cosa vuoi fare con Earendel? Una o due righe bastano."
-        case .folder: return "Dove tieni i tuoi progetti? Parto da lì quando ne apri uno."
-        case .voice: return "Vuoi la voce? Leggo le risposte ad alta voce e puoi dettarmi i messaggi. Tutto sul Mac."
-        case .summary: return "Ecco cosa ho capito. Puoi cambiare ogni riga prima di salvare."
+        case .name: return L("Ciao, sono Arc. Lavoro su questo Mac, anche senza internet. Come ti chiami, e come vuoi che ti chiami?")
+        case .accent: return L("Scegli un colore: lo uso per pulsanti, link e selezione. Lo vedi subito.")
+        case .theme: return L("Chiaro, scuro, o come il Mac?")
+        case .layout: return L("Come vuoi la finestra? Puoi cambiarla quando vuoi dalla barra in alto.")
+        case .apps: return L("Vuoi collegare le app che usi? Posso dare un’occhiata alle app e agli strumenti installati su questo Mac per suggerirti cosa collegare. Leggo solo i nomi, e niente esce dal Mac.")
+        case .language: return L("In che lingua ti rispondo?")
+        case .about: return L("Di cosa ti occupi, e cosa vuoi fare con Earendel? Una o due righe bastano.")
+        case .folder: return L("Dove tieni i tuoi progetti? Parto da lì quando ne apri uno.")
+        case .voice: return L("Vuoi la voce? Leggo le risposte ad alta voce e puoi dettarmi i messaggi. Tutto sul Mac.")
+        case .summary: return L("Ecco cosa ho capito. Puoi cambiare ogni riga prima di salvare.")
         }
     }
 
     /// The summary's label for the step's answer.
     var label: String {
         switch self {
-        case .name: return "Nome"
-        case .accent: return "Colore"
-        case .theme: return "Tema"
-        case .layout: return "Finestra"
-        case .apps: return "App collegate"
-        case .language: return "Lingua"
-        case .about: return "Di cosa ti occupi"
-        case .folder: return "Cartella dei progetti"
-        case .voice: return "Voce"
-        case .summary: return "Riepilogo"
+        case .name: return L("Nome")
+        case .accent: return L("Colore")
+        case .theme: return L("Tema")
+        case .layout: return L("Finestra")
+        case .apps: return L("App collegate")
+        case .language: return L("Lingua")
+        case .about: return L("Di cosa ti occupi")
+        case .folder: return L("Cartella dei progetti")
+        case .voice: return L("Voce")
+        case .summary: return L("Riepilogo")
         }
     }
 
@@ -53,9 +53,9 @@ enum OnboardingTheme: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .system: return "Come il Mac"
-        case .light: return "Chiaro"
-        case .dark: return "Scuro"
+        case .system: return L("Come il Mac")
+        case .light: return L("Chiaro")
+        case .dark: return L("Scuro")
         }
     }
 }
@@ -102,11 +102,11 @@ struct OnboardingAnswers: Equatable {
         case .accent: return accents.first { $0.id == accent }?.title ?? accent
         case .theme: return theme.title
         case .layout: return layout.title
-        case .apps: return connected.isEmpty ? "Nessuna per ora" : connected.joined(separator: ", ")
-        case .language: return language == "en-US" ? "Inglese" : "Italiano"
-        case .about: return trimmedAbout.isEmpty ? "Non indicato" : trimmedAbout
-        case .folder: return folder.map(displayPath) ?? "Non indicata"
-        case .voice: return voice == nil ? "Non scelta" : voice == true ? "Sì, lettura e dettatura" : "No"
+        case .apps: return connected.isEmpty ? L("Nessuna per ora") : connected.joined(separator: ", ")
+        case .language: return language == "en-US" ? L("Inglese") : "Italiano"  // i18n: keep, as the choice shows it
+        case .about: return trimmedAbout.isEmpty ? L("Non indicato") : trimmedAbout
+        case .folder: return folder.map(displayPath) ?? L("Non indicata")
+        case .voice: return voice == nil ? L("Non scelta") : voice == true ? L("Sì, lettura e dettatura") : L("No")
         case .summary: return ""
         }
     }
@@ -119,7 +119,7 @@ struct OnboardingAnswers: Equatable {
             let call = trimmedCallName.isEmpty || trimmedCallName == trimmedName ? "" : L(" Chiamami \(oneLine(trimmedCallName, limit: 60)).")
             lines.append(("name", L("Mi chiamo \(oneLine(trimmedName, limit: 80)).\(call)")))
         }
-        lines.append(("language", language == "en-US" ? "Rispondimi in inglese." : "Rispondimi in italiano."))
+        lines.append(("language", language == "en-US" ? L("Rispondimi in inglese.") : L("Rispondimi in italiano.")))
         if !trimmedAbout.isEmpty { lines.append(("about", L("Di me e di Earendel: \(trimmedAbout)"))) }
         if let folder { lines.append(("folder", L("I miei progetti sono in \(oneLine(displayPath(folder), limit: 200))."))) }
         return lines
@@ -139,6 +139,8 @@ struct OnboardingFlow {
     private(set) var index = 0
     private(set) var editing = false
     var answers: OnboardingAnswers
+    /// The answers when Modifica opened a step: Indietro puts them back.
+    private var beforeEdit: OnboardingAnswers?
 
     init(voice: Bool, answers: OnboardingAnswers) {
         steps = OnboardingStep.shown(voice: voice)
@@ -158,12 +160,19 @@ struct OnboardingFlow {
 
     mutating func next() {
         guard canContinue else { return }
-        if editing { editing = false; index = steps.count - 1; return }
+        if editing { editing = false; beforeEdit = nil; index = steps.count - 1; return }
         index = min(index + 1, steps.count - 1)
     }
 
+    /// Indietro: the step before; during a Modifica, the summary with the answer as it was (final27
+    /// live: it stayed on «9 di 9»).
     mutating func back() {
-        guard !editing, index > 0 else { return }
+        if editing {
+            if let beforeEdit { answers = beforeEdit }
+            editing = false; beforeEdit = nil; index = steps.count - 1
+            return
+        }
+        guard index > 0 else { return }
         index -= 1
     }
 
@@ -171,6 +180,7 @@ struct OnboardingFlow {
         guard atSummary, step != .summary, let found = steps.firstIndex(of: step) else { return }
         index = found
         editing = true
+        beforeEdit = answers
     }
 }
 

@@ -32,10 +32,13 @@ class Presentation(unittest.TestCase):
                                     *[str(PACKAGING / name) for name in SOURCES], '-framework', 'Cocoa', '-framework', 'WebKit', '-framework', 'Carbon'],
                                    capture_output=True, text=True, timeout=600)
             self.assertEqual(built.returncode, 0, built.stderr[-4000:])
-            env = dict(os.environ, **({'EARENDEL_ONBOARDING_RENDER': render} if render else {}))
-            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120, env=env)
-        self.assertEqual(ran.returncode, 0, ran.stderr)
-        self.assertEqual(ran.stdout.strip(), 'PASS')
+            for language in ('it', 'en'):
+                # Italian: every behaviour; English: every step's texts (OnboardingCheck.inEnglish).
+                env = dict(os.environ, EARENDEL_LANGUAGE=language, EARENDEL_L10N_DIR=str(PACKAGING / 'en.lproj'),
+                           **({'EARENDEL_ONBOARDING_RENDER': render} if render else {}))
+                ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120, env=env)
+                self.assertEqual(ran.returncode, 0, f'{language}: {ran.stderr}')
+                self.assertEqual(ran.stdout.strip(), 'PASS', language)
 
 
 class Wiring(unittest.TestCase):
@@ -71,7 +74,7 @@ class Wiring(unittest.TestCase):
         # Every question is a fixed string; the model is asked only for the last line, and only
         # when it is already loaded.
         questions = self.model.split('var question: String {')[1].split('var label: String {')[0]
-        self.assertEqual(len(re.findall(r'case \.\w+: return "[^"\\]+"', questions)), 10)
+        self.assertEqual(len(re.findall(r'case \.\w+: return L\("[^"\\]+"\)', questions)), 10)
         self.assertEqual(self.model.count('api/chat'), 1)
         self.assertIn('guard loaded.contains(model) else { return finish(nil) }', self.model)
 

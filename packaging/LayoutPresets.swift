@@ -12,17 +12,17 @@ enum LayoutPreset: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .simple: return "Semplice"
-        case .develop: return "Sviluppo"
-        case .focus: return "Concentrato"
+        case .simple: return L("Semplice")
+        case .develop: return L("Sviluppo")
+        case .focus: return L("Concentrato")
         }
     }
 
     var detail: String {
         switch self {
-        case .simple: return "Sessioni e chat, per parlare con Arc."
-        case .develop: return "Sessioni, chat, file a destra e terminale in basso a tutta larghezza."
-        case .focus: return "Solo la chat; le sessioni si riaprono dalla barra."
+        case .simple: return L("Sessioni e chat, per parlare con Arc.")
+        case .develop: return L("Sessioni, chat, file a destra e terminale in basso a tutta larghezza.")
+        case .focus: return L("Solo la chat; le sessioni si riaprono dalla barra.")
         }
     }
 
@@ -191,7 +191,7 @@ final class LayoutPresetPicker: NSView {
 /// One choice: the preview, the name and one line; the whole tile is the button.
 final class LayoutTile: NSControl {
     let preset: LayoutPreset
-    var chosen = false { didSet { needsDisplay = true; setAccessibilityValue(chosen ? "scelto" : "") } }
+    var chosen = false { didSet { needsDisplay = true; setAccessibilityValue(chosen ? L("scelto") : "") } }
 
     init(_ preset: LayoutPreset, width: CGFloat = 184) {
         self.preset = preset

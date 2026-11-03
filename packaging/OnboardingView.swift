@@ -93,7 +93,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     let aboutField = OnboardingView.field(L("Per esempio: sviluppo app per il Mac e voglio un aiuto con i test."), lines: 3)
     let folderLabel = SettingsText.label("", font: .systemFont(ofSize: 13), color: OnboardingPalette.text, wraps: true)
     let chooseFolder = SettingsControl.button(L("Scegli…"))
-    let voiceChoice = SettingsControl.pills([L("Sì"), "No"])
+    let voiceChoice = SettingsControl.pills([L("Sì"), L("No")])
     let layoutPicker = LayoutPresetPicker(selected: nil, wraps: true)
     let allowScan = SettingsControl.button(L("Sì, dai un’occhiata"), role: .primary)
     let denyScan = SettingsControl.button(L("No, mostrami tutto"))
@@ -195,7 +195,15 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
 
     @objc func backPressed(_ sender: Any?) {
         readFields()
+        let before = flow.answers
         flow.back()
+        // Indietro from a Modifica puts the earlier answer back: the colour, theme and window too.
+        let after = flow.answers
+        if after.accent != before.accent || after.theme != before.theme { look.preview(after.accent, after.theme) }
+        if after.layout != before.layout {
+            after.layout.save(store.defaults)
+            onLayout()
+        }
         render()
     }
 
@@ -469,7 +477,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
             primary.title = step == .summary ? L("Salva") : L("Continua")
             primary.isEnabled = flow.canContinue
             skip.isHidden = false
-            back.isHidden = flow.answered.isEmpty
+            back.isHidden = flow.answered.isEmpty && !flow.editing
         }
         guard bounds.width > 0 else { return }
         layoutSubtreeIfNeeded()
@@ -665,7 +673,7 @@ final class OnboardingCard: NSView {
 final class OnboardingDot: NSControl {
     let accent: OnboardingAccent
     var selected = false {
-        didSet { needsDisplay = true; setAccessibilityValue(selected ? "scelto" : "") }
+        didSet { needsDisplay = true; setAccessibilityValue(selected ? L("scelto") : "") }
     }
 
     init(_ accent: OnboardingAccent) {

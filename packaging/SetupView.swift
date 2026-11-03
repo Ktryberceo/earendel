@@ -51,7 +51,11 @@ final class SetupView: NSView {
     private var lines: [String] = []
     private var reportURL: URL?
     private var failed = false
+    /// Seconds without a byte while a download is shown (the heartbeat's quiet time), 0 when moving.
+    private var stalled = 0
     var onRetry: (() -> Void)?
+    /// Whether the bar, the percentage and the speed are hidden (no download being measured).
+    var progressHidden: Bool { progressArea.isHidden }
 
     init(frame frameRect: NSRect = .zero, rendering: Bool = true, defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -275,16 +279,21 @@ final class SetupView: NSView {
     }
 
     func reset() {
-        state = SetupState(); failed = false; reportURL = nil; lines = []
+        state = SetupState(); failed = false; reportURL = nil; lines = []; stalled = 0
         logView.string = ""; report.isHidden = true
         time.stringValue = L("Avvio in corso…")
-        hint.stringValue = L("Puoi chiudere l’app e riprendere in seguito. I download completati vengono conservati.")
+        hint.stringValue = Self.resumeHint
         render()
     }
+
+    /// The engine keeps partial files and resumes them with Range, so a quit loses nothing.
+    static var resumeHint: String { L("Puoi chiudere l’app: alla prossima apertura il download riprende da dove era arrivato.") }
 
     func apply(_ event: [String: Any]) {
         state.apply(event, now: Date().timeIntervalSince1970)
         if state.error != nil { failed = true }
+        if stalled > 0, reportURL == nil, !failed { hint.stringValue = Self.resumeHint }
+        stalled = 0
         render()
     }
 
@@ -293,7 +302,14 @@ final class SetupView: NSView {
         time.stringValue = L("Tempo trascorso ") + String(format: "%d:%02d", elapsed / 60, elapsed % 60)
         if quiet >= 30 {
             time.stringValue += L(" · nessun aggiornamento da \(quiet) s")
-            hint.stringValue = L("Sto ancora lavorando. Se macOS mostra una richiesta, completala per proseguire.")
+            // A download without bytes is the network, not a macOS request.
+            hint.stringValue = state.download != nil
+                ? L("Il download non avanza da \(quiet) s. Controlla la connessione a internet: appena torna riprende da qui.")
+                : L("Sto ancora lavorando. Se macOS mostra una richiesta, completala per proseguire.")
+        }
+        if state.download != nil, quiet >= 15 {
+            stalled = quiet
+            paceLabel.stringValue = L("Fermo da \(quiet) s")
         }
     }
 
@@ -320,7 +336,7 @@ final class SetupView: NSView {
 
     private func render() {
         eyebrow.stringValue = failed ? L("SERVE UN NUOVO TENTATIVO")
-            : state.ready ? L("PRONTO") : "PREPARAZIONE · \(min((state.current ?? 0) + 1, state.steps.count)) DI \(state.steps.count)"
+            : state.ready ? L("PRONTO") : L("PREPARAZIONE · \(min((state.current ?? 0) + 1, state.steps.count)) DI \(state.steps.count)")
         eyebrow.textColor = failed ? NSColor(srgbRed: 0xf1 / 255.0, green: 0xd2 / 255.0, blue: 0xbf / 255.0, alpha: 1) : Self.ice
         headline.attributedStringValue = NSAttributedString(string: state.heading, attributes: [
             .font: NSFont.systemFont(ofSize: 33, weight: .semibold), .kern: -1.1,
@@ -339,7 +355,8 @@ final class SetupView: NSView {
         if let download = state.download, !failed {
             progressArea.isHidden = false
             percentLabel.stringValue = download.percentText
-            paceLabel.stringValue = download.paceText.isEmpty ? L("Misuro la velocità…") : download.paceText
+            paceLabel.stringValue = !download.paceText.isEmpty ? download.paceText
+                : download.resumedFrom.map { L("Riprendo da \(megabytes($0)) MB già scaricati…") } ?? L("Misuro la velocità…")
             meter.update(percent: download.percent, name: download.name)
         } else {
             progressArea.isHidden = true
@@ -457,11 +474,11 @@ private final class SetupStepRow: NSView {
         mark.state = step.state
         let word: String
         switch step.state {
-        case .waiting: word = "da fare"; title.textColor = NSColor(srgbRed: 0xb3 / 255.0, green: 0xc4 / 255.0, blue: 0xd3 / 255.0, alpha: 1)
-        case .active: word = "in corso"; title.textColor = .white
-        case .done: word = "fatto"; title.textColor = SetupView.ice
-        case .warning: word = "da controllare"; title.textColor = NSColor(srgbRed: 0xe9 / 255.0, green: 0xbb / 255.0, blue: 0xa3 / 255.0, alpha: 1)
-        case .failed: word = "interrotto"; title.textColor = NSColor(srgbRed: 0xf1 / 255.0, green: 0xd2 / 255.0, blue: 0xbf / 255.0, alpha: 1)
+        case .waiting: word = L("da fare"); title.textColor = NSColor(srgbRed: 0xb3 / 255.0, green: 0xc4 / 255.0, blue: 0xd3 / 255.0, alpha: 1)
+        case .active: word = L("in corso"); title.textColor = .white
+        case .done: word = L("fatto"); title.textColor = SetupView.ice
+        case .warning: word = L("da controllare"); title.textColor = NSColor(srgbRed: 0xe9 / 255.0, green: 0xbb / 255.0, blue: 0xa3 / 255.0, alpha: 1)
+        case .failed: word = L("interrotto"); title.textColor = NSColor(srgbRed: 0xf1 / 255.0, green: 0xd2 / 255.0, blue: 0xbf / 255.0, alpha: 1)
         }
         setAccessibilityLabel(L("Passo \(position) di \(count), \(title.stringValue): \(word)"))
     }
@@ -514,7 +531,7 @@ final class SetupMeter: NSView {
     required init?(coder: NSCoder) { fatalError() }
     func update(percent: Double?, name: String) {
         fraction = CGFloat(min(100, max(0, percent ?? 0)) / 100)
-        setAccessibilityLabel(name.isEmpty ? "Download" : L("Download di \(name)"))
+        setAccessibilityLabel(name.isEmpty ? L("Download") : L("Download di \(name)"))
         setAccessibilityValue(percent.map { L("\(Int($0.rounded(.down))) per cento") } ?? "")
         needsLayout = true
     }

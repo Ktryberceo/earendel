@@ -772,3 +772,69 @@ fn test_embedded_choice_never_pulls_through_ollama() {
         assert!(last.2.contains("motore integrato"), "{last:?}");
     }
 }
+
+/// First start, 2026-11-03: the engine's first answer to a pull is `pulling manifest`, with no size.
+/// The setup window said «Verifica e installazione dei file scaricati…» before a byte had arrived.
+/// Before the sizes it says the registry is being asked; verifying is said only at the end.
+#[test]
+fn test_the_start_of_a_download_is_never_called_verifying() {
+    let server = FakeServer::start(|seen, stream| {
+        if seen.path == "/api/pull" {
+            respond_stream_head(stream, 200);
+            for line in [
+                r#"{"status":"pulling manifest"}"#,
+                r#"{"status":"pulling 0123456789ab","digest":"sha256:a","total":100,"completed":0}"#,
+                r#"{"status":"verifying sha256 digest"}"#,
+                r#"{"status":"success"}"#,
+            ] {
+                let _ = stream.write_all(format!("{line}\n").as_bytes());
+                std::thread::sleep(std::time::Duration::from_millis(600));
+            }
+        } else {
+            respond(stream, 200, b"");
+        }
+    });
+    let mut fake = Fake::new(&server.url);
+    *fake.installed.borrow_mut() = vec![Ok(models(&[])), Ok(models(&[(LIGHT, "gguf")]))].into();
+    fake.disk = Some(100_000_000_000);
+    fake.pull(LIGHT).unwrap();
+    let details: Vec<String> = fake.reports.borrow().iter().filter(|r| r.0 == "downloading").map(|r| r.2.clone()).collect();
+    let verifying = "Verifica e installazione dei file scaricati…";
+    let first_bytes = details.iter().position(|d| d.starts_with("Arc Light:")).expect("a line with bytes");
+    assert!(details[..first_bytes].iter().all(|d| d != verifying), "{details:?}");
+    assert!(details.contains(&"Chiedo al registro l’elenco dei file…".to_string()), "{details:?}");
+    assert!(details[first_bytes..].contains(&verifying.to_string()), "verifying at the end: {details:?}");
+}
+
+/// A disk too small says how much is needed and how much is left, so the person knows what to free.
+#[test]
+fn test_a_disk_too_small_says_what_is_left() {
+    let mut fake = Fake::new(&closed_url());
+    fake.installed_fixed = Some(vec![]);
+    fake.disk = Some(4_200_000_000);
+    let error = fake.pull(LIGHT).unwrap_err();
+    assert_eq!(
+        error.message,
+        "Spazio insufficiente per Arc Light: servono circa 12 GB liberi, sul disco ne restano 4. Libera spazio e premi Riprova: i dati già scaricati vengono riutilizzati."
+    );
+}
+
+/// Arc Light on disk but the memory the open apps leave is not enough: the engine refuses the load
+/// («… Non lo carico per non mandare il Mac in swap: si carica da solo appena c'è spazio.»). The
+/// window said that and «Premi Riprova» at once; it says the one thing to do.
+#[test]
+fn test_light_that_does_not_fit_says_what_to_do_once() {
+    let refusal = "Arc Light non entra in memoria con quello che il Mac ha aperto adesso (servono 9,4 GB compreso il margine, macOS ne ha liberi 5,1). Non lo carico per non mandare il Mac in swap: si carica da solo appena c'è spazio.";
+    let mut fake = Fake::new(&closed_url());
+    fake.embedded = true;
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    *fake.installed.borrow_mut() = vec![Ok(models(&[(LIGHT, "gguf")]))].into();
+    let body = serde_json::json!({"error": refusal}).to_string().into_bytes();
+    *fake.warm_errors.borrow_mut() = vec![Some(PyExc::http_error("http://127.0.0.1:11434/api/generate", 503, "Service Unavailable", body))].into();
+    fake.loaded = Some(vec![]);
+    let error = fake.prepare().unwrap_err();
+    assert_eq!(
+        error.message,
+        "Arc Light non entra in memoria con quello che il Mac ha aperto adesso (servono 9,4 GB compreso il margine, macOS ne ha liberi 5,1). Chiudi le app che usano più memoria e premi Riprova."
+    );
+}

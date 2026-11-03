@@ -85,6 +85,13 @@ enum OnboardingCheck {
     static func main() {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
+        // EARENDEL_LANGUAGE=en (tests/test_onboarding.py): every step in English, nothing Italian.
+        if L10n.isEnglish && !L10n.table.isEmpty {
+            inEnglish()
+            if let folder = ProcessInfo.processInfo.environment["EARENDEL_ONBOARDING_RENDER"] { render(to: URL(fileURLWithPath: folder)) }
+            print(failures == 0 ? "PASS" : "FAIL \(failures)")
+            exit(failures == 0 ? 0 : 1)
+        }
         firstAndSecondLaunch()
         skipSavesNothing()
         answersReachSettingsAndMemory()
@@ -93,6 +100,7 @@ enum OnboardingCheck {
         voiceWaitsForAnAnswer()
         theNameReachesTheChatAccount()
         summaryEditReturnsToTheSummary()
+        backDuringAnEditReturnsToTheSummary()
         greetingWithoutAModel()
         theAppearanceIsAspettos()
         continuaFollowsTheAccentDot()
@@ -318,6 +326,96 @@ enum OnboardingCheck {
         expect(view.flow.progress == (9, 9), "nine questions with voice")
     }
 
+    /// final27 live: after «Modifica Voce», Indietro stayed on «9 di 9». During an edit Indietro
+    /// is shown and goes back to the summary with the earlier answer; Continua keeps the new one.
+    static func backDuringAnEditReturnsToTheSummary() {
+        let log = LookLog()
+        let view = make(fresh("edit-back"), host: FakeMemoryHost(), log: log, voice: true)
+        view.nameField.stringValue = "G"
+        go(view, .voice)
+        view.voiceChoice.selectedSegment = 0
+        view.voiceChanged(nil)
+        while !view.flow.atSummary { view.continuePressed(nil) }
+        for step in [OnboardingStep.voice, .name, .accent, .theme, .layout, .about] {
+            view.editPressed(view.editButtons[step]!)
+            expect(view.flow.step == step && !view.back.isHidden && view.back.isEnabled, "Indietro shows while editing \(step)")
+            switch step {
+            case .voice: view.voiceChoice.selectedSegment = 1; view.voiceChanged(nil)
+            case .name: view.nameField.stringValue = "Altro"
+            case .accent: view.dotPressed(view.dots[1])
+            case .theme: view.themeChoice.selectedSegment = 1; view.themeChanged(nil)
+            case .layout: view.pickLayout(.focus)
+            default: view.aboutField.stringValue = "Cambiato"
+            }
+            view.backPressed(nil)
+            expect(view.flow.atSummary && view.header.stringValue == "Riepilogo", "Indietro during an edit of \(step) goes back to the summary: \(view.header.stringValue)")
+        }
+        let answers = view.flow.answers
+        expect(answers.voice == true && answers.name == "G" && answers.accent == "earendel" && answers.theme == .dark
+               && answers.layout == .simple && answers.about == "", "Indietro keeps the earlier answers: \(answers)")
+        expect(log.previews.last.map { $0.0 == "earendel" && $0.1 == .dark } == true, "the colour and theme shown go back too")
+        expect(LayoutPreset.current(view.store.defaults) == .simple, "the window goes back to the earlier layout")
+        view.editPressed(view.editButtons[.voice]!)
+        view.voiceChoice.selectedSegment = 1
+        view.voiceChanged(nil)
+        view.continuePressed(nil)
+        expect(view.flow.atSummary && view.flow.answers.voice == false, "Continua keeps the change")
+        // Indietro from the summary itself still walks back through the steps.
+        view.backPressed(nil)
+        expect(view.flow.step == .voice && view.header.stringValue == "Presentazione · 9 di 9", "Indietro from the summary")
+        view.backPressed(nil)
+        expect(view.flow.step == .folder && view.header.stringValue == "Presentazione · 8 di 9", "and once more: \(view.header.stringValue)")
+    }
+
+    /// Every step of la presentazione in English: Arc's questions, the controls, the summary, the
+    /// replies and the last line; no Italian word left.
+    static func inEnglish() {
+        let italian = ["Ciao", "Scegli", "Chiaro", "Scuro", "Come il Mac", "Finestra", "Semplice", "Sviluppo", "Concentrato", "Sessioni",
+                       "Lingua", "Cartella", "Voce", "Nessun", "Non indicat", "Non scelta", "Riepilogo", "Modifica", "Salta", "Indietro",
+                       "Continua", "Presentazione", "scelto", "Sì", "Inglese", "lettura", "Tutte", "Suggeriti", "Collega", "Ecco",
+                       " di ", " che ", " per ", "Piacere", "Rispondimi", "Mi chiamo", "Da collegare", "Collegato", "Spento"]
+        func all(_ view: NSView) -> [NSView] { view.subviews + view.subviews.flatMap(all) }
+        func shown(_ view: NSView) -> [String] {
+            all(view).filter { !$0.isHiddenOrHasHiddenAncestor }.flatMap { v -> [String] in
+                var texts: [String] = []
+                if let field = v as? NSTextField { texts += [field.stringValue, field.placeholderString ?? ""] }
+                if let button = v as? NSButton { texts.append(button.title) }
+                if let segmented = v as? NSSegmentedControl { texts += (0..<segmented.segmentCount).compactMap { segmented.label(forSegment: $0) } }
+                texts += [v.accessibilityLabel() ?? "", v.accessibilityHelp() ?? "", (v.accessibilityValue() as? String) ?? "", v.toolTip ?? ""]
+                return texts
+            }.filter { !$0.isEmpty }
+        }
+        func check(_ view: OnboardingView, _ at: String) {
+            let wrong = shown(view).filter { text in italian.contains { text.contains($0) } }
+            expect(wrong.isEmpty, "\(at): Italian left: \(Array(Set(wrong)).sorted())")
+        }
+        let defaults = fresh("english")
+        let view = make(defaults, host: FakeMemoryHost(), log: LookLog(), voice: true)
+        view.scanMac = { MacInventory(apps: ["Linear"], tools: ["git"]) }
+        // The host's descriptions are the host's (English there too); only the app's own words are checked.
+        let english = listing.map { row in row.merging(["description": "\(row["title"]!) for Arc"]) { $1 } }
+        view.loadConnectors = { _, done in done(english.compactMap(ConnectorRow.init)) }
+        expect(view.header.stringValue == "Introduction · 1 of 9" && view.primary.title == "Continue", "header and Continue: \(view.header.stringValue)")
+        check(view, "name")
+        view.nameField.stringValue = "Giuseppe"
+        view.callField.stringValue = "Beppe"
+        view.continuePressed(nil)
+        while !view.flow.atSummary {
+            if view.flow.step == .apps { view.allowScanPressed(nil) }
+            if view.flow.step == .voice { view.voiceChoice.selectedSegment = 0; view.voiceChanged(nil) }
+            check(view, "\(view.flow.step)")
+            view.continuePressed(nil)
+        }
+        check(view, "summary")
+        expect(view.flow.answers.text(.voice, accents: accents) == "Yes, reading aloud and dictation", "voice in the summary")
+        view.continuePressed(nil)
+        check(view, "done")
+        expect(view.flow.answers.memory.map(\.text).allSatisfy { line in !italian.contains { line.contains($0) } }, "memory lines in English: \(view.flow.answers.memory.map(\.text))")
+        let fresh = OnboardingAnswers()
+        expect(fresh.text(.folder, accents: accents) == "Not given" && fresh.text(.apps, accents: accents) == "None for now", "empty answers in English")
+        expect(LayoutPreset.allCases.map(\.title) == ["Simple", "Develop", "Focus"], "layout names: \(LayoutPreset.allCases.map(\.title))")
+    }
+
     /// PNGs of the steps in both appearances, for a person to look at.
     static func render(to folder: URL) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -340,7 +438,7 @@ enum OnboardingCheck {
                 view.layoutSubtreeIfNeeded()
                 guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
                 view.cacheDisplay(in: view.bounds, to: bitmap)
-                try? bitmap.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("\(name)-\(step).png"))
+                try? bitmap.representation(using: .png, properties: [:])?.write(to: folder.appendingPathComponent("\(L10n.language)-\(name)-\(step).png"))
             }
             shot("1-name")
             view.nameField.stringValue = "Giuseppe"
@@ -359,6 +457,9 @@ enum OnboardingCheck {
             shot("7-about")
             while !view.flow.atSummary { view.continuePressed(nil) }
             shot("8-summary")
+            view.editPressed(view.editButtons[.voice]!)
+            shot("8b-edit-voice")
+            view.backPressed(nil)
             view.continuePressed(nil)
             shot("9-done")
         }

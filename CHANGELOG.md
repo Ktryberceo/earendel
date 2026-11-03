@@ -34,6 +34,24 @@
   «scrivi senza chiedere» on for the chat; a no or an expired card is a result. At most 10 writes a
   job. `connector_read` stays read-only.
 
+### First start: honest progress, English throughout, Indietro during Modifica
+- La presentazione: «Indietro» during a «Modifica» from the summary is shown and goes back to the
+  summary with the earlier answer (colour, theme and window too); before it stayed on «9 di 9».
+- The setup screen and la presentazione are in English when Earendel is: Arc's questions, the
+  summary, the layout names, the step states, the eyebrow, and every line mac-setup.sh,
+  prepare-models and the engine write (translated on the screen by `setupText`); sizes and speeds
+  use the language's separators («3,200 of 6,550 MB», «21.3 MB/s»).
+- A download without bytes for 15 s says «Fermo da N s», and after 30 s that the connection is the
+  cause, instead of «Misuro la velocità…» and a macOS request. Below 1 MB/s the speed is in KB/s.
+- A resumed download says «Riprendo da N MB già scaricati…» and never counts the partial file read
+  back from the disk as speed. The hint says that quitting keeps the partial download.
+- prepare-models: the start of a download says «Chiedo al registro l’elenco dei file…», not
+  «Verifica e installazione…»; a disk too small says how much is left; Arc Light that does not fit
+  in memory says to quit the apps using the most memory, without «si carica da solo» beside «Premi Riprova».
+- Checks: FirstRunCheck.swift (tests/test_first_run.py) runs every first-start scenario in Italian
+  and English; OnboardingCheck runs in English too; PNGs with EARENDEL_FIRST_RUN_RENDER and
+  EARENDEL_ONBOARDING_RENDER.
+
 ### A question about the project's code reads the project, changes nothing
 - In a chat that has a project, a request to find or show its code («trova in quali file e righe…»,
   «dove viene letto il file CSV nel progetto?», «mostrami la funzione che…») now continues the
