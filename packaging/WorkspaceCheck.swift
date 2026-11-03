@@ -22,6 +22,10 @@ enum WorkspaceCheck {
             row("a", "Spese", 60), row("b", "Media", 26 * 3600, project: "progetto-1"), row("c", "Rifornimenti", 3 * 86_400),
             row("d", "Vecchia", 40 * 86_400), row("e", "Fissata", 90 * 86_400, pinned: true), row("f", "  ", 120),
         ]
+        // B-133/B-140: a panel opened again and again signed in each time, hit Open WebUI's
+        // sign-in limit (429) and was left without a token; it takes the chat's own.
+        expect(panelToken(chat: "chat-token") == "chat-token", "the chat's token, no new sign-in")
+        expect(panelToken(chat: "") == nil, "no chat token yet: sign in")
         expect(SessionRow(["title": "x"]) == nil, "a row needs a chat id")
         expect(rows[5].title == "Sessione senza titolo", "an empty title reads as untitled")
         let sections = sessionSections(rows, now: now, calendar: calendar)

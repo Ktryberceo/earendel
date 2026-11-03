@@ -147,6 +147,13 @@ struct SessionFilter: Equatable {
     var isCustom: Bool { grouping != .date || order != .recent || state != .all || showArchived }
 }
 
+/// The token a native panel (Progetti, an import, Verifica) sends: the chat's own, or nil when the
+/// chat has none yet and the panel must sign in. Signing in again at every opening ran into Open
+/// WebUI's sign-in limit (429) and left the panel with no token (live inventory B-133/B-140).
+func panelToken(chat: String) -> String? {
+    chat.isEmpty ? nil : chat
+}
+
 /// The host's search in the sessions' content (`GET /earendel/sessions/search`) for what the
 /// person typed, or nil while it is too short to ask.
 func sessionSearchPath(_ typed: String) -> String? {
