@@ -232,6 +232,9 @@ struct Inner {
     /// Held pressure brought Heavy down to one slot, until the pressure has been normal for
     /// [`FacadeConfig::pressure_recover`] or Light is kept out for a job.
     pressure_capped: AtomicBool,
+    /// Heavy, busy when held pressure called for one slot: it unloads the moment its running requests
+    /// end, and new ones wait for that ([`step_down_when_idle`]).
+    step_down: Mutex<Option<(String, Instant)>>,
     /// Since when the pressure has been below "warn".
     calm_since: Mutex<Option<Instant>>,
     /// When a model last started or finished loading.
@@ -294,6 +297,7 @@ impl Facade {
             unloaded_at: Mutex::new(HashMap::new()),
             pressure_since: Mutex::new(None),
             pressure_capped: AtomicBool::new(false),
+            step_down: Mutex::new(None),
             calm_since: Mutex::new(None),
             last_load: Mutex::new(None),
             jobs: Mutex::new(Vec::new()),
@@ -541,7 +545,8 @@ fn choose_slots(inner: &Inner, id: &str) {
     if models.iter().any(|(m, s)| m == id && in_memory(s)) {
         return;
     }
-    let Some((n, read_now, available, pending)) = planned_slots(inner, e, &models) else { return };
+    let settled = settled_reading(inner, &models);
+    let Some((n, read_now, available, pending)) = planned_slots(inner, e, &models, Some(settled)) else { return };
     loading(inner);
     let before = slots_of(inner, e);
     // Every load says what it read, also when the slots stay (final20: no line to tell why two).
@@ -559,11 +564,15 @@ fn choose_slots(inner: &Inner, id: &str) {
 }
 
 /// The slots Heavy (`e`) would load with now, and what they come from: GB read, GB within the
-/// budget, GB for kept models still to load. None when the memory cannot be read.
-fn planned_slots(inner: &Inner, e: &Entry, models: &[(String, String)]) -> Option<(u32, f64, f64, f64)> {
+/// budget, GB for kept models still to load. None when the memory cannot be read. `settled`, the
+/// reading of the window ([`settled_reading`]): its strict figure when lower, and one slot while swap
+/// grows ([`crate::policy::heavy_slots`]); without it, the reading of now.
+fn planned_slots(inner: &Inner, e: &Entry, models: &[(String, String)], settled: Option<crate::policy::Reading>) -> Option<(u32, f64, f64, f64)> {
     let id = &e.router_id();
     // The same figure as every other decision: the loaded models' weights are not free.
     let read_now = available_now(inner)?;
+    let read_now = settled.and_then(|r| r.strict_gb).map_or(read_now, |s| read_now.min(s));
+    let growth = settled.map_or_else(|| swap_growth(inner), |r| r.swap_growth_gb);
     // The fixed budget is a ceiling too: what it leaves beside the models already loaded.
     let loaded_now: f64 = models.iter().filter(|(m, s)| m != id && in_memory(s)).filter_map(|(m, _)| memory_of(inner, m)).sum();
     let available = match inner.cfg.memory_budget_gb {
@@ -589,7 +598,7 @@ fn planned_slots(inner: &Inner, e: &Entry, models: &[(String, String)]) -> Optio
             .sum()
     };
     let cap = if inner.pressure_capped.load(Ordering::SeqCst) { 1 } else { e.slots.max(1) };
-    Some((crate::catalog::heavy_slots_available(cap, available, pending), read_now, available, pending))
+    Some((crate::policy::heavy_slots(cap, available, pending, growth), read_now, available, pending))
 }
 
 fn in_memory(status: &str) -> bool {
@@ -697,15 +706,15 @@ fn view(inner: &Inner, models: &[(String, String)]) -> crate::policy::View {
     let plan = plan(inner);
     let cat = catalog_now(inner);
     let loaded = |id: &str| loaded_now(inner, models, id);
+    let reading = settled_reading(inner, models);
     let gb: Vec<f64> = cat
         .entries
         .iter()
         .map(|e| match e.role {
-            Role::Heavy if !loaded(&e.router_id()) => planned_slots(inner, e, models).map_or_else(|| memory_of(inner, &e.router_id()).unwrap_or(0.0), |(n, ..)| crate::catalog::entry_memory_gb(e, n)),
+            Role::Heavy if !loaded(&e.router_id()) => planned_slots(inner, e, models, Some(reading)).map_or_else(|| memory_of(inner, &e.router_id()).unwrap_or(0.0), |(n, ..)| crate::catalog::entry_memory_gb(e, n)),
             _ => memory_of(inner, &e.router_id()).unwrap_or(0.0),
         })
         .collect();
-    let reading = settled_reading(inner, models);
     let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
     let models = cat
         .entries
@@ -819,9 +828,12 @@ fn make_room(inner: &Inner, id: &str, explicit: bool) {
 /// macOS's memory pressure held at "warn" or worse for [`FacadeConfig::pressure_hold`]: an idle
 /// Heavy with more than one slot is unloaded, and [`rewarm`] brings it back with one, which it keeps
 /// for the session (final20: the helpers filled Heavy's cache after its load, Docker and the apps
-/// grew, swap reached 39.9 GB; the load-time decision never looked again).
+/// grew, swap reached 39.9 GB; the load-time decision never looked again). A busy Heavy steps down
+/// the moment its running requests end, and new requests wait for that (final27v: a job kept it busy,
+/// and «memory pressure held 695 s» came 11 minutes late).
 fn relieve_pressure(inner: &Inner) {
     let Some(read) = &inner.cfg.pressure else { return };
+    step_down_when_idle(inner);
     let high = read().is_some_and(|level| level >= 2);
     let mut since = inner.pressure_since.lock().unwrap_or_else(|e| e.into_inner());
     // A load raises the pressure while it maps the model (final22, twice at start: Heavy loaded with
@@ -852,12 +864,51 @@ fn relieve_pressure(inner: &Inner) {
     for e in catalog_now(inner).entries.iter().filter(|e| e.role == Role::Heavy && slots_of(inner, e) > 1) {
         let id = e.router_id();
         let idle = inner.keep.lock().unwrap_or_else(|e| e.into_inner()).get(&id).is_none_or(|k| k.inflight == 0);
-        if idle && models.iter().any(|(m, s)| *m == id && in_memory(s)) {
+        if !models.iter().any(|(m, s)| *m == id && in_memory(s)) {
+            continue;
+        }
+        if idle {
             eprintln!("[earendel-engine] memory pressure held {:.0} s: {id} unloaded, back with one slot", started.elapsed().as_secs_f64());
             inner.pressure_capped.store(true, Ordering::SeqCst);
             unload(inner, &id);
             *since = None;
+        } else {
+            let mut step = inner.step_down.lock().unwrap_or_else(|e| e.into_inner());
+            if step.is_none() {
+                eprintln!("[earendel-engine] memory pressure held {:.0} s: {id} goes to one slot once its running requests end; new ones wait for it", started.elapsed().as_secs_f64());
+                inner.pressure_capped.store(true, Ordering::SeqCst);
+                *step = Some((id, Instant::now()));
+            }
         }
+    }
+}
+
+/// Heavy waiting to step down ([`relieve_pressure`]) and idle now: unloaded, back with one slot.
+/// Whether no step-down waits any more.
+fn step_down_when_idle(inner: &Inner) -> bool {
+    let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
+    let mut step = inner.step_down.lock().unwrap_or_else(|e| e.into_inner());
+    let Some((id, since)) = step.clone() else { return true };
+    if inner.keep.lock().unwrap_or_else(|e| e.into_inner()).get(&id).is_some_and(|k| k.inflight > 0) {
+        return false;
+    }
+    *step = None;
+    drop(step);
+    eprintln!("[earendel-engine] {id} unloaded {:.0} s after held pressure called for it, once its requests ended: back with one slot", since.elapsed().as_secs_f64());
+    unload(inner, &id);
+    inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Instant::now());
+    true
+}
+
+/// A request for `id` while it waits to step down: it starts once the running ones end and the
+/// model is unloaded, so the router loads it again with one slot (at most the answer's time limit).
+fn wait_for_step_down(inner: &Inner, id: &str) {
+    let until = Instant::now() + inner.cfg.answer_time_limit;
+    while inner.step_down.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(m, _)| m == id) {
+        if step_down_when_idle(inner) || Instant::now() >= until {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -897,7 +948,7 @@ fn reload_with_room(inner: &Inner, why: &str) {
         return;
     }
     let others: Vec<(String, String)> = models.iter().filter(|(m, _)| *m != id).cloned().collect();
-    let Some((planned, ..)) = planned_slots(inner, heavy, &others) else { return };
+    let Some((planned, ..)) = planned_slots(inner, heavy, &others, None) else { return };
     if planned <= now {
         return;
     }
@@ -1002,7 +1053,7 @@ fn job_reply(inner: &Inner) -> Response {
     let slots = |e: &Entry| -> u32 {
         let id = e.router_id();
         if e.role == Role::Heavy && !loaded.iter().any(|(m, s)| *m == id && in_memory(s)) {
-            if let Some((n, ..)) = planned_slots(inner, e, &loaded) {
+            if let Some((n, ..)) = planned_slots(inner, e, &loaded, Some(settled_reading(inner, &loaded))) {
                 return n;
             }
         }
@@ -1072,6 +1123,7 @@ impl<'a> InFlight<'a> {
     }
 
     fn enter(inner: &'a Inner, id: &str, requested: &Value, explicit: bool) -> InFlight<'a> {
+        wait_for_step_down(inner, id);
         {
             let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
             let k = keep.entry(id.into()).or_default();

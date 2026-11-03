@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Memory: swap growth no longer holds a job, and Heavy steps down between a job's turns
+- Live final27v: a job waited for Heavy with 36.4 GB free because swap had grown 0.9 GB in the
+  minute before, then Heavy loaded with two slots and ran 11 minutes under held pressure before it
+  went back to one. Swap growth now stops only a load the strict figure cannot hold with the margin;
+  a load while swap grows takes one slot; under held pressure a busy Heavy unloads as soon as its
+  running requests end, and new requests wait for it and find it at one slot.
+- Log line: `memory pressure held N s: <id> goes to one slot once its running requests end; new ones
+  wait for it`, then `<id> unloaded N s after held pressure called for it, once its requests ended`.
+
 ### The first upload after the app starts is read ahead too
 - Live final27v: the prewarm was skipped («no local chat settings of this login yet») because the
   settings it copies come from a chat request seen since the host started. They are now also kept

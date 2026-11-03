@@ -5,6 +5,22 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-03 — Swap's growth is a trend, not a veto; and a busy Heavy must step down between requests.**
+  final27v, 02:40–03:28, a job of 47 min with turns of 90–160 s: (1) «lo swap è cresciuto di 0,9 GB di
+  recente (servono 34,0 GB …, macOS ne ha liberi 36,4)» repeated, although nothing the job loaded had
+  grown it and the strict figure held Heavy; (2) once the growth left the minute, Heavy loaded with two
+  slots («2 slots for this load (39.0 GB …)») because the slot choice read the figure of that instant and
+  ignored swap; (3) «memory pressure held 695 s»: the step-down unloaded only an idle Heavy, and the
+  job's turns kept it busy. Fix: swap growth now leaves only the strict figure and stops what it cannot
+  hold (`policy::fit`); `policy::heavy_slots` gives one slot while swap grows, from the settled strict
+  figure; under held pressure a busy Heavy unloads the moment its running requests end and requests
+  arriving meanwhile wait for it (`step_down_when_idle`). Tests: `memory_sim` invariants 1, 7 and 8 with
+  `swap_grown_earlier_does_not_hold_a_job_and_heavy_takes_one_slot`; facade
+  `swap_grown_earlier_does_not_hold_heavy_and_it_loads_with_one_slot` (prints the live refusal and then
+  two slots under each mutation) and `held_pressure_steps_a_busy_heavy_down_as_soon_as_its_running_request_ends`.
+  The step-down still waits for the running turns (up to a turn, 90–160 s here): llama-server cannot
+  drop a slot without a reload, and a running answer is never cut.
+
 - **2026-11-03 — A window over macOS's readings must not remember the engine's own models.** final27u,
   02:01: a job opened with Heavy at one slot; `job_open` unloaded Light and Heavy (36.5 GB) so Heavy
   loads again with two, then refused Heavy for 2 min 15 s («servono 34,0 GB compreso il margine,

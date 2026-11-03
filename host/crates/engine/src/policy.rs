@@ -4,8 +4,9 @@
 //! timelines and checks the invariants on every step. One rule for every load:
 //!
 //! - it fits: the model (and Light still to load beside it) plus [`AVAILABLE_MARGIN_GB`] within the
-//!   reading (macOS's own figure while swap is steady) plus what idle models that may leave free, within the fixed budget, and swap is not
-//!   growing; or it takes the place of idle models at least as large;
+//!   reading (macOS's own figure while swap is steady, the strict one alone while it grows) plus what
+//!   idle models that may leave free, within the fixed budget; or it takes the place of idle models at
+//!   least as large. Swap growing stops only what the strict figure cannot hold (final27v);
 //! - only idle models leave: outside the plan always, residents only for the person's explicit
 //!   choice (never Light), and Light for Heavy when the two do not fit together (Heavy first);
 //!   Light's requests then go to the chat model loaded in its place, so roles never go back and
@@ -19,7 +20,7 @@ use earendel_i18n::{tr, trf};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
-use crate::catalog::{Role, AVAILABLE_MARGIN_GB};
+use crate::catalog::{heavy_slots_available, Role, AVAILABLE_MARGIN_GB};
 use crate::plan::{Plan, Wait};
 
 /// A kept model this large (Heavy) never leaves for a smaller one unless the person asks.
@@ -144,7 +145,8 @@ pub struct Fit {
     pub ok: bool,
     pub need_gb: f64,
     /// GB left for it once every idle model that may leave has left: the smaller of the budget's room
-    /// and the reading's less the margin. When it does not fit and swap is steady, `need_gb > left_gb`.
+    /// and the reading's less the margin. When it does not fit, `need_gb > left_gb` (or it runs on the
+    /// CPU and swap grows).
     pub left_gb: f64,
     /// Idlest first, only as many as it takes; empty when it does not fit.
     pub unload: Vec<String>,
@@ -152,12 +154,15 @@ pub struct Fit {
 }
 
 /// The one rule for a load of `need` GB for `want` (see the module's doc). The room is the larger of
-/// the strict reading and macOS's own estimate while swap is steady, the strict reading while it grows.
+/// the strict reading and macOS's own estimate while swap is steady, the strict reading while it grows:
+/// growth caused earlier, by another app or the engine's own unloads, does not stop a load the strict
+/// figure holds with the margin (final27v: «lo swap è cresciuto di 0,9 GB … macOS ne ha liberi 36,4»,
+/// and a job waited for Heavy's 34.0).
 /// `explicit` (the person chose it) no longer changes the reading; it is kept for the callers.
 pub fn fit(v: &View, want: &str, need: f64, explicit: bool, may_leave: impl Fn(&Model) -> bool) -> Fit {
     let growth = v.reading.swap_growth_gb;
     // macOS's own figure counts while swap is steady, for every load (final27r: the strict reading said
-    // 3.8 GB with `memory_pressure` at 53 % free and swap still, and Heavy waited); growth stops all.
+    // 3.8 GB with `memory_pressure` at 53 % free and swap still, and Heavy waited).
     let _ = explicit;
     let room = match (v.reading.strict_gb, v.reading.macos_gb) {
         (Some(a), Some(b)) if growth.is_none() => Some(a.max(b)),
@@ -167,9 +172,17 @@ pub fn fit(v: &View, want: &str, need: f64, explicit: bool, may_leave: impl Fn(&
     let used = v.used_gb(want);
     let mut leaving: Vec<&Model> = v.models.iter().filter(|m| m.loaded && !m.busy && m.id != want && may_leave(m)).collect();
     leaving.sort_by(|a, b| a.kept.cmp(&b.kept).then(a.gb.total_cmp(&b.gb)).then(a.last_used.cmp(&b.last_used)));
-    // Nothing to load on the GPU (a CPU model) fits unless swap grows: its KV is still memory.
+    // Nothing to load on the GPU (a CPU model) fits unless swap grows: its KV is still memory. While
+    // swap grows a load needs the strict reading: what leaves goes to the apps paging out.
+    let by_room = |freed: f64| match room {
+        Some(a) => need + AVAILABLE_MARGIN_GB <= a + freed + EPS || (growth.is_none() && need <= freed + EPS),
+        None => growth.is_none(),
+    };
     let fits_with = |freed: f64| {
-        growth.is_none() && (need <= EPS || (room.is_none_or(|a| need + AVAILABLE_MARGIN_GB <= a + freed + EPS || need <= freed + EPS) && v.budget_gb.is_none_or(|b| used - freed + need <= b + EPS)))
+        if need <= EPS {
+            return growth.is_none();
+        }
+        by_room(freed) && v.budget_gb.is_none_or(|b| used - freed + need <= b + EPS)
     };
     let mut freed = 0.0;
     let mut unload = Vec::new();
@@ -184,6 +197,13 @@ pub fn fit(v: &View, want: &str, need: f64, explicit: bool, may_leave: impl Fn(&
     let all: f64 = leaving.iter().map(|m| m.gb).sum();
     let left = [v.budget_gb.map(|b| b - used + all), room.map(|a| a + all - AVAILABLE_MARGIN_GB)].into_iter().flatten().fold(f64::INFINITY, f64::min);
     Fit { ok, need_gb: need, left_gb: if left.is_finite() { left.max(0.0) } else { need }, unload: if ok { unload } else { Vec::new() }, swap_growth_gb: growth }
+}
+
+/// Heavy's slots for a load now, at most `cap`: as many as fit in `available_gb` (the settled strict
+/// figure) beside `pending_gb` and the margin, and one while swap grows. final27v: Heavy loaded with two
+/// slots a minute after swap grew 0.9 GB, and ran a job for 11 minutes under held pressure.
+pub fn heavy_slots(cap: u32, available_gb: f64, pending_gb: f64, swap_growth_gb: Option<f64>) -> u32 {
+    heavy_slots_available(if swap_growth_gb.is_some() { 1 } else { cap }, available_gb, pending_gb)
 }
 
 /// Why a model does not answer itself: the numbers of its [`Fit`].
