@@ -912,13 +912,13 @@ pub fn run_only_text(acceptance: &Value, summary: &Value) -> String {
 pub fn run_only_failure_text(reason: &str) -> String {
     let why = match reason {
         "local_model_failed" | "local_model_unreachable" | "local_model_incomplete" | "local_model_truncated" => {
-            "il modello locale non ha risposto (può essere ancora in caricamento: riprova tra qualche minuto)"
+            crate::language::tr("il modello locale non ha risposto (può essere ancora in caricamento: riprova tra qualche minuto)")
         }
-        "local_model_timeout" | "developer_deadline" => "è finito il tempo a disposizione",
-        "project_context_too_large" => "il progetto è troppo grande da leggere in una volta",
-        _ => "il lavoro si è fermato per un errore",
+        "local_model_timeout" | "developer_deadline" => crate::language::tr("è finito il tempo a disposizione"),
+        "project_context_too_large" => crate::language::tr("il progetto è troppo grande da leggere in una volta"),
+        _ => crate::language::tr("il lavoro si è fermato per un errore"),
     };
-    format!("Non ho potuto rispondere: {why}. Non ho cambiato nessun file del progetto.")
+    earendel_i18n::trf!("Non ho potuto rispondere: {}. Non ho cambiato nessun file del progetto.", why)
 }
 
 /// `incomplete_text(text)`.

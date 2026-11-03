@@ -336,6 +336,11 @@ pub static EN: &[(&str, &str)] = &[
     ("Consegnato con riserve: {}, ma {}. Provalo e, se qualcosa non va, scrivimelo qui: continuo dallo stesso progetto.",
      "Delivered with reservations: {}, but {}. Try it and, if something is wrong, write it here: I will continue from the same project."),
     // host/developer_runtime.rs
+    ("il modello locale non ha risposto (può essere ancora in caricamento: riprova tra qualche minuto)", "the local model did not answer (it may still be loading: try again in a few minutes)"),
+    ("è finito il tempo a disposizione", "the time available ran out"),
+    ("il progetto è troppo grande da leggere in una volta", "the project is too large to read at once"),
+    ("il lavoro si è fermato per un errore", "the job stopped on an error"),
+    ("Non ho potuto rispondere: {}. Non ho cambiato nessun file del progetto.", "I could not answer: {}. I changed no file in the project."),
     ("\n\nSe vuoi una copia, usa Scarica.", "\n\nIf you want a copy, use Download."),
     ("{}\n\nCosa ho fatto: {}{}", "{}\n\nWhat I did: {}{}"),
     ("{}\n\nCosa ho fatto: {}", "{}\n\nWhat I did: {}"),
