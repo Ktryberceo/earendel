@@ -188,9 +188,13 @@ class Ctx:
             raise Blocked(f"«{item}» made the {W} window, but it is not ordered in while Earendel is behind: run with --foreground")
         raise Blocked(f"«{item}» did not open the {W} window")
 
+    def page_texts(self) -> list[str]:
+        """The shown chat's messages (Open WebUI's #messages-container), not the whole web view."""
+        return self.d.texts(window=WORK, web=True, within="#messages-container") or self.d.texts(window=WORK, web=True)
+
     def answer_after(self, question: str) -> str:
         """The page's text after the last copy of the question: the answer as a person reads it."""
-        lines = self.d.texts(window=WORK, web=True)
+        lines = self.page_texts()
         key = question[:40]
         idx = max((i for i, l in enumerate(lines) if key in l), default=-1)
         rest = lines[idx + 1:] if idx >= 0 else [l for l in lines if key not in l]
@@ -198,17 +202,17 @@ class Ctx:
 
     def shows_own_session(self, marker: str) -> bool:
         """True only when the shown chat holds a message this run wrote (marker = its text)."""
-        return self.d.dry or any(marker[:40] in l for l in self.d.texts(window=WORK, web=True))
+        return self.d.dry or any(marker[:40] in l for l in self.page_texts())
 
     # rename, delete: only sessions this run made
 
     def rename_shown(self, name: str) -> bool:
         self.d.menu(self.L("Rinomina la sessione…"))
-        if not self.d.wait(lambda: self.d.find("AXTextField", "*", window=WORK, sheet=True), 5) and not self.d.dry:
+        if not self.d.wait(lambda: self.d.find("AXTextField", "*", window=WORK, sheet=True, limit=1), 5) and not self.d.dry:
             raise Blocked("the rename sheet did not appear")
         self.d.set("AXTextField", "*", name, window=WORK, sheet=True)
         self.d.press("AXButton", "=" + self.L("Rinomina"), window=WORK, sheet=True)
-        return bool(self.d.wait(lambda: self.d.find("AXButton", "^" + name, window=WORK), 10))
+        return bool(self.d.wait(lambda: self.d.find("AXButton", "^" + name, window=WORK, limit=1), 10))
 
     def delete_shown(self) -> tuple[bool, str]:
         """Elimina la sessione… only if the sheet names a «[prova]» session; Annulla otherwise."""
@@ -238,7 +242,7 @@ class Ctx:
         (the person's pasteboard put back). The open panel («+» › Allega un file dal Mac) is tried
         only when Earendel is in front, since it does not show otherwise (live run 2026-11-03)."""
         name = path.name
-        chip = lambda: self.d.find("*", "~" + name, window=WORK, web=True)
+        chip = lambda: self.d.find("*", "~" + name, window=WORK, web=True, limit=1)
         self.work_window()
         if not self.opts.no_pasteboard:
             self.d.focus("AXTextArea", "#chat-input", window=WORK, web=True)
@@ -246,16 +250,16 @@ class Ctx:
             if self.d.dry or self.d.wait(chip, 10):
                 return "pasteboard"
         if self.d.frontmost() and self.d.press("AXPopUpButton", "^Altro", window=WORK, web=True, required=False) and \
-                self.d.wait(lambda: self.d.find("*", "~Allega un file", window=WORK, web=True), 4):
+                self.d.wait(lambda: self.d.find("*", "~Allega un file", window=WORK, web=True, limit=1), 4):
             self.d.press("*", "~Allega un file", window=WORK, web=True)
-            if self.d.wait(lambda: self.d.find("*", "*", window=WORK, sheet=True), 6):
+            if self.d.wait(lambda: self.d.find("*", "*", window=WORK, sheet=True, limit=1), 6):
                 self.d.key(KEY_G, "cmd,shift")
                 time.sleep(0.8)
                 self.d.type(str(path))
                 self.d.key(KEY_RETURN)
                 time.sleep(1.5)
                 # Open only when the panel shows this run's file: never another file of the person's.
-                if self.d.find("*", "~" + name, window=WORK, sheet=True):
+                if self.d.find("*", "~" + name, window=WORK, sheet=True, limit=1):
                     self.d.key(KEY_RETURN)
                     if self.d.wait(chip, 10):
                         return "open panel"
@@ -270,8 +274,8 @@ class Ctx:
 
     def ready(self) -> bool:
         # The host writes the line in its own language (status_payload): «Arc pronto» / «Arc ready».
-        status = self.d.find("AXStaticText", "v~Arc pronto", window=WORK) or \
-            self.d.find("AXStaticText", "v~Arc ready", window=WORK)
+        status = self.d.find("AXStaticText", "v~Arc pronto", window=WORK, limit=1) or \
+            self.d.find("AXStaticText", "v~Arc ready", window=WORK, limit=1)
         return port_open(47321) and http_ok("http://127.0.0.1:47322/health") and bool(status)
 
 
@@ -380,7 +384,7 @@ def budget_left_usd() -> float:
 
 
 def selector_choice(ctx: Ctx) -> str:
-    rows = ctx.d.find("AXPopUpButton", "^Modello scelto:", window=WORK, web=True)
+    rows = ctx.d.find("AXPopUpButton", "^Modello scelto:", window=WORK, web=True, limit=1)
     return rows[0]["desc"].split(":", 1)[1].strip() if rows else ""
 
 
@@ -392,7 +396,7 @@ def selector_items(ctx: Ctx) -> list[str]:
 
 def choose(ctx: Ctx, item: str) -> bool:
     """Picks a row of the open list (its text after «Scegli il modello »); True once it is the choice."""
-    if not ctx.d.find("*", "^Scegli il modello ", window=WORK, web=True):
+    if not ctx.d.find("*", "^Scegli il modello ", window=WORK, web=True, limit=1):
         selector_items(ctx)
     ctx.d.press("*", "=Scegli il modello " + item, window=WORK, web=True)
     chosen = lambda: (c := selector_choice(ctx)) and (item.startswith(c) or c.startswith(item))

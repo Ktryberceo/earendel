@@ -343,6 +343,21 @@ class PasteboardRoundTrip(unittest.TestCase):
         env = dict(__import__("os").environ, LIVE_PASTEBOARD=f"earendel-live-test-{id(self)}")
         return livekit.subprocess.run([str(livekit.TOOL), *args], capture_output=True, text=True, env=env).stdout.strip()
 
+    def test_one_driver_process_answers_every_command_with_its_time(self):
+        d = livekit.Driver()
+        try:
+            self.assertEqual(d.run("trusted", pid=False)[1] in ("yes", "no"), True)
+            code, out = d.run("bogus", pid=False)
+            self.assertEqual(code, 2)
+            proc = d._proc
+            d.reset()
+            self.assertEqual(float(d.run("idle", pid=False)[1]) >= 0, True)
+            self.assertIs(d._proc, proc)
+            self.assertEqual([c for c, _, _ in d.lookups], ["idle"])
+            self.assertTrue(all(ms >= 0 for _, ms, _ in d.lookups))
+        finally:
+            d.close()
+
     def test_put_back_exactly_unless_the_person_copied_since(self):
         saved = Path(tempfile.mkdtemp()) / "pb.plist"
         self.tool("pasteboard-text", "testo della persona: perché")

@@ -145,6 +145,7 @@ def _run(a, opts, d, ctx, run_dir, stamp, run_id, seed) -> int:
             results.append(Result(name=name, title=title, status="SKIP", reason=f"not run: {stopped}"))
             continue
         ctx.result = Result(name=name, title=title)
+        d.reset()
         print(f"▶ {title}", flush=True)
         t0 = time.monotonic()
         try:
@@ -169,12 +170,18 @@ def _run(a, opts, d, ctx, run_dir, stamp, run_id, seed) -> int:
             if ctx.result.status == "FAIL":
                 _capture(ctx)
         ctx.result.seconds = time.monotonic() - t0
+        if d.lookups:
+            ctx.evidence("lookups.txt", "".join(f"{ms:9.1f} ms  exit {code}  {cmd}\n" for cmd, ms, code in d.lookups))
+            slowest = max(d.lookups, key=lambda l: l[1])
+            total = sum(ms for _, ms, _ in d.lookups)
+            ctx.note("accessibility lookups", f"{len(d.lookups)}, {total / 1000:.1f} s in all, slowest {slowest[1]:.0f} ms: {slowest[0][:90]}")
         ctx.swap.append((name, swap_used_mb()))
         print(f"  {ctx.result.status} {ctx.result.seconds:.1f} s {ctx.result.reason}", flush=True)
         for c in ctx.result.checks:
             print(f"    {c.status} {c.label}{': ' + c.detail if c.detail and c.status != 'PASS' else ''}")
         results.append(ctx.result)
 
+    d.close()
     if opts.dry:
         (run_dir / "actions.txt").write_text("\n".join(d.trace) + "\n")
     report = run_dir / "report.md"
@@ -205,7 +212,8 @@ def _capture(ctx: sc.Ctx) -> None:
     if ctx.d.screenshot(shot):
         ctx.result.evidence.append(shot.name.replace(".png", "-*.png"))
     if not ctx.d.dry:
-        ctx.evidence("chat-ax.txt", ctx.d.tree(window=sc.WORK, web=True) + "\n" + ctx.d.tree(sheet=True))
+        chat = ctx.d.tree(window=sc.WORK, web=True, within="#messages-container") or ctx.d.tree(window=sc.WORK, web=True)
+        ctx.evidence("chat-ax.txt", chat + "\n" + ctx.d.tree(window=sc.WORK, sheet=True))
 
 
 def _git(*args: str) -> str:

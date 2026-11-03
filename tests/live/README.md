@@ -42,6 +42,13 @@ the swap after each scenario, then every check with its detail. Next to it: the 
 each turn's question, timings and answer, the engine log of the long-document follow-up, and on a
 failure pictures of Earendel's own windows (`screencapture -l`) plus the chat's accessibility text.
 
+Every accessibility lookup is timed: each scenario has a `lookups.txt` (milliseconds, exit code,
+command) and a note with the count, the total and the slowest. One `live serve` process serves the
+whole run and caches the web area, every `--within` root and every action target, re-checked before
+use and forgotten at each scenario; lookups never walk the whole tree (windows come from AXWindows,
+native lookups skip the web area, chat text is read from `#messages-container`, existence checks
+stop at the first match). On 2026-11-03 full walks of a long day's web view took 4–11 s each.
+
 Exit code: `0` all passed or skipped, `1` a check failed, `2` refused to start, `3` the suite
 could not drive something (BLOCKED: no verdict on the app, read the reason), `4` a `--foreground`
 run stopped because someone came back. When a step is BLOCKED and Earendel does not answer
