@@ -45,6 +45,10 @@ fn the_chat_is_told_where_the_host_reads_tables() {
     let on = Config { tables: Some(("http://127.0.0.1:47321/earendel/tables".into(), "k".repeat(64))), ..config(&temp, Search::Off) }.child_env(&[]);
     assert_eq!(get(&on, crate::tables_route::URL_ENV), Some("http://127.0.0.1:47321/earendel/tables"));
     assert_eq!(get(&on, crate::tables_route::KEY_ENV).map(str::len), Some(64));
+    // Recordings, videos and scans: the host's media route, same port and key.
+    assert_eq!(get(&on, crate::media_route::URL_ENV), Some("http://127.0.0.1:47321/earendel/media"));
+    assert_eq!(get(&on, crate::media_route::KEY_ENV), get(&on, crate::tables_route::KEY_ENV));
+    assert_eq!(get(&off, crate::media_route::URL_ENV), None);
 }
 
 fn get<'a>(env: &'a [(String, String)], key: &str) -> Option<&'a str> {
@@ -365,6 +369,7 @@ fn voice_goes_to_the_engines_audio_api_or_is_hidden() {
     assert_eq!(ui["voiceInterruption"], true, "speaking over Arc stops it");
     // No ffmpeg in the bundle: the audio goes on as recorded, the engine decodes it.
     assert_eq!(get(&both, "BYPASS_PYDUB_PREPROCESSING"), Some("true"));
+    assert_eq!(get(&both, "AUDIO_STT_SUPPORTED_CONTENT_TYPES"), Some("audio/*,video/mp4,video/quicktime,video/x-m4v,video/webm"), "a video upload is read like a recording");
     for hidden in ["USER_PERMISSIONS_CHAT_STT", "USER_PERMISSIONS_CHAT_TTS", "USER_PERMISSIONS_CHAT_CALL"] {
         assert_eq!(get(&both, hidden), None, "{hidden}");
     }

@@ -709,6 +709,7 @@ name = "earendel-documents"
 version = "0.1.0"
 dependencies = [
  "calamine",
+ "earendel-media",
  "flate2",
  "libc",
  "pdf-extract",
@@ -741,6 +742,7 @@ dependencies = [
  "earendel-documents",
  "earendel-i18n",
  "earendel-job",
+ "earendel-media",
  "earendel-sandbox",
  "earendel-setup",
  "earendel-tables",
@@ -770,6 +772,7 @@ dependencies = [
  "earendel-data",
  "earendel-documents",
  "earendel-i18n",
+ "earendel-media",
  "earendel-sandbox",
  "earendel-tables",
  "earendel-web",
@@ -778,6 +781,17 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "earendel-media"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "earendel-i18n",
+ "libc",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

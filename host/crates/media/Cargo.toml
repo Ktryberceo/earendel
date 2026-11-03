@@ -1,0 +1,17 @@
+[package]
+name = "earendel-media"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Audio, video and pictures of text read on this Mac (docs/design/file-readers.md): macOS's own
+# AVFoundation, Vision and PDFKit through the Swift helper `earendel-media` (swift/), speech through
+# the engine's bundled whisper.cpp, keyframes through the local vision model. No new third-party code
+# beyond base64 (MIT/Apache-2.0, already in Cargo.lock).
+[dependencies]
+serde_json.workspace = true
+sha2.workspace = true
+libc.workspace = true
+base64 = "=0.22.1"
+earendel-i18n = { path = "../i18n" }

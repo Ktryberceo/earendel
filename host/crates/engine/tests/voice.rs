@@ -71,7 +71,15 @@ fn service(name: &'static str, need_gb: f64, answer: fn(&Request) -> Response) -
     (Service { name, need_gb, launch }, c)
 }
 
-fn stt_answer(_: &Request) -> Response {
+fn stt_answer(req: &Request) -> Response {
+    let verbose = voice::multipart(req.header("content-type").unwrap_or(""), &req.body)
+        .is_some_and(|f| f.iter().any(|f| f.name == "response_format" && f.data == b"verbose_json"));
+    if verbose {
+        // whisper.cpp's verbose_json, trimmed to what the engine passes on.
+        return Response::json(200, &json!({"task": "transcribe", "language": "italian", "duration": 2.0, "text": " ciao,\n a tutti ",
+            "detected_language": "italian", "segments": [{"id": 0, "text": " ciao,", "start": 0.32, "end": 0.9, "tokens": [1, 2]},
+                                                         {"id": 1, "text": " a tutti ", "start": 1.0, "end": 1.6, "words": []}]}));
+    }
     // whisper.cpp's shape: a leading space, one line per segment.
     Response::json(200, &json!({"text": " ciao,\n a tutti "}))
 }
@@ -206,6 +214,28 @@ fn a_webkit_recording_reaches_the_transcriber_as_16k_mono_wav() {
     assert_eq!(u32::from_le_bytes([file[24], file[25], file[26], file[27]]), 16000, "16 kHz");
     // About one second of audio, 16-bit: the decoded tone, not an empty file.
     assert!(file.len() > 28_000, "{} bytes", file.len());
+}
+
+/// An attached recording (earendel-media) asks for whisper's times and language; dictation does not.
+#[test]
+fn verbose_json_gives_segments_with_times_and_the_language() {
+    let w = world(40.0, Duration::from_secs(300));
+    let audio = wav(16000, 1, 16000);
+    let (ctype, body) = multipart(&[("file", Some("piece.wav"), &audio), ("response_format", None, b"verbose_json")]);
+    let (status, _, out) = post(w.port, "/v1/audio/transcriptions", &ctype, &body);
+    let v: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v, json!({"text": "ciao, a tutti", "language": "italian", "duration": 2.0,
+                         "segments": [{"start": 0.32, "end": 0.9, "text": "ciao,"}, {"start": 1.0, "end": 1.6, "text": "a tutti"}]}));
+    let seen = w.stt.seen.lock().unwrap();
+    let fields = voice::multipart(seen[0].header("content-type").unwrap(), &seen[0].body).unwrap();
+    let field = |name: &str| fields.iter().find(|f| f.name == name).map(|f| String::from_utf8_lossy(&f.data).to_string());
+    assert_eq!(field("response_format").as_deref(), Some("verbose_json"));
+    assert_eq!(field("no_timestamps").as_deref(), Some("false"), "the server runs with -nt; a request turns times back on");
+    assert_eq!(field("language").as_deref(), Some("auto"));
+    drop(seen);
+    let (status, plain) = transcribe(&w, &audio, "");
+    assert_eq!((status, plain), (200, json!({"text": "ciao, a tutti"})), "dictation keeps its one line");
 }
 
 #[test]

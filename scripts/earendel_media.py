@@ -1,0 +1,76 @@
+"""The chat's way to the host's media reader (docs/design/file-readers.md).
+
+Open WebUI's upload handler transcribes an audio file with one request to the speech engine (no
+times, no language, one engine time limit) and stores nothing for a video; its PDF loader finds no
+text on a scanned page. With these functions the upload asks the host instead
+(host/crates/host/src/media_route.rs): the same reader, cache and limits as the developer job.
+"""
+import json
+import os
+import re
+import urllib.error
+import urllib.request
+
+MEDIA_NAMES = ('.mp3', '.m4a', '.wav', '.aac', '.flac', '.aif', '.aiff', '.caf', '.m4b', '.mp4', '.mov', '.m4v')
+# A four-hour recording at about twenty times real time, with keyframes: well inside an hour.
+MEDIA_TIMEOUT_S = 3600
+OCR_TIMEOUT_S = 600
+# A page with fewer characters than this has no usable text layer (the host's documents use the same).
+SCANNED_CHARS = 20
+_UPLOAD_ID = re.compile(r'^[0-9a-fA-F-]{36}_')
+
+
+def is_media_name(name):
+    return isinstance(name, str) and name.lower().endswith(MEDIA_NAMES)
+
+
+def shown_name(path):
+    """Open WebUI stores an upload as `<uuid>_<name>`: the name the person gave."""
+    return _UPLOAD_ID.sub('', os.path.basename(str(path)))
+
+
+def host_media(path, name=None, pages=None, timeout=MEDIA_TIMEOUT_S):
+    """The host's answer for the uploaded file at `path`, or None when the host is not reachable (a
+    chat in Docker, an older host) or did not answer in time."""
+    url, key = os.environ.get('EARENDEL_MEDIA_URL'), os.environ.get('EARENDEL_MEDIA_KEY')
+    if not url or not key or not path:
+        return None
+    body = {'path': str(path), 'name': name or shown_name(path)}
+    if pages:
+        body['pages'] = list(pages)
+    request = urllib.request.Request(url, data=json.dumps(body).encode('utf-8'), method='POST',
+                                     headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {key}'})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=timeout) as reply:
+            return json.loads(reply.read())
+    except urllib.error.HTTPError as error:
+        try:
+            return json.loads(error.read())
+        except Exception:
+            return None
+    except Exception:
+        return None
+
+
+def read_media(path, name=None):
+    """The transcript with times (and a video's keyframes) of an uploaded recording, or None."""
+    answer = host_media(path, name)
+    if isinstance(answer, dict) and answer.get('ok') and isinstance(answer.get('text'), str):
+        return answer['text']
+    return None
+
+
+def scanned_pages(texts):
+    """1-based numbers of the pages whose text is too short to be a text layer."""
+    return [i + 1 for i, text in enumerate(texts) if len((text or '').strip()) < SCANNED_CHARS]
+
+
+def ocr_pages(path, pages):
+    """{page: text} read by OCR for these pages of an uploaded PDF; {} when the host cannot."""
+    if not pages:
+        return {}
+    answer = host_media(path, shown_name(path), pages=pages, timeout=OCR_TIMEOUT_S)
+    if not isinstance(answer, dict) or not answer.get('ok'):
+        return {}
+    return {int(n): t for n, t in answer.get('pages') or [] if isinstance(t, str) and t.strip()}

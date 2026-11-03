@@ -2868,3 +2868,23 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
   &amp; Figli» became «Bottega&Figli». Trim a value whole at its end tag instead. In the routing
   rules, words that name an attachment («file Excel», «foglio», «questo export») read as requests
   for a file; on attached tables only verbs that save, download or export count.
+
+
+## 2026-11-03 — Media on a Mac need no ffmpeg; whisper's server gives times only when asked
+
+- AVFoundation's `AVAssetReader` with LPCM output settings (16 kHz, mono, 16-bit) decodes mp3, m4a,
+  wav, ADTS aac, flac, aiff, caf and the sound of mp4/mov in ~0.2 s for a short file, no codec of our
+  own (`host/crates/media/tests/media.rs`). `AVAssetImageGenerator` gives frames; Vision's
+  `VNRecognizeTextRequest` (accurate, it-IT + en-US) read the generated Italian text exactly.
+- The first Vision OCR in a session took 25.7 s once (model load), later calls 0.3 s a page: a test or
+  a first chat upload pays it.
+- `AVAssetWriter` stalls if one input is fed to the end before the other: interleave video and audio
+  samples by readiness (the fixture maker hung until it did).
+- whisper.cpp's server runs with `-nt`; a request's `no_timestamps=false` with
+  `response_format=verbose_json` turns segment times back on, and `language` in that reply is the
+  detected one. Not yet checked live: that with `--vad` the times are mapped back to the original
+  audio (they are clamped to each piece here).
+- Routing: making attached recordings «documents» in `chat_agent::DOCUMENT_SUFFIXES` broke
+  `a_request_the_rules_cannot_settle_still_reaches_the_classifier` (a question about `gita.mov`) and
+  the bench routing guard; left unchanged, the classifier still decides for media questions.
+

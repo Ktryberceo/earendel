@@ -268,6 +268,15 @@ impl Config {
         if let Some((url, key)) = &self.tables {
             set(crate::tables_route::URL_ENV, url);
             set(crate::tables_route::KEY_ENV, key);
+            // Attached recordings, videos and scans are read by the host too (media_route.rs), on
+            // the same port with the same key.
+            set(crate::media_route::URL_ENV, &url.replace(crate::tables_route::ROUTE, crate::media_route::ROUTE));
+            set(crate::media_route::KEY_ENV, key);
+        }
+        if self.voice.stt {
+            // An uploaded video goes the way of an uploaded recording (Open WebUI's default list is
+            // audio/* and video/webm), to the host's reader above.
+            set("AUDIO_STT_SUPPORTED_CONTENT_TYPES", "audio/*,video/mp4,video/quicktime,video/x-m4v,video/webm");
         }
         // Memoria (personal_memory.rs): the chat's filter adds its saved profile to the system message.
         set(crate::personal_memory::ENV, &crate::personal_memory::dir().display().to_string());

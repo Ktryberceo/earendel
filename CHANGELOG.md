@@ -19,6 +19,22 @@
   XML) through the real routing, filter, chat tool, host route and outlet without a model;
   `tests/live/BIG_TABLES.md` lists ten questions per fixture for the live run.
 
+### Recordings, videos and scanned PDFs: Arc reads them on the Mac
+- Audio (mp3, m4a, wav, aac, flac, aiff, caf): decoded by macOS's AVFoundation, cut into pieces of
+  at most two minutes at quiet moments and transcribed by the bundled whisper.cpp; the transcript
+  has a time on every line and the language spoken (docs/design/file-readers.md).
+- Video (mp4, mov, m4v): its sound the same way plus up to eight keyframes taken where the picture
+  changes, each described by the local vision model, in time order with the speech. No ffmpeg.
+- Scanned PDFs: a page without a text layer is read by macOS Vision's OCR (Italian and English) and
+  says so in its header; `view_image` adds the image's exact text.
+- Jobs: `read_file` on an attached or project recording or video returns the transcript by page
+  (attachments up to 512 MB); chat: an uploaded recording or video is stored as the host's transcript
+  (`POST /earendel/media`) and a scanned PDF's empty pages are OCRed. A file is read once (cache by
+  its hash in Application Support/Earendel/media).
+- New Swift helper `earendel-media` (AVFoundation, Vision, PDFKit only), built and signed with the
+  app; the engine's `/v1/audio/transcriptions` gives segments with times and the language for
+  `response_format=verbose_json` (dictation unchanged).
+
 ### CSV and spreadsheets of any size: Arc answers by queries, never by reading or indexing them
 - New table engine in the host (`earendel-tables`, docs/design/big-tables.md): DuckDB (MIT, compiled
   in, no extension, nothing downloaded) prepares a CSV/TSV or a workbook (.xlsx, .xls, .ods through
