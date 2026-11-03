@@ -48,6 +48,17 @@
   stay at 4.5-6.3 KB for a 120 KB attached text. The 13-15 s routes on attachments seen in final28c
   come from the thinking confirmation that every turn with an attachment gets, not from its size.
 
+### Voice: the plain microphone is lifted to where the call hears it, and the call writes its numbers
+- Live final28e: three calls, still no transcription. Apple's voice processing took 2.2 s to start and
+  the page gave up on it after 1.5 s; the plain capture then ran 35 s on the Universal Audio interface
+  without Open WebUI hearing a word. Without automatic gain a low preamp gives a voice under the gate's
+  −60 dBFS and Open WebUI's −55 dB. Now the processing gets 3.5 s; without it the gate opens down to
+  −80 dBFS and a gain (up to +60 dB) brings the voice to about −26 dBFS; once the processed stream was
+  dead, later calls ask for the plain microphone at once.
+- The page sends the call's numbers once a second (input name, level, floor, gain, what it passes on,
+  gate, retry, dead stream) to the app, which writes them to Application Support/Earendel/voice.log
+  (VoiceLog.swift, bounded to 512 KB plus one older file). Numbers only, never what was said.
+
 ### Voice: the call hears the microphone, and Arc's orb moves with it
 - Live final28c: the voice call listened forever and never answered. WebKit captured a Universal Audio
   interface through Apple's voice processing, which gave the page digital silence (uplink −119.8 dB), so

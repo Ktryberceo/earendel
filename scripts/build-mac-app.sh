@@ -84,6 +84,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/ChatPolicy.swift \
   packaging/Dictation.swift \
   packaging/QuickEntryDictation.swift \
+  packaging/VoiceLog.swift \
   packaging/ArcActivity.swift \
   packaging/ConnectedApps.swift \
   packaging/ConnectedAppsView.swift \

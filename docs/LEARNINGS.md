@@ -1135,6 +1135,19 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   bytes went to the classifier; it now reads the first 2,000 and last 1,000 characters (7,081 bytes).
   The rules still scan the whole pasted text: about 20 s in a debug test build, not measured in release.
 
+- **2026-11-03 — Without autoGainControl the page must set the voice's level itself; and give Apple's
+  voice processing time to start.** Live final28e (12:38–12:40): three calls, no transcription. The GPU
+  process log (`log show … 'process CONTAINS "WebKit"'`, grep `CoreAudioCaptureSource::(start|end)`)
+  shows each call's processed stream ended after 1.5–2.5 s while «AUVoiceProcessor initialized» came
+  2.2 s after its start (12:38:51.727 → 53.978): the dead-stream rule fired before the processing could
+  deliver a sample. The plain capture then ran 35 s (12:39:05 → 12:39:40) on «com_uaudio_driver_UAD2AudioEngine»
+  (input streams of 34 and 36 channels, WebKit takes the first two) and still nothing was sent. With
+  `autoGainControl: false` nothing lifts a preamp at low gain, and both the page's gate (−60 dBFS) and
+  Open WebUI's detector (−55 dB per frequency bin) were set for a processed level. Fix: 3.5 s before a
+  stream is dead, a −80 dBFS floor and a gain to about −26 dBFS without processing, plain at once after one
+  dead processed stream. Nothing outside the page could tell silent from quiet from gated, so the page now
+  writes its numbers to Application Support/Earendel/voice.log (VoiceLog.swift): read it first.
+
 - **2026-11-03 — WebKit's voice processing can hand the page digital silence; ask again without it.**
   Live final28c: Open WebUI's voice call showed «In ascolto…» and never answered. No transcription
   request in any open-webui.log, whisper-server never started (engine.log), TCC «Allowed», the

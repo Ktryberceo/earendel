@@ -16,7 +16,8 @@ const code = source.slice(start, end);
 
 // A microphone whose samples are `level()` (a constant amplitude), with tracks that record stop().
 function microphone(level) {
-  const track = {stopped: false, stop() { this.stopped = true; }};
+  const track = {stopped: false, label: 'Universal Audio Thunderbolt', stop() { this.stopped = true; },
+    getSettings: () => ({sampleRate: 44100, channelCount: 1, echoCancellation: false})};
   return {level, tracks: [track], getTracks() { return this.tracks; }, getAudioTracks() { return this.tracks; }};
 }
 
@@ -55,7 +56,7 @@ function page({levels, reduceMotion = false}) {
     getUserMedia(constraints) {
       asked.push(JSON.parse(JSON.stringify(constraints)));
       const level = streams.length > 1 ? streams.shift() : streams[0];
-      const mic = microphone(typeof level === 'function' ? level : () => level);
+      const mic = microphone(typeof level === 'function' ? () => level(clock.now) : () => level);
       mics.push(mic);
       return Promise.resolve(mic);
     }
@@ -66,7 +67,9 @@ function page({levels, reduceMotion = false}) {
     querySelector: () => null, addEventListener() {},
     createElement: () => ({style: {}, classList: {add() {}}, setAttribute() {}, appendChild() {}})
   };
-  const window = {AudioContext, matchMedia: () => ({matches: reduceMotion})};
+  const posted = [];
+  const window = {AudioContext, matchMedia: () => ({matches: reduceMotion}),
+    webkit: {messageHandlers: {earendelVoice: {postMessage(body) { posted.push(JSON.parse(JSON.stringify(body))); }}}}};
   const context = {
     window, document, navigator: {mediaDevices}, Float32Array, Promise, Math, Object, JSON, encodeURIComponent,
     performance: {now: () => clock.now}, MutationObserver: undefined,
@@ -74,7 +77,7 @@ function page({levels, reduceMotion = false}) {
     setTimeout, requestAnimationFrame() { return 1; }, cancelAnimationFrame() {}
   };
   vm.runInNewContext(code, context);
-  return {window, mediaDevices, asked, mics, element, gains,
+  return {window, mediaDevices, asked, mics, element, gains, posted, clock,
     tick(n = 1, ms = 50) { for (let i = 0; i < n; i++) { clock.now += ms; timers.forEach((fn) => fn && fn()); } }};
 }
 
@@ -85,7 +88,7 @@ test('a dead stream under voice processing is asked for again without it (final2
   const p = page({levels: [0, 0.05]});
   const stream = await p.mediaDevices.getUserMedia(CALL);
   assert.ok(stream.out, 'Open WebUI gets the stream made by the page');
-  p.tick(40); // 2 s of digital silence
+  p.tick(80); // 4 s of digital silence
   await flush();
   assert.equal(p.mics[0].tracks[0].stopped, true, 'the dead capture is stopped first');
   assert.equal(p.asked.length, 2, 'asked a second time');
@@ -109,9 +112,9 @@ test('a live microphone keeps the voice processing', async () => {
 test('dead even without the processing: the page says so instead of listening forever', async () => {
   const p = page({levels: [0, 0]});
   await p.mediaDevices.getUserMedia(CALL);
-  p.tick(40);
+  p.tick(80);
   await flush();
-  p.tick(40);
+  p.tick(80);
   assert.equal(p.asked.length, 2, 'only one more try');
   assert.equal(p.window.__earendelVoice.state.dead, true);
 });
@@ -145,7 +148,7 @@ test('stopping the stream releases the microphone', async () => {
 test('without voice processing the microphone is closed while Arc speaks', async () => {
   const p = page({levels: [0, 0.05]});
   await p.mediaDevices.getUserMedia(CALL);
-  p.tick(40);
+  p.tick(80);
   await flush();
   p.tick(5);
   const valve = p.gains[0];
@@ -161,7 +164,7 @@ test('video requests are left alone', async () => {
   const p = page({levels: [0]});
   const stream = await p.mediaDevices.getUserMedia({video: true});
   assert.equal(stream.out, undefined);
-  p.tick(40);
+  p.tick(80);
   assert.equal(p.asked.length, 1);
 });
 
@@ -182,9 +185,9 @@ test('the dead-microphone note is in English too', () => {
 test('timers slowed to once a second (a covered window) count real time', async () => {
   const p = page({levels: [0, 0.05]});
   await p.mediaDevices.getUserMedia(CALL);
-  p.tick(2, 1000); // two ticks, two seconds
+  p.tick(4, 1000); // four ticks, four seconds
   await flush();
-  assert.equal(p.asked.length, 2, 'the dead stream is noticed after 1.5 s of real time, not 30 ticks');
+  assert.equal(p.asked.length, 2, 'the dead stream is noticed after 3.5 s of real time, not 70 ticks');
 });
 
 test("Arc's loudness comes from the sentence's own samples, 20 values a second", () => {
@@ -195,4 +198,69 @@ test("Arc's loudness comes from the sentence's own samples, 20 values a second",
   assert.equal(out.length, 20);
   assert.equal(out[0], 0);
   assert.ok(Math.abs(out[15] - 0.3) < 1e-6, String(out[15]));
+});
+
+// final28e live (2026-11-03 12:38–12:40): three calls, no transcription. Apple's voice processing
+// took 2.2 s to start (12:38:51.727 → 53.978) and the page gave up on it after 1.5 s; the plain
+// capture then ran 35 s on the Universal Audio interface and Open WebUI never heard a word. Without
+// autoGainControl a preamp at low gain gives a voice far under the −60 dBFS the gate asked for and
+// the −55 dB Open WebUI listens for.
+const heard = (p) => p.window.__earendelVoice.state.mic * p.gains[1].value * p.gains[0].value;
+
+test('without voice processing a quiet microphone is lifted to where Open WebUI hears it', async () => {
+  // Plain stream: a quiet room (−90 dBFS) for 3 s, then a voice at −70 dBFS.
+  const p = page({levels: [0, (now) => (now <= 7000 ? 3e-5 : 3e-4)]});
+  await p.mediaDevices.getUserMedia(CALL);
+  p.tick(80);
+  await flush();
+  assert.equal(p.window.__earendelVoice.state.plain, true);
+  p.tick(60); // the room
+  assert.equal(p.gains[0].value, 0, 'the room stays out');
+  p.tick(6); // the voice
+  assert.equal(p.gains[0].value, 1, 'a voice 20 dB over the room opens the gate');
+  assert.ok(heard(p) > 0.03, `Open WebUI gets the voice at ${(20 * Math.log10(heard(p))).toFixed(1)} dBFS`);
+});
+
+test("Apple's voice processing gets time to start before the stream is called dead", async () => {
+  const p = page({levels: [(now) => (now < 2500 ? 0 : 0.02)]});
+  await p.mediaDevices.getUserMedia(CALL);
+  p.tick(60); // 3 s
+  await flush();
+  assert.equal(p.asked.length, 1, 'still the processed stream');
+  assert.equal(p.window.__earendelVoice.state.plain, false);
+});
+
+test('once the processed stream was dead, the next call asks for the plain microphone at once', async () => {
+  const p = page({levels: [0, 0.05]});
+  const first = await p.mediaDevices.getUserMedia(CALL);
+  p.tick(80);
+  await flush();
+  first.getAudioTracks()[0].stop();
+  await p.mediaDevices.getUserMedia(CALL);
+  assert.equal(p.asked.length, 3);
+  assert.deepEqual(p.asked[2].audio, {echoCancellation: false, noiseSuppression: false, autoGainControl: false});
+  assert.equal(p.window.__earendelVoice.state.plain, true);
+});
+
+test('the page sends the microphone numbers to the app, once a second, numbers only', async () => {
+  const p = page({levels: [0, 0.05]});
+  const stream = await p.mediaDevices.getUserMedia(CALL);
+  p.tick(80);
+  await flush();
+  p.tick(40);
+  stream.getAudioTracks()[0].stop();
+  const events = p.posted.map((m) => m.event);
+  assert.equal(events[0], 'open');
+  assert.equal(p.posted[0].plain, false);
+  assert.ok(events.includes('retry'), events.join(' '));
+  assert.equal(events[events.length - 1], 'stop');
+  const levels = p.posted.filter((m) => m.event === 'level');
+  assert.ok(levels.length >= 5 && levels.length <= 7, `once a second over 6 s: ${levels.length}`);
+  const last = levels[levels.length - 1];
+  assert.ok(Math.abs(last.rms - -26) < 0.5, `rms in dBFS: ${last.rms}`);
+  for (const key of ['rms', 'peak', 'floor', 'gain']) assert.equal(typeof last[key], 'number', key);
+  for (const key of ['open', 'plain', 'dead', 'speaking']) assert.equal(typeof last[key], 'boolean', key);
+  const opened = p.posted.filter((m) => m.event === 'open');
+  assert.equal(opened[1].label, 'Universal Audio Thunderbolt', 'which input the stream came from');
+  assert.equal(opened[1].channels, 1);
 });

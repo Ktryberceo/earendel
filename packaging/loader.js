@@ -1818,6 +1818,14 @@
 //   above −55 dB is sound, 2 s below it ends the sentence) works over fans and a room's noise;
 // - without voice processing nothing cancels Arc's voice from the speakers, so the microphone is
 //   closed while Arc speaks (interrupting by voice needs the processing).
+// final28e live (12:38–12:40): Apple's processing took 2.2 s to start, and the page gave up on it
+// after 1.5 s; the plain capture then ran 35 s and Open WebUI still heard nothing. Without
+// autoGainControl a preamp at low gain gives a voice far under the −60 dBFS the gate asked for and
+// the −55 dB Open WebUI listens for. So the processing gets 3.5 s; without it the gate opens on a
+// voice ≈ 10 dB over the room down to −80 dBFS and a gain lifts the voice to about −26 dBFS; after
+// one dead processed stream, later calls in the page ask for the plain microphone at once.
+// The page sends its numbers (levels in dBFS, gate, gain, which input) once a second to the app,
+// which writes them to Application Support/Earendel/voice.log (VoiceLog.swift).
 // The levels of the microphone and of Arc's voice (the page's #audioElement) feed the voice orb.
 (function () {
   if (typeof navigator === "undefined" || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
@@ -1827,14 +1835,18 @@
   var TICK = 0.05;            // seconds between two looks at the levels (WebKit slows timers in a
                               // covered window: every rule counts the time that really passed)
   var DEAD = 1e-5;            // −100 dBFS
-  var DEAD_AFTER = 1.5;       // seconds of a dead stream before asking again
-  var VOICE = 1e-3;           // −60 dBFS: quieter than this is never speech
+  var DEAD_AFTER = 3.5;       // seconds of a dead stream before asking again
+  var VOICE = 1e-3;           // −60 dBFS: quieter than this is never speech, after the processing
+  var QUIET = 1e-4;           // −80 dBFS: the same without it, where no gain lifted the voice
+  var TARGET = 0.05;          // −26 dBFS: where the gain puts a plain voice
+  var MAX_GAIN = 1000;        // +60 dB at most
   var OVER_FLOOR = 3.2;       // ≈ 10 dB over the room's noise
   var HOLD = 0.5;             // the gate stays open between syllables
   var ECHO_HOLD = 0.3;        // and stays closed this long after Arc's voice stops
   var PLAIN = {echoCancellation: false, noiseSuppression: false, autoGainControl: false};
   var voice = {mic: 0, out: 0, live: false, dead: false, plain: false, speaking: false};
   var context = null;
+  var processingDead = false; // a processed stream was dead in this page: ask without it at once
 
   function audioOnly(constraints) { return !!(constraints && constraints.audio && !constraints.video); }
   function plain(constraints) {
@@ -1843,11 +1855,11 @@
   }
   // The gate: the room's floor falls at once with the level and rises about 3 dB a second, so a
   // steady noise closes it within seconds and a voice ≈ 10 dB over the floor opens it.
-  function gate(state, rms, dt) {
+  function gate(state, rms, dt, least) {
     if (!(state.floor > 0)) state.floor = Math.max(rms, DEAD);
     if (rms < state.floor) state.floor = Math.max(rms, DEAD);
     else state.floor = Math.min(0.05, state.floor * Math.pow(2, dt * 0.5));
-    var loud = rms > Math.max(state.floor * OVER_FLOOR, VOICE);
+    var loud = rms > Math.max(state.floor * OVER_FLOOR, least || VOICE);
     state.hold = loud ? HOLD : Math.max(0, (state.hold || 0) - dt);
     state.open = loud || state.hold > 0;
     return state.open;
@@ -1861,6 +1873,14 @@
       if (v > peak) peak = v; else if (-v > peak) peak = -v;
     }
     return {rms: Math.sqrt(sum / buffer.length), peak: peak};
+  }
+  function db(v) { return v > 0 ? Math.round(200 * Math.log(v) / Math.LN10) / 10 : -200; }
+  // To the app (VoiceLog.swift): numbers, booleans and the input's name, nothing the person said.
+  function report(event, fields) {
+    try {
+      var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.earendelVoice;
+      if (handler) handler.postMessage(Object.assign({event: event}, fields || {}));
+    } catch (e) { /* no app: nothing to write */ }
   }
   function audioContext() {
     if (context) return context;
@@ -1907,7 +1927,7 @@
     return envelope[Math.floor(watched.currentTime * RATE)] || 0;
   }
 
-  function wrap(raw, constraints) {
+  function wrap(raw, constraints, plainFirst) {
     var ctx = audioContext();
     if (!ctx || !ctx.createMediaStreamDestination) return raw;
     if (ctx.state !== "running" && ctx.resume) ctx.resume();
@@ -1920,10 +1940,13 @@
     delay.delayTime.value = TICK + 0.02;
     var valve = ctx.createGain();
     valve.gain.value = 0;
+    var boost = ctx.createGain();
+    boost.gain.value = 1;
     var destination = ctx.createMediaStreamDestination();
-    delay.connect(valve);
+    delay.connect(boost);
+    boost.connect(valve);
     valve.connect(destination);
-    var source = null, deadFor = 0, retried = !!constraints.__plain, stopped = false, echo = 0;
+    var source = null, deadFor = 0, retried = false, stopped = false, echo = 0, gain = 1, spoken = 0, since = 0;
     var state = {floor: 0, hold: 0, open: false};
     var clock = typeof performance !== "undefined" && performance.now ? function () { return performance.now(); } : function () { return Date.now(); };
     var last = clock();
@@ -1934,10 +1957,14 @@
       source.connect(analyser);
       source.connect(delay);
       deadFor = 0;
+      var input = stream.getAudioTracks ? stream.getAudioTracks()[0] : null;
+      var settings = input && input.getSettings ? input.getSettings() : {};
+      report("open", {plain: voice.plain, label: String(input && input.label || "").slice(0, 80),
+        channels: settings.channelCount || 0, rate: settings.sampleRate || 0, context: ctx.sampleRate || 0});
     }
     function stopRaw() { raw.getTracks().forEach(function (track) { track.stop(); }); }
+    voice.live = true; voice.dead = false; voice.plain = !!plainFirst;
     attach(raw);
-    voice.live = true; voice.dead = false; voice.plain = retried;
     var timer = setInterval(function () {
       if (stopped) return;
       var at = clock(), dt = Math.min(1, Math.max(0.001, (at - last) / 1000));
@@ -1949,20 +1976,40 @@
       // A suspended context reads zeros too: only a running one can tell a dead stream.
       if (heard.peak >= DEAD) { deadFor = 0; voice.dead = false; } else if (ctx.state === "running") deadFor += dt;
       if (deadFor >= DEAD_AFTER && !retried) {
+        // The other way of asking: without the processing, or with it if the plain one was dead.
         retried = true;
+        if (!plainFirst) processingDead = true;
+        report("retry", {plain: !plainFirst, after: Math.round(deadFor * 10) / 10});
         stopRaw();
-        original(plain(constraints)).then(function (stream) {
+        original(plainFirst ? constraints : plain(constraints)).then(function (stream) {
           if (stopped) { stream.getTracks().forEach(function (track) { track.stop(); }); return; }
-          voice.plain = true;
+          voice.plain = !plainFirst;
           attach(stream);
-        }, function () { voice.dead = true; });
-      } else if (deadFor >= DEAD_AFTER) {
+        }, function () { voice.dead = true; report("dead", {refused: true}); });
+      } else if (deadFor >= DEAD_AFTER && !voice.dead) {
         voice.dead = true;
+        report("dead", {refused: false});
       }
       var closed = voice.plain && echo > 0;
       voice.mic = closed ? 0 : heard.rms;
-      var open = !closed && gate(state, heard.rms, dt);
+      var open = !closed && gate(state, heard.rms, dt, voice.plain ? QUIET : VOICE);
+      // Without the processing nothing sets the level: the voice's own loudness (fast up, about
+      // 3 dB a second down while it speaks) decides the gain.
+      if (voice.plain && open && heard.rms > (state.floor || 0) * OVER_FLOOR) {
+        spoken = Math.max(heard.rms, spoken * Math.pow(0.5, dt * 0.5));
+        gain = Math.min(MAX_GAIN, Math.max(1, TARGET / spoken));
+      } else if (!voice.plain) {
+        gain = 1;
+      }
+      boost.gain.setTargetAtTime(gain, ctx.currentTime, 0.02);
       valve.gain.setTargetAtTime(open ? 1 : 0, ctx.currentTime, 0.01);
+      since += dt;
+      if (since >= 1) {
+        since = 0;
+        report("level", {rms: db(heard.rms), peak: db(heard.peak), floor: db(state.floor), gain: Math.round(gain * 10) / 10,
+          sent: db(open ? heard.rms * gain : 0), open: !!open, plain: voice.plain, dead: voice.dead,
+          speaking: voice.speaking, running: ctx.state === "running"});
+      }
     }, TICK * 1000);
     var track = destination.stream.getAudioTracks()[0];
     if (track) {
@@ -1973,6 +2020,7 @@
         stopRaw();
         if (source) source.disconnect();
         voice.live = false; voice.mic = 0;
+        report("stop", {});
         stop();
       };
     }
@@ -1981,8 +2029,11 @@
 
   var wrapped = function (constraints) {
     if (!audioOnly(constraints)) return original(constraints);
-    return original(constraints).then(function (raw) {
-      try { return wrap(raw, constraints); } catch (e) { return raw; }
+    var plainFirst = processingDead;
+    var asked = plainFirst ? original(plain(constraints)).catch(function () { plainFirst = false; return original(constraints); })
+      : original(constraints);
+    return asked.then(function (raw) {
+      try { return wrap(raw, constraints, plainFirst); } catch (e) { return raw; }
     });
   };
   wrapped.__earendel = true;
