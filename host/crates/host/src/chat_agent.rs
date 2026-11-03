@@ -1095,6 +1095,9 @@ const QUESTION_STARTS: [&str; 31] = [
     "perché", "perche", "what", "whats", "how", "why", "which", "when", "where", "who", "whom", "whose", "is", "are", "does",
     "do", "did",
 ];
+/// Prepositions a question may open with before its question word ("in che anno…?", "da quale città…?").
+const QUESTION_PREPOSITIONS: [&str; 18] = ["in", "a", "ad", "da", "di", "per", "con", "su", "tra", "fra",
+                                          "by", "on", "at", "for", "from", "to", "of", "with"];
 /// Words a follow-up question may start with before its question word ("e quale conviene?").
 const QUESTION_LEADS: [&str; 8] = ["e", "ma", "and", "but", "allora", "ok", "okay", "so"];
 /// Phrases that ask Arc to make or do something, also inside a question ("mi fai un'app?").
@@ -1186,8 +1189,12 @@ fn question_form(trimmed: &str) -> bool {
         return false;
     }
     let words = plain_words(question);
-    let first = words.iter().position(|w| !QUESTION_LEADS.contains(&w.as_str()));
-    first.is_some_and(|i| QUESTION_STARTS.contains(&words[i].as_str()))
+    let Some(mut first) = words.iter().position(|w| !QUESTION_LEADS.contains(&w.as_str())) else { return false };
+    // Live final27y: «in che anno fu automatizzato il faro…?» opens with a preposition.
+    if QUESTION_PREPOSITIONS.contains(&words[first].as_str()) {
+        first += 1;
+    }
+    words.get(first).is_some_and(|w| QUESTION_STARTS.contains(&w.as_str()))
 }
 
 /// Any message of the body or the saved history carries an image or files.

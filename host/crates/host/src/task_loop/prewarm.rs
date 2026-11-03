@@ -65,15 +65,15 @@ pub fn body_for(settings: &Value, upload: &Value) -> Option<Value> {
     Some(Value::Object(body))
 }
 
-/// From Open WebUI's record of the file (`GET /api/v1/files/{id}`): `None` while it is still being
-/// processed, else whether its text is worth reading before the question. A failed one counts: the
-/// context filter sends its extracted text whole (live final27o, the embedding model refused).
+/// From Open WebUI's record of the file (`GET /api/v1/files/{id}`): `None` while its text is not
+/// stored yet, else whether it is worth reading before the question. Open WebUI stores the text before
+/// it indexes it, and the context filter sends a text that fits whole whatever the status (live
+/// final27y: indexing took 47 s to 14 minutes), a failed one too.
 pub fn worth(record: &Value) -> Option<bool> {
     let data = get(record, "data");
     let content = get(data, "content").as_str().unwrap_or("");
     match get(data, "status").as_str() {
-        Some("pending" | "processing") => None,
-        None if content.is_empty() => None,
+        Some("pending" | "processing") | None if content.is_empty() => None,
         _ => Some((MIN_CHARS..=MAX_CHARS).contains(&content.chars().count())),
     }
 }
@@ -180,7 +180,7 @@ pub fn upload_seen(host: &Arc<Host>, headers: &Headers, window: &str, payload: &
         },
     };
     let Some(body) = body_for(&settings, &upload) else { return };
-    eprintln!("[earendel-host] prewarm of {file}: starts, with {} and the settings of {from}; waits for Open WebUI to process it", get(&body, "model").as_str().unwrap_or("?"));
+    eprintln!("[earendel-host] prewarm of {file}: starts, with {} and the settings of {from}; waits for Open WebUI to store its text", get(&body, "model").as_str().unwrap_or("?"));
     let host = host.clone();
     let file2 = file.clone();
     let task = tokio::task::spawn_local(async move {
@@ -205,7 +205,7 @@ async fn run(host: &Host, auth: &Headers, file: &str, body: &Value) -> String {
         match worth(&record) {
             Some(true) => break,
             Some(false) => return "not read ahead (short, failed, or too long to go whole)".into(),
-            None if super::monotonic() - started > PROCESSING_LIMIT_S => return "still processing: given up".into(),
+            None if super::monotonic() - started > PROCESSING_LIMIT_S => return "text not stored yet: given up".into(),
             None => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
         }
     }
@@ -306,10 +306,15 @@ mod tests {
     }
 
     #[test]
-    fn only_a_processed_text_that_will_go_whole_is_read_ahead() {
+    fn only_a_stored_text_that_will_go_whole_is_read_ahead() {
         let record = |status: &str, chars: usize| json!({"data": {"status": status, "content": "a".repeat(chars)}});
         assert_eq!(worth(&record("pending", 0)), None);
         assert_eq!(worth(&record("processing", 0)), None);
+        // Live final27y: Open WebUI stores the text, then indexes it for 47 s to 14 minutes; the context
+        // filter sends a text that fits whole meanwhile, so it is read ahead at once.
+        assert_eq!(worth(&record("processing", 118_500)), Some(true));
+        assert_eq!(worth(&record("pending", 118_500)), Some(true));
+        assert_eq!(worth(&record("processing", 212_000)), Some(false), "its first pages, then searched");
         assert_eq!(worth(&json!({"data": {}})), None);
         assert_eq!(worth(&record("failed", 0)), Some(false));
         assert_eq!(worth(&record("failed", 118_500)), Some(true), "its extracted text still goes whole");
