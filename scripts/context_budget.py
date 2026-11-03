@@ -160,15 +160,35 @@ ATTACHED_NOTE = ("<earendel>A document is attached to this message: its text is 
 READING_LINE = "Sto ancora leggendo il documento: rispondo dalle prime pagine."
 
 
-async def file_record(file_id):
-    """{'status', 'content'} of an uploaded file from Open WebUI's own records, None when unknown.
-    The status is Open WebUI's: pending, processing, completed or failed (routers/files.py)."""
+async def may_read(found, user):
+    """Whether `user` (the filter's __user__) may read the uploaded file `found`, by Open WebUI's own
+    rule: an admin, the owner, or access through a knowledge base, model, channel or shared chat
+    (has_access_to_file, which leaves ownership to the caller). The filter puts a table's text in the
+    prompt itself, outside Open WebUI's check of the file item, so it checks here (security review
+    2026-11-03). No user, no read."""
+    if not isinstance(user, dict) or not user.get("id"):
+        return False
+    if user.get("role") == "admin" or getattr(found, "user_id", None) == user["id"]:
+        return True
+    try:
+        from open_webui.models.users import Users
+        from open_webui.utils.access_control.files import has_access_to_file
+        person = await Users.get_user_by_id(user["id"])
+        return bool(person) and bool(await has_access_to_file(found.id, "read", person))
+    except Exception:
+        return False
+
+
+async def file_record(file_id, user=None):
+    """{'status', 'content'} of an uploaded file from Open WebUI's own records, None when unknown or
+    when `user` may not read it. The status is Open WebUI's: pending, processing, completed or failed
+    (routers/files.py)."""
     try:
         from open_webui.models.files import Files
         found = await Files.get_file_by_id(file_id)
     except Exception:
         return None
-    if not found:
+    if not found or not await may_read(found, user):
         return None
     data = found.data if isinstance(found.data, dict) else {}
     name = found.filename or ""
@@ -219,11 +239,11 @@ def fits_whole(content, model=None):
     return len(content.encode("utf-8")) // 3 <= prompt_budget(model) // 2
 
 
-async def choose_file_context(body, lookup=None, question=None, tables=None):
+async def choose_file_context(body, lookup=None, question=None, tables=None, user=None):
     """Each attached file as the answer should read it: {'reading': still being indexed, answered from
     its first pages; 'partial': a question about the whole document answered from its pieces}. The
     figures of each attached table (earendel_tabular.figures) are added to `tables` when given."""
-    lookup = lookup or file_record
+    lookup = lookup or (lambda file_id: file_record(file_id, user))
     whole = asks_whole_document(question)
     model = body.get("model")
     found = {"reading": False, "partial": False}
@@ -863,7 +883,7 @@ class Filter:
             __metadata__['earendel_file_contract'] = contract
         question = next((_text_of(m.get("content")) for m in reversed(messages) if isinstance(m, dict) and m.get("role") == "user"), "")
         tables = []
-        found = await choose_file_context(body, question=question, tables=tables)
+        found = await choose_file_context(body, question=question, tables=tables, user=__user__)
         arc_system(body, user=(__user__ or {}).get("id") if isinstance(__user__, dict) else None, model_record=__model__)
         figures = figures_note(tables)
         if figures:

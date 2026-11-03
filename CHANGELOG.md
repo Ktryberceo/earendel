@@ -14,6 +14,9 @@
   (numbers, dates dd/mm/yyyy or yyyy-mm-dd, values), and sums the kept rows exactly; such a result
   shows five rows. The figures note tells the model to use it for a total it does not list.
 - Table figures for a few MB take seconds (one pass per group instead of one per key).
+- The chat filter reads an attached file only when the person asking may read it (owner, admin, or
+  Open WebUI's shared access): it puts a table's text in the prompt itself, outside Open WebUI's own
+  check of the file item.
 
 ### Voice: Arc hears the person while a job runs, and says why when it cannot
 - Live final28e (12:55–13:00, a job on Heavy, swap ~25 of 26.6 GB): every voice chunk was refused,

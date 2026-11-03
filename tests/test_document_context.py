@@ -23,7 +23,7 @@ def body_with(file_id, name, model="qwen3.6:35b-coding"):
 
 
 def lookup_of(records):
-    async def lookup(file_id):
+    async def lookup(file_id, user=None):
         return records.get(file_id)
     return lookup
 
@@ -113,7 +113,7 @@ class DocumentContext(unittest.TestCase):
         async def emit(event):
             events.append(event)
 
-        async def pending(file_id):
+        async def pending(file_id, user=None):
             return {"status": "processing", "content": "pagina " * 30_000}
         original = cb.file_record
         cb.file_record = pending
@@ -131,7 +131,7 @@ class DocumentContext(unittest.TestCase):
 class AttachedFileNote(unittest.TestCase):
     """Live final27m: Arc answered «Allega il file … oppure copia e incolla il contenuto»."""
     def inlet(self, body, record):
-        async def lookup(file_id):
+        async def lookup(file_id, user=None):
             return record
         original = cb.file_record
         cb.file_record = lookup
