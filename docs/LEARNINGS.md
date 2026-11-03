@@ -1046,6 +1046,18 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-03 — Open WebUI's stream filters see the body after the files step: judge the request in the inlet.**
+  final27y 04:26 (events `3e961321…`): routed chat by rule in 0.15 s, yet «terminato senza scrivere» twice.
+  llama-server showed Heavy writing 104 and then 82 tokens (tasks 18 and 60), so the words were lost
+  after the engine: `context_budget.Filter.stream` drops content whenever `requested_file(__body__)` holds,
+  and Open WebUI passes `__body__` = form_data with `files` popped and the question wrapped in sources,
+  so `route_of`'s text hash missed the host's chat route and the keyword rule read «Dammi» + «.csv» (the
+  attached file's name) as a file request. The plain question had worked because it had no action verb
+  and no name.ext. Rules: a decision about the request is taken in the inlet on the body as sent and read
+  back from `__metadata__`; names of attached files are never format words. The earlier hypothesis that
+  the model stopped while the CSV was still being embedded (entry below) was wrong for this turn: the
+  model wrote; the filter erased. Test: `test_a_question_naming_the_attached_table_keeps_its_streamed_answer`.
+
 - **2026-11-03 — Naming the attached file is not asking for a file; an empty close before any tool deserves one more try.**
   final27w 03:39 (events `9e56e90a…`): «Dal file allegato utenze-r093e.csv: quanto ho speso in totale per ogni
   anno? Dammi i tre totali.» had `keyword_route: file` and the table rule refused it on «file»/«allegato»,

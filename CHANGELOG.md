@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Chat: an answer about an attached table is no longer erased while it streams
+- Live final27y: «Dal file allegato utenze-r093e.csv: quanto ho speso in totale per ogni anno? Dammi i tre
+  totali.» went to the chat by rule, Heavy wrote 104 tokens (82 when asked again), and the chat showed
+  «Arc ha terminato senza scrivere una risposta». The chat filter's stream step dropped every word: it
+  judged the question a request for a .csv file («Dammi» plus the attached file's name), on Open WebUI's
+  body after the files step, where the host's chat route no longer matched the text. The stream now uses
+  the inlet's verdict on the body as sent, and the keyword rule leaves out the attached files' names and
+  the words that point at them («il file allegato»).
+
 ### Chat: a long attached text goes whole while its index is still being built
 - Live final27y (04:27): a 118.5 KB text asked about 95 s after the upload got only its first pages,
   and the model searched an index not built yet until «Tool-call limit reached (6 iterations)». On

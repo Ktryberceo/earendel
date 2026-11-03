@@ -813,8 +813,14 @@ class Filter:
 
     async def stream(self, event, __body__=None, __metadata__=None, __event_emitter__=None):
         await show_web_progress(event, __body__ or {}, __metadata__, __event_emitter__)
-        # Tool arguments/results still flow. Only the module can conclude a file action.
-        if developer_request(__body__ or {}) or requested_file(__body__ or {}):
+        # Tool arguments/results still flow. Only the module can conclude a file action. The inlet
+        # judged the request on the body as sent; Open WebUI hands stream() its form_data after the
+        # files step (files popped, the question wrapped in sources), where the host's route no longer
+        # matches the text (live final27y: a whole answer about an attached CSV dropped).
+        metadata = __metadata__ if isinstance(__metadata__, dict) else {}
+        wants_file = metadata['earendel_file_contract'] if 'earendel_file_contract' in metadata \
+            else requested_file(__body__ or {})
+        if developer_request(__body__ or {}) or wants_file:
             for choice in event.get('choices') or []:
                 for key in ('delta', 'message'):
                     delta = choice.get(key)
