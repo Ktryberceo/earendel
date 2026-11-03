@@ -262,25 +262,29 @@ class Ctx:
         only when it shows this run's file name. Background: the file's URL pasted into the composer
         (⌘V to the pid, the person's pasteboard put back)."""
         name = path.name
-        chip = lambda: self.d.find("*", "~" + name, window=WORK, web=True, limit=1)
         uploads = Tail(SUPPORT / "open-webui.log")
         uploads.mark()
+        posts = lambda: [l for l in uploads.lines() if '"POST /api/v1/files' in l]
+        # The chip carries the file's name; while a large file is processed it may show only
+        # «… KB Rimuovi il file», which counts once Open WebUI has logged the upload.
+        chip = lambda: self.d.find("*", "~" + name, window=WORK, web=True, limit=1) or \
+            (self.d.find("*", "~Rimuovi il file", window=WORK, web=True, limit=1) and posts())
         self.work_window()
         how = ""
-        if self.d.foreground:
-            if self.d.click_element("AXPopUpButton", "^Altro", window=WORK, web=True) and \
-                    self.d.wait(lambda: self.d.find("*", "~Allega un file", window=WORK, web=True, limit=1), 4):
-                self.d.click_element("*", "~Allega un file", window=WORK, web=True)
-                if self.d.wait(lambda: self.d.find("*", "*", window=WORK, sheet=True, limit=1), 6):
-                    self.d.key(KEY_G, "cmd,shift")
-                    time.sleep(0.8)
-                    self.d.type(str(path))
+        if self.d.foreground and self._attach_menu():
+            self.d.click_element("*", "~Allega un file", window=WORK, web=True) or \
+                self.d.press("*", "~Allega un file", window=WORK, web=True)
+            if self.d.wait(lambda: self.d.find("*", "*", window=WORK, sheet=True, limit=1), 8):
+                self.d.key(KEY_G, "cmd,shift")
+                time.sleep(0.8)
+                self.d.type(str(path))
+                self.d.key(KEY_RETURN)
+                time.sleep(1.5)
+                if self.d.find("*", "~" + name, window=WORK, sheet=True, limit=1):
                     self.d.key(KEY_RETURN)
-                    time.sleep(1.5)
-                    if self.d.find("*", "~" + name, window=WORK, sheet=True, limit=1):
-                        self.d.key(KEY_RETURN)
-                        if self.d.wait(chip, 10):
-                            how = "open panel (foreground)"
+                    # A 120 KB text takes longer to upload and process than a small CSV.
+                    if self.d.wait(chip, 20):
+                        how = "open panel (foreground)"
                     else:
                         self.d.key(KEY_ESCAPE)
                         time.sleep(0.4)
@@ -293,10 +297,22 @@ class Ctx:
         if not how:
             raise Blocked(f"{name} not attached: " + ("neither the open panel nor the pasted URL gave a chip" if self.d.foreground
                                                       else "the paste of its URL gave no chip (try --foreground)"))
-        posted = self.d.wait(lambda: [l for l in uploads.lines() if '"POST /api/v1/files' in l], 20)
+        posted = self.d.wait(posts, 20)
         self.check(f"{name} uploaded to the chat (POST /api/v1/files in open-webui.log)", posted,
                    short((posted or [""])[0], 160))
         return how
+
+    def _attach_menu(self) -> bool:
+        """Opens Open WebUI's «+» menu (--foreground). Its trigger is the popup «Altro», whose
+        accessibility frame is a 10-pt strip spanning the whole toolbar (run of 2026-11-03: a click
+        on its middle landed between «+» and Integrazioni and opened nothing), so it is pressed
+        through accessibility, as the model selector is; a real click is the fallback."""
+        item = lambda: self.d.find("*", "~Allega un file", window=WORK, web=True, limit=1)
+        self.d.press("AXPopUpButton", "^Altro", window=WORK, web=True)
+        if self.d.wait(item, 4):
+            return True
+        self.d.key(KEY_ESCAPE)
+        return bool(self.d.click_element("AXPopUpButton", "^Altro", window=WORK, web=True) and self.d.wait(item, 4))
 
     # readiness
 

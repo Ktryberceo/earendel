@@ -123,7 +123,10 @@ run's files and questions).
   `POST /api/v1/files` in `open-webui.log`. In the background they go as a pasted file URL into the composer (a chip with the
   file's name must appear). The open panel («+» › «Allega un file dal Mac», ⌘⇧G, the path, Return)
   is tried only when Earendel is in front, since it does not show otherwise, and it opens a file
-  only when the panel shows this run's file name.
+  only when the panel shows this run's file name. The «+» trigger («Altro») is pressed through
+  accessibility: its frame is a 10-pt strip across the whole toolbar, so a click on its middle
+  misses it. A large file's chip may show only «… KB Rimuovi il file» while it is processed; it
+  counts once the upload is logged, and the panel path waits up to 20 s for it.
 - **Cloud spend**: one Haiku-sized question in the full set, skipped when today's budget left in
   `cloud-usage.json` is under 0.10 USD (and never counted against more than the 20 USD test line).
 
@@ -149,7 +152,7 @@ run's files and questions).
 | `livekit.py` | the driver wrapper, the log tails (`events.jsonl`, `engine.log`, `cloud-egress.jsonl`), the report writer |
 | `settings_pages.py` | the settings pages and the menu items that open them, parsed from `packaging/SettingsSections.swift` |
 | `known_answers.py` | generated inputs with their answers, and number reading («2.064,54» = 2064.54) |
-| `tools/live.swift` | the driver: `windows tree find press focus raise set value texts menu menuitems key type cgwindows frontmost hidkey pasteboard-*` (`LIVE_PASTEBOARD=<name>` makes the pasteboard commands use a private pasteboard, for tests); element match syntax at the top of the file |
+| `tools/live.swift` | the driver: `windows tree frames find press focus raise set value center click texts menu menuitems key type cgwindows frontmost hidkey pasteboard-*` (`LIVE_PASTEBOARD=<name>` makes the pasteboard commands use a private pasteboard, for tests); element match syntax at the top of the file |
 
 The driver comes from the coordinator's tools of 2026-11-02 (`ax`, `key`, `typeto`, `winid`,
 `hidkey`); the pointer tools (`click`, `drag`, `move`) were left out on purpose.
