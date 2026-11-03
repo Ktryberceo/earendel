@@ -237,7 +237,7 @@ fn live_routing_sets() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bench/routing");
     let only: Vec<String> = std::env::var("EARENDEL_LIVE_ROUTING_SETS").unwrap_or_default().split(',').filter(|s| !s.is_empty()).map(str::to_string).collect();
     let mut lines = Vec::new();
-    for set in ["requests", "heldout-h1", "heldout-h1-en", "attachments-a1", "commands-c1", "followups-f1"] {
+    for set in ["requests", "heldout-h1", "heldout-h1-en", "attachments-a1", "attachments-r1", "commands-c1", "followups-f1"] {
         if !only.is_empty() && !only.iter().any(|s| s == set) {
             continue;
         }
@@ -292,8 +292,8 @@ impl ModelStream for Answers {
 
 /// Measured live 2026-11-02 (bench/routing, 279 cases, Light): without thinking the classifier took
 /// 2 s instead of about 12 but sent 9 chat requests to a project, a file or a command and kept 3
-/// commands on attachments in the chat. Its quick «chat» stands only without attachments; any other
-/// path, or any attachment, is decided again with thinking.
+/// commands on attachments in the chat. Its quick «chat» stands without attachments, or on text
+/// documents for a message that asks for no work; any other path is decided again with thinking.
 #[test]
 fn a_quick_choice_stands_only_for_the_chat_without_attachments() {
     // check.sh turns the classifier off (EARENDEL_AGENT_OFF=1): there is no quick choice to test.
@@ -315,10 +315,49 @@ fn a_quick_choice_stands_only_for_the_chat_without_attachments() {
     assert_eq!(run(&mut maybe, vec![develop.clone(), answer.clone()]), ("chat".to_string(), vec![false, true]));
     let mut build = user("Costruiscimi un programma che rinomina le foto per data");
     assert_eq!(run(&mut build, vec![develop.clone(), develop.clone()]).1, vec![false, true]);
-    // With an attachment even a quick «chat» is decided with thinking.
+    // With an attachment other than a text document even a quick «chat» is decided with thinking;
+    // on a text document it stands when the message asks for no work.
     let mut attached = user("che cosa c'è qui dentro, a grandi linee, secondo te");
-    attached["files"] = json!([{"type": "file", "id": "f1", "name": "note.pdf"}]);
-    assert_eq!(run(&mut attached, vec![answer.clone(), answer]).1, vec![false, true]);
+    attached["files"] = json!([{"type": "file", "id": "f1", "name": "note.zip"}]);
+    assert_eq!(run(&mut attached, vec![answer.clone(), answer.clone()]).1, vec![false, true]);
+    let mut document = user("che cosa c'è qui dentro, a grandi linee, secondo te");
+    document["files"] = json!([{"type": "file", "id": "f1", "name": "note.pdf"}]);
+    assert_eq!(run(&mut document, vec![answer.clone(), answer]).1, vec![false]);
+}
+
+/// Live final28c (2026-11-03): a question on a long attached text routed in 12,966 and 15,112 ms,
+/// because every turn with an attachment had a thinking call after the quick «chat». A question that
+/// asks for no work (no work word, no other sign of work) keeps the quick «chat»; the three commands
+/// on attachments the quick call kept in the chat on 2026-11-02 (bench/routing commands-c1) keep both
+/// calls, as does any turn with a work word.
+#[test]
+fn an_attachment_question_without_work_routes_in_one_quick_call() {
+    if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
+        return;
+    }
+    let answer = json!({"name": "reply", "arguments": {"kind": "answer"}});
+    let calls = |text: &str, name: &str| {
+        let mut body = user(text);
+        body["files"] = json!([{"type": "file", "id": "eval-0", "name": name}]);
+        let mut stream = Answers { replies: vec![answer.clone(), answer.clone()], thinks: Vec::new() };
+        let route = route_request(&mut body, false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
+        (route["route"].as_str().unwrap_or("").to_string(), stream.thinks)
+    };
+    // The first is settled by the rules (one question on a document); the second asks the classifier.
+    for (text, name) in [("Chi diresse il restauro della torre?", "relazione.pdf"),
+                         ("Chi racconta la storia? In quale città vive la famiglia? Rispondi in tre righe.", "cronaca.txt")] {
+        let (route, thinks) = calls(text, name);
+        assert_eq!(route, "chat", "{text}");
+        assert!(!thinks.contains(&true), "{text}: no thinking call ({thinks:?})");
+    }
+    for (text, name) in [("Converti questa immagine in JPG", "schema.png"),
+                         ("Quanti utenti unici ci sono nel log?", "accessi.log"),
+                         ("Scrivimi un programma che riassume questo documento", "relazione.pdf")] {
+        assert_eq!(calls(text, name).1, vec![false, true], "{text}: still decided with thinking");
+    }
+    // A count on an attached table is settled by the rules (the chat computes the figures, accepted
+    // for this case since 2026-10-19), never by the quick call alone.
+    assert_eq!(calls("Quante righe ci sono in questo CSV?", "ordini.csv"), ("chat".to_string(), vec![]));
 }
 
 fn file_choice(format: &str) -> impl FnMut(Value, bool) -> Result<Value, AgentError> + '_ {

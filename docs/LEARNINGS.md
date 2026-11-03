@@ -1060,6 +1060,19 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-03 — The thinking call on attachments was kept for three commands it did not fix.**
+  `quick_choice_stands` asked again with thinking on every turn with an attachment because without it
+  3 commands on attachments stayed in the chat (bench/routing 2026-11-02: k06, k14, k18). The same
+  run's quick-then-think results have all three in the chat too (5.7-8.8 s each): the thinking call
+  did not rescue them, it only cost 10-14 s on every document question (final28c: 12,966 and
+  15,112 ms on a 120 KB text). Since then k06 is settled by the table rule. The quick «chat» now
+  stands on text documents (not tables, logs, images or code) when the message has no work word and
+  no other sign of work; k14 keeps both calls by its verb, k18 by its `.log`. Bench on b7684292
+  (final28c, swap 23 GB): a1 8/8, r1 12/14, c1 29/30, f1 31/32, h1 52/52, h1-en 51/52, medians lower
+  in every set. The four wrong (r02, r10, f22, h14) are the same on the pre-change router 4535a854
+  (2/2) and two have no attachment: drift since 2026-11-02, not this change. `live_routing_sets`
+  resolves a relative `EARENDEL_LIVE_ROUTING` from `host/crates/host`: give it an absolute path.
+
 - **2026-11-03 — A slow route on an attachment is the thinking call, not the attachment's size.**
   final28c, Light loaded: on a 120 KB (~28k-token) attached text, `route_source: model` took 12,966
   and 15,112 ms; a short chat 1,822 ms. The suspected cause, the document in the classifier's prompt,
