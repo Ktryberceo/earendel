@@ -109,8 +109,10 @@ class Ctx:
         with landed(); if they did not land, a paste (⌘V to the pid, the pasteboard put back).
         Returns how it went in; raises Blocked when neither did."""
         if self.d.foreground:
-            # Earendel in front: a real click, the text pasted with a HID ⌘V (Driver.type).
-            focus()
+            # Earendel in front: a real click, checked by AXFocused, the text pasted with a HID ⌘V.
+            self.close_open_panel()
+            if focus() is False:
+                raise Blocked("the click did not give the field the keyboard focus (AXFocused false)")
             self.d.type(text)
             if self.d.dry or self.d.wait(landed, 4):
                 return "pasted (foreground)"
@@ -273,22 +275,9 @@ class Ctx:
         how = ""
         if self.d.foreground and self._attach_menu():
             self.d.click_element("*", "~Allega un file", window=WORK, web=True) or \
-                self.d.press("*", "~Allega un file", window=WORK, web=True)
+                self.d.press("*", "~Allega un file", window=WORK, web=True, required=False)
             if self.d.wait(lambda: self.d.find("*", "*", window=WORK, sheet=True, limit=1), 8):
-                self.d.key(KEY_G, "cmd,shift")
-                time.sleep(0.8)
-                self.d.type(str(path))
-                self.d.key(KEY_RETURN)
-                time.sleep(1.5)
-                if self.d.find("*", "~" + name, window=WORK, sheet=True, limit=1):
-                    self.d.key(KEY_RETURN)
-                    # A 120 KB text takes longer to upload and process than a small CSV.
-                    if self.d.wait(chip, 20):
-                        how = "open panel (foreground)"
-                    else:
-                        self.d.key(KEY_ESCAPE)
-                        time.sleep(0.4)
-                        self.d.key(KEY_ESCAPE)
+                how = self._open_in_panel(path, chip)
         if not how and not self.opts.no_pasteboard:
             self.d.focus("AXTextArea", "#chat-input", window=WORK, web=True)
             self.d.paste(file=path, scratch=self.run_dir)
@@ -302,13 +291,46 @@ class Ctx:
                    short((posted or [""])[0], 160))
         return how
 
+    def _open_in_panel(self, path: Path, chip) -> str:
+        """In the open panel: ⌘⇧G, the path pasted, Return; then «Apri» once the panel shows this
+        run's file. The panel is always closed before returning: left open, its sheet makes the
+        window modal and every later step fails (run on final27y, 2026-11-03)."""
+        name = path.name
+        in_panel = lambda: self.d.find("*", "~" + name, window=WORK, sheet=True, limit=1) or \
+            self.d.find("*", "v~" + name, window=WORK, sheet=True, limit=1)  # file rows are static texts
+        self.d.key(KEY_G, "cmd,shift")
+        time.sleep(0.8)
+        self.d.type(str(path))
+        self.d.key(KEY_RETURN)
+        how = ""
+        if self.d.wait(in_panel, 4):
+            if not self.d.press("AXButton", "=Apri", window=WORK, sheet=True, required=False):
+                self.d.key(KEY_RETURN)
+            # A 120 KB text takes longer to upload and process than a small CSV.
+            if self.d.wait(chip, 20):
+                how = "open panel (foreground)"
+        else:
+            self.note("open panel", f"{name} not shown after ⌘⇧G and the path")
+        self.close_open_panel()
+        return how
+
+    def close_open_panel(self) -> None:
+        """Presses «Annulla» of an open panel still on Earendel's window (only a sheet with «Apri»:
+        the suite's own; the confirmation sheets of rename and delete are left alone)."""
+        if self.d.dry or not self.d.find("AXButton", "=Apri", window=WORK, sheet=True, limit=1):
+            return
+        if not self.d.press("AXButton", "=Annulla", window=WORK, sheet=True, required=False):
+            self.d.key(KEY_ESCAPE)
+        if not self.d.wait(lambda: not self.d.find("AXButton", "=Apri", window=WORK, sheet=True, limit=1), 4):
+            raise Blocked("the open panel stays on Earendel's window (Annulla and Escape did not close it)")
+
     def _attach_menu(self) -> bool:
         """Opens Open WebUI's «+» menu (--foreground). Its trigger is the popup «Altro», whose
         accessibility frame is a 10-pt strip spanning the whole toolbar (run of 2026-11-03: a click
         on its middle landed between «+» and Integrazioni and opened nothing), so it is pressed
         through accessibility, as the model selector is; a real click is the fallback."""
         item = lambda: self.d.find("*", "~Allega un file", window=WORK, web=True, limit=1)
-        self.d.press("AXPopUpButton", "^Altro", window=WORK, web=True)
+        self.d.press("AXPopUpButton", "^Altro", window=WORK, web=True, required=False)
         if self.d.wait(item, 4):
             return True
         self.d.key(KEY_ESCAPE)
