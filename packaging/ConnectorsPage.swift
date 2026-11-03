@@ -85,9 +85,9 @@ struct ConnectorRow: Equatable {
 
     var stateText: String {
         switch state {
-        case "connected": return "Collegato"
-        case "needs_auth": return "Da collegare"
-        case "off": return "Spento"
+        case "connected": return L("Collegato")
+        case "needs_auth": return L("Da collegare")
+        case "off": return L("Spento")
         default: return L("Non disponibile")
         }
     }

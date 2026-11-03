@@ -117,6 +117,18 @@ pub fn current(model: &str, models: &Models) -> bool {
     }
 }
 
+/// Why a model did not load, and the one thing to do. The engine's memory plan refuses a model that
+/// does not fit beside what the Mac has open («… non entra in memoria …. Non lo carico per non
+/// mandare il Mac in swap: …»): its own sentence, then what frees the memory.
+pub fn not_loaded(name: &str, reason: &str) -> String {
+    let reason = reason.trim().trim_end_matches('.');
+    if reason.contains("non entra") {
+        let fit = reason.split(". Non lo carico").next().unwrap_or(reason).trim_end_matches('.');
+        return format!("{fit}. Chiudi le app che usano più memoria e premi Riprova.");
+    }
+    format!("{name} non si è caricato: {reason}. Premi Riprova.")
+}
+
 fn runtime(message: impl Into<String>) -> PyExc {
     PyExc::new("RuntimeError", message)
 }
@@ -346,9 +358,7 @@ pub trait Prepare {
             match outcome {
                 Ok(()) => {}
                 Err(error) if error.is("Exception") && *model == HEAVY => heavy_error = true,
-                Err(error) if error.is("Exception") => {
-                    return Err(runtime(format!("{name} non si è caricato: {}. Premi Riprova.", ollama_reason(&error))));
-                }
+                Err(error) if error.is("Exception") => return Err(runtime(not_loaded(name, &ollama_reason(&error)))),
                 Err(error) => return Err(error),
             }
         }
@@ -452,8 +462,9 @@ pub trait Prepare {
         };
         if short {
             return Err(runtime(format!(
-                "Spazio insufficiente per {label}. Servono circa {} GB liberi; libera spazio e premi Riprova. I dati già scaricati vengono riutilizzati.",
-                py::fixed(needed / 1e9, 0)
+                "Spazio insufficiente per {label}: servono circa {} GB liberi, sul disco ne restano {}. Libera spazio e premi Riprova: i dati già scaricati vengono riutilizzati.",
+                py::fixed(needed / 1e9, 0),
+                py::fixed((free as f64 / 1e9).floor(), 0)
             )));
         }
         if model == HEAVY {
@@ -515,6 +526,9 @@ pub trait Prepare {
                     let (done, all) = model_progress(&mut layers, digest, c, t);
                     bytes = Some((done, all));
                     (clamp_percent(100.0 * done / all), download_detail(label, done, all))
+                } else if layers.is_empty() {
+                    // The engine's first answer (`pulling manifest`): no size yet, nothing to verify.
+                    (Val::Null, "Chiedo al registro l’elenco dei file…".to_string())
                 } else {
                     (Val::Null, "Verifica e installazione dei file scaricati…".to_string())
                 };

@@ -22,6 +22,8 @@ struct DownloadProgress: Equatable {
     var percent: Double?
     var rate: Double?
     var remaining: Double?
+    /// Bytes already on this Mac when the download (re)started: a resume after a quit or a failure.
+    var resumedFrom: Double?
 
     /// "Arc Light · 3.200 di 6.550 MB"
     var amountText: String {
@@ -31,10 +33,12 @@ struct DownloadProgress: Equatable {
     }
     /// "48%", or empty when nothing was measured.
     var percentText: String { percent.map { "\(Int($0.rounded(.down)))%" } ?? "" }
-    /// "21,3 MB/s · circa 3 min", or empty until two samples are apart.
+    /// "21,3 MB/s · circa 3 min" (KB/s below 1 MB/s), or empty until two samples are apart.
     var paceText: String {
         var parts: [String] = []
-        if let rate, rate > 0 { parts.append("\(decimal(rate / 1_000_000, digits: 1)) MB/s") }
+        if let rate, rate > 0 {
+            parts.append(rate < 1_000_000 ? "\(max(1, Int((rate / 1_000).rounded()))) KB/s" : "\(decimal(rate / 1_000_000, digits: 1)) MB/s")
+        }
         if let remaining { parts.append(remainingText(remaining)) }
         return parts.joined(separator: " · ")
     }
@@ -52,20 +56,24 @@ struct SetupState {
                         ("chat", L("La tua chat")), ("search", L("Ricerca web"))]
 
     var steps = Self.steps.map { SetupStep(id: $0.0, title: $0.1) }
-    var heading = "Prepariamo Earendel."
+    var heading = L("Prepariamo Earendel.")
     var detail = L("Controllo questo Mac.")
     var download: DownloadProgress?
     var error: String?
     var ready = false
     private var samples: [(time: Double, bytes: Double)] = []
+    /// More than this within a second (or in the first line of a model) is the partial file read
+    /// back from the disk, not the network: 500 MB/s is beyond a home connection.
+    static let fromDisk = 500_000_000.0
 
     var current: Int? { steps.firstIndex { $0.state == .active || $0.state == .failed } }
 
     mutating func apply(_ event: [String: Any], now: Double) {
         let stage = event["stage"] as? String ?? ""
         let phase = event["phase"] as? String ?? "active"
-        let message = (event["message"] as? String ?? "").trimmingCharacters(in: .whitespaces)
-        let detail = (event["detail"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+        // The setup's lines are written in Italian; in English the known ones are translated here.
+        let message = setupText((event["message"] as? String ?? "").trimmingCharacters(in: .whitespaces))
+        let detail = setupText((event["detail"] as? String ?? "").trimmingCharacters(in: .whitespaces))
         if stage == "ready" {
             for index in steps.indices where steps[index].state != .warning { steps[index].state = .done }
             ready = true; download = nil; error = nil
@@ -109,7 +117,7 @@ struct SetupState {
         if error == nil {
             error = L("Non ho completato il passo «\(steps[index].title)». Puoi riprovare: quello che è già scaricato resta.")
         }
-        heading = "Preparazione interrotta."
+        heading = L("Preparazione interrotta.")
         detail = ""
         download = nil; ready = false; samples = []
     }
@@ -123,7 +131,7 @@ struct SetupState {
         if done == nil, let pair = gigabytePair(event["detail"] as? String ?? "") { (done, total) = pair }
         guard event["phase"] as? String == "downloading", done != nil || percentField != nil else { return nil }
         let name = (event["label"] as? String) ?? (event["model"] as? String)
-            ?? (message.isEmpty ? download?.name : nil) ?? modelName(in: message)
+            ?? (message.isEmpty ? download?.name : nil) ?? modelName(in: event["message"] as? String ?? "")
         var progress = DownloadProgress(name: name, done: done, total: total)
         if let done, let total, total > 0 {
             progress.percent = min(100, max(0, 100 * done / total))
@@ -131,7 +139,18 @@ struct SetupState {
             progress.percent = min(100, max(0, percentField))
         }
         if let done {
-            if download?.name != name || (samples.last?.bytes ?? 0) > done { samples = [] }
+            if download?.name != name || (samples.last?.bytes ?? 0) > done {
+                samples = []
+                progress.resumedFrom = done > Self.fromDisk ? done : nil
+            } else {
+                progress.resumedFrom = download?.resumedFrom
+            }
+            // A resume reads the partial file back at once: more than 500 MB within a second is the
+            // disk, not the network, so the speed is measured from there (and the screen says so).
+            if let last = samples.last, done - last.bytes > Self.fromDisk, now - last.time < 1 {
+                samples = []
+                progress.resumedFrom = done
+            }
             samples.append((now, done))
             samples.removeAll { now - $0.time > 20 }
             progress.rate = measuredRate()
@@ -163,6 +182,119 @@ private func modelName(in message: String) -> String {
     return name.isEmpty ? L("Modello") : name
 }
 
+/// The setup's own lines (mac-setup.sh, earendel-setup prepare-models, the engine's download
+/// errors) are written in Italian. In English a known line is shown through its table entry, a line
+/// with values through its pattern (each value translated too: an engine error inside a download
+/// failure); an unknown line as it came.
+func setupText(_ line: String) -> String {
+    guard L10n.isEnglish, !line.isEmpty else { return line }
+    if let known = setupLine(line) { return known }
+    for (template, text) in setupPatterns {
+        guard let values = captures(template, in: line) else { continue }
+        return text(values.map { setupText(englishNumber($0)) })
+    }
+    return line
+}
+
+private func setupLine(_ line: String) -> String? {
+    switch line {
+    // mac-setup.sh: steps, the web search, failures.
+    case "Controllo questo Mac.": return L("Controllo questo Mac.")
+    case "Preparo i servizi locali.": return L("Preparo i servizi locali.")
+    case "Servizi locali nel pacchetto: nessun Docker.": return L("Servizi locali nel pacchetto: nessun Docker.")
+    case "Servizi locali disponibili.": return L("Servizi locali disponibili.")
+    case "Preparo il motore dei modelli.": return L("Preparo il motore dei modelli.")
+    case "Motore dei modelli disponibile.": return L("Motore dei modelli disponibile.")
+    case "Preparo Arc Heavy e Arc Light.": return L("Preparo Arc Heavy e Arc Light.")
+    case "Preparo Light e Medium.": return L("Preparo Light e Medium.")
+    case "Avvio la chat.": return L("Avvio la chat.")
+    case "Configuro la chat e verifico i collegamenti.": return L("Configuro la chat e verifico i collegamenti.")
+    case "Preparo la ricerca web.": return L("Preparo la ricerca web.")
+    case "Ricerca web pronta.": return L("Ricerca web pronta.")
+    case "Cerca in rete solo quando lo chiedi.": return L("Cerca in rete solo quando lo chiedi.")
+    case "Ricerca web disattivata.": return L("Ricerca web disattivata.")
+    case "La chat funziona senza ricerca in rete.": return L("La chat funziona senza ricerca in rete.")
+    case "Ricerca web non disponibile adesso.": return L("Ricerca web non disponibile adesso.")
+    case "La chat funziona. Riprovo al prossimo avvio.": return L("La chat funziona. Riprovo al prossimo avvio.")
+    case "Earendel è pronto.": return L("Earendel è pronto.")
+    case "Earendel, in questa versione, si installa su un Mac.": return L("Earendel, in questa versione, si installa su un Mac.")
+    case "Questa versione di Earendel richiede un Mac con chip Apple Silicon.": return L("Questa versione di Earendel richiede un Mac con chip Apple Silicon.")
+    case "Questa versione richiede macOS 14 o successivo.": return L("Questa versione richiede macOS 14 o successivo.")
+    case "Manca Python 3. La chat su questo Mac ne ha bisogno.": return L("Manca Python 3. La chat su questo Mac ne ha bisogno.")
+    case "Manca earendel-host nel pacchetto.": return L("Manca earendel-host nel pacchetto.")
+    case "Manca earendel-setup nel pacchetto. Scarica di nuovo Earendel.": return L("Manca earendel-setup nel pacchetto. Scarica di nuovo Earendel.")
+    case "Il pacchetto di Earendel è incompleto. Scarica di nuovo Earendel.": return L("Il pacchetto di Earendel è incompleto. Scarica di nuovo Earendel.")
+    case "Il pacchetto di Earendel è incompleto: manca la chat. Scarica di nuovo Earendel.": return L("Il pacchetto di Earendel è incompleto: manca la chat. Scarica di nuovo Earendel.")
+    case "Il giro del compito non risponde.": return L("Il giro del compito non risponde.")
+    case "Ollama è aperto e usa la porta del motore integrato. Chiudi Ollama e fai di nuovo doppio clic su Earendel.":
+        return L("Ollama è aperto e usa la porta del motore integrato. Chiudi Ollama e fai di nuovo doppio clic su Earendel.")
+    case "Il motore integrato non risponde. Il registro è in Application Support/Earendel/engine.log.":
+        return L("Il motore integrato non risponde. Il registro è in Application Support/Earendel/engine.log.")
+    case "Il motore scelto è Ollama, ma Ollama non è su questo Mac e Earendel non installa Ollama. Togli model-engine.json da Application Support/Earendel per usare il motore integrato.":
+        return L("Il motore scelto è Ollama, ma Ollama non è su questo Mac e Earendel non installa Ollama. Togli model-engine.json da Application Support/Earendel per usare il motore integrato.")
+    case "Ollama non risponde. Aprilo dalle app e fai di nuovo doppio clic su Earendel.": return L("Ollama non risponde. Aprilo dalle app e fai di nuovo doppio clic su Earendel.")
+    case "La chat non si è aperta. Fai di nuovo doppio clic su Earendel.": return L("La chat non si è aperta. Fai di nuovo doppio clic su Earendel.")
+    case "Manca la configurazione della ricerca web.": return L("Manca la configurazione della ricerca web.")
+    case "La configurazione della chat non è completa. Riapri Earendel per riprovare.": return L("La configurazione della chat non è completa. Riapri Earendel per riprovare.")
+    // earendel-setup prepare-models.
+    case "Preparazione dei modelli interrotta.": return L("Preparazione dei modelli interrotta.")
+    case "La prima preparazione richiede Internet. Il tempo dipende dalla connessione.": return L("La prima preparazione richiede Internet. Il tempo dipende dalla connessione.")
+    case "Chiedo al registro l’elenco dei file…": return L("Chiedo al registro l’elenco dei file…")
+    case "Verifica e installazione dei file scaricati…": return L("Verifica e installazione dei file scaricati…")
+    case "I pesi MLX precedenti non sono affidabili su questo Mac.": return L("I pesi MLX precedenti non sono affidabili su questo Mac.")
+    case "Lo carico e controllo che risponda a una domanda breve.": return L("Lo carico e controllo che risponda a una domanda breve.")
+    case "I download sono terminati. Lo carico e controllo che risponda a una domanda breve.": return L("I download sono terminati. Lo carico e controllo che risponda a una domanda breve.")
+    case "Arc Light non è disponibile dopo il download. Premi Riprova.": return L("Arc Light non è disponibile dopo il download. Premi Riprova.")
+    case "Arc Light si è caricato ma il motore non lo tiene in memoria. Premi Riprova.": return L("Arc Light si è caricato ma il motore non lo tiene in memoria. Premi Riprova.")
+    case "Arc Heavy pronto.": return L("Arc Heavy pronto.")
+    case "La memoria del Mac adesso non basta per Arc Heavy e Arc Light insieme: Arc Heavy instrada e risponde, Arc Light torna da solo appena c'è spazio.":
+        return L("La memoria del Mac adesso non basta per Arc Heavy e Arc Light insieme: Arc Heavy instrada e risponde, Arc Light torna da solo appena c'è spazio.")
+    case "Arc Heavy e Arc Light pronti.": return L("Arc Heavy e Arc Light pronti.")
+    case "Entrambi sono caricati in memoria con contesto da 262144 token.": return L("Entrambi sono caricati in memoria con contesto da 262144 token.")
+    case "Arc Light pronto.": return L("Arc Light pronto.")
+    case "Arc Heavy non è pronto in questo avvio: rispondo con Arc Light.": return L("Arc Heavy non è pronto in questo avvio: rispondo con Arc Light.")
+    case "Gli altri modelli si scaricano in background: Arc Heavy risponderà appena pronto, intanto rispondo con Arc Light.":
+        return L("Gli altri modelli si scaricano in background: Arc Heavy risponderà appena pronto, intanto rispondo con Arc Light.")
+    case "Il motore integrato non risponde. Il registro è in Application Support/Earendel/engine.log. Premi Riprova.":
+        return L("Il motore integrato non risponde. Il registro è in Application Support/Earendel/engine.log. Premi Riprova.")
+    case "Arc Light e Arc Medium pronti.": return L("Arc Light e Arc Medium pronti.")
+    case "Entrambi sono scaricati e caricati in memoria.": return L("Entrambi sono scaricati e caricati in memoria.")
+    case "Arc Light pronto. Arc Medium scaricato.": return L("Arc Light pronto. Arc Medium scaricato.")
+    default: return nil
+    }
+}
+
+/// The lines with values, as prepare-models and the engine write them (`%@` is a value).
+private let setupPatterns: [(String, ([String]) -> String)] = [
+    ("Scarico %@…", { L("Scarico \($0[0])…") }),  // i18n: keep, matched, not shown
+    ("Carico %@ in memoria…", { L("Carico \($0[0]) in memoria…") }),  // i18n: keep, matched, not shown
+    ("Download completato: %@.", { L("Download completato: \($0[0]).") }),  // i18n: keep, matched, not shown
+    ("Download già completato: %@.", { L("Download già completato: \($0[0]).") }),  // i18n: keep, matched, not shown
+    ("Download di %@ incompleto. Premi Riprova per riprenderlo.", { L("Download di \($0[0]) incompleto. Premi Riprova per riprenderlo.") }),  // i18n: keep, matched, not shown
+    ("Download di %@ non riuscito: %@", { L("Download di \($0[0]) non riuscito: \($0[1])") }),  // i18n: keep, matched, not shown
+    ("Sostituisco %@ con la versione compatibile…", { L("Sostituisco \($0[0]) con la versione compatibile…") }),  // i18n: keep, matched, not shown
+    ("Spazio insufficiente per %@: servono circa %@ GB liberi, sul disco ne restano %@. Libera spazio e premi Riprova: i dati già scaricati vengono riutilizzati.",  // i18n: keep, matched, not shown
+     { L("Spazio insufficiente per \($0[0]): servono circa \($0[1]) GB liberi, sul disco ne restano \($0[2]). Libera spazio e premi Riprova: i dati già scaricati vengono riutilizzati.") }),
+    ("%@ non entra in memoria con quello che il Mac ha aperto adesso (servono %@ GB compreso il margine, macOS ne ha liberi %@). Chiudi le app che usano più memoria e premi Riprova.",  // i18n: keep, matched, not shown
+     { L("\($0[0]) non entra in memoria con quello che il Mac ha aperto adesso (servono \($0[1]) GB compreso il margine, macOS ne ha liberi \($0[2])). Chiudi le app che usano più memoria e premi Riprova.") }),
+    ("%@ non si è caricato: %@. Premi Riprova.", { L("\($0[0]) non si è caricato: \($0[1]). Premi Riprova.") }),  // i18n: keep, matched, not shown
+    ("%@ non raggiungibile (%@). Controlla la connessione a internet e premi Riprova: i dati già scaricati vengono riutilizzati.",  // i18n: keep, matched, not shown
+     { L("\($0[0]) non raggiungibile (\($0[1])). Controlla la connessione a internet e premi Riprova: i dati già scaricati vengono riutilizzati.") }),
+]
+
+/// The values of `template` (its `%@`) in `line`, or nil when the line is not that template.
+private func captures(_ template: String, in line: String) -> [String]? {
+    let pattern = "^" + NSRegularExpression.escapedPattern(for: template).replacingOccurrences(of: "%@", with: "(.+?)") + "$"
+    guard let regex = try? NSRegularExpression(pattern: pattern, options: [.dotMatchesLineSeparators]),
+          let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) else { return nil }
+    return (1..<match.numberOfRanges).compactMap { Range(match.range(at: $0), in: line).map { String(line[$0]) } }
+}
+
+/// "9,4" -> "9.4": an Italian decimal inside a translated line.
+private func englishNumber(_ value: String) -> String {
+    value.range(of: #"^[0-9]+,[0-9]+$"#, options: .regularExpression) == nil ? value : value.replacingOccurrences(of: ",", with: ".")
+}
+
 /// "8,24 / 17,74 GB" -> (8.24e9, 17.74e9)
 private func gigabytePair(_ text: String) -> (Double, Double)? {
     let pattern = #"([0-9]+(?:[.,][0-9]+)?)\s*/\s*([0-9]+(?:[.,][0-9]+)?)\s*GB"#
@@ -174,7 +306,8 @@ private func gigabytePair(_ text: String) -> (Double, Double)? {
     return (done * 1e9, total * 1e9)
 }
 
-/// Whole megabytes (10^6 bytes) with Italian grouping: 17740000000 bytes -> "17.740".
+/// Whole megabytes (10^6 bytes) grouped in the app's language: 17740000000 bytes -> "17.740"
+/// ("17,740" in English).
 func megabytes(_ bytes: Double) -> String {
     var digits = String(Int((bytes / 1_000_000).rounded(.down)))
     var groups: [String] = []
@@ -183,12 +316,17 @@ func megabytes(_ bytes: Double) -> String {
         digits.removeLast(3)
     }
     groups.insert(digits, at: 0)
-    return groups.joined(separator: ".")
+    return groups.joined(separator: englishNumbers ? "," : ".")
 }
 
+/// "21,3" ("21.3" in English).
 func decimal(_ value: Double, digits: Int) -> String {
-    String(format: "%.\(digits)f", value).replacingOccurrences(of: ".", with: ",")
+    let text = String(format: "%.\(digits)f", value)
+    return englishNumbers ? text : text.replacingOccurrences(of: ".", with: ",")
 }
+
+/// Numbers follow the words: English only when the English texts are there.
+private var englishNumbers: Bool { L10n.isEnglish && !L10n.table.isEmpty }
 
 func remainingText(_ seconds: Double) -> String {
     let s = max(0, Int(seconds.rounded()))
@@ -236,7 +374,7 @@ struct BackdropMotion: Equatable {
     func fadeDuration(changing: Bool) -> Double { changing && renderer && !reduced ? 0.9 : 0 }
     var status: String {
         if !renderer { return L("Sfondo statico di riserva · animazione non disponibile") }
-        if reduced { return "Movimento ridotto · composizione statica" }
+        if reduced { return L("Movimento ridotto · composizione statica") }
         if paused { return L("Sfondo in pausa") }
         if !visible { return L("Animazione sospesa mentre la finestra non è visibile") }
         return L("Sfondo animato")
