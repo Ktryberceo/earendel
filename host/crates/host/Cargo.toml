@@ -6,12 +6,18 @@ license.workspace = true
 publish.workspace = true
 # `earendel-host` (src/bin/earendel-host.rs) is built by earendel-verify, which depends on this
 # crate: the binary passes verify's backend in as an `Extras` (`cargo build -p earendel-verify
-# --bin earendel-host`). Only the preview helper is a binary of this package.
+# --bin earendel-host`). The preview helper and the tables check are this package's binaries, test
+# tooling only.
 autobins = false
 
 [[bin]]
 name = "earendel-preview-helper"
 path = "src/bin/earendel-preview-helper.rs"
+
+# tests/test_big_tables_end_to_end.py: the real tables route and chat routing without a model.
+[[bin]]
+name = "earendel-tables-check"
+path = "src/bin/earendel-tables-check.rs"
 
 # The task module on 127.0.0.1:47321 and everything around it (seam S4): edge proxy, chat agent
 # and commands, project runtime, sessions, preview, API, diagnostics, verification, setup.

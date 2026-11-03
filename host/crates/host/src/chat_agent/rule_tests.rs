@@ -544,6 +544,7 @@ fn an_aggregate_question_on_attached_tables_is_chat_without_the_classifier() {
     }
     for (text, names) in [
         ("Calcola il totale per anno e salvalo in un file Excel", vec!["spese.csv"]),
+        ("Esporta il totale per cliente in un foglio", vec!["registro.xlsx"]),
         ("Converti il totale per anno in un grafico", vec!["spese.csv"]),
     ] {
         assert_eq!(routed(&mut with_files(text, &names), false, &mut Routes::new()).1, 1, "{text}: still the classifier");
@@ -853,12 +854,15 @@ fn a_classifier_request_never_carries_the_attached_document() {
 /// attached tables, first turn or follow-up, CSV or workbook, is the chat (query_table), by rule.
 #[test]
 fn a_ranking_follow_up_on_an_attached_table_is_chat_by_rule() {
-    for name in ["scadenziario.csv", "registro.xlsx"] {
+    for name in ["scadenziario.csv", "registro.xlsx", "fatture.xml"] {
         let first = live_attached("Dal file allegato: quanto c'è da incassare in totale?", name);
         let item = first["files"][0].clone();
-        // The live run's own words, with the coordinator's «[prova]» mark.
+        // The live run's own words, with the coordinator's «[prova]» mark; words that only name the
+        // attachment («file Excel», «foglio», «questo export») ask for nothing.
         for follow in ["Quali sono i cinque clienti con più importo da incassare, con le cifre?",
-                       "[prova] Quali sono i cinque clienti con più importo da incassare, con le cifre?"] {
+                       "[prova] Quali sono i cinque clienti con più importo da incassare, con le cifre?",
+                       "Nel file Excel allegato, qual è il totale del foglio Fatture?",
+                       "Cosa dovrei sapere di questo export prima di mandarlo al commercialista?"] {
             for repeat in [true, false] {
                 let mut body = json!({"model": "qwen3.6:35b-coding", "chat_id": "c1", "id": "m3",
                                       "user_message": {"id": "u3", "role": "user", "content": follow, "files": []},

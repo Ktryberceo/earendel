@@ -1370,7 +1370,7 @@ const AGGREGATE_STARTS: [&str; 9] = ["total", "somm", "quant", "conta", "contegg
 const AGGREGATE_WORDS: [&str; 3] = ["media", "medie", "medio"];
 /// Tables the chat answers from: the filter's exact figures (small CSV) or the host's query_table
 /// (any size, workbooks too; earendel_tabular.TABLE_NAMES).
-const TABLE_SUFFIXES: [&str; 6] = [".csv", ".tsv", ".xlsx", ".xlsm", ".xls", ".ods"];
+const TABLE_SUFFIXES: [&str; 7] = [".csv", ".tsv", ".xlsx", ".xlsm", ".xls", ".ods", ".xml"];
 
 /// A short request for a total, sum, count or average when every attachment is a table (CSV, TSV) and
 /// nothing is to be made or saved: the chat filter computes the table's exact figures, so the chat
@@ -1396,8 +1396,8 @@ fn asks_table_figures(body: &Value, current: &str) -> Result<bool, Raise> {
 }
 
 /// Files the chat reads and answers from: text documents and tables, never code, notebooks or images.
-const DOCUMENT_SUFFIXES: [&str; 16] = [".txt", ".text", ".md", ".markdown", ".pdf", ".docx", ".doc", ".odt", ".rtf", ".epub",
-                                      ".csv", ".tsv", ".xlsx", ".xlsm", ".xls", ".ods"];
+const DOCUMENT_SUFFIXES: [&str; 17] = [".txt", ".text", ".md", ".markdown", ".pdf", ".docx", ".doc", ".odt", ".rtf", ".epub",
+                                      ".csv", ".tsv", ".xlsx", ".xlsm", ".xls", ".ods", ".xml"];
 /// Verbs that change a document or a program, and words that name a program (generic: no test request).
 const CHANGE_VERBS: [&str; 16] = ["correggi", "modifica", "aggiorna", "sistema", "traduci", "riscrivi", "compila", "testa",
                                   "fix", "edit", "update", "translate", "rewrite", "compile", "test", "debug"];
@@ -1446,12 +1446,30 @@ fn asks_about_documents(body: &Value, current: &str, history: Option<&Value>) ->
         return Ok(false);
     }
     let words = plain_words(trimmed);
-    let reads = questions_only(trimmed) || words.first().is_some_and(|w| READING_VERBS.contains(&w.as_str()))
-        // On tables only, any request that asks for no work is a reading: query_table answers it over
-        // every row. Live final28h: «[prova] Quali sono i cinque clienti…» failed the question form
-        // and went to run_command, which ranked single invoices as client totals.
-        || names.iter().all(|n| TABLE_SUFFIXES.iter().any(|s| n.ends_with(s)));
-    Ok(reads && !asks_for_work(trimmed))
+    let tables = names.iter().all(|n| TABLE_SUFFIXES.iter().any(|s| n.ends_with(s)));
+    // On tables only, any request that asks for no work is a reading: query_table answers it over
+    // every row. Live final28h: «[prova] Quali sono i cinque clienti…» failed the question form and
+    // went to run_command, which ranked single invoices as client totals.
+    let reads = questions_only(trimmed) || words.first().is_some_and(|w| READING_VERBS.contains(&w.as_str())) || tables;
+    Ok(reads && !if tables { asks_for_work_on_tables(trimmed) } else { asks_for_work(trimmed) })
+}
+
+/// Stems of verbs that ask for a file to keep («salvalo», «scaricami», «esportala»).
+const KEEP_STEMS: [&str; 5] = ["salv", "scaric", "esport", "download", "save"];
+/// Words before a noun: «questo export», «l'export» name the attached file, not a request.
+const DETERMINERS: [&str; 12] = ["questo", "quest", "l", "lo", "il", "un", "dell", "dello", "this", "the", "an", "that"];
+
+/// [`asks_for_work`] for a message about attached tables: a noun that names the attachment
+/// («nel file Excel allegato», «del foglio Fatture», «l'XML») asks for nothing; a verb that saves,
+/// downloads or exports a result still does.
+fn asks_for_work_on_tables(text: &str) -> bool {
+    let words = plain_words(text);
+    let noun = |i: usize| i > 0 && DETERMINERS.contains(&words[i - 1].as_str());
+    words.iter().enumerate().any(|(i, w)| (WORK_VERBS.contains(&w.as_str()) && !(w == "export" && noun(i)))
+        || CHANGE_VERBS.contains(&w.as_str()) || PROGRAM_WORDS.contains(&w.as_str())
+        || (w != "salve" && KEEP_STEMS.iter().any(|s| w.starts_with(s))))
+        || has_phrase(&words, &ASKS_FOR_WORK)
+        || asks_to_change_files(text)
 }
 
 /// Verbs that only shape the answer («Rispondi in tre righe.»): fewer than ANSWER_VERBS, whose
