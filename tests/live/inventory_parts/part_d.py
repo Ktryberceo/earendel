@@ -600,7 +600,7 @@ def d034(ctx):
             W = d_settings_window(ctx)
             d.press("AXButton", "=⌃⌥K", window=W)
             d.key(40)  # K alone
-            r.ok("without ⌘/⌃/⌥: refused", d_shows(ctx, L("Usa almeno"), 3))
+            r.ok("without ⌘/⌃/⌥: refused", d_shows(ctx, L("Usa almeno ⌘, ⌃ o ⌥: senza, la combinazione si scriverebbe in ogni campo di testo."), 3))
             d.key(KEY_ESCAPE)
             r.ok("Esc keeps ⌃⌥K", d.wait(lambda: _qe_button(ctx, "⌃⌥K"), 3))
     finally:
@@ -635,6 +635,414 @@ def d036(ctx):
     diff = d_pref_diff(prefs, d_prefs())
     r.ok("Salta changes nothing", not diff, ", ".join(diff))
     return r.verdict()
+
+
+
+# --- D.2 Aspetto -------------------------------------------------------------------------------------
+
+def d037(ctx):
+    r, d = DRun(ctx), ctx.d
+    W = d_open(ctx, "Aspetto", "Anteprima")
+    r.ok("the drawn preview is on the page", d.exists("AXImage", "=" + ctx.L("Anteprima dell’aspetto"), window=W))
+    shot = ctx.run_dir / f"{ctx.result.name}-preview.png"
+    if not r.dry:
+        r.note(f"its drawing is checked by eye: picture {shot.name}" if d.screenshot(shot) else "no picture of the window")
+    return r.verdict()
+
+
+d038 = pill_round("Aspetto", "Tema e colore", ["Sistema", "Chiaro", "Scuro"], "defaults", "EarendelAppearance",
+                  note="the windows' and the chat's colours are drawn, not read here",
+                  change="row titled «Chiaro o scuro» above an 11-theme gallery «Tema» (SettingsWindow.swift:39-40, G-071, G-072)")
+d039 = popup_round("Aspetto", "Tema e colore", "Colore d’accento", ["Prugna", "Grafite"], "defaults", "EarendelAccent",
+                   note="with a theme other than Earendel the first item is «Del tema» (G-075)")
+d040 = popup_round("Aspetto", "Testo", "Carattere dell’interfaccia", ["Serif (New York)", "Charter"], "defaults", "EarendelInterfaceFont")
+
+
+def d041(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    status, evidence = popup_round("Aspetto", "Testo", "Scala dell’interfaccia", ["125 %", "110 %"], "defaults", "EarendelInterfaceScale")(ctx)
+    if status == "FAIL":
+        return status, evidence
+    r.note("menu round trip: " + evidence)
+    d_open(ctx, "Aspetto", "Testo")
+    original = d_popup(ctx, "Scala dell’interfaccia")
+    stored = d_default("EarendelInterfaceScale")
+    try:
+        ctx.work_window()
+        d.key(D_KEYS["equal"], "cmd")
+        up = d_wait_store(ctx, "defaults", "EarendelInterfaceScale", lambda v: v != stored)
+        r.ok("⌘+ is one step up", up != stored, f"{stored!r} → {up!r}")
+        d.key(D_KEYS["minus"], "cmd")
+        down = d_wait_store(ctx, "defaults", "EarendelInterfaceScale", lambda v: v == stored)
+        r.ok("⌘− one step back", down == stored, f"{down!r}")
+        d.key(D_KEYS["zero"], "cmd")
+        zero = d_wait_store(ctx, "defaults", "EarendelInterfaceScale", lambda v: v == "100")
+        r.ok("⌘0 is 100 %", zero == "100", f"{zero!r}")
+        d_open(ctx, "Aspetto", "Testo")
+        r.ok("the page's menu follows", d.dry or d_popup(ctx, "Scala dell’interfaccia") == "100 %", d_popup(ctx, "Scala dell’interfaccia"))
+    finally:
+        d_open(ctx, "Aspetto", "Testo")
+        if original and d_popup(ctx, "Scala dell’interfaccia") != original:
+            d_choose(ctx, "Scala dell’interfaccia", original)
+        r.ok("scale back", d_wait_store(ctx, "defaults", "EarendelInterfaceScale", lambda v: v == stored) == stored)
+    return r.verdict()
+
+
+d042 = popup_round("Aspetto", "Testo", "Testo della chat", ["130 %", "115 %"], "defaults", "EarendelChatTextSize",
+                   note="the size of the messages is drawn in the chat (part F)")
+d043 = pill_round("Aspetto", "Testo", ["Stretta", "Normale", "Ariosa"], "defaults", "EarendelLineSpacing")
+d044 = popup_round("Aspetto", "Codice", "Carattere del codice", ["Courier New", "Menlo"], "defaults", "EarendelCodeFont")
+d045 = popup_round("Aspetto", "Codice", "Dimensione del codice", ["18 pt", "16 pt"], "defaults", "EarendelCodeSize")
+d046 = pill_round("Aspetto", "Densità", ["Comoda", "Compatta"], "defaults", "EarendelDensity")
+d047 = pill_round("Aspetto", "Chat", ["Stretta", "Media", "Piena"], "defaults", "EarendelChatWidth")
+d048 = switch_round("Aspetto", "Chat", "Mostra il ragionamento aperto", "defaults", "EarendelReasoningOpen",
+                    note="Open WebUI's «expand details» and the chat's reload are not read here")
+d049 = pill_round("Aspetto", "Chat", ["Tecnica", "Prodotto"], "defaults", "EarendelToolView",
+                  note="«Ha usato: …» in Prodotto is part G-119")
+d050 = pill_round("Aspetto", "Chat", ["Aperti", "Chiusi", "Nascosti"], "defaults", "EarendelDiffView")
+
+
+def d051(ctx):
+    import subprocess
+    status, evidence = switch_round("Aspetto", "Movimento", "Riduci le animazioni", "defaults", "EarendelReduceMotion")(ctx)
+    r = DRun(ctx)
+    r.note("switch: " + evidence)
+    if status == "FAIL":
+        return status, evidence
+    mac = subprocess.run(["defaults", "read", "com.apple.universalaccess", "reduceMotion"], capture_output=True, text=True).stdout.strip()
+    line = ctx.L("Riduci movimento è acceso sul Mac: le animazioni sono già ridotte.")
+    if mac == "1":
+        r.ok("the Mac's Reduce motion is said", d_shows(ctx, line))
+    else:
+        r.ok("no line while the Mac's Reduce motion is off", r.dry or not d_shows(ctx, line, 1))
+        r.note("the Mac's own Reduce motion is a system setting: not switched by the check")
+    return r.verdict()
+
+
+LAYOUTS = ["Semplice", "Sviluppo", "Concentrato"]
+
+
+def _layout_chosen(ctx) -> str:
+    W = d_settings_window(ctx)
+    for name in LAYOUTS:
+        rows = ctx.d.find("AXRadioButton", "^" + ctx.L(name) + ":", window=W, limit=1)
+        if rows and rows[0].get("value") == ctx.L("scelto"):
+            return name
+    return ""
+
+
+def d052(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_open(ctx, "Aspetto", "Finestra")
+    original = _layout_chosen(ctx)
+    if not original and not r.dry:
+        return "NOT_RUN", "the window is arranged by hand (no preset chosen): a preset would replace Giuseppe's arrangement"
+    keys = ["EarendelViewMode", "EarendelSessionsHidden", "EarendelRightColumn"]
+    before = {k: d_default(k) for k in keys}
+    try:
+        for name in [n for n in LAYOUTS if n != original] + [original or LAYOUTS[0]]:
+            d.press("AXRadioButton", "^" + L(name) + ":", window=W)
+            r.ok(f"{name} chosen", d.wait(lambda: _layout_chosen(ctx) == name, 3))
+            hidden = d_default("EarendelSessionsHidden")
+            r.ok(f"{name}: sessions {'hidden' if name == 'Concentrato' else 'shown'}", (hidden == "1") == (name == "Concentrato"), f"{hidden!r}")
+    finally:
+        if original and _layout_chosen(ctx) != original:
+            d.press("AXRadioButton", "^" + L(original) + ":", window=W, required=False)
+        after = {k: d_default(k) for k in keys}
+        r.ok("layout keys back", d.dry or after == before, f"{after}")
+    return r.verdict()
+
+
+# --- D.3 Notifiche -----------------------------------------------------------------------------------
+
+d053 = switch_round("Notifiche", "Notifiche di macOS", "Notifiche di Earendel", "defaults", "notifyWhenArcFinishes",
+                    note="the greyed «Per tipo» switches are drawn: accessibility here does not expose AXEnabled")
+
+
+def d054(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_open(ctx, "Notifiche", "Notifiche di macOS")
+    d.press("AXButton", "=" + L("Prova notifica"), window=W)
+    answers = {"shown": L("Inviata: la vedi in alto a destra e nel Centro Notifiche."),
+               "denied": L("macOS non permette le notifiche a Earendel"), "style": L("Permesse, ma con lo stile"),
+               "focus": L("macOS non l’ha mostrata")}
+    got = d.wait(lambda: next(((k, l) for l in d.texts(window=W) for k, t in answers.items() if t in l), None), 8)
+    if r.dry:
+        return r.verdict()
+    if not got:
+        return "FAIL", "no answer under «Prova notifica» within 8 s: " + " | ".join(l for l in d.texts(window=W) if "notific" in l.lower())[:300]
+    kind, line = got
+    r.note(f"answer: «{line}»")
+    r.changed("new texts: «Controllo il permesso di macOS…» then the delivery check (SettingsArcPages.swift:400-408, G-077…G-079)")
+    if kind != "shown":
+        r.note("macOS did not show it: Giuseppe's System Settings decide (G-078, G-079); System Settings may have opened")
+    return r.verdict()
+
+
+def _notice(kind, title, note="", change=""):
+    return switch_round("Notifiche", "Per tipo", title, "defaults", "EarendelNotify." + kind,
+                        note=note or "the switch persists; the notification itself needs an Arc job (not run here)", change=change)
+
+
+d055 = _notice("approval", "Approvazione richiesta",
+               change="the notification brings back the card in its chat with «Apri», not Connettori (G-080, G-099)")
+d056 = _notice("needsAnswer", "Arc ha bisogno di una risposta")
+d057 = _notice("replyReady", "Risposta pronta")
+d058 = _notice("failed", "Lavoro non riuscito")
+d059 = _notice("background", "Lavoro in background finito")
+
+
+# --- D.4 Scorciatoie ---------------------------------------------------------------------------------
+
+SHORTCUTS = [("Impostazioni", "⌘,"), ("Nascondi Earendel", "⌘H"), ("Esci da Earendel", "⌘Q"), ("Annulla", "⌘Z"),
+             ("Ripristina", "⇧⌘Z"), ("Taglia", "⌘X"), ("Copia", "⌘C"), ("Incolla", "⌘V"), ("Seleziona tutto", "⌘A"),
+             ("Nuova sessione", "⌘N"), ("Chiudi tab", "⌘W"), ("Tab successiva", "⌃Tab"), ("Tab precedente", "⌃⇧Tab"),
+             ("Vista semplice", "⌘1"), ("Vista avanzata", "⌘2"), ("Mostra o nascondi le sessioni", "⌃⌘S"),
+             ("Mostra o nascondi il pannello", "⌥⌘B"), ("Mostra o nascondi il terminale", "⌃⌘T"), ("Ingrandisci", "⌘="),
+             ("Rimpicciolisci", "⌘-"), ("Dimensione reale", "⌘0"), ("Riduci a icona", "⌘M"), ("Aiuto di Earendel", "⇧⌘/"),
+             ("Detta in Quick Entry", "⌘D")]  # AppShortcuts.swift:37-64
+
+
+def _shortcut_search(ctx, text):
+    d_fill(ctx, "AXTextField", "=" + ctx.L("Cerca una scorciatoia"), text, end=None)
+    time.sleep(0.5)
+
+
+def _listed(ctx, name) -> bool:
+    return bool(ctx.d.find("AXStaticText", "v=" + ctx.L(name), window=d_settings_window(ctx), limit=1))
+
+
+def d060(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    d_open(ctx, "Scorciatoie")
+    try:
+        _shortcut_search(ctx, "tab")
+        r.ok("«tab»: the three tab commands", all(d.wait(lambda n=n: _listed(ctx, n), 2) for n in ("Chiudi tab", "Tab successiva", "Tab precedente")))
+        r.ok("«tab»: Copia is filtered out", d.dry or not _listed(ctx, "Copia"))
+        _shortcut_search(ctx, "⌘W")
+        r.ok("«⌘W»: Chiudi tab", d.wait(lambda: _listed(ctx, "Chiudi tab"), 2) and (d.dry or not _listed(ctx, "Nuova sessione")))
+        _shortcut_search(ctx, "sessióne")
+        r.ok("accents do not matter", d.wait(lambda: _listed(ctx, "Nuova sessione"), 2))
+        _shortcut_search(ctx, "zzz")
+        r.ok("«zzz»: none", d_shows(ctx, L("Nessuna scorciatoia con queste parole.")))
+    finally:
+        _shortcut_search(ctx, "")
+    return r.verdict()
+
+
+def d061(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_open(ctx, "Scorciatoie")
+    custom = d_default("EarendelShortcuts")
+    buttons = {x["desc"] or x["title"] for x in d.find("AXButton", "*", window=W)}
+    for name, combo in SHORTCUTS:
+        r.ok(f"{name} {combo}", _listed(ctx, name) and (combo in buttons or custom is not None), "")
+    if custom is not None:
+        r.note("Giuseppe changed some combinations (EarendelShortcuts): only the names are checked")
+    r.changed(f"{len(SHORTCUTS)} commands, not 21: also «Mostra o nascondi il terminale» ⌃⌘T, «Riduci a icona» ⌘M, "
+              "«Aiuto di Earendel» ⇧⌘/ (AppShortcuts.swift:37-64, G-013)")
+    return r.verdict()
+
+
+def _record(ctx, combo_now, key, mods=""):
+    d, W = ctx.d, d_settings_window(ctx)
+    d.press("AXButton", "=" + combo_now, window=W)
+    d.wait(lambda: d.exists("AXButton", "=" + ctx.L("Premi la combinazione…"), window=W), 3)
+    d.key(key, mods)
+    time.sleep(0.5)
+
+
+def _custom_shortcuts(ctx) -> bool:
+    return d_default("EarendelShortcuts") is not None and not ctx.d.dry
+
+
+def d062(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    if _custom_shortcuts(ctx):
+        return "NOT_RUN", "Giuseppe changed some combinations (EarendelShortcuts): the check records only over the defaults"
+    W = d_open(ctx, "Scorciatoie")
+    try:
+        _record(ctx, "⌘N", D_KEYS["n"], "cmd,opt")
+        r.ok("button shows ⌥⌘N", d.wait(lambda: d.exists("AXButton", "=⌥⌘N", window=W), 3))
+        r.ok("saved", d_wait_store(ctx, "defaults", "EarendelShortcuts", lambda v: v is not None) is not None)
+        r.note("the View menu's key equivalent is not exposed by the menu listing; ⌥⌘N itself is pressed next")
+        ctx.work_window()
+        d.key(D_KEYS["n"], "cmd,opt")
+        opened = d.wait(lambda: ctx.selected_tab() == L("Nuova sessione"), 6)
+        r.ok("⌥⌘N opens a new session", opened, ctx.selected_tab())
+        if opened:
+            d.key(D_KEYS["w"], "cmd")  # the empty tab it opened
+    finally:
+        W = d_open(ctx, "Scorciatoie")
+        if d.exists("AXButton", "=⌥⌘N", window=W):
+            _record(ctx, "⌥⌘N", D_KEYS["n"], "cmd")
+        r.ok("⌘N back, nothing saved", d_wait_store(ctx, "defaults", "EarendelShortcuts", lambda v: v is None) is None)
+    return r.verdict()
+
+
+def d063(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    if _custom_shortcuts(ctx):
+        return "NOT_RUN", "Giuseppe changed some combinations (EarendelShortcuts): the check records only over the defaults"
+    W = d_open(ctx, "Scorciatoie")
+    try:
+        _record(ctx, "⌘N", D_KEYS["n"])
+        r.ok("a key alone is refused", d_shows(ctx, L("Usa almeno ⌘, ⌃ o ⌥: senza, il tasto si scriverebbe nel testo.")))
+        d.key(D_KEYS["c"], "cmd")
+        r.ok("⌘C is Copia's", d_shows(ctx, L("⌘C è già «Copia». Cambia prima quella.")))
+        d.key(D_KEYS["space"], "ctrl,opt")
+        r.ok("⌃⌥Spazio is Quick Entry's", d_shows(ctx, L("apre già Quick Entry da qualunque app.")) or
+             d_shows(ctx, L(f"⌃⌥{L('Spazio')} apre già Quick Entry da qualunque app.")))
+        d.key(KEY_ESCAPE)
+        r.ok("Esc: ⌘N unchanged", d.wait(lambda: d.exists("AXButton", "=⌘N", window=W), 3))
+        r.ok("nothing saved", d_default("EarendelShortcuts") is None)
+        r.note("a macOS shortcut is refused by the same rule (AppShortcuts.swift:108); not pressed: it would act on the Mac")
+    finally:
+        d.key(KEY_ESCAPE)
+    return r.verdict()
+
+
+def d064(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    if _custom_shortcuts(ctx):
+        return "NOT_RUN", "Giuseppe changed some combinations (EarendelShortcuts): the check edits only the defaults"
+    W = d_open(ctx, "Scorciatoie")
+    try:
+        _shortcut_search(ctx, L("Chiudi tab"))
+        d.press("AXButton", "=" + L("Togli"), window=W)
+        r.ok("the button says «Nessuna»", d.wait(lambda: d.exists("AXButton", "=" + L("Nessuna"), window=W), 3))
+        r.ok("saved as no shortcut", d_wait_store(ctx, "defaults", "EarendelShortcuts", lambda v: v is not None and "closeTab" in v) is not None)
+    finally:
+        if d.exists("AXButton", "=" + L("Nessuna"), window=W):
+            _record(ctx, L("Nessuna"), D_KEYS["w"], "cmd")
+        _shortcut_search(ctx, "")
+        r.ok("⌘W back", d_wait_store(ctx, "defaults", "EarendelShortcuts", lambda v: v is None) is None)
+    return r.verdict()
+
+
+def _import_file(ctx, path) -> bool:
+    W = d_open(ctx)
+    ctx.d.press("AXButton", "=" + ctx.L("Importa le impostazioni"), window=W)
+    d_panel(ctx, path)
+    return d_sheet_button(ctx, ctx.L("Importa e sostituisci"))
+
+
+def d065(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    if _custom_shortcuts(ctx):
+        return "NOT_RUN", "Giuseppe changed some combinations (EarendelShortcuts): an import would have to replace them"
+    data = _export(ctx, r)
+    saved = ctx.run_dir / f"{TEST_PREFIX} prima-dei-doppioni.json"
+    if _export_file(ctx).exists():
+        shutil.copy2(_export_file(ctx), saved)
+    dup = ctx.run_dir / f"{TEST_PREFIX} doppioni.json"
+    data = data or {"format": "earendel-impostazioni", "version": 1, "settings": {}, "arc": {}}
+    data.setdefault("settings", {})["EarendelShortcuts"] = {"closeTab": "command+45", "newSession": "command+45"}
+    dup.write_text(json.dumps(data))
+    try:
+        r.ok("file with two commands on ⌘N imported", _import_file(ctx, dup))
+        d_goto(ctx, "Scorciatoie")
+        r.ok("«Usata due volte» under them", d_shows(ctx, L("Usata due volte: cambiane una."), 4))
+    finally:
+        _import_file(ctx, saved)
+        d_goto(ctx, "Scorciatoie")
+        if d_default("EarendelShortcuts") is not None:
+            d.press("AXButton", "=" + L("Ripristina tutte"), window=d_settings_window(ctx))
+            d_sheet_button(ctx, L("Ripristina tutte"))
+        r.ok("shortcuts back to the defaults", d_wait_store(ctx, "defaults", "EarendelShortcuts", lambda v: v is None) is None)
+    return r.verdict()
+
+
+def d066(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_open(ctx, "Scorciatoie")
+    if _custom_shortcuts(ctx):
+        d.press("AXButton", "=" + L("Ripristina tutte"), window=W)
+        r.ok("sheet «Ripristinare tutte le scorciatoie?»", d_dialog_text(ctx, L("Ripristinare tutte le scorciatoie?")))
+        r.ok("Annulla", d_sheet_button(ctx, L("Annulla")))
+        r.note("Giuseppe has his own combinations: Ripristina tutte is not confirmed over them")
+        return r.verdict()
+    qe = d_default("EarendelQuickEntryShortcut")
+    _record(ctx, "⌘N", D_KEYS["n"], "cmd,opt")
+    r.ok("one shortcut changed first", d_wait_store(ctx, "defaults", "EarendelShortcuts", lambda v: v is not None) is not None)
+    d.press("AXButton", "=" + L("Ripristina tutte"), window=W)
+    r.ok("sheet «Ripristinare tutte le scorciatoie?»", d_dialog_text(ctx, L("Ripristinare tutte le scorciatoie?")))
+    r.ok("confirmed", d_sheet_button(ctx, L("Ripristina tutte")))
+    r.ok("every command back (⌘N)", d.wait(lambda: d.exists("AXButton", "=⌘N", window=W), 3))
+    r.ok("nothing saved", d_wait_store(ctx, "defaults", "EarendelShortcuts", lambda v: v is None) is None)
+    r.ok("Quick Entry unchanged", d_default("EarendelQuickEntryShortcut") == qe)
+    return r.verdict()
+
+
+# --- D.5 Chat ----------------------------------------------------------------------------------------
+
+d067 = popup_round("Chat", "Personalità", "Personalità di Arc", ["Concisa", "Didattica"], "arc", "personality",
+                   note="the «Tono: …» line in the next answer needs a model turn (part F)")
+d068 = popup_round("Chat", "Fuso orario", "Fuso orario", ["Asia/Tokyo", "Europe/London"], "arc", "time_zone",
+                   note="Arc's «oggi» in that zone needs a model turn (part F)")
+d069 = not_run("lo fa Giuseppe: making arc-settings.json unwritable means changing permissions on his Application Support folder")
+
+
+# --- D.6 Sessioni ------------------------------------------------------------------------------------
+
+d070 = not_run("needs Giuseppe: any value but «Mai» archives his real inactive chats at the next sessions refresh "
+               "(EarendelWindow.swift:1738-1746)")
+
+
+def d071(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_open(ctx, "Sessioni", "Archiviate")
+    empty, waiting = L("Nessuna chat archiviata."), L("La chat non è ancora pronta: l’elenco arriva appena risponde.")
+    restores = d.find("AXButton", "=" + L("Ripristina"), window=W)
+    line = d_shows(ctx, empty, 2) or d_shows(ctx, waiting, 2)
+    r.ok("the list or its empty line", restores or line, f"{len(restores)} archived; «{line}»")
+    r.ok("at most 50", len(restores) <= 50)
+    return r.verdict()
+
+
+def d072(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_open(ctx, "Sessioni", "Archiviate")
+    rows = [x for x in d.find("AXStaticText", "v~" + TEST_PREFIX, window=W)]
+    if not rows and not r.dry:
+        return "NOT_RUN", "no archived «[prova]» chat: restoring one of Giuseppe's archived chats changes his sidebar"
+    title = rows[0]["value"] if rows else TEST_PREFIX
+    d.press("AXButton", "=" + title, window=W)
+    r.ok("it leaves the list", d.wait(lambda: not d.find("AXStaticText", "v=" + title, window=W, limit=1), 4))
+    r.ok("it is back in the sidebar", d.wait(lambda: d.find("AXButton", "^" + title, window=WORK, limit=1), 6))
+    r.note("the restored «[prova]» chat is left for the suite's sweep")
+    return r.verdict()
+
+
+def _folder_row(section, sub, title, key, line):
+    """«Scegli…» with a folder panel: the run's folder, then the original back."""
+    def run(ctx):
+        r, d, L = DRun(ctx), ctx.d, ctx.L
+        W = d_open(ctx, section, sub)
+        original = d_default(key)
+        target = ctx.run_dir
+        try:
+            d.press("AXButton", "=" + L(title), window=W)
+            d_panel(ctx, target)
+            got = d_wait_store(ctx, "defaults", key, lambda v: v is not None and target.name in v)
+            r.ok(f"{key} is the chosen folder", got is not None and target.name in got, f"{got!r}")
+            r.ok("the row says where", d_shows(ctx, L(line), 3))
+        finally:
+            d_cancel_panel(ctx)
+            if original and target.name not in original:
+                d.press("AXButton", "=" + L(title), window=W)
+                d_panel(ctx, original.replace("file://", ""))
+            elif original is None and not r.dry:
+                import subprocess
+                subprocess.run(["defaults", "delete", "com.formray.earendel", key], capture_output=True)
+                r.note(f"{key} was unset: removed with `defaults delete` (no control unsets it)")
+            back = d_wait_store(ctx, "defaults", key, lambda v: v == original)
+            r.ok(f"{key} back", back == original, f"{back!r}")
+        return r.verdict()
+    return run
+
+
+d073 = _folder_row("Sessioni", "Progetti nuovi", "Cartella dei progetti nuovi", "EarendelProjectsFolder", "Si apre in")
 
 
 CHECKS = [
@@ -674,4 +1082,41 @@ CHECKS = [
     Row("D-034", "Pulsante combinazione", d034),
     Row("D-035", "Ripristina", d035),
     Row("D-036", "Rifai la presentazione (Rifai…)", d036),
+    Row("D-037", "Anteprima dell’aspetto", d037),
+    Row("D-038", "Tema", d038),
+    Row("D-039", "Colore d’accento", d039),
+    Row("D-040", "Carattere dell’interfaccia", d040),
+    Row("D-041", "Scala dell’interfaccia", d041),
+    Row("D-042", "Testo della chat", d042),
+    Row("D-043", "Interlinea della chat", d043),
+    Row("D-044", "Carattere del codice", d044),
+    Row("D-045", "Dimensione del codice", d045),
+    Row("D-046", "Densità", d046),
+    Row("D-047", "Larghezza dei messaggi", d047),
+    Row("D-048", "Mostra il ragionamento aperto", d048),
+    Row("D-049", "Chiamate degli strumenti", d049),
+    Row("D-050", "Diff dei file", d050),
+    Row("D-051", "Riduci le animazioni", d051),
+    Row("D-052", "Disposizione della finestra", d052),
+    Row("D-053", "Notifiche di Earendel", d053),
+    Row("D-054", "Prova notifica", d054),
+    Row("D-055", "Approvazione richiesta", d055),
+    Row("D-056", "Arc ha bisogno di una risposta", d056),
+    Row("D-057", "Risposta pronta", d057),
+    Row("D-058", "Lavoro non riuscito", d058),
+    Row("D-059", "Lavoro in background finito", d059),
+    Row("D-060", "Cerca una scorciatoia", d060),
+    Row("D-061", "Elenco (21 comandi)", d061),
+    Row("D-062", "Pulsante combinazione di un comando", d062),
+    Row("D-063", "Registrazione rifiutata", d063),
+    Row("D-064", "Togli (x accanto)", d064),
+    Row("D-065", "Avviso doppione", d065),
+    Row("D-066", "Ripristina tutte", d066),
+    Row("D-067", "Personalità di Arc", d067),
+    Row("D-068", "Fuso orario", d068),
+    Row("D-069", "Errore di salvataggio", d069),
+    Row("D-070", "Archivia le chat inattive", d070),
+    Row("D-071", "Chat archiviate", d071),
+    Row("D-072", "Ripristina", d072),
+    Row("D-073", "Cartella dei progetti nuovi (Scegli…)", d073),
 ]
