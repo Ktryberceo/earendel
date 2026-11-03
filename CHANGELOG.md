@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Chat: a total over a CSV the message names is settled by the rules; an empty reply is asked once more
+- Live final27w: «Dal file allegato utenze-r093e.csv: quanto ho speso in totale per ogni anno?» waited
+  15.88 s for the classifier, because naming the attached table («file», «allegato», a name.ext) counted
+  as asking for a file. Only words that ask for a file to keep (scarica, salva, Excel…) now block the
+  table rule, and the keyword rule is asked again without the attached names. A file's name is also
+  read from `file.filename` or `file.meta.name`. A program over the table still goes to the classifier.
+- The same turn then failed 14 s later with «Arc ha terminato senza scrivere una risposta»: Heavy wrote
+  4 tokens and stopped before any tool. A reply that closes empty before any tool, with time left, is
+  now asked once more in the same message; a second empty close, or one after tools, still fails at once.
+
 ### Memory: swap growth no longer holds a job, and Heavy steps down between a job's turns
 - Live final27v: a job waited for Heavy with 36.4 GB free because swap had grown 0.9 GB in the
   minute before, then Heavy loaded with two slots and ran 11 minutes under held pressure before it

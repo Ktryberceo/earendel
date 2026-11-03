@@ -1246,7 +1246,40 @@ fn shows_other_work(body: &Value, current: &str, history: Option<&Value>, routes
         || if reads { carries_images(body, history) } else { carries_media(body, history) }
         || !project_note(body, current, history, routes)?.is_empty()
         || !crate::chat_commands::delivered_note(body)?.is_empty()
-        || keyword_opinion(body, routes)? != "chat")
+        || match keyword_opinion(body, routes)? {
+            "chat" => false,
+            // Live final27w: «Dal file allegato utenze-r093e.csv: quanto ho speso…» named the attached
+            // table, and a name.ext reads as a file to make. A read has already refused every word that
+            // asks for a file to keep, so only the attached names are taken out before asking again.
+            "file" if reads => keyword_opinion(&without_attached_names(body, history)?, routes)? != "chat",
+            _ => true,
+        })
+}
+
+/// The body with the attached files' names, and the words that only point at them («il file
+/// allegato»), taken out of the current message.
+fn without_attached_names(body: &Value, history: Option<&Value>) -> Result<Value, Raise> {
+    let names = attached_names(body, history)?;
+    let mut plain = di::current(body).to_lowercase().replace('’', "'");
+    for name in names.iter().filter(|n| !n.is_empty()) {
+        plain = plain.replace(name.as_str(), " ");
+    }
+    let kept: Vec<&str> = plain.split_whitespace().filter(|w| {
+        let word = w.trim_matches(|c: char| !c.is_alphanumeric());
+        !matches!(word, "file" | "allegato" | "allegata" | "allegati" | "attachment" | "attached" | "tabella" | "table")
+    }).collect();
+    let text = json!(kept.join(" "));
+    let mut out = body.clone();
+    if out.get("user_message").is_some_and(Value::is_object) {
+        out["user_message"]["content"] = text.clone();
+    } else if out.get("user_message").is_some() {
+        out["user_message"] = text.clone();
+    }
+    if let Some(last) = out.get_mut("messages").and_then(Value::as_array_mut)
+        .and_then(|m| m.iter_mut().rev().find(|m| m.get("role").and_then(Value::as_str) == Some("user"))) {
+        last["content"] = text;
+    }
+    Ok(out)
 }
 
 /// Words that ask for a total, a sum, a count or an average (generic: no words of any test request).
@@ -1263,17 +1296,19 @@ fn asks_table_figures(body: &Value, current: &str) -> Result<bool, Raise> {
     if trimmed.is_empty() || text::len(trimmed) > CLEAR_CHAT_CHARS || trimmed.contains('\n') {
         return Ok(false);
     }
-    let files = crate::chat_commands::attachments(body)?;
-    let table = |f: &Value| f.get("name").and_then(Value::as_str).is_some_and(|n| TABLE_SUFFIXES.iter().any(|s| n.to_lowercase().ends_with(s)));
-    if files.is_empty() || !files.iter().all(table) {
+    // The name may sit only under `file` (live final27w: a table attached by a pasted file URL).
+    let names: Vec<String> = crate::chat_commands::attachments(body)?.iter().map(attachment_name).collect();
+    if names.is_empty() || !names.iter().all(|n| TABLE_SUFFIXES.iter().any(|s| n.ends_with(s))) {
         return Ok(false);
     }
     let words = plain_words(trimmed);
     let aggregate = words.iter().any(|w| AGGREGATE_WORDS.contains(&w.as_str()) || AGGREGATE_STARTS.iter().any(|s| w.starts_with(s)));
+    // A program over the table («Mi serve un programma in Node che calcoli la media») is still work.
     Ok(aggregate
-        && !words.iter().any(|w| WORK_VERBS.contains(&w.as_str()))
+        && !words.iter().any(|w| WORK_VERBS.contains(&w.as_str()) || CHANGE_VERBS.contains(&w.as_str()) || PROGRAM_WORDS.contains(&w.as_str()))
         && !has_phrase(&words, &ASKS_FOR_WORK)
-        && !has_phrase(&words, &FILE_ASKS))
+        // Words that only name the attached table («dal file allegato») ask for nothing to keep.
+        && !has_phrase(&words, &KEEP_ASKS))
 }
 
 /// Files the chat reads and answers from: text documents and tables, never code, notebooks or images.
@@ -1290,17 +1325,22 @@ const READING_VERBS: [&str; 10] = ["riassumi", "sintetizza", "spiega", "elenca",
 
 /// The names of the files attached to this turn or to an earlier message of the chat.
 fn attached_names(body: &Value, history: Option<&Value>) -> Result<Vec<String>, Raise> {
-    let name = |f: &Value| {
-        let named = f.get("name").and_then(Value::as_str).filter(|n| !n.is_empty());
-        named.or_else(|| f.get("file").and_then(|n| n.get("filename")).and_then(Value::as_str)).unwrap_or("").to_lowercase()
-    };
-    let mut names: Vec<String> = crate::chat_commands::attachments(body)?.iter().map(name).collect();
+    let mut names: Vec<String> = crate::chat_commands::attachments(body)?.iter().map(attachment_name).collect();
     for source in [get(body, "messages"), history.unwrap_or(&Value::Null)] {
         for message in source.as_array().into_iter().flatten() {
-            names.extend(get(message, "files").as_array().into_iter().flatten().map(name));
+            names.extend(get(message, "files").as_array().into_iter().flatten().map(attachment_name));
         }
     }
     Ok(names)
+}
+
+/// An attached file's name, lowercase: its own `name`, else `file.filename`, else `file.meta.name`.
+fn attachment_name(f: &Value) -> String {
+    let named = f.get("name").and_then(Value::as_str).filter(|n| !n.is_empty());
+    let file = f.get("file");
+    named.or_else(|| file.and_then(|n| n.get("filename")).and_then(Value::as_str).filter(|n| !n.is_empty()))
+        .or_else(|| file.and_then(|n| n.get("meta")).and_then(|m| m.get("name")).and_then(Value::as_str))
+        .unwrap_or("").to_lowercase()
 }
 
 /// A short question about attached documents (text, PDF, Word, Markdown, tables) that asks for nothing
