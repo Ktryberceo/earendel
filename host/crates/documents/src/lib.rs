@@ -76,6 +76,17 @@ pub enum Kind {
     /// An audio or video file's transcript (earendel-media), paged like a document; never from a
     /// file name and never parsed here.
     Recording,
+    /// An e-mail (.eml) or a mailbox (.mbox), by message.
+    Mail,
+    /// An iCalendar file (.ics): its events in time order.
+    Calendar,
+    /// A vCard file (.vcf): one line per contact.
+    Contacts,
+    /// .doc, .rtf, .odt, .webarchive, through macOS's textutil.
+    Legacy,
+    Epub,
+    /// .zip, .tar, .tar.gz, .tgz: its listing, then the members this crate reads.
+    Archive,
 }
 
 impl Kind {
@@ -88,6 +99,13 @@ impl Kind {
             "xlsx" | "xlsm" => Some(Kind::Excel),
             "pptx" => Some(Kind::PowerPoint),
             "ipynb" => Some(Kind::Notebook),
+            "eml" | "mbox" => Some(Kind::Mail),
+            "ics" => Some(Kind::Calendar),
+            "vcf" => Some(Kind::Contacts),
+            "doc" | "rtf" | "odt" | "webarchive" => Some(Kind::Legacy),
+            "epub" => Some(Kind::Epub),
+            "zip" | "tar" | "tgz" => Some(Kind::Archive),
+            "gz" if name.to_ascii_lowercase().ends_with(".tar.gz") => Some(Kind::Archive),
             _ => None,
         }
     }
@@ -99,7 +117,9 @@ impl Kind {
             Kind::Excel => "sheet",
             Kind::PowerPoint => "slide",
             Kind::Notebook => "cell",
-            Kind::Recording => "page",
+            Kind::Recording | Kind::Calendar | Kind::Contacts | Kind::Legacy | Kind::Archive => "page",
+            Kind::Mail => "message",
+            Kind::Epub => "chapter",
         }
     }
 
@@ -111,6 +131,12 @@ impl Kind {
             Kind::PowerPoint => "PowerPoint presentation",
             Kind::Notebook => "Jupyter notebook",
             Kind::Recording => "audio or video transcript",
+            Kind::Mail => "e-mail",
+            Kind::Calendar => "calendar",
+            Kind::Contacts => "contacts",
+            Kind::Legacy => "text document",
+            Kind::Epub => "ePub book",
+            Kind::Archive => "archive",
         }
     }
 
@@ -237,11 +263,18 @@ pub fn kind_name(kind: Kind) -> &'static str {
         Kind::PowerPoint => "pptx",
         Kind::Notebook => "ipynb",
         Kind::Recording => "recording",
+        Kind::Mail => "mail",
+        Kind::Calendar => "ics",
+        Kind::Contacts => "vcf",
+        Kind::Legacy => "legacy",
+        Kind::Epub => "epub",
+        Kind::Archive => "archive",
     }
 }
 
 pub fn kind_named(name: &str) -> Option<Kind> {
-    [Kind::Pdf, Kind::Word, Kind::Excel, Kind::PowerPoint, Kind::Notebook].into_iter().find(|k| kind_name(*k) == name)
+    [Kind::Pdf, Kind::Word, Kind::Excel, Kind::PowerPoint, Kind::Notebook, Kind::Mail, Kind::Calendar, Kind::Contacts, Kind::Legacy, Kind::Epub, Kind::Archive]
+        .into_iter().find(|k| kind_name(*k) == name)
 }
 
 /// What the helper prints: `{"units": [[origin or null, text], ...]}` or `{"error": reason}`.
@@ -361,6 +394,12 @@ fn units(kind: Kind, bytes: &[u8], limits: &Limits) -> Result<Units, String> {
         Kind::PowerPoint => slides(bytes, limits),
         Kind::Notebook => notebook(bytes),
         Kind::Recording => Err("unknown_kind".into()),
+        Kind::Mail => more::mail(bytes, limits),
+        Kind::Calendar => more::calendar(bytes),
+        Kind::Contacts => more::contacts(bytes),
+        Kind::Legacy => more::legacy(bytes, limits),
+        Kind::Epub => more::epub(bytes, limits),
+        Kind::Archive => more::archive(bytes, limits),
     }
 }
 
@@ -769,6 +808,8 @@ impl Document {
         Ok(Excerpt { text, first: page, last, pages: total, cut })
     }
 }
+
+mod more;
 
 #[cfg(test)]
 mod tests;

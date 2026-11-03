@@ -41,6 +41,18 @@ pub fn answer_with<E: earendel_media::Speech + earendel_media::Sight>(method: &s
     };
     let name = request["name"].as_str().filter(|n| !n.is_empty()).map(str::to_string).unwrap_or_else(|| shown_name(&path));
     let failed = |reason: String| reply(200, json!({"ok": false, "reason": reason}));
+    // Mail, calendars, contacts, .doc/.rtf/.odt/.webarchive, ePub and archives: the documents
+    // crate's text, every page under its header, as the job's read_file shows it.
+    if let Some(kind) = earendel_documents::Kind::of(&name).filter(|k| HOST_DOCUMENTS.contains(k)) {
+        let bytes = match std::fs::metadata(&path) {
+            Ok(m) if m.len() <= earendel_documents::MAX_DOCUMENT_BYTES as u64 => std::fs::read(&path).unwrap_or_default(),
+            _ => return failed("too_large".into()),
+        };
+        return match earendel_documents::extract(kind, &bytes).and_then(|doc| doc.excerpt(1, usize::MAX).map(|e| (doc, e))) {
+            Ok((doc, excerpt)) => reply(200, json!({"ok": true, "text": format!("{name}: {}\n{}", doc.summary(), excerpt.text)})),
+            Err(reason) => failed(reason),
+        };
+    }
     if let Some(kind) = earendel_media::Kind::of(&name).or_else(|| earendel_media::Kind::of(&path.to_string_lossy())) {
         let sight = (kind == earendel_media::Kind::Video).then_some(engine as &dyn earendel_media::Sight);
         let progress = |step: earendel_media::Step| eprintln!("[earendel-host] media {name}: {step:?}");
@@ -67,6 +79,16 @@ pub fn answer_with<E: earendel_media::Speech + earendel_media::Sight>(method: &s
     }
     failed("unsupported".into())
 }
+
+/// The documents the chat's own loaders cannot read (Open WebUI needs `unstructured` for them).
+const HOST_DOCUMENTS: [earendel_documents::Kind; 6] = [
+    earendel_documents::Kind::Mail,
+    earendel_documents::Kind::Calendar,
+    earendel_documents::Kind::Contacts,
+    earendel_documents::Kind::Legacy,
+    earendel_documents::Kind::Epub,
+    earendel_documents::Kind::Archive,
+];
 
 /// Open WebUI stores an upload as `<uuid>_<name>`: the name the person gave.
 fn shown_name(path: &Path) -> String {
@@ -124,6 +146,10 @@ mod tests {
         let (code, plain) = ask(json!({"path": file}), &local(&key));
         assert_eq!((code, plain), (200, json!({"ok": false, "reason": "unsupported"})));
         assert_eq!(shown_name(&file), "nota.txt");
+        let ics = uploads.join("0b1c2d3e-0000-4000-8000-123456789abc_agenda.ics");
+        std::fs::write(&ics, "BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Collaudo\nDTSTART:20261201T080000Z\nEND:VEVENT\nEND:VCALENDAR\n").unwrap();
+        let (code, calendar) = ask(json!({"path": ics}), &local(&key));
+        assert_eq!((code, calendar["text"].clone()), (200, json!("agenda.ics: calendar, 1 page\n--- page 1 of 1 ---\nCalendar, 1 event, in time order:\n- 2026-12-01 08:00 UTC: Collaudo")));
         // Reading a real recording needs the Swift helper: without it the route says so in a reason.
         if earendel_media::helper().is_none() {
             let audio = uploads.join("0b1c2d3e-0000-4000-8000-123456789abc_riunione.wav");
