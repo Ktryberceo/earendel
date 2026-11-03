@@ -1727,7 +1727,7 @@ fn test_an_uploaded_text_is_read_ahead_once_processed_unless_removed() {
         ok(200, b"{}")
     });
     let login = headers(&[("authorization", "Bearer prewarm-test"), ("x-earendel-window", "w1")]);
-    remember(&login, &json!({"model": "qwen3.6:35b-coding", "chat_id": "c0", "tool_ids": ["web"], "messages": [{"role": "user", "content": "ciao"}]}));
+    remember(None, &login, &json!({"model": "qwen3.6:35b-coding", "chat_id": "c0", "tool_ids": ["web"], "messages": [{"role": "user", "content": "ciao"}]}));
     let upload = serde_json::to_vec(&json!({"id": "f9", "filename": "cronaca-faro.txt", "meta": {"name": "cronaca-faro.txt", "size": 118500}})).unwrap();
     run(&host, async {
         upload_seen(&host, &login, "w1", &upload);

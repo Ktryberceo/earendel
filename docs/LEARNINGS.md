@@ -2628,7 +2628,9 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
   with the chat models, so it no longer counts.
 - Another start: prewarm-settings.json held four keys for one person. Open WebUI's token is a JWT
   with `id`, `jti` and `iat` (`utils/auth.py create_token`), so a hash of the headers changed every
-  start and the upload fell back to the defaults, without tools. The key is now the user id (from
-  the upload's own `user_id`, else the token's payload).
+  start and the upload fell back to the defaults, without tools. The key is now the user id as Open
+  WebUI gives it (the upload's own `user_id`, `GET /api/v1/auths/` on a chat request), never the id
+  claimed inside the token: its signature is not checked here, so a forged token could otherwise
+  write into another user's entry (security review of ee542cdd).
 - Lesson: a «waits for X» log line with nothing after it needs the other side's log read at once;
   here Open WebUI's request times and the engine's two lines named both causes.

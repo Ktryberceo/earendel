@@ -815,7 +815,9 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
     if !skill && !cloud_turn {
         // The settings the next attached document will be read ahead with (prewarm.rs).
         if let Some(body) = ids_of(&raw).2 {
-            super::prewarm::remember(headers, &body);
+            // Kept under the user Open WebUI names for this login, never a claim of the token.
+            let user = login_user(host, headers).await?;
+            super::prewarm::remember(user.as_deref(), headers, &body);
         }
     }
     let (message_id, chat_id, body) = ids_of(&raw);

@@ -101,13 +101,15 @@ fn registry() -> std::sync::MutexGuard<'static, Registry> {
 
 /// A local chat request went to Open WebUI: its settings are the ones the next upload's question
 /// will most likely use. Kept on disk too, so the first upload after the app starts has them.
-pub fn remember(headers: &Headers, body: &Value) {
+/// `user` is the Open WebUI user id Open WebUI gave for this login (`GET /api/v1/auths/`), `None`
+/// when it is not known: then the settings are kept under the token, for this run only in effect.
+pub fn remember(user: Option<&str>, headers: &Headers, body: &Value) {
     let auth = auth_from(headers);
     if auth.is_empty() {
         return;
     }
     let settings = settings_of(body);
-    let key = login_key(&auth);
+    let key = user.map(user_key).unwrap_or_else(|| login_key(&auth));
     {
         let mut r = registry();
         r.settings.retain(|(k, _)| *k != key);
@@ -125,16 +127,14 @@ fn settings_file() -> Option<std::path::PathBuf> {
     (!cfg!(test)).then(|| crate::cloud_gate::support_dir().join("prewarm-settings.json"))
 }
 
-/// A login's name in the settings file: a hash of the Open WebUI user id its token names (the token
-/// is new at every app start), else of the token; never the token or the id.
+/// A login's name in the settings file when its user is not known: a hash of its token, never the
+/// token. The token is new at every app start, so [`user_key`] is the one that lasts.
 pub fn login_key(auth: &Headers) -> String {
-    match user_of(auth) {
-        Some(id) => user_key(&id),
-        None => hashed(&Value::Object(auth.clone()).to_string()),
-    }
+    hashed(&Value::Object(auth.clone()).to_string())
 }
 
-/// The settings file's name for Open WebUI user `id`.
+/// The settings file's name for Open WebUI user `id`, as Open WebUI itself gave it (the upload's
+/// `user_id`, `GET /api/v1/auths/`): never a claim read from a token, which anyone can write.
 pub fn user_key(id: &str) -> String {
     hashed(&format!("user:{id}"))
 }
@@ -142,40 +142,6 @@ pub fn user_key(id: &str) -> String {
 fn hashed(text: &str) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(text.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect()
-}
-
-/// The user id in an Open WebUI token (a JWT, `{"id": …}`), from `authorization: Bearer` or the
-/// `token` cookie. Not verified: it only finds this person's saved settings, and the request the
-/// prewarm sends still carries the token, which Open WebUI checks.
-fn user_of(auth: &Headers) -> Option<String> {
-    let bearer = auth.get("authorization").and_then(Value::as_str).and_then(|v| v.strip_prefix("Bearer "));
-    let cookie = || auth.get("cookie").and_then(Value::as_str)?.split(';').find_map(|c| c.trim().strip_prefix("token="));
-    let token = bearer.or_else(cookie)?;
-    let payload = base64url(token.split('.').nth(1)?)?;
-    serde_json::from_slice::<Value>(&payload).ok()?.get("id")?.as_str().filter(|id| !id.is_empty()).map(str::to_string)
-}
-
-fn base64url(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(text.len() * 3 / 4);
-    let (mut acc, mut bits) = (0u32, 0u32);
-    for c in text.trim_end_matches('=').bytes() {
-        let v = match c {
-            b'A'..=b'Z' => c - b'A',
-            b'a'..=b'z' => c - b'a' + 26,
-            b'0'..=b'9' => c - b'0' + 52,
-            b'-' | b'+' => 62,
-            b'_' | b'/' => 63,
-            _ => return None,
-        };
-        acc = (acc << 6) | u32::from(v);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-            acc &= (1 << bits) - 1;
-        }
-    }
-    Some(out)
 }
 
 /// `settings` under `key` in the file at `path` (0600; other logins' entries kept, at most 8).
@@ -216,7 +182,7 @@ pub fn upload_seen(host: &Arc<Host>, headers: &Headers, window: &str, payload: &
     let Some(file) = get(&upload, "id").as_str().map(str::to_string) else { return };
     let auth = auth_from(headers);
     let uploader = auth.clone();
-    // Open WebUI's answer names the uploader (it checked the token); the token's own id otherwise.
+    // Open WebUI's answer names the uploader (it checked the token).
     let key = get(&upload, "user_id").as_str().filter(|id| !id.is_empty()).map(user_key).unwrap_or_else(|| login_key(&auth));
     let seen = registry().settings.iter().find(|(k, _)| *k == key).map(|(_, s)| s.clone());
     let (settings, from) = match seen {
@@ -404,22 +370,25 @@ mod saved_tests {
     /// Live final27z: prewarm-settings.json held four entries for one person, one per app start: the
     /// key was the login's token, new at every start, so the upload after a restart got the defaults
     /// (no tools), its start differed from the question's and the question stopped it. The key is
-    /// Open WebUI's user id: from the upload's answer (Open WebUI checked it), else from the token.
+    /// the user id Open WebUI gives (the upload's `user_id`, `GET /api/v1/auths/`), never a token's
+    /// own claim: a forged token naming another user must not reach that user's entry.
     #[test]
     fn settings_are_found_after_a_restart_by_the_person_not_the_token() {
-        let login = |k: &str, v: &str| {
+        let login = |v: &str| {
             let mut h = Headers::new();
-            h.insert(k.into(), json!(v));
+            h.insert("authorization".into(), json!(v));
             h
         };
-        let run1 = login("authorization", "Bearer eyJhbGciOiJIUzI1NiJ9.eyJpZCI6InUxIiwiZXhwIjoxfQ.firma1");
-        let run2 = login("authorization", "Bearer eyJhbGciOiJIUzI1NiJ9.eyJpZCI6InUxIiwiZXhwIjoyfQ.firma2");
-        let cookie = login("cookie", "lang=it; token=eyJhbGciOiJIUzI1NiJ9.eyJpZCI6InUxIiwiZXhwIjoyfQ.firma2");
-        let other = login("authorization", "Bearer eyJhbGciOiJIUzI1NiJ9.eyJpZCI6InUyIiwiZXhwIjoxfQ.firma3");
-        assert_eq!(login_key(&run1), login_key(&run2), "the same person after a restart");
-        assert_eq!(login_key(&run1), login_key(&cookie));
-        assert_eq!(login_key(&run1), user_key("u1"), "the upload's own user_id finds them too");
-        assert_ne!(login_key(&run1), login_key(&other));
-        assert!(!login_key(&run1).contains("u1"), "the key names nobody");
+        // Two runs' tokens of user u1, and a forged one claiming u1 ({"id":"u1"} unsigned).
+        let run1 = login("Bearer eyJhbGciOiJIUzI1NiJ9.eyJpZCI6InUxIiwiZXhwIjoxfQ.firma1");
+        let forged = login("Bearer eyJhbGciOiJub25lIn0.eyJpZCI6InUxIiwiZXhwIjoyfQ.");
+        let s = json!({"model": "qwen3.6:35b-coding", "tool_ids": ["web"], "messages": []});
+        remember(Some("u1"), &run1, &json!({"model": "qwen3.6:35b-coding", "tool_ids": ["web"], "messages": [{"role": "user", "content": "ciao"}]}));
+        assert_eq!(registry().settings.iter().find(|(k, _)| *k == user_key("u1")).map(|(_, v)| v.clone()), Some(s.clone()),
+                   "found by the next run's upload, whose user_id is u1");
+        assert_ne!(login_key(&forged), user_key("u1"), "a token's own claim never names the entry");
+        remember(None, &forged, &json!({"model": "qwen3.6:35b-coding", "tool_ids": [], "messages": [{"role": "system", "content": "altro"}]}));
+        assert_eq!(registry().settings.iter().find(|(k, _)| *k == user_key("u1")).map(|(_, v)| v.clone()), Some(s), "u1's entry unchanged");
+        assert!(!user_key("u1").contains("u1"), "the key names nobody");
     }
 }
