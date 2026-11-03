@@ -1470,6 +1470,27 @@ fn dead_model_error(name: &str) -> Response {
     Response::error(500, &trf!("Il modello {} non risponde: il suo server si è fermato e ricaricarlo non è bastato. Riavvia Earendel.", name))
 }
 
+/// Each message of an OpenAI request as `role:kind(length)` (`str`, `list[text,image_url]`, `none`),
+/// with `+tool_calls` when it has them: the shape a chat template checks, without any of the text.
+fn message_shapes(request: &Value) -> String {
+    let Some(messages) = request["messages"].as_array() else { return "none".into() };
+    messages
+        .iter()
+        .map(|m| {
+            let role = m["role"].as_str().unwrap_or("?");
+            let kind = match &m["content"] {
+                Value::String(t) => format!("str({})", t.chars().count()),
+                Value::Array(parts) => format!("list[{}]", parts.iter().map(|p| p["type"].as_str().unwrap_or("?")).collect::<Vec<_>>().join(",")),
+                Value::Null => "none".into(),
+                _ => "other".into(),
+            };
+            let calls = if m["tool_calls"].as_array().is_some_and(|c| !c.is_empty()) { "+tool_calls" } else { "" };
+            format!("{role}:{kind}{calls}")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn upstream_error(status: u16, body: &[u8]) -> Response {
     let v: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     let msg = v["error"]["message"].as_str().or_else(|| v["error"].as_str()).map(str::to_string).unwrap_or_else(|| String::from_utf8_lossy(body).to_string());
@@ -1835,6 +1856,12 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                     continue;
                 }
                 return dead_model_error(&name);
+            }
+            if String::from_utf8_lossy(&b).contains("raise_exception") {
+                // The chat template refused the messages (final28l: «No user query found in messages.»
+                // on a follow-up, intermittent, its chat deleted before anyone looked): their shape,
+                // never their text, so the next one can be read.
+                eprintln!("[earendel-engine] {id}: the chat template refused the request; messages: {}", message_shapes(&request));
             }
             return upstream_error(status, &b);
         }
@@ -2987,5 +3014,24 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         (_, p) if p.starts_with("/v1/") => passthrough(inner, &req),
         (_, p) if p.starts_with("/api/") => Response::error(501, &format!("{p} is not served by Earendel's embedded engine")),
         _ => Response::error(404, "not found"),
+    }
+}
+
+#[cfg(test)]
+mod message_shape_tests {
+    use super::message_shapes;
+    use serde_json::json;
+
+    #[test]
+    fn a_refused_request_is_logged_by_shape_never_by_text() {
+        let request = json!({"messages": [
+            {"role": "system", "content": "Sei Arc."},
+            {"role": "user", "content": [{"type": "text", "text": "segreto"}, {"type": "image_url", "image_url": {"url": "data:"}}]},
+            {"role": "assistant", "content": null, "tool_calls": [{"id": "c"}]},
+            {"role": "tool", "content": "risultato"}]});
+        let shapes = message_shapes(&request);
+        assert_eq!(shapes, "system:str(8) user:list[text,image_url] assistant:none+tool_calls tool:str(9)");
+        assert!(!shapes.contains("segreto") && !shapes.contains("risultato"));
+        assert_eq!(message_shapes(&json!({})), "none");
     }
 }

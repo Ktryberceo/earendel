@@ -2917,3 +2917,19 @@ the worktree it must not touch. Evidence: `git reflog --date=iso` of `031-integr
   `content`, so a markdown table showed as one line of pipes. Compare collapsed, publish as written
   (`published_text`). Checked in webui.db: chats from 2026-11-02 21:05 on show `content` with 0
   newlines and `output` with several.
+
+## 2026-11-03 — «No user query found in messages.»: what the Qwen template checks, and what it is not
+
+- Qwen 3.6's template (the GGUF's tokenizer.chat_template, lines 67-80) raises when no message with role
+  "user" renders to something other than `<tool_response>…</tool_response>`. So the failing request
+  reached llama-server with no user question at all: not a changed text, not a list content (a list
+  with an image renders as '' and is accepted).
+- Not the cause, read and tested on final28l (3a0e4dd4): the chat filter (a follow-up with or without
+  the file's name, document pending or indexed, table, image: tests/test_template_user_query.py), Open
+  WebUI 0.11.4's process_messages_with_output and convert_messages_openai_to_ollama, the engine's
+  translate and prewarm, the host's published_text and continuation_body. The kept chat (72c2c00d) had
+  plain string messages and one output message per answer, and both turns succeeded.
+- llama-server does not log the prompt; the suite deleted the failing chat. The engine now logs the
+  refused request's message shapes («system:str(…) user:… assistant:none+tool_calls …»). Next time,
+  read that line first.
+
