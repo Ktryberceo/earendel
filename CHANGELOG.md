@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Chat: several questions on an attached document are routed without the classifier
+- Live final28d: three questions on a 120 KB attached text followed by «Rispondi in tre righe.» waited
+  14.3 s for the classifier under heavy swap, because the rules settled only one question. Now several
+  questions on attached documents, with sentences that only shape or read the answer («Rispondi in tre
+  righe.», «Spiega…»), go straight to the chat. Any other sentence, a work word, or a table, log, image
+  or code file still goes to the classifier.
+
 ### Chat: a question on an attached document routes in one quick call
 - Every turn with an attachment waited for a second, thinking classifier call (13-15 s on a 120 KB
   text in final28c). On text documents (PDF, Word, text, Markdown) a message with no work word and no

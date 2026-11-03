@@ -360,6 +360,43 @@ fn an_attachment_question_without_work_routes_in_one_quick_call() {
     assert_eq!(calls("Quante righe ci sono in questo CSV?", "ordini.csv"), ("chat".to_string(), vec![]));
 }
 
+/// Live final28d (2026-11-03, request 89cf6741): three questions on a 120 KB attached text and
+/// «Rispondi in tre righe.» waited 14.3 s for the classifier (quick and thinking) under 25 GB of swap.
+/// Questions on attached documents, with sentences that only shape or read the answer, are settled by
+/// the rules; a sentence that asks for anything else still goes to the classifier.
+#[test]
+fn several_questions_on_an_attached_document_route_by_rule() {
+    let routed_on = |text: &str, name: &str, history: bool| {
+        let mut body = user(text);
+        let file = json!([{"type": "file", "id": "doc-0", "name": name}]);
+        if history {
+            body["messages"] = json!([{"role": "user", "content": "Ecco il diario.", "files": file},
+                                      {"role": "assistant", "content": "Letto."},
+                                      {"role": "user", "content": text}]);
+        } else {
+            body["files"] = file;
+        }
+        let (route, asked) = routed(&mut body, false, &mut Routes::new());
+        (route.and_then(|r| r["route"].as_str().map(str::to_string)), asked)
+    };
+    for (text, name, history) in [
+        ("Nel file allegato diario-k7f2.txt: Dove nacque l'autrice? Quanti figli ebbe? Chi pubblicò il libro? Rispondi in tre righe.", "diario-k7f2.txt", false),
+        ("In quale anno partì la spedizione? E chi la guidava? Rispondi in due righe.", "diario.md", true),
+        ("Chi firmò il contratto? Quando scade? Spiega in breve le penali.", "contratto.pdf", false),
+        ("Who wrote the report? Which city is it about? Answer in two lines.", "report.docx", false),
+    ] {
+        assert_eq!(routed_on(text, name, history), (Some("chat".to_string()), 0), "{text}");
+    }
+    for (text, name) in [
+        ("Chi firmò il contratto? Poi salvalo in PDF.", "contratto.txt"),
+        ("Quante righe ha il file? Scrivi uno script che le conti.", "note.txt"),
+        ("Dove nacque l'autrice? Rispondi in tre righe.", "foto.png"),
+        ("Chi lo ha scritto? Correggi gli errori di battitura.", "lettera.docx"),
+    ] {
+        assert_eq!(routed_on(text, name, false).1, 1, "{text}: still asks the classifier");
+    }
+}
+
 fn file_choice(format: &str) -> impl FnMut(Value, bool) -> Result<Value, AgentError> + '_ {
     move |_: Value, _: bool| {
         let mut action = empty_action("file");
@@ -710,12 +747,14 @@ impl ModelStream for StandIn {
 /// that asks for a program still asks the model, and with Light loaded nothing changes.
 #[test]
 fn a_chat_question_never_takes_the_chat_slot_of_the_model_standing_in_for_the_router() {
+    // The messages end in a sentence the document rules leave to the classifier («Tre righe al
+    // massimo.»): with «Rispondi in tre righe.» they are settled before it (several_questions_on_…).
     if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
         return;
     }
     let document = "Il racconto comincia in una casa sul fiume. ".repeat(2000);
     let questions = "Nel testo allegato diario.txt: chi racconta la storia? In quale città vive la famiglia? \
-                     Quanti anni ha la sorella minore quando parte? Rispondi in tre righe.";
+                     Quanti anni ha la sorella minore quando parte? Tre righe al massimo.";
     let mut body = json!({"model": "qwen3.6:35b-coding", "files": [{"type": "file", "id": "d1", "name": "diario.txt"}],
                           "messages": [{"role": "system", "content": document}, {"role": "user", "content": questions}]});
     let mut stream = StandIn { sent: Vec::new() };
@@ -726,7 +765,7 @@ fn a_chat_question_never_takes_the_chat_slot_of_the_model_standing_in_for_the_ro
     let follow = json!({"model": "qwen3.6:35b-coding",
                         "messages": [{"role": "system", "content": document}, {"role": "user", "content": questions, "files": [{"type": "file", "id": "d1", "name": "diario.txt"}]},
                                      {"role": "assistant", "content": "Racconta il fratello maggiore."},
-                                     {"role": "user", "content": "E il padre che lavoro fa? Dove va la sorella? Rispondi in due righe."}]});
+                                     {"role": "user", "content": "E il padre che lavoro fa? Dove va la sorella? Due righe bastano."}]});
     let mut stream = StandIn { sent: Vec::new() };
     let route = route_request(&mut follow.clone(), false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
     assert!(stream.sent.is_empty());
@@ -766,6 +805,7 @@ fn the_engine_reply_tells_when_a_chat_model_stands_in_for_the_router() {
 /// the file's name and its first lines only: never the document.
 #[test]
 fn a_classifier_request_never_carries_the_attached_document() {
+    // «Tre righe al massimo.» keeps these turns with the classifier (several_questions_on_…).
     if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
         return;
     }
@@ -776,7 +816,7 @@ fn a_classifier_request_never_carries_the_attached_document() {
                       "file": {"id": "d1", "filename": "cronaca.txt", "data": {"content": document}, "meta": {"name": "cronaca.txt"}}});
     let preview = crate::chat_commands::attachment_preview("cronaca.txt", document.as_bytes()).unwrap();
     let first = "Nel documento allegato cronaca.txt: chi racconta la storia? In quale città vive la famiglia? \
-                 Quanti anni ha la sorella minore quando parte? Rispondi in tre righe.";
+                 Quanti anni ha la sorella minore quando parte? Tre righe al massimo.";
     let answer = "La storia è raccontata dal fratello maggiore. ".repeat(200);
     let turns = [
         json!({"model": "qwen3.6:35b-coding", "files": [file.clone()], PREVIEW_KEY: {"d1": preview},
@@ -785,7 +825,7 @@ fn a_classifier_request_never_carries_the_attached_document() {
                "messages": [{"role": "system", "content": document.clone()},
                             {"role": "user", "content": first, "files": [file.clone()]},
                             {"role": "assistant", "content": answer},
-                            {"role": "user", "content": "E il padre che lavoro fa? Dove va la sorella? Rispondi in due righe."}]}),
+                            {"role": "user", "content": "E il padre che lavoro fa? Dove va la sorella? Due righe bastano."}]}),
         // The same text pasted into the message instead of attached.
         json!({"model": "qwen3.6:35b-coding",
                "messages": [{"role": "user", "content": format!("{first}\n\n{document}")}]}),
