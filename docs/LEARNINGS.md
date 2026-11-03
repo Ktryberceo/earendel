@@ -438,7 +438,10 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   `a_server_in_the_background_is_reachable_from_a_command_beside_it` (fails without the sparing sweep on the
   second request). Security review of 34dc15fb: the grant to those ports must not outlive their lease, so
   the background run stops the command beside it and waits for it before closing its ports
-  (`stop_beside`; test `the_command_beside_stops_before_the_background_run_gives_its_ports_back`).
+  (`stop_beside`; test `the_command_beside_stops_before_the_background_run_gives_its_ports_back`). A second
+  review (9d058c2a): a new command could still begin beside it between the stop and the close; admission now
+  closes first, in the same critical section (the ports are cleared, and a command may begin beside it only
+  while its ports are listed). That window is not reachable deterministically from a test.
 - **2026-11-03 — Journal stream numbers are not background command ids.** The journal numbers streams by
   command records (`streams/<n>.log`), the job numbers its background commands from 1; the background run
   had no record at all, so `streams/1.log` showed the first command, a `mkdir` refused because shell
