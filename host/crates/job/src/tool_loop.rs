@@ -3724,6 +3724,8 @@ impl Job {
             ("state", get(&verdict, "state").clone()),
             ("reason", get(&verdict, "reason").clone()),
             ("detail", s(text::head(&py::str_or_empty(get(&verdict, "detail")), 300))),
+            // Every problem Arc was told, not only the first (live job 2026-11-03: prova 3 unknown afterwards).
+            ("problems", get(&verdict, "problems").clone()),
             ("checks", get(&verdict, "checks").clone()),
             ("ran", get(&verdict, "ran").clone()),
             ("observed", get(&verdict, "observed").clone()),
@@ -4051,7 +4053,10 @@ impl Job {
                     if error.message() == "thinking_budget" {
                         // Reasoning ran past its budget before any output (M1.15: 1.6 % of turns
                         // took 24 % of generation): act now, without reasoning, on the next turn.
-                        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("turn")), ("ok", json!(false)), ("reason", s("thinking_budget"))]));
+                        // Its time, which no metrics show (live job 2026-11-03: six such turns, ≈ 140 s each).
+                        let elapsed = py::float(dt::round1(monotonic() - generating));
+                        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("turn")), ("ok", json!(false)), ("reason", s("thinking_budget")),
+                                                    ("elapsed_s", elapsed)]));
                         self.tl(|t| t.act_now = true);
                         self.host_note("Your previous turn reasoned past its budget and was stopped before any tool call. Act now: make the single most useful tool call for the next step.");
                         continue;

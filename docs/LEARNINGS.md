@@ -393,6 +393,21 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-11-03 — A verifier's evidence rule can block correct work, and the actor then chases a ghost.**
+  Live job progetto-317b11de5219 (47 min, CSV to JSON; journal + evidence): the program was right after
+  6 minutes. The checker's judge quoted the output with one `"` dropped (`"Luigi,`); `judged_answers`
+  required the quote verbatim, so the match became `not_matched`, blocking twice
+  (`CHECKER_BLOCKS_PER_JOB` = 2). Arc read `"Luigi,` as a comma bug and spent 41 minutes (79 rounds,
+  six turns lost to the thinking budget at ≈ 140 s each, Heavy at ≈ 29 tokens/s under memory pressure)
+  rewriting separator sniffing; the rework broke the tests' indentation, which the review then
+  caught, and the job went out reserved anyway. 162 commands were not a loop: 89 were the checker's runs
+  and listings at four finishes (≈ 22 each, < 1 s in all), 30 the host's runs after each edit, 39 Arc's
+  own one-line probes; no arc-tool-parity tool was used. Cause and cure: an evidence check must
+  compare what a quote *says* (words and numbers in order), and evidence that fails it means "not
+  compared", never "wrong", because the actor cannot fix a judge's copying. Record every problem the
+  actor is told: the third check's verdict was not recoverable. Tests in `developer_checker.rs`
+  (`a_match_quoted_with_a_punctuation_slip_still_counts` and neighbours).
+
 - **2026-11-03 — A third of a developer job was answers thrown away, invisible in every metric.**
   Eight jobs of 11-02 (journal + evidence `metrics`, `docs/design/job-time.md`). Wall 5645 s:
   actor turns 32 %, review 32 %, commands and checks 0.7 %, and ≈ 1630 s (29 %) that no recorded call

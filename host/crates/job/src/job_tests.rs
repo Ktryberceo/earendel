@@ -427,6 +427,28 @@ fn write_check_finish_reaches_review_and_export() {
     assert_eq!(tool_results(&seen[1])[0]["changed"], json!(true));
 }
 
+/// Live job 2026-11-03 (47 min): six actor turns reasoned past the thinking budget, ≈ 140 s each, and the
+/// history showed none of that time. The lost turn now carries how long it ran.
+#[test]
+fn a_turn_stopped_at_the_thinking_budget_records_its_time() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let mut chat = Script::new(vec![
+        json!({"raise": "thinking_budget"}),
+        turn(vec![call("finish", json!({"summary": "Nothing to change."}))]),
+    ]);
+    chat.delay = Some(0.2);
+    let reviewer = Script::new(vec![verdict(true, "Nothing to trace.")]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let job = tool_job(contract("rust"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let _ = block(job.run_tool_loop(&h));
+    let history = job.history();
+    let lost = history.iter().find(|r| r["phase"] == json!("turn") && r["reason"] == json!("thinking_budget")).expect("the lost turn");
+    assert!(lost["elapsed_s"].as_f64().is_some_and(|t| t >= 0.1), "{lost}");
+}
+
 /// Live final27, 2026-11-02: «Esegui i test del progetto e dimmi in una riga se passano» ran the tests,
 /// then finish's checks (ASCII words in the existing main.py) sent the model to edit for 10 minutes.
 /// A run-only job refuses file tools, skips the brief, the acceptance contract, finish's change

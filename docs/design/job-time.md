@@ -106,3 +106,44 @@ of the budget.
   better search prompt shrinks the judge's work without removing the judge.
 - **Search cache misses.** One search re-read 5182 prompt tokens (49 s for 178 tokens). The search
   prompts share the source prefix, so the engine's slot handling during a review is worth checking.
+
+## Live job 2026-11-03: 47 minutes for a CSV-to-JSON converter
+
+`progetto-317b11de5219`, Heavy, final27v build, Heavy under memory pressure (≈ 29 tokens/s against
+≈ 43 at the start). Wall 2818 s (01:41:07–02:28:05 UTC).
+
+| Segment | Time | What happened |
+|---|---|---|
+| route, brief, contract | 93 s | 40 s waiting for memory, brief, contract 11 s |
+| first build (rounds 1–28) | 268 s | main.py, tests, samples, unittest green, `python_check` green |
+| first finish → checker | 6 s | `not_matched`, prova 1 (see below), block 1 of 2 |
+| rounds 30–53 | 900 s | Arc rewrites separator sniffing on a phantom bug; 4 turns lost to the thinking budget |
+| second finish → checker | 4 s | the same `not_matched`, block 2 of 2 |
+| rounds 55–71 | 970 s | more sniffing rewrites; 2 turns lost to the thinking budget; one turn re-read 37 217 prompt tokens (71 s) |
+| third finish → review | 277 s | checker no longer blocks; review v2 refuses a real defect the rework introduced (test indentation) |
+| rounds 73–79, fourth finish → review | 300 s | tests fixed; review passes; delivered with reservations (`not_matched`) |
+
+Actor turns: 1473 s in 80 turns. Six turns stopped at the 16 KB thinking budget, ≈ 130–160 s each
+(≈ 840 s), and none of that time was recorded. Commands: 162, under 3 s in all: 89 are the checker's
+runs and listings at four finishes, 30 the host's runs after each edit, 39 Arc's one-line probes.
+No arc-tool-parity tool was used. There was no polling and no repeated check on unchanged code.
+
+**Cause.** The program was correct after 6 minutes. The checker's judge answered prova 1 with a
+quote of the output that had one `"` missing (`"Luigi,` for `"Luigi",`). `judged_answers` accepted
+a match only with a verbatim quote, so it became `not_matched`. That blocked delivery twice, and Arc
+read `"Luigi,` as a comma bug. The contract's third check ran the converter on
+`test_csv_to_json.py` (from «aggiungi un test»), which could only print "file non trovato". Its
+verdict was not recorded.
+
+**Cuts** (branch `ai/job-checker-phantom`). No check, spec, checker run or review step is removed.
+- A quote counts when its words and numbers, in order and on word boundaries, appear in the output.
+  A match the judge cannot quote at all becomes `not_judged`: not blocking, and the delivery stays
+  reserved.
+- A contract check whose argument is a test source the check does not give is dropped.
+- The checker's history row keeps all problems. A thinking-budget turn records `elapsed_s`.
+
+**Expected.** If prova 1 was the only blocking problem, the first finish (at 6 min) passes the
+checker, and the job ends after one review: ≈ 8–11 min instead of 47. Prova 2's verdict is not
+recorded (its output was only the stdout line, because the contract names one output file). If the
+judge refused it, the job still blocks once, on a real or arguable mismatch, now with every problem
+in the history. Not measured live.
