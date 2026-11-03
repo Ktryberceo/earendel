@@ -17,6 +17,11 @@ const MAX_NESTED: usize = 5;
 const MAX_DEPTH: usize = 64;
 const MAX_PATHS: usize = 20_000;
 const MAX_VALUE_CHARS: usize = 65_536;
+/// An element or attribute name, and all distinct paths together (their bytes).
+const MAX_NAME_BYTES: usize = 1024;
+const MAX_PATH_BYTES: usize = 4 << 20;
+/// Distinct attribute names over the whole file.
+const MAX_ATTRIBUTES: usize = 100_000;
 
 fn too_large(what: &str) -> Failure {
     fail("too_large", format!("The XML file has {what}: not read as a table."))
@@ -38,8 +43,11 @@ fn reader(path: &Path) -> Result<quick_xml::Reader<std::io::BufReader<std::fs::F
     Ok(reader)
 }
 
-fn local(name: &[u8]) -> String {
-    String::from_utf8_lossy(name).to_string()
+fn local(name: &[u8]) -> Result<String, Failure> {
+    if name.len() > MAX_NAME_BYTES {
+        return Err(too_large("a name longer than 1 KB"));
+    }
+    Ok(String::from_utf8_lossy(name).to_string())
 }
 
 fn unreadable(e: impl std::fmt::Display) -> Failure {
@@ -50,6 +58,7 @@ fn unreadable(e: impl std::fmt::Display) -> Failure {
 fn shapes(path: &Path) -> Result<(Vec<String>, HashMap<String, Shape>), Failure> {
     let mut reader = reader(path)?;
     let (mut order, mut shapes, mut stack, mut buf) = (Vec::new(), HashMap::<String, Shape>::new(), Vec::<String>::new(), Vec::new());
+    let mut path_bytes = 0usize;
     loop {
         let event = reader.read_event_into(&mut buf).map_err(unreadable)?;
         match &event {
@@ -60,16 +69,17 @@ fn shapes(path: &Path) -> Result<(Vec<String>, HashMap<String, Shape>), Failure>
                 if let Some(parent) = stack.last() {
                     shapes.get_mut(parent).expect("seen").has_children = true;
                 }
-                let name = local(e.local_name().as_ref());
+                let name = local(e.local_name().as_ref())?;
                 let here = stack.last().map_or(name.clone(), |p| format!("{p}/{name}"));
-                let shape = shapes.entry(here.clone()).or_insert_with(|| {
+                if !shapes.contains_key(&here) {
+                    path_bytes += here.len();
+                    if order.len() >= MAX_PATHS || path_bytes > MAX_PATH_BYTES {
+                        return Err(too_large("more than 20,000 different element paths, or paths over 4 MB"));
+                    }
                     order.push(here.clone());
-                    Shape::default()
-                });
-                shape.count += 1;
-                if order.len() > MAX_PATHS {
-                    return Err(too_large("more than 20,000 different element paths"));
                 }
+                let shape = shapes.entry(here.clone()).or_default();
+                shape.count += 1;
                 shape.has_attributes |= e.attributes().next().is_some();
                 if matches!(event, Event::Start(_)) {
                     stack.push(here);
@@ -99,8 +109,9 @@ struct Plan {
     columns: Vec<(String, String)>,
 }
 
-fn columns_of(table: &str, order: &[String], shapes: &HashMap<String, Shape>, skip: &[String], attributes: &HashMap<String, Vec<String>>) -> Vec<(String, String)> {
+fn columns_of(table: &str, order: &[String], shapes: &HashMap<String, Shape>, skip: &[String], attributes: &HashMap<String, Vec<String>>) -> Result<Vec<(String, String)>, Failure> {
     let mut out = Vec::new();
+    let full = |out: &Vec<(String, String)>| if out.len() >= crate::MAX_COLUMNS { Err(too_large("a record with more than 16,384 fields")) } else { Ok(()) };
     for path in order.iter().filter(|p| *p == table || p.starts_with(&format!("{table}/"))) {
         if skip.iter().any(|s| path == s || path.starts_with(&format!("{s}/"))) {
             continue;
@@ -109,13 +120,15 @@ fn columns_of(table: &str, order: &[String], shapes: &HashMap<String, Shape>, sk
         for attribute in attributes.get(path).into_iter().flatten() {
             let key = if relative.is_empty() { format!("@{attribute}") } else { format!("{relative}/@{attribute}") };
             let name = if relative.is_empty() { attribute.clone() } else { format!("{relative}/{attribute}") };
+            full(&out)?;
             out.push((key, name));
         }
         if !relative.is_empty() && shapes[path].has_text {
+            full(&out)?;
             out.push((relative.clone(), relative));
         }
     }
-    out
+    Ok(out)
 }
 
 /// Attribute names per element path, in order of first appearance (a third, cheap pass would be
@@ -123,6 +136,7 @@ fn columns_of(table: &str, order: &[String], shapes: &HashMap<String, Shape>, sk
 fn attribute_names(path: &Path) -> Result<HashMap<String, Vec<String>>, Failure> {
     let mut reader = reader(path)?;
     let (mut found, mut stack, mut buf) = (HashMap::<String, Vec<String>>::new(), Vec::<String>::new(), Vec::new());
+    let mut total = 0usize;
     loop {
         let event = reader.read_event_into(&mut buf).map_err(unreadable)?;
         match &event {
@@ -130,14 +144,15 @@ fn attribute_names(path: &Path) -> Result<HashMap<String, Vec<String>>, Failure>
                 if stack.len() >= MAX_DEPTH {
                     return Err(too_large("elements nested more than 64 deep"));
                 }
-                let name = local(e.local_name().as_ref());
+                let name = local(e.local_name().as_ref())?;
                 let here = stack.last().map_or(name.clone(), |p: &String| format!("{p}/{name}"));
                 for attribute in e.attributes().flatten() {
-                    let key = local(attribute.key.local_name().as_ref());
+                    let key = local(attribute.key.local_name().as_ref())?;
                     let list = found.entry(here.clone()).or_default();
                     if !list.contains(&key) {
-                        if list.len() >= crate::MAX_COLUMNS {
-                            return Err(too_large("an element with more than 16,384 attributes"));
+                        total += 1;
+                        if list.len() >= crate::MAX_COLUMNS || total > MAX_ATTRIBUTES {
+                            return Err(too_large("more than 16,384 attributes on an element or 100,000 in all"));
                         }
                         list.push(key);
                     }
@@ -179,16 +194,13 @@ pub fn sources(path: &Path, work: &Path) -> Result<Vec<Source>, Failure> {
         }
     }
     let attributes = attribute_names(path)?;
-    let mut plans = vec![Plan { path: record.clone(), table: "t".into(), columns: columns_of(&record, &order, &shapes, &nested, &attributes) }];
+    let mut plans = vec![Plan { path: record.clone(), table: "t".into(), columns: columns_of(&record, &order, &shapes, &nested, &attributes)? }];
     let mut taken = vec!["t".to_string()];
     for (i, n) in nested.iter().enumerate() {
         let table = crate::sheet_table(n.rsplit('/').next().unwrap_or("righe"), &taken, i + 1);
         taken.push(table.clone());
         let deeper: Vec<String> = Vec::new();
-        plans.push(Plan { path: n.clone(), table, columns: columns_of(n, &order, &shapes, &deeper, &attributes) });
-    }
-    if plans.iter().any(|p| p.columns.len() > crate::MAX_COLUMNS) {
-        return Err(too_large("a record with more than 16,384 fields"));
+        plans.push(Plan { path: n.clone(), table, columns: columns_of(n, &order, &shapes, &deeper, &attributes)? });
     }
     write(path, work, &plans)
 }
@@ -242,7 +254,7 @@ fn write(path: &Path, work: &Path, plans: &[Plan]) -> Result<Vec<Source>, Failur
                 if stack.len() >= MAX_DEPTH {
                     return Err(too_large("elements nested more than 64 deep"));
                 }
-                let name = local(e.local_name().as_ref());
+                let name = local(e.local_name().as_ref())?;
                 let here = stack.last().map_or(name.clone(), |p: &String| format!("{p}/{name}"));
                 if let Some(&plan) = by_path.get(here.as_str()) {
                     if plan == 0 {
@@ -251,7 +263,7 @@ fn write(path: &Path, work: &Path, plans: &[Plan]) -> Result<Vec<Source>, Failur
                     open.push(Open { plan, depth: stack.len(), values: vec![Vec::new(); plans[plan].columns.len()] });
                 }
                 for attribute in e.attributes().flatten() {
-                    let key = local(attribute.key.local_name().as_ref());
+                    let key = local(attribute.key.local_name().as_ref())?;
                     let value = attribute.decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, reader.decoder()).map(|v| v.trim().to_string()).unwrap_or_default();
                     put(&mut open, plans, &here, Some(&key), &value);
                 }
@@ -351,6 +363,10 @@ mod tests {
         let tables = sources(&long, &dir).ok().expect("read");
         let text = std::fs::read_to_string(&tables[0].path).unwrap();
         assert!(text.len() < MAX_VALUE_CHARS + 1000, "a value is cut at 64 KB: {}", text.len());
+        let name = dir.join("name.xml");
+        let tag = "n".repeat(2000);
+        std::fs::write(&name, format!("<r><{tag}>1</{tag}><{tag}>2</{tag}></r>")).unwrap();
+        assert_eq!(sources(&name, &dir).err().expect("refused").reason, "too_large");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
