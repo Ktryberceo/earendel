@@ -268,3 +268,29 @@ class FigureGuard(unittest.TestCase):
         self.assertEqual(tabular.guarded_answer('g2', 'Ci sono 874 righe.'), 'Ci sono 874 righe.', 'a figure of the card')
         tabular.table_turn('g3', False)
         self.assertEqual(tabular.guarded_answer('g3', 'Costa 5.000 €.'), 'Costa 5.000 €.', 'no table this turn: untouched')
+
+
+class TableTurnReminder(unittest.TestCase):
+    """Live final28i: on follow-ups Heavy wrote totals without calling query_table; the reminder goes at
+    the end of the person's own message, plain or multipart, once."""
+
+    def test_the_reminder_ends_the_last_user_message_once(self):
+        body = {'messages': [{'role': 'user', 'content': 'prima'}, {'role': 'assistant', 'content': 'ok'}, {'role': 'user', 'content': 'quanto?'}]}
+        cb.remind_last_user(body, cb.TABLE_REMINDER)
+        cb.remind_last_user(body, cb.TABLE_REMINDER)
+        self.assertEqual(body['messages'][2]['content'], 'quanto?' + cb.TABLE_REMINDER)
+        self.assertEqual(body['messages'][0]['content'], 'prima')
+        parts = {'messages': [{'role': 'user', 'content': [{'type': 'image_url', 'image_url': {}}, {'type': 'text', 'text': 'e questo?'}]}]}
+        cb.remind_last_user(parts, cb.TABLE_REMINDER)
+        self.assertEqual(parts['messages'][0]['content'][1]['text'], 'e questo?' + cb.TABLE_REMINDER)
+        self.assertNotIn('query', cb.TABLE_REMINDER.lower().replace('query_table', ''), 'generic words only')
+
+    def test_the_guard_keeps_the_tool_calls_when_it_rewrites_an_answer(self):
+        tabular.table_turn('keep', True)
+        calls = [{'type': 'function_call', 'name': 'query_table', 'arguments': '{}'}, {'type': 'function_call_output', 'output': 'x'}]
+        body = {'chat_id': 'keep', 'messages': [{'role': 'user', 'content': 'quanto?'},
+                                                {'role': 'assistant', 'content': 'Sono 9.999,99 €.', 'output': calls + [{'type': 'message'}]}]}
+        asyncio.run(cb.Filter().outlet(body, __user__={'id': 'u1'}))
+        answer = body['messages'][1]
+        self.assertEqual(answer['content'], tabular.REFUSAL)
+        self.assertEqual(answer['output'][:2], calls, 'the evidence stays')

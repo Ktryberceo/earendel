@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
 from datetime import datetime
 
@@ -220,6 +221,14 @@ QUERY_NOTE = ("<earendel>Each attached table is described by its card: columns, 
 
 
 CARD_WAIT_S = 45
+UNPREPARED_LINE = "Non riesco a preparare la tabella"
+UNPREPARED_NOTE = ("<earendel>An attached table could not be prepared. Begin the answer with exactly this sentence, "
+                   "with the reason given in the attachment: «{line}: <motivo>». Give no figure from it.</earendel>")
+# At the end of the person's message on a table turn: local models weigh the last words of the turn
+# far more than the system note. Live final28i: on follow-ups Heavy wrote totals without calling
+# query_table («Residuo totale 3.969.968,08 €», true 2.959.459.212,91) and the guard refused them.
+TABLE_REMINDER = ("\n\n[Earendel: le righe della tabella allegata non sono qui. Per ogni cifra chiama query_table "
+                  "con una SELECT e rispondi solo dal suo risultato.]")
 
 
 def _card(path, name):
@@ -306,6 +315,14 @@ async def choose_file_context(body, lookup=None, question=None, tables=None, use
                     found["cards"] = found.get("cards", 0) + 1
                     found.setdefault("card_texts", []).append(card["card_text"])
                     continue
+                if isinstance(card, dict) and card.get("ok") is False:
+                    # The host could not prepare it: the person reads why, and no figure is given.
+                    reason = str(card.get("detail") or card.get("reason") or "motivo sconosciuto")[:300]
+                    print(f"[earendel] table not prepared: {card.get('reason')}: {reason}", file=sys.stderr, flush=True)
+                    group[index] = {"type": "text", "name": name, "content": f"{UNPREPARED_LINE}: {reason}", "context": "full",
+                                    FILE_ID_KEY: item.get("id")}
+                    found.setdefault("unprepared", []).append(reason)
+                    continue
             if earendel_tabular is not None and isinstance(original, str) and earendel_tabular.delimiter(original):
                 if item.get("id") not in seen:
                     seen[item.get("id")] = earendel_tabular.figures(original)
@@ -384,6 +401,22 @@ def figures_note(tables):
             block.pop()
         lines += block
     return "\n".join(lines) + "</earendel>"
+
+
+def remind_last_user(body, text):
+    """`text` at the end of the last user message (a plain string or the last text part)."""
+    messages = body.get("messages")
+    last = next((m for m in reversed(messages or []) if isinstance(m, dict) and m.get("role") == "user"), None)
+    if last is None:
+        return
+    content = last.get("content")
+    if isinstance(content, str):
+        if text not in content:
+            last["content"] = content + text
+    elif isinstance(content, list):
+        parts = [p for p in content if isinstance(p, dict) and p.get("type") == "text"]
+        if parts and text not in parts[-1].get("text", ""):
+            parts[-1]["text"] = parts[-1].get("text", "") + text
 
 
 def add_system_note(body, note):
@@ -942,11 +975,14 @@ class Filter:
             add_system_note(body, figures)
         if found.get("cards"):
             add_system_note(body, QUERY_NOTE)
+            remind_last_user(body, TABLE_REMINDER)
+        if found.get("unprepared"):
+            add_system_note(body, UNPREPARED_NOTE.format(line=UNPREPARED_LINE))
         if earendel_tabular is not None:
             # The outlet keeps this turn's answer to figures from queries, the card or the exact figures.
             chat_id = (__metadata__ or {}).get("chat_id") if isinstance(__metadata__, dict) else None
             chat_id = chat_id or __chat_id__ or body.get("chat_id")
-            earendel_tabular.table_turn(chat_id, bool(found.get("cards") or tables))
+            earendel_tabular.table_turn(chat_id, bool(found.get("cards") or tables or found.get("unprepared")))
             for text in found.get("card_texts", []) + ([figures] if figures else []):
                 earendel_tabular.remember_figures(chat_id, text)
         if any(isinstance(item, dict) and item.get("type") in ("file", "text") for group in file_groups(body) for item in group):
@@ -1020,8 +1056,10 @@ class Filter:
             guarded = earendel_tabular.guarded_answer(body.get("chat_id"), assistant["content"])
             if guarded != assistant["content"]:
                 assistant["content"] = guarded
-                assistant["output"] = [{"type": "message", "role": "assistant", "status": "completed",
-                                        "content": [{"type": "output_text", "text": guarded}]}]
+                # The tool calls and their answers stay in the record: they are the evidence.
+                kept = [o for o in assistant.get("output") or [] if isinstance(o, dict) and o.get("type") != "message"]
+                assistant["output"] = kept + [{"type": "message", "role": "assistant", "status": "completed",
+                                               "content": [{"type": "output_text", "text": guarded}]}]
                 await _show(__event_emitter__, guarded)
         decision = choose(question)
         if decision.kind == "calculation" and isinstance(assistant, dict):

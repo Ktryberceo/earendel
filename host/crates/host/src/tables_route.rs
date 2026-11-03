@@ -53,10 +53,18 @@ pub fn answer(method: &str, body: &[u8], caller: &crate::web_search::Caller, key
             card["file"] = json!(name);
         }
         card["card_text"] = json!(earendel_tables::card_text(&card));
+        if card["ok"] != json!(true) {
+            // Every preparation failure leaves its reason in the host's log.
+            eprintln!("[earendel-host] table not prepared: {} ({})", card["reason"].as_str().unwrap_or("?"), card["detail"].as_str().unwrap_or(""));
+        }
         return reply(200, card);
     }
     let limit = request["limit"].as_u64().map(|n| n as usize).or_else(|| request["limit"].as_str().and_then(|n| n.trim().parse().ok()));
-    reply(200, tables.query(&path, sql, limit))
+    let result = tables.query(&path, sql, limit);
+    if result["ok"] != json!(true) && result["reason"] != json!("query_failed") {
+        eprintln!("[earendel-host] table not prepared: {} ({})", result["reason"].as_str().unwrap_or("?"), result["detail"].as_str().unwrap_or(""));
+    }
+    reply(200, result)
 }
 
 #[cfg(test)]

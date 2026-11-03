@@ -455,3 +455,14 @@ fn an_xml_export_gives_its_records_and_their_nested_lines_as_tables() {
 }
 
 use serde_json::json;
+
+/// A file given by path (`EARENDEL_TABLES_PROBE`): its card and the time it took. Diagnosis only.
+#[test]
+#[ignore]
+fn probe_a_file() {
+    let file = PathBuf::from(std::env::var("EARENDEL_TABLES_PROBE").expect("EARENDEL_TABLES_PROBE"));
+    let d = dir("probe");
+    let start = Instant::now();
+    let card = Tables::new(d.0.join("cache")).card(&file);
+    println!("PROBE {:.2}s {}", start.elapsed().as_secs_f64(), serde_json::to_string(&card).unwrap().chars().take(3000).collect::<String>());
+}

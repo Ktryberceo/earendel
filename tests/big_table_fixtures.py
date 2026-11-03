@@ -142,3 +142,84 @@ def invoices_xml(records=300, seed=21):
                      + '</righe></fattura>')
     parts.append('</export>')
     return '\n'.join(parts) + '\n', {'records': records, 'lines': lines, 'total': total, 'top3': top(by_client, 3)}
+
+
+def complex_ledger(rows=120_000):
+    """The coordinator's deliberately messy ledger (final28i, 2026-11-03; synthetic, invented names):
+    BOM, two title lines, ";", decimal commas with thousands dots, dd/mm/yyyy, an unnamed column,
+    quoted notes with ";", doubled quotes and newlines, credit notes, empty cells, EUR and USD.
+    Same generator and seed as its make_ledger.py, so the truths are the same; the reference date is
+    fixed at 2026-11-03 (the extraction date)."""
+    import datetime as dt
+    from decimal import ROUND_HALF_UP
+    rng = random.Random(20261103)
+    today = dt.date(2026, 11, 3)
+    prefixes = ["Alfa", "Borea", "Cielo", "Delta", "Eridano", "Fenice", "Gamma", "Iride", "Lumen", "Mirto", "Nadir",
+                "Orsa", "Pegaso", "Quarzo", "Rubino", "Sirio", "Tirreno", "Urano", "Vega", "Zefiro"]
+    suffixes = ["Srl", "SpA", "Srls", "Snc", "Sas"]
+    words = ["Luci", "Eventi", "Allestimenti", "Service", "Audio", "Media", "Congressi", "Studio", "Group", "Italia"]
+    clients = sorted({f"{rng.choice(prefixes)} {rng.choice(words)} {rng.choice(suffixes)}" for _ in range(900)})[:600]
+    weights = [1 / (i + 1) ** 0.8 for i in range(len(clients))]
+    agents = ["Bianchi", "Conti", "De Luca", "Esposito", "Ferrari", "Galli", "Marino", "Rossi"]
+    regions = ["Lombardia", "Lazio", "Piemonte", "Veneto", "Emilia-Romagna", "Toscana", "Campania", "Estero"]
+    banks = ["Concorda", "Banca Uno", "Credito Nord", "Da verificare"]
+    notes_pool = ["", "", "", "cliente chiede proroga; risentire", "contestazione su riga 2\nattesa nota di credito",
+                  "pagamento parziale ricevuto", "IBAN errato; rimandare", "\"urgente\" secondo il commerciale"]
+
+    def money(d):
+        s = f"{abs(d):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+        return ("-" if d < 0 else "") + s
+    out_rows, facts = [], []
+    for i in range(rows):
+        client = rng.choices(clients, weights)[0]
+        kind = "Nota di credito" if rng.random() < 0.04 else "Fattura"
+        issued = dt.date(2023, 1, 1) + dt.timedelta(days=rng.randrange(0, (today - dt.date(2023, 1, 1)).days + 60))
+        due = issued + dt.timedelta(days=rng.choice([30, 60, 90, 120]))
+        currency = "USD" if rng.random() < 0.03 else "EUR"
+        gross = Decimal(rng.randrange(5_000, 9_000_000)) / 100
+        if kind == "Nota di credito":
+            gross = -gross / 4
+        gross = gross.quantize(Decimal("0.01"))
+        paid = Decimal(0)
+        r = rng.random()
+        if kind == "Fattura" and r < 0.35:
+            paid = gross
+        elif kind == "Fattura" and r < 0.45:
+            paid = (gross * Decimal(rng.randrange(10, 90)) / 100).quantize(Decimal("0.01"), ROUND_HALF_UP)
+        residual = gross - paid
+        agent = "" if rng.random() < 0.02 else rng.choice(agents)
+        region = rng.choice(regions)
+        out_rows.append({"Numero": f"{issued.year}/{i + 1:06d}", "Tipo": kind, "Cliente": client, "Agente": agent,
+                         "Regione": region, "Data documento": issued.strftime("%d/%m/%Y"),
+                         "Scadenza": due.strftime("%d/%m/%Y"), "Valuta": currency, "Importo": money(gross),
+                         "Incassato": money(paid) if paid else "", "Residuo": money(residual), "": "",
+                         "Banca": rng.choice(banks), "Note": rng.choice(notes_pool)})
+        facts.append((client, kind, issued, due, currency, gross, paid, residual, (today - due).days, agent, region))
+    buffer = io.StringIO(newline="")
+    buffer.write("﻿Estrazione scadenziario clienti;;;\n")
+    buffer.write(f"Data estrazione: {today.strftime('%d/%m/%Y')};Importi in valuta del documento;;\n")
+    writer = csv.DictWriter(buffer, fieldnames=list(out_rows[0].keys()), delimiter=";", quoting=csv.QUOTE_MINIMAL)
+    writer.writeheader()
+    writer.writerows(out_rows)
+
+    def tot(ts):
+        return sum((t[7] for t in ts), Decimal(0))
+    eur = [t for t in facts if t[4] == "EUR"]
+    open_eur = [t for t in eur if t[7] != 0]
+    over90 = [t for t in open_eur if t[8] > 90]
+    overdue = [t for t in open_eur if t[8] > 0]
+    group = lambda ts, key: {k: sum((t[7] for t in ts if key(t) == k), Decimal(0)) for k in {key(t) for t in ts}}
+    credit = [t for t in facts if t[1] == "Nota di credito"]
+    truth = {
+        "righe": len(facts), "clienti": len({t[0] for t in facts}),
+        "residuo_eur": tot(open_eur), "scaduto_eur": tot(overdue), "oltre90_eur": tot(over90),
+        "fatture_oltre90": len([t for t in over90 if t[1] == "Fattura"]),
+        "top5_clienti_residuo_eur": sorted(group(open_eur, lambda t: t[0]).items(), key=lambda kv: -kv[1])[:5],
+        "scaduto_per_agente_eur": group(overdue, lambda t: t[9]),
+        "residuo_per_anno_documento_eur": group(open_eur, lambda t: t[2].year),
+        "oltre90_per_regione_eur": group(over90, lambda t: t[10]),
+        "non_scaduto_entro_30_11_2026_eur": tot([t for t in open_eur if t[8] <= 0 and t[3] <= dt.date(2026, 11, 30)]),
+        "note_di_credito": len(credit), "note_di_credito_importo": sum((t[5] for t in credit), Decimal(0)),
+        "residuo_usd": tot([t for t in facts if t[4] == "USD" and t[7] != 0]),
+    }
+    return buffer.getvalue(), truth

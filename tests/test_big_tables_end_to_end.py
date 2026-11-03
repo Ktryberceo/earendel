@@ -66,7 +66,8 @@ class EndToEnd(unittest.TestCase):
         rows = 2_000_000 if os.environ.get('EARENDEL_E2E_FULL') == '1' else 100_000
         cls.fixtures = {}
         for name, made in [('scadenziario.csv', fx.ledger()), ('movimenti.csv', fx.movements(rows)),
-                           ('registro.xlsx', fx.workbook()), ('fatture.xml', fx.invoices_xml())]:
+                           ('registro.xlsx', fx.workbook()), ('fatture.xml', fx.invoices_xml()),
+                           ('scadenziario-complesso.csv', fx.complex_ledger()), ('vuoto.csv', ('x' * 30_000 + '\n', {}))]:
             data, truth = made
             file_id = f'id{len(cls.fixtures)}'
             path = cls.uploads / f'{file_id}_{name}'
@@ -162,6 +163,7 @@ class EndToEnd(unittest.TestCase):
 
     def test_every_question_on_an_attached_table_is_the_chat_never_a_command_or_a_job(self):
         for name, questions in QUESTIONS.items():
+            self.assertIn(name, self.fixtures)
             for i, question in enumerate(questions):
                 for classifier in ('run_command', 'start_project'):
                     answer = self.route(self.request(name, question, follow_up=i > 0), classifier)
@@ -169,6 +171,8 @@ class EndToEnd(unittest.TestCase):
 
     def test_the_model_request_carries_the_card_and_no_rows(self):
         for name, f in self.fixtures.items():
+            if name == 'vuoto.csv':
+                continue
             body = self.filtered(name, QUESTIONS[name][0])
             items = [i for group in (body['files'], body['metadata']['files']) for i in group]
             self.assertFalse([i for i in items if i.get('type') == 'file'], f'{name}: a file item would be retrieved by Open WebUI')
@@ -176,9 +180,12 @@ class EndToEnd(unittest.TestCase):
             self.assertTrue(card and card.get('ok'), card)
             self.assertEqual(body['files'][0]['content'], card['card_text'], name)
             self.assertIn(cb.QUERY_NOTE, body['messages'][0]['content'])
+            # Live final28i: the reminder sits at the end of the person's own message.
+            self.assertTrue(body['messages'][-1]['content'].endswith(cb.TABLE_REMINDER), name)
             # No row past the card's sample reaches the model: a marker from deep in the file.
             sent = json.dumps(body, ensure_ascii=False)
-            deep = {'scadenziario.csv': '/0500"', 'movimenti.csv': None, 'registro.xlsx': None, 'fatture.xml': 'FT-0200'}[name]
+            deep = {'scadenziario.csv': '/0500"', 'movimenti.csv': None, 'registro.xlsx': None, 'fatture.xml': 'FT-0200',
+                    'scadenziario-complesso.csv': '/060000'}[name]
             if deep:
                 self.assertNotIn(deep, sent, name)
             self.assertLess(len(sent), 12_000, f'{name}: {len(sent)} characters sent')
@@ -221,6 +228,52 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.query(body, 'SELECT count(*) FROM riga'), [[str(xml['lines'])]])
         joined = self.query(body, 'SELECT t."cliente/nome", sum(r.importo) s FROM t JOIN riga r USING (_record) GROUP BY 1 ORDER BY s DESC LIMIT 3')
         self.assertEqual(joined, [[c, plain(v)] for c, v in xml['top3']])
+
+    def test_the_complex_ledger_answers_every_truth_exactly(self):
+        """Live final28i: the coordinator's messy ledger (two title lines, quoted notes with «;», quotes and
+        newlines, credit notes, EUR and USD). Every answer of its truth.json, by the SQL a model would write
+        from the card, against the extraction date 03/11/2026."""
+        t = self.fixtures['scadenziario-complesso.csv']['truth']
+        body = self.filtered('scadenziario-complesso.csv', QUESTIONS['scadenziario-complesso.csv'][0])
+        card = body['files'][0]['content']
+        self.assertIn('2 title line(s) above the header skipped', card)
+        self.assertIn('"Residuo" number (decimal comma in the file)', card)
+        self.assertIn('"Scadenza" date dd/mm/yyyy', card)
+        q = lambda sql: self.query(body, sql, 'scadenziario-complesso.csv')
+        ref, eur = "DATE '2026-11-03'", "\"Valuta\" = 'EUR'"
+        self.assertEqual(q('SELECT count(*), count(DISTINCT "Cliente") FROM t'), [[str(t['righe']), str(t['clienti'])]])
+        self.assertEqual(q(f'SELECT sum("Residuo") FROM t WHERE {eur}'), [[plain(t['residuo_eur'])]])
+        self.assertEqual(q('SELECT sum("Residuo") FROM t WHERE "Valuta" = \'USD\''), [[plain(t['residuo_usd'])]])
+        self.assertEqual(q(f'SELECT sum("Residuo") FROM t WHERE {eur} AND "Scadenza" < {ref}'), [[plain(t['scaduto_eur'])]])
+        over90 = f'{eur} AND "Residuo" <> 0 AND "Scadenza" < {ref} - INTERVAL 90 DAY'
+        self.assertEqual(q(f'SELECT sum("Residuo") FROM t WHERE {over90}'), [[plain(t['oltre90_eur'])]])
+        self.assertEqual(q(f'SELECT count(*) FROM t WHERE {over90} AND "Tipo" = \'Fattura\''), [[str(t['fatture_oltre90'])]])
+        self.assertEqual(q(f'SELECT "Cliente", sum("Residuo") s FROM t WHERE {eur} GROUP BY 1 ORDER BY s DESC LIMIT 5'),
+                         [[c, plain(v)] for c, v in t['top5_clienti_residuo_eur']])
+        agents = q(f'SELECT coalesce("Agente", \'\'), sum("Residuo") FROM t WHERE {eur} AND "Residuo" <> 0 AND "Scadenza" < {ref} GROUP BY 1 ORDER BY 1')
+        self.assertEqual(agents, [[a, plain(v)] for a, v in sorted(t['scaduto_per_agente_eur'].items())])
+        years = q(f'SELECT year("Data documento"), sum("Residuo") FROM t WHERE {eur} GROUP BY 1 ORDER BY 1')
+        self.assertEqual(years, [[str(y), plain(v)] for y, v in sorted(t['residuo_per_anno_documento_eur'].items()) if v != 0])
+        regions = q(f'SELECT "Regione", sum("Residuo") FROM t WHERE {over90} GROUP BY 1 ORDER BY 1')
+        self.assertEqual(regions, [[r, plain(v)] for r, v in sorted(t['oltre90_per_regione_eur'].items())])
+        self.assertEqual(q(f'SELECT sum("Residuo") FROM t WHERE {eur} AND "Scadenza" BETWEEN {ref} AND DATE \'2026-11-30\''),
+                         [[plain(t['non_scaduto_entro_30_11_2026_eur'])]])
+        self.assertEqual(q('SELECT count(*), sum("Importo") FROM t WHERE "Tipo" = \'Nota di credito\''),
+                         [[str(t['note_di_credito']), plain(t['note_di_credito_importo'])]])
+        notes = q('SELECT "Note" FROM t WHERE "Note" LIKE \'contestazione%\' LIMIT 1')
+        self.assertEqual(notes, [['contestazione su riga 2\nattesa nota di credito']], 'a quoted note keeps its newline')
+
+    def test_a_table_that_cannot_be_prepared_says_why_and_gives_no_figure(self):
+        body = self.filtered('vuoto.csv', 'Quanto vale il totale del file allegato?')
+        item = body['files'][0]
+        self.assertEqual(item['type'], 'text')
+        self.assertTrue(item['content'].startswith(cb.UNPREPARED_LINE + ': '), item)
+        self.assertIn('fewer than two lines', item['content'])
+        self.assertIn(cb.UNPREPARED_LINE, body['messages'][0]['content'])
+        self.assertEqual(self.outlet(body, 'Il totale è 1.234,56 €.'), tabular.REFUSAL)
+        result = json.loads(asyncio.run(tool.Tools().query_table(sql='SELECT 1', __files__=body['metadata']['files'],
+                                                                 __user__={'id': 'u1'}, __metadata__={'chat_id': body['chat_id']})))
+        self.assertIn('Non riesco a preparare la tabella', result['error'])
 
     def test_an_answer_quotes_only_figures_a_query_gave(self):
         ledger = self.fixtures['scadenziario.csv']['truth']
