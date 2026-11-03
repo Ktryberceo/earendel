@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Security review of the 2026-11-02 changes (docs/security/review-2026-11-02.md)
+- A cloud model no longer gets the past-sessions search: its results (other chats, journals of
+  projects without cloud consent) would have left the Mac. `write_file` stays.
+- `@file` in a chat on a cloud model sends the file's text only when the project has cloud consent;
+  otherwise the chat says why it was not read.
+- The live suite keeps the person's saved pasteboard in a private folder and removes it after.
+
 ### A question about the project's code reads the project, changes nothing
 - In a chat that has a project, a request to find or show its code («trova in quali file e righe…»,
   «dove viene letto il file CSV nel progetto?», «mostrami la funzione che…») now continues the

@@ -488,6 +488,9 @@ impl Pins<'_> {
         let mut meta = body.get("meta").cloned().unwrap_or(Val::Dict(vec![]));
         meta.set("tags", Val::List(vec![dict(vec![("name", s(if plan { CLOUD_PLAN_GROUP } else { CLOUD_GROUP }))])]));
         meta.set("description", s(&if plan { "Nel cloud, con il tuo piano ChatGPT: i messaggi di questa chat vanno a OpenAI.".to_string() } else { format!("Nel cloud: i messaggi di questa chat vanno a {provider}.") }));
+        // Never the sessions search: its results (other chats, journals of projects without cloud
+        // consent) would leave the Mac (security review 2026-11-02, S1; cloud_gate::cloud_tool_ids).
+        meta.set("toolIds", Val::List(if with_files { vec![s(FILE_TOOL_ID)] } else { vec![] }));
         body.set("meta", meta);
         body
     }
@@ -1165,6 +1168,9 @@ mod tests {
         assert_eq!(after["name"], at_start["name"]);
         assert_eq!(after["params"]["function_calling"], at_start["params"]["function_calling"]);
         assert_eq!((FILE_TOOL_ID, SESSIONS_TOOL_ID), (earendel_host::cloud_gate::FILE_TOOL_ID, earendel_host::cloud_gate::SESSIONS_TOOL_ID));
+        assert_eq!(at_start["meta"]["toolIds"], serde_json::json!([FILE_TOOL_ID]), "a cloud model never gets the sessions search");
+        let without_files: serde_json::Value = serde_json::from_str(&py::dumps(&pins.cloud_model_body("cloud/xai/grok-4.3", "Grok 4.3", "xai", false), false, None)).unwrap();
+        assert_eq!(without_files["meta"]["toolIds"], serde_json::json!([]));
     }
 
     /// Founder's decision 2026-10-31: document search stays on. An install with the old bypass and
