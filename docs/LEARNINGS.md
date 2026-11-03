@@ -1096,6 +1096,18 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-03 — Under swap only the rules route fast; one question per message was too narrow.**
+  final28d (b7684292 in, swap 21.5 → 25.4 GB): «Nel documento allegato cronaca-….txt: …? …? …?
+  Rispondi in tre righe.» (247 characters, 120 KB .txt) took 14.3 s with `route_source: model`
+  (request 89cf6741). In the same run a short chat took 2.1 s on the quick call, and a CSV question took
+  83 ms by rule. Reasoning from the code: `asks_about_documents` took only one question
+  (`question_form`), so the rules passed and the classifier ran. With the quick «chat» on a .txt the
+  call stands alone (b7684292), so 14.3 s means either the quick call chose something else and the
+  thinking call followed, or a quick call stalled under swap. `EARENDEL_ROUTER_CAPTURE` was not set:
+  not verified which one. The rules now take several questions plus sentences that only shape or read
+  the answer (`questions_only`), so neither call runs. Evidence:
+  `several_questions_on_an_attached_document_route_by_rule`.
+
 - **2026-11-03 — The thinking call on attachments was kept for three commands it did not fix.**
   `quick_choice_stands` asked again with thinking on every turn with an attachment because without it
   3 commands on attachments stayed in the chat (bench/routing 2026-11-02: k06, k14, k18). The same

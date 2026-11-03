@@ -1425,8 +1425,50 @@ fn asks_about_documents(body: &Value, current: &str, history: Option<&Value>) ->
         return Ok(false);
     }
     let words = plain_words(trimmed);
-    let reads = question_form(trimmed) || words.first().is_some_and(|w| READING_VERBS.contains(&w.as_str()));
+    let reads = questions_only(trimmed) || words.first().is_some_and(|w| READING_VERBS.contains(&w.as_str()));
     Ok(reads && !asks_for_work(trimmed))
+}
+
+/// Verbs that only shape the answer («Rispondi in tre righe.»): fewer than ANSWER_VERBS, whose
+/// «dammi» or «return» may ask for a file.
+const SHAPE_VERBS: [&str; 4] = ["rispondi", "rispondimi", "answer", "reply"];
+
+/// One question ([`question_form`]) or several, after an optional short lead-in that asks for no work,
+/// where every other sentence only shapes or reads the answer («Rispondi in tre righe.», «Spiega…»).
+/// Live final28d (2026-11-03): three questions on a 120 KB text and «Rispondi in tre righe.» waited
+/// 14.3 s for the classifier, quick and thinking, under 25 GB of swap.
+fn questions_only(trimmed: &str) -> bool {
+    if question_form(trimmed) {
+        return true;
+    }
+    let rest = match trimmed.split_once(':') {
+        Some((lead, rest)) => {
+            let lead = plain_words(lead);
+            if lead.len() > 6 || lead.iter().any(|w| WORK_VERBS.contains(&w.as_str())) {
+                return false;
+            }
+            rest
+        }
+        None => trimmed,
+    };
+    let mut sentences = Vec::new();
+    let mut start = 0;
+    for (i, c) in rest.char_indices() {
+        let end = i + c.len_utf8();
+        if matches!(c, '.' | '!' | '?') && rest[end..].chars().next().is_none_or(char::is_whitespace) {
+            sentences.push(rest[start..end].trim());
+            start = end;
+        }
+    }
+    sentences.push(rest[start..].trim());
+    sentences.retain(|s| !s.is_empty());
+    sentences.iter().any(|s| s.ends_with('?'))
+        && sentences.iter().all(|s| {
+            if s.ends_with('?') {
+                return question_form(s);
+            }
+            plain_words(s).first().is_some_and(|w| SHAPE_VERBS.contains(&w.as_str()) || READING_VERBS.contains(&w.as_str()))
+        })
 }
 
 /// A word that makes, changes, runs or keeps something, names a program, or asks a favour («puoi»,
