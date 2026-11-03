@@ -335,29 +335,25 @@ fn a_port_kept_by_a_process_of_the_run_is_still_a_failure() {
             let _ = self.0.wait();
         }
     }
+    // A free port, not a released lease port: another test may take that number first.
     let since = SystemTime::now();
-    let mut ports = lease();
-    let port = ports.ports[0];
-    ports.close();
     let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].into_iter().find(|p| Path::new(p).exists()).expect("python3");
-    let code = "import socket,sys,time; s=socket.socket(socket.AF_INET6); s.bind(('::1',int(sys.argv[1]))); s.listen(); print('bound',flush=True); time.sleep(60)";
-    let mut holder = Kill(spawn(Command::new(python).args(["-c", code, &port.to_string()]).stdout(Stdio::piped())));
+    let code = "import socket,time; s=socket.socket(socket.AF_INET6); s.bind(('::1',0)); s.listen(); print(s.getsockname()[1],flush=True); time.sleep(60)";
+    let mut holder = Kill(spawn(Command::new(python).args(["-c", code]).stdout(Stdio::piped())));
     let mut line = String::new();
     std::io::BufRead::read_line(&mut std::io::BufReader::new(holder.0.stdout.take().unwrap()), &mut line).unwrap();
-    assert_eq!(line.trim(), "bound");
+    let port: u16 = line.trim().parse().expect("the holder's port");
     assert_released_within(&[port], since, Duration::from_secs(1));
 }
 
-/// And for a lease this test process never closed.
+/// And for a socket this test process never closed (a lease left open).
 #[test]
 #[should_panic(expected = "still held")]
 fn a_port_kept_by_this_process_is_still_a_failure() {
     let since = SystemTime::now();
-    let mut ports = lease();
-    let port = ports.ports[0];
-    ports.close();
-    let _kept = strong_bind(SocketAddr::from((Ipv6Addr::LOCALHOST, port))).unwrap();
-    _kept.listen(1).unwrap();
+    let kept = strong_bind(SocketAddr::from((Ipv6Addr::LOCALHOST, 0))).unwrap();
+    kept.listen(1).unwrap();
+    let port = kept.local_addr().unwrap().as_socket().unwrap().port();
     assert_released_within(&[port], since, Duration::from_secs(1));
 }
 
