@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Live suite: real pointer actions in --foreground
+- The live driver can now drag, double-click, right-click, middle-click and click with ⇧/⌘/⌥, at
+  screen points or at a point of an element's frame (also on a display above the main one, at
+  negative y). These are real HID events, used only with `--foreground` after the idle check, and
+  the person is checked again after each one. Inventory rows A-038, A-039, A-044, A-045, A-076,
+  A-077…A-082, A-091, A-095 and A-096, BLOCKED before for lack of a pointer, now use them (NOT_RUN
+  without `--foreground`).
+
 ### Mail, calendars, contacts, old documents, ePub, archives and data files
 - Arc reads `.eml` and `.mbox` (headers, body, attachments listed), `.ics` (events in time order),
   `.vcf` (one line per contact), `.doc`/`.rtf`/`.odt`/`.webarchive` through macOS's textutil, ePub by

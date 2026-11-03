@@ -9,6 +9,7 @@ person's keyboard; the one exception, a HID key for the Quick Entry hot key, exi
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import select
@@ -67,6 +68,58 @@ ENGLISH = _english_table()
 
 # --- the driver -------------------------------------------------------------------------------
 
+@dataclass(frozen=True)
+class Rect:
+    """A frame in global screen points: origin at the top left of the main display, y negative on a
+    display above it (accessibility and CGEvent share this space; AppKit's NSScreen does not)."""
+    x: float
+    y: float
+    w: float
+    h: float
+
+    def point(self, fx: float = 0.5, fy: float = 0.5) -> tuple[float, float]:
+        """A point inside by fractions of the size: (0.5, 0.5) is the middle."""
+        return self.x + self.w * fx, self.y + self.h * fy
+
+    @property
+    def center(self) -> tuple[float, float]:
+        return self.point()
+
+    def contains(self, p: tuple[float, float]) -> bool:
+        return self.x <= p[0] < self.x + self.w and self.y <= p[1] < self.y + self.h
+
+
+def parse_rect(text: str) -> Rect | None:
+    nums = text.split()
+    try:
+        return Rect(*map(float, nums)) if len(nums) == 4 else None
+    except ValueError:
+        return None
+
+
+def on_displays(p: tuple[float, float], displays: list[Rect]) -> bool:
+    return any(d.contains(p) for d in displays)
+
+
+def drag_path(x1: float, y1: float, x2: float, y2: float, step: float = 8) -> list[tuple[float, float]]:
+    """The points of a drag: the start, steps of at most `step` points on the straight line, the
+    end exactly; at least four moves, so a view that tracks leftMouseDragged sees the motion."""
+    n = max(4, int(math.ceil(math.hypot(x2 - x1, y2 - y1) / step)))
+    return [(x1 + (x2 - x1) * i / n, y1 + (y2 - y1) * i / n) for i in range(n + 1)]
+
+
+MODIFIERS = {"shift": "shift", "cmd": "cmd", "command": "cmd", "alt": "opt", "opt": "opt", "option": "opt", "ctrl": "ctrl"}
+
+
+def mods_arg(modifiers: str) -> str:
+    """"shift|cmd|alt" (or commas) → the driver's "shift,cmd,opt"."""
+    parts = [m for m in re.split(r"[|,+ ]+", modifiers.lower()) if m]
+    bad = [m for m in parts if m not in MODIFIERS]
+    if bad:
+        raise ValueError(f"unknown modifier {bad[0]!r}")
+    return ",".join(dict.fromkeys(MODIFIERS[m] for m in parts))
+
+
 @dataclass
 class Driver:
     dry: bool = False
@@ -78,6 +131,7 @@ class Driver:
     own_input: list = field(default_factory=list)  # clock times of the suite's own posted events
     GRACE_S = 3.0  # an input this soon after one of the suite's own events is taken as its echo
     lookups: list = field(default_factory=list)  # (command, ms, exit code) since the last reset()
+    _displays: list | None = None  # the displays' bounds, read once
     _proc: object = None  # the `live serve` process: one for the run, its element cache inside
 
     def L(self, italian: str) -> str:
@@ -126,7 +180,8 @@ class Driver:
     # the Swift tool
 
     def run(self, *args: str, pid: bool = True, quiet: bool = False) -> tuple[int, str]:
-        if args[0] in ("key", "type", "hidkey", "click", "activate", "press", "focus", "set", "raise", "menu"):
+        if args[0] in ("key", "type", "hidkey", "click", "dclick", "rclick", "mclick", "drag", "activate", "press", "focus",
+                       "set", "raise", "menu"):
             self.own_input.append(self.clock())
         argv = [args[0]] + ([str(self.pid)] if pid else []) + [str(a) for a in args[1:]]
         shown = " ".join(argv)
@@ -218,17 +273,90 @@ class Driver:
         code, out = self.run("focused", role, match, *self._opts(window, sheet, web, within, nth), quiet=True)
         return code == 0 and out.strip() == "yes"
 
-    def click_element(self, role, match, window=None, sheet=False, web=False, within=None, nth=1) -> bool:
-        """--foreground only: a real pointer click in the middle of the element."""
+    # real pointer actions (--foreground only, the person away)
+
+    def displays(self) -> list[Rect]:
+        """The active displays' bounds in global points (cached: a run does not rearrange them)."""
+        if self._displays is None:
+            code, out = self.run("displays", pid=False, quiet=True)
+            self._displays = [r for r in map(parse_rect, out.splitlines()) if r] if code == 0 else []
+        return self._displays
+
+    def frame(self, role, match, window=None, sheet=False, web=False, within=None, nth=1) -> Rect | None:
+        """The element's frame in global points (AXPosition/AXSize); a stand-in frame when dry."""
+        code, out = self.run("frame", role, match, *self._opts(window, sheet, web, within, nth), quiet=True)
+        if self.dry:
+            return Rect(100, 100, 200, 40)
+        return parse_rect(out) if code == 0 else None
+
+    def _pointer(self, command: str, *numbers: float, mods: str = "") -> bool:
+        """One HID pointer action. Allowed only in --foreground, only while the person is away
+        (checked before), and the person is checked again after it: an input the suite did not
+        send stops the run (PersonBack). Points off every display are refused before anything moves."""
+        if not self.foreground:
+            raise Blocked(f"a pointer action ({command}) outside --foreground")
+        self.front()
+        self.watch()
+        points = list(zip(numbers[::2], numbers[1::2]))
+        if not self.dry:
+            screens = self.displays()
+            off = [p for p in points if screens and not on_displays(p, screens)]
+            if off:
+                raise Blocked(f"{command}: {off[0][0]:.0f} {off[0][1]:.0f} is on no display ({screens})")
+        code, out = self.run(command, *[f"{n:.0f}" for n in numbers], *([mods] if mods else []), pid=False)
+        self.mark_own()  # a drag lasts longer than the grace after its start
+        time.sleep(0.3)
+        self.watch()
+        if code != 0 and not self.dry:
+            raise Blocked(f"{command}: {out}")
+        return True
+
+    def click(self, x: float, y: float, modifiers: str = "") -> bool:
+        """A left click at global points, with modifiers like "shift", "cmd|alt"."""
+        return self._pointer("click", x, y, mods=mods_arg(modifiers))
+
+    def double_click(self, x: float, y: float) -> bool:
+        return self._pointer("dclick", x, y)
+
+    def right_click(self, x: float, y: float) -> bool:
+        return self._pointer("rclick", x, y)
+
+    def middle_click(self, x: float, y: float) -> bool:
+        return self._pointer("mclick", x, y)
+
+    def drag(self, x1: float, y1: float, x2: float, y2: float, step: float = 8) -> bool:
+        """Button down at (x1, y1), moved in steps of at most `step` points, up at (x2, y2)."""
+        return self._pointer("drag", *[n for p in drag_path(x1, y1, x2, y2, step) for n in p])
+
+    def _at(self, role, match, fx=0.5, fy=0.5, **where) -> tuple[float, float] | None:
+        f = self.frame(role, match, **where)
+        return f.point(fx, fy) if f else None
+
+    def click_element(self, role, match, window=None, sheet=False, web=False, within=None, nth=1,
+                      modifiers: str = "", fx: float = 0.5, fy: float = 0.5) -> bool:
+        """--foreground only: a real pointer click on the element (its middle unless fx/fy say);
+        False when the element has no frame."""
         if not self.foreground:
             raise Blocked("a pointer click outside --foreground")
-        self.front()
-        code, out = self.run("center", role, match, *self._opts(window, sheet, web, within, nth))
-        if code != 0 or len(out.split()) != 2:
-            return False
-        self.run("click", *out.split(), pid=False)
-        time.sleep(0.3)
-        return True
+        at = self._at(role, match, fx, fy, window=window, sheet=sheet, web=web, within=within, nth=nth)
+        return bool(at) and self.click(*at, modifiers=modifiers)
+
+    def double_click_element(self, role, match, fx=0.5, fy=0.5, **where) -> bool:
+        at = self._at(role, match, fx, fy, **where)
+        return bool(at) and self.double_click(*at)
+
+    def right_click_element(self, role, match, fx=0.5, fy=0.5, **where) -> bool:
+        at = self._at(role, match, fx, fy, **where)
+        return bool(at) and self.right_click(*at)
+
+    def middle_click_element(self, role, match, fx=0.5, fy=0.5, **where) -> bool:
+        at = self._at(role, match, fx, fy, **where)
+        return bool(at) and self.middle_click(*at)
+
+    def drag_element(self, role, match, dx: float, dy: float, fx=0.5, fy=0.5, **where) -> bool:
+        """Drags from a point of the element (its middle by default) by (dx, dy) points."""
+        at = self._at(role, match, fx, fy, **where)
+        return bool(at) and self.drag(at[0], at[1], at[0] + dx, at[1] + dy)
 
     def front(self) -> None:
         """--foreground: Earendel in front before any HID event, so it lands in Earendel."""

@@ -138,6 +138,27 @@ func line(_ n: Node) -> String {
 }
 
 /// The element's frame in screen points (top-left origin), nil when it has none.
+/// Accessibility frames and CGEvent share one space: global points, origin at the top left of the
+/// main display, y negative on a display above it (AppKit's NSScreen frames are the flipped,
+/// bottom-left one and are not used here). A point on no display is refused.
+func onDisplay(_ x: Double, _ y: Double, _ what: String) throws -> CGPoint {
+    let at = CGPoint(x: x, y: y)
+    var displays = [CGDirectDisplayID](repeating: 0, count: 8), count: UInt32 = 0
+    guard CGGetDisplaysWithPoint(at, 8, &displays, &count) == .success, count > 0 else {
+        throw Failure(code: 4, message: "\(what): \(Int(x)) \(Int(y)) is on no display")
+    }
+    return at
+}
+
+/// One pointer event on the HID stream; `clicks` is the click count (2 for the second click of a double click).
+func pointer(_ type: CGEventType, _ at: CGPoint, _ button: CGMouseButton, _ f: CGEventFlags, clicks: Int64 = 0) {
+    let e = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type, mouseCursorPosition: at, mouseButton: button)!
+    if clicks > 0 { e.setIntegerValueField(.mouseEventClickState, value: clicks) }
+    if button == .center { e.setIntegerValueField(.mouseEventButtonNumber, value: 2) }
+    if !f.isEmpty { e.flags = f }
+    e.post(tap: .cghidEventTap)
+}
+
 func frame(_ e: AXUIElement) -> CGRect? {
     var p: CFTypeRef?, z: CFTypeRef?
     var origin = CGPoint.zero, size = CGSize.zero
@@ -264,7 +285,7 @@ func flags(_ text: String) throws -> CGEventFlags {
         case "cmd": f.insert(.maskCommand)
         case "shift": f.insert(.maskShift)
         case "ctrl": f.insert(.maskControl)
-        case "opt": f.insert(.maskAlternate)
+        case "opt", "alt": f.insert(.maskAlternate)
         default: throw Failure(code: 2, message: "unknown modifier \(m)")
         }
     }
@@ -541,26 +562,62 @@ func execute(_ args: [String]) throws -> String {
             usleep(50_000)
         }
 
-    case "click":
-        // click <x> <y>: a real pointer click at screen points. Only --foreground runs use it
-        // (nobody at the Mac): Open WebUI's menus and the composer open only on a real pointer event.
+    case "click", "dclick", "rclick", "mclick":
+        // click <x> <y> [mods] · dclick <x> <y> · rclick <x> <y> · mclick <x> <y>: a real pointer
+        // click at screen points (left with modifiers, double, right, middle). Only --foreground runs
+        // use them, after the idle check (nobody at the Mac): some controls answer only a real pointer
+        // event (Open WebUI's menus, a sidebar row's menu, ⇧-click, a tab's middle click).
         guard o.positional.count >= 2, let x = Double(o.positional[0]), let y = Double(o.positional[1]) else {
-            throw Failure(code: 2, message: "usage: click <x> <y>")
+            throw Failure(code: 2, message: "usage: \(command) <x> <y>\(command == "click" ? " [mods]" : "")")
         }
-        // Accessibility frames and CGEvent share one space: global points, origin at the top left of
-        // the main display, y negative on a display above it (AppKit's NSScreen frames are the
-        // flipped, bottom-left one and are not used here). A point on no display is refused.
-        let at = CGPoint(x: x, y: y)
-        var displays = [CGDirectDisplayID](repeating: 0, count: 8), count: UInt32 = 0
-        guard CGGetDisplaysWithPoint(at, 8, &displays, &count) == .success, count > 0 else {
-            throw Failure(code: 4, message: "click: \(Int(x)) \(Int(y)) is on no display")
+        let at = try onDisplay(x, y, command)
+        let f = try flags(command == "click" && o.positional.count > 2 ? o.positional[2] : "")
+        let (down, up, button): (CGEventType, CGEventType, CGMouseButton) =
+            command == "rclick" ? (.rightMouseDown, .rightMouseUp, .right)
+            : command == "mclick" ? (.otherMouseDown, .otherMouseUp, .center) : (.leftMouseDown, .leftMouseUp, .left)
+        pointer(.mouseMoved, at, .left, f)
+        usleep(80_000)
+        for click in Int64(1)...(command == "dclick" ? 2 : 1) {
+            for type in [down, up] {
+                pointer(type, at, button, f, clicks: click)
+                usleep(60_000)
+            }
         }
-        let source = CGEventSource(stateID: .hidSystemState)
-        for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-            let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: .left)!
-            if type != .mouseMoved { e.setIntegerValueField(.mouseEventClickState, value: 1) }
-            e.post(tap: .cghidEventTap)
-            usleep(type == .mouseMoved ? 80_000 : 60_000)
+
+    case "drag":
+        // drag <x1> <y1> <x2> <y2> [… <xn> <yn>]: left button down at the first point, dragged
+        // through the others in order, up at the last. The caller sends the small steps (livekit
+        // drag_path), so a view that tracks leftMouseDragged (a divider, the title bar) sees them.
+        let n = o.positional.compactMap(Double.init)
+        guard n.count >= 4, n.count % 2 == 0, n.count == o.positional.count else {
+            throw Failure(code: 2, message: "usage: drag <x1> <y1> <x2> <y2> [<x> <y> …]")
+        }
+        let points = try stride(from: 0, to: n.count, by: 2).map { try onDisplay(n[$0], n[$0 + 1], "drag") }
+        pointer(.mouseMoved, points[0], .left, [])
+        usleep(80_000)
+        pointer(.leftMouseDown, points[0], .left, [], clicks: 1)
+        usleep(120_000)
+        for p in points.dropFirst() {
+            pointer(.leftMouseDragged, p, .left, [])
+            usleep(25_000)
+        }
+        usleep(100_000)
+        pointer(.leftMouseUp, points.last!, .left, [], clicks: 1)
+
+    case "frame":
+        // frame <pid> <role> <match>: the element's frame in global screen points, "x y w h".
+        let n = try target(try pid(), o)
+        guard let f = frame(n.element) else { throw Failure(code: 4, message: "no frame: \(line(n))") }
+        out.append("\(Int(f.minX)) \(Int(f.minY)) \(Int(f.width)) \(Int(f.height))")
+
+    case "displays":
+        // displays: each active display's bounds in global points ("x y w h", top-left origin, the
+        // same space as accessibility frames and CGEvent; y is negative on a display above the main one).
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16), count: UInt32 = 0
+        CGGetActiveDisplayList(16, &ids, &count)
+        for id in ids.prefix(Int(count)) {
+            let b = CGDisplayBounds(id)
+            out.append("\(Int(b.minX)) \(Int(b.minY)) \(Int(b.width)) \(Int(b.height))")
         }
 
     case "pasteboard-save":

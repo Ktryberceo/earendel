@@ -3,21 +3,24 @@ layouts, shortcuts. One check per row, A-001…A-120, on the running app.
 
 Rows the app changed on purpose since final26 (renamed menu items, ⌃⌘T for the terminal, Rinomina
 and Elimina in the row menu) return CHANGED with what the app does now, after looking at it. Rows
-that need a pointer drag, a double, middle or right click, the HID stream or a microphone cannot
-be driven by the suite (it posts keys to the pid and uses accessibility) and say so."""
+that need a pointer drag, a double, middle, right or ⇧-click use the driver's real HID pointer
+actions, which exist only with --foreground (the person away; without it they are NOT_RUN). Rows
+that need a microphone cannot be driven and say so."""
 from __future__ import annotations
 
+import re
+import subprocess
 import time
 
 from inventory import Row
-from inventory_parts.common import (KEY, L, blocked, changed, close_popup, close_settings, crumb, default, drop_all,
+from inventory_parts.common import (KEY, L, changed, close_popup, close_settings, crumb, default, drop_all,
                                     drop_session, ensure_running, flag, goto, items, key, launch, not_run,
                                     open_popup, open_settings, popup, popup_items, prepare, press_menu, prova_session,
                                     quit_app, section_headers, selected_tab, short, show_session, sidebar_rows,
                                     size, static_count, tabs, texts, verdict, wait, want_crumb,
                                     window_attr, app_path)
 import settings_pages
-from livekit import TEST_PREFIX, Blocked, follow_request
+from livekit import ROOT, TEST_PREFIX, Blocked, follow_request
 from scenarios import WORK, cloud_labels
 
 MENU_PAGES = dict(settings_pages.menu_pages())
@@ -1008,12 +1011,18 @@ def a075(ctx):
 
 
 def row_menu(ctx, name: str) -> list[str]:
-    """A session row's right-click menu, through AXShowMenu; Blocked where the row does not offer it."""
-    ctx.d.run("showmenu", "AXButton", "^" + name, "--window", WORK)
+    """A session row's right-click menu: a real right click on the row with --foreground (sidebar
+    rows do not answer AXShowMenu), AXShowMenu otherwise."""
+    if ctx.d.foreground:
+        rows = sidebar_rows(ctx, name)
+        ctx.d.right_click_element("AXButton", "=" + (rows[0]["desc"] if rows else name), window=WORK)
+    else:
+        ctx.d.run("showmenu", "AXButton", "^" + name, "--window", WORK)
     got = wait(ctx, lambda: popup_items(ctx), 3)
     if not got and not ctx.d.dry:
-        raise Blocked("the row's right-click menu is not reachable: AXShowMenu is not supported on sidebar rows and the "
-                      "driver has no right click (README limits)")
+        raise Blocked("the row's right-click menu did not open" if ctx.d.foreground else
+                      "the row's right-click menu is not reachable: AXShowMenu is not supported on sidebar rows; "
+                      "run with --foreground for a real right click")
     return [t for t, _, _ in got or []]
 
 
@@ -1602,7 +1611,239 @@ def a120(ctx):
                    "(A-015…A-020), ⌃Tab ⌃⇧Tab (A-023, A-024), ⌘D and ⌃⌥Space (not drivable) have their own rows")
 
 
-DRAG = "needs a pointer drag; the suite drives through accessibility and keys to the pid and has no drag (README)"
+# --- pointer rows: real HID drags and clicks, --foreground only -------------------------------
+
+POINTER = "a real pointer action: run with --foreground (the person away)"
+
+
+def pointer_row(fn):
+    """A row that needs the pointer: NOT_RUN without --foreground, otherwise run as a person would."""
+    @row
+    def run(ctx):
+        if not ctx.d.foreground:
+            return "NOT_RUN", f"needs {POINTER}"
+        return fn(ctx)
+    return run
+
+
+def pane_constants() -> dict[str, float | tuple[float, float]]:
+    """The panes' default widths and ranges, read from packaging/Workspace.swift at each run."""
+    text = (ROOT / "packaging" / "Workspace.swift").read_text()
+    out: dict = {}
+    for name, value in re.findall(r"static let (\w+): Double = ([\d.]+)", text):
+        out[name] = float(value)
+    for name, lo, hi in re.findall(r"static let (\w+): ClosedRange<Double> = ([\d.]+)\.\.\.([\d.]+)", text):
+        out[name] = (float(lo), float(hi))
+    return out
+
+
+def position(ctx) -> tuple[int, int] | None:
+    nums = [int(n) for n in window_attr(ctx, "AXPosition").split()]
+    return (nums[0], nums[1]) if len(nums) == 2 else None
+
+
+def put_back(ctx, where: tuple[int, int] | None) -> None:
+    if where and position(ctx) != where and not ctx.d.dry:
+        window_attr(ctx, "AXPosition", f"{where[0]} {where[1]}")
+
+
+def empty_tab_bar(ctx, end: bool) -> tuple[float, float]:
+    """A point of the tab bar where nothing is drawn (the title bar's drag strip shows through,
+    WindowChromeCheck.swift): just short of the bar's end, or halfway between «+» and the end."""
+    bar = ctx.d.frame("*", "=" + L(ctx, "Sessioni aperte"), window=WORK)
+    plus = ctx.d.frame("AXButton", "=" + L(ctx, "Nuova sessione"), window=WORK, within="=" + L(ctx, "Sessioni aperte"))
+    if not bar or not plus:
+        raise Blocked(f"tab bar frame {bar}, «+» frame {plus}")
+    start, stop = plus.x + plus.w, bar.x + bar.w - 8
+    if stop - start < 16 and not ctx.d.dry:
+        raise Blocked(f"no empty part of the tab bar: «+» ends at {start:.0f}, the bar at {stop + 8:.0f}")
+    return (stop if end else (start + stop) / 2), bar.y + bar.h / 2
+
+
+def move_by_strip(ctx, end: bool):
+    """Drags the window by an empty part of the tab bar and back: (moved by, back, start)."""
+    start = position(ctx)
+    try:
+        x, y = empty_tab_bar(ctx, end)
+        ctx.d.drag(x, y, x + 60, y + 40)
+        wait(ctx, lambda: position(ctx) != start, 2)
+        moved = position(ctx)
+        ctx.d.drag(x + 60, y + 40, x, y)
+        wait(ctx, lambda: position(ctx) == start, 2)
+        back = position(ctx)
+        by = (moved[0] - start[0], moved[1] - start[1]) if moved and start else None
+        return by, back, start
+    finally:
+        put_back(ctx, start)
+
+
+def near(by, want, tol: float = 6) -> bool:
+    return bool(by) and abs(by[0] - want[0]) <= tol and abs(by[1] - want[1]) <= tol
+
+
+@pointer_row
+def a038(ctx):
+    by, back, start = move_by_strip(ctx, end=False)
+    return verdict(ctx, near(by, (60, 40)) and back == start,
+                   f"dragged (+60, +40) from the tab bar's empty part: the window moved by {by}; dragged back to {back} (was {start})")
+
+
+@pointer_row
+def a096(ctx):
+    by, back, start = move_by_strip(ctx, end=True)
+    return verdict(ctx, near(by, (60, 40)) and back == start,
+                   f"dragged (+60, +40) right of the tabs: the window moved by {by}; dragged back to {back} (was {start})")
+
+
+def double_click_action() -> str:
+    """System Settings › Desktop & Dock › double-click a window's title bar (unset: zoom)."""
+    p = subprocess.run(["defaults", "read", "-g", "AppleActionOnDoubleClick"], capture_output=True, text=True)
+    return p.stdout.strip() if p.returncode == 0 else "Maximize"
+
+
+@pointer_row
+def a039(ctx):
+    action = double_click_action()
+    start, before = position(ctx), size(ctx)
+    try:
+        ctx.d.double_click(*empty_tab_bar(ctx, end=True))
+        if action == "Minimize":
+            done = wait(ctx, lambda: window_attr(ctx, "AXMinimized") == "1", 3)
+            window_attr(ctx, "AXMinimized", "0")
+            return verdict(ctx, done, f"AppleActionOnDoubleClick={action}: minimized {bool(done)}, brought back")
+        if action == "None":
+            time.sleep(1.5)
+            return verdict(ctx, size(ctx) == before and position(ctx) == start,
+                           f"AppleActionOnDoubleClick={action}: frame {start} {before} → {position(ctx)} {size(ctx)}")
+        zoomed = wait(ctx, lambda: size(ctx) != before or position(ctx) != start, 3)
+        after = (position(ctx), size(ctx))
+        ctx.d.double_click(*empty_tab_bar(ctx, end=True))
+        back = wait(ctx, lambda: size(ctx) == before and position(ctx) == start, 3)
+        return verdict(ctx, zoomed and back, f"AppleActionOnDoubleClick={action}: {start} {before} → zoom {after} → back "
+                                             f"{position(ctx)} {size(ctx)}")
+    finally:
+        if size(ctx) != before and before and not ctx.d.dry:
+            window_attr(ctx, "AXSize", f"{before[0]} {before[1]}")
+        put_back(ctx, start)
+
+
+def edge_row(label: str, key_name: str, default_name: str, range_name: str, widens: int, show):
+    """Drag a pane edge (cursor ↔), check the saved width moved and stays in its range, then a
+    double click puts the default back; the person's width is dragged back at the end."""
+    @pointer_row
+    def run(ctx):
+        c = pane_constants()
+        lo, hi = c[range_name]
+        undo = show(ctx)
+        try:
+            edge = "=" + L(ctx, label)
+            frame = ctx.d.frame("AXSplitter", edge, window=WORK)
+            if not frame and not ctx.d.dry:
+                raise Blocked(f"no «{L(ctx, label)}» in the window")
+            before = float(default(key_name) or c[default_name])
+            grow = before < (lo + hi) / 2
+            dx = 60 * widens * (1 if grow else -1)
+            ctx.d.drag_element("AXSplitter", edge, dx, 0, window=WORK)
+            wait(ctx, lambda: float(default(key_name) or before) != before, 3)
+            dragged = float(default(key_name) or before)
+            moved_right_way = (dragged - before) * (1 if grow else -1) >= 30
+            ctx.d.double_click_element("AXSplitter", edge, window=WORK)
+            wait(ctx, lambda: float(default(key_name) or 0) == c[default_name], 3)
+            reset = float(default(key_name) or 0)
+            # The person's width back: drag the edge to where it was.
+            now = ctx.d.frame("AXSplitter", edge, window=WORK)
+            if frame and now:
+                ctx.d.drag(*now.center, frame.center[0], now.center[1])
+            restored = float(default(key_name) or 0)
+            ok = moved_right_way and lo <= dragged <= hi and reset == c[default_name]
+            return verdict(ctx, ok, f"{key_name} {before:.0f} → dragged {dx:+.0f} pt → {dragged:.0f} (range {lo:.0f}–{hi:.0f}); "
+                                    f"double click → {reset:.0f} (default {c[default_name]:.0f}); dragged back → {restored:.0f}")
+        finally:
+            undo()
+    return run
+
+
+def sidebar_shown(ctx):
+    if not flag("EarendelSessionsHidden"):
+        return lambda: None
+    key(ctx, "s", "cmd,ctrl")
+    return lambda: key(ctx, "s", "cmd,ctrl")
+
+
+def panel_shown(ctx):
+    if flag("EarendelRightColumn"):
+        return lambda: None
+    key(ctx, "b", "cmd,opt")
+    wait(ctx, lambda: flag("EarendelRightColumn"), 4)
+    return lambda: key(ctx, "b", "cmd,opt")
+
+
+a044 = edge_row("Bordo della barra laterale", "EarendelSidebarWidth", "sidebarDefault", "sidebarRange", +1, sidebar_shown)
+a045 = edge_row("Bordo del pannello file e terminale", "EarendelPanelWidth", "panelDefault", "panelRange", -1, panel_shown)
+
+
+def pinned(ctx, name: str) -> bool | None:
+    """From the row's own menu: «Togli dalle fissate» means pinned, «Fissa in alto» not."""
+    got = row_menu(ctx, name)
+    close_popup(ctx)
+    if any(t.startswith(L(ctx, "Togli dalle fissate")) for t in got):
+        return True
+    if any(t.startswith(L(ctx, "Fissa in alto")) for t in got):
+        return False
+    return None
+
+
+@pointer_row
+def a076(ctx):
+    name = prova_session(ctx, "maiuscolo")
+    try:
+        seen = [pinned(ctx, name)]
+        for _ in range(2):
+            rows = sidebar_rows(ctx, name)
+            ctx.d.click_element("AXButton", "=" + (rows[0]["desc"] if rows else name), window=WORK, modifiers="shift")
+            time.sleep(0.8)
+            seen.append(pinned(ctx, name))
+        return verdict(ctx, seen == [False, True, False],
+                       f"pinned before, after ⇧-click, after a second ⇧-click: {seen} (the archive case is not tried)")
+    finally:
+        ctx.note("cleanup", drop_session(ctx, name))
+
+
+@pointer_row
+def a091(ctx):
+    name = prova_session(ctx, "centrale")
+    try:
+        key(ctx, "n", "cmd")
+        wait(ctx, lambda: selected_tab(ctx) == L(ctx, "Nuova sessione"), 6)
+        before = tabs(ctx)
+        tab = next((t for t in before if t.startswith(name)), name)
+        ctx.d.middle_click_element("AXRadioButton", "=" + tab, window=WORK, within="=" + L(ctx, "Sessioni aperte"))
+        after = wait(ctx, lambda: len(tabs(ctx)) == len(before) - 1 and tabs(ctx), 6) or tabs(ctx)
+        still = bool(sidebar_rows(ctx, name))
+        return verdict(ctx, not any(t.startswith(name) for t in after) and still,
+                       f"middle click on «{short(tab, 40)}»: tabs {before} → {after}; the session stays in the sidebar {still}")
+    finally:
+        ctx.note("cleanup", drop_session(ctx, name))
+
+
+@pointer_row
+def a095(ctx):
+    made = False
+    if len(tabs(ctx)) < 2:
+        key(ctx, "n", "cmd")
+        made = bool(wait(ctx, lambda: len(tabs(ctx)) >= 2, 6))
+    start, before = position(ctx), tabs(ctx)
+    try:
+        ctx.d.drag_element("AXRadioButton", "*", 80, 0, window=WORK, within="=" + L(ctx, "Sessioni aperte"))
+        time.sleep(0.8)
+        after, moved = tabs(ctx), position(ctx)
+        return verdict(ctx, after == before and moved == start,
+                       f"first tab dragged 80 pt right: order {before} → {after}; window {start} → {moved} (nothing expected)")
+    finally:
+        put_back(ctx, start)
+        if made and selected_tab(ctx) == L(ctx, "Nuova sessione"):
+            key(ctx, "w", "cmd")
+
 
 CHECKS = [
     Row("A-001", "Impostazioni… (⌘,)", a001),
@@ -1642,14 +1883,14 @@ CHECKS = [
     Row("A-035", "Pulsante rosso (chiudi)", a035),
     Row("A-036", "Pulsante giallo (riduci)", a036),
     Row("A-037", "Pulsante verde (zoom/schermo intero)", a037),
-    Row("A-038", "Barra del titolo (zona vuota): trascinare", blocked(DRAG)),
-    Row("A-039", "Barra del titolo (zona vuota): doppio clic", blocked("needs a pointer double click on the title bar; the driver has none (README)")),
+    Row("A-038", "Barra del titolo (zona vuota): trascinare", a038),
+    Row("A-039", "Barra del titolo (zona vuota): doppio clic", a039),
     Row("A-040", "Bordo della finestra", a040),
     Row("A-041", "Posizione e dimensione", a041),
     Row("A-042", "Pulsante barra laterale (icona sidebar.left)", a042),
     Row("A-043", "Pulsante pannello (icona sidebar.right)", a043),
-    Row("A-044", "Bordo della barra laterale", blocked(DRAG + "; its double click too")),
-    Row("A-045", "Bordo del pannello file e terminale", blocked(DRAG + "; its double click too")),
+    Row("A-044", "Bordo della barra laterale", a044),
+    Row("A-045", "Bordo del pannello file e terminale", a045),
     Row("A-046", "Seconda copia dell'app", a046),
     Row("A-047", "Nuova sessione (tasti ⌘ N disegnati)", a047),
     Row("A-048", "Agenti (avatar di Arc)", a048),
@@ -1680,7 +1921,7 @@ CHECKS = [
     Row("A-073", "Riga di una sessione (clic)", a073),
     Row("A-074", "Riga di una sessione (passare sopra)", a074),
     Row("A-075", "Pallino di stato e titolo", a075),
-    Row("A-076", "⇧ + clic su una riga", blocked("needs a ⇧-click; accessibility presses carry no modifier and the driver has no modified click")),
+    Row("A-076", "⇧ + clic su una riga", a076),
     Row("A-077", "Apri", row_menu_check("Apri")),
     Row("A-078", "Fissa in alto / Togli dalle fissate", row_menu_check("Fissa in alto")),
     Row("A-079", "Archivia", row_menu_check("Archivia")),
@@ -1695,12 +1936,12 @@ CHECKS = [
     Row("A-088", "Scheda di una sessione", a088),
     Row("A-089", "Scheda (titolo e pallino)", a089),
     Row("A-090", "Pulsante × «Chiudi la tab»", a090),
-    Row("A-091", "Clic con il tasto centrale", blocked("needs a middle click; the driver has none")),
+    Row("A-091", "Clic con il tasto centrale", a091),
     Row("A-092", "Pulsante + «Nuova sessione»", a092),
     Row("A-093", "Limite di 10", a093),
     Row("A-094", "Molte schede in finestra stretta", a094),
-    Row("A-095", "Trascinare una scheda per spostarla", blocked(DRAG)),
-    Row("A-096", "Zona vuota a destra delle schede", blocked(DRAG)),
+    Row("A-095", "Trascinare una scheda per spostarla", a095),
+    Row("A-096", "Zona vuota a destra delle schede", a096),
     Row("A-097", "Pallino e riga di stato (pulsante «Stato del motore»)", a097),
     Row("A-098", "Aggiornamento", a098),
     Row("A-099", "Cartella e nome del progetto", a099),

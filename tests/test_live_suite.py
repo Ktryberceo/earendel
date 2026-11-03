@@ -413,14 +413,133 @@ class OpenPanel(unittest.TestCase):
         self.assertIn(("press", "AXButton", "=Apri"), [a[:3] for a in d.actions])
 
 
+class PointerMaths(unittest.TestCase):
+    """Global points as accessibility and CGEvent share them: the main display at (0, 0), an
+    external one above it at negative y (final27y: Earendel's window at {225, -1282})."""
+    MAIN = livekit.Rect(0, 0, 2056, 1329)
+    ABOVE = livekit.Rect(-232, -1440, 2560, 1440)
+
+    def test_the_middle_of_a_window_on_the_display_above(self):
+        w = livekit.Rect(225, -1282, 1645, 1155)
+        self.assertEqual(w.center, (1047.5, -704.5))
+        self.assertEqual(w.point(0, 0), (225, -1282))
+        self.assertEqual(w.point(1, 0.5), (1870, -704.5))
+
+    def test_points_are_matched_to_their_display(self):
+        screens = [self.MAIN, self.ABOVE]
+        self.assertTrue(livekit.on_displays((1047, -228), screens))
+        self.assertTrue(livekit.on_displays((0, -1), screens))  # the last row of the display above
+        self.assertTrue(livekit.on_displays((0, 0), screens))   # the first row of the main one
+        self.assertFalse(livekit.on_displays((100, -1441), screens))
+        self.assertFalse(livekit.on_displays((2400, 100), screens))  # right of the main display
+
+    def test_parse_rect(self):
+        self.assertEqual(livekit.parse_rect("225 -1282 1645 1155"), livekit.Rect(225, -1282, 1645, 1155))
+        self.assertIsNone(livekit.parse_rect("10 -800"))
+        self.assertIsNone(livekit.parse_rect("a b c d"))
+
+    def test_a_drag_moves_in_small_steps_and_ends_exactly(self):
+        path = livekit.drag_path(488, -700, 548, -660, step=8)
+        self.assertEqual(path[0], (488, -700))
+        self.assertEqual(path[-1], (548, -660))
+        steps = [((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2) ** 0.5 for a, b in zip(path, path[1:])]
+        self.assertTrue(all(st <= 8 for st in steps))
+        self.assertGreaterEqual(len(livekit.drag_path(5, 5, 5, 5)), 5)  # still some motion events
+
+    def test_modifiers(self):
+        self.assertEqual(livekit.mods_arg("shift|cmd|alt"), "shift,cmd,opt")
+        self.assertEqual(livekit.mods_arg("Shift"), "shift")
+        self.assertEqual(livekit.mods_arg(""), "")
+        with self.assertRaises(ValueError):
+            livekit.mods_arg("hyper")
+
+
+class PointerActions(unittest.TestCase):
+    def driver(self, foreground=True, frame="484 -1000 8 600", displays="0 0 2056 1329\n-232 -1440 2560 1440"):
+        d = FakeDriver("", [])
+        d.foreground, d.frontmost = foreground, lambda: True
+        d.watched = 0
+
+        def watch():
+            d.watched += 1
+        d.watch = watch
+        replies = {"frame": frame, "displays": displays}
+        d.run = lambda *a, **kw: (d.actions.append(a), (0, replies.get(a[0], "")))[1]
+        return d
+
+    def sent(self, d, *commands):
+        return [a for a in d.actions if a[0] in commands]
+
+    def test_refused_outside_foreground(self):
+        d = self.driver(foreground=False)
+        for act in (lambda: d.drag(1, 1, 50, 50), lambda: d.double_click(1, 1), lambda: d.right_click(1, 1),
+                    lambda: d.middle_click(1, 1), lambda: d.click(1, 1, "shift"),
+                    lambda: d.drag_element("AXSplitter", "=Bordo", 60, 0)):
+            with self.assertRaises(livekit.Blocked):
+                act()
+        self.assertEqual(self.sent(d, "drag", "dclick", "rclick", "mclick", "click"), [])
+
+    def test_the_person_is_checked_before_and_after(self):
+        d = self.driver()
+        with mock.patch("time.sleep"):
+            d.double_click(10, 10)
+        self.assertEqual(d.watched, 2)
+
+    def test_someone_back_after_the_action_stops_the_run(self):
+        d = self.driver()
+
+        def watch():
+            d.watched += 1
+            if d.watched == 2:
+                raise livekit.PersonBack("someone is at the Mac")
+        d.watch = watch
+        with mock.patch("time.sleep"), self.assertRaises(livekit.PersonBack):
+            d.drag(10, 10, 70, 10)
+        self.assertEqual(len(self.sent(d, "drag")), 1)
+
+    def test_a_point_off_every_display_moves_nothing(self):
+        d = self.driver(displays="0 0 2056 1329")
+        with mock.patch("time.sleep"), self.assertRaises(livekit.Blocked):
+            d.drag_element("AXSplitter", "=Bordo", 60, 0)  # the edge is on the display above, not connected now
+        self.assertEqual(self.sent(d, "drag"), [])
+
+    def test_element_actions_aim_at_the_middle_in_global_points(self):
+        d = self.driver()
+        with mock.patch("time.sleep"):
+            d.right_click_element("AXButton", "^[prova] x", window="Earendel")
+            d.middle_click_element("AXRadioButton", "=[prova] x", window="Earendel")
+            d.double_click_element("AXSplitter", "=Bordo", window="Earendel")
+            d.click_element("AXButton", "^[prova] x", window="Earendel", modifiers="shift")
+        self.assertEqual(self.sent(d, "rclick", "mclick", "dclick", "click"),
+                         [("rclick", "488", "-700"), ("mclick", "488", "-700"), ("dclick", "488", "-700"),
+                          ("click", "488", "-700", "shift")])
+
+    def test_drag_element_sends_the_whole_path(self):
+        d = self.driver()
+        with mock.patch("time.sleep"):
+            d.drag_element("AXSplitter", "=Bordo della barra laterale", 60, 0, window="Earendel")
+        (drag,) = self.sent(d, "drag")
+        nums = [float(n) for n in drag[1:]]
+        self.assertEqual((nums[:2], nums[-2:]), ([488, -700], [548, -700]))
+        self.assertGreaterEqual(len(nums) // 2, 8)
+
+    def test_no_frame_no_action(self):
+        d = self.driver(frame="")
+        with mock.patch("time.sleep"):
+            self.assertFalse(d.right_click_element("AXButton", "^[prova] x"))
+        self.assertEqual(self.sent(d, "rclick"), [])
+
+
 class FocusAfterClick(unittest.TestCase):
     def test_a_click_that_does_not_focus_is_reported(self):
         d = FakeDriver("", [])
         d.foreground, d.frontmost = True, lambda: True
-        d.run = lambda *a, **kw: (d.actions.append(a), (0, "no" if a[0] == "focused" else "10 -800"))[1]
+        replies = {"focused": "no", "frame": "10 -800 40 20", "displays": "0 0 2056 1329\n-232 -1440 2560 1440", "idle": "1000"}
+        d.run = lambda *a, **kw: (d.actions.append(a), (0, replies.get(a[0], "")))[1]
         with mock.patch("time.sleep"):
             self.assertFalse(d.focus("AXTextArea", "#chat-input", window="Earendel", web=True))
-        self.assertEqual([a[0] for a in d.actions], ["center", "click", "focused", "focus", "focused"])
+        self.assertEqual([a[0] for a in d.actions if a[0] not in ("idle", "displays")], ["frame", "click", "focused", "focus", "focused"])
+        self.assertIn(("click", "30", "-790"), d.actions)
 
 
 class EmptiedComposer(unittest.TestCase):
