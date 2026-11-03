@@ -5,6 +5,23 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-03 — Swap grew ~4 GB per live suite because llama-server kept chats in RAM outside the
+  plan.** final28b–28l «Memory: no swap growth» +3.0/+5.1/+4.0/+4.0/+4.2 GB, mostly after the long
+  document and the CSV. 21:53, final28l still running: `vmmap --summary` of Heavy's llama-server showed
+  `Malloc Large` 7.6 GiB virtual, 6.5 GiB swapped (11 GB footprint beside 20.9 GB of mapped weights),
+  Light's 0.5 GiB. The plan counts Heavy at 25.35 GB (router's measure: weights, KV, compute). The rest
+  is b11960's RAM prompt cache (`--cache-ram`, default 8192 MiB per server: a slot's state is copied
+  there when another task takes the slot, server-context.cpp `prompt_save`) and context checkpoints
+  (`--ctx-checkpoints`, default 32 per slot, 62.8 MiB each for Heavy: «appended 31 context
+  checkpoint(s) (1947.211 MiB)» in llama-server.log). slots.rs already saves the slot to disk at that
+  same moment, so the preset sets `cache-ram = 0` and `ctx-checkpoints = 8` (0.5 GB for Heavy, inside
+  the 5 GB margin). Not the cause, checked: a second Heavy during restart (engine.log shows one stop
+  before each start), slot restore size (≤ 0.7 GB of KV plus checkpoints, now bounded). Still swap,
+  and not ours to change: each load zeroes its full 262k KV (planned memory) beside Docker's VM and
+  the other sessions, with swap at 22 GB before any run. Test:
+  `store::preset_turns_off_llama_server_s_ram_prompt_cache_and_bounds_the_checkpoints`. To verify
+  live: Heavy's `Malloc Large` stays under 1 GiB, and the suite's swap row.
+
 - **2026-11-03 — Every memory decision must read memory by the same rule; and aiohttp drops an error's
   body.** final28e, 12:55–13:00: voice chunks during a job were all refused, «voice: transcription not
   started (1.5 GB needed, 0.0 GB available)», with 62 % of memory free: `facade::audio` passed the strict

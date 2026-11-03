@@ -165,6 +165,22 @@ fn pinned_catalog_has_the_four_roles_and_embedding() {
     assert_eq!(c.find("qwen3.6:35b-coding").unwrap().router_id(), "qwen3.6-35b-coding");
 }
 
+/// final28l: Heavy's llama-server held 7.6 GiB of `Malloc Large` (6.5 swapped, `vmmap --summary`)
+/// beside the 25.35 GB the plan counts: llama-server b11960's RAM prompt cache (`--cache-ram`,
+/// 8192 MiB by default) and 32 context checkpoints per slot (62.8 MiB each for Heavy). The engine
+/// keeps chats on disk itself (slots.rs), so the RAM copy is off and the checkpoints are few.
+#[test]
+fn preset_turns_off_llama_server_s_ram_prompt_cache_and_bounds_the_checkpoints() {
+    let dir = scratch("preset-host-memory");
+    let ollama = FakeOllama::new(&dir.join("ollama"));
+    let heavy = ollama.model_v2("qwen3.6", "35b-coding", b"H", Some(b"HP"), json!({}));
+    let store = Store::new(dir.join("own"), Some(dir.join("ollama")));
+    let ini = preset_ini(&[store.resolve(&entry("qwen3.6:35b-coding", Role::Heavy, "qwen3.6", "x", &heavy.manifest)).unwrap()]);
+    let global = &ini[ini.find("[*]").unwrap()..ini.find("\n[qwen").unwrap()];
+    assert!(global.contains("cache-ram = 0\n"), "the RAM prompt cache is off for every model:\n{global}");
+    assert!(global.contains("ctx-checkpoints = 8\n"), "at most 8 checkpoints per slot:\n{global}");
+}
+
 #[test]
 fn preset_sets_the_kv_cache_type_per_model() {
     let dir = scratch("preset-kv");
