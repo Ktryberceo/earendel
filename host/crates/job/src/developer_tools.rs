@@ -107,6 +107,10 @@ pub const PREFILL_BYTES_PER_TOKEN: f64 = 3.0;
 pub fn prefill_allowance_s(context_bytes: usize) -> i64 {
     (context_bytes.saturating_sub(TOOL_CONTEXT_BYTES) as f64 / PREFILL_BYTES_PER_TOKEN / PREFILL_TOKENS_PER_S).ceil() as i64
 }
+/// The engine loads a waiting model by itself once macOS gives the memory back (engine.log, live
+/// final27t: Heavy reloaded for a job waited for memory, then loaded); a job asks again meanwhile.
+pub const MODEL_WAIT_POLL_S: f64 = 10.0;
+pub const MODEL_WAIT_LIMIT_S: f64 = 600.0;
 pub const ELIDE_TARGET: f64 = 0.6;
 pub const KEEP_RECENT_EXCHANGES: usize = 6;
 pub const READ_LIMIT_BYTES: usize = 32 * 1024;
@@ -426,6 +430,10 @@ pub struct ToolsConfig {
     pub subagent_turns: i64,
     pub subagent_wall_s: f64,
     pub subagent_think_bytes: i64,
+    /// A model the engine is still loading (503: it waits for memory) is asked again every this many
+    /// seconds, for at most `model_wait_limit_s`, within the job's time (live final27t, 2026-11-03).
+    pub model_wait_poll_s: f64,
+    pub model_wait_limit_s: f64,
 }
 
 impl Default for ToolsConfig {
@@ -455,6 +463,8 @@ impl Default for ToolsConfig {
             subagent_turns: crate::developer_subagent::MAX_TURNS,
             subagent_wall_s: crate::developer_subagent::WALL_LIMIT_S,
             subagent_think_bytes: crate::developer_subagent::THINK_BUDGET_BYTES as i64,
+            model_wait_poll_s: MODEL_WAIT_POLL_S,
+            model_wait_limit_s: MODEL_WAIT_LIMIT_S,
         }
     }
 }

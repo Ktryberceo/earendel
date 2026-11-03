@@ -838,10 +838,27 @@ impl Job {
         // review of a correct program) is retried, after the engine answers again: once by default,
         // `generation_retries` times when the person chose (Limiti di Arc).
         let retries = self.st().tl.cfg.generation_retries;
+        let (poll, wait_limit) = {
+            let st = self.st();
+            (st.tl.cfg.model_wait_poll_s, st.tl.cfg.model_wait_limit_s)
+        };
         let mut attempt = 0;
+        let mut waited = 0.0;
         loop {
         match self.generation_once(h, generator, messages.clone()).await {
             Ok(value) => return Ok(value),
+            // The engine is loading the model (503 while it waits for memory): asked again, not a
+            // retry (live final27t, 2026-11-03: a job ended in 1.9 s while Heavy reloaded for it).
+            Err(error) if waits_for_model(&error) && waited + poll <= wait_limit && self.remaining(h)? - 60.0 > poll => {
+                self.history_push(dict(vec![
+                    ("phase", s("model_wait")),
+                    ("upstream_error", get(&error.metrics(), "upstream_error").clone()),
+                    ("waited_s", py::float(waited)),
+                ]));
+                tokio::time::sleep(std::time::Duration::from_secs_f64(poll)).await;
+                waited += poll;
+                continue;
+            }
             // TimeoutError is an OSError subclass, with its own handling (act-now turn, deadline).
             Err(error) if error.is("TimeoutError") => return Err(error),
             Err(error) if attempt >= retries => return Err(error),
@@ -1142,4 +1159,9 @@ pub const RECIPE_PROFILE: &str = "recipe";
 /// `re.fullmatch(r'edits\[\d+\]\.path', field)`.
 pub fn edit_path_field(field: &str) -> bool {
     pyre!(r"edits\[\d+\]\.path").is_fullmatch(field)
+}
+
+/// The engine refused with 503: the model is loading or waits for memory, and loads by itself.
+fn waits_for_model(error: &JobError) -> bool {
+    error.is("ValueError") && error.message() == "local_model_failed" && get(&error.metrics(), "upstream_status") == &json!(503)
 }

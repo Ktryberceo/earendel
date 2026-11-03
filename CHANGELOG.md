@@ -9,6 +9,13 @@
   otherwise the chat says why it was not read.
 - The live suite keeps the person's saved pasteboard in a private folder and removes it after.
 
+### A job waits while the engine loads its model; read-only answers come without an archive
+- A developer job no longer fails in seconds when the engine answers 503 because the model is still
+  loading or waits for memory: it asks again every 10 s, for at most 10 minutes. The engine's words are
+  kept with any refused request.
+- A question about the project's code or a request to only run it answers with the person's last message
+  as its request, in the chat, with the files and lines it found; no archive is attached, also on failure.
+
 ### A question about the project's code reads the project, changes nothing
 - In a chat that has a project, a request to find or show its code («trova in quali file e righe…»,
   «dove viene letto il file CSV nel progetto?», «mostrami la funzione che…») now continues the
