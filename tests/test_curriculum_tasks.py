@@ -3,7 +3,6 @@ by the pre-registered rule, no task overlapping the bench, the runner wired to i
 import hashlib
 import importlib.util
 import json
-import os
 import subprocess
 import sys
 import unittest
@@ -16,9 +15,11 @@ TASKS = sorted(p.parent for p in (CURRICULUM / 'tasks').glob('*/task.json'))
 
 def verify(task, project):
     task_json = json.loads((task / 'task.json').read_text())
-    done = subprocess.run([sys.executable, '-B', str(task / task_json['verifier']), str(project)],
-                          capture_output=True, text=True, timeout=600,
-                          preexec_fn=lambda: os.nice(10))
+    # nice(1) rather than preexec_fn=os.nice: Python code in the forked child of this multi-threaded
+    # suite failed under load ("Exception occurred in preexec_fn", check.sh 2026-11-03); no
+    # Python runs between fork and exec now, and the verifier still runs at nice 10.
+    done = subprocess.run(['/usr/bin/nice', '-n', '10', sys.executable, '-B', str(task / task_json['verifier']), str(project)],
+                          capture_output=True, text=True, timeout=600)
     return done.returncode, done.stdout + done.stderr
 
 
