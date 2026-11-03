@@ -168,7 +168,7 @@ fn an_italian_ledger_gets_a_card_with_its_types() {
     assert_eq!(column(&card, 0, "colonna_15")["empty"], l.rows);
     assert_eq!(card["tables"][0]["sample"].as_array().unwrap().len(), 5);
     let text = earendel_tables::card_text(&card);
-    assert!(text.contains("\"Data scadenza\" date dd/mm/yyyy"), "{text}");
+    assert!(text.contains("\"Data scadenza\" date (dd/mm/yyyy in the file)"), "{text}");
     assert!(text.len() < 4000, "the card is {} characters:\n{text}", text.len());
     // Prepared once: the second card comes from the cache.
     assert_eq!(tables.card(&file)["cached"], true);
@@ -465,4 +465,28 @@ fn probe_a_file() {
     let start = Instant::now();
     let card = Tables::new(d.0.join("cache")).card(&file);
     println!("PROBE {:.2}s {}", start.elapsed().as_secs_f64(), serde_json::to_string(&card).unwrap().chars().take(3000).collect::<String>());
+}
+
+/// Live final28i: «residuo in euro» summed EUR and USD. A currency column is marked in the card, and a
+/// sum that neither filters nor groups by it carries a warning; a date compared with text is explained.
+#[test]
+fn a_sum_over_mixed_currencies_carries_a_warning() {
+    let d = dir("currency");
+    let file = d.0.join("conti.csv");
+    write(&file, "Cliente;Valuta;Importo;Scadenza\nAlfa;EUR;1.000,00;01/02/2026\nBeta;USD;500,00;01/03/2026\nAlfa;EUR;250,50;01/04/2026\n".as_bytes());
+    let tables = Tables::new(d.0.join("cache"));
+    let card = tables.card(&file);
+    assert_eq!(column(&card, 0, "Valuta")["currency"], true, "{card}");
+    assert!(earendel_tables::card_text(&card).contains("never add up amounts of different currencies"));
+    let mixed = tables.query(&file, "SELECT sum(Importo) FROM t", None);
+    assert!(mixed["warning"].as_str().unwrap_or("").starts_with("somma di valute diverse"), "{mixed}");
+    for sql in ["SELECT sum(Importo) FROM t WHERE Valuta = 'EUR'", "SELECT \"Valuta\", sum(Importo) FROM t GROUP BY 1", "SELECT count(*) FROM t"] {
+        assert!(tables.query(&file, sql, None).get("warning").is_none(), "{sql}");
+    }
+    let wrong = tables.query(&file, "SELECT count(*) FROM t WHERE Scadenza < '03/11/2026'", None);
+    assert_eq!(wrong["ok"], false, "{wrong}");
+    assert!(wrong["detail"].as_str().unwrap().contains("DATE 'yyyy-mm-dd'"), "{wrong}");
+    let one = d.0.join("solo-euro.csv");
+    write(&one, "Cliente;Valuta;Importo\nAlfa;EUR;1,00\nBeta;EUR;2,00\n".as_bytes());
+    assert!(tables.query(&one, "SELECT sum(Importo) FROM t", None).get("warning").is_none(), "one currency: no warning");
 }

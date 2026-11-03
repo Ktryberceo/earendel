@@ -262,7 +262,7 @@ class Tools:
         __metadata__=None,
     ) -> str:
         """
-        Risponde da una tabella allegata (CSV, TSV, Excel, XML) di qualunque dimensione senza leggerla tutta: senza sql dà colonne, tipi e prime righe; con sql esegue una SELECT (DuckDB) su tutte le righe e dà risultati esatti. Usalo per ogni totale, conteggio, classifica, filtro o raggruppamento per data su una tabella, e rispondi dal risultato.
+        Risponde da una tabella allegata (CSV, TSV, Excel, XML) di qualunque dimensione senza leggerla tutta: senza sql dà colonne, tipi e prime righe; con sql esegue una SELECT (DuckDB) su tutte le righe e dà risultati esatti. Usalo per ogni totale, conteggio, classifica, filtro o raggruppamento per data su una tabella, e rispondi dal risultato. Se c'è una colonna di valuta, filtra o raggruppa per valuta; se il risultato porta un avviso, riferiscilo.
         :param sql: Una SELECT sulla tabella t (in un Excel, sui nomi dei fogli dati dalla scheda), nomi di colonna tra virgolette doppie, per esempio SELECT "Cliente", sum("Importo") FROM t GROUP BY ALL ORDER BY 2 DESC LIMIT 10; date: "Scadenza" < oggi() - INTERVAL 90 DAY
         :param file: Facoltativo: il nome del file, se sono allegate più tabelle
         :param limit: Facoltativo: quante righe mostrare, al massimo 200
@@ -290,6 +290,8 @@ class Tools:
         if result.get('ok'):
             # The figures the answer may quote (earendel_tabular.guarded_answer, the filter's outlet).
             earendel_tabular.remember_figures(chat_id, json.dumps(result.get('rows', [])) + result.get('card_text', ''), result=bool(sql))
+            if result.get('warning'):
+                earendel_tabular.remember_warning(chat_id, result['warning'])
         if sql and __event_emitter__ is not None:
             # The person sees the query the figures come from.
             await __event_emitter__({'type': 'status', 'data': {'description': f'Query su {name}: {sql[:300]}', 'done': True}})

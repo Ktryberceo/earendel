@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Tables: amounts in different currencies are never summed together silently
+- Live final28j: every «in euro» question on a ledger with EUR and USD summed both and called the
+  result EUR. A column whose values are currencies is marked in the card («never add up amounts of
+  different currencies; filter or group by this column»), the tool's description and the table
+  reminder say so, and a SUM or AVG that neither filters nor groups by such a column carries the
+  warning «somma di valute diverse», which the chat adds to the answer when the model leaves it out.
+- Date columns read «date (dd/mm/yyyy in the file)» and the card says to compare with DATE
+  'yyyy-mm-dd'; a query that compares a date with text gets that hint in its error.
+
 ### Tables: the model is reminded to query, and a table that cannot be prepared says why
 - Live final28i, a 120,000-row synthetic ledger: the table was prepared (card in 2 s, right rows and
   clients), but on follow-ups Heavy wrote totals without calling query_table («3.969.968,08 €»

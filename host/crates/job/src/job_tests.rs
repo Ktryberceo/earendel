@@ -1206,7 +1206,7 @@ fn query_table_gives_a_card_and_exact_totals_of_an_attached_table() {
     let card = call(json!({"path": "build/in/fatture.csv"}));
     assert_eq!(card["ok"], json!(true), "{card}");
     let text = card["card"].as_str().unwrap();
-    assert!(text.contains("Table t: 3 rows") && text.contains("\"Importo\" number") && text.contains("\"Scadenza\" date dd/mm/yyyy"), "{text}");
+    assert!(text.contains("Table t: 3 rows") && text.contains("\"Importo\" number") && text.contains("\"Scadenza\" date (dd/mm/yyyy in the file)"), "{text}");
     let sums = call(json!({"path": "build/in/fatture.csv", "sql": "SELECT \"Cliente\", sum(\"Importo\") FROM t GROUP BY 1 ORDER BY 1"}));
     assert_eq!(sums["rows"], json!([["Alfa Srl", "1200.55"], ["Beta Snc", "79.50"]]), "{sums}");
     let wrong = call(json!({"path": "build/in/fatture.csv", "sql": "SELECT \"Totale\" FROM t"}));
