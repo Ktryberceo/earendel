@@ -3,8 +3,9 @@
 //! timelines (LEARNINGS 2026-11-02, output/final27-esiti.md), with sequences of requests. Every step
 //! checks the invariants:
 //!
-//! 1. no load ever grows swap; while swap grows, a load leaves the margin by the strict figure alone
-//!    (final27v: a growth of 0.9 GB caused earlier kept Heavy out with 36.4 GB free);
+//! 1. no load ever grows swap; while swap grows, a load leaves the margin by the strict figure alone,
+//!    a model on the CPU by its own size (final27v: a growth of 0.9 GB caused earlier kept Heavy out
+//!    with 36.4 GB free; final28b: the documents model on the CPU was judged as 0 GB);
 //! 2. no model serving a running request is unloaded;
 //! 3. Light and Heavy swap roles at most once per change of memory, and Light's own calls (the
 //!    classifier) never send away the chat model the person is using;
@@ -126,7 +127,7 @@ struct Sim {
 }
 
 fn model(id: &str, role: Role, resident: bool, projector: bool) -> Model {
-    Model { id: id.into(), role, gb: memory_gb(role, 1), loaded: false, busy: false, resident, kept: false, projector, last_used: None }
+    Model { id: id.into(), role, gb: memory_gb(role, 1), cpu_gb: 0.0, loaded: false, busy: false, resident, kept: false, projector, last_used: None }
 }
 
 impl Sim {
@@ -246,7 +247,9 @@ impl Sim {
             self.fail(format!("invariant 1: {id} loaded into memory a restarting app frees for a moment and takes back"));
         }
         if let Some(g) = self.growth() {
-            if gb <= 1e-9 || gb + AVAILABLE_MARGIN_GB > self.strict() + 1e-6 {
+            // On the CPU by its own size (final28b: judged as 0 GB).
+            let size = if gb <= 1e-9 { self.models.iter().find(|m| m.id == id).unwrap().cpu_gb } else { gb };
+            if size <= 1e-9 || size + AVAILABLE_MARGIN_GB > self.strict() + 1e-6 {
                 self.fail(format!("invariant 1: {id} ({gb:.1} GB) loaded while swap grew {g:.1} GB with {:.1} GB free by the strict figure", self.strict()));
             }
         }
@@ -467,7 +470,8 @@ impl Sim {
                     // place_documents_model: on the GPU only when it fits beside the loaded models.
                     let v = self.view();
                     let gpu = earendel_engine::policy::fit(&v, "embedding", memory_gb(Role::Embedding, 1), false, |_| false).ok;
-                    self.get("embedding").gb = if gpu { memory_gb(Role::Embedding, 1) } else { 0.0 };
+                    let m = self.get("embedding");
+                    (m.gb, m.cpu_gb) = if gpu { (memory_gb(Role::Embedding, 1), 0.0) } else { (0.0, memory_gb(Role::Embedding, 1)) };
                     self.request(Role::Embedding, false, false, 0);
                 }
                 Ev::Pressure => {

@@ -5,6 +5,20 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-03 — A refusal answered on the spot becomes a loop when the caller sends many requests.**
+  final28b, 07:01: Open WebUI sent a long document's pieces to `/api/embed` together; with swap grown
+  1.3 GB each one was refused at once and logged («qwen3-embedding-4b not loaded: … servono 0,0 GB, ne
+  restano 0,0»), dozens of lines within seconds, until the minute's growth passed. Two causes: the
+  documents model on the CPU counted 0 GB in the policy's view (`memory_of` gives 0 on the CPU, for the
+  budget), so the swap stop could not judge it; and the memory decision came before the one-at-a-time
+  lock. Fix: `policy::Model::cpu_gb` (its size in memory on the CPU, judged against the strict figure
+  while swap grows), and `embed` decides under the lock, waiting with pauses of 0.25 s to 8 s for at
+  most two swap windows; pieces queued behind one that gave up are refused with it, quietly. Chosen over
+  exempting the small model: with the strict figure at 0.0 GB even 3.8 GB goes to swap, and the
+  indexing only needs to wait for the minute's growth to pass. Tests: facade
+  `a_document_s_pieces_wait_for_swap_to_settle_instead_of_being_refused_in_a_loop`,
+  `while_swap_grows_the_documents_model_on_the_cpu_is_judged_by_its_size`; `memory_sim` invariant 1.
+
 - **2026-11-03 — Swap's growth is a trend, not a veto; and a busy Heavy must step down between requests.**
   final27v, 02:40–03:28, a job of 47 min with turns of 90–160 s: (1) «lo swap è cresciuto di 0,9 GB di
   recente (servono 34,0 GB …, macOS ne ha liberi 36,4)» repeated, although nothing the job loaded had

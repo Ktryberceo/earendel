@@ -1068,6 +1068,70 @@ fn documents_on_the_cpu_never_make_a_model_unload() {
     assert_eq!(w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/models/unload").count(), 0);
 }
 
+/// The documents model on the CPU in a world whose swap the test sets, with a short growth window.
+fn world_cpu_documents(strict: f64, swap: Arc<Mutex<f64>>) -> World {
+    world_with(vec![], move |c| {
+        c.memory_budget_gb = Some(37.0);
+        c.available_memory = Some(Arc::new(move || Some(strict)));
+        c.swap = Some(Arc::new(move || Some((*swap.lock().unwrap(), 20.0))));
+        c.swap_window = Duration::from_millis(800);
+    })
+}
+
+/// final28b, 07:01: swap had grown 1.3 GB and a long document's pieces each asked for the documents
+/// model at once; each was refused on the spot and engine.log had dozens of identical lines within
+/// seconds. The pieces wait, one at a time with growing pauses, until swap holds still: none refused.
+#[test]
+fn a_document_s_pieces_wait_for_swap_to_settle_instead_of_being_refused_in_a_loop() {
+    let swap = Arc::new(Mutex::new(10.0));
+    let w = world_cpu_documents(6.0, swap.clone());
+    // The reaper records the reading before the growth.
+    std::thread::sleep(Duration::from_millis(300));
+    *swap.lock().unwrap() = 11.3;
+    let port = w.port;
+    let threads: Vec<_> = (0..8).map(|i| std::thread::spawn(move || request(port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": format!("parte {i}")}))))).collect();
+    for t in threads {
+        let (status, body) = t.join().unwrap();
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    }
+    let sent = w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/v1/embeddings").count();
+    assert_eq!(sent, 8, "every piece indexed once");
+}
+
+/// final28b: «servono 0,0 GB, ne restano 0,0» — on the CPU the documents model counted 0 GB, so while
+/// swap grew it was refused whatever the room, and the note had no numbers. Its size is in memory on
+/// the CPU too: with the strict figure holding it and the margin it loads at once; without, the
+/// refusal says what it needs.
+#[test]
+fn while_swap_grows_the_documents_model_on_the_cpu_is_judged_by_its_size() {
+    let growing = |strict: f64| {
+        let swap = Arc::new(Mutex::new(10.0));
+        let w = world_cpu_documents(strict, swap.clone());
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (bump, done) = (swap.clone(), stop.clone());
+        let grower = std::thread::spawn(move || {
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                *bump.lock().unwrap() += 0.4;
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        std::thread::sleep(Duration::from_millis(400));
+        let started = std::time::Instant::now();
+        let (status, body) = request(w.port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": "x"})));
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        grower.join().unwrap();
+        (status, String::from_utf8_lossy(&body).to_string(), started.elapsed())
+    };
+    // 3.77 + 5 = 8.77 GB fit in 30 by the strict figure: no wait.
+    let (status, body, took) = growing(30.0);
+    assert_eq!(status, 200, "{body}");
+    assert!(took < Duration::from_millis(400), "loaded without waiting, took {took:?}");
+    // In 6 GB it does not, and swap keeps growing past the wait: refused with its own size.
+    let (status, body, _) = growing(6.0);
+    assert_eq!(status, 503, "{body}");
+    assert!(body.contains("servono 3,8 GB") && !body.contains("0,0 GB"), "{body}");
+}
+
 /// Many embedding requests at once (a document's pieces) that do not fit beside the residents: each
 /// one decides alone and none sends a resident away (before the memory plan: one unload, not eight).
 #[test]

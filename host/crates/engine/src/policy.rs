@@ -38,6 +38,9 @@ pub struct Model {
     pub role: Role,
     /// GB it takes at the slots it has, or will load with; 0 on the CPU.
     pub gb: f64,
+    /// GB it takes in memory on the CPU (0 on the GPU, where `gb` counts): outside the budget, but
+    /// while swap grows it must fit the strict figure (final28b: judged as 0.0 GB, «servono 0,0 GB»).
+    pub cpu_gb: f64,
     pub loaded: bool,
     /// A request runs on it now.
     pub busy: bool,
@@ -172,15 +175,17 @@ pub fn fit(v: &View, want: &str, need: f64, explicit: bool, may_leave: impl Fn(&
     let used = v.used_gb(want);
     let mut leaving: Vec<&Model> = v.models.iter().filter(|m| m.loaded && !m.busy && m.id != want && may_leave(m)).collect();
     leaving.sort_by(|a, b| a.kept.cmp(&b.kept).then(a.gb.total_cmp(&b.gb)).then(a.last_used.cmp(&b.last_used)));
-    // Nothing to load on the GPU (a CPU model) fits unless swap grows: its KV is still memory. While
-    // swap grows a load needs the strict reading: what leaves goes to the apps paging out.
+    // Nothing to load on the GPU (a CPU model) fits while swap is steady; while swap grows its own size
+    // must fit the strict figure with the margin, without anything leaving for it. While swap grows a
+    // load needs the strict reading: what leaves goes to the apps paging out.
+    let cpu = if need <= EPS { v.model(want).map_or(0.0, |m| m.cpu_gb) } else { 0.0 };
     let by_room = |freed: f64| match room {
         Some(a) => need + AVAILABLE_MARGIN_GB <= a + freed + EPS || (growth.is_none() && need <= freed + EPS),
         None => growth.is_none(),
     };
     let fits_with = |freed: f64| {
         if need <= EPS {
-            return growth.is_none();
+            return growth.is_none() || room.is_some_and(|a| cpu + AVAILABLE_MARGIN_GB <= a + EPS);
         }
         by_room(freed) && v.budget_gb.is_none_or(|b| used - freed + need <= b + EPS)
     };
@@ -195,6 +200,9 @@ pub fn fit(v: &View, want: &str, need: f64, explicit: bool, may_leave: impl Fn(&
     }
     let ok = fits_with(freed);
     let all: f64 = leaving.iter().map(|m| m.gb).sum();
+    if need <= EPS {
+        return Fit { ok, need_gb: cpu, left_gb: room.map_or(cpu, |a| (a - AVAILABLE_MARGIN_GB).max(0.0)), unload: Vec::new(), swap_growth_gb: growth };
+    }
     let left = [v.budget_gb.map(|b| b - used + all), room.map(|a| a + all - AVAILABLE_MARGIN_GB)].into_iter().flatten().fold(f64::INFINITY, f64::min);
     Fit { ok, need_gb: need, left_gb: if left.is_finite() { left.max(0.0) } else { need }, unload: if ok { unload } else { Vec::new() }, swap_growth_gb: growth }
 }
@@ -245,6 +253,12 @@ impl Note {
             }
             (false, None) => p.why(self.asked, self.need_gb, self.left_gb),
         }
+    }
+
+    /// [`Note::why`] for engine.log: English in either language (final28b: the Italian note in a log
+    /// whose other lines are English).
+    pub fn log_line(&self, budget_gb: f64) -> String {
+        earendel_i18n::in_english(|| self.why(budget_gb))
     }
 
     /// The note that opens an answer given by `by`.

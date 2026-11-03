@@ -65,6 +65,15 @@ pub fn english() -> bool {
     INSTALLED.load(Ordering::Relaxed) && std::fs::read_to_string(file()).ok().and_then(|text| parse(&text)).unwrap_or(false)
 }
 
+/// `f` in English on this thread, whatever Earendel's language, and the language given back after:
+/// for a log line built from a person's text (engine.log is read in English beside its other lines).
+pub fn in_english<T>(f: impl FnOnce() -> T) -> T {
+    let before = FORCED.with(|c| c.replace(Some(true)));
+    let out = f();
+    FORCED.with(|c| c.set(before));
+    out
+}
+
 /// The Italian or the English of one text, by Earendel's language (both written at the call site).
 pub fn pick(italian: &'static str, english: &'static str) -> &'static str {
     if self::english() {
