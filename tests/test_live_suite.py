@@ -426,6 +426,153 @@ class EmptiedComposer(unittest.TestCase):
         self.assertEqual(waits, [10, 60])
 
 
+def _jsonl(*records) -> str:
+    import json
+    return "".join(json.dumps(r) + "\n" for r in records)
+
+
+def _turn_records(rid: str, at: float) -> list[dict]:
+    return [{"event": "request", "request_id": rid, "timestamp": at},
+            {"event": "route", "request_id": rid, "route": "chat", "route_source": "rule", "elapsed_ms": 83, "timestamp": at + 0.1},
+            {"event": "first_content", "request_id": rid, "elapsed_ms": 7685, "timestamp": at + 7.7},
+            {"event": "terminal", "request_id": rid, "outcome": "succeeded", "elapsed_ms": 9827, "timestamp": at + 9.8}]
+
+
+class HostRewritesEvents(unittest.TestCase):
+    """The host rewrites events.jsonl every 60 s once it holds events older than 24 h (a new file
+    renamed over the old one, shorter by the pruned head): run rd213 missed a CSV answer the host
+    had recorded because the suite kept reading from its byte offset into the old file."""
+
+    def setUp(self):
+        self.path = Path(tempfile.mkdtemp()) / "events.jsonl"
+        self.old = [{"event": "step", "timestamp": 1000.0 + i, "pad": "x" * 200} for i in range(50)]
+        self.path.write_text(_jsonl(*self.old))
+
+    def rewrite(self, *records):
+        # Like Store::rewrite: write a temporary file, rename it over events.jsonl (a new inode).
+        tmp = self.path.with_name(".rotate-1")
+        tmp.write_text(_jsonl(*self.old[40:], *records))
+        tmp.replace(self.path)
+
+    def test_a_turn_is_followed_across_a_rewrite_by_its_request_id(self):
+        tail = livekit.Tail(self.path)
+        since = tail.mark()
+        self.rewrite(*_turn_records("f445", since.at + 0.5))
+        turn = livekit.follow_request(tail, since, 1, FakeDriver("", []))
+        self.assertEqual((turn.request_id, turn.outcome, turn.first_ms, turn.route_source), ("f445", "succeeded", 7685, "rule"))
+
+    def test_after_a_rewrite_only_records_from_the_mark_on_are_read(self):
+        tail = livekit.Tail(self.path)
+        since = tail.mark()
+        self.rewrite({"event": "request", "request_id": "before", "timestamp": since.at - 5},
+                     {"event": "request", "request_id": "after", "timestamp": since.at + 1})
+        self.assertEqual([r["request_id"] for r in tail.records(since)], ["after"])
+
+    def test_appends_without_a_rewrite_are_read_from_the_offset(self):
+        tail = livekit.Tail(self.path)
+        since = tail.mark()
+        with self.path.open("a") as f:
+            f.write(_jsonl({"event": "request", "request_id": "next", "timestamp": since.at + 1}))
+        self.assertEqual([r["request_id"] for r in tail.records(since)], ["next"])
+
+
+class OwnRequestById(unittest.TestCase):
+    def test_a_request_claimed_by_an_earlier_step_is_not_taken_again(self):
+        path = Path(tempfile.mkdtemp()) / "events.jsonl"
+        path.write_text("")
+        tail = livekit.Tail(path)
+        since = tail.mark()
+        path.write_text(_jsonl(*_turn_records("late", since.at + 1), *_turn_records("mine", since.at + 20)))
+        claimed = {"late"}
+        turn = livekit.follow_request(tail, since, 1, FakeDriver("", []), claimed)
+        self.assertEqual(turn.request_id, "mine")
+        self.assertIn("mine", claimed)
+
+
+class AppAnsweredSuiteDidNotSee(unittest.TestCase):
+    def setUp(self):
+        self.path = Path(tempfile.mkdtemp()) / "events.jsonl"
+        self.path.write_text("")
+        self.ctx = ctx_with(FakeDriver("", []))
+        self.ctx.events = livekit.Tail(self.path)
+
+    def test_unseen_when_the_host_has_the_turns_end(self):
+        since = self.ctx.events.mark()
+        self.path.write_text(_jsonl(*_turn_records("f445", since.at + 1)))
+        turn = livekit.Turn(question="q", request_id="f445")
+        with self.assertRaises(livekit.Unseen) as e:
+            self.ctx.check_unseen(since, turn)
+        self.assertIn("the app answered but the suite did not see it", str(e.exception))
+        self.assertIn("f445", str(e.exception))
+        self.assertEqual(turn.outcome, "succeeded")
+
+    def test_unseen_finds_an_unclaimed_request_after_the_mark(self):
+        since = self.ctx.events.mark()
+        self.path.write_text(_jsonl(*_turn_records("89cf", since.at + 1)))
+        with self.assertRaises(livekit.Unseen):
+            self.ctx.check_unseen(since)
+        self.assertIn("89cf", self.ctx.claimed)
+
+    def test_no_unseen_when_the_host_never_ended_it(self):
+        since = self.ctx.events.mark()
+        self.path.write_text(_jsonl(*_turn_records("f445", since.at + 1)[:2]))
+        self.ctx.check_unseen(since, livekit.Turn(question="q", request_id="f445"))  # no raise
+
+    def test_send_reports_unseen_not_a_failure(self):
+        since_box = {}
+        self.ctx.type_in_composer = lambda text: "pasted"
+        self.ctx.submit = lambda text, since, how: since_box.setdefault("since", since)
+        # follow_request sees nothing in time; the host has the whole turn.
+        with mock.patch.object(scenarios, "follow_request", lambda *a, **k: livekit.Turn(question="")), \
+                mock.patch("time.sleep"):
+            orig = self.ctx.events.mark
+
+            def mark():
+                m = orig()
+                self.path.write_text(_jsonl(*_turn_records("f445", m.at + 1)))
+                return m
+            self.ctx.events.mark = mark
+            with self.assertRaises(livekit.Unseen):
+                self.ctx.send("domanda")
+
+    def test_unseen_is_its_own_status_and_exit_code(self):
+        self.assertIn("UNSEEN", livekit.STATUS_ORDER)
+        out = Path(tempfile.mkdtemp()) / "report.md"
+        livekit.write_report(out, {"started": "now"}, [livekit.Result("csv", "CSV", status="UNSEEN", reason="r")], [])
+        self.assertIn("UNSEEN 1", out.read_text())
+
+
+class PreviousRequestFirst(unittest.TestCase):
+    """rd213: long-document gave up while its answer ran; the terminal step then ran in a busy app."""
+
+    def setUp(self):
+        self.path = Path(tempfile.mkdtemp()) / "events.jsonl"
+        self.ctx = ctx_with(FakeDriver("", []))
+        self.ctx.events = livekit.Tail(self.path)
+
+    def test_the_next_step_waits_for_a_request_left_running(self):
+        import time as t
+        self.path.write_text(_jsonl(*_turn_records("89cf", t.time())[:2]))
+        waits = []
+
+        def wait(check, timeout, every=0.5):
+            waits.append(timeout)
+            with self.path.open("a") as f:
+                f.write(_jsonl(_turn_records("89cf", t.time())[3]))
+            return check()
+        self.ctx.d.wait = wait
+        suite._settle(self.ctx)
+        self.assertEqual(waits, [600])
+        self.assertEqual(self.ctx.result.checks[-1].label, "waited for the previous request")
+        self.assertIn("89cf", self.ctx.claimed)
+
+    def test_requests_from_before_the_run_are_not_waited_for(self):
+        self.path.write_text(_jsonl(*_turn_records("old", self.ctx.started_at - 60)[:2]))
+        self.ctx.d.wait = lambda *a, **k: self.fail("waited")
+        suite._settle(self.ctx)
+        self.assertEqual(self.ctx.result.checks, [])
+
+
 class Foreground(unittest.TestCase):
     """The guard stops only for input the suite did not send (fake clock, fake HID idle)."""
 

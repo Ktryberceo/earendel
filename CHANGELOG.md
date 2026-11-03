@@ -15,6 +15,15 @@
   righe.», «Spiega…»), go straight to the chat. Any other sentence, a work word, or a table, log, image
   or code file still goes to the classifier.
 
+### Live suite: each step reads its own request, also after the host prunes its event log
+- In run rd213 the suite missed a CSV answer the host had recorded (request f445ca7a, done in
+  9.8 s) and waited 300 s: the host rewrites events.jsonl every 60 s once it holds events older than
+  24 h, and the suite kept reading from a byte offset into the old file. It now notices the rewrite
+  and reads the new file by time from its mark. Each step follows its own request by id, skipping
+  ones claimed by an earlier step, and waits for any request of the run still running before it
+  starts. When the host has a step's request and its end but the suite missed it, the step is
+  UNSEEN (the app answered, the suite did not see it) instead of FAIL or BLOCKED.
+
 ### Chat: a question on an attached document routes in one quick call
 - Every turn with an attachment waited for a second, thinking classifier call (13-15 s on a 120 KB
   text in final28c). On text documents (PDF, Word, text, Markdown) a message with no work word and no

@@ -19,8 +19,8 @@ from pathlib import Path
 import known_answers as fixtures
 import settings_pages
 from livekit import (PersonBack, EGRESS, KEY_A, KEY_DELETE, KEY_ESCAPE, KEY_G, KEY_N, KEY_RETURN, SUPPORT,
-                     TEST_PREFIX, TOOL, Blocked, Check, Driver, Result, Skipped, Tail, Turn, EVENTS,
-                     ENGINE_LOG, defaults_read, follow_request, http_ok, port_open, swap_used_mb)
+                     TEST_PREFIX, TOOL, Blocked, Check, Driver, Result, Skipped, Tail, Turn, Unseen, EVENTS,
+                     ENGINE_LOG, defaults_read, follow_request, unseen, http_ok, port_open, swap_used_mb)
 
 WORK = "Earendel"  # the work window's title, the same in both languages
 
@@ -54,6 +54,8 @@ class Ctx:
     egress: Tail = field(default_factory=lambda: Tail(EGRESS))
     typing_works: bool | None = None  # Unicode to the pid: fails after «Riavvia ora» or open -a
     swap_start_mb: float = 0.0
+    started_at: float = field(default_factory=time.time)  # requests before this are not the run's
+    claimed: set = field(default_factory=set)  # request ids already matched to a step of this run
     swap: list = field(default_factory=list)
 
     # recording
@@ -150,15 +152,25 @@ class Ctx:
         since = self.events.mark()
         start = time.monotonic()
         self.submit(text, since, how)
-        turn = follow_request(self.events, since, timeout, self.d)
+        turn = follow_request(self.events, since, timeout, self.d, self.claimed)
         turn.question = text
         turn.wall_s = time.monotonic() - start
+        if turn.outcome is None and not self.d.dry:
+            self.check_unseen(since, turn)
         if turn.request_id is None and not self.d.dry:
             raise Blocked("the message was sent but the host recorded no request")
         time.sleep(1.5)
         turn.answer = self.answer_after(text)
         self.evidence(f"turn-{int(time.time())}.txt", f"{text}\n\n{turn.summary()}\n\n{turn.answer}\n")
         return turn
+
+    def check_unseen(self, since: int, turn: Turn | None = None) -> None:
+        """The suite gave up waiting: if events.jsonl, read whole again, has this step's request
+        and its end, the app answered and the suite did not see it. Raised as Unseen (status
+        UNSEEN), never counted as a failure of the app."""
+        got = unseen(self.events, since, turn, self.claimed)
+        if got:
+            raise Unseen(f"the app answered but the suite did not see it: {got}")
 
     def submit(self, text: str, since: int, how: str) -> None:
         """Return once the text has settled, proven by the host's own «request» event; then Return
@@ -178,6 +190,7 @@ class Ctx:
             if previous and text[:30] not in self.composer_text():
                 if self.d.wait(sent, 60):
                     break
+                self.check_unseen(since)
                 raise Blocked(f"the composer emptied after «{previous}» but the host recorded no request in 60 s")
             act()
             previous = label
@@ -185,6 +198,7 @@ class Ctx:
                 break
         else:
             if not self.d.wait(sent, 60 if text[:30] not in self.composer_text() else 1):
+                self.check_unseen(since)
                 raise Blocked("Return did not send: no request reached the host (Return ×2 and the send button tried)")
         if previous and previous != "Return":
             self.note("sent", f"by {previous} (Return alone did not reach the page)")
@@ -646,7 +660,9 @@ def quick_entry(ctx: Ctx) -> None:
         ctx.d.type(text)
     since = ctx.events.mark()
     ctx.d.press("AXButton", "=" + ctx.L("Invia"), window=window)
-    turn = follow_request(ctx.events, since, 180, ctx.d)
+    turn = follow_request(ctx.events, since, 180, ctx.d, ctx.claimed)
+    if turn.outcome is None and not ctx.d.dry:
+        ctx.check_unseen(since, turn)
     ctx.check("the host answers", turn.first_ms is not None, turn.summary())
     time.sleep(2)
     ctx.work_window()

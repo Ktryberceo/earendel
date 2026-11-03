@@ -38,6 +38,11 @@ class Blocked(Exception):
     """The suite could not drive the app here (an element missing, a sheet not shown): no verdict."""
 
 
+class Unseen(Blocked):
+    """The host recorded the request and its end in events.jsonl, but the suite did not see it in
+    time: a fault of the suite's reading, not of the app."""
+
+
 class PersonBack(Exception):
     """--foreground only: someone touched the keyboard or the mouse; the foreground part stops."""
 
@@ -421,32 +426,65 @@ class Driver:
 
 # --- the app's logs ---------------------------------------------------------------------------
 
+class Mark(int):
+    """A byte offset into a log, plus what it needs to survive the log being rewritten: the file's
+    inode and the clock time of the mark. The host rewrites events.jsonl every 60 s once it holds
+    events older than 24 h (runtime_diagnostics.rs, emit_inner → rewrite: a new file renamed over
+    the old one), so an offset into the old file points past the new records (live run rd213)."""
+
+    def __new__(cls, offset: int, inode: int | None, at: float):
+        m = super().__new__(cls, offset)
+        m.inode, m.at = inode, at
+        return m
+
+
 class Tail:
     """New lines of a log since mark(): the app's own record of what happened."""
 
     def __init__(self, path: Path):
         self.path = path
-        self.offset = 0
+        self.offset: int = 0
 
-    def mark(self) -> int:
-        self.offset = self.path.stat().st_size if self.path.exists() else 0
+    def mark(self) -> Mark:
+        st = self.path.stat() if self.path.exists() else None
+        self.offset = Mark(st.st_size if st else 0, st.st_ino if st else None, time.time())
         return self.offset
+
+    def replaced(self, since: int) -> bool:
+        """The file was rewritten (another inode, or shorter than the mark) since `since`."""
+        if not self.path.exists():
+            return False
+        st = self.path.stat()
+        inode = getattr(since, "inode", None)
+        return (inode is not None and st.st_ino != inode) or st.st_size < since
 
     def lines(self, since: int | None = None) -> list[str]:
         if not self.path.exists():
             return []
+        since = self.offset if since is None else since
         with self.path.open("rb") as f:
-            f.seek(self.offset if since is None else since)
-            return f.read().decode("utf-8", "replace").splitlines()
+            f.seek(0 if self.replaced(since) else since)
+            return f.read().decode("utf-8", "replace").split("\n")
 
     def records(self, since: int | None = None) -> list[dict]:
+        """JSON records since the mark. After a rewrite the whole file is read and the records are
+        kept by their own timestamp, never later than the mark's clock time."""
+        since = self.offset if since is None else since
+        at = getattr(since, "at", None)
+        whole = self.replaced(since)
         out = []
         for l in self.lines(since):
             try:
-                out.append(json.loads(l))
+                r = json.loads(l)
             except ValueError:
-                pass
+                continue
+            if whole and at is not None and not (isinstance(r, dict) and r.get("timestamp", 0) >= at):
+                continue
+            out.append(r)
         return out
+
+    def all_records(self) -> list[dict]:
+        return self.records(Mark(0, None, 0.0))
 
 
 @dataclass
@@ -469,31 +507,66 @@ class Turn:
                 f"first text {s(self.first_ms)}, end {s(self.total_ms)}, outcome {self.outcome or '—'}")
 
 
-def follow_request(events: Tail, since: int, timeout: float, driver: Driver) -> Turn | None:
-    """The first request after `since`, followed to its terminal event."""
+def follow_request(events: Tail, since: int, timeout: float, driver: Driver, claimed: set | None = None) -> Turn:
+    """The first request after `since` that no earlier step claimed, followed to its terminal event
+    by its request id."""
     turn = Turn(question="")
+    claimed = set() if claimed is None else claimed
 
     def step():
         recs = events.records(since)
         if turn.request_id is None:
-            req = next((r for r in recs if r.get("event") == "request"), None)
+            req = next((r for r in recs if r.get("event") == "request" and r.get("request_id") not in claimed), None)
             if not req:
                 return None
             turn.request_id = req.get("request_id")
-        mine = [r for r in recs if r.get("request_id") == turn.request_id]
-        for r in mine:
-            ev = r.get("event")
-            if ev == "route" and turn.route is None:
-                turn.route, turn.route_source, turn.route_ms = r.get("route"), r.get("route_source"), r.get("elapsed_ms")
-            elif ev == "first_content" and turn.first_ms is None:
-                turn.first_ms = r.get("elapsed_ms")
-            elif ev == "terminal":
-                turn.outcome, turn.total_ms = r.get("outcome"), r.get("elapsed_ms")
-                return True
-        return None
+            claimed.add(turn.request_id)
+        return read_turn(turn, recs)
 
     driver.wait(step, timeout)
     return turn
+
+
+def read_turn(turn: Turn, recs: list[dict]) -> bool | None:
+    """Fills `turn` from the records of its request id; True once its terminal event is there."""
+    for r in recs:
+        if r.get("request_id") != turn.request_id:
+            continue
+        ev = r.get("event")
+        if ev == "route" and turn.route is None:
+            turn.route, turn.route_source, turn.route_ms = r.get("route"), r.get("route_source"), r.get("elapsed_ms")
+        elif ev == "first_content" and turn.first_ms is None:
+            turn.first_ms = r.get("elapsed_ms")
+        elif ev == "terminal":
+            turn.outcome, turn.total_ms = r.get("outcome"), r.get("elapsed_ms")
+            return True
+    return None
+
+
+def unseen(events: Tail, since: int, turn: Turn | None = None, claimed: set | None = None) -> str | None:
+    """After the suite gave up on a turn: reads the whole of events.jsonl again. If the host has the
+    turn's request (by id, or the first unclaimed one after the mark) and its terminal event, the
+    app answered and only the suite's reading missed it; returns what the host recorded."""
+    recs = events.all_records()
+    at = getattr(since, "at", 0.0)
+    rid = turn.request_id if turn else None
+    if rid is None:
+        req = next((r for r in recs if r.get("event") == "request" and r.get("timestamp", 0) >= at
+                    and r.get("request_id") not in (claimed or set())), None)
+        if not req:
+            return None
+        rid = req.get("request_id")
+    found = Turn(question="", request_id=rid)
+    if not read_turn(found, recs):
+        return None
+    if claimed is not None:
+        claimed.add(rid)
+    if turn is not None:
+        turn.request_id = rid
+        read_turn(turn, recs)
+    end = next((r.get("timestamp") for r in recs if r.get("request_id") == rid and r.get("event") == "terminal"), None)
+    when = time.strftime("%H:%M:%S", time.localtime(end)) if end else "?"
+    return f"request {rid[:8]} ended {when}: {found.summary()}"
 
 
 # --- the Mac ----------------------------------------------------------------------------------
@@ -527,14 +600,16 @@ def other_model_jobs() -> list[str]:
             and "grep" not in l]
 
 
-def open_requests(events: Tail, window_s: float = 180) -> list[str]:
-    """Requests of the last minutes with no terminal event: someone is using Arc right now."""
+def open_requests(events: Tail, window_s: float = 180, after: float = 0.0) -> list[str]:
+    """Requests of the last minutes (and not before `after`) with no terminal event: someone, or an
+    earlier step of the suite, is using Arc right now."""
     if not events.path.exists():
         return []
     size = events.path.stat().st_size
     recs = events.records(max(0, size - 400_000))
     now = time.time()
-    started = {r["request_id"]: r for r in recs if r.get("event") == "request" and now - r.get("timestamp", 0) < window_s}
+    started = {r["request_id"]: r for r in recs if r.get("event") == "request"
+               and now - r.get("timestamp", 0) < window_s and r.get("timestamp", 0) >= after}
     ended = {r.get("request_id") for r in recs if r.get("event") == "terminal"}
     return [rid for rid in started if rid not in ended]
 
@@ -564,7 +639,7 @@ class Result:
     reason: str = ""
 
 
-STATUS_ORDER = {"FAIL": 0, "BLOCKED": 1, "STOPPED": 2, "PASS": 3, "DRY": 4, "SKIP": 5}
+STATUS_ORDER = {"FAIL": 0, "BLOCKED": 1, "UNSEEN": 2, "STOPPED": 3, "PASS": 4, "DRY": 5, "SKIP": 6}
 
 
 def write_report(path: Path, header: dict, results: list[Result], swap: list[tuple[str, float]]) -> None:
