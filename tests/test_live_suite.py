@@ -275,10 +275,51 @@ class SendingIsProvedByTheHost(unittest.TestCase):
 
 
 class Foreground(unittest.TestCase):
-    def test_stops_when_someone_touches_the_mac(self):
+    """The guard stops only for input the suite did not send (fake clock, fake HID idle)."""
+
+    def driver(self):
+        clock = {"now": 1000.0}
         d = livekit.Driver(foreground=True)
-        with mock.patch.object(d, "idle_seconds", return_value=1.0), self.assertRaises(livekit.PersonBack):
-            d.wait(lambda: False, 5)
+        d.clock = lambda: clock["now"]
+        d.last_input = 0.0  # clock time of the last HID input
+        d.idle_seconds = lambda: clock["now"] - d.last_input
+        d.run = lambda *a, **kw: (d.own_input.append(clock["now"]) if a[0] in ("key", "activate") else None) or (0, "")
+        return d, clock
+
+    def test_its_own_events_never_stop_it(self):
+        d, clock = self.driver()
+        d.watch()  # the foreground part starts at 1000
+        for t in (1001.0, 1010.0, 1030.0):
+            clock["now"] = t
+            d.key(36)            # the suite posts Return…
+            d.last_input = t + 0.2   # …and the system counts an input right after it
+            clock["now"] = t + 2.5
+            d.watch()
+
+    def test_an_input_long_after_its_own_event_stops_it(self):
+        d, clock = self.driver()
+        d.watch()
+        clock["now"] = 1001.0
+        d.key(36)
+        d.last_input = 1001.1
+        clock["now"] = 1020.0
+        d.last_input = 1019.0    # nothing of the suite's near 1019
+        with self.assertRaisesRegex(livekit.PersonBack, "did not send"):
+            d.watch()
+
+    def test_input_before_the_run_does_not_count(self):
+        d, clock = self.driver()
+        d.last_input = 990.0     # before the foreground part began (the preflight judged that)
+        d.watch()
+
+    def test_a_launch_counts_as_its_own(self):
+        d, clock = self.driver()
+        d.watch()
+        clock["now"] = 1005.0
+        d.mark_own()
+        d.last_input = 1007.0
+        clock["now"] = 1012.0
+        d.watch()
 
     def test_background_runs_never_check(self):
         d = livekit.Driver(foreground=False)

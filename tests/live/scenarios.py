@@ -310,6 +310,7 @@ def start(ctx: Ctx) -> None:
         else:
             t0 = time.monotonic()
             if not d.dry:
+                d.mark_own()
                 subprocess.run(["open", "-g", ctx.opts.launch])
             d.forget_pid()
             if d.wait(lambda: len(d.app_pids()) == 1 and ctx.ready(), 240):
@@ -630,6 +631,7 @@ def _switch_language(ctx: Ctx, title: str, language: str) -> None:
     if not d.wait(lambda: d.find("AXButton", "=" + d.L("Riavvia ora"), window=W), 6) and not d.dry:
         raise Blocked(f"«{d.L('Riavvia ora')}» did not appear after choosing {title}")
     old = d.pid
+    d.mark_own()  # the restart brings a new copy's windows up
     t0 = time.monotonic()
     d.press("AXButton", "=" + d.L("Riavvia ora"), window=W)
     swapped = d.wait(lambda: old not in d.app_pids() and len(d.app_pids()) == 1, 120)
