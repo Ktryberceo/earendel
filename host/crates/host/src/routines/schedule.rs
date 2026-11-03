@@ -1,6 +1,7 @@
 //! Routine schedules: parsed from a short Italian or English phrase without a model, stored as
 //! JSON, and turned into the next run in local wall time (the Mac's zone; DST-safe).
 
+use crate::language::{tr, trf};
 use serde_json::{json, Value};
 
 /// When a routine runs. Minutes are minutes after local midnight; weekday 0 is Monday.
@@ -126,13 +127,13 @@ fn parse_hhmm(text: &str) -> Option<u32> {
 impl Schedule {
     pub fn describe(&self) -> String {
         match self {
-            Schedule::Daily { minute } => format!("Ogni giorno alle {}", hhmm(*minute)),
-            Schedule::Weekdays { minute } => format!("Dal lunedì al venerdì alle {}", hhmm(*minute)),
+            Schedule::Daily { minute } => trf!("Ogni giorno alle {}", hhmm(*minute)),
+            Schedule::Weekdays { minute } => trf!("Dal lunedì al venerdì alle {}", hhmm(*minute)),
             Schedule::Weekly { weekday, minute } => {
-                format!("Ogni {} alle {}", DAY_NAMES[*weekday as usize], hhmm(*minute))
+                trf!("Ogni {} alle {}", tr(DAY_NAMES[*weekday as usize]), hhmm(*minute))
             }
-            Schedule::EveryHours { hours: 1 } => "Ogni ora".into(),
-            Schedule::EveryHours { hours } => format!("Ogni {hours} ore"),
+            Schedule::EveryHours { hours: 1 } => tr("Ogni ora").into(),
+            Schedule::EveryHours { hours } => trf!("Ogni {} ore", hours),
         }
     }
 

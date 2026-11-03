@@ -244,7 +244,7 @@ impl Heavy<'_> {
             Val::Dict(pairs) => parts.extend(pairs.iter().map(|(k, _)| Val::Str(k.clone()))),
             other => return Err(PyExc::new("TypeError", format!("'{}' object is not iterable", io::val_type(other)))),
         }
-        let unavailable = || PyExc::new("ValueError", "Dimensione del download non disponibile.");
+        let unavailable = || PyExc::new("ValueError", crate::language::tr("Dimensione del download non disponibile."));
         if parts.len() < 2 {
             return Err(unavailable());
         }
@@ -325,7 +325,7 @@ impl Heavy<'_> {
         match outcome {
             Ok(()) => {}
             Err(e) if e.is("Exception") => {
-                result.insert("detail".into(), json!("Inventario non disponibile. Controlla Ollama e riprova."));
+                result.insert("detail".into(), json!(crate::language::tr("Inventario non disponibile. Controlla Ollama e riprova.")));
             }
             Err(e) => return Err(e),
         }
@@ -335,17 +335,17 @@ impl Heavy<'_> {
         if embedded {
             result.insert("engine".into(), json!("embedded"));
             if result["state"] == json!("absent") {
-                result.insert("detail".into(), json!(EMBEDDED_ABSENT));
+                result.insert("detail".into(), json!(crate::language::tr(EMBEDDED_ABSENT)));
             }
         }
         if metadata_wanted(details, &result["installed"], embedded) {
             match self.download_metadata() {
                 Ok(Value::Object(meta)) => result.extend(meta),
                 Ok(_) => {
-                    result.insert("size_error".into(), json!("Dimensione non disponibile: riconnettiti e riprova. Nessun download avviato."));
+                    result.insert("size_error".into(), json!(crate::language::tr("Dimensione non disponibile: riconnettiti e riprova. Nessun download avviato.")));
                 }
                 Err(e) if e.is("Exception") => {
-                    result.insert("size_error".into(), json!("Dimensione non disponibile: riconnettiti e riprova. Nessun download avviato."));
+                    result.insert("size_error".into(), json!(crate::language::tr("Dimensione non disponibile: riconnettiti e riprova. Nessun download avviato.")));
                 }
                 Err(e) => return Err(e),
             }

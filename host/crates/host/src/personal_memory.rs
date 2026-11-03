@@ -27,6 +27,7 @@
 //! session_search's MCP endpoint), and the rows Open WebUI had kept become proposals once
 //! ([`import_open_webui`], run by the setup's pin step).
 
+use crate::language::{tr, trf};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -352,33 +353,33 @@ pub const TOOL_DESCRIPTION: &str = concat!(
 /// `(text for the model, is_error)`.
 pub fn tool_answer(path: &Path, arguments: &Value, now: i64, chat: Option<&str>) -> (String, bool) {
     let Some(text) = arguments.get("testo").and_then(Value::as_str).map(|t| t.trim().trim_end_matches(['.', '!']).trim()).filter(|t| !t.is_empty()) else {
-        return ("Scrivi in testo che cosa ricordare.".into(), true);
+        return (tr("Scrivi in testo che cosa ricordare.").into(), true);
     };
     let Ok(mut memory) = load(path) else {
-        return ("Il file della memoria non si legge: non ho proposto nulla.".into(), true);
+        return (tr("Il file della memoria non si legge: non ho proposto nulla.").into(), true);
     };
     if let Some(same) = memory.confirmed().find(|e| e.text.to_lowercase() == text.to_lowercase()) {
-        return (format!("È già nella Memoria: «{}». Dillo in una frase.", same.text), false);
+        return (trf!("È già nella Memoria: «{}». Dillo in una frase.", same.text), false);
     }
     let this_turn = |e: &&Entry| e.said.as_ref().is_some_and(|(c, at)| (c.is_empty() || chat == Some(c.as_str())) && now - at <= TURN_S);
     if let Some(said) = memory.entries.iter().filter(this_turn).max_by_key(|e| e.said.as_ref().map(|(_, at)| *at)) {
         return if said.confirmed {
-            (format!("È già nella Memoria: «{}». Dillo in una frase.", said.text), false)
+            (trf!("È già nella Memoria: «{}». Dillo in una frase.", said.text), false)
         } else {
-            (format!("È già proposto nella pagina Memoria: «{}». Non proporre altro. Rispondi in una frase: «L'ho proposto: confermalo nella pagina Memoria.»", said.text), false)
+            (trf!("È già proposto nella pagina Memoria: «{}». Non proporre altro. Rispondi in una frase: «L'ho proposto: confermalo nella pagina Memoria.»", said.text), false)
         };
     }
     let entry = match memory.add(text, "proposal", false, now) {
         Ok(entry) => entry,
-        Err("too_long") => return (format!("Troppo lungo: al massimo {ENTRY_CHARS} caratteri."), true),
-        Err("too_many_pending") => return (format!("Ci sono già {MAX_PENDING} proposte nella pagina Memoria: la persona deve prima confermarle o eliminarle."), true),
-        Err(why) => return (format!("Non ho proposto nulla ({why})."), true),
+        Err("too_long") => return (trf!("Troppo lungo: al massimo {} caratteri.", ENTRY_CHARS), true),
+        Err("too_many_pending") => return (trf!("Ci sono già {} proposte nella pagina Memoria: la persona deve prima confermarle o eliminarle.", MAX_PENDING), true),
+        Err(why) => return (trf!("Non ho proposto nulla ({}).", why), true),
     };
     if save(path, &memory).is_err() {
-        return ("La memoria non si è potuta salvare.".into(), true);
+        return (tr("La memoria non si è potuta salvare.").into(), true);
     }
     (
-        format!("Proposto nella pagina Memoria, in attesa di conferma: «{}». Rispondi in una frase: «L'ho proposto: confermalo nella pagina Memoria.» Non dire che l'hai salvato o memorizzato.", entry.text),
+        trf!("Proposto nella pagina Memoria, in attesa di conferma: «{}». Rispondi in una frase: «L'ho proposto: confermalo nella pagina Memoria.» Non dire che l'hai salvato o memorizzato.", entry.text),
         false,
     )
 }

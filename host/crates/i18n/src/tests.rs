@@ -238,9 +238,10 @@ fn sources() -> Vec<Source> {
         .collect()
 }
 
-/// `const NAME: [(&str, &str); N]` tables whose second texts are handed to `tr` by value:
-/// (file, NAME).
-const TABLES: &[(&str, &str)] = &[("job/src/developer_checker.rs", "REASONS")];
+/// `const NAME: [&str; N]` (stride 1) or `[(&str, &str); N]` (stride 2: the second of each pair)
+/// tables whose texts are handed to `tr` by value: (file, NAME, stride).
+const TABLES: &[(&str, &str, usize)] =
+    &[("job/src/developer_checker.rs", "REASONS", 2), ("host/src/routines/schedule.rs", "DAY_NAMES", 1)];
 
 /// A key handed to `tr` / `trf!` and where.
 struct Use {
@@ -277,7 +278,7 @@ fn uses(sources: &[Source]) -> (Vec<Use>, Vec<String>) {
     }
     let mut found = Vec::new();
     let mut problems = Vec::new();
-    for (path, name) in TABLES {
+    for (path, name, stride) in TABLES {
         let Some(s) = sources.iter().find(|s| s.path == *path) else {
             problems.push(format!("TABLES lists a missing file {path}"));
             continue;
@@ -288,8 +289,8 @@ fn uses(sources: &[Source]) -> (Vec<Use>, Vec<String>) {
         };
         let end = start + s.code[start..].find("];").unwrap_or(0);
         let values: Vec<_> = literals(&s.code).into_iter().filter(|l| l.start > start && l.end <= end).collect();
-        for pair in values.chunks(2) {
-            if let [_, value] = pair {
+        for group in values.chunks(*stride) {
+            if let Some(value) = group.last().filter(|_| group.len() == *stride) {
                 found.push(Use { path: s.path.clone(), key: value.value.clone(), formatted: false });
             }
         }
@@ -318,10 +319,13 @@ fn uses(sources: &[Source]) -> (Vec<Use>, Vec<String>) {
                 let name: String = arg.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == ':').collect();
                 let name = name.rsplit("::").next().unwrap_or("").to_string();
                 if formatted || name.is_empty() || !name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
-                    let from_table = !formatted && TABLES.iter().any(|(p, _)| *p == s.path);
+                    let from_table = !formatted && TABLES.iter().any(|(p, _, _)| *p == s.path);
                     if !from_table && !(pat == "tr(" && arg.starts_with(')')) && !s.code[..call].ends_with("fn ") {
                         problems.push(format!("{}: tr/trf! needs a literal or a &str const, got `{}`", s.path, &arg[..arg.len().min(40)]));
                     }
+                    continue;
+                }
+                if TABLES.iter().any(|(p, n, _)| *p == s.path && *n == name) {
                     continue;
                 }
                 // The const of this file, else every const of that name (an import is not resolved).
