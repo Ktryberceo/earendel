@@ -128,10 +128,22 @@ def b_page(ctx, row: str, heading: str | None = None, timeout: float = 8) -> boo
     return bool(ctx.d.wait(lambda: b_page_shown(ctx, row), timeout))
 
 
-def b_back(ctx) -> bool:
-    """«Torna alla conversazione» on the page shown, if it has one; true once the chat shows."""
-    pressed = ctx.d.press("AXButton", "=" + ctx.L("Torna alla conversazione"), window=B_WORK, required=False)
-    return pressed
+def b_back(ctx, row: str | None = None) -> bool:
+    """«Torna alla conversazione» on the page shown; true once pressed (and, with `row`, once that
+    page's own line is gone). Each matching button is tried in turn: on 2026-11-04 the first match
+    was not the shown page's (B-060, B-073), while the same press hid Capacità (B-026)."""
+    d = ctx.d
+    match = "=" + ctx.L("Torna alla conversazione")
+    count = max(1, len(d.find("AXButton", match, window=B_WORK, limit=8)))
+    for nth in range(1, count + 1):
+        pressed = d.act("press", "AXButton", match, window=B_WORK, nth=nth, required=False)
+        if row is None:
+            if pressed:
+                return True
+            continue
+        if d.wait(lambda: not b_page_shown(ctx, row), 3) or d.dry:
+            return True
+    return False
 
 
 def b_leave_page(ctx) -> None:
@@ -174,13 +186,31 @@ def b_type(ctx, role: str, match: str, text: str, window=B_WORK, clear: bool = T
     return bool(d.set(role, match, text, window=window, sheet=sheet, required=False) and d.wait(got, 2))
 
 
-def b_choose(ctx, popup_match: str, item: str, window=B_WORK, sheet=False) -> bool:
-    """Opens a native pop-up button and picks a menu item by its exact title."""
+def b_menu_items(ctx, popup_match: str, window=B_WORK, sheet=False) -> list[str]:
+    """The titles of a native pop-up's menu, read while it is open (pressed twice if the first
+    read finds nothing: on 2026-11-04 the menu was sometimes not there yet, B-037…B-057)."""
     d = ctx.d
-    d.press("AXPopUpButton", popup_match, window=window, sheet=sheet)
-    d.wait(lambda: d.find("AXMenuItem", "=" + item, window=window, limit=1) or d.find("AXMenuItem", "=" + item, limit=1), 4)
-    return d.press("AXMenuItem", "=" + item, window=window, required=False) or \
-        d.press("AXMenuItem", "=" + item, required=False)
+    for _ in range(2):
+        d.press("AXPopUpButton", popup_match, window=window, sheet=sheet, required=False)
+        items = d.wait(lambda: [r["title"] for r in d.find("AXMenuItem", "*", window=window, limit=80) if r.get("title")]
+                       or [r["title"] for r in d.find("AXMenuItem", "*", limit=80) if r.get("title")], 6) or []
+        d.key(KEY_ESCAPE)
+        if items:
+            return items
+        time.sleep(0.5)
+    return []
+
+
+def b_choose(ctx, popup_match: str, item: str, window=B_WORK, sheet=False) -> bool:
+    """Opens a native pop-up button and picks a menu item by its exact title; true once the
+    pop-up shows it (its action has run)."""
+    d = ctx.d
+    d.press("AXPopUpButton", popup_match, window=window, sheet=sheet, required=False)
+    d.wait(lambda: d.find("AXMenuItem", "=" + item, window=window, limit=1) or d.find("AXMenuItem", "=" + item, limit=1), 6)
+    if not (d.press("AXMenuItem", "=" + item, window=window, required=False) or d.press("AXMenuItem", "=" + item, required=False)):
+        d.key(KEY_ESCAPE)
+        return False
+    return bool(d.wait(lambda: b_popup_value(ctx, popup_match, window, sheet) == item, 4)) or d.dry
 
 
 def b_popup_value(ctx, popup_match: str, window=B_WORK, sheet=False) -> str:
@@ -188,11 +218,34 @@ def b_popup_value(ctx, popup_match: str, window=B_WORK, sheet=False) -> str:
     return rows[0].get("value", "") if rows else ""
 
 
-def b_front_app() -> str:
-    """The name of the app in front (lsappinfo), to see that an action opened another app."""
-    out = subprocess.run(["lsappinfo", "info", "-only", "name", subprocess.run(["lsappinfo", "front"], capture_output=True,
-                         text=True).stdout.strip()], capture_output=True, text=True).stdout
-    return out.split("=", 1)[-1].strip().strip('"') if "=" in out else ""
+def b_front_app(ctx) -> str:
+    """The process name of the app in front (the driver's `frontmost` pid, then ps): to see that
+    an action brought another app forward. lsappinfo answered «[ NULL ]» on 2026-11-04 (B-015/016)."""
+    if ctx.d.dry:
+        return ""
+    pid = ctx.d.run("frontmost", pid=False, quiet=True)[1].strip()
+    if not pid.isdigit():
+        return ""
+    out = subprocess.run(["ps", "-p", pid, "-o", "comm="], capture_output=True, text=True).stdout.strip()
+    return Path(out).name if out else ""
+
+
+def b_choose_in_panel(ctx, path: Path, button: str, window: str | None = None, timeout: float = 8) -> bool:
+    """An open panel, as a sheet on `window` or a window of its own (NSOpenPanel.begin): ⌘⇧G, the
+    path, Return, then its button; true once the panel is gone."""
+    d = ctx.d
+    where = lambda: next((r for r in d.find("AXButton", "=" + button, limit=4)
+                          if window is None or r.get("window") != window or r.get("sheet") == "1"), None)
+    found = d.wait(where, timeout)
+    if not found:
+        return False
+    d.key(5, "cmd,shift")
+    time.sleep(0.8)
+    d.type(str(path))
+    d.key(KEY_RETURN)
+    time.sleep(1.0)
+    d.press("AXButton", "=" + button, window=found["window"], sheet=found.get("sheet") == "1", required=False)
+    return bool(d.wait(lambda: not where(), 6))
 
 
 def b_to_trash(path: Path) -> str:
