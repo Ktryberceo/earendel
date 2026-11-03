@@ -211,6 +211,9 @@ def tool_used(ctx, job: dict | None, tool: str, extra=None) -> None:
     if ctx.d.dry:
         ctx.check(f"{tool} called", True)
         return
+    if job is None:  # the job never ended: run_job recorded that failure, the tool has no verdict
+        ctx.note(f"{tool}", "not judged: no ended job")
+        return
     if not calls:
         raise NotRun(f"the model did not call {tool}{' as asked' if extra else ''} (used {dict(tools_of(job))})")
     ctx.check(f"{tool} called", True, short(json.dumps(calls[0].get("args"), ensure_ascii=False), 160))
