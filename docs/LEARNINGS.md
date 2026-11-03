@@ -1113,6 +1113,25 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   bytes went to the classifier; it now reads the first 2,000 and last 1,000 characters (7,081 bytes).
   The rules still scan the whole pasted text: about 20 s in a debug test build, not measured in release.
 
+- **2026-11-03 — WebKit's voice processing can hand the page digital silence; ask again without it.**
+  Live final28c: Open WebUI's voice call showed «In ascolto…» and never answered. No transcription
+  request in any open-webui.log, whisper-server never started (engine.log), TCC «Allowed», the
+  audio-input entitlement signed. The WebKit GPU process (`log show --predicate 'processID == <GPU pid>'`)
+  captured the default input, a Universal Audio Thunderbolt interface with 34 inputs, through Apple's
+  voice processing (`echoCancellation: true` → AUVoiceProcessor, «GetDataSourceForDevice … num sources
+  = 0», «AUHAL stream format error»), and its own report said `RTAID … node=ulout rms:[-119.78]` every
+  10 s of the call: the page got zeros, Open WebUI's sound test (any bin over −55 dB) never fired, nothing
+  was recorded. Fix in loader.js: a stream below −100 dBFS for 1.5 s is asked for again with
+  echoCancellation, noiseSuppression and autoGainControl off (no real microphone is that quiet), a gate
+  gives zeros between words so Open WebUI's 2 s silence rule works over noise, and without the
+  processing the microphone is closed while Arc speaks. Checked in a real WKWebView with a synthetic
+  microphone (tests: tests/test_voice_call.cjs). Also learned there: WebKit's
+  `createMediaElementSource` gave zeros for a playing blob WAV on an http page, so Arc's voice is never
+  routed through Web Audio (its loudness comes from decoding the same blob); WebKit slows timers in a
+  covered window to about 1 Hz, so a rule that counts ticks instead of elapsed time stretches tenfold;
+  an AnalyserNode's frequency data is smoothed between calls, so read it every frame or it keeps
+  showing old sound. Not checked: which of the interface's inputs the plain capture takes.
+
 - **2026-11-03 — With Light yielded, the classifier runs on Heavy's chat slot: route by the words.**
   On final28b (long-document scenario), `route_source: model` took 12,962 and 12,081 ms. engine.log
   shows Heavy, not Light, reading the classifier prompts: 5,338 tokens with «0 reused … slot held 967»,

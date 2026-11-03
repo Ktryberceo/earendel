@@ -1,0 +1,198 @@
+// The voice conversation's microphone and orb (loader.js "Voice conversation microphone", "Voice
+// orb"). Final28c live: Open WebUI's call listened forever and never answered. WebKit captured the
+// founder's Universal Audio interface through Apple's voice processing (echoCancellation), which
+// handed the page digital silence (uplink rms −119.8 dB): Open WebUI never heard a word, so no
+// transcription request ever left the page. Fakes stand in for WebKit's media and Web Audio objects;
+// no microphone, no model.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const { test } = require('node:test');
+const source = fs.readFileSync('packaging/loader.js', 'utf8');
+const start = source.indexOf('// Voice conversation microphone');
+const end = source.indexOf('// The ⓘ under an answer');
+assert.ok(start > 0 && end > start, 'the voice sections exist, before the usage tooltip');
+const code = source.slice(start, end);
+
+// A microphone whose samples are `level()` (a constant amplitude), with tracks that record stop().
+function microphone(level) {
+  const track = {stopped: false, stop() { this.stopped = true; }};
+  return {level, tracks: [track], getTracks() { return this.tracks; }, getAudioTracks() { return this.tracks; }};
+}
+
+function page({levels, reduceMotion = false}) {
+  const asked = [];
+  const clock = {now: 0};
+  const mics = [];
+  const timers = [];
+  let streams = levels.slice();
+  const element = {paused: true, muted: false, addEventListener() {}};
+  class AudioContext {
+    constructor() { this.state = 'running'; this.currentTime = 0; this.destination = {}; }
+    resume() { this.state = 'running'; }
+    createMediaStreamSource(stream) { return {stream, connect(node) { node.input = stream; }, disconnect() {}}; }
+    createMediaElementSource() { throw new Error('Arc\'s voice is never routed through Web Audio'); }
+    createAnalyser() {
+      return {fftSize: 2048, connect() {}, getFloatTimeDomainData(buffer) {
+        const v = this.input ? this.input.level() : 0;
+        for (let i = 0; i < buffer.length; i++) buffer[i] = i % 2 ? v : -v;
+      }};
+    }
+    createDelay() { return {delayTime: {value: 0}, connect() {}}; }
+    createGain() {
+      const gain = {value: 0, setTargetAtTime(v) { this.value = v; }};
+      return {gain, connect() {}};
+    }
+    createMediaStreamDestination() {
+      const track = {stopped: false, stop() { this.stopped = true; }};
+      return {stream: {out: true, getTracks: () => [track], getAudioTracks: () => [track]}};
+    }
+  }
+  const gains = [];
+  const RealGain = AudioContext.prototype.createGain;
+  AudioContext.prototype.createGain = function () { const g = RealGain.call(this); gains.push(g.gain); return g; };
+  const mediaDevices = {
+    getUserMedia(constraints) {
+      asked.push(JSON.parse(JSON.stringify(constraints)));
+      const level = streams.length > 1 ? streams.shift() : streams[0];
+      const mic = microphone(typeof level === 'function' ? level : () => level);
+      mics.push(mic);
+      return Promise.resolve(mic);
+    }
+  };
+  const document = {
+    hidden: false, head: {appendChild() {}}, documentElement: {},
+    getElementById: (id) => (id === 'audioElement' ? element : null),
+    querySelector: () => null, addEventListener() {},
+    createElement: () => ({style: {}, classList: {add() {}}, setAttribute() {}, appendChild() {}})
+  };
+  const window = {AudioContext, matchMedia: () => ({matches: reduceMotion})};
+  const context = {
+    window, document, navigator: {mediaDevices}, Float32Array, Promise, Math, Object, JSON, encodeURIComponent,
+    performance: {now: () => clock.now}, MutationObserver: undefined,
+    setInterval(fn) { timers.push(fn); return timers.length; }, clearInterval(id) { timers[id - 1] = null; },
+    setTimeout, requestAnimationFrame() { return 1; }, cancelAnimationFrame() {}
+  };
+  vm.runInNewContext(code, context);
+  return {window, mediaDevices, asked, mics, element, gains,
+    tick(n = 1, ms = 50) { for (let i = 0; i < n; i++) { clock.now += ms; timers.forEach((fn) => fn && fn()); } }};
+}
+
+const CALL = {audio: {echoCancellation: true, noiseSuppression: true, autoGainControl: true}};
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+test('a dead stream under voice processing is asked for again without it (final28c, UAD interface)', async () => {
+  const p = page({levels: [0, 0.05]});
+  const stream = await p.mediaDevices.getUserMedia(CALL);
+  assert.ok(stream.out, 'Open WebUI gets the stream made by the page');
+  p.tick(40); // 2 s of digital silence
+  await flush();
+  assert.equal(p.mics[0].tracks[0].stopped, true, 'the dead capture is stopped first');
+  assert.equal(p.asked.length, 2, 'asked a second time');
+  assert.deepEqual(p.asked[1].audio, {echoCancellation: false, noiseSuppression: false, autoGainControl: false});
+  const voice = p.window.__earendelVoice.state;
+  assert.equal(voice.plain, true);
+  p.tick(2);
+  assert.ok(voice.mic > 0.04, `the new stream is heard: ${voice.mic}`);
+  assert.equal(voice.dead, false);
+});
+
+test('a live microphone keeps the voice processing', async () => {
+  const p = page({levels: [0.02]});
+  await p.mediaDevices.getUserMedia(CALL);
+  p.tick(60);
+  await flush();
+  assert.equal(p.asked.length, 1);
+  assert.equal(p.window.__earendelVoice.state.plain, false);
+});
+
+test('dead even without the processing: the page says so instead of listening forever', async () => {
+  const p = page({levels: [0, 0]});
+  await p.mediaDevices.getUserMedia(CALL);
+  p.tick(40);
+  await flush();
+  p.tick(40);
+  assert.equal(p.asked.length, 2, 'only one more try');
+  assert.equal(p.window.__earendelVoice.state.dead, true);
+});
+
+test('the gate gives zeros over a steady noise and passes a voice', () => {
+  const {gate} = page({levels: [0.01]}).window.__earendelVoice;
+  const s = {};
+  // Fans: −45 dBFS steady. Within a few seconds the floor reaches it and the gate closes.
+  for (let i = 0; i < 100; i++) gate(s, 0.0056, 0.05);
+  assert.equal(s.open, false, `closed over steady noise (floor ${s.floor})`);
+  assert.equal(gate(s, 0.06, 0.05), true, 'a voice 20 dB over the noise opens it');
+  for (let i = 0; i < 5; i++) gate(s, 0.0056, 0.05);
+  assert.equal(s.open, true, 'held between syllables');
+  for (let i = 0; i < 20; i++) gate(s, 0.0056, 0.05);
+  assert.equal(s.open, false, 'closed after the hold, so Open WebUI hears its 2 s of silence');
+  const quiet = {};
+  for (let i = 0; i < 20; i++) gate(quiet, 0.0004, 0.05);
+  assert.equal(gate(quiet, 0.0009, 0.05), false, 'below −60 dBFS is never a voice');
+});
+
+test('stopping the stream releases the microphone', async () => {
+  const p = page({levels: [0.02]});
+  const stream = await p.mediaDevices.getUserMedia(CALL);
+  stream.getAudioTracks()[0].stop();
+  p.tick(1);
+  assert.equal(p.mics[0].tracks[0].stopped, true, 'the real microphone track stops with it');
+  assert.equal(stream.getAudioTracks()[0].stopped, true);
+  assert.equal(p.window.__earendelVoice.state.live, false);
+});
+
+test('without voice processing the microphone is closed while Arc speaks', async () => {
+  const p = page({levels: [0, 0.05]});
+  await p.mediaDevices.getUserMedia(CALL);
+  p.tick(40);
+  await flush();
+  p.tick(5);
+  const valve = p.gains[0];
+  assert.equal(valve.value, 1, 'open on the voice');
+  p.element.paused = false; // Arc speaks
+  p.tick(2);
+  assert.equal(p.window.__earendelVoice.state.speaking, true);
+  assert.equal(valve.value, 0, 'closed: Arc does not hear itself');
+  assert.equal(p.window.__earendelVoice.state.mic, 0);
+});
+
+test('video requests are left alone', async () => {
+  const p = page({levels: [0]});
+  const stream = await p.mediaDevices.getUserMedia({video: true});
+  assert.equal(stream.out, undefined);
+  p.tick(40);
+  assert.equal(p.asked.length, 1);
+});
+
+test('the orb shows what the call does', () => {
+  const {orbState} = page({levels: [0]}).window.__earendelOrb;
+  assert.equal(orbState(false, {live: true}), 'listening');
+  assert.equal(orbState(false, {live: true, dead: true}), 'idle');
+  assert.equal(orbState(true, {live: true}), 'thinking');
+  assert.equal(orbState(true, {live: true, speaking: true}), 'speaking');
+  assert.equal(orbState(false, {}), 'idle');
+});
+
+test('the dead-microphone note is in English too', () => {
+  const table = fs.readFileSync('packaging/en.lproj/Loader.strings', 'utf8');
+  assert.match(table, /"Il microfono non manda suono: scegli l'ingresso giusto in Impostazioni di Sistema › Suono\." = "/);
+});
+
+test('timers slowed to once a second (a covered window) count real time', async () => {
+  const p = page({levels: [0, 0.05]});
+  await p.mediaDevices.getUserMedia(CALL);
+  p.tick(2, 1000); // two ticks, two seconds
+  await flush();
+  assert.equal(p.asked.length, 2, 'the dead stream is noticed after 1.5 s of real time, not 30 ticks');
+});
+
+test("Arc's loudness comes from the sentence's own samples, 20 values a second", () => {
+  const {envelopeOf} = page({levels: [0]}).window.__earendelVoice;
+  const data = new Float32Array(48000);
+  for (let i = 24000; i < 48000; i++) data[i] = i % 2 ? 0.3 : -0.3;
+  const out = envelopeOf(data, 48000);
+  assert.equal(out.length, 20);
+  assert.equal(out[0], 0);
+  assert.ok(Math.abs(out[15] - 0.3) < 1e-6, String(out[15]));
+});
