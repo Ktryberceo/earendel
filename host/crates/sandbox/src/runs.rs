@@ -640,6 +640,7 @@ except (SyntaxError, ValueError) as e:
         }
         if self.live.is_none() && state.background.is_some() && state.beside.is_none() {
             state.beside = Some(None);
+            state.beside_stop = Some(Event::new());
             return Some(Slot::Beside);
         }
         None
@@ -657,8 +658,20 @@ except (SyntaxError, ValueError) as e:
             }
             Slot::Beside => {
                 state.beside = None;
+                state.beside_stop = None;
                 state.running = state.background.is_some();
             }
+        }
+    }
+
+    /// Before the background run gives its ports back: stop the command beside it, whose policy
+    /// may connect to them, and wait for it to end (its process group is killed at once).
+    fn stop_beside(&self) {
+        let Some(stop) = self.shared().beside_stop.clone() else { return };
+        stop.set();
+        let asked = std::time::Instant::now();
+        while self.shared().beside.is_some() && asked.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
 
@@ -1022,6 +1035,9 @@ except (SyntaxError, ValueError) as e:
             extra,
             slot,
         );
+        if slot == Slot::Background {
+            self.stop_beside();
+        }
         if let Some(ports) = ports.as_mut() {
             ports.close();
         }
@@ -1118,6 +1134,7 @@ except (SyntaxError, ValueError) as e:
             }
         };
         let mut policy = policy;
+        let mut beside_stop = None;
         {
             let mut state = self.shared();
             let marker = policy::policy_marker(&policy);
@@ -1132,6 +1149,7 @@ except (SyntaxError, ValueError) as e:
                         policy.push_str(&format!("\n(allow network-outbound (remote tcp {}))", policy::quote(&format!("localhost:{port}"))));
                     }
                     state.beside = Some(policy::policy_marker(&policy));
+                    beside_stop = state.beside_stop.clone();
                 }
             }
         }
@@ -1145,6 +1163,7 @@ except (SyntaxError, ValueError) as e:
             state.background.as_ref().and_then(|(_, m)| m.clone()).into_iter().chain(beside).collect()
         }));
         request.cancel = self.stop_events(cancel);
+        request.cancel.extend(beside_stop);
         request.sweep = sweep;
         request.cwd = (!cwd.is_empty()).then(|| self.root.path().join(cwd));
         request.file_limit = file_limit;
