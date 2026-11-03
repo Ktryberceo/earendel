@@ -5,6 +5,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-03 — final27t's +2.3 GB of swap during «rename-delete» and «settings» was not a model load.**
+  00:43–00:48: engine.log has no line after 00:42 (slot saves, restores, prewarm and «loaded again» all
+  log); the only llama-server children started at 00:40:43 and 00:40:47 (Heavy, Light); the only model
+  request was a developer job at 00:47:33 on the resident Heavy, failed in 1.9 s with no output
+  (RuntimeDiagnostics/events.jsonl); Open WebUI made no embedding or retrieval call (its one upload,
+  00:47:35, was `process=false`). Not excluded: an already-loaded model's KV pages touched as context
+  grows (a 16 670-token slot was saved at 00:42) — that needs RSS of the llama-server children sampled
+  over time. A load on the request path left no line; now it does («… loads for a request»).
+
 - **2026-11-03 — A restart frees memory for a moment; a reading taken then is not room.** Live suite
   on final27s, «English and back»: swap 14.8 -> 21.5 GB (+5.9) across two «Riavvia ora» in 43 s, while
   app/host/hold counts stayed 1/1/1. The engine did not restart (engine.log has one final27s start). With

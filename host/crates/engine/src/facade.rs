@@ -761,6 +761,15 @@ fn send_away(inner: &Inner, v: &crate::policy::View, id: &str, unload_ids: &[Str
     }
 }
 
+/// A request is about to load `id` (the router loads it with the request): engine.log says so with
+/// what it read, so every load leaves a line (final27t: a swap increase could be told apart from the
+/// engine only by the router's child processes).
+fn says_it_loads(v: &crate::policy::View, id: &str) {
+    let Some(m) = v.model(id).filter(|m| !m.loaded) else { return };
+    let read = |r: Option<f64>| r.map_or("?".to_string(), |g| format!("{g:.1}"));
+    eprintln!("[earendel-engine] {id} loads for a request ({:.1} GB; {} GB read, {} by macOS)", m.gb, read(v.reading.strict_gb), read(v.reading.macos_gb));
+}
+
 /// `id` stays kept forever, so [`rewarm`] loads it once it fits.
 fn keep_forever(inner: &Inner, id: &str) {
     let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
@@ -1585,6 +1594,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         match decision {
             crate::policy::Decision::Use { id: by, unload: leave, note: why } => {
                 send_away(inner, &v, &by, &leave);
+                says_it_loads(&v, &by);
                 if let Some(n) = &why {
                     if n.resident {
                         keep_forever(inner, &id);
@@ -2048,7 +2058,10 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
         let decision = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).admit(&v, &id, false, false, Instant::now());
         policy_log(inner);
         match decision {
-            crate::policy::Decision::Use { id: by, unload: leave, .. } if by == id => send_away(inner, &v, &id, &leave),
+            crate::policy::Decision::Use { id: by, unload: leave, .. } if by == id => {
+                send_away(inner, &v, &id, &leave);
+                says_it_loads(&v, &id);
+            }
             crate::policy::Decision::Refuse(n) => {
                 eprintln!("[earendel-engine] {id} not loaded: {}", n.why(p.budget_gb));
                 return Response::error(503, &n.refusal(p.budget_gb));
