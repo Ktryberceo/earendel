@@ -665,6 +665,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         configuration.websiteDataStore = .default()
         configuration.userContentController.addUserScript(startupScript(session: session))
         configuration.userContentController.addUserScript(workspaceScript())
+        // The voice call's numbers (loader.js) go to Application Support/Earendel/voice.log.
+        configuration.userContentController.add(VoiceLog(), name: VoiceLog.name)
         if let url = Bundle.main.url(forResource: "heavy-discovery", withExtension: "js"),
            let script = try? String(contentsOf: url, encoding: .utf8) {
             configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
