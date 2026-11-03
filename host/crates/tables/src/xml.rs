@@ -12,6 +12,15 @@ use std::path::{Path, PathBuf};
 /// The column that joins a nested table to its record.
 pub const RECORD_KEY: &str = "_record";
 const MAX_NESTED: usize = 5;
+/// Limits for a hostile file (security review 2026-11-03): nesting, distinct element paths, the
+/// text kept for one value; columns and cells use the workbook limits.
+const MAX_DEPTH: usize = 64;
+const MAX_PATHS: usize = 20_000;
+const MAX_VALUE_CHARS: usize = 65_536;
+
+fn too_large(what: &str) -> Failure {
+    fail("too_large", format!("The XML file has {what}: not read as a table."))
+}
 
 #[derive(Default)]
 struct Shape {
@@ -45,6 +54,9 @@ fn shapes(path: &Path) -> Result<(Vec<String>, HashMap<String, Shape>), Failure>
         let event = reader.read_event_into(&mut buf).map_err(unreadable)?;
         match &event {
             Event::Start(e) | Event::Empty(e) => {
+                if stack.len() >= MAX_DEPTH {
+                    return Err(too_large("elements nested more than 64 deep"));
+                }
                 if let Some(parent) = stack.last() {
                     shapes.get_mut(parent).expect("seen").has_children = true;
                 }
@@ -55,6 +67,9 @@ fn shapes(path: &Path) -> Result<(Vec<String>, HashMap<String, Shape>), Failure>
                     Shape::default()
                 });
                 shape.count += 1;
+                if order.len() > MAX_PATHS {
+                    return Err(too_large("more than 20,000 different element paths"));
+                }
                 shape.has_attributes |= e.attributes().next().is_some();
                 if matches!(event, Event::Start(_)) {
                     stack.push(here);
@@ -112,12 +127,18 @@ fn attribute_names(path: &Path) -> Result<HashMap<String, Vec<String>>, Failure>
         let event = reader.read_event_into(&mut buf).map_err(unreadable)?;
         match &event {
             Event::Start(e) | Event::Empty(e) => {
+                if stack.len() >= MAX_DEPTH {
+                    return Err(too_large("elements nested more than 64 deep"));
+                }
                 let name = local(e.local_name().as_ref());
                 let here = stack.last().map_or(name.clone(), |p: &String| format!("{p}/{name}"));
                 for attribute in e.attributes().flatten() {
                     let key = local(attribute.key.local_name().as_ref());
                     let list = found.entry(here.clone()).or_default();
                     if !list.contains(&key) {
+                        if list.len() >= crate::MAX_COLUMNS {
+                            return Err(too_large("an element with more than 16,384 attributes"));
+                        }
                         list.push(key);
                     }
                 }
@@ -166,6 +187,9 @@ pub fn sources(path: &Path, work: &Path) -> Result<Vec<Source>, Failure> {
         let deeper: Vec<String> = Vec::new();
         plans.push(Plan { path: n.clone(), table, columns: columns_of(n, &order, &shapes, &deeper, &attributes) });
     }
+    if plans.iter().any(|p| p.columns.len() > crate::MAX_COLUMNS) {
+        return Err(too_large("a record with more than 16,384 fields"));
+    }
     write(path, work, &plans)
 }
 
@@ -192,6 +216,7 @@ fn write(path: &Path, work: &Path, plans: &[Plan]) -> Result<Vec<Source>, Failur
     let mut reader = reader(path)?;
     let (mut stack, mut buf, mut open, mut texts) = (Vec::<String>::new(), Vec::new(), Vec::<Open>::new(), Vec::<String>::new());
     let mut record = 0usize;
+    let mut cells = 0u64;
     let put = |open: &mut Vec<Open>, plans: &[Plan], here: &str, key_suffix: Option<&str>, value: &str| {
         let Some(top) = open.last_mut() else { return };
         let plan = &plans[top.plan];
@@ -203,8 +228,9 @@ fn write(path: &Path, work: &Path, plans: &[Plan]) -> Result<Vec<Source>, Failur
         };
         if let Some(index) = plan.columns.iter().position(|c| c.0 == key) {
             let cell = &mut top.values[index];
-            if !value.is_empty() {
-                cell.push(value.to_string());
+            let kept: usize = cell.iter().map(String::len).sum();
+            if !value.is_empty() && kept < MAX_VALUE_CHARS {
+                cell.push(crate::head(value, MAX_VALUE_CHARS - kept));
             }
         }
     };
@@ -213,6 +239,9 @@ fn write(path: &Path, work: &Path, plans: &[Plan]) -> Result<Vec<Source>, Failur
         let empty = matches!(event, Event::Empty(_));
         match &event {
             Event::Start(e) | Event::Empty(e) => {
+                if stack.len() >= MAX_DEPTH {
+                    return Err(too_large("elements nested more than 64 deep"));
+                }
                 let name = local(e.local_name().as_ref());
                 let here = stack.last().map_or(name.clone(), |p: &String| format!("{p}/{name}"));
                 if let Some(&plan) = by_path.get(here.as_str()) {
@@ -230,12 +259,12 @@ fn write(path: &Path, work: &Path, plans: &[Plan]) -> Result<Vec<Source>, Failur
                 texts.push(String::new());
             }
             Event::Text(t) => {
-                if let Some(text) = texts.last_mut() {
+                if let Some(text) = texts.last_mut().filter(|t| t.len() < MAX_VALUE_CHARS) {
                     text.push_str(&t.decode().map_err(unreadable)?);
                 }
             }
             Event::CData(t) => {
-                if let Some(text) = texts.last_mut() {
+                if let Some(text) = texts.last_mut().filter(|t| t.len() < MAX_VALUE_CHARS) {
                     text.push_str(&String::from_utf8_lossy(t));
                 }
             }
@@ -268,6 +297,10 @@ fn write(path: &Path, work: &Path, plans: &[Plan]) -> Result<Vec<Source>, Failur
                 let mut row: Vec<String> = done.values.into_iter().map(|v| v.join("; ")).collect();
                 row.insert(0, record.to_string());
                 counts[done.plan] += 1;
+                cells += row.len() as u64;
+                if cells > crate::MAX_CELLS {
+                    return Err(too_large("more than 200 million cells"));
+                }
                 writers[done.plan].write_record(&row).map_err(|e| fail("cache_unavailable", e.to_string()))?;
             }
         }
@@ -295,4 +328,29 @@ fn write(path: &Path, work: &Path, plans: &[Plan]) -> Result<Vec<Source>, Failur
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hostile_xml_is_refused_before_it_costs_memory() {
+        let dir = std::env::temp_dir().join(format!("earendel-xml-limits-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let deep = dir.join("deep.xml");
+        std::fs::write(&deep, format!("{}{}", "<a>".repeat(10_000), "</a>".repeat(10_000))).unwrap();
+        assert_eq!(sources(&deep, &dir).err().expect("refused").reason, "too_large");
+        let wide = dir.join("wide.xml");
+        let fields: String = (0..30_000).map(|i| format!("<f{i}>1</f{i}>")).collect();
+        std::fs::write(&wide, format!("<r><x>{fields}</x><x>{fields}</x></r>")).unwrap();
+        assert_eq!(sources(&wide, &dir).err().expect("refused").reason, "too_large");
+        let long = dir.join("long.xml");
+        let value = "v".repeat(200_000);
+        std::fs::write(&long, format!("<r><x><a>{value}</a></x><x><a>b</a></x></r>")).unwrap();
+        let tables = sources(&long, &dir).ok().expect("read");
+        let text = std::fs::read_to_string(&tables[0].path).unwrap();
+        assert!(text.len() < MAX_VALUE_CHARS + 1000, "a value is cut at 64 KB: {}", text.len());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
