@@ -14,7 +14,7 @@ import os
 import re
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from reasoning import _text_of, apply_request, choose
 from file_contract import requested_file, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE, skill_input_error, skill_unavailable
@@ -221,6 +221,12 @@ QUERY_NOTE = ("<earendel>Each attached table is described by its card: columns, 
 
 
 CARD_WAIT_S = 45
+# An open question (insights, advice, an analysis) cites several figures: each from its own query,
+# grouped as its sentence says (live final28k: single invoices quoted as clients' totals).
+OPEN_QUESTION = re.compile(r"\b(insight\w*|consigl\w*|analisi|analizz\w*|suggeriment\w*|suggeris\w*|cosa\s+not\w*|"
+                           r"strategi\w*|priorit\w*|riassun\w*|advice|recommend\w*|analy[sz]\w*|summar\w*)\b", re.I)
+OPEN_REMINDER = (" [Per una domanda aperta: una query per ogni cifra che citerai, raggruppata come la frase la presenta "
+                 "(un totale per cliente: GROUP BY cliente; una singola fattura: dillo), e la valuta della riga.]")
 UNPREPARED_LINE = "Non riesco a preparare la tabella"
 UNPREPARED_NOTE = ("<earendel>An attached table could not be prepared. Begin the answer with exactly this sentence, "
                    "with the reason given in the attachment: «{line}: <motivo>». Give no figure from it.</earendel>")
@@ -521,8 +527,10 @@ def today_line(now=None, zone=None):
             now = datetime.now(ZoneInfo(zone))
         except Exception:
             now = datetime.now()
+    # The coming days with their weekday (live final28k: «scade lunedì 3 novembre», a Tuesday).
+    coming = ", ".join(f"{DAYS[(now + timedelta(days=d)).weekday()]} {(now + timedelta(days=d)).day}" for d in range(1, 8))
     return (f"Oggi è {DAYS[now.weekday()]} {now.day} {MONTHS[now.month - 1]} {now.year}, "
-            f"fuso orario {zone}. Per l'ora esatta chiama get_current_timestamp.")
+            f"fuso orario {zone}. Prossimi giorni: {coming}. Per l'ora esatta chiama get_current_timestamp.")
 
 
 # Memoria (host/crates/host/src/personal_memory.rs): the profile the host saved, at most this long.
@@ -975,7 +983,7 @@ class Filter:
             add_system_note(body, figures)
         if found.get("cards"):
             add_system_note(body, QUERY_NOTE)
-            remind_last_user(body, TABLE_REMINDER)
+            remind_last_user(body, TABLE_REMINDER + (OPEN_REMINDER if OPEN_QUESTION.search(question or "") else ""))
         if found.get("unprepared"):
             add_system_note(body, UNPREPARED_NOTE.format(line=UNPREPARED_LINE))
         if earendel_tabular is not None:
@@ -1061,6 +1069,15 @@ class Filter:
                 assistant["output"] = kept + [{"type": "message", "role": "assistant", "status": "completed",
                                                "content": [{"type": "output_text", "text": guarded}]}]
                 await _show(__event_emitter__, guarded)
+        if earendel_tabular is not None and isinstance(assistant, dict) and isinstance(assistant.get("content"), str):
+            note = earendel_tabular.weekday_note(assistant["content"])
+            if note and note not in assistant["content"]:
+                text = f"{assistant['content']}\n\n{note}"
+                assistant["content"] = text
+                kept = [o for o in assistant.get("output") or [] if isinstance(o, dict) and o.get("type") != "message"]
+                assistant["output"] = kept + [{"type": "message", "role": "assistant", "status": "completed",
+                                               "content": [{"type": "output_text", "text": text}]}]
+                await _show(__event_emitter__, text)
         decision = choose(question)
         if decision.kind == "calculation" and isinstance(assistant, dict):
             text = decision.shown or "Non ho un calcolo verificato per questa richiesta. Non invento il numero."

@@ -320,3 +320,42 @@ class OutletKeepsTheAnswer(unittest.TestCase):
         out = self.outlet('noted', self.TABLE)
         self.assertTrue(out.startswith(self.TABLE), repr(out))
         self.assertIn('332.809.644,87', out[len(self.TABLE):])
+
+
+class RowGuard(unittest.TestCase):
+    """Live final28k: single invoices quoted as clients' totals over 90 days, a USD amount written with
+    €, «scade lunedì 3 novembre» on a Tuesday. A figure is checked against the row it came from."""
+
+    def setUp(self):
+        self.chat = f'rows-{id(self)}'
+        tabular.table_turn(self.chat, True)
+        tabular.remember_figures(self.chat, 'x', result=True)
+        tabular.remember_result(self.chat, 'SELECT "Cliente", "Residuo" FROM t WHERE "Ritardo" > 90 ORDER BY 2 DESC LIMIT 5', ['Cliente', 'Residuo'],
+                                [['Tecno Srl', '73538.96'], ['Ritmo Srl', '55693.26'], ['Tecno Srl', '4090.00']])
+        tabular.remember_result(self.chat, 'SELECT "Cliente", sum("Residuo") FROM t WHERE "Ritardo" > 90 GROUP BY 1', ['Cliente', 'sum'],
+                                [['Tecno Srl', '77628.96'], ['Ritmo Srl', '63074.26']])
+        tabular.remember_result(self.chat, "SELECT sum(\"Residuo\") FROM t WHERE \"Valuta\" = 'USD'", ['sum'], [['1650000.00']])
+
+    def wrong(self, answer):
+        return tabular.unverified(self.chat, answer)[1]
+
+    def test_a_client_total_needs_a_grouped_row_with_that_client(self):
+        self.assertEqual(self.wrong('Tecno Srl deve 73.538,96 € oltre 90 giorni.'), ['73.538,96'])
+        self.assertEqual(self.wrong('Tecno Srl deve 77.628,96 € oltre 90 giorni.'), [])
+        self.assertEqual(self.wrong('Ritmo Srl deve 77.628,96 €.'), ['77.628,96'], 'another client\'s figure')
+        self.assertEqual(self.wrong('La fattura più grande è di Tecno Srl, 73.538,96 €.'), [], 'a single invoice said as such')
+
+    def test_the_currency_written_must_be_the_rows(self):
+        self.assertEqual(self.wrong('Il residuo in dollari è di 1.650.000,00 €.'), ['1.650.000,00'])
+        self.assertEqual(self.wrong('Il residuo in dollari è di 1.650.000,00 USD.'), [])
+
+    def test_a_wrong_weekday_is_named(self):
+        import datetime
+        note = tabular.weekday_note('GGD Edizioni scade lunedì 3 novembre.', datetime.date(2026, 11, 3))
+        self.assertIn('3 novembre 2026 è martedì, non lunedì', note)
+        self.assertIsNone(tabular.weekday_note('Scade martedì 3 novembre.', datetime.date(2026, 11, 3)))
+
+    def test_an_open_question_gets_the_query_per_figure_reminder(self):
+        self.assertTrue(cb.OPEN_QUESTION.search('Dammi tre insight concreti su questo scadenziario'))
+        self.assertFalse(cb.OPEN_QUESTION.search('Qual è il residuo totale in euro?'))
+        self.assertIn('GROUP BY', cb.OPEN_REMINDER)

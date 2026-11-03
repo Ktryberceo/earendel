@@ -285,6 +285,28 @@ class EndToEnd(unittest.TestCase):
         self.assertNotIn('warning', split)
         self.assertEqual(split['rows'], [['EUR', plain(t['residuo_eur'])], ['USD', plain(t['residuo_usd'])]])
 
+    def test_an_insight_cites_figures_only_from_the_right_rows(self):
+        """Live final28k: an open answer quoted single documents as clients' totals and wrote USD with €.
+        Real results from the ledger, the outlet checks each figure against its row."""
+        t = self.fixtures['scadenziario-complesso.csv']['truth']
+        question = QUESTIONS['scadenziario-complesso.csv'][-1]
+        body = self.filtered('scadenziario-complesso.csv', question, follow_up=True)
+        self.assertTrue(body['messages'][-1]['content'].endswith(cb.OPEN_REMINDER), 'an open question gets the per-figure reminder')
+        q = lambda sql: self.query(body, sql, 'scadenziario-complesso.csv')
+        single = q("SELECT \"Cliente\", \"Residuo\" FROM t WHERE \"Valuta\" = 'EUR' ORDER BY 2 DESC LIMIT 3")
+        top = q("SELECT \"Cliente\", sum(\"Residuo\") s FROM t WHERE \"Valuta\" = 'EUR' GROUP BY 1 ORDER BY s DESC LIMIT 3")
+        usd = q("SELECT sum(\"Residuo\") FROM t WHERE \"Valuta\" = 'USD'")[0][0]
+        client, total = top[0][0], fx.italian(Decimal(top[0][1]))
+        good = f'{client} ha il residuo più alto: {total} €.'
+        self.assertEqual(self.outlet(body, good), good)
+        doc_client, doc_amount = single[0][0], fx.italian(Decimal(single[0][1]))
+        if doc_amount != total:
+            flagged = self.outlet(body, f'{doc_client} deve {doc_amount} €.')
+            self.assertIn(doc_amount, flagged.splitlines()[-1], 'a single document quoted as the client\'s total')
+        flagged = self.outlet(body, f'Il residuo in dollari è di {fx.italian(Decimal(usd))} €.')
+        self.assertIn(fx.italian(Decimal(usd)), flagged.splitlines()[-1], 'USD written with €')
+        self.assertEqual(Decimal(usd), t['residuo_usd'])
+
     def test_a_table_that_cannot_be_prepared_says_why_and_gives_no_figure(self):
         body = self.filtered('vuoto.csv', 'Quanto vale il totale del file allegato?')
         item = body['files'][0]

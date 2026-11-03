@@ -469,14 +469,139 @@ def table_turn(chat_id, on):
         _chat(chat_id)['active'] = bool(on)
 
 
+CURRENCY_CODES = {'EUR', 'USD', 'GBP', 'CHF', 'JPY', 'CNY', 'CAD', 'AUD', 'SEK', 'NOK', 'DKK', 'PLN'}
+SYMBOLS = {'€': 'EUR', 'eur': 'EUR', 'euro': 'EUR', '$': 'USD', 'usd': 'USD', 'dollari': 'USD', 'dollaro': 'USD',
+           '£': 'GBP', 'gbp': 'GBP', 'sterline': 'GBP', 'chf': 'CHF', 'franchi': 'CHF'}
+SYMBOL_NEAR = re.compile(r'^\s{0,2}(€|\$|£|eur|euro|usd|dollari|dollaro|gbp|sterline|chf|franchi)\b|(€|\$|£)\s{0,2}$', re.I)
+AGGREGATE = re.compile(r'\b(group\s+by|sum|avg|count|min|max|median)\b', re.I)
+ROW_WORDS = re.compile(r'\b(fattur\w*|document\w*|riga|righe|movimento|movimenti|invoice\w*|row|rows|singol\w*)\b', re.I)
+SENTENCE_END = re.compile(r'(?<=[.!?;:])\s+(?=[A-ZÀ-Ý*_\-|])|\n')
+
+
+def remember_result(chat_id, sql, columns, rows):
+    """A query result kept with its rows, so a figure is checked against the row it came from."""
+    if not chat_id:
+        return
+    entry = _chat(chat_id)
+    results = entry.setdefault('rows', [])
+    results.append({'sql': sql or '', 'grouped': bool(AGGREGATE.search(sql or '')), 'columns': columns or [], 'rows': rows or []})
+    del results[:-30]
+
+
+def _cell_values(cell):
+    return readings(cell) if isinstance(cell, str) and NUMBER.fullmatch(cell.strip()) else set()
+
+
+def _currency_of(result, row):
+    for cell in row:
+        if isinstance(cell, str) and cell.strip().upper() in CURRENCY_CODES:
+            return cell.strip().upper()
+    found = re.findall(r"'(eur|usd|gbp|chf|jpy)'", result['sql'], re.I)
+    return found[0].upper() if len(set(f.lower() for f in found)) == 1 else None
+
+
+def _labels(entry):
+    """Text cells of the kept results: a client, an agent, a region (currencies are checked apart)."""
+    labels = set()
+    for result in entry.get('rows', []):
+        for row in result['rows']:
+            for cell in row:
+                if isinstance(cell, str) and len(cell.strip()) >= 3 and not NUMBER.fullmatch(cell.strip()) \
+                        and cell.strip().upper() not in CURRENCY_CODES and not re.fullmatch(r'[\d/.: -]+', cell):
+                    labels.add(cell.strip())
+    return labels
+
+
+def _sentences(answer):
+    """(start, end) of each sentence or line."""
+    spans, start = [], 0
+    for match in SENTENCE_END.finditer(answer):
+        spans.append((start, match.start()))
+        start = match.end()
+    spans.append((start, len(answer)))
+    return spans
+
+
+def _row_supports(entry, values, labels_here, symbol, sentence):
+    """Whether a kept row holds the figure with the labels its sentence names, from a grouping (or a
+    row-level result the sentence presents as a single document), in the currency it is written in."""
+    for result in entry.get('rows', []):
+        for row in result['rows']:
+            if not any(_matches(v, set().union(*[_cell_values(c) for c in row]) or set()) for v in values):
+                continue
+            cells = {c.strip().casefold() for c in row if isinstance(c, str)}
+            if labels_here and not all(label.casefold() in cells for label in labels_here):
+                continue
+            if labels_here and not result['grouped'] and not ROW_WORDS.search(sentence):
+                continue
+            currency = _currency_of(result, row)
+            if symbol and currency and symbol != currency:
+                continue
+            return True
+    return False
+
+
 def unverified(chat_id, answer):
-    """None when `chat_id` had no table this turn; else (results, [figures of `answer` that no query
-    result, card or exact figure gave])."""
+    """None when `chat_id` had no table this turn; else (results, [figures of `answer` not verified]).
+
+    A figure next to a label from a query result (a client, an agent, a region) is verified only by a
+    row holding both, from a grouping (not single rows quoted as a client's total), and in the
+    currency written next to it. Live final28k: single invoices quoted as clients' totals over 90
+    days, a USD amount written with €."""
     entry = TABLE_CHATS.get(chat_id)
     if entry is None or not entry.get('active'):
         return None
-    wrong = [token for token, values in figures_in(answer).items() if not any(_matches(v, entry['figures']) for v in values)]
-    return entry['results'], wrong
+    labels = _labels(entry)
+    wrong = []
+    for start, end in _sentences(answer):
+        sentence = answer[start:end]
+        here = [l for l in labels if re.search(r'(?<!\w)' + re.escape(l) + r'(?!\w)', sentence, re.I)]
+        for match in NUMBER.finditer(sentence):
+            token = match.group(0).rstrip('.,')
+            if NOT_A_FIGURE.match(token):
+                continue
+            values = readings(token)
+            if not values or not any(abs(v) >= 100 or v != v.to_integral_value() for v in values):
+                continue
+            after, before = sentence[match.end():match.end() + 12], sentence[max(0, match.start() - 3):match.start()]
+            near = SYMBOL_NEAR.search(after) or SYMBOL_NEAR.search(before)
+            symbol = SYMBOLS.get((near.group(1) or near.group(2)).lower()) if near else None
+            # The labels of this figure: those named in its sentence nearest before it (one row each).
+            own = [l for l in here if sentence.lower().find(l.lower()) < match.start()] or here
+            nearest = sorted(own, key=lambda l: match.start() - sentence.lower().rfind(l.lower(), 0, max(match.start(), 1)))[:1]
+            if entry.get('rows') and (nearest or symbol):
+                if not _row_supports(entry, values, nearest, symbol, sentence):
+                    wrong.append(token)
+                continue
+            if not any(_matches(v, entry['figures']) for v in values):
+                wrong.append(token)
+    return entry['results'], list(dict.fromkeys(wrong))
+
+
+WEEKDAYS = ('lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica')
+MONTH_NAMES = ('gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre',
+               'ottobre', 'novembre', 'dicembre')
+DATED_WEEKDAY = re.compile(r'\b(luned[iì]|marted[iì]|mercoled[iì]|gioved[iì]|venerd[iì]|sabato|domenica)\s+(\d{1,2})\s+'
+                           r'(gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre)'
+                           r'(?:\s+(\d{4}))?', re.I)
+
+
+def weekday_note(answer, today=None):
+    """A note naming each «weekday day month [year]» of `answer` that the calendar contradicts (the
+    year, when not written, is the current one). Live final28k: «scade lunedì 3 novembre», a Tuesday."""
+    import datetime as _dt
+    today = today or _dt.date.today()
+    wrong = []
+    for match in DATED_WEEKDAY.finditer(answer or ''):
+        said = match.group(1).lower().replace('i', 'ì') if match.group(1).lower().endswith('di') else match.group(1).lower()
+        year = int(match.group(4) or today.year)
+        try:
+            day = _dt.date(year, MONTH_NAMES.index(match.group(3).lower()) + 1, int(match.group(2)))
+        except ValueError:
+            continue
+        if WEEKDAYS[day.weekday()] != said:
+            wrong.append(f'{match.group(2)} {match.group(3).lower()} {year} è {WEEKDAYS[day.weekday()]}, non {said}')
+    return f'_Attenzione al calendario: {"; ".join(wrong)}._' if wrong else None
 
 
 def guarded_answer(chat_id, answer):
