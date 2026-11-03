@@ -2897,3 +2897,14 @@ session started "in its own worktree" checked out and committed its branches ins
 worktree. Builds were right (they use the files), the branch ref was not. Rule: the merge helper
 refuses unless `git branch --show-current` is the integration branch, and a session brief names
 the worktree it must not touch. Evidence: `git reflog --date=iso` of `031-integration-73fe8f`.
+
+## 2026-11-03 — A guard refusal is not a failed preparation: read the answer's own record first
+
+- Live final28i: «no card for this file» was a misreading (the card's `file` holds Open WebUI's
+  storage name, `<id>_<name>`); the card was there and right. The real cause was the model: on
+  follow-ups Heavy (one call, 124 tokens, 1–4 s) wrote figures without calling query_table, and the
+  guard refused them. A system note alone did not make it call the tool; a short reminder at the end
+  of the person's message does the job the note could not (to verify live). Neither the engine nor
+  Open WebUI can force a tool call (`tool_choice` is not passed).
+- The guard used to replace the whole `output` of the answer, erasing the tool calls that prove
+  what happened: it now keeps them.

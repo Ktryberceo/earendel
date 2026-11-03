@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Tables: the model is reminded to query, and a table that cannot be prepared says why
+- Live final28i, a 120,000-row synthetic ledger: the table was prepared (card in 2 s, right rows and
+  clients), but on follow-ups Heavy wrote totals without calling query_table («3.969.968,08 €»
+  against a true 2.959.459.212,91) and the guard replaced them with its refusal. On a table turn a
+  short reminder now ends the person's own message (the rows are not here; call query_table for
+  every figure); the guard keeps the tool calls in the saved answer when it rewrites it.
+- A table the host cannot prepare leaves «table not prepared: <reason>» in the host's and the
+  chat's logs, and the person reads «Non riesco a preparare la tabella: <motivo>» with no figure.
+- The end-to-end check runs the same ledger (same generator and seed) and asserts every answer of
+  its truth.json by SQL against the extraction date.
+
 ### Tables answered exactly, in chat and jobs: CSV, Excel and XML
 - Live final28h: with a real ledger attached, every `query_table` call answered «no table attached»
   (Open WebUI's tools read only items of type "file", and the filter had replaced the table's item

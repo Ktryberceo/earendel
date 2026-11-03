@@ -140,6 +140,12 @@ figure in the answer: the answer is replaced by a plain sentence that the table 
 queried and no figure is given. Figures no query gave beside verified ones: a note names them. The
 tools' errors and the system note also tell the model to give no figure when a query fails.
 
+**Reminder.** On a table turn the filter also ends the person's own message with one generic line
+(the rows are not here; call query_table for every figure): live final28i showed Heavy answering
+follow-ups from nothing despite the system note. A table the host cannot prepare is shown to the
+model as «Non riesco a preparare la tabella: <motivo>», which the answer must begin with, and the
+reason goes to the host's and the chat's logs.
+
 **End-to-end check without a model** (`tests/test_big_tables_end_to_end.py`): for a ledger shaped
 like the live file, a movements CSV (100,000 rows; 2,000,000 with `EARENDEL_E2E_FULL=1`), a
 two-sheet workbook with a title row and decimal commas, and an XML export, the request Open WebUI

@@ -46,5 +46,17 @@
     "Qual è l'importo medio di una riga?",
     "Elenca le cinque fatture più alte con numero, data e cliente.",
     "Cosa dovrei sapere di questo export prima di mandarlo al commercialista?"
+  ],
+  "scadenziario-complesso.csv": [
+    "Dal file allegato: quante righe di documenti ha e quanti clienti diversi?",
+    "Qual è il residuo totale in euro, note di credito comprese? E quanto è il residuo dei documenti in USD, a parte?",
+    "Con data di riferimento 03/11/2026, la data di estrazione: quanto residuo in euro è scaduto e quanto è scaduto da oltre 90 giorni?",
+    "Quante fatture sono scadute da oltre 90 giorni?",
+    "Quali sono i cinque clienti con il residuo in euro più alto?",
+    "Quanto è scaduto per agente, comprese le righe senza agente?",
+    "Residuo in euro per anno del documento.",
+    "Scaduto da oltre 90 giorni per regione.",
+    "Quante note di credito ci sono e per quale importo totale?",
+    "Dammi tre insight su questo scadenziario: dove conviene concentrare i solleciti?"
   ]
 }
