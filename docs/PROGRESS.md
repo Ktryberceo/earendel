@@ -787,3 +787,12 @@ cambiato, risultato misurato, prossimo passo.
 - Account: Esegui i modelli in locale, Collegati, «Collega un altro fornitore», «Hai una chiave API?». Chiavi API ora usa il campo sicuro dell'app (il controllo esteso a tutte le pagine l'ha trovato).
 - Rimuovi: cestino accanto ai modelli scaricati (mai sui modelli di Arc), conferma con nome e GB; un livello che lo usa torna prima al modello di Arc (dopo il lavoro in corso); il motore cancella solo ciò che ha scaricato; un file aggiunto dal Mac esce solo dall'elenco. Questo Mac mostra il disco libero.
 - Prova: viste disegnate in SettingsCheck con dati finti (EARENDEL_SETTINGS_HERMES), chiaro e scuro, accanto a quelle di riferimento. Una prima prova con una finestra vera sullo schermo è stata chiusa: copriva la prova dal vivo di owui-native.
+
+## 2026-11-02/03 — final27: prova dal vivo dalla A alla Z, notte di correzioni (Claude, coordinatore)
+
+- Build da final27d a final28a su `ai/final27`, ognuna provata dal vivo; esiti, tempi e prove in `output/final27-esiti.md` (oltre 240 righe).
+- Corretti dal vivo: totali dei CSV giusti (prima numeri sbagliati «verificati»), documenti lunghi interi, memoria senza swap con Heavy prioritario, Medium su richiesta, «Riavvia ora», modelli cloud con strumenti (Haiku, Grok, ChatGPT), consenso cloud per progetto, sola lettura nei progetti, Quick Entry, inglese di app e host.
+- Nuovi: strumenti alla pari con Claude Code e Codex (cerca nei file, lettura per righe, immagini, comandi in background, domande, notebook, connettori), suite dal vivo `tests/live/`, simulatore della memoria, revisione di sicurezza, guida e note di rilascio.
+- Misure: chat 1–8 s al primo testo; CSV 1–3 s; lavoro CSV→JSON da 47 min a 7 min 39 s; speculazione MTP senza differenza misurabile (riscaldamento).
+- Aperto: lettura anticipata dei documenti (oggi peggiora: da correggere o spegnere), test instabili sotto carico, voce, Blender/Unity e chiavi con Giuseppe.
+- Prossimo: un solo `check.sh` sull'albero finale, notarizzazione, Gatekeeper, consegna a Giuseppe.
