@@ -16,6 +16,14 @@
   prompt cache (8192 MiB per model by default) and 32 context checkpoints per slot. The engine
   already saves chats to disk, so the preset now sets `cache-ram = 0` and `ctx-checkpoints = 8`.
 
+### A chat request the model's template refuses is logged by its shape
+- Live final28l: a follow-up on a 120 KB document failed once with «No user query found in
+  messages.» (Qwen 3.6's template found no user question); its chat was deleted, and the same
+  scenario kept for study answered both turns. The engine now logs each message's role and content
+  kind and length (never its text) when llama-server's template refuses a request. A test checks
+  that the chat filter keeps a question the template accepts for first turns and follow-ups, with a
+  document, a table and an image.
+
 ### Table answers: each figure checked against its row, its label and its currency
 - Live final28k: an open «insight» answer quoted single invoices as clients' totals over 90 days,
   wrote a USD amount with €, and said «lunedì 3 novembre» for a Tuesday. The guard now checks a
