@@ -74,6 +74,11 @@ pub const ROUTER_CLOSE: &str = "Now I call one tool.";
 pub const THINK_MODELS: [&str; 1] = ["qwen3.5:9b"];
 pub const HISTORY_MESSAGES: usize = 6;
 pub const HISTORY_CHARS: usize = 1500;
+/// The current message as the classifier reads it: its first and last characters. A text pasted
+/// whole into the message went to the classifier whole (120 KB, test 2026-11-03), on the router's
+/// only slot; the request is said at its start or end, around the pasted text.
+pub const CURRENT_HEAD_CHARS: usize = 2000;
+pub const CURRENT_TAIL_CHARS: usize = 1000;
 pub const ROUTE_KEY: &str = "earendel_route";
 /// The program this chat's nearest host receipt delivered (`{"root", "files"}`), set by the task
 /// loop before routing; a client copy is discarded like a client route.
@@ -682,7 +687,7 @@ pub fn conversation(body: &Value, history: Option<&Value>, routes: &Routes) -> R
     if turns.last().is_some_and(|t| t["role"] == "user" && t["content"].as_str() == Some(text::head(&current, HISTORY_CHARS))) {
         turns.pop();
     }
-    let mut parts = vec![current.clone()];
+    let mut parts = vec![classifier_text(&current)];
     for note in [
         project_note(body, &current, Some(&Value::Array(history.clone())), routes)?,
         crate::chat_commands::attachment_note(body)?,
@@ -696,6 +701,17 @@ pub fn conversation(body: &Value, history: Option<&Value>, routes: &Routes) -> R
     let mut out: Vec<Value> = turns[start..].to_vec();
     out.push(json!({"role": "user", "content": parts.join("\n\n")}));
     Ok(Value::Array(out))
+}
+
+/// [`CURRENT_HEAD_CHARS`] and [`CURRENT_TAIL_CHARS`] of a long message, with a mark where the rest was.
+fn classifier_text(current: &str) -> String {
+    let count = current.chars().count();
+    if count <= CURRENT_HEAD_CHARS + CURRENT_TAIL_CHARS {
+        return current.to_string();
+    }
+    let head: String = current.chars().take(CURRENT_HEAD_CHARS).collect();
+    let tail: String = current.chars().skip(count - CURRENT_TAIL_CHARS).collect();
+    format!("{head}\n[… {} caratteri non mostrati …]\n{tail}", count - CURRENT_HEAD_CHARS - CURRENT_TAIL_CHARS)
 }
 
 /// Tell the model when its previous turn in this chat started a project. Without it Light read a

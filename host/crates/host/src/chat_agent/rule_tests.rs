@@ -719,3 +719,50 @@ fn the_engine_reply_tells_when_a_chat_model_stands_in_for_the_router() {
     assert!(!router_stands_in(b"not json"));
 }
 
+
+/// Live final28c (2026-11-03), Light loaded: on a 120 KB (~28k-token) attached text, routing took
+/// 12,966 ms and 15,112 ms, a short chat 1,822 ms. Each classifier request built for such a turn, in
+/// the shape Open WebUI sends it (the extracted text in the file item, the retrieved text in the
+/// system message, a long earlier answer), carries the person's words, the earlier turns cut short,
+/// the file's name and its first lines only: never the document.
+#[test]
+fn a_classifier_request_never_carries_the_attached_document() {
+    if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
+        return;
+    }
+    let line = "Il racconto comincia in una casa sul fiume, dove la famiglia vive da tre generazioni.\n";
+    let document = format!("{}La sorella minore parte a diciassette anni per Trieste.\n{}", line.repeat(700), line.repeat(700));
+    assert!(document.len() > 120_000);
+    let file = json!({"type": "file", "id": "d1", "name": "cronaca.txt",
+                      "file": {"id": "d1", "filename": "cronaca.txt", "data": {"content": document}, "meta": {"name": "cronaca.txt"}}});
+    let preview = crate::chat_commands::attachment_preview("cronaca.txt", document.as_bytes()).unwrap();
+    let first = "Nel documento allegato cronaca.txt: chi racconta la storia? In quale città vive la famiglia? \
+                 Quanti anni ha la sorella minore quando parte? Rispondi in tre righe.";
+    let answer = "La storia è raccontata dal fratello maggiore. ".repeat(200);
+    let turns = [
+        json!({"model": "qwen3.6:35b-coding", "files": [file.clone()], PREVIEW_KEY: {"d1": preview},
+               "messages": [{"role": "system", "content": document.clone()}, {"role": "user", "content": first}]}),
+        json!({"model": "qwen3.6:35b-coding", "files": [file.clone()], PREVIEW_KEY: {"d1": preview},
+               "messages": [{"role": "system", "content": document.clone()},
+                            {"role": "user", "content": first, "files": [file.clone()]},
+                            {"role": "assistant", "content": answer},
+                            {"role": "user", "content": "E il padre che lavoro fa? Dove va la sorella? Rispondi in due righe."}]}),
+        // The same text pasted into the message instead of attached.
+        json!({"model": "qwen3.6:35b-coding",
+               "messages": [{"role": "user", "content": format!("{first}\n\n{document}")}]}),
+    ];
+    let mut plain = Recorder { sent: Vec::new() };
+    route_request(&mut user(first), false, None, None, &mut Routes::new(), None, &mut plain).unwrap();
+    let bare = plain.sent.iter().map(|r| r.to_string().len()).max().unwrap();
+    for turn in turns {
+        let mut stream = Recorder { sent: Vec::new() };
+        route_request(&mut turn.clone(), false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
+        assert!(!stream.sent.is_empty());
+        for request in &stream.sent {
+            let size = request.to_string().len();
+            eprintln!("classifier request: {size} bytes (without attachments {bare})");
+            assert!(size <= bare + 4096, "{size} bytes against {bare} without attachments");
+            assert!(!request.to_string().contains("diciassette anni"), "the document reached the classifier");
+        }
+    }
+}
