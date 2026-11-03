@@ -146,7 +146,8 @@ def mark_full_file_context(body):
 
 # Attached documents (final25, register 184: every file went whole, 16.6 thousand tokens, first word at
 # 255 s). A small one goes whole, exact and fast; a large one is searched once its index is ready; while
-# its index is still being built (on the CPU it took 3 minutes) the answer comes from its first pages.
+# a large one's index is still being built (on the CPU it took 3 minutes) the answer comes from its
+# first pages.
 SMALL_FILE_CHARS = 24_000
 FIRST_PAGES_CHARS = 16_000
 # Live final27m: a pointed question on 121 KB of text with planted facts. Once indexed, a text up to
@@ -241,9 +242,11 @@ async def choose_file_context(body, lookup=None, question=None, tables=None):
                         # times longer (live final27j: 3,300 prompt tokens before the first word).
                         group[index] = {"type": "text", "name": item.get("name") or "tabella", "content": original}
                         continue
+            # Open WebUI stores the text before it indexes it (live final27y: 47 s to 14 minutes for
+            # a 118.5 KB text), and a text that fits needs no index: whole whatever the status.
             if content is None or len(content) <= SMALL_FILE_CHARS or record.get("status") == "failed" \
-                    or (record.get("status") == "completed" and len(content) <= WHOLE_FILE_CHARS
-                        and fits_whole(content, model)) or (whole and fits_whole(content, model)):
+                    or (len(content) <= WHOLE_FILE_CHARS and fits_whole(content, model)) \
+                    or (whole and fits_whole(content, model)):
                 item["context"] = "full"
             elif record.get("status") == "completed":
                 item.pop("context", None)

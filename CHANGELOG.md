@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Chat: a long attached text goes whole while its index is still being built
+- Live final27y (04:27): a 118.5 KB text asked about 95 s after the upload got only its first pages,
+  and the model searched an index not built yet until «Tool-call limit reached (6 iterations)». On
+  final27o the embedding model was refused at once, so the file was marked failed and went whole;
+  since the memory changes it loads, and indexing that text took 47 s to 14 minutes. Open WebUI
+  stores the text before it indexes it: a text that fits now goes whole whatever its status, and
+  the prewarm reads it as soon as it is stored instead of waiting for the index.
+- A question that opens with a preposition («in che anno…?», «da quale città…?», «in which year…?»)
+  about an attached document is settled by the rules, not after 18.49 s of the classifier.
+
 ### Chat: a total over a CSV the message names is settled by the rules; an empty reply is asked once more
 - Live final27w: «Dal file allegato utenze-r093e.csv: quanto ho speso in totale per ogni anno?» waited
   15.88 s for the classifier, because naming the attached table («file», «allegato», a name.ext) counted

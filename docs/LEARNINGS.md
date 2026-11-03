@@ -2596,3 +2596,23 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
   disk, and a login with none gets the defaults (last chat model, no own system message). Defaults
   that differ from what the question sends cost nothing but the gain. Test:
   `test_an_upload_before_any_chat_request_is_read_ahead_with_the_defaults` (red before the fix).
+
+## 2026-11-03 — A fix elsewhere turned a failure the document path relied on into a slow success
+
+- Live final27y 04:27: the 118.5 KB text that answered right on final27o got «La richiesta non è
+  riuscita» and «Tool-call limit reached (6 iterations)». Open WebUI's log showed «generating
+  embeddings» at 04:27:15 and no «added … to collection» before the question at 04:28:50; on final27o
+  the same step failed in 0.05 s with a 503 (the embedding model did not fit), so the file was
+  `failed` and the context filter sent it whole. The memory merges made the embedding model fit, and
+  indexing that text took 47 s to 14 minutes (02:38:56 → 02:52:44). While `processing`, the filter
+  sent the first 16,000 characters and offered `search_document` over an empty index.
+- Open WebUI stores `data.content` before it embeds (`routers/retrieval.py`, `process_file`), and its
+  full-context path reads the stored content without looking at the status. So the status only
+  matters for a text too long to go whole. The prewarm waited for `completed` for the same reason
+  and never started before the question.
+- Lesson: when a path works because something upstream fails fast, write that down where the
+  decision is made; a fix to the upstream failure will change it silently. Test the attachment path
+  with the file still `processing`, not only `completed` or `failed`.
+- Also: the route rule wanted a question word first; «in che anno…?» opens with a preposition.
+  Tests: `tests/test_document_context.py`, `prewarm::tests::only_a_stored_text…`,
+  `rule_tests::a_question_about_an_attached_document_is_chat_without_the_classifier`.

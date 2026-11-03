@@ -53,8 +53,23 @@ class DocumentContext(unittest.TestCase):
         self.assertEqual(body["files"][0]["context"], "full")
         self.assertEqual(body["messages"][1]["files"][0]["context"], "full")
 
+    def test_a_text_that_fits_goes_whole_while_its_index_is_still_being_built(self):
+        """Live final27y (2026-11-03 04:27): the embedding model now loads, and a 118.5 KB text took 47 s
+        to 14 minutes to index. Asked after 95 s, still processing, it went as its first pages; the model
+        searched an index not built yet until the tool-call limit. Open WebUI stores the text before it
+        indexes it, and a text that fits needs no index: it goes whole whatever the status."""
+        text = "".join(f"Capitolo {i}. " + "Il mare era calmo e la torre bianca. " * 30 for i in range(106))
+        self.assertGreater(len(text.encode()), 118_000)
+        question = "Nel documento allegato: in che anno fu automatizzato il faro e chi era il medico dell'isola?"
+        for status in ("pending", "processing", None):
+            body = body_with("t", "cronaca-faro.txt")
+            self.assertEqual(self.choose(body, {"t": {"status": status, "content": text}}, question), NOTHING, status)
+            self.assertEqual(body["files"][0], {"type": "file", "id": "t", "name": "cronaca-faro.txt", "context": "full"}, status)
+            self.assertEqual(body["messages"][1]["files"][0]["context"], "full", status)
+
     def test_a_large_file_still_being_indexed_answers_from_its_first_pages(self):
-        text = "".join(f"Sezione {i}. " + "testo " * 40 for i in range(400))
+        text = "".join(f"Sezione {i}. " + "testo " * 40 for i in range(700))
+        self.assertGreater(len(text), cb.WHOLE_FILE_CHARS)
         for status in ("pending", "processing", None):
             body = body_with("l", "relazione.pdf")
             self.assertEqual(self.choose(body, {"l": {"status": status, "content": text}}), {"reading": True, "partial": False}, status)
@@ -99,7 +114,7 @@ class DocumentContext(unittest.TestCase):
             events.append(event)
 
         async def pending(file_id):
-            return {"status": "processing", "content": "pagina " * 10_000}
+            return {"status": "processing", "content": "pagina " * 30_000}
         original = cb.file_record
         cb.file_record = pending
         try:

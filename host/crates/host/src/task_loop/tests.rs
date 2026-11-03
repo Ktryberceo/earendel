@@ -1701,12 +1701,20 @@ fn test_a_long_first_read_shows_how_far_the_model_read() {
     assert!(writing.get("reading").is_none());
 }
 
-/// The prewarm's trigger: after an upload the host waits for Open WebUI to finish processing the
-/// file, then sends the question-to-be with the mark, with the person's login and last settings; a
+/// The prewarm registry is the process's own, and a newer upload cancels the running prewarm: the
+/// tests that upload run one at a time.
+fn prewarm_tests_one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The prewarm's trigger: after an upload the host waits for Open WebUI to store the file's text,
+/// then sends the question-to-be with the mark, with the person's login and last settings; a
 /// file removed before that sends nothing.
 #[test]
 fn test_an_uploaded_text_is_read_ahead_once_processed_unless_removed() {
     use super::prewarm::{file_removed, remember, upload_seen, MARK};
+    let _one = prewarm_tests_one_at_a_time();
     let polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let seen = polls.clone();
     let (host, calls, _dir) = fixture(move |c| {
@@ -1776,6 +1784,7 @@ fn test_a_reading_reaches_only_its_own_answer() {
 #[test]
 fn test_an_upload_before_any_chat_request_is_read_ahead_with_the_defaults() {
     use super::prewarm::{upload_seen, MARK};
+    let _one = prewarm_tests_one_at_a_time();
     let (host, calls, _dir) = fixture(move |c| {
         if c.method == "GET" && c.path.starts_with("/api/v1/files/") {
             return ok(200, &serde_json::to_vec(&json!({"id": "f7", "data": {"status": "completed", "content": "Il faro. ".repeat(14000)}})).unwrap());

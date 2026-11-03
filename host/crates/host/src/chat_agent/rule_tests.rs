@@ -556,6 +556,10 @@ fn live_attached(text: &str, name: &str) -> Value {
 fn a_question_about_an_attached_document_is_chat_without_the_classifier() {
     for (text, name) in [
         ("Nel documento allegato: come si chiamava la guardiana del faro, in che anno fu acceso il faro e ogni quanti secondi suonava la campana di nebbia?", "cronaca-faro.txt"),
+        // Live final27y (04:27): opening with a preposition, it waited 18.49 s for the classifier.
+        ("Nel documento allegato: in che anno fu automatizzato il faro e chi era il medico dell'isola?", "cronaca-faro.txt"),
+        ("Da quale città veniva il dottore?", "cronaca-faro.txt"),
+        ("In which year was the lighthouse automated?", "history.txt"),
         ("Dal file: chi firma la relazione?", "relazione.pdf"),
         ("Cosa dice il contratto sul recesso?", "contratto.docx"),
         ("Riassumi il documento in cinque punti", "verbale.md"),
