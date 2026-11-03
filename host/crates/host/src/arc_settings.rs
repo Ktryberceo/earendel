@@ -56,6 +56,9 @@ pub struct ArcSettings {
     pub helper_wall_s: f64,
     /// Thinking bytes of a helper's turn (HELPER_EFFORTS); 0 is no thinking.
     pub helper_think_bytes: i64,
+    /// Read an attached document before its question (task_loop/prewarm.rs). Off by default: live
+    /// final28a it made the first answer slower (LEARNINGS 2026-11-03).
+    pub prewarm_documents: bool,
 }
 
 impl Default for ArcSettings {
@@ -92,6 +95,7 @@ impl ArcSettings {
             helper_wall_s: number("helper_minutes") as f64 * 60.0,
             helper_think_bytes: v.get("helper_effort").and_then(Value::as_str).and_then(|e| HELPER_EFFORTS.iter().find(|(id, _)| *id == e))
                 .map(|(_, bytes)| *bytes).unwrap_or(HELPER_EFFORTS[1].1),
+            prewarm_documents: v.get("prewarm_documents").and_then(Value::as_bool).unwrap_or(false),
         }
     }
 
@@ -142,6 +146,9 @@ mod tests {
         assert_eq!((helpers.helper_turns, helpers.helper_wall_s, helpers.helper_think_bytes), (40, 300.0, 0));
         assert_eq!(ArcSettings::from_value(&json!({"helper_effort": "deep"})).helper_think_bytes, 32 * 1024);
         assert!(today.personality_line().is_none() && today.time_zone.is_empty());
+        // Live final28a: the prewarm made the first answer slower (74.67 s against 48 s): off until on.
+        assert!(!today.prewarm_documents);
+        assert!(ArcSettings::from_value(&json!({"prewarm_documents": true})).prewarm_documents);
         let odd = ArcSettings::from_value(&json!({"personality": "un prompt lungo", "time_zone": "../../etc/passwd", "max_turns": 100000,
                                                   "generation_retries": -3, "read_limit_kb": "molto", "max_helpers": 0, "approval_minutes": 9999}));
         assert_eq!((odd.personality.as_str(), odd.time_zone.as_str(), odd.max_turns, odd.generation_retries), ("", "", 200, 0));

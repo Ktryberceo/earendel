@@ -1775,6 +1775,10 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             if let Some(what) = &lease.note {
                 eprintln!("[earendel-engine] {what}");
             }
+            let warm_other = lease.held.as_ref().filter(|h| h.warm).is_some_and(|h| h.marks.first() != slots::Shape::of(&id, &request).marks.first());
+            if warm_other {
+                eprintln!("[earendel-engine] {id}: the slot held a prewarm with other tools; this request's tools: {}", crate::prewarm::tool_names(&request));
+            }
             (c.clone(), lease)
         }),
         _ => None,
@@ -2049,10 +2053,11 @@ fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request
     }
     let cached = usage.cached.unwrap_or(0);
     eprintln!(
-        "[earendel-engine] prewarm {id}: read {} of {} prompt tokens ({cached} already in the slot) in {:.1} s, after {waited:.1} s waiting for the engine; the question on this start reuses them",
+        "[earendel-engine] prewarm {id}: read {} of {} prompt tokens ({cached} already in the slot) in {:.1} s, after {waited:.1} s waiting for the engine, tools: {}; the question on this start reuses them",
         usage.prompt - cached,
         usage.prompt,
-        started.elapsed().as_secs_f64()
+        started.elapsed().as_secs_f64(),
+        crate::prewarm::tool_names(&request)
     );
     save_slot(&inner.cfg, id, &chat, usage);
     slot_guard.disarm();

@@ -2646,3 +2646,21 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
   write into another user's entry (security review of ee542cdd).
 - Lesson: a «waits for X» log line with nothing after it needs the other side's log read at once;
   here Open WebUI's request times and the engine's two lines named both causes.
+
+## 2026-11-03 — The prewarm read the document, and the question shared none of it: off by default
+
+- Live final28a 05:15 (attached 05:15:52, asked after 75 s): the host found the stored text at its
+  first poll, the engine's prewarm began at once and read 28,236 tokens in 70.4 s (≈405 tok/s, the
+  documents model indexing on the CPU beside it); the question came 3 s after it ended and logged
+  «0 of 28825 prompt tokens reused … the slot held 28236 tokens, 1 messages, 0 shared». Mark 0 is the
+  model and the tools, so the question's tools were not the prewarm's. Not two reads in parallel:
+  two reads in a row, the second whole. First text 74.67 s, against 48 s with no prewarm (final27z).
+- The prewarm request goes from the host straight to Open WebUI's `/api/chat/completions` without a
+  chat; the question comes from the chat window through the host. Open WebUI adds tools by the
+  request's context (the chat, the features, the tool servers), so a byte-identical start is not
+  ensured by «the same pipeline». The unit test that compares the two prompts built both requests
+  by hand: it proved the engine side, not that Open WebUI sends the same tools.
+- Decision: off by default (`prewarm_documents` in arc-settings.json) so it never makes the first
+  answer slower. Before turning it on again: capture the two requests' tools from the engine log
+  (both are now logged) and make the prewarm's request carry the question's tools, or have the
+  engine read the start with the question's own tools.

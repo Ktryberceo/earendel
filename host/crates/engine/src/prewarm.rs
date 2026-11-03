@@ -210,3 +210,10 @@ pub fn parting(start: &[String], marks: &[String]) -> String {
         n => format!("its message {} differs (of {} before the question)", n, start.len() - 1),
     }
 }
+
+/// The tool names of a request, for the log: a prewarm and its question must offer the same tools
+/// (live final28a: the question shared nothing with the prewarm, its tools differed).
+pub fn tool_names(request: &Value) -> String {
+    let names: Vec<&str> = request["tools"].as_array().into_iter().flatten().filter_map(|t| t["function"]["name"].as_str()).collect();
+    if names.is_empty() { "none".into() } else { names.join(", ") }
+}

@@ -176,10 +176,32 @@ pub fn default_settings(model: &str) -> Value {
     json!({"model": model, "messages": []})
 }
 
+static ON_IN_TESTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+#[cfg(test)]
+pub fn set_enabled_for_tests(on: bool) {
+    ON_IN_TESTS.store(on, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether the person turned the prewarm on (`prewarm_documents` in arc-settings.json). Off by
+/// default: live final28a the question shared none of the prewarm's tokens (its tools differed),
+/// and the two reads made the first answer slower (LEARNINGS 2026-11-03).
+fn enabled() -> bool {
+    if cfg!(test) {
+        ON_IN_TESTS.load(std::sync::atomic::Ordering::SeqCst)
+    } else {
+        crate::arc_settings::ArcSettings::current().prewarm_documents
+    }
+}
+
 /// `POST /api/v1/files/` answered `payload`: read the text before the question, when worth it.
 pub fn upload_seen(host: &Arc<Host>, headers: &Headers, window: &str, payload: &[u8]) {
     let Ok(upload) = serde_json::from_slice::<Value>(payload) else { return };
     let Some(file) = get(&upload, "id").as_str().map(str::to_string) else { return };
+    if !enabled() {
+        eprintln!("[earendel-host] prewarm of {file}: off (prewarm_documents in arc-settings.json)");
+        return;
+    }
     let auth = auth_from(headers);
     let uploader = auth.clone();
     // Open WebUI's answer names the uploader (it checked the token).

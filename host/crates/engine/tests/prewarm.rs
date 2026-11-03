@@ -72,6 +72,8 @@ fn the_prewarm_reads_exactly_the_start_the_question_will_send() {
     assert_eq!((&warm["stream"], &warm["return_progress"]), (&json!(true), &json!(true)), "its reading shows if the question waits for it");
     assert!(warm.get("max_tokens").is_none());
     assert_eq!(warm["tools"], question["tools"]);
+    assert_eq!(prewarm::tool_names(&warm), "search_web, fetch_url", "named in the log");
+    assert_eq!(prewarm::tool_names(&json!({})), "none");
     assert_eq!(warm["messages"][0], question["messages"][0]);
 
     let (q, w) = (rendered(&question), rendered(&warm));

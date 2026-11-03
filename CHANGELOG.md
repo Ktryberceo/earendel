@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Chat: reading an attached document ahead is off by default
+- Live final28a (05:15): attached, waited 75 s, asked. The prewarm read the document's 28,236 tokens
+  in 70.4 s, but the question shared none of them (its tools differed from the prewarm's) and read
+  28,825 again: first text at 74.67 s against 48 s without. The prewarm now runs only with
+  `"prewarm_documents": true` in arc-settings.json. The engine logs the tools of a prewarm and of a
+  question that finds other tools in its slot, to find the difference in the next live test.
+
 ### Chat: an answer about an attached table is no longer erased while it streams
 - Live final27y: «Dal file allegato utenze-r093e.csv: quanto ho speso in totale per ogni anno? Dammi i tre
   totali.» went to the chat by rule, Heavy wrote 104 tokens (82 when asked again), and the chat showed

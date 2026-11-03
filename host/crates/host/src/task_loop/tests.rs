@@ -1715,6 +1715,7 @@ fn prewarm_tests_one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
 fn test_an_uploaded_text_is_read_ahead_once_processed_unless_removed() {
     use super::prewarm::{file_removed, remember, upload_seen, MARK};
     let _one = prewarm_tests_one_at_a_time();
+    super::prewarm::set_enabled_for_tests(true);
     let polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let seen = polls.clone();
     let (host, calls, _dir) = fixture(move |c| {
@@ -1785,6 +1786,7 @@ fn test_a_reading_reaches_only_its_own_answer() {
 fn test_an_upload_before_any_chat_request_is_read_ahead_with_the_defaults() {
     use super::prewarm::{upload_seen, MARK};
     let _one = prewarm_tests_one_at_a_time();
+    super::prewarm::set_enabled_for_tests(true);
     let (host, calls, _dir) = fixture(move |c| {
         if c.method == "GET" && c.path.starts_with("/api/v1/files/") {
             return ok(200, &serde_json::to_vec(&json!({"id": "f7", "data": {"status": "completed", "content": "Il faro. ".repeat(14000)}})).unwrap());
@@ -1809,4 +1811,29 @@ fn test_an_upload_before_any_chat_request_is_read_ahead_with_the_defaults() {
     assert!(body["model"].as_str().is_some_and(|m| !m.is_empty()), "{body}");
     assert_eq!(body["messages"], json!([{"role": "user", "content": MARK}]));
     assert_eq!(body["files"][0]["id"], "f7");
+}
+
+/// Live final28a (05:15): attached, waited 75 s, asked. The prewarm read 28,236 tokens in 70.4 s
+/// (the documents model indexing on the CPU beside it), the question shared none of them (its
+/// tools differed) and read 28,825 again: first text at 74.67 s against 48 s without. Off unless
+/// the person turns it on (`prewarm_documents` in arc-settings.json): an upload sends nothing.
+#[test]
+fn test_an_upload_is_not_read_ahead_unless_the_prewarm_is_on() {
+    use super::prewarm::{set_enabled_for_tests, upload_seen};
+    let _one = prewarm_tests_one_at_a_time();
+    set_enabled_for_tests(false);
+    let (host, calls, _dir) = fixture(move |c| {
+        if c.method == "GET" && c.path.starts_with("/api/v1/files/") {
+            return ok(200, &serde_json::to_vec(&json!({"id": "f8", "data": {"status": "processing", "content": "Il faro. ".repeat(14000)}})).unwrap());
+        }
+        ok(200, b"{}")
+    });
+    let login = headers(&[("authorization", "Bearer off"), ("x-earendel-window", "w8")]);
+    let upload = serde_json::to_vec(&json!({"id": "f8", "filename": "cronaca-faro.txt", "meta": {"name": "cronaca-faro.txt"}})).unwrap();
+    run(&host, async {
+        upload_seen(&host, &login, "w8", &upload);
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    });
+    assert!(lock(&calls).is_empty(), "nothing polled or sent: {:?}", paths(&calls));
+    set_enabled_for_tests(true);
 }
