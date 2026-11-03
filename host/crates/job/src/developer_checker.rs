@@ -275,6 +275,12 @@ pub fn validate_contract(value: &Value) -> Value {
             continue;
         }
         let args: Vec<Value> = py::list(get(&given, "args")).iter().map(|a| s(&py::str_of(a))).collect();
+        // A check on Arc's test file can only end in «file not found»: it tests the contract, not the
+        // program (live job 2026-11-03: «aggiungi un test» became a check running the converter on
+        // test_csv_to_json.py, refused as not_matched).
+        if args.iter().any(|a| names_missing_test(&py::str_of(a), &files)) {
+            continue;
+        }
         let stdin = get(&given, "stdin").as_str().unwrap_or("").to_string();
         let files: Vec<Value> = files.iter().map(|f| json!({"name": get(f, "name"), "text": get(f, "text")})).collect();
         let steps = if kind == "web" {
@@ -303,6 +309,20 @@ pub fn validate_contract(value: &Value) -> Value {
     }
     checks.truncate(MAX_CHECKS);
     json!({"kind": kind, "command": command, "output": output, "checks": checks})
+}
+
+const SOURCE_SUFFIXES: [&str; 12] = [".py", ".js", ".ts", ".rs", ".c", ".cpp", ".h", ".go", ".java", ".swift", ".rb", ".sh"];
+
+/// A test source (`test_x.py`, `x_test.go`, `x.test.js`, `x.spec.ts`, `tests/...`) the check does not
+/// give: Arc's tests run in the test check, never as the program's input.
+fn names_missing_test(arg: &str, files: &[&Value]) -> bool {
+    let lower = arg.to_lowercase();
+    let Some(suffix) = SOURCE_SUFFIXES.iter().find(|x| lower.ends_with(*x)) else { return false };
+    let name = lower.rsplit('/').next().unwrap_or(&lower);
+    let stem = &name[..name.len() - suffix.len()];
+    let test = stem.starts_with("test_") || stem.ends_with("_test") || stem.ends_with(".test") || stem.ends_with(".spec")
+        || lower.starts_with("tests/") || lower.starts_with("test/");
+    test && !files.iter().any(|f| get(f, "name").as_str() == Some(arg))
 }
 
 /// The steps of a web check as the host's browser takes them, or None when one cannot be run
@@ -389,6 +409,12 @@ pub fn normalize(value: &str) -> String {
 
 fn squash(t: &str) -> String {
     text::casefold(&text::split_ws(t).join(" "))
+}
+
+/// Letters and digits only, case-folded, one space between runs: what a quote says, not how it is punctuated.
+fn words_only(t: &str) -> String {
+    let spaced: String = t.chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
+    text::casefold(&text::split_ws(&spaced).join(" "))
 }
 
 /// `shows_found(fragment, observed)`: whitespace- and case-insensitive; a number must stand alone.
@@ -629,6 +655,7 @@ pub fn verdict(contract: &Value, observations: &[Value], judged: &Map<String, Va
         } else if shows.is_empty() {
             match judged.get(&index_of(row).to_string()) {
                 None => problems.push(("not_judged".into(), trf!("prova {}", index_of(row) + 1))),
+                Some(answer) if py::truthy(get(answer, "unquoted")) => problems.push(("not_judged".into(), trf!("prova {}", index_of(row) + 1))),
                 Some(answer) if !py::truthy(get(answer, "matches")) => problems.push((
                     "not_matched".into(),
                     format!("prova {}: {}", index_of(row) + 1, text::head(&py::str_or_empty(get(answer, "saw")), 200)),
@@ -680,8 +707,19 @@ pub fn judged_answers(value: &Value, observations: &[Value]) -> Map<String, Valu
         }
         let quote = py::str_or_empty(get(item, "quote"));
         let squashed = squash(&quote);
-        let found = text::len(&squashed) >= 2 && squash(&text_of_row(row)).contains(&squashed);
-        out.insert(index.to_string(), json!({"matches": py::truthy(get(item, "matches")) && found, "saw": quote}));
+        let seen = text_of_row(row);
+        // Its words and numbers in order are the evidence; a slip in copying punctuation is not (live
+        // job 2026-11-03: `"Luigi,` for `"Luigi",` blocked a correct program twice).
+        let words = words_only(&quote);
+        let found = (text::len(&squashed) >= 2 && squash(&seen).contains(&squashed))
+            || (text::len(&words) >= 2 && format!(" {} ", words_only(&seen)).contains(&format!(" {words} ")));
+        let matches = py::truthy(get(item, "matches"));
+        let mut answer = json!({"matches": matches && found, "saw": quote});
+        if matches && !found {
+            // A match the judge cannot quote says nothing about the program: not compared, not wrong.
+            py::set(&mut answer, "unquoted", json!(true));
+        }
+        out.insert(index.to_string(), answer);
     }
     out
 }
@@ -2225,5 +2263,60 @@ mod tests {
         assert_eq!(without_verified_claims("Creati tre strumenti. Il validatore è verificato con le tabelle ufficiali. Tutti i 31 test passano."),
                    "Creati tre strumenti. Tutti i 31 test passano.");
         assert_eq!(without_verified_claims("Fatto: legge il file e funziona correttamente"), "");
+    }
+
+    /// Live job 2026-11-03 (progetto-317b11de5219, 47 min): the judge quoted the right output with one
+    /// `"` lost (`"Luigi,`). The quote was not found, the match became not_matched, the checker blocked
+    /// a correct program twice and Arc spent 41 minutes "fixing" separator detection that worked.
+    fn recorded_csv_row() -> Value {
+        let file = "[\n  {\n    \"nome\": \"Mario\",\n    \"cognome\": \"Rossi\",\n    \"eta\": \"30\"\n  },\n  {\n    \"nome\": \"Luigi\",\n    \"cognome\": \"Bianchi\",\n    \"eta\": \"25\"\n  }\n]";
+        json!({"origin": "check", "index": 0, "ran": true, "observed": file,
+               "text": format!("{file}\nOK: 2 righe scritte in output.json")})
+    }
+
+    #[test]
+    fn a_check_running_the_program_on_a_test_file_it_does_not_give_is_dropped() {
+        // The contract the live job got: its third check ran the converter on the test file.
+        let csv = |name: &str| json!({"args": [name, "output.json"], "stdin": "", "files": [{"name": name, "text": "a,b\n1,2"}], "keys": ""});
+        let contract = json!({"kind": "cli", "command": ["python3", "csv_to_json.py"], "output": "output.json", "checks": [
+            {"given": csv("input_comma.csv"), "sees": "Il file JSON viene creato.", "shows": []},
+            {"given": {"args": ["test_csv_to_json.py"], "stdin": "", "files": [], "keys": ""}, "sees": "Il test viene eseguito e passa.", "shows": []},
+            {"given": {"args": ["test_lint.py"], "stdin": "", "files": [{"name": "test_lint.py", "text": "x = 1\n"}], "keys": ""}, "sees": "nessun problema", "shows": []},
+            {"given": {"args": ["report.py", "in.csv"], "stdin": "", "files": [], "keys": ""}, "sees": "il resoconto", "shows": []},
+            {"given": {"args": ["--help"], "stdin": "", "files": [], "keys": ""}, "sees": "l'uso", "shows": []}]});
+        let checks = py::list(get(&validate_contract(&contract), "checks")).to_vec();
+        let args: Vec<Value> = checks.iter().map(|c| c["given"]["args"][0].clone()).collect();
+        assert_eq!(args, [json!("input_comma.csv"), json!("test_lint.py"), json!("report.py"), json!("--help")]);
+    }
+
+    #[test]
+    fn a_match_quoted_with_a_punctuation_slip_still_counts() {
+        let quote = "[\n  {\n    \"nome\": \"Mario\",\n    \"cognome\": \"Rossi\",\n    \"eta\": \"30\"\n  },\n  {\n    \"nome\": \"Luigi,\n    \"cognome\": \"Bianchi\",\n    \"eta\": \"25\"\n  }\n]\nOK: 2 righe scritte in output.json";
+        let judged = judged_answers(&json!({"checks": [{"index": 0, "matches": true, "quote": quote}]}), &[recorded_csv_row()]);
+        assert_eq!(judged["0"]["matches"], json!(true), "{judged:?}");
+    }
+
+    #[test]
+    fn a_match_whose_words_or_numbers_are_not_in_the_output_still_does_not_count() {
+        for quote in ["\"nome\": \"Luigi\", \"eta\": \"26\"", "Paolo Neri 35", "OK: 3 righe scritte", "\"eta\": \"2\"", "Bianchi\", \"eta\": \"250"] {
+            let judged = judged_answers(&json!({"checks": [{"index": 0, "matches": true, "quote": quote}]}), &[recorded_csv_row()]);
+            assert_eq!(judged["0"]["matches"], json!(false), "{quote}: {judged:?}");
+        }
+    }
+
+    #[test]
+    fn a_match_the_judge_cannot_quote_is_unjudged_not_a_mismatch_arc_must_fix() {
+        // A judge's citation the output does not hold says nothing about the program: it is reported as
+        // not compared (the delivery stays reserved) instead of blocking with a text it never printed.
+        let contract = json!({"kind": "cli", "command": ["python3", "main.py"], "checks": [
+            {"given": {"args": ["in.csv", "output.json"], "stdin": "", "files": [{"name": "in.csv", "text": "a"}]}, "sees": "un file JSON", "shows": []}]});
+        let rows = [recorded_csv_row()];
+        let judged = judged_answers(&json!({"checks": [{"index": 0, "matches": true, "quote": "Anna Verdi 28"}]}), &rows);
+        let result = verdict(&contract, &rows, &judged, &s("x"));
+        assert_eq!(result["reason"], json!("not_judged"), "{result}");
+        assert!(!blocking("not_judged"));
+        // A judge that says it does not match still blocks, with its words.
+        let judged = judged_answers(&json!({"checks": [{"index": 0, "matches": false, "quote": ""}]}), &rows);
+        assert_eq!(verdict(&contract, &rows, &judged, &s("x"))["reason"], json!("not_matched"));
     }
 }

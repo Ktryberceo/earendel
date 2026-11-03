@@ -45,6 +45,18 @@
   failed contract. Breakdown and expected savings (≈ 900 s over the eight jobs of 11-02, 2–5
   minutes in each affected job) are in `docs/design/job-time.md`.
 
+### The checker no longer refuses a correct program over the judge's copying slip
+- A judge's "it matches" counts when the words and numbers of its quote appear in that order in the
+  output; a punctuation slip in copying no longer turns a match into `not_matched`. A match the
+  judge cannot quote at all is reported as not compared (`not_judged`, the delivery stays with
+  reservations) instead of blocking with a text the program never printed. On 2026-11-03 the
+  quote `"Luigi,` (for `"Luigi",`) blocked a correct CSV-to-JSON program twice, and Arc spent
+  41 of the job's 47 minutes rewriting separator detection that already worked.
+- A contract check that runs the program on a test file it does not give (`test_*.py`,
+  `*_test.go`, `tests/...`) is dropped: it could only end in "file not found".
+- The checker's history row keeps every problem Arc was told, and a turn stopped at the thinking
+  budget records its `elapsed_s` (six such turns, ≈ 140 s each, were invisible).
+
 ### A job can change data on a connected service, with your yes for each call
 - New job tool `connector_write {connector, tool, arguments}`, offered when a connected service has
   a write tool the person ticked: the app's connector card shows exactly that call in the job's
