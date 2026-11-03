@@ -122,6 +122,11 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
         ("POST", "/v1/chat/completions") if body["model"] == "missing-upstream" => {
             json_reply(&mut stream, "400 Bad Request", json!({"error": {"code": 400, "message": "model not found", "type": "invalid_request_error"}}))
         }
+        ("POST", "/v1/chat/completions") if body["stream"] == false && body["messages"].to_string().contains("risposta lenta") => {
+            // A developer job's long turn.
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            json_reply(&mut stream, "200 OK", json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]}))
+        }
         ("POST", "/v1/chat/completions") if body["stream"] == false => json_reply(
             &mut stream,
             "200 OK",
@@ -1091,6 +1096,48 @@ fn held_memory_pressure_brings_an_idle_heavy_down_to_one_slot() {
     assert_eq!(slots_reply(w.port)["memory_limited"], json!(["qwen3.6:35b-coding"]));
 }
 
+/// final27v: a job kept Heavy busy at two slots under held pressure for 11 minutes («memory pressure
+/// held 695 s»): the step-down waited for a moment with no request running. Now the running request
+/// ends undisturbed, the next one waits for it, and Heavy loads again with one slot before it answers.
+#[test]
+fn held_pressure_steps_a_busy_heavy_down_as_soon_as_its_running_request_ends() {
+    let pressure = Arc::new(Mutex::new(1u32));
+    let read = pressure.clone();
+    let set: Arc<Mutex<Vec<(String, u32)>>> = Arc::new(Mutex::new(vec![]));
+    let record = set.clone();
+    let w = world_with(vec![], move |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+            }
+        }
+        c.available_memory = Some(Arc::new(|| Some(80.0)));
+        c.pressure = Some(Arc::new(move || Some(*read.lock().unwrap())));
+        c.pressure_hold = Duration::from_millis(300);
+        c.pressure_settle = Duration::from_millis(100);
+        c.on_slots = Some(Arc::new(move |id: &str, n: u32| record.lock().unwrap().push((id.to_string(), n))));
+    });
+    let unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    std::thread::sleep(Duration::from_millis(300));
+    let port = w.port;
+    let turn = std::thread::spawn(move || {
+        let (status, _) = request(port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "risposta lenta"}]})));
+        (status, std::time::Instant::now())
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    *pressure.lock().unwrap() = 2;
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(unloads(&w), 0, "invariant 2: the running turn is not cut");
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
+    let answered = std::time::Instant::now();
+    let (first, first_ended) = turn.join().unwrap();
+    assert_eq!((first, status), (200, 200));
+    assert!(answered >= first_ended, "the next request waited for the running one");
+    assert_eq!(unloads(&w), 1, "Heavy unloaded once, between the two");
+    assert_eq!(*set.lock().unwrap(), vec![("qwen3.6-35b-coding".to_string(), 1)], "the next request found Heavy at one slot");
+}
+
 /// final22 gym: during a developer job Light (11 GB) stayed loaded, serving nothing, while Heavy had
 /// one slot and four helpers waited in turn. When the job opens with Heavy at one slot, Light is
 /// unloaded and kept out, Heavy loads again with two, a chat message still loads Light on request,
@@ -1857,14 +1904,17 @@ fn heavy_waits_while_light_and_heavy_do_not_fit_in_the_memory_macos_has_and_load
 
 #[test]
 fn a_waiting_heavy_does_not_load_while_swap_is_growing_and_loads_once_it_holds() {
-    // The no-swap guarantee with reclaimable memory counted: the stop signal is swap growing. Light is
-    // loaded and the reading has room for Heavy (25.35 + 5 <= 40), but swap grew by 2 GB in the
-    // window: Heavy waits. Once swap holds still for the window, Heavy loads by itself.
+    // The no-swap guarantee with reclaimable memory counted: while swap grows only the strict figure
+    // counts. Light is loaded, macOS's figure has room for Heavy (25.35 + 5 <= 45) and the strict one
+    // does not (28), and swap grew by 2 GB in the window: Heavy waits. Once swap holds still for the
+    // window, Heavy loads by itself on macOS's figure. (final27v: a growth the strict figure holds
+    // stops nothing, `swap_grown_earlier_does_not_hold_heavy_and_it_loads_with_one_slot`.)
     let swap = Arc::new(Mutex::new(10.0));
     let read = swap.clone();
-    let w = world_plan_with(Arc::new(Mutex::new(40.0)), move |c| {
+    let w = world_plan_with(Arc::new(Mutex::new(28.0)), move |c| {
         c.swap = Some(Arc::new(move || Some((*read.lock().unwrap(), 20.0))));
         c.swap_window = Duration::from_millis(800);
+        c.macos_available = Some(Arc::new(|| Some(45.0)));
     });
     let loads = |m: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/load" && b["model"] == m).count();
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
@@ -1987,14 +2037,16 @@ fn a_preload_of_medium_that_does_not_fit_is_refused_and_nothing_loads() {
 }
 
 /// The note said «servono 26,6 GB, ne restano 30,4» when swap growing was what refused Medium: it
-/// says the growth now (memory simulator, invariant 4).
+/// says the growth now (memory simulator, invariant 4). macOS's figure (45 GB) would hold Medium, the
+/// strict one (28) does not, and swap grows: only the strict one counts.
 #[test]
 fn when_swap_growth_refuses_medium_the_note_says_so() {
     let swap = Arc::new(Mutex::new(10.0));
     let read = swap.clone();
-    let w = world_plan_with(Arc::new(Mutex::new(40.0)), move |c| {
+    let w = world_plan_with(Arc::new(Mutex::new(28.0)), move |c| {
         c.swap = Some(Arc::new(move || Some((*read.lock().unwrap(), 20.0))));
         c.swap_window = Duration::from_secs(30);
+        c.macos_available = Some(Arc::new(|| Some(45.0)));
     });
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
     *swap.lock().unwrap() = 12.0;
@@ -2100,4 +2152,35 @@ fn the_engine_s_own_unloads_count_at_once_and_heavy_loads_for_the_job() {
     read(34.6, 44.0);
     let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
     assert_eq!(status, 200, "Heavy loads for the job at once: {}", String::from_utf8_lossy(&body));
+}
+
+/// final27v, 02:40: swap had grown 0.9 GB in the last minute, from nothing the job loaded, and Heavy
+/// waited with 36.4 GB free («lo swap è cresciuto di 0,9 GB di recente (servono 34,0 GB …, macOS ne ha
+/// liberi 36,4)»), then loaded with two slots. Growth stops only what the strict figure cannot hold,
+/// and a load while swap grows takes one slot.
+#[test]
+fn swap_grown_earlier_does_not_hold_heavy_and_it_loads_with_one_slot() {
+    let available = Arc::new(Mutex::new(36.4));
+    let swap = Arc::new(Mutex::new(15.0));
+    let read_swap = swap.clone();
+    let set: Arc<Mutex<Vec<(String, u32)>>> = Arc::new(Mutex::new(vec![]));
+    let record = set.clone();
+    let w = world_plan_with(available, move |c| {
+        c.swap = Some(Arc::new(move || Some((*read_swap.lock().unwrap(), 25.6))));
+        c.macos_available = Some(Arc::new(|| Some(48.4)));
+        c.on_slots = Some(Arc::new(move |id: &str, n: u32| record.lock().unwrap().push((id.to_string(), n))));
+    });
+    // Heavy at one slot beside Light, then the job unloads both so Heavy loads again with two.
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    assert_eq!(*set.lock().unwrap(), vec![("qwen3.6-35b-coding".to_string(), 1)], "one slot beside Light");
+    std::thread::sleep(Duration::from_millis(300));
+    *swap.lock().unwrap() = 15.9;
+    std::thread::sleep(Duration::from_millis(300));
+    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    assert_eq!(opened["light_held"], json!(true), "{opened}");
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    assert!(!String::from_utf8_lossy(&body).contains("swap"), "Heavy answers itself: {}", String::from_utf8_lossy(&body));
+    assert_eq!(*set.lock().unwrap(), vec![("qwen3.6-35b-coding".to_string(), 1)], "still one slot: swap grows");
 }

@@ -3,7 +3,8 @@
 //! timelines (LEARNINGS 2026-11-02, output/final27-esiti.md), with sequences of requests. Every step
 //! checks the invariants:
 //!
-//! 1. no load ever grows swap (and none while swap grows);
+//! 1. no load ever grows swap; while swap grows, a load leaves the margin by the strict figure alone
+//!    (final27v: a growth of 0.9 GB caused earlier kept Heavy out with 36.4 GB free);
 //! 2. no model serving a running request is unloaded;
 //! 3. Light and Heavy swap roles at most once per change of memory, and Light's own calls (the
 //!    classifier) never send away the chat model the person is using;
@@ -12,17 +13,20 @@
 //!    note says the resident model answers until memory frees;
 //! 6. the person's explicit choice (Medium) loads whenever it fits once idle models but Light left;
 //! 7. a request for Heavy never waits when, with the memory outside the engine unchanged for
-//!    `ROOM_WINDOW`, Heavy fits once the idle models leave: the engine's own unloads count at once.
+//!    `ROOM_WINDOW`, Heavy fits once the idle models leave: the engine's own unloads count at once;
+//!    while swap grows, by the strict figure;
+//! 8. Heavy loads with a second slot only while swap is steady and the strict figure leaves the margin
+//!    beside it (final27v: two slots under pressure for 11 minutes of a job).
 //!
 //! The policy is the facade's own code; only the Mac and the request sequence are simulated.
 
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use earendel_engine::catalog::{heavy_slots_available, memory_gb, Role, AVAILABLE_MARGIN_GB};
+use earendel_engine::catalog::{memory_gb, Role, AVAILABLE_MARGIN_GB};
 use earendel_engine::memory::room_for;
 use earendel_engine::plan::budget_gb;
-use earendel_engine::policy::{Action, Decision, Model, Note, Policy, Reading, Settle, View, ENGINE_SETTLE, ROOM_WINDOW, WAIT_MAX};
+use earendel_engine::policy::{heavy_slots, Action, Decision, Model, Note, Policy, Reading, Settle, View, ENGINE_SETTLE, ROOM_WINDOW, WAIT_MAX};
 
 /// The founder's M2 Max: 64 GiB.
 const RAM: f64 = 68.72;
@@ -57,6 +61,9 @@ const DOCKER: Mem = Mem { outside: 42.8, compress: 3.0 };
 /// final27u, 02:01: 34.6 GB read before any model, macOS 21.3 GB free with Heavy alone at one slot,
 /// 7.6 with Light beside it.
 const JOB_START: Mem = Mem { outside: 34.1, compress: 12.0 };
+/// final27v, 02:40: a job opened, Light and Heavy unloaded, swap had grown 0.9 GB in the last minute and
+/// the strict figure left 36.4 GB beside no model.
+const JOB_SWAP: Mem = Mem { outside: 32.32, compress: 12.0 };
 
 #[derive(Debug, Clone)]
 enum Ev {
@@ -181,22 +188,23 @@ impl Sim {
         self.models.iter().find(|m| m.role == role).unwrap().id.clone()
     }
 
-    /// The view the facade builds: Heavy not loaded counts the slots it would load with (cap two).
+    /// The view the facade builds: Heavy not loaded counts the slots it would load with (cap two), from
+    /// the settled strict figure.
     fn view(&mut self) -> View {
         let strict = self.strict();
         let light_pending = !self.held && !self.policy.light_yields() && !self.models.iter().any(|m| m.role == Role::Light && m.loaded);
         let loaded = self.loaded_gb();
         let budget = self.budget;
+        let now = self.now();
+        let reading = self.settle.reading(now, Reading { strict_gb: Some(strict), macos_gb: Some(strict + self.mem.compress), swap_growth_gb: self.growth() }, loaded);
         for m in self.models.iter_mut() {
             m.busy = self.busy_until.get(&m.id).is_some_and(|until| *until > self.t);
             if m.role == Role::Heavy && !m.loaded {
                 let pending = if light_pending { memory_gb(Role::Light, 1) } else { 0.0 };
-                let available = strict.min(budget - loaded + AVAILABLE_MARGIN_GB);
-                m.gb = memory_gb(Role::Heavy, heavy_slots_available(2, available, pending));
+                let available = strict.min(reading.strict_gb.unwrap()).min(budget - loaded + AVAILABLE_MARGIN_GB);
+                m.gb = memory_gb(Role::Heavy, heavy_slots(2, available, pending, reading.swap_growth_gb));
             }
         }
-        let now = self.now();
-        let reading = self.settle.reading(now, Reading { strict_gb: Some(strict), macos_gb: Some(strict + self.mem.compress), swap_growth_gb: self.growth() }, loaded);
         View {
             budget_gb: Some(self.budget),
             models: self.models.clone(),
@@ -238,7 +246,13 @@ impl Sim {
             self.fail(format!("invariant 1: {id} loaded into memory a restarting app frees for a moment and takes back"));
         }
         if let Some(g) = self.growth() {
-            self.fail(format!("invariant 1: {id} loaded while swap grew {g:.1} GB"));
+            if gb <= 1e-9 || gb + AVAILABLE_MARGIN_GB > self.strict() + 1e-6 {
+                self.fail(format!("invariant 1: {id} ({gb:.1} GB) loaded while swap grew {g:.1} GB with {:.1} GB free by the strict figure", self.strict()));
+            }
+        }
+        let role = self.models.iter().find(|m| m.id == id).unwrap().role;
+        if role == Role::Heavy && gb > memory_gb(Role::Heavy, 1) + 1e-6 && (self.growth().is_some() || gb + AVAILABLE_MARGIN_GB > self.strict() + 1e-6) {
+            self.fail(format!("invariant 8: Heavy loaded with a second slot ({gb:.1} GB) with {:.1} GB free by the strict figure, swap {:?}", self.strict(), self.growth()));
         }
         let after = self.mem.outside + self.loaded_gb() + gb;
         if after > RAM + self.mem.compress + 1e-6 {
@@ -284,11 +298,12 @@ impl Sim {
             need + AVAILABLE_MARGIN_GB <= room + idle && self.loaded_gb() - idle + need <= self.budget
         });
         // Invariant 7's oracle: outside memory settled, Heavy fits by what the Mac holds now once the
-        // idle models leave.
-        let heavy_fits = (asked == Role::Heavy && !preload && v.reading.swap_growth_gb.is_none() && self.t >= self.mem_since + ROOM_WINDOW.as_secs()).then(|| {
+        // idle models leave (the strict figure alone while swap grows).
+        let heavy_fits = (asked == Role::Heavy && !preload && self.t >= self.mem_since + ROOM_WINDOW.as_secs()).then(|| {
             let idle: f64 = self.models.iter().filter(|m| m.loaded && !m.busy && m.role != Role::Heavy).map(|m| m.gb).sum();
             let need = v.model(&id).unwrap().gb;
-            need + AVAILABLE_MARGIN_GB <= self.strict() + self.mem.compress + idle && self.loaded_gb() - idle + need <= self.budget
+            let reclaim = if v.reading.swap_growth_gb.is_some() { 0.0 } else { self.mem.compress };
+            need + AVAILABLE_MARGIN_GB <= self.strict() + reclaim + idle && self.loaded_gb() - idle + need <= self.budget
         });
         self.yielded = self.policy.light_yields();
         let decision = self.policy.admit(&v, &id, explicit, preload, self.now());
@@ -350,7 +365,7 @@ impl Sim {
             }
         };
         if heavy_fits == Some(true) && used.as_deref() != Some("heavy") {
-            self.fail(format!("invariant 7: Heavy fits once idle models leave ({:.1} GB free by macOS now), yet answered by {used:?}", self.strict() + self.mem.compress));
+            self.fail(format!("invariant 7: Heavy fits once idle models leave ({:.1} GB strict, {:.1} by macOS now, swap {:?}), yet answered by {used:?}", self.strict(), self.strict() + self.mem.compress, self.growth()));
         }
         if medium_fits == Some(true) && used.as_deref() != Some("medium") {
             self.fail(format!("invariant 6: Medium chosen and it fits once idle models leave, yet answered by {used:?}"));
@@ -553,7 +568,7 @@ fn swap_full_but_steady_does_not_stop_anything_that_fits() {
 }
 
 #[test]
-fn swap_growing_stops_every_load_and_every_chat_is_still_answered() {
+fn swap_growing_loads_only_what_the_strict_figure_holds_and_every_chat_is_still_answered() {
     let mut s = Sim::new("swap growing", IDLE, (5.0, 8.0));
     s.run(&[Start, Wait(2), Chat(Role::Heavy)]);
     s.run(&[Mem(DOCKER), SwapGrows(1.0), Wait(2), Chat(Role::Heavy), Chat(Role::Medium), Preload(Role::Medium), Attach, Image, Verify(2.1), Job(3), Wait(5)]);
@@ -623,5 +638,21 @@ fn a_job_starts_at_once_after_the_engine_s_own_unloads() {
     assert!(s.loaded(Role::Heavy) && s.loaded(Role::Light), "both loaded, Heavy at one slot");
     assert!(s.models.iter().any(|m| m.role == Role::Heavy && m.gb < memory_gb(Role::Heavy, 2)));
     s.run(&[Job(3), Wait(2), Chat(Role::Heavy), Job(2)]);
+    s.run(&day());
+}
+
+/// final27v, 02:40: a job opened; swap had grown 0.9 GB in the minute before, from nothing the job
+/// loaded, and Heavy waited with 36.4 GB free («lo swap è cresciuto di 0,9 GB di recente (servono
+/// 34,0 GB …, macOS ne ha liberi 36,4)»); then it loaded with two slots and ran under held pressure for
+/// 11 minutes. Swap growth now stops only a load the strict figure cannot hold, and a load while it
+/// grows takes one slot: the job starts at once on Heavy at one slot.
+#[test]
+fn swap_grown_earlier_does_not_hold_a_job_and_heavy_takes_one_slot() {
+    let mut s = Sim::new("job swap", JOB_SWAP, (15.0, 25.6));
+    s.run(&[Start, Wait(3), Chat(Role::Heavy)]);
+    assert!(s.loaded(Role::Heavy) && s.loaded(Role::Light), "both loaded, Heavy at one slot");
+    // Invariant 7: the job starts on Heavy in the step it opens; invariant 8: with one slot.
+    s.run(&[SwapGrows(0.9), Job(4)]);
+    s.run(&[SwapGrows(0.0), Wait(3), Job(2)]);
     s.run(&day());
 }

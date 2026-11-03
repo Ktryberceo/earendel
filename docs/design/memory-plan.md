@@ -61,12 +61,11 @@ count it in `memory_of` for CPU placement. On the GPU it counts 3.77 and waits w
 Every decision is a pure function of a view (the models: GB, loaded, busy, resident, kept; what
 macOS reads; swap's growth) in `host/crates/engine/src/policy.rs`. The facade only builds the view and
 carries the decision out. `tests/memory_sim.rs` runs the same functions over recorded memory
-timelines and checks seven invariants on every step (below).
+timelines and checks eight invariants on every step (below).
 
 **A load fits** when the model (with Light still to load beside a resident) plus the 5 GB margin
-is within the reading plus what idle models that may leave free, the loaded models stay within the
-budget, and swap is not growing (> 0.5 GB in a minute); or it takes the place of idle models at
-least as large. The reading is the larger of the strict figure (free + file-backed + purgeable pages
+is within the reading plus what idle models that may leave free and the loaded models stay within the
+budget; or, while swap is steady, it takes the place of idle models at least as large. The reading is the larger of the strict figure (free + file-backed + purgeable pages
 less the loaded weights) and macOS's own estimate (`memory_pressure`'s free percentage) while swap is
 steady, the strict figure alone while swap grows (final27r: the strict figure said 3.8 GB with macOS at
 53 % free and swap still, under eight compilers of other sessions, and Heavy waited). Each figure is
@@ -76,8 +75,10 @@ a change of them, `ENGINE_SETTLE`), less what the engine holds now: room that ap
 outside the engine is not room (final27s: during «Riavvia ora» the old app, host and Open WebUI had
 quit, the reaper loaded Light into their memory, the new copies took it back, swap +5.9 GB), and what
 the engine frees itself counts at once (final27u: a job unloaded Light and Heavy to bring Heavy back
-with two slots, and Heavy waited 2 min 15 s on the readings taken before). Swap growth is the
-guard: it stops every load. The same rule holds for every model, Light included: Light is no longer a floor that loads whatever macOS
+with two slots, and Heavy waited 2 min 15 s on the readings taken before). Swap growing (> 0.5 GB in
+the last minute) leaves only the strict figure: it stops a load that figure cannot hold with the
+margin, and a model on the CPU, but not one that fits in it (final27v: swap had grown 0.9 GB before a
+job, from nothing the job loaded, and Heavy waited with 36.4 GB free for its 34.0). The same rule holds for every model, Light included: Light is no longer a floor that loads whatever macOS
 reads (final27f: 7.6 GB available, swap +6 GB).
 
 **Who may leave**, only when idle and only as many as needed (none when the load would not fit
@@ -98,12 +99,21 @@ before it loads. A resident that waits says «aspetta che il Mac liberi memoria�
 (`WAIT_MAX`); then the note says the resident model answers «finché non si libera memoria».
 
 **Notes** print the decision's own numbers: GB needed and GB left (the smaller of the budget's room
-and the reading's less the margin), so needed > left whenever memory refused; when swap growth
-refused, the note says so («lo swap è cresciuto di N GB»). engine.log prints the same sentence.
+and the reading's less the margin), so needed > left whenever memory refused; while swap grows the
+note says so too («lo swap è cresciuto di N GB»). engine.log prints the same sentence.
 
-Unchanged and outside the policy: a developer job holding Light out under pressure (`job_open`),
-held pressure bringing Heavy to one slot, Heavy's slots at load (`planned_slots`), the documents
-model on the GPU only when it fits (`place_documents_model`), «Libera memoria».
+**Heavy's slots** at a load (`policy::heavy_slots`, used by the facade's `planned_slots` and the
+simulator): as many as fit in the settled strict figure beside Light still to load and the margin, and
+one while swap grows (final27v: Heavy loaded with two slots right after swap grew, and ran a job under
+held pressure for 11 minutes).
+
+**Held pressure** («warn» or worse for 30 s, `relieve_pressure`) unloads an idle Heavy with two slots
+to come back with one. A busy Heavy is not cut: it unloads the moment its running requests end, and
+requests for it that arrive meanwhile wait for that, then load it with one slot (final27v: a job kept
+it busy, and the step-down came after 695 s).
+
+Unchanged and outside the policy: a developer job holding Light out under pressure (`job_open`), the
+documents model on the GPU only when it fits (`place_documents_model`), «Libera memoria».
 
 ### Invariants the simulator checks
 
@@ -112,12 +122,14 @@ the same apps with macOS's figure tight, apps growing during a job, Docker at st
 available), compile load (final27r: strict 3.8 GB, macOS 36.4, swap steady), two app restarts with the old
 copy's memory free for a moment (final27s), swap full but steady,
 swap growing, memory going up and down, a job that unloads Light and Heavy to bring Heavy back with
-two slots (final27u). The simulator takes macOS's figure as memory that can be used
+two slots (final27u), the same job after swap grew 0.9 GB with 36.4 GB free by the strict figure
+(final27v). The simulator takes macOS's figure as memory that can be used
 without swap; only live use can confirm that. Requests:
 chats on each level, the classifier, a job with chats during it, a document, an image, a cloud chat,
 Verifica, held pressure.
 
-1. No load grows swap, and none happens while swap grows.
+1. No load grows swap; while swap grows, a load leaves the margin by the strict figure alone, and
+   nothing loads on the CPU.
 2. No model serving a running request is unloaded.
 3. Light and Heavy swap roles at most once per change of memory; Light's calls never send away the
    chat model the person is using.
@@ -125,11 +137,16 @@ Verifica, held pressure.
 5. Every request is answered in its step; a resident's note stops saying «aspetta» after `WAIT_MAX`.
 6. The person's explicit choice loads whenever it fits once idle models but Light left.
 7. Heavy, asked by a request, never waits when the memory outside the engine has been the same for
-   `ROOM_WINDOW` and Heavy fits once the idle models leave (final27u).
+   `ROOM_WINDOW` and Heavy fits once the idle models leave (final27u); while swap grows, by the strict
+   figure (final27v).
+8. Heavy loads with a second slot only while swap is steady and the strict figure leaves the margin
+   beside it (final27v).
 
 Each invariant was checked against a mutation of the policy back to an old behaviour (Light always
 loads, growth ignored, waits forever, busy models evicted, the explicit choice unable to unload, the
-note printing the budget, Light reloaded under Medium, Light returning without Heavy): each breaks it.
+note printing the budget, Light reloaded under Medium, Light returning without Heavy, swap growth
+stopping every load, two slots while swap grows): each breaks it. The step-down of a busy Heavy is
+the facade's (`held_pressure_steps_a_busy_heavy_down_as_soon_as_its_running_request_ends`).
 
 ## Router flags and host decisions
 
