@@ -4,14 +4,19 @@
 //! Each side is a local server started when the first request needs it and stopped once idle for
 //! [`VoiceConfig::idle`], so its model leaves memory when nobody speaks. The models run on the CPU
 //! or the Neural Engine, never beside the chat models on the GPU: they are not counted in the GPU
-//! budget, but a server starts only when macOS has its memory available now plus
-//! [`crate::catalog::AVAILABLE_MARGIN_GB`] (the facade's reading, decided under the same lock as
-//! its other memory decisions); a voice model never unloads a chat model.
+//! budget, but a server starts only when the room the chat models are judged by
+//! ([`crate::policy::Reading::room`]: macOS's own figure while swap is steady, the strict one while it
+//! grows) holds its memory plus [`crate::catalog::AVAILABLE_MARGIN_GB`], decided under the same lock as
+//! the facade's other memory decisions. Without the room a request waits for it for at most
+//! [`VoiceConfig::room_wait`], then is refused with a sentence the person reads; a voice model never
+//! unloads a chat model.
 //!
 //! Audio comes as the page recorded it (WebKit: AAC in MP4, whatever the file is called) and is
 //! decoded to 16 kHz mono PCM with macOS's own `afconvert` before the transcriber sees it.
 
 use crate::http;
+use crate::policy::Reading;
+use earendel_i18n::tr;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -49,11 +54,13 @@ pub struct VoiceConfig {
     pub afconvert: PathBuf,
     /// Longest wait for one transcription or one spoken sentence.
     pub request_timeout: Duration,
+    /// Longest wait for room before a server starts (final28e: refused on the spot, every chunk).
+    pub room_wait: Duration,
 }
 
 impl VoiceConfig {
     pub fn new(work: PathBuf) -> VoiceConfig {
-        VoiceConfig { stt: None, tts: None, idle: Duration::from_secs(300), work, afconvert: "/usr/bin/afconvert".into(), request_timeout: Duration::from_secs(120) }
+        VoiceConfig { stt: None, tts: None, idle: Duration::from_secs(300), work, afconvert: "/usr/bin/afconvert".into(), request_timeout: Duration::from_secs(120), room_wait: Duration::from_secs(15) }
     }
 }
 
@@ -87,27 +94,52 @@ impl Voice {
     }
 
     /// The server's port, started first when needed. `room` is the facade's memory-decision lock;
-    /// `available` its reading of the memory macOS has now.
-    fn acquire(&self, stt: bool, room: &Mutex<()>, available: Option<f64>) -> Result<u16, Refusal> {
+    /// `reading` what macOS reads now, asked again while the request waits for room.
+    fn acquire(&self, stt: bool, room: &Mutex<()>, reading: &dyn Fn() -> Reading) -> Result<u16, Refusal> {
         let (service, slot) = self.side(stt);
         let Some(service) = service else { return Err(Refusal(503, "La voce non è installata in questa versione di Earendel.".into())) };
-        let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
-        let alive = s.running.as_mut().map(|(r, _)| if r.alive() { Some(r.port()) } else { None });
-        if let Some(alive) = alive {
-            if let Some(port) = alive {
-                s.inflight += 1;
-                return Ok(port);
+        let arrived = Instant::now();
+        let mut pause = Duration::from_millis(100);
+        let mut waited = false;
+        let (mut s, _one) = loop {
+            let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
+            let alive = s.running.as_mut().map(|(r, _)| if r.alive() { Some(r.port()) } else { None });
+            if let Some(alive) = alive {
+                if let Some(port) = alive {
+                    s.inflight += 1;
+                    return Ok(port);
+                }
+                eprintln!("[earendel-engine] voice: {} had stopped; starting it again", service.name);
+                s.running = None;
             }
-            eprintln!("[earendel-engine] voice: {} had stopped; starting it again", service.name);
-            s.running = None;
-        }
-        let _one = room.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(a) = available {
-            if service.need_gb + crate::catalog::AVAILABLE_MARGIN_GB > a {
-                eprintln!("[earendel-engine] voice: {} not started ({:.1} GB needed, {a:.1} GB available)", service.name, service.need_gb);
-                return Err(Refusal(503, "Memoria del Mac insufficiente per la voce in questo momento: chiudi qualche app e riprova.".into()));
+            let one = room.lock().unwrap_or_else(|e| e.into_inner());
+            let r = reading();
+            let Some(a) = r.room() else { break (s, one) };
+            if service.need_gb + crate::catalog::AVAILABLE_MARGIN_GB <= a {
+                if waited {
+                    eprintln!("[earendel-engine] voice: {} starts after waiting {:.1} s for room", service.name, arrived.elapsed().as_secs_f64());
+                }
+                break (s, one);
             }
-        }
+            let figure = if r.swap_growth_gb.is_some() { "strict figure, swap growing" } else { "macOS's figure" };
+            if arrived.elapsed() + pause > self.cfg.room_wait {
+                eprintln!("[earendel-engine] voice: {} not started ({:.1} GB needed with the margin, {a:.1} GB free by the {figure})", service.name, service.need_gb + crate::catalog::AVAILABLE_MARGIN_GB);
+                let why = if stt {
+                    tr("Arc non riesce ad ascoltare adesso: la memoria del Mac è piena. Riprova tra poco, o scrivi il messaggio.")
+                } else {
+                    tr("Arc non riesce a parlare adesso: la memoria del Mac è piena. La risposta resta scritta nella chat.")
+                };
+                return Err(Refusal(503, why.into()));
+            }
+            if !waited {
+                eprintln!("[earendel-engine] voice: {} waits for room ({:.1} GB needed with the margin, {a:.1} GB free by the {figure})", service.name, service.need_gb + crate::catalog::AVAILABLE_MARGIN_GB);
+                waited = true;
+            }
+            drop(one);
+            drop(s);
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(Duration::from_secs(2));
+        };
         let started = Instant::now();
         let r = (service.launch)().map_err(|e| {
             eprintln!("[earendel-engine] voice: {} did not start: {e}", service.name);
@@ -158,13 +190,13 @@ impl Voice {
     }
 
     /// `POST /v1/audio/transcriptions`: multipart `file` (+ `language`) → `{"text"}`.
-    pub fn transcribe(&self, content_type: &str, body: &[u8], room: &Mutex<()>, available: Option<f64>) -> Result<Value, Refusal> {
+    pub fn transcribe(&self, content_type: &str, body: &[u8], room: &Mutex<()>, reading: &dyn Fn() -> Reading) -> Result<Value, Refusal> {
         let fields = multipart(content_type, body).ok_or_else(|| Refusal(400, "multipart form expected".into()))?;
         let audio = fields.iter().find(|f| f.name == "file").ok_or_else(|| Refusal(400, "file missing".into()))?;
         let language = fields.iter().find(|f| f.name == "language").map(|f| String::from_utf8_lossy(&f.data).trim().to_string()).and_then(|l| whisper_language(&l));
         let n = self.seq.fetch_add(1, Ordering::SeqCst);
         let wav = decode(&self.cfg.afconvert, &self.cfg.work, n, &audio.data)?;
-        let port = self.acquire(true, room, available)?;
+        let port = self.acquire(true, room, reading)?;
         let out = transcribe_with(port, &wav, language.as_deref(), self.cfg.request_timeout);
         self.release(true);
         let text = out.map_err(|e| {
@@ -175,13 +207,13 @@ impl Voice {
     }
 
     /// `POST /v1/audio/speech`: `{"input", "voice", "speed"}` → WAV.
-    pub fn speak(&self, body: &Value, room: &Mutex<()>, available: Option<f64>) -> Result<Vec<u8>, Refusal> {
+    pub fn speak(&self, body: &Value, room: &Mutex<()>, reading: &dyn Fn() -> Reading) -> Result<Vec<u8>, Refusal> {
         let text = body["input"].as_str().unwrap_or("").trim();
         if text.is_empty() {
             return Err(Refusal(400, "input missing".into()));
         }
         let request = json!({"text": text, "voice": body["voice"].as_str().unwrap_or(""), "speed": body["speed"].as_f64().unwrap_or(1.0)});
-        let port = self.acquire(false, room, available)?;
+        let port = self.acquire(false, room, reading)?;
         let out = http::call(port, "POST", "/speech", Some(request.to_string().as_bytes()), Some(self.cfg.request_timeout)).and_then(|r| {
             let status = r.status;
             r.read_all().map(|b| (status, b))

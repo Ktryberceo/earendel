@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 MIDDLEWARE = 'open_webui/utils/middleware.py'
+AUDIO = 'open_webui/routers/audio.py'
 
 # Final22 live test. A title Open WebUI could not read from the model's answer fell back to the
 # whole first message: a routine's chat was titled with a full `ls` listing. The fallback keeps the
@@ -44,6 +45,34 @@ PATCHES = [
      "                request=request,\n"
      "                user=user,\n"
      "                model=ctx['model'],\n"),
+    # Final28e: the engine refused a voice chunk with a sentence in its body, and the chat showed
+    # «Error transcribing chunk: External: 503, message='Service Unavailable', url='http://127.0.0.1:
+    # 11434/v1/audio/transcriptions'»: aiohttp's raise_for_status releases the body before the error
+    # handler reads it. The body is read first, and its message reaches the person as it is.
+    (AUDIO,
+     "        r.raise_for_status()\n"
+     "        data = await r.json()\n"
+     "\n"
+     "        async with aiofiles.open(os.path.join(file_dir, f'{id}.json'), 'w') as f:\n"
+     "            await f.write(JSONCodec.dumps(data))\n"
+     "        return data\n"
+     "    except Exception as e:\n",
+     "        if r.status != 200:\n"
+     "            try:\n"
+     "                message = ((await r.json()).get('error') or {}).get('message')\n"
+     "            except Exception:\n"
+     "                message = None\n"
+     "            if message:\n"
+     "                raise HTTPException(status_code=r.status, detail=message)\n"
+     "        r.raise_for_status()\n"
+     "        data = await r.json()\n"
+     "\n"
+     "        async with aiofiles.open(os.path.join(file_dir, f'{id}.json'), 'w') as f:\n"
+     "            await f.write(JSONCodec.dumps(data))\n"
+     "        return data\n"
+     "    except HTTPException:\n"
+     "        raise\n"
+     "    except Exception as e:\n"),
 ]
 
 
