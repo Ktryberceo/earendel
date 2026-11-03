@@ -2851,3 +2851,16 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
 - A workbook's declared zip sizes are not a limit: inflate each entry yourself under a byte budget
   into a stored copy, and stream `.xlsx` cells (`worksheet_cells_reader`) instead of a dense range
   (security review 2026-11-03).
+
+## 2026-11-03 — query_table found no table: Open WebUI's tools read only items of type "file"
+
+- Live final28h: the card reached Heavy and it called query_table six times; each answered «no table
+  attached». `context_budget` had replaced the table's file item with a text item (card or sample),
+  and Open WebUI's `_get_accessible_chat_files` (tools/builtin.py) skips anything not of type
+  "file". The real-csv sample path had broken `search_document` the same way. Rule: an item the
+  filter rewrites keeps the file id (`earendel_file_id`) and the tools turn it back into a file item.
+- The follow-up went to run_command because a «[prova]» lead-in failed the rule's question form; on
+  attached tables any request without work words is now the chat, and a classifier's run_command on
+  tables only becomes the chat. `approx_count_distinct` is HyperLogLog: a card's counts must be exact.
+- Read the saved message's `output` (function_call / function_call_output) before guessing: the
+  tool calls and their answers are all there.
