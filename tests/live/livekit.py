@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import select
 import shutil
 import socket
 import subprocess
@@ -71,6 +72,8 @@ class Driver:
     clock: object = time.monotonic  # injectable for tests
     own_input: list = field(default_factory=list)  # clock times of the suite's own posted events
     GRACE_S = 3.0  # an input this soon after one of the suite's own events is taken as its echo
+    lookups: list = field(default_factory=list)  # (command, ms, exit code) since the last reset()
+    _proc: object = None  # the `live serve` process: one for the run, its element cache inside
 
     def L(self, italian: str) -> str:
         """The native text the app shows now (packaging/en.lproj when Earendel runs in English)."""
@@ -120,14 +123,38 @@ class Driver:
     def run(self, *args: str, pid: bool = True, quiet: bool = False) -> tuple[int, str]:
         if args[0] in ("key", "type", "hidkey", "activate", "press", "focus", "set", "raise", "menu"):
             self.own_input.append(self.clock())
-        argv = [str(TOOL), args[0]] + ([str(self.pid)] if pid else []) + [str(a) for a in args[1:]]
-        shown = " ".join(argv[1:])
+        argv = [args[0]] + ([str(self.pid)] if pid else []) + [str(a) for a in args[1:]]
+        shown = " ".join(argv)
         if not quiet:
             self.trace.append(shown)
         if self.dry:
             return 0, ""
-        p = subprocess.run(argv, capture_output=True, text=True, timeout=60)
-        return p.returncode, (p.stdout + p.stderr).strip()
+        if self._proc is None or self._proc.poll() is not None:
+            self._proc = subprocess.Popen([str(TOOL), "serve"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                          text=True, bufsize=1)
+        self._proc.stdin.write(json.dumps(argv) + "\n")
+        self._proc.stdin.flush()
+        ready, _, _ = select.select([self._proc.stdout], [], [], 60)
+        if not ready:
+            self._proc.kill()
+            self._proc = None
+            self.lookups.append((shown, 60000.0, 4))
+            return 4, f"no answer in 60 s: {shown}"
+        reply = json.loads(self._proc.stdout.readline() or '{"code": 4, "out": "the driver exited", "ms": 0}')
+        self.lookups.append((shown, reply["ms"], reply["code"]))
+        return reply["code"], reply["out"].strip()
+
+    def reset(self) -> None:
+        """A new scenario: the driver forgets its cached elements, the lookup log starts again."""
+        if not self.dry and self._proc is not None:
+            self.run("reset", pid=False, quiet=True)
+        self.lookups = []
+
+    def close(self) -> None:
+        if self._proc is not None:
+            self._proc.stdin.close()
+            self._proc.wait(timeout=10)
+            self._proc = None
 
     def _opts(self, window, sheet, web, within, nth) -> list[str]:
         o: list[str] = []
@@ -143,9 +170,10 @@ class Driver:
             o += ["--nth", str(nth)]
         return o
 
-    def find(self, role: str, match: str, window=None, sheet=False, web=False, within=None) -> list[dict]:
+    def find(self, role: str, match: str, window=None, sheet=False, web=False, within=None, limit=None) -> list[dict]:
         """Matching elements as dicts: window, role, title, desc, value, help, dom, sheet, web."""
-        code, out = self.run("find", role, match, "--json", *self._opts(window, sheet, web, within, 1), quiet=True)
+        extra = ["--limit", str(limit)] if limit else []
+        code, out = self.run("find", role, match, "--json", *extra, *self._opts(window, sheet, web, within, 1), quiet=True)
         rows = []
         for l in out.splitlines() if code == 0 else []:
             try:
@@ -155,7 +183,7 @@ class Driver:
         return rows
 
     def exists(self, role: str, match: str, **kw) -> bool:
-        return self.dry or bool(self.find(role, match, **kw))
+        return self.dry or bool(self.find(role, match, limit=1, **kw))
 
     def act(self, verb: str, role: str, match: str, *extra: str, window=None, sheet=False, web=False,
             within=None, nth=1, required: bool = True) -> bool:
