@@ -423,6 +423,16 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-11-03 — A stop the sandbox gives one command is not the job's cancel.** final28d job «somma-web»
+  (request f5a4b6b3, journal `20261103T101736370Z-94b77cdc`, seq 63-69) ended `cancelled` at 283 s with
+  nobody pressing Stop. It was first blamed on a chat page reload, but the page did not reload: no `GET /` after
+  11:16:57, and `GET /_app/version.json` is SvelteKit's version check, which runs every 60 s at :57. Cause:
+  the background line 20.1 (`python3 main.py &; sleep 2; …`) ended while `sleep 3` (21.1) ran beside it.
+  `stop_beside` (9d058c2a) kills the command beside it through an event added to that command's cancel
+  events, so its report said `cancelled: true`, and `tool_loop` ends the job on any cancelled run
+  (`error:CancelledError`). Fix (`runs.rs`, after `execute`): when only that event fired, the run is
+  `ok: false, reason: "background_ended"`; the caller's own cancel still cancels. Rule: a stop the host
+  gives for its own reasons gets its own reason; `cancelled` means only the caller's Stop.
 - **2026-11-03 — A background server needs the ports of its own run, and the next command needs to reach
   them.** final28c job «somma-web» (journal `20261103T081311956Z-dfb89638`): `PORT=8080 python3 main.py &`
   in the background, then http.client to 127.0.0.1:8080 → `[Errno 1] Operation not permitted` ten times;

@@ -1174,7 +1174,8 @@ except (SyntaxError, ValueError) as e:
             state.background.as_ref().and_then(|(_, m)| m.clone()).into_iter().chain(beside).collect()
         }));
         request.cancel = self.stop_events(cancel);
-        request.cancel.extend(beside_stop);
+        let own_stops = request.cancel.clone();
+        request.cancel.extend(beside_stop.clone());
         request.sweep = sweep;
         request.cwd = (!cwd.is_empty()).then(|| self.root.path().join(cwd));
         request.file_limit = file_limit;
@@ -1183,10 +1184,15 @@ except (SyntaxError, ValueError) as e:
         request.path = shell_bin.map(|p| p.to_string_lossy().into_owned());
         request.live = self.live.clone();
         let outcome = self.execute(request)?;
-        let result = Report {
+        let mut result = Report {
             artifacts: Some(Vec::new()),
             ..Report::from_outcome(&outcome)
         };
+        // Stopped because the background run ended (stop_beside), not by its caller: a failed
+        // command with its reason, never a cancel, which ends the whole job (live 2026-11-03).
+        if result.cancelled && beside_stop.as_ref().is_some_and(Event::is_set) && !own_stops.iter().any(Event::is_set) {
+            result = Report { ok: false, cancelled: false, ..result.with_reason("background_ended") };
+        }
         if self.source_hashes()? != before {
             self.invalidate_artifacts();
             return Ok(Report {
