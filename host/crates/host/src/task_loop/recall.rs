@@ -2,6 +2,7 @@
 //! `declare_message`, `apply_decision`, `wait_message`, `verify_file_message`, `finish_file`,
 //! `recall`.
 
+use crate::language::{tr, trf};
 use super::http::within;
 use super::state::{lock, Ended, Host, Task, TurnRef};
 use super::turns::stop_provider;
@@ -247,7 +248,7 @@ pub async fn apply_decision(host: &Arc<Host>, turn: &TurnRef, headers: &Headers,
             .await?;
         if !published {
             outcome = "fallita".into();
-            text = "Non sono riuscito ad aggiornare la risposta. Riprova in una nuova chat.".into();
+            text = tr("Non sono riuscito ad aggiornare la risposta. Riprova in una nuova chat.").into();
         }
         if outcome != "risposta" {
             turn.set("cancelled", json!(true));
@@ -494,7 +495,7 @@ fn rstrip_ascii(data: &[u8]) -> &[u8] {
 }
 
 pub fn created_text(card: &Value) -> String {
-    format!("Creato nella chat: {}. Usa Scarica per scegliere dove salvarlo sul Mac.", view::py_str(get(card, "name")))
+    trf!("Creato nella chat: {}. Usa Scarica per scegliere dove salvarlo sul Mac.", view::py_str(get(card, "name")))
 }
 
 pub async fn finish_file(host: &Arc<Host>, turn: &TurnRef, headers: &Headers, chat_id: &str, message_id: &str, message: &Value) -> Res<bool> {
@@ -551,20 +552,20 @@ pub async fn finish_file(host: &Arc<Host>, turn: &TurnRef, headers: &Headers, ch
         }
         // Persist the truthful failure too, even if a disconnected client cannot receive
         // events. Keep the proof for a later same-ID revalidation.
-        declare_message(host, chat_id, message_id, headers, FILE_FAILURE, Declare { files: Some(Vec::new()), file_event: true, ..Default::default() }).await?;
+        declare_message(host, chat_id, message_id, headers, tr(FILE_FAILURE), Declare { files: Some(Vec::new()), file_event: true, ..Default::default() }).await?;
     }
     turn.update(&[
         ("outcome", json!(if published { "risposta" } else { "fallita" })),
         ("settled", json!(true)),
         ("phase", json!(if published { "risposta" } else { "fallita" })),
-        ("notice", json!(if published { "" } else { FILE_FAILURE })),
+        ("notice", json!(if published { "" } else { tr(FILE_FAILURE) })),
     ]);
     host.remember(turn);
     Ok(true)
 }
 
 fn fallita() -> Value {
-    json!({"outcome": "fallita", "text": FAILED, "accept": false, "wait": false, "replaced": true})
+    json!({"outcome": "fallita", "text": tr(FAILED), "accept": false, "wait": false, "replaced": true})
 }
 
 fn decide(turn: &TurnRef, prose: &str, finished: bool, now: f64) -> Value {
@@ -675,7 +676,7 @@ pub async fn recall(host: Arc<Host>, body: Value, headers: Headers, chat_id: Str
                             trace.emit("error", &[("skill_reason", json!(why))]);
                         }
                     }
-                    let decided = json!({"outcome": "fallita", "text": FILE_FAILURE, "accept": false, "wait": false, "replaced": true});
+                    let decided = json!({"outcome": "fallita", "text": tr(FILE_FAILURE), "accept": false, "wait": false, "replaced": true});
                     apply_decision(&host, &turn, &auth, &chat_id, &message_id, Some(&message), &decided).await?;
                     line(step);
                     return Ok(());
@@ -774,7 +775,7 @@ pub async fn recall(host: Arc<Host>, body: Value, headers: Headers, chat_id: Str
         Ended::Done(r) => result = r.map(|_: ()| false),
         Ended::Cancelled => {
             if turn.get("outcome").as_str() != Some("risposta") {
-                turn.update(&[("outcome", json!("annullata")), ("phase", json!("annullata")), ("notice", json!(CANCELLED))]);
+                turn.update(&[("outcome", json!("annullata")), ("phase", json!("annullata")), ("notice", json!(tr(CANCELLED)))]);
                 host.remember(&turn);
             }
             turn.set("settled", json!(true));
@@ -783,7 +784,7 @@ pub async fn recall(host: Arc<Host>, body: Value, headers: Headers, chat_id: Str
                 let chat_id = chat.borrow().clone();
                 let cleanup = async {
                     stop_provider(&host, &turn).await?;
-                    declare_message(&host, &chat_id, &message_id, &auth, CANCELLED, Declare { files: Some(Vec::new()), file_event: true, ..Default::default() }).await
+                    declare_message(&host, &chat_id, &message_id, &auth, tr(CANCELLED), Declare { files: Some(Vec::new()), file_event: true, ..Default::default() }).await
                 };
                 if let Err(e) = cleanup.await {
                     result = Err(e);

@@ -30,6 +30,7 @@ name = "earendel-verify-bridge"
 path = "src/bin/earendel-verify-bridge.rs"
 
 [dependencies]
+earendel-i18n = { path = "../i18n" }
 earendel-core = { path = "../core" }
 earendel-job = { path = "../job" }
 earendel-host = { path = "../host" }

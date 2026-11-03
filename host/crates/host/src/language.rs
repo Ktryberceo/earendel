@@ -1,59 +1,14 @@
-//! Earendel's language for the texts the host writes for the person (docs/i18n.md). The app writes
+//! Earendel's language for the texts the host writes for the person (docs/i18n.md); the language,
+//! `tr`/`trf!` and the English table live in `earendel-i18n`, shared by every crate. The app writes
 //! "it" or "en" to `language` in the support folder at launch and when Impostazioni › Generale ›
 //! Lingua changes; anything else, or no file, is Italian. Only the running server reads the file
 //! (`install`, called by `earendel-host`), so tests and the other binaries keep the Italian they
 //! assert; `EARENDEL_LANGUAGE` decides when set.
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-
-static INSTALLED: AtomicBool = AtomicBool::new(false);
-
-#[cfg(test)]
-thread_local! {
-    /// A test's language, for this thread only.
-    pub static FORCED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
-}
-
-/// From now on this process follows the app's choice.
-pub fn install() {
-    INSTALLED.store(true, Ordering::Relaxed);
-}
+pub use earendel_i18n::{english, install, parse, pick, tr, trf, FORCED};
 
 /// The file the app writes: `EARENDEL_SUPPORT_DIR/language`, else the home's support folder.
-pub fn file() -> PathBuf {
+pub fn file() -> std::path::PathBuf {
     crate::cloud_gate::support_dir().join("language")
-}
-
-/// "en" or "it" as written in a `language` file or `EARENDEL_LANGUAGE`; None for anything else.
-pub fn parse(text: &str) -> Option<bool> {
-    match text.trim() {
-        "en" => Some(true),
-        "it" => Some(false),
-        _ => None,
-    }
-}
-
-pub fn english() -> bool {
-    #[cfg(test)]
-    if let Some(forced) = FORCED.with(|f| f.get()) {
-        return forced;
-    }
-    if let Ok(forced) = std::env::var("EARENDEL_LANGUAGE") {
-        if let Some(english) = parse(&forced) {
-            return english;
-        }
-    }
-    INSTALLED.load(Ordering::Relaxed)
-        && std::fs::read_to_string(file()).ok().and_then(|text| parse(&text)).unwrap_or(false)
-}
-
-/// The Italian or the English of one text, by Earendel's language.
-pub fn pick(italian: &'static str, english: &'static str) -> &'static str {
-    if self::english() {
-        english
-    } else {
-        italian
-    }
 }
 
 #[cfg(test)]
@@ -84,6 +39,35 @@ mod tests {
         assert!(italian.starts_with("Progetto: eseguo build e test · tentativo 1 di 3 · Tempo trascorso 0:09"), "{italian}");
         assert_eq!(phase_label("instradamento"), "Arc legge la richiesta e sceglie cosa fare.");
         assert_eq!(phase_label("annullata"), earendel_core::reasoning::CANCELLED);
+        FORCED.with(|f| f.set(None));
+    }
+
+    /// The texts the person reads most, at their real call sites, in both languages: English from
+    /// the table, Italian exactly as before.
+    #[test]
+    fn notices_verdicts_and_cards_follow_the_language() {
+        use serde_json::{json, Value};
+        let cancelled = || earendel_core::reasoning::resolution(&json!({"outcome": "annullata"}), "", true, 0.0)["text"].clone();
+        let failed = || crate::chat_commands::describe("ls", &json!({"ok": false, "exit_code": 2, "stdout": "", "stderr": ""}), &[], 1.25).unwrap();
+        let verified = || earendel_job::developer_checker::headline("build e test superati", &Value::Null, &json!({"state": "observed_pass"})).unwrap();
+        let schedule = || crate::routines::schedule::Schedule::Weekly { weekday: 0, minute: 9 * 60 }.describe();
+        let cloud = || crate::cloud_gate::selector_record("cloud/anthropic/x", "Claude", "Anthropic", &Value::Null);
+        let timeout = || crate::developer_runtime::failure_text("developer_deadline", &json!({}), &[]).unwrap();
+
+        FORCED.with(|f| f.set(Some(true)));
+        assert_eq!(cancelled(), "Request cancelled.");
+        assert!(failed().starts_with("The command `ls` failed (exit 2, 1.2 s). No file was published."), "{}", failed());
+        assert_eq!(verified(), "Project verified: build e test superati.");
+        assert_eq!(schedule(), "Every Monday at 09:00");
+        assert_eq!(cloud()["meta"]["description"], "In the cloud: this chat's messages go to Anthropic.", "{}", cloud());
+        assert!(timeout().starts_with("The work on the project reached its total time limit."), "{}", timeout());
+
+        FORCED.with(|f| f.set(Some(false)));
+        assert_eq!(cancelled(), earendel_core::reasoning::CANCELLED);
+        assert!(failed().starts_with("Il comando `ls` non è riuscito (uscita 2, 1.2 s). Nessun file è stato pubblicato."), "{}", failed());
+        assert_eq!(verified(), "Progetto verificato: build e test superati.");
+        assert_eq!(schedule(), "Ogni lunedì alle 09:00");
+        assert_eq!(cloud()["meta"]["description"], "Nel cloud: i messaggi di questa chat vanno a Anthropic.");
         FORCED.with(|f| f.set(None));
     }
 

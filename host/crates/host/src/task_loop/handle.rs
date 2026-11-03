@@ -556,7 +556,7 @@ async fn window_belongs_to(host: &Host, window: &str, user: &str) -> Res<bool> {
 pub async fn handle(host: &Arc<Host>, reader: &Reader, writer: &Writer) {
     if let Err(error) = route(host, reader, writer).await {
         host.record(&step_line(0, error.name()));
-        let _ = writer.write(&reply_json(502, &text(&json!({"detail": "Il modulo non ha raggiunto la chat."})))).await;
+        let _ = writer.write(&reply_json(502, &text(&json!({"detail": crate::language::tr("Il modulo non ha raggiunto la chat.")})))).await;
     }
 }
 
@@ -1025,7 +1025,7 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             let auth = Value::Object(auth_from(&headers));
             let window = json!(header(&headers, WINDOW_HEADER));
             if owned.iter().any(|t| t.get("auth") != auth || t.get("window_id") != window) {
-                writer.write(&reply_json(403, &text(&json!({"detail": "Il progetto appartiene a un\u{2019}altra finestra."})))).await?;
+                writer.write(&reply_json(403, &text(&json!({"detail": crate::language::tr("Il progetto appartiene a un\u{2019}altra finestra.")})))).await?;
             } else {
                 cancel_turns(host, kind, &value);
                 let results = super::turns::gather(owned.iter().map(|t| stop_provider(host, t)).collect()).await?;

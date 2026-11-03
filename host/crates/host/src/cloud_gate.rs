@@ -365,9 +365,9 @@ pub fn selector_record(name: &str, label: &str, provider: &str, arc: &Value) -> 
     // A model of the person's ChatGPT plan (ai/chatgpt-signin) has its own group, as at start.
     let plan = name.starts_with("cloud/chatgpt/");
     let (title, group, about) = if plan {
-        (format!("{label} · con il tuo piano ChatGPT · esce dal Mac"), "Nel cloud · ChatGPT", "Nel cloud, con il tuo piano ChatGPT: i messaggi di questa chat vanno a OpenAI.".to_string())
+        (crate::language::trf!("{} · con il tuo piano ChatGPT · esce dal Mac", label), crate::language::tr("Nel cloud · ChatGPT"), crate::language::tr("Nel cloud, con il tuo piano ChatGPT: i messaggi di questa chat vanno a OpenAI.").to_string())
     } else {
-        (format!("{label} · {provider} · esce dal Mac"), "Nel cloud", format!("Nel cloud: i messaggi di questa chat vanno a {provider}."))
+        (crate::language::trf!("{} · {} · esce dal Mac", label, provider), crate::language::tr("Nel cloud"), crate::language::trf!("Nel cloud: i messaggi di questa chat vanno a {}.", provider))
     };
     let mut meta = json!({"tags": [{"name": group}], "description": about, "profile_image_url": "/static/favicon.png"});
     for key in ["toolIds", "defaultFeatureIds", "capabilities", "builtinTools"] {

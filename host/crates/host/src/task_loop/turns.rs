@@ -198,7 +198,7 @@ async fn futures_join_all<F: Future>(futures: Vec<F>) -> Vec<F::Output> {
 fn cancel_turn(host: &Host, turn: &TurnRef) {
     turn.set("cancelled", json!(true));
     if turn.get("outcome").as_str() != Some("risposta") {
-        turn.update(&[("outcome", json!("annullata")), ("phase", json!("annullata")), ("notice", json!(CANCELLED))]);
+        turn.update(&[("outcome", json!("annullata")), ("phase", json!("annullata")), ("notice", json!(crate::language::tr(CANCELLED)))]);
         host.remember(turn);
     }
     if let Some(task) = turn.task() {
@@ -258,7 +258,7 @@ pub async fn stop_window_of(host: &Arc<Host>, window_id: &str, user: Option<&str
                     &turn.str("chat_id"),
                     &turn.str("message_id"),
                     &turn.auth(),
-                    CANCELLED,
+                    crate::language::tr(CANCELLED),
                     Declare { files: if skill { Some(Vec::new()) } else { None }, file_event: skill, ..Default::default() },
                 )
                 .await?;
@@ -346,7 +346,7 @@ where
             if incoming_value != current_contract || Value::Object(auth_from(headers.unwrap_or(&empty))) != turn.get("auth") {
                 trace.emit("error", &[("skill_reason", json!("input_mismatch"))]);
                 trace.finish("failed");
-                let detail = dumps(&json!({"detail": "Questa richiesta è già in corso con altri dati."}));
+                let detail = dumps(&json!({"detail": crate::language::tr("Questa richiesta è già in corso con altri dati.")}));
                 return Ok((Exchanged { status: 409, headers: Headers::new(), payload: detail }, false));
             }
         }

@@ -9,6 +9,7 @@
 //! resident model never makes room for another, a model outside the set loads only when it fits
 //! beside them or by an explicit preload; `--models-memory-margin` on the router is a last guard.
 
+use earendel_i18n::{tr, trf};
 use crate::catalog::{Catalog, Entry, Role};
 use crate::downloads::{Downloads, State};
 use crate::http::{self, Request, Response};
@@ -1147,18 +1148,18 @@ fn pending(inner: &Inner, name: &str) -> Option<Entry> {
 fn waiting_text(inner: &Inner, e: &Entry) -> String {
     match inner.cfg.downloads.get(&e.name) {
         Some(p) if p.state == State::Downloading => {
-            let mut t = String::from("si sta ancora scaricando");
+            let mut t = String::from(tr("si sta ancora scaricando"));
             if let Some(pct) = p.percent() {
                 t.push_str(&format!(" ({:.0} %", pct.floor()));
                 if let Some(eta) = p.eta_s {
-                    t.push_str(&format!(", circa {} min", ((eta / 60.0).ceil() as u64).max(1)));
+                    t.push_str(&trf!(", circa {} min", ((eta / 60.0).ceil() as u64).max(1)));
                 }
                 t.push(')');
             }
             t
         }
-        Some(p) if p.state == State::Failed => "non si è ancora scaricato: riprovo tra poco".to_string(),
-        _ => "è in coda per il download".to_string(),
+        Some(p) if p.state == State::Failed => tr("non si è ancora scaricato: riprovo tra poco").to_string(),
+        _ => tr("è in coda per il download").to_string(),
     }
 }
 
@@ -1392,7 +1393,7 @@ fn revive_once(inner: &Inner, id: &str) -> bool {
 }
 
 fn dead_model_error(name: &str) -> Response {
-    Response::error(500, &format!("Il modello {name} non risponde: il suo server si è fermato e ricaricarlo non è bastato. Riavvia Earendel."))
+    Response::error(500, &trf!("Il modello {} non risponde: il suo server si è fermato e ricaricarlo non è bastato. Riavvia Earendel.", name))
 }
 
 fn upstream_error(status: u16, body: &[u8]) -> Response {
@@ -1416,17 +1417,17 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
     }
     let started = match &inner.cfg.cloud {
         Some(cloud) => cloud.start(&name, &body, mode),
-        None => Err("i modelli cloud non sono disponibili in questo motore".to_string()),
+        None => Err(tr("i modelli cloud non sono disponibili in questo motore").to_string()),
     };
     match started {
         Ok(response) => response,
         Err(why) => {
             let local = inner.cfg.cloud.as_ref().map(|c| c.fallback_model()).unwrap_or_else(|| crate::cloud::config::DEFAULT_FALLBACK.to_string());
-            let role = catalog_now(inner).find(&local).map(|e| e.role.label()).unwrap_or("il modello locale");
+            let role = catalog_now(inner).find(&local).map(|e| e.role.label()).unwrap_or(tr("il modello locale"));
             eprintln!("[earendel-engine] cloud: {name} answered locally by {local}: {why}");
             let mut body = body;
             body["model"] = json!(local);
-            let note = format!("_Cloud non usato: {why}. Risponde {role}, sul Mac: niente esce dal Mac._\n\n");
+            let note = trf!("_Cloud non usato: {}. Risponde {}, sul Mac: niente esce dal Mac._\n\n", why, role);
             complete_local(inner, body, mode, peer, Some(note))
         }
     }
@@ -1549,15 +1550,15 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         Err(resp) => match pending(inner, &name) {
             None => return resp,
             Some(e) if e.role == Role::Vision => {
-                let text = format!("Non posso ancora guardare le immagini: il modello {} {}. Riprova appena il download è finito.", e.role.label(), waiting_text(inner, &e));
+                let text = trf!("Non posso ancora guardare le immagini: il modello {} {}. Riprova appena il download è finito.", e.role.label(), waiting_text(inner, &e));
                 return text_answer(&name, mode, &body, &text);
             }
             Some(e) => match stand_in(inner, &e) {
                 Some(r) => {
-                    note = Some(format!("_{} {}: rispondo con {}._\n\n", e.role.label(), waiting_text(inner, &e), r.entry.role.label()));
+                    note = Some(trf!("_{} {}: rispondo con {}._\n\n", e.role.label(), waiting_text(inner, &e), r.entry.role.label()));
                     r
                 }
-                None => return Response::error(503, &format!("{} {} e nessun altro modello di chat è ancora pronto.", e.role.label(), waiting_text(inner, &e))),
+                None => return Response::error(503, &trf!("{} {} e nessun altro modello di chat è ancora pronto.", e.role.label(), waiting_text(inner, &e))),
             },
         },
     };
@@ -1734,7 +1735,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             http::Ended::CallerGone => return Response::error(499, "the caller went away"),
             http::Ended::TimeLimit if !streaming => {
                 drop(guard);
-                let mut answer = text_frame(&name, mode, CUT_TEXT.trim_start(), true);
+                let mut answer = text_frame(&name, mode, tr(CUT_TEXT).trim_start(), true);
                 answer["done_reason"] = json!("length");
                 return Response::json(200, &answer);
             }
@@ -1765,7 +1766,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             http::Ended::CallerGone => return Response::error(499, "the caller went away"),
             http::Ended::TimeLimit => {
                 drop(guard);
-                let mut answer = text_frame(&name, mode, CUT_TEXT.trim_start(), true);
+                let mut answer = text_frame(&name, mode, tr(CUT_TEXT).trim_start(), true);
                 answer["done_reason"] = json!("length");
                 return Response::json(200, &answer);
             }
@@ -1789,7 +1790,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         let mut answer = s.response();
         if cut && say_cut {
             let field = if mode == Mode::Chat { &mut answer["message"]["content"] } else { &mut answer["response"] };
-            *field = json!(format!("{}{CUT_TEXT}", field.as_str().unwrap_or("")));
+            *field = json!(format!("{}{}", field.as_str().unwrap_or(""), tr(CUT_TEXT)));
         }
         if let Some(n) = &note {
             let field = if mode == Mode::Chat { &mut answer["message"]["content"] } else { &mut answer["response"] };
@@ -1849,7 +1850,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             }
             drop(watch);
             if s.cut() && say_cut {
-                out.send(format!("{}\n", text_frame(&name, mode, CUT_TEXT, false)).as_bytes())?;
+                out.send(format!("{}\n", text_frame(&name, mode, tr(CUT_TEXT), false)).as_bytes())?;
             }
             out.send(format!("{}\n", s.finish()).as_bytes())?;
             // After the last frame: the caller has the answer while the slot is written.
@@ -2042,7 +2043,7 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
     let r = match model(inner, name) {
         Ok(r) => r,
         Err(resp) => match pending(inner, name) {
-            Some(e) => return Response::error(503, &format!("Il modello {} {}: la ricerca nei documenti non è ancora disponibile.", e.role.label(), waiting_text(inner, &e))),
+            Some(e) => return Response::error(503, &trf!("Il modello {} {}: la ricerca nei documenti non è ancora disponibile.", e.role.label(), waiting_text(inner, &e))),
             None => return resp,
         },
     };
@@ -2246,26 +2247,26 @@ fn use_for(inner: &Inner, body: &Value) -> Result<Value, String> {
         Some("light") => Role::Light,
         Some("medium") => Role::Medium,
         Some("heavy") => Role::Heavy,
-        _ => return Err("livello sconosciuto: light, medium o heavy".into()),
+        _ => return Err(tr("livello sconosciuto: light, medium o heavy").into()),
     };
-    let path = inner.cfg.settings_file.clone().ok_or("le impostazioni del motore non sono disponibili")?;
+    let path = inner.cfg.settings_file.clone().ok_or(tr("le impostazioni del motore non sono disponibili"))?;
     if body["reset"] == json!(true) {
-        crate::role_files::save(&path, role, None).map_err(|e| format!("non salvato: {e}"))?;
-        let own = inner.base.entries.iter().find(|e| e.role == role).cloned().ok_or("questo livello non c'è")?;
+        crate::role_files::save(&path, role, None).map_err(|e| trf!("non salvato: {}", e))?;
+        let own = inner.base.entries.iter().find(|e| e.role == role).cloned().ok_or(tr("questo livello non c'è"))?;
         let applied = change_level(inner, own);
         return Ok(json!({"role": role.as_str(), "reset": true, "applied": applied}));
     }
     let file = crate::role_files::read(&json!({"roles": {role.as_str(): {"gguf": body["gguf"], "mmproj": body["mmproj"]}}}))
-        .into_iter().next().map(|(_, f)| f).ok_or("serve il percorso completo di un file .gguf")?;
-    let mut e = inner.base.entries.iter().find(|e| e.role == role).cloned().ok_or("questo livello non c'è")?;
+        .into_iter().next().map(|(_, f)| f).ok_or(tr("serve il percorso completo di un file .gguf"))?;
+    let mut e = inner.base.entries.iter().find(|e| e.role == role).cloned().ok_or(tr("questo livello non c'è"))?;
     let kv = e.kv_cache.clone().unwrap_or_else(|| "f16".into());
     let checked = crate::role_files::check(&file, &kv, e.slots, crate::catalog::NATIVE_CTX)?;
     if let Some(memory) = inner.cfg.memory_bytes {
         if !crate::role_files::fits(role, checked.gb, memory) {
-            return Err(format!("serve {:.1} GB di memoria: è più di quanto questo Mac lascia ai modelli", checked.gb));
+            return Err(trf!("serve {:.1} GB di memoria: è più di quanto questo Mac lascia ai modelli", checked.gb));
         }
     }
-    crate::role_files::save(&path, role, Some(&file)).map_err(|e| format!("non salvato: {e}"))?;
+    crate::role_files::save(&path, role, Some(&file)).map_err(|e| trf!("non salvato: {}", e))?;
     crate::role_files::apply(&mut e, &file, &checked);
     let applied = change_level(inner, e);
     Ok(json!({"role": role.as_str(), "file": file.gguf, "architecture": checked.architecture, "ctx": checked.ctx, "gb": (checked.gb * 10.0).round() / 10.0, "applied": applied}))
@@ -2365,16 +2366,16 @@ fn level_using(inner: &Inner, path: &std::path::Path) -> Option<Role> {
 /// «Rimuovi» on a downloaded model: a level that uses it goes back to Arc's own model first (at once
 /// when free, after the work in progress otherwise), then the file is deleted.
 fn remove_model(inner: &Inner, body: &Value) -> Result<Value, String> {
-    let gguf = std::path::PathBuf::from(body["gguf"].as_str().ok_or("serve il percorso del modello")?);
+    let gguf = std::path::PathBuf::from(body["gguf"].as_str().ok_or(tr("serve il percorso del modello"))?);
     let file = crate::offer_downloads::removable(&inner.cfg.store.own, &gguf)?;
     let bytes = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
     let mut role = None;
     if let Some(r) = level_using(inner, &file) {
         role = Some(r.as_str());
         if let Some(path) = &inner.cfg.settings_file {
-            crate::role_files::save(path, r, None).map_err(|e| format!("non salvato: {e}"))?;
+            crate::role_files::save(path, r, None).map_err(|e| trf!("non salvato: {}", e))?;
         }
-        let own = inner.base.entries.iter().find(|e| e.role == r).cloned().ok_or("questo livello non c'è")?;
+        let own = inner.base.entries.iter().find(|e| e.role == r).cloned().ok_or(tr("questo livello non c'è"))?;
         if !change_level(inner, own) {
             inner.pending_removals.lock().unwrap_or_else(|p| p.into_inner()).push(file.clone());
             return Ok(json!({"removed": false, "waiting": true, "role": role, "bytes": bytes}));

@@ -490,7 +490,7 @@ impl DeveloperRuntime for NoRuntime {
             let message_id = if truthy(first) { first } else { get(body, "id") };
             let window_ok = window.chars().count() == 36 && window.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
             if auth.is_empty() || !window_ok || !message_id.as_str().is_some_and(|m| !m.is_empty()) {
-                let detail = json!({"detail": "Accesso e finestra Earendel richiesti per lavorare sul progetto."});
+                let detail = json!({"detail": crate::language::tr("Accesso e finestra Earendel richiesti per lavorare sul progetto.")});
                 writer.write(&super::http::reply_json(403, &String::from_utf8_lossy(&super::view::dumps(&detail)))).await?;
                 return Ok(true);
             }
@@ -501,7 +501,7 @@ impl DeveloperRuntime for NoRuntime {
             }
             let reply = super::http::reply_json(503, &String::from_utf8_lossy(&super::view::dumps(&json!({
                 "reason": "developer_runtime_unavailable",
-                "detail": "Il lavoro sui progetti non è ancora disponibile in questo modulo.",
+                "detail": crate::language::tr("Il lavoro sui progetti non è ancora disponibile in questo modulo."),
             }))));
             writer.write(&reply).await?;
             Ok(true)

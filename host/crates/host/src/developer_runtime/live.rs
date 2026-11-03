@@ -6,6 +6,7 @@
 //! The state lives here; the loop, the turn and the pending flush task belong to the host (the
 //! Python proxy object in the bridge), so every method takes the [`Rt`] and the view's handle.
 
+use crate::language::{pick, tr, trf};
 use super::py;
 use super::{Rt, RtErr, R};
 use crate::chat_agent::support::monotonic;
@@ -153,13 +154,20 @@ impl Tally {
         for kind in ["read", "change", "command", "check", "search", "page", "app"] {
             let Some(&(n, bad)) = self.counts.get(kind) else { continue };
             let (now, then, what, fail) = match kind {
-                "read" => ("legge", "ha letto", count(self.read.len(), "file", "file"), failed(bad, "lettura fallita", "letture fallite")),
-                "change" => ("modifica", "ha modificato", count(self.changed.len(), "file", "file"), failed(bad, "modifica fallita", "modifiche fallite")),
-                "command" => ("esegue", "ha eseguito", count(n, "comando", "comandi"), failed(bad, "fallito", "falliti")),
-                "check" => ("fa", "ha fatto", count(n, "controllo", "controlli"), failed(bad, "fallito", "falliti")),
-                "search" => ("fa", "ha fatto", count(n, "ricerca sul web", "ricerche sul web"), failed(bad, "fallita", "fallite")),
-                "page" => ("legge", "ha letto", count(n, "pagina web", "pagine web"), failed(bad, "fallita", "fallite")),
-                _ => ("prova", "ha provato", count(n, "volta l\u{2019}app", "volte l\u{2019}app"), failed(bad, "non riuscita", "non riuscite")),
+                "read" => (pick("legge", "reads"), pick("ha letto", "read"), count(self.read.len(), "file", pick("file", "files")),
+                           failed(bad, pick("lettura fallita", "read failed"), pick("letture fallite", "reads failed"))),
+                "change" => (pick("modifica", "changes"), pick("ha modificato", "changed"), count(self.changed.len(), "file", pick("file", "files")),
+                             failed(bad, pick("modifica fallita", "change failed"), pick("modifiche fallite", "changes failed"))),
+                "command" => (pick("esegue", "runs"), pick("ha eseguito", "ran"), count(n, pick("comando", "command"), pick("comandi", "commands")),
+                              failed(bad, pick("fallito", "failed"), pick("falliti", "failed"))),
+                "check" => (pick("fa", "runs"), pick("ha fatto", "ran"), count(n, pick("controllo", "check"), pick("controlli", "checks")),
+                            failed(bad, pick("fallito", "failed"), pick("falliti", "failed"))),
+                "search" => (pick("fa", "makes"), pick("ha fatto", "made"), count(n, pick("ricerca sul web", "web search"), pick("ricerche sul web", "web searches")),
+                             failed(bad, pick("fallita", "failed"), pick("fallite", "failed"))),
+                "page" => (pick("legge", "reads"), pick("ha letto", "read"), count(n, pick("pagina web", "web page"), pick("pagine web", "web pages")),
+                           failed(bad, pick("fallita", "failed"), pick("fallite", "failed"))),
+                _ => (pick("prova", "tries"), pick("ha provato", "tried"), count(n, pick("volta l\u{2019}app", "time the app"), pick("volte l\u{2019}app", "times the app")),
+                      failed(bad, pick("non riuscita", "failed"), pick("non riuscite", "failed"))),
             };
             if what.starts_with("0 ") && fail.is_empty() {
                 continue;
@@ -331,12 +339,12 @@ impl LiveState {
                 let step = plain(&py::str_of(x.get("step").unwrap_or(&Value::Null)));
                 match status(x).as_str() {
                     "done" => format!("- \u{2713} {step}"),
-                    "doing" => format!("- \u{25b8} {step} *(in corso)*"),
+                    "doing" => format!("- \u{25b8} {step} *({})*", pick("in corso", "in progress")),
                     _ => format!("- \u{25cb} {step}"),
                 }
             })
             .collect();
-        let title = format!("Piano \u{b7} {done} di {} fatti", self.plan.len());
+        let title = trf!("Piano \u{b7} {} di {} fatti", done, self.plan.len());
         if finished {
             format!("<details>\n<summary>{title}</summary>\n\n{}\n</details>", lines.join("\n"))
         } else {
@@ -368,10 +376,10 @@ impl LiveState {
         let sum = |key: &str| self.changes.iter().filter_map(|f| f.get(key).and_then(Value::as_u64)).sum::<u64>();
         let mut names: Vec<String> = self.changes.iter().take(3).map(|f| format!("`{}`", py::str_of(f.get("path").unwrap_or(&Value::Null)).replace('`', "'"))).collect();
         if n > 3 {
-            names.push(format!("e altri {}", n - 3));
+            names.push(trf!("e altri {}", n - 3));
         }
-        let files = if n == 1 { "1 file cambiato".to_string() } else { format!("{n} file cambiati") };
-        let card = format!("**{files}** \u{b7} +{} \u{2212}{} \u{b7} {} \u{b7} [Rivedi o annulla]({UNDO_LINK})", sum("plus"), sum("minus"), names.join(", "));
+        let files = if n == 1 { tr("1 file cambiato").to_string() } else { trf!("{} file cambiati", n) };
+        let card = format!("**{files}** \u{b7} +{} \u{2212}{} \u{b7} {} \u{b7} [{}]({UNDO_LINK})", sum("plus"), sum("minus"), names.join(", "), tr("Rivedi o annulla"));
         if cards.is_empty() { card } else { format!("{cards}\n\n{card}") }
     }
 
@@ -389,7 +397,7 @@ impl LiveState {
             }
             let mut body = text::head(&diff, CARD_DIFF_CHARS).trim_end_matches('\n').to_string();
             if diff.len() > CARD_DIFF_CHARS || card.get("truncated").and_then(Value::as_bool) == Some(true) {
-                body.push_str("\n\\ Diff accorciato: il resto in Rivedi o annulla");
+                body.push_str(tr("\n\\ Diff accorciato: il resto in Rivedi o annulla"));
             }
             used += body.len();
             // A fence longer than any run of backticks in the diff, so the diff never closes it.
@@ -404,7 +412,7 @@ impl LiveState {
         }
         let left = self.cards.len() - blocks.len();
         if left > 0 {
-            blocks.push(format!("*{} in Rivedi o annulla.*", if left == 1 { "Un altro file".to_string() } else { format!("Altri {left} file") }));
+            blocks.push(trf!("*{} in Rivedi o annulla.*", if left == 1 { tr("Un altro file").to_string() } else { trf!("Altri {} file", left) }));
         }
         blocks.join("\n\n")
     }

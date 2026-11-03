@@ -19,6 +19,7 @@
 //! person, so a content reply is also a sandboxed download (CSP sandbox, nosniff, attachment).
 //! The Python host has none of these routes: the app shows the page as unavailable on 404.
 
+use crate::language::{tr, trf};
 use super::http::reply_json;
 use super::services::{projects_dir, Writer};
 use super::state::Host;
@@ -120,15 +121,15 @@ fn verification(receipt: &Value) -> Value {
     let acceptance = get(receipt, "acceptance");
     if get(receipt, "labelled_verified") == &json!(true) {
         let (ran, checks) = (get(acceptance, "ran").as_i64().unwrap_or(0), get(acceptance, "checks").as_i64().unwrap_or(0));
-        let detail = if checks > 0 { format!("Le prove dell’host sono passate ({ran} su {checks}).") } else { "Le prove dell’host sono passate.".to_string() };
-        return json!({"verified": true, "label": "Verificato", "detail": detail});
+        let detail = if checks > 0 { trf!("Le prove dell’host sono passate ({} su {}).", ran, checks) } else { tr("Le prove dell’host sono passate.").to_string() };
+        return json!({"verified": true, "label": tr("Verificato"), "detail": detail});
     }
     let detail = if get(acceptance, "state").as_str() == Some("observed_pass") {
-        "la revisione del codice ha segnalato dei problemi".to_string()
+        tr("la revisione del codice ha segnalato dei problemi").to_string()
     } else {
         earendel_job::developer_checker::reservation(acceptance)
     };
-    json!({"verified": false, "label": "Con riserve", "detail": detail})
+    json!({"verified": false, "label": tr("Con riserve"), "detail": detail})
 }
 
 fn deliveries(records: &Path) -> Vec<Delivery> {

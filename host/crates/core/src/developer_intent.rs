@@ -4,6 +4,7 @@
 //!
 //! The route memo (`_ROUTES` in Python) is explicit state: [`Routes`].
 
+use earendel_i18n::tr;
 use crate::py::{self, get, list, truthy};
 use pycompat::pyre;
 use pycompat::re::{escape, Re, I, S};
@@ -393,7 +394,7 @@ fn prerequisites(runtime: Option<&str>) -> Value {
 
 fn set_invalid(result: &mut Map<String, Value>) {
     result.insert("skill_error".into(), py::s("input_invalid"));
-    result.insert("help".into(), py::s(DEVELOPER_INPUT_HELP));
+    result.insert("help".into(), py::s(tr(DEVELOPER_INPUT_HELP)));
 }
 
 fn unsupported() -> &'static Re {
@@ -875,7 +876,7 @@ pub fn developer_instruction(contract: &Value) -> String {
     if truthy(get(contract, "skill_error")) {
         return match get(contract, "help") {
             h if truthy(h) => h.as_str().map(str::to_string).unwrap_or_else(|| h.to_string()),
-            _ => DEVELOPER_INPUT_HELP.to_string(),
+            _ => tr(DEVELOPER_INPUT_HELP).to_string(),
         };
     }
     format!(

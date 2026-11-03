@@ -347,6 +347,7 @@ dependencies = [
 name = "earendel-core"
 version = "0.1.0"
 dependencies = [
+ "earendel-i18n",
  "num-bigint",
  "num-traits",
  "pycompat",
@@ -398,6 +399,7 @@ name = "earendel-engine"
 version = "0.1.0"
 dependencies = [
  "earendel-host",
+ "earendel-i18n",
  "earendel-setup",
  "fancy-regex",
  "libc",
@@ -414,6 +416,7 @@ dependencies = [
  "earendel-core",
  "earendel-data",
  "earendel-documents",
+ "earendel-i18n",
  "earendel-job",
  "earendel-sandbox",
  "earendel-setup",
@@ -432,12 +435,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "earendel-i18n"
+version = "0.1.0"
+
+[[package]]
 name = "earendel-job"
 version = "0.1.0"
 dependencies = [
  "earendel-core",
  "earendel-data",
  "earendel-documents",
+ "earendel-i18n",
  "earendel-sandbox",
  "earendel-web",
  "libc",
@@ -451,6 +459,7 @@ dependencies = [
 name = "earendel-sandbox"
 version = "0.1.0"
 dependencies = [
+ "earendel-i18n",
  "libc",
  "pycompat",
  "rustix",
@@ -466,6 +475,7 @@ dependencies = [
  "earendel-core",
  "earendel-data",
  "earendel-host",
+ "earendel-i18n",
  "libc",
  "num-bigint",
  "num-traits",
@@ -486,6 +496,7 @@ dependencies = [
  "earendel-data",
  "earendel-engine",
  "earendel-host",
+ "earendel-i18n",
  "earendel-job",
  "libc",
  "num-bigint",

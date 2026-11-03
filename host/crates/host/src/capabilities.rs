@@ -14,6 +14,7 @@
 //! `skill_learning` and `delegate` (subagents, on by default) in developer-settings.json. Web search has none: it stays on, and
 //! `EARENDEL_WEB=off` (an environment variable for tests) is shown, not offered.
 
+use crate::language::{tr, trf};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -148,22 +149,22 @@ pub fn skill_learning_setting(path: &Path) -> bool {
 
 /// Dictation as `chat_server::voice_sides` finds it: the transcription server the app ships.
 pub fn dictation(bundle: Option<&Path>) -> (Value, Option<String>) {
-    let Some(bundle) = bundle else { return unavailable("chat non integrata in questa installazione") };
+    let Some(bundle) = bundle else { return unavailable(tr("chat non integrata in questa installazione")) };
     if crate::chat_server::voice_sides(bundle).stt {
         (state(true), None)
     } else {
-        unavailable("modello vocale non incluso")
+        unavailable(tr("modello vocale non incluso"))
     }
 }
 
 /// The voice conversation: listening and speaking both shipped.
 pub fn voice_chat(bundle: Option<&Path>) -> (Value, Option<String>) {
-    let Some(bundle) = bundle else { return unavailable("chat non integrata in questa installazione") };
+    let Some(bundle) = bundle else { return unavailable(tr("chat non integrata in questa installazione")) };
     let v = crate::chat_server::voice_sides(bundle);
     if v.stt && v.tts {
         (state(true), None)
     } else {
-        unavailable("modello vocale non incluso")
+        unavailable(tr("modello vocale non incluso"))
     }
 }
 
@@ -171,15 +172,15 @@ fn evaluate(entry: &Entry, probe: &Probe) -> (Value, Option<String>) {
     match entry.check {
         Check::Always => (state(true), None),
         Check::Programs(programs) => match programs.iter().find(|(name, _)| (probe.program)(name).is_none()) {
-            Some((name, _)) if entry.id == "chat_command" => unavailable(&format!("{name} non installato")),
-            Some((_, label)) => unavailable(&format!("toolchain {label} non installata")),
+            Some((name, _)) if entry.id == "chat_command" => unavailable(&trf!("{} non installato", name)),
+            Some((_, label)) => unavailable(&trf!("toolchain {} non installata", label)),
             None => (state(true), None),
         },
         Check::Web => (state(!switched_off((probe.env)("EARENDEL_WEB"))), None),
         Check::Vision => match &probe.models {
-            None => unavailable("Ollama non risponde"),
+            None => unavailable(tr("Ollama non risponde")),
             Some(models) if models.iter().any(|m| m == VISION_MODEL) => (state(true), None),
-            Some(_) => unavailable(&format!("modello {VISION_MODEL} non installato")),
+            Some(_) => unavailable(&trf!("modello {} non installato", VISION_MODEL)),
         },
         Check::Dictation => dictation(probe.chat_bundle.as_deref()),
         Check::VoiceChat => voice_chat(probe.chat_bundle.as_deref()),
@@ -209,8 +210,8 @@ pub fn tool(entry: &Entry, probe: &Probe) -> Value {
     let switch = SWITCHES.contains(&entry.id) && !forced_off;
     json!({
         "id": entry.id,
-        "title": entry.title,
-        "description": entry.description,
+        "title": tr(entry.title),
+        "description": tr(entry.description),
         "where": where_it_works(entry),
         "internet": entry.internet,
         "state": state,
@@ -232,7 +233,7 @@ pub fn payload(probe: &Probe) -> Value {
         .iter()
         .map(|(group, title)| {
             let tools: Vec<Value> = ENTRIES.iter().filter(|e| e.group == *group).map(|e| tool(e, probe)).collect();
-            json!({"title": title, "tools": tools})
+            json!({"title": tr(title), "tools": tools})
         })
         .collect();
     json!({"groups": groups, "models": models(probe)})
