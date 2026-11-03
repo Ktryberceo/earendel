@@ -274,6 +274,63 @@ class SendingIsProvedByTheHost(unittest.TestCase):
         self.assertIn("send button", ctx.result.checks[-1].detail)
 
 
+class ForegroundInput(unittest.TestCase):
+    """In --foreground keys are HID events and text a HID ⌘V; in background both go to the pid."""
+
+    def driver(self, foreground):
+        d = FakeDriver("", [])
+        d.foreground = foreground
+        d.frontmost = lambda: True
+        return d
+
+    def test_foreground_keys_are_hid_events(self):
+        d = self.driver(True)
+        with mock.patch("time.sleep"):
+            d.key(36)
+            d.type("[prova] ciao")
+        self.assertEqual(d.actions[0][:2], ("hidkey", "36"))
+        self.assertIn(("pasteboard-text", "[prova] ciao"), d.actions)
+        self.assertIn(("hidkey", "9", "cmd"), d.actions)
+        self.assertFalse(any(a[0] in ("key", "type") for a in d.actions))
+
+    def test_background_keys_go_to_the_pid(self):
+        d = self.driver(False)
+        with mock.patch("time.sleep"):
+            d.key(36)
+            d.type("ciao")
+        self.assertEqual([a[0] for a in d.actions], ["key", "type"])
+
+    def test_no_pointer_click_in_background(self):
+        with self.assertRaises(livekit.Blocked):
+            self.driver(False).click_element("AXButton", "=Invia")
+
+
+class EmptiedComposer(unittest.TestCase):
+    def test_an_emptied_composer_waits_for_the_late_request(self):
+        events = Path(tempfile.mkdtemp()) / "events.jsonl"
+        events.write_text("")
+        d = FakeDriver("", [])
+        ctx = ctx_with(d)
+        ctx.events = livekit.Tail(events)
+        box = {"text": "[prova] ciao"}
+        ctx.composer_text = lambda: box["text"]
+
+        def key(code, mods=""):
+            box["text"] = ""  # the page took the message (it uploads the file first)
+        d.key = key
+        waits = []
+
+        def wait(check, timeout, every=0.5):
+            waits.append(timeout)
+            if timeout == 60:
+                events.write_text('{"event":"request","request_id":"x"}\n')
+            return check()
+        d.wait = wait
+        with mock.patch("time.sleep"):
+            ctx.submit("[prova] ciao", ctx.events.mark(), "pasted")
+        self.assertEqual(waits, [10, 60])
+
+
 class Foreground(unittest.TestCase):
     """The guard stops only for input the suite did not send (fake clock, fake HID idle)."""
 

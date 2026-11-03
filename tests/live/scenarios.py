@@ -108,6 +108,13 @@ class Ctx:
         """Puts `text` where `focus()` put the keyboard focus: Unicode key events to the pid, checked
         with landed(); if they did not land, a paste (⌘V to the pid, the pasteboard put back).
         Returns how it went in; raises Blocked when neither did."""
+        if self.d.foreground:
+            # Earendel in front: a real click, the text pasted with a HID ⌘V (Driver.type).
+            focus()
+            self.d.type(text)
+            if self.d.dry or self.d.wait(landed, 4):
+                return "pasted (foreground)"
+            raise Blocked("the text did not arrive by a click and a HID ⌘V in front")
         if self.typing_works is not False:
             focus()
             self.d.type(text)
@@ -152,24 +159,33 @@ class Ctx:
         return turn
 
     def submit(self, text: str, since: int, how: str) -> None:
-        """Return to the pid once the text has settled, proven by the host's own «request» event;
-        then Return again with the composer focused, then the page's send button. A paste settles
-        later than typed keys (live run 2026-11-03: Return right after it sent nothing)."""
+        """Return once the text has settled, proven by the host's own «request» event; then Return
+        again with the composer focused, then the page's send button. A composer that emptied
+        means the page sent it: the request may come later (an attachment is processed first, live
+        run 2026-11-03), so it gets 60 s before the step is BLOCKED."""
         sent = lambda: any(r.get("event") == "request" for r in self.events.records(since))
         focus = lambda: self.d.focus("AXTextArea", "#chat-input", window=WORK, web=True, required=False)
         tries = [("Return", lambda: self.d.key(KEY_RETURN)),
                  ("Return after refocus", lambda: (focus(), self.d.key(KEY_RETURN))),
                  ("send button", lambda: self.d.press("AXButton", "#send-message-button", window=WORK, web=True, required=False))]
-        time.sleep(1.0 if how == "pasted" else 0.4)
+        time.sleep(1.0 if how != "typed" else 0.4)
+        previous = ""
         for label, act in tries:
-            if not self.d.dry and text[:30] not in self.composer_text() and not sent():
-                raise Blocked(f"the composer lost the text before «{label}»")
+            if self.d.dry or sent():
+                break
+            if previous and text[:30] not in self.composer_text():
+                if self.d.wait(sent, 60):
+                    break
+                raise Blocked(f"the composer emptied after «{previous}» but the host recorded no request in 60 s")
             act()
+            previous = label
             if self.d.dry or self.d.wait(sent, 10):
-                if label != "Return":
-                    self.note("sent", f"by {label} (Return alone did not reach the page)")
-                return
-        raise Blocked("Return did not send: no request reached the host (Return ×2 and the send button tried)")
+                break
+        else:
+            if not self.d.wait(sent, 60 if text[:30] not in self.composer_text() else 1):
+                raise Blocked("Return did not send: no request reached the host (Return ×2 and the send button tried)")
+        if previous and previous != "Return":
+            self.note("sent", f"by {previous} (Return alone did not reach the page)")
 
     def open_settings(self, item: str) -> str:
         """Presses an Earendel menu item that opens Impostazioni and returns the window's title.
@@ -238,37 +254,49 @@ class Ctx:
     # attachments
 
     def attach(self, path: Path) -> str:
-        """Attaches a file in the background: its URL on the pasteboard and ⌘V into the composer
-        (the person's pasteboard put back). The open panel («+» › Allega un file dal Mac) is tried
-        only when Earendel is in front, since it does not show otherwise (live run 2026-11-03)."""
+        """Attaches a file and proves it twice: the composer's chip with its name, and Open WebUI's
+        «POST /api/v1/files» in open-webui.log.
+
+        --foreground (Earendel in front): real clicks on «+» and «Allega un file dal Mac», then in
+        the open panel ⌘⇧G, the path pasted, Return, Return, all as HID events; the panel opens a file
+        only when it shows this run's file name. Background: the file's URL pasted into the composer
+        (⌘V to the pid, the person's pasteboard put back)."""
         name = path.name
         chip = lambda: self.d.find("*", "~" + name, window=WORK, web=True, limit=1)
+        uploads = Tail(SUPPORT / "open-webui.log")
+        uploads.mark()
         self.work_window()
-        if not self.opts.no_pasteboard:
+        how = ""
+        if self.d.foreground:
+            if self.d.click_element("AXPopUpButton", "^Altro", window=WORK, web=True) and \
+                    self.d.wait(lambda: self.d.find("*", "~Allega un file", window=WORK, web=True, limit=1), 4):
+                self.d.click_element("*", "~Allega un file", window=WORK, web=True)
+                if self.d.wait(lambda: self.d.find("*", "*", window=WORK, sheet=True, limit=1), 6):
+                    self.d.key(KEY_G, "cmd,shift")
+                    time.sleep(0.8)
+                    self.d.type(str(path))
+                    self.d.key(KEY_RETURN)
+                    time.sleep(1.5)
+                    if self.d.find("*", "~" + name, window=WORK, sheet=True, limit=1):
+                        self.d.key(KEY_RETURN)
+                        if self.d.wait(chip, 10):
+                            how = "open panel (foreground)"
+                    else:
+                        self.d.key(KEY_ESCAPE)
+                        time.sleep(0.4)
+                        self.d.key(KEY_ESCAPE)
+        if not how and not self.opts.no_pasteboard:
             self.d.focus("AXTextArea", "#chat-input", window=WORK, web=True)
             self.d.paste(file=path, scratch=self.run_dir)
             if self.d.dry or self.d.wait(chip, 10):
-                return "pasteboard"
-        if self.d.frontmost() and self.d.press("AXPopUpButton", "^Altro", window=WORK, web=True, required=False) and \
-                self.d.wait(lambda: self.d.find("*", "~Allega un file", window=WORK, web=True, limit=1), 4):
-            self.d.press("*", "~Allega un file", window=WORK, web=True)
-            if self.d.wait(lambda: self.d.find("*", "*", window=WORK, sheet=True, limit=1), 6):
-                self.d.key(KEY_G, "cmd,shift")
-                time.sleep(0.8)
-                self.d.type(str(path))
-                self.d.key(KEY_RETURN)
-                time.sleep(1.5)
-                # Open only when the panel shows this run's file: never another file of the person's.
-                if self.d.find("*", "~" + name, window=WORK, sheet=True, limit=1):
-                    self.d.key(KEY_RETURN)
-                    if self.d.wait(chip, 10):
-                        return "open panel"
-                else:
-                    self.d.key(KEY_ESCAPE)
-                    time.sleep(0.4)
-                    self.d.key(KEY_ESCAPE)
-        raise Blocked(f"{name} not attached: the paste of its URL gave no chip"
-                      + ("" if self.d.frontmost() else "; the open panel needs Earendel in front"))
+                how = "pasted file URL"
+        if not how:
+            raise Blocked(f"{name} not attached: " + ("neither the open panel nor the pasted URL gave a chip" if self.d.foreground
+                                                      else "the paste of its URL gave no chip (try --foreground)"))
+        posted = self.d.wait(lambda: [l for l in uploads.lines() if '"POST /api/v1/files' in l], 20)
+        self.check(f"{name} uploaded to the chat (POST /api/v1/files in open-webui.log)", posted,
+                   short((posted or [""])[0], 160))
+        return how
 
     # readiness
 

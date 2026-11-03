@@ -25,7 +25,10 @@ tests/live/run.sh --launch output/dist-…/Earendel.app --relaunch   # quit, ope
 
 The flags: `--foreground` is for runs with nobody at the Mac: it is refused unless the last real
 keyboard or mouse event is at least 10 minutes old (`LIVE_IDLE_MIN_S`), it activates Earendel
-before each step so menu-opened windows and the open panel show, and it stops at the first input
+before each step so menu-opened windows and the open panel show, and it drives the way a person
+would, which is what works reliably there: real pointer clicks on the composer, the terminal and
+Open WebUI's «+» menu, keys as HID events (Return, ⌘N, ⌘⇧G), text pasted with a HID ⌘V (the
+pasteboard put back), attachments through «Allega un file dal Mac» and the open panel; and it stops at the first input
 the suite did not send (exit 4, the rest marked «not run»; cleanup and the swap check still run,
 background only). Its own key and text events come from a private event source, so they do not
 touch the HID idle time; anything else it does that may count as input (a key, an activation, a
@@ -105,9 +108,10 @@ run's files and questions).
   `open -a` or «Riavvia ora» they reach neither the composer nor the terminal, while key codes
   like ⌘N and Return always do), the suite clears what may have arrived and pastes instead: ⌘V to
   the pid. Once typing failed in a run, it pastes from then on.
-- **Sending** is proved by the host's own `request` event, never assumed: Return to the pid once the
-  text has settled (longer after a paste), then Return again with the composer focused, then the
-  page's send button (`#send-message-button`), 10 s each.
+- **Sending** is proved by the host's own `request` event, never assumed: Return once the text has
+  settled (longer after a paste), then Return again with the composer focused, then the page's send
+  button (`#send-message-button`), 10 s each. A composer that emptied means the page took the
+  message: the request may come later (an attachment is processed first), so it gets 60 s.
 - **Menu items** are pressed by the title the menu shows now (with or without «…»); the language
   item is the one the source sends to Generale › Lingua. A settings window that a menu item opened
   must appear in the accessibility tree (AXRaise is tried); if macOS made it but keeps it out of
@@ -115,7 +119,8 @@ run's files and questions).
 - **The pasteboard** is used for that paste and for attachments. Before each use every item and
   type on it is saved; after the ⌘V it is put back exactly, unless its change count moved, which
   means the person copied something meanwhile, and their copy wins. `--no-pasteboard` turns it off.
-- **Attachments** go in the background as a pasted file URL into the composer (a chip with the
+- **Attachments** are proved twice: the composer's chip with the file name, and Open WebUI's
+  `POST /api/v1/files` in `open-webui.log`. In the background they go as a pasted file URL into the composer (a chip with the
   file's name must appear). The open panel («+» › «Allega un file dal Mac», ⌘⇧G, the path, Return)
   is tried only when Earendel is in front, since it does not show otherwise, and it opens a file
   only when the panel shows this run's file name.
