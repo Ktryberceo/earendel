@@ -121,8 +121,11 @@ pub struct FacadeConfig {
     /// Light, once it yielded its room to Heavy ([`heavy_first`]), comes back only after this long
     /// and only when it fits beside Heavy: one swap of roles per change of memory.
     pub light_return_after: Duration,
-    /// Room must have held this long before a load counts on it ([`crate::policy::Settle`]).
+    /// Room outside the engine must have held this long before a load counts on it
+    /// ([`crate::policy::Settle`]).
     pub room_window: Duration,
+    /// Readings wait this long after the engine's own memory changed ([`crate::policy::ENGINE_SETTLE`]).
+    pub engine_settle: Duration,
 }
 
 /// Swap growth within [`FacadeConfig::swap_window`] that means the Mac is short of memory now.
@@ -176,6 +179,7 @@ impl FacadeConfig {
             swap_window: Duration::from_secs(60),
             light_return_after: Duration::from_secs(300),
             room_window: crate::policy::ROOM_WINDOW,
+            engine_settle: crate::policy::ENGINE_SETTLE,
         }
     }
 }
@@ -265,7 +269,7 @@ impl Facade {
         let port = listener.local_addr()?.port();
         let interval = cfg.reaper_interval;
         let light_return_after = cfg.light_return_after;
-        let room_window = cfg.room_window;
+        let (room_window, engine_settle) = (cfg.room_window, cfg.engine_settle);
         // The slot cache knows how many slots each chat model has (`parallel` in the preset).
         if let Some(cache) = &cfg.slots {
             for e in &cfg.catalog.entries {
@@ -298,7 +302,7 @@ impl Facade {
             mlock_dropped: Mutex::new(std::collections::HashSet::new()),
             swap_seen: Mutex::new(std::collections::VecDeque::new()),
             policy: Mutex::new(crate::policy::Policy::new(light_return_after)),
-            settle: Mutex::new(crate::policy::Settle::new(room_window)),
+            settle: Mutex::new(crate::policy::Settle::new(room_window, engine_settle)),
             warming: Default::default(),
             reading: Default::default(),
         });
@@ -314,7 +318,9 @@ impl Facade {
                 std::thread::sleep(interval);
                 reap(&reaper_inner);
                 swap_growth(&reaper_inner);
-                settled_reading(&reaper_inner);
+                if let Some(models) = models_at_a_glance(&reaper_inner) {
+                    settled_reading(&reaper_inner, &models);
+                }
                 relieve_pressure(&reaper_inner);
                 apply_pending(&reaper_inner);
                 rewarm(&reaper_inner);
@@ -616,9 +622,7 @@ fn available_now(inner: &Inner) -> Option<f64> {
 /// GB of the weight files (model and projector) of the models loaded now. One short look at the
 /// router, never a wait for one that is starting (voice requests read the memory too).
 fn loaded_weights_gb(inner: &Inner) -> f64 {
-    let listed = http::call(inner.cfg.router_port, "GET", "/models", None, Some(Duration::from_secs(2))).ok().filter(|r| r.status == 200).and_then(|r| r.read_all().ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-    let Some(listed) = listed else { return 0.0 };
-    let models = models_in(&listed);
+    let Some(models) = models_at_a_glance(inner) else { return 0.0 };
     catalog_now(inner)
         .entries
         .iter()
@@ -692,8 +696,7 @@ fn plan(inner: &Inner) -> Option<crate::plan::Plan> {
 fn view(inner: &Inner, models: &[(String, String)]) -> crate::policy::View {
     let plan = plan(inner);
     let cat = catalog_now(inner);
-    let recent = |m: &str| inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).get(m).is_some_and(|t| t.elapsed() < Duration::from_secs(30));
-    let loaded = |id: &str| models.iter().any(|(m, s)| m == id && in_memory(s)) && !recent(id);
+    let loaded = |id: &str| loaded_now(inner, models, id);
     let gb: Vec<f64> = cat
         .entries
         .iter()
@@ -702,7 +705,7 @@ fn view(inner: &Inner, models: &[(String, String)]) -> crate::policy::View {
             _ => memory_of(inner, &e.router_id()).unwrap_or(0.0),
         })
         .collect();
-    let reading = settled_reading(inner);
+    let reading = settled_reading(inner, models);
     let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
     let models = cat
         .entries
@@ -728,14 +731,30 @@ fn view(inner: &Inner, models: &[(String, String)]) -> crate::policy::View {
     crate::policy::View { budget_gb: inner.cfg.memory_budget_gb, models, reading, light_held: inner.light_held.load(Ordering::SeqCst) }
 }
 
-/// What macOS reads now, recorded, and the lowest of the window ([`crate::policy::Settle`]): room that
-/// appears for a moment (an app restarting, final27s) does not count. The reaper samples it every tick.
-fn settled_reading(inner: &Inner) -> crate::policy::Reading {
+/// Whether `id` is in memory for the policy: listed by the router, and not unloaded by this engine in
+/// the last seconds (the router may still list it).
+fn loaded_now(inner: &Inner, models: &[(String, String)], id: &str) -> bool {
+    let recent = inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).get(id).is_some_and(|t| t.elapsed() < Duration::from_secs(30));
+    models.iter().any(|(m, s)| m == id && in_memory(s)) && !recent
+}
+
+/// The router's models from one short look, never a wait for a router that is starting.
+fn models_at_a_glance(inner: &Inner) -> Option<Vec<(String, String)>> {
+    let listed = http::call(inner.cfg.router_port, "GET", "/models", None, Some(Duration::from_secs(2))).ok().filter(|r| r.status == 200).and_then(|r| r.read_all().ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok())?;
+    Some(models_in(&listed))
+}
+
+/// What macOS reads now, recorded with the GB the engine's own models hold, and the lowest of the
+/// window ([`crate::policy::Settle`]): room that appears for a moment outside the engine (an app
+/// restarting, final27s) does not count, the engine's own loads and unloads count at once. The reaper
+/// samples it every tick.
+fn settled_reading(inner: &Inner, models: &[(String, String)]) -> crate::policy::Reading {
     if inner.cfg.memory_budget_gb.is_none() && inner.cfg.available_memory.is_none() {
         return crate::policy::Reading::default();
     }
+    let engine_gb: f64 = catalog_now(inner).entries.iter().map(|e| e.router_id()).filter(|id| loaded_now(inner, models, id)).filter_map(|id| memory_of(inner, &id)).sum();
     let now = crate::policy::Reading { strict_gb: available_now(inner), macos_gb: inner.cfg.macos_available.as_ref().and_then(|read| read()), swap_growth_gb: swap_growth(inner) };
-    inner.settle.lock().unwrap_or_else(|e| e.into_inner()).reading(Instant::now(), now)
+    inner.settle.lock().unwrap_or_else(|e| e.into_inner()).reading(Instant::now(), now, engine_gb)
 }
 
 /// Whether Light has yielded its room to Heavy ([`crate::policy`]): its requests go to Heavy.

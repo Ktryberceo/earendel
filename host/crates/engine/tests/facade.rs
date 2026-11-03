@@ -2045,6 +2045,7 @@ fn room_free_for_a_moment_during_a_restart_loads_nothing() {
     let w = world_plan_with(available.clone(), |c| {
         c.light_return_after = Duration::from_millis(200);
         c.room_window = Duration::from_millis(1500);
+        c.engine_settle = Duration::from_millis(200);
     });
     let loads = |m: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/load" && b["model"] == m).count();
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
@@ -2065,4 +2066,38 @@ fn room_free_for_a_moment_during_a_restart_loads_nothing() {
         std::thread::sleep(Duration::from_millis(100));
     }
     assert_eq!(loads("qwen3.5-9b"), 2, "Light back once the room held");
+}
+
+/// final27u, 02:01: a job opened with Heavy at one slot; the engine unloaded Light and Heavy so Heavy
+/// loads again with two, then refused Heavy for 2 min 15 s («servono 34,0 GB compreso il margine,
+/// macOS ne ha liberi 7,6 … 10,3») on readings taken while both were still loaded. What the engine
+/// itself frees counts at once; the window holds only for room outside it.
+#[test]
+fn the_engine_s_own_unloads_count_at_once_and_heavy_loads_for_the_job() {
+    let available = Arc::new(Mutex::new(34.6));
+    let macos = Arc::new(Mutex::new(55.0));
+    let by_macos = macos.clone();
+    let w = world_plan_with(available.clone(), |c| {
+        c.room_window = Duration::from_millis(1500);
+        c.engine_settle = Duration::from_millis(200);
+        c.macos_available = Some(Arc::new(move || Some(*by_macos.lock().unwrap())));
+    });
+    let read = |strict: f64, by_macos: f64| {
+        *available.lock().unwrap() = strict;
+        *macos.lock().unwrap() = by_macos;
+    };
+    let loads = |m: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/load" && b["model"] == m).count();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    read(9.3, 21.3);
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    assert_eq!((loads("qwen3.6-35b-coding"), loads("qwen3.5-9b")), (1, 1), "both loaded, Heavy at one slot");
+    // Both loaded: macOS reads 7.6 GB free, long enough to be recorded.
+    read(0.0, 7.6);
+    std::thread::sleep(Duration::from_millis(600));
+    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    assert_eq!(opened["light_held"], json!(true), "{opened}");
+    assert_eq!((unloads_of(&w, "qwen3.5-9b"), unloads_of(&w, "qwen3.6-35b-coding")), (1, 1), "Light kept out, Heavy to load again with two slots");
+    read(34.6, 44.0);
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
+    assert_eq!(status, 200, "Heavy loads for the job at once: {}", String::from_utf8_lossy(&body));
 }
