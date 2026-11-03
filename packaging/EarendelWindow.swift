@@ -409,12 +409,18 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         return settings
     }
 
+    /// The chat's token for a native panel; a new sign-in only when the chat has none yet.
+    private func panelSessionToken() async -> String {
+        if let token = await MainActor.run(body: { panelToken(chat: client.token) }) { return token }
+        return await localSession()?.token ?? ""
+    }
+
     @objc func openProjects(_ sender: Any?) {
         guard setupProcess?.isRunning != true else { return }
         Task {
-            let session = await localSession()
+            let token = await panelSessionToken()
             await MainActor.run {
-                developerWindow.show(token: session?.token ?? "", windowID: windowSessionID)
+                developerWindow.show(token: token, windowID: windowSessionID)
             }
         }
     }
@@ -451,9 +457,9 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     func importProject(_ folder: URL) {
         guard setupProcess?.isRunning != true else { return }
         Task {
-            let session = await localSession()
+            let token = await panelSessionToken()
             await MainActor.run {
-                developerWindow.importFolder(folder, token: session?.token ?? "", windowID: windowSessionID)
+                developerWindow.importFolder(folder, token: token, windowID: windowSessionID)
             }
         }
     }
@@ -477,8 +483,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             return
         }
         Task {
-            let session = await localSession()
-            await MainActor.run { verificationWindow.show(token: session?.token ?? "", windowID: windowSessionID) }
+            let token = await panelSessionToken()
+            await MainActor.run { verificationWindow.show(token: token, windowID: windowSessionID) }
         }
     }
 
@@ -1054,6 +1060,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         DispatchQueue.global(qos: .userInitiated).async {
             let result = runBackup()
             DispatchQueue.main.async {
+                self.settings.showLatestBackup()
                 let done = NSAlert()
                 done.messageText = result
                 done.runModal()

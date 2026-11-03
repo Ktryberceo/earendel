@@ -859,9 +859,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         awake.state = defaults.bool(forKey: ArcWorkSettings.awakeKey) ? .on : .off
         onePlan.state = engine.onePlanPerRound ? .on : .off
         onePlanRow?.say("")
-        backupRow?.say(latestBackup().map { L("Ultima copia: \($0)") } ?? L("Nessuna copia ancora."))
+        showLatestBackup()
         arc.load()
         loadAppearance()
+    }
+
+    /// «Ultima copia: …» from the backups folder: at load and when a backup ends (B-071).
+    func showLatestBackup() {
+        backupRow?.say(latestBackup().map { L("Ultima copia: \($0)") } ?? L("Nessuna copia ancora."))
     }
 
     /// The row's message after a change (an error in orange).
