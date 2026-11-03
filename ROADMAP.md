@@ -93,6 +93,14 @@ may be re-based once, with the reason written here, after their first baseline r
 
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
+**final27 live A-to-Z test, 2026-11-02/03** (`ai/final27`, builds final27d → final28a, results in
+`output/final27-esiti.md`): CSV totals, long documents, Heavy-first memory without swap growth,
+cloud models with tools and per-project consent, read-only project questions, English app and host,
+tool parity with Claude Code/Codex, live suite `tests/live/`. **Next:** `in_progress` document
+prewarm (fix or off by default: on final28a it slowed the first answer to 74.7 s);
+`in_progress` flaky workspace tests under load; then one `check.sh` on the final tree, final build,
+notarize, Gatekeeper, live check of English cloud note, Medium, slot restore and the new tools.
+
 **Rust switch done 2026-10-29 (0.3.0).** The app's task module, developer job, tools, acceptance and
 review run in Rust (`host/`, binary `earendel-host`). Since 2026-10-30 (founder) there is no Python
 rollback: the bundle no longer ships the Python host and `EARENDEL_HOST=python` is gone (first
