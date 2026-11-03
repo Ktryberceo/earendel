@@ -2888,3 +2888,12 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
   `a_request_the_rules_cannot_settle_still_reaches_the_classifier` (a question about `gita.mov`) and
   the bench routing guard; left unchanged, the classifier still decides for media questions.
 
+
+## 2026-11-03 — Integration worktree drifted off its branch (coordinator)
+
+From 08:58 the integration worktree's HEAD was detached (reflog entry with no action), so every
+merge landed on a detached HEAD and `ai/final27` stayed at 9339dc53 for seven hours; from 13:58 a
+session started "in its own worktree" checked out and committed its branches inside the integration
+worktree. Builds were right (they use the files), the branch ref was not. Rule: the merge helper
+refuses unless `git branch --show-current` is the integration branch, and a session brief names
+the worktree it must not touch. Evidence: `git reflog --date=iso` of `031-integration-73fe8f`.
