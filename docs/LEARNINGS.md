@@ -1060,6 +1060,20 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-03 — A slow route on an attachment is the thinking call, not the attachment's size.**
+  final28c, Light loaded: on a 120 KB (~28k-token) attached text, `route_source: model` took 12,966
+  and 15,112 ms; a short chat 1,822 ms. The suspected cause, the document in the classifier's prompt,
+  is refuted by `a_classifier_request_never_carries_the_attached_document`: the requests built for
+  that turn, in Open WebUI's shape (text in the file item, retrieved text in the system message, a
+  long earlier answer), are 4,532-6,274 bytes against 4,165 for the same words without the file:
+  `conversation` keeps user and assistant turns cut to 1,500 characters, the file's name and three
+  preview lines. The 13-15 s is the second, thinking call that `quick_choice_stands` (chat_agent.rs)
+  demands whenever a turn has an attachment (bench/routing 2026-11-02: without it 3 commands on
+  attachments stayed in the chat); "10-14 s on Light" is the cost recorded there. Removing it needs a
+  bench/routing run, not a guess. The one unbounded path was text pasted into the message: 126,026
+  bytes went to the classifier; it now reads the first 2,000 and last 1,000 characters (7,081 bytes).
+  The rules still scan the whole pasted text: about 20 s in a debug test build, not measured in release.
+
 - **2026-11-03 — With Light yielded, the classifier runs on Heavy's chat slot: route by the words.**
   On final28b (long-document scenario), `route_source: model` took 12,962 and 12,081 ms. engine.log
   shows Heavy, not Light, reading the classifier prompts: 5,338 tokens with «0 reused … slot held 967»,

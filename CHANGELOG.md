@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Chat: the classifier reads at most 3,000 characters of a long message
+- A text pasted whole into a message went whole to the classifier (126 KB for a 120 KB text); it now
+  reads the first 2,000 and last 1,000 characters (7 KB). An attachment never reached it: its requests
+  stay at 4.5-6.3 KB for a 120 KB attached text. The 13-15 s routes on attachments seen in final28c
+  come from the thinking confirmation that every turn with an attachment gets, not from its size.
+
 ### Engine: a document's pieces wait for swap to settle instead of being refused in a loop
 - Live final28b (07:01, swap 20.9 of 20.5 GB): every piece of a long document asked for the documents
   model and was refused on the spot («servono 0,0 GB, ne restano 0,0»), dozens of identical engine.log
