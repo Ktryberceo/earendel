@@ -127,3 +127,27 @@ fn a_server_in_the_background_is_reachable_from_a_command_beside_it() {
     assert!(!after.ok, "the port is no longer reachable once the server's run ended: {after:?}");
     assert!(workspace.run_shell(Some("echo again"), None, 10.0, &Input::None).unwrap().ok);
 }
+
+#[test]
+fn the_command_beside_stops_before_the_background_run_gives_its_ports_back() {
+    let (_temp, mut workspace) = project();
+    let live = Arc::new(Mutex::new(Live::default()));
+    let cancel = Event::new();
+    let mut runner = workspace.command_runner(live.clone());
+    let stop = cancel.clone();
+    let background = std::thread::spawn(move || runner.run_shell(Some("echo up; sleep 30"), Some(&stop), 60.0, &Input::None).unwrap());
+    assert!(wait_for(&live, "up", Duration::from_secs(20)));
+    let ender = cancel.clone();
+    let later = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        ender.set();
+    });
+    // Its grant to the background run's ports must not outlive their lease.
+    let asked = Instant::now();
+    let beside = workspace.run_shell(Some("sleep 20; echo late"), None, 30.0, &Input::None).unwrap();
+    assert!(beside.cancelled && !beside.stdout.contains("late"), "{beside:?}");
+    assert!(asked.elapsed() < Duration::from_secs(12), "stopped in {:?}", asked.elapsed());
+    later.join().unwrap();
+    assert!(background.join().unwrap().cancelled);
+    assert!(workspace.run_shell(Some("echo free"), None, 10.0, &Input::None).unwrap().ok);
+}

@@ -278,8 +278,10 @@ pub(crate) struct Shared {
     /// The running background command (a [`Workspace::command_runner`] twin's run): its leased
     /// ports, once known, and its run marker.
     pub background: Option<(Vec<u16>, Option<String>)>,
-    /// A shell command runs beside the background one: its run marker, once known.
+    /// A command runs beside the background one: its run marker, once known.
     pub beside: Option<Option<String>>,
+    /// Stops the command beside: the background run sets it before it gives its ports back.
+    pub beside_stop: Option<Event>,
 }
 
 /// See [`Workspace::state`].
