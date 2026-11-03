@@ -708,8 +708,10 @@ dependencies = [
 name = "earendel-documents"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "calamine",
  "earendel-media",
+ "encoding_rs",
  "flate2",
  "libc",
  "pdf-extract",
@@ -837,6 +839,7 @@ dependencies = [
  "encoding_rs",
  "libc",
  "quick-xml",
+ "rusqlite",
  "serde_json",
  "sha2",
  "zip 8.6.0",

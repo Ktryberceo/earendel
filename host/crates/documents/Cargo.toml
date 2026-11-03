@@ -21,3 +21,6 @@ quick-xml = "=0.41.0"
 flate2 = "=1.1.10"
 # Scanned pages through macOS Vision (docs/design/file-readers.md).
 earendel-media = { path = "../media" }
+# Mail: charsets and base64 bodies (both already in Cargo.lock).
+encoding_rs = "=0.8.35"
+base64 = "=0.22.1"

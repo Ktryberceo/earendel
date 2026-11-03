@@ -19,7 +19,7 @@ fn kinds_come_from_the_extension() {
     assert_eq!(Kind::of("macro.xlsm"), Some(Kind::Excel));
     assert_eq!(Kind::of("deck.pptx"), Some(Kind::PowerPoint));
     assert_eq!(Kind::of("train.ipynb"), Some(Kind::Notebook));
-    for plain in ["dati.csv", "README.md", "foto.png", "pdf", "old.doc"] {
+    for plain in ["dati.csv", "README.md", "foto.png", "pdf", "dati.gz"] {
         assert_eq!(Kind::of(plain), None, "{plain}");
     }
     assert!(Kind::Pdf.is_reference() && !Kind::Excel.is_reference());

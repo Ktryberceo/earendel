@@ -2917,3 +2917,18 @@ the worktree it must not touch. Evidence: `git reflog --date=iso` of `031-integr
   `content`, so a markdown table showed as one line of pipes. Compare collapsed, publish as written
   (`published_text`). Checked in webui.db: chats from 2026-11-02 21:05 on show `content` with 0
   newlines and `output` with several.
+
+## 2026-11-03 — Mail, archives and data files: what the fixtures taught
+
+- `textutil -noload -nostore -convert txt -stdout` reads .doc, .rtf, .odt and .webarchive written by
+  textutil itself in 0.1–0.3 s; sniff the format from the bytes (`{\rtf`, OLE `D0CF11E0`, `bplist00`,
+  the ODF mimetype) and give textutil a file with that extension.
+- An HTML-to-text pass that ends lines at both opening and closing block tags leaves a blank line
+  between a heading and its paragraph; drop empty lines instead of collapsing them.
+- A zip's declared sizes are no limit (LEARNINGS 2026-11-03, tables): an 80 MB file of zeros deflates
+  to ~80 KB; the archive reader counts the bytes it inflates. Tar has no compression of its own, so
+  the gzip stream is inflated under the same budget before any header is read.
+- DuckDB `DATE + BIGINT` has no overload: cast (`i::INTEGER`). Turning on the crate's `parquet` feature
+  rebuilds libduckdb-sys once per profile (minutes): a build started before the Cargo.toml change
+  fails with unresolved crates, rerun it.
+

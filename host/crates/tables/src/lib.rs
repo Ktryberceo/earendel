@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+mod records;
 mod xml;
 
 /// Part of every cache key: a change in how files are prepared prepares them again.
@@ -44,11 +45,13 @@ const MAX_COLUMNS: usize = 16_384;
 const TEXT_SUFFIXES: [&str; 3] = [".csv", ".tsv", ".txt"];
 const XML_SUFFIX: &str = ".xml";
 const BOOK_SUFFIXES: [&str; 5] = [".xlsx", ".xlsm", ".xlsb", ".xls", ".ods"];
+/// JSON, JSON Lines, SQLite and Parquet (records.rs).
+const RECORD_SUFFIXES: [&str; 7] = [".json", ".jsonl", ".ndjson", ".parquet", ".sqlite", ".sqlite3", ".db"];
 
 /// Whether `name` is a file this crate reads (by its suffix).
 pub fn is_table(name: &str) -> bool {
     let lower = name.to_lowercase();
-    TEXT_SUFFIXES.iter().chain(BOOK_SUFFIXES.iter()).any(|s| lower.ends_with(s)) || lower.ends_with(XML_SUFFIX)
+    TEXT_SUFFIXES.iter().chain(BOOK_SUFFIXES.iter()).chain(RECORD_SUFFIXES.iter()).any(|s| lower.ends_with(s)) || lower.ends_with(XML_SUFFIX)
 }
 
 pub struct Tables {
@@ -150,7 +153,7 @@ impl Tables {
         }
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         if !is_table(&name) {
-            return Err(fail("not_a_table", "Give a .csv, .tsv, .txt, .xlsx, .xlsm, .xls, .ods or .xml file."));
+            return Err(fail("not_a_table", "Give a .csv, .tsv, .txt, .xlsx, .xlsm, .xls, .ods, .xml, .json, .jsonl, .parquet or SQLite (.sqlite, .db) file."));
         }
         let real = std::fs::canonicalize(path).map_err(|_| fail("file_missing", "No such file."))?;
         let modified = meta.modified().ok().and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
@@ -185,7 +188,19 @@ impl Tables {
     fn build(&self, real: &Path, name: &str, work: &Path, db: &Path) -> Result<Value, Failure> {
         let lower = name.to_lowercase();
         let book = BOOK_SUFFIXES.iter().any(|s| lower.ends_with(s));
-        let (mut card, sources) = if lower.ends_with(XML_SUFFIX) {
+        let record = |format: &str| json!({"ok": true, "format": format});
+        let (mut card, sources) = if lower.ends_with(".json") {
+            (record("json"), records::json_sources(real, work, false)?)
+        } else if lower.ends_with(".jsonl") || lower.ends_with(".ndjson") {
+            (record("jsonl"), records::json_sources(real, work, true)?)
+        } else if lower.ends_with(".sqlite") || lower.ends_with(".sqlite3") || lower.ends_with(".db") {
+            (record("sqlite"), records::sqlite_sources(real, work)?)
+        } else if lower.ends_with(".parquet") {
+            let reader = self.connect(&work.join("parquet.duckdb"), false).map_err(|e| fail("engine_failed", e))?;
+            let sources = records::parquet_sources(&reader, real, work)?;
+            drop(reader);
+            (record("parquet"), sources)
+        } else if lower.ends_with(XML_SUFFIX) {
             (json!({"ok": true, "format": "xml"}), xml::sources(real, work)?)
         } else if book {
             let sources = workbook(real, work)?;

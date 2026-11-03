@@ -490,3 +490,92 @@ fn a_sum_over_mixed_currencies_carries_a_warning() {
     write(&one, "Cliente;Valuta;Importo\nAlfa;EUR;1,00\nBeta;EUR;2,00\n".as_bytes());
     assert!(tables.query(&one, "SELECT sum(Importo) FROM t", None).get("warning").is_none(), "one currency: no warning");
 }
+
+/// docs/design/file-readers.md §6: JSON, JSON Lines, SQLite and Parquet as tables, typed and queried
+/// like a CSV. Each file is written here.
+#[test]
+fn json_and_json_lines_are_tables_with_nested_fields_flattened() {
+    let d = dir("json");
+    let tables = Tables::new(d.0.join("cache"));
+    let json_file = d.0.join("ordini.json");
+    write(&json_file, br#"{"esportato": "2026-11-03", "ordini": [
+        {"id": "007", "cliente": {"nome": "Alfa Srl", "citta": "Milano"}, "importo": 1200.50, "righe": [1, 2]},
+        {"id": "008", "cliente": {"nome": "Beta Snc", "citta": "Torino"}, "importo": 79.5, "pagato": true},
+        {"id": "009", "cliente": {"nome": "Alfa Srl"}, "importo": 0.05, "nota": null}]}"#);
+    let card = tables.card(&json_file);
+    assert_eq!((card["ok"].clone(), card["format"].clone(), card["tables"][0]["rows"].clone()), (json!(true), json!("json"), json!(3)), "{card}");
+    assert_eq!(column(&card, 0, "importo")["type"], "number");
+    assert_eq!(column(&card, 0, "id")["type"], "text", "codes keep their leading zeros");
+    let sums = rows(&tables.query(&json_file, "SELECT \"cliente.nome\", sum(importo) FROM t GROUP BY 1 ORDER BY 1", None));
+    assert_eq!(sums, vec![vec!["Alfa Srl".to_string(), "1200.55".to_string()], vec!["Beta Snc".to_string(), "79.50".to_string()]]);
+    assert_eq!(rows(&tables.query(&json_file, "SELECT righe FROM t WHERE id = '007'", None)), vec![vec!["[1,2]".to_string()]]);
+    let lines = d.0.join("eventi.jsonl");
+    let mut text = String::new();
+    for i in 0..5_000 {
+        text.push_str(&format!("{{\"n\": {i}, \"tipo\": \"{}\"}}\n", if i % 4 == 0 { "errore" } else { "ok" }));
+    }
+    text.push('\n');
+    write(&lines, text.as_bytes());
+    let started = Instant::now();
+    assert_eq!(rows(&tables.query(&lines, "SELECT tipo, count(*) FROM t GROUP BY 1 ORDER BY 1", None)), vec![vec!["errore".to_string(), "1250".to_string()], vec!["ok".to_string(), "3750".to_string()]]);
+    eprintln!("5,000 JSON lines carded and queried in {:?}", started.elapsed());
+    let broken = d.0.join("rotto.jsonl");
+    write(&broken, b"{\"a\": 1}\nnot json\n");
+    assert_eq!(tables.card(&broken)["reason"], "unreadable");
+}
+
+#[test]
+fn an_sqlite_database_gives_each_table_read_only() {
+    let d = dir("sqlite");
+    let file = d.0.join("negozio.db");
+    {
+        let conn = rusqlite::Connection::open(&file).unwrap();
+        conn.execute_batch("CREATE TABLE clienti (id INTEGER PRIMARY KEY, nome TEXT); CREATE TABLE \"vendite 2026\" (cliente INTEGER, importo REAL, foto BLOB);
+            INSERT INTO clienti VALUES (1, 'Alfa Srl'), (2, 'Beta Snc');
+            INSERT INTO \"vendite 2026\" VALUES (1, 10.25, x'00ff'), (1, 5.5, NULL), (2, 3.0, NULL);").unwrap();
+    }
+    let before = std::fs::read(&file).unwrap();
+    let tables = Tables::new(d.0.join("cache"));
+    let card = tables.card(&file);
+    assert_eq!((card["ok"].clone(), card["format"].clone()), (json!(true), json!("sqlite")), "{card}");
+    let names: Vec<&str> = card["tables"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["clienti", "vendite_2026"]);
+    let joined = rows(&tables.query(&file, "SELECT c.nome, sum(v.importo) FROM vendite_2026 v JOIN clienti c ON c.id = v.cliente GROUP BY 1 ORDER BY 1", None));
+    assert_eq!(joined, vec![vec!["Alfa Srl".to_string(), "15.75".to_string()], vec!["Beta Snc".to_string(), "3.00".to_string()]]);
+    assert_eq!(rows(&tables.query(&file, "SELECT foto FROM vendite_2026 WHERE foto IS NOT NULL", None)), vec![vec!["<2 bytes>".to_string()]]);
+    assert_eq!(std::fs::read(&file).unwrap(), before, "the database is never written");
+    // A generated column computed on read and a virtual table are not run; a view's function neither.
+    let hostile = d.0.join("ostile.sqlite");
+    {
+        let conn = rusqlite::Connection::open(&hostile).unwrap();
+        conn.execute_batch("CREATE TABLE r (a INTEGER, b INTEGER GENERATED ALWAYS AS (a * 2) VIRTUAL, c INTEGER GENERATED ALWAYS AS (a + 1) STORED);
+            INSERT INTO r (a) VALUES (1), (2); CREATE VIRTUAL TABLE s USING rtree(id, x0, x1);
+            CREATE /* hidden */ VIRTUAL TABLE s2 USING rtree(id, x0, x1);").unwrap();
+    }
+    let card = tables.card(&hostile);
+    assert_eq!(card["ok"], true, "{card}");
+    let names: Vec<&str> = card["tables"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    // Virtual tables (however their CREATE is written) and their shadow tables are skipped: r alone, named t.
+    assert_eq!(names, vec!["t"], "no virtual table: {names:?}");
+    assert_eq!(card["tables"][0]["sheet"], "r", "{card}");
+    assert_eq!(rows(&tables.query(&hostile, "SELECT * FROM t ORDER BY a", None)), vec![vec!["1".to_string(), "2".to_string()], vec!["2".to_string(), "3".to_string()]], "a and the stored c only");
+    let fake = d.0.join("finto.db");
+    write(&fake, b"not a database at all");
+    assert_eq!(tables.card(&fake)["reason"], "not_a_table");
+}
+
+#[test]
+fn a_parquet_file_is_a_table() {
+    let d = dir("parquet");
+    let file = d.0.join("misure.parquet");
+    {
+        let conn = duckdb::Connection::open_in_memory().unwrap();
+        conn.execute_batch(&format!("COPY (SELECT i AS sensore, i * 0.5 AS valore, DATE '2026-01-01' + i::INTEGER AS giorno FROM range(1000) r(i)) TO '{}' (FORMAT parquet)", file.display())).unwrap();
+    }
+    let tables = Tables::new(d.0.join("cache"));
+    let card = tables.card(&file);
+    assert_eq!((card["ok"].clone(), card["format"].clone(), card["tables"][0]["rows"].clone()), (json!(true), json!("parquet"), json!(1000)), "{card}");
+    assert_eq!(column(&card, 0, "giorno")["type"], "date");
+    assert_eq!(rows(&tables.query(&file, "SELECT sum(valore), max(giorno) FROM t", None)), vec![vec!["249750.0".to_string(), "2028-09-26".to_string()]]);
+    assert!(earendel_tables::is_table("x.PARQUET") && earendel_tables::is_table("x.ndjson") && earendel_tables::is_table("x.sqlite3"));
+}

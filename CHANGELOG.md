@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Mail, calendars, contacts, old documents, ePub, archives and data files
+- Arc reads `.eml` and `.mbox` (headers, body, attachments listed), `.ics` (events in time order),
+  `.vcf` (one line per contact), `.doc`/`.rtf`/`.odt`/`.webarchive` through macOS's textutil, ePub by
+  chapter, and `.zip`/`.tar.gz` (listing plus the readable members, links and paths outside the
+  archive never opened, a 64 MB inflate budget) in jobs (`read_file`) and in chat.
+- `query_table` answers from JSON, JSON Lines, Parquet and SQLite files too, read-only, with the same
+  card and exact totals as a CSV (docs/design/file-readers.md §6).
+
 ### Table answers: each figure checked against its row, its label and its currency
 - Live final28k: an open «insight» answer quoted single invoices as clients' totals over 90 days,
   wrote a USD amount with €, and said «lunedì 3 novembre» for a Tuesday. The guard now checks a

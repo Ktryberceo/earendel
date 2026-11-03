@@ -278,7 +278,8 @@ def figures(text):
 
 # Tables of any size are carded and queried by the host's DuckDB (docs/design/big-tables.md,
 # host/crates/host/src/tables_route.rs); the chat never embeds or reads them whole.
-TABLE_NAMES = ('.csv', '.tsv', '.xlsx', '.xlsm', '.xls', '.ods', '.xml')
+# JSON Lines, Parquet and SQLite too (docs/design/file-readers.md §6); a plain .json stays text in chat.
+TABLE_NAMES = ('.csv', '.tsv', '.xlsx', '.xlsm', '.xls', '.ods', '.xml', '.jsonl', '.ndjson', '.parquet', '.sqlite', '.sqlite3', '.db')
 PREVIEW_LINES = 20
 PREVIEW_BYTES = 64 * 1024
 

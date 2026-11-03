@@ -210,7 +210,7 @@ pub const QUERY_TABLE: &str = "query_table";
 /// the same schema.
 pub fn query_table_tool() -> Value {
     json!({"type": "function", "function": {"name": QUERY_TABLE,
-        "description": "Answer from a CSV, TSV, spreadsheet (.xlsx, .xls, .ods) or XML export of any size without reading it: without sql, the table's columns, types and first rows; with sql, one DuckDB SELECT over it, with exact totals. Use it for any total, count, ranking or filter over a table; with a currency column, filter or group by it.",
+        "description": "Answer from a CSV, TSV, spreadsheet (.xlsx, .xls, .ods), XML export, JSON or JSON Lines, Parquet or SQLite file of any size without reading it: without sql, the table's columns, types and first rows; with sql, one DuckDB SELECT over it, with exact totals. Use it for any total, count, ranking or filter over a table; with a currency column, filter or group by it.",
         "parameters": {"type": "object", "properties": {
             "path": {"type": "string", "description": "Workspace-relative path of the table, e.g. build/in/fatture.csv."},
             "sql": {"type": "string", "description": "One SELECT over the table names the first call gave, e.g. SELECT \"Cliente\", sum(\"Importo\") FROM t GROUP BY ALL ORDER BY 2 DESC LIMIT 10 (optional)."},

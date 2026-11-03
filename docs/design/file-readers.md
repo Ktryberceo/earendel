@@ -20,9 +20,9 @@ fakes in every test.
   framework di Apple. Un file viene letto una volta sola e la lettura resta in cache.
 - In chat l'allegato arriva già trascritto; nei lavori `read_file` restituisce la trascrizione per
   pagine. Stessa lettura per modelli locali e cloud (è testo).
-- Da fare (§6): posta e calendari (.eml, .mbox, .ics, .vcf), formati di testo con `textutil`
-  (.doc, .rtf, .odt, .webarchive, .html) ed ePub, archivi zip/tar.gz, JSON/Parquet/SQLite come
-  tabelle.
+- Poi (§6): posta e calendari (.eml, .mbox, .ics, .vcf), vecchi formati di testo con `textutil`
+  di macOS (.doc, .rtf, .odt, .webarchive) ed ePub, archivi zip/tar.gz (elenco e file leggibili, con
+  limiti), JSON/JSONL/Parquet/SQLite come tabelle per `query_table`.
 
 ## 1. What the reference agents read today
 
@@ -131,18 +131,37 @@ From `cargo test -p earendel-media --test media -- --nocapture` and `-p earendel
 whisper's own time on a long file was not measured here (no model runs in this work): about 20x
 real time is expected from LEARNINGS 2026-11-01, so one hour ≈ 3 minutes in 30 pieces.
 
-## 6. Next (items 4–7, designed, not built)
+## 6. Mail, calendars, old text formats, ePub, archives and data files (built 2026-11-03)
 
-4. **Mail and calendars**: `.eml`/`.mbox` as headers (From, To, Cc, Date, Subject), the text body
-   (HTML converted), attachments listed by name, type and size, one message per page; `.ics` as
-   events (start, end, place, title, repeat rule) in time order; `.vcf` as contacts. Pure Rust in
-   `earendel-documents` (a small parser, or `mail-parser`/`ical` crates after a license check).
-5. **textutil formats**: `.doc .rtf .odt .webarchive .html` through `/usr/bin/textutil -convert txt
-   -stdout` in a child with the documents' limits; ePub as its spine's XHTML in order (zip +
-   quick-xml).
-6. **Archives**: `.zip` and `.tar.gz` listed (path, size), members of the kinds above opened on
-   request, the zip-bomb limits of `earendel-documents` (`max_unpacked`, `max_entries`) and no member
-   path with `..`, an absolute root or a link.
-7. **JSON, JSONL, Parquet, SQLite as tables**: DuckDB's own `read_json_auto`, `read_parquet` and
-   (for SQLite) the bundled `sqlite_scanner` is an extension and is not loaded: SQLite through
-   rusqlite into the tables cache instead. Extends `earendel_tables::is_table` and `query_table`.
+Branch `ai/final28-file-readers-2`. All in `earendel-documents` (`src/more.rs`) except item 7, in
+`earendel-tables` (`src/records.rs`); the job's `read_file` and `query_table` and the chat (host route
+`POST /earendel/media`, `serve.py` document loader) use them. Tests: `host/crates/documents/tests/more.rs`,
+`host/crates/tables/tests/tables.rs`, `tests/test_file_readers_chat.py`; every fixture made in the test.
+
+4. **Mail and calendars**: `.eml` as From/To/Cc/Date/Subject (RFC 2047 words decoded), the
+   attachments listed by name, type and decoded size, then the body (plain text preferred, else HTML
+   as text; base64, quoted-printable, any charset through encoding_rs); `.mbox` one message per page
+   (`>From ` unescaped); `.ics` events and to-dos in time order with time zone, place, repeat rule,
+   organizer and notes; `.vcf` one line per contact (vCard 2.1 quoted-printable too). Own parsers: a
+   few hundred lines, no new crate (`base64` and `encoding_rs` were already in Cargo.lock).
+5. **textutil formats**: `.doc`, `.rtf`, `.odt`, `.webarchive` through `/usr/bin/textutil -noload
+   -nostore -convert txt` (format sniffed from the bytes, never the name; nothing fetched). `.html`
+   is left out on purpose: in a project it is source code and read as such. **ePub**: the spine's
+   XHTML in reading order, one chapter per page, the title first.
+6. **Archives**: `.zip`, `.tar`, `.tar.gz`, `.tgz`: a listing (path, size, why a member is not opened)
+   then up to 40 readable members (the documents above and text files) each under its path; no
+   archive inside an archive. A member with `..`, an absolute path, a drive letter or a link is listed
+   and never opened; every byte inflated counts against the 64 MB budget whatever the archive declares
+   (an 80 MB zip bomb of zeros is refused); nothing is written to disk.
+7. **JSON, JSON Lines, Parquet, SQLite as tables**: `query_table` and the chat's table path accept
+   `.json` (a top-level array, else the longest array of objects inside, nested fields as `a.b`),
+   `.jsonl`/`.ndjson` (streamed twice: fields, then rows), `.parquet` (DuckDB's Parquet reader compiled
+   in with the crate's `parquet` feature, no extension loaded at run time) and SQLite `.sqlite`,
+   `.sqlite3`, `.db` (rusqlite `=0.40.0` read-only, the same build earendel-web uses; every table, the
+   file never written). Each becomes a CSV in the work folder and is typed by the existing importer,
+   so cards, decimals, dates and the read-only query rules are the same as for a CSV. In chat a plain
+   `.json` stays text (a config file is read, not queried); `.jsonl`, Parquet and SQLite go to the
+   host's card.
+
+Measured: 5,000 JSON lines carded and queried in 0.20 s; the four textutil formats 0.1–0.3 s each
+(debug test build).
