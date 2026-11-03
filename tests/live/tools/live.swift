@@ -172,7 +172,7 @@ func menuItems(_ barItem: AXUIElement) -> [AXUIElement] {
 let board = ProcessInfo.processInfo.environment["LIVE_PASTEBOARD"].map { NSPasteboard(name: NSPasteboard.Name($0)) } ?? .general
 
 guard let command = args.first else {
-    fail(2, "usage: live <windows|tree|find|press|focus|raise|set|value|texts|menu|menuitems|key|type|cgwindows|frontmost|hidkey|pasteboard-save|pasteboard-restore|pasteboard-file|pasteboard-text> …")
+    fail(2, "usage: live <windows|tree|find|press|focus|raise|set|value|texts|menu|menuitems|key|type|cgwindows|frontmost|idle|activate|hidkey|pasteboard-save|pasteboard-restore|pasteboard-file|pasteboard-text> …")
 }
 let o = parse(Array(args.dropFirst()))
 
@@ -349,6 +349,16 @@ case "pasteboard-file", "pasteboard-text":
         board.setString(o.positional[0], forType: .string)
     }
     print(board.changeCount)
+
+case "idle":
+    // idle: seconds since the last real keyboard, mouse or trackpad event (HID); events posted to a
+    // pid do not count, so the suite's own driving never looks like a person.
+    print(CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!))
+
+case "activate":
+    // activate <pid>: Earendel in front with its windows (only in --foreground runs, nobody at the Mac).
+    guard let app = NSRunningApplication(processIdentifier: pidArg(o)) else { fail(3, "no app") }
+    print(app.activate(options: [.activateAllWindows]) ? "activated" : "not activated")
 
 case "frontmost":
     // frontmost: the pid of the app in front (the open panel shows only when Earendel is).

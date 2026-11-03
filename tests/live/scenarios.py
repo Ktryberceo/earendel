@@ -18,7 +18,7 @@ from pathlib import Path
 
 import known_answers as fixtures
 import settings_pages
-from livekit import (EGRESS, KEY_A, KEY_DELETE, KEY_ESCAPE, KEY_G, KEY_N, KEY_RETURN, SUPPORT,
+from livekit import (PersonBack, EGRESS, KEY_A, KEY_DELETE, KEY_ESCAPE, KEY_G, KEY_N, KEY_RETURN, SUPPORT,
                      TEST_PREFIX, TOOL, Blocked, Check, Driver, Result, Skipped, Tail, Turn, EVENTS,
                      ENGINE_LOG, defaults_read, follow_request, http_ok, port_open, swap_used_mb)
 
@@ -33,6 +33,8 @@ class Options:
     relaunch: bool = False
     hid_hotkey: bool = False
     no_pasteboard: bool = False
+    foreground: bool = False
+    idle_min_s: float = 600.0
     first_text_limit_s: float = 10.0
     start_limit_s: float = 60.0
     swap_tolerance_mb: float = 512.0
@@ -79,6 +81,7 @@ class Ctx:
 
     def work_window(self) -> None:
         """The work window becomes the app's key window, so keys posted to the pid land there."""
+        self.d.activate()
         if self.L("Impostazioni") in self.d.windows():
             self.d.press("AXButton", "=" + self.L("Chiudi le impostazioni"), window=self.L("Impostazioni"), required=False)
         self.d.raise_window(WORK)
@@ -134,19 +137,56 @@ class Ctx:
     def send(self, question: str, timeout: float = 240) -> Turn:
         """Types «[prova] question», sends it with Return, follows the host's events to the end."""
         text = f"{TEST_PREFIX} {question}"
-        self.type_in_composer(text)
+        how = self.type_in_composer(text)
         since = self.events.mark()
         start = time.monotonic()
-        self.d.key(KEY_RETURN)
+        self.submit(text, since, how)
         turn = follow_request(self.events, since, timeout, self.d)
         turn.question = text
         turn.wall_s = time.monotonic() - start
         if turn.request_id is None and not self.d.dry:
-            raise Blocked("Return did not send: no request reached the host")
+            raise Blocked("the message was sent but the host recorded no request")
         time.sleep(1.5)
         turn.answer = self.answer_after(text)
         self.evidence(f"turn-{int(time.time())}.txt", f"{text}\n\n{turn.summary()}\n\n{turn.answer}\n")
         return turn
+
+    def submit(self, text: str, since: int, how: str) -> None:
+        """Return to the pid once the text has settled, proven by the host's own «request» event;
+        then Return again with the composer focused, then the page's send button. A paste settles
+        later than typed keys (live run 2026-11-03: Return right after it sent nothing)."""
+        sent = lambda: any(r.get("event") == "request" for r in self.events.records(since))
+        focus = lambda: self.d.focus("AXTextArea", "#chat-input", window=WORK, web=True, required=False)
+        tries = [("Return", lambda: self.d.key(KEY_RETURN)),
+                 ("Return after refocus", lambda: (focus(), self.d.key(KEY_RETURN))),
+                 ("send button", lambda: self.d.press("AXButton", "#send-message-button", window=WORK, web=True, required=False))]
+        time.sleep(1.0 if how == "pasted" else 0.4)
+        for label, act in tries:
+            if not self.d.dry and text[:30] not in self.composer_text() and not sent():
+                raise Blocked(f"the composer lost the text before «{label}»")
+            act()
+            if self.d.dry or self.d.wait(sent, 10):
+                if label != "Return":
+                    self.note("sent", f"by {label} (Return alone did not reach the page)")
+                return
+        raise Blocked("Return did not send: no request reached the host (Return ×2 and the send button tried)")
+
+    def open_settings(self, item: str) -> str:
+        """Presses an Earendel menu item that opens Impostazioni and returns the window's title.
+        Background: the window must show up in the accessibility tree (AXRaise if needed);
+        --foreground: Earendel is activated first, so the window is ordered in."""
+        W = self.L("Impostazioni")
+        self.d.activate()
+        self.d.menu(item, bar="Earendel")
+        if self.d.wait(lambda: W in self.d.windows(), 6) or self.d.dry:
+            return W
+        self.d.raise_window(W)
+        if self.d.wait(lambda: W in self.d.windows(), 3):
+            return W
+        code, out = self.d.run("cgwindows", quiet=True)
+        if any(f"\t{W}\t" in l for l in out.splitlines()):
+            raise Blocked(f"«{item}» made the {W} window, but it is not ordered in while Earendel is behind: run with --foreground")
+        raise Blocked(f"«{item}» did not open the {W} window")
 
     def answer_after(self, question: str) -> str:
         """The page's text after the last copy of the question: the answer as a person reads it."""
@@ -560,9 +600,7 @@ def settings(ctx: Ctx) -> None:
         want = " › ".join([L("Impostazioni")] + [L(p) for p in parts])
         return bool(d.wait(lambda: crumb() == want, 4))
 
-    d.menu(L("Impostazioni…"), bar="Earendel")
-    if not d.wait(lambda: W in d.windows(), 6) and not d.dry:
-        raise Blocked("Impostazioni… did not open the settings window")
+    ctx.open_settings(L("Impostazioni…"))
     try:
         for section, subs in SETTINGS_PAGES:
             paged = len(subs) > 1  # an unpaged section is one page: «Impostazioni › Scorciatoie»
@@ -572,6 +610,7 @@ def settings(ctx: Ctx) -> None:
                 d.press("AXButton", "=" + L(sub), window=W, required=False)
                 ctx.check(f"{section} › {sub}", at([section, sub]), crumb())
         for item, parts in MENU_PAGES:
+            d.activate()
             d.menu(L(item), bar="Earendel")
             ctx.check(f"menu «{item}» → {' › '.join(parts)}", at(parts), crumb())
     finally:
@@ -581,10 +620,9 @@ def settings(ctx: Ctx) -> None:
 
 def _switch_language(ctx: Ctx, title: str, language: str) -> None:
     d = ctx.d
-    W = d.L("Impostazioni")
-    d.menu(d.L("Lingua"), bar="Earendel")
-    if not d.wait(lambda: W in d.windows(), 6) and not d.dry:
-        raise Blocked("the Lingua menu item did not open the settings window")
+    # The menu item that lands on Generale › Lingua, as the app's source names it now.
+    item = next((i for i, parts in MENU_PAGES if parts == ["Generale", "Lingua"]), "Lingua")
+    W = ctx.open_settings(d.L(item))
     current = "English" if d.language == "en" else "Italiano"
     d.press("AXPopUpButton", "v=" + current, window=W)
     d.wait(lambda: d.find("AXMenuItem", "=" + title, window=W), 4)

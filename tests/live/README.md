@@ -19,10 +19,15 @@ tests/live/run.sh                    # everything except Quick Entry (see below)
 tests/live/run.sh --dry-run          # prints every action, touches nothing
 tests/live/run.sh --only chat,terminal
 tests/live/run.sh --list
+tests/live/run.sh --foreground       # unattended (night): Earendel may come to the front
 tests/live/run.sh --launch output/dist-…/Earendel.app --relaunch   # quit, open in the background, time the start
 ```
 
-The flags: `--hid-hotkey` allows Quick Entry's one HID key event; `--no-pasteboard` forbids every
+The flags: `--foreground` is for runs with nobody at the Mac: it is refused unless the last real
+keyboard or mouse event is at least 10 minutes old (`LIVE_IDLE_MIN_S`), it activates Earendel
+before each step so menu-opened windows and the open panel show, and it stops the moment a real
+input event happens (exit 4, the rest marked «not run»; cleanup and the swap check still run,
+background only). Without it the suite never brings Earendel to the front. `--hid-hotkey` allows Quick Entry's one HID key event; `--no-pasteboard` forbids every
 use of the pasteboard (then attachments and the text fallback are BLOCKED).
 
 `run.sh` builds the Swift driver (`tools/live.swift` → `.build/live`, ignored by git) when its
@@ -35,7 +40,10 @@ each turn's question, timings and answer, the engine log of the long-document fo
 failure pictures of Earendel's own windows (`screencapture -l`) plus the chat's accessibility text.
 
 Exit code: `0` all passed or skipped, `1` a check failed, `2` refused to start, `3` the suite
-could not drive something (BLOCKED: no verdict on the app, read the reason).
+could not drive something (BLOCKED: no verdict on the app, read the reason), `4` a `--foreground`
+run stopped because someone came back. When a step is BLOCKED and Earendel does not answer
+accessibility at all (an empty or slow window list), the report says so and holds a `sample` of
+the app's threads: that is a hang of the app, not of the suite.
 
 Limits come from the environment: `LIVE_FIRST_TEXT_LIMIT_S` (10), `LIVE_START_LIMIT_S` (60),
 `LIVE_SWAP_TOLERANCE_MB` (512), `LIVE_LONGDOC_KB` (120), `LIVE_SEED` (random; set it to repeat a
@@ -87,6 +95,13 @@ run's files and questions).
   `open -a` or «Riavvia ora» they reach neither the composer nor the terminal, while key codes
   like ⌘N and Return always do), the suite clears what may have arrived and pastes instead: ⌘V to
   the pid. Once typing failed in a run, it pastes from then on.
+- **Sending** is proved by the host's own `request` event, never assumed: Return to the pid once the
+  text has settled (longer after a paste), then Return again with the composer focused, then the
+  page's send button (`#send-message-button`), 10 s each.
+- **Menu items** are pressed by the title the menu shows now (with or without «…»); the language
+  item is the one the source sends to Generale › Lingua. A settings window that a menu item opened
+  must appear in the accessibility tree (AXRaise is tried); if macOS made it but keeps it out of
+  order while Earendel is behind, the step is BLOCKED with «run with --foreground».
 - **The pasteboard** is used for that paste and for attachments. Before each use every item and
   type on it is saved; after the ⌘V it is put back exactly, unless its change count moved, which
   means the person copied something meanwhile, and their copy wins. `--no-pasteboard` turns it off.
