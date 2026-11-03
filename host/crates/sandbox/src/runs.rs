@@ -638,7 +638,9 @@ except (SyntaxError, ValueError) as e:
             }
             return Some(Slot::Alone);
         }
-        if self.live.is_none() && state.background.is_some() && state.beside.is_none() {
+        // Only while the background run holds its ports: none yet, or no longer (it is ending).
+        let leased = state.background.as_ref().is_some_and(|(ports, _)| !ports.is_empty());
+        if self.live.is_none() && leased && state.beside.is_none() {
             state.beside = Some(None);
             state.beside_stop = Some(Event::new());
             return Some(Slot::Beside);
@@ -667,7 +669,16 @@ except (SyntaxError, ValueError) as e:
     /// Before the background run gives its ports back: stop the command beside it, whose policy
     /// may connect to them, and wait for it to end (its process group is killed at once).
     fn stop_beside(&self) {
-        let Some(stop) = self.shared().beside_stop.clone() else { return };
+        // In one critical section: no command may begin beside it from now on, and the one that
+        // runs is stopped.
+        let stop = {
+            let mut state = self.shared();
+            if let Some((ports, _)) = state.background.as_mut() {
+                ports.clear();
+            }
+            state.beside_stop.clone()
+        };
+        let Some(stop) = stop else { return };
         stop.set();
         let asked = std::time::Instant::now();
         while self.shared().beside.is_some() && asked.elapsed() < std::time::Duration::from_secs(10) {
