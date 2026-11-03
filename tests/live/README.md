@@ -141,6 +141,13 @@ run's files and questions).
   final27y). In `--foreground` every click is checked: the point must lie on a display (accessibility
   and CGEvent share global points, top-left of the main display, y negative on a display above it),
   and the field must report AXFocused before anything is pasted.
+- **Pointer actions** (`--foreground` only): `drag`, `double_click`, `right_click`, `middle_click`
+  and `click(x, y, modifiers="shift|cmd|alt")` on `livekit.Driver`, each with an `*_element`
+  variant aimed at a point of the element's AXPosition/AXSize frame (its middle by default). They
+  are real HID events: the person is checked away before each one and again after it (an input the
+  suite did not send stops the run), every point must lie on a display (`displays`), and a drag is
+  sent as small steps (at most 8 pt) so a view tracking `leftMouseDragged` (a pane edge, the title
+  bar) follows it. Inventory rows that need them are NOT_RUN without `--foreground`.
 - **Cloud spend**: one Haiku-sized question in the full set, skipped when today's budget left in
   `cloud-usage.json` is under 0.10 USD (and never counted against more than the 20 USD test line).
 
@@ -149,8 +156,8 @@ run's files and questions).
 - Whether the chosen Arc model is the one that answered (the host's events say `model: other`);
   only a cloud switch is proven, through `cloud-egress.jsonl`.
 - Open WebUI's pop-up menus that open only on a real pointer event (menus under an answer, «Info»),
-  drag and drop of files, right-click menus on sidebar rows (AXShowMenu is unsupported there),
-  Verifica Earendel (its window is not ordered in while the app is inactive).
+  drag and drop of files from the Finder, and in the background (without `--foreground`) right-click
+  menus on sidebar rows (AXShowMenu is unsupported there), Verifica Earendel (its window is not ordered in while the app is inactive).
 - Developer jobs, routines, web search and memory proposals: long or networked, measured by the
   bench and by hand.
 - Paint: the web view does not draw while occluded, so a window picture can be blank; assertions
@@ -166,7 +173,8 @@ run's files and questions).
 | `livekit.py` | the driver wrapper, the log tails (`events.jsonl`, `engine.log`, `cloud-egress.jsonl`), the report writer |
 | `settings_pages.py` | the settings pages and the menu items that open them, parsed from `packaging/SettingsSections.swift` |
 | `known_answers.py` | generated inputs with their answers, and number reading («2.064,54» = 2064.54) |
-| `tools/live.swift` | the driver: `windows tree frames find press focus raise set value center click texts menu menuitems key type cgwindows frontmost hidkey pasteboard-*` (`LIVE_PASTEBOARD=<name>` makes the pasteboard commands use a private pasteboard, for tests); element match syntax at the top of the file |
+| `tools/live.swift` | the driver: `windows tree frames frame find press focus raise set value center click dclick rclick mclick drag displays texts menu menuitems key type cgwindows frontmost hidkey pasteboard-*` (`LIVE_PASTEBOARD=<name>` makes the pasteboard commands use a private pasteboard, for tests); element match syntax at the top of the file |
 
 The driver comes from the coordinator's tools of 2026-11-02 (`ax`, `key`, `typeto`, `winid`,
-`hidkey`); the pointer tools (`click`, `drag`, `move`) were left out on purpose.
+`hidkey`). Its pointer commands (`click`, `dclick`, `rclick`, `mclick`, `drag`) post HID events and
+are used only through the guarded `Driver` methods above.
