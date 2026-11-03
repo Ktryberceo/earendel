@@ -238,6 +238,9 @@ pub struct Request<'a> {
     pub path: Option<String>,
     /// Where the output also goes while the run lasts (a background command), besides the capture.
     pub live: Option<LiveOutput>,
+    /// The run markers of another run beside this one, read at sweep time: its processes are
+    /// not this run's leftovers.
+    pub spare: Option<Box<dyn Fn() -> Vec<String> + Send + 'a>>,
 }
 
 impl<'a> Request<'a> {
@@ -264,6 +267,7 @@ impl<'a> Request<'a> {
             test_ports: None,
             path: None,
             live: None,
+            spare: None,
         }
     }
 }
@@ -574,16 +578,20 @@ impl Sandbox {
         }
         let code = waiter.join().unwrap_or(-libc::SIGKILL);
         sweep_run();
+        let spare = || -> Vec<String> {
+            let own = marker.clone().unwrap_or_default();
+            request.spare.as_ref().map(|spare| spare()).unwrap_or_default().into_iter().filter(|m| *m != own).collect()
+        };
         match &request.sweep {
             Sweep::No => {}
             // A child that left the group still holds the output pipes: kill it before reading
             // to EOF, and never wait on output for long after the program ended.
             Sweep::Homes => {
-                self.sweep(&BTreeSet::new());
+                sweep::sweep_sparing(&self.host.root, &self.host.tools, &BTreeSet::new(), &spare());
             }
             Sweep::Programs(programs) if programs.is_empty() => {}
             Sweep::Programs(programs) => {
-                self.sweep(programs);
+                sweep::sweep_sparing(&self.host.root, &self.host.tools, programs, &spare());
             }
         }
         let (stdout, stderr) = drains.collect(Duration::from_secs(DRAIN_SECONDS));

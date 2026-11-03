@@ -455,6 +455,7 @@ struct ShellRun {
     live: earendel_sandbox::exec::LiveOutput,
     stop: earendel_sandbox::exec::Event,
     result: Arc<Mutex<Option<Value>>>,
+    ports: Vec<u16>,
 }
 
 impl crate::jobs_host::Background for ShellRun {
@@ -467,6 +468,9 @@ impl crate::jobs_host::Background for ShellRun {
     fn stop(&self) {
         self.stop.set();
     }
+    fn ports(&self) -> Vec<u16> {
+        self.ports.clone()
+    }
 }
 
 impl Workspace for RustWs {
@@ -475,8 +479,11 @@ impl Workspace for RustWs {
     }
     fn start_shell(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
         let live = earendel_sandbox::exec::LiveOutput::default();
-        let mut runner = self.ws.lock().unwrap_or_else(|e| e.into_inner()).command_runner(live.clone());
-        let run = ShellRun { live, stop: earendel_sandbox::exec::Event::new(), result: Arc::new(Mutex::new(None)) };
+        let (mut runner, state) = {
+            let ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
+            (ws.command_runner(live.clone()), ws.state())
+        };
+        let mut run = ShellRun { live, stop: earendel_sandbox::exec::Event::new(), result: Arc::new(Mutex::new(None)), ports: Vec::new() };
         let (stop, result, line) = (run.stop.clone(), run.result.clone(), line.to_string());
         let input = stdin.map(Input::Bytes).unwrap_or(Input::None);
         std::thread::Builder::new()
@@ -489,6 +496,18 @@ impl Workspace for RustWs {
                 *result.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
             })
             .map_err(|e| JobError::raise("OSError", e.to_string()))?;
+        // Its ports are leased on its thread right before it starts: the model needs them now.
+        let asked = std::time::Instant::now();
+        while asked.elapsed() < std::time::Duration::from_secs(5) {
+            if let Some(ports) = state.background_ports() {
+                run.ports = ports;
+                break;
+            }
+            if run.result.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         Ok(Some(Arc::new(run)))
     }
     fn root(&self) -> JR<Option<String>> {

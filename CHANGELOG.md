@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Job: a server started in the background is reachable from the next command
+- Live final28c («somma-web»): the model started its server in the background on port 8080 and every
+  request to it failed with «Operation not permitted»; it concluded that the sandbox has no network and
+  verified only with unit tests. Each run gets three loopback ports of its own (`$EARENDEL_TEST_PORTS`)
+  and nothing told the model; a later command was refused while the background one ran, and would have
+  had other ports. Now the background command's result lists its ports, and one `run_command` may run
+  beside it and connect to them, while its sweep leaves the server alone. Checks and a second background
+  command still wait. The run_command text names the ports instead of «No network».
+- A background command now has its own stream in the job's journal, written when it ends, under the call
+  that started it. Before, it had none, and `streams/1.log` (the journal's first command, a refused
+  `mkdir`) was easy to take for background command 1.
+
 ### Chat: the classifier reads at most 3,000 characters of a long message
 - A text pasted whole into a message went whole to the classifier (126 KB for a 120 KB text); it now
   reads the first 2,000 and last 1,000 characters (7 KB). An attachment never reached it: its requests

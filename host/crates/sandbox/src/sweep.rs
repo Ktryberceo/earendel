@@ -322,6 +322,12 @@ pub fn homes(root: &str, tools: &Tools) -> BTreeSet<String> {
 /// its program is one the sandbox lets children execute or one of the project's built
 /// programs. A Python the person starts in a terminal inside the project is never touched.
 pub fn sweep(root: &str, tools: &Tools, programs: &BTreeSet<String>) -> Vec<i32> {
+    sweep_sparing(root, tools, programs, &[])
+}
+
+/// [`sweep`] that leaves alone the processes of the runs whose markers are `spare` (another run
+/// beside this one: a background server and the command that talks to it).
+pub fn sweep_sparing(root: &str, tools: &Tools, programs: &BTreeSet<String>, spare: &[String]) -> Vec<i32> {
     let directories = match working_directories() {
         Some(found) => found,
         None => match lsof_directories() {
@@ -329,7 +335,7 @@ pub fn sweep(root: &str, tools: &Tools, programs: &BTreeSet<String>) -> Vec<i32>
             None => return Vec::new(),
         },
     };
-    sweep_directories(root, tools, programs, &directories)
+    sweep_directories_sparing(root, tools, programs, &directories, spare)
 }
 
 /// The sweep over a given directory table (libproc's or lsof's).
@@ -338,6 +344,17 @@ pub fn sweep_directories(
     tools: &Tools,
     programs: &BTreeSet<String>,
     directories: &Directories,
+) -> Vec<i32> {
+    sweep_directories_sparing(root, tools, programs, directories, &[])
+}
+
+/// [`sweep_directories`] without the processes of the runs whose markers are `spare`.
+pub fn sweep_directories_sparing(
+    root: &str,
+    tools: &Tools,
+    programs: &BTreeSet<String>,
+    directories: &Directories,
+    spare: &[String],
 ) -> Vec<i32> {
     let homes = homes(root, tools);
     let own = std::process::id() as i32;
@@ -365,6 +382,7 @@ pub fn sweep_directories(
         let real = py_realpath(&program);
         if (homes.iter().any(|home| real.starts_with(home.as_str())) || programs.contains(&real))
             && ffi::sandboxed(pid)
+            && !spare.iter().any(|marker| ffi::sandbox_allows_lookup(pid, marker) == Some(true))
         {
             if let Some(target) = rustix::process::Pid::from_raw(pid) {
                 // ProcessLookupError and PermissionError are ignored, like Python.

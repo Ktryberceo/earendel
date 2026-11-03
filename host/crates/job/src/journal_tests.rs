@@ -200,6 +200,45 @@ fn commands_record_cwd_exit_code_and_a_stream_with_the_same_exit() {
 }
 
 #[test]
+fn a_background_command_gets_its_own_stream_under_the_call_that_started_it() {
+    let t = Temp::new("background");
+    write(&t.0, "main.py", "print('ok')\n");
+    let ws = RustWs::open(&t.0, &config(), None, earendel_sandbox::exec::Event::new()).unwrap();
+    let opened = journal::begin(&ws, json!({"model": "m", "request": "r", "route": "developer"})).unwrap();
+    let journaled = journal::Journaled::new(&ws, opened.clone());
+    let first = opened.intent(1, "run_command", &json!({"command": "ls"}));
+    crate::bridge::block_on(journaled.run_shell(json!("ls"), Value::Null, json!(30), Value::Null)).unwrap();
+    opened.result(&first, &json!({"ok": true}), None, None);
+    let start = opened.intent(2, "run_command", &json!({"command": "echo from-background; sleep 30", "background": "true"}));
+    let run = journaled.start_shell("echo from-background; sleep 30", 60.0, None).unwrap().expect("background");
+    opened.result(&start, &json!({"ok": true}), None, None);
+    assert_eq!(run.ports().len(), 3, "a server it starts has its leased ports");
+    // Another command beside it, recorded while the background one still runs.
+    let other = opened.intent(3, "run_command", &json!({"command": "echo beside"}));
+    crate::bridge::block_on(journaled.run_shell(json!("echo beside"), Value::Null, json!(30), Value::Null)).unwrap();
+    opened.result(&other, &json!({"ok": true}), None, None);
+    run.stop();
+    let started = std::time::Instant::now();
+    while run.finished().is_none() && started.elapsed() < std::time::Duration::from_secs(10) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(run.finished().is_some() && run.finished().is_some(), "recorded once however often it is read");
+    journal::finish_job(&opened, &Ok(json!({"ok": true})), &ws);
+    let rows = records(&t.0, opened.job_id());
+    let commands: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "command").collect();
+    assert_eq!(commands.len(), 3, "{commands:?}");
+    let background = commands.iter().find(|r| r["background"] == json!(true)).expect("the background command's record");
+    assert_eq!((background["call_id"].clone(), background["line"].clone()), (json!(start.call_id), json!("echo from-background; sleep 30")));
+    let streams = t.0.join(journal::DIR).join(opened.job_id()).join("streams");
+    let stream = std::fs::read_to_string(streams.join(format!("{}.log", background["stream"]))).unwrap();
+    assert!(stream.starts_with("$ echo from-background; sleep 30\n") && stream.contains("from-background\n"), "{stream}");
+    for row in commands.iter().filter(|r| r["background"] != json!(true)) {
+        let own = std::fs::read_to_string(streams.join(format!("{}.log", row["stream"]))).unwrap();
+        assert!(own.starts_with(&format!("$ {}\n", row["line"].as_str().unwrap())) && !own.contains("from-background"), "{own}");
+    }
+}
+
+#[test]
 fn a_torn_last_line_is_ignored_and_never_repaired() {
     let t = Temp::new("torn");
     let opened = Journal::start(&t.0, &journal::new_job_id(), json!({}), &Default::default()).unwrap();

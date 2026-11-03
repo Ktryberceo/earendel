@@ -623,6 +623,45 @@ except (SyntaxError, ValueError) as e:
         Some(())
     }
 
+    /// Begin a `run_command_as`: alone, as the background command (a `command_runner` twin), or
+    /// as the one command beside a running background command; `None` when busy.
+    fn begin_command(&self) -> Option<Slot> {
+        let mut state = self.shared();
+        if !state.api_sessions.is_empty() {
+            return None;
+        }
+        if !state.running {
+            state.running = true;
+            if self.live.is_some() {
+                state.background = Some((Vec::new(), None));
+                return Some(Slot::Background);
+            }
+            return Some(Slot::Alone);
+        }
+        if self.live.is_none() && state.background.is_some() && state.beside.is_none() {
+            state.beside = Some(None);
+            return Some(Slot::Beside);
+        }
+        None
+    }
+
+    /// The end of a run [`Self::begin_command`] began: the workspace stays running while the
+    /// other of a background command and the one beside it lasts.
+    fn end_command(&self, slot: Slot) {
+        let mut state = self.shared();
+        match slot {
+            Slot::Alone => state.running = false,
+            Slot::Background => {
+                state.background = None;
+                state.running = state.beside.is_some();
+            }
+            Slot::Beside => {
+                state.beside = None;
+                state.running = state.background.is_some();
+            }
+        }
+    }
+
     /// The `finally` of the lease-cancelling runs: release leases, forget the event, not running.
     pub(crate) fn end(&self) {
         self.release_loopback_leases();
@@ -957,9 +996,9 @@ except (SyntaxError, ValueError) as e:
                 ..base.with_reason("sandbox_unavailable")
             });
         }
-        if self.begin(false).is_none() {
+        let Some(slot) = self.begin_command() else {
             return Ok(base.with_reason("workspace_busy"));
-        }
+        };
         let private_name = uuid4_hex();
         let private = PathBuf::from(self.path_of(&format!(".earendel-tmp/{private_name}")));
         // The shell's PATH: links to the allowed programs, in host-owned .earendel/ (never
@@ -981,6 +1020,7 @@ except (SyntaxError, ValueError) as e:
             rustc,
             &mut ports,
             extra,
+            slot,
         );
         if let Some(ports) = ports.as_mut() {
             ports.close();
@@ -989,7 +1029,7 @@ except (SyntaxError, ValueError) as e:
         if let Some(shell_bin) = &shell_bin {
             let _ = std::fs::remove_dir_all(shell_bin);
         }
-        self.set_running(false);
+        self.end_command(slot);
         match result {
             Ok(report) => Ok(report),
             Err(Error::Workspace(error)) => Ok(Report {
@@ -1019,6 +1059,7 @@ except (SyntaxError, ValueError) as e:
         rustc: bool,
         ports: &mut Option<TestPorts>,
         extra: &BTreeMap<String, String>,
+        slot: Slot,
     ) -> Result<Report> {
         let base = Report::base(true);
         self.root.mkdir(&format!(".earendel-tmp/{private_name}"))?;
@@ -1076,7 +1117,33 @@ except (SyntaxError, ValueError) as e:
                 (Sweep::Homes, self.policy_text(&step, &options)?)
             }
         };
+        let mut policy = policy;
+        {
+            let mut state = self.shared();
+            let marker = policy::policy_marker(&policy);
+            match slot {
+                Slot::Alone => {}
+                Slot::Background => {
+                    state.background = Some((self.last_test_ports.clone(), marker));
+                }
+                Slot::Beside => {
+                    // Connect only, to the background command's ports: its server holds them.
+                    for port in state.background.as_ref().map(|(p, _)| p.clone()).unwrap_or_default() {
+                        policy.push_str(&format!("\n(allow network-outbound (remote tcp {}))", policy::quote(&format!("localhost:{port}"))));
+                    }
+                    state.beside = Some(policy::policy_marker(&policy));
+                }
+            }
+        }
         let mut request = Request::new(command.to_vec(), policy, &step, timeout);
+        // The other run's processes (the background server, or the command beside it) are not
+        // this run's leftovers.
+        let shared = self.shared.clone();
+        request.spare = Some(Box::new(move || {
+            let state = shared.lock().unwrap_or_else(|e| e.into_inner());
+            let beside = state.beside.clone().flatten();
+            state.background.as_ref().and_then(|(_, m)| m.clone()).into_iter().chain(beside).collect()
+        }));
         request.cancel = self.stop_events(cancel);
         request.sweep = sweep;
         request.cwd = (!cwd.is_empty()).then(|| self.root.path().join(cwd));
@@ -1220,4 +1287,12 @@ pub(crate) fn left_behind(working: &Path) -> Option<Vec<String>> {
     names.sort();
     names.truncate(10);
     (!names.is_empty()).then_some(names)
+}
+
+/// Which run a `run_command_as` is ([`Workspace::begin_command`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Slot {
+    Alone,
+    Background,
+    Beside,
 }

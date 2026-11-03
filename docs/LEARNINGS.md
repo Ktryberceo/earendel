@@ -423,6 +423,27 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-11-03 — A background server needs the ports of its own run, and the next command needs to reach
+  them.** final28c job «somma-web» (journal `20261103T081311956Z-dfb89638`): `PORT=8080 python3 main.py &`
+  in the background, then http.client to 127.0.0.1:8080 → `[Errno 1] Operation not permitted` ten times;
+  the model wrote that the sandbox allows no network, not even localhost. Causes: every run leases its own
+  three loopback ports (`EARENDEL_TEST_PORTS`, `ports.rs`), only those are in its policy, and no tool text
+  said so; the next run was refused while the background one lasted (`begin` in `runs.rs`), and would have
+  had other ports; its leftover sweep (`sweep.rs`, sandboxed Python in the workspace) would have killed the
+  server too. Fix: the background command's ports are in its result and `StateHandle::background_ports`;
+  one command may run beside it (`Slot::Beside`) with outbound rules for those ports only, and each run's
+  sweep spares the other run's processes by their run marker. Two traps: a trailing `&` in a background
+  line ends with the shell (its process group is killed), and `curl` is not among the shell programs, so a
+  model tries Python's http.client. Tests: `background_runs.rs`
+  `a_server_in_the_background_is_reachable_from_a_command_beside_it` (fails without the sparing sweep on the
+  second request).
+- **2026-11-03 — Journal stream numbers are not background command ids.** The journal numbers streams by
+  command records (`streams/<n>.log`), the job numbers its background commands from 1; the background run
+  had no record at all, so `streams/1.log` showed the first command, a `mkdir` refused because shell
+  commands write only in build/ (by design: the model got the host note and later used write_file). The
+  background run now writes its own record (`"background": true`, the starting call's `call_id`) when its
+  end is read. Test: `journal_tests::a_background_command_gets_its_own_stream_under_the_call_that_started_it`.
+
 - **2026-11-03 — A verifier's evidence rule can block correct work, and the actor then chases a ghost.**
   Live job progetto-317b11de5219 (47 min, CSV to JSON; journal + evidence): the program was right after
   6 minutes. The checker's judge quoted the output with one `"` dropped (`"Luigi,`); `judged_answers`

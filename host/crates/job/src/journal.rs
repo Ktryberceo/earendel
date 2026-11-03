@@ -421,6 +421,17 @@ impl Journal {
     /// A process the job ran: its output goes to `<job_id>/streams/<n>.log`, ending with
     /// `[exit N]`; the record keeps the command, cwd, times, exit code and byte counts.
     pub fn command(&self, what: Map<String, Value>, cwd: &str, report: &Value, started: &str) {
+        self.command_of(None, what, cwd, report, started)
+    }
+
+    /// The call being journaled now (between its intent and its result).
+    pub fn current_call(&self) -> Option<String> {
+        self.lock().current.clone()
+    }
+
+    /// [`Self::command`] for the call `call_id` (a background command, recorded when it ends,
+    /// under the call that started it); None is the current call.
+    pub fn command_of(&self, call_id: Option<String>, what: Map<String, Value>, cwd: &str, report: &Value, started: &str) {
         let mut w = self.lock();
         if w.broken {
             return;
@@ -444,7 +455,7 @@ impl Journal {
         stream.push_str(&format!("[exit {}]\n", if exit.is_null() { "none".to_string() } else { exit.to_string() }));
         let name = format!("{DIR}/{}/streams/{n}.log", self.job_id);
         let saved = self.fs.atomic(&name, stream.as_bytes(), true, 0o600).is_ok();
-        let mut row = obj(vec![("call_id", json!(w.current)), ("stream", json!(n))]);
+        let mut row = obj(vec![("call_id", json!(call_id.or_else(|| w.current.clone()))), ("stream", json!(n))]);
         row.extend(what);
         row.extend(obj(vec![
             ("cwd", json!(cwd)),
@@ -558,6 +569,38 @@ pub fn finish_job(journal: &Journal, result: &JR<Value>, ws: &dyn Workspace) {
     journal.end(outcome, &reason, manifest.as_ref());
 }
 
+/// A background command, recorded in the journal with a stream of its own the first time its end
+/// is read (command_status, or the job's end, which stops and waits for it), under the call that
+/// started it.
+struct JournaledRun {
+    inner: std::sync::Arc<dyn crate::jobs_host::Background>,
+    journal: Arc<Journal>,
+    call: Option<String>,
+    line: String,
+    started: String,
+    recorded: std::sync::atomic::AtomicBool,
+}
+
+impl crate::jobs_host::Background for JournaledRun {
+    fn output_since(&self, from: usize) -> (String, usize, usize) {
+        self.inner.output_since(from)
+    }
+    fn finished(&self) -> Option<Value> {
+        let result = self.inner.finished()?;
+        if !self.recorded.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            let what = obj(vec![("line", json!(self.line)), ("background", json!(true))]);
+            self.journal.command_of(self.call.clone(), what, ".", &result, &self.started);
+        }
+        Some(result)
+    }
+    fn stop(&self) {
+        self.inner.stop()
+    }
+    fn ports(&self) -> Vec<u16> {
+        self.inner.ports()
+    }
+}
+
 /// The job's workspace with every process it runs recorded in the journal.
 pub struct Journaled<'w> {
     inner: &'w dyn Workspace,
@@ -590,7 +633,12 @@ impl Workspace for Journaled<'_> {
         self.inner.has(name)
     }
     fn start_shell(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>) -> JR<Option<std::sync::Arc<dyn crate::jobs_host::Background>>> {
-        self.inner.start_shell(line, timeout, stdin)
+        let started = now();
+        let call = self.journal.current_call();
+        Ok(self.inner.start_shell(line, timeout, stdin)?.map(|inner| {
+            std::sync::Arc::new(JournaledRun { inner, journal: self.journal.clone(), call, line: line.to_string(), started, recorded: std::sync::atomic::AtomicBool::new(false) })
+                as std::sync::Arc<dyn crate::jobs_host::Background>
+        }))
     }
     fn root(&self) -> JR<Option<String>> {
         self.inner.root()
