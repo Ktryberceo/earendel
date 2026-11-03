@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### The host speaks English
+- With Impostazioni › Generale › Lingua on English, the texts the host writes are in English: chat
+  notices (expired, cancelled, failed, no verified calculation, attachments), chat commands, memory
+  waits and stand-ins («Arc Heavy is waiting for the Mac to free memory…»), cloud answers and errors
+  («Answer from … the conversation left the Mac»), ChatGPT sign-in, checker verdicts and the
+  «I will consider it done if» contract, project deliveries and failures, live plan and changed-file
+  cards, capabilities rows, memory tool results, routine schedules, the cloud models in the chat's
+  selector, engine settings errors. 441 texts.
+- One table for the whole host: the new crate `earendel-i18n` (`tr`, `trf!`, keyed by the Italian
+  text exactly as written); Italian output is unchanged byte for byte. A test fails when a text
+  handed to `tr`/`trf!` has no English, when an entry is no longer used, or when a finished file gains
+  an untranslated Italian text.
+- Arc answers in English when the request's language is unclear and Earendel is in English, now
+  also where the host itself asks the model (answers from files, the chat router).
+- Still Italian: connectors, setup and first run, engine catalog, sandbox refusals, REA reports,
+  job tool results (docs/i18n.md lists them per file).
+
 ### A question about the project's code reads the project, changes nothing
 - In a chat that has a project, a request to find or show its code («trova in quali file e righe…»,
   «dove viene letto il file CSV nel progetto?», «mostrami la funzione che…») now continues the

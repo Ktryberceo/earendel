@@ -42,6 +42,35 @@ mod tests {
         FORCED.with(|f| f.set(None));
     }
 
+    /// The texts the person reads most, at their real call sites, in both languages: English from
+    /// the table, Italian exactly as before.
+    #[test]
+    fn notices_verdicts_and_cards_follow_the_language() {
+        use serde_json::{json, Value};
+        let cancelled = || earendel_core::reasoning::resolution(&json!({"outcome": "annullata"}), "", true, 0.0)["text"].clone();
+        let failed = || crate::chat_commands::describe("ls", &json!({"ok": false, "exit_code": 2, "stdout": "", "stderr": ""}), &[], 1.25).unwrap();
+        let verified = || earendel_job::developer_checker::headline("build e test superati", &Value::Null, &json!({"state": "observed_pass"})).unwrap();
+        let schedule = || crate::routines::schedule::Schedule::Weekly { weekday: 0, minute: 9 * 60 }.describe();
+        let cloud = || crate::cloud_gate::selector_record("cloud/anthropic/x", "Claude", "Anthropic", &Value::Null);
+        let timeout = || crate::developer_runtime::failure_text("developer_deadline", &json!({}), &[]).unwrap();
+
+        FORCED.with(|f| f.set(Some(true)));
+        assert_eq!(cancelled(), "Request cancelled.");
+        assert!(failed().starts_with("The command `ls` failed (exit 2, 1.2 s). No file was published."), "{}", failed());
+        assert_eq!(verified(), "Project verified: build e test superati.");
+        assert_eq!(schedule(), "Every Monday at 09:00");
+        assert_eq!(cloud()["meta"]["description"], "In the cloud: this chat's messages go to Anthropic.", "{}", cloud());
+        assert!(timeout().starts_with("The work on the project reached its total time limit."), "{}", timeout());
+
+        FORCED.with(|f| f.set(Some(false)));
+        assert_eq!(cancelled(), earendel_core::reasoning::CANCELLED);
+        assert!(failed().starts_with("Il comando `ls` non è riuscito (uscita 2, 1.2 s). Nessun file è stato pubblicato."), "{}", failed());
+        assert_eq!(verified(), "Progetto verificato: build e test superati.");
+        assert_eq!(schedule(), "Ogni lunedì alle 09:00");
+        assert_eq!(cloud()["meta"]["description"], "Nel cloud: i messaggi di questa chat vanno a Anthropic.");
+        FORCED.with(|f| f.set(None));
+    }
+
     #[test]
     fn a_process_that_did_not_install_it_stays_italian() {
         if std::env::var("EARENDEL_LANGUAGE").is_err() {
