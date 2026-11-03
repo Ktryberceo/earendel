@@ -1725,7 +1725,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             http::Ended::CallerGone => return Response::error(499, "the caller went away"),
             http::Ended::TimeLimit if !streaming => {
                 drop(guard);
-                let mut answer = text_frame(&name, mode, CUT_TEXT.trim_start(), true);
+                let mut answer = text_frame(&name, mode, tr(CUT_TEXT).trim_start(), true);
                 answer["done_reason"] = json!("length");
                 return Response::json(200, &answer);
             }
@@ -1756,7 +1756,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             http::Ended::CallerGone => return Response::error(499, "the caller went away"),
             http::Ended::TimeLimit => {
                 drop(guard);
-                let mut answer = text_frame(&name, mode, CUT_TEXT.trim_start(), true);
+                let mut answer = text_frame(&name, mode, tr(CUT_TEXT).trim_start(), true);
                 answer["done_reason"] = json!("length");
                 return Response::json(200, &answer);
             }
@@ -1780,7 +1780,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         let mut answer = s.response();
         if cut && say_cut {
             let field = if mode == Mode::Chat { &mut answer["message"]["content"] } else { &mut answer["response"] };
-            *field = json!(format!("{}{CUT_TEXT}", field.as_str().unwrap_or("")));
+            *field = json!(format!("{}{}", field.as_str().unwrap_or(""), tr(CUT_TEXT)));
         }
         if let Some(n) = &note {
             let field = if mode == Mode::Chat { &mut answer["message"]["content"] } else { &mut answer["response"] };
@@ -1840,7 +1840,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             }
             drop(watch);
             if s.cut() && say_cut {
-                out.send(format!("{}\n", text_frame(&name, mode, CUT_TEXT, false)).as_bytes())?;
+                out.send(format!("{}\n", text_frame(&name, mode, tr(CUT_TEXT), false)).as_bytes())?;
             }
             out.send(format!("{}\n", s.finish()).as_bytes())?;
             // After the last frame: the caller has the answer while the slot is written.
@@ -2234,26 +2234,26 @@ fn use_for(inner: &Inner, body: &Value) -> Result<Value, String> {
         Some("light") => Role::Light,
         Some("medium") => Role::Medium,
         Some("heavy") => Role::Heavy,
-        _ => return Err("livello sconosciuto: light, medium o heavy".into()),
+        _ => return Err(tr("livello sconosciuto: light, medium o heavy").into()),
     };
-    let path = inner.cfg.settings_file.clone().ok_or("le impostazioni del motore non sono disponibili")?;
+    let path = inner.cfg.settings_file.clone().ok_or(tr("le impostazioni del motore non sono disponibili"))?;
     if body["reset"] == json!(true) {
-        crate::role_files::save(&path, role, None).map_err(|e| format!("non salvato: {e}"))?;
-        let own = inner.base.entries.iter().find(|e| e.role == role).cloned().ok_or("questo livello non c'è")?;
+        crate::role_files::save(&path, role, None).map_err(|e| trf!("non salvato: {}", e))?;
+        let own = inner.base.entries.iter().find(|e| e.role == role).cloned().ok_or(tr("questo livello non c'è"))?;
         let applied = change_level(inner, own);
         return Ok(json!({"role": role.as_str(), "reset": true, "applied": applied}));
     }
     let file = crate::role_files::read(&json!({"roles": {role.as_str(): {"gguf": body["gguf"], "mmproj": body["mmproj"]}}}))
-        .into_iter().next().map(|(_, f)| f).ok_or("serve il percorso completo di un file .gguf")?;
-    let mut e = inner.base.entries.iter().find(|e| e.role == role).cloned().ok_or("questo livello non c'è")?;
+        .into_iter().next().map(|(_, f)| f).ok_or(tr("serve il percorso completo di un file .gguf"))?;
+    let mut e = inner.base.entries.iter().find(|e| e.role == role).cloned().ok_or(tr("questo livello non c'è"))?;
     let kv = e.kv_cache.clone().unwrap_or_else(|| "f16".into());
     let checked = crate::role_files::check(&file, &kv, e.slots, crate::catalog::NATIVE_CTX)?;
     if let Some(memory) = inner.cfg.memory_bytes {
         if !crate::role_files::fits(role, checked.gb, memory) {
-            return Err(format!("serve {:.1} GB di memoria: è più di quanto questo Mac lascia ai modelli", checked.gb));
+            return Err(trf!("serve {:.1} GB di memoria: è più di quanto questo Mac lascia ai modelli", checked.gb));
         }
     }
-    crate::role_files::save(&path, role, Some(&file)).map_err(|e| format!("non salvato: {e}"))?;
+    crate::role_files::save(&path, role, Some(&file)).map_err(|e| trf!("non salvato: {}", e))?;
     crate::role_files::apply(&mut e, &file, &checked);
     let applied = change_level(inner, e);
     Ok(json!({"role": role.as_str(), "file": file.gguf, "architecture": checked.architecture, "ctx": checked.ctx, "gb": (checked.gb * 10.0).round() / 10.0, "applied": applied}))
@@ -2353,16 +2353,16 @@ fn level_using(inner: &Inner, path: &std::path::Path) -> Option<Role> {
 /// «Rimuovi» on a downloaded model: a level that uses it goes back to Arc's own model first (at once
 /// when free, after the work in progress otherwise), then the file is deleted.
 fn remove_model(inner: &Inner, body: &Value) -> Result<Value, String> {
-    let gguf = std::path::PathBuf::from(body["gguf"].as_str().ok_or("serve il percorso del modello")?);
+    let gguf = std::path::PathBuf::from(body["gguf"].as_str().ok_or(tr("serve il percorso del modello"))?);
     let file = crate::offer_downloads::removable(&inner.cfg.store.own, &gguf)?;
     let bytes = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
     let mut role = None;
     if let Some(r) = level_using(inner, &file) {
         role = Some(r.as_str());
         if let Some(path) = &inner.cfg.settings_file {
-            crate::role_files::save(path, r, None).map_err(|e| format!("non salvato: {e}"))?;
+            crate::role_files::save(path, r, None).map_err(|e| trf!("non salvato: {}", e))?;
         }
-        let own = inner.base.entries.iter().find(|e| e.role == r).cloned().ok_or("questo livello non c'è")?;
+        let own = inner.base.entries.iter().find(|e| e.role == r).cloned().ok_or(tr("questo livello non c'è"))?;
         if !change_level(inner, own) {
             inner.pending_removals.lock().unwrap_or_else(|p| p.into_inner()).push(file.clone());
             return Ok(json!({"removed": false, "waiting": true, "role": role, "bytes": bytes}));

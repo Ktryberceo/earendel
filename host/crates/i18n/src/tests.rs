@@ -44,6 +44,16 @@ fn italian_is_byte_identical_and_english_comes_from_the_table() {
 }
 
 #[test]
+fn the_answer_language_line_is_the_chat_filters_and_only_in_english() {
+    assert_eq!(forced(false, answer_language_line), "");
+    assert_eq!(forced(false, answer_language_line_en), "");
+    let filter = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/context_budget.py")).unwrap();
+    let line = forced(true, answer_language_line);
+    assert!(filter.contains(&format!("LANGUAGE_LINES = {{\"en\": \"{line}\"}}")), "scripts/context_budget.py says another line");
+    assert!(forced(true, answer_language_line_en).ends_with("answer in English."));
+}
+
+#[test]
 fn a_process_that_did_not_install_it_stays_italian() {
     if std::env::var("EARENDEL_LANGUAGE").is_err() {
         assert!(!english());
@@ -446,10 +456,66 @@ fn the_table_has_no_duplicate_or_unused_entry() {
 /// Files whose person-facing texts are all translated: an Italian-looking literal there must go
 /// through `tr`/`trf!` (or be a `const` handed to `tr`), or be listed in `KEEP` with its reason
 /// (a model prompt, a pattern matched in input, a value another program compares).
-const DONE: &[&str] = &[];
+const DONE: &[&str] = &[
+    "core/src/reasoning.rs",
+    "host/src/chat_commands.rs",
+    "host/src/capabilities.rs",
+    "host/src/developer_runtime.rs",
+    "host/src/developer_runtime/owned.rs",
+    "host/src/developer_runtime/live.rs",
+    "host/src/personal_memory.rs",
+    "host/src/routines/schedule.rs",
+    "host/src/cloud_gate.rs",
+    "host/src/heavy_model.rs",
+    "host/src/task_loop/completion.rs",
+    "host/src/task_loop/recall.rs",
+    "host/src/task_loop/artifacts.rs",
+    "job/src/developer_checker.rs",
+    "engine/src/plan.rs",
+    "engine/src/policy.rs",
+    "engine/src/facade.rs",
+    "engine/src/cloud/mod.rs",
+    "engine/src/cloud/chatgpt.rs",
+];
 
 /// (file, literal prefix) of Italian literals in DONE files that stay Italian on purpose.
-const KEEP: &[(&str, &str)] = &[];
+const KEEP: &[(&str, &str)] = &[
+    // Model prompts: what Arc's model reads, not what the person reads.
+    ("core/src/reasoning.rs", "Calcolo non verificato da Earendel."),
+    ("core/src/reasoning.rs", "La richiesta REA è gestita dal job host"),
+    ("host/src/chat_commands.rs", "\n[Prime righe di {name}"),
+    ("host/src/chat_commands.rs", "[La risposta in chat legge"),
+    ("host/src/chat_commands.rs", " Gli allegati in in/ sono"),
+    ("host/src/chat_commands.rs", "[Versione attuale del programma"),
+    ("host/src/chat_commands.rs", "[Testo esatto di {name}"),
+    ("host/src/personal_memory.rs", "Cosa la persona ha chiesto di ricordare"),
+    ("host/src/personal_memory.rs", "Propone una voce per la Memoria"),
+    ("host/src/personal_memory.rs", "Usalo quando la persona chiede"),
+    ("host/src/personal_memory.rs", "(preferenze, strumenti, come lavora)"),
+    ("host/src/personal_memory.rs", "Non serve quando il sistema dice"),
+    ("host/src/personal_memory.rs", "<memoria>The person asked"),
+    ("host/src/task_loop/completion.rs", "<earendel>Arc Heavy is working"),
+    ("engine/src/facade.rs", "Not read: this answer already read"),
+    ("engine/src/cloud/chatgpt.rs", "{}[strumento {} con {}]"),
+    // Patterns matched in the person's own words (Italian and English alike).
+    ("core/src/reasoning.rs", "(?i)(?:nel documento|nel file"),
+    ("host/src/developer_runtime.rs", "(?:puoi\\s+|per favore"),
+    ("host/src/developer_runtime.rs", "(?:(?:ok|s[iì]|bene)"),
+    ("host/src/developer_runtime.rs", "più agenti"),
+    ("host/src/personal_memory.rs", "salva in memoria che "),
+    ("host/src/personal_memory.rs", "aggiungi alla memoria che "),
+    ("host/src/personal_memory.rs", "ricorda di me che "),
+    ("host/src/personal_memory.rs", "ricordati di me che "),
+    ("host/src/personal_memory.rs", "ricorda che "),
+    ("host/src/personal_memory.rs", "ricordati che "),
+    ("host/src/personal_memory.rs", "tieni a mente che "),
+    ("host/src/personal_memory.rs", "per favore"),
+    ("host/src/personal_memory.rs", "per piacere"),
+    // Logs (engine.log, stderr) and Python-compatible exception texts.
+    ("host/src/personal_memory.rs", "[earendel] memoria:"),
+    ("host/src/developer_runtime/owned.rs", "cannot unpack non-iterable"),
+    ("engine/src/policy.rs", "{} was waiting for memory"),
+];
 
 fn italian_looking(text: &str) -> bool {
     const WORDS: &[&str] = &[
@@ -476,6 +542,10 @@ fn done_files_have_no_untranslated_italian() {
                 continue;
             }
             if KEEP.iter().any(|(f, prefix)| f == path && lit.value.starts_with(prefix)) {
+                continue;
+            }
+            // `pick("italiano", "English")`: both written at the call site.
+            if s.code[..lit.start].trim_end().ends_with("pick(") {
                 continue;
             }
             let line = s.code[..lit.start].matches('\n').count() + 1;

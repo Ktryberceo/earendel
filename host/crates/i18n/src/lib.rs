@@ -74,6 +74,26 @@ pub fn pick(italian: &'static str, english: &'static str) -> &'static str {
     }
 }
 
+/// The line Arc's Italian system prompt (`chat_context::ARC_SYSTEM`) gets when Earendel is in
+/// English, the same as `LANGUAGE_LINES` in scripts/context_budget.py: ARC_SYSTEM already answers
+/// in the message's language, this settles the messages that show none. "" in Italian.
+pub fn answer_language_line() -> &'static str {
+    if english() {
+        "Se dalla richiesta la lingua non è chiara, rispondi in inglese."
+    } else {
+        ""
+    }
+}
+
+/// The same for an English system prompt (the chat router's).
+pub fn answer_language_line_en() -> &'static str {
+    if english() {
+        "If the language of the request is not clear, answer in English."
+    } else {
+        ""
+    }
+}
+
 fn table() -> &'static HashMap<&'static str, &'static str> {
     static TABLE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
     TABLE.get_or_init(|| en::EN.iter().copied().collect())

@@ -536,7 +536,10 @@ pub fn answer_request(model: &str, question: &str, files: &[(String, String)], t
         "stream": false,
         "think": true,
         "messages": [
-            {"role": "system", "content": format!("{}\n{today}", crate::chat_context::ARC_SYSTEM)},
+            {"role": "system", "content": match earendel_i18n::answer_language_line() {
+                "" => format!("{}\n{today}", crate::chat_context::ARC_SYSTEM),
+                line => format!("{}\n{line}\n{today}", crate::chat_context::ARC_SYSTEM),
+            }},
             {"role": "user", "content": parts.join("\n\n")},
         ],
         "options": {"thinking_budget_tokens": ANSWER_THINKING_TOKENS, "reasoning_budget_message": "Ora rispondo."},

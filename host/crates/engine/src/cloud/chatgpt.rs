@@ -234,7 +234,7 @@ impl Account {
     fn write(&self, path: &Path) -> Result<(), String> {
         let v = json!({"ext_agent_host_id": self.host_id, "client_id": self.client_id, "email": self.email, "subject": self.subject,
                        "issuer": ISSUER, "scopes": self.scopes, "needs_sign_in": self.needs_sign_in});
-        super::write_private(path, format!("{v}\n").as_bytes()).map_err(|e| format!("{FILE} non salvato: {e}"))
+        super::write_private(path, format!("{v}\n").as_bytes()).map_err(|e| trf!("{} non salvato: {}", FILE, e))
     }
 
     pub fn plan_usage(&self) -> bool {
@@ -296,12 +296,12 @@ pub struct Endpoints {
 
 fn discover(issuer: &str) -> Result<Endpoints, String> {
     let (code, body) = call(&format!("{}/.well-known/openid-configuration", issuer.trim_end_matches('/')), "GET", None, vec![], 15.0)
-        .map_err(|e| format!("OpenAI non risponde ({e})"))?;
+        .map_err(|e| trf!("OpenAI non risponde ({})", e))?;
     let v = json_of(&body);
     if code != 200 || v["issuer"].as_str() != Some(issuer) {
-        return Err(format!("configurazione di accesso di OpenAI non valida ({code})"));
+        return Err(trf!("configurazione di accesso di OpenAI non valida ({})", code));
     }
-    let s = |k: &str| v[k].as_str().map(str::to_string).ok_or_else(|| format!("configurazione di accesso senza {k}"));
+    let s = |k: &str| v[k].as_str().map(str::to_string).ok_or_else(|| trf!("configurazione di accesso senza {}", k));
     Ok(Endpoints { issuer: issuer.to_string(), authorize: s("authorization_endpoint")?, token: s("token_endpoint")?, revocation: s("revocation_endpoint")?, jwks: s("jwks_uri")? })
 }
 
@@ -312,7 +312,7 @@ pub fn verify_id_token(token: &str, jwks: &Value, issuer: &str, client_id: &str,
     let (Some(h), Some(p), Some(s), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else { return Err("ID token malformato".into()) };
     let header: Value = b64url_decode(h).and_then(|b| serde_json::from_slice(&b).ok()).ok_or("ID token malformato")?;
     if header["alg"].as_str() != Some("RS256") {
-        return Err("ID token con un algoritmo non accettato".into());
+        return Err(tr("ID token con un algoritmo non accettato").into());
     }
     let kid = header["kid"].as_str().unwrap_or("");
     let key = jwks["keys"]
@@ -324,10 +324,10 @@ pub fn verify_id_token(token: &str, jwks: &Value, issuer: &str, client_id: &str,
     let signature = b64url_decode(s).ok_or("firma dell'ID token malformata")?;
     ring::signature::RsaPublicKeyComponents { n: &n, e: &e }
         .verify(&ring::signature::RSA_PKCS1_2048_8192_SHA256, format!("{h}.{p}").as_bytes(), &signature)
-        .map_err(|_| "firma dell'ID token non valida")?;
+        .map_err(|_| tr("firma dell'ID token non valida"))?;
     let claims: Value = b64url_decode(p).and_then(|b| serde_json::from_slice(&b).ok()).ok_or("ID token malformato")?;
     if claims["iss"].as_str() != Some(issuer) {
-        return Err("ID token di un altro emittente".into());
+        return Err(tr("ID token di un altro emittente").into());
     }
     let aud_ok = match &claims["aud"] {
         Value::String(a) => a == client_id,
@@ -335,14 +335,14 @@ pub fn verify_id_token(token: &str, jwks: &Value, issuer: &str, client_id: &str,
         _ => false,
     };
     if !aud_ok {
-        return Err("ID token per un altro client".into());
+        return Err(tr("ID token per un altro client").into());
     }
     // A small clock skew is allowed (the documentation's example uses five seconds).
     if claims["exp"].as_u64().is_none_or(|exp| exp + 5 < at) {
         return Err("ID token scaduto".into());
     }
     if claims["nonce"].as_str() != Some(nonce) {
-        return Err("ID token di un altro tentativo (nonce)".into());
+        return Err(tr("ID token di un altro tentativo (nonce)").into());
     }
     if claims["sub"].as_str().is_none_or(str::is_empty) {
         return Err("ID token senza soggetto".into());
@@ -358,8 +358,8 @@ pub type Opener = Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
 pub fn system_browser() -> Opener {
     Box::new(|url: &str| {
         // `open` hands the URL to the default browser; the URL is never logged (it may carry an id_token_hint).
-        let status = std::process::Command::new("/usr/bin/open").arg(url).status().map_err(|e| format!("browser non aperto ({e})"))?;
-        status.success().then_some(()).ok_or_else(|| "browser non aperto".to_string())
+        let status = std::process::Command::new("/usr/bin/open").arg(url).status().map_err(|e| trf!("browser non aperto ({})", e))?;
+        status.success().then_some(()).ok_or_else(|| tr("browser non aperto").to_string())
     })
 }
 
@@ -462,7 +462,7 @@ impl ChatGpt {
         };
         let error = match &phase {
             Phase::Failed(e) => json!(e),
-            Phase::Declined => json!("l'uso del piano non è stato concesso"),
+            Phase::Declined => json!(tr("l'uso del piano non è stato concesso")),
             _ => Value::Null,
         };
         json!({"label": LABEL, "state": state, "email": if connected || a.needs_sign_in { json!(a.email) } else { Value::Null },
@@ -483,7 +483,7 @@ impl ChatGpt {
         if let Some(p) = self.pending.lock().unwrap_or_else(|e| e.into_inner()).take() {
             p.cancelled.store(true, Ordering::SeqCst);
         }
-        let listener = TcpListener::bind(("127.0.0.1", PREFERRED_PORT)).or_else(|_| TcpListener::bind(("127.0.0.1", 0))).map_err(|e| format!("porta locale non disponibile ({e})"))?;
+        let listener = TcpListener::bind(("127.0.0.1", PREFERRED_PORT)).or_else(|_| TcpListener::bind(("127.0.0.1", 0))).map_err(|e| trf!("porta locale non disponibile ({})", e))?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let redirect = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
@@ -564,7 +564,7 @@ impl ChatGpt {
             return;
         }
         if !cancelled.load(Ordering::SeqCst) {
-            self.set_phase(Phase::Failed("il browser non è tornato a Earendel entro dieci minuti".into()));
+            self.set_phase(Phase::Failed(tr("il browser non è tornato a Earendel entro dieci minuti").into()));
             self.pending.lock().unwrap_or_else(|e| e.into_inner()).take();
         }
     }
@@ -574,12 +574,12 @@ impl ChatGpt {
         if let Some(err) = get("error") {
             return Err(if err == "access_denied" { Phase::Declined } else { Phase::Failed(format!("OpenAI ha risposto {}", short(&err))) });
         }
-        let code = get("code").filter(|c| !c.is_empty()).ok_or_else(|| Phase::Failed("risposta senza codice".into()))?;
+        let code = get("code").filter(|c| !c.is_empty()).ok_or_else(|| Phase::Failed(tr("risposta senza codice").into()))?;
         let mut account = self.account();
         let client = match (attempt.returning, get("client_id")) {
             // A new registration must name its issued client.
             (false, Some(id)) if !id.is_empty() && id != DYNAMIC_CLIENT => id,
-            (false, _) => return Err(Phase::Failed("registrazione incompleta: OpenAI non ha indicato il client".into())),
+            (false, _) => return Err(Phase::Failed(tr("registrazione incompleta: OpenAI non ha indicato il client").into())),
             (true, Some(id)) if !id.is_empty() && id != attempt.client => return Err(Phase::Failed("OpenAI ha indicato un client diverso da quello registrato".into())),
             (true, _) => attempt.client.clone(),
         };
@@ -591,15 +591,15 @@ impl ChatGpt {
         let body = form(&[("grant_type", "authorization_code"), ("client_id", &client), ("code", &code), ("code_verifier", &attempt.verifier),
                           ("redirect_uri", &attempt.redirect), ("resource", RESOURCE)]);
         let (status, reply) = call(&endpoints.token, "POST", Some(body), vec![("Content-Type".into(), "application/x-www-form-urlencoded".into()), ("Accept".into(), "application/json".into())], 30.0)
-            .map_err(|e| Phase::Failed(format!("OpenAI non risponde ({e})")))?;
+            .map_err(|e| Phase::Failed(trf!("OpenAI non risponde ({})", e)))?;
         let v = json_of(&reply);
         if status != 200 {
             let code = v["error"].as_str().unwrap_or("errore");
-            return Err(Phase::Failed(format!("scambio del codice rifiutato ({status}, {})", short(code))));
+            return Err(Phase::Failed(trf!("scambio del codice rifiutato ({}, {})", status, short(code))));
         }
-        let tokens = Tokens::from_response(&v, None).ok_or_else(|| Phase::Failed("risposta senza token".into()))?;
-        let id_token = v["id_token"].as_str().ok_or_else(|| Phase::Failed("risposta senza ID token".into()))?;
-        let (_, jwks) = call(&endpoints.jwks, "GET", None, vec![], 15.0).map_err(|e| Phase::Failed(format!("chiavi di OpenAI non lette ({e})")))?;
+        let tokens = Tokens::from_response(&v, None).ok_or_else(|| Phase::Failed(tr("risposta senza token").into()))?;
+        let id_token = v["id_token"].as_str().ok_or_else(|| Phase::Failed(tr("risposta senza ID token").into()))?;
+        let (_, jwks) = call(&endpoints.jwks, "GET", None, vec![], 15.0).map_err(|e| Phase::Failed(trf!("chiavi di OpenAI non lette ({})", e)))?;
         let claims = verify_id_token(id_token, &json_of(&jwks), &endpoints.issuer, &client, &attempt.nonce, now()).map_err(Phase::Failed)?;
         let subject = claims["sub"].as_str().unwrap_or("").to_string();
         if attempt.returning && !account.subject.is_empty() && account.subject != subject {
@@ -609,7 +609,7 @@ impl ChatGpt {
         let granted = v["scope"].as_str().map(str::to_string).or_else(|| get("scope")).unwrap_or_default();
         let scopes: Vec<String> = granted.split_whitespace().map(str::to_string).collect();
         if tokens.refresh.is_empty() {
-            return Err(Phase::Failed("OpenAI non ha concesso il rinnovo dell'accesso".into()));
+            return Err(Phase::Failed(tr("OpenAI non ha concesso il rinnovo dell'accesso").into()));
         }
         self.keys.set_secret(SECRET, &tokens.to_text()).map_err(Phase::Failed)?;
         account.subject = subject;
@@ -644,10 +644,10 @@ impl ChatGpt {
         let endpoints = self.endpoints()?;
         let body = form(&[("grant_type", "refresh_token"), ("client_id", &account.client_id), ("refresh_token", &tokens.refresh), ("resource", RESOURCE)]);
         let (status, reply) = call(&endpoints.token, "POST", Some(body), vec![("Content-Type".into(), "application/x-www-form-urlencoded".into()), ("Accept".into(), "application/json".into())], 30.0)
-            .map_err(|e| format!("rinnovo dell'accesso a ChatGPT non riuscito ({e})"))?;
+            .map_err(|e| trf!("rinnovo dell'accesso a ChatGPT non riuscito ({})", e))?;
         let v = json_of(&reply);
         if status == 200 {
-            let next = Tokens::from_response(&v, Some(&tokens)).ok_or("rinnovo senza token")?;
+            let next = Tokens::from_response(&v, Some(&tokens)).ok_or(tr("rinnovo senza token"))?;
             self.keys.set_secret(SECRET, &next.to_text())?;
             if let Some(s) = v["scope"].as_str() {
                 account.scopes = s.split_whitespace().map(str::to_string).collect();
@@ -663,7 +663,7 @@ impl ChatGpt {
             let _ = account.write(&self.path());
             return Err(tr("l'accesso a ChatGPT è scaduto: ricollega l'account nelle Impostazioni").into());
         }
-        Err(format!("rinnovo dell'accesso a ChatGPT rifiutato ({status}{})", if code.is_empty() { String::new() } else { format!(", {}", short(code)) }))
+        Err(trf!("rinnovo dell'accesso a ChatGPT rifiutato ({}{})", status, if code.is_empty() { String::new() } else { format!(", {}", short(code)) }))
     }
 
     /// `POST /earendel/cloud/chatgpt/disconnect`: revokes the renewable session, then forgets the

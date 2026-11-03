@@ -164,7 +164,7 @@ impl Heavy<'_> {
         let path = self.directory()?.join("heavy-download.lock");
         let file = io::open_append(&path)?;
         if !io::flock_try(&file)? {
-            return Err(PyExc::new("RuntimeError", BUSY));
+            return Err(PyExc::new("RuntimeError", crate::language::tr(BUSY)));
         }
         Ok(Ownership { file })
     }

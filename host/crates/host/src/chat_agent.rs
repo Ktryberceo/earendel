@@ -397,7 +397,12 @@ pub fn payload(messages: &Value, model: &Value, project_mode: bool, think: &Valu
     let Value::Array(messages) = messages else {
         return Err(Raise::new("TypeError", format!("can only concatenate list (not \"{}\") to list", pyobj::type_name(messages))));
     };
-    let system = if project_mode { format!("{SYSTEM}\n{PROJECT_SYSTEM}") } else { SYSTEM.to_string() };
+    let mut system = if project_mode { format!("{SYSTEM}\n{PROJECT_SYSTEM}") } else { SYSTEM.to_string() };
+    let line = earendel_i18n::answer_language_line_en();
+    if !line.is_empty() {
+        system.push('\n');
+        system.push_str(line);
+    }
     let said = last_user_text(messages);
     let tools = if project_mode {
         vec![start_project_tool()]
