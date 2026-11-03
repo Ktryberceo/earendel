@@ -27,7 +27,7 @@ from livekit import KEY_ESCAPE, KEY_RETURN, SUPPORT, TEST_PREFIX, Blocked, follo
 from inventory_parts.common import (B_AGENTS, B_DESKTOP, B_PROJECTS, B_VERIFY, B_WORK, BCheck, b_back,
                                     b_choose, b_close_settings, b_defaults, b_dev_settings, b_first, b_front_app,
                                     b_leave_page, b_log_since, b_memory_entries, b_memory_file, b_need,
-                                    b_page, b_popup_value, b_reads, b_routine_names, b_settings, b_short, b_test_name,
+                                    b_page, b_page_shown, b_popup_value, b_reads, b_routine_names, b_settings, b_short, b_test_name,
                                     b_text, b_to_trash, b_type, b_wait_reads, b_window_close)
 
 W = B_WORK
@@ -100,6 +100,12 @@ def _start_job(ctx, request: str, new: bool = True) -> dict:
 
     ctx.d.wait(routed, 90)
     b_need(ctx, job["route"] == "develop", f"the request was not routed to a job (route {job['route']!r})")
+    if new:
+        # A «[prova]» name in the sidebar, so later rows can show this session again by its row.
+        names = _state(ctx).setdefault("names", {})
+        name = b_test_name(ctx, f"lavoro B {len(names) + 1}")
+        if ctx.rename_shown(name):
+            names[text] = name
     return job
 
 
@@ -177,12 +183,12 @@ def _open_agents(ctx) -> bool:
 def b001(ctx):
     c = BCheck(ctx)
     before = _selected_tab(ctx)
-    page_before = b_reads(ctx, ctx.L("Memoria: cosa Arc sa di te"))
+    page_before = b_page_shown(ctx, "Memoria")
     c.ok("the «Agenti» window opens", _open_agents(ctx))
     w, h = _window_size(ctx, B_AGENTS)
     c.ok("at least 380×320", w >= 380 and h >= 320, f"{w}×{h}")
     c.ok("the work window keeps its tab", _selected_tab(ctx) == before, f"«{before}» → «{_selected_tab(ctx)}»")
-    c.ok("the centre page did not change", b_reads(ctx, ctx.L("Memoria: cosa Arc sa di te")) == page_before)
+    c.ok("the centre page did not change", b_page_shown(ctx, "Memoria") == page_before)
     body = b_text(ctx, window=B_AGENTS)
     c.ok("it shows the agents' state", any(t in body for t in ("Nessun agente al lavoro", "Stato degli agenti non disponibile",
                                                               "in tempo reale", "Qui sotto"))
@@ -302,11 +308,10 @@ def b007(ctx):
 
 # --- B.2 Artefatti -------------------------------------------------------------------------------
 
-ART = "=Artefatti"  # the page's accessibility group
 
 
 def _art_rows(ctx) -> list[dict]:
-    return [r for r in ctx.d.find("AXGroup", "*", window=W, within=ART, limit=200)
+    return [r for r in ctx.d.find("AXGroup", "*", window=W, limit=200)
             if r.get("desc", "").count(", ") >= 2 and r.get("desc") != "Anteprima"]
 
 
@@ -318,7 +323,7 @@ def _art_with_preview(ctx, kinds=("image", "document", "file", "web")) -> str:
     """Presses «Anteprima» of the first row that has one; returns the row's name."""
     titles = {"image": "Immagini", "document": "Documenti", "file": "File", "web": "Pagine web"}
     for kind in kinds:
-        ctx.d.press("AXRadioButton", "^" + ctx.L(titles[kind]) + ",", window=W, within=ART, required=False)
+        ctx.d.press("AXRadioButton", "^" + ctx.L(titles[kind]) + ",", window=W, required=False)
         time.sleep(0.4)
         for row in _art_rows(ctx)[:6]:
             name = row["desc"].split(", ")[0]
@@ -330,18 +335,20 @@ def _art_with_preview(ctx, kinds=("image", "document", "file", "web")) -> str:
 
 
 def _preview_shown(ctx) -> str:
+    """What the preview panel shows: an image, a static page, a text, or another view (a PDF)
+    once «Carico l’anteprima…» is gone; "" while the panel is closed."""
     for m in ("^Immagine ", "^Anteprima statica di ", "^Testo di "):
-        if ctx.d.find("*", m, window=W, within=ART, limit=1):
+        if ctx.d.find("*", m, window=W, limit=1):
             return m.strip("^ ")
-    body = b_text(ctx, within="=Anteprima")
-    return "pdf/other" if body and "Carico" not in body else ""
+    open_ = ctx.d.find("AXButton", "=" + ctx.L("Chiudi l’anteprima"), window=W, limit=1)
+    return "other view" if open_ and not b_reads(ctx, ctx.L("Carico l’anteprima…")) else ""
 
 
 def b008(ctx):
     c = BCheck(ctx)
-    b_page(ctx, "Memoria", "Memoria: cosa Arc sa di te")
+    b_page(ctx, "Memoria")
     c.ok("the «Artefatti» page shows", _art_open(ctx))
-    c.ok("the other pages hide (Memoria's heading gone)", not b_reads(ctx, ctx.L("Memoria: cosa Arc sa di te")))
+    c.ok("the other pages hide (Memoria's heading gone)", not b_page_shown(ctx, "Memoria"))
     c.ok("its list or empty state", _art_rows(ctx) or b_reads(ctx, "Ancora nessun artefatto") or b_reads(ctx, "Pagina non disponibile"))
     c.note("GET /earendel/artifacts on each opening is not observable from outside")
     b_leave_page(ctx)
@@ -365,17 +372,17 @@ def b010(ctx):
     c = BCheck(ctx)
     _art_open(ctx)
     for name in ("Tutti", "Programmi", "File", "Immagini", "Documenti", "Pagine web"):
-        chip = ctx.d.find("AXRadioButton", "^" + ctx.L(name) + ",", window=W, within=ART, limit=1)
+        chip = ctx.d.find("AXRadioButton", "^" + ctx.L(name) + ",", window=W, limit=1)
         if not c.ok(f"chip «{name}» with its count", chip, b_first(chip)):
             continue
-        ctx.d.press("AXRadioButton", "^" + ctx.L(name) + ",", window=W, within=ART)
+        ctx.d.press("AXRadioButton", "^" + ctx.L(name) + ",", window=W)
         time.sleep(0.5)
-        now = ctx.d.find("AXRadioButton", "^" + ctx.L(name) + ",", window=W, within=ART, limit=1)
+        now = ctx.d.find("AXRadioButton", "^" + ctx.L(name) + ",", window=W, limit=1)
         count = int(re.sub(r"\D", "", b_first(now).split(",")[-1]) or 0)
         shown = len(_art_rows(ctx))
         c.ok(f"«{name}» selected, {count} = {shown} rows", now and now[0].get("value") == "1" and (count == shown or name == "Tutti" and shown >= count),
              f"value {now[0].get('value') if now else '?'}")
-    ctx.d.press("AXRadioButton", "^" + ctx.L("Tutti") + ",", window=W, within=ART, required=False)
+    ctx.d.press("AXRadioButton", "^" + ctx.L("Tutti") + ",", window=W, required=False)
     b_leave_page(ctx)
     return c.done()
 
@@ -386,13 +393,13 @@ def b011(ctx):
     rows = _art_rows(ctx)
     b_need(ctx, rows, "no artifact to search for")
     part = (rows[0]["desc"].split(", ")[0] if rows else "x")[:5]
-    c.ok(f"typed «{part}»", b_type(ctx, "AXTextField", "*", part, window=W) or True)
+    c.ok(f"typed «{part}»", b_type(ctx, "AXTextField", "=" + ctx.L("Cerca negli artefatti"), part, window=W) or True)
     time.sleep(0.6)
     after = _art_rows(ctx)
     c.ok("the list filters as one types", after and len(after) <= len(rows), f"{len(rows)} → {len(after)}")
-    b_type(ctx, "AXTextField", "*", "zzqqxj-nessuno", window=W)
+    b_type(ctx, "AXTextField", "=" + ctx.L("Cerca negli artefatti"), "zzqqxj-nessuno", window=W)
     c.ok("«Nessun risultato»", b_wait_reads(ctx, "Nessun risultato", 4))
-    b_type(ctx, "AXTextField", "*", "", window=W)
+    b_type(ctx, "AXTextField", "=" + ctx.L("Cerca negli artefatti"), "", window=W)
     b_leave_page(ctx)
     return c.done()
 
@@ -421,10 +428,10 @@ def b014(ctx):
     name = _art_with_preview(ctx)
     b_need(ctx, name, "no artifact with a preview")
     c.ok(f"«Anteprima» on {name} shows it", ctx.d.wait(lambda: _preview_shown(ctx), 10), _preview_shown(ctx))
-    off = [h for h in _helps(ctx, "=" + ctx.L("Anteprima"), within=ART) if h]
+    off = [h for h in _helps(ctx, "=" + ctx.L("Anteprima")) if h]
     c.note("disabled previews' tooltips: " + (", ".join(set(off)) or "none disabled"))
     ctx.d.press("AXButton", "=" + ctx.L("Chiudi l’anteprima"), window=W, required=False)
-    ctx.d.press("AXRadioButton", "^" + ctx.L("Tutti") + ",", window=W, within=ART, required=False)
+    ctx.d.press("AXRadioButton", "^" + ctx.L("Tutti") + ",", window=W, required=False)
     b_leave_page(ctx)
     return c.done()
 
@@ -441,7 +448,7 @@ def b015(ctx):
     b_need(ctx, row, "no file artifact (programs are not run by this check)")
     ctx.d.press("AXButton", "=" + ctx.L("Apri"), window=W, within="=" + (row or {}).get("desc", "*"))
     moved = ctx.d.wait(lambda: (a := b_front_app()) and a != "Earendel" and a, 8)
-    status = b_text(ctx, within=ART)
+    status = b_text(ctx)
     c.ok("the file opens in its macOS app", moved or "non è più dove" in status or "Nessuna app apre" in status, moved or b_short(status, 120))
     ctx.d.activate()
     b_leave_page(ctx)
@@ -453,7 +460,7 @@ def b016(ctx):
     c = BCheck(ctx)
     _art_open(ctx)
     b_need(ctx, _art_rows(ctx), "no artifact")
-    ctx.d.press("AXButton", "=" + ctx.L("Mostra nel Finder"), window=W, within=ART)
+    ctx.d.press("AXButton", "=" + ctx.L("Mostra nel Finder"), window=W)
     c.ok("the Finder comes to the front", ctx.d.wait(lambda: b_front_app() == "Finder", 8), b_front_app())
     ctx.d.activate()
     b_leave_page(ctx)
@@ -467,8 +474,8 @@ def b017(ctx):
     b_need(ctx, row, "no file artifact")
     before = set(p.name for p in B_DESKTOP.iterdir()) if B_DESKTOP.exists() else set()
     ctx.d.press("AXButton", "=" + ctx.L("Copia sulla Scrivania"), window=W, within="=" + (row or {}).get("desc", "*"))
-    done = ctx.d.wait(lambda: re.search(r"come «([^»]+)»", b_text(ctx, within=ART)), 15)
-    c.ok("«Copiato sulla Scrivania come «…».»", done, b_short(b_text(ctx, within=ART)[-160:], 160))
+    done = ctx.d.wait(lambda: re.search(r"come «([^»]+)»", b_text(ctx)), 15)
+    c.ok("«Copiato sulla Scrivania come «…».»", done, b_short(b_text(ctx)[-160:], 160))
     new = [n for n in (set(p.name for p in B_DESKTOP.iterdir()) - before)] if not ctx.d.dry else []
     name = done.group(1) if done else (new[0] if new else "")
     c.ok("the file is on the Desktop", name and (B_DESKTOP / name).exists(), name)
@@ -481,15 +488,15 @@ def b017(ctx):
 def b018(ctx):
     c = BCheck(ctx)
     _art_open(ctx)
-    links = ctx.d.find("AXButton", "^" + ctx.L("Apri la conversazione "), window=W, within=ART, limit=1)
-    gone = ctx.d.find("AXButton", "^" + ctx.L("Progetto "), window=W, within=ART, limit=1)
+    links = ctx.d.find("AXButton", "^" + ctx.L("Apri la conversazione "), window=W, limit=1)
+    gone = ctx.d.find("AXButton", "^" + ctx.L("Progetto "), window=W, limit=1)
     if gone:
         c.ok("a chat no longer there: «La conversazione non è più disponibile»", "non è più disponibile" in gone[0].get("help", ""), gone[0].get("help", ""))
     b_need(ctx, links or gone, "no artifact with a source link")
     if links:
         before = _selected_tab(ctx)
-        ctx.d.press("AXButton", "=" + links[0]["desc"], window=W, within=ART)
-        c.ok("the source chat opens", ctx.d.wait(lambda: _selected_tab(ctx) != before or not b_reads(ctx, ctx.L("Artefatti"), within=ART), 8),
+        ctx.d.press("AXButton", "=" + links[0]["desc"], window=W)
+        c.ok("the source chat opens", ctx.d.wait(lambda: _selected_tab(ctx) != before or not b_page_shown(ctx, "Artefatti"), 8),
              f"tab «{before}» → «{_selected_tab(ctx)}»")
     b_leave_page(ctx)
     return c.done()
@@ -498,7 +505,7 @@ def b018(ctx):
 def b019(ctx):
     c = BCheck(ctx)
     _art_open(ctx)
-    badges = [r for r in ctx.d.find("AXStaticText", "*", window=W, within=ART, limit=300)
+    badges = [r for r in ctx.d.find("AXStaticText", "*", window=W, limit=300)
               if r.get("desc", "").split(":")[0] in (ctx.L("Verificato"), ctx.L("Con riserve")) or r.get("value") in (ctx.L("Verificato"), ctx.L("Con riserve"))]
     b_need(ctx, badges or not _art_rows(ctx), "rows but no verification label")
     c.ok("each row carries the host's label, with its detail as tooltip", badges, "; ".join(b_short(b.get("desc") or b.get("value"), 60) for b in badges[:3]))
@@ -513,8 +520,9 @@ def b020(ctx):
     b_need(ctx, name, "no artifact with a preview")
     ctx.d.wait(lambda: _preview_shown(ctx), 10)
     ctx.d.press("AXButton", "=" + ctx.L("Chiudi l’anteprima"), window=W)
-    c.ok("the panel closes, nothing previewed", ctx.d.wait(lambda: not _preview_shown(ctx), 5))
-    ctx.d.press("AXRadioButton", "^" + ctx.L("Tutti") + ",", window=W, within=ART, required=False)
+    content = lambda: any(ctx.d.find("*", m, window=W, limit=1) for m in ("^Immagine ", "^Anteprima statica di ", "^Testo di "))
+    c.ok("the panel closes, its content gone", ctx.d.wait(lambda: not content(), 5))
+    ctx.d.press("AXRadioButton", "^" + ctx.L("Tutti") + ",", window=W, required=False)
     b_leave_page(ctx)
     return c.done()
 
@@ -577,7 +585,7 @@ def b024(ctx):
     c.ok("no «Torna alla conversazione» on Artefatti", not ctx.d.find("AXButton", "=" + ctx.L("Torna alla conversazione"), window=W, limit=1))
     tab = _selected_tab(ctx)
     ctx.d.press("AXButton", "=" + tab, window=W, required=False)
-    c.ok("a session row in the sidebar hides the page", ctx.d.wait(lambda: not ctx.d.find("AXGroup", ART, window=W, limit=1), 6), f"row «{tab}»")
+    c.ok("a session row in the sidebar hides the page", ctx.d.wait(lambda: not b_page_shown(ctx, "Artefatti"), 6), f"row «{tab}»")
     return c.done()
 
 
@@ -1164,7 +1172,7 @@ def b058(ctx):
 # --- B.5 Memoria ---------------------------------------------------------------------------------
 
 def _mem_open(ctx) -> bool:
-    ok = b_page(ctx, "Memoria", "Memoria: cosa Arc sa di te")
+    ok = b_page(ctx, "Memoria")
     ctx.d.wait(lambda: b_reads(ctx, ctx.L("IN MEMORIA")), 10)
     return ok
 
@@ -1210,7 +1218,7 @@ def b059(ctx):
 def b060(ctx):
     c = BCheck(ctx)
     _mem_open(ctx)
-    c.ok("«Torna alla conversazione» hides the page", b_back(ctx) and ctx.d.wait(lambda: not b_reads(ctx, ctx.L("Memoria: cosa Arc sa di te")), 4))
+    c.ok("«Torna alla conversazione» hides the page", b_back(ctx) and ctx.d.wait(lambda: not b_page_shown(ctx, "Memoria"), 4))
     return c.done()
 
 
@@ -1399,7 +1407,7 @@ def b071(ctx):
     c.ok("the backup is in Impostazioni › Memoria e copia, not on the Memoria page", ctx.d.find("AXButton", "=" + ctx.L("Fai una copia ora…"), window=W2, limit=1))
     folder = SUPPORT / "backups"
     before = set(folder.iterdir()) if folder.exists() else set()
-    ctx.d.press("AXButton", "=" + ctx.L("Fai una copia ora…"), window=W2)
+    ctx.d.press("AXButton", "=" + ctx.L("Fai una copia ora…"), window=W2, required=False)  # an app-modal alert: the press waits for it
     ask = ctx.d.wait(lambda: ctx.d.find("AXButton", "=" + ctx.L("Continua"), limit=1), 5)
     c.ok("alert «Faccio una copia.»", ask and "Faccio una copia" in b_text(ctx, window=ask[0]["window"]), "")
     if ask:
@@ -1424,8 +1432,14 @@ def _act_open(ctx) -> bool:
 
 
 def _act_cards(ctx) -> list[dict]:
-    return [r for r in ctx.d.find("AXGroup", "*", window=W, limit=300) if ". " in r.get("desc", "") and " · " not in r.get("desc", "")
-            or any(s in r.get("desc", "") for s in ("Finito", "Fermato", "Non riuscito", "Annullato", "In corso"))]
+    """Job cards: their label is «request. State, d MMM, HH:mm, duration…» (TerminalPage.swift:350-352)."""
+    return [r for r in ctx.d.find("AXGroup", "*", window=W, limit=300)
+            if re.search(r"\. (In corso|Finito|Fermato|Non riuscito|Annullato)(,|$)", r.get("desc", ""))]
+
+
+def _act_heads(ctx) -> list[str]:
+    """The project headings «PROGETTO · titolo della sessione» (upper-case project)."""
+    return [t for t in ctx.d.texts(window=W) if t.split(" · ")[0].isupper() and t not in ("IN CORSO", "CRONOLOGIA")]
 
 
 def b072(ctx):
@@ -1434,7 +1448,8 @@ def b072(ctx):
     c.ok("section «IN CORSO»", b_reads(ctx, ctx.L("IN CORSO")))
     if not _running(ctx, _state(ctx).get("running")):
         c.ok("«Arc non sta lavorando.» when idle", b_reads(ctx, "Arc non sta lavorando") or b_reads(ctx, "non risponde"))
-    c.ok("jobs grouped by project («PROGETTO · titolo»)", any(" · " in t and t.isupper() is False for t in ctx.d.texts(window=W)) or _act_cards(ctx))
+    heads = _act_heads(ctx)
+    c.ok("jobs grouped by project («PROGETTO · titolo»)", heads or b_reads(ctx, "Arc non ha ancora lavorato"), "; ".join(heads[:3]))
     b_back(ctx)
     return c.done()
 
@@ -1475,7 +1490,7 @@ def b075(ctx):
     pick = projects[0] if projects else ""
     b_choose(ctx, "=" + ctx.L("Filtra per progetto"), pick)
     time.sleep(0.6)
-    heads = [t for t in ctx.d.texts(window=W) if " · " in t and t.upper() == t]
+    heads = _act_heads(ctx)
     c.ok(f"only «{pick}»'s jobs", all(pick.upper() in h for h in heads) or not heads, "; ".join(heads[:3]))
     b_choose(ctx, "=" + ctx.L("Filtra per progetto"), ctx.L("Tutti i progetti"))
     b_back(ctx)
@@ -2730,7 +2745,7 @@ def b154(ctx):
     if not revoke and not ctx.d.dry:
         b_close_settings(ctx)
         return ("NOT_RUN", "no connected app: connecting one is done by Giuseppe (earendel-host mcp from a client)")
-    ctx.d.press("AXButton", "=" + ctx.L("Revoca"), window=W2)
+    ctx.d.press("AXButton", "=" + ctx.L("Revoca"), window=W2, required=False)  # an app-modal alert: the press waits for it
     alert = ctx.d.wait(lambda: [r for r in ctx.d.find("AXButton", "=" + ctx.L("Annulla"), limit=3) if r.get("window") != W2] or
                        ctx.d.find("AXButton", "=" + ctx.L("Annulla"), window=W2, sheet=True, limit=1), 5) or []
     text = b_text(ctx, window=alert[0]["window"]) if alert else ""

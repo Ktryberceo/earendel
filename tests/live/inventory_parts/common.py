@@ -105,12 +105,27 @@ def b_window_close(ctx, title: str) -> bool:
     return bool(d.wait(lambda: title not in d.windows(), 5)) or d.dry
 
 
+# Each page's own line, so a sidebar row of the same name never counts as the page being shown.
+B_PAGE_LINES = {
+    "Artefatti": "Quello che Arc ha consegnato nelle tue sessioni",
+    "Capacità": "Cosa può fare Arc su questo Mac",
+    "Routine": "Richieste salvate che Arc ripete da solo",
+    "Memoria": "Memoria: cosa Arc sa di te",
+    "Attività di Arc": "Cosa ha fatto Arc in tutte le sessioni",
+    "Connettori": "I servizi da cui Arc può leggere",
+}
+
+
+def b_page_shown(ctx, row: str) -> bool:
+    return ctx.L(B_PAGE_LINES[row])[:30] in b_text(ctx)
+
+
 def b_page(ctx, row: str, heading: str | None = None, timeout: float = 8) -> bool:
     """Clicks a sidebar row (Artefatti, Capacità, Routine, Memoria, Attività di Arc, Connettori)
-    and waits for its page heading in the work window."""
+    and waits for its page's own intro line among the work window's static texts."""
     ctx.work_window()
     ctx.d.press("AXButton", "=" + ctx.L(row), window=B_WORK)
-    return b_wait_reads(ctx, ctx.L(heading or row), timeout)
+    return bool(ctx.d.wait(lambda: b_page_shown(ctx, row), timeout))
 
 
 def b_back(ctx) -> bool:
@@ -120,11 +135,11 @@ def b_back(ctx) -> bool:
 
 
 def b_leave_page(ctx) -> None:
-    """Back to the chat from whatever page: its own button, else a session row in the sidebar."""
+    """Back to the chat from whatever page: its own button, else the shown session's sidebar row."""
     if not b_back(ctx) and not ctx.d.dry:
-        rows = [r for r in ctx.d.find("AXButton", "*", window=B_WORK, within="=" + ctx.L("Sessioni"), limit=3)]
-        if rows:
-            ctx.d.press("AXButton", "=" + b_first(rows), window=B_WORK, required=False)
+        tab = ctx.selected_tab()
+        if tab:
+            ctx.d.press("AXButton", "=" + tab, window=B_WORK, required=False)
 
 
 def b_settings(ctx, section: str, sub: str | None = None) -> str:
