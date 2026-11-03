@@ -2,6 +2,99 @@
 
 ## Unreleased
 
+### A large table in chat answers in seconds, from Earendel's exact figures
+- Live final28f: a 174 KB receivables CSV (874 rows, 18 columns) and a question on what is still to
+  collect, overdue and over 90 days: no answer after ten minutes. Being over 24,000 characters the
+  table was not sent as its own text, and Open WebUI's «column: value» copy (361,605 characters) went
+  whole: 177,615 tokens for Heavy to read while the documents model indexed the same rows on the CPU.
+- Now any CSV or TSV goes as its own text: whole up to 24,000 characters, otherwise its header and
+  first rows (about 6,000 characters) with the row count, beside the exact figures Earendel computes.
+  Open WebUI's copy and its index are never read for a table, so indexing no longer delays the answer.
+- `search_document` takes `where` for tables: conditions such as «Ritardo > 90» or «Scadenza < oggi»
+  (numbers, dates dd/mm/yyyy or yyyy-mm-dd, values), and sums the kept rows exactly; such a result
+  shows five rows. The figures note tells the model to use it for a total it does not list.
+- Table figures for a few MB take seconds (one pass per group instead of one per key).
+
+### Voice: Arc hears the person while a job runs, and says why when it cannot
+- Live final28e (12:55–13:00, a job on Heavy, swap ~25 of 26.6 GB): every voice chunk was refused,
+  «voice: transcription not started (1.5 GB needed, 0.0 GB available)», and the chat showed «Error
+  transcribing chunk: External: 503, message='Service Unavailable', url=…». The transcriber and the
+  speech server are now judged by the chat models' rule: macOS's own figure while swap is steady, the
+  strict one while it grows. Without room a request waits up to 15 s, then is refused with a sentence
+  in the app's language («Arc non riesce ad ascoltare adesso: la memoria del Mac è piena…»). Open WebUI
+  now shows that sentence: it read the engine's message after aiohttp had already released the body
+  (scripts/patch_open_webui.py).
+
+### Job: a command cut short by its background server's end no longer cancels the job
+- Live final28d («somma-web»): the server started in the background ended while a `sleep 3` ran beside it;
+  the sandbox stops that command before releasing the server's ports, and reported it as cancelled, so the
+  whole job ended «annullata» after 4 min 44 s with nobody pressing Stop. That command now fails with
+  reason `background_ended` and the job goes on; only Stop, the job's own end or quitting the app cancel it.
+
+### Chat: several questions on an attached document are routed without the classifier
+- Live final28d: three questions on a 120 KB attached text followed by «Rispondi in tre righe.» waited
+  14.3 s for the classifier under heavy swap, because the rules settled only one question. Now several
+  questions on attached documents, with sentences that only shape or read the answer («Rispondi in tre
+  righe.», «Spiega…»), go straight to the chat. Any other sentence, a work word, or a table, log, image
+  or code file still goes to the classifier.
+
+### Live suite: each step reads its own request, also after the host prunes its event log
+- In run rd213 the suite missed a CSV answer the host had recorded (request f445ca7a, done in
+  9.8 s) and waited 300 s: the host rewrites events.jsonl every 60 s once it holds events older than
+  24 h, and the suite kept reading from a byte offset into the old file. It now notices the rewrite
+  and reads the new file by time from its mark. Each step follows its own request by id, skipping
+  ones claimed by an earlier step, and waits for any request of the run still running before it
+  starts. When the host has a step's request and its end but the suite missed it, the step is
+  UNSEEN (the app answered, the suite did not see it) instead of FAIL or BLOCKED.
+
+### Chat: a question on an attached document routes in one quick call
+- Every turn with an attachment waited for a second, thinking classifier call (13-15 s on a 120 KB
+  text in final28c). On text documents (PDF, Word, text, Markdown) a message with no work word and no
+  other sign of work now keeps the quick «chat». Tables, logs, images and code, and any request to
+  make, run, change or save something, are still decided with thinking.
+
+### Job: a server started in the background is reachable from the next command
+- Live final28c («somma-web»): the model started its server in the background on port 8080 and every
+  request to it failed with «Operation not permitted»; it concluded that the sandbox has no network and
+  verified only with unit tests. Each run gets three loopback ports of its own (`$EARENDEL_TEST_PORTS`)
+  and nothing told the model; a later command was refused while the background one ran, and would have
+  had other ports. Now the background command's result lists its ports, and one `run_command` may run
+  beside it and connect to them, while its sweep leaves the server alone. Checks and a second background
+  command still wait. The run_command text names the ports instead of «No network».
+- A background command now has its own stream in the job's journal, written when it ends, under the call
+  that started it. Before, it had none, and `streams/1.log` (the journal's first command, a refused
+  `mkdir`) was easy to take for background command 1.
+
+### Chat: the classifier reads at most 3,000 characters of a long message
+- A text pasted whole into a message went whole to the classifier (126 KB for a 120 KB text); it now
+  reads the first 2,000 and last 1,000 characters (7 KB). An attachment never reached it: its requests
+  stay at 4.5-6.3 KB for a 120 KB attached text. The 13-15 s routes on attachments seen in final28c
+  come from the thinking confirmation that every turn with an attachment gets, not from its size.
+
+### Voice: the plain microphone is lifted to where the call hears it, and the call writes its numbers
+- Live final28e: three calls, still no transcription. Apple's voice processing took 2.2 s to start and
+  the page gave up on it after 1.5 s; the plain capture then ran 35 s on the Universal Audio interface
+  without Open WebUI hearing a word. Without automatic gain a low preamp gives a voice under the gate's
+  −60 dBFS and Open WebUI's −55 dB. Now the processing gets 3.5 s; without it the gate opens down to
+  −80 dBFS and a gain (up to +60 dB) brings the voice to about −26 dBFS; once the processed stream was
+  dead, later calls ask for the plain microphone at once.
+- The page sends the call's numbers once a second (input name, level, floor, gain, what it passes on,
+  gate, retry, dead stream) to the app, which writes them to Application Support/Earendel/voice.log
+  (VoiceLog.swift, bounded to 512 KB plus one older file). Numbers only, never what was said.
+
+### Voice: the call hears the microphone, and Arc's orb moves with it
+- Live final28c: the voice call listened forever and never answered. WebKit captured a Universal Audio
+  interface through Apple's voice processing, which gave the page digital silence (uplink −119.8 dB), so
+  Open WebUI never sent a word. A dead microphone stream is now asked for again without voice
+  processing; if it is still silent the call says so («Il microfono non manda suono…»). A gate passes the
+  voice and gives silence between words, so a sentence ends after 2 s even with fans running; without
+  voice processing the microphone closes while Arc speaks.
+- The call's Arc logo is now the site's field of light (earendel.io): the Earendel symbol in particles
+  when idle, a cold Einstein ring that swells and trembles with the microphone while listening, a fast
+  turning ring while Arc thinks, an amber ring that ripples with Arc's voice while it speaks. WebGL, at
+  most 30 frames a second and only while the call is open and visible; with Reduce Motion one still
+  frame per state.
+
 ### Engine: a document's pieces wait for swap to settle instead of being refused in a loop
 - Live final28b (07:01, swap 20.9 of 20.5 GB): every piece of a long document asked for the documents
   model and was refused on the spot («servono 0,0 GB, ne restano 0,0»), dozens of identical engine.log

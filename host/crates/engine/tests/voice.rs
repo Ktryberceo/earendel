@@ -88,6 +88,10 @@ struct World {
 }
 
 fn world(available_gb: f64, idle: Duration) -> World {
+    world_with(idle, move |c| c.available_memory = Some(Arc::new(move || Some(available_gb))))
+}
+
+fn world_with(idle: Duration, tweak: impl FnOnce(&mut FacadeConfig)) -> World {
     let dir = scratch("voice");
     let (stt, stt_c) = service("transcription", 1.0, stt_answer);
     let (tts, tts_c) = service("speech", 0.5, tts_answer);
@@ -95,12 +99,13 @@ fn world(available_gb: f64, idle: Duration) -> World {
     vc.stt = Some(stt);
     vc.tts = Some(tts);
     vc.idle = idle;
+    vc.room_wait = Duration::from_millis(400);
     let mut cfg = FacadeConfig::new(Catalog::new(vec![]), Store::new(dir.join("own"), None), 1);
     cfg.listen_port = 0;
     cfg.registry = String::new();
     cfg.reaper_interval = Duration::from_millis(50);
-    cfg.available_memory = Some(Arc::new(move || Some(available_gb)));
     cfg.voice = Some(Arc::new(Voice::new(vc)));
+    tweak(&mut cfg);
     let facade = Facade::start(cfg).unwrap();
     World { port: facade.port(), stt: stt_c, tts: tts_c, _facade: facade }
 }
@@ -230,7 +235,61 @@ fn without_the_memory_for_it_no_speech_server_starts() {
     let w = world(4.0, Duration::from_secs(300));
     let (status, v) = transcribe(&w, &wav(16000, 1, 8000), "it");
     assert_eq!(status, 503);
-    assert!(v["error"]["message"].as_str().unwrap().contains("Memoria"), "{v}");
+    assert!(v["error"]["message"].as_str().unwrap().starts_with("Arc non riesce ad ascoltare adesso"), "{v}");
+    assert_eq!(w.stt.launched.load(Ordering::SeqCst), 0);
+}
+
+/// final28e, 12:55–13:00: «voice: transcription not started (1.5 GB needed, 0.0 GB available)» for
+/// every chunk while a job ran on Heavy and macOS read 62 % of memory free: the voice read only the
+/// strict figure. With swap steady macOS's own figure counts, as for every model load.
+#[test]
+fn with_swap_steady_the_voice_counts_macos_s_own_figure() {
+    let w = world_with(Duration::from_secs(300), |c| {
+        c.available_memory = Some(Arc::new(|| Some(0.0)));
+        c.macos_available = Some(Arc::new(|| Some(40.0)));
+        c.swap = Some(Arc::new(|| Some((25.0, 26.6))));
+    });
+    let (status, v) = transcribe(&w, &wav(16000, 1, 8000), "it");
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(w.stt.launched.load(Ordering::SeqCst), 1);
+}
+
+/// Memory short for a moment: the chunk waits for room instead of an instant 503, and the transcriber
+/// starts once it is there.
+#[test]
+fn a_chunk_waits_briefly_for_room_and_the_transcriber_starts_once_it_is_there() {
+    let available = Arc::new(Mutex::new(0.0));
+    let read = available.clone();
+    let w = world_with(Duration::from_secs(300), move |c| {
+        c.available_memory = Some(Arc::new(move || Some(*read.lock().unwrap())));
+    });
+    let freed = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        *available.lock().unwrap() = 40.0;
+    });
+    let (status, v) = transcribe(&w, &wav(16000, 1, 8000), "it");
+    freed.join().unwrap();
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(w.stt.launched.load(Ordering::SeqCst), 1);
+}
+
+/// While swap grows only the strict figure counts, and a refusal reaches the person as a sentence.
+#[test]
+fn while_swap_grows_the_voice_waits_on_the_strict_figure_and_says_why() {
+    let swap = Arc::new(Mutex::new(20.0));
+    let read = swap.clone();
+    let w = world_with(Duration::from_secs(300), move |c| {
+        c.available_memory = Some(Arc::new(|| Some(2.0)));
+        c.macos_available = Some(Arc::new(|| Some(40.0)));
+        c.swap = Some(Arc::new(move || Some((*read.lock().unwrap(), 26.6))));
+        c.swap_window = Duration::from_secs(5);
+    });
+    std::thread::sleep(Duration::from_millis(150));
+    *swap.lock().unwrap() = 22.0;
+    let (status, v) = transcribe(&w, &wav(16000, 1, 8000), "it");
+    assert_eq!(status, 503, "{v}");
+    let message = v["error"]["message"].as_str().unwrap();
+    assert!(message.starts_with("Arc non riesce ad ascoltare adesso") && !message.contains("http"), "{message}");
     assert_eq!(w.stt.launched.load(Ordering::SeqCst), 0);
 }
 

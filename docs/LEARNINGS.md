@@ -5,6 +5,22 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-03 — Every memory decision must read memory by the same rule; and aiohttp drops an error's
+  body.** final28e, 12:55–13:00: voice chunks during a job were all refused, «voice: transcription not
+  started (1.5 GB needed, 0.0 GB available)», with 62 % of memory free: `facade::audio` passed the strict
+  figure alone (`available_now`), which the chat models stopped trusting alone in final27r. Fix:
+  `policy::Reading::room` is the one rule (macOS's figure while swap is steady, the strict one while it
+  grows), used by `policy::fit` and by `voice::acquire`, which also waits up to `room_wait` (15 s)
+  instead of refusing on the spot. The toast «External: 503, message='Service Unavailable', url=…»
+  came from Open WebUI's `_transcribe_openai`: aiohttp's `raise_for_status()` releases the response,
+  so the handler's later `r.json()` failed and the engine's sentence was lost; the patch reads the
+  body first. Chosen over a reserved voice budget: the budget is the GPU's, the voice runs on the CPU,
+  and the refusal came from the reading, not the budget. Tests: voice
+  `with_swap_steady_the_voice_counts_macos_s_own_figure`,
+  `a_chunk_waits_briefly_for_room_and_the_transcriber_starts_once_it_is_there`,
+  `while_swap_grows_the_voice_waits_on_the_strict_figure_and_says_why`; Python
+  `test_the_engine_s_refusal_reaches_the_person_instead_of_aiohttp_s_status_line`.
+
 - **2026-11-03 — A refusal answered on the spot becomes a loop when the caller sends many requests.**
   final28b, 07:01: Open WebUI sent a long document's pieces to `/api/embed` together; with swap grown
   1.3 GB each one was refused at once and logged («qwen3-embedding-4b not loaded: … servono 0,0 GB, ne
@@ -422,6 +438,42 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   fall back to an answer from the files.
 
 ## Harness and agent loop
+
+- **2026-11-03 — A stop the sandbox gives one command is not the job's cancel.** final28d job «somma-web»
+  (request f5a4b6b3, journal `20261103T101736370Z-94b77cdc`, seq 63-69) ended `cancelled` at 283 s with
+  nobody pressing Stop. It was first blamed on a chat page reload, but the page did not reload: no `GET /` after
+  11:16:57, and `GET /_app/version.json` is SvelteKit's version check, which runs every 60 s at :57. Cause:
+  the background line 20.1 (`python3 main.py &; sleep 2; …`) ended while `sleep 3` (21.1) ran beside it.
+  `stop_beside` (9d058c2a) kills the command beside it through an event added to that command's cancel
+  events, so its report said `cancelled: true`, and `tool_loop` ends the job on any cancelled run
+  (`error:CancelledError`). Fix (`runs.rs`, after `execute`): when only that event fired, the run is
+  `ok: false, reason: "background_ended"`; the caller's own cancel still cancels. Rule: a stop the host
+  gives for its own reasons gets its own reason; `cancelled` means only the caller's Stop.
+- **2026-11-03 — A background server needs the ports of its own run, and the next command needs to reach
+  them.** final28c job «somma-web» (journal `20261103T081311956Z-dfb89638`): `PORT=8080 python3 main.py &`
+  in the background, then http.client to 127.0.0.1:8080 → `[Errno 1] Operation not permitted` ten times;
+  the model wrote that the sandbox allows no network, not even localhost. Causes: every run leases its own
+  three loopback ports (`EARENDEL_TEST_PORTS`, `ports.rs`), only those are in its policy, and no tool text
+  said so; the next run was refused while the background one lasted (`begin` in `runs.rs`), and would have
+  had other ports; its leftover sweep (`sweep.rs`, sandboxed Python in the workspace) would have killed the
+  server too. Fix: the background command's ports are in its result and `StateHandle::background_ports`;
+  one command may run beside it (`Slot::Beside`) with outbound rules for those ports only, and each run's
+  sweep spares the other run's processes by their run marker. Two traps: a trailing `&` in a background
+  line ends with the shell (its process group is killed), and `curl` is not among the shell programs, so a
+  model tries Python's http.client. Tests: `background_runs.rs`
+  `a_server_in_the_background_is_reachable_from_a_command_beside_it` (fails without the sparing sweep on the
+  second request). Security review of 34dc15fb: the grant to those ports must not outlive their lease, so
+  the background run stops the command beside it and waits for it before closing its ports
+  (`stop_beside`; test `the_command_beside_stops_before_the_background_run_gives_its_ports_back`). A second
+  review (9d058c2a): a new command could still begin beside it between the stop and the close; admission now
+  closes first, in the same critical section (the ports are cleared, and a command may begin beside it only
+  while its ports are listed). That window is not reachable deterministically from a test.
+- **2026-11-03 — Journal stream numbers are not background command ids.** The journal numbers streams by
+  command records (`streams/<n>.log`), the job numbers its background commands from 1; the background run
+  had no record at all, so `streams/1.log` showed the first command, a `mkdir` refused because shell
+  commands write only in build/ (by design: the model got the host note and later used write_file). The
+  background run now writes its own record (`"background": true`, the starting call's `call_id`) when its
+  end is read. Test: `journal_tests::a_background_command_gets_its_own_stream_under_the_call_that_started_it`.
 
 - **2026-11-03 — A verifier's evidence rule can block correct work, and the actor then chases a ghost.**
   Live job progetto-317b11de5219 (47 min, CSV to JSON; journal + evidence): the program was right after
@@ -1059,6 +1111,77 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   reviewer.
 
 ## Product behavior
+
+- **2026-11-03 — Under swap only the rules route fast; one question per message was too narrow.**
+  final28d (b7684292 in, swap 21.5 → 25.4 GB): «Nel documento allegato cronaca-….txt: …? …? …?
+  Rispondi in tre righe.» (247 characters, 120 KB .txt) took 14.3 s with `route_source: model`
+  (request 89cf6741). In the same run a short chat took 2.1 s on the quick call, and a CSV question took
+  83 ms by rule. Reasoning from the code: `asks_about_documents` took only one question
+  (`question_form`), so the rules passed and the classifier ran. With the quick «chat» on a .txt the
+  call stands alone (b7684292), so 14.3 s means either the quick call chose something else and the
+  thinking call followed, or a quick call stalled under swap. `EARENDEL_ROUTER_CAPTURE` was not set:
+  not verified which one. The rules now take several questions plus sentences that only shape or read
+  the answer (`questions_only`), so neither call runs. Evidence:
+  `several_questions_on_an_attached_document_route_by_rule`.
+
+- **2026-11-03 — The thinking call on attachments was kept for three commands it did not fix.**
+  `quick_choice_stands` asked again with thinking on every turn with an attachment because without it
+  3 commands on attachments stayed in the chat (bench/routing 2026-11-02: k06, k14, k18). The same
+  run's quick-then-think results have all three in the chat too (5.7-8.8 s each): the thinking call
+  did not rescue them, it only cost 10-14 s on every document question (final28c: 12,966 and
+  15,112 ms on a 120 KB text). Since then k06 is settled by the table rule. The quick «chat» now
+  stands on text documents (not tables, logs, images or code) when the message has no work word and
+  no other sign of work; k14 keeps both calls by its verb, k18 by its `.log`. Bench on b7684292
+  (final28c, swap 23 GB): a1 8/8, r1 12/14, c1 29/30, f1 31/32, h1 52/52, h1-en 51/52, medians lower
+  in every set. The four wrong (r02, r10, f22, h14) are the same on the pre-change router 4535a854
+  (2/2) and two have no attachment: drift since 2026-11-02, not this change. `live_routing_sets`
+  resolves a relative `EARENDEL_LIVE_ROUTING` from `host/crates/host`: give it an absolute path.
+
+- **2026-11-03 — A slow route on an attachment is the thinking call, not the attachment's size.**
+  final28c, Light loaded: on a 120 KB (~28k-token) attached text, `route_source: model` took 12,966
+  and 15,112 ms; a short chat 1,822 ms. The suspected cause, the document in the classifier's prompt,
+  is refuted by `a_classifier_request_never_carries_the_attached_document`: the requests built for
+  that turn, in Open WebUI's shape (text in the file item, retrieved text in the system message, a
+  long earlier answer), are 4,532-6,274 bytes against 4,165 for the same words without the file:
+  `conversation` keeps user and assistant turns cut to 1,500 characters, the file's name and three
+  preview lines. The 13-15 s is the second, thinking call that `quick_choice_stands` (chat_agent.rs)
+  demands whenever a turn has an attachment (bench/routing 2026-11-02: without it 3 commands on
+  attachments stayed in the chat); "10-14 s on Light" is the cost recorded there. Removing it needs a
+  bench/routing run, not a guess. The one unbounded path was text pasted into the message: 126,026
+  bytes went to the classifier; it now reads the first 2,000 and last 1,000 characters (7,081 bytes).
+  The rules still scan the whole pasted text: about 20 s in a debug test build, not measured in release.
+
+- **2026-11-03 — Without autoGainControl the page must set the voice's level itself; and give Apple's
+  voice processing time to start.** Live final28e (12:38–12:40): three calls, no transcription. The GPU
+  process log (`log show … 'process CONTAINS "WebKit"'`, grep `CoreAudioCaptureSource::(start|end)`)
+  shows each call's processed stream ended after 1.5–2.5 s while «AUVoiceProcessor initialized» came
+  2.2 s after its start (12:38:51.727 → 53.978): the dead-stream rule fired before the processing could
+  deliver a sample. The plain capture then ran 35 s (12:39:05 → 12:39:40) on «com_uaudio_driver_UAD2AudioEngine»
+  (input streams of 34 and 36 channels, WebKit takes the first two) and still nothing was sent. With
+  `autoGainControl: false` nothing lifts a preamp at low gain, and both the page's gate (−60 dBFS) and
+  Open WebUI's detector (−55 dB per frequency bin) were set for a processed level. Fix: 3.5 s before a
+  stream is dead, a −80 dBFS floor and a gain to about −26 dBFS without processing, plain at once after one
+  dead processed stream. Nothing outside the page could tell silent from quiet from gated, so the page now
+  writes its numbers to Application Support/Earendel/voice.log (VoiceLog.swift): read it first.
+
+- **2026-11-03 — WebKit's voice processing can hand the page digital silence; ask again without it.**
+  Live final28c: Open WebUI's voice call showed «In ascolto…» and never answered. No transcription
+  request in any open-webui.log, whisper-server never started (engine.log), TCC «Allowed», the
+  audio-input entitlement signed. The WebKit GPU process (`log show --predicate 'processID == <GPU pid>'`)
+  captured the default input, a Universal Audio Thunderbolt interface with 34 inputs, through Apple's
+  voice processing (`echoCancellation: true` → AUVoiceProcessor, «GetDataSourceForDevice … num sources
+  = 0», «AUHAL stream format error»), and its own report said `RTAID … node=ulout rms:[-119.78]` every
+  10 s of the call: the page got zeros, Open WebUI's sound test (any bin over −55 dB) never fired, nothing
+  was recorded. Fix in loader.js: a stream below −100 dBFS for 1.5 s is asked for again with
+  echoCancellation, noiseSuppression and autoGainControl off (no real microphone is that quiet), a gate
+  gives zeros between words so Open WebUI's 2 s silence rule works over noise, and without the
+  processing the microphone is closed while Arc speaks. Checked in a real WKWebView with a synthetic
+  microphone (tests: tests/test_voice_call.cjs). Also learned there: WebKit's
+  `createMediaElementSource` gave zeros for a playing blob WAV on an http page, so Arc's voice is never
+  routed through Web Audio (its loudness comes from decoding the same blob); WebKit slows timers in a
+  covered window to about 1 Hz, so a rule that counts ticks instead of elapsed time stretches tenfold;
+  an AnalyserNode's frequency data is smoothed between calls, so read it every frame or it keeps
+  showing old sound. Not checked: which of the interface's inputs the plain capture takes.
 
 - **2026-11-03 — With Light yielded, the classifier runs on Heavy's chat slot: route by the words.**
   On final28b (long-document scenario), `route_source: model` took 12,962 and 12,081 ms. engine.log
@@ -2691,3 +2814,21 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
   answer slower. Before turning it on again: capture the two requests' tools from the engine log
   (both are now logged) and make the prewarm's request carry the question's tools, or have the
   engine read the start with the question's own tools.
+
+## 2026-11-03 — A large table went whole as «column: value» text: 177,615 tokens and no answer
+
+- Live final28f 13:35: a 174 KB CSV (874 rows, 18 quoted columns, BOM, one unnamed column) and a
+  question asking for totals. The message's status history (webui.db) shows the engine reading
+  «0 … 12.800 di 177.615 token» about 500 tokens per second while the documents model embedded the
+  rows on the CPU at ~245 %. «No engine line for qwen3.6» did not mean no request: the engine logs a
+  request's cache line only at its end.
+- Cause: `context_budget.choose_file_context` sent a table as its own text only up to
+  SMALL_FILE_CHARS (24,000). Past that it fell to the document rules, which read Open WebUI's stored
+  copy (one «column: value» block per row, 361,605 characters, about twice the file) and, for a
+  question about the whole document, sent it whole because `fits_whole` counts three bytes a token.
+  On this text it was about two: 177,615 tokens, not ~120,000.
+- Rule: a table never goes as Open WebUI's copy. Its own text whole when small, else a sample with
+  the exact figures and a filtering tool (`search_document` `where`) for totals over conditions. The
+  model never reads all the rows to add them up. Read the stored message's statusHistory before
+  concluding a request never reached the model.
+

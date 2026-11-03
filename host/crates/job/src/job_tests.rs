@@ -44,6 +44,9 @@ struct MemWs {
     outputs: Mutex<BTreeMap<String, Vec<u8>>>,
     /// What start_shell hands out (None: background unavailable), and the lines it was given.
     background: Mutex<Option<Arc<FakeRun>>>,
+    /// What run_shell returns (None: not here), and the lines it ran.
+    shell: Mutex<Option<Value>>,
+    shells: Mutex<Vec<String>>,
     started: Mutex<Vec<String>>,
 }
 
@@ -53,6 +56,7 @@ struct FakeRun {
     printed: Mutex<String>,
     result: Mutex<Option<Value>>,
     stopped: AtomicBool,
+    ports: Vec<u16>,
 }
 
 impl crate::jobs_host::Background for FakeRun {
@@ -62,6 +66,9 @@ impl crate::jobs_host::Background for FakeRun {
     }
     fn finished(&self) -> Option<Value> {
         self.result.lock().unwrap().clone()
+    }
+    fn ports(&self) -> Vec<u16> {
+        self.ports.clone()
     }
     fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
@@ -168,11 +175,19 @@ impl Workspace for MemWs {
             Ok(fixed.unwrap_or_else(|| json!({"ok": true, "exit_code": 0, "stdout": PASSING, "stderr": ""})))
         })
     }
-    fn run_command<'a>(&'a self, _argv: Value, _c: Option<Value>, _t: Value, _s: Option<Value>) -> Fut<'a, JR<Value>> {
-        Box::pin(async move { not_here("run_command") })
+    fn run_command<'a>(&'a self, argv: Value, _c: Option<Value>, _t: Value, _s: Option<Value>) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            let Some(result) = self.shell.lock().unwrap().clone() else { return not_here("run_command") };
+            self.shells.lock().unwrap().push(py::str_of(&argv));
+            Ok(result)
+        })
     }
-    fn run_shell<'a>(&'a self, _l: Value, _c: Value, _t: Value, _s: Value) -> Fut<'a, JR<Value>> {
-        Box::pin(async move { not_here("run_shell") })
+    fn run_shell<'a>(&'a self, l: Value, _c: Value, _t: Value, _s: Value) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            let Some(result) = self.shell.lock().unwrap().clone() else { return not_here("run_shell") };
+            self.shells.lock().unwrap().push(py::str_of(&l));
+            Ok(result)
+        })
     }
     fn observe_app<'a>(&'a self, _a: Value, _b: Value, _c: Value, _d: Value, _e: Value) -> Fut<'a, JR<Value>> {
         Box::pin(async move { self.observed.lock().unwrap().clone().map_or_else(|| not_here("observe_app"), Ok) })
@@ -1178,8 +1193,9 @@ fn read_file_returns_an_attached_document_page_by_page() {
 #[test]
 fn a_background_command_runs_while_the_job_works_and_is_read_in_parts() {
     let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
-    let run = Arc::new(FakeRun::default());
+    let run = Arc::new(FakeRun { ports: vec![40001, 40002, 40003], ..FakeRun::default() });
     *ws.background.lock().unwrap() = Some(run.clone());
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "pong\n", "stderr": ""}));
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
     let job = tool_job(contract("python"));
@@ -1192,9 +1208,16 @@ fn a_background_command_runs_while_the_job_works_and_is_read_in_parts() {
     let started = call("run_command", json!({"command": "python3 -m unittest -v", "background": "true"}));
     assert_eq!((started["ok"].clone(), started["id"].clone(), started["running"].clone()), (json!(true), json!(1), json!(true)), "{started}");
     assert_eq!(*ws.started.lock().unwrap(), vec!["python3 -m unittest -v".to_string()]);
+    // The model learns the ports a server it starts must listen on.
+    assert_eq!(started["ports"], json!([40001, 40002, 40003]), "{started}");
+    assert!(started["detail"].as_str().unwrap().contains("EARENDEL_TEST_PORTS"), "{started}");
 
-    // Reading and writing go on; another run waits for this one.
+    // Reading, writing and one command beside it go on (it may talk to a server the background
+    // command started); a check or a second background command waits for it.
     assert_eq!(call("read_file", json!({"path": "main.py"}))["content"], json!("print('ok')\n"));
+    let beside = call("run_command", json!({"command": "python3 client.py 40001"}));
+    assert_eq!((beside["ok"].clone(), beside["stdout"].clone()), (json!(true), json!("pong\n")), "{beside}");
+    assert_eq!(ws.shells.lock().unwrap().len(), 1);
     let busy = call("run_check", json!({"profile": "python_test", "path": ""}));
     assert_eq!((busy["reason"].clone(), busy["id"].clone()), (json!("background_running"), json!(1)), "{busy}");
     assert_eq!(call("run_command", json!({"command": "ls", "background": "true"}))["reason"], json!("background_running"));

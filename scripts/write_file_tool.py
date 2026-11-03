@@ -31,6 +31,7 @@ WRITE_GUARD = threading.Lock()
 
 
 SEARCH_LINES = 60
+WHERE_LINES = 5
 # A cut result also lists every line found (number and start) while the list stays this short.
 ALL_LINES_CHARS = 6000
 # Open WebUI's own reader of the chat's files (it checks the person may read each one); tests replace it.
@@ -58,11 +59,13 @@ def original_text(file):
     return None
 
 
-def search_table(original, text, also, ignore_case, offset=0, last=None):
+def search_table(original, text, also, ignore_case, offset=0, last=None, where=None, today=None):
     """A table searched on its own rows: each line found keeps its text and gets its cells.
 
-    The name of a column takes every row (filtered by `also`), and the numeric columns of all the rows
-    found, not only those shown, are summed exactly in "totals"."""
+    The name of a column takes every row (filtered by `also` and `where`), and the numeric columns of
+    all the rows found, not only those shown, are summed exactly in "totals". `where` keeps rows by a
+    number, a date or a value (earendel_tabular.conditions); live final28f: «quanto è oltre 90 giorni»
+    over 874 rows is a condition, not a word to find."""
     sep = earendel_tabular.delimiter(original)
     if sep is None:
         return None
@@ -70,11 +73,24 @@ def search_table(original, text, also, ignore_case, offset=0, last=None):
     columns = earendel_tabular.parse(body.split('\n', 1)[0], sep)['columns']
     fold = (lambda value: value.casefold()) if ignore_case else (lambda value: value)
     every_row = any(fold(name) == fold(text.strip()) for name in columns)
-    found = search_text(body, text, also, ignore_case, offset=offset, last=last, every_row=every_row)
+    keep = None
+    if where and where.strip():
+        rule = earendel_tabular.conditions(where, columns, earendel_tabular.parse(original, sep)['rows'], today)
+        if isinstance(rule, str):
+            return {'columns': columns, 'text': text, 'where': where, 'occurrences': 0, 'lines_found': 0, 'lines': [],
+                    'truncated': False, 'first': None, 'last': None, 'error': rule, 'note': rule}
+        keep = lambda number, line: number > 1 and rule(earendel_tabular.parse_line(line, sep, columns))
+    # A column's total over conditions: the totals are the answer, a few rows show what was kept (with
+    # 60 rows and their cells one call was about 46,000 characters to read).
+    limit = WHERE_LINES if keep is not None and every_row else SEARCH_LINES
+    found = search_text(body, text, also, ignore_case, limit=limit, offset=offset, last=last, every_row=every_row, keep=keep)
+    if keep is not None:
+        found['where'] = where
+        found.pop('all_lines', None)
     for line in [*found['lines'], found['first'], found['last']]:
         if line and line['line'] > 1 and 'cells' not in line:
             line['cells'] = earendel_tabular.parse_line(line['text'], sep, columns)
-    _, matches = _matches(body, text, also, ignore_case, every_row)
+    _, matches = _matches(body, text, also, ignore_case, every_row, keep)
     rows = [earendel_tabular.parse_line(line, sep, columns) for number, line in matches if number > 1]
     sums = earendel_tabular.totals(columns, rows)
     notes = [found['note']] if found.get('note') else []
@@ -99,7 +115,7 @@ def _count(value, default, highest):
     return min(max(value, 0), highest)
 
 
-def _matches(content, text, also=None, ignore_case=True, every_row=False):
+def _matches(content, text, also=None, ignore_case=True, every_row=False, keep=None):
     """(occurrences, [(line number, line)]) of `text`; with `every_row`, every non-empty line after
     the first (a table's rows, asked by column name), each counted once."""
     fold = (lambda value: value.casefold()) if ignore_case else (lambda value: value)
@@ -115,17 +131,20 @@ def _matches(content, text, also=None, ignore_case=True, every_row=False):
             continue
         else:
             occurrences += folded.count(needle)
+        if keep is not None and not keep(number, line):
+            occurrences -= 1 if every_row else folded.count(needle)
+            continue
         matches.append((number, line))
     return occurrences, matches
 
 
-def search_text(content, text, also=None, ignore_case=True, limit=SEARCH_LINES, offset=0, last=None, every_row=False):
+def search_text(content, text, also=None, ignore_case=True, limit=SEARCH_LINES, offset=0, last=None, every_row=False, keep=None):
     """Exact occurrences of `text` in `content`, line by line; with `also`, only lines containing it too.
 
     At most `limit` lines are shown, from `offset` on (or the `last` ones). The first and the last line
     found are always given, and a cut result says how to get the rest: on 2026-10-30 a model read the
     60th of 61 lines as the last one and answered "Sezione 59" for the highest section."""
-    occurrences, matches = _matches(content, text, also, ignore_case, every_row)
+    occurrences, matches = _matches(content, text, also, ignore_case, every_row, keep)
     found = len(matches)
     last = _count(last, 0, limit)
     start = max(found - last, 0) if last else _count(offset, 0, found)
@@ -157,6 +176,7 @@ class Tools:
         ignore_case: bool = True,
         offset: int = 0,
         last: int | None = None,
+        where: str | None = None,
         __files__=None,
         __user__=None,
     ) -> str:
@@ -167,6 +187,7 @@ class Tools:
         :param ignore_case: Se ignorare maiuscole e minuscole (di solito sì)
         :param offset: Facoltativo: quante righe trovate saltare, per leggere il seguito di un risultato parziale
         :param last: Facoltativo: mostra solo le ultime N righe trovate
+        :param where: Facoltativo, solo per le tabelle: tiene le righe che rispettano condizioni "colonna operatore valore" separate da ";", con = != > >= < <= e un numero, una data (gg/mm/aaaa o oggi) o un testo, per esempio "Importo > 100; Data < oggi"
         """
         if not isinstance(text, str) or not text.strip():
             return json.dumps({'error': 'Serve il testo da cercare.'})
@@ -182,7 +203,7 @@ class Tools:
             # them (Open WebUI's comma-only CSV loader, before serve.py replaced it).
             if earendel_tabular is not None and name.lower().endswith(TABLE_SUFFIXES):
                 original = await asyncio.to_thread(original_text, file)
-                table = original and await asyncio.to_thread(search_table, original, text, also, ignore_case, offset, last)
+                table = original and await asyncio.to_thread(search_table, original, text, also, ignore_case, offset, last, where)
                 if table:
                     results.append({'name': name, **table})
                     continue

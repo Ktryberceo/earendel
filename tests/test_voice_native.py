@@ -65,6 +65,27 @@ class VoiceNativeTests(unittest.TestCase):
         self.assertNotIn('packaging/QuickEntryDictationCheck.swift', build)
         self.assertIn('QuickEntryDictation.attach(to: quickEntry)', (PACKAGING / 'EarendelWindow.swift').read_text())
 
+    def test_the_voice_call_writes_its_numbers_to_a_log(self):
+        swiftc = shutil.which('swiftc')
+        if not swiftc:
+            self.skipTest('swiftc missing')
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'voice-log-check'
+            built = subprocess.run(
+                [swiftc, '-parse-as-library', str(PACKAGING / 'VoiceLog.swift'), str(PACKAGING / 'VoiceLogCheck.swift'),
+                 '-framework', 'WebKit', '-o', str(binary)],
+                capture_output=True, text=True, timeout=300)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(ran.stdout.strip(), 'ok')
+        build = (ROOT / 'scripts/build-mac-app.sh').read_text()
+        self.assertIn('packaging/VoiceLog.swift', build)
+        self.assertNotIn('packaging/VoiceLogCheck.swift', build)
+        swift = (PACKAGING / 'EarendelWindow.swift').read_text()
+        self.assertIn('configuration.userContentController.add(VoiceLog(), name: VoiceLog.name)', swift)
+        self.assertIn('messageHandlers.earendelVoice', (PACKAGING / 'loader.js').read_text())
+
     def test_the_app_asks_for_the_microphone_and_is_signed_to_use_it(self):
         info = plistlib.loads((PACKAGING / 'Info.plist').read_bytes())
         self.assertIn('microfono', info['NSMicrophoneUsageDescription'])

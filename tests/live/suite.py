@@ -1,7 +1,8 @@
 """Runs the live scenarios against the running Earendel.app and writes a dated report.
 
 Called by run.sh (which builds the Swift driver first). Exit codes: 0 every scenario passed or
-was skipped, 1 a check failed, 2 refused to start, 3 something could not be driven (BLOCKED),
+was skipped, 1 a check failed, 2 refused to start, 3 something could not be driven (BLOCKED) or the
+app answered but the suite did not see it (UNSEEN),
 4 a --foreground run stopped because someone came back to the Mac.
 """
 
@@ -20,7 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import scenarios as sc  # noqa: E402
-from livekit import (ROOT, TOOL, Blocked, PersonBack, Driver, Result, Skipped, Tail, EVENTS, defaults_read,  # noqa: E402
+from livekit import (ROOT, TOOL, Blocked, PersonBack, Driver, Result, Skipped, Tail, Unseen, EVENTS, defaults_read,  # noqa: E402
                      open_requests, other_model_jobs, swap_used_mb, write_report)
 
 
@@ -152,6 +153,7 @@ def _run(a, opts, d, ctx, run_dir, stamp, run_id, seed) -> int:
         print(f"▶ {title}", flush=True)
         t0 = time.monotonic()
         try:
+            _settle(ctx)
             fn(ctx)
         except PersonBack as e:
             # Foreground part over: the person is back. Cleanup and memory still run, background only.
@@ -160,6 +162,10 @@ def _run(a, opts, d, ctx, run_dir, stamp, run_id, seed) -> int:
             ctx.result.status, ctx.result.reason = "STOPPED", stopped
         except Skipped as e:
             ctx.result.status, ctx.result.reason = "SKIP", str(e)
+        except Unseen as e:
+            # The host has the request and its end: the app answered, the suite's reading missed it.
+            ctx.result.status = "UNSEEN" if ctx.result.status != "FAIL" else "FAIL"
+            ctx.result.reason = str(e)
         except Blocked as e:
             ctx.result.status = "BLOCKED" if ctx.result.status != "FAIL" else "FAIL"
             ctx.result.reason = f"could not drive the app: {e}"
@@ -194,9 +200,28 @@ def _run(a, opts, d, ctx, run_dir, stamp, run_id, seed) -> int:
         return 1
     if stopped:
         return 4
-    if any(r.status == "BLOCKED" for r in results):
+    if any(r.status in ("BLOCKED", "UNSEEN") for r in results):
         return 3
     return 0
+
+
+def _settle(ctx, limit_s: float = 600) -> None:
+    """A step starts only once the host has ended every request of the last minutes: a step that
+    gave up early leaves its answer running, and the next step would type into a busy app and
+    read its events as its own (live run rd213: terminal ran while the long document answered)."""
+    if ctx.d.dry:
+        return
+    busy = open_requests(ctx.events, 900, ctx.started_at)
+    if not busy:
+        return
+    t0 = time.monotonic()
+    done = ctx.d.wait(lambda: not open_requests(ctx.events, 900, ctx.started_at), limit_s)
+    ids = ", ".join(r[:8] for r in busy)
+    if done:
+        ctx.note("waited for the previous request", f"{ids} ended after {time.monotonic() - t0:.0f} s")
+    else:
+        ctx.note("previous request still running", f"{ids} after {limit_s:.0f} s")
+    ctx.claimed.update(busy)
 
 
 def _capture(ctx: sc.Ctx) -> None:

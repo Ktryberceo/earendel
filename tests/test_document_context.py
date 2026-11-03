@@ -198,7 +198,8 @@ class TableFigures(unittest.TestCase):
             cb.file_record = original
         self.assertIn("answer from them directly, without calling search_document", body["messages"][0]["content"])
         for group in cb.file_groups(body):
-            self.assertEqual(group, [{"type": "text", "name": "utenze-2023-2025.csv", "content": text}])
+            # Full context: Open WebUI asks the model for search queries unless every file is (final28f).
+            self.assertEqual(group, [{"type": "text", "name": "utenze-2023-2025.csv", "content": text, "context": "full"}])
         self.assertIn("salvo quando", cb.ARC_SYSTEM or (Path(__file__).resolve().parents[1] / "scripts" / "pin-chat-models.py").read_text())
 
     def test_the_figures_are_quoted_as_they_are(self):

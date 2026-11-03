@@ -623,6 +623,69 @@ except (SyntaxError, ValueError) as e:
         Some(())
     }
 
+    /// Begin a `run_command_as`: alone, as the background command (a `command_runner` twin), or
+    /// as the one command beside a running background command; `None` when busy.
+    fn begin_command(&self) -> Option<Slot> {
+        let mut state = self.shared();
+        if !state.api_sessions.is_empty() {
+            return None;
+        }
+        if !state.running {
+            state.running = true;
+            if self.live.is_some() {
+                state.background = Some((Vec::new(), None));
+                return Some(Slot::Background);
+            }
+            return Some(Slot::Alone);
+        }
+        // Only while the background run holds its ports: none yet, or no longer (it is ending).
+        let leased = state.background.as_ref().is_some_and(|(ports, _)| !ports.is_empty());
+        if self.live.is_none() && leased && state.beside.is_none() {
+            state.beside = Some(None);
+            state.beside_stop = Some(Event::new());
+            return Some(Slot::Beside);
+        }
+        None
+    }
+
+    /// The end of a run [`Self::begin_command`] began: the workspace stays running while the
+    /// other of a background command and the one beside it lasts.
+    fn end_command(&self, slot: Slot) {
+        let mut state = self.shared();
+        match slot {
+            Slot::Alone => state.running = false,
+            Slot::Background => {
+                state.background = None;
+                state.running = state.beside.is_some();
+            }
+            Slot::Beside => {
+                state.beside = None;
+                state.beside_stop = None;
+                state.running = state.background.is_some();
+            }
+        }
+    }
+
+    /// Before the background run gives its ports back: stop the command beside it, whose policy
+    /// may connect to them, and wait for it to end (its process group is killed at once).
+    fn stop_beside(&self) {
+        // In one critical section: no command may begin beside it from now on, and the one that
+        // runs is stopped.
+        let stop = {
+            let mut state = self.shared();
+            if let Some((ports, _)) = state.background.as_mut() {
+                ports.clear();
+            }
+            state.beside_stop.clone()
+        };
+        let Some(stop) = stop else { return };
+        stop.set();
+        let asked = std::time::Instant::now();
+        while self.shared().beside.is_some() && asked.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
     /// The `finally` of the lease-cancelling runs: release leases, forget the event, not running.
     pub(crate) fn end(&self) {
         self.release_loopback_leases();
@@ -957,9 +1020,9 @@ except (SyntaxError, ValueError) as e:
                 ..base.with_reason("sandbox_unavailable")
             });
         }
-        if self.begin(false).is_none() {
+        let Some(slot) = self.begin_command() else {
             return Ok(base.with_reason("workspace_busy"));
-        }
+        };
         let private_name = uuid4_hex();
         let private = PathBuf::from(self.path_of(&format!(".earendel-tmp/{private_name}")));
         // The shell's PATH: links to the allowed programs, in host-owned .earendel/ (never
@@ -981,7 +1044,11 @@ except (SyntaxError, ValueError) as e:
             rustc,
             &mut ports,
             extra,
+            slot,
         );
+        if slot == Slot::Background {
+            self.stop_beside();
+        }
         if let Some(ports) = ports.as_mut() {
             ports.close();
         }
@@ -989,7 +1056,7 @@ except (SyntaxError, ValueError) as e:
         if let Some(shell_bin) = &shell_bin {
             let _ = std::fs::remove_dir_all(shell_bin);
         }
-        self.set_running(false);
+        self.end_command(slot);
         match result {
             Ok(report) => Ok(report),
             Err(Error::Workspace(error)) => Ok(Report {
@@ -1019,6 +1086,7 @@ except (SyntaxError, ValueError) as e:
         rustc: bool,
         ports: &mut Option<TestPorts>,
         extra: &BTreeMap<String, String>,
+        slot: Slot,
     ) -> Result<Report> {
         let base = Report::base(true);
         self.root.mkdir(&format!(".earendel-tmp/{private_name}"))?;
@@ -1076,8 +1144,38 @@ except (SyntaxError, ValueError) as e:
                 (Sweep::Homes, self.policy_text(&step, &options)?)
             }
         };
+        let mut policy = policy;
+        let mut beside_stop = None;
+        {
+            let mut state = self.shared();
+            let marker = policy::policy_marker(&policy);
+            match slot {
+                Slot::Alone => {}
+                Slot::Background => {
+                    state.background = Some((self.last_test_ports.clone(), marker));
+                }
+                Slot::Beside => {
+                    // Connect only, to the background command's ports: its server holds them.
+                    for port in state.background.as_ref().map(|(p, _)| p.clone()).unwrap_or_default() {
+                        policy.push_str(&format!("\n(allow network-outbound (remote tcp {}))", policy::quote(&format!("localhost:{port}"))));
+                    }
+                    state.beside = Some(policy::policy_marker(&policy));
+                    beside_stop = state.beside_stop.clone();
+                }
+            }
+        }
         let mut request = Request::new(command.to_vec(), policy, &step, timeout);
+        // The other run's processes (the background server, or the command beside it) are not
+        // this run's leftovers.
+        let shared = self.shared.clone();
+        request.spare = Some(Box::new(move || {
+            let state = shared.lock().unwrap_or_else(|e| e.into_inner());
+            let beside = state.beside.clone().flatten();
+            state.background.as_ref().and_then(|(_, m)| m.clone()).into_iter().chain(beside).collect()
+        }));
         request.cancel = self.stop_events(cancel);
+        let own_stops = request.cancel.clone();
+        request.cancel.extend(beside_stop.clone());
         request.sweep = sweep;
         request.cwd = (!cwd.is_empty()).then(|| self.root.path().join(cwd));
         request.file_limit = file_limit;
@@ -1086,10 +1184,15 @@ except (SyntaxError, ValueError) as e:
         request.path = shell_bin.map(|p| p.to_string_lossy().into_owned());
         request.live = self.live.clone();
         let outcome = self.execute(request)?;
-        let result = Report {
+        let mut result = Report {
             artifacts: Some(Vec::new()),
             ..Report::from_outcome(&outcome)
         };
+        // Stopped because the background run ended (stop_beside), not by its caller: a failed
+        // command with its reason, never a cancel, which ends the whole job (live 2026-11-03).
+        if result.cancelled && beside_stop.as_ref().is_some_and(Event::is_set) && !own_stops.iter().any(Event::is_set) {
+            result = Report { ok: false, cancelled: false, ..result.with_reason("background_ended") };
+        }
         if self.source_hashes()? != before {
             self.invalidate_artifacts();
             return Ok(Report {
@@ -1220,4 +1323,12 @@ pub(crate) fn left_behind(working: &Path) -> Option<Vec<String>> {
     names.sort();
     names.truncate(10);
     (!names.is_empty()).then_some(names)
+}
+
+/// Which run a `run_command_as` is ([`Workspace::begin_command`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Slot {
+    Alone,
+    Background,
+    Beside,
 }

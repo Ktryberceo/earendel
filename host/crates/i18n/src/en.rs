@@ -686,4 +686,9 @@ pub static EN: &[(&str, &str)] = &[
      "\n\n_{} did this project in the cloud, with your consent for {}: the files it read left the Mac ({})._"),
     ("\n\n_Il progetto è rimasto sul Mac: {}. L'ha fatto Arc sul Mac._",
      "\n\n_The project stayed on the Mac: {}. Arc did it on the Mac._"),
+    // engine/voice.rs
+    ("Arc non riesce ad ascoltare adesso: la memoria del Mac è piena. Riprova tra poco, o scrivi il messaggio.",
+     "Arc cannot listen right now: the Mac's memory is full. Try again shortly, or type the message."),
+    ("Arc non riesce a parlare adesso: la memoria del Mac è piena. La risposta resta scritta nella chat.",
+     "Arc cannot speak right now: the Mac's memory is full. The answer stays written in the chat."),
 ];

@@ -237,7 +237,7 @@ fn live_routing_sets() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../bench/routing");
     let only: Vec<String> = std::env::var("EARENDEL_LIVE_ROUTING_SETS").unwrap_or_default().split(',').filter(|s| !s.is_empty()).map(str::to_string).collect();
     let mut lines = Vec::new();
-    for set in ["requests", "heldout-h1", "heldout-h1-en", "attachments-a1", "commands-c1", "followups-f1"] {
+    for set in ["requests", "heldout-h1", "heldout-h1-en", "attachments-a1", "attachments-r1", "commands-c1", "followups-f1"] {
         if !only.is_empty() && !only.iter().any(|s| s == set) {
             continue;
         }
@@ -292,8 +292,8 @@ impl ModelStream for Answers {
 
 /// Measured live 2026-11-02 (bench/routing, 279 cases, Light): without thinking the classifier took
 /// 2 s instead of about 12 but sent 9 chat requests to a project, a file or a command and kept 3
-/// commands on attachments in the chat. Its quick «chat» stands only without attachments; any other
-/// path, or any attachment, is decided again with thinking.
+/// commands on attachments in the chat. Its quick «chat» stands without attachments, or on text
+/// documents for a message that asks for no work; any other path is decided again with thinking.
 #[test]
 fn a_quick_choice_stands_only_for_the_chat_without_attachments() {
     // check.sh turns the classifier off (EARENDEL_AGENT_OFF=1): there is no quick choice to test.
@@ -315,10 +315,86 @@ fn a_quick_choice_stands_only_for_the_chat_without_attachments() {
     assert_eq!(run(&mut maybe, vec![develop.clone(), answer.clone()]), ("chat".to_string(), vec![false, true]));
     let mut build = user("Costruiscimi un programma che rinomina le foto per data");
     assert_eq!(run(&mut build, vec![develop.clone(), develop.clone()]).1, vec![false, true]);
-    // With an attachment even a quick «chat» is decided with thinking.
+    // With an attachment other than a text document even a quick «chat» is decided with thinking;
+    // on a text document it stands when the message asks for no work.
     let mut attached = user("che cosa c'è qui dentro, a grandi linee, secondo te");
-    attached["files"] = json!([{"type": "file", "id": "f1", "name": "note.pdf"}]);
-    assert_eq!(run(&mut attached, vec![answer.clone(), answer]).1, vec![false, true]);
+    attached["files"] = json!([{"type": "file", "id": "f1", "name": "note.zip"}]);
+    assert_eq!(run(&mut attached, vec![answer.clone(), answer.clone()]).1, vec![false, true]);
+    let mut document = user("che cosa c'è qui dentro, a grandi linee, secondo te");
+    document["files"] = json!([{"type": "file", "id": "f1", "name": "note.pdf"}]);
+    assert_eq!(run(&mut document, vec![answer.clone(), answer]).1, vec![false]);
+}
+
+/// Live final28c (2026-11-03): a question on a long attached text routed in 12,966 and 15,112 ms,
+/// because every turn with an attachment had a thinking call after the quick «chat». A question that
+/// asks for no work (no work word, no other sign of work) keeps the quick «chat»; the three commands
+/// on attachments the quick call kept in the chat on 2026-11-02 (bench/routing commands-c1) keep both
+/// calls, as does any turn with a work word.
+#[test]
+fn an_attachment_question_without_work_routes_in_one_quick_call() {
+    if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
+        return;
+    }
+    let answer = json!({"name": "reply", "arguments": {"kind": "answer"}});
+    let calls = |text: &str, name: &str| {
+        let mut body = user(text);
+        body["files"] = json!([{"type": "file", "id": "eval-0", "name": name}]);
+        let mut stream = Answers { replies: vec![answer.clone(), answer.clone()], thinks: Vec::new() };
+        let route = route_request(&mut body, false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
+        (route["route"].as_str().unwrap_or("").to_string(), stream.thinks)
+    };
+    // The first is settled by the rules (one question on a document); the second asks the classifier.
+    for (text, name) in [("Chi diresse il restauro della torre?", "relazione.pdf"),
+                         ("Chi racconta la storia? In quale città vive la famiglia? Rispondi in tre righe.", "cronaca.txt")] {
+        let (route, thinks) = calls(text, name);
+        assert_eq!(route, "chat", "{text}");
+        assert!(!thinks.contains(&true), "{text}: no thinking call ({thinks:?})");
+    }
+    for (text, name) in [("Converti questa immagine in JPG", "schema.png"),
+                         ("Quanti utenti unici ci sono nel log?", "accessi.log"),
+                         ("Scrivimi un programma che riassume questo documento", "relazione.pdf")] {
+        assert_eq!(calls(text, name).1, vec![false, true], "{text}: still decided with thinking");
+    }
+    // A count on an attached table is settled by the rules (the chat computes the figures, accepted
+    // for this case since 2026-10-19), never by the quick call alone.
+    assert_eq!(calls("Quante righe ci sono in questo CSV?", "ordini.csv"), ("chat".to_string(), vec![]));
+}
+
+/// Live final28d (2026-11-03, request 89cf6741): three questions on a 120 KB attached text and
+/// «Rispondi in tre righe.» waited 14.3 s for the classifier (quick and thinking) under 25 GB of swap.
+/// Questions on attached documents, with sentences that only shape or read the answer, are settled by
+/// the rules; a sentence that asks for anything else still goes to the classifier.
+#[test]
+fn several_questions_on_an_attached_document_route_by_rule() {
+    let routed_on = |text: &str, name: &str, history: bool| {
+        let mut body = user(text);
+        let file = json!([{"type": "file", "id": "doc-0", "name": name}]);
+        if history {
+            body["messages"] = json!([{"role": "user", "content": "Ecco il diario.", "files": file},
+                                      {"role": "assistant", "content": "Letto."},
+                                      {"role": "user", "content": text}]);
+        } else {
+            body["files"] = file;
+        }
+        let (route, asked) = routed(&mut body, false, &mut Routes::new());
+        (route.and_then(|r| r["route"].as_str().map(str::to_string)), asked)
+    };
+    for (text, name, history) in [
+        ("Nel file allegato diario-k7f2.txt: Dove nacque l'autrice? Quanti figli ebbe? Chi pubblicò il libro? Rispondi in tre righe.", "diario-k7f2.txt", false),
+        ("In quale anno partì la spedizione? E chi la guidava? Rispondi in due righe.", "diario.md", true),
+        ("Chi firmò il contratto? Quando scade? Spiega in breve le penali.", "contratto.pdf", false),
+        ("Who wrote the report? Which city is it about? Answer in two lines.", "report.docx", false),
+    ] {
+        assert_eq!(routed_on(text, name, history), (Some("chat".to_string()), 0), "{text}");
+    }
+    for (text, name) in [
+        ("Chi firmò il contratto? Poi salvalo in PDF.", "contratto.txt"),
+        ("Quante righe ha il file? Scrivi uno script che le conti.", "note.txt"),
+        ("Dove nacque l'autrice? Rispondi in tre righe.", "foto.png"),
+        ("Chi lo ha scritto? Correggi gli errori di battitura.", "lettera.docx"),
+    ] {
+        assert_eq!(routed_on(text, name, false).1, 1, "{text}: still asks the classifier");
+    }
 }
 
 fn file_choice(format: &str) -> impl FnMut(Value, bool) -> Result<Value, AgentError> + '_ {
@@ -671,12 +747,14 @@ impl ModelStream for StandIn {
 /// that asks for a program still asks the model, and with Light loaded nothing changes.
 #[test]
 fn a_chat_question_never_takes_the_chat_slot_of_the_model_standing_in_for_the_router() {
+    // The messages end in a sentence the document rules leave to the classifier («Tre righe al
+    // massimo.»): with «Rispondi in tre righe.» they are settled before it (several_questions_on_…).
     if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
         return;
     }
     let document = "Il racconto comincia in una casa sul fiume. ".repeat(2000);
     let questions = "Nel testo allegato diario.txt: chi racconta la storia? In quale città vive la famiglia? \
-                     Quanti anni ha la sorella minore quando parte? Rispondi in tre righe.";
+                     Quanti anni ha la sorella minore quando parte? Tre righe al massimo.";
     let mut body = json!({"model": "qwen3.6:35b-coding", "files": [{"type": "file", "id": "d1", "name": "diario.txt"}],
                           "messages": [{"role": "system", "content": document}, {"role": "user", "content": questions}]});
     let mut stream = StandIn { sent: Vec::new() };
@@ -687,7 +765,7 @@ fn a_chat_question_never_takes_the_chat_slot_of_the_model_standing_in_for_the_ro
     let follow = json!({"model": "qwen3.6:35b-coding",
                         "messages": [{"role": "system", "content": document}, {"role": "user", "content": questions, "files": [{"type": "file", "id": "d1", "name": "diario.txt"}]},
                                      {"role": "assistant", "content": "Racconta il fratello maggiore."},
-                                     {"role": "user", "content": "E il padre che lavoro fa? Dove va la sorella? Rispondi in due righe."}]});
+                                     {"role": "user", "content": "E il padre che lavoro fa? Dove va la sorella? Due righe bastano."}]});
     let mut stream = StandIn { sent: Vec::new() };
     let route = route_request(&mut follow.clone(), false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
     assert!(stream.sent.is_empty());
@@ -719,3 +797,51 @@ fn the_engine_reply_tells_when_a_chat_model_stands_in_for_the_router() {
     assert!(!router_stands_in(b"not json"));
 }
 
+
+/// Live final28c (2026-11-03), Light loaded: on a 120 KB (~28k-token) attached text, routing took
+/// 12,966 ms and 15,112 ms, a short chat 1,822 ms. Each classifier request built for such a turn, in
+/// the shape Open WebUI sends it (the extracted text in the file item, the retrieved text in the
+/// system message, a long earlier answer), carries the person's words, the earlier turns cut short,
+/// the file's name and its first lines only: never the document.
+#[test]
+fn a_classifier_request_never_carries_the_attached_document() {
+    // «Tre righe al massimo.» keeps these turns with the classifier (several_questions_on_…).
+    if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
+        return;
+    }
+    let line = "Il racconto comincia in una casa sul fiume, dove la famiglia vive da tre generazioni.\n";
+    let document = format!("{}La sorella minore parte a diciassette anni per Trieste.\n{}", line.repeat(700), line.repeat(700));
+    assert!(document.len() > 120_000);
+    let file = json!({"type": "file", "id": "d1", "name": "cronaca.txt",
+                      "file": {"id": "d1", "filename": "cronaca.txt", "data": {"content": document}, "meta": {"name": "cronaca.txt"}}});
+    let preview = crate::chat_commands::attachment_preview("cronaca.txt", document.as_bytes()).unwrap();
+    let first = "Nel documento allegato cronaca.txt: chi racconta la storia? In quale città vive la famiglia? \
+                 Quanti anni ha la sorella minore quando parte? Tre righe al massimo.";
+    let answer = "La storia è raccontata dal fratello maggiore. ".repeat(200);
+    let turns = [
+        json!({"model": "qwen3.6:35b-coding", "files": [file.clone()], PREVIEW_KEY: {"d1": preview},
+               "messages": [{"role": "system", "content": document.clone()}, {"role": "user", "content": first}]}),
+        json!({"model": "qwen3.6:35b-coding", "files": [file.clone()], PREVIEW_KEY: {"d1": preview},
+               "messages": [{"role": "system", "content": document.clone()},
+                            {"role": "user", "content": first, "files": [file.clone()]},
+                            {"role": "assistant", "content": answer},
+                            {"role": "user", "content": "E il padre che lavoro fa? Dove va la sorella? Due righe bastano."}]}),
+        // The same text pasted into the message instead of attached.
+        json!({"model": "qwen3.6:35b-coding",
+               "messages": [{"role": "user", "content": format!("{first}\n\n{document}")}]}),
+    ];
+    let mut plain = Recorder { sent: Vec::new() };
+    route_request(&mut user(first), false, None, None, &mut Routes::new(), None, &mut plain).unwrap();
+    let bare = plain.sent.iter().map(|r| r.to_string().len()).max().unwrap();
+    for turn in turns {
+        let mut stream = Recorder { sent: Vec::new() };
+        route_request(&mut turn.clone(), false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
+        assert!(!stream.sent.is_empty());
+        for request in &stream.sent {
+            let size = request.to_string().len();
+            eprintln!("classifier request: {size} bytes (without attachments {bare})");
+            assert!(size <= bare + 4096, "{size} bytes against {bare} without attachments");
+            assert!(!request.to_string().contains("diciassette anni"), "the document reached the classifier");
+        }
+    }
+}

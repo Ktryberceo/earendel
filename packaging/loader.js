@@ -1806,6 +1806,520 @@
   });
 })();
 
+// Voice conversation microphone (final28): Open WebUI 0.11.4's call («In ascolto…», CallOverlay.svelte)
+// asks for the microphone with echoCancellation, so WebKit captures through Apple's voice processing.
+// On the founder's Universal Audio Thunderbolt interface (34 inputs) that processing hands the page
+// digital silence (its own report: uplink rms −119.8 dB for the whole call, 2026-11-03), so Open
+// WebUI never heard a word and never sent one: no transcription request in any log. Every audio-only
+// request now gets a stream made here:
+// - a stream that stays below −100 dBFS (no real microphone is that quiet) is asked for again
+//   without voice processing; if that is dead too, the page says so instead of listening forever;
+// - a gate passes the voice and gives zeros between words, so Open WebUI's own rule (any frequency
+//   above −55 dB is sound, 2 s below it ends the sentence) works over fans and a room's noise;
+// - without voice processing nothing cancels Arc's voice from the speakers, so the microphone is
+//   closed while Arc speaks (interrupting by voice needs the processing).
+// final28e live (12:38–12:40): Apple's processing took 2.2 s to start, and the page gave up on it
+// after 1.5 s; the plain capture then ran 35 s and Open WebUI still heard nothing. Without
+// autoGainControl a preamp at low gain gives a voice far under the −60 dBFS the gate asked for and
+// the −55 dB Open WebUI listens for. So the processing gets 3.5 s; without it the gate opens on a
+// voice ≈ 10 dB over the room down to −80 dBFS and a gain lifts the voice to about −26 dBFS; after
+// one dead processed stream, later calls in the page ask for the plain microphone at once.
+// The page sends its numbers (levels in dBFS, gate, gain, which input) once a second to the app,
+// which writes them to Application Support/Earendel/voice.log (VoiceLog.swift).
+// The levels of the microphone and of Arc's voice (the page's #audioElement) feed the voice orb.
+(function () {
+  if (typeof navigator === "undefined" || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+  var devices = navigator.mediaDevices;
+  if (devices.getUserMedia.__earendel) return;
+  var original = devices.getUserMedia.bind(devices);
+  var TICK = 0.05;            // seconds between two looks at the levels (WebKit slows timers in a
+                              // covered window: every rule counts the time that really passed)
+  var DEAD = 1e-5;            // −100 dBFS
+  var DEAD_AFTER = 3.5;       // seconds of a dead stream before asking again
+  var VOICE = 1e-3;           // −60 dBFS: quieter than this is never speech, after the processing
+  var QUIET = 1e-4;           // −80 dBFS: the same without it, where no gain lifted the voice
+  var TARGET = 0.05;          // −26 dBFS: where the gain puts a plain voice
+  var MAX_GAIN = 1000;        // +60 dB at most
+  var OVER_FLOOR = 3.2;       // ≈ 10 dB over the room's noise
+  var HOLD = 0.5;             // the gate stays open between syllables
+  var ECHO_HOLD = 0.3;        // and stays closed this long after Arc's voice stops
+  var PLAIN = {echoCancellation: false, noiseSuppression: false, autoGainControl: false};
+  var voice = {mic: 0, out: 0, live: false, dead: false, plain: false, speaking: false};
+  var context = null;
+  var processingDead = false; // a processed stream was dead in this page: ask without it at once
+
+  function audioOnly(constraints) { return !!(constraints && constraints.audio && !constraints.video); }
+  function plain(constraints) {
+    var audio = typeof constraints.audio === "object" ? Object.assign({}, constraints.audio) : {};
+    return {audio: Object.assign(audio, PLAIN)};
+  }
+  // The gate: the room's floor falls at once with the level and rises about 3 dB a second, so a
+  // steady noise closes it within seconds and a voice ≈ 10 dB over the floor opens it.
+  function gate(state, rms, dt, least) {
+    if (!(state.floor > 0)) state.floor = Math.max(rms, DEAD);
+    if (rms < state.floor) state.floor = Math.max(rms, DEAD);
+    else state.floor = Math.min(0.05, state.floor * Math.pow(2, dt * 0.5));
+    var loud = rms > Math.max(state.floor * OVER_FLOOR, least || VOICE);
+    state.hold = loud ? HOLD : Math.max(0, (state.hold || 0) - dt);
+    state.open = loud || state.hold > 0;
+    return state.open;
+  }
+  function level(analyser, buffer) {
+    analyser.getFloatTimeDomainData(buffer);
+    var sum = 0, peak = 0;
+    for (var i = 0; i < buffer.length; i++) {
+      var v = buffer[i];
+      sum += v * v;
+      if (v > peak) peak = v; else if (-v > peak) peak = -v;
+    }
+    return {rms: Math.sqrt(sum / buffer.length), peak: peak};
+  }
+  function db(v) { return v > 0 ? Math.round(200 * Math.log(v) / Math.LN10) / 10 : -200; }
+  // To the app (VoiceLog.swift): numbers, booleans and the input's name, nothing the person said.
+  function report(event, fields) {
+    try {
+      var handler = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.earendelVoice;
+      if (handler) handler.postMessage(Object.assign({event: event}, fields || {}));
+    } catch (e) { /* no app: nothing to write */ }
+  }
+  function audioContext() {
+    if (context) return context;
+    var Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return null;
+    context = new Ctor();
+    return context;
+  }
+  // Arc's voice: Open WebUI plays every spoken sentence in #audioElement from a blob. Its sound is
+  // never routed through Web Audio (WebKit's media-element source gave zeros on a test page, which
+  // would silence Arc): the same blob is decoded once into a loudness envelope, 20 values a second,
+  // read at the element's currentTime.
+  var RATE = 20, envelopes = {}, order = [], envelope = null, watched = null;
+  function envelopeOf(data, sampleRate) {
+    var step = Math.max(1, Math.round(sampleRate / RATE)), out = new Float32Array(Math.ceil(data.length / step));
+    for (var i = 0; i < out.length; i++) {
+      var sum = 0, n = 0;
+      for (var j = i * step; j < Math.min(data.length, (i + 1) * step); j++) { sum += data[j] * data[j]; n++; }
+      out[i] = n ? Math.sqrt(sum / n) : 0;
+    }
+    return out;
+  }
+  function watchOutput(ctx) {
+    var element = document.getElementById("audioElement");
+    if (!element || element === watched || !element.addEventListener) return;
+    watched = element;
+    element.addEventListener("play", function () {
+      var src = element.currentSrc || element.src;
+      envelope = envelopes[src] || null;
+      if (envelope || !src || typeof fetch !== "function" || !ctx.decodeAudioData) return;
+      fetch(src).then(function (response) { return response.arrayBuffer(); }).then(function (bytes) {
+        return new Promise(function (ok, no) { ctx.decodeAudioData(bytes, ok, no); });
+      }).then(function (audio) {
+        var out = envelopeOf(audio.getChannelData(0), audio.sampleRate);
+        envelopes[src] = out;
+        order.push(src);
+        while (order.length > 16) delete envelopes[order.shift()];
+        if ((element.currentSrc || element.src) === src) envelope = out;
+      }).catch(function () { /* no envelope: Arc still speaks, the orb ripples less */ });
+    });
+  }
+  function outputLevel() {
+    if (!watched || !envelope || watched.paused || watched.muted) return 0;
+    return envelope[Math.floor(watched.currentTime * RATE)] || 0;
+  }
+
+  function wrap(raw, constraints, plainFirst) {
+    var ctx = audioContext();
+    if (!ctx || !ctx.createMediaStreamDestination) return raw;
+    if (ctx.state !== "running" && ctx.resume) ctx.resume();
+    watchOutput(ctx);
+    var analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    var buffer = new Float32Array(analyser.fftSize);
+    // The gate decides a tick late: the voice waits as long, so a word's start is not cut.
+    var delay = ctx.createDelay(1);
+    delay.delayTime.value = TICK + 0.02;
+    var valve = ctx.createGain();
+    valve.gain.value = 0;
+    var boost = ctx.createGain();
+    boost.gain.value = 1;
+    var destination = ctx.createMediaStreamDestination();
+    delay.connect(boost);
+    boost.connect(valve);
+    valve.connect(destination);
+    var source = null, deadFor = 0, retried = false, stopped = false, echo = 0, gain = 1, spoken = 0, since = 0;
+    var state = {floor: 0, hold: 0, open: false};
+    var clock = typeof performance !== "undefined" && performance.now ? function () { return performance.now(); } : function () { return Date.now(); };
+    var last = clock();
+    function attach(stream) {
+      if (source) source.disconnect();
+      raw = stream;
+      source = ctx.createMediaStreamSource(stream);
+      source.connect(analyser);
+      source.connect(delay);
+      deadFor = 0;
+      var input = stream.getAudioTracks ? stream.getAudioTracks()[0] : null;
+      var settings = input && input.getSettings ? input.getSettings() : {};
+      report("open", {plain: voice.plain, label: String(input && input.label || "").slice(0, 80),
+        channels: settings.channelCount || 0, rate: settings.sampleRate || 0, context: ctx.sampleRate || 0});
+    }
+    function stopRaw() { raw.getTracks().forEach(function (track) { track.stop(); }); }
+    voice.live = true; voice.dead = false; voice.plain = !!plainFirst;
+    attach(raw);
+    var timer = setInterval(function () {
+      if (stopped) return;
+      var at = clock(), dt = Math.min(1, Math.max(0.001, (at - last) / 1000));
+      last = at;
+      var heard = level(analyser, buffer);
+      voice.out = outputLevel();
+      voice.speaking = !!(watched && !watched.paused && !watched.muted);
+      echo = voice.speaking ? ECHO_HOLD : Math.max(0, echo - dt);
+      // A suspended context reads zeros too: only a running one can tell a dead stream.
+      if (heard.peak >= DEAD) { deadFor = 0; voice.dead = false; } else if (ctx.state === "running") deadFor += dt;
+      if (deadFor >= DEAD_AFTER && !retried) {
+        // The other way of asking: without the processing, or with it if the plain one was dead.
+        retried = true;
+        if (!plainFirst) processingDead = true;
+        report("retry", {plain: !plainFirst, after: Math.round(deadFor * 10) / 10});
+        stopRaw();
+        original(plainFirst ? constraints : plain(constraints)).then(function (stream) {
+          if (stopped) { stream.getTracks().forEach(function (track) { track.stop(); }); return; }
+          voice.plain = !plainFirst;
+          attach(stream);
+        }, function () { voice.dead = true; report("dead", {refused: true}); });
+      } else if (deadFor >= DEAD_AFTER && !voice.dead) {
+        voice.dead = true;
+        report("dead", {refused: false});
+      }
+      var closed = voice.plain && echo > 0;
+      voice.mic = closed ? 0 : heard.rms;
+      var open = !closed && gate(state, heard.rms, dt, voice.plain ? QUIET : VOICE);
+      // Without the processing nothing sets the level: the voice's own loudness (fast up, about
+      // 3 dB a second down while it speaks) decides the gain.
+      if (voice.plain && open && heard.rms > (state.floor || 0) * OVER_FLOOR) {
+        spoken = Math.max(heard.rms, spoken * Math.pow(0.5, dt * 0.5));
+        gain = Math.min(MAX_GAIN, Math.max(1, TARGET / spoken));
+      } else if (!voice.plain) {
+        gain = 1;
+      }
+      boost.gain.setTargetAtTime(gain, ctx.currentTime, 0.02);
+      valve.gain.setTargetAtTime(open ? 1 : 0, ctx.currentTime, 0.01);
+      since += dt;
+      if (since >= 1) {
+        since = 0;
+        report("level", {rms: db(heard.rms), peak: db(heard.peak), floor: db(state.floor), gain: Math.round(gain * 10) / 10,
+          sent: db(open ? heard.rms * gain : 0), open: !!open, plain: voice.plain, dead: voice.dead,
+          speaking: voice.speaking, running: ctx.state === "running"});
+      }
+    }, TICK * 1000);
+    var track = destination.stream.getAudioTracks()[0];
+    if (track) {
+      var stop = track.stop.bind(track);
+      track.stop = function () {
+        stopped = true;
+        clearInterval(timer);
+        stopRaw();
+        if (source) source.disconnect();
+        voice.live = false; voice.mic = 0;
+        report("stop", {});
+        stop();
+      };
+    }
+    return destination.stream;
+  }
+
+  var wrapped = function (constraints) {
+    if (!audioOnly(constraints)) return original(constraints);
+    var plainFirst = processingDead;
+    var asked = plainFirst ? original(plain(constraints)).catch(function () { plainFirst = false; return original(constraints); })
+      : original(constraints);
+    return asked.then(function (raw) {
+      try { return wrap(raw, constraints, plainFirst); } catch (e) { return raw; }
+    });
+  };
+  wrapped.__earendel = true;
+  devices.getUserMedia = wrapped;
+  window.__earendelVoice = {state: voice, gate: gate, plain: plain, envelopeOf: envelopeOf};
+})();
+
+// Voice orb (final28): the call's Arc logo becomes the site's field of light (earendel.io,
+// site/js/cosmos.js on ai/site-copy): the Einstein ring with Earendel on its arc, the Earendel
+// symbol, drawn with plain WebGL inside a dark lens. Idle (nothing to hear) the particles hold the
+// symbol and breathe; listening they open into the ring, cold, and the ring swells and trembles with
+// the microphone; thinking (Open WebUI's spinner) the ring turns fast; speaking it warms to amber and
+// ripples with Arc's voice. 30 frames a second at most, only while the call is open and the page
+// visible; with Reduce Motion one still frame per state, no movement.
+(function () {
+  if (typeof document === "undefined" || typeof window === "undefined" || typeof document.createElement !== "function" ||
+      typeof document.querySelector !== "function") return;
+  var t = window.__earendelText || function (text) { return text; };
+  var SYMBOL = "data:image/svg+xml;utf8," + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 512 512"><g fill="#fff">' +
+    '<path d="M4 256 A252 252 0 0 1 508 256 C492 305 444 333 391 324 C326 315 292 277 257 224 C217 160 193 116 153 116 C99 116 54 170 4 256 Z"/>' +
+    '<path d="M5.145 280 C14 228 58 186 97 192 C148 200 179 263 215 307 C265 368 318 382 371 370 C437 356 488 321 506.855 280 A252 252 0 0 1 5.145 280 Z"/></g></svg>');
+
+  // The orb's state from what the call shows and hears.
+  function orbState(spinner, voice) {
+    if (voice && voice.speaking) return "speaking";
+    if (spinner) return "thinking";
+    if (voice && voice.live && !voice.dead) return "listening";
+    return "idle";
+  }
+  var TARGETS = {
+    idle:      {sym: 1, listen: 0, think: 0, speak: 0},
+    listening: {sym: 0, listen: 1, think: 0, speak: 0},
+    thinking:  {sym: 0, listen: 0.4, think: 1, speak: 0},
+    speaking:  {sym: 0, listen: 0, think: 0, speak: 1}
+  };
+
+  var VS = [
+    "precision highp float;",
+    "attribute vec4 aSeed; attribute vec3 aSym;",
+    "uniform float uTime, uMic, uOut, uSym, uListen, uThink, uSpeak, uPx;",
+    "varying vec3 vCol; varying float vA; varying float vSpike;",
+    "const float TAU = 6.2831853;",
+    "float h(float n) { return fract(sin(n) * 43758.5453); }",
+    "vec3 ICE = vec3(0.78, 0.90, 0.96); vec3 WARM = vec3(1.0, 0.93, 0.80); vec3 AMBER = vec3(0.94, 0.62, 0.25);",
+    "void main() {",
+    "  vec4 q = aSeed; float kind = aSym.z;",
+    "  float spin = uTime * (0.05 + 0.9 * uThink);",
+    "  float an = q.x * TAU + spin;",
+    "  float arc = pow(abs(cos(an - 0.62 - spin)), 4.0);",
+    "  float w = (q.y + q.z + h(q.w * 13.1) - 1.5) * 0.07;",
+    "  float tremble = sin(uTime * 13.0 + q.w * 61.0) * uMic * 0.10;",
+    "  float ripple = sin(an * 5.0 - uTime * 6.0) * uOut * 0.09 * uSpeak;",
+    "  float r = 0.64 * (1.0 + w * (1.0 + arc)) + uMic * 0.16 * (0.4 + arc) + tremble * uListen + ripple;",
+    "  vec2 ring = vec2(cos(an), sin(an)) * r;",
+    "  float aRing = (0.22 + 1.6 * arc) * (0.7 + 1.2 * uMic * uListen + 1.4 * uOut * uSpeak);",
+    "  if (q.w < 0.06) {",            // the lens's warm core
+    "    float rc = pow(q.x, 2.0) * 0.14 * (1.0 + uOut * uSpeak);",
+    "    ring = vec2(cos(q.y * TAU), sin(q.y * TAU)) * rc; aRing = 0.9 + uOut * uSpeak;",
+    "  }",
+    "  vec2 sym = vec2(aSym.x, -aSym.y) * 0.66 * (1.0 + 0.02 * sin(uTime * 0.7 + q.x * 6.0));",
+    "  vec2 n = vec2(h(q.x * 11.3), h(q.y * 17.1)) - 0.5;",
+    "  vec2 p = mix(ring, sym, uSym) + n * sin(3.14159 * uSym) * 0.5;",
+    "  vec3 cold = mix(ICE, vec3(0.92, 0.96, 1.0), arc);",
+    "  vec3 col = mix(cold, mix(WARM, AMBER, 0.35 + 0.4 * arc), uSpeak);",
+    "  float al = mix(aRing, 0.75 + 0.25 * sin(uTime * 0.7 + q.x * 6.0), uSym);",
+    "  float size = 1.2 + pow(q.w, 5.0) * 3.0;",
+    "  vSpike = 0.0;",
+    "  if (kind > 1.5) {",              // Earendel, on the arc
+    "    p = mix(vec2(cos(0.62 + spin * 2.0), sin(0.62 + spin * 2.0)) * (0.64 + uMic * 0.16), vec2(0.33, 0.62) * 0.66, uSym);",
+    "    size = 22.0; al = 1.0; vSpike = 1.0; col = WARM;",
+    "  }",
+    "  gl_Position = vec4(p, 0.0, 1.0);",
+    "  gl_PointSize = max(1.0, size * uPx);",
+    "  vCol = col; vA = al;",
+    "}"
+  ].join("\n");
+  var FS = [
+    "precision mediump float;",
+    "varying vec3 vCol; varying float vA; varying float vSpike;",
+    "void main() {",
+    "  vec2 c = gl_PointCoord * 2.0 - 1.0; float d = dot(c, c); float g = exp(-d * 4.5);",
+    "  if (vSpike > 0.5) {",
+    "    g = exp(-d * 60.0) * 2.0 + exp(-d * 9.0) * 0.45;",
+    "    g += (exp(-abs(c.y) * 90.0) * (1.0 - abs(c.x)) + exp(-abs(c.x) * 90.0) * (1.0 - abs(c.y))) * 0.8;",
+    "  }",
+    "  if (g < 0.004) discard;",
+    "  vec3 col = vCol * vA * g;",
+    "  gl_FragColor = vec4(col, max(col.r, max(col.g, col.b)));",
+    "}"
+  ].join("\n");
+
+  function compile(gl, type, src) {
+    var s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  }
+
+  function Orb(canvas, still) {
+    var gl = canvas.getContext("webgl", {alpha: true, antialias: false, premultipliedAlpha: true});
+    if (!gl) return null;
+    var prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, VS));
+    gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    gl.useProgram(prog);
+    var N = 9000;
+    var seed = new Float32Array(N * 4), sym = new Float32Array(N * 3);
+    var rnd = (function (s) { return function () { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; }; })(20220330);
+    for (var i = 0; i < N; i++) {
+      for (var k = 0; k < 4; k++) seed[i * 4 + k] = rnd();
+      sym[i * 3 + 2] = i === 0 ? 2 : 0;
+    }
+    function buffer(data, name, size) {
+      var b = gl.createBuffer(), at = gl.getAttribLocation(prog, name);
+      gl.bindBuffer(gl.ARRAY_BUFFER, b);
+      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(at);
+      gl.vertexAttribPointer(at, size, gl.FLOAT, false, 0, 0);
+      return b;
+    }
+    buffer(seed, "aSeed", 4);
+    var symBuf = buffer(sym, "aSym", 3);
+    // The symbol's points, sampled from its own SVG (as the site does).
+    var img = new Image();
+    img.onload = function () {
+      var n = 160, cv = document.createElement("canvas");
+      cv.width = cv.height = n;
+      var cx = cv.getContext("2d");
+      cx.drawImage(img, 0, 0, n, n);
+      var data = cx.getImageData(0, 0, n, n).data, pts = [];
+      for (var y = 0; y < n; y++) for (var x = 0; x < n; x++) {
+        if (data[(y * n + x) * 4 + 3] > 128) pts.push((x / n) * 2 - 1, (y / n) * 2 - 1);
+      }
+      if (!pts.length) return;
+      for (var i = 1; i < N; i++) {
+        var j = Math.floor(rnd() * (pts.length / 2));
+        sym[i * 3] = pts[j * 2] + (rnd() - 0.5) * 0.012;
+        sym[i * 3 + 1] = pts[j * 2 + 1] + (rnd() - 0.5) * 0.012;
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, symBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, sym, gl.STATIC_DRAW);
+      dirty = true;
+    };
+    img.src = SYMBOL;
+    var U = {};
+    ["uTime", "uMic", "uOut", "uSym", "uListen", "uThink", "uSpeak", "uPx"].forEach(function (n) { U[n] = gl.getUniformLocation(prog, n); });
+    gl.disable(gl.DEPTH_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    var now = {sym: 1, listen: 0, think: 0, speak: 0, mic: 0, out: 0}, target = TARGETS.idle;
+    var dirty = true, time = 14, t0 = performance.now(), last = 0, dpr = Math.min(window.devicePixelRatio || 1, 2);
+    function resize() {
+      var w = Math.max(1, Math.round(canvas.clientWidth * dpr)), h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      gl.viewport(0, 0, canvas.width, canvas.height);
+    }
+    function draw() {
+      resize();
+      gl.uniform1f(U.uTime, time);
+      gl.uniform1f(U.uMic, still ? 0 : now.mic);
+      gl.uniform1f(U.uOut, still ? 0 : now.out);
+      gl.uniform1f(U.uSym, now.sym);
+      gl.uniform1f(U.uListen, now.listen);
+      gl.uniform1f(U.uThink, still ? 0 : now.think);
+      gl.uniform1f(U.uSpeak, now.speak);
+      gl.uniform1f(U.uPx, dpr * Math.max(0.6, canvas.clientHeight / 220));
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.drawArrays(gl.POINTS, 0, N);
+    }
+    return {
+      // One step: `state` from orbState, `mic` and `out` as rms (0…1).
+      step: function (state, mic, out, stamp) {
+        var goal = TARGETS[state] || TARGETS.idle;
+        if (still) {
+          if (goal === target && !dirty) return false;
+          target = goal;
+          Object.keys(goal).forEach(function (k) { now[k] = goal[k]; });
+          dirty = false;
+          draw();
+          return true;
+        }
+        target = goal;
+        if (stamp - last < 32) return false;
+        var dt = Math.min(0.1, (stamp - (last || stamp)) / 1000);
+        last = stamp;
+        time = (stamp - t0) / 1000;
+        var k = 1 - Math.exp(-dt * 3.0);
+        Object.keys(goal).forEach(function (key) { now[key] += (goal[key] - now[key]) * k; });
+        // rms of a voice is ≈ 0.01–0.2: a square root makes a quiet voice visible.
+        now.mic += (Math.min(1, Math.sqrt(mic) * 1.6) - now.mic) * (1 - Math.exp(-dt * 14));
+        now.out += (Math.min(1, Math.sqrt(out) * 1.6) - now.out) * (1 - Math.exp(-dt * 14));
+        draw();
+        return true;
+      }
+    };
+  }
+
+  // The call's orb is the button holding the model's picture (…/profile/image?…&voice=true) or, while
+  // Arc thinks, Open WebUI's spinner in its place.
+  function findHost() {
+    var picture = document.querySelector('div[style*="voice=true"]');
+    return picture ? picture.closest("button") : null;
+  }
+  var host = null, lens = null, note = null, orb = null, raf = 0, ticker = 0;
+  var reduce = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+  function still() { return !!(reduce && reduce.matches); }
+  function unmount() {
+    if (raf) cancelAnimationFrame(raf);
+    if (ticker) clearInterval(ticker);
+    raf = 0; ticker = 0;
+    if (lens && lens.parentElement) lens.parentElement.removeChild(lens);
+    if (host) host.classList.remove("earendel-orb-host");
+    host = null; lens = null; note = null; orb = null;
+  }
+  function frame(stamp) {
+    raf = 0;
+    if (!host || !host.isConnected) { unmount(); return; }
+    var voice = (window.__earendelVoice || {}).state || {};
+    var spinner = !host.querySelector('div[style*="voice=true"]');
+    if (orb) orb.step(orbState(spinner, voice), voice.mic || 0, voice.out || 0, stamp);
+    note.textContent = voice.dead ? t("Il microfono non manda suono: scegli l'ingresso giusto in Impostazioni di Sistema › Suono.") : "";
+    if (!still() && !document.hidden) raf = requestAnimationFrame(frame);
+  }
+  function mount(found) {
+    unmount();
+    host = found;
+    host.classList.add("earendel-orb-host");
+    lens = document.createElement("div");
+    lens.className = "earendel-orb";
+    lens.setAttribute("aria-hidden", "true");
+    // With the camera on the call shows a small picture at the top (a row 5rem high).
+    var row = host.parentElement;
+    if (row && row.clientHeight && row.clientHeight < 120) lens.classList.add("earendel-orb-small");
+    var canvas = document.createElement("canvas");
+    lens.appendChild(canvas);
+    note = document.createElement("p");
+    note.className = "earendel-orb-note";
+    lens.appendChild(note);
+    host.appendChild(lens);
+    try { orb = Orb(canvas, still()); } catch (e) { orb = null; }
+    if (!orb) lens.classList.add("earendel-orb-flat");
+    // With Reduce Motion a slow look keeps the still frame's state right; a hidden page draws nothing.
+    ticker = setInterval(function () { if (!raf && !document.hidden) frame(performance.now()); }, 250);
+    frame(performance.now());
+  }
+  function look() {
+    var found = findHost();
+    if (found && found !== host) mount(found);
+    else if (!found && host && !host.isConnected) unmount();
+  }
+  var style = document.createElement("style");
+  style.textContent = [
+    ".earendel-orb-host{position:relative;}",
+    ".earendel-orb-host>:not(.earendel-orb){visibility:hidden;}",
+    ".earendel-orb{position:absolute;left:50%;top:50%;width:13rem;height:13rem;",
+    "transform:translate(-50%,-50%);border-radius:50%;overflow:visible;pointer-events:none;",
+    "background:radial-gradient(circle at 50% 45%,#0d1626 0%,#070b13 62%,#03050a 100%);",
+    "box-shadow:0 0 0 1px rgba(199,230,243,.10),0 18px 60px rgba(7,11,19,.35);}",
+    ".earendel-orb canvas{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;}",
+    ".earendel-orb-small{width:4.5rem;height:4.5rem;}",
+    ".earendel-orb-flat{background:#05070b;}",
+    ".earendel-orb-note{position:absolute;left:50%;top:calc(100% + .75rem);transform:translateX(-50%);width:16rem;",
+    "margin:0;font-size:.75rem;line-height:1.3;text-align:center;color:#b45309;}",
+    ".earendel-orb-note:empty{display:none;}"
+  ].join("");
+  var parent = document.head || document.documentElement;
+  if (parent && parent.appendChild) parent.appendChild(style);
+  if (typeof MutationObserver === "function" && document.documentElement) {
+    var pending = false;
+    new MutationObserver(function () {
+      if (pending) return;
+      pending = true;
+      setTimeout(function () { pending = false; look(); }, 100);
+    }).observe(document.documentElement, {childList: true, subtree: true});
+  }
+  if (reduce && reduce.addEventListener) reduce.addEventListener("change", function () { if (host) mount(host); });
+  if (document.addEventListener) document.addEventListener("visibilitychange", function () { if (host && !raf && !still() && !document.hidden) raf = requestAnimationFrame(frame); });
+  window.__earendelOrb = {orbState: orbState, look: look, mounted: function () { return host; }};
+  look();
+})();
+
 // The ⓘ under an answer (final27c): Open WebUI 0.11.4 shows the model's usage as it came, in a
 // tooltip <pre> (ResponseMessage.svelte): «total_duration: 6103711166», nanoseconds and engine
 // names. The tooltip says in words what a person reads there: how long the answer took, the tokens

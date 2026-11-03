@@ -1,6 +1,7 @@
 //! A job's background command, for real in the workspace sandbox: a `command_runner` twin runs a
 //! shell line on its own thread while the workspace stays usable, its output arrives in parts,
-//! a second run is refused until it ends, and its cancel event stops it.
+//! one shell command may run beside it and reach its leased ports, other runs are refused until
+//! it ends, and its cancel event stops it.
 
 use earendel_sandbox::exec::{Event, Live};
 use earendel_sandbox::runs::Input;
@@ -56,10 +57,14 @@ fn a_background_run_streams_output_blocks_a_second_run_and_stops_on_cancel() {
     assert_eq!((first.as_str(), missed), ("started\n", 0));
     assert_eq!(live.lock().unwrap().since(next).0, "", "only what is new");
 
-    // The workspace stays usable for files, and refuses a second run while this one lasts.
+    // The workspace stays usable for files and one shell command beside it, and refuses a check
+    // while this one lasts.
     assert_eq!(workspace.read_file("main.py").unwrap(), "print('ok')\n");
-    let second = workspace.run_shell(Some("echo second"), None, 10.0, &Input::None).unwrap();
-    assert_eq!(second.reason.as_deref(), Some("workspace_busy"), "{second:?}");
+    let beside = workspace.run_shell(Some("echo second"), None, 10.0, &Input::None).unwrap();
+    assert!(beside.ok && beside.stdout == "second\n", "{beside:?}");
+    let check = workspace.run("python_check", "main.py", None, 10.0).unwrap();
+    assert_eq!(check.reason.as_deref(), Some("workspace_busy"), "{check:?}");
+    assert!(wait_for(&live, "started", Duration::from_secs(1)), "the background run survived the command beside it");
 
     let asked = Instant::now();
     cancel.set();
@@ -81,4 +86,109 @@ fn live_output_keeps_a_tail_and_counts_what_it_dropped() {
     let (text, next, missed) = live.since(0);
     assert_eq!((text.len(), next, missed), (Live::KEEP, Live::KEEP + 3, 3));
     assert_eq!(live.since(next + 10), (String::new(), next, 0));
+}
+
+#[test]
+fn a_server_in_the_background_is_reachable_from_a_command_beside_it() {
+    let (_temp, mut workspace) = project();
+    std::fs::write(
+        workspace.root().join("serve.py"),
+        "import http.server, os\nport = int(os.environ['EARENDEL_TEST_PORTS'].split(',')[0])\n\
+         class H(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(200); self.end_headers(); self.wfile.write(b'pong')\n\
+         server = http.server.HTTPServer(('127.0.0.1', port), H)\nprint('listening', port, flush=True)\nserver.serve_forever()\n",
+    )
+    .unwrap();
+    let live = Arc::new(Mutex::new(Live::default()));
+    let cancel = Event::new();
+    let mut runner = workspace.command_runner(live.clone());
+    let stop = cancel.clone();
+    let thread = std::thread::spawn(move || runner.run_shell(Some("python3 serve.py"), Some(&stop), 60.0, &Input::None).unwrap());
+    assert!(wait_for(&live, "listening", Duration::from_secs(20)), "server did not start: {:?}", live.lock().unwrap().since(0));
+    let ports = workspace.state().background_ports().expect("the background run's ports");
+    assert_eq!(ports.len(), 3, "{ports:?}");
+
+    // A command beside it reaches the server on its leased port, twice: its own end must not
+    // sweep the server.
+    let fetch = format!("python3 -c \"import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:{}/').read().decode())\"", ports[0]);
+    for _ in 0..2 {
+        let beside = workspace.run_shell(Some(&fetch), None, 20.0, &Input::None).unwrap();
+        assert!(beside.ok && beside.stdout == "pong\n", "{beside:?}");
+    }
+    // Only one command beside it, and no check: those still wait for it.
+    assert_eq!(workspace.run("python_check", "serve.py", None, 10.0).unwrap().reason.as_deref(), Some("workspace_busy"));
+    let mut second = workspace.command_runner(Arc::new(Mutex::new(Live::default())));
+    assert_eq!(second.run_shell(Some("echo two"), None, 10.0, &Input::None).unwrap().reason.as_deref(), Some("workspace_busy"));
+
+    cancel.set();
+    let report = thread.join().unwrap();
+    assert!(report.cancelled, "{report:?}");
+    assert_eq!(workspace.state().background_ports(), None);
+    let after = workspace.run_shell(Some(&fetch), None, 20.0, &Input::None).unwrap();
+    assert!(!after.ok, "the port is no longer reachable once the server's run ended: {after:?}");
+    assert!(workspace.run_shell(Some("echo again"), None, 10.0, &Input::None).unwrap().ok);
+}
+
+#[test]
+fn the_command_beside_stops_before_the_background_run_gives_its_ports_back() {
+    let (_temp, mut workspace) = project();
+    let live = Arc::new(Mutex::new(Live::default()));
+    let cancel = Event::new();
+    let mut runner = workspace.command_runner(live.clone());
+    let stop = cancel.clone();
+    let background = std::thread::spawn(move || runner.run_shell(Some("echo up; sleep 30"), Some(&stop), 60.0, &Input::None).unwrap());
+    assert!(wait_for(&live, "up", Duration::from_secs(20)));
+    let ender = cancel.clone();
+    let later = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        ender.set();
+    });
+    // Its grant to the background run's ports must not outlive their lease.
+    let asked = Instant::now();
+    let beside = workspace.run_shell(Some("sleep 20; echo late"), None, 30.0, &Input::None).unwrap();
+    // Its own caller did not cancel it: a failure with the reason, not a cancel.
+    assert!(!beside.ok && !beside.stdout.contains("late") && beside.reason.as_deref() == Some("background_ended"), "{beside:?}");
+    assert!(asked.elapsed() < Duration::from_secs(12), "stopped in {:?}", asked.elapsed());
+    later.join().unwrap();
+    assert!(background.join().unwrap().cancelled);
+    assert!(workspace.run_shell(Some("echo free"), None, 10.0, &Input::None).unwrap().ok);
+}
+
+/// Live 2026-11-03 (somma-web): the background shell line ended while `sleep 3` ran beside it, the
+/// stop it gives that command came back as `cancelled` and the job ended as if Stop was pressed.
+/// That stop is the command's failure, with its reason; only the caller's own cancel is a cancel.
+#[test]
+fn a_command_stopped_because_the_background_run_ended_is_not_a_cancel() {
+    let (_temp, mut workspace) = project();
+    let live = Arc::new(Mutex::new(Live::default()));
+    let mut runner = workspace.command_runner(live.clone());
+    let job_cancel = Event::new();
+    let background_cancel = job_cancel.clone();
+    let background = std::thread::spawn(move || runner.run_shell(Some("echo up; sleep 2"), Some(&background_cancel), 60.0, &Input::None).unwrap());
+    assert!(wait_for(&live, "up", Duration::from_secs(20)));
+    let beside = workspace.run_shell(Some("sleep 20; echo late"), Some(&job_cancel), 30.0, &Input::None).unwrap();
+    assert!(!beside.cancelled && !beside.ok && !beside.stdout.contains("late"), "{beside:?}");
+    assert_eq!(beside.reason.as_deref(), Some("background_ended"), "{beside:?}");
+    assert!(!job_cancel.is_set());
+    let ended = background.join().unwrap();
+    assert!(ended.ok && !ended.cancelled, "{ended:?}");
+}
+
+#[test]
+fn the_jobs_own_cancel_still_cancels_the_command_beside() {
+    let (_temp, mut workspace) = project();
+    let live = Arc::new(Mutex::new(Live::default()));
+    let mut runner = workspace.command_runner(live.clone());
+    let job_cancel = Event::new();
+    let background_cancel = job_cancel.clone();
+    let background = std::thread::spawn(move || runner.run_shell(Some("echo up; sleep 30"), Some(&background_cancel), 60.0, &Input::None).unwrap());
+    assert!(wait_for(&live, "up", Duration::from_secs(20)));
+    let stop = job_cancel.clone();
+    let later = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        stop.set();
+    });
+    let beside = workspace.run_shell(Some("sleep 20; echo late"), Some(&job_cancel), 30.0, &Input::None).unwrap();
+    assert!(beside.cancelled, "{beside:?}");
+    later.join().unwrap();
+    assert!(background.join().unwrap().cancelled);
 }

@@ -2769,9 +2769,18 @@ fn allowed(req: &Request) -> bool {
 fn audio(inner: &Inner, req: &Request) -> Response {
     let Some(voice) = &inner.cfg.voice else { return Response::error(404, "voice is not installed") };
     let refused = |r: crate::voice::Refusal| Response::json(r.0, &json!({"error": {"message": r.1}}));
+    // What macOS reads now, by the chat models' rule ([`crate::policy::Reading::room`]); final28e: the
+    // strict figure alone read 0.0 GB with 62 % of memory free, and every chunk was refused. Not the
+    // settled window: the voice server is small and leaves once idle.
+    let reading = || {
+        if inner.cfg.available_memory.is_none() && inner.cfg.macos_available.is_none() {
+            return crate::policy::Reading::default();
+        }
+        crate::policy::Reading { strict_gb: available_now(inner), macos_gb: inner.cfg.macos_available.as_ref().and_then(|read| read()), swap_growth_gb: swap_growth(inner) }
+    };
     match (req.method.as_str(), req.path()) {
         ("POST", "/v1/audio/transcriptions") => {
-            match voice.transcribe(req.header("content-type").unwrap_or(""), &req.body, &inner.room, available_now(inner)) {
+            match voice.transcribe(req.header("content-type").unwrap_or(""), &req.body, &inner.room, &reading) {
                 Ok(v) => Response::json(200, &v),
                 Err(r) => refused(r),
             }
@@ -2781,7 +2790,7 @@ fn audio(inner: &Inner, req: &Request) -> Response {
                 Ok(v) => v,
                 Err(_) => return Response::error(400, "invalid JSON"),
             };
-            match voice.speak(&body, &inner.room, available_now(inner)) {
+            match voice.speak(&body, &inner.room, &reading) {
                 Ok(wav) => Response::raw(200, "audio/wav", wav),
                 Err(r) => refused(r),
             }

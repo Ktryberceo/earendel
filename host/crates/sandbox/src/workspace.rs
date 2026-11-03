@@ -275,6 +275,13 @@ pub(crate) struct Shared {
     pub api_sessions: Vec<(String, Arc<dyn Fn() + Send + Sync>)>,
     pub lease_cancel: Option<Event>,
     pub probe_cache: HashSet<ProbeKey>,
+    /// The running background command (a [`Workspace::command_runner`] twin's run): its leased
+    /// ports, once known, and its run marker.
+    pub background: Option<(Vec<u16>, Option<String>)>,
+    /// A command runs beside the background one: its run marker, once known.
+    pub beside: Option<Option<String>>,
+    /// Stops the command beside: the background run sets it before it gives its ports back.
+    pub beside_stop: Option<Event>,
 }
 
 /// See [`Workspace::state`].
@@ -311,6 +318,11 @@ impl StateHandle {
     /// `self._lease_cancel`: `None` outside a lease-cancelling run, else whether it is set.
     pub fn lease_cancel(&self) -> Option<bool> {
         self.lock().lease_cancel.as_ref().map(Event::is_set)
+    }
+    /// The loopback ports of the running background command, once it has them: a program it
+    /// starts listens on them, and one command beside it may connect to them.
+    pub fn background_ports(&self) -> Option<Vec<u16>> {
+        self.lock().background.as_ref().map(|(ports, _)| ports.clone()).filter(|p| !p.is_empty())
     }
 }
 
@@ -665,8 +677,9 @@ impl Workspace {
 
     /// A twin that runs one command beside this workspace while the caller keeps using it (a job's
     /// background command): the same root, tools and shared run state, so a second run is still
-    /// refused (`workspace_busy`) until this one ends, and its output goes to `live` as it comes.
-    /// It has none of this workspace's history, verified artifacts or data store, and runs only
+    /// refused (`workspace_busy`) until this one ends, and its output goes to `live` as it comes;
+    /// the one exception is a single `run_shell` beside it, which may connect to its leased ports
+    /// (a server it started). It has none of this workspace's history, verified artifacts or data store, and runs only
     /// what `run_shell` runs: the sandbox lets it write in build/ only.
     pub fn command_runner(&self, live: crate::exec::LiveOutput) -> Workspace {
         Workspace {

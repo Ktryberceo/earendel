@@ -1,0 +1,174 @@
+"""A large business table in chat answers from Earendel's exact table path, in seconds.
+
+Live final28f (2026-11-03): a 174 KB CSV of receivables (874 rows, 18 quoted columns, UTF-8 with BOM,
+one column without a name, amounts like 5947.5, dates like 30/01/2024) and «quanto c'è da incassare
+in totale, quanto è già scaduto e quanto è oltre 90 giorni?». Being over 24,000 characters it was not
+sent as its own text; the question asks for a total, and Open WebUI's stored "column: value" text
+(361,605 characters) passed fits_whole's three bytes a token, so the whole of it went to Heavy:
+177,615 tokens to read while the documents model embedded the same rows on the CPU. No answer after
+ten minutes. The table now goes as a short sample with the exact figures, and search_document filters
+rows by value, number or date, so totals over any condition are computed, not read by the model.
+
+The fixture has the same shape with invented names; the real file is never used.
+"""
+import asyncio
+import csv
+import datetime
+import io
+import json
+import random
+import sys
+import time
+import unittest
+from decimal import Decimal
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+import context_budget as cb  # noqa: E402
+import earendel_tabular as tabular  # noqa: E402
+import write_file_tool as tool  # noqa: E402
+
+TODAY = datetime.date(2026, 11, 3)
+COLUMNS = ['Fattura', 'Data', 'Cliente', 'Partita IVA', 'Agente', 'Zona', 'Scadenza', 'Ritardo', 'Importo',
+           'Incassato', 'Da incassare', 'Stato', 'Banca', 'Pagamento', 'Valuta', '', 'Note', 'Aggiornato']
+
+
+def receivables(rows=874, seed=28):
+    """A table shaped like the live one: invented customers, quoted cells, BOM, CRLF, an unnamed column."""
+    rng = random.Random(seed)
+    out = io.StringIO()
+    writer = csv.writer(out, quoting=csv.QUOTE_ALL, lineterminator='\r\n')
+    writer.writerow(COLUMNS)
+    for i in range(rows):
+        issued = datetime.date(2024, 1, 1) + datetime.timedelta(days=rng.randrange(0, 1000))
+        due = issued + datetime.timedelta(days=rng.choice([30, 60, 90]))
+        late = max(0, (TODAY - due).days) if rng.random() < 0.7 else 0
+        amount = round(rng.uniform(80, 12000), 2)
+        paid = round(amount * rng.choice([0, 0, 0.5, 1]), 2)
+        rest = round(amount - paid, 2)
+        state = 'Incassata' if rest == 0 else ('Scaduta' if late > 0 else 'Aperta')
+        writer.writerow([f'{issued.year}/{i + 1:04d}', issued.strftime('%d/%m/%Y'), f'Cliente Esempio {rng.randrange(140):03d} S.r.l.',
+                         f'IT{rng.randrange(10 ** 10, 10 ** 11)}', rng.choice(['Agente Rossi', 'Agente Verdi', 'Agente Neri']),
+                         rng.choice(['Nord', 'Centro', 'Sud']), due.strftime('%d/%m/%Y'), str(late), f'{amount}', f'{paid}', f'{rest}',
+                         state, rng.choice(['Banca Alfa', 'Banca Beta', 'Banca Gamma', 'Banca Delta']),
+                         rng.choice(['Bonifico 30 gg', 'RiBa 90 gg', 'Rimessa diretta']), 'EUR', '',
+                         rng.choice(['', 'sollecito inviato', 'contestata in parte']), (due + datetime.timedelta(days=5)).strftime('%d/%m/%Y')])
+    return '﻿' + out.getvalue()
+
+
+def stored(text):
+    """What Open WebUI keeps as the file's content: one "column: value" block per row (about twice longer)."""
+    return '\n\n'.join(tabular.row_documents_text(text))
+
+
+def expected(text, keep):
+    rows = tabular.parse(text)['rows']
+    return sum((Decimal(r['Da incassare']) for r in rows if keep(r)), Decimal(0))
+
+
+def day(value):
+    d, m, y = value.split('/')
+    return datetime.date(int(y), int(m), int(d))
+
+
+class LargeTableInChat(unittest.TestCase):
+    QUESTION = "Dal file allegato: quanto c'è da incassare in totale, quanto di questo è già scaduto e quanto è oltre 90 giorni?"
+
+    def inlet(self, text, status='pending'):
+        record = {'status': status, 'content': stored(text), 'name': 'crediti.csv', 'original': text}
+
+        async def lookup(file_id):
+            return record
+        item = {'type': 'file', 'id': 'f', 'name': 'crediti.csv'}
+        body = {'model': 'qwen3.6:35b-coding', 'files': [item], 'metadata': {'files': None},
+                'messages': [{'role': 'user', 'content': self.QUESTION}]}
+        body['metadata']['files'] = body['files']
+        tables = []
+        started = time.monotonic()
+        found = asyncio.run(cb.choose_file_context(body, lookup, self.QUESTION, tables))
+        return body, tables, found, time.monotonic() - started
+
+    def test_the_live_shape_goes_as_a_sample_with_the_figures_not_whole(self):
+        text = receivables()
+        self.assertGreater(len(text.encode('utf-8')), 150_000)
+        self.assertGreater(len(stored(text)), cb.WHOLE_FILE_CHARS, 'the stored text is the one that went whole live')
+        body, tables, found, elapsed = self.inlet(text)
+        item = body['files'][0]
+        self.assertEqual(item['type'], 'text', 'never the file item: Open WebUI would put its whole text in the prompt')
+        self.assertEqual(item.get('context'), 'full')
+        self.assertLessEqual(len(item['content']), cb.TABLE_SAMPLE_CHARS + 600)
+        self.assertIn('874', item['content'])
+        self.assertIn('search_document', item['content'])
+        self.assertTrue(item['content'].splitlines()[1].startswith('"Fattura"'), item['content'][:300])
+        self.assertIs(body['metadata']['files'][0], item, 'Open WebUI reads metadata.files: the same item')
+        self.assertEqual(len(tables), 1)
+        self.assertEqual(tables[0]['rows'], 874)
+        self.assertFalse(found['reading'] or found['partial'])
+        self.assertLess(elapsed, 3.0)
+
+    def test_the_figures_note_points_to_exact_filters_for_what_it_does_not_list(self):
+        _, tables, _, _ = self.inlet(receivables())
+        note = cb.figures_note(tables)
+        self.assertIn('where', note)
+        self.assertLessEqual(len(note), cb.FIGURES_CHARS + 600)
+        total = expected(receivables(), lambda r: True)
+        self.assertIn(f'Da incassare {format(total, "f")}', note)
+
+    def test_a_few_megabytes_stay_fast(self):
+        text = receivables(rows=15_000, seed=3)
+        self.assertGreater(len(text.encode('utf-8')), 3_000_000)
+        _, tables, _, elapsed = self.inlet(text)
+        self.assertEqual(tables[0]['rows'], 15_000)
+        self.assertLess(elapsed, 10.0, f'{elapsed:.1f} s')
+
+    def test_a_small_table_still_goes_whole(self):
+        text = receivables(rows=40)
+        self.assertLess(len(text), cb.SMALL_FILE_CHARS)
+        body, _, _, _ = self.inlet(text, status='completed')
+        self.assertEqual(body['files'][0], {'type': 'text', 'name': 'crediti.csv', 'content': text, 'context': 'full'})
+
+
+class FilteredTotals(unittest.TestCase):
+    """search_document's `where`: rows kept by a number, a date or a value, summed exactly."""
+
+    def search(self, text, where, column='Da incassare'):
+        result = tool.search_table(text, column, None, True, where=where, today=TODAY)
+        return result, Decimal(result['totals']['Da incassare']['sum']) if result.get('totals') else None
+
+    def test_overdue_and_over_ninety_days_are_exact(self):
+        text = receivables()
+        _, over_90 = self.search(text, 'Ritardo > 90')
+        self.assertEqual(over_90, expected(text, lambda r: int(r['Ritardo']) > 90))
+        _, overdue = self.search(text, 'Scadenza < oggi')
+        self.assertEqual(overdue, expected(text, lambda r: day(r['Scadenza']) < TODAY))
+        result, both = self.search(text, 'Scadenza < 03/11/2026; Da incassare > 0')
+        self.assertEqual(both, expected(text, lambda r: day(r['Scadenza']) < TODAY and Decimal(r['Da incassare']) > 0))
+        self.assertIn('where', result)
+        self.assertLess(len(json.dumps(result, ensure_ascii=False)), 8000, 'a total over conditions stays short to read (it was 46,000)')
+
+    def test_a_value_condition_and_a_bad_condition(self):
+        text = receivables()
+        _, banca = self.search(text, 'Banca = banca alfa')
+        self.assertEqual(banca, expected(text, lambda r: r['Banca'] == 'Banca Alfa'))
+        result, _ = self.search(text, 'Colonna inesistente > 3')
+        self.assertIn('Colonna inesistente', result['error'])
+        self.assertIn('Ritardo', result['error'], 'the error lists the columns')
+
+    def test_the_tool_takes_where(self):
+        text = receivables()
+
+        class File:
+            filename, data, path = 'crediti.csv', {'content': ''}, 'x'
+        tool.ACCESSIBLE_FILES = lambda files, user: asyncio.sleep(0, [({'name': 'crediti.csv'}, File())])
+        tool.ORIGINAL_TEXT = lambda file: text
+        try:
+            answer = json.loads(asyncio.run(tool.Tools().search_document('Da incassare', where='Ritardo > 90')))
+        finally:
+            tool.ACCESSIBLE_FILES = tool.ORIGINAL_TEXT = None
+        found = Decimal(answer['files'][0]['totals']['Da incassare']['sum'])
+        self.assertEqual(found, expected(text, lambda r: int(r['Ritardo']) > 90))
+
+
+if __name__ == '__main__':
+    unittest.main()

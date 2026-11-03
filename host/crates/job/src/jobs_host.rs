@@ -170,6 +170,11 @@ pub trait Background: Send + Sync {
     fn finished(&self) -> Option<Value>;
     /// Stop it (its process group is killed); `finished` follows shortly.
     fn stop(&self);
+    /// The loopback ports a server it starts may listen on (`$EARENDEL_TEST_PORTS`); a command
+    /// run beside it may connect to them.
+    fn ports(&self) -> Vec<u16> {
+        Vec::new()
+    }
 }
 
 /// The workspace the job works in (Python `developer_workspace.Workspace` or a test fake).

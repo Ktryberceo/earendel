@@ -1791,13 +1791,15 @@ impl Job {
                 let stdin = if py::has(arguments, "stdin") { arg("stdin") } else { Value::Null };
                 Ok((Some(self.start_background(h, &py::str_of(&arg("command")), turn, &stdin).await?), None))
             }
-            "run_check" | "run_command" | "try_input_variants" | "observe_app" | "check_web" if self.background_running().is_some() => {
+            "run_check" | "run_command" | "try_input_variants" | "observe_app" | "check_web"
+                if self.background_running().is_some() && !(name == "run_command" && self.a().shell && !dt::runs_app(&py::str_of(&arg("command")))) =>
+            {
                 let id = self.background_running().unwrap_or(0);
                 Ok((Some(dict(vec![
                     ("ok", json!(false)),
                     ("reason", s("background_running")),
                     ("id", json!(id)),
-                    ("detail", s(&format!("Background command {id} is still running and the sandbox runs one command at a time: read it with command_status, or stop it with command_status stop=\"true\"."))),
+                    ("detail", s(&format!("Background command {id} is still running; only run_command can run beside it: read it with command_status, or stop it with command_status stop=\"true\"."))),
                 ])), None))
             }
             dt::COMMAND_STATUS => {
@@ -2542,6 +2544,7 @@ impl Job {
         let Some(handle) = h.workspace.start_shell(command, limit, stdin_bytes)? else {
             return Ok(refuse("background_unavailable", "This workspace cannot run commands in the background: run the command without background."));
         };
+        let ports = handle.ports();
         let id = self.tl(|t| {
             t.background_ids += 1;
             let id = t.background_ids;
@@ -2549,12 +2552,15 @@ impl Job {
             id
         });
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("background")), ("id", json!(id)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
-        Ok(dict(vec![
-            ("ok", json!(true)),
-            ("id", json!(id)),
-            ("running", json!(true)),
-            ("detail", s(&format!("Started. Read its output with command_status id=\"{id}\"; it stops after {} minutes, at finish, or with stop=\"true\".", dt::BACKGROUND_LIMIT_S / 60))),
-        ]))
+        let mut detail = format!("Started. Read its output with command_status id=\"{id}\"; it stops after {} minutes, at finish, or with stop=\"true\".", dt::BACKGROUND_LIMIT_S / 60);
+        if let Some(first) = ports.first() {
+            detail.push_str(&format!(" A server it starts must listen on 127.0.0.1 at one of ports (its $EARENDEL_TEST_PORTS); while it runs, run_command can connect to these numbers, e.g. http://127.0.0.1:{first}/ (a later command's own $EARENDEL_TEST_PORTS are other ports)."));
+        }
+        let mut out = dict(vec![("ok", json!(true)), ("id", json!(id)), ("running", json!(true)), ("detail", s(&detail))]);
+        if !ports.is_empty() {
+            py::set(&mut out, "ports", json!(ports));
+        }
+        Ok(out)
     }
 
     /// `command_status`: what a background command printed since the last call and, once it has
@@ -2690,7 +2696,7 @@ impl Job {
             && get(&result, "reason").as_str() != Some("command_not_allowed")
             && py::str_or_empty(get(&result, "stderr")).to_lowercase().contains("operation not permitted")
         {
-            py::set(&mut feedback, "host_note", s("The sandbox refused that: commands read the project, write only in build/ and have no network. Change sources with write_file or apply_edit."));
+            py::set(&mut feedback, "host_note", s("The sandbox refused that: commands read the project, write only in build/ and reach only the loopback ports in $EARENDEL_TEST_PORTS. Create or change project files and folders with write_file or apply_edit."));
         }
         for key in ["reason", "commands"] {
             if py::truthy(get(&result, key)) {
