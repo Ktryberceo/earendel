@@ -161,6 +161,9 @@ fn an_italian_ledger_gets_a_card_with_its_types() {
     assert_eq!(column(&card, 0, "Partita IVA")["type"], "text");
     assert_eq!(column(&card, 0, "Codice")["type"], "text");
     assert_eq!(column(&card, 0, "Città")["values"][0], "Forlì");
+    // Exact counts (live final28h: the card said ~372 clients where there were 306).
+    assert_eq!(column(&card, 0, "Numero")["distinct"], l.rows);
+    assert_eq!(column(&card, 0, "Cliente")["distinct"], l.totale_by_client.len());
     // The unnamed column gets a name and is reported empty.
     assert_eq!(column(&card, 0, "colonna_15")["empty"], l.rows);
     assert_eq!(card["tables"][0]["sample"].as_array().unwrap().len(), 5);

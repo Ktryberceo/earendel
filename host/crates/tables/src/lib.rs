@@ -19,7 +19,7 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Part of every cache key: a change in how files are prepared prepares them again.
-const VERSION: &str = "earendel-tables-1";
+const VERSION: &str = "earendel-tables-2";
 /// Rows a query shows unless asked for more, and the most it ever shows.
 pub const SHOWN_ROWS: usize = 50;
 pub const MAX_ROWS: usize = 200;
@@ -943,7 +943,7 @@ fn import(conn: &duckdb::Connection, source: &Source, work: &Path) -> Result<Val
         stats.push(format!("count({c})"));
         match k {
             Kind::Text | Kind::Empty => {
-                stats.push(format!("approx_count_distinct({c})::VARCHAR"));
+                stats.push(format!("count(DISTINCT {c})::VARCHAR"));
                 stats.push("NULL".into());
             }
             _ => {
@@ -1071,7 +1071,7 @@ pub fn card_text(card: &Value) -> String {
                 let shown: Vec<&str> = values.iter().filter_map(|v| v.as_str()).map(|v| head_str(v, 30)).collect();
                 line.push_str(&format!(", values: {}", shown.join(" | ")));
             } else if let Some(d) = c["distinct"].as_i64() {
-                line.push_str(&format!(", ~{d} distinct"));
+                line.push_str(&format!(", {d} distinct"));
             }
             match c["empty"].as_i64() {
                 Some(e) if e > 0 && c["type"] != "empty" => line.push_str(&format!(", {e} empty")),
