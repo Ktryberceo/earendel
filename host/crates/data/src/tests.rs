@@ -6,7 +6,7 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock, RwLockReadGuard};
 
 use rusqlite::Connection;
 
@@ -93,6 +93,13 @@ fn create_contacts(path: &Path, version: i64, data: &[Row]) {
     drop(c); // Positive fixture really closed, not sidecar inference.
 }
 
+/// Tests that take data locks share this; tests that fork (the sandbox's rlimit child in
+/// `workspace_store_tests`) hold it alone. A child forked by another test thread keeps a copy of
+/// every open file description until it execs, so a lock released and re-taken in that window
+/// reports `data_busy` (seen under the parallel workspace run; same cause as
+/// `tests/runner_binary.rs`).
+pub(crate) static FORKS: RwLock<()> = RwLock::new(());
+
 struct Fx {
     scratch: Scratch,
     project: PathBuf,
@@ -101,10 +108,12 @@ struct Fx {
     original_hash: String,
     store: DataStore,
     stages: Vec<Arc<Migration>>,
+    _forks: RwLockReadGuard<'static, ()>, // last: held until the stages are discarded
 }
 
 impl Fx {
     fn new() -> Fx {
+        let forks = FORKS.read().unwrap_or_else(|e| e.into_inner());
         let scratch = Scratch::new();
         let base = scratch.0.clone();
         let project = base.join("project");
@@ -115,7 +124,7 @@ impl Fx {
         create_contacts(&original, 1, &rows());
         let original_hash = digest(&original);
         let store = DataStore::new(&project).unwrap();
-        Fx { scratch, project, private, original, original_hash, store, stages: Vec::new() }
+        Fx { scratch, project, private, original, original_hash, store, stages: Vec::new(), _forks: forks }
     }
 
     fn base(&self) -> &Path {

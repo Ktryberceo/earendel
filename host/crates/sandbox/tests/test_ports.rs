@@ -8,6 +8,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use earendel_sandbox::exec::{Request, Sandbox, Sweep};
 
@@ -190,10 +191,11 @@ impl Project {
             children: true,
             ..Options::default()
         };
+        let since = SystemTime::now();
         let mut ports = lease();
         let leased = ports.ports.clone();
         let output = self.execute(&argv, &options, &mut ports);
-        assert_released(&leased);
+        assert_released(&leased, since);
         output
     }
 
@@ -221,10 +223,11 @@ impl Project {
             children: true,
             ..Options::default()
         };
+        let since = SystemTime::now();
         let mut ports = lease();
         let leased = ports.ports.clone();
         let output = self.execute(&argv, &options, &mut ports);
-        assert_released(&leased);
+        assert_released(&leased, since);
         Some(output)
     }
 }
@@ -246,30 +249,116 @@ fn tail(value: &str) -> &str {
     &value[value.len().saturating_sub(2000)..]
 }
 
-/// `assert_released`: nothing of the run holds a leased port any more.
-fn assert_released(ports: &[u16]) {
-    let _exclusive = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
-    assert_released_locked(ports);
+/// `assert_released`: nothing of the run holds a leased port any more. `since` is taken before
+/// the lease, so every process of the run started after it.
+fn assert_released(ports: &[u16], since: SystemTime) {
+    assert_released_within(ports, since, GRACE);
 }
 
-fn assert_released_locked(ports: &[u16]) {
+/// How long a foreign connection may keep a released port's number.
+const GRACE: Duration = Duration::from_secs(10);
+
+fn assert_released_within(ports: &[u16], since: SystemTime, grace: Duration) {
+    let _exclusive = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
+    released(ports, since, grace);
+}
+
+/// A released lease port is an ordinary ephemeral port again: any process may get the same
+/// number for its own connection at once (seen under the parallel workspace run: `::1:63395 still
+/// held`, a client of another test). A port the run kept stays held, by a process started after
+/// the lease (or by this test process: a lease never closed); a foreign connection ends within
+/// seconds or belongs to an older process.
+fn assert_released_locked(ports: &[u16], since: SystemTime) {
+    released(ports, since, GRACE);
+}
+
+fn released(ports: &[u16], since: SystemTime, grace: Duration) {
+    let deadline = Instant::now() + grace;
     for port in ports {
         for address in [
             IpAddr::V4(Ipv4Addr::LOCALHOST),
             IpAddr::V6(Ipv6Addr::LOCALHOST),
         ] {
-            let socket = Socket::new(
-                Domain::for_address(SocketAddr::new(address, *port)),
-                Type::STREAM,
-                None,
-            )
-            .unwrap();
-            socket.set_reuse_address(true).unwrap(); // closed connections may linger
-            socket
-                .bind(&SocketAddr::new(address, *port).into())
-                .unwrap_or_else(|e| panic!("{address}:{port} still held: {e}"));
+            let address = SocketAddr::new(address, *port);
+            loop {
+                let Err(error) = reusable_bind(address) else { break };
+                if Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+                let holders = holders(*port);
+                let of_the_run: Vec<&(u32, Option<SystemTime>)> = holders
+                    .iter()
+                    .filter(|(pid, started)| *pid == std::process::id() || started.is_none_or(|t| t >= since))
+                    .collect();
+                assert!(of_the_run.is_empty() && !holders.is_empty(), "{address} still held: {error}; holders {holders:?}");
+                break;
+            }
         }
     }
+}
+
+fn reusable_bind(address: SocketAddr) -> std::io::Result<()> {
+    let socket = Socket::new(Domain::for_address(address), Type::STREAM, None)?;
+    socket.set_reuse_address(true)?; // closed connections may linger
+    socket.bind(&address.into())
+}
+
+/// The processes with a TCP socket on `port` and when each started (`None`: unknown, counted
+/// as the run's).
+fn holders(port: u16) -> Vec<(u32, Option<SystemTime>)> {
+    let listing = Command::new("/usr/sbin/lsof").args(["-nP", "-t", &format!("-iTCP:{port}")]).output().expect("lsof");
+    String::from_utf8_lossy(&listing.stdout)
+        .lines()
+        .filter_map(|line| line.trim().parse::<u32>().ok())
+        .map(|pid| (pid, started(pid)))
+        .collect()
+}
+
+fn started(pid: u32) -> Option<SystemTime> {
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: `info` is a writable proc_bsdinfo of exactly `size` bytes.
+    let got = unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size) };
+    (got == size).then(|| UNIX_EPOCH + Duration::from_secs(info.pbi_start_tvsec) + Duration::from_micros(info.pbi_start_tvusec))
+}
+
+/// The release check still fails for a port the run keeps: a process started after the lease
+/// holding it past the grace time.
+#[test]
+#[should_panic(expected = "still held")]
+fn a_port_kept_by_a_process_of_the_run_is_still_a_failure() {
+    struct Kill(std::process::Child);
+    impl Drop for Kill {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let since = SystemTime::now();
+    let mut ports = lease();
+    let port = ports.ports[0];
+    ports.close();
+    let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].into_iter().find(|p| Path::new(p).exists()).expect("python3");
+    let code = "import socket,sys,time; s=socket.socket(socket.AF_INET6); s.bind(('::1',int(sys.argv[1]))); s.listen(); print('bound',flush=True); time.sleep(60)";
+    let mut holder = Kill(spawn(Command::new(python).args(["-c", code, &port.to_string()]).stdout(Stdio::piped())));
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(holder.0.stdout.take().unwrap()), &mut line).unwrap();
+    assert_eq!(line.trim(), "bound");
+    assert_released_within(&[port], since, Duration::from_secs(1));
+}
+
+/// And for a lease this test process never closed.
+#[test]
+#[should_panic(expected = "still held")]
+fn a_port_kept_by_this_process_is_still_a_failure() {
+    let since = SystemTime::now();
+    let mut ports = lease();
+    let port = ports.ports[0];
+    ports.close();
+    let _kept = strong_bind(SocketAddr::from((Ipv6Addr::LOCALHOST, port))).unwrap();
+    _kept.listen(1).unwrap();
+    assert_released_within(&[port], since, Duration::from_secs(1));
 }
 
 /// Every non-loopback address of this Mac (LAN, link-local, VPN) as a Python list of
@@ -372,6 +461,7 @@ fn leased_port_cannot_be_bound_on_the_lan_address_or_any_wildcard() {
     assert!(!others.is_empty(), "this Mac needs a non-loopback address");
     // No spawn may run while this test creates and binds sockets (see SPAWN).
     let _exclusive = SPAWN.lock().unwrap_or_else(|e| e.into_inner());
+    let since = SystemTime::now();
     let mut lease = TestPorts::lease().unwrap();
     let ports = lease.ports.clone();
     let mut denied = vec![
@@ -407,7 +497,7 @@ fn leased_port_cannot_be_bound_on_the_lan_address_or_any_wildcard() {
         }
     }
     lease.close();
-    assert_released_locked(&ports);
+    assert_released_locked(&ports, since);
 }
 
 fn require_sandbox() -> bool {
@@ -484,13 +574,14 @@ fn run_command_gets_leased_ports_too() {
         writes: Writes::Build,
         ..Options::default()
     };
+    let since = SystemTime::now();
     let mut ports = lease();
     let leased = ports.ports.clone();
     let output = project.execute(&argv, &options, &mut ports);
     let (stdout, stderr) = text(&output);
     assert!(output.status.success(), "{}", tail(&stderr));
     assert_eq!(stdout.trim(), "status 204");
-    assert_released(&leased);
+    assert_released(&leased, since);
 }
 
 /// tests/test_sandbox_test_ports.py::LeasedTestPortsTests::test_a_test_stops_its_own_child_server_but_cannot_signal_other_processes

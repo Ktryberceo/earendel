@@ -18,7 +18,10 @@ impl Drop for Temp {
 }
 
 fn project() -> (Temp, Workspace) {
-    let id = format!("{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+    // Not the clock alone: tests starting in the same microsecond shared one folder (recipe_runs.rs).
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let id = format!("{:x}-{}-{next}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(), std::process::id());
     let root = std::env::temp_dir().join(format!("earendel-background-{id}"));
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("main.py"), "print('ok')\n").unwrap();

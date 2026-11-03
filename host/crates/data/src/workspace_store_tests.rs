@@ -61,6 +61,7 @@ fn sha(path: &Path) -> String {
 }
 
 struct Fixture {
+    _forks: std::sync::RwLockWriteGuard<'static, ()>, // see `tests::FORKS`
     base: PathBuf,
     ws: Option<Workspace>,
     store: Arc<Mutex<Option<WorkspaceStore>>>,
@@ -77,6 +78,7 @@ impl Fixture {
 
     /// `beside_host`: the runner in `<base>/Earendel.app/Contents/Resources`, as the app ships it.
     fn build(beside_host: bool) -> Fixture {
+        let forks = crate::tests::FORKS.write().unwrap_or_else(|e| e.into_inner());
         let base = std::env::temp_dir().join(format!("earendel-data-sandbox-{}", crate::fsx::uuid4_hex()));
         std::fs::create_dir_all(&base).unwrap();
         let base = base.canonicalize().unwrap();
@@ -102,7 +104,7 @@ impl Fixture {
         let original_sha = sha(&original);
         let info = workspace.import_copied_data(&original, true, None).expect("import");
         workspace.write_file("migration.sql", MIGRATION_SQL).unwrap();
-        Fixture { base, ws: Some(workspace), store, original, original_sha, info, runner }
+        Fixture { _forks: forks, base, ws: Some(workspace), store, original, original_sha, info, runner }
     }
 
     fn ws(&mut self) -> &mut Workspace {

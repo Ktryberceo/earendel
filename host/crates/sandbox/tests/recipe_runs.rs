@@ -29,12 +29,19 @@ fn copy(from: &Path, to: &Path) {
 }
 
 fn project(name: &str) -> (Temp, Workspace) {
+    // The clock alone is not unique: macOS time moves in microseconds and three tests copy
+    // `python-unittest` at the same moment; a shared folder was then removed under another test
+    // (`Workspace(FileNotFound)` under the parallel workspace run). Process id and a counter make
+    // every copy its own.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let id: String = format!(
-        "{:x}",
+        "{:x}-{}-{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
-            .as_nanos()
+            .as_nanos(),
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
     );
     let root = std::env::temp_dir().join(format!("earendel-recipe-{name}-{id}"));
     copy(
