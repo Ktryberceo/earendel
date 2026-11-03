@@ -117,6 +117,10 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
             if body["input"].to_string().contains("documento lungo") {
                 std::thread::sleep(std::time::Duration::from_millis(700));
             }
+            // Live final27z: indexing a 118.5 KB text on the CPU took 15-20 minutes.
+            if body["input"].to_string().contains("indicizzazione lenta") {
+                std::thread::sleep(std::time::Duration::from_secs(4));
+            }
             json_reply(&mut stream, "200 OK", json!({"data": [{"index": 0, "embedding": [0.5, 0.25]}], "usage": {"prompt_tokens": 2}}))
         }
         ("POST", "/v1/chat/completions") if body["model"] == "missing-upstream" => {
@@ -300,6 +304,32 @@ fn a_prewarm_reads_the_prompt_and_answers_nothing() {
     assert_eq!(serde_json::from_slice::<Value>(&reading).unwrap(), json!({}), "nothing is being read any more");
     let (status, cancelled) = request(w.port, "POST", "/earendel/prewarm/cancel", Some(json!({})));
     assert_eq!((status, serde_json::from_slice::<Value>(&cancelled).unwrap()), (200, json!({"cancelled": false})));
+}
+
+/// Live final27z (04:48): attached, waited 75 s, asked. The prewarm waited «for the engine» the whole
+/// time because the documents model was indexing the same file on the CPU, and the question then read
+/// 28,819 tokens cold. Indexing is not work the prewarm must yield to: it reads at once, and the
+/// question, sharing its start, finds the slot filled.
+#[test]
+fn a_prewarm_does_not_wait_for_the_documents_model_indexing() {
+    let w = world(vec![]);
+    let port = w.port;
+    let indexing = std::thread::spawn(move || request(port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": "indicizzazione lenta"}))));
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let system = json!({"role": "system", "content": "Sei Arc.\n<context>cronaca del faro</context>"});
+    let tools = json!([{"type": "function", "function": {"name": "search_web"}}]);
+    let started = std::time::Instant::now();
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": true, "think": false,
+        "messages": [system, {"role": "user", "content": earendel_engine::prewarm::MARK}], "tools": tools})));
+    assert_eq!(status, 200);
+    assert!(started.elapsed() < std::time::Duration::from_secs(2), "the prewarm waited {:?} for the indexing", started.elapsed());
+    let warm = w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/v1/chat/completions" && b["n_predict"] == 0).count();
+    assert_eq!(warm, 1, "the prompt was read ahead");
+    assert!(!indexing.is_finished(), "while the file was still being indexed");
+    let (_, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "think": false, "tools": tools,
+        "messages": [system, {"role": "user", "content": "Chi accese il faro?"}]})));
+    assert_eq!(lines(&body).iter().filter_map(|f| f["message"]["content"].as_str()).collect::<String>(), "Hello");
+    assert_eq!(indexing.join().unwrap().0, 200);
 }
 
 #[test]

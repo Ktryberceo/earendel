@@ -1750,9 +1750,11 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     if mode == Mode::Chat {
         let marks = slots::Shape::of(&id, &request).marks;
         let waited = Instant::now();
+        let warming = inner.warming.running_start(&id);
         match inner.warming.make_way(&id, &marks, PREWARM_WAIT) {
             crate::prewarm::Yield::Wait => eprintln!("[earendel-engine] {id}: waited {:.1} s for the prewarm of this request's start", waited.elapsed().as_secs_f64()),
-            crate::prewarm::Yield::Cancel => eprintln!("[earendel-engine] {id}: a request of another start stopped the prewarm"),
+            crate::prewarm::Yield::Cancel => eprintln!("[earendel-engine] {id}: a request of another start stopped the prewarm: {}",
+                warming.map(|w| crate::prewarm::parting(&w, &marks)).unwrap_or_default()),
             crate::prewarm::Yield::Go => {}
         }
     }
@@ -1956,7 +1958,12 @@ impl Drop for WarmEnd<'_> {
 
 /// Whether any model is answering or a developer job is open: a prewarm waits.
 fn engine_busy(inner: &Inner) -> bool {
-    inner.keep.lock().unwrap_or_else(|e| e.into_inner()).values().any(|k| k.inflight > 0) || !inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    // The documents model indexes on the CPU (n-gpu-layers 0), for minutes on a long text (live
+    // final27z: the whole wait for a prewarm of the file it was indexing): not work to yield to.
+    let catalog = catalog_now(inner);
+    let indexing = |id: &str| catalog.entries.iter().any(|e| e.role == Role::Embedding && e.router_id() == id);
+    inner.keep.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(id, k)| k.inflight > 0 && !indexing(id))
+        || !inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
 }
 
 /// An attached document read before its question (`crate::prewarm`): `request` (as translated for
