@@ -1232,6 +1232,70 @@ fn notebook_edit_changes_one_cell_through_the_guarded_writer() {
     assert_eq!(crate::journal::effect("notebook_edit"), "files");
 }
 
+/// A connected service as a job sees it: writes ask first; `allow` is the person's answer.
+struct WriteService {
+    calls: Mutex<Vec<String>>,
+    allow: bool,
+}
+
+impl crate::connector_tool::Connectors for WriteService {
+    fn readable(&self) -> Vec<Value> {
+        vec![json!({"id": "linear", "tools": [{"name": "get_issue"}]})]
+    }
+    fn read(&self, _connector: &str, _tool: &str, _arguments: &Value) -> Value {
+        json!({"ok": true})
+    }
+    fn writable(&self) -> Vec<Value> {
+        vec![json!({"id": "linear", "tools": [{"name": "create_issue"}]})]
+    }
+    fn write(&self, _connector: &str, tool: &str, arguments: &Value, chat: &str) -> Value {
+        let mut calls = self.calls.lock().unwrap();
+        calls.push(format!("{tool} {arguments} {chat}"));
+        if calls.len() == 1 {
+            json!({"ok": false, "reason": "confirmation_needed", "pending": "p-1"})
+        } else {
+            json!({"ok": true, "text": "ENG-9 created"})
+        }
+    }
+    fn write_answer(&self, pending: &str) -> Option<bool> {
+        assert_eq!(pending, "p-1");
+        Some(self.allow)
+    }
+}
+
+#[test]
+fn connector_write_waits_for_the_persons_yes_and_reports_a_no() {
+    for allow in [true, false] {
+        let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+        let cancel = Flag::default();
+        let service: &'static WriteService = Box::leak(Box::new(WriteService { calls: Mutex::new(vec![]), allow }));
+        let mut h = host(&ws, &cancel, None, None, None);
+        h.connectors = Some(service);
+        let job = tool_job(contract("python"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(80);
+        job.st().tl.chat_id = "chat-9".into();
+        let arguments = job.tool_arguments("connector_write", &json!({"connector": "linear", "tool": "create_issue", "arguments": "{\"title\": \"Bug\"}"})).unwrap();
+        let result = block(job.call_tool(&h, "connector_write", &arguments, 1)).unwrap().0.unwrap();
+        let calls = service.calls.lock().unwrap().clone();
+        if allow {
+            assert_eq!((result["ok"].clone(), calls.len()), (json!(true), 2), "{result}");
+            assert_eq!(calls[1], "create_issue {\"title\":\"Bug\"} chat-9", "the same call after the yes, for the job's chat");
+        } else {
+            assert_eq!((result["reason"].clone(), calls.len()), (json!("write_denied"), 1), "{result}");
+        }
+        assert!(job.st().tl.connector_calls.iter().all(|c| c["write"] == json!(true)));
+        // The cap counts every write asked for, whatever the trimmed call history still holds.
+        job.st().tl.connector_writes = crate::connector_tool::WRITES_PER_JOB;
+        job.st().tl.connector_calls.clear();
+        let capped = block(job.call_tool(&h, "connector_write", &arguments, 2)).unwrap().0.unwrap();
+        assert_eq!(capped["reason"], json!("too_many_writes"), "{capped}");
+    }
+    let mut tools = json!([]);
+    crate::connector_tool::extend(&mut tools, Some(&WriteService { calls: Mutex::new(vec![]), allow: true }));
+    assert_eq!(tools[1]["function"]["name"], json!("connector_write"));
+}
+
 /// The app's question cards as a job sees them: records each question, answers from a script.
 struct AskFake {
     asked: Mutex<Vec<(String, Vec<String>, String)>>,

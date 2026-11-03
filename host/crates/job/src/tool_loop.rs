@@ -39,6 +39,8 @@ impl std::fmt::Debug for BackgroundRun {
 pub struct ToolState {
     /// Questions asked with ask_person in this job.
     pub questions_asked: usize,
+    /// connector_write calls this job made (never reset: `connector_calls` keeps only the last 50).
+    pub connector_writes: usize,
     /// Background commands not yet reported as ended, and the last id given.
     pub background: Vec<BackgroundRun>,
     pub background_ids: u64,
@@ -1643,6 +1645,9 @@ impl Job {
         if name == crate::connector_tool::NAME {
             return Ok((Some(self.connector_tool(h, arguments, turn).await?), None));
         }
+        if name == crate::connector_tool::WRITE_NAME {
+            return Ok((Some(self.connector_write(h, arguments, turn).await?), None));
+        }
         if name == crate::person_questions::NAME {
             return Ok((Some(self.ask_person(h, arguments, turn).await?), None));
         }
@@ -2103,6 +2108,64 @@ impl Job {
         let state = if py::truthy(get(&result, "ok")) { "ok" } else { "failed" };
         self.tl(|t| {
             t.connector_calls.push(json!({"service": service, "action": action, "state": state}));
+            if t.connector_calls.len() > 50 {
+                t.connector_calls.remove(0);
+            }
+        });
+        Ok(result)
+    }
+
+    /// `connector_write`: one write to a connected service, after the person's yes on the app's card
+    /// for exactly this call; the job waits within its deadline. A no, an expired card or a refusal
+    /// is a result the model reads.
+    async fn connector_write(&self, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
+        let Some(connectors) = h.connectors else {
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", dt::tool_names(self.a().delegate))]));
+        };
+        let arg = |k: &str| py::str_of(get(arguments, k));
+        let (connector, tool) = (arg("connector"), arg("tool"));
+        let parsed = match crate::connector_tool::parse_arguments(&arg("arguments")) {
+            Ok(parsed) => parsed,
+            Err(reason) => return Ok(dict(vec![("ok", json!(false)), ("reason", s(reason))])),
+        };
+        let written = self.tl(|t| {
+            t.connector_writes += 1;
+            t.connector_writes - 1
+        });
+        if written >= crate::connector_tool::WRITES_PER_JOB {
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("too_many_writes")), ("detail", s("This job already asked for the most writes a job may: finish, and name what is left in the summary."))]));
+        }
+        let chat = self.st().tl.chat_id.clone();
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("connector_write")), ("connector", s(&connector)), ("tool", s(&tool))]));
+        let attempt = |connector: String, tool: String, parsed: Value, chat: String| {
+            tokio::task::spawn_blocking(move || connectors.write(&connector, &tool, &parsed, &chat))
+        };
+        let mut result = attempt(connector.clone(), tool.clone(), parsed.clone(), chat.clone()).await.map_err(|e| JobError::raise("RuntimeError", e.to_string()))?;
+        if get(&result, "reason").as_str() == Some("confirmation_needed") {
+            let pending = py::str_or_empty(get(&result, "pending"));
+            let left = (self.remaining(h)? - 30.0).max(0.0);
+            let started = std::time::Instant::now();
+            let answer = loop {
+                if let Some(answer) = connectors.write_answer(&pending) {
+                    break answer;
+                }
+                if h.cancel.is_set() {
+                    return Err(JobError::cancelled());
+                }
+                if started.elapsed().as_secs_f64() >= left {
+                    break false;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+            };
+            result = if answer {
+                attempt(connector.clone(), tool.clone(), parsed, chat).await.map_err(|e| JobError::raise("RuntimeError", e.to_string()))?
+            } else {
+                dict(vec![("ok", json!(false)), ("reason", s("write_denied")), ("detail", s("The person did not allow this change (or did not answer in time). Do not ask again for the same change; say in the summary what was not done."))])
+            };
+        }
+        let state = if py::truthy(get(&result, "ok")) { "ok" } else { "failed" };
+        self.tl(|t| {
+            t.connector_calls.push(json!({"service": connector, "action": tool, "state": state, "write": true}));
             if t.connector_calls.len() > 50 {
                 t.connector_calls.remove(0);
             }

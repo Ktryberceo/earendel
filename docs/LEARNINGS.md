@@ -2513,3 +2513,14 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
 - Tests: `ollama::tests::a_refused_request_keeps_the_status_and_the_engines_words`,
   `job_tests::a_model_waiting_for_memory_is_waited_for`, `developer_intent::tests::a_request_only_to_run_or_check_is_run_only`,
   `developer_runtime::tests::a_run_only_job_answers_without_an_archive`.
+
+## 2026-11-03 — A job's MCP write reuses the chat's confirmation, but never its «write without asking»
+
+- The host already had everything a job write needs: a pending card per exact call (connector,
+  tool, arguments hash), the app's card in the asking chat, and one-call grants. What a waiting job
+  lacked was the answer: `answer_pending` removed the card, so a no and an expiry looked the same as
+  "not yet". Answers are now kept for the grant's lifetime (`State.answered`).
+- A job's write ignores the chat's «scrivi senza chiedere» (`Origin::JobWrite`): a job runs many
+  turns unattended, so every write it makes is shown to the person.
+- Evidence: `a_job_writes_only_after_the_persons_yes_for_that_call` (host, fake MCP service),
+  `connector_write_waits_for_the_persons_yes_and_reports_a_no` (job).

@@ -220,7 +220,11 @@ fn write_by_arguments(app: Option<&str>, tool: &str, arguments: &Value) -> bool 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
     Chat,
+    /// A job's read (`connector_read`): a write is refused.
     Job,
+    /// A job's `connector_write`: every write waits for the person's yes on that exact call, even
+    /// when the person lets the chat write to this service without asking.
+    JobWrite,
 }
 
 /// Why a call did not run; `reason` is stable, `detail` is for a person (Italian).
@@ -288,6 +292,9 @@ struct State {
     /// The last failure per connector, for the page.
     errors: HashMap<String, String>,
     pending: Vec<Pending>,
+    /// Answers to pending writes (id → allowed, when), kept for [`PENDING_TTL`] so a waiting job
+    /// reads them.
+    answered: HashMap<String, (bool, Instant)>,
     /// Writes the person allowed, each for one call within [`PENDING_TTL`]:
     /// (connector, tool, arguments hash, when).
     grants: Vec<(String, String, String, Instant)>,
@@ -799,6 +806,8 @@ impl Service {
         if allow {
             state.grants.push((found.connector.clone(), found.tool.clone(), found.arguments_hash.clone(), now));
         }
+        state.answered.retain(|_, (_, at)| now.duration_since(*at) < PENDING_TTL);
+        state.answered.insert(found.id.clone(), (allow, now));
         Ok(json!({"id": found.id, "connector": found.connector, "allowed": allow}))
     }
 
@@ -1017,7 +1026,7 @@ impl Service {
             if origin == Origin::Job {
                 return Err(Refusal::new("write_not_allowed", "Un lavoro di progetto può solo leggere dai servizi collegati."));
             }
-            if !self.writes_confirmed(id) && !self.take_grant(id, tool, arguments) {
+            if (origin == Origin::JobWrite || !self.writes_confirmed(id)) && !self.take_grant(id, tool, arguments) {
                 if arguments.to_string().chars().count() > CONFIRMABLE_ARGUMENTS {
                     return Err(Refusal::new(
                         "too_large_to_confirm",
@@ -1071,6 +1080,18 @@ impl Service {
             chat: chat.to_string(),
         });
         id
+    }
+
+    /// The person's answer to pending write `id`: None while it waits, Some(yes); an expired or
+    /// unknown card is Some(false).
+    pub fn pending_answer(&self, id: &str) -> Option<bool> {
+        let mut state = self.lock();
+        let now = Instant::now();
+        state.pending.retain(|p| now.duration_since(p.at) < pending_ttl());
+        if state.pending.iter().any(|p| p.id == id) {
+            return None;
+        }
+        Some(state.answered.get(id).is_some_and(|(allow, _)| *allow))
     }
 
     /// Uses up the person's yes for exactly this call, if there is one.
@@ -1347,6 +1368,46 @@ impl earendel_job::connector_tool::Connectors for Service {
             .collect();
         drop(state);
         rows.into_iter().map(|(id, title, tools)| json!({"id": id, "title": title, "tools": tools})).collect()
+    }
+
+    fn writable(&self) -> Vec<Value> {
+        let usable: Vec<&Connector> =
+            self.catalog.iter().filter(|c| self.enabled(&c.id) && self.visible(c) && self.installed(c) && (c.auth == Auth::None || self.store.get(&c.id).is_some())).collect();
+        let state = self.lock();
+        let rows: Vec<(String, String, Vec<Value>)> = usable
+            .into_iter()
+            .map(|c| {
+                let tools: Vec<Value> = state
+                    .tools
+                    .get(&c.id)
+                    .into_iter()
+                    .flatten()
+                    .filter(|t| !read_only(t) && self.tool_enabled(&c.id, t))
+                    .map(|t| json!({"name": t.get("name"), "description": t.get("description")}))
+                    .collect();
+                (c.id.clone(), c.title.clone(), tools)
+            })
+            .collect();
+        drop(state);
+        rows.into_iter().map(|(id, title, tools)| json!({"id": id, "title": title, "tools": tools})).collect()
+    }
+
+    fn write(&self, connector: &str, tool: &str, arguments: &Value, chat: &str) -> Value {
+        let chat = (!chat.is_empty()).then_some(chat);
+        match self.call_from(chat, connector, tool, arguments, Origin::JobWrite) {
+            Ok(result) => job_result(&result),
+            Err(refusal) => {
+                let mut out = json!({"ok": false, "reason": refusal.reason, "detail": refusal.detail});
+                if let Some(pending) = refusal.pending {
+                    out["pending"] = json!(pending);
+                }
+                out
+            }
+        }
+    }
+
+    fn write_answer(&self, pending: &str) -> Option<bool> {
+        self.pending_answer(pending)
     }
 
     fn read(&self, connector: &str, tool: &str, arguments: &Value) -> Value {

@@ -206,3 +206,24 @@ tokens at the measured 2.4–3.3 bytes per token, LEARNINGS 2026-11-02), plus `a
 app's jobs; the test `the_tool_table_stays_within_its_prompt_budget` holds it under 12 KiB.
 - Bench: adding tools changes every job's prompt, including Arc Bench's. After merging, the
   coordinator runs the affected bench subset; a regression means revert or fix (AGENTS.md §3).
+
+## 6. Status on 2026-11-03 (branch `ai/arc-tool-parity-2`, from `ai/final27`)
+
+| Reference tool | Earendel (job unless noted) | State |
+|---|---|---|
+| Read / view_image / PDF / notebooks | `read_file` (+ `from_line`/`lines`), `view_image`, attachments by page | built |
+| Write, Edit, apply_patch | `write_file`, `apply_edit`, `delete_file` | existed |
+| NotebookEdit | `notebook_edit` | built |
+| Glob, Grep | `search_files` | built |
+| Bash / exec_command, background, Monitor, write_stdin | `run_command` (+ `background`), `command_status` (no typing into a running program: `stdin` at start only) | built |
+| WebSearch, WebFetch | `web_search`, `read_web_page`; chat: Open WebUI `search_web`, `fetch_url` | existed |
+| Browser for web apps | `check_web` (the project's page in a local browser, steps, screenshot, then `view_image`) | existed; a page served by the project's own server is not reachable while the sandbox runs one command at a time |
+| TodoWrite / update_plan | `update_plan`, shown at the head of the job card (`developer_runtime/live.rs:246`) | existed |
+| Agent / spawn_agent | `delegate` (explore, diagnose, experiment, build: own context and tool subset) | existed |
+| AskUserQuestion / request_user_input | `ask_person` (app card) | built |
+| MCP tools | `connector_read`; `connector_write` after the person's yes for each call; chat: connectors with the same card | built (writes) |
+| Image generation | none | not built: no open image model is installed and the engine runs only text, vision and embedding models |
+| LSP | compiler diagnostics after each write (`write_diagnostics`) | partial |
+| Plan mode | the brief before code (`developer_brief.rs`) | existed |
+
+Live checks are in the coordinator's notes (side-session-notes, `arc-tool-parity.md`).
