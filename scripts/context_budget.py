@@ -206,6 +206,10 @@ TABLE_CHARS = 4_000_000
 TABLE_SAMPLE_CHARS = 6_000
 
 
+# A table's file item becomes a text item (its card or sample) but keeps its file id here: Open
+# WebUI's reader of the chat's files keeps only items of type "file", so the chat's tools turn it
+# back into one (write_file_tool.chat_files). Live final28h: query_table found «no table attached».
+FILE_ID_KEY = "earendel_file_id"
 # The host's table engine (path, name -> card or None); tests replace it.
 HOST_TABLE = None
 QUERY_NOTE = ("<earendel>Each attached table is described by its card: columns, types, ranges and first rows; its "
@@ -296,7 +300,8 @@ async def choose_file_context(body, lookup=None, question=None, tables=None, use
                 # copy the host goes on preparing.
                 card = await asyncio.to_thread(HOST_TABLE or _card, record["path"], name)
                 if isinstance(card, dict) and card.get("ok") and card.get("card_text"):
-                    group[index] = {"type": "text", "name": name, "content": card["card_text"], "context": "full"}
+                    group[index] = {"type": "text", "name": name, "content": card["card_text"], "context": "full",
+                                    FILE_ID_KEY: item.get("id")}
                     found["cards"] = found.get("cards", 0) + 1
                     continue
             if earendel_tabular is not None and isinstance(original, str) and earendel_tabular.delimiter(original):
@@ -310,7 +315,8 @@ async def choose_file_context(body, lookup=None, question=None, tables=None, use
                 # larger one its first rows, with the exact figures and search_document for the rest.
                 # Full context: Open WebUI asks the model for search queries unless every file is.
                 text = original if len(original) <= SMALL_FILE_CHARS else earendel_tabular.sample(original, TABLE_SAMPLE_CHARS)
-                group[index] = {"type": "text", "name": item.get("name") or "tabella", "content": text, "context": "full"}
+                group[index] = {"type": "text", "name": item.get("name") or "tabella", "content": text, "context": "full",
+                                FILE_ID_KEY: item.get("id")}
                 continue
             # Open WebUI stores the text before it indexes it (live final27y: 47 s to 14 minutes for
             # a 118.5 KB text), and a text that fits needs no index: whole whatever the status.

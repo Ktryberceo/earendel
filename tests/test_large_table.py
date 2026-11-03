@@ -126,7 +126,7 @@ class LargeTableInChat(unittest.TestCase):
         text = receivables(rows=40)
         self.assertLess(len(text), cb.SMALL_FILE_CHARS)
         body, _, _, _ = self.inlet(text, status='completed')
-        self.assertEqual(body['files'][0], {'type': 'text', 'name': 'crediti.csv', 'content': text, 'context': 'full'})
+        self.assertEqual(body['files'][0], {'type': 'text', 'name': 'crediti.csv', 'content': text, 'context': 'full', 'earendel_file_id': 'f'})
 
 
 class Access(unittest.TestCase):

@@ -45,6 +45,22 @@ STORED_PATH = None
 HOST_TABLE = None
 
 
+FILE_ID_KEY = 'earendel_file_id'
+
+
+def chat_files(files):
+    """The chat's files as Open WebUI's reader wants them: the chat filter gave a table's item its
+    card or sample as text and kept the file's id (context_budget.FILE_ID_KEY); that item is a file
+    again here, so the reader still checks the person may read it."""
+    out = []
+    for item in files or []:
+        if isinstance(item, dict) and item.get('type') == 'text' and item.get(FILE_ID_KEY):
+            out.append({'type': 'file', 'id': item[FILE_ID_KEY], 'name': item.get('name')})
+        else:
+            out.append(item)
+    return out
+
+
 def stored_path(file):
     """Where Open WebUI keeps the uploaded file on this Mac; None when unknown."""
     if STORED_PATH is not None:
@@ -209,7 +225,7 @@ class Tools:
         accessible = ACCESSIBLE_FILES
         if accessible is None:
             from open_webui.tools.builtin import _get_accessible_chat_files as accessible
-        files = await accessible(__files__, __user__)
+        files = await accessible(chat_files(__files__), __user__)
         results = []
         for item, file in files:
             content = (file.data or {}).get('content') or ''
@@ -253,7 +269,7 @@ class Tools:
         accessible = ACCESSIBLE_FILES
         if accessible is None:
             from open_webui.tools.builtin import _get_accessible_chat_files as accessible
-        found = [(item, f) for item, f in await accessible(__files__, __user__)
+        found = [(item, f) for item, f in await accessible(chat_files(__files__), __user__)
                  if earendel_tabular is not None and earendel_tabular.is_table_name(item.get('name') or f.filename or '')]
         if not found:
             return json.dumps({'error': 'Nessuna tabella allegata (CSV, TSV, Excel) in questa chat.'}, ensure_ascii=False)

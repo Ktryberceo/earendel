@@ -52,7 +52,7 @@ class CardInThePrompt(unittest.TestCase):
 
     def test_a_big_csv_goes_as_the_hosts_card_with_full_context(self):
         body, tables, found = self.inlet('movimenti.csv', original=None)
-        self.assertEqual(body['files'][0], {'type': 'text', 'name': 'movimenti.csv', 'content': CARD['card_text'], 'context': 'full'})
+        self.assertEqual(body['files'][0], {'type': 'text', 'name': 'movimenti.csv', 'content': CARD['card_text'], 'context': 'full', 'earendel_file_id': 'f'})
         self.assertIs(body['metadata']['files'][0], body['files'][0])
         self.assertEqual(found.get('cards', 0), 1)
         self.assertEqual(tables, [], 'no figures from the first megabytes of a big table')
@@ -67,7 +67,7 @@ class CardInThePrompt(unittest.TestCase):
     def test_a_small_csv_still_goes_whole_with_its_figures(self):
         text = 'Cliente;Importo\nAlfa;1,50\nBeta;2,25\n'
         body, tables, found = self.inlet('piccola.csv', original=text)
-        self.assertEqual(body['files'][0], {'type': 'text', 'name': 'piccola.csv', 'content': text, 'context': 'full'})
+        self.assertEqual(body['files'][0], {'type': 'text', 'name': 'piccola.csv', 'content': text, 'context': 'full', 'earendel_file_id': 'f'})
         self.assertEqual(found.get('cards', 0), 0)
         self.assertEqual(tables[0]['totals']['Importo']['sum'], '3,75')
         self.assertEqual(self.asked, [])
@@ -180,3 +180,65 @@ class HostClient(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ToolsStillFindTheTable(unittest.TestCase):
+    """Live final28h (15:31): the filter put the table's card in place of its file item, and Open
+    WebUI's reader of the chat's files (_get_accessible_chat_files) keeps only items of type "file":
+    six query_table calls and one search_document answered «no table attached» and Arc refused."""
+
+    @staticmethod
+    async def owui_accessible(files, user, file_id=None):
+        # Open WebUI 0.11.4 tools/builtin.py: an item whose type is not "file" is skipped.
+        found = []
+        for item in files or []:
+            if isinstance(item, dict) and item.get('type', 'file') == 'file' and item.get('id'):
+                found.append(({**item, 'type': 'file'}, types.SimpleNamespace(id=item['id'], filename=item.get('name'), path=f"uploads/{item['id']}", data={})))
+        return found
+
+    def setUp(self):
+        cb.HOST_TABLE = lambda path, name, sql=None, limit=None: CARD
+        tool.ACCESSIBLE_FILES = self.owui_accessible
+        tool.STORED_PATH = lambda file: f'/data/{file.path}'
+        self.asked = []
+
+        def host(path, name, sql=None, limit=None):
+            self.asked.append((path, name, sql))
+            return {'ok': True, 'sql': sql, 'columns': ['totale'], 'rows': [['1200.55']], 'row_count': 1, 'truncated': False}
+        tool.HOST_TABLE = host
+
+    def tearDown(self):
+        cb.HOST_TABLE = None
+        tool.ACCESSIBLE_FILES = tool.STORED_PATH = tool.HOST_TABLE = None
+
+    def filtered_files(self, name, original=None):
+        record = {'status': 'completed', 'content': 'Cliente;Importo', 'name': name, 'original': original, 'path': f'/uploads/f1_{name}'}
+
+        async def lookup(file_id):
+            return record
+        item = {'type': 'file', 'id': 'f1', 'name': name}
+        body = {'model': 'qwen3.6:35b-coding', 'files': [item], 'metadata': {'files': None},
+                'messages': [{'role': 'user', 'content': 'quanto c\'è da incassare?'}]}
+        body['metadata']['files'] = body['files']
+        asyncio.run(cb.choose_file_context(body, lookup, 'quanto c\'è da incassare?', []))
+        return body['metadata']['files']
+
+    def test_query_table_finds_a_table_whose_card_is_in_the_prompt(self):
+        files = self.filtered_files('scadenziario.csv')
+        self.assertEqual(files[0]['content'], CARD['card_text'], 'the card is still what the model reads')
+        result = json.loads(asyncio.run(tool.Tools().query_table(sql='SELECT sum("Importo") FROM t', __files__=files, __user__={'id': 'u'})))
+        self.assertEqual(result.get('rows'), [['1200.55']], result)
+        self.assertEqual(self.asked, [('/data/uploads/f1', 'scadenziario.csv', 'SELECT sum("Importo") FROM t')])
+
+    def test_search_document_finds_a_sampled_table_too(self):
+        cb.HOST_TABLE = lambda path, name, sql=None, limit=None: None
+        text = 'Cliente;Importo\n' + ''.join(f'Cliente {i};{i},50\n' for i in range(3000))
+        files = self.filtered_files('grande.csv', original=text)
+        self.assertIn('A table of 3000 rows', files[0]['content'])
+        tool.ORIGINAL_TEXT = lambda file: text
+        try:
+            result = json.loads(asyncio.run(tool.Tools().search_document(text='Importo', __files__=files, __user__={'id': 'u'})))
+        finally:
+            tool.ORIGINAL_TEXT = None
+        self.assertNotIn('error', result, result)
+        self.assertEqual(result['files'][0]['lines_found'], 3000)
