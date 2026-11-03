@@ -161,6 +161,32 @@ def patch_pdf_loader(loaders):
     return True
 
 
+def patch_document_loader(loaders):
+    """Mail, calendars, contacts, .doc/.rtf/.odt/.webarchive, ePub and archives are read by the host
+    (docs/design/file-readers.md §6). False when this Open WebUI differs."""
+    loader = getattr(loaders, 'Loader', None)
+    document = getattr(loaders, 'Document', None)
+    if loader is None or document is None:
+        return False
+    try:
+        import earendel_media
+    except ImportError:
+        return False
+    original = loader.load
+
+    def load(self, filename, file_content_type, file_path):
+        if isinstance(filename, str) and filename.lower().endswith(earendel_media.BINARY_TABLE_NAMES):
+            return [document(page_content=earendel_media.binary_table_note(filename), metadata={'source': filename})]
+        if earendel_media.is_document_name(filename):
+            text = earendel_media.read_document(file_path, filename)
+            if text is not None:
+                return [document(page_content=text, metadata={'source': filename})]
+        return original(self, filename, file_content_type, file_path)
+
+    loader.load = load
+    return True
+
+
 def arguments(argv):
     if len(argv) != 4 or argv[2] != '--port' or not argv[3].isdigit():
         raise SystemExit('usage: serve.py <site-packages> --port N')
@@ -182,6 +208,8 @@ def main(argv):
         print('[serve] Excel loader left as Open WebUI ships it', file=sys.stderr)
     if not patch_xml_loader(loaders):
         print('[serve] XML loader left as Open WebUI ships it', file=sys.stderr)
+    if not patch_document_loader(loaders):
+        print('[serve] document loader left as Open WebUI ships it', file=sys.stderr)
     if not patch_pdf_loader(loaders):
         print('[serve] PDF loader left as Open WebUI ships it', file=sys.stderr)
     import open_webui.routers.files as files

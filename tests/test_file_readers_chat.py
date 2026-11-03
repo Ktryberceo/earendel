@@ -26,6 +26,7 @@ TRANSCRIPT = 'riunione.m4a: registrazione audio, 12:04, lingua italiano. Trascri
 class FakeHost:
     def __init__(self):
         self.asked = []
+        self.reply_text = None
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -36,6 +37,8 @@ class FakeHost:
                     reply = {'ok': True, 'pages': [[n, f'Testo letto della pagina {n}'] for n in body['pages']]}
                 elif body['name'].endswith(('.m4a', '.mp4')):
                     reply = {'ok': True, 'text': TRANSCRIPT}
+                elif outer.reply_text:
+                    reply = {'ok': True, 'text': outer.reply_text}
                 else:
                     reply = {'ok': False, 'reason': 'unsupported'}
                 data = json.dumps(reply).encode()
@@ -113,6 +116,29 @@ class HostReads(unittest.TestCase):
         made['docs'] = lambda: [Document(text_page), Document(text_page)]
         loaders.PDFLoader('/uploads/x_ok.pdf').load()
         self.assertEqual(len(self.host.asked), asked)
+
+    def test_mail_calendars_and_archives_are_read_by_the_host(self):
+        class Document:
+            def __init__(self, page_content, metadata=None):
+                self.page_content, self.metadata = page_content, metadata or {}
+
+        class Loader:
+            def load(self, filename, file_content_type, file_path):
+                return [Document('Open WebUI')]
+        loaders = types.SimpleNamespace(Loader=Loader, Document=Document)
+        self.assertTrue(serve.patch_document_loader(loaders))
+        self.host.reply_text = 'verbale.eml: e-mail, 1 message\n--- page 1 of 1 ---\nFrom: a@b.it'
+        docs = Loader().load('verbale.eml', 'message/rfc822', '/uploads/x_verbale.eml')
+        self.assertEqual([d.page_content for d in docs], [self.host.reply_text])
+        self.assertEqual(self.host.asked[-1][1], {'path': '/uploads/x_verbale.eml', 'name': 'verbale.eml'})
+        asked = len(self.host.asked)
+        self.assertEqual(Loader().load('note.txt', 'text/plain', '/uploads/x_note.txt')[0].page_content, 'Open WebUI')
+        self.assertEqual(len(self.host.asked), asked, 'other files never ask the host')
+        stored = Loader().load('negozio.sqlite', 'application/octet-stream', '/uploads/x_negozio.sqlite')
+        self.assertIn('query_table', stored[0].page_content)
+        self.assertEqual(len(self.host.asked), asked, 'a data file is stored as a note, read later by query_table')
+        for name in ['a.mbox', 'b.ics', 'c.vcf', 'd.doc', 'e.rtf', 'f.odt', 'g.webarchive', 'h.epub', 'i.zip', 'j.tar.gz', 'k.tgz']:
+            self.assertTrue(media.is_document_name(name), name)
 
     def test_without_the_host_nothing_changes(self):
         os.environ.pop('EARENDEL_MEDIA_URL')

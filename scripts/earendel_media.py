@@ -11,6 +11,10 @@ import re
 import urllib.error
 import urllib.request
 
+# Read by the host's documents crate: Open WebUI's loaders need `unstructured` (not bundled) or have none.
+DOCUMENT_NAMES = ('.eml', '.mbox', '.ics', '.vcf', '.doc', '.rtf', '.odt', '.webarchive', '.epub', '.zip', '.tar', '.tgz', '.tar.gz')
+# Binary tables: Open WebUI cannot store their text; the host's table engine reads them (query_table).
+BINARY_TABLE_NAMES = ('.parquet', '.sqlite', '.sqlite3', '.db')
 MEDIA_NAMES = ('.mp3', '.m4a', '.wav', '.aac', '.flac', '.aif', '.aiff', '.caf', '.m4b', '.mp4', '.mov', '.m4v')
 # A four-hour recording at about twenty times real time, with keyframes: well inside an hour.
 MEDIA_TIMEOUT_S = 3600
@@ -22,6 +26,24 @@ _UPLOAD_ID = re.compile(r'^[0-9a-fA-F-]{36}_')
 
 def is_media_name(name):
     return isinstance(name, str) and name.lower().endswith(MEDIA_NAMES)
+
+
+def is_document_name(name):
+    return isinstance(name, str) and name.lower().endswith(DOCUMENT_NAMES)
+
+
+def binary_table_note(name):
+    """What Open WebUI stores for a Parquet or SQLite file (the host's card replaces it in the prompt)."""
+    return (f'[{name}: a data file (Parquet or SQLite). Earendel answers totals, counts and filters over '
+            'every row with query_table.]')
+
+
+def read_document(path, name=None):
+    """The text of an uploaded mail, calendar, contacts file, old text format, ePub or archive, or None."""
+    answer = host_media(path, name, timeout=OCR_TIMEOUT_S)
+    if isinstance(answer, dict) and answer.get('ok') and isinstance(answer.get('text'), str):
+        return answer['text']
+    return None
 
 
 def shown_name(path):

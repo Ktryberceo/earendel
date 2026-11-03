@@ -11,7 +11,10 @@ publish.workspace = true
 [dependencies]
 serde_json.workspace = true
 sha2.workspace = true
-duckdb = { version = "=1.10506.1", features = ["bundled"] }
+# `parquet` compiles DuckDB's Parquet reader in (no extension is loaded at run time).
+duckdb = { version = "=1.10506.1", features = ["bundled", "parquet"] }
+# SQLite files read as tables, read-only (same version and build as earendel-web's).
+rusqlite = { version = "=0.40.0", default-features = false, features = ["bundled"] }
 calamine = { version = "=0.36.1", default-features = false }
 encoding_rs = "=0.8.35"
 csv = "=1.4.0"
