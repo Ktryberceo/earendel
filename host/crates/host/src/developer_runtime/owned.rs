@@ -2,6 +2,7 @@
 //! the request side, `dispatch` → `_dispatch` → `_admit` (claim, saved branch, admission lock,
 //! owner directories, job records and replays, the saved chat, the workspace and the job).
 
+use crate::language::{tr, trf};
 use super::py;
 use super::{finally, kw, s, uuid4, uuid4_hex, window_ok, Mode, Rt, RtErr, R};
 use crate::chat_agent::support::monotonic;
@@ -195,7 +196,7 @@ impl<'e> Rt<'e> {
                 let reason = self.dict_get_default(turn, "developer_failure_reason", s("job_or_publication_failed"))?;
                 let receipt = self.job_receipt(turn, identity, "failed", vec![("reason", reason)])?;
                 self.record_failure(record, &receipt)?;
-                let text = format!(
+                let text = trf!(
                     "Il progetto non è stato completato o salvato correttamente. Non dichiaro un eseguibile disponibile.{}",
                     self.migration_notice(turn)?
                 );
@@ -292,7 +293,7 @@ impl<'e> Rt<'e> {
         let observer = self.env.closure("_observe_progress", kw(vec![("turn", turn.clone())]), false)?;
         self.set_attr(&job, "progress_observer", observer)?;
         self.publication_remaining(turn)?;
-        self.event(lp, turn, &s("Verifico gli strumenti e lo spazio del progetto."))?;
+        self.event(lp, turn, &s(tr("Verifico gli strumenti e lo spazio del progetto.")))?;
         let admission = self.awaited(workspace, Some("admission"), vec![], Map::new())?;
         if !py::truthy(&self.get(&admission, "ok")?) {
             return Err(RtErr::value("project_confinement_unavailable"));
@@ -390,7 +391,7 @@ impl<'e> Rt<'e> {
         }
         let remaining = self.publication_remaining(turn)?;
         let card = self.with_timeout(remaining, || {
-            self.event(lp, turn, &s("Salvo e verifico il progetto."))?;
+            self.event(lp, turn, &s(tr("Salvo e verifico il progetto.")))?;
             self.publication_remaining(turn)?;
             self.upload(lp, turn, &result_ref)
         })?;
@@ -551,7 +552,7 @@ impl<'e> Rt<'e> {
         let window = self.window_of(lp, headers)?;
         let message_id = self.message_id_of(body)?;
         if !py::truthy(&auth) || !self.window_matches(&window)? || !py::is_str(&message_id) || !py::truthy(&message_id) {
-            return self.respond(lp, writer, 403, &json!({"detail": NEEDS_WINDOW}));
+            return self.respond(lp, writer, 403, &json!({"detail": tr(NEEDS_WINDOW)}));
         }
         let active = self.attr_ref(lp, "ACTIVE")?;
         let current = self.env.get(&active, &message_id, true)?;
@@ -567,7 +568,7 @@ impl<'e> Rt<'e> {
             let begun = self.env.call_refs(lp, "begin_turn", vec![message_id.clone(), chat_id, headers.clone()])?;
             let (owned, turn) = unpack_turn(&begun)?;
             if !py::truthy(&owned) {
-                return self.respond(lp, writer, 409, &json!({"detail": BUSY}));
+                return self.respond(lp, writer, 409, &json!({"detail": tr(BUSY)}));
             }
             // The branch lookup and lock wait must be visible to Stop too. The nonempty marker
             // is ownership, never a validated project contract.
@@ -623,7 +624,7 @@ impl<'e> Rt<'e> {
         if py::truthy(&skill_error) {
             let detail = if self.is_rea(&contract)? {
                 let help = self.get(&contract, "help")?;
-                if py::truthy(&help) { help } else { s("Seleziona il progetto in Progetti locali e indica la caratteristica dopo i due punti.") }
+                if py::truthy(&help) { help } else { s(tr("Seleziona il progetto in Progetti locali e indica la caratteristica dopo i due punti.")) }
             } else {
                 s(di::DEVELOPER_INPUT_HELP)
             };
@@ -634,7 +635,7 @@ impl<'e> Rt<'e> {
         let message_id = self.message_id_of(body)?;
         let direct = py::dget(body, "user_message")?;
         if !py::truthy(&auth) || !self.window_matches(&window)? || !py::is_str(&message_id) || !py::truthy(&message_id) {
-            return self.respond(lp, writer, 403, &json!({"detail": NEEDS_WINDOW}));
+            return self.respond(lp, writer, 403, &json!({"detail": tr(NEEDS_WINDOW)}));
         }
         let active = self.attr_ref(lp, "ACTIVE")?;
         for other in self.env.values(&active)? {
@@ -653,7 +654,7 @@ impl<'e> Rt<'e> {
                     let reply = self.sync(lp, Some("reply"), vec![json!(200), json!(text)])?;
                     self.sync(writer, Some("write"), vec![reply])?;
                 } else {
-                    let text = py::dumps(&json!({"detail": BUSY}), &Dumps::default())?;
+                    let text = py::dumps(&json!({"detail": tr(BUSY)}), &Dumps::default())?;
                     let reply = self.sync(lp, Some("reply"), vec![json!(409), json!(text)])?;
                     self.sync(writer, Some("write"), vec![reply])?;
                 }
@@ -752,11 +753,11 @@ impl<'e> Rt<'e> {
             Value::Null
         };
         if !py::is_str(&user_id) || !py::contains(&self.chat_models(lp)?, &py::dget(body, "model")?)? {
-            return self.respond(lp, writer, 403, &json!({"detail": "Utente o modello locale non disponibile."}));
+            return self.respond(lp, writer, 403, &json!({"detail": tr("Utente o modello locale non disponibile.")}));
         }
         let (status, tasks) = self.exchange(lp, "GET", "/api/tasks", auth, None, Some(3.0))?;
         if !py::eq(&status, &json!(200)) || !py::eq(&py::dget(&py::loads(&tasks)?, "tasks")?, &json!([])) {
-            return self.respond(lp, writer, 409, &json!({"detail": "Il modello sta già lavorando. Attendi il risultato prima del progetto."}));
+            return self.respond(lp, writer, 409, &json!({"detail": tr("Il modello sta già lavorando. Attendi il risultato prima del progetto.")}));
         }
         let base = self.projects_base()?;
         if py::with_parents(&base).iter().any(|p| py::is_symlink(p)) {
@@ -791,7 +792,7 @@ impl<'e> Rt<'e> {
                         writer,
                         409,
                         &json!({"reason": "cleanup_unconfirmed", "detail":
-                            "La chiusura di una precedente analisi non è confermata. Usa Stop se il lavoro è ancora visibile; dopo un riavvio serve una verifica delle risorse registrate prima di riprendere."}),
+                            tr("La chiusura di una precedente analisi non è confermata. Usa Stop se il lavoro è ancora visibile; dopo un riavvio serve una verifica delle risorse registrate prima di riprendere.")}),
                     );
                 }
             }
@@ -826,7 +827,7 @@ impl<'e> Rt<'e> {
             let mut messages = Map::new();
             messages.insert(user_key.clone(), user.clone());
             let request = py::dget(&user, "content")?;
-            let title = crate::chat_commands::titled(request.as_str().unwrap_or(""), "Progetto locale");
+            let title = crate::chat_commands::titled(request.as_str().unwrap_or(""), tr("Progetto locale"));
             let chat = json!({"title": title, "models": [py::ditem(body, "model")?], "messages": [],
                               "history": {"currentId": user_key, "messages": messages}, "tags": []});
             let request = py::dumps(&json!({"chat": chat}), &Dumps::default())?.into_bytes();
@@ -959,7 +960,7 @@ impl<'e> Rt<'e> {
                 Ok(v) => v,
                 Err(e) if e.caught() => {
                     return self.respond(lp, writer, 400, &json!({"detail":
-                        "Seleziona una copia SQLite chiusa in Progetti locali → Copia database prima di chiedere la migrazione."}));
+                        tr("Seleziona una copia SQLite chiusa in Progetti locali → Copia database prima di chiedere la migrazione.")}));
                 }
                 Err(e) => return Err(e),
             };
@@ -979,7 +980,7 @@ impl<'e> Rt<'e> {
                 Ok(_) => {}
                 Err(e) if e.caught() => {
                     return self.respond(lp, writer, 403, &json!({"reason": "project_owner_mismatch", "detail":
-                        "Progetto importato non disponibile per questa finestra. Selezionalo in Progetti locali."}));
+                        tr("Progetto importato non disponibile per questa finestra. Selezionalo in Progetti locali.")}));
                 }
                 Err(e) => return Err(e),
             }
@@ -1010,9 +1011,9 @@ impl<'e> Rt<'e> {
                 Err(e) if e.is("ValueError") => {
                     let reason = e.message();
                     let detail = match reason.as_str() {
-                        "source_verification_sources_required" => "Per verificare senza modifiche seleziona un progetto con sorgenti esistenti. Nessun sorgente viene creato o riscritto.",
-                        "source_verification_sql_required" => "La richiesta conserva tutti i sorgenti, ma migration.sql manca o è vuoto. Seleziona un progetto con la migrazione esistente oppure chiedi esplicitamente di crearla in un nuovo turno.",
-                        "project_context_too_large" => "Il contesto del progetto è troppo grande per questa richiesta. I sorgenti restano invariati; seleziona una copia con i file necessari e riprova.",
+                        "source_verification_sources_required" => tr("Per verificare senza modifiche seleziona un progetto con sorgenti esistenti. Nessun sorgente viene creato o riscritto."),
+                        "source_verification_sql_required" => tr("La richiesta conserva tutti i sorgenti, ma migration.sql manca o è vuoto. Seleziona un progetto con la migrazione esistente oppure chiedi esplicitamente di crearla in un nuovo turno."),
+                        "project_context_too_large" => tr("Il contesto del progetto è troppo grande per questa richiesta. I sorgenti restano invariati; seleziona una copia con i file necessari e riprova."),
                         _ => return Err(e),
                     };
                     return self.respond(lp, writer, 400, &json!({"reason": reason, "detail": detail}));
@@ -1053,7 +1054,7 @@ impl<'e> Rt<'e> {
             messages.insert(
                 message_key.clone(),
                 json!({"id": message_id, "parentId": user_key, "childrenIds": [], "role": "assistant",
-                       "model": py::ditem(body, "model")?, "content": "Preparo il progetto locale.", "done": false}),
+                       "model": py::ditem(body, "model")?, "content": tr("Preparo il progetto locale."), "done": false}),
             );
             saved["history"].as_object_mut().unwrap().insert("currentId".into(), message_id.clone());
         }
@@ -1126,7 +1127,7 @@ impl<'e> Rt<'e> {
             || !py::eq(&p("identity")?, identity)
             || (py::truthy(&chat) && !py::eq(&py::ditem(body, "chat_id")?, &p("chat_id")?))
         {
-            (409, "La richiesta precedente ha dati diversi. Invia un nuovo turno esplicito.")
+            (409, tr("La richiesta precedente ha dati diversi. Invia un nuovo turno esplicito."))
         } else if py::contains(&json!(["verified_build", "verified_analysis"]), &p("state")?)? {
             let card = py::ditem(&previous, "file")?;
             let seconds = self.source_finalization_seconds()?;
@@ -1144,15 +1145,15 @@ impl<'e> Rt<'e> {
                 };
                 if py::eq(&status, &json!(200)) && py::eq(&json!(pycompat::text::sha256_hex(&bytes)), &py::ditem(&previous, "sha256")?) {
                     let mut text = if p("state")? == json!("verified_analysis") {
-                        "Analisi statica già verificata. Usa Scarica per salvare il rapporto.".to_string()
+                        tr("Analisi statica già verificata. Usa Scarica per salvare il rapporto.").to_string()
                     } else {
-                        "Progetto già verificato. Usa Scarica per salvarlo.".to_string()
+                        tr("Progetto già verificato. Usa Scarica per salvarlo.").to_string()
                     };
                     if py::truthy(&p("sqlite_migration")?) {
-                        text.push_str(
+                        text.push_str(tr(
                             " Questa richiesta ha già eseguito la migrazione della copia SQLite; \
                              non la rieseguo. Verifica la versione attuale con Stato dati in Progetti locali.",
-                        );
+                        ));
                     }
                     let args = vec![py::ditem(&previous, "chat_id")?, message_id.clone(), auth.clone(), s(&text)];
                     let published = self.declare(lp, args, vec![("files", json!([card])), ("guard", turn.clone()), ("file_event", json!(true))])?;
@@ -1173,7 +1174,7 @@ impl<'e> Rt<'e> {
                 Err(e) if e.caught() => {}
                 Err(e) => return Err(e),
             }
-            (409, "L’artefatto precedente non è più verificabile. Il progetto resta conservato.")
+            (409, tr("L’artefatto precedente non è più verificabile. Il progetto resta conservato."))
         } else if p("state")? == json!("failed") && py::is_dict(&p("partial_export")?) {
             let partial = py::ditem(&previous, "partial_export")?;
             let card = py::dget(&partial, "file")?;
@@ -1191,7 +1192,7 @@ impl<'e> Rt<'e> {
                 || !py::is_str(&py::dget(&partial, "sha256")?)
                 || !py::hex64(&py::ditem(&partial, "sha256")?);
             if malformed {
-                (409, "L’archivio incompleto precedente non è verificabile. Il progetto resta conservato.")
+                (409, tr("L’archivio incompleto precedente non è verificabile. Il progetto resta conservato."))
             } else {
                 let seconds = self.source_finalization_seconds()?;
                 let finalization_deadline = monotonic() + py::number(&seconds)?;
@@ -1208,7 +1209,7 @@ impl<'e> Rt<'e> {
                     };
                     if matches {
                         self.cancelled_check(turn)?;
-                        let text = self.incomplete_text("Il lavoro precedente resta incompleto; il fallimento è conservato.")?;
+                        let text = self.incomplete_text(tr("Il lavoro precedente resta incompleto; il fallimento è conservato."))?;
                         let args = vec![py::ditem(&previous, "chat_id")?, message_id.clone(), auth.clone(), s(&text)];
                         let published = self.declare(lp, args, vec![("files", json!([card])), ("guard", turn.clone()), ("file_event", json!(true))])?;
                         self.deadline_check(finalization_deadline)?;
@@ -1238,10 +1239,10 @@ impl<'e> Rt<'e> {
                     Err(e) if e.caught() => {}
                     Err(e) => return Err(e),
                 }
-                (409, "L’archivio incompleto precedente non è più verificabile. Il progetto resta conservato.")
+                (409, tr("L’archivio incompleto precedente non è più verificabile. Il progetto resta conservato."))
             }
         } else {
-            (409, "Il precedente lavoro è interrotto o fallito. Invia un nuovo turno per riprenderlo.")
+            (409, tr("Il precedente lavoro è interrotto o fallito. Invia un nuovo turno per riprenderlo."))
         };
         self.respond(lp, writer, code, &json!({"detail": text}))
     }

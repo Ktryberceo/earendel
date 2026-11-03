@@ -36,6 +36,7 @@ mod tests;
 pub use bridge_impl::{bridge, register};
 pub use jobs::JobChoice;
 
+use crate::language::{tr, trf};
 use crate::chat_agent::support::monotonic;
 use earendel_core::developer_context::pyobj;
 use earendel_core::developer_intent as di;
@@ -693,10 +694,10 @@ pub fn with_summary(text: &str, summary: &Value) -> String {
         return text.to_string();
     }
     let summary = if summary.chars().count() > 600 { format!("{}…", summary.chars().take(600).collect::<String>()) } else { summary };
-    let tail = "\n\nSe vuoi una copia, usa Scarica.";
+    let tail = tr("\n\nSe vuoi una copia, usa Scarica.");
     match text.strip_suffix(tail) {
-        Some(head) => format!("{head}\n\nCosa ho fatto: {summary}{tail}"),
-        None => format!("{text}\n\nCosa ho fatto: {summary}"),
+        Some(head) => trf!("{}\n\nCosa ho fatto: {}{}", head, summary, tail),
+        None => trf!("{}\n\nCosa ho fatto: {}", text, summary),
     }
 }
 
@@ -724,8 +725,8 @@ pub fn with_helpers(text: &str, request: &str, rows: &[Value]) -> String {
         if !HELPER_WORDS.iter().any(|w| lowered.contains(w)) {
             return text.to_string();
         }
-        "Sotto-agenti: nessuno. Ho scritto e verificato io ogni parte, una dopo l\u{2019}altra; in Earendel i sotto-agenti \
-         cercano, controllano e provano, ma il codice lo scrivo io."
+        tr("Sotto-agenti: nessuno. Ho scritto e verificato io ogni parte, una dopo l\u{2019}altra; in Earendel i sotto-agenti \
+         cercano, controllano e provano, ma il codice lo scrivo io.")
             .to_string()
     } else {
         let parts: Vec<String> = ran
@@ -735,25 +736,26 @@ pub fn with_helpers(text: &str, request: &str, rows: &[Value]) -> String {
                     return built(r);
                 }
                 let (name, feminine) = match r.get("kind").and_then(Value::as_str) {
-                    Some("diagnose") => ("controllo", false),
-                    Some("experiment") => ("esperimento", false),
-                    _ => ("esplorazione", true),
+                    Some("diagnose") => (tr("controllo"), false),
+                    Some("experiment") => (tr("esperimento"), false),
+                    _ => (tr("esplorazione"), true),
                 };
-                let end = if feminine { "a" } else { "o" };
                 let outcome = if r.get("ok") == Some(&json!(true)) {
-                    format!("riuscit{end}")
+                    if feminine { tr("riuscita") } else { tr("riuscito") }
                 } else if r.get("reason") == Some(&json!(earendel_job::agent_board::STOPPED_REASON)) {
-                    format!("fermat{end} da te")
+                    if feminine { tr("fermata da te") } else { tr("fermato da te") }
+                } else if feminine {
+                    tr("non riuscita")
                 } else {
-                    format!("non riuscit{end}")
+                    tr("non riuscito")
                 };
                 format!("{name} ({outcome})")
             })
             .collect();
-        let how = if overlapped(&ran) { "in parallelo" } else { "uno alla volta" };
-        format!("Sotto-agenti: {}, {how}: {}.", ran.len(), parts.join(", "))
+        let how = if overlapped(&ran) { tr("in parallelo") } else { tr("uno alla volta") };
+        trf!("Sotto-agenti: {}, {}: {}.", ran.len(), how, parts.join(", "))
     };
-    let tail = "\n\nSe vuoi una copia, usa Scarica.";
+    let tail = tr("\n\nSe vuoi una copia, usa Scarica.");
     match text.strip_suffix(tail) {
         Some(head) => format!("{head}\n\n{line}{tail}"),
         None => format!("{text}\n\n{line}"),
@@ -765,14 +767,14 @@ fn built(row: &Value) -> String {
     let names = |key: &str| row.get(key).and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
     let what = names("merged").filter(|n| !n.is_empty()).or_else(|| names("files")).unwrap_or_default();
     let outcome = match (row.get("ok") == Some(&json!(true)), row.get("reason").and_then(Value::as_str)) {
-        (true, _) => "verifica superata, unita al progetto",
-        (false, Some("part_check_failed")) => "verifica non superata, non unita",
-        (false, Some("merge_conflict")) => "in conflitto con il progetto, non unita",
-        (false, Some(earendel_job::agent_board::STOPPED_REASON)) => "fermata da te",
-        (false, Some(earendel_job::developer_builder::BUDGET_REASON)) => "ragionamento troppo lungo, non unita",
-        _ => "non riuscita",
+        (true, _) => tr("verifica superata, unita al progetto"),
+        (false, Some("part_check_failed")) => tr("verifica non superata, non unita"),
+        (false, Some("merge_conflict")) => tr("in conflitto con il progetto, non unita"),
+        (false, Some(earendel_job::agent_board::STOPPED_REASON)) => tr("fermata da te"),
+        (false, Some(earendel_job::developer_builder::BUDGET_REASON)) => tr("ragionamento troppo lungo, non unita"),
+        _ => tr("non riuscita"),
     };
-    format!("costruzione di {what} ({outcome})")
+    trf!("costruzione di {} ({})", what, outcome)
 }
 
 /// Whether two parts worked at the same time (their recorded start and end overlap).
@@ -786,7 +788,7 @@ pub fn with_target_notes(text: &str, notes: &[String]) -> String {
     if notes.is_empty() {
         return text.to_string();
     }
-    let tail = "\n\nSe vuoi una copia, usa Scarica.";
+    let tail = tr("\n\nSe vuoi una copia, usa Scarica.");
     let block = notes.join("\n");
     match text.strip_suffix(tail) {
         Some(head) => format!("{head}\n\n{block}{tail}"),
@@ -817,10 +819,10 @@ pub fn stand_in_notice(model: &str, downloads: &Value, job_started: f64) -> Stri
     let (Some(stand_in), Some(label)) = (stand_in, row["label"].as_str()) else { return String::new() };
     let other = stand_in["label"].as_str().unwrap_or("");
     if row["usable"] != json!(true) {
-        return format!("\n\n_{label} si stava ancora scaricando: questo progetto l'ha fatto {other}._");
+        return trf!("\n\n_{} si stava ancora scaricando: questo progetto l'ha fatto {}._", label, other);
     }
     match row["ready_at"].as_f64() {
-        Some(at) if at > job_started => format!("\n\n_{label} ha finito di scaricarsi durante il lavoro: la prima parte l'ha fatta {other}._"),
+        Some(at) if at > job_started => trf!("\n\n_{} ha finito di scaricarsi durante il lavoro: la prima parte l'ha fatta {}._", label, other),
         _ => String::new(),
     }
 }
@@ -835,12 +837,12 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
     let runtime = py::dget(contract, "runtime")?;
     let window = py::truthy(&py::dget(contract, "needs_launch")?) && runtime.as_str() == Some("rust");
     let kind = if window {
-        "un’app con finestra"
+        tr("un’app con finestra")
     } else {
         match py::dget(contract, "role")?.as_str() {
-            Some("backend") => "un servizio",
-            Some("frontend") => "un sito",
-            _ => "un programma da riga di comando",
+            Some("backend") => tr("un servizio"),
+            Some("frontend") => tr("un sito"),
+            _ => tr("un programma da riga di comando"),
         }
     };
     let language = match runtime.as_str() {
@@ -849,7 +851,7 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
         Some("node") => Some("Node"),
         _ => None,
     };
-    let mut text = format!("{} È {kind}", delivery_headline(verification, concerns, acceptance)?);
+    let mut text = trf!("{} È {}", delivery_headline(verification, concerns, acceptance)?, kind);
     text.push_str(&match language {
         Some(language) => format!(" in {language}."),
         None => ".".into(),
@@ -857,15 +859,18 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
     let project_dir = project_dir.filter(|d| !d.is_empty());
     if window {
         if let Some(name) = desktop_name.filter(|n| !n.is_empty()) {
-            return Ok(format!("{text} L’app è sulla Scrivania: {name}. Aprila con doppio clic; i sorgenti sono anche in Scarica."));
+            return Ok(trf!("{} L’app è sulla Scrivania: {}. Aprila con doppio clic; i sorgenti sono anche in Scarica.", text, name));
         }
         if let Some(dir) = project_dir {
-            return Ok(format!(
-                "{text} Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: è nella cartella build del progetto, che apri dal Terminale con:\n\n```\nopen {dir}/build\n```\n\nSe vuoi una copia, usa Scarica."
+            return Ok(trf!(
+                "{} Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: è nella cartella build del progetto, che apri dal Terminale con:\n\n```\nopen {}/build\n```\n\nSe vuoi una copia, usa Scarica.",
+                text,
+                dir
             ));
         }
-        return Ok(format!(
-            "{text} Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: scarica il progetto con Scarica, l’app è nella cartella build, e aprila con doppio clic."
+        return Ok(trf!(
+            "{} Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania: scarica il progetto con Scarica, l’app è nella cartella build, e aprila con doppio clic.",
+            text
         ));
     }
     let field = |key: &str| if example.is_object() { py::dget(example, key) } else { Ok(Value::Null) };
@@ -881,23 +886,23 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
         command = Some(entry.to_string());
     }
     let Some(dir) = project_dir else {
-        return Ok(format!("{text} Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella."));
+        return Ok(trf!("{} Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella.", text));
     };
     let mut lines = vec![format!("cd {dir}")];
     lines.extend(command.clone());
-    text.push_str(&format!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", lines.join("\n")));
+    text.push_str(&trf!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", lines.join("\n")));
     if let (Some(command), Some(output)) = (command, output) {
-        text.push_str(&format!("\n\nDurante le prove `{command}` ha stampato `{output}`."));
+        text.push_str(&trf!("\n\nDurante le prove `{}` ha stampato `{}`.", command, output));
     }
-    Ok(format!("{text}\n\nSe vuoi una copia, usa Scarica."))
+    Ok(trf!("{}\n\nSe vuoi una copia, usa Scarica.", text))
 }
 
 /// `incomplete_text(text)`.
 pub fn incomplete_text(text: &str) -> String {
-    text.replace("nessun artefatto pubblicato.", "nessun eseguibile verificato.")
-        + " Allego un archivio incompleto contenente solo i sorgenti conservati e il rapporto host. \
+    text.replace(tr("nessun artefatto pubblicato."), tr("nessun eseguibile verificato."))
+        + tr(" Allego un archivio incompleto contenente solo i sorgenti conservati e il rapporto host. \
            I byte del file sono verificati; questo non certifica build, test o comportamento. \
-           Usa Scarica per salvarlo e continuare il lavoro."
+           Usa Scarica per salvarlo e continuare il lavoro.")
 }
 
 /// The terminal text of a failed job (`run_owned`'s `if not result.get('ok')` branch).
@@ -912,10 +917,10 @@ pub fn failure_text(reason: &str, result: &Value, history: &[Value]) -> R<String
     let review_status = py::dget(result, "review_status")?;
     let pending = review_status == json!("pending") || review_status == json!("incomplete");
     let mut text = match reason {
-        "local_model_timeout" => "La generazione locale non è terminata entro il tempo disponibile. Il progetto e gli eventuali sorgenti sono conservati; nessun eseguibile verificato.",
-        "developer_deadline" => "Il lavoro sul progetto ha raggiunto il limite di tempo totale. Il progetto e gli eventuali sorgenti sono conservati; nessun eseguibile verificato.",
-        "project_context_too_large" => "Il contesto del progetto è troppo grande per continuare questa richiesta. Il progetto e gli eventuali sorgenti sono conservati; nessun eseguibile verificato.",
-        _ => "Il progetto non ha superato build e test. I sorgenti e gli errori sono conservati; nessun eseguibile verificato.",
+        "local_model_timeout" => tr("La generazione locale non è terminata entro il tempo disponibile. Il progetto e gli eventuali sorgenti sono conservati; nessun eseguibile verificato."),
+        "developer_deadline" => tr("Il lavoro sul progetto ha raggiunto il limite di tempo totale. Il progetto e gli eventuali sorgenti sono conservati; nessun eseguibile verificato."),
+        "project_context_too_large" => tr("Il contesto del progetto è troppo grande per continuare questa richiesta. Il progetto e gli eventuali sorgenti sono conservati; nessun eseguibile verificato."),
+        _ => tr("Il progetto non ha superato build e test. I sorgenti e gli errori sono conservati; nessun eseguibile verificato."),
     }
     .to_string();
     let phase = |row: &Value, value: &str| -> R<bool> { Ok(py::dget(row, "phase")? == json!(value)) };
@@ -931,7 +936,7 @@ pub fn failure_text(reason: &str, result: &Value, history: &[Value]) -> R<String
         // A prior reviewer concern must not hide the actual terminal runtime failure that
         // stopped the next correction step.
         if pending {
-            text.push_str(" La review statica del comportamento non è stata completata.");
+            text.push_str(tr(" La review statica del comportamento non è stata completata."));
         }
     } else if reason == "correction_limit" && !any_check()? && {
         let mut found = false;
@@ -943,21 +948,21 @@ pub fn failure_text(reason: &str, result: &Value, history: &[Value]) -> R<String
         }
         found
     } {
-        text = "Non è stato creato un sorgente applicativo utilizzabile. Build e test non sono stati avviati. \
-                Il progetto e i dettagli dei tentativi sono conservati; nessun artefatto pubblicato."
+        text = tr("Non è stato creato un sorgente applicativo utilizzabile. Build e test non sono stati avviati. \
+                Il progetto e i dettagli dei tentativi sono conservati; nessun artefatto pubblicato.")
             .into();
     } else if reason == "review_no_progress" {
-        text = "La review statica del modello ha segnalato un possibile difetto; \
+        text = tr("La review statica del modello ha segnalato un possibile difetto; \
                 il tentativo di correzione non ha aggiunto modifiche o nuove verifiche. \
-                I sorgenti e i risultati reali di build e test sono conservati; nessun artefatto pubblicato."
+                I sorgenti e i risultati reali di build e test sono conservati; nessun artefatto pubblicato.")
             .into();
     } else if pending || reason.starts_with("review_") {
-        text = "La review statica del comportamento non è stata completata o non corrisponde più ai sorgenti. \
-                I sorgenti e i risultati reali di build e test sono conservati; nessun artefatto pubblicato."
+        text = tr("La review statica del comportamento non è stata completata o non corrisponde più ai sorgenti. \
+                I sorgenti e i risultati reali di build e test sono conservati; nessun artefatto pubblicato.")
             .into();
     } else if review_status == json!("concern") {
-        text = "La review statica del modello ha segnalato un possibile difetto non risolto. \
-                I sorgenti e i risultati reali di build e test sono conservati; nessun artefatto pubblicato."
+        text = tr("La review statica del modello ha segnalato un possibile difetto non risolto. \
+                I sorgenti e i risultati reali di build e test sono conservati; nessun artefatto pubblicato.")
             .into();
     } else if reason == "correction_limit" && any_check()? && {
         let mut all = true;
@@ -969,8 +974,8 @@ pub fn failure_text(reason: &str, result: &Value, history: &[Value]) -> R<String
         }
         all
     } {
-        text = "Il progetto ha raggiunto il limite dei tentativi di correzione senza completare la verifica finale. \
-                I sorgenti e i risultati reali di build e test sono conservati; nessun eseguibile verificato."
+        text = tr("Il progetto ha raggiunto il limite dei tentativi di correzione senza completare la verifica finale. \
+                I sorgenti e i risultati reali di build e test sono conservati; nessun eseguibile verificato.")
             .into();
     }
     Ok(text)
@@ -1293,14 +1298,16 @@ impl<'e> Rt<'e> {
         let current = self.item_any(&migration, "current")?;
         let version = self.str(&self.item_any(&current, "user_version")?)?;
         if self.get(&migration, "publication_pending")? == json!(true) {
-            return Ok(format!(
-                " È stata osservata la copia SQLite alla versione {version}, ma la persistenza non è confermata. \
-                 L’originale e la versione precedente sono conservati; verifica Stato dati in Progetti locali prima di riprovare."
+            return Ok(trf!(
+                " È stata osservata la copia SQLite alla versione {}, ma la persistenza non è confermata. \
+                 L’originale e la versione precedente sono conservati; verifica Stato dati in Progetti locali prima di riprovare.",
+                version
             ));
         }
-        Ok(format!(
-            " La copia SQLite è già aggiornata alla versione {version}; \
-             l’originale e la versione precedente sono conservati. Usa Stato dati o Ripristina versione precedente in Progetti locali."
+        Ok(trf!(
+            " La copia SQLite è già aggiornata alla versione {}; \
+             l’originale e la versione precedente sono conservati. Usa Stato dati o Ripristina versione precedente in Progetti locali.",
+            version
         ))
     }
 
@@ -1779,7 +1786,7 @@ impl<'e> Rt<'e> {
             self.set(turn, "developer_lifecycle_finished", json!(true))?;
             if !py::truthy(&self.item(turn, "stop_ok")?) {
                 self.set(turn, "developer_activity_error", s("developer_ui_release_failed"))?;
-                self.set(turn, "notice", s(CANCELLED_HOLD))?;
+                self.set(turn, "notice", s(tr(CANCELLED_HOLD)))?;
                 if let Some(trace) = self.trace(turn)? {
                     self.emit(&trace, "stop", vec![("stop_acknowledged", json!(false))])?;
                 }
@@ -1909,7 +1916,7 @@ impl<'e> Rt<'e> {
         if files.is_empty() && referenced.is_empty() {
             return Ok(());
         }
-        self.event(lp, turn, &s("Copio nel progetto i file allegati."))?;
+        self.event(lp, turn, &s(tr("Copio nel progetto i file allegati.")))?;
         let limit = self.env.attr(job, "MAX_INPUT_FILES", Some(json!(4)), false)?;
         let Some(limit) = pyobj::int_i128(&limit) else {
             return Err(RtErr::raise("TypeError", "slice indices must be integers or None or have an __index__ method"));
