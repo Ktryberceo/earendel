@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 mod xml;
 
 /// Part of every cache key: a change in how files are prepared prepares them again.
-const VERSION: &str = "earendel-tables-2";
+const VERSION: &str = "earendel-tables-3";
 /// Rows a query shows unless asked for more, and the most it ever shows.
 pub const SHOWN_ROWS: usize = 50;
 pub const MAX_ROWS: usize = 200;
@@ -121,9 +121,17 @@ impl Tables {
         match self.run(&db, sql, limit) {
             Ok(mut result) => {
                 result["ms"] = json!(start.elapsed().as_millis() as u64);
+                if let Some(warning) = currency_warning(&card, sql) {
+                    result["warning"] = json!(warning);
+                }
                 result
             }
-            Err(detail) => {
+            Err(mut detail) => {
+                let lower = detail.to_lowercase();
+                if lower.contains("date") && (lower.contains("conversion") || lower.contains("cannot compare") || lower.contains("could not convert")) {
+                    // Live final28i: «errore di formato data», then a retry.
+                    detail.push_str(" — Dates are DATE values: compare with DATE 'yyyy-mm-dd' (e.g. DATE '2026-11-03') or oggi(), never with text like '03/11/2026'.");
+                }
                 let tables: Vec<Value> = card["tables"]
                     .as_array()
                     .into_iter()
@@ -293,8 +301,10 @@ impl Cached for (PathBuf, Value, bool) {
 
 /// What the model is told about asking (also in the card's text).
 const HOW: &str = "Ask with query_table: one SQL SELECT (DuckDB dialect) over the table names above. Quote column names in \
-double quotes. Numbers and dates are typed already: sum(\"Importo\"), \"Scadenza\" < oggi() - INTERVAL 90 DAY, \
-date_trunc('month', \"Data\"), GROUP BY ALL, ORDER BY … DESC LIMIT 10. Results are exact; at most 50 rows are shown.";
+double quotes. Numbers and dates are typed already: sum(\"Importo\"); dates are DATE values, compared with DATE \
+'2026-11-03' or oggi() (\"Scadenza\" < oggi() - INTERVAL 90 DAY), never with text like '03/11/2026'; \
+date_trunc('month', \"Data\"), year(\"Data\"), GROUP BY ALL, ORDER BY … DESC LIMIT 10. With a currency column, filter or \
+group by it. Results are exact; at most 50 rows are shown.";
 
 fn key_lock(key: &str) -> Arc<Mutex<()>> {
     static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
@@ -1009,6 +1019,9 @@ fn import(conn: &duckdb::Connection, source: &Source, work: &Path) -> Result<Val
                         .map_err(|e| e.to_string())?;
                     let found: Vec<String> = stmt.query_map([], |r| r.get::<usize, String>(0)).map_err(|e| e.to_string())?.flatten().map(|v| head(&v, 80)).collect();
                     if found.len() <= MAX_VALUES {
+                        if !found.is_empty() && found.iter().all(|v| is_currency(v)) {
+                            card.insert("currency".into(), json!(true));
+                        }
                         card.insert("values".into(), json!(found));
                     }
                 }
@@ -1043,6 +1056,46 @@ fn import(conn: &duckdb::Connection, source: &Source, work: &Path) -> Result<Val
     Ok(out)
 }
 
+/// ISO 4217 codes and signs a currency column holds (a short list of the usual ones).
+const CURRENCIES: [&str; 24] = ["EUR", "USD", "GBP", "CHF", "JPY", "CNY", "CAD", "AUD", "SEK", "NOK", "DKK", "PLN", "CZK", "HUF",
+                                "RON", "BGN", "TRY", "RUB", "INR", "BRL", "MXN", "€", "$", "£"];
+
+fn is_currency(value: &str) -> bool {
+    let v = value.trim();
+    CURRENCIES.iter().any(|c| v.eq_ignore_ascii_case(c)) || matches!(v.to_lowercase().as_str(), "euro" | "dollari" | "dollaro" | "sterline")
+}
+
+/// The currency columns of a card's tables that hold more than one currency: (column, values).
+fn mixed_currencies(card: &Value) -> Vec<(String, Vec<String>)> {
+    let mut out = Vec::new();
+    for table in card["tables"].as_array().into_iter().flatten() {
+        for c in table["columns"].as_array().into_iter().flatten() {
+            let values: Vec<String> = c["values"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
+            if c["currency"] == json!(true) && values.len() > 1 {
+                out.push((c["name"].as_str().unwrap_or("").to_string(), values));
+            }
+        }
+    }
+    out
+}
+
+/// A sum or an average that neither filters nor groups by a currency column holding several
+/// currencies adds different currencies together (live final28i: «residuo in euro» summed EUR and
+/// USD). The warning the model must relay, or None.
+pub fn currency_warning(card: &Value, sql: &str) -> Option<String> {
+    let lower = sql.to_lowercase();
+    let squeezed: String = lower.chars().filter(|c| !c.is_whitespace()).collect();
+    if !(squeezed.contains("sum(") || squeezed.contains("avg(")) {
+        return None;
+    }
+    let (column, values) = mixed_currencies(card).into_iter().find(|(name, _)| !lower.contains(&name.to_lowercase()))?;
+    Some(format!(
+        "somma di valute diverse: la colonna \"{column}\" ha {} e questa query non filtra né raggruppa per valuta. \
+         Dillo alla persona e rifai la query con WHERE \"{column}\" = '…' o GROUP BY \"{column}\".",
+        values.join(", ")
+    ))
+}
+
 /// The card as the model reads it: a few lines per table, about 1–3 KB.
 pub fn card_text(card: &Value) -> String {
     if card["ok"] != true {
@@ -1072,7 +1125,7 @@ pub fn card_text(card: &Value) -> String {
         for c in table["columns"].as_array().into_iter().flatten() {
             let mut line = format!("- {} {}", ident(c["name"].as_str().unwrap_or("")), c["type"].as_str().unwrap_or("text"));
             if let Some(f) = c["format"].as_str() {
-                line.push_str(&format!(" {f}"));
+                line.push_str(&format!(" ({f} in the file)"));
             }
             if c["decimal_comma"] == true {
                 line.push_str(" (decimal comma in the file)");
@@ -1089,6 +1142,9 @@ pub fn card_text(card: &Value) -> String {
             match c["empty"].as_i64() {
                 Some(e) if e > 0 && c["type"] != "empty" => line.push_str(&format!(", {e} empty")),
                 _ => {}
+            }
+            if c["currency"] == json!(true) {
+                line.push_str(" — a currency: never add up amounts of different currencies; filter or group by this column");
             }
             if let Some(u) = c["unparsed"].as_i64() {
                 line.push_str(&format!(", {u} unreadable cells left empty"));

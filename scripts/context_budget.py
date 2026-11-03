@@ -228,7 +228,7 @@ UNPREPARED_NOTE = ("<earendel>An attached table could not be prepared. Begin the
 # far more than the system note. Live final28i: on follow-ups Heavy wrote totals without calling
 # query_table («Residuo totale 3.969.968,08 €», true 2.959.459.212,91) and the guard refused them.
 TABLE_REMINDER = ("\n\n[Earendel: le righe della tabella allegata non sono qui. Per ogni cifra chiama query_table "
-                  "con una SELECT e rispondi solo dal suo risultato.]")
+                  "con una SELECT e rispondi solo dal suo risultato; se c'è una colonna di valuta, filtra o raggruppa per valuta.]")
 
 
 def _card(path, name):

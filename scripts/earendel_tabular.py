@@ -457,6 +457,12 @@ def _matches(value, allowed):
     return False
 
 
+def remember_warning(chat_id, warning):
+    """A query result's warning (mixed currencies) the answer must relay."""
+    if chat_id and warning:
+        _chat(chat_id).setdefault('warnings', []).append(warning)
+
+
 def table_turn(chat_id, on):
     """Whether this turn of `chat_id` carries an attached table (set by the filter's inlet)."""
     if chat_id:
@@ -481,8 +487,13 @@ def guarded_answer(chat_id, answer):
     if found is None:
         return answer
     results, wrong = found
-    if not wrong:
-        return answer
-    if results == 0:
+    if wrong and results == 0:
         return REFUSAL
-    return f'{answer.rstrip()}\n\n_{UNVERIFIED_NOTE.format(", ".join(wrong[:8]))}_'
+    out = answer.rstrip()
+    if wrong:
+        out += f'\n\n_{UNVERIFIED_NOTE.format(", ".join(wrong[:8]))}_'
+    # A sum over different currencies is named even when the answer forgot to (live final28i).
+    warnings = TABLE_CHATS[chat_id].pop('warnings', [])
+    if warnings and 'valut' not in answer.lower():
+        out += f'\n\n_Attenzione: {warnings[-1].split(". ")[0]}._'
+    return out if out != answer.rstrip() else answer

@@ -238,7 +238,9 @@ class EndToEnd(unittest.TestCase):
         card = body['files'][0]['content']
         self.assertIn('2 title line(s) above the header skipped', card)
         self.assertIn('"Residuo" number (decimal comma in the file)', card)
-        self.assertIn('"Scadenza" date dd/mm/yyyy', card)
+        self.assertIn('"Scadenza" date (dd/mm/yyyy in the file)', card)
+        # Each SQL is the one the card leads to for the person's question in big_tables_questions.json
+        # (index in comments): «in euro» filters the currency column, dates compare with DATE literals.
         q = lambda sql: self.query(body, sql, 'scadenziario-complesso.csv')
         ref, eur = "DATE '2026-11-03'", "\"Valuta\" = 'EUR'"
         self.assertEqual(q('SELECT count(*), count(DISTINCT "Cliente") FROM t'), [[str(t['righe']), str(t['clienti'])]])
@@ -262,6 +264,26 @@ class EndToEnd(unittest.TestCase):
                          [[str(t['note_di_credito']), plain(t['note_di_credito_importo'])]])
         notes = q('SELECT "Note" FROM t WHERE "Note" LIKE \'contestazione%\' LIMIT 1')
         self.assertEqual(notes, [['contestazione su riga 2\nattesa nota di credito']], 'a quoted note keeps its newline')
+
+    def test_a_sum_over_two_currencies_is_flagged_and_relayed(self):
+        """Live final28j: every «in euro» question summed EUR and USD and called it EUR."""
+        t = self.fixtures['scadenziario-complesso.csv']['truth']
+        body = self.filtered('scadenziario-complesso.csv', QUESTIONS['scadenziario-complesso.csv'][1], follow_up=True)
+        self.assertIn('"Valuta" text, 2 distinct, values: EUR | USD — a currency: never add up amounts of different currencies',
+                      body['files'][0]['content'])
+        self.assertIn('valuta', cb.TABLE_REMINDER)
+
+        def raw(sql):
+            return json.loads(asyncio.run(tool.Tools().query_table(sql=sql, file='scadenziario-complesso.csv', __files__=body['metadata']['files'],
+                                                                   __user__={'id': 'u1'}, __metadata__={'chat_id': body['chat_id']})))
+        mixed = raw('SELECT sum("Residuo") FROM t')
+        self.assertEqual(mixed['rows'], [[plain(t['residuo_eur'] + t['residuo_usd'])]])
+        self.assertTrue(mixed['warning'].startswith('somma di valute diverse'), mixed)
+        silent = self.outlet(body, f'Il residuo totale in euro è {fx.italian(t["residuo_eur"] + t["residuo_usd"])} €.')
+        self.assertIn('somma di valute diverse', silent.splitlines()[-1], 'the answer that forgot it gets the warning')
+        split = raw('SELECT "Valuta", sum("Residuo") FROM t GROUP BY 1 ORDER BY 1')
+        self.assertNotIn('warning', split)
+        self.assertEqual(split['rows'], [['EUR', plain(t['residuo_eur'])], ['USD', plain(t['residuo_usd'])]])
 
     def test_a_table_that_cannot_be_prepared_says_why_and_gives_no_figure(self):
         body = self.filtered('vuoto.csv', 'Quanto vale il totale del file allegato?')
