@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### App: «Ultima copia» shows the backup just made
+- Impostazioni › Memoria e copia kept the previous copy's date after «Fai una copia» ended; the row was
+  written only when Impostazioni loaded. The finished backup now rewrites it.
+
 ### App: Progetti, an import and Verifica no longer lose access after many openings
 - Each opening of Progetti (and an import, and Verifica) signed in to the chat again; after a few, Open WebUI
   refused the sign-in (429, 27 times in the night inventory) and the window showed «Accesso nativo ai progetti

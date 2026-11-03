@@ -1060,6 +1060,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         DispatchQueue.global(qos: .userInitiated).async {
             let result = runBackup()
             DispatchQueue.main.async {
+                self.settings.showLatestBackup()
                 let done = NSAlert()
                 done.messageText = result
                 done.runModal()
