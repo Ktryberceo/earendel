@@ -334,6 +334,67 @@ func execute(_ args: [String]) throws -> String {
         let n = try target(try pid(), o)
         out.append(try check(AXUIElementPerformAction(n.element, "AXShowMenu" as CFString), "showmenu", n))
 
+    // Inventory parts A and E (tests/live/inventory_parts): pop-up menus, window attributes, unhide.
+    case "popupitems", "popup":
+        // popupitems <pid> [item…]: the items of the menu the app shows now (a pop-up or right-click
+        // menu: the application's AXMenu children), or of the submenu at that path, as
+        // "title\tenabled=…\tmark=…". popup <pid> <item> [<sub item>…]: presses that item. Each
+        // title is a prefix («Raggruppa» for «Raggruppa  Per data»).
+        let path = Array(o.positional.dropFirst())
+        if command == "popup" && path.isEmpty { throw Failure(code: 2, message: "usage: popup <pid> <item> [sub]") }
+        var items = elements(app(try pid()), "AXChildren").filter { attr($0, "AXRole") == "AXMenu" }
+            .flatMap { elements($0, "AXChildren") }.filter { attr($0, "AXRole") == "AXMenuItem" }
+        var chosen: AXUIElement?
+        for (i, title) in path.enumerated() {
+            guard let item = items.first(where: { attr($0, "AXTitle").hasPrefix(title) }) else { throw Failure(code: 3, message: "no open menu item \(title)") }
+            chosen = item
+            if command == "popupitems" || i < path.count - 1 { items = menuItems(item) }
+        }
+        if command == "popup", let chosen {
+            if attr(chosen, "AXEnabled") == "0" { throw Failure(code: 4, message: "menu item disabled: \(path.last!)") }
+            let r = AXUIElementPerformAction(chosen, kAXPressAction as CFString)
+            if r != .success { throw Failure(code: 4, message: "popup press failed (\(r.rawValue)): \(path.joined(separator: " › "))") }
+            out.append("popup: \(path.joined(separator: " › "))")
+        } else {
+            out += items.filter { !attr($0, "AXTitle").isEmpty }
+                .map { "\(attr($0, "AXTitle"))\tenabled=\(attr($0, "AXEnabled"))\tmark=\(attr($0, "AXMenuItemMarkChar"))" }
+        }
+
+    case "winattr":
+        // winattr <pid> <window title> <AXPosition|AXSize|AXMinimized|AXFullScreen> [value]: reads one
+        // attribute of a window ("x y", "w h", "0"/"1"), after setting it when a value is given.
+        guard o.positional.count >= 3 else { throw Failure(code: 2, message: "usage: winattr <pid> <window> <attribute> [value]") }
+        guard let w = windows(try pid(), o.positional[1]).first else { throw Failure(code: 3, message: "no window \(o.positional[1])") }
+        let name = o.positional[2]
+        if o.positional.count >= 4 {
+            let given = o.positional[3]
+            let n = given.split(separator: " ").compactMap { Double($0) }
+            var value: CFTypeRef = (given == "1" ? kCFBooleanTrue : kCFBooleanFalse) as CFTypeRef
+            if name == "AXPosition" || name == "AXSize" {
+                guard n.count == 2 else { throw Failure(code: 2, message: "\(name) takes two numbers") }
+                var p = CGPoint(x: n[0], y: n[1]), s = CGSize(width: n[0], height: n[1])
+                value = (name == "AXPosition" ? AXValueCreate(.cgPoint, &p) : AXValueCreate(.cgSize, &s))!
+            }
+            let r = AXUIElementSetAttributeValue(w, name as CFString, value)
+            if r != .success { throw Failure(code: 4, message: "set \(name) failed (\(r.rawValue))") }
+        }
+        var raw: CFTypeRef?
+        AXUIElementCopyAttributeValue(w, name as CFString, &raw)
+        if let raw, CFGetTypeID(raw) == AXValueGetTypeID() {
+            var p = CGPoint.zero, s = CGSize.zero
+            if AXValueGetValue(raw as! AXValue, .cgPoint, &p) { out.append("\(Int(p.x)) \(Int(p.y))") }
+            else if AXValueGetValue(raw as! AXValue, .cgSize, &s) { out.append("\(Int(s.width)) \(Int(s.height))") }
+        } else {
+            out.append(text(raw))
+        }
+
+    case "unhide":
+        // unhide <pid> [check]: the app's windows back after «Nascondi Earendel», without activating
+        // it; with "check" only says whether the app is hidden ("hidden=1").
+        guard let running = NSRunningApplication(processIdentifier: try pid()) else { throw Failure(code: 3, message: "no app") }
+        if o.positional.count < 2 { _ = running.unhide() }
+        out.append("hidden=\(running.isHidden ? 1 : 0)")
+
     case "focus":
         let n = try target(try pid(), o)
         out.append(try check(AXUIElementSetAttributeValue(n.element, "AXFocused" as CFString, kCFBooleanTrue), "focus", n))
