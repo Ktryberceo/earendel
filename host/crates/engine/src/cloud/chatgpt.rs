@@ -22,6 +22,7 @@
 //!   with `store: false` and `stream: true`. Only Earendel's chat uses the plan (developer jobs
 //!   never reach the gate, `host/src/cloud_gate.rs`), and only for the person's own messages.
 
+use earendel_i18n::{tr, trf};
 use super::egress;
 use crate::http::Response;
 use crate::translate::{self, Mode, Stream};
@@ -542,21 +543,21 @@ impl ChatGpt {
                 Err(_) => continue,
             };
             let Some(params) = read_callback(&stream) else {
-                reply_page(stream, 404, "Pagina non trovata.");
+                reply_page(stream, 404, tr("Pagina non trovata."));
                 continue;
             };
             let get = |k: &str| params.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
             // A callback for another attempt (or a stray request) is not this one's answer.
             if get("state").as_deref() != Some(attempt.state.as_str()) {
-                reply_page(stream, 400, "Richiesta non riconosciuta: torna a Earendel e riprova.");
+                reply_page(stream, 400, tr("Richiesta non riconosciuta: torna a Earendel e riprova."));
                 continue;
             }
             let outcome = self.finish_sign_in(&attempt, &endpoints, &get);
             match &outcome {
-                Ok(()) => reply_page(stream, 200, "Earendel è collegato a ChatGPT. Puoi chiudere questa finestra."),
-                Err(Phase::Declined) => reply_page(stream, 200, "Nessun collegamento: puoi chiudere questa finestra."),
-                Err(Phase::Failed(why)) => reply_page(stream, 400, &format!("Collegamento non riuscito: {why}.")),
-                Err(_) => reply_page(stream, 400, "Collegamento non riuscito."),
+                Ok(()) => reply_page(stream, 200, tr("Earendel è collegato a ChatGPT. Puoi chiudere questa finestra.")),
+                Err(Phase::Declined) => reply_page(stream, 200, tr("Nessun collegamento: puoi chiudere questa finestra.")),
+                Err(Phase::Failed(why)) => reply_page(stream, 400, &trf!("Collegamento non riuscito: {}.", why)),
+                Err(_) => reply_page(stream, 400, tr("Collegamento non riuscito.")),
             }
             self.set_phase(outcome.err().unwrap_or(Phase::Idle));
             self.pending.lock().unwrap_or_else(|e| e.into_inner()).take();
@@ -633,7 +634,7 @@ impl ChatGpt {
 
     fn access_token_forced(&self, force: bool) -> Result<String, String> {
         let _one = self.refreshing.lock().unwrap_or_else(|e| e.into_inner());
-        let tokens = self.tokens().ok_or("ChatGPT non è collegato")?;
+        let tokens = self.tokens().ok_or(tr("ChatGPT non è collegato"))?;
         let t = now();
         let due = force || tokens.expires_at <= t + REFRESH_MARGIN;
         if !due || (tokens.earliest_refresh_at > t && tokens.expires_at > t) {
@@ -660,7 +661,7 @@ impl ChatGpt {
             let _ = self.keys.delete_secret(SECRET);
             account.needs_sign_in = true;
             let _ = account.write(&self.path());
-            return Err("l'accesso a ChatGPT è scaduto: ricollega l'account nelle Impostazioni".into());
+            return Err(tr("l'accesso a ChatGPT è scaduto: ricollega l'account nelle Impostazioni").into());
         }
         Err(format!("rinnovo dell'accesso a ChatGPT rifiutato ({status}{})", if code.is_empty() { String::new() } else { format!(", {}", short(code)) }))
     }
@@ -772,14 +773,14 @@ impl ChatGpt {
     /// Answers `body` (Ollama's chat or generate) with ChatGPT model `name` (`cloud/chatgpt/<slug>`),
     /// or says why it may not: `Err` is the reason the person reads, and the facade answers locally.
     pub fn start(self: &Arc<Self>, cloud: Arc<super::Cloud>, name: &str, body: &Value, mode: Mode) -> Result<Response, String> {
-        let slug = name.strip_prefix(PREFIX).filter(|s| super::config::model_id_ok(s)).ok_or("nome di modello ChatGPT non valido")?.to_string();
+        let slug = name.strip_prefix(PREFIX).filter(|s| super::config::model_id_ok(s)).ok_or(tr("nome di modello ChatGPT non valido"))?.to_string();
         if !self.usable() {
             let a = self.account();
-            return Err(if a.needs_sign_in { "l'accesso a ChatGPT è scaduto: ricollega l'account nelle Impostazioni".into() }
-                       else if self.tokens().is_some() { "l'uso del piano ChatGPT non è concesso: abilitalo nelle Impostazioni".into() }
-                       else { "ChatGPT non è collegato".into() });
+            return Err(if a.needs_sign_in { tr("l'accesso a ChatGPT è scaduto: ricollega l'account nelle Impostazioni").into() }
+                       else if self.tokens().is_some() { tr("l'uso del piano ChatGPT non è concesso: abilitalo nelle Impostazioni").into() }
+                       else { tr("ChatGPT non è collegato").into() });
         }
-        let label = self.models().into_iter().find(|(s, _)| *s == slug).map(|(_, l)| l).ok_or_else(|| format!("{slug} non è tra i modelli del tuo account ChatGPT"))?;
+        let label = self.models().into_iter().find(|(s, _)| *s == slug).map(|(_, l)| l).ok_or_else(|| trf!("{} non è tra i modelli del tuo account ChatGPT", slug))?;
         let payload = if cloud.config().chatgpt_tools { responses_request_with_tools(body, &slug)? } else { responses_request(body, &slug)? };
         let bytes = payload.to_string().into_bytes();
         let mut token = self.access_token()?;
@@ -819,9 +820,9 @@ impl ChatGpt {
                 }
             }
         }
-        let mut up = up.ok_or("ChatGPT non ha accettato l'accesso")?;
+        let mut up = up.ok_or(tr("ChatGPT non ha accettato l'accesso"))?;
         record.request_id = up.header("x-request-id").unwrap_or("").to_string();
-        let notice = body["format"].is_null().then(|| format!("_Risposta da {label} (ChatGPT, con il tuo piano): la conversazione è uscita dal Mac._\n\n"));
+        let notice = body["format"].is_null().then(|| trf!("_Risposta da {} (ChatGPT, con il tuo piano): la conversazione è uscita dal Mac._\n\n", label));
         let streaming = body["stream"].as_bool().unwrap_or(true);
         let me = self.clone();
         let model_name = name.to_string();
@@ -912,7 +913,7 @@ impl ChatGpt {
 
     /// Why a request failed before any answer, in the person's words (Errors and recovery).
     fn failure(&self, e: &earendel_host::resident_model::io::PyExc) -> String {
-        let Some((_, status, _, body)) = &e.http else { return "ChatGPT non ha risposto".into() };
+        let Some((_, status, _, body)) = &e.http else { return tr("ChatGPT non ha risposto").into() };
         let v = json_of(body);
         let code = v["error"]["code"].as_str().unwrap_or("");
         if code == "subscription_sharing_usage_limit_exceeded" {
@@ -923,12 +924,12 @@ impl ChatGpt {
         }
         let detail = v["error"]["message"].as_str().or_else(|| v["detail"].as_str()).map(short).unwrap_or_default();
         match *status {
-            401 => "ChatGPT non ha accettato l'accesso: ricollega l'account nelle Impostazioni".into(),
-            403 if detail.is_empty() => "ChatGPT ha rifiutato la richiesta (403)".into(),
-            403 => format!("ChatGPT ha rifiutato la richiesta (403): {detail}"),
-            503 => "ChatGPT non è disponibile in questo momento (503)".into(),
-            s if detail.is_empty() => format!("ChatGPT ha rifiutato la richiesta ({s})"),
-            s => format!("ChatGPT ha rifiutato la richiesta ({s}): {detail}"),
+            401 => tr("ChatGPT non ha accettato l'accesso: ricollega l'account nelle Impostazioni").into(),
+            403 if detail.is_empty() => tr("ChatGPT ha rifiutato la richiesta (403)").into(),
+            403 => trf!("ChatGPT ha rifiutato la richiesta (403): {}", detail),
+            503 => tr("ChatGPT non è disponibile in questo momento (503)").into(),
+            s if detail.is_empty() => trf!("ChatGPT ha rifiutato la richiesta ({})", s),
+            s => trf!("ChatGPT ha rifiutato la richiesta ({}): {}", s, detail),
         }
     }
 }
@@ -936,12 +937,12 @@ impl ChatGpt {
 /// The documented plan-usage error codes, in the person's words; `None` for any other code.
 pub fn plan_error(code: &str) -> Option<String> {
     Some(match code {
-        "subscription_sharing_usage_limit_exceeded" => format!("limite di utilizzo del piano ChatGPT raggiunto (del piano o di Earendel): lo vedi e lo cambi in ChatGPT › Impostazioni › Utilizzo, {USAGE_URL}"),
-        "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable" => "ChatGPT non può verificare il tuo piano adesso: riprova tra poco".into(),
-        "subscription_sharing_user_not_eligible" => "il tuo account o piano ChatGPT non può essere usato da Earendel (serve Plus o Pro)".into(),
-        "subscription_sharing_invalid_user" => "ChatGPT non riconosce l'account collegato: ricollegalo nelle Impostazioni".into(),
-        "subscription_sharing_unsupported_capability" => "questa richiesta usa qualcosa che il piano ChatGPT non supporta".into(),
-        "subscription_sharing_route_not_supported" | "chatpass_v2_scope_not_authorized" | "chatpass_v2_invalid_authorization_context" => "ChatGPT non autorizza questa richiesta con il tuo piano".into(),
+        "subscription_sharing_usage_limit_exceeded" => trf!("limite di utilizzo del piano ChatGPT raggiunto (del piano o di Earendel): lo vedi e lo cambi in ChatGPT › Impostazioni › Utilizzo, {}", USAGE_URL),
+        "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable" => tr("ChatGPT non può verificare il tuo piano adesso: riprova tra poco").into(),
+        "subscription_sharing_user_not_eligible" => tr("il tuo account o piano ChatGPT non può essere usato da Earendel (serve Plus o Pro)").into(),
+        "subscription_sharing_invalid_user" => tr("ChatGPT non riconosce l'account collegato: ricollegalo nelle Impostazioni").into(),
+        "subscription_sharing_unsupported_capability" => tr("questa richiesta usa qualcosa che il piano ChatGPT non supporta").into(),
+        "subscription_sharing_route_not_supported" | "chatpass_v2_scope_not_authorized" | "chatpass_v2_invalid_authorization_context" => tr("ChatGPT non autorizza questa richiesta con il tuo piano").into(),
         _ => return None,
     })
 }
@@ -1156,8 +1157,8 @@ impl Events {
             }
             "response.incomplete" => {
                 self.usage(&v["response"]["usage"]);
-                let why = v["response"]["incomplete_details"]["reason"].as_str().unwrap_or("motivo non indicato");
-                self.problem = Some(format!("La risposta di ChatGPT è incompleta ({why})."));
+                let why = v["response"]["incomplete_details"]["reason"].as_str().unwrap_or(tr("motivo non indicato"));
+                self.problem = Some(trf!("La risposta di ChatGPT è incompleta ({}).", why));
                 vec![]
             }
             "response.failed" | "error" => {
@@ -1165,8 +1166,8 @@ impl Events {
                 let code = err["code"].as_str().unwrap_or("");
                 self.limit = code == "subscription_sharing_usage_limit_exceeded";
                 self.problem = Some(match plan_error(code) {
-                    Some(t) => format!("ChatGPT ha interrotto la risposta: {t}."),
-                    None => format!("ChatGPT ha interrotto la risposta: {}.", short(err["message"].as_str().unwrap_or(if code.is_empty() { "errore" } else { code }))),
+                    Some(t) => trf!("ChatGPT ha interrotto la risposta: {}.", t),
+                    None => trf!("ChatGPT ha interrotto la risposta: {}.", short(err["message"].as_str().unwrap_or(if code.is_empty() { tr("errore") } else { code }))),
                 });
                 vec![]
             }
@@ -1189,7 +1190,7 @@ impl Events {
         match (&self.problem, self.completed) {
             (Some(p), _) => Some(p.clone()),
             (None, true) => None,
-            (None, false) => Some("La risposta di ChatGPT si è interrotta.".into()),
+            (None, false) => Some(tr("La risposta di ChatGPT si è interrotta.").into()),
         }
     }
 }

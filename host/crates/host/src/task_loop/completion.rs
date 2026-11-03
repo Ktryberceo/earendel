@@ -1,6 +1,7 @@
 //! `/api/chat/completions`: routing first, then commands, developer jobs, file actions and the
 //! ordinary chat forward with its watcher.
 
+use crate::language::tr;
 use super::http::{reply_json, Exchanged};
 use super::recall::{created_text, declare_message, fetch_message, file_proof, Declare};
 use super::services::Writer;
@@ -769,7 +770,7 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
         .map(|t| t.get("chat_id").as_str().unwrap_or("").to_string())
         .collect();
     if blocked_by_job(&chat_id, &job_chats) {
-        return refuse(writer, 409, "Il progetto sta lavorando. Arrestalo o attendi prima di una nuova richiesta.").await;
+        return refuse(writer, 409, tr("Il progetto sta lavorando. Arrestalo o attendi prima di una nuova richiesta.")).await;
     }
     let raw = if job_chats.is_empty() { raw } else { beside_a_job(&raw) };
     let routes = host.routes();
@@ -817,7 +818,7 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
                 let cards = proof.ok();
                 let text = match &cards {
                     Some(c) if !c.is_empty() => created_text(&c[0]),
-                    _ => FILE_FAILURE.to_string(),
+                    _ => tr(FILE_FAILURE).to_string(),
                 };
                 let published = declare_message(
                     host,
@@ -830,7 +831,7 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
                 .await?;
                 if skill && !published {
                     trace.emit("error", &[("skill_reason", json!("publication_failed"))]);
-                    declare_message(host, &chat_id, &message_id, headers, FILE_FAILURE, Declare { files: Some(Vec::new()), file_event: true, ..Default::default() }).await?;
+                    declare_message(host, &chat_id, &message_id, headers, tr(FILE_FAILURE), Declare { files: Some(Vec::new()), file_event: true, ..Default::default() }).await?;
                 }
                 let verified = cards.as_ref().is_some_and(|c| !c.is_empty());
                 trace.emit("duplicate", &[]);
@@ -848,7 +849,7 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
                     if truthy(get(&saved, "output")) || truthy(get(&saved, "content")) || truthy(get(&saved, "error")) {
                         trace.emit("error", &[("skill_reason", json!("interrupted"))]);
                         trace.finish("failed");
-                        return refuse(writer, 409, "Risultato precedente non verificato. Invia una nuova richiesta esplicita.").await;
+                        return refuse(writer, 409, tr("Risultato precedente non verificato. Invia una nuova richiesta esplicita.")).await;
                     }
                 }
             }
@@ -869,7 +870,7 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
             let now = monotonic();
             let remaining = turn.as_ref().and_then(|t| t.deadline()).unwrap_or(now) - monotonic();
             if remaining <= 0.0 {
-                return Ok(Exchanged { status: 408, headers: Headers::new(), payload: dumps(&json!({"detail": "Questa richiesta è scaduta."})) });
+                return Ok(Exchanged { status: 408, headers: Headers::new(), payload: dumps(&json!({"detail": tr("Questa richiesta è scaduta.")})) });
             }
             let mut dispatch_raw = raw.clone();
             if chat_id.is_empty() {
@@ -909,7 +910,7 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
             };
             let remaining = deadline - monotonic();
             if remaining <= 0.0 || turn.as_ref().is_some_and(|t| t.truthy("cancelled")) {
-                return Ok(Exchanged { status: 408, headers: Headers::new(), payload: dumps(&json!({"detail": "Questa richiesta è scaduta o annullata."})) });
+                return Ok(Exchanged { status: 408, headers: Headers::new(), payload: dumps(&json!({"detail": tr("Questa richiesta è scaduta o annullata.")})) });
             }
             if !trace.validation_run() {
                 pin_chat_model(host, &dispatch_raw);
@@ -933,13 +934,13 @@ pub async fn handle_completion(host: &Arc<Host>, writer: &Writer, path: &str, he
             let host2 = host.clone();
             let installed = tokio::task::spawn_blocking(move || host2.services.heavy.installed()).await.map_err(|e| Fail::new("RuntimeError", e.to_string()))??;
             if installed != json!(true) {
-                return refuse(writer, 409, "Arc Heavy non disponibile. Apri Arc Heavy nell\u{2019}area modelli per scaricarlo; Light e Medium restano utilizzabili.").await;
+                return refuse(writer, 409, tr("Arc Heavy non disponibile. Apri Arc Heavy nell\u{2019}area modelli per scaricarlo; Light e Medium restano utilizzabili.")).await;
             }
         }
     }
     let runner = &host.services.verification;
     if runner.unsafe_backend() && !runner.try_backend_stop().await? {
-        return refuse(writer, 409, "Arresto della verifica non confermato. Riprova tra poco.").await;
+        return refuse(writer, 409, tr("Arresto della verifica non confermato. Riprova tra poco.")).await;
     }
     if runner.busy() {
         let mut stopped = runner.try_stop("user_activity").await?;
@@ -947,7 +948,7 @@ pub async fn handle_completion(host: &Arc<Host>, writer: &Writer, path: &str, he
             stopped = false;
         }
         if !stopped || runner.unsafe_backend() {
-            return refuse(writer, 409, "La verifica sta ancora arrestando il proprio lavoro. Riprova tra poco.").await;
+            return refuse(writer, 409, tr("La verifica sta ancora arrestando il proprio lavoro. Riprova tra poco.")).await;
         }
     }
     let trace = host.new_trace(requested.as_ref());

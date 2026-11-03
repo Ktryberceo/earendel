@@ -11,6 +11,7 @@
 //! Semantics follow the Python module line by line; `tests/rust_port/developer_checker_diff.py` holds
 //! the two hosts identical on the pure functions.
 
+use earendel_i18n::{tr, trf};
 use std::sync::OnceLock;
 
 use pycompat::text;
@@ -81,7 +82,7 @@ pub const BLOCKING: [&str; 9] =
     ["missing_command", "program_failed", "no_output", "input_ignored", "not_coherent", "traceback", "not_repeatable", "missing_text", "not_matched"];
 
 fn reason_text(code: &str) -> Option<&'static str> {
-    REASONS.iter().find(|(k, _)| *k == code).map(|(_, v)| *v)
+    REASONS.iter().find(|(k, _)| *k == code).map(|(_, v)| tr(v))
 }
 fn reason_order(code: &str) -> usize {
     REASONS.iter().position(|(k, _)| *k == code).unwrap_or(99)
@@ -328,9 +329,9 @@ fn web_steps(value: &Value) -> Option<Vec<Value>> {
 fn step_text(step: &Value) -> String {
     let (target, typed) = (py::str_of(get(step, "target")), py::str_of(get(step, "text")));
     match get(step, "action").as_str() {
-        Some("click") => format!("clic su «{target}»"),
-        Some("type") => format!("scrivo «{}» in «{target}»", text::head(&typed, 40)),
-        _ => format!("premo {}", if typed.is_empty() { "Enter" } else { &typed }),
+        Some("click") => trf!("clic su «{}»", target),
+        Some("type") => trf!("scrivo «{}» in «{}»", text::head(&typed, 40), target),
+        _ => trf!("premo {}", if typed.is_empty() { "Enter" } else { &typed }),
     }
 }
 
@@ -344,7 +345,7 @@ pub fn contract_text(contract: &Value) -> String {
     if checks.is_empty() {
         return String::new();
     }
-    let mut lines = vec!["Lo considero riuscito se:".to_string()];
+    let mut lines = vec![tr("Lo considero riuscito se:").to_string()];
     for (index, check) in checks.iter().enumerate() {
         let given = get(check, "given");
         let args = strs(get(given, "args"));
@@ -360,20 +361,20 @@ pub fn contract_text(contract: &Value) -> String {
             let stripped = text::strip(stdin);
             let first = if stripped.is_empty() { "" } else { text::strip(stripped.split('\n').next().unwrap_or("")) };
             let more = text::len(first) > 40 || stripped.contains('\n');
-            parts.push(format!("dati «{}{}»", text::head(first, 40), if more { "…" } else { "" }));
+            parts.push(trf!("dati «{}{}»", text::head(first, 40), if more { "…" } else { "" }));
         }
         let keys = get(given, "keys").as_str().unwrap_or("");
         if !keys.is_empty() {
-            parts.push(format!("tasti {keys}"));
+            parts.push(trf!("tasti {}", keys));
         }
         let steps: Vec<String> = py::list(get(given, "steps")).iter().map(step_text).collect();
         if !steps.is_empty() {
             parts.push(steps.join(", "));
         }
-        let lead = if parts.is_empty() { format!("{}. ", index + 1) } else { format!("{}. con {}: ", index + 1, parts.join(", ")) };
+        let lead = if parts.is_empty() { format!("{}. ", index + 1) } else { trf!("{}. con {}: ", index + 1, parts.join(", ")) };
         lines.push(lead + get(check, "sees").as_str().unwrap_or(""));
     }
-    lines.push("Se ho capito male, dimmelo qui.".into());
+    lines.push(tr("Se ho capito male, dimmelo qui.").into());
     lines.join("\n")
 }
 
@@ -516,10 +517,10 @@ pub fn sanity(contract: &Value, observations: &[Value]) -> Vec<(String, String)>
     for row in observations.iter().filter(|r| ran(r) && get(r, "origin").as_str() == Some("probe")) {
         match get(row, "how").as_str() {
             Some("missing_file") if shows_traceback(&py::str_or_empty(get(row, "text"))) => {
-                found.push(("traceback".into(), "con un file che non esiste: errore interno del programma".into()));
+                found.push(("traceback".into(), tr("con un file che non esiste: errore interno del programma").into()));
             }
             Some("twice") if py::truthy(get(row, "changed_again")) => {
-                found.push(("not_repeatable".into(), format!("dopo il secondo avvio: {}", py::str_or_empty(get(row, "names")))));
+                found.push(("not_repeatable".into(), trf!("dopo il secondo avvio: {}", py::str_or_empty(get(row, "names")))));
             }
             _ => {}
         }
@@ -528,19 +529,19 @@ pub fn sanity(contract: &Value, observations: &[Value]) -> Vec<(String, String)>
     let observations = observations.as_slice();
     for row in observations.iter().filter(|r| ran(r)) {
         let check = get(row, "origin").as_str() == Some("check");
-        let what = if check { "una prova" } else { "un piccolo cambiamento ai dati" };
+        let what = if check { tr("una prova") } else { tr("un piccolo cambiamento ai dati") };
         if let Some(problem) = get(row, "page_problem").as_str() {
-            found.push(("program_failed".into(), format!("prova {}: {problem}", index_of(row) + 1)));
+            found.push(("program_failed".into(), trf!("prova {}: {}", index_of(row) + 1, problem)));
         } else if py::truthy(get(row, "timed_out")) {
             found.push(((if check { "program_failed" } else { "not_coherent" }).into(),
-                        format!("{what}: il programma non ha finito entro {RUN_LIMIT_S} secondi")));
+                        trf!("{}: il programma non ha finito entro {} secondi", what, RUN_LIMIT_S)));
         } else if text::strip(&observed_of(row)).is_empty() {
-            found.push(((if check { "no_output" } else { "not_coherent" }).into(), format!("{what}: nessun risultato")));
+            found.push(((if check { "no_output" } else { "not_coherent" }).into(), trf!("{}: nessun risultato", what)));
         } else if check && shows_traceback(&observed_of(row)) {
             // A crash, not a program that ignores its data (final25 B&B: both checks stopped on the same
             // ModuleNotFoundError and the delivery was refused as input_ignored).
             let last = observed_of(row).lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string();
-            found.push(("program_failed".into(), format!("prova {}: il programma si è fermato con un errore: {}", index_of(row) + 1, text::head(&last, 200))));
+            found.push(("program_failed".into(), trf!("prova {}: il programma si è fermato con un errore: {}", index_of(row) + 1, text::head(&last, 200))));
         }
     }
     let usable: Vec<&Value> = observations
@@ -559,7 +560,7 @@ pub fn sanity(contract: &Value, observations: &[Value]) -> Vec<(String, String)>
             let differ = squash(&py::str_of(get(a, "sees"))) != squash(&py::str_of(get(b, "sees")))
                 || sorted_squashed(get(a, "shows")) != sorted_squashed(get(b, "shows"));
             if differ && observed_of(first) == observed_of(second) {
-                found.push(("input_ignored".into(), format!("le prove {} e {} hanno dati diversi e risultati attesi diversi, ma lo stesso risultato",
+                found.push(("input_ignored".into(), trf!("le prove {} e {} hanno dati diversi e risultati attesi diversi, ma lo stesso risultato",
                                                             index_of(first) + 1, index_of(second) + 1)));
             }
         }
@@ -571,7 +572,7 @@ pub fn sanity(contract: &Value, observations: &[Value]) -> Vec<(String, String)>
             by_output.entry(observed_of(row)).or_default().insert(py::str_of(get(row, "key")));
         }
         if by_output.values().any(|k| k.len() >= 3 && k.len() == keys.len()) && !found.iter().any(|(r, _)| r == "input_ignored") {
-            found.push(("input_ignored".into(), format!("{} dati diversi, sempre lo stesso risultato", keys.len())));
+            found.push(("input_ignored".into(), trf!("{} dati diversi, sempre lo stesso risultato", keys.len())));
         }
     }
     found
@@ -624,10 +625,10 @@ pub fn verdict(contract: &Value, observations: &[Value], judged: &Map<String, Va
         let shows = strs(get(check, "shows"));
         let seen = text_of_row(row);
         if let Some(missing) = shows.iter().find(|f| !shows_found(f, &seen)) {
-            problems.push(("missing_text".into(), format!("prova {}: manca «{missing}»", index_of(row) + 1)));
+            problems.push(("missing_text".into(), trf!("prova {}: manca «{}»", index_of(row) + 1, missing)));
         } else if shows.is_empty() {
             match judged.get(&index_of(row).to_string()) {
-                None => problems.push(("not_judged".into(), format!("prova {}", index_of(row) + 1))),
+                None => problems.push(("not_judged".into(), trf!("prova {}", index_of(row) + 1))),
                 Some(answer) if !py::truthy(get(answer, "matches")) => problems.push((
                     "not_matched".into(),
                     format!("prova {}: {}", index_of(row) + 1, text::head(&py::str_or_empty(get(answer, "saw")), 200)),
@@ -844,7 +845,7 @@ fn missing_script(contract: &Value, given: &Value, sources: &[String]) -> Option
         ("observed", s("")),
         ("missing", s(&script)),
         ("command", s(&command.join(" "))),
-        ("why", s(&format!("manca {script}; nel progetto ci sono: {}", top.join(", ")))),
+        ("why", s(&trf!("manca {}; nel progetto ci sono: {}", script, top.join(", ")))),
     ]))
 }
 
@@ -1191,26 +1192,26 @@ fn page_problem(reason: &str, result: &Value) -> String {
     if reason == "step_failed" {
         if let Some(step) = py::list(get(result, "steps")).iter().find(|s| !py::truthy(get(s, "ok"))) {
             let what = match get(step, "error").as_str() {
-                Some("not_found") => "non c’è",
-                Some("ambiguous") => "non si distingue da altri controlli",
-                Some("disabled") => "è disattivato",
-                Some("covered") => "è coperto da un altro elemento",
-                _ => "non ha risposto",
+                Some("not_found") => tr("non c’è"),
+                Some("ambiguous") => tr("non si distingue da altri controlli"),
+                Some("disabled") => tr("è disattivato"),
+                Some("covered") => tr("è coperto da un altro elemento"),
+                _ => tr("non ha risposto"),
             };
-            return format!("al passo {} ({}) il controllo {what}", py::str_of(get(step, "step")), step_text(step));
+            return trf!("al passo {} ({}) il controllo {}", py::str_of(get(step, "step")), step_text(step), what);
         }
     }
     if reason == "page_errors" {
         if let Some(entry) = py::list(get(result, "console")).iter().find(|e| get(e, "kind").as_str() != Some("alert")) {
-            return format!("la pagina segnala un errore: {}", text::head(&py::str_of(get(entry, "text")), 200));
+            return trf!("la pagina segnala un errore: {}", text::head(&py::str_of(get(entry, "text")), 200));
         }
         if let Some(missing) = py::list(get(result, "missing")).first() {
-            return format!("la pagina chiede un file che non c’è: {}", py::str_of(missing));
+            return trf!("la pagina chiede un file che non c’è: {}", py::str_of(missing));
         }
     }
     match reason {
-        "load_failed" | "timeout" => "la pagina non si è aperta".to_string(),
-        other => format!("la pagina ha risposto {}", other.trim_start_matches("http_")),
+        "load_failed" | "timeout" => tr("la pagina non si è aperta").to_string(),
+        other => trf!("la pagina ha risposto {}", other.trim_start_matches("http_")),
     }
 }
 
@@ -1366,28 +1367,29 @@ pub fn headline(verification: &str, concerns: &Value, acceptance: &Value) -> JR<
     // The job changed no file: neither a success nor verified, and said plainly (founder's check of
     // 2076f7a7: a request to change or build something that changed nothing must not look done).
     if get(acceptance, "state").as_str() == Some("no_changes") {
-        return Ok(NO_CHANGES_HEADLINE.to_string());
+        return Ok(tr(NO_CHANGES_HEADLINE).to_string());
     }
     if get(acceptance, "state").as_str() == Some("run_only") {
-        return Ok(if py::truthy(get(acceptance, "changed")) { RUN_ONLY_CHANGED_HEADLINE } else { RUN_ONLY_HEADLINE }.to_string());
+        return Ok(if py::truthy(get(acceptance, "changed")) { tr(RUN_ONLY_CHANGED_HEADLINE) } else { tr(RUN_ONLY_HEADLINE) }.to_string());
     }
     let passed = get(acceptance, "state").as_str() == Some("observed_pass");
     if !py::truthy(concerns) && passed {
-        return Ok(format!("Progetto verificato: {verification}."));
+        return Ok(trf!("Progetto verificato: {}.", verification));
     }
     // Nobody saw it run: said first and plainly, so Arc's own account below is read as such (live
     // test 2026-10-30, b2: a validator that refused valid codes went out "con riserve" on a reason
     // nobody could connect to it).
     if never_ran(acceptance) {
-        let mut line = format!(
-            "Consegnato con riserve: non l\u{2019}ho visto funzionare, perché {}. Sono passati solo i controlli scelti da Arc ({verification}), e non bastano a dirlo verificato.",
-            text::rstrip_chars(&reservation(acceptance), ".")
+        let mut line = trf!(
+            "Consegnato con riserve: non l\u{2019}ho visto funzionare, perché {}. Sono passati solo i controlli scelti da Arc ({}), e non bastano a dirlo verificato.",
+            text::rstrip_chars(&reservation(acceptance), "."),
+            verification
         );
         if let Some(concerns) = concerns.as_str().filter(|c| !c.trim().is_empty()) {
             let words = text::split_ws(&concerns.replace("Not delivered. Verified problems:", "")).join(" ");
-            line.push_str(&format!(" Inoltre la revisione del codice segnala ancora: {}.", text::rstrip_chars(text::head(&words, 600), ".")));
+            line.push_str(&trf!(" Inoltre la revisione del codice segnala ancora: {}.", text::rstrip_chars(text::head(&words, 600), ".")));
         }
-        line.push_str(" Provalo e, se qualcosa non va, scrivimelo qui: continuo dallo stesso progetto.");
+        line.push_str(tr(" Provalo e, se qualcosa non va, scrivimelo qui: continuo dallo stesso progetto."));
         return Ok(line);
     }
     let mut parts = Vec::new();
@@ -1399,11 +1401,12 @@ pub fn headline(verification: &str, concerns: &Value, acceptance: &Value) -> JR<
             return Err(JobError::raise("AttributeError", "'object' has no attribute 'replace'"));
         };
         let words = text::split_ws(&concerns.replace("Not delivered. Verified problems:", "")).join(" ");
-        parts.push(format!("la revisione del codice segnala ancora: {}", text::head(&words, 600)));
+        parts.push(trf!("la revisione del codice segnala ancora: {}", text::head(&words, 600)));
     }
-    let joined = parts.join("; inoltre ");
-    Ok(format!(
-        "Consegnato con riserve: {verification}, ma {}. Provalo e, se qualcosa non va, scrivimelo qui: continuo dallo stesso progetto.",
+    let joined = parts.join(tr("; inoltre "));
+    Ok(trf!(
+        "Consegnato con riserve: {}, ma {}. Provalo e, se qualcosa non va, scrivimelo qui: continuo dallo stesso progetto.",
+        verification,
         text::rstrip_chars(&joined, ".")
     ))
 }

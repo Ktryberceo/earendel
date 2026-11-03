@@ -9,6 +9,7 @@
 //! resident model never makes room for another, a model outside the set loads only when it fits
 //! beside them or by an explicit preload; `--models-memory-margin` on the router is a last guard.
 
+use earendel_i18n::{tr, trf};
 use crate::catalog::{Catalog, Entry, Role};
 use crate::downloads::{Downloads, State};
 use crate::http::{self, Request, Response};
@@ -1138,18 +1139,18 @@ fn pending(inner: &Inner, name: &str) -> Option<Entry> {
 fn waiting_text(inner: &Inner, e: &Entry) -> String {
     match inner.cfg.downloads.get(&e.name) {
         Some(p) if p.state == State::Downloading => {
-            let mut t = String::from("si sta ancora scaricando");
+            let mut t = String::from(tr("si sta ancora scaricando"));
             if let Some(pct) = p.percent() {
                 t.push_str(&format!(" ({:.0} %", pct.floor()));
                 if let Some(eta) = p.eta_s {
-                    t.push_str(&format!(", circa {} min", ((eta / 60.0).ceil() as u64).max(1)));
+                    t.push_str(&trf!(", circa {} min", ((eta / 60.0).ceil() as u64).max(1)));
                 }
                 t.push(')');
             }
             t
         }
-        Some(p) if p.state == State::Failed => "non si è ancora scaricato: riprovo tra poco".to_string(),
-        _ => "è in coda per il download".to_string(),
+        Some(p) if p.state == State::Failed => tr("non si è ancora scaricato: riprovo tra poco").to_string(),
+        _ => tr("è in coda per il download").to_string(),
     }
 }
 
@@ -1383,7 +1384,7 @@ fn revive_once(inner: &Inner, id: &str) -> bool {
 }
 
 fn dead_model_error(name: &str) -> Response {
-    Response::error(500, &format!("Il modello {name} non risponde: il suo server si è fermato e ricaricarlo non è bastato. Riavvia Earendel."))
+    Response::error(500, &trf!("Il modello {} non risponde: il suo server si è fermato e ricaricarlo non è bastato. Riavvia Earendel.", name))
 }
 
 fn upstream_error(status: u16, body: &[u8]) -> Response {
@@ -1407,17 +1408,17 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
     }
     let started = match &inner.cfg.cloud {
         Some(cloud) => cloud.start(&name, &body, mode),
-        None => Err("i modelli cloud non sono disponibili in questo motore".to_string()),
+        None => Err(tr("i modelli cloud non sono disponibili in questo motore").to_string()),
     };
     match started {
         Ok(response) => response,
         Err(why) => {
             let local = inner.cfg.cloud.as_ref().map(|c| c.fallback_model()).unwrap_or_else(|| crate::cloud::config::DEFAULT_FALLBACK.to_string());
-            let role = catalog_now(inner).find(&local).map(|e| e.role.label()).unwrap_or("il modello locale");
+            let role = catalog_now(inner).find(&local).map(|e| e.role.label()).unwrap_or(tr("il modello locale"));
             eprintln!("[earendel-engine] cloud: {name} answered locally by {local}: {why}");
             let mut body = body;
             body["model"] = json!(local);
-            let note = format!("_Cloud non usato: {why}. Risponde {role}, sul Mac: niente esce dal Mac._\n\n");
+            let note = trf!("_Cloud non usato: {}. Risponde {}, sul Mac: niente esce dal Mac._\n\n", why, role);
             complete_local(inner, body, mode, peer, Some(note))
         }
     }
@@ -1540,15 +1541,15 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         Err(resp) => match pending(inner, &name) {
             None => return resp,
             Some(e) if e.role == Role::Vision => {
-                let text = format!("Non posso ancora guardare le immagini: il modello {} {}. Riprova appena il download è finito.", e.role.label(), waiting_text(inner, &e));
+                let text = trf!("Non posso ancora guardare le immagini: il modello {} {}. Riprova appena il download è finito.", e.role.label(), waiting_text(inner, &e));
                 return text_answer(&name, mode, &body, &text);
             }
             Some(e) => match stand_in(inner, &e) {
                 Some(r) => {
-                    note = Some(format!("_{} {}: rispondo con {}._\n\n", e.role.label(), waiting_text(inner, &e), r.entry.role.label()));
+                    note = Some(trf!("_{} {}: rispondo con {}._\n\n", e.role.label(), waiting_text(inner, &e), r.entry.role.label()));
                     r
                 }
-                None => return Response::error(503, &format!("{} {} e nessun altro modello di chat è ancora pronto.", e.role.label(), waiting_text(inner, &e))),
+                None => return Response::error(503, &trf!("{} {} e nessun altro modello di chat è ancora pronto.", e.role.label(), waiting_text(inner, &e))),
             },
         },
     };
@@ -2032,7 +2033,7 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
     let r = match model(inner, name) {
         Ok(r) => r,
         Err(resp) => match pending(inner, name) {
-            Some(e) => return Response::error(503, &format!("Il modello {} {}: la ricerca nei documenti non è ancora disponibile.", e.role.label(), waiting_text(inner, &e))),
+            Some(e) => return Response::error(503, &trf!("Il modello {} {}: la ricerca nei documenti non è ancora disponibile.", e.role.label(), waiting_text(inner, &e))),
             None => return resp,
         },
     };

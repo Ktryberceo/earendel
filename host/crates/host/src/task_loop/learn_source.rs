@@ -78,7 +78,7 @@ async fn owns_chat(host: &Host, headers: &Headers, chat_id: &str) -> Res<bool> {
 }
 
 fn failed(reason: &str) -> String {
-    format!("Non ci sono riuscito: {reason}.")
+    crate::language::trf!("Non ci sono riuscito: {}.", reason)
 }
 
 /// The host's answer to `command`, and whether a source was queued.

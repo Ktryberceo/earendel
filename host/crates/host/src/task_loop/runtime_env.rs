@@ -1164,7 +1164,7 @@ impl Env for NativeEnv {
         let id = ref_id(obj).unwrap_or(0);
         let found: Option<Value> = match o.as_ref() {
             Obj::Loop => match name {
-                "CANCELLED" => Some(json!(earendel_core::reasoning::CANCELLED)),
+                "CANCELLED" => Some(json!(crate::language::tr(earendel_core::reasoning::CANCELLED))),
                 "ACTIVE" => Some(reference("dict", 2)),
                 "WINDOW_HEADER" => Some(json!(super::WINDOW_HEADER)),
                 "verification" => Some(reference("module", 3)),
@@ -1577,13 +1577,13 @@ fn begin_board(job: &Arc<NativeJob>) {
 fn end_board(job: &Job, ran: &earendel_job::jobs_host::JR<Value>) {
     use earendel_job::agent_board::Status;
     let (status, summary) = match ran {
-        Ok(v) if earendel_job::jobs_py::truthy(earendel_job::jobs_py::get(v, "ok")) => (Status::Done, "Consegnato".to_string()),
+        Ok(v) if earendel_job::jobs_py::truthy(earendel_job::jobs_py::get(v, "ok")) => (Status::Done, crate::language::tr("Consegnato").to_string()),
         Ok(v) => match earendel_job::jobs_py::get(v, "reason").as_str().unwrap_or("") {
-            "cancelled" => (Status::Stopped, "Fermato dalla persona".to_string()),
-            "needs_clarification" => (Status::Done, "Arc ha una domanda per te".to_string()),
+            "cancelled" => (Status::Stopped, crate::language::tr("Fermato dalla persona").to_string()),
+            "needs_clarification" => (Status::Done, crate::language::tr("Arc ha una domanda per te").to_string()),
             reason => (Status::Failed, reason.to_string()),
         },
-        Err(error) if error.is_cancelled() => (Status::Stopped, "Fermato dalla persona".to_string()),
+        Err(error) if error.is_cancelled() => (Status::Stopped, crate::language::tr("Fermato dalla persona").to_string()),
         Err(error) => (Status::Failed, error.type_name()),
     };
     job.board().end(status, &summary);

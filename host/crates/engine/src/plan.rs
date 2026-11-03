@@ -5,6 +5,7 @@
 //! from DwarfStar (antirez/ds4: allocations checked against RAM less a fixed reserve, refused
 //! rather than swapped); no code is taken from it.
 
+use earendel_i18n::trf;
 use crate::catalog::{entry_memory_gb, Entry, Role};
 
 /// The reserve is at least this many GB.
@@ -90,38 +91,38 @@ impl Plan {
     }
 
     pub(crate) fn why(&self, asked: Role, need_gb: f64, free_gb: f64) -> String {
-        let gb = |v: f64| format!("{v:.1}").replace('.', ",");
-        let name = if asked.chat() { asked.label().to_string() } else { format!("Il modello {}", asked.label()) };
-        format!("{name} non entra adesso in memoria accanto ai modelli che restano caricati (servono {} GB, ne restano {} dei {} per i modelli)", gb(need_gb), gb(free_gb), gb(self.budget_gb))
+        let gb = |v: f64| if earendel_i18n::english() { format!("{v:.1}") } else { format!("{v:.1}").replace('.', ",") };
+        let name = if asked.chat() { asked.label().to_string() } else { trf!("Il modello {}", asked.label()) };
+        trf!("{} non entra adesso in memoria accanto ai modelli che restano caricati (servono {} GB, ne restano {} dei {} per i modelli)", name, gb(need_gb), gb(free_gb), gb(self.budget_gb))
     }
 
     /// The note that opens an answer given by `answering` in place of `asked`.
     pub fn stand_in_note(&self, asked: Role, need_gb: f64, free_gb: f64, answering: Role) -> String {
-        format!("_{}: rispondo con {}._\n\n", self.why(asked, need_gb, free_gb), answering.label())
+        trf!("_{}: rispondo con {}._\n\n", self.why(asked, need_gb, free_gb), answering.label())
     }
 
     /// Why `asked`, a resident, waits: the same words in the chat's note and in engine.log.
     pub fn wait_why(&self, asked: Role, w: &Wait) -> String {
-        let gb = |v: f64| format!("{v:.1}").replace('.', ",");
-        let numbers = format!("servono {} GB compreso il margine, macOS ne ha liberi {}", gb(w.need_gb), gb(w.available_gb));
+        let gb = |v: f64| if earendel_i18n::english() { format!("{v:.1}") } else { format!("{v:.1}").replace('.', ",") };
+        let numbers = trf!("servono {} GB compreso il margine, macOS ne ha liberi {}", gb(w.need_gb), gb(w.available_gb));
         match w.swap_growth_gb {
-            Some(g) => format!("{} aspetta che il Mac liberi memoria: lo swap è cresciuto di {} GB di recente ({numbers})", asked.label(), gb(g)),
-            None => format!("{} aspetta che il Mac liberi memoria ({numbers})", asked.label()),
+            Some(g) => trf!("{} aspetta che il Mac liberi memoria: lo swap è cresciuto di {} GB di recente ({})", asked.label(), gb(g), numbers),
+            None => trf!("{} aspetta che il Mac liberi memoria ({})", asked.label(), numbers),
         }
     }
 
     /// The note that opens an answer given by `answering` while `asked`, a resident, waits for memory.
     pub fn wait_note(&self, asked: Role, w: &Wait, answering: Role) -> String {
-        format!("_{}: rispondo con {}._\n\n", self.wait_why(asked, w), answering.label())
+        trf!("_{}: rispondo con {}._\n\n", self.wait_why(asked, w), answering.label())
     }
 
     /// Why a resident is not loaded now, with no other model to answer.
     pub fn wait_reason(&self, asked: Role, w: &Wait) -> String {
-        format!("{}. Non lo carico per non mandare il Mac in swap: si carica da solo appena c'è spazio.", self.wait_why(asked, w))
+        trf!("{}. Non lo carico per non mandare il Mac in swap: si carica da solo appena c'è spazio.", self.wait_why(asked, w))
     }
 
     /// Why a model with no stand-in (images, documents) is not loaded now, and what it waits for.
     pub fn refusal(&self, asked: Role, need_gb: f64, free_gb: f64) -> String {
-        format!("{}. Non lo carico per non mandare il Mac in swap: aspetto che un modello non residente lasci la memoria. Riprova tra qualche minuto.", self.why(asked, need_gb, free_gb))
+        trf!("{}. Non lo carico per non mandare il Mac in swap: aspetto che un modello non residente lasci la memoria. Riprova tra qualche minuto.", self.why(asked, need_gb, free_gb))
     }
 }

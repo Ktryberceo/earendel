@@ -53,7 +53,7 @@ fn a_process_that_did_not_install_it_stays_italian() {
 
 // ------------------------------------------------------------------ the guard over the sources
 
-/// One string literal in a source file: its decoded value and the 1-based line.
+/// One string literal in a source file: where it is and its decoded value.
 struct Lit {
     start: usize,
     end: usize,
@@ -152,22 +152,54 @@ fn literals(src: &str) -> Vec<Lit> {
     out
 }
 
-/// A crate source without its `#[cfg(test)] mod …` block.
-fn product_code(src: &str) -> &str {
+/// A crate source without its inline `#[cfg(test)] mod … { … }` blocks (a `mod tests;` file is
+/// skipped by name).
+fn product_code(src: &str) -> String {
+    let lits = literals(src);
+    let mut out = String::new();
     let mut at = 0;
     while let Some(j) = src[at..].find("#[cfg(test)]") {
-        let after = src[at + j + 12..].trim_start();
-        if after.starts_with("mod ") || after.starts_with("pub mod ") {
-            return &src[..at + j];
+        let start = at + j;
+        let after = &src[start + 12..];
+        let head = after.trim_start();
+        let is_mod = head.starts_with("mod ") || head.starts_with("pub mod ");
+        let open = after.find(['{', ';']).map(|k| start + 12 + k);
+        match open {
+            Some(o) if is_mod && src.as_bytes()[o] == b'{' => {
+                let mut depth = 0;
+                let mut i = o;
+                while i < src.len() {
+                    if let Some(l) = lits.iter().find(|l| l.start == i) {
+                        i = l.end;
+                        continue;
+                    }
+                    match src.as_bytes()[i] {
+                        b'{' => depth += 1,
+                        b'}' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                out.push_str(&src[at..start]);
+                at = (i + 1).min(src.len());
+            }
+            _ => {
+                out.push_str(&src[at..start + 12]);
+                at = start + 12;
+            }
         }
-        at += j + 12;
     }
-    src
+    out.push_str(&src[at..]);
+    out
 }
 
 struct Source {
     path: String,
-    krate: String,
     code: String,
 }
 
@@ -200,12 +232,15 @@ fn sources() -> Vec<Source> {
         })
         .map(|p| {
             let rel = p.strip_prefix(&crates).unwrap().to_string_lossy().into_owned();
-            let krate = rel.split('/').next().unwrap().to_string();
-            let code = product_code(&std::fs::read_to_string(&p).unwrap()).to_string();
-            Source { path: rel, krate, code }
+            let code = product_code(&std::fs::read_to_string(&p).unwrap());
+            Source { path: rel, code }
         })
         .collect()
 }
+
+/// `const NAME: [(&str, &str); N]` tables whose second texts are handed to `tr` by value:
+/// (file, NAME).
+const TABLES: &[(&str, &str)] = &[("job/src/developer_checker.rs", "REASONS")];
 
 /// A key handed to `tr` / `trf!` and where.
 struct Use {
@@ -216,7 +251,7 @@ struct Use {
 
 fn uses(sources: &[Source]) -> (Vec<Use>, Vec<String>) {
     // Every `const NAME: &str = "…";` by name, for `tr(NAME)`.
-    let mut consts: Vec<(String, String, String, String)> = Vec::new(); // (krate, path, name, value)
+    let mut consts: Vec<(String, String, String)> = Vec::new(); // (path, name, value)
     for s in sources {
         let lits = literals(&s.code);
         let mut at = 0;
@@ -236,12 +271,29 @@ fn uses(sources: &[Source]) -> (Vec<Use>, Vec<String>) {
             let Some(eq) = rest.find('=') else { continue };
             let value_at = start + eq + 1;
             if let Some(lit) = lits.iter().find(|l| l.start >= value_at && s.code[value_at..l.start].trim().is_empty()) {
-                consts.push((s.krate.clone(), s.path.clone(), name.to_string(), lit.value.clone()));
+                consts.push((s.path.clone(), name.to_string(), lit.value.clone()));
             }
         }
     }
     let mut found = Vec::new();
     let mut problems = Vec::new();
+    for (path, name) in TABLES {
+        let Some(s) = sources.iter().find(|s| s.path == *path) else {
+            problems.push(format!("TABLES lists a missing file {path}"));
+            continue;
+        };
+        let Some(start) = s.code.find(&format!("const {name}")) else {
+            problems.push(format!("{path}: no const {name}"));
+            continue;
+        };
+        let end = start + s.code[start..].find("];").unwrap_or(0);
+        let values: Vec<_> = literals(&s.code).into_iter().filter(|l| l.start > start && l.end <= end).collect();
+        for pair in values.chunks(2) {
+            if let [_, value] = pair {
+                found.push(Use { path: s.path.clone(), key: value.value.clone(), formatted: false });
+            }
+        }
+    }
     for s in sources {
         let lits = literals(&s.code);
         for (pat, formatted) in [("tr(", false), ("trf!(", true)] {
@@ -266,28 +318,26 @@ fn uses(sources: &[Source]) -> (Vec<Use>, Vec<String>) {
                 let name: String = arg.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == ':').collect();
                 let name = name.rsplit("::").next().unwrap_or("").to_string();
                 if formatted || name.is_empty() || !name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_') {
-                    if !(pat == "tr(" && arg.starts_with(')')) && !s.code[..call].ends_with("fn ") {
+                    let from_table = !formatted && TABLES.iter().any(|(p, _)| *p == s.path);
+                    if !from_table && !(pat == "tr(" && arg.starts_with(')')) && !s.code[..call].ends_with("fn ") {
                         problems.push(format!("{}: tr/trf! needs a literal or a &str const, got `{}`", s.path, &arg[..arg.len().min(40)]));
                     }
                     continue;
                 }
+                // The const of this file, else every const of that name (an import is not resolved).
                 let candidates: Vec<_> = {
-                    let same_file: Vec<_> = consts.iter().filter(|c| c.1 == s.path && c.2 == name).collect();
-                    let same_crate: Vec<_> = consts.iter().filter(|c| c.0 == s.krate && c.2 == name).collect();
-                    let anywhere: Vec<_> = consts.iter().filter(|c| c.2 == name).collect();
-                    if !same_file.is_empty() {
-                        same_file
-                    } else if !same_crate.is_empty() {
-                        same_crate
+                    let same_file: Vec<_> = consts.iter().filter(|c| c.0 == s.path && c.1 == name).collect();
+                    if same_file.is_empty() {
+                        consts.iter().filter(|c| c.1 == name).collect()
                     } else {
-                        anywhere
+                        same_file
                     }
                 };
                 if candidates.is_empty() {
                     problems.push(format!("{}: tr({name}): no &str const of that name", s.path));
                 }
                 for c in candidates {
-                    found.push(Use { path: s.path.clone(), key: c.3.clone(), formatted: false });
+                    found.push(Use { path: s.path.clone(), key: c.2.clone(), formatted: false });
                 }
             }
         }

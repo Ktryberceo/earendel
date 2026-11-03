@@ -24,6 +24,7 @@ pub mod prices;
 pub mod redact;
 pub mod usage;
 
+use earendel_i18n::{tr, trf};
 use crate::http::Response;
 use crate::translate::{self, Mode, Stream};
 use config::{CloudConfig, ModelPrice};
@@ -361,19 +362,19 @@ impl Cloud {
                 };
             }
         }
-        next.write(&self.dir.join(config::FILE)).map_err(|e| format!("impostazioni non salvate: {e}"))?;
+        next.write(&self.dir.join(config::FILE)).map_err(|e| trf!("impostazioni non salvate: {}", e))?;
         Ok(self.status())
     }
 
     /// `POST /earendel/cloud/key` (admin): `{provider, key}` saves, `{provider, remove: true}` removes.
     pub fn set_key(&self, v: &Value) -> Result<Value, String> {
-        let p = v["provider"].as_str().and_then(Provider::parse).ok_or("fornitore sconosciuto")?;
+        let p = v["provider"].as_str().and_then(Provider::parse).ok_or(tr("fornitore sconosciuto"))?;
         if v["remove"] == json!(true) {
             self.keys.delete(p)?;
         } else {
             let key = v["key"].as_str().map(str::trim).unwrap_or("");
             if !keys::key_ok(key) {
-                return Err("la chiave non sembra valida: controlla di averla copiata intera".into());
+                return Err(tr("la chiave non sembra valida: controlla di averla copiata intera").into());
             }
             self.keys.set(p, key)?;
         }
@@ -386,12 +387,12 @@ impl Cloud {
     /// model with its name, a line about it and its price from [`prices::TABLE`]; nothing is saved
     /// until the person chooses (`set_config`). Only the key leaves, to the provider itself.
     pub fn connect(&self, v: &Value) -> Result<Value, String> {
-        let p = v["provider"].as_str().and_then(Provider::parse).ok_or("fornitore sconosciuto")?;
+        let p = v["provider"].as_str().and_then(Provider::parse).ok_or(tr("fornitore sconosciuto"))?;
         // An endpoint of one's own may need no key.
         let key = match (self.keys.get(p), p) {
             (Some(k), _) => k,
             (None, Provider::Custom) => String::new(),
-            (None, _) => return Err(format!("manca la chiave di {}: incollala e premi Salva", p.label())),
+            (None, _) => return Err(trf!("manca la chiave di {}: incollala e premi Salva", p.label())),
         };
         let cfg = self.config();
         let base = cfg.provider(p).base_url.trim_end_matches('/').to_string();
@@ -408,13 +409,13 @@ impl Cloud {
             }
         }
         if base.is_empty() {
-            return Err("scrivi prima l'indirizzo dell'endpoint".into());
+            return Err(tr("scrivi prima l'indirizzo dell'endpoint").into());
         }
         let request = net::Request { url: format!("{base}/v1/models?limit=1000"), method: Some("GET".into()), data: None, headers, timeout: Some(20.0) };
         let mut response = net::urlopen(&request).map_err(|e| failure(&e, p))?;
         drop(request);
-        let body = response.read_all().map_err(|e| format!("{} non ha risposto per intero: {}", p.label(), e.message))?;
-        let listed: Value = serde_json::from_slice(&body).map_err(|_| format!("{} ha risposto qualcosa che non è un elenco di modelli", p.label()))?;
+        let body = response.read_all().map_err(|e| trf!("{} non ha risposto per intero: {}", p.label(), e.message))?;
+        let listed: Value = serde_json::from_slice(&body).map_err(|_| trf!("{} ha risposto qualcosa che non è un elenco di modelli", p.label()))?;
         let chosen: Vec<String> = cfg.provider(p).models.iter().map(|m| m.id.clone()).collect();
         let mut rows = connect_rows(p, &listed, &chosen);
         if p == Provider::Custom {
@@ -423,7 +424,7 @@ impl Cloud {
             for r in &mut rows {
                 r["input_per_mtok"] = json!(input);
                 r["output_per_mtok"] = json!(output);
-                r["about"] = json!(if input == 0.0 { "Sul tuo endpoint, su questo Mac: non costa niente." } else { "Prezzo non noto: conta il più alto di OpenAI nel budget." });
+                r["about"] = json!(if input == 0.0 { tr("Sul tuo endpoint, su questo Mac: non costa niente.") } else { tr("Prezzo non noto: conta il più alto di OpenAI nel budget.") });
             }
         }
         Ok(json!({"provider": p.id(), "models": rows, "verified_on": prices::VERIFIED_ON}))
@@ -436,23 +437,23 @@ impl Cloud {
     /// whose own limit applies. `Err` is why the job stays on the Mac.
     pub fn job_hold(&self, v: &Value) -> Result<Value, String> {
         let name = v["model"].as_str().unwrap_or("");
-        let turns = v["turns"].as_u64().filter(|t| (1..=1000).contains(t)).ok_or("numero di turni non valido")?;
+        let turns = v["turns"].as_u64().filter(|t| (1..=1000).contains(t)).ok_or(tr("numero di turni non valido"))?;
         let seconds = v["seconds"].as_u64().unwrap_or(4 * 3600).clamp(60, 24 * 3600);
         let cfg = self.config();
         if !cfg.enabled {
-            return Err("i modelli cloud sono spenti nelle Impostazioni".into());
+            return Err(tr("i modelli cloud sono spenti nelle Impostazioni").into());
         }
         if name.starts_with(chatgpt::PREFIX) {
             if !self.plan_models().iter().any(|(n, _)| n == name) {
-                return Err("questo modello del piano ChatGPT non è disponibile ora".into());
+                return Err(tr("questo modello del piano ChatGPT non è disponibile ora").into());
             }
             return Ok(json!({"id": "", "estimate_usd": 0.0, "plan": true}));
         }
-        let (provider, model_id) = parse_name(name).ok_or("nome di modello cloud non valido")?;
+        let (provider, model_id) = parse_name(name).ok_or(tr("nome di modello cloud non valido"))?;
         if !self.usable_models().iter().any(|(n, _, _)| n == name) {
-            return Err(format!("{model_id} non è utilizzabile ora (fornitore, chiave o prezzo nelle Impostazioni)"));
+            return Err(trf!("{} non è utilizzabile ora (fornitore, chiave o prezzo nelle Impostazioni)", model_id));
         }
-        let price = cfg.provider(provider).model(&model_id).cloned().ok_or("modello senza prezzo")?.for_prompt(JOB_TURN_INPUT_TOKENS);
+        let price = cfg.provider(provider).model(&model_id).cloned().ok_or(tr("modello senza prezzo"))?.for_prompt(JOB_TURN_INPUT_TOKENS);
         let estimate = turns as f64 * price.cost(JOB_TURN_INPUT_TOKENS, JOB_TURN_OUTPUT_TOKENS);
         let id = self.usage.hold(cfg.daily_budget_usd, name, estimate, seconds)?;
         Ok(json!({"id": id, "estimate_usd": estimate}))
@@ -509,7 +510,7 @@ impl Cloud {
         let cfg = self.config();
         if name.starts_with(chatgpt::PREFIX) {
             if !cfg.enabled {
-                return Err("i modelli cloud sono spenti nelle Impostazioni".into());
+                return Err(tr("i modelli cloud sono spenti nelle Impostazioni").into());
             }
             let mut copy;
             let body = if redact::enabled(&self.dir) {
@@ -521,19 +522,19 @@ impl Cloud {
             };
             return self.chatgpt.start(self.clone(), name, body, mode);
         }
-        let (provider, model_id) = parse_name(name).ok_or("nome di modello cloud non valido")?;
+        let (provider, model_id) = parse_name(name).ok_or(tr("nome di modello cloud non valido"))?;
         if !cfg.enabled {
-            return Err("i modelli cloud sono spenti nelle Impostazioni".into());
+            return Err(tr("i modelli cloud sono spenti nelle Impostazioni").into());
         }
         let pc = cfg.provider(provider);
         if !pc.enabled {
-            return Err(format!("{} è spento nelle Impostazioni", provider.label()));
+            return Err(trf!("{} è spento nelle Impostazioni", provider.label()));
         }
-        let price = pc.model(&model_id).filter(|m| m.priced()).cloned().ok_or_else(|| format!("{model_id} non ha un prezzo nelle Impostazioni"))?;
+        let price = pc.model(&model_id).filter(|m| m.priced()).cloned().ok_or_else(|| trf!("{} non ha un prezzo nelle Impostazioni", model_id))?;
         let key = match self.keys.get(provider) {
             Some(k) => k,
             None if provider == Provider::Custom => String::new(),
-            None => return Err(format!("manca la chiave di {}", provider.label())),
+            None => return Err(trf!("manca la chiave di {}", provider.label())),
         };
         // Impostazioni › Sicurezza › Oscura i segreti (redact.rs), before anything is converted.
         let redacted;
@@ -551,7 +552,7 @@ impl Cloud {
             Provider::XAI => openai::xai_request(body, &model_id),
             Provider::Custom => openai::xai_request(body, &model_id),
         }
-        .map_err(|e| format!("richiesta non convertibile ({e})"))?;
+        .map_err(|e| trf!("richiesta non convertibile ({})", e))?;
         // The budget: the prompt at one token per 3 bytes (more than providers count for text) and
         // the answer's whole bound are reserved before anything leaves; the bound is lowered to
         // what the budget left pays for (usage.rs).
@@ -604,7 +605,7 @@ impl Cloud {
         };
         drop(request);
         ended.request_id = up.header("request-id").or_else(|| up.header("x-request-id")).unwrap_or("").to_string();
-        let notice = body["format"].is_null().then(|| format!("_Risposta da {} ({}): la conversazione è uscita dal Mac._\n\n", price.label, provider.label()));
+        let notice = body["format"].is_null().then(|| trf!("_Risposta da {} ({}): la conversazione è uscita dal Mac._\n\n", price.label, provider.label()));
         let streaming = body["stream"].as_bool().unwrap_or(true);
         let cloud = self.clone();
         let model_name = name.to_string();
@@ -616,14 +617,14 @@ impl Cloud {
                     Ok(l) => l,
                     Err(_) => {
                         ended.outcome = "interrupted";
-                        send(note_frame(&model_name, mode, &format!("\n\n_La risposta di {} si è interrotta._", provider.label())))?;
+                        send(note_frame(&model_name, mode, &trf!("\n\n_La risposta di {} si è interrotta._", provider.label())))?;
                         break;
                     }
                 };
                 if line.is_empty() {
                     if provider == Provider::Anthropic && !events.finished() {
                         ended.outcome = "interrupted";
-                        send(note_frame(&model_name, mode, &format!("\n\n_La risposta di {} si è interrotta._", provider.label())))?;
+                        send(note_frame(&model_name, mode, &trf!("\n\n_La risposta di {} si è interrotta._", provider.label())))?;
                     }
                     break;
                 }
@@ -639,15 +640,15 @@ impl Cloud {
                         Ok(c) => c,
                         Err(msg) => {
                             ended.outcome = "interrupted";
-                            send(note_frame(&model_name, mode, &format!("\n\n_{} ha interrotto la risposta: {}._", provider.label(), short(&msg))))?;
+                            send(note_frame(&model_name, mode, &trf!("\n\n_{} ha interrotto la risposta: {}._", provider.label(), short(&msg))))?;
                             break;
                         }
                     },
                     Provider::OpenAI | Provider::XAI | Provider::Custom => {
                         if let Some(err) = v.get("error") {
                             ended.outcome = "interrupted";
-                            let msg = err["message"].as_str().unwrap_or("errore");
-                            send(note_frame(&model_name, mode, &format!("\n\n_{} ha interrotto la risposta: {}._", provider.label(), short(msg))))?;
+                            let msg = err["message"].as_str().unwrap_or(tr("errore"));
+                            send(note_frame(&model_name, mode, &trf!("\n\n_{} ha interrotto la risposta: {}._", provider.label(), short(msg))))?;
                             break;
                         }
                         if let Some(u) = v.get("usage").filter(|u| u.is_object()) {
@@ -762,18 +763,18 @@ fn request_id_of_error(e: &earendel_host::resident_model::io::PyExc) -> String {
 /// Why a call failed before any answer, in the person's words.
 fn failure(e: &earendel_host::resident_model::io::PyExc, p: Provider) -> String {
     let label = p.label();
-    let Some((_, code, _, body)) = &e.http else { return format!("{label} non ha risposto") };
+    let Some((_, code, _, body)) = &e.http else { return trf!("{} non ha risposto", label) };
     let message = serde_json::from_slice::<Value>(body).ok().and_then(|v| v["error"]["message"].as_str().map(short)).unwrap_or_default();
     match *code {
-        401 | 403 => format!("la chiave di {label} non è valida o non ha i permessi"),
+        401 | 403 => trf!("la chiave di {} non è valida o non ha i permessi", label),
         429 => match net::error_header(e, "retry-after") {
-            Some(s) => format!("troppe richieste: {label} chiede di riprovare tra {} secondi", s.trim()),
-            None => format!("troppe richieste: {label} chiede di riprovare più tardi"),
+            Some(s) => trf!("troppe richieste: {} chiede di riprovare tra {} secondi", label, s.trim()),
+            None => trf!("troppe richieste: {} chiede di riprovare più tardi", label),
         },
-        402 => format!("il credito presso {label} è esaurito"),
-        500..=599 => format!("{label} non è disponibile in questo momento ({code})"),
-        _ if message.is_empty() => format!("{label} ha rifiutato la richiesta ({code})"),
-        _ => format!("{label} ha rifiutato la richiesta ({code}): {message}"),
+        402 => trf!("il credito presso {} è esaurito", label),
+        500..=599 => trf!("{} non è disponibile in questo momento ({})", label, code),
+        _ if message.is_empty() => trf!("{} ha rifiutato la richiesta ({})", label, code),
+        _ => trf!("{} ha rifiutato la richiesta ({}): {}", label, code, message),
     }
 }
 
@@ -798,7 +799,7 @@ pub fn connect_rows(p: Provider, listed: &Value, chosen: &[String]) -> Vec<Value
     }).collect();
     let mut unknown: Vec<Value> = ids.iter().filter(|(id, _)| prices::known(p, id).is_none()).map(|(id, name)| json!({
         "id": id, "label": if name.is_empty() { id.clone() } else { name.clone() },
-        "about": "Prezzo non ancora nella tabella di Earendel: si conta il più alto noto del fornitore.",
+        "about": tr("Prezzo non ancora nella tabella di Earendel: si conta il più alto noto del fornitore."),
         "input_per_mtok": high_in, "output_per_mtok": high_out, "long_from_tokens": null, "long_factor": null, "price_known": false, "default": false,
         "chosen": chosen.iter().any(|c| c == id),
     })).collect();

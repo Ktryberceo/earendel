@@ -15,6 +15,7 @@
 //! - the reading is the lowest of the last [`ROOM_WINDOW`] ([`Settle`]): room that appears for a
 //!   moment, while an app restarts, is not room.
 
+use earendel_i18n::{tr, trf};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
@@ -187,17 +188,17 @@ impl Note {
     /// The same sentence for the chat's note (`by` answers) and engine.log, or for a refusal (`None`).
     pub fn why(&self, budget_gb: f64) -> String {
         let p = Plan { budget_gb, resident: Vec::new() };
-        let gb = |v: f64| format!("{v:.1}").replace('.', ",");
+        let gb = |v: f64| if earendel_i18n::english() { format!("{v:.1}") } else { format!("{v:.1}").replace('.', ",") };
         if self.resident && !self.waited_long {
             return p.wait_why(self.asked, &self.wait());
         }
         let w = self.wait();
         match (self.resident, self.swap_growth_gb) {
-            (true, None) => format!("{} non entra in memoria con quello che il Mac ha aperto adesso (servono {} GB compreso il margine, macOS ne ha liberi {})", self.asked.label(), gb(w.need_gb), gb(w.available_gb)),
+            (true, None) => trf!("{} non entra in memoria con quello che il Mac ha aperto adesso (servono {} GB compreso il margine, macOS ne ha liberi {})", self.asked.label(), gb(w.need_gb), gb(w.available_gb)),
             (true, Some(_)) => p.wait_why(self.asked, &w),
             (false, Some(g)) => {
-                let name = if self.asked.chat() { self.asked.label().to_string() } else { format!("Il modello {}", self.asked.label()) };
-                format!("{name} non entra adesso in memoria: lo swap è cresciuto di {} GB di recente (servono {} GB, ne restano {})", gb(g), gb(self.need_gb), gb(self.left_gb))
+                let name = if self.asked.chat() { self.asked.label().to_string() } else { trf!("Il modello {}", self.asked.label()) };
+                trf!("{} non entra adesso in memoria: lo swap è cresciuto di {} GB di recente (servono {} GB, ne restano {})", name, gb(g), gb(self.need_gb), gb(self.left_gb))
             }
             (false, None) => p.why(self.asked, self.need_gb, self.left_gb),
         }
@@ -205,16 +206,16 @@ impl Note {
 
     /// The note that opens an answer given by `by`.
     pub fn text(&self, budget_gb: f64, by: Role) -> String {
-        let tail = if self.resident && self.waited_long { " finché non si libera memoria" } else { "" };
-        format!("_{}: rispondo con {}{tail}._\n\n", self.why(budget_gb), by.label())
+        let tail = if self.resident && self.waited_long { tr(" finché non si libera memoria") } else { "" };
+        trf!("_{}: rispondo con {}{}._\n\n", self.why(budget_gb), by.label(), tail)
     }
 
     /// The reason of a refusal (no model can answer).
     pub fn refusal(&self, budget_gb: f64) -> String {
         if self.resident {
-            format!("{}. Non lo carico per non mandare il Mac in swap: si carica da solo appena c'è spazio.", self.why(budget_gb))
+            trf!("{}. Non lo carico per non mandare il Mac in swap: si carica da solo appena c'è spazio.", self.why(budget_gb))
         } else {
-            format!("{}. Non lo carico per non mandare il Mac in swap: aspetto che un modello non residente lasci la memoria. Riprova tra qualche minuto.", self.why(budget_gb))
+            trf!("{}. Non lo carico per non mandare il Mac in swap: aspetto che un modello non residente lasci la memoria. Riprova tra qualche minuto.", self.why(budget_gb))
         }
     }
 }
