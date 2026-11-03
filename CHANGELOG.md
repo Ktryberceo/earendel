@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Saved answers keep their line breaks
+- Live final28j: every saved chat answer had lost its newlines, so a markdown table reopened as one
+  line of pipes (it streamed correctly). The host re-published an accepted answer with the prose it
+  compares, whose whitespace is collapsed (`recall.rs` `apply_decision`, `view::visible`); it now
+  publishes the text as written (`published_text`). The table guard appends its notes without
+  touching the model's text.
+
 ### Tables: amounts in different currencies are never summed together silently
 - Live final28j: every «in euro» question on a ledger with EUR and USD summed both and called the
   result EUR. A column whose values are currencies is marked in the card («never add up amounts of

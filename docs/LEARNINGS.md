@@ -2908,3 +2908,12 @@ the worktree it must not touch. Evidence: `git reflog --date=iso` of `031-integr
   Open WebUI can force a tool call (`tool_choice` is not passed).
 - The guard used to replace the whole `output` of the answer, erasing the tool calls that prove
   what happened: it now keeps them.
+
+## 2026-11-03 — Every saved answer lost its newlines (since at least 2026-11-02)
+
+- `task_loop/recall.rs` `apply_decision` re-publishes an accepted answer through `declare_message`
+  with the decided text, which equals `view::visible` prose: whitespace collapsed to compare texts.
+  The saved `content` became one line while `output` kept the newlines; a reopened chat renders
+  `content`, so a markdown table showed as one line of pipes. Compare collapsed, publish as written
+  (`published_text`). Checked in webui.db: chats from 2026-11-02 21:05 on show `content` with 0
+  newlines and `output` with several.

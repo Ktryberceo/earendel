@@ -489,11 +489,12 @@ def guarded_answer(chat_id, answer):
     results, wrong = found
     if wrong and results == 0:
         return REFUSAL
-    out = answer.rstrip()
+    # The model's text stays byte for byte; a note is only appended after it.
+    out = answer
     if wrong:
         out += f'\n\n_{UNVERIFIED_NOTE.format(", ".join(wrong[:8]))}_'
     # A sum over different currencies is named even when the answer forgot to (live final28i).
     warnings = TABLE_CHATS[chat_id].pop('warnings', [])
     if warnings and 'valut' not in answer.lower():
         out += f'\n\n_Attenzione: {warnings[-1].split(". ")[0]}._'
-    return out if out != answer.rstrip() else answer
+    return out
