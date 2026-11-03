@@ -1045,6 +1045,586 @@ def _folder_row(section, sub, title, key, line):
 d073 = _folder_row("Sessioni", "Progetti nuovi", "Cartella dei progetti nuovi", "EarendelProjectsFolder", "Si apre in")
 
 
+
+# --- D.7 Modelli (now Fornitori › Arc, Fornitori › Chiavi API, Modelli › Sotto-agenti / Riserva) ---------
+
+def _local_model(title, purpose):
+    def run(ctx):
+        r, d, L = DRun(ctx), ctx.d, ctx.L
+        d_open(ctx, "Fornitori", "Arc")
+        r.ok(f"{title}: «{purpose}»", d_shows(ctx, L(purpose), 6))
+        r.ok(f"{title} named", d_shows(ctx, title, 2))
+        silent = d_shows(ctx, L("Il motore non ha risposto: lo stato dei modelli tornerà appena è pronto."), 1)
+        r.ok("the engine answered", r.dry or not silent, silent)
+        r.ok("a state from the engine", r.dry or not d_shows(ctx, L("Stato non disponibile"), 1))
+        r.changed("moved to Fornitori › Arc, with the model's facts and file (SettingsSections.swift:150-165, G-051)")
+        return r.verdict()
+    return run
+
+
+d074 = _local_model("Arc Light", "Risposte rapide in chat.")
+d075 = _local_model("Arc Medium", "Ragiona di più: lavori lunghi e progetti.")
+d076 = not_run("lo fa Giuseppe: «Scarica e configura» downloads a model (shown only when a download is paused, missing or failed)")
+
+
+def d077(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_open(ctx, "Fornitori", "Arc")
+    d_shows(ctx, L("Risposte rapide in chat."), 6)
+    r.ok("no «Scarica Arc Heavy…» button", d.dry or not d.find("AXButton", "^" + L("Scarica Arc Heavy"), window=W, limit=1))
+    r.ok("no «Arc Heavy…» button", d.dry or not d.find("AXButton", "=" + L("Arc Heavy…"), window=W, limit=1))
+    r.ok("Arc Heavy is a row of the page", d_shows(ctx, L("Il più capace: scrive e rivede il codice."), 2))
+    r.changed("«Scarica Arc Heavy…» and its window are gone: Heavy is a row of Fornitori › Arc (SettingsSections.swift:150-165, G-051, G-053)")
+    return r.verdict()
+
+
+def d078(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    d_open(ctx, "Fornitori", "Chiavi API")
+    name = L("Usa i modelli cloud")
+    original, stored = d_switch(ctx, name), d_store("cloud", "enabled")
+    lines = {"1": L("Modelli cloud accesi: scegli il modello di ogni chat dal selettore, nel gruppo «Nel cloud»."),
+             "0": L("Modelli cloud spenti: tutto resta sul Mac.")}
+    try:
+        now = d_flip(ctx, name)
+        r.ok("switch flipped", now and now != original, f"{original} → {now}")
+        r.ok("cloud.json enabled saved", d_wait_store(ctx, "cloud", "enabled", lambda v: v != stored) != stored)
+        r.ok("the row says it", d_shows(ctx, lines.get(now, "?"), 4))
+    finally:
+        if d_switch(ctx, name) != original:
+            d_flip(ctx, name)
+        r.ok("cloud back", d_wait_store(ctx, "cloud", "enabled", lambda v: v == stored) == stored)
+    r.changed("moved to Fornitori › Chiavi API, text «…dal selettore, nel gruppo «Nel cloud».» (CloudSettingsView.swift:83, G-035)")
+    return r.verdict()
+
+
+def d079(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    d_open(ctx, "Fornitori", "Chiavi API")
+    master = L("Usa i modelli cloud")
+    master0 = d_switch(ctx, master)
+    within = "=Anthropic"
+    active = L("Attivo")
+    original, stored = d_switch(ctx, active, within=within), d_store("cloud", "anthropic.enabled")
+    try:
+        if master0 == "0":
+            d_flip(ctx, master)
+        now = d_flip(ctx, active, within=within)
+        r.ok("Anthropic «Attivo» flipped", now and now != original, f"{original} → {now}")
+        r.ok("cloud.json anthropic.enabled saved", d_wait_store(ctx, "cloud", "anthropic.enabled", lambda v: v != stored) != stored)
+    finally:
+        if d_switch(ctx, active, within=within) != original:
+            d_flip(ctx, active, within=within)
+        if master0 == "0" and d_switch(ctx, master) == "1":
+            d_flip(ctx, master)
+        r.ok("Anthropic back", d_wait_store(ctx, "cloud", "anthropic.enabled", lambda v: v == stored) == stored)
+        r.ok("cloud switch back", d.dry or d_switch(ctx, master) == master0)
+    r.note("grey while the cloud is off: AXEnabled is not exposed by the driver")
+    r.changed("moved to Fornitori › Chiavi API (CloudSettingsView.swift:111, G-036)")
+    return r.verdict()
+
+
+d080 = not_run("lo fa Giuseppe: saving an API key (the check never types or reads keys)")
+
+
+def d081(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_open(ctx, "Fornitori", "Chiavi API")
+    if not d.find("AXButton", "=" + L("Rimuovi"), window=W, within="=Anthropic", limit=1) and not r.dry:
+        return "NOT_RUN", "no Anthropic key saved: «Rimuovi» shows only with a key"
+    cloud = d_json("cloud.json")
+    d.press("AXButton", "=" + L("Rimuovi"), window=W, within="=Anthropic")
+    r.ok("sheet «Rimuovere la chiave di Anthropic?»", d_dialog_text(ctx, L("Rimuovere la chiave di Anthropic?")))
+    r.ok("its «Rimuovi la chiave»", d.dry or d.find("AXButton", "=" + L("Rimuovi la chiave"), limit=1))
+    r.ok("Annulla", d_sheet_button(ctx, L("Annulla")))
+    time.sleep(1)
+    r.ok("the key is still there (Rimuovi shown, cloud.json unchanged)", d.dry or (d.find("AXButton", "=" + L("Rimuovi"), window=W, within="=Anthropic", limit=1)
+                                                                        and d_json("cloud.json") == cloud))
+    r.changed("moved to Fornitori › Chiavi API (CloudSettingsView.swift:308-312, G-042)")
+    return r.verdict()
+
+
+def _gone(control, change):
+    def run(ctx):
+        r, d, L = DRun(ctx), ctx.d, ctx.L
+        W = d_open(ctx, "Fornitori", "Chiavi API")
+        r.ok(f"no «{control}»", d.dry or not d.find("*", "~" + L(control), window=W, limit=1))
+        r.ok("«Collega» is there instead", d.exists("AXButton", "=" + L("Collega"), window=W))
+        r.changed(change)
+        return r.verdict()
+    return run
+
+
+d082 = _gone("Prezzi ufficiali", "«Prezzi ufficiali» is gone: prices come from the engine's table after «Collega» (CloudSettingsView.swift:39-45, G-038, G-039)")
+d083 = _gone("Aggiungi un modello", "hand-written models are gone: «Collega» asks the provider and lists its models with prices (G-038…G-040)")
+
+
+def _budget_popup(ctx):
+    W = d_settings_window(ctx)
+    rows = ctx.d.find("AXPopUpButton", "*", window=W)
+    return next((x for x in rows if "$" in x.get("value", "") or x.get("value") in (ctx.L("Altro…"), "Altro…")), None)
+
+
+def _budget_choose(ctx, pred) -> str:
+    d, W = ctx.d, d_settings_window(ctx)
+    pop = _budget_popup(ctx)
+    if not pop and not d.dry:
+        return ""
+    d.press("AXPopUpButton", "v=" + (pop or {}).get("value", "?"), window=W)
+    items = [x["title"] or x["desc"] for x in d.find("AXMenuItem", "*", window=W)]
+    pick = next((t for t in items if pred(t)), "")
+    if pick:
+        d.press("AXMenuItem", "=" + pick, window=W)
+    else:
+        d.key(KEY_ESCAPE)
+    time.sleep(0.8)
+    return pick
+
+
+def _dollars(v: float) -> str:
+    return f"{v:.2f}".replace(".", ",")
+
+
+def d084(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_open(ctx, "Fornitori", "Chiavi API")
+    budget0 = d_store("cloud", "daily_budget_usd")
+    r.ok("the budget menu", _budget_popup(ctx), str(_budget_popup(ctx)))
+    try:
+        pick = _budget_choose(ctx, lambda t: "5,00" in t or "5.00" in t)
+        r.ok("«5,00 $ al giorno» saves at once", pick and d_wait_store(ctx, "cloud", "daily_budget_usd", lambda v: v == 5) == 5, pick)
+        r.ok("«Budget salvato.»", d_shows(ctx, L("Budget salvato."), 4))
+        other = _budget_choose(ctx, lambda t: t in (L("Altro…"), "Altro…"))
+        r.ok("«Altro…» shows the field", other)
+        field = d.find("AXTextField", "v=" + _dollars(5), window=W, limit=1)
+        r.ok("the field holds the budget", field)
+        if field or d.dry:
+            d.set("AXTextField", "v=" + _dollars(5), "600", window=W)
+            d.press("AXButton", "=" + L("Salva"), window=W)
+            r.ok("600 refused", d_shows(ctx, L("Scrivi un budget da 0 a 500 dollari, per esempio 2 o 2,50."), 4))
+            d.set("AXTextField", "v=600", "2,50", window=W)
+            d.press("AXButton", "=" + L("Salva"), window=W)
+            r.ok("2,50 saved", d_wait_store(ctx, "cloud", "daily_budget_usd", lambda v: v == 2.5) == 2.5)
+    finally:
+        if budget0 is not None and d_store("cloud", "daily_budget_usd") != budget0:
+            quick = budget0 in (1, 5, 20)
+            if quick:
+                _budget_choose(ctx, lambda t: _dollars(budget0) in t and t not in (L("Altro…"), "Altro…"))
+            else:
+                if not d.find("AXTextField", "v~,", window=W, limit=1):
+                    _budget_choose(ctx, lambda t: t in (L("Altro…"), "Altro…"))
+                shown = next((x["value"] for x in d.find("AXTextField", "v~,", window=W)), "")
+                if shown:
+                    d.set("AXTextField", "v=" + shown, _dollars(budget0), window=W)
+                    d.press("AXButton", "=" + L("Salva"), window=W)
+        back = d_wait_store(ctx, "cloud", "daily_budget_usd", lambda v: v == budget0)
+        r.ok("budget back", back == budget0, f"{back!r}")
+    r.changed("a menu 1/5/20 $ plus «Altro…» with a field, on Fornitori › Chiavi API (CloudSettingsView.swift:21, 356-374, G-043, G-044)")
+    return r.verdict()
+
+
+def d085(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_open(ctx, "Fornitori", "Chiavi API")
+    line = d.wait(lambda: next((l for l in d.texts(window=W) if "$" in l and (l.startswith("Oggi") or l.startswith("Today"))), ""), 4)
+    r.ok("«Oggi X $ di Y $»", line, line or "")
+    r.ok("the bar of today's spend", d.exists("AXProgressIndicator", "*", window=W) or d.exists("AXLevelIndicator", "*", window=W))
+    r.note("the bar's fill after a cloud chat is part F's (a cloud chat spends from the budget)")
+    r.changed("moved to Fornitori › Chiavi API (CloudSettingsView.swift:24, 133-135, G-045)")
+    return r.verdict()
+
+
+d086 = popup_round("Modelli", "Riserva", "Modello di riserva", ["Arc Medium", "Arc Light"], "cloud", "fallback_model",
+                   change="a page of its own, Modelli › Riserva (SettingsArcPages.swift:298-304, G-070)")
+d087 = popup_round("Modelli", "Sotto-agenti", "Sotto-agenti in parallelo", ["1", "2"], "arc", "max_helpers",
+                   note="how many run at once in the next job needs a model job (not run here)",
+                   change="Modelli › Sotto-agenti, row «Sotto-agenti in parallelo» (SettingsArcPages.swift:284-295, G-066)")
+
+
+# --- D.8 Progetti ------------------------------------------------------------------------------------
+
+PROJECTS_WINDOW = "Progetti · Earendel"
+
+
+def _close_window(ctx, title):
+    d = ctx.d
+    for match in ("=" + ctx.L("chiudi"), "~close", "~chiud"):
+        if d.press("AXButton", match, window=title, required=False):
+            break
+    d.wait(lambda: title not in d.windows(), 3)
+
+
+def d088(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_open(ctx, "Progetti")
+    d.press("AXButton", "=" + L("Progetti locali"), window=W)
+    r.ok("the projects window opens", d.wait(lambda: PROJECTS_WINDOW in d.windows(), 6), ", ".join(d.windows()))
+    _close_window(ctx, PROJECTS_WINDOW)
+    r.note("«nothing while preparing» needs a fresh start (part E)")
+    return r.verdict()
+
+
+# --- D.9 Spazio di lavoro ----------------------------------------------------------------------------
+
+d089 = _folder_row("Spazio di lavoro", "Cartella di lavoro", "Cartella di lavoro", "EarendelWorkFolder", "Il terminale si apre in")
+
+
+def _roots() -> list[str]:
+    return list(d_prefs().get("EarendelRepoRoots") or [])
+
+
+def _put_roots(ctx, roots: list[str]) -> None:
+    import subprocess
+    if ctx.d.dry:
+        return
+    if roots:
+        subprocess.run(["defaults", "write", "com.formray.earendel", "EarendelRepoRoots", "-array", *roots], capture_output=True)
+    else:
+        subprocess.run(["defaults", "delete", "com.formray.earendel", "EarendelRepoRoots"], capture_output=True)
+
+
+def _scratch_repo(ctx):
+    import subprocess
+    root = ctx.run_dir / "prova-repos"
+    repo = root / f"prova-demo-{ctx.run_id}"
+    repo.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-q", str(repo)], capture_output=True)
+    return root, repo
+
+
+def _add_root(ctx, root) -> None:
+    W = d_open(ctx, "Spazio di lavoro", "Repository")
+    ctx.d.press("AXButton", "=" + ctx.L("Aggiungi…"), window=W)
+    d_panel(ctx, root)
+
+
+def _reopen_repos(ctx):
+    d_goto(ctx, "Spazio di lavoro", "Cartella di lavoro")
+    d_goto(ctx, "Spazio di lavoro", "Repository")
+
+
+def d090(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    roots0 = _roots()
+    root, repo = _scratch_repo(ctx)
+    try:
+        _add_root(ctx, root)
+        r.ok("the folder is a root", d.dry or d.wait(lambda: str(root) in _roots(), 4), ", ".join(_roots()))
+        r.ok("its repository is listed", d.wait(lambda: d.find("*", "~" + repo.name, window=d_settings_window(ctx), limit=1), 8))
+        r.ok("«N trovati»", d_shows(ctx, L("trovati."), 3) or d_shows(ctx, L("1 trovato."), 1))
+    finally:
+        _put_roots(ctx, roots0)
+        _reopen_repos(ctx)
+        r.ok("roots back", d.dry or _roots() == roots0, ", ".join(_roots()))
+    if roots0:
+        r.note("Giuseppe's roots were put back with `defaults write` (the page has no control to remove one root)")
+    return r.verdict()
+
+
+def d091(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    roots0 = _roots()
+    root, _ = _scratch_repo(ctx)
+    try:
+        if not roots0:
+            _add_root(ctx, root)
+        W = d_open(ctx, "Spazio di lavoro", "Repository")
+        d.press("AXButton", "=" + L("Svuota"), window=W)
+        r.ok("emptied without a question", d.dry or d.wait(lambda: not _roots(), 3), ", ".join(_roots()))
+        r.ok("«Aggiungi una cartella per cercarli.»", d_shows(ctx, L("Aggiungi una cartella per cercarli."), 3))
+    finally:
+        _put_roots(ctx, roots0)
+        _reopen_repos(ctx)
+        r.ok("roots back", d.dry or _roots() == roots0, ", ".join(_roots()))
+    return r.verdict()
+
+
+def d092(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_open(ctx, "Spazio di lavoro", "Repository")
+    field = "=" + L("Escludi")
+    original = d.value("AXTextField", field, window=W)
+    stored = d_prefs().get("EarendelRepoExcludes")
+    try:
+        d_fill(ctx, "AXTextField", field, (original + ", " if original else "") + "Formray")
+        r.ok("«Formray» excluded", d.dry or d.wait(lambda: "Formray" in (d_prefs().get("EarendelRepoExcludes") or []), 3),
+             str(d_prefs().get("EarendelRepoExcludes")))
+    finally:
+        d_fill(ctx, "AXTextField", field, original)
+        r.ok("excludes back", d.dry or d.wait(lambda: d_prefs().get("EarendelRepoExcludes") == stored, 3), str(d_prefs().get("EarendelRepoExcludes")))
+    r.note("the list's recount without those folders is read in D-090")
+    return r.verdict()
+
+
+def d093(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    roots0 = _roots()
+    root, repo = _scratch_repo(ctx)
+    try:
+        _add_root(ctx, root)
+        W = d_settings_window(ctx)
+        d.wait(lambda: d.find("AXButton", "=" + repo.name, window=W, limit=1), 8)
+        d.press("AXButton", "=" + repo.name, window=W)
+        r.ok("the projects window opens", d.wait(lambda: PROJECTS_WINDOW in d.windows(), 6), ", ".join(d.windows()))
+        r.ok("on the import of that folder", d.wait(lambda: any(repo.name in l for l in d.texts(window=PROJECTS_WINDOW)), 6))
+        d.press("AXButton", "=" + L("Annulla"), window=PROJECTS_WINDOW, required=False)
+    finally:
+        if PROJECTS_WINDOW in d.windows():
+            _close_window(ctx, PROJECTS_WINDOW)
+        _put_roots(ctx, roots0)
+        r.ok("roots back", d.dry or _roots() == roots0)
+    r.note(f"if the import went through, the project is «{repo.name}» in the run's folder")
+    return r.verdict()
+
+
+def _env_area(ctx):
+    return ctx.d.find("AXTextArea", "*", window=d_settings_window(ctx), limit=1)
+
+
+def _type_lines(ctx, lines):
+    d = ctx.d
+    d.focus("AXTextArea", "*", window=d_settings_window(ctx))
+    d.key(0, "cmd")  # ⌘A
+    if not lines:
+        d.key(51)
+    for i, line in enumerate(lines):
+        if i:
+            d.key(KEY_RETURN)
+        d.type(line)
+    d.key(KEY_TAB)
+    time.sleep(0.6)
+
+
+def d094(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_open(ctx, "Spazio di lavoro", "Terminale")
+    r.ok("the variables field", _env_area(ctx))
+    original = d_default("EarendelTerminalEnv")
+    try:
+        _type_lines(ctx, ["FOO=1", "PATH=x", "MY_TOKEN=a", "DYLD_X=1", "riga"])
+        r.ok("FOO saved", d.dry or d.wait(lambda: "FOO=1" in (d_default("EarendelTerminalEnv") or ""), 3))
+        for text in ("PATH lo imposta Earendel.", "MY_TOKEN sembra un segreto", "DYLD_X fa eseguire programmi", "«riga»: manca ="):
+            r.ok(f"«{text}…»", d_shows(ctx, L(text) if text.endswith(".") else text, 3))
+    finally:
+        _type_lines(ctx, (original or "").splitlines())
+        back = d_default("EarendelTerminalEnv")
+        r.ok("variables back", (back or "") == (original or ""), f"{back!r}")
+    r.note("`echo $FOO` in a new terminal is part C's; the warnings start with «Non usate:» (SettingsArcPages.swift:553-554)")
+    return r.verdict()
+
+
+# --- D.10 Sicurezza ----------------------------------------------------------------------------------
+
+def d095(ctx):
+    r = DRun(ctx)
+    d_open(ctx, "Sicurezza", "Comandi di Arc")
+    r.ok("the programs are named", d_shows(ctx, "python3, node, rustc, ffmpeg, ffprobe"))
+    return r.verdict()
+
+
+d096 = popup_round("Sicurezza", "Comandi di Arc", "Approvazione dei comandi", ["Solo rischiosi (consigliato)", "Sempre"], "arc", "approval_mode",
+                   note="the Consenti / Nega card on a real command needs a model job (part F)")
+d097 = popup_round("Sicurezza", "Comandi di Arc", "Attesa dell’approvazione", ["2 minuti", "5 minuti"], "arc", "approval_minutes",
+                   note="the expiry of a real request needs a model job (part F)")
+
+
+def d098(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_open(ctx, "Sicurezza", "Comandi di Arc")
+    allowed = d_json("arc-settings.json").get("allow_commands") or []
+    if not allowed:
+        r.ok("empty: «Nessuno: compaiono qui…»", d_shows(ctx, L("Nessuno: compaiono qui quando scegli «Consenti sempre».")))
+    else:
+        for command in allowed[:10]:
+            r.ok(f"«{command[:40]}» listed", d_shows(ctx, command[:60], 2))
+        r.ok("one «Togli» each", len(d.find("AXButton", "=" + L("Togli"), window=W)) >= min(len(allowed), 10))
+    r.note("Togli is not pressed: the commands are Giuseppe's own answers and «Consenti sempre» needs a model job to add one")
+    return r.verdict()
+
+
+d099 = switch_round("Sicurezza", "Segreti", "Oscura i segreti", "arc", "redact_secrets",
+                    note="«[segreto]» in a cloud request needs a cloud chat (spends from the budget, part F)",
+                    change="on by default (founder decision 2026-11-02, ArcSettings.swift:39-40); the file keeps only an «off»")
+
+
+# --- D.11 Connessioni --------------------------------------------------------------------------------
+
+SERVICES = ["GitHub", "Linear", "Jira e Confluence", "Sentry", "Notion"]
+APPS = ["Blender", "Unity"]
+
+
+def _connectors(ctx):
+    d_open(ctx, "Connessioni", "Connettori")
+    ctx.d.wait(lambda: not d_shows(ctx, ctx.L("Caricamento…"), 0.1), 8)
+
+
+def _connected(ctx) -> str:
+    W = d_settings_window(ctx)
+    for x in ctx.d.find("*", "~" + ctx.L("Collegato"), window=W):
+        label = x.get("desc") or ""
+        if label.endswith(ctx.L("Collegato")) and "." in label:
+            return label.split(".")[0]
+    return ""
+
+
+def d100(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    _connectors(ctx)
+    W = d_settings_window(ctx)
+    login = d_shows(ctx, L("Accedi alla chat per vedere i connettori."), 1)
+    r.ok("signed in to the chat", r.dry or not login, login)
+    lower = [l.lower() for l in d.texts(window=W)]
+    for head in ("Servizi", "App sul Mac"):
+        r.ok(f"group «{head}»", d.dry or any(L(head).lower() == l for l in lower))
+    for name in SERVICES + APPS:
+        r.ok(name, d.exists("AXCheckBox", "=" + name, window=W) or d_shows(ctx, name, 1))
+    return r.verdict()
+
+
+def d101(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    _connectors(ctx)
+    W = d_settings_window(ctx)
+    original = d_switch(ctx, "Linear")
+    if original == "1" and not r.dry:
+        return "NOT_RUN", "Linear is on (Giuseppe's): turning it off could drop his connection"
+    try:
+        now = d_flip(ctx, "Linear")
+        r.ok("Linear on", now == "1", now)
+        r.ok("state «Da collegare» and «Collega»", d.wait(lambda: d.find("*", "~Linear. ", window=W, limit=1) and
+                                                         d.exists("AXButton", "=" + L("Collega"), window=W), 4))
+        r.ok("connectors.json enabled.linear", d_wait_store(ctx, "connectors", "enabled.linear", lambda v: v is True) is True)
+    finally:
+        if d_switch(ctx, "Linear") == "1":
+            d_flip(ctx, "Linear")
+        r.ok("Linear off again", d.dry or d_switch(ctx, "Linear") == "0")
+        r.ok("stored off", d_wait_store(ctx, "connectors", "enabled.linear", lambda v: not v) in (None, False))
+    return r.verdict()
+
+
+d102 = not_run("lo fa Giuseppe: «Collega» signs in to the service with his account (OAuth)")
+d103 = not_run("lo fa Giuseppe: a token is a credential (the check never types or reads one)")
+
+
+def _with_connected(action):
+    def run(ctx):
+        _connectors(ctx)
+        name = _connected(ctx)
+        if not name and not ctx.d.dry:
+            return "NOT_RUN", "no connected service: connecting one needs Giuseppe's account"
+        return action(ctx, name or "GitHub")
+    return run
+
+
+def _d104(ctx, name):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_settings_window(ctx)
+    d.press("AXButton", "=" + L("Scollega"), window=W)
+    r.ok(f"«Scollegare {name}?»", d_dialog_text(ctx, L(f"Scollegare {name}?")))
+    r.ok("Annulla", d_sheet_button(ctx, L("Annulla")))
+    time.sleep(1)
+    r.ok(f"{name} still connected", d.dry or _connected(ctx) == name)
+    r.changed("Scollega asks first (ConnectorsPage.swift:819, G-107); the confirmed disconnect is Giuseppe's")
+    return r.verdict()
+
+
+def _d105(ctx, name):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    title = L("Modifiche permesse senza chiedere")
+    original = d_switch(ctx, title)
+    try:
+        now = d_flip(ctx, title)
+        r.ok(f"{name}: writes without asking flipped", now and now != original, f"{original} → {now}")
+    finally:
+        if d_switch(ctx, title) != original:
+            d_flip(ctx, title)
+        r.ok("back", d.dry or d_switch(ctx, title) == original)
+    r.note("a write without the card needs a model job on the service (part B)")
+    return r.verdict()
+
+
+def _d106(ctx, name):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_settings_window(ctx)
+    head = L("Strumenti che Arc può usare: ")
+    before = {x["desc"] for x in d.find("AXCheckBox", "*", window=W)}
+    d.press("*", "^" + head, window=W)
+    d.wait(lambda: len(d.find("AXCheckBox", "*", window=W)) > len(before), 4)
+    tools = [x for x in d.find("AXCheckBox", "*", window=W) if x["desc"] not in before]
+    r.ok("one box per tool", tools, f"{len(tools)} tools")
+    count = lambda: next((x["desc"] for x in d.find("*", "^" + head, window=W, limit=1)), "")
+    if tools:
+        box = next((t for t in tools if t.get("value") == "1"), tools[0])
+        start = count()
+        try:
+            d_flip(ctx, box["desc"])
+            r.ok("the count follows", d.wait(lambda: count() != start, 3), f"{start} → {count()}")
+        finally:
+            if d_switch(ctx, box["desc"]) != box.get("value"):
+                d_flip(ctx, box["desc"])
+            r.ok("tool back", d.wait(lambda: count() == start, 3), count())
+        writing = [t for t in tools if L(", modifica dati") in t["desc"]]
+        r.note(f"{sum(t.get('value') == '1' for t in writing)} of {len(writing)} writing tools on (they start off; Giuseppe may have turned some on)")
+    return r.verdict()
+
+
+d104 = _with_connected(_d104)
+d105 = _with_connected(_d105)
+d106 = _with_connected(_d106)
+
+
+def d107(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    _connectors(ctx)
+    W = d_settings_window(ctx)
+    install = next((x["title"] or x["desc"] for x in d.find("AXButton", "^" + L("Installa"), window=W)), "")
+    uninstall = d.find("AXButton", "=" + L("Disinstalla"), window=W, limit=1)
+    if install or d.dry:
+        d.press("AXButton", "=" + (install or L("Installa")), window=W)
+        r.ok(f"«{install}» asks first", d_dialog_text(ctx, L("Installare il connettore di")) or d_dialog_text(ctx, L("In quale progetto Unity?"), 1)
+             or d_dialog_text(ctx, L("Aggiungere il connettore di Unity"), 1))
+    elif uninstall:
+        d.press("AXButton", "=" + L("Disinstalla"), window=W)
+        r.ok("Disinstalla asks first", d_dialog_text(ctx, L("Disinstallare il connettore di")))
+    else:
+        return "NOT_RUN", "no app connector to install or uninstall on this Mac (Blender, Unity not found)"
+    if not r.ok("Annulla", d_sheet_button(ctx, L("Annulla"))):
+        d.key(KEY_ESCAPE)
+    time.sleep(1)
+    r.ok("nothing installed (no «Installazione…»)", d.dry or not d.find("AXButton", "=" + L("Installazione…"), window=W, limit=1))
+    return r.verdict()
+
+
+d108 = not_run("needs Giuseppe: a pending write needs a connected service (his account) and a model job asking to write")
+
+
+def d109(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_open(ctx, "Connessioni", "App collegate")
+    r.ok("title «App collegate»", d_shows(ctx, L("App collegate")))
+    from_engine = d.wait(lambda: d.find("AXButton", "=" + L("Revoca"), window=W, limit=1) or d_shows(ctx, L("Nessuna app collegata."), 0.1), 6)
+    down = d_shows(ctx, L("Earendel non risponde: riprova tra poco."), 1)
+    r.ok("the list or its empty line", from_engine, "")
+    r.ok("the engine answered", r.dry or not down, down)
+    return r.verdict()
+
+
+d110 = not_run("lo fa Giuseppe: an editor connected with `earendel-host acp` asks for his yes")
+
+
+def d111(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_open(ctx, "Connessioni", "App collegate")
+    if not d.wait(lambda: d.find("AXButton", "=" + L("Revoca"), window=W, limit=1), 4) and not r.dry:
+        return "NOT_RUN", "no connected app to revoke"
+    d.press("AXButton", "=" + L("Revoca"), window=W)
+    r.ok("«Revocare «…»?»", d_dialog_text(ctx, L("Revocare")))
+    r.ok("Annulla", d_sheet_button(ctx, L("Annulla")))
+    time.sleep(1)
+    r.ok("still listed", d.dry or d.find("AXButton", "=" + L("Revoca"), window=W, limit=1))
+    return r.verdict()
+
+
 CHECKS = [
     Row("D-001", "Impostazioni… (⌘,)", d001),
     Row("D-002", "Elenco sezioni", d002),
@@ -1119,4 +1699,42 @@ CHECKS = [
     Row("D-071", "Chat archiviate", d071),
     Row("D-072", "Ripristina", d072),
     Row("D-073", "Cartella dei progetti nuovi (Scegli…)", d073),
+    Row("D-074", "Arc Light", d074),
+    Row("D-075", "Arc Medium", d075),
+    Row("D-076", "Scarica e configura (Light/Medium)", d076),
+    Row("D-077", "Arc Heavy · Scarica Arc Heavy… / Arc Heavy…", d077),
+    Row("D-078", "Usa i modelli cloud", d078),
+    Row("D-079", "Attivo", d079),
+    Row("D-080", "Chiave API · Salva chiave", d080),
+    Row("D-081", "Chiave API · Rimuovi", d081),
+    Row("D-082", "Modelli · Prezzi ufficiali", d082),
+    Row("D-083", "Aggiungi un modello", d083),
+    Row("D-084", "Budget giornaliero · Salva", d084),
+    Row("D-085", "Speso oggi", d085),
+    Row("D-086", "Modello di riserva", d086),
+    Row("D-087", "Aiutanti in parallelo", d087),
+    Row("D-088", "Progetti locali (Apri…)", d088),
+    Row("D-089", "Cartella di lavoro (Scegli…)", d089),
+    Row("D-090", "Cerca repository in · Aggiungi…", d090),
+    Row("D-091", "Cerca repository in · Svuota", d091),
+    Row("D-092", "Escludi", d092),
+    Row("D-093", "Importa… (per repository)", d093),
+    Row("D-094", "Variabili del terminale", d094),
+    Row("D-095", "Comandi di Arc (testo)", d095),
+    Row("D-096", "Approvazione dei comandi", d096),
+    Row("D-097", "Attesa dell’approvazione", d097),
+    Row("D-098", "Comandi sempre permessi · Togli", d098),
+    Row("D-099", "Oscura i segreti", d099),
+    Row("D-100", "Elenco (Connettori)", d100),
+    Row("D-101", "Interruttore del servizio", d101),
+    Row("D-102", "Collega / Collega di nuovo", d102),
+    Row("D-103", "Incolla qui il token · Salva token · Crea un token (GitHub)", d103),
+    Row("D-104", "Scollega", d104),
+    Row("D-105", "Modifiche permesse senza chiedere", d105),
+    Row("D-106", "▸ Strumenti che Arc può usare: N di M", d106),
+    Row("D-107", "Installa… / Installa in un progetto Unity… / Aggiungi a un altro progetto… / Disinstalla", d107),
+    Row("D-108", "Consenti / Rifiuta (richiesta in attesa)", d108),
+    Row("D-109", "Elenco (App collegate)", d109),
+    Row("D-110", "Consenti / Non consentire", d110),
+    Row("D-111", "Revoca", d111),
 ]
