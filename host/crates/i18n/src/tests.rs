@@ -238,10 +238,15 @@ fn sources() -> Vec<Source> {
         .collect()
 }
 
-/// `const NAME: [&str; N]` (stride 1) or `[(&str, &str); N]` (stride 2: the second of each pair)
-/// tables whose texts are handed to `tr` by value: (file, NAME, stride).
-const TABLES: &[(&str, &str, usize)] =
-    &[("job/src/developer_checker.rs", "REASONS", 2), ("host/src/routines/schedule.rs", "DAY_NAMES", 1)];
+/// Tables whose texts are handed to `tr` by value: (file, NAME, stride). Stride 1: every literal
+/// of `const NAME` (`[&str; N]`, or tuples with one text each); 2: the second of each pair; 0: the
+/// title and description of each `entry(id, group, title, description)` call in it.
+const TABLES: &[(&str, &str, usize)] = &[
+    ("job/src/developer_checker.rs", "REASONS", 2),
+    ("host/src/routines/schedule.rs", "DAY_NAMES", 1),
+    ("host/src/capabilities.rs", "GROUPS", 1),
+    ("host/src/capabilities.rs", "ENTRIES", 0),
+];
 
 /// A key handed to `tr` / `trf!` and where.
 struct Use {
@@ -289,6 +294,17 @@ fn uses(sources: &[Source]) -> (Vec<Use>, Vec<String>) {
         };
         let end = start + s.code[start..].find("];").unwrap_or(0);
         let values: Vec<_> = literals(&s.code).into_iter().filter(|l| l.start > start && l.end <= end).collect();
+        if *stride == 0 {
+            // `entry(id, group, title, description)` calls: the title and the description.
+            let mut at = start;
+            while let Some(j) = s.code[at..end].find("entry(") {
+                at += j + 6;
+                for lit in values.iter().filter(|l| l.start >= at).skip(1).take(2) {
+                    found.push(Use { path: s.path.clone(), key: lit.value.clone(), formatted: false });
+                }
+            }
+            continue;
+        }
         for group in values.chunks(*stride) {
             if let Some(value) = group.last().filter(|_| group.len() == *stride) {
                 found.push(Use { path: s.path.clone(), key: value.value.clone(), formatted: false });
