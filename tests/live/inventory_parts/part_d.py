@@ -1625,6 +1625,272 @@ def d111(ctx):
     return r.verdict()
 
 
+
+# --- D.12 Voce ---------------------------------------------------------------------------------------
+
+def d112(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    if _custom_shortcuts(ctx):
+        return "NOT_RUN", "Giuseppe changed some combinations (EarendelShortcuts): the check records only over the defaults"
+    W = d_open(ctx, "Voce", "Dettatura")
+    button = "=" + L("Scorciatoia della dettatura")
+    shown = lambda: next((x["title"] for x in d.find("AXButton", button, window=W, limit=1)), "")
+    r.ok("⌘D by default", d.dry or shown() == "⌘D", shown())
+    try:
+        d.press("AXButton", button, window=W)
+        d.key(D_KEYS["d"], "cmd,shift")
+        r.ok("⇧⌘D recorded", d.wait(lambda: shown() == "⇧⌘D", 3), shown())
+        r.ok("saved", d.dry or d.wait(lambda: "dictation" in (d_default("EarendelShortcuts") or ""), 3))
+    finally:
+        if shown() != "⌘D" and not d.dry:
+            d.press("AXButton", button, window=W)
+            d.key(D_KEYS["d"], "cmd")
+        r.ok("⌘D back", d_wait_store(ctx, "defaults", "EarendelShortcuts", lambda v: v is None) is None)
+    r.note("starting and stopping dictation in Quick Entry needs the microphone (not run)")
+    return r.verdict()
+
+
+d113 = popup_round("Voce", "Dettatura", "Lingua della dettatura", ["English", "Italiano"], "defaults", "EarendelVoiceLanguage",
+                   note="whisper receiving that language needs the microphone (not run)")
+d114 = popup_round("Voce", "Dettatura", "Durata massima della registrazione", ["30 secondi", "1 minuto"], "defaults", "EarendelVoiceMaxSeconds",
+                   note="the stop at the limit needs the microphone (not run)")
+d115 = switch_round("Voce", "Lettura ad alta voce", "Leggi le risposte ad alta voce", "defaults", "EarendelVoiceReadAloud",
+                    note="Kokoro reading an answer needs a model turn and is heard, not read (part F)")
+d116 = popup_round("Voce", "Lettura ad alta voce", "Voce", ["Nicola, italiano", "Heart, inglese"], "defaults", "EarendelVoiceName",
+                   note="the voice itself is heard, not read")
+
+
+# --- D.13 Memoria e copia ----------------------------------------------------------------------------
+
+def _memory(ctx):
+    W = d_open(ctx, "Memoria e copia", "Memoria")
+    ctx.d.wait(lambda: d_shows(ctx, ctx.L("Memoria: cosa Arc sa di te"), 0.1), 6)
+    return W
+
+
+def _memory_add(ctx, text) -> bool:
+    d, L = ctx.d, ctx.L
+    W = _memory(ctx)
+    d_fill(ctx, "AXTextField", "=" + L("Nuova voce della memoria"), text, end=None)
+    d.press("AXButton", "=" + L("Aggiungi"), window=W)
+    return bool(d.wait(lambda: d.find("AXButton", "=" + L("Modifica") + ": " + text, window=W, limit=1), 6))
+
+
+def _memory_delete(ctx, text) -> bool:
+    d, L = ctx.d, ctx.L
+    W = _memory(ctx)
+    if not d.dry and not d.find("AXButton", "=" + L("Elimina: ") + text, window=W, limit=1):
+        return True
+    d.press("AXButton", "=" + L("Elimina: ") + text, window=W)
+    d_sheet_button(ctx, L("Elimina"))
+    return bool(d.dry or d.wait(lambda: not d.find("AXButton", "=" + L("Elimina: ") + text, window=W, limit=1), 6))
+
+
+def _memory_text(ctx, what):
+    return f"{TEST_PREFIX} {what} {ctx.run_id}"
+
+
+def d117(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = _memory(ctx)
+    r.ok("heading", d_shows(ctx, L("Memoria: cosa Arc sa di te")))
+    usage = d_shows(ctx, "1500", 3)
+    r.ok("«N di 1500 caratteri usati»", usage, usage)
+    lines = [l.upper() for l in d.texts(window=W)]
+    empty = d_shows(ctx, L("Arc non sa ancora niente di te"), 1)
+    r.ok("groups or the empty line", d.dry or empty or any(L("IN MEMORIA").upper() in l for l in lines))
+    origins = [o for o in ("Dalla chat", "Scritta qui", "Proposta da Arc") if d_shows(ctx, L(o), 0.1)]
+    r.ok("each entry with its origin", d.dry or empty or origins, ", ".join(origins))
+    return r.verdict()
+
+
+def d118(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    text = _memory_text(ctx, "Uso Rust")
+    try:
+        r.ok("added in IN MEMORIA", _memory_add(ctx, text))
+        r.ok("origin «Scritta qui»", d_shows(ctx, L("Scritta qui"), 2))
+        long = "a" * 301
+        d_fill(ctx, "AXTextField", "=" + L("Nuova voce della memoria"), long, end=None)
+        d.press("AXButton", "=" + L("Aggiungi"), window=d_settings_window(ctx))
+        r.ok("301 characters refused", d_shows(ctx, "Una voce può avere al massimo 300 caratteri.", 4)
+             or d_shows(ctx, L("Una voce può avere al massimo 300 caratteri."), 1))
+    finally:
+        d_fill(ctx, "AXTextField", "=" + L("Nuova voce della memoria"), "", end=None)
+        r.ok("test entry deleted", _memory_delete(ctx, text))
+    return r.verdict()
+
+
+def d119(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    text = _memory_text(ctx, "da modificare")
+    edited = text + " bis"
+    try:
+        _memory_add(ctx, text)
+        W = d_settings_window(ctx)
+        d.press("AXButton", "=" + L("Modifica") + ": " + text, window=W)
+        r.ok("the text becomes a field", d.wait(lambda: d.find("AXTextField", "v=" + text, window=W, limit=1), 3))
+        d.focus("AXTextField", "v=" + text, window=W)
+        d.key(0, "cmd")
+        d.type(edited)
+        d.key(KEY_RETURN)
+        r.ok("Return saves", d.wait(lambda: d.find("AXButton", "=" + L("Modifica") + ": " + edited, window=W, limit=1), 4))
+        d.press("AXButton", "=" + L("Modifica") + ": " + edited, window=W)
+        d.wait(lambda: d.find("AXTextField", "v=" + edited, window=W, limit=1), 3)
+        d.focus("AXTextField", "v=" + edited, window=W)
+        d.type(" no")
+        d.key(KEY_ESCAPE)
+        r.ok("Esc leaves it as it was", d.wait(lambda: d.find("AXButton", "=" + L("Modifica") + ": " + edited, window=W, limit=1), 4))
+    finally:
+        for t in (edited, text, edited + " no"):
+            _memory_delete(ctx, t)
+        r.ok("test entries deleted", d.dry or not d.find("*", "~" + ctx.run_id, window=d_settings_window(ctx), limit=1))
+    return r.verdict()
+
+
+def d120(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    text = _memory_text(ctx, "da eliminare")
+    _memory_add(ctx, text)
+    W = d_settings_window(ctx)
+    d.press("AXButton", "=" + L("Elimina: ") + text, window=W)
+    r.ok("«Eliminare questo ricordo?»", d_dialog_text(ctx, L("Eliminare questo ricordo?")))
+    r.ok("Elimina confirmed", d_sheet_button(ctx, L("Elimina")))
+    r.ok("the entry is gone", d.dry or d.wait(lambda: not d.find("*", "~" + text, window=W, limit=1), 4))
+    r.changed("Elimina asks first: «Eliminare questo ricordo?» (MemoryPage.swift:377, G-108)")
+    return r.verdict()
+
+
+def d121(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    marker = f"Swift-{ctx.run_id}"
+    ctx.new_session()
+    turn = ctx.send(f"ricorda che preferisco {marker}", timeout=180)
+    r.ok("the chat turn ended", d.dry or turn.outcome is not None, turn.summary())
+    W = _memory(ctx)
+    confirm = lambda: next((x["desc"] for x in d.find("AXButton", "^" + L("Conferma") + ": ", window=W) if marker in x["desc"]), "")
+    proposal = d.wait(confirm, 10)
+    text = (proposal or "").split(": ", 1)[-1]
+    try:
+        r.ok("the proposal is in DA CONFERMARE", proposal, proposal or "no «Conferma» naming it")
+        if proposal:
+            d.press("AXButton", "=" + proposal, window=W)
+            r.ok("Conferma moves it to IN MEMORIA", d.wait(lambda: d.find("AXButton", "=" + L("Modifica") + ": " + text, window=W, limit=1), 6))
+    finally:
+        if text:
+            _memory_delete(ctx, text)
+        ctx.work_window()
+        ctx.finish_session(turn.question, "memoria")
+    return r.verdict()
+
+
+def d122(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    _memory(ctx)
+    name = L("Memoria con modelli fuori da questo Mac")
+    original = d_switch(ctx, name)
+    r.ok("the switch", original in ("0", "1"), original)
+    try:
+        now = d_flip(ctx, name)
+        r.ok("flipped", now and now != original, f"{original} → {now}")
+        d_goto(ctx, "Memoria e copia", "Copia di sicurezza")
+        _memory(ctx)
+        r.ok("kept by the engine after reopening", d.wait(lambda: d_switch(ctx, name) == now, 6), d_switch(ctx, name))
+    finally:
+        if d_switch(ctx, name) != original:
+            d_flip(ctx, name)
+        r.ok("back", d.dry or d.wait(lambda: d_switch(ctx, name) == original, 4))
+    stale = d_shows(ctx, L("oggi tutti i modelli sono locali"), 1)
+    if stale:
+        r.note(f"anomaly 6 still there: «{stale}» while cloud models exist")
+    r.note("the memory inside cloud requests needs a cloud chat (part F)")
+    return r.verdict()
+
+
+def d123(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_open(ctx, "Memoria e copia", "Copia di sicurezza")
+    backups = SUPPORT / "backups"
+    before = sorted(p.name for p in backups.iterdir()) if backups.exists() else []
+    r.ok("«Ultima copia: …» or «Nessuna copia ancora.»", d_shows(ctx, L("Ultima copia: "), 2) or d_shows(ctx, L("Nessuna copia ancora."), 1))
+    d.press("AXButton", "=" + L("Fai una copia ora…"), window=W)
+    r.ok("«Faccio una copia.»", d_dialog_text(ctx, L("Faccio una copia.")))
+    r.ok("Annulla", d_sheet_button(ctx, L("Annulla")))
+    time.sleep(2)
+    after = sorted(p.name for p in backups.iterdir()) if backups.exists() else []
+    r.ok("no archive made", after == before, f"{len(before)} → {len(after)}")
+    r.note("the full copy (Continua) is Giuseppe's")
+    return r.verdict()
+
+
+# --- D.14 Diagnostica --------------------------------------------------------------------------------
+
+def d124(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_open(ctx, "Diagnostica", "Verifica")
+    ready = ctx.ready()
+    d.press("AXButton", "=" + L("Verifica…"), window=W)
+    if ready or d.dry:
+        title = L("Verifica Earendel")
+        r.ok("the verification window opens", d.wait(lambda: title in d.windows(), 6), ", ".join(d.windows()))
+        _close_window(ctx, title)
+    else:
+        r.ok("while preparing: «Attendi il termine della preparazione»", d_dialog_text(ctx, L("Attendi il termine della preparazione")))
+        d_sheet_button(ctx, "OK")
+        r.note("Earendel was not ready: the verification window itself was not reached")
+    return r.verdict()
+
+
+def d125(ctx):
+    import zipfile
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    W = d_open(ctx, "Diagnostica", "Diagnostica runtime")
+    before = set(ctx.run_dir.glob("Earendel-runtime-*.zip"))
+    d.press("AXButton", "=" + L("Esporta…"), window=W)
+    r.ok("save panel «Esporta diagnostica runtime»", d.wait(lambda: d.find("*", "*", window=W, sheet=True, limit=1), 4))
+    d_panel(ctx, ctx.run_dir)
+    made = d.wait(lambda: set(ctx.run_dir.glob("Earendel-runtime-*.zip")) - before, 60)
+    r.ok("the zip arrives", made, ", ".join(p.name for p in made or []))
+    if made:
+        names = zipfile.ZipFile(next(iter(made))).namelist()
+        chats = [n for n in names if any(x in n.lower() for x in ("webui.db", "open-webui/", "memory/", "chat-"))]
+        r.ok("no conversations inside", not chats, f"{len(names)} files; {', '.join(chats[:5])}")
+    d.key(KEY_RETURN)  # the result sheet
+    r.note("nothing is sent: the export writes only the chosen file")
+    return r.verdict()
+
+
+# --- D.15 Avanzate -----------------------------------------------------------------------------------
+
+def d126(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    d_open(ctx, "Avanzate", "Motore dei progetti")
+    name = L("Sviluppo con un piano per giro")
+    original, stored = d_switch(ctx, name), d_store("dev", "engine")
+    lines = {"1": L("Attivo dalla prossima richiesta di progetto."),
+             "0": L("Spento: dalla prossima richiesta di progetto Arc lavora con gli strumenti.")}
+    try:
+        now = d_flip(ctx, name)
+        r.ok("flipped", now and now != original, f"{original} → {now}")
+        want = "plan" if now == "1" else "tools"
+        r.ok(f"developer-settings.json engine: {want}", d_wait_store(ctx, "dev", "engine", lambda v: v == want) == want)
+        r.ok("the row says it", d_shows(ctx, lines.get(now, "?"), 3))
+    finally:
+        if d_switch(ctx, name) != original:
+            d_flip(ctx, name)
+        back = d_store("dev", "engine")
+        r.ok("engine back", back == stored or (stored is None and back == "tools"), f"{stored!r} → {back!r}")
+    return r.verdict()
+
+
+d127 = popup_round("Avanzate", "Limiti di Arc", "Passi massimi di un lavoro", ["20", "30"], "arc", "max_turns",
+                   note="the stop after those steps needs a model job (not run here)")
+d128 = popup_round("Avanzate", "Limiti di Arc", "Tentativi se il modello si interrompe", ["0", "2"], "arc", "generation_retries")
+d129 = popup_round("Avanzate", "Limiti di Arc", "Lettura massima di un file (KB)", ["8", "16"], "arc", "read_limit_kb",
+                   note="reading in pieces needs a model job (not run here)")
+d130 = popup_round("Avanzate", "Limiti di Arc", "Uscita di un comando mostrata ad Arc (byte)", ["1024", "2048"], "arc", "output_excerpt_bytes")
+
+
 CHECKS = [
     Row("D-001", "Impostazioni… (⌘,)", d001),
     Row("D-002", "Elenco sezioni", d002),
@@ -1650,13 +1916,13 @@ CHECKS = [
     Row("D-022", "Tieni sveglio il Mac mentre Arc lavora…", d022),
     Row("D-023", "Lingua della chat", d023),
     Row("D-024", "Tieni sveglio il Mac", d024),
-    Row("D-025", "Anteprima (Il tuo avatar)", d025),
+    Row("D-025", "Anteprima", d025),
     Row("D-026", "Tipo di avatar", d026),
     Row("D-027", "Nome", d027),
     Row("D-028", "Iniziali", d028),
     Row("D-029", "Immagine › Scegli…", d029),
     Row("D-030", "Immagine › Rimuovi", d030),
-    Row("D-031", "Anteprima (Avatar di Arc)", d031),
+    Row("D-031", "Anteprima", d031),
     Row("D-032", "Avatar di Arc", d032),
     Row("D-033", "Apri Quick Entry da qualunque app con", d033),
     Row("D-034", "Pulsante combinazione", d034),
@@ -1725,7 +1991,7 @@ CHECKS = [
     Row("D-097", "Attesa dell’approvazione", d097),
     Row("D-098", "Comandi sempre permessi · Togli", d098),
     Row("D-099", "Oscura i segreti", d099),
-    Row("D-100", "Elenco (Connettori)", d100),
+    Row("D-100", "Elenco", d100),
     Row("D-101", "Interruttore del servizio", d101),
     Row("D-102", "Collega / Collega di nuovo", d102),
     Row("D-103", "Incolla qui il token · Salva token · Crea un token (GitHub)", d103),
@@ -1734,7 +2000,26 @@ CHECKS = [
     Row("D-106", "▸ Strumenti che Arc può usare: N di M", d106),
     Row("D-107", "Installa… / Installa in un progetto Unity… / Aggiungi a un altro progetto… / Disinstalla", d107),
     Row("D-108", "Consenti / Rifiuta (richiesta in attesa)", d108),
-    Row("D-109", "Elenco (App collegate)", d109),
+    Row("D-109", "Elenco", d109),
     Row("D-110", "Consenti / Non consentire", d110),
     Row("D-111", "Revoca", d111),
+    Row("D-112", "Scorciatoia della dettatura", d112),
+    Row("D-113", "Lingua della dettatura", d113),
+    Row("D-114", "Durata massima della registrazione", d114),
+    Row("D-115", "Leggi le risposte ad alta voce", d115),
+    Row("D-116", "Voce", d116),
+    Row("D-117", "Elenco", d117),
+    Row("D-118", "Aggiungi qualcosa che Arc deve sapere di te · Aggiungi", d118),
+    Row("D-119", "Modifica · Salva / Annulla", d119),
+    Row("D-120", "Elimina", d120),
+    Row("D-121", "Conferma (proposta)", d121),
+    Row("D-122", "Usa la memoria anche con modelli fuori da questo Mac", d122),
+    Row("D-123", "Copia di sicurezza (Fai una copia ora…)", d123),
+    Row("D-124", "Verifica Earendel (Verifica…)", d124),
+    Row("D-125", "Diagnostica runtime (Esporta…)", d125),
+    Row("D-126", "Sviluppo con un piano per giro", d126),
+    Row("D-127", "Passi massimi di un lavoro", d127),
+    Row("D-128", "Tentativi se il modello si interrompe", d128),
+    Row("D-129", "Lettura massima di un file (KB)", d129),
+    Row("D-130", "Uscita di un comando mostrata ad Arc (byte)", d130),
 ]

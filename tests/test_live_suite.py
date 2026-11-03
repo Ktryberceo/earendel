@@ -153,6 +153,28 @@ class SettingsFromTheSource(unittest.TestCase):
         self.assertIn("Agenti di supporto", dict(settings_pages.pages(source))["Modelli"])
 
 
+class InventoryPartD(unittest.TestCase):
+    """Part D of output/final26-inventario.md: one check per row, in order, none left out."""
+
+    INVENTORY = Path(__file__).resolve().parents[1] / "output" / "final26-inventario.md"
+
+    def test_part_d_has_exactly_the_inventory_ids(self):
+        from inventory_parts import part_d
+        ids = [row.id for row in part_d.CHECKS]
+        self.assertEqual(ids, [f"D-{n:03d}" for n in range(1, 131)])
+        self.assertTrue(all(row.title and callable(row.run) for row in part_d.CHECKS))
+
+    def test_part_d_follows_the_inventory_file_when_present(self):
+        # The inventory lives in output/ of the main checkout (not tracked); a worktree has none.
+        if not self.INVENTORY.exists():
+            self.skipTest("output/final26-inventario.md is not in this checkout")
+        from inventory_parts import part_d
+        text = self.INVENTORY.read_text()
+        section = text[text.index("## D. "):text.index("## E. ")]
+        rows = re.findall(r"^\| (D-\d{3}) \| [^|]*\| ([^|]*)\|", section, re.M)
+        self.assertEqual([(row.id, row.title) for row in part_d.CHECKS], [(i, t.strip()) for i, t in rows])
+
+
 class TextEntry(unittest.TestCase):
     """Unicode keys first; when they do not land, ⌘V of the text, the pasteboard put back."""
 
