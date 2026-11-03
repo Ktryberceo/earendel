@@ -1,0 +1,330 @@
+"""Helpers shared by the inventory parts (tests/live/inventory.py). Each part keeps its own section;
+other sessions add theirs, so a section never reaches into another's names."""
+from __future__ import annotations
+
+import json
+import plistlib
+import subprocess
+import time
+from pathlib import Path
+
+from livekit import (BUNDLE, KEY_A, KEY_DELETE, KEY_ESCAPE, KEY_G, KEY_RETURN, KEY_TAB, SUPPORT, Blocked,
+                     defaults_read)
+
+
+# === Part D: Impostazioni, page by page (part_d.py) ==============================================
+# Each check opens Impostazioni through the menu, walks the sidebar to the page, changes a control
+# through accessibility and reads the effect where the app keeps it (UserDefaults of
+# com.formray.earendel, arc-settings.json, cloud.json, developer-settings.json), then puts the
+# original back and reads that too. A dry run only records the driver's actions.
+
+D_KEYS = {"comma": 43, "f": 3, "k": 40, "n": 45, "c": 8, "w": 13, "d": 2, "space": 49,
+          "equal": 24, "minus": 27, "zero": 29}
+# Keys that change on their own while the app runs: never a difference made by a check.
+D_VOLATILE = ("NS", "settingsLastSection", "EarendelSidebarWidth", "EarendelPanelWidth", "SU", "Apple",
+              "EarendelLastSeen", "EarendelSeen", "WebKit", "com.apple")
+
+
+class DRun:
+    """One row's verdict: checks that must hold, notes, and why the row no longer matches the app.
+    FAIL beats CHANGED beats PASS; a dry run passes with the number of driver actions."""
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.fails: list[str] = []
+        self.notes: list[str] = []
+        self.change: list[str] = []
+        self.start = len(ctx.d.trace)
+
+    @property
+    def dry(self) -> bool:
+        return self.ctx.d.dry
+
+    def ok(self, label: str, cond, detail: str = "") -> bool:
+        if self.dry:
+            return True
+        line = f"{label}" + (f" ({detail})" if detail else "")
+        (self.notes if cond else self.fails).append(("ok: " if cond else "NO: ") + line)
+        return bool(cond)
+
+    def note(self, text: str) -> None:
+        self.notes.append(text)
+
+    def changed(self, text: str) -> None:
+        self.change.append(text)
+
+    def verdict(self) -> tuple[str, str]:
+        if self.dry:
+            return "PASS", f"dry run: {len(self.ctx.d.trace) - self.start} driver actions"
+        if self.fails:
+            return "FAIL", "; ".join(self.fails + self.notes)
+        if self.change:
+            return "CHANGED", "; ".join(self.change + self.notes)
+        return "PASS", "; ".join(self.notes)
+
+
+def d_settings_window(ctx) -> str:
+    return ctx.L("Impostazioni")
+
+
+def d_open(ctx, section: str | None = None, sub: str | None = None) -> str:
+    """Impostazioni open (menu «Impostazioni…» when it is not), on `section` › `sub` when given."""
+    W = d_settings_window(ctx)
+    if ctx.d.dry or W not in ctx.d.windows():
+        ctx.open_settings(ctx.L("Impostazioni…"))
+    else:
+        ctx.d.raise_window(W)
+    if section:
+        d_goto(ctx, section, sub)
+    return W
+
+
+def d_crumb(ctx) -> str:
+    return ctx.d.value("AXGroup", "=" + ctx.L("Percorso"), window=d_settings_window(ctx))
+
+
+def d_crumb_for(ctx, *parts: str) -> str:
+    return " › ".join([ctx.L("Impostazioni")] + [ctx.L(p) for p in parts])
+
+
+def d_at(ctx, *parts: str, timeout: float = 4) -> bool:
+    want = d_crumb_for(ctx, *parts)
+    return bool(ctx.d.wait(lambda: d_crumb(ctx) == want, timeout))
+
+
+def d_goto(ctx, section: str, sub: str | None = None) -> None:
+    """The sidebar's section, then its subsection. A name may be both (Aspetto › Chat and the
+    section Chat): the n-th match is tried until the breadcrumb starts with the section."""
+    d, W = ctx.d, d_settings_window(ctx)
+    d_clear_search(ctx)
+    prefix = d_crumb_for(ctx, section)
+    for nth in (1, 2, 3):
+        d.press("AXButton", "=" + ctx.L(section), window=W, nth=nth, required=False)
+        if d.dry or d.wait(lambda: d_crumb(ctx).startswith(prefix), 3):
+            break
+    else:
+        raise Blocked(f"the sidebar did not open {section} (breadcrumb «{d_crumb(ctx)}»)")
+    if sub:
+        want = d_crumb_for(ctx, section, sub)
+        for nth in (1, 2, 3):
+            d.press("AXButton", "=" + ctx.L(sub), window=W, nth=nth, required=False)
+            if d.dry or d.wait(lambda: d_crumb(ctx) == want, 3):
+                return
+        raise Blocked(f"the sidebar did not open {section} › {sub} (breadcrumb «{d_crumb(ctx)}»)")
+
+
+def d_close(ctx) -> None:
+    W = d_settings_window(ctx)
+    ctx.d.press("AXButton", "=" + ctx.L("Chiudi le impostazioni"), window=W, required=False)
+
+
+def d_texts(ctx, window: str | None = None, sheet: bool = False) -> list[str]:
+    return ctx.d.texts(window=window or d_settings_window(ctx), sheet=sheet)
+
+
+def d_shows(ctx, text: str, timeout: float = 3, window: str | None = None, sheet: bool = False) -> str:
+    """The first line of the window (or its sheet) holding `text`, "" when none shows in time."""
+    def hit():
+        return next((l for l in d_texts(ctx, window, sheet) if text in l), "")
+    return ctx.d.wait(hit, timeout) or ""
+
+
+def d_search_field(ctx) -> str:
+    return "=" + ctx.L("Cerca (⌘F)")
+
+
+def d_clear_search(ctx) -> None:
+    d, W = ctx.d, d_settings_window(ctx)
+    if d.dry or d.value("AXTextField", d_search_field(ctx), window=W):
+        d.press("AXButton", "=" + ctx.L("Cancella la ricerca"), window=W, required=False)
+
+
+def d_search(ctx, text: str) -> None:
+    d, W = ctx.d, d_settings_window(ctx)
+    d.focus("AXTextField", d_search_field(ctx), window=W)
+    d.key(KEY_A, "cmd")
+    d.type(text)
+    time.sleep(0.5)
+
+
+# Controls of the pages (SettingsKit: the row's title is its control's accessibility label).
+
+def d_popup(ctx, title: str) -> str:
+    return ctx.d.value("AXPopUpButton", "=" + ctx.L(title), window=d_settings_window(ctx))
+
+
+def d_choose(ctx, title: str, item: str, match: str | None = None) -> bool:
+    """Opens the menu of the row `title` and picks `item` (already in the app's language)."""
+    d, W = ctx.d, d_settings_window(ctx)
+    d.press("AXPopUpButton", match or "=" + ctx.L(title), window=W)
+    if not d.wait(lambda: d.find("AXMenuItem", "=" + item, window=W, limit=1), 3) and not d.dry:
+        d.key(KEY_ESCAPE)
+        return False
+    d.press("AXMenuItem", "=" + item, window=W, required=False)
+    return bool(d.dry or d.wait(lambda: d.value("AXPopUpButton", match or "=" + ctx.L(title), window=W) == item, 3))
+
+
+def d_switch(ctx, title: str, **kw) -> str:
+    """"1" on, "0" off, "" when not found."""
+    return ctx.d.value("AXCheckBox", "=" + title, window=kw.pop("window", d_settings_window(ctx)), **kw)
+
+
+def d_flip(ctx, title: str, **kw) -> str:
+    """Presses the switch and returns its new value."""
+    d = ctx.d
+    window = kw.pop("window", d_settings_window(ctx))
+    before = d_switch(ctx, title, window=window, **kw)
+    d.press("AXCheckBox", "=" + title, window=window, **kw)
+    return d.wait(lambda: (lambda v: v if v and v != before else "")(d_switch(ctx, title, window=window, **kw)), 3) or ""
+
+
+def d_pill(ctx, labels: list[str]) -> str:
+    """The chosen one of a row of pills (a segmented control: one AXRadioButton per label)."""
+    W = d_settings_window(ctx)
+    for label in labels:
+        rows = ctx.d.find("AXRadioButton", "=" + label, window=W, limit=1)
+        if rows and rows[0].get("value") == "1":
+            return label
+    return ""
+
+
+def d_pick(ctx, label: str, labels: list[str]) -> bool:
+    d, W = ctx.d, d_settings_window(ctx)
+    d.press("AXRadioButton", "=" + label, window=W)
+    return bool(d.dry or d.wait(lambda: d_pill(ctx, labels) == label, 3))
+
+
+def d_fill(ctx, role: str, match: str, text: str, end: int | None = KEY_TAB, window: str | None = None) -> None:
+    """Types `text` over the field's content (focus, ⌘A, the text; ⌫ for none), then `end`."""
+    d = ctx.d
+    d.focus(role, match, window=window or d_settings_window(ctx))
+    d.key(KEY_A, "cmd")
+    if text:
+        d.type(text)
+    else:
+        d.key(KEY_DELETE)
+    if end is not None:
+        d.key(end)
+    time.sleep(0.4)
+
+
+def d_sheet_button(ctx, title: str, window: str | None = None, timeout: float = 4) -> bool:
+    """Waits for a sheet (or alert) holding `title` and presses it."""
+    d, W = ctx.d, window or d_settings_window(ctx)
+    if not d.wait(lambda: d.find("AXButton", "=" + title, window=W, sheet=True, limit=1)
+                  or d.find("AXButton", "=" + title, limit=1), timeout) and not d.dry:
+        return False
+    return d.press("AXButton", "=" + title, window=W, sheet=True, required=False) or \
+        d.press("AXButton", "=" + title, required=False)
+
+
+def d_dialog_text(ctx, text: str, timeout: float = 4) -> str:
+    """A line holding `text` in a sheet of Impostazioni or in any window of the app (an alert)."""
+    d = ctx.d
+    def hit():
+        lines = d.texts(window=d_settings_window(ctx), sheet=True)
+        for w in d.windows():
+            lines += d.texts(window=w)
+        return next((l for l in lines if text in l), "")
+    return d.wait(hit, timeout) or ""
+
+
+def d_panel(ctx, path: Path, then: str | None = None, timeout: float = 6) -> bool:
+    """In an open or save panel of the app: ⌘⇧G, the path, Return; then Return again (or presses
+    `then`) to choose, open or save. True when the panel went away."""
+    d = ctx.d
+    before = set(d.windows())
+    W = d_settings_window(ctx)
+    shown = lambda: [w for w in d.windows() if w not in before] or d.find("*", "*", window=W, sheet=True, limit=1)
+    d.wait(shown, timeout)
+    time.sleep(0.6)
+    d.key(KEY_G, "cmd,shift")
+    time.sleep(0.8)
+    d.type(str(path))
+    d.key(KEY_RETURN)
+    time.sleep(1.0)
+    if then:
+        if not d.press("AXButton", "=" + then, required=False):
+            d.key(KEY_RETURN)
+    else:
+        d.key(KEY_RETURN)
+    time.sleep(1.0)
+    return bool(d.dry or d.wait(lambda: not d.find("AXButton", "=" + ctx.L("Annulla"), window=W, sheet=True, limit=1), 4))
+
+
+def d_cancel_panel(ctx) -> None:
+    """Escape until no panel or sheet of Impostazioni is left."""
+    d, W = ctx.d, d_settings_window(ctx)
+    for _ in range(3):
+        if d.dry or not d.find("AXButton", "=" + ctx.L("Annulla"), window=W, sheet=True, limit=1):
+            return
+        if not d.press("AXButton", "=" + ctx.L("Annulla"), window=W, sheet=True, required=False):
+            d.key(KEY_ESCAPE)
+        time.sleep(0.6)
+
+
+# Where the app keeps the choices.
+
+def d_default(key: str) -> str | None:
+    return defaults_read(key)
+
+
+def d_prefs() -> dict:
+    """The app's UserDefaults as a dict (`defaults export`), {} when unreadable."""
+    p = subprocess.run(["defaults", "export", BUNDLE, "-"], capture_output=True)
+    try:
+        return plistlib.loads(p.stdout) if p.returncode == 0 else {}
+    except Exception:
+        return {}
+
+
+def d_pref_diff(before: dict, after: dict) -> list[str]:
+    """Keys whose value differs, leaving out what the app changes on its own."""
+    keys = {k for k in set(before) | set(after) if not k.startswith(D_VOLATILE)}
+    return sorted(k for k in keys if before.get(k) != after.get(k))
+
+
+def d_json(name: str) -> dict:
+    """A JSON file of Application Support/Earendel, {} when missing or damaged."""
+    try:
+        value = json.loads((SUPPORT / name).read_text())
+        return value if isinstance(value, dict) else {}
+    except Exception:
+        return {}
+
+
+def d_store(kind: str, key: str):
+    """One stored value: kind "defaults" (UserDefaults), "arc" (arc-settings.json), "cloud"
+    (cloud.json, a dotted key such as "anthropic.enabled"), "dev" (developer-settings.json)."""
+    if kind == "defaults":
+        return d_default(key)
+    value = d_json({"arc": "arc-settings.json", "cloud": "cloud.json", "dev": "developer-settings.json",
+                    "connectors": "connectors.json"}[kind])
+    for part in key.split("."):
+        value = value.get(part) if isinstance(value, dict) else None
+    return value
+
+
+def d_wait_store(ctx, kind: str, key: str, pred, timeout: float = 4):
+    """Waits until pred(stored value) holds; returns the last value read."""
+    last = [None]
+    def check():
+        last[0] = d_store(kind, key)
+        return pred(last[0])
+    ctx.d.wait(check, timeout)
+    if not ctx.d.dry:
+        last[0] = d_store(kind, key)
+    return last[0]
+
+
+def d_tiny_png(path: Path, rgb: tuple[int, int, int] = (110, 63, 127)) -> Path:
+    """A 64×64 PNG of one colour, written without any library."""
+    import struct
+    import zlib
+    w = h = 64
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                     + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+    return path
