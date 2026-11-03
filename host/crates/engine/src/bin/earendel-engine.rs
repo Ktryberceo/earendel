@@ -169,6 +169,8 @@ fn write_preset(path: &std::path::Path, models: &[Resolved]) -> std::io::Result<
 }
 
 fn serve() -> i32 {
+    // Impostazioni › Generale › Lingua: the engine's notes (cloud, memory, fallback) in the app's language.
+    earendel_i18n::install();
     let s = Settings::read(&settings_file());
     let c = catalog(&s);
     let store = Store::default_paths();

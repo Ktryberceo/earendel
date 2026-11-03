@@ -61,6 +61,18 @@ fn a_process_that_did_not_install_it_stays_italian() {
     }
 }
 
+/// Every server that writes texts for the person follows the app's choice. The engine is its own
+/// process: without this its cloud, memory and fallback notes stayed Italian in English (live
+/// test final27z, 2026-11-03).
+#[test]
+fn every_server_that_writes_for_the_person_installs_the_language() {
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for bin in ["host/src/bin/earendel-host.rs", "engine/src/bin/earendel-engine.rs"] {
+        let src = std::fs::read_to_string(crates.join(bin)).unwrap();
+        assert!(src.contains("language::install();") || src.contains("earendel_i18n::install();"), "{bin} does not call install()");
+    }
+}
+
 // ------------------------------------------------------------------ the guard over the sources
 
 /// One string literal in a source file: where it is and its decoded value.
@@ -476,11 +488,15 @@ const DONE: &[&str] = &[
     "engine/src/facade.rs",
     "engine/src/cloud/mod.rs",
     "engine/src/cloud/chatgpt.rs",
+    "engine/src/cloud/usage.rs",
+    "engine/src/cloud/anthropic.rs",
+    "host/src/cloud_projects.rs",
 ];
 
 /// (file, literal prefix) of Italian literals in DONE files that stay Italian on purpose.
 const KEEP: &[(&str, &str)] = &[
     // Model prompts: what Arc's model reads, not what the person reads.
+    ("engine/src/cloud/anthropic.rs", "Rispondi solo con un oggetto JSON valido"),
     ("core/src/reasoning.rs", "Calcolo non verificato da Earendel."),
     ("core/src/reasoning.rs", "La richiesta REA è gestita dal job host"),
     ("host/src/chat_commands.rs", "\n[Prime righe di {name}"),

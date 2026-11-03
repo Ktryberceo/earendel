@@ -14,6 +14,7 @@
 //! Responses: the server-sent events are turned into the OpenAI-style chunks that
 //! [`crate::translate::Stream`] already turns into Ollama frames.
 
+use earendel_i18n::tr;
 use serde_json::{json, Map, Value};
 
 pub const VERSION: &str = "2026-10-21";
@@ -280,13 +281,13 @@ impl Events {
                 };
                 if self.stop.as_deref() == Some("refusal") {
                     self.refused = true;
-                    out.push(delta(json!({"content": "\n\n_Il fornitore ha rifiutato questa richiesta._"})));
+                    out.push(delta(json!({"content": tr("\n\n_Il fornitore ha rifiutato questa richiesta._")})));
                 }
                 out.push(json!({"choices": [{"index": 0, "delta": {}, "finish_reason": finish}],
                                 "usage": {"prompt_tokens": self.input_tokens, "completion_tokens": self.output_tokens}}));
             }
             "error" => {
-                return Err(v["error"]["message"].as_str().unwrap_or("errore del fornitore").to_string());
+                return Err(v["error"]["message"].as_str().unwrap_or(tr("errore del fornitore")).to_string());
             }
             _ => {}
         }

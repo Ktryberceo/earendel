@@ -128,6 +128,9 @@
   «I will consider it done if» contract, project deliveries and failures, live plan and changed-file
   cards, capabilities rows, memory tool results, routine schedules, the cloud models in the chat's
   selector, engine settings errors. 441 texts.
+- The model engine follows the language too: it runs as its own process and had not read it, so
+  its cloud, memory and fallback notes stayed Italian. Cloud budget refusals and the notes of cloud
+  projects are now in English as well.
 - One table for the whole host: the new crate `earendel-i18n` (`tr`, `trf!`, keyed by the Italian
   text exactly as written); Italian output is unchanged byte for byte. A test fails when a text
   handed to `tr`/`trf!` has no English, when an entry is no longer used, or when a finished file gains

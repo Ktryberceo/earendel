@@ -13,6 +13,7 @@
 //! hold is released when the job ends; each call still reserves its own cost and writes its own
 //! egress record in the engine.
 
+use crate::language::{tr, trf};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -84,24 +85,25 @@ pub fn decide(project: &Path, cloud: Option<&str>, local: &str, turns: u64, hold
     let folder = std::fs::canonicalize(project).unwrap_or_else(|_| project.to_path_buf());
     let name = label_of(cloud);
     if consent(project).is_none() {
-        return stay(format!(
-            "\n\n_Il progetto è rimasto sul Mac: per farlo lavorare a {name} serve il tuo consenso per la cartella {} \
+        return stay(trf!(
+            "\n\n_Il progetto è rimasto sul Mac: per farlo lavorare a {} serve il tuo consenso per la cartella {} \
              (Progetti › il progetto › «Consenti il cloud»), perché i suoi file uscirebbero dal Mac. L'ha fatto Arc sul Mac._",
+            name,
             folder.display()
         ));
     }
     match hold(&json!({"model": cloud, "turns": turns})) {
         Ok(v) => {
             let estimate = v["estimate_usd"].as_f64().unwrap_or(0.0);
-            let cost = if v["plan"] == json!(true) { "con il tuo piano ChatGPT".to_string() } else { format!("stima prenotata sul budget di oggi: ${estimate:.2}") };
+            let cost = if v["plan"] == json!(true) { tr("con il tuo piano ChatGPT").to_string() } else { trf!("stima prenotata sul budget di oggi: ${:.2}", estimate) };
             Decision {
                 model: cloud.to_string(),
                 hold: v["id"].as_str().unwrap_or("").to_string(),
                 estimate_usd: estimate,
-                note: format!("\n\n_Questo progetto l'ha fatto {name} nel cloud, con il tuo consenso per {}: i file letti sono usciti dal Mac ({cost})._", folder.display()),
+                note: trf!("\n\n_Questo progetto l'ha fatto {} nel cloud, con il tuo consenso per {}: i file letti sono usciti dal Mac ({})._", name, folder.display(), cost),
             }
         }
-        Err(why) => stay(format!("\n\n_Il progetto è rimasto sul Mac: {why}. L'ha fatto Arc sul Mac._")),
+        Err(why) => stay(trf!("\n\n_Il progetto è rimasto sul Mac: {}. L'ha fatto Arc sul Mac._", why)),
     }
 }
 
@@ -122,12 +124,12 @@ pub fn take(project: &Path) -> Option<String> {
 /// The engine's hold for a job (`POST /earendel/cloud/job` with the admin token).
 pub fn engine_hold(request: &Value) -> Result<Value, String> {
     let dir = crate::cloud_gate::support_dir();
-    let port = crate::cloud_gate::engine_port_for_jobs().ok_or("il motore dei modelli non risponde")?;
-    let token = crate::cloud_gate::admin_token_for_jobs(&dir).ok_or("manca il permesso del motore dei modelli")?;
+    let port = crate::cloud_gate::engine_port_for_jobs().ok_or(tr("il motore dei modelli non risponde"))?;
+    let token = crate::cloud_gate::admin_token_for_jobs(&dir).ok_or(tr("manca il permesso del motore dei modelli"))?;
     match crate::cloud_gate::engine_call(port, "POST", "/earendel/cloud/job", Some(request), Some(&token)) {
         Some((200, v)) => Ok(v),
-        Some((_, v)) => Err(v["reason"].as_str().unwrap_or("il cloud ha rifiutato il lavoro").to_string()),
-        None => Err("il motore dei modelli non risponde".into()),
+        Some((_, v)) => Err(v["reason"].as_str().unwrap_or(tr("il cloud ha rifiutato il lavoro")).to_string()),
+        None => Err(tr("il motore dei modelli non risponde").into()),
     }
 }
 
@@ -212,6 +214,34 @@ mod tests {
         assert!(!asked.get(), "no consent: the cloud is not even asked");
         assert!(d.note.contains("rimasto sul Mac") && d.note.contains(&project.to_string_lossy().to_string()) && d.note.contains("Consenti il cloud"), "{}", d.note);
         assert_eq!(decide(&project, None, "qwen3.5:9b", 40, &|_| unreachable!()).note, "", "a local chat says nothing");
+    }
+
+    #[test]
+    fn the_notes_follow_the_language_and_italian_is_unchanged() {
+        let project = scratch("language");
+        let notes = || {
+            let none = decide(&project, Some(HAIKU), "qwen3.5:9b", 40, &|_| unreachable!()).note;
+            set_consent(&project, true, 1_793_000_000).unwrap();
+            let held = decide(&project, Some(HAIKU), "qwen3.5:9b", 40, &|_| Ok(json!({"id": "h", "estimate_usd": 0.096}))).note;
+            let plan = decide(&project, Some(HAIKU), "qwen3.5:9b", 40, &|_| Ok(json!({"id": "h", "plan": true}))).note;
+            let refused = decide(&project, Some(HAIKU), "qwen3.5:9b", 40, &|_| Err("x".into())).note;
+            set_consent(&project, false, 0).unwrap();
+            [none, held, plan, refused]
+        };
+        let shown = project.display();
+        crate::language::FORCED.with(|f| f.set(Some(true)));
+        let [none, held, plan, refused] = notes();
+        crate::language::FORCED.with(|f| f.set(Some(false)));
+        let italian = notes();
+        crate::language::FORCED.with(|f| f.set(None));
+        assert!(none.starts_with("\n\n_The project stayed on the Mac: for claude-haiku-5-5 to work on it") && none.contains("“Allow the cloud”"), "{none}");
+        assert_eq!(held, format!("\n\n_claude-haiku-5-5 did this project in the cloud, with your consent for {shown}: the files it read left the Mac (estimate reserved on today's budget: $0.10)._"));
+        assert!(plan.ends_with("(with your ChatGPT plan)._"), "{plan}");
+        assert_eq!(refused, "\n\n_The project stayed on the Mac: x. Arc did it on the Mac._");
+        assert_eq!(italian[0], format!("\n\n_Il progetto è rimasto sul Mac: per farlo lavorare a claude-haiku-5-5 serve il tuo consenso per la cartella {shown} (Progetti › il progetto › «Consenti il cloud»), perché i suoi file uscirebbero dal Mac. L'ha fatto Arc sul Mac._"));
+        assert_eq!(italian[1], format!("\n\n_Questo progetto l'ha fatto claude-haiku-5-5 nel cloud, con il tuo consenso per {shown}: i file letti sono usciti dal Mac (stima prenotata sul budget di oggi: $0.10)._"));
+        assert!(italian[2].ends_with("(con il tuo piano ChatGPT)._"), "{}", italian[2]);
+        assert_eq!(italian[3], "\n\n_Il progetto è rimasto sul Mac: x. L'ha fatto Arc sul Mac._");
     }
 
     #[test]
