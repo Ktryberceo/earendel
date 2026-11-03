@@ -14,7 +14,7 @@ from inventory_parts.common import (KEY, L, blocked, changed, close_popup, close
                                     drop_session, ensure_running, flag, goto, items, key, launch, not_run,
                                     open_popup, open_settings, popup, popup_items, prepare, press_menu, prova_session,
                                     quit_app, section_headers, selected_tab, short, show_session, sidebar_rows,
-                                    size, static_count, tabs, texts, title_button, verdict, wait, want_crumb,
+                                    size, static_count, tabs, texts, verdict, wait, want_crumb,
                                     window_attr, app_path)
 import settings_pages
 from livekit import TEST_PREFIX, Blocked, follow_request
@@ -386,53 +386,76 @@ def restore_scale(ctx, want: int) -> None:
         now = scale()
         if now == want or ctx.d.dry:
             return
-        key(ctx, "=" if now < want else "-", "cmd")
-        time.sleep(0.4)
+        press_menu(ctx, "Vista", "Ingrandisci" if now < want else "Rimpicciolisci")
 
 
 def zoom_item(ctx, title: str) -> bool | None:
     return items(ctx, "Vista").get(L(ctx, title))
 
 
+# The key that types «=» or «-» depends on the layout: key code 24 is «ì» and 27 is «'» on Italian
+# (live run 2026-11-03: ⌘= posted as code 24 never zoomed). Each candidate is tried until one acts.
+ZOOM_KEYS = {"in": [("=", "cmd", "⌘= (US code 24)"), ("0", "cmd,shift", "⇧⌘0 (= on Italian)")],
+             "out": [("-", "cmd", "⌘- (US code 27)"), ("/", "cmd", "⌘- (Italian code 44)")]}
+
+
+def layout_name() -> str:
+    out = __import__("subprocess").run(["defaults", "read", "com.apple.HIToolbox", "AppleSelectedInputSources"],
+                                       capture_output=True, text=True).stdout
+    names = __import__("re").findall(r'"KeyboardLayout Name" = "?([^";]+)"?;', out)
+    return names[0] if names else "?"
+
+
+def zoom_key(ctx, which: str) -> str | None:
+    """The first key of ZOOM_KEYS[which] that moves the scale one step, or None; the scale is put back."""
+    ctx.work_window()
+    for keyname, mods, label in ZOOM_KEYS[which]:
+        before = scale()
+        key(ctx, keyname, mods)
+        if scale() != before:
+            restore_scale(ctx, before)
+            return label
+    return None
+
+
 @row
 def a031(ctx):
     start = scale()
-    ctx.work_window()
-    key(ctx, "0", "cmd")
+    press_menu(ctx, "Vista", "Dimensione reale")
     steps = [scale()]
-    for _ in range(5):
-        key(ctx, "=", "cmd")
+    for _ in range(4):
+        press_menu(ctx, "Vista", "Ingrandisci")
         steps.append(scale())
     top_off = zoom_item(ctx, "Ingrandisci") is False
-    key(ctx, "0", "cmd")
-    key(ctx, "=", "cmd,shift")  # ⌘+ on a US layout is ⇧⌘=
-    plus = [scale()]
+    press_menu(ctx, "Vista", "Dimensione reale")
+    by_key = zoom_key(ctx, "in")
     restore_scale(ctx, start)
-    ok = steps == [100, 110, 125, 150, 175, 175] and top_off and plus == [110]
-    return verdict(ctx, ok, f"⌘= steps {steps}; at 175 % Ingrandisci disabled {top_off}; ⌘+ → {plus}; put back to {start} %")
+    ok = steps == [100, 110, 125, 150, 175] and top_off and by_key
+    return verdict(ctx, ok, f"menu Ingrandisci steps {steps}; at 175 % disabled {top_off}; key that zooms in: {by_key} "
+                   f"(layout {layout_name()}); put back to {start} %")
 
 
 @row
 def a032(ctx):
     start = scale()
-    ctx.work_window()
-    key(ctx, "0", "cmd")
-    steps = []
-    for _ in range(2):
-        key(ctx, "-", "cmd")
-        steps.append(scale())
+    press_menu(ctx, "Vista", "Dimensione reale")
+    press_menu(ctx, "Vista", "Rimpicciolisci")
+    steps = [scale()]
     off = zoom_item(ctx, "Rimpicciolisci") is False
+    press_menu(ctx, "Vista", "Dimensione reale")
+    by_key = zoom_key(ctx, "out")
     restore_scale(ctx, start)
-    return verdict(ctx, steps == [90, 90] and off, f"⌘- steps from 100: {steps}; at 90 % disabled {off}; put back to {start} %")
+    return verdict(ctx, steps == [90] and off and by_key, f"menu Rimpicciolisci from 100: {steps}; at 90 % disabled {off}; "
+                   f"key that zooms out: {by_key} (layout {layout_name()}); put back to {start} %")
 
 
 @row
 def a033(ctx):
     start = scale()
-    ctx.work_window()
-    key(ctx, "=", "cmd")
-    key(ctx, "=", "cmd")
+    press_menu(ctx, "Vista", "Ingrandisci")
+    press_menu(ctx, "Vista", "Ingrandisci")
     up = scale()
+    ctx.work_window()
     key(ctx, "0", "cmd")
     reset = scale()
     off = zoom_item(ctx, "Dimensione reale") is False
@@ -458,13 +481,22 @@ def a034(ctx):
 
 # --- A.4 the window ------------------------------------------------------------------------------
 
+def win_button(ctx, kind: str, press: bool = False) -> str | None:
+    """A traffic light of the work window, read (and pressed) through the window's AXCloseButton…
+    attribute: the buttons have no name to match (live run 2026-11-03)."""
+    code, out = ctx.d.run("winbutton", WORK, kind, *(["press"] if press else []), quiet=not press)
+    if press and code != 0 and not ctx.d.dry:
+        raise Blocked(out)
+    return out.split("\t")[0] if code == 0 and out else None
+
+
 @row
 def a035(ctx):
     path = app_path(ctx)
-    desc = title_button(ctx, "close")
+    desc = win_button(ctx, "close")
     if not desc and not ctx.d.dry:
         raise Blocked("no close button found among the window's buttons")
-    ctx.d.press("AXButton", "=" + (desc or "close button"), window=WORK)
+    win_button(ctx, "close", press=True)
     quit_ok = ctx.d.wait(lambda: not ctx.d.app_pids() and ctx.d.hosts() == (0, 0), 60)
     back, secs = launch(ctx, path)
     return verdict(ctx, quit_ok and back, f"«{desc}» pressed: app and host gone {bool(quit_ok)}; back in {secs:.0f} s ({back})")
@@ -472,10 +504,10 @@ def a035(ctx):
 
 @row
 def a036(ctx):
-    desc = title_button(ctx, "minimize")
+    desc = win_button(ctx, "minimize")
     if not desc and not ctx.d.dry:
         raise Blocked("no minimize button found among the window's buttons")
-    ctx.d.press("AXButton", "=" + (desc or "minimize button"), window=WORK)
+    win_button(ctx, "minimize", press=True)
     mini = wait(ctx, lambda: window_attr(ctx, "AXMinimized") in ("1", "true"), 4)
     window_attr(ctx, "AXMinimized", "0")
     back = wait(ctx, lambda: window_attr(ctx, "AXMinimized") in ("0", "false"), 4)
@@ -484,17 +516,17 @@ def a036(ctx):
 
 @row
 def a037(ctx):
-    desc = title_button(ctx, "zoom")
+    desc = win_button(ctx, "zoom")
     if not desc and not ctx.d.dry:
         raise Blocked("no zoom/full-screen button found among the window's buttons")
     before = size(ctx), window_attr(ctx, "AXFullScreen")
-    ctx.d.press("AXButton", "=" + (desc or "zoom button"), window=WORK)
+    win_button(ctx, "zoom", press=True)
     time.sleep(2.5)
     during = size(ctx), window_attr(ctx, "AXFullScreen")
     if during[1] in ("1", "true"):
         window_attr(ctx, "AXFullScreen", "0")
     else:
-        ctx.d.press("AXButton", "=" + (desc or "zoom button"), window=WORK, required=False)
+        win_button(ctx, "zoom", press=True)
     time.sleep(2.5)
     after = size(ctx), window_attr(ctx, "AXFullScreen")
     return verdict(ctx, during != before and after == before, f"«{desc}»: (size, full screen) {before} → {during} → {after}")
@@ -691,9 +723,15 @@ def a057(ctx):
     try:
         ctx.work_window()
         token = name.split(" ", 1)[1]
+        # The buttons left by a search that matches nothing are the window's own controls; the
+        # session rows are the rest (live run 2026-11-03: every native button was counted).
+        type_search(ctx, f"zzqx{ctx.rng.randint(1000, 9999)}")
+        time.sleep(1.0)
+        controls = {r["desc"] for r in sidebar_rows(ctx)}
+        clear_search(ctx)
         type_search(ctx, token)
-        rows = wait(ctx, lambda: [r["desc"] for r in sidebar_rows(ctx)] if all(token in r["desc"] for r in sidebar_rows(ctx)) else None, 4) or \
-            [r["desc"] for r in sidebar_rows(ctx)]
+        time.sleep(1.0)
+        rows = [r["desc"] for r in sidebar_rows(ctx) if r["desc"] not in controls]
         clear_search(ctx)
         ok = rows and all(token in r for r in rows)
         return verdict(ctx, ok, f"«{token}» keeps {rows} (focus ring not visible to accessibility)")
@@ -1093,6 +1131,9 @@ def a090(ctx):
         wait(ctx, lambda: selected_tab(ctx) == L(ctx, "Nuova sessione"), 6)
         before = tabs(ctx)
         within = "=" + next((t for t in before if t.startswith(name)), name)
+        # The × shows on the active tab and under the pointer only (WorkspaceViews.swift:1115).
+        ctx.d.press("AXRadioButton", within, window=WORK, within="=" + L(ctx, "Sessioni aperte"))
+        wait(ctx, lambda: selected_tab(ctx).startswith(name), 4)
         found = ctx.d.find("AXButton", "=" + L(ctx, "Chiudi la tab"), window=WORK, within=within, limit=1)
         help_text = (found[0].get("help") or "") if found else ""
         ctx.d.press("AXButton", "=" + L(ctx, "Chiudi la tab"), window=WORK, within=within)
@@ -1398,7 +1439,8 @@ def a114(ctx):
 # the onboarding, shared with part E
 
 def ob_header(ctx) -> str:
-    rows = ctx.d.find("AXStaticText", "v^" + L(ctx, "Presentazione · %@ di %@").split("%@")[0], window=WORK, limit=1) or \
+    lead = L(ctx, "Presentazione · %@ di %@").split("%@")[0]
+    rows = [r for r in ctx.d.find("AXStaticText", "v~" + lead, window=WORK) if (r.get("value") or "").startswith(lead)][:1] or \
         ctx.d.find("AXStaticText", "v=" + L(ctx, "Riepilogo"), window=WORK, limit=1) or \
         ctx.d.find("AXStaticText", "v=" + L(ctx, "Presentazione completata"), window=WORK, limit=1)
     return rows[0]["value"] if rows else ""
@@ -1445,16 +1487,18 @@ def close_onboarding(ctx) -> None:
 
 # --- A.11 shortcuts ------------------------------------------------------------------------------
 
-def shortcut_button(ctx, row_title: str) -> str:
-    rows = ctx.d.find("AXButton", "*", window=L(ctx, "Impostazioni"), within="=" + L(ctx, row_title))
-    return next((r["title"] for r in rows if r.get("title")), "")
+def shortcut_shown(ctx, title: str) -> bool:
+    """A shortcut's button on Impostazioni › Scorciatoie, by its title («⌘N»); the rows have no
+    name of their own to search within (live run 2026-11-03)."""
+    return bool(ctx.d.find("AXButton", "=" + title, window=L(ctx, "Impostazioni"), limit=1))
 
 
-def record(ctx, row_title: str, keyname: str, mods: str) -> None:
-    current = shortcut_button(ctx, row_title)
-    ctx.d.press("AXButton", "=" + current, window=L(ctx, "Impostazioni"), within="=" + L(ctx, row_title))
-    wait(ctx, lambda: shortcut_button(ctx, row_title) == L(ctx, "Premi la combinazione…"), 3)
-    ctx.d.raise_window(L(ctx, "Impostazioni"))
+def record(ctx, current: str, keyname: str, mods: str) -> None:
+    """Presses the shortcut button showing `current`, then the keys while it records."""
+    W = L(ctx, "Impostazioni")
+    ctx.d.press("AXButton", "=" + current, window=W)
+    wait(ctx, lambda: shortcut_shown(ctx, L(ctx, "Premi la combinazione…")), 3)
+    ctx.d.raise_window(W)
     key(ctx, keyname, mods)
     time.sleep(0.6)
 
@@ -1465,9 +1509,9 @@ def a117(ctx):
         return "NOT_RUN", "the person has their own shortcuts (EarendelShortcuts): putting them back afterwards is not safe"
     try:
         goto(ctx, "Scorciatoie")
-        record(ctx, "Nuova sessione", "k", "cmd")
+        record(ctx, "⌘N", "k", "cmd")
         saved = default("EarendelShortcuts") or ""
-        shown = shortcut_button(ctx, "Nuova sessione")
+        shown = "⌘K" if shortcut_shown(ctx, "⌘K") else ""
         close_settings(ctx)
         ctx.d.press("AXButton", "=" + L(ctx, "Memoria"), window=WORK, required=False)
         ctx.work_window()
@@ -1476,8 +1520,8 @@ def a117(ctx):
         return verdict(ctx, "newSession" in saved and "⌘K" in shown and fresh, f"saved {short(saved, 80)}; button «{shown}»; ⌘K opened a new session {bool(fresh)}")
     finally:
         goto(ctx, "Scorciatoie")
-        if shortcut_button(ctx, "Nuova sessione") != "⌘N":
-            record(ctx, "Nuova sessione", "n", "cmd")
+        if shortcut_shown(ctx, "⌘K"):
+            record(ctx, "⌘K", "n", "cmd")
         close_settings(ctx)
 
 
@@ -1485,9 +1529,9 @@ def a117(ctx):
 def a118(ctx):
     before = default("EarendelShortcuts")
     goto(ctx, "Scorciatoie")
-    record(ctx, "Nuova sessione", "k", "")
+    record(ctx, "⌘N", "k", "")
     letter = [t for t in texts(ctx, L(ctx, "Impostazioni")) if t.startswith(L(ctx, "Usa almeno ⌘, ⌃ o ⌥")[:12])]
-    record(ctx, "Nuova sessione", "c", "cmd")
+    record(ctx, "⌘N", "c", "cmd")
     taken = [t for t in texts(ctx, L(ctx, "Impostazioni")) if "⌘C" in t and "«" in t]
     after = default("EarendelShortcuts")
     close_settings(ctx)
@@ -1500,14 +1544,14 @@ def a119(ctx):
         return "NOT_RUN", "the person has their own shortcuts (EarendelShortcuts): Ripristina would erase them"
     qe = default("EarendelQuickEntryShortcut")
     goto(ctx, "Scorciatoie")
-    record(ctx, "Nuova sessione", "k", "cmd")
+    record(ctx, "⌘N", "k", "cmd")
     changed_first = bool(default("EarendelShortcuts"))
     # The row's button «Ripristina tutte», then the same words on its confirmation sheet.
     ctx.d.press("AXButton", "=" + L(ctx, "Ripristina tutte"), window=L(ctx, "Impostazioni"))
     wait(ctx, lambda: ctx.d.find("AXButton", "=" + L(ctx, "Ripristina tutte"), window=L(ctx, "Impostazioni"), sheet=True, limit=1), 4)
     ctx.d.press("AXButton", "=" + L(ctx, "Ripristina tutte"), window=L(ctx, "Impostazioni"), sheet=True, required=False)
     reset = wait(ctx, lambda: not default("EarendelShortcuts"), 4)
-    shown = shortcut_button(ctx, "Nuova sessione")
+    shown = "⌘N" if shortcut_shown(ctx, "⌘N") else ""
     close_settings(ctx)
     return verdict(ctx, changed_first and reset and shown == "⌘N" and default("EarendelQuickEntryShortcut") == qe,
                    f"⌘K set {changed_first}; after Ripristina saved {default('EarendelShortcuts')!r}, button «{shown}»; Quick Entry {qe} kept")
@@ -1540,13 +1584,9 @@ def a120(ctx):
         seen[name] = bool(once) and bool(wait(ctx, lambda: flag(flag_key) == before, 3))
     start = scale()
     key(ctx, "0", "cmd")
-    key(ctx, "=", "cmd")
-    seen["⌘="] = scale() == 110
-    key(ctx, "-", "cmd")
-    seen["⌘-"] = scale() == 100
-    key(ctx, "=", "cmd")
-    key(ctx, "0", "cmd")
     seen["⌘0"] = scale() == 100
+    seen["⌘= / ⌘+"] = bool(zoom_key(ctx, "in"))
+    seen["⌘-"] = bool(zoom_key(ctx, "out"))
     restore_scale(ctx, start)
     key(ctx, "m", "cmd")
     seen["⌘M"] = bool(wait(ctx, lambda: window_attr(ctx, "AXMinimized") in ("1", "true"), 4))

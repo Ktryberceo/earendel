@@ -185,18 +185,6 @@ def size(ctx, window: str = WORK) -> tuple[int, int] | None:
     return (nums[0], nums[1]) if len(nums) == 2 else None
 
 
-def title_button(ctx, kind: str) -> str | None:
-    """The description of a window's close, minimize or zoom button, in the Mac's language."""
-    words = {"close": r"close|chiud|chiusura", "minimize": r"minimi[sz]e|riduci|riduzione", "zoom": r"zoom|full ?screen|schermo intero|ingrandiment"}[kind]
-    # The traffic lights have a description and no title; the app's own buttons all have a label.
-    for row in ctx.d.find("AXButton", "*", window=WORK):
-        desc = (row.get("desc") or "").lower()
-        if desc and not row.get("title") and row.get("web") == "0" and re.search(words, desc) \
-                and not re.search(r"tab|sessione|impostazioni|terminale|ricerca", desc):
-            return row["desc"]
-    return None
-
-
 def selected_tab(ctx) -> str:
     return ctx.selected_tab()
 
