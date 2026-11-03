@@ -392,6 +392,7 @@ fn two_million_rows_answer_in_seconds() {
     let start = Instant::now();
     assert_eq!(tables.card(&file)["cached"], true);
     let cached_s = start.elapsed().as_secs_f64();
+    println!("MEASURE steps_ms={}", card["tables"][0]["steps_ms"]);
     println!(
         "MEASURE rows=2000000 csv_mb={:.0} card_s={card_s:.2} cached_card_s={cached_s:.3} group_by_s={group_s:.3} top_n_s={top_s:.3} overdue_s={overdue_s:.3} peak_rss_mb={:.0}",
         size as f64 / 1_048_576.0,

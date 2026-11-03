@@ -32,8 +32,13 @@ const HEAD_BYTES: usize = 1 << 20;
 /// A text column lists its values when it has at most this many.
 const MAX_VALUES: usize = 12;
 const MAX_SCALE: i64 = 12;
-/// A workbook whose archive declares more than this once unpacked is refused (a zip bomb).
-const MAX_UNPACKED: u64 = 4 << 30;
+/// A workbook larger than this, unpacking to more than MAX_UNPACKED bytes or holding more than
+/// MAX_CELLS cells is refused (a zip bomb, a sheet that would not fit in memory).
+const MAX_BOOK_BYTES: u64 = 512 << 20;
+const MAX_UNPACKED: u64 = 2 << 30;
+const MAX_CELLS: u64 = 200_000_000;
+/// Excel's own limit (XFD).
+const MAX_COLUMNS: usize = 16_384;
 const TEXT_SUFFIXES: [&str; 3] = [".csv", ".tsv", ".txt"];
 const BOOK_SUFFIXES: [&str; 5] = [".xlsx", ".xlsm", ".xlsb", ".xls", ".ods"];
 
@@ -72,6 +77,11 @@ impl Failure {
 impl Tables {
     pub fn new(cache: PathBuf) -> Tables {
         Tables { cache, timeout: Duration::from_secs(30), memory_limit: "4GB".into(), threads: 4, cache_bytes: 20 << 30 }
+    }
+
+    /// Where the prepared copies live (callers may keep inputs there too, under `inputs/`).
+    pub fn cache_dir(&self) -> &Path {
+        &self.cache
     }
 
     /// The app's tables: `EARENDEL_TABLES_CACHE`, else ~/Library/Application Support/Earendel/tables.
@@ -574,93 +584,196 @@ fn cell_text(cell: &calamine::Data) -> String {
     }
 }
 
-fn workbook(path: &Path, work: &Path) -> Result<Vec<Source>, Failure> {
-    use calamine::Reader;
-    let lower = path.to_string_lossy().to_lowercase();
-    if !lower.ends_with(".xls") {
-        let file = std::fs::File::open(path).map_err(|e| fail("unreadable", e.to_string()))?;
-        let mut archive = zip::ZipArchive::new(file).map_err(|_| fail("unreadable", "Not a readable workbook."))?;
-        let mut unpacked: u64 = 0;
-        for i in 0..archive.len() {
-            unpacked = unpacked.saturating_add(archive.by_index_raw(i).map(|e| e.size()).unwrap_or(u64::MAX));
+/// A workbook is read from a copy whose archive entries were inflated here under a real byte
+/// budget and stored uncompressed: calamine inflates without a cap, and an entry's declared size
+/// can lie (security review 2026-11-03).
+fn stored_copy(path: &Path, work: &Path, suffix: &str, budget: u64) -> Result<PathBuf, Failure> {
+    let file = std::fs::File::open(path).map_err(|e| fail("unreadable", e.to_string()))?;
+    let mut archive = zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|_| fail("unreadable", "Not a readable workbook."))?;
+    let copy = work.join(format!("book.{suffix}"));
+    let out = std::fs::File::create(&copy).map_err(|e| fail("cache_unavailable", e.to_string()))?;
+    let mut writer = zip::ZipWriter::new(std::io::BufWriter::new(out));
+    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored).large_file(true);
+    let mut left = budget;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|_| fail("unreadable", "Not a readable workbook."))?;
+        if entry.is_dir() {
+            continue;
         }
-        if unpacked > MAX_UNPACKED {
-            return Err(fail("too_large", "The workbook unpacks to more than 4 GB."));
+        let name = entry.name().to_string();
+        writer.start_file(name.as_str(), options).map_err(|e| fail("cache_unavailable", e.to_string()))?;
+        let copied = std::io::copy(&mut (&mut entry).take(left + 1), &mut writer).map_err(|_| fail("unreadable", "Not a readable workbook."))?;
+        if copied > left {
+            return Err(fail("too_large", "The workbook unpacks to more than 2 GB."));
         }
+        left -= copied;
     }
-    let mut book = calamine::open_workbook_auto(path).map_err(|e| fail("unreadable", format!("Not a readable workbook: {e}")))?;
-    let mut sources = Vec::new();
-    let mut taken = Vec::new();
-    for (index, sheet) in book.sheet_names().into_iter().enumerate() {
-        let Ok(range) = book.worksheet_range(&sheet) else { continue };
-        let merged: Vec<calamine::Dimensions> = match &mut book {
-            calamine::Sheets::Xlsx(x) => x.merge_cells_by_sheet_name(&sheet).unwrap_or_default(),
-            calamine::Sheets::Xls(x) => x.merge_cells_by_sheet_name(&sheet).unwrap_or_default(),
-            _ => Vec::new(),
-        };
-        let (top, left) = range.start().unwrap_or((0, 0));
-        let mut rows = range.rows();
-        let head: Vec<Vec<String>> = rows.by_ref().take(HEADER_SCAN).map(|r| r.iter().map(cell_text).collect()).collect();
-        if head.len() < 2 {
-            continue;
+    writer.finish().map_err(|e| fail("cache_unavailable", e.to_string()))?;
+    Ok(copy)
+}
+
+/// One sheet written as a CSV while its rows arrive: the first rows decide the header, the rest
+/// are streamed to the file.
+struct SheetWriter {
+    path: PathBuf,
+    merged: Vec<calamine::Dimensions>,
+    head: Vec<(u32, Vec<String>)>,
+    plan: Option<(usize, usize, Vec<String>, usize)>,
+    writer: Option<csv::Writer<std::fs::File>>,
+    rows: usize,
+    cells: u64,
+}
+
+impl SheetWriter {
+    fn new(path: PathBuf, merged: Vec<calamine::Dimensions>) -> SheetWriter {
+        SheetWriter { path, merged, head: Vec::new(), plan: None, writer: None, rows: 0, cells: 0 }
+    }
+
+    fn push(&mut self, row: u32, cells: Vec<String>) -> Result<(), Failure> {
+        self.cells += cells.len() as u64;
+        if self.cells > MAX_CELLS {
+            return Err(fail("too_large", "The workbook has more than 200 million cells."));
         }
-        let at = header_row(&head);
-        let width = head[at..].iter().map(|r| r.iter().rposition(|c| !c.is_empty()).map_or(0, |p| p + 1)).max().unwrap_or(0);
-        if width == 0 {
-            continue;
+        if self.plan.is_none() {
+            self.head.push((row, cells));
+            if self.head.len() >= HEADER_SCAN {
+                self.start()?;
+            }
+            return Ok(());
         }
-        let mut header = head[at].clone();
-        header.truncate(width);
+        self.write(cells)
+    }
+
+    /// The header (with «group / column» under merged cells), the first column used, the width.
+    fn start(&mut self) -> Result<(), Failure> {
+        let rows: Vec<Vec<String>> = self.head.iter().map(|r| r.1.clone()).collect();
+        let at = header_row(&rows);
+        let left = rows[at..].iter().filter_map(|r| r.iter().position(|c| !c.is_empty())).min().unwrap_or(0);
+        let end = rows[at..].iter().map(|r| r.iter().rposition(|c| !c.is_empty()).map_or(0, |p| p + 1)).max().unwrap_or(0);
+        let width = end.saturating_sub(left);
+        let cut = |r: &Vec<String>| -> Vec<String> { (left..end).map(|i| r.get(i).cloned().unwrap_or_default()).collect() };
+        let mut header = cut(&rows.get(at).cloned().unwrap_or_default());
         let mut titles = at;
         if at > 0 {
-            // A header under merged cells: «group / column».
-            let above_row = top + at as u32 - 1;
+            let above = self.head[at - 1].0;
             let mut used = false;
-            for region in &merged {
-                if region.start.0 == above_row && region.end.1 > region.start.1 {
-                    let first = (region.start.1.saturating_sub(left)) as usize;
-                    let group = head[at - 1].get(first).cloned().unwrap_or_default();
-                    if group.is_empty() {
-                        continue;
-                    }
-                    for col in first..=((region.end.1.saturating_sub(left)) as usize).min(width.saturating_sub(1)) {
-                        let below = header.get(col).cloned().unwrap_or_default();
-                        if col < header.len() {
-                            header[col] = if below.is_empty() { group.clone() } else { format!("{group} / {below}") };
-                        }
-                    }
-                    used = true;
+            for region in &self.merged {
+                if region.start.0 != above || region.end.1 <= region.start.1 {
+                    continue;
                 }
+                let group = rows[at - 1].get(region.start.1 as usize).cloned().unwrap_or_default();
+                if group.is_empty() {
+                    continue;
+                }
+                for col in region.start.1 as usize..=region.end.1 as usize {
+                    if col >= left && col < end {
+                        let below = &header[col - left];
+                        header[col - left] = if below.is_empty() { group.clone() } else { format!("{group} / {below}") };
+                    }
+                }
+                used = true;
             }
             if used {
                 titles -= 1;
             }
         }
         let names = names(&header, width);
-        let csv_path = work.join(format!("sheet-{index}.csv"));
-        let mut writer = csv::WriterBuilder::new().from_path(&csv_path).map_err(|e| fail("cache_unavailable", e.to_string()))?;
+        let mut writer = csv::WriterBuilder::new().from_path(&self.path).map_err(|e| fail("cache_unavailable", e.to_string()))?;
         writer.write_record(&names).map_err(|e| fail("cache_unavailable", e.to_string()))?;
-        let mut count = 0usize;
-        let mut put = |cells: Vec<String>| -> Result<(), Failure> {
-            if cells.iter().all(|c| c.is_empty()) {
-                return Ok(());
+        self.writer = Some(writer);
+        self.plan = Some((left, end, names, titles));
+        let rest: Vec<Vec<String>> = self.head.drain(..).skip(at + 1).map(|r| r.1).collect();
+        for row in rest {
+            self.write(row)?;
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, cells: Vec<String>) -> Result<(), Failure> {
+        let (left, end) = self.plan.as_ref().map_or((0, 0), |p| (p.0, p.1));
+        if cells.iter().all(|c| c.is_empty()) || end == 0 {
+            return Ok(());
+        }
+        let row: Vec<String> = (left..end).map(|i| cells.get(i).cloned().unwrap_or_default()).collect();
+        self.rows += 1;
+        self.writer.as_mut().expect("started").write_record(&row).map_err(|e| fail("cache_unavailable", e.to_string()))
+    }
+
+    /// (names, title lines) of a sheet that holds a table, None for an empty one.
+    fn finish(mut self) -> Result<Option<(Vec<String>, usize)>, Failure> {
+        if self.plan.is_none() {
+            if self.head.len() < 2 {
+                return Ok(None);
             }
-            let mut cells = cells;
-            cells.resize(width, String::new());
-            count += 1;
-            writer.write_record(&cells).map_err(|e| fail("cache_unavailable", e.to_string()))
+            self.start()?;
+        }
+        if let Some(writer) = self.writer.as_mut() {
+            writer.flush().map_err(|e| fail("cache_unavailable", e.to_string()))?;
+        }
+        let (_, end, names, titles) = self.plan.take().expect("started");
+        Ok((self.rows > 0 && end > 0).then_some((names, titles)))
+    }
+}
+
+fn workbook(path: &Path, work: &Path) -> Result<Vec<Source>, Failure> {
+    use calamine::Reader;
+    let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+    if size > MAX_BOOK_BYTES {
+        return Err(fail("too_large", "Workbooks over 512 MB are not read: save the sheet as CSV and attach that."));
+    }
+    let suffix = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let readable = if suffix == "xls" { path.to_path_buf() } else { stored_copy(path, work, &suffix, MAX_UNPACKED)? };
+    let mut book = calamine::open_workbook_auto(&readable).map_err(|e| fail("unreadable", format!("Not a readable workbook: {e}")))?;
+    let mut sources = Vec::new();
+    let mut taken = Vec::new();
+    for (index, sheet) in book.sheet_names().into_iter().enumerate() {
+        let csv_path = work.join(format!("sheet-{index}.csv"));
+        let found = match &mut book {
+            calamine::Sheets::Xlsx(x) => {
+                // Cell by cell: a dense range of a large sheet would sit in memory.
+                let merged = x.merge_cells_by_sheet_name(&sheet).unwrap_or_default();
+                let mut out = SheetWriter::new(csv_path.clone(), merged);
+                let Ok(mut cells) = x.worksheet_cells_reader(&sheet) else { continue };
+                let (mut current, mut row): (Option<u32>, Vec<String>) = (None, Vec::new());
+                while let Some(cell) = cells.next_cell().map_err(|e| fail("unreadable", e.to_string()))? {
+                    let (r, c) = cell.get_position();
+                    if current != Some(r) {
+                        if let Some(done) = current {
+                            out.push(done, std::mem::take(&mut row))?;
+                        }
+                        current = Some(r);
+                    }
+                    let c = c as usize;
+                    if c >= MAX_COLUMNS {
+                        continue;
+                    }
+                    if row.len() <= c {
+                        row.resize(c + 1, String::new());
+                    }
+                    row[c] = cell_text(&calamine::Data::from(cell.get_value().clone()));
+                }
+                if let Some(done) = current {
+                    out.push(done, row)?;
+                }
+                out.finish()?
+            }
+            other => {
+                let merged = match other {
+                    calamine::Sheets::Xls(x) => x.merge_cells_by_sheet_name(&sheet).unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                let Ok(range) = other.worksheet_range(&sheet) else { continue };
+                let (top, left) = range.start().unwrap_or((0, 0));
+                let mut out = SheetWriter::new(csv_path.clone(), merged);
+                for (i, r) in range.rows().enumerate() {
+                    let mut cells = vec![String::new(); left as usize];
+                    cells.extend(r.iter().map(cell_text));
+                    out.push(top + i as u32, cells)?;
+                }
+                out.finish()?
+            }
         };
-        for row in head.into_iter().skip(at + 1) {
-            put(row)?;
-        }
-        for row in rows {
-            put(row.iter().map(cell_text).collect())?;
-        }
-        writer.flush().map_err(|e| fail("cache_unavailable", e.to_string()))?;
-        drop(writer);
-        if count == 0 {
-            continue;
-        }
+        let Some((names, titles)) = found else { continue };
         let table = sheet_table(&sheet, &taken, index);
         taken.push(table.clone());
         sources.push(Source { table, sheet: Some(sheet), path: csv_path, delim: ',', encoding: "utf-8", skip: 1, names, title_lines: titles });
@@ -692,7 +805,7 @@ const MEASURES: usize = 14;
 
 fn measures(c: &str) -> Vec<String> {
     let t = format!("trim({c})");
-    let v = format!("regexp_replace({c}, '[€$£ \t\u{a0}\u{202f}]', '', 'g')");
+    let v = stripped(c);
     let full = |what: &str, re: &str| format!("regexp_full_match({what}, '{re}')");
     vec![
         format!("count(*) FILTER (WHERE {t} <> '')"),
@@ -748,8 +861,14 @@ fn decide(m: &[i64]) -> Kind {
     Kind::Text
 }
 
+/// The cell without currency signs and spaces (one regex: seven nested replaces were slower,
+/// 22 s instead of 17 s to prepare two million rows).
+fn stripped(c: &str) -> String {
+    format!("regexp_replace({c}, '[€$£ \t\u{a0}\u{202f}]', '', 'g')")
+}
+
 fn typed(c: &str, kind: &Kind) -> String {
-    let v = format!("regexp_replace({c}, '[€$£ \t\u{a0}\u{202f}]', '', 'g')");
+    let v = stripped(c);
     match kind {
         Kind::Empty | Kind::Text => format!("NULLIF(trim({c}), '')"),
         Kind::Integer => format!("TRY_CAST({v} AS HUGEINT)"),
@@ -781,6 +900,12 @@ fn import(conn: &duckdb::Connection, source: &Source, work: &Path) -> Result<Val
             columns.join(", ")
         )
     };
+    let mut steps = Vec::new();
+    let mut clock = Instant::now();
+    let mut lap = |name: &str| {
+        steps.push((name.to_string(), clock.elapsed().as_millis() as u64));
+        clock = Instant::now();
+    };
     let mut encoding = source.encoding;
     if let Err(error) = conn.execute_batch(&read(&source.path)) {
         // UTF-8 at the head, Windows-1252 further down: read a converted copy.
@@ -791,11 +916,13 @@ fn import(conn: &duckdb::Connection, source: &Source, work: &Path) -> Result<Val
         conn.execute_batch(&read(&copy)).map_err(|e| e.to_string())?;
         encoding = "windows-1252";
     }
+    lap("read");
     let raw: Vec<String> = source.names.iter().map(|n| ident(n)).collect();
     let all: Vec<String> = raw.iter().flat_map(|c| measures(c)).map(|m| format!("CAST({m} AS BIGINT)")).collect();
     let counted: Vec<i64> = conn
         .query_row(&format!("SELECT {} FROM raw", all.join(", ")), [], |row| (0..all.len()).map(|i| row.get::<usize, Option<i64>>(i).map(|v| v.unwrap_or(0))).collect())
         .map_err(|e| e.to_string())?;
+    lap("infer");
     let mut kinds: Vec<Kind> = counted.chunks(MEASURES).map(decide).collect();
     // In a file with decimal commas, a column of "1.234"-style numbers has thousands dots.
     if kinds.iter().any(|k| matches!(k, Kind::Number { comma: true, .. })) {
@@ -810,6 +937,7 @@ fn import(conn: &duckdb::Connection, source: &Source, work: &Path) -> Result<Val
     let table = ident(&source.table);
     conn.execute_batch(&format!("CREATE TABLE {table} AS SELECT {} FROM raw; DROP TABLE raw;", select.join(", "))).map_err(|e| e.to_string())?;
 
+    lap("type");
     let mut stats = vec!["count(*)".to_string()];
     for (c, k) in raw.iter().zip(&kinds) {
         stats.push(format!("count({c})"));
@@ -892,7 +1020,9 @@ fn import(conn: &duckdb::Connection, source: &Source, work: &Path) -> Result<Val
         .map_err(|e| e.to_string())?
         .flatten()
         .collect();
-    let mut out = json!({"name": source.table, "rows": rows, "columns": cards, "sample": sample});
+    lap("describe");
+    let steps: Map<String, Value> = steps.into_iter().map(|(k, v)| (k, json!(v))).collect();
+    let mut out = json!({"name": source.table, "rows": rows, "columns": cards, "sample": sample, "steps_ms": steps});
     if let Some(sheet) = &source.sheet {
         out["sheet"] = json!(sheet);
         out["title_lines"] = json!(source.title_lines);
@@ -1033,6 +1163,22 @@ mod tests {
         }
         assert_eq!(days_to_date(0), (1970, 1, 1));
         assert_eq!(date_to_days((2026, 11, 3)), 20_760);
+    }
+
+    #[test]
+    fn a_workbook_that_inflates_past_its_budget_is_refused_while_copying() {
+        let dir = std::env::temp_dir().join(format!("earendel-tables-bomb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let book = dir.join("bomb.xlsx");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&book).unwrap());
+        zip.start_file("xl/sharedStrings.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(&vec![b'a'; 8 << 20]).unwrap();
+        zip.finish().unwrap();
+        assert!(std::fs::metadata(&book).unwrap().len() < 200_000, "a small file that inflates to 8 MB");
+        let refused = stored_copy(&book, &dir, "xlsx", 1 << 20).err().expect("refused");
+        assert_eq!(refused.reason, "too_large");
+        assert!(stored_copy(&book, &dir, "xlsx", 16 << 20).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
