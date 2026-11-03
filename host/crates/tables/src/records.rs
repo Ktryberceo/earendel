@@ -7,8 +7,12 @@ use serde_json::{Map, Value};
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
-/// A JSON document read whole (a JSON Lines file is streamed).
-const MAX_JSON_BYTES: u64 = 512 * 1024 * 1024;
+/// A JSON document read whole (a JSON Lines file is streamed): its parsed tree takes several times
+/// the file (security review 2026-11-03).
+const MAX_JSON_BYTES: u64 = 64 * 1024 * 1024;
+/// The CSVs one file may write, and how long reading an SQLite database may take.
+const MAX_WRITTEN: u64 = 2 << 30;
+const SQLITE_SECONDS: u64 = 300;
 /// Cells written at most, as for workbooks.
 const MAX_CELLS: u64 = 200_000_000;
 const MAX_COLUMNS: usize = 2_000;
@@ -90,6 +94,9 @@ fn write_rows(rows: &mut dyn Iterator<Item = Result<Value, Failure>>, file: &Pat
         writer.write_record(header.iter().map(|h| fields.get(h).and_then(Value::as_str).unwrap_or(""))).map_err(|e| fail("cache_unavailable", e.to_string()))?;
     }
     writer.flush().map_err(|e| fail("cache_unavailable", e.to_string()))?;
+    if std::fs::metadata(file).map_or(0, |m| m.len()) > MAX_WRITTEN {
+        return Err(fail("too_large", "More than 2 GB of rows."));
+    }
     Ok(header)
 }
 
@@ -107,14 +114,20 @@ pub fn json_sources(path: &Path, work: &Path, lines: bool) -> Result<Vec<Source>
         write_rows(&mut first, &file, &mut || open())?
     } else {
         if std::fs::metadata(path).map_or(0, |m| m.len()) > MAX_JSON_BYTES {
-            return Err(fail("too_large", "A JSON document over 512 MB: give it as JSON Lines."));
+            return Err(fail("too_large", "A JSON document over 64 MB: give it as JSON Lines."));
         }
-        let bytes = std::fs::read(path).map_err(|_| fail("file_missing", "No such file."))?;
-        let text = String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf".as_slice()).unwrap_or(&bytes)).into_owned();
-        let value: Value = serde_json::from_str(&text).map_err(|e| fail("unreadable", format!("Not JSON: {e}")))?;
-        let rows = json_rows(value);
-        let mut first = rows.iter().cloned().map(Ok);
-        write_rows(&mut first, &file, &mut || Ok(Box::new(rows.clone().into_iter().map(Ok))))?
+        let value: Value = {
+            let bytes = std::fs::read(path).map_err(|_| fail("file_missing", "No such file."))?;
+            serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf".as_slice()).unwrap_or(&bytes)).map_err(|e| fail("unreadable", format!("Not JSON: {e}")))?
+        };
+        // One row copied at a time, in both passes; the tree is never copied whole.
+        let rows = std::rc::Rc::new(json_rows(value));
+        let mut first = (0..rows.len()).map(|i| Ok(rows[i].clone()));
+        let again = rows.clone();
+        write_rows(&mut first, &file, &mut || {
+            let rows = again.clone();
+            Ok(Box::new((0..rows.len()).map(move |i| Ok(rows[i].clone()))))
+        })?
     };
     Ok(vec![source("t".into(), file, &header)])
 }
@@ -128,24 +141,41 @@ pub fn sqlite_sources(path: &Path, work: &Path) -> Result<Vec<Source>, Failure> 
         return Err(fail("not_a_table", "Not an SQLite database."));
     }
     let conn = rusqlite::Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).map_err(|e| fail("unreadable", e.to_string()))?;
-    let mut list = conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY rowid").map_err(|e| fail("unreadable", e.to_string()))?;
+    // A database is someone else's file: its schema runs no function and no virtual-table module
+    // (security review 2026-11-03), and only stored columns are read.
+    use rusqlite::config::DbConfig;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true).map_err(|e| fail("unreadable", e.to_string()))?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false).map_err(|e| fail("unreadable", e.to_string()))?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(SQLITE_SECONDS);
+    let mut list = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND upper(coalesce(sql, '')) NOT LIKE 'CREATE VIRTUAL TABLE%' ORDER BY rowid")
+        .map_err(|e| fail("unreadable", e.to_string()))?;
     let tables: Vec<String> = list.query_map([], |r| r.get::<_, String>(0)).map_err(|e| fail("unreadable", e.to_string()))?.filter_map(Result::ok).collect();
     if tables.is_empty() {
         return Err(fail("not_a_table", "The database has no tables."));
     }
-    let (mut out, mut taken, mut cells) = (Vec::new(), Vec::<String>::new(), 0u64);
+    let (mut out, mut taken, mut cells, mut written) = (Vec::new(), Vec::<String>::new(), 0u64, 0u64);
+    let quote = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
     for (i, table) in tables.iter().enumerate() {
-        let quoted = format!("\"{}\"", table.replace('"', "\"\""));
-        let mut stmt = conn.prepare(&format!("SELECT * FROM {quoted}")).map_err(|e| fail("unreadable", e.to_string()))?;
-        let header: Vec<String> = stmt.column_names().into_iter().map(str::to_string).collect();
+        // table_xinfo's `hidden`: 0 a plain column, 3 a stored generated one; 2 (computed on read) is left out.
+        let mut info = conn.prepare(&format!("SELECT name FROM pragma_table_xinfo({}) WHERE hidden IN (0, 3) ORDER BY cid", literal(table))).map_err(|e| fail("unreadable", e.to_string()))?;
+        let header: Vec<String> = info.query_map([], |r| r.get::<_, String>(0)).map_err(|e| fail("unreadable", e.to_string()))?.filter_map(Result::ok).collect();
+        if header.is_empty() {
+            continue;
+        }
+        let select = header.iter().map(|c| quote(c)).collect::<Vec<_>>().join(", ");
+        let mut stmt = conn.prepare(&format!("SELECT {select} FROM {}", quote(table))).map_err(|e| fail("unreadable", e.to_string()))?;
         let file = work.join(format!("sqlite-{i}.csv"));
         let mut writer = csv::WriterBuilder::new().from_path(&file).map_err(|e| fail("cache_unavailable", e.to_string()))?;
         writer.write_record(&header).map_err(|e| fail("cache_unavailable", e.to_string()))?;
         let mut rows = stmt.query([]).map_err(|e| fail("unreadable", e.to_string()))?;
         while let Some(row) = rows.next().map_err(|e| fail("unreadable", e.to_string()))? {
             cells += header.len() as u64;
-            if cells > MAX_CELLS {
-                return Err(fail("too_large", "More than 200 million cells."));
+            if cells > MAX_CELLS || written > MAX_WRITTEN {
+                return Err(fail("too_large", "More than 200 million cells or 2 GB of rows."));
+            }
+            if cells % 4096 < header.len() as u64 && std::time::Instant::now() > deadline {
+                return Err(fail("timed_out", "Reading the database took too long."));
             }
             let values: Vec<String> = (0..header.len())
                 .map(|c| match row.get_ref(c) {
@@ -156,6 +186,7 @@ pub fn sqlite_sources(path: &Path, work: &Path) -> Result<Vec<Source>, Failure> 
                     _ => String::new(),
                 })
                 .collect();
+            written += values.iter().map(|v| v.len() as u64 + 1).sum::<u64>();
             writer.write_record(&values).map_err(|e| fail("cache_unavailable", e.to_string()))?;
         }
         writer.flush().map_err(|e| fail("cache_unavailable", e.to_string()))?;
@@ -169,6 +200,10 @@ pub fn sqlite_sources(path: &Path, work: &Path) -> Result<Vec<Source>, Failure> 
 }
 
 /// A Parquet file through DuckDB's own reader (compiled in, no extension loaded at run time).
+fn literal(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
 pub fn parquet_sources(conn: &duckdb::Connection, path: &Path, work: &Path) -> Result<Vec<Source>, Failure> {
     let mut magic = [0u8; 4];
     let read = std::fs::File::open(path).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut magic));
