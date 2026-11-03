@@ -1030,7 +1030,7 @@ def c075(ctx):
         repeated = [t for t in cm.jobs_text(ctx) if " volte)" in t or " times)" in t]
         cm.close_activity(ctx)
         if repeated or ctx.d.dry:
-            return verdict(ctx, True, f"a repeated step shows once with its count: «{short(repeated[0], 120)}»")
+            return verdict(ctx, True, f"a repeated step shows once with its count: «{short((repeated or [""])[0], 120)}»")
         return "NOT_RUN", "no job on this Mac has a step Arc ran again with the same outcome; it cannot be provoked on purpose"
     finally:
         ctx.note("cleanup", cm.drop_project(ctx, "C"))
