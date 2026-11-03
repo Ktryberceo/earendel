@@ -13,6 +13,7 @@
 //! calls (same model name) draw from it as they settle, and the hold ends with the job
 //! ([`Usage::release`]) or at its time limit.
 
+use earendel_i18n::trf;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -134,7 +135,7 @@ impl Usage {
     /// models' holds are not.
     pub fn reserve(&self, budget: f64, model: &str, input_usd: f64, output_usd_per_token: f64, wanted_tokens: u64) -> Result<Reservation, String> {
         let mut day = self.current();
-        let refused = |day: &Day| format!("budget giornaliero raggiunto ({} di {})", dollars(day.spent_usd + day.reserved_usd + day.held_from(model)), dollars(budget));
+        let refused = |day: &Day| trf!("budget giornaliero raggiunto ({} di {})", dollars(day.spent_usd + day.reserved_usd + day.held_from(model)), dollars(budget));
         let left = budget - day.spent_usd - day.reserved_usd - day.held_from(model) - input_usd.max(0.0);
         if !(budget > 0.0) || !left.is_finite() || left <= 0.0 {
             return Err(refused(&day));
@@ -191,7 +192,7 @@ impl Usage {
         let mut day = self.current();
         let free = budget - day.spent_usd - day.reserved_usd - day.holds.iter().map(|h| h.left_usd).sum::<f64>();
         if !(usd.is_finite() && usd >= 0.0) || !(budget > 0.0) || usd > free {
-            return Err(format!("la stima del lavoro ({}) supera il budget rimasto oggi ({} di {})", dollars(usd), dollars(free.max(0.0)), dollars(budget)));
+            return Err(trf!("la stima del lavoro ({}) supera il budget rimasto oggi ({} di {})", dollars(usd), dollars(free.max(0.0)), dollars(budget)));
         }
         let id = format!("hold-{:016x}", rand_u64());
         day.holds.push(Hold { id: id.clone(), model: model.to_string(), left_usd: usd, until: unix_now() + seconds.max(1) });
