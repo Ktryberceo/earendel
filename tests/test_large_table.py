@@ -129,6 +129,43 @@ class LargeTableInChat(unittest.TestCase):
         self.assertEqual(body['files'][0], {'type': 'text', 'name': 'crediti.csv', 'content': text, 'context': 'full'})
 
 
+class Access(unittest.TestCase):
+    """The filter puts a table's text in the prompt itself, so it reads only files the person may read
+    (security review 2026-11-03): Open WebUI's own check covers the file item, not this text."""
+
+    class Found:
+        id, user_id = 'f', 'owner'
+
+    def test_owner_and_admin_read_others_and_anonymous_do_not(self):
+        read = lambda user: asyncio.run(cb.may_read(self.Found(), user))
+        self.assertTrue(read({'id': 'owner', 'role': 'user'}))
+        self.assertTrue(read({'id': 'someone', 'role': 'admin'}))
+        self.assertFalse(read({'id': 'someone', 'role': 'user'}), 'no Open WebUI here: no shared access found')
+        self.assertFalse(read(None))
+        self.assertFalse(read({'role': 'admin'}))
+
+    def test_an_unreadable_table_never_reaches_the_prompt(self):
+        text = receivables()
+        calls = []
+
+        async def lookup(file_id, user=None):
+            calls.append(user)
+            return None  # file_record's answer for a file this person may not read
+        original = cb.file_record
+        cb.file_record = lookup
+        try:
+            item = {'type': 'file', 'id': 'f', 'name': 'crediti.csv'}
+            body = {'model': 'qwen3.6:35b-coding', 'files': [item], 'messages': [{'role': 'user', 'content': 'Totale?'}]}
+            tables = []
+            asyncio.run(cb.choose_file_context(body, None, 'Totale?', tables, user={'id': 'u2', 'role': 'user'}))
+        finally:
+            cb.file_record = original
+        self.assertEqual(calls, [{'id': 'u2', 'role': 'user'}], 'the person asking is the one checked')
+        self.assertEqual(body['files'][0]['type'], 'file', 'left to Open WebUI, which checks access itself')
+        self.assertEqual(tables, [])
+        self.assertNotIn(text[:40], json.dumps(body))
+
+
 class FilteredTotals(unittest.TestCase):
     """search_document's `where`: rows kept by a number, a date or a value, summed exactly."""
 
