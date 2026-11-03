@@ -76,6 +76,64 @@ def patch_excel_loader(loaders):
     return True
 
 
+def patch_upload_transcription(files):
+    """An uploaded recording or video is read by the host (docs/design/file-readers.md): a transcript
+    with times and the language, keyframes for a video, long files in pieces. Open WebUI's own
+    transcription stays for anything the host cannot read. False when this Open WebUI differs."""
+    original = getattr(files, 'transcribe', None)
+    if original is None:
+        return False
+    try:
+        import asyncio
+        import earendel_media
+    except ImportError:
+        return False
+
+    async def transcribe(request, file_path, metadata=None, user=None):
+        name = (metadata or {}).get('name') if isinstance(metadata, dict) else None
+        text = await asyncio.to_thread(earendel_media.read_media, file_path, name)
+        if text is not None:
+            return {'text': text}
+        return await original(request, file_path, metadata, user)
+
+    files.transcribe = transcribe
+    return True
+
+
+def patch_pdf_loader(loaders):
+    """A PDF page without a text layer (a scan) is read by the host's OCR (macOS Vision). False when
+    this Open WebUI differs."""
+    loader = getattr(loaders, 'PDFLoader', None)
+    if loader is None:
+        return False
+    try:
+        import earendel_media
+    except ImportError:
+        return False
+    original = loader.load
+
+    def load(self):
+        docs = original(self)
+        # Page mode: one document a page; single mode: one document, pages joined by "\n\f".
+        single = len(docs) == 1 and '\n\f' in docs[0].page_content
+        texts = docs[0].page_content.split('\n\f') if single else [d.page_content for d in docs]
+        read = earendel_media.ocr_pages(self.file_path, earendel_media.scanned_pages(texts))
+        if not read:
+            return docs
+        for number, text in read.items():
+            if 1 <= number <= len(texts):
+                texts[number - 1] = text
+        if single:
+            docs[0].page_content = '\n\f'.join(texts)
+        else:
+            for doc, text in zip(docs, texts):
+                doc.page_content = text
+        return docs
+
+    loader.load = load
+    return True
+
+
 def arguments(argv):
     if len(argv) != 4 or argv[2] != '--port' or not argv[3].isdigit():
         raise SystemExit('usage: serve.py <site-packages> --port N')
@@ -95,6 +153,11 @@ def main(argv):
         print('[serve] CSV loader left as Open WebUI ships it', file=sys.stderr)
     if not patch_excel_loader(loaders):
         print('[serve] Excel loader left as Open WebUI ships it', file=sys.stderr)
+    if not patch_pdf_loader(loaders):
+        print('[serve] PDF loader left as Open WebUI ships it', file=sys.stderr)
+    import open_webui.routers.files as files
+    if not patch_upload_transcription(files):
+        print('[serve] upload transcription left as Open WebUI ships it', file=sys.stderr)
     import uvicorn
     from open_webui.env import UVICORN_WS_PER_MESSAGE_DEFLATE
 

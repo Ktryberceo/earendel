@@ -196,7 +196,7 @@ pub const VIEW_IMAGE_DEFAULT_QUESTION: &str = "a readable picture with visible c
 /// on the Mac.
 pub fn view_image_tool() -> Value {
     json!({"type": "function", "function": {"name": VIEW_IMAGE,
-        "description": "Look at an image under build/ (a screenshot, a chart your program wrote, a photo attached in build/in/): a local vision model describes it, copies its text and answers your question.",
+        "description": "Look at an image under build/ (a screenshot, a chart your program wrote, a photo attached in build/in/): a local vision model describes it and answers your question; text gives the words in it exactly (OCR).",
         "parameters": {"type": "object", "properties": {
             "path": {"type": "string", "description": "Workspace-relative path of a .png, .jpg, .gif, .webp, .bmp or .tif file under build/."},
             "question": {"type": "string", "description": "What to check in the image, e.g. the chart has three bars labelled 2024, 2025, 2026 (optional)."}

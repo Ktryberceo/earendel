@@ -44,6 +44,7 @@ done
 cp scripts/open_webui_serve.py "${dest}/serve.py"
 # Read by serve.py (Open WebUI's CSV loader) and by the chat's search_document tool.
 cp scripts/earendel_tabular.py "${site}/earendel_tabular.py"
+cp scripts/earendel_media.py "${site}/earendel_media.py"
 # A console script carries the build machine's interpreter path; the host never runs them.
 rm -rf "${site}/bin"
 # Bytecode for the bundled 3.12, never checked against sources (the app is sealed, the child runs -B).

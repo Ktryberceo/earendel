@@ -189,21 +189,23 @@ impl Voice {
         }
     }
 
-    /// `POST /v1/audio/transcriptions`: multipart `file` (+ `language`) → `{"text"}`.
+    /// `POST /v1/audio/transcriptions`: multipart `file` (+ `language`) → `{"text"}`; with
+    /// `response_format=verbose_json` (an attached recording, earendel-media) also whisper's
+    /// `language`, `duration` and `segments` (`start`, `end` in seconds, `text`).
     pub fn transcribe(&self, content_type: &str, body: &[u8], room: &Mutex<()>, reading: &dyn Fn() -> Reading) -> Result<Value, Refusal> {
         let fields = multipart(content_type, body).ok_or_else(|| Refusal(400, "multipart form expected".into()))?;
         let audio = fields.iter().find(|f| f.name == "file").ok_or_else(|| Refusal(400, "file missing".into()))?;
         let language = fields.iter().find(|f| f.name == "language").map(|f| String::from_utf8_lossy(&f.data).trim().to_string()).and_then(|l| whisper_language(&l));
+        let verbose = fields.iter().any(|f| f.name == "response_format" && f.data.trim_ascii() == b"verbose_json");
         let n = self.seq.fetch_add(1, Ordering::SeqCst);
         let wav = decode(&self.cfg.afconvert, &self.cfg.work, n, &audio.data)?;
         let port = self.acquire(true, room, reading)?;
-        let out = transcribe_with(port, &wav, language.as_deref(), self.cfg.request_timeout);
+        let out = transcribe_with(port, &wav, language.as_deref(), verbose, self.cfg.request_timeout);
         self.release(true);
-        let text = out.map_err(|e| {
+        out.map_err(|e| {
             eprintln!("[earendel-engine] voice: transcription failed: {e}");
             Refusal(502, "Trascrizione non riuscita.".into())
-        })?;
-        Ok(json!({"text": text}))
+        })
     }
 
     /// `POST /v1/audio/speech`: `{"input", "voice", "speed"}` → WAV.
@@ -346,12 +348,17 @@ pub fn decode(afconvert: &Path, work: &Path, n: u64, bytes: &[u8]) -> Result<Vec
 }
 
 /// whisper.cpp's server: `POST /inference` multipart (`file`, `language`, `response_format`,
-/// `temperature`) → `{"text"}`.
-fn transcribe_with(port: u16, wav: &[u8], language: Option<&str>, timeout: Duration) -> std::io::Result<String> {
+/// `temperature`) → `{"text"}`, or with `verbose` its segments with times (the server runs with
+/// `-nt`; `no_timestamps=false` turns times on for this request) and the language it detected.
+fn transcribe_with(port: u16, wav: &[u8], language: Option<&str>, verbose: bool, timeout: Duration) -> std::io::Result<Value> {
     let boundary = format!("earendel{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
     let mut body = Vec::new();
-    for (k, v) in [("language", language.unwrap_or("auto")), ("response_format", "json"), ("temperature", "0.0")] {
+    let format = if verbose { "verbose_json" } else { "json" };
+    for (k, v) in [("language", language.unwrap_or("auto")), ("response_format", format), ("temperature", "0.0")] {
         write!(body, "--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n")?;
+    }
+    if verbose {
+        write!(body, "--{boundary}\r\nContent-Disposition: form-data; name=\"no_timestamps\"\r\n\r\nfalse\r\n")?;
     }
     write!(body, "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: audio/wav\r\n\r\n")?;
     body.extend_from_slice(wav);
@@ -385,7 +392,14 @@ fn transcribe_with(port: u16, wav: &[u8], language: Option<&str>, timeout: Durat
     }
     let v: Value = serde_json::from_slice(&payload).map_err(std::io::Error::other)?;
     // One line for a text field: whisper puts each segment on a line of its own.
-    Ok(v["text"].as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" "))
+    let line = |t: &Value| t.as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
+    if !verbose {
+        return Ok(json!({"text": line(&v["text"])}));
+    }
+    let segments: Vec<Value> = v["segments"].as_array().into_iter().flatten()
+        .map(|s| json!({"start": s["start"].as_f64().unwrap_or(0.0), "end": s["end"].as_f64().unwrap_or(0.0), "text": line(&s["text"])}))
+        .collect();
+    Ok(json!({"text": line(&v["text"]), "language": v["language"], "duration": v["duration"], "segments": segments}))
 }
 
 /// A speech server as a child process on a free loopback port: `{port}` in `args` is replaced by

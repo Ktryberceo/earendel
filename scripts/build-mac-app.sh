@@ -160,6 +160,12 @@ for name in earendel-host earendel-migrate earendel-engine earendel-setup earend
   codesign --force --timestamp --options runtime --sign "$IDENTITY" "${APP}/Contents/Resources/${name}"
 done
 
+# earendel-media reads attached recordings, videos and scanned pages with macOS's own AVFoundation,
+# Vision and PDFKit (docs/design/file-readers.md); the host and the job run it beside themselves.
+swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
+  -o "${APP}/Contents/Resources/earendel-media" host/crates/media/swift/earendel-media.swift
+codesign --force --timestamp --options runtime --sign "$IDENTITY" "${APP}/Contents/Resources/earendel-media"
+
 # Embedded model engine, the default where it is shipped (mac-setup.sh default_model_engine;
 # model-engine.json {"engine": "ollama"} goes back to Ollama). earendel-setup prepares its models:
 # earendel-engine serves Ollama's API on 11434 and supervises llama.cpp's llama-server beside it.
@@ -184,6 +190,7 @@ required=(
   licenses/voice-NOTICE.txt
   licenses/llama.cpp-MIT.txt
   earendel-documents
+  earendel-media
   heavy-discovery.js
   context_budget.py
   calculator.py

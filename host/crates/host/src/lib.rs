@@ -35,4 +35,5 @@ pub mod runtime_diagnostics;
 pub mod session_search;
 pub mod task_loop;
 pub mod tables_route;
+pub mod media_route;
 pub mod web_search;

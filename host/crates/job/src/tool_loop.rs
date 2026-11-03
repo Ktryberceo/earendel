@@ -525,8 +525,20 @@ impl Job {
             let size = if data.is_null() { 0 } else { bytes.as_ref().map(|b| b.len()).unwrap_or_else(|| py::str_of(&data).chars().count()) };
             let mut item = dict(vec![("name", s(&safe)), ("path", s(&path)), ("bytes", json!(size))]);
             let document = earendel_documents::Kind::of(&safe);
+            let media = earendel_media::Kind::of(&safe);
             let reference = document.is_some_and(|k| k.is_reference());
-            let limit = if reference { a.max_document_bytes.max(a.max_input_bytes) } else { a.max_input_bytes };
+            let limit = if media.is_some() {
+                a.max_media_bytes.max(a.max_input_bytes)
+            } else if reference {
+                a.max_document_bytes.max(a.max_input_bytes)
+            } else {
+                a.max_input_bytes
+            };
+            if let Some(kind) = media {
+                // Transcribed when read_file first asks (minutes for a long recording), not here.
+                py::set(&mut item, "media", s(kind.name()));
+                py::set(&mut item, "reference", json!(true));
+            }
             if data.is_null() || size > limit {
                 let reason = if data.is_null() { "unreadable".to_string() } else { format!("larger than {} KB", limit / 1024) };
                 py::set(&mut item, "skipped", s(&reason));
@@ -665,30 +677,7 @@ impl Job {
         self.tl(|t| {
             t.documents.insert(sha.clone(), doc.clone());
         });
-        let excerpt = match doc.excerpt(start, earendel_documents::READ_CHARS) {
-            Ok(excerpt) => excerpt,
-            Err(reason) => return Some(dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", s(&reason)), ("pages", json!(doc.pages.len()))])),
-        };
-        let mut out = dict(vec![
-            ("ok", json!(true)),
-            ("path", s(path)),
-            ("sha256", s(&sha)),
-            ("document", s(kind.label())),
-            ("pages", json!(excerpt.pages)),
-            ("first_page", json!(excerpt.first)),
-            ("last_page", json!(excerpt.last)),
-            ("content", s(&excerpt.text)),
-        ]);
-        if excerpt.cut {
-            py::set(&mut out, "truncated", json!(true));
-        }
-        if let Some(next) = excerpt.next() {
-            py::set(&mut out, "next_page", json!(next));
-        }
-        if !doc.has_text() {
-            py::set(&mut out, "note", s("No text found: the pages may be scanned images, which read_file cannot read."));
-        }
-        Some(out)
+        Some(document_reply(path, &sha, &doc, start))
     }
 
     pub fn person_files_block(&self) -> String {
@@ -699,6 +688,9 @@ impl Job {
             let path = py::str_of(get(&item, "path"));
             if py::has(&item, "skipped") {
                 rows.push(format!("- {}: not copied ({})", py::fstr(get(&item, "name")), py::fstr(get(&item, "skipped"))));
+            } else if let Some(media) = get(&item, "media").as_str() {
+                rows.push(format!("- {} ({} bytes): an {media} file; read_file returns its transcript with times{} (made on this Mac on the first read, about a minute for each 20 minutes).",
+                    path, py::fstr(get(&item, "bytes")), if media == "video" { " and its keyframes described" } else { "" }));
             } else if let Some(summary) = get(&item, "document").as_str() {
                 let head = format!("- {} ({} bytes): {summary}", path, py::fstr(get(&item, "bytes")));
                 let kept = if py::truthy(get(&item, "memory_only")) { " Too large to copy into build/in/: read_file only." } else { "" };
@@ -1696,6 +1688,11 @@ impl Job {
             }
             "read_file" => {
                 let path = arg("path");
+                if let Some(kind) = earendel_media::Kind::of(&py::str_of(&path)) {
+                    let shown = py::str_of(&path);
+                    let listed = find(&shown).is_some();
+                    return Ok((Some(self.read_media(h, &shown, kind, &arg("page"), listed).await?), None));
+                }
                 let Some(row) = find(&py::str_of(&path)) else {
                     if let Some(read) = self.read_input(&py::str_of(&path), &arg("page")) {
                         return Ok((Some(read), None));
@@ -2025,13 +2022,62 @@ impl Job {
         }
         let asked = if question.trim().is_empty() { dt::VIEW_IMAGE_DEFAULT_QUESTION } else { question.trim() };
         let prompt = dt::VIEW_IMAGE_PROMPT.replace("{question}", text::head(asked, 500));
+        // The exact text, by macOS Vision's OCR (docs/design/file-readers.md): a vision model's copy
+        // of a figure or a code can be off by a character.
+        let bytes = image.clone();
+        let ocr = tokio::task::spawn_blocking(move || earendel_media::ocr_image_bytes(&bytes)).await.ok().and_then(Result::ok).filter(|t| !t.trim().is_empty());
+        let with_ocr = |mut out: Value| {
+            if let Some(text) = &ocr {
+                py::set(&mut out, "text", s(text::head(text, 6_000)));
+            }
+            out
+        };
         match crate::developer_checker::Vision::see(&CheckerVision { h }, prompt, image).await {
-            Ok(seen) => Ok(dict(vec![("ok", json!(true)), ("path", s(path)), ("saw", get(&seen, "saw").clone()), ("matches", get(&seen, "matches").clone())])),
+            Ok(seen) => Ok(with_ocr(dict(vec![("ok", json!(true)), ("path", s(path)), ("saw", get(&seen, "saw").clone()), ("matches", get(&seen, "matches").clone())]))),
             Err(error) if error.is_exception() && !h.cancel.is_set() => {
-                Ok(refused("vision_unavailable", "The vision model could not look at the image now; continue with other checks."))
+                Ok(with_ocr(refused("vision_unavailable", "The vision model could not look at the image now; continue with other checks.")))
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// read_file on an audio or video file (docs/design/file-readers.md): its transcript with times
+    /// (and a video's keyframes described), made once on this Mac by earendel-media off the job's
+    /// loop, then read by page like a document.
+    async fn read_media(&self, h: &Host<'_>, path: &str, kind: earendel_media::Kind, page: &Value, listed: bool) -> JR<Value> {
+        let refused = |reason: &str, detail: &str| dict(vec![("ok", json!(false)), ("reason", s(reason)), ("path", s(path)), ("detail", s(detail))]);
+        let start = if page.is_null() { Some(1) } else { text::strip(&py::str_of(page)).parse::<usize>().ok() };
+        let Some(start) = start else { return Ok(refused("invalid_page", "page is a page number, such as \"2\".")) };
+        let Some(file) = self.input_file(h, path, listed, earendel_media::cache_dir().join("inputs"))? else {
+            return Ok(refused("file_missing", "No such file among the project's files or the person's files in build/in/."));
+        };
+        let key = format!("media:{}:{}", file.display(), std::fs::metadata(&file).map_or(0, |m| m.len()));
+        let cached = self.st().tl.documents.get(&key).cloned();
+        let doc = match cached {
+            Some(doc) => doc,
+            None => {
+                let name = path.rsplit('/').next().unwrap_or(path).to_string();
+                let read = tokio::task::spawn_blocking(move || {
+                    let engine = earendel_media::Engine::default();
+                    let sight = (kind == earendel_media::Kind::Video).then_some(&engine as &dyn earendel_media::Sight);
+                    let progress = |step: earendel_media::Step| eprintln!("[earendel-job] media {name}: {step:?}");
+                    earendel_media::read_cached(&file, kind, &engine, sight, &progress).map(|r| r.text(&name))
+                })
+                .await
+                .map_err(|e| JobError::raise("RuntimeError", e.to_string()))?;
+                match read {
+                    Ok(text) => {
+                        let doc = earendel_documents::Document::from_text(earendel_documents::Kind::Recording, &text);
+                        self.tl(|t| {
+                            t.documents.insert(key.clone(), doc.clone());
+                        });
+                        doc
+                    }
+                    Err(reason) => return Ok(refused("media_unreadable", &reason)),
+                }
+            }
+        };
+        Ok(document_reply(path, "", &doc, start))
     }
 
     /// `query_table` (docs/design/big-tables.md): the card of a table the job can read, or one SQL
@@ -2066,10 +2112,15 @@ impl Job {
     /// to the tables cache by their hash, also when kept in memory only), or a file in the project
     /// folder that the job lists or wrote under build/; never outside the project.
     fn table_file(&self, h: &Host<'_>, path: &str, listed: bool) -> JR<Option<std::path::PathBuf>> {
+        self.input_file(h, path, listed, earendel_tables::Tables::shared().cache_dir().join("inputs"))
+    }
+
+    /// [`Self::table_file`] for any file a host engine reads by path, with the person's files
+    /// written once under `dir`.
+    fn input_file(&self, h: &Host<'_>, path: &str, listed: bool, dir: std::path::PathBuf) -> JR<Option<std::path::PathBuf>> {
         if let Some(item) = self.readable_inputs().into_iter().find(|i| py::str_of(get(i, "path")) == path) {
             let bytes = py::bytes_of(get(&item, "data")).unwrap_or_else(|| py::str_of(get(&item, "data")).into_bytes());
-            let name = path.rsplit('/').next().unwrap_or("table.csv");
-            let dir = earendel_tables::Tables::shared().cache_dir().join("inputs");
+            let name = path.rsplit('/').next().unwrap_or("input");
             let file = dir.join(format!("{}-{name}", &py::sha256_hex(&bytes)[..16]));
             if !file.is_file() && (std::fs::create_dir_all(&dir).is_err() || std::fs::write(&file, &bytes).is_err()) {
                 return Ok(None);
@@ -4433,6 +4484,36 @@ fn unframed(preview: &str) -> String {
 
 /// An attached document's summary for the opening (M1.13 rows): its kind and size in pages,
 /// whether it has text, and the first lines of its first page. Returns the text, for read_file.
+/// What read_file shows of a document from `start`: at most READ_CHARS characters of its pages.
+fn document_reply(path: &str, sha: &str, doc: &earendel_documents::Document, start: usize) -> Value {
+    let excerpt = match doc.excerpt(start, earendel_documents::READ_CHARS) {
+        Ok(excerpt) => excerpt,
+        Err(reason) => return dict(vec![("ok", json!(false)), ("path", s(path)), ("reason", s(&reason)), ("pages", json!(doc.pages.len()))]),
+    };
+    let mut out = dict(vec![
+        ("ok", json!(true)),
+        ("path", s(path)),
+        ("document", s(doc.kind.label())),
+        ("pages", json!(excerpt.pages)),
+        ("first_page", json!(excerpt.first)),
+        ("last_page", json!(excerpt.last)),
+        ("content", s(&excerpt.text)),
+    ]);
+    if !sha.is_empty() {
+        py::set(&mut out, "sha256", s(sha));
+    }
+    if excerpt.cut {
+        py::set(&mut out, "truncated", json!(true));
+    }
+    if let Some(next) = excerpt.next() {
+        py::set(&mut out, "next_page", json!(next));
+    }
+    if !doc.has_text() {
+        py::set(&mut out, "note", s("No text found: the pages may be scanned images, which read_file cannot read."));
+    }
+    out
+}
+
 fn describe_document(item: &mut Value, kind: Option<earendel_documents::Kind>, bytes: &[u8], lines: usize, chars: usize) -> Option<earendel_documents::Document> {
     let kind = kind?;
     py::set(item, "reference", json!(kind.is_reference()));

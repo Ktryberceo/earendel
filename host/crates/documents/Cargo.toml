@@ -19,3 +19,5 @@ zip = { version = "=8.6.0", default-features = false, features = ["deflate"] }
 quick-xml = "=0.41.0"
 # The PDF inflate check (same version the PDF parser already uses).
 flate2 = "=1.1.10"
+# Scanned pages through macOS Vision (docs/design/file-readers.md).
+earendel-media = { path = "../media" }

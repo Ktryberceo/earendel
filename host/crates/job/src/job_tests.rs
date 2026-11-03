@@ -1216,6 +1216,79 @@ fn query_table_gives_a_card_and_exact_totals_of_an_attached_table() {
     assert_eq!(call(json!({"path": "build/in/altro.csv"}))["reason"], json!("file_missing"));
 }
 
+/// docs/design/file-readers.md: an attached recording is read as its transcript with times, made
+/// once by earendel-media (the real Swift helper) and the engine's whisper (a fake engine here).
+#[test]
+fn read_file_gives_an_attached_recording_as_its_transcript_with_times() {
+    use std::io::{BufRead, BufReader, Read as _, Write as _};
+    let dir = std::env::temp_dir().join(format!("earendel-job-media-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let helper = dir.join("earendel-media");
+    let built = std::process::Command::new("swiftc")
+        .args(["-O", "-parse-as-library", "-target", "arm64-apple-macosx13.0", "-o"])
+        .arg(&helper)
+        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../media/swift/earendel-media.swift"))
+        .status()
+        .unwrap();
+    assert!(built.success());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let asked = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut r = BufReader::new(stream.try_clone().unwrap());
+            let (mut line, mut length, mut first) = (String::new(), 0usize, String::new());
+            while r.read_line(&mut line).unwrap() > 0 && line != "\r\n" {
+                if first.is_empty() {
+                    first = line.trim().to_string();
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+                line.clear();
+            }
+            let mut body = vec![0; length];
+            r.read_exact(&mut body).unwrap();
+            seen.lock().unwrap().push(first);
+            let reply = json!({"text": "Buongiorno a tutti.", "language": "italian", "segments": [{"start": 1.2, "end": 2.6, "text": "Buongiorno a tutti."}]}).to_string();
+            let mut stream = stream;
+            let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{reply}", reply.len());
+        }
+    });
+    std::env::set_var("EARENDEL_MEDIA_BIN", &helper);
+    std::env::set_var("EARENDEL_MEDIA_CACHE", dir.join("cache"));
+    std::env::set_var("EARENDEL_ENGINE_PORT", port.to_string());
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    // Three seconds of a quiet tone, larger than build/in/'s 1 MiB limit once padded with silence.
+    let mut samples = Vec::new();
+    for i in 0..16_000 * 40 {
+        let v = if i < 48_000 { ((i as f64 * 0.17).sin() * 3000.0) as i16 } else { 0 };
+        samples.extend_from_slice(&v.to_le_bytes());
+    }
+    attach(&job, &h, vec![("riunione.wav", earendel_media::wav(&samples))]);
+    let files = job.person_files_block();
+    assert!(files.contains("build/in/riunione.wav") && files.contains("an audio file; read_file returns its transcript with times"), "{files}");
+    let first = read(&job, &h, json!({"path": "build/in/riunione.wav"}));
+    assert_eq!(first["ok"], json!(true), "{first}");
+    assert_eq!(first["document"], json!("audio or video transcript"));
+    let content = first["content"].as_str().unwrap();
+    assert!(content.starts_with("--- page 1 of 1 ---\nriunione.wav: "), "{content}");
+    assert!(content.contains("00:40") && content.ends_with("[00:01] Buongiorno a tutti."), "{content}");
+    // Read again: from the job's memory, then from the media cache; whisper was asked once.
+    assert_eq!(read(&job, &h, json!({"path": "build/in/riunione.wav"}))["content"], first["content"]);
+    assert_eq!(*asked.lock().unwrap(), vec!["POST /v1/audio/transcriptions HTTP/1.1".to_string()]);
+    let missing = read(&job, &h, json!({"path": "build/in/altro.mp3"}));
+    assert_eq!(missing["reason"], json!("file_missing"), "{missing}");
+    std::env::remove_var("EARENDEL_ENGINE_PORT");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_background_command_runs_while_the_job_works_and_is_read_in_parts() {
     let ws = MemWs::with(&[("main.py", "print('ok')\n")]);

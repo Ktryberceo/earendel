@@ -73,6 +73,9 @@ pub enum Kind {
     Excel,
     PowerPoint,
     Notebook,
+    /// An audio or video file's transcript (earendel-media), paged like a document; never from a
+    /// file name and never parsed here.
+    Recording,
 }
 
 impl Kind {
@@ -96,6 +99,7 @@ impl Kind {
             Kind::Excel => "sheet",
             Kind::PowerPoint => "slide",
             Kind::Notebook => "cell",
+            Kind::Recording => "page",
         }
     }
 
@@ -106,6 +110,7 @@ impl Kind {
             Kind::Excel => "Excel workbook",
             Kind::PowerPoint => "PowerPoint presentation",
             Kind::Notebook => "Jupyter notebook",
+            Kind::Recording => "audio or video transcript",
         }
     }
 
@@ -161,10 +166,56 @@ pub fn extract(kind: Kind, bytes: &[u8]) -> Result<Document, String> {
 /// own: a hostile document costs a child, not the host. Without the helper (unit tests, a
 /// development build that did not build it) they run on a thread of this process instead,
 /// bounded the same way except that a timed-out thread can only be abandoned.
+///
+/// A PDF page with no text layer (a scan, a photographed page) is read by macOS Vision's OCR
+/// (earendel-media) when its helper is there; its header then says so.
 pub fn extract_with(kind: Kind, bytes: &[u8], limits: &Limits) -> Result<Document, String> {
-    match helper() {
+    let mut document = match helper() {
         Some(program) => extract_in_child(&program, kind, bytes, limits),
         None => extract_in_thread(kind, bytes, limits),
+    }?;
+    if kind == Kind::Pdf {
+        read_scanned(&mut document, bytes);
+    }
+    Ok(document)
+}
+
+/// A page with fewer characters than this has no usable text layer.
+const SCANNED_CHARS: usize = 20;
+
+/// OCR for the PDF pages without text. A page split in parts has text and names its PDF page
+/// ("page 4, part 1 of 2"); an unsplit one is the page after the one before it.
+fn read_scanned(document: &mut Document, bytes: &[u8]) {
+    let mut numbers = Vec::new();
+    let mut number = 0;
+    for (index, page) in document.pages.iter().enumerate() {
+        number = match page.origin.as_deref().and_then(|o| o.strip_prefix("page ")?.split(',').next()?.parse().ok()) {
+            Some(named) => named,
+            None => number + 1,
+        };
+        if page.origin.is_none() && page.text.trim().chars().count() < SCANNED_CHARS {
+            numbers.push((index, number));
+        }
+    }
+    if numbers.is_empty() || earendel_media::helper().is_none() {
+        return;
+    }
+    let wanted: Vec<usize> = numbers.iter().map(|(_, n)| *n).collect();
+    let Ok(read) = earendel_media::ocr_pdf_bytes(bytes, &wanted) else { return };
+    for (index, number) in numbers {
+        let Some((_, text)) = read.iter().find(|(n, _)| *n == number) else { continue };
+        let text = tidy(text);
+        if text.chars().count() > document.pages[index].text.trim().chars().count() {
+            document.pages[index] = Page { origin: Some(format!("page {number}, text read from the scanned image (OCR)")), text };
+        }
+    }
+}
+
+impl Document {
+    /// A text made elsewhere (a recording's transcript) in pages of [`PAGE_CHARS`], read by the same
+    /// excerpts as a document.
+    pub fn from_text(kind: Kind, text: &str) -> Document {
+        Document { kind, pages: paginate(vec![(None, text.to_string())], &LIMITS) }
     }
 }
 
@@ -185,6 +236,7 @@ pub fn kind_name(kind: Kind) -> &'static str {
         Kind::Excel => "xlsx",
         Kind::PowerPoint => "pptx",
         Kind::Notebook => "ipynb",
+        Kind::Recording => "recording",
     }
 }
 
@@ -308,6 +360,7 @@ fn units(kind: Kind, bytes: &[u8], limits: &Limits) -> Result<Units, String> {
         Kind::Excel => excel(bytes, limits),
         Kind::PowerPoint => slides(bytes, limits),
         Kind::Notebook => notebook(bytes),
+        Kind::Recording => Err("unknown_kind".into()),
     }
 }
 
