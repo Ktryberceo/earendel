@@ -9,6 +9,7 @@ import csv
 import io
 import random
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -717,6 +718,32 @@ class InventoryParts(unittest.TestCase):
 
     def test_part_e(self):
         self.check("E", 50)
+
+
+class InventoryPartB(unittest.TestCase):
+    """Part B of the live inventory has one check per inventory row, in order, nothing else."""
+
+    @staticmethod
+    def inventory_ids(letter: str) -> list[str] | None:
+        # output/ is not in git: the inventory lives in the main checkout, beside the worktrees.
+        common = subprocess.run(["git", "rev-parse", "--git-common-dir"], cwd=livekit.ROOT, capture_output=True, text=True).stdout.strip()
+        for root in (livekit.ROOT, (livekit.ROOT / common).resolve().parent if common else livekit.ROOT):
+            path = root / "output" / "final26-inventario.md"
+            if path.is_file():
+                section = path.read_text().split(f"\n## {letter}. ", 1)[1].split("\n## ", 1)[0]
+                return re.findall(rf"^\| ({letter}-\d{{3}}) \|", section, re.M)
+        return None
+
+    def test_part_b_has_exactly_the_inventory_rows(self):
+        import inventory
+        rows = inventory.load("B")
+        ids = [r.id for r in rows]
+        self.assertEqual(ids, [f"B-{i:03d}" for i in range(1, 174)])
+        self.assertTrue(all(r.title and callable(r.run) for r in rows))
+        expected = self.inventory_ids("B")
+        if expected is None:
+            self.skipTest("output/final26-inventario.md is not on this Mac")
+        self.assertEqual(ids, expected)
 
 
 if __name__ == "__main__":
