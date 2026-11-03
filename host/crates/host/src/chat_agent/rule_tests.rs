@@ -502,6 +502,38 @@ fn the_live_request_shape_of_a_total_over_an_attached_csv_is_settled_by_the_rule
     assert_eq!(routed(&mut image, false, &mut Routes::new()).1, 1);
 }
 
+/// Live final27w (2026-11-03 03:39): «Dal file allegato utenze-r093e.csv: quanto ho speso in totale per
+/// ogni anno? Dammi i tre totali.» with that CSV (120 rows, four bills) waited 15.88 s for the
+/// classifier: naming the attached file («file», «allegato», «utenze-r093e.csv») counted as asking for
+/// a file. The item may also carry its name only under `file` (attached by a pasted file URL).
+#[test]
+fn a_total_over_a_csv_that_the_message_names_is_settled_by_the_rules() {
+    let name = "utenze-r093e.csv";
+    let text = "[prova] Dal file allegato utenze-r093e.csv: quanto ho speso in totale per ogni anno? Dammi i tre totali.";
+    let csv = include_str!("../../../../../tests/fixtures/documents/utenze-r093e.csv");
+    let full = json!({"type": "file", "file": {"id": "6052a2c5", "filename": name, "meta": {"name": name, "content_type": "text/csv", "size": csv.len()}},
+                      "id": "6052a2c5", "url": "6052a2c5", "name": name, "status": "uploaded", "size": csv.len(), "error": "",
+                      "itemId": "i1", "context": "full", "content_type": "text/csv"});
+    let bare = json!({"type": "file", "id": "6052a2c5", "url": "6052a2c5", "status": "uploaded",
+                      "file": {"id": "6052a2c5", "filename": name, "meta": {"name": name, "content_type": "text/csv"}}});
+    for item in [full, bare] {
+        let mut body = json!({"model": "qwen3.6:35b-coding", "chat_id": "5ce3ada8", "id": "m1", "files": [item.clone()],
+                              "user_message": {"id": "u1", "parentId": null, "role": "user", "content": text, "files": [item.clone()]},
+                              "messages": [{"role": "user", "content": text, "files": [item.clone()]}]});
+        body[PREVIEW_KEY] = json!({"6052a2c5": csv.lines().take(3).collect::<Vec<_>>()});
+        body[TEXT_KEY] = json!({"6052a2c5": {"name": name, "text": csv}});
+        let (route, asked) = routed(&mut body, false, &mut Routes::new());
+        let route = route.unwrap();
+        assert_eq!((route["source"].clone(), route["route"].clone(), asked), (json!("rule"), json!("chat"), 0), "{item}");
+        assert_eq!(route["figures"], json!(true), "the answer comes from the filter's figures");
+    }
+    // Naming the attached file is not asking for one: a file to keep still goes to the classifier.
+    for text in ["Dal file allegato utenze-r093e.csv: calcola il totale per anno e salvalo in un file Excel",
+                 "Dal file allegato: quanto ho speso per anno? Esportalo in un file scaricabile"] {
+        assert_eq!(routed(&mut with_files(text, &[name]), false, &mut Routes::new()).1, 1, "{text}: still the classifier");
+    }
+}
+
 /// One attached file in the shape the app sends it: in `files`, in `user_message.files` and in the
 /// message's own `files`, with the preview and text the task loop adds before routing.
 fn live_attached(text: &str, name: &str) -> Value {

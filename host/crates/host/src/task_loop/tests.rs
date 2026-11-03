@@ -447,6 +447,74 @@ fn test_a_reply_closed_without_text_ends_at_once_and_says_so() {
     assert_eq!(turn.str("notice"), saved);
 }
 
+/// Live final27w (2026-11-03 03:40, `utenze-r093e.csv`): Heavy read 1,954 tokens, wrote 4 and stopped;
+/// Open WebUI closed the reply empty, no tool ran, and the person read «Arc ha terminato senza
+/// scrivere una risposta» 14 s later. A reply closed empty before any tool is asked once more, in the
+/// same message; only a second empty close is the failure.
+#[test]
+fn test_a_reply_closed_empty_before_any_tool_is_asked_once_more() {
+    let empty = json!({"role": "assistant", "content": "", "done": true, "output": []});
+    let answer = json!({"role": "assistant", "content": "2023: 2.422,49 €; 2024: 2.116,90 €; 2025: 2.015,83 €", "done": true, "output": []});
+    let asked = Arc::new(Mutex::new(0usize));
+    let seen = asked.clone();
+    let (host, calls, _dir) = fixture(move |call: &Call| {
+        if call.method == "POST" && call.path == "/api/chat/completions" {
+            *lock(&seen) += 1;
+            return ok(200, br#"{"status": true, "task_id": "t2"}"#);
+        }
+        if call.method == "GET" && call.path.starts_with("/api/v1/chats/") {
+            let reply = if *lock(&seen) == 0 { empty.clone() } else { answer.clone() };
+            return ok(200, &super::view::dumps(&json!({"chat": {"history": {"messages": {"asst": reply}}}})));
+        }
+        if call.path.ends_with("/event") {
+            return ok(200, b"true");
+        }
+        ok(200, br#"{"status": true}"#)
+    });
+    fast(&host);
+    let turn = chat_turn("analysis", 30.0, monotonic());
+    run(&host, async {
+        recall(host.clone(), json!({"id": "asst", "messages": [{"role": "user", "content": "Quanto ho speso per anno?"}]}),
+               headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), turn.clone(), Task::new()).await.unwrap();
+    });
+    assert_eq!(*lock(&asked), 1, "asked once more, in the same message: {:?}", paths(&calls));
+    assert_eq!(turn.get("outcome"), json!("risposta"));
+    assert!(!saved_text(&calls).unwrap_or_default().contains("senza scrivere"));
+}
+
+/// Asked once more and closed empty again: the turn ends at once and says so, never a third time.
+#[test]
+fn test_a_reply_closed_empty_twice_ends_and_says_so() {
+    let asked = Arc::new(Mutex::new(0usize));
+    let seen = asked.clone();
+    let (host, calls, _dir) = fixture(move |call: &Call| {
+        if call.method == "POST" && call.path == "/api/chat/completions" {
+            *lock(&seen) += 1;
+            return ok(200, br#"{"status": true}"#);
+        }
+        if call.method == "GET" && call.path.starts_with("/api/v1/chats/") {
+            // Each attempt saves its own empty reply (a new output id), as Open WebUI does.
+            let reply = json!({"role": "assistant", "content": "", "done": true, "output": [], "attempt": *lock(&seen)});
+            return ok(200, &super::view::dumps(&json!({"chat": {"history": {"messages": {"asst": reply}}}})));
+        }
+        if call.path.ends_with("/event") {
+            return ok(200, b"true");
+        }
+        ok(200, br#"{"status": true}"#)
+    });
+    fast(&host);
+    let turn = chat_turn("analysis", 30.0, monotonic());
+    let started = monotonic();
+    run(&host, async {
+        recall(host.clone(), json!({"id": "asst"}), headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), turn.clone(), Task::new()).await.unwrap();
+    });
+    // The second empty close counts after 10 s unchanged (ASK_AGAIN_S), well before the 30 s limit.
+    assert!(monotonic() - started < 15.0, "waited {:.1} s", monotonic() - started);
+    assert_eq!(*lock(&asked), 1, "never a third attempt");
+    assert_eq!(turn.get("outcome"), json!("fallita"));
+    assert!(saved_text(&calls).unwrap().contains("senza scrivere una risposta"));
+}
+
 /// The same reply still open at the limit: the notice says tools ran and no answer was written.
 #[test]
 fn test_tools_that_never_lead_to_an_answer_expire_with_what_happened() {

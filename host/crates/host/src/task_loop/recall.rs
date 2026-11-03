@@ -391,7 +391,7 @@ pub async fn wait_message(host: &Host, chat_id: &str, message_id: &str, headers:
             }
             // Closed with nothing visible and no tool running: no more text will come. Seen twice
             // unchanged, so a save caught between `done` and its text is not judged.
-            let closed = saw_change
+            let closed = (saw_change || settled_after_asking(turn))
                 && get(&message, "done") == &json!(true)
                 && prose.is_empty()
                 && !truthy(get(&view, "pending"))
@@ -400,7 +400,11 @@ pub async fn wait_message(host: &Host, chat_id: &str, message_id: &str, headers:
             if !closed {
                 closed_empty = None;
             } else if closed_empty.as_deref() == Some(current.as_str()) {
-                message["_earendel"] = reasoning::ended_empty(&lock(&turn.data), monotonic());
+                if ask_again(turn, deadline()) {
+                    message[ASK_AGAIN] = json!(true);
+                } else {
+                    message["_earendel"] = reasoning::ended_empty(&lock(&turn.data), monotonic());
+                }
                 return Ok(Some(message));
             } else {
                 closed_empty = Some(current);
@@ -412,6 +416,40 @@ pub async fn wait_message(host: &Host, chat_id: &str, message_id: &str, headers:
         sleep_for(pause.min(deadline() - monotonic()).max(0.0)).await;
         pause = poll_max.min(pause * 1.5);
     }
+}
+
+/// Marks a reply closed empty that the turn sends once more.
+const ASK_AGAIN: &str = "_earendel_ask_again";
+/// Time the second attempt needs at least (a short answer at the slowest measured chat speed), on top
+/// of reading the attachments again (`read_s`).
+const ASK_AGAIN_S: f64 = 10.0;
+
+fn read_s(data: &Value) -> f64 {
+    get(data, "read_s").as_f64().unwrap_or(0.0).max(0.0)
+}
+
+/// Asked once more and that long ago: an empty close counts even unchanged (two empty replies save
+/// the same snapshot).
+fn settled_after_asking(turn: &TurnRef) -> bool {
+    let data = lock(&turn.data);
+    get(&data, "asked_again_at").as_f64().is_some_and(|at| monotonic() - at >= ASK_AGAIN_S + read_s(&data))
+}
+
+/// Live final27w (2026-11-03): Heavy wrote 4 tokens and stopped before any tool, and the turn failed
+/// 2 s after the reply opened. Such a close is asked once more in the same message, with time left;
+/// after a tool ran, or a second time, the empty close is the answer's failure. A calculation keeps
+/// its own end (its verified number).
+fn ask_again(turn: &TurnRef, deadline: f64) -> bool {
+    let data = lock(&turn.data);
+    let again = !truthy(get(&data, "asked_again"))
+        && get(&data, "tools_seen").as_f64().unwrap_or(0.0) == 0.0
+        && get(&data, "kind").as_str() != Some(reasoning::CALCULATION)
+        && deadline - monotonic() >= 2.0 * ASK_AGAIN_S + read_s(&data);
+    drop(data);
+    if again {
+        turn.update(&[("asked_again", json!(true)), ("asked_again_at", json!(monotonic()))]);
+    }
+    again
 }
 
 /// Receipt + authorized bytes + metadata. Old attachments and prose are not proof.
@@ -706,13 +744,14 @@ pub async fn recall(host: Arc<Host>, body: Value, headers: Headers, chat_id: Str
                 continue;
             }
             let decided = message.as_object_mut().and_then(|m| m.shift_remove("_earendel"));
+            let again = message.as_object_mut().and_then(|m| m.shift_remove(ASK_AGAIN)).is_some();
             let view = assess(&message)?;
             if let Some(decided) = decided.filter(|d| !truthy(get(d, "wait"))) {
                 apply_decision(&host, &turn, &auth, &chat_id, &message_id, Some(&message), &decided).await?;
                 line(step);
                 return Ok(());
             }
-            if truthy(get(&view, "finished")) {
+            if truthy(get(&view, "finished")) && !again {
                 turn.update(&[("settled", json!(true)), ("outcome", json!("risposta")), ("phase", json!("risposta")), ("notice", json!(""))]);
                 host.remember(&turn);
                 line(step);

@@ -1046,6 +1046,20 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-03 — Naming the attached file is not asking for a file; an empty close before any tool deserves one more try.**
+  final27w 03:39 (events `9e56e90a…`): «Dal file allegato utenze-r093e.csv: quanto ho speso in totale per ogni
+  anno? Dammi i tre totali.» had `keyword_route: file` and the table rule refused it on «file»/«allegato»,
+  so the classifier took 15.88 s; the same question without the lead-in had gone by rule in 0.08 s
+  (final27v). Words that point at the attachment must be told apart from words that ask for a file to
+  keep. Taking «allegato» out also showed that it had been the only thing keeping «Mi serve un programma
+  in Node che calcoli la media…» (bench a1/a02) off the table rule: the rule now refuses program words
+  itself. Then Heavy read 1,954 tokens, wrote 4 and stopped (llama-server task 111), while Open WebUI was
+  still embedding the CSV (03:39:26 → 03:40:19, 53 s). Why it wrote 4 tokens is **not proven**. The host
+  now asks once more in the same message. Two identical empty replies save the same snapshot, so after
+  the resend an unchanged empty close counts after 10 s plus the reading time.
+  Tests: `a_total_over_a_csv_that_the_message_names_is_settled_by_the_rules`,
+  `test_a_reply_closed_empty_before_any_tool_is_asked_once_more`, `test_a_reply_closed_empty_twice_ends_and_says_so`.
+
 - **2026-11-02 — Live testing while the founder uses the Mac: what works in the background.**
 
 final27's live test ran behind Giuseppe's own windows (his rule: never his mouse or keyboard). Works with
