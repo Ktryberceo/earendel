@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Voice: Arc hears the person while a job runs, and says why when it cannot
+- Live final28e (12:55–13:00, a job on Heavy, swap ~25 of 26.6 GB): every voice chunk was refused,
+  «voice: transcription not started (1.5 GB needed, 0.0 GB available)», and the chat showed «Error
+  transcribing chunk: External: 503, message='Service Unavailable', url=…». The transcriber and the
+  speech server are now judged by the chat models' rule: macOS's own figure while swap is steady, the
+  strict one while it grows. Without room a request waits up to 15 s, then is refused with a sentence
+  in the app's language («Arc non riesce ad ascoltare adesso: la memoria del Mac è piena…»). Open WebUI
+  now shows that sentence: it read the engine's message after aiohttp had already released the body
+  (scripts/patch_open_webui.py).
+
 ### Job: a command cut short by its background server's end no longer cancels the job
 - Live final28d («somma-web»): the server started in the background ended while a `sleep 3` ran beside it;
   the sandbox stops that command before releasing the server's ports, and reported it as cancelled, so the

@@ -37,6 +37,65 @@ def module_of(text, folder):
     return module
 
 
+class Response:
+    """aiohttp's ClientResponse as `_transcribe_openai` uses it: raise_for_status releases the body
+    first, so a later json() fails, as in aiohttp 3.13."""
+
+    def __init__(self, status, body):
+        self.status, self.body, self.released = status, body, False
+
+    def raise_for_status(self):
+        if self.status >= 400:
+            self.released = True
+            raise RuntimeError(f"{self.status}, message='Service Unavailable', url='http://127.0.0.1:11434/v1/audio/transcriptions'")
+
+    async def json(self):
+        if self.released:
+            raise RuntimeError('Connection closed')
+        return self.body
+
+
+AUDIO_STUBS = """import json, os
+class HTTPException(Exception):
+    def __init__(self, status_code, detail):
+        super().__init__(detail)
+        self.status_code, self.detail = status_code, detail
+class log:
+    @staticmethod
+    def exception(e):
+        pass
+class JSONCodec:
+    dumps = staticmethod(json.dumps)
+class _File:
+    async def __aenter__(self):
+        return self
+    async def __aexit__(self, *a):
+        return False
+    async def write(self, text):
+        pass
+class aiofiles:
+    @staticmethod
+    def open(*a):
+        return _File()
+"""
+
+
+def transcription_module(block, folder):
+    """`block` as the tail of `_transcribe_openai`'s try, with the rest of its error handler."""
+    rest = ("        log.exception(e)\n        detail = None\n        if r is not None:\n            try:\n"
+            "                res = await r.json()\n                if 'error' in res:\n"
+            "                    detail = f'External: {res[\"error\"].get(\"message\", \"\")}'\n"
+            "            except Exception:\n                detail = f'External: {e}'\n"
+            "        raise Exception(detail if detail else 'Open WebUI: Server Connection Error')\n")
+    text = AUDIO_STUBS + "async def handler(r, file_dir='/tmp', id='x'):\n    try:\n        pass\n" + block + rest
+    path = Path(folder) / 'audio_m.py'
+    path.write_text(text, encoding='utf-8')
+    spec = importlib.util.spec_from_file_location('audio_m', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class OpenWebUIPatch(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -70,12 +129,32 @@ class OpenWebUIPatch(unittest.TestCase):
         self.assertEqual(title, listing.splitlines()[0][:80])
         self.assertLessEqual(len(title), 80)
 
+    def test_the_engine_s_refusal_reaches_the_person_instead_of_aiohttp_s_status_line(self):
+        old = next(o for name, o, _ in pw.PATCHES if name == pw.AUDIO)
+        refusal = 'Arc non riesce ad ascoltare adesso: la memoria del Mac è piena. Riprova tra poco, o scrivi il messaggio.'
+        before = transcription_module(old, self.dir.name)
+        with self.assertRaises(Exception) as raised:
+            asyncio.run(before.handler(Response(503, {'error': {'message': refusal}})))
+        self.assertIn("503, message='Service Unavailable'", str(raised.exception), 'the live toast, final28e')
+        after = transcription_module(self.patched(old), self.dir.name)
+        with self.assertRaises(after.HTTPException) as raised:
+            asyncio.run(after.handler(Response(503, {'error': {'message': refusal}})))
+        self.assertEqual((raised.exception.status_code, raised.exception.detail), (503, refusal))
+        # Without a message the error is Open WebUI's own, as before; a 200 is the transcription.
+        with self.assertRaises(Exception) as raised:
+            asyncio.run(after.handler(Response(502, {'detail': 'x'})))
+        self.assertNotIsInstance(raised.exception, after.HTTPException)
+        self.assertEqual(asyncio.run(after.handler(Response(200, {'text': 'ciao'}))), {'text': 'ciao'})
+
     def test_every_patch_matches_once_and_a_different_file_stops_the_build(self):
         site = Path(self.dir.name) / 'site'
-        target = site / pw.MIDDLEWARE
-        target.parent.mkdir(parents=True)
-        target.write_text('# head\n' + ''.join(o for _, o, _ in pw.PATCHES) + '# tail\n', encoding='utf-8')
+        for name in {n for n, _, _ in pw.PATCHES}:
+            target = site / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text('# head\n' + ''.join(o for n, o, _ in pw.PATCHES if n == name) + '# tail\n', encoding='utf-8')
         self.assertEqual(pw.apply(site), [])
+        self.assertIn('except HTTPException:', (site / pw.AUDIO).read_text(encoding='utf-8'))
+        target = site / pw.MIDDLEWARE
         text = target.read_text(encoding='utf-8')
         self.assertIn("if messages and 'model' in ctx:", text)
         self.assertIn("'data': title,", text)

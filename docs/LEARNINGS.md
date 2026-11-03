@@ -5,6 +5,22 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-03 — Every memory decision must read memory by the same rule; and aiohttp drops an error's
+  body.** final28e, 12:55–13:00: voice chunks during a job were all refused, «voice: transcription not
+  started (1.5 GB needed, 0.0 GB available)», with 62 % of memory free: `facade::audio` passed the strict
+  figure alone (`available_now`), which the chat models stopped trusting alone in final27r. Fix:
+  `policy::Reading::room` is the one rule (macOS's figure while swap is steady, the strict one while it
+  grows), used by `policy::fit` and by `voice::acquire`, which also waits up to `room_wait` (15 s)
+  instead of refusing on the spot. The toast «External: 503, message='Service Unavailable', url=…»
+  came from Open WebUI's `_transcribe_openai`: aiohttp's `raise_for_status()` releases the response,
+  so the handler's later `r.json()` failed and the engine's sentence was lost; the patch reads the
+  body first. Chosen over a reserved voice budget: the budget is the GPU's, the voice runs on the CPU,
+  and the refusal came from the reading, not the budget. Tests: voice
+  `with_swap_steady_the_voice_counts_macos_s_own_figure`,
+  `a_chunk_waits_briefly_for_room_and_the_transcriber_starts_once_it_is_there`,
+  `while_swap_grows_the_voice_waits_on_the_strict_figure_and_says_why`; Python
+  `test_the_engine_s_refusal_reaches_the_person_instead_of_aiohttp_s_status_line`.
+
 - **2026-11-03 — A refusal answered on the spot becomes a loop when the caller sends many requests.**
   final28b, 07:01: Open WebUI sent a long document's pieces to `/api/embed` together; with swap grown
   1.3 GB each one was refused at once and logged («qwen3-embedding-4b not loaded: … servono 0,0 GB, ne

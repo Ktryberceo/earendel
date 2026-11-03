@@ -62,6 +62,18 @@ pub struct Reading {
     pub swap_growth_gb: Option<f64>,
 }
 
+impl Reading {
+    /// The room a load is judged by ([`fit`]): the larger of the strict figure and macOS's own while
+    /// swap is steady, the strict figure alone while it grows.
+    pub fn room(&self) -> Option<f64> {
+        match (self.strict_gb, self.macos_gb) {
+            (Some(a), Some(b)) if self.swap_growth_gb.is_none() => Some(a.max(b)),
+            (None, b) if self.swap_growth_gb.is_none() => b,
+            (a, _) => a,
+        }
+    }
+}
+
 /// How long room outside the engine must have been there before a load counts on it ([`Settle`]).
 pub const ROOM_WINDOW: Duration = Duration::from_secs(120);
 /// After the engine's own memory changes (a load, an unload), readings wait this long before they
@@ -167,11 +179,7 @@ pub fn fit(v: &View, want: &str, need: f64, explicit: bool, may_leave: impl Fn(&
     // macOS's own figure counts while swap is steady, for every load (final27r: the strict reading said
     // 3.8 GB with `memory_pressure` at 53 % free and swap still, and Heavy waited).
     let _ = explicit;
-    let room = match (v.reading.strict_gb, v.reading.macos_gb) {
-        (Some(a), Some(b)) if growth.is_none() => Some(a.max(b)),
-        (None, b) if growth.is_none() => b,
-        (a, _) => a,
-    };
+    let room = v.reading.room();
     let used = v.used_gb(want);
     let mut leaving: Vec<&Model> = v.models.iter().filter(|m| m.loaded && !m.busy && m.id != want && may_leave(m)).collect();
     leaving.sort_by(|a, b| a.kept.cmp(&b.kept).then(a.gb.total_cmp(&b.gb)).then(a.last_used.cmp(&b.last_used)));
