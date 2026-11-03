@@ -746,5 +746,42 @@ class InventoryPartB(unittest.TestCase):
         self.assertEqual(ids, expected)
 
 
+class InventoryParts(unittest.TestCase):
+    """Each inventory part has one check per row of output/final26-inventario.md, in order. The
+    inventory lives in the main checkout's output/ (not in git): compared when found, otherwise
+    the IDs are checked for gaps and duplicates only."""
+
+    PARTS = ("C", "F")
+
+    @staticmethod
+    def inventory() -> str | None:
+        import subprocess
+        here = Path(__file__).resolve().parents[1]
+        common = subprocess.run(["git", "-C", str(here), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                capture_output=True, text=True).stdout.strip()
+        for root in (here, Path(common).parent if common else here):
+            path = root / "output" / "final26-inventario.md"
+            if path.is_file():
+                return path.read_text()
+        return None
+
+    def test_each_part_has_exactly_the_inventory_ids(self):
+        import importlib
+        text = self.inventory()
+        for part in self.PARTS:
+            ids = [row.id for row in importlib.import_module(f"inventory_parts.part_{part.lower()}").CHECKS]
+            self.assertEqual(len(ids), len(set(ids)), part)
+            self.assertEqual(ids, [f"{part}-{i:03d}" for i in range(1, len(ids) + 1)], part)
+            if text is not None:
+                expected = list(dict.fromkeys(re.findall(rf"^\| ({part}-\d{{3}}) \|", text, re.M)))
+                self.assertEqual(ids, expected, part)
+
+    def test_every_row_has_a_title_and_a_check(self):
+        import importlib
+        for part in self.PARTS:
+            for row in importlib.import_module(f"inventory_parts.part_{part.lower()}").CHECKS:
+                self.assertTrue(row.title.strip() and callable(row.run), row.id)
+
+
 if __name__ == "__main__":
     unittest.main()

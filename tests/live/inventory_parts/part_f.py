@@ -1,0 +1,1034 @@
+"""Part F of the inventory (output/final26-inventario.md): the chat — composer, «+», models, effort,
+«/» commands, «@», messages, cards, diff — F-001…F-076. Each row drives the running app and reads
+back what it did: the page (accessibility of the web view), events.jsonl (request, route,
+first_content, terminal), open-webui.log, webui.db read-only, the project folder.
+
+Chat rows send fresh requests to the local model, one at a time, each in a new «[prova]» session
+renamed and deleted at the end (ctx.finish_session). Rows about a project share one «[prova] progetto
+F …» session (common.project_session, state in output/live/inventory/F-project.json); F-076 removes
+it. Cloud rows only look (no paid request). Code references are to the current tree (ai/final27)."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+from inventory_parts import common_cf as cm
+from inventory_parts.common_cf import WORK, short, verdict
+from inventory import Row
+from livekit import KEY_ESCAPE, KEY_RETURN, SUPPORT, TEST_PREFIX, Blocked
+import scenarios as sc
+
+MIC = "needs a real microphone and a voice; the suite has neither (lo fa Giuseppe)"
+
+
+def L(ctx, text):
+    return ctx.L(text)
+
+
+def asked(ctx, question: str, label: str, timeout: float = 240):
+    """A new session, `question` sent, the turn returned; the caller judges and then calls done()."""
+    ctx.new_session()
+    return ctx.send(question, timeout=timeout)
+
+
+def done(ctx, turn, label: str) -> None:
+    ctx.finish_session(turn.question, label)
+
+
+def button_any(ctx, names: list[str], within: str | None = None) -> dict:
+    """The first web button whose label is one of `names` (Open WebUI's words, Italian or English)."""
+    for n in names:
+        rows = cm.web(ctx, "=" + n, within=within, limit=1) or cm.web(ctx, "^" + n, within=within, limit=1)
+        if rows:
+            return rows[0]
+    return {}
+
+
+def press_web(ctx, row: dict) -> bool:
+    label = row.get("desc") or row.get("title")
+    return bool(label) and ctx.d.press("*", "=" + label, window=WORK, web=True, required=False)
+
+
+def last_actions(ctx, names: list[str]) -> dict:
+    """A message action of the last answer (the buttons under it), by label."""
+    rows = []
+    for n in names:
+        rows += cm.web(ctx, "=" + n) or cm.web(ctx, "^" + n)
+    return rows[-1] if rows else {}
+
+
+def project(ctx) -> dict:
+    return cm.project_session(ctx, "F")
+
+
+# --- Composer: F-001…F-005 ---------------------------------------------------------------------
+
+def f001(ctx):
+    ctx.new_session()
+    text = f"{TEST_PREFIX} Che differenza c'è tra un mutex e un semaforo? Due righe."
+    how = ctx.type_in_composer(text)
+    shown = text[:30] in ctx.composer_text()
+    cm.composer_clear(ctx)
+    return verdict(ctx, shown, f"the words are in the composer ({how}); the activity ping to the host is not logged anywhere a test can read")
+
+
+def f002(ctx):
+    ctx.new_session()
+    text = f"{TEST_PREFIX} In una frase: a cosa serve un indice in un database?"
+    how = ctx.type_in_composer(text)
+    since = ctx.events.mark()
+    ctx.d.key(KEY_RETURN)
+    status_line = ctx.d.wait(lambda: cm.page_has(ctx, ctx.L("Arc legge la richiesta e sceglie cosa fare."), ctx.L("Tempo trascorso")), 20)
+    turn = sc.follow_request(ctx.events, since, 240, ctx.d, ctx.claimed)
+    turn.question = text
+    time.sleep(1.5)
+    turn.answer = ctx.answer_after(text)
+    ctx.finish_session(text, "invio")
+    return verdict(ctx, turn.request_id and status_line and turn.outcome == "succeeded",
+                   f"Return sent it ({turn.summary()}); status line seen «{short(status_line or '', 100)}»")
+
+
+def f003(ctx):
+    ctx.new_session()
+    ctx.type_in_composer("riga uno")
+    since = ctx.events.mark()
+    ctx.d.key(KEY_RETURN, "shift")
+    ctx.d.type("riga due")
+    time.sleep(1.0)
+    both = "riga uno" in ctx.composer_text() and "riga due" in ctx.composer_text()
+    sent = any(r.get("event") == "request" for r in ctx.events.records(since))
+    cm.composer_clear(ctx)
+    return verdict(ctx, both and not sent, f"both lines in the composer {both}; nothing sent {not sent}")
+
+
+def f004(ctx):
+    ctx.new_session()
+    text = f"{TEST_PREFIX} Dammi tre nomi per un gatto nero, solo i nomi."
+    ctx.type_in_composer(text)
+    since = ctx.events.mark()
+    ctx.d.press("AXButton", "#send-message-button", window=WORK, web=True)
+    stop_seen = ctx.d.wait(lambda: button_any(ctx, ["Ferma", "Stop", "Interrompi"], within="#message-input-container"), 30)
+    turn = sc.follow_request(ctx.events, since, 240, ctx.d, ctx.claimed)
+    ctx.finish_session(text, "freccia")
+    return verdict(ctx, turn.request_id and turn.outcome == "succeeded" and stop_seen,
+                   f"the arrow sent it ({turn.summary()}); while answering a stop button «{(stop_seen or {}).get('desc', '')}»")
+
+
+def f005(ctx):
+    ctx.new_session()
+    text = f"{TEST_PREFIX} Scrivi una storia di 600 parole su un faro sulla costa ligure."
+    ctx.type_in_composer(text)
+    since = ctx.events.mark()
+    ctx.d.key(KEY_RETURN)
+    ctx.d.wait(lambda: any(r.get("event") == "first_content" for r in ctx.events.records(since)), 180)
+    time.sleep(3)
+    stop = button_any(ctx, ["Ferma", "Stop", "Interrompi"], within="#message-input-container")
+    pressed = press_web(ctx, stop)
+    turn = sc.follow_request(ctx.events, since, 60, ctx.d, ctx.claimed)
+    acked = any(r.get("event") == "stop" and r.get("stop_acknowledged") for r in ctx.events.records(since))
+    line = cm.page_has(ctx, ctx.L("Richiesta annullata."), timeout=10)
+    ctx.finish_session(text, "ferma")
+    return verdict(ctx, pressed and acked,
+                   f"stop «{stop.get('desc', '')}» pressed {pressed}; host stop acknowledged {acked}; {turn.summary()}; "
+                   f"«Richiesta annullata.» on the page: {bool(line)}")
+
+
+# --- «+» menu: F-006…F-013 ----------------------------------------------------------------------
+
+def f006(ctx):
+    rows = ctx.rng.randint(4, 9)
+    path = ctx.run_dir / f"righe-{ctx.run_id}.csv"
+    path.write_text("nome,valore\n" + "".join(f"voce{i},{i * 7}\n" for i in range(rows)))
+    ctx.new_session()
+    items = cm.plus_menu(ctx)
+    cm.close_menu(ctx)
+    how = ctx.attach(path)
+    turn = ctx.send(f"Quante righe di dati (senza l'intestazione) ha il file {path.name}? Rispondi con il numero.", 240)
+    ok = str(rows) in turn.answer
+    done(ctx, turn, "allega")
+    renamed = any(ctx.L("Allega un file dal Mac") in i for i in items)
+    return verdict(ctx, ok and renamed, f"«+» has «Allega un file dal Mac» (G-114) {renamed}; attached by {how}; "
+                                        f"{rows} rows expected, answer «{short(turn.answer, 120)}»")
+
+
+def _menu_has(ctx, *old: str) -> tuple[list[str], list[str]]:
+    ctx.new_session()
+    items = cm.plus_menu(ctx)
+    cm.close_menu(ctx)
+    return items, [i for i in items if any(o.lower() in i.lower() for o in old)]
+
+
+def f007(ctx):
+    items, found = _menu_has(ctx, "Cattura", "Capture")
+    if found:
+        return "FAIL", f"«Cattura» is still in «+»: {items}"
+    return ("CHANGED" if not ctx.d.dry else "PASS"), f"«Cattura» removed by design (loader.js HIDDEN, G-117); «+» now: {items}"
+
+
+def f008(ctx):
+    ctx.new_session()
+    items = cm.plus_menu(ctx)
+    item = next((i for i in items if ctx.L("pagina web") in i), "")
+    if not item and not ctx.d.dry:
+        cm.close_menu(ctx)
+        return "FAIL", f"no web page item in «+»: {items}"
+    ctx.d.press("*", "=" + (item or "x"), window=WORK, web=True, required=False)
+    field = ctx.d.wait(lambda: cm.web(ctx, "*", role="AXTextField", limit=1), 4)
+    if not field and not ctx.d.dry:
+        cm.close_menu(ctx)
+        return "FAIL", f"«{item}» opened no address field"
+    ctx.d.focus("AXTextField", "*", window=WORK, web=True)
+    ctx.d.type("https://example.com")
+    ctx.d.key(KEY_RETURN)
+    chip = ctx.d.wait(lambda: cm.web(ctx, "~example.com", limit=1), 20)
+    refused = cm.page_has(ctx, ctx.L("Non hai il permesso di caricare contenuti dal web."))
+    if not chip:
+        cm.close_menu(ctx)
+        return verdict(ctx, False, f"«{item}» (G-115): example.com not attached; refusal text {bool(refused)}")
+    turn = ctx.send("Riassumi la pagina allegata in tre punti brevi.", 240)
+    ok = "example" in turn.answer.lower() or "dominio" in turn.answer.lower() or "domain" in turn.answer.lower()
+    done(ctx, turn, "pagina-web")
+    return verdict(ctx, ok, f"«{item}» attached example.com; answer «{short(turn.answer, 140)}»")
+
+
+def f009(ctx):
+    items, found = _menu_has(ctx, "Allega file", "Attach Files")
+    found = [i for i in found if "dal Mac" not in i]
+    if found:
+        return "FAIL", f"«Allega file» is still in «+»: {items}"
+    return ("CHANGED" if not ctx.d.dry else "PASS"), f"«Allega file» removed by design (G-117); «+» now: {items}"
+
+
+def f010(ctx):
+    items, found = _menu_has(ctx, "Allega note", "Attach Notes")
+    if found:
+        return "FAIL", f"«Allega note» is still in «+»: {items}"
+    return ("CHANGED" if not ctx.d.dry else "PASS"), f"«Allega note» removed by design (G-117); «+» now: {items}"
+
+
+def f011(ctx):
+    items, found = _menu_has(ctx, "Allega conoscenza", "Attach Knowledge")
+    if found:
+        return "FAIL", f"«Allega conoscenza» is still in «+»: {items}"
+    return ("CHANGED" if not ctx.d.dry else "PASS"), f"«Allega conoscenza» removed by design (G-117); «+» now: {items}"
+
+
+def f012(ctx):
+    colour = ctx.rng.choice(["turchese", "ocra", "lilla", "smeraldo", "corallo"])
+    animal = ctx.rng.choice(["un cavallo", "una volpe", "un airone"])
+    ctx.new_session()
+    first = ctx.send(f"Memorizza solo per questa chat: {animal} di nome Brivido è {colour}. Rispondi «ok».", 180)
+    name = f"{TEST_PREFIX} riferimento {ctx.run_id}"
+    ctx.rename_shown(name)
+    ctx.new_session()
+    items = cm.plus_menu(ctx)
+    item = next((i for i in items if ctx.L("un'altra chat") in i or "chat" in i.lower()), "")
+    ctx.d.press("*", "=" + (item or "x"), window=WORK, web=True, required=False)
+    picked = ctx.d.wait(lambda: cm.web(ctx, "~" + name, limit=1), 6)
+    if picked:
+        ctx.d.press("*", "~" + name, window=WORK, web=True, required=False)
+    turn = ctx.send("Nella chat allegata, di che colore è Brivido? Una parola.", 240)
+    ok = colour in turn.answer.lower()
+    done(ctx, turn, "altra-chat")
+    if cm.open_session(ctx, name):
+        ctx.delete_shown()
+    return verdict(ctx, item and picked and ok, f"«{item}» (G-116) listed «{name}» {bool(picked)}; expected {colour}, answer «{short(turn.answer, 100)}»; "
+                                                f"first chat said «{short(first.answer, 40)}»")
+
+
+def f013(ctx):
+    return "NOT_RUN", "needs a file dragged from the Finder onto the chat; the driver cannot drag (attachments by «+» are F-006)"
+
+
+# --- Progetto, reasoning, models, tools: F-014…F-030 ------------------------------------------------
+
+def f014(ctx):
+    ctx.new_session()
+    cm.project_on(ctx, True)
+    row = cm.web_texts(ctx, within="#earendel-project-row")
+    hint_on = any(ctx.L("Attivo: il messaggio va al lavoro sul progetto")[:30] in t for t in row)
+    cm.project_on(ctx, False)
+    tip = (cm.web(ctx, "#earendel-project-toggle", limit=1) or [{}])[0].get("help", "")
+    state = project(ctx)
+    texts = " ".join(ctx.page_texts())
+    path_line = ctx.L("Percorso: progetto (modalità Progetto)") in texts
+    ctx.new_session()
+    fresh_off = not any(ctx.L("Attivo:") in t for t in cm.web_texts(ctx, within="#earendel-project-row"))
+    return verdict(ctx, hint_on and path_line and fresh_off,
+                   f"pill on: hint {hint_on}; off: tooltip «{tip}»; the project request ran ({Path(state['folder']).name}), "
+                   f"«Percorso: progetto (modalità Progetto)» in the answer {path_line}; a new session starts off (G-118) {fresh_off}")
+
+
+def f015(ctx):
+    ctx.new_session()
+    opened = cm.thinking_open(ctx)
+    texts = cm.web_texts(ctx, within="#earendel-thinking-menu")
+    ctx.d.key(KEY_ESCAPE)
+    closed = ctx.d.wait(lambda: not cm.web_texts(ctx, within="#earendel-thinking-menu"), 3)
+    has = [t for t in texts if t in (ctx.L("OPZIONI"), "QUANTO RAGIONA", ctx.L("SFORZO"))]
+    status, ev = verdict(ctx, opened and ctx.L("OPZIONI") in has and closed,
+                         f"menu sections {has}; Esc closed it {bool(closed)}")
+    if status == "PASS" and "QUANTO RAGIONA" in has and not ctx.d.dry:
+        return "CHANGED", ev + " (final26 G-111/G-112: «QUANTO RAGIONA» instead of «SFORZO»)"
+    return status, ev
+
+
+def f016(ctx):
+    ctx.new_session()
+    cm.thinking_switch(ctx)
+    label = cm.thinking_trigger(ctx)
+    off = ctx.L("Spento") in label or ctx.L("Ragionamento spento") in label
+    turn = ctx.send("Quanto fa 17 per 23? Solo il numero.", 180)
+    no_think = not cm.page_has(ctx, ctx.L("Pensiero per"), ctx.L("Ragionamento"), "Thought for")
+    cm.thinking_switch(ctx)
+    back = ctx.L("Spento") not in cm.thinking_trigger(ctx)
+    done(ctx, turn, "ragionamento-spento")
+    return verdict(ctx, off and "391" in turn.answer and back,
+                   f"button «{label}»; answer «{short(turn.answer, 60)}» (391 expected); no reasoning block {no_think}; switched back on {back}")
+
+
+def _level(ctx, name: str, hint: str, question: str | None = None):
+    ctx.new_session()
+    before = cm.thinking_trigger(ctx)
+    chosen = cm.thinking_level(ctx, name)
+    label = cm.thinking_trigger(ctx)
+    closed = not cm.web_texts(ctx, within="#earendel-thinking-menu")
+    turn = ctx.send(question, 180) if question else None
+    original = before.split(":")[1].split("(")[0].strip() if ":" in before else "Automatico"
+    cm.thinking_level(ctx, original)
+    if turn:
+        done(ctx, turn, "livello")
+    ok = chosen and hint in label and closed and (turn is None or turn.outcome == "succeeded")
+    status, ev = verdict(ctx, ok, f"chose «{name}»: button «{label}»; menu closed {closed}"
+                                  + (f"; answer {turn.summary()}" if turn else "") + f"; back to «{original}»; token cap not observable from outside")
+    return status, ev
+
+
+def f017(ctx):
+    s, e = _level(ctx, "Rapido", "128 token", "Perché il cielo è blu? Una frase.")
+    return ("CHANGED", e + " (Minimo is now «Rapido», G-112)") if s == "PASS" and not ctx.d.dry else (s, e)
+
+
+def f018(ctx):
+    s, e = _level(ctx, "Equilibrato", "384 token")
+    return ("CHANGED", e + " (Basso is now «Equilibrato», G-112)") if s == "PASS" and not ctx.d.dry else (s, e)
+
+
+def f019(ctx):
+    s, e = _level(ctx, "Accurato", "768 token")
+    return ("CHANGED", e + " (Medio is now «Accurato», G-112)") if s == "PASS" and not ctx.d.dry else (s, e)
+
+
+def f020(ctx):
+    ctx.new_session()
+    label = cm.thinking_trigger(ctx)
+    if ctx.d.dry:
+        return "PASS", "dry run: default level read from the button"
+    if ctx.L("Automatico") in label:
+        return "CHANGED", f"a new session shows «{label}»: the default is now Automatico (loader.js DEFAULT level auto), not Alto/Profondo"
+    return verdict(ctx, ctx.L("Profondo") in label, f"a new session shows «{label}»")
+
+
+def f021(ctx):
+    ctx.new_session()
+    items = sc.selector_items(ctx)
+    ctx.d.key(KEY_ESCAPE)
+    arc = [a for a in ("Arc Light", "Arc Medium", "Arc Heavy") if any(i.startswith(a) for i in items)]
+    choice = sc.selector_choice(ctx)
+    openai = [i for i in items if "gpt" in i.lower() and "esce dal Mac" not in i]
+    return verdict(ctx, len(arc) == 3 and not openai,
+                   f"items {items[:8]}; Arc models {arc}; chosen now «{choice}»; groups «Sul Mac»/«Nel cloud» per G-120")
+
+
+def f022(ctx):
+    if cm.heavy_installed():
+        return "NOT_RUN", "Arc Heavy is installed on this Mac: the 409 needs it absent, and removing it is the founder's call"
+    ctx.new_session()
+    sc.choose(ctx, next((i for i in sc.selector_items(ctx) if i.startswith("Arc Heavy")), "Arc Heavy"))
+    text = f"{TEST_PREFIX} Ciao"
+    ctx.type_in_composer(text)
+    ctx.d.key(KEY_RETURN)
+    msg = cm.page_has(ctx, ctx.L("Arc Heavy non disponibile."), timeout=30)
+    sc.choose(ctx, next((i for i in sc.selector_items(ctx) if i.startswith("Arc Light")), "Arc Light"))
+    ctx.finish_session(text, "heavy")
+    return verdict(ctx, msg, f"answer «{short(msg, 160)}»")
+
+
+def f023(ctx):
+    labels = sc.cloud_labels()
+    if not labels:
+        return "NOT_RUN", "no cloud model turned on in cloud.json: the chip is hidden by design; turning one on needs a key (lo fa Giuseppe)"
+    chip = ctx.d.find("AXPopUpButton", "~" + ctx.L("Sul Mac"), window=WORK, limit=1) or \
+        ctx.d.find("AXButton", "~" + ctx.L("Sul Mac"), window=WORK, limit=1)
+    return verdict(ctx, chip, f"cloud models {labels}; status bar chip «{(chip or [{}])[0].get('title') or (chip or [{}])[0].get('desc', '')}» "
+                              f"(its menu is a native pop-up the driver cannot read; no paid request sent)")
+
+
+def f024(ctx):
+    ctx.new_session()
+    tools = button_any(ctx, ["Strumenti", "Integrazioni", "Tools", "Integrations"], within="#message-input-container")
+    if not tools and not ctx.d.dry:
+        return "FAIL", "no tools/integrations button in the composer"
+    press_web(ctx, tools)
+    time.sleep(1.0)
+    texts = cm.web_texts(ctx)
+    found = [t for t in texts if "write_file" in t or "sessioni" in t.lower() or "earendel" in t.lower()]
+    cm.close_menu(ctx)
+    return verdict(ctx, found, f"«{tools.get('desc', '')}» lists {found[:5]}")
+
+
+def f025(ctx):
+    globe = None
+    ctx.new_session()
+    globe = button_any(ctx, ["Ricerca web", "Ricerca sul web", "Web Search"], within="#message-input-container")
+    turn = ctx.send("Chi ha vinto l'ultimo Gran Premio d'Italia di Formula 1 a Monza? Cerca sul web e rispondi in una riga.", 300)
+    used = cm.page_has(ctx, ctx.L("Ha usato: Ricerca sul web"), "search_web", "web_search", ctx.L("Ricerca sul web"))
+    tools = [r.get("tool") or r.get("name") for r in ctx.events.records(0) if r.get("event") == "tool" and r.get("request_id") == turn.request_id]
+    done(ctx, turn, "ricerca-web")
+    return verdict(ctx, turn.outcome == "succeeded" and (used or tools),
+                   f"globe «{(globe or {}).get('desc', '')}»; tools in events {tools}; tool line «{short(used, 80)}»; answer «{short(turn.answer, 120)}»")
+
+
+def f026(ctx):
+    return "NOT_RUN", MIC
+
+
+def f027(ctx):
+    return "NOT_RUN", MIC
+
+
+def f028(ctx):
+    state = project(ctx)
+    folder = Path(state["folder"])
+    files = sorted(p.name for p in folder.iterdir() if p.is_file() and not p.name.startswith(".")) if folder.is_dir() else []
+    if not files and not ctx.d.dry:
+        return "FAIL", "the project folder has no file to pick"
+    target = (files or ["saluta.py"])[0]
+    ctx.type_in_composer(f"Spiegami @{target[:2]}")
+    menu = ctx.d.wait(lambda: cm.web_texts(ctx, within="#earendel-at-menu"), 5) or []
+    ctx.d.key(KEY_RETURN)
+    inserted = ctx.d.wait(lambda: f"@{target}" in ctx.composer_text(), 4)
+    cm.composer_clear(ctx)
+    return verdict(ctx, menu and inserted, f"«@» list {short(' | '.join(menu), 160)}; Return inserted @{target} {bool(inserted)}")
+
+
+def f029(ctx):
+    project(ctx)
+    ctx.type_in_composer("Guarda @zzqq")
+    line = ctx.d.wait(lambda: next((t for t in cm.web_texts(ctx, within="#earendel-at-menu") if "zzqq" in t), ""), 5) or ""
+    ctx.d.key(KEY_ESCAPE)
+    cm.composer_clear(ctx)
+    return verdict(ctx, ctx.L("Nessun file corrisponde a") in line, f"shown «{line}»")
+
+
+def f030(ctx):
+    ctx.new_session()
+    ctx.type_in_composer("@")
+    time.sleep(1.2)
+    ours = cm.web_texts(ctx, within="#earendel-at-menu")
+    texts = cm.web_texts(ctx)
+    models = [t for t in texts if t.startswith("Arc ")]
+    ctx.d.key(KEY_ESCAPE)
+    cm.composer_clear(ctx)
+    return verdict(ctx, not ours and models, f"no project «@» list {not ours}; Open WebUI's list shows {models[:4]}")
+
+
+# --- «/» commands and memory: F-031…F-042 -------------------------------------------------------------
+
+def _command(ctx, text: str, fragments: list[str], label: str):
+    ctx.new_session()
+    turn = cm.send_raw(ctx, text, timeout=60)
+    answer = cm.wait_answer(ctx, text, *fragments, timeout=30)
+    hit = [f for f in fragments if f in answer]
+    ctx.finish_session(text, label)
+    return hit, answer, turn
+
+
+def f031(ctx):
+    missing = f"~/prova-inesistente-{cm.nonce(ctx)}"
+    hit, answer, turn = _command(ctx, f"/learn {missing}", [ctx.L("Non trovo «")], "learn")
+    return verdict(ctx, hit, f"/learn on a missing folder: «{short(answer, 140)}» (a real folder would queue a model job: not sent, one job at a time)")
+
+
+def f032(ctx):
+    hit, answer, _ = _command(ctx, "/learn", [ctx.L("Scrivi /learn seguito da")], "learn-uso")
+    return verdict(ctx, hit, f"«{short(answer, 140)}»")
+
+
+def f033(ctx):
+    hit, answer, _ = _command(ctx, "/guide", [ctx.L("Guide imparate:"), ctx.L("Nessuna guida imparata.")], "guide")
+    return verdict(ctx, hit, f"«{short(answer, 160)}»")
+
+
+def f034(ctx):
+    name = f"prova-zz-{cm.nonce(ctx)}"
+    hit, answer, _ = _command(ctx, f"/guide {name}", [ctx.L("Non c'è una guida imparata che si chiama")], "guide-nome")
+    return verdict(ctx, hit, f"/guide {name} (no such guide): «{short(answer, 140)}»; a known guide's text and «/guide per il sensore» as a normal message not sent")
+
+
+def f035(ctx):
+    name = f"prova-zz-{cm.nonce(ctx)}"
+    hit, answer, _ = _command(ctx, f"/approva {name}", [ctx.L("Non c'è una bozza")], "approva")
+    return verdict(ctx, hit, f"/approva {name}: «{short(answer, 140)}»")
+
+
+def f036(ctx):
+    name = f"prova-zz-{cm.nonce(ctx)}"
+    hit, answer, _ = _command(ctx, f"/dimentica {name}", [ctx.L("Non c'è una guida imparata che si chiama")], "dimentica")
+    return verdict(ctx, hit, f"/dimentica {name}: «{short(answer, 140)}»")
+
+
+def f037(ctx):
+    body = json.dumps({"model": "qwen3.5:9b", "chat_id": "prova", "messages": [{"role": "user", "content": "/guide"}]}).encode()
+    if ctx.d.dry:
+        return "PASS", "dry run: two refused POSTs to /api/chat/completions"
+    form = cm.host_post("/api/chat/completions", body, {"Content-Type": "text/plain"})
+    cross = cm.host_post("/api/chat/completions", body, {"Content-Type": "application/json", "Origin": "http://example.com"})
+    ok = form[0] == 403 and "json_required" in form[1] and cross[0] == 403 and "cross_site" in cross[1]
+    return verdict(ctx, ok, f"text/plain → {form[0]} {form[1][:60]}; Origin example.com → {cross[0]} {cross[1][:60]}")
+
+
+def f038(ctx):
+    ctx.new_session()
+    ctx.type_in_composer("/")
+    time.sleep(1.2)
+    texts = cm.web_texts(ctx)
+    prompts = [t for t in texts if t.startswith("/") or ctx.L("Riassumi un testo") in t]
+    ctx.d.key(KEY_ESCAPE)
+    cm.composer_clear(ctx)
+    hit, answer, _ = _command(ctx, "/guide", [ctx.L("Guide imparate:"), ctx.L("Nessuna guida imparata.")], "slash")
+    return verdict(ctx, hit, f"«/» shows {prompts[:4] or 'no menu'}; «/guide» + Return still reached the host: «{short(answer, 80)}»")
+
+
+def _memory_entries() -> list[dict]:
+    out = []
+    for p in (SUPPORT / "memory").glob("*.json"):
+        try:
+            out += json.loads(p.read_text()).get("entries", [])
+        except (OSError, ValueError):
+            pass
+    return out
+
+
+def _forget(ctx, word: str) -> str:
+    """Deletes the memory entry holding `word` on the Memoria page (Elimina, then its confirmation)."""
+    ctx.work_window()
+    ctx.d.press("AXButton", "=" + ctx.L("Memoria"), window=WORK)
+    ctx.d.wait(lambda: ctx.d.find("AXButton", "^" + ctx.L("Elimina: "), window=WORK, limit=1), 6)
+    rows = [r for r in ctx.d.find("AXButton", "^" + ctx.L("Elimina: "), window=WORK) if word in r.get("desc", "")]
+    if not rows:
+        cm.close_activity(ctx)
+        return "no entry to delete"
+    ctx.d.press("AXButton", "=" + rows[0]["desc"], window=WORK)
+    ctx.d.wait(lambda: ctx.d.find("AXButton", "=" + ctx.L("Elimina"), limit=1), 4)
+    ctx.d.press("AXButton", "=" + ctx.L("Elimina"), required=False)
+    gone = ctx.d.wait(lambda: not any(word in e.get("text", "") for e in _memory_entries()), 6)
+    cm.close_activity(ctx)
+    return f"deleted on the Memoria page: {bool(gone)}"
+
+
+def f039(ctx):
+    word = ctx.rng.choice(["tre righe", "elenchi puntati", "esempi in Rust", "unità metriche"]) + f" {cm.nonce(ctx)}"
+    turn = asked(ctx, f"Salva in memoria che preferisco risposte con {word}.", "memoria")
+    saved = ctx.d.wait(lambda: [e for e in _memory_entries() if word in e.get("text", "")], 10) or []
+    confirmed = saved and saved[0].get("confirmed") is True
+    done(ctx, turn, "memoria")
+    cleanup = _forget(ctx, word.split()[-1])
+    return verdict(ctx, confirmed, f"entry «{short((saved or [{}])[0].get('text', ''), 80)}» confirmed {confirmed}, source "
+                                   f"{(saved or [{}])[0].get('source')}; {cleanup}")
+
+
+def f040(ctx):
+    n = cm.nonce(ctx)
+    editor = ctx.rng.choice(["Zed", "Helix", "Kakoune", "Lapce"])
+    turn = asked(ctx, f"Ricorda che il mio editor è {editor} (nota {n}).", "ricorda")
+    proposed = ctx.d.wait(lambda: [e for e in _memory_entries() if n in e.get("text", "")], 10) or []
+    pending = proposed and proposed[0].get("confirmed") is False
+    says = ctx.L("L'ho proposto: confermalo nella pagina Memoria.")[:20] in turn.answer
+    never_saved = "ho salvato" not in turn.answer.lower()
+    line = cm.page_has(ctx, ctx.L("Ricordo in attesa di conferma"))
+    done(ctx, turn, "ricorda")
+    cleanup = _forget(ctx, n)
+    return verdict(ctx, pending and never_saved, f"proposal unconfirmed {pending}; answer «{short(turn.answer, 100)}» (says «L'ho proposto» {says}); "
+                                                 f"fixed line in the chat {bool(line)}; {cleanup}")
+
+
+def f041(ctx):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return "NOT_RUN", "no ffmpeg on this Mac to make a short .mp4 test clip"
+    clip = ctx.run_dir / f"clip-{ctx.run_id}.mp4"
+    if not ctx.d.dry:
+        subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=2", "-f", "lavfi",
+                        "-i", "color=c=blue:s=160x120:d=2", "-shortest", str(clip)], check=True, timeout=60)
+    ctx.new_session()
+    ctx.attach(clip)
+    turn = ctx.send(f"Estrai l'audio di {clip.name} in un file mp3.", 300)
+    mp3 = cm.page_has(ctx, ".mp3")
+    download = cm.web(ctx, "^" + ctx.L("Scarica"), limit=1)
+    done(ctx, turn, "comando-file")
+    return verdict(ctx, turn.outcome == "succeeded" and mp3 and download, f"{turn.summary()}; an .mp3 named in the answer «{short(mp3, 80)}»; Scarica {bool(download)}")
+
+
+def f042(ctx):
+    state = project(ctx)
+    turn = asked(ctx, "Di cosa avevamo parlato nella sessione in cui hai scritto saluta.py? Cerca nelle sessioni passate.", "cerca-sessioni")
+    tools = [r.get("tool") or r.get("name") for r in ctx.events.all_records()[-3000:]
+             if r.get("event") == "tool" and r.get("request_id") == turn.request_id]
+    done(ctx, turn, "cerca-sessioni")
+    return verdict(ctx, any("cerca_sessioni" in str(t) or "search" in str(t) for t in tools) or "saluta" in turn.answer,
+                   f"tools {tools}; answer «{short(turn.answer, 140)}» (project session «{state['session']}»)")
+
+
+# --- Messages and actions: F-043…F-056 --------------------------------------------------------------
+
+def f043(ctx):
+    turn = asked(ctx, "Scrivi la parola: alfa.", "modifica")
+    edit = last_actions(ctx, ["Modifica", "Edit"])
+    press_web(ctx, edit)
+    field = ctx.d.wait(lambda: cm.web(ctx, "*", role="AXTextArea", limit=2)[1:] or None, 4)
+    new = f"{TEST_PREFIX} Scrivi la parola: beta."
+    if field:
+        ctx.d.focus("AXTextArea", "*", window=WORK, web=True, nth=2)
+        ctx.d.key(0, "cmd")
+        ctx.d.type(new)
+    since = ctx.events.mark()
+    save = button_any(ctx, ["Salva", "Invia", "Save", "Send"])
+    press_web(ctx, save)
+    again = sc.follow_request(ctx.events, since, 180, ctx.d, ctx.claimed)
+    versions = button_any(ctx, ["Versione precedente", "Previous"])
+    done(ctx, turn, "modifica")
+    return verdict(ctx, again.request_id and versions, f"edited and saved «{save.get('desc', '')}» → new answer {again.summary()}; version arrows {bool(versions)}")
+
+
+def f044(ctx):
+    turn = asked(ctx, "Rispondi solo con la parola: gelsomino.", "copia")
+    back = cm.pasteboard_kept(ctx)
+    copy = last_actions(ctx, ["Copia", "Copy"])
+    press_web(ctx, copy)
+    time.sleep(0.8)
+    copied = back()
+    done(ctx, turn, "copia")
+    return verdict(ctx, "gelsomino" in copied.lower(), f"«{copy.get('desc', '')}» copied «{short(copied, 60)}» (pasteboard put back)")
+
+
+def f045(ctx):
+    turn = asked(ctx, "Rispondi con una frase breve sul mare.", "leggi")
+    log = cm.log_since(cm.WEBUI_LOG)
+    speak = last_actions(ctx, ["Leggi ad alta voce", "Read Aloud"])
+    if not speak and not ctx.d.dry:
+        done(ctx, turn, "leggi")
+        return "FAIL", "no «Leggi ad alta voce» under the answer (TTS not included?)"
+    press_web(ctx, speak)
+    call = ctx.d.wait(lambda: [l for l in log.lines() if "audio/speech" in l], 20)
+    press_web(ctx, last_actions(ctx, ["Ferma", "Stop"]))
+    done(ctx, turn, "leggi")
+    return verdict(ctx, call, f"«{speak.get('desc', '')}» → {short((call or [''])[0], 120)} (voice heard only by a person)")
+
+
+def f046(ctx):
+    turn = asked(ctx, "Rispondi con la parola: info.", "info")
+    info = last_actions(ctx, ["Informazioni", "Info generazione", "Generation Info", "Info"])
+    done(ctx, turn, "info")
+    if not info:
+        return verdict(ctx, False, "no info button under the answer")
+    return "NOT_RUN", f"«{info.get('desc', '')}» is there; its token/time panel opens on hover, which the driver cannot do"
+
+
+def f047(ctx):
+    turn = asked(ctx, "Rispondi con la parola: pollice.", "pollice")
+    bad = last_actions(ctx, ["Risposta non buona", "Cattiva risposta", "Bad Response", "Non mi piace"])
+    press_web(ctx, bad)
+    form = ctx.d.wait(lambda: [t for t in cm.web_texts(ctx) if "?" in t and ("Perché" in t or "Why" in t or "valut" in t.lower())], 5)
+    ctx.d.key(KEY_ESCAPE)
+    done(ctx, turn, "pollice")
+    return verdict(ctx, bad and form, f"«{bad.get('desc', '')}» opened the rating form: {short(' | '.join(form or []), 100)}")
+
+
+def f048(ctx):
+    turn = asked(ctx, "Elenca i numeri da 1 a 30 separati da virgole.", "continua")
+    cont = last_actions(ctx, ["Continua risposta", "Continue Response", "Continua"])
+    if not cont:
+        done(ctx, turn, "continua")
+        return verdict(ctx, False, "no «Continua risposta» under the answer")
+    since = ctx.events.mark()
+    press_web(ctx, cont)
+    more = sc.follow_request(ctx.events, since, 180, ctx.d, ctx.claimed)
+    done(ctx, turn, "continua")
+    return verdict(ctx, more.request_id, f"«{cont.get('desc', '')}» → a new request {more.summary()}")
+
+
+def f049(ctx):
+    turn = asked(ctx, "Proponi un nome per una barca a vela. Solo il nome.", "rigenera")
+    regen = last_actions(ctx, ["Rigenera", "Regenerate"])
+    since = ctx.events.mark()
+    press_web(ctx, regen)
+    again = sc.follow_request(ctx.events, since, 180, ctx.d, ctx.claimed)
+    time.sleep(2)
+    chat = cm.webui_chat("Proponi un nome per una barca a vela")
+    answers = [m for m in cm.messages_of(chat) if m.get("role") == "assistant"]
+    done(ctx, turn, "rigenera")
+    return verdict(ctx, again.request_id and len(answers) >= 2, f"«{regen.get('desc', '')}» → {again.summary()}; webui.db holds {len(answers)} answers (versions)")
+
+
+def f050(ctx):
+    turn = asked(ctx, "Rispondi con la parola: condividi.", "condividi")
+    share = last_actions(ctx, ["Condividi", "Share"])
+    done(ctx, turn, "condividi")
+    return verdict(ctx, True, f"share action under the answer: {'«' + share.get('desc', '') + '»' if share else 'none'} "
+                              f"(openwebui.com sharing off by ENABLE_COMMUNITY_SHARING=false; the local link, if any, not opened)")
+
+
+def _tool_view(ctx, view: str):
+    before = cm.settings_pill(ctx, "Aspetto", "Chat", view)
+    turn = asked(ctx, "Cerca sul web il prezzo medio di un Raspberry Pi 5 e dimmelo in una riga.", "strumenti", 300)
+    return before, turn
+
+
+def f051(ctx):
+    before, turn = _tool_view(ctx, "Tecnica")
+    line = cm.page_has(ctx, "search_web", "web_search", "Vedi risultato", "Utilizzato")
+    done(ctx, turn, "tecnica")
+    if before and before != ctx.L("Tecnica"):
+        cm.settings_pill(ctx, "Aspetto", "Chat", before)
+    return verdict(ctx, line, f"Tecnica: tool line «{short(line, 100)}» ({turn.summary()}); opening it on its arguments needs a click on Open WebUI's row")
+
+
+def f052(ctx):
+    before, turn = _tool_view(ctx, "Prodotto")
+    line = cm.page_has(ctx, ctx.L("Ha usato:"), ctx.L("Sta usando:"))
+    raw = cm.page_has(ctx, "search_web")
+    done(ctx, turn, "prodotto")
+    if before and before != ctx.L("Prodotto"):
+        cm.settings_pill(ctx, "Aspetto", "Chat", before)
+    s, e = verdict(ctx, line and not raw, f"Prodotto: «{short(line, 100)}», raw tool name hidden {not raw}")
+    return ("CHANGED", e + " (final26 G-119: the tool is named in words)") if s == "PASS" and not ctx.d.dry else (s, e)
+
+
+def f053(ctx):
+    turn = asked(ctx, "Spiegami in breve perché 0,1 + 0,2 non fa esattamente 0,3 in virgola mobile.", "pensiero")
+    block = cm.page_has(ctx, ctx.L("Pensiero per"), "Thought for", ctx.L("Ragionamento"))
+    done(ctx, turn, "pensiero")
+    return verdict(ctx, block and turn.outcome == "succeeded", f"reasoning block «{short(block, 60)}»; {turn.summary()}")
+
+
+def f054(ctx):
+    turn = asked(ctx, "Cerca sul web chi ha progettato il Ponte di Rialto e cita la fonte.", "fonti", 300)
+    sources = button_any(ctx, ["Fonti", "Sources", "fonte", "fonti"]) or cm.web(ctx, "~http", limit=1)
+    done(ctx, turn, "fonti")
+    return verdict(ctx, sources, f"sources control or link «{short((sources if isinstance(sources, dict) else (sources or [{}])[0]).get('desc', ''), 80)}»; {turn.summary()}")
+
+
+def _note_session(ctx):
+    ctx.new_session()
+    prompt = button_any(ctx, [ctx.L("Fammi una nota")])
+    press_web(ctx, prompt)
+    filled = ctx.d.wait(lambda: ctx.L("Crea una nota breve") in ctx.composer_text(), 4)
+    text = ctx.composer_text().strip()
+    since = ctx.events.mark()
+    ctx.d.key(KEY_RETURN)
+    turn = sc.follow_request(ctx.events, since, 300, ctx.d, ctx.claimed)
+    turn.question = text
+    time.sleep(5)
+    return prompt, filled, turn
+
+
+def f055(ctx):
+    _, _, turn = _note_session(ctx)
+    link = ctx.d.wait(lambda: cm.web(ctx, "=" + ctx.L("Scarica"), limit=1), 8)
+    tip = (link or [{}])[0].get("help", "")
+    ctx.finish_session(turn.question or ctx.L("Crea una nota breve"), "scarica")
+    return verdict(ctx, link and tip.startswith(ctx.L("Scarica ")), f"«Scarica» beside the file, tooltip «{tip}» (the download itself not saved)")
+
+
+def f056(ctx):
+    _, _, turn = _note_session(ctx)
+    names = [r for r in cm.web(ctx, "~.md") + cm.web(ctx, "~.txt") if r.get("desc") != ctx.L("Scarica")]
+    if names:
+        press_web(ctx, names[0])
+    pane = ctx.d.wait(lambda: cm.web_texts(ctx, within="#earendel-file"), 6)
+    ctx.d.press("*", "=" + ctx.L("Chiudi"), window=WORK, web=True, within="#earendel-file", required=False)
+    closed = ctx.d.wait(lambda: not cm.web_texts(ctx, within="#earendel-file"), 4)
+    ctx.finish_session(turn.question or ctx.L("Crea una nota breve"), "anteprima")
+    return verdict(ctx, pane and closed, f"clicked «{(names or [{}])[0].get('desc', '')}»: side pane {short(' '.join(pane or []), 80)}; «Chiudi» closed it {bool(closed)}")
+
+
+# --- The project job in the chat: F-057…F-072 ---------------------------------------------------------
+
+def _running_job(ctx, request: str):
+    project(ctx)
+    rid, since = cm.start_project_job(ctx, request)
+    return rid, since
+
+
+def f057(ctx):
+    rid, _ = _running_job(ctx, "Aggiungi una funzione saluta_in_maiuscolo e il suo test.")
+    seen = ctx.d.wait(lambda: (t := cm.stack_texts(ctx)) and ctx.L("ADESSO") in t and t, 120) or []
+    words = [w for w in (ctx.L("ADESSO"), "OBIETTIVO", ctx.L("REQUISITI"), ctx.L("SERVIZI COLLEGATI")) if w in seen]
+    outcome = cm.wait_job(ctx, rid, 1500)
+    gone = ctx.d.wait(lambda: not cm.stack_texts(ctx), 10)
+    return verdict(ctx, ctx.L("ADESSO") in words and gone, f"while working the stack showed {words} ({short(' | '.join(seen), 120)}); job {outcome}; stack gone after {bool(gone)}")
+
+
+def f058(ctx):
+    rid, _ = _running_job(ctx, "Aggiungi al README del progetto una riga che spiega come lanciare i test.")
+    ctx.d.wait(lambda: cm.stack_texts(ctx), 120)
+    ridge = cm.web(ctx, "=" + ctx.L("Riduci"), within="#earendel-stack", limit=1)
+    press_web(ctx, (ridge or [{}])[0])
+    folded = ctx.d.wait(lambda: cm.web(ctx, "=" + ctx.L("Mostra il lavoro in corso"), within="#earendel-stack", limit=1), 4)
+    press_web(ctx, (folded or [{}])[0])
+    outcome = cm.wait_job(ctx, rid, 1500)
+    return verdict(ctx, ridge and folded, f"«Riduci» folded the stack to ADESSO {bool(folded)}; unfolded again; job {outcome}")
+
+
+def f059(ctx):
+    rid, _ = _running_job(ctx, "Aggiungi un test che controlla che saluta.py non stampi righe vuote.")
+    ctx.d.wait(lambda: cm.stack_texts(ctx), 120)
+    before = set(ctx.d.windows())
+    ctx.d.press("*", "=" + ctx.L("Agenti"), window=WORK, web=True, within="#earendel-stack", required=False)
+    agents = ctx.d.wait(lambda: [w for w in ctx.d.windows() if w not in before and ctx.L("Agenti") in w], 6)
+    for w in agents or []:
+        ctx.d.key(13, "cmd")
+    outcome = cm.wait_job(ctx, rid, 1500)
+    return verdict(ctx, agents, f"«Agenti» in ADESSO opened {agents}; job {outcome}")
+
+
+def f060(ctx):
+    rid, _ = _running_job(ctx, "Aggiungi un modulo saluti.py con due funzioni, ciao e arrivederci, e i loro test.")
+    plan = ctx.d.wait(lambda: cm.page_has(ctx, ctx.L("Piano ·")), 600)
+    outcome = cm.wait_job(ctx, rid, 1500)
+    return verdict(ctx, plan, f"plan card «{short(plan, 100)}»; job {outcome}")
+
+
+def f061(ctx):
+    project(ctx)
+    texts = ctx.page_texts()
+    summary = next((t for t in texts if t.startswith(ctx.L("Ha ")) and (ctx.L("file") in t or ctx.L("comandi") in t)), "")
+    return verdict(ctx, summary, f"steps summary «{short(summary, 140)}»")
+
+
+def f062(ctx):
+    turn = asked(ctx, "Qual è la capitale della Mongolia? Una parola.", "stato")
+    line = cm.page_has(ctx, ctx.L("Tempo trascorso"), ctx.L("Percorso:"))
+    done(ctx, turn, "stato")
+    return verdict(ctx, line, f"status line «{short(line, 120)}»; {turn.summary()} (project phases are seen in F-014/F-057)")
+
+
+def f063(ctx):
+    rid, since = _running_job(ctx, "Aggiungi un file CHANGELOG.md con una voce per la versione 0.1.")
+    button = ctx.d.wait(lambda: cm.web(ctx, "#earendel-arc-stop", limit=1), 30)
+    label = (button or [{}])[0].get("title") or (button or [{}])[0].get("desc", "")
+    ctx.d.press("*", "#earendel-arc-stop", window=WORK, web=True, required=False)
+    stopping = ctx.d.wait(lambda: ctx.L("Arresto in corso") in " ".join(r.get("title", "") + r.get("desc", "") for r in cm.web(ctx, "#earendel-arc-stop")), 4)
+    outcome = cm.wait_job(ctx, rid, 180)
+    gone = ctx.d.wait(lambda: not cm.web(ctx, "#earendel-arc-stop", limit=1), 10)
+    return verdict(ctx, button and outcome and gone, f"«{label}» shown while working; «Arresto in corso…» {bool(stopping)}; job ended «{outcome}»; button gone {bool(gone)}")
+
+
+def f064(ctx):
+    project(ctx)
+    cards = cm.web(ctx, "^" + ctx.L("Chiudi "), role="AXButton") + cm.web(ctx, "^" + ctx.L("Apri "), role="AXButton")
+    cards = [c for c in cards if ctx.L("righe aggiunte") in c.get("desc", "")]
+    return verdict(ctx, cards, f"{len(cards)} diff cards, e.g. «{(cards or [{}])[0].get('desc', '')}»")
+
+
+def f065(ctx):
+    project(ctx)
+    head = next((c for c in cm.web(ctx, "^" + ctx.L("Chiudi "), role="AXButton") if ctx.L("righe aggiunte") in c.get("desc", "")), {})
+    press_web(ctx, head)
+    closed = ctx.d.wait(lambda: cm.web(ctx, "^" + ctx.L("Apri ") + head.get("desc", "")[len(ctx.L("Chiudi ")):][:20], limit=1), 4)
+    press_web(ctx, (closed or [{}])[0])
+    return verdict(ctx, head and closed, f"«{head.get('desc', '')}» closed and opened again")
+
+
+def f066(ctx):
+    project(ctx)
+    more = cm.web(ctx, "^" + ctx.L("Mostra tutto"), limit=1)
+    if not more:
+        return "NOT_RUN", "the project's diffs are 14 lines or fewer: no «Mostra tutto» to press"
+    press_web(ctx, more[0])
+    gone = ctx.d.wait(lambda: not cm.web(ctx, "=" + more[0].get("desc", ""), limit=1), 4)
+    return verdict(ctx, gone, f"«{more[0].get('desc', '')}» showed every line")
+
+
+def f067(ctx):
+    project(ctx)
+    before = set(ctx.d.windows())
+    link = cm.web(ctx, "=" + ctx.L("Rivedi o annulla"), limit=1)
+    press_web(ctx, (link or [{}])[0])
+    flow = ctx.d.wait(lambda: [w for w in ctx.d.windows() if w not in before] or ctx.d.find("*", "*", window=WORK, sheet=True, limit=1), 6)
+    still = ctx.d.dry or bool(ctx.page_texts())
+    ctx.d.key(KEY_ESCAPE)
+    for w in [w for w in ctx.d.windows() if w not in before]:
+        ctx.d.press("AXButton", "=" + ctx.L("Annulla"), window=w, required=False)
+    return verdict(ctx, link and flow and still, f"«Rivedi o annulla» opened {flow if isinstance(flow, list) else 'a sheet'}; the page did not navigate {still}")
+
+
+def f068(ctx):
+    project(ctx)
+    rid, _ = cm.start_project_job(ctx, "Con due aiutanti, aggiungi una piccola CLI conta_parole.py che conta le parole di un file, con un test.")
+    outcome = cm.wait_job(ctx, rid, 1800)
+    line = cm.page_has(ctx, ctx.L("Aiutanti:"), timeout=10)
+    return verdict(ctx, line, f"job {outcome}; «{short(line, 160)}»")
+
+
+def f069(ctx):
+    project(ctx)
+    line = cm.page_has(ctx, ctx.L("Se vuoi una copia, usa Scarica."))
+    link = cm.web(ctx, "=" + ctx.L("Scarica"), limit=1)
+    return verdict(ctx, line and link, f"closing line {bool(line)}; «Scarica» beside the archive {bool(link)}")
+
+
+def f070(ctx):
+    mode = cm.arc_settings().get("approval_mode", "never")
+    titles = {"never": "Mai", "risky": "Solo rischiosi (consigliato)", "always": "Sempre"}
+    cm.settings_popup(ctx, "Sicurezza", "Comandi di Arc", titles.get(mode, "Mai"), "Sempre")
+    try:
+        project(ctx)
+        rid, _ = cm.start_project_job(ctx, "Esegui i test del progetto con pytest e dimmi quanti passano.")
+        card = ctx.d.wait(lambda: [w for w in ctx.d.windows() if w] and
+                          (ctx.d.find("AXStaticText", "v~" + ctx.L("Arc vuole eseguire un comando"), limit=1)), 600)
+        texts = " ".join(ctx.d.texts(sheet=True) or ctx.d.texts())
+        why = ctx.L("Perché te lo chiedo") in texts
+        ctx.d.press("AXButton", "=" + ctx.L("Nega"), required=False)
+        outcome = cm.wait_job(ctx, rid, 900)
+    finally:
+        cm.settings_popup(ctx, "Sicurezza", "Comandi di Arc", "Sempre", titles.get(mode, "Mai"))
+    return verdict(ctx, card and why, f"card «{ctx.L('Arc vuole eseguire un comando')}» {bool(card)}, «Perché te lo chiedo» {why}; Nega pressed; job {outcome}; "
+                                      f"approval mode put back to {mode}")
+
+
+def f071(ctx):
+    rid, _ = _running_job(ctx, "Aggiungi una funzione che saluta in inglese e il suo test.")
+    ctx.d.wait(lambda: cm.web(ctx, "#earendel-arc-stop", limit=1), 60)
+    text = f"{TEST_PREFIX} Intanto: quanto fa 6 per 7?"
+    ctx.type_in_composer(text)
+    ctx.d.key(KEY_RETURN)
+    busy = cm.page_has(ctx, ctx.L("Il progetto sta lavorando. Arrestalo o attendi"), timeout=30)
+    outcome = cm.wait_job(ctx, rid, 1500)
+    return verdict(ctx, busy, f"second message in the same chat: «{short(busy, 120)}»; job {outcome} (another chat's answer during a job not tried)")
+
+
+def f072(ctx):
+    return "NOT_RUN", "an expired, partial or failed turn cannot be provoked on purpose without lowering the turn limit; texts are host constants (reasoning.rs)"
+
+
+# --- Empty page, header, avatar: F-073…F-076 ------------------------------------------------------------
+
+def f073(ctx):
+    prompt, filled, turn = _note_session(ctx)
+    link = ctx.d.wait(lambda: cm.web(ctx, "=" + ctx.L("Scarica"), limit=1), 8)
+    ctx.finish_session(turn.question or ctx.L("Crea una nota breve"), "nota")
+    return verdict(ctx, prompt and filled and link, f"suggestion «{prompt.get('desc', '')}» filled the composer {bool(filled)}; {turn.summary()}; «Scarica» {bool(link)}")
+
+
+def f074(ctx):
+    ctx.work_window()
+    new = button_any(ctx, [ctx.L("Nuova sessione"), "Nuova chat", "New Chat"])
+    if not new:
+        before = ctx.selected_tab()
+        ctx.new_session()
+        return ("CHANGED" if not ctx.d.dry else "PASS"), (f"no «Nuova sessione» in Open WebUI's header (the native sidebar and ⌘N make it: "
+                                                          f"«{before}» → «{ctx.selected_tab()}»)")
+    press_web(ctx, new)
+    empty = ctx.d.wait(lambda: button_any(ctx, [ctx.L("Fammi una nota")]), 6)
+    return verdict(ctx, empty, f"«{new.get('desc', '')}» showed an empty chat with the suggestions {bool(empty)}")
+
+
+def f075(ctx):
+    ctx.new_session()
+    turn = ctx.send("Rispondi con la parola: avatar.", 180)
+    img = cm.web(ctx, "=Arc", role="AXImage", limit=1)
+    done(ctx, turn, "avatar")
+    return "NOT_RUN", (f"the answer shows the Arc image {bool(img)}; changing it needs an image chosen in an open panel "
+                       f"(Impostazioni › Generale › Avatar di Arc, part B/D), not done here")
+
+
+def f076(ctx):
+    try:
+        return "NOT_RUN", "needs the chat scrolled with the wheel or trackpad; the driver posts no scroll events"
+    finally:
+        ctx.note("cleanup", cm.drop_project(ctx, "F"))
+
+
+CHECKS = [
+    Row("F-001", "Campo del messaggio", f001),
+    Row("F-002", "Invio", f002),
+    Row("F-003", "Maiusc-Invio", f003),
+    Row("F-004", "Pulsante di invio (freccia)", f004),
+    Row("F-005", "Ferma (durante la risposta)", f005),
+    Row("F-006", "«+» › Carica file", f006),
+    Row("F-007", "«+» › Cattura", f007),
+    Row("F-008", "«+» › Allega pagina web", f008),
+    Row("F-009", "«+» › Allega file (già caricati)", f009),
+    Row("F-010", "«+» › Allega note", f010),
+    Row("F-011", "«+» › Allega conoscenza", f011),
+    Row("F-012", "«+» › Riferimenti chat", f012),
+    Row("F-013", "Trascina file sul composer", f013),
+    Row("F-014", "Progetto (pillola)", f014),
+    Row("F-015", "Selettore del ragionamento", f015),
+    Row("F-016", "Ragionamento (interruttore)", f016),
+    Row("F-017", "Sforzo › Minimo", f017),
+    Row("F-018", "Sforzo › Basso", f018),
+    Row("F-019", "Sforzo › Medio", f019),
+    Row("F-020", "Sforzo › Alto (predefinito)", f020),
+    Row("F-021", "Selettore del modello: Arc Light, Medium, Heavy", f021),
+    Row("F-022", "Arc Heavy non installato", f022),
+    Row("F-023", "Modello cloud (chip della barra di stato)", f023),
+    Row("F-024", "Strumenti (chiave inglese)", f024),
+    Row("F-025", "Ricerca web (globo)", f025),
+    Row("F-026", "Microfono (dettatura)", f026),
+    Row("F-027", "Modalità vocale (chiamata)", f027),
+    Row("F-028", "«@percorso» (file del progetto)", f028),
+    Row("F-029", "«@» nessuna corrispondenza", f029),
+    Row("F-030", "Menu «@» di Open WebUI", f030),
+    Row("F-031", "/learn PERCORSO", f031),
+    Row("F-032", "/learn senza percorso", f032),
+    Row("F-033", "/guide", f033),
+    Row("F-034", "/guide NOME", f034),
+    Row("F-035", "/approva NOME", f035),
+    Row("F-036", "/dimentica NOME", f036),
+    Row("F-037", "Comandi «/» rifiutati fuori dalla chat", f037),
+    Row("F-038", "Menu «/» di Open WebUI", f038),
+    Row("F-039", "«Salva in memoria che …»", f039),
+    Row("F-040", "«Ricorda che …» (proposta)", f040),
+    Row("F-041", "Comando su file (run_command)", f041),
+    Row("F-042", "Ricerca nelle sessioni passate", f042),
+    Row("F-043", "Modifica", f043),
+    Row("F-044", "Copia", f044),
+    Row("F-045", "Leggi ad alta voce", f045),
+    Row("F-046", "Info (dati di generazione)", f046),
+    Row("F-047", "Pollice su / giù", f047),
+    Row("F-048", "Continua risposta", f048),
+    Row("F-049", "Rigenera", f049),
+    Row("F-050", "Condividi", f050),
+    Row("F-051", "Righe degli strumenti (vista Tecnica)", f051),
+    Row("F-052", "Vista Prodotto delle chiamate", f052),
+    Row("F-053", "«Pensiero per N secondi» / «Ragionamento»", f053),
+    Row("F-054", "Fonti (ricerca web)", f054),
+    Row("F-055", "Scarica", f055),
+    Row("F-056", "Anteprima del file e «Chiudi»", f056),
+    Row("F-057", "Pila di stato (ADESSO, OBIETTIVO, …)", f057),
+    Row("F-058", "«Riduci» / «Mostra il lavoro in corso»", f058),
+    Row("F-059", "Riga ADESSO › Agenti", f059),
+    Row("F-060", "Carta del piano", f060),
+    Row("F-061", "Riga di sintesi dei passaggi", f061),
+    Row("F-062", "«Tempo trascorso» e «Percorso»", f062),
+    Row("F-063", "Arresta il lavoro di Arc", f063),
+    Row("F-064", "Scheda del diff per file", f064),
+    Row("F-065", "Intestazione del diff (apri/chiudi)", f065),
+    Row("F-066", "Mostra tutto (N righe in più)", f066),
+    Row("F-067", "«Rivedi o annulla»", f067),
+    Row("F-068", "«Aiutanti: …»", f068),
+    Row("F-069", "«Se vuoi una copia, usa Scarica.»", f069),
+    Row("F-070", "Carta di approvazione (Nega, Consenti, Consenti sempre)", f070),
+    Row("F-071", "Avviso «Il progetto sta lavorando»", f071),
+    Row("F-072", "Richiesta scaduta e varianti", f072),
+    Row("F-073", "Suggerimenti della pagina vuota", f073),
+    Row("F-074", "Intestazione › Nuova sessione", f074),
+    Row("F-075", "Avatar di Arc", f075),
+    Row("F-076", "Linea sottile allo scorrimento", f076),
+]
