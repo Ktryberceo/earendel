@@ -1,4 +1,7 @@
-# Earendel — user guide
+# Earendel — user guide (history)
+
+The current guide for people using Earendel is [docs/guide/](guide/en.md) ([italiano](guide/it.md)).
+This page is kept as history: it describes earlier builds (Docker, Ollama, candidate features).
 
 Practical use of the app. Some sections are in Italian, as written for the founder. Release history: [docs/releases/](releases/) and [CHANGELOG.md](../CHANGELOG.md).
 
