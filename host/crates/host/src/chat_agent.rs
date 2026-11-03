@@ -792,6 +792,24 @@ pub fn read_small_text_in_chat(action: &mut Map<String, Value>, body: &Value) {
     }
 }
 
+/// A command over attached tables only is the chat: its query_table answers over every row by the
+/// host's DuckDB (docs/design/big-tables.md). Live final28h: «i cinque clienti con più importo da
+/// incassare» went to run_command, which listed the five largest invoices as client totals.
+fn tables_in_chat(action: &mut Map<String, Value>, body: &Value, history: Option<&Value>) -> Result<(), Raise> {
+    if action.get("route") != Some(&json!("command")) {
+        return Ok(());
+    }
+    let names = attached_names(body, history)?;
+    if !names.is_empty() && names.iter().all(|n| TABLE_SUFFIXES.iter().any(|s| n.ends_with(s))) {
+        action.insert("route".into(), json!("chat"));
+        action.insert("reply".into(), json!("answer"));
+        action.remove("command");
+        action.remove("inputs");
+        action.insert("rescued".into(), json!("table_command"));
+    }
+    Ok(())
+}
+
 /// Every attachment is text the chat answer reads whole (at most READ_IN_CHAT_BYTES in all).
 pub fn whole_text_in_chat(body: &Value) -> bool {
     let texts = get(body, TEXT_KEY);
@@ -1097,6 +1115,7 @@ pub fn route_request(
     rescue_refused_command(&mut route, body, &current, routes);
     rescue_project_command(&mut route, body, &current, routes);
     rescue_answer_format(&mut route, &current);
+    tables_in_chat(&mut route, body, history)?;
     read_small_text_in_chat(&mut route, body);
     route.insert("source".into(), json!(source));
     route.insert("model".into(), json!(model));
@@ -1349,8 +1368,9 @@ fn without_attached_names(body: &Value, history: Option<&Value>) -> Result<Value
 /// Words that ask for a total, a sum, a count or an average (generic: no words of any test request).
 const AGGREGATE_STARTS: [&str; 9] = ["total", "somm", "quant", "conta", "conteggi", "count", "sum", "averag", "mean"];
 const AGGREGATE_WORDS: [&str; 3] = ["media", "medie", "medio"];
-/// Tables whose figures the chat filter computes itself (context_budget.figures_note).
-const TABLE_SUFFIXES: [&str; 2] = [".csv", ".tsv"];
+/// Tables the chat answers from: the filter's exact figures (small CSV) or the host's query_table
+/// (any size, workbooks too; earendel_tabular.TABLE_NAMES).
+const TABLE_SUFFIXES: [&str; 6] = [".csv", ".tsv", ".xlsx", ".xlsm", ".xls", ".ods"];
 
 /// A short request for a total, sum, count or average when every attachment is a table (CSV, TSV) and
 /// nothing is to be made or saved: the chat filter computes the table's exact figures, so the chat
@@ -1376,7 +1396,8 @@ fn asks_table_figures(body: &Value, current: &str) -> Result<bool, Raise> {
 }
 
 /// Files the chat reads and answers from: text documents and tables, never code, notebooks or images.
-const DOCUMENT_SUFFIXES: [&str; 12] = [".txt", ".text", ".md", ".markdown", ".pdf", ".docx", ".doc", ".odt", ".rtf", ".epub", ".csv", ".tsv"];
+const DOCUMENT_SUFFIXES: [&str; 16] = [".txt", ".text", ".md", ".markdown", ".pdf", ".docx", ".doc", ".odt", ".rtf", ".epub",
+                                      ".csv", ".tsv", ".xlsx", ".xlsm", ".xls", ".ods"];
 /// Verbs that change a document or a program, and words that name a program (generic: no test request).
 const CHANGE_VERBS: [&str; 16] = ["correggi", "modifica", "aggiorna", "sistema", "traduci", "riscrivi", "compila", "testa",
                                   "fix", "edit", "update", "translate", "rewrite", "compile", "test", "debug"];
@@ -1425,7 +1446,11 @@ fn asks_about_documents(body: &Value, current: &str, history: Option<&Value>) ->
         return Ok(false);
     }
     let words = plain_words(trimmed);
-    let reads = questions_only(trimmed) || words.first().is_some_and(|w| READING_VERBS.contains(&w.as_str()));
+    let reads = questions_only(trimmed) || words.first().is_some_and(|w| READING_VERBS.contains(&w.as_str()))
+        // On tables only, any request that asks for no work is a reading: query_table answers it over
+        // every row. Live final28h: «[prova] Quali sono i cinque clienti…» failed the question form
+        // and went to run_command, which ranked single invoices as client totals.
+        || names.iter().all(|n| TABLE_SUFFIXES.iter().any(|s| n.ends_with(s)));
     Ok(reads && !asks_for_work(trimmed))
 }
 

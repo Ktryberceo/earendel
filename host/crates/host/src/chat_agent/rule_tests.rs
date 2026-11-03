@@ -536,12 +536,13 @@ fn an_aggregate_question_on_attached_tables_is_chat_without_the_classifier() {
         ("Somma gli importi per voce", vec!["spese.csv"]),
         ("What is the average amount per month?", vec!["a.tsv", "b.csv"]),
         ("Quante righe ci sono per ogni categoria?", vec!["dati.CSV"]),
+        // A workbook too since query_table (docs/design/big-tables.md).
+        ("Quanto ho speso in totale per ogni anno?", vec!["spese.xlsx"]),
     ] {
         let (route, asked) = routed(&mut with_files(text, &names), false, &mut Routes::new());
         assert_eq!((route.unwrap()["source"].clone(), asked), (json!("rule"), 0), "{text}");
     }
     for (text, names) in [
-        ("Quanto ho speso in totale per ogni anno?", vec!["spese.xlsx"]),
         ("Calcola il totale per anno e salvalo in un file Excel", vec!["spese.csv"]),
         ("Converti il totale per anno in un grafico", vec!["spese.csv"]),
     ] {
@@ -844,4 +845,57 @@ fn a_classifier_request_never_carries_the_attached_document() {
             assert!(!request.to_string().contains("diciassette anni"), "the document reached the classifier");
         }
     }
+}
+
+/// Live final28h (2026-11-03 15:31): after a total over an attached ledger, «Quali sono i cinque
+/// clienti con più importo da incassare, con le cifre?» went to the classifier, which chose
+/// run_command: the answer listed the five largest single invoices as client totals. A question on
+/// attached tables, first turn or follow-up, CSV or workbook, is the chat (query_table), by rule.
+#[test]
+fn a_ranking_follow_up_on_an_attached_table_is_chat_by_rule() {
+    for name in ["scadenziario.csv", "registro.xlsx"] {
+        let first = live_attached("Dal file allegato: quanto c'è da incassare in totale?", name);
+        let item = first["files"][0].clone();
+        // The live run's own words, with the coordinator's «[prova]» mark.
+        for follow in ["Quali sono i cinque clienti con più importo da incassare, con le cifre?",
+                       "[prova] Quali sono i cinque clienti con più importo da incassare, con le cifre?"] {
+            for repeat in [true, false] {
+                let mut body = json!({"model": "qwen3.6:35b-coding", "chat_id": "c1", "id": "m3",
+                                      "user_message": {"id": "u3", "role": "user", "content": follow, "files": []},
+                                      "messages": [{"role": "user", "content": "Dal file allegato: quanto c'è da incassare in totale?", "files": [item.clone()]},
+                                                   {"role": "assistant", "content": "In totale 1.234,50 €."},
+                                                   {"role": "user", "content": follow}]});
+                if repeat {
+                    body["files"] = json!([item.clone()]);
+                }
+                let (route, asked) = routed(&mut body, false, &mut Routes::new());
+                let route = route.unwrap();
+                assert_eq!((route["source"].clone(), route["route"].clone(), asked), (json!("rule"), json!("chat"), 0), "{name}: {follow} (files repeated: {repeat})");
+            }
+        }
+        let (route, asked) = routed(&mut live_attached("Dal file allegato: quanto c'è da incassare in totale?", name), false, &mut Routes::new());
+        assert_eq!((route.unwrap()["route"].clone(), asked), (json!("chat"), 0), "{name}: the first question");
+    }
+}
+
+/// Work on attached tables that the rules leave to the classifier never becomes run_command: the
+/// chat's query_table answers over every row. Other attachments keep the command path.
+#[test]
+fn a_command_on_attached_tables_becomes_the_chat() {
+    let command = |text: &str, name: &str| {
+        let mut body = if name.ends_with(".mp4") { with_files(text, &[name]) } else { live_attached(text, name) };
+        let mut decide = |_: Value, _: bool| {
+            let mut action = empty_action("command");
+            action.insert("command".into(), json!("python3 -c 'print(1)'"));
+            Ok(Value::Object(action))
+        };
+        let mut idle = Recorder { sent: Vec::new() };
+        route_request(&mut body, false, None, Some(&mut decide), &mut Routes::new(), None, &mut idle).unwrap().unwrap()
+    };
+    for name in ["spese.csv", "registro.xlsx"] {
+        let route = command("Converti il totale per anno in un grafico", name);
+        assert_eq!((route["route"].clone(), route["rescued"].clone()), (json!("chat"), json!("table_command")), "{name}");
+        assert!(route.get("command").is_none());
+    }
+    assert_eq!(command("Taglia i primi dieci secondi", "clip.mp4")["route"], json!("command"));
 }
