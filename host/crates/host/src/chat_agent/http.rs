@@ -30,12 +30,19 @@ enum Body {
 pub struct OllamaHttp {
     base: String,
     reader: Option<(BufReader<TcpStream>, Body)>,
+    probe_router: bool,
 }
 
 impl OllamaHttp {
     /// `OLLAMA_URL` with trailing slashes removed (the module constant).
     pub fn new(base: &str) -> OllamaHttp {
-        OllamaHttp { base: base.trim_end_matches('/').to_string(), reader: None }
+        OllamaHttp { base: base.trim_end_matches('/').to_string(), reader: None, probe_router: false }
+    }
+
+    /// [`ModelStream::router_away`] asks the engine's `/api/ps` (the chat's routes).
+    pub fn probing_router(mut self) -> OllamaHttp {
+        self.probe_router = true;
+        self
     }
 }
 
@@ -292,6 +299,15 @@ fn strip_bytes(line: &[u8]) -> &[u8] {
 impl ModelStream for OllamaHttp {
     fn start(&mut self, payload: &Value, timeout: f64) -> Result<(), StreamError> {
         self.open(payload, timeout)
+    }
+
+    /// No answer from `/api/ps` within a second: the classifier is asked, as before.
+    fn router_away(&mut self) -> bool {
+        if !self.probe_router {
+            return false;
+        }
+        let request = crate::resident_model::io::HttpRequest::get(format!("{}/api/ps", self.base), 1.0);
+        crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).is_ok_and(|r| super::router_stands_in(&r))
     }
 
     fn next_chunk(&mut self) -> Result<Option<Value>, StreamError> {

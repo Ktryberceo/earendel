@@ -643,3 +643,79 @@ fn a_read_only_request_about_the_projects_code_continues_the_project_by_rule() {
     // Without a project in the chat the same words reach the classifier.
     assert_eq!(routed(&mut user("mostrami la funzione che stampa il voto più alto"), false, &mut Routes::new()).1, 1);
 }
+
+/// A stand-in engine: Light yielded its room, so every classifier request runs on the chat model loaded
+/// in its place.
+struct StandIn {
+    sent: Vec<Value>,
+}
+
+impl ModelStream for StandIn {
+    fn start(&mut self, payload: &Value, _timeout: f64) -> Result<(), StreamError> {
+        self.sent.push(payload.clone());
+        Ok(())
+    }
+    fn next_chunk(&mut self) -> Result<Option<Value>, StreamError> {
+        Ok(Some(json!({"message": {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "reply", "arguments": {"kind": "answer"}}}]}, "done": true})))
+    }
+    fn router_away(&mut self) -> bool {
+        true
+    }
+}
+
+/// Live final28b (2026-11-03): with Heavy first, Light yielded and the engine gave the classifier's
+/// requests to Heavy (engine policy: «its requests go to Heavy»). On a ~28k-token document chat, a
+/// three-question message (longer than the rules' one clear question) took 12-13 s to route (a quick
+/// call and a thinking one) and its prompt took Heavy's only slot: the answer then read 34,346 tokens
+/// again (first word at 73.8 s). With the router away, a turn that asks for no work is the chat; one
+/// that asks for a program still asks the model, and with Light loaded nothing changes.
+#[test]
+fn a_chat_question_never_takes_the_chat_slot_of_the_model_standing_in_for_the_router() {
+    if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
+        return;
+    }
+    let document = "Il racconto comincia in una casa sul fiume. ".repeat(2000);
+    let questions = "Nel testo allegato diario.txt: chi racconta la storia? In quale città vive la famiglia? \
+                     Quanti anni ha la sorella minore quando parte? Rispondi in tre righe.";
+    let mut body = json!({"model": "qwen3.6:35b-coding", "files": [{"type": "file", "id": "d1", "name": "diario.txt"}],
+                          "messages": [{"role": "system", "content": document}, {"role": "user", "content": questions}]});
+    let mut stream = StandIn { sent: Vec::new() };
+    let route = route_request(&mut body, false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
+    assert!(stream.sent.is_empty(), "no classifier request reaches the model standing in: {}", stream.sent.len());
+    assert_eq!((route["route"].clone(), route["source"].clone()), (json!("chat"), json!("keyword")));
+
+    let follow = json!({"model": "qwen3.6:35b-coding",
+                        "messages": [{"role": "system", "content": document}, {"role": "user", "content": questions, "files": [{"type": "file", "id": "d1", "name": "diario.txt"}]},
+                                     {"role": "assistant", "content": "Racconta il fratello maggiore."},
+                                     {"role": "user", "content": "E il padre che lavoro fa? Dove va la sorella? Rispondi in due righe."}]});
+    let mut stream = StandIn { sent: Vec::new() };
+    let route = route_request(&mut follow.clone(), false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
+    assert!(stream.sent.is_empty());
+    assert_eq!(route["source"], json!("keyword"));
+
+    for work in ["Scrivimi un programma Python che conta le parole di un file", "Salva le risposte in un file Excel"] {
+        let mut build = json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": work}]});
+        let mut stream = StandIn { sent: Vec::new() };
+        let route = route_request(&mut build, false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
+        assert!(!stream.sent.is_empty(), "{work}: still decided by the model: {route}");
+        assert_eq!(route["source"], json!("model"));
+    }
+
+    let mut loaded = Recorder { sent: Vec::new() };
+    let route = route_request(&mut follow.clone(), false, None, None, &mut Routes::new(), None, &mut loaded).unwrap().unwrap();
+    assert!(!loaded.sent.is_empty(), "Light loaded: the classifier decides as before");
+    assert_eq!(route["source"], json!("model"));
+}
+
+/// `/api/ps` says a chat model stands in for the router: Light is not loaded and Heavy or Medium is.
+/// Nothing loaded (Light loads for the request) or no answer is not a stand-in.
+#[test]
+fn the_engine_reply_tells_when_a_chat_model_stands_in_for_the_router() {
+    assert!(router_stands_in(br#"{"models":[{"name":"qwen3.6:35b-coding"}]}"#));
+    assert!(router_stands_in(br#"{"models":[{"name":"qwen3.8:27b"},{"name":"qwen3-embedding:4b"}]}"#));
+    assert!(!router_stands_in(br#"{"models":[{"name":"qwen3.6:35b-coding"},{"name":"qwen3.5:9b"}]}"#));
+    assert!(!router_stands_in(br#"{"models":[]}"#));
+    assert!(!router_stands_in(br#"{"models":[{"name":"qwen3-embedding:4b"}]}"#));
+    assert!(!router_stands_in(b"not json"));
+}
+

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Chat: routing never runs on Heavy's chat slot while Light has yielded
+- Live final28b: with Heavy first, Light had yielded its room, so the engine gave the classifier's
+  requests to Heavy. On a long document chat, each route took 12-13 s (a quick call and a thinking one)
+  and pushed the conversation out of Heavy's only slot. When `/api/ps` shows Light away and a chat
+  model loaded, a turn that asks for no work now goes to the chat by its words (`route_source:
+  keyword`, a few ms). A request with a word of making, changing, saving or a program still asks the
+  model. With Light loaded, nothing changes.
+
 ### Chat: reading an attached document ahead is off by default
 - Live final28a (05:15): attached, waited 75 s, asked. The prewarm read the document's 28,236 tokens
   in 70.4 s, but the question shared none of them (its tools differed from the prewarm's) and read

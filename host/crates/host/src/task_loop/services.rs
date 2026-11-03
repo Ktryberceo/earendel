@@ -333,7 +333,7 @@ impl RouteModel for NativeRouteModel {
         let job_busy = host.active_values().iter().any(|t| super::state::turn_busy(Some(t)) && t.truthy("developer_contract"));
         let agent = crate::chat_agent::agent_model(body).to_string();
         let url = if keyword_route_only(job_busy, &agent, || loaded_models(&url)) { "http://127.0.0.1:1".to_string() } else { url };
-        let mut stream = crate::chat_agent::OllamaHttp::new(&url);
+        let mut stream = crate::chat_agent::OllamaHttp::new(&url).probing_router();
         let file = super::state::lock(&host.routes_file).clone();
         let mut routes = host.routes();
         let result = crate::chat_agent::route_request(body, project_mode, history, None, &mut routes, file.as_deref(), &mut stream);
