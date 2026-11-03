@@ -292,6 +292,8 @@ class Tools:
             earendel_tabular.remember_figures(chat_id, json.dumps(result.get('rows', [])) + result.get('card_text', ''), result=bool(sql))
             if result.get('warning'):
                 earendel_tabular.remember_warning(chat_id, result['warning'])
+            if sql:
+                earendel_tabular.remember_result(chat_id, sql, result.get('columns'), result.get('rows'))
         if sql and __event_emitter__ is not None:
             # The person sees the query the figures come from.
             await __event_emitter__({'type': 'status', 'data': {'description': f'Query su {name}: {sql[:300]}', 'done': True}})

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Table answers: each figure checked against its row, its label and its currency
+- Live final28k: an open «insight» answer quoted single invoices as clients' totals over 90 days,
+  wrote a USD amount with €, and said «lunedì 3 novembre» for a Tuesday. The guard now checks a
+  figure next to a client, agent or region against a result row holding both, from a grouping (a
+  row-level result only when the sentence says it is a single document), and against the row's
+  currency; a wrong weekday next to a date is named under any answer. Open questions get one more
+  reminder (one query per figure, grouped as the sentence says), and the date line lists the coming
+  seven days with their weekdays.
+
 ### Saved answers keep their line breaks
 - Live final28j: every saved chat answer had lost its newlines, so a markdown table reopened as one
   line of pipes (it streamed correctly). The host re-published an accepted answer with the prose it
