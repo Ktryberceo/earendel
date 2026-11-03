@@ -310,6 +310,9 @@ impl Callable for Script {
                 tokio::time::sleep(std::time::Duration::from_secs_f64(seconds)).await;
             }
             let reply = self.replies.lock().unwrap().pop_front().unwrap_or_else(|| turn(vec![]));
+            if let Some(reason) = reply.get("raise").and_then(Value::as_str) {
+                return Err(JobError::value(reason).with("metrics", reply["metrics"].clone()));
+            }
             Ok(py::tuple(vec![reply, json!({"eval_count": 1})]))
         })
     }
@@ -462,6 +465,30 @@ fn a_run_only_job_changes_no_file_and_delivers_its_report() {
     // The opening tells the model it only runs and reports.
     let opening = serde_json::to_string(&seen[0]).unwrap();
     assert!(opening.contains("do not change any file"), "{opening}");
+}
+
+/// Live final27t, 2026-11-03: a job opened, the engine reloaded Heavy for it and answered 503 while the
+/// model waited for memory; the one retry after "the engine answers" failed at once and the job ended
+/// in 1.9 s. A 503 is waited out (polled) within the job's time, not counted as a retry.
+#[test]
+fn a_model_waiting_for_memory_is_waited_for() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let waiting = json!({"raise": "local_model_failed", "metrics": {"upstream_status": 503, "upstream_error": "Arc Heavy aspetta che il Mac liberi memoria"}});
+    let chat = Script::new(vec![waiting.clone(), waiting.clone(), waiting,
+                                turn(vec![call("finish", json!({"summary": "main.py stampa 1 alla riga 1."}))])]);
+    let reviewer = Script::new(vec![]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let mut c = contract("python");
+    c["run_only"] = json!(true);
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    job.st().tl.cfg.model_wait_poll_s = 0.01;
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    let waits = job.st().history.iter().filter(|r| r["phase"] == "model_wait").count();
+    assert_eq!(waits, 3, "{:?}", job.st().history);
 }
 
 /// The newest tool result the model saw in one request.

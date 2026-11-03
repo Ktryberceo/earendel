@@ -1138,3 +1138,19 @@ fn a_cloud_chats_project_job_runs_locally_without_consent_and_says_why() {
     assert_eq!(env.turn.borrow()["developer_cloud_note"], "", "a local chat's job says nothing");
     let _ = std::fs::remove_dir_all(&project);
 }
+
+/// Live final27t, 2026-11-03: a read-only question ended with «Allego un archivio incompleto…». A
+/// run-only job answers in the chat: the headline and Arc's report, or why it could not, never an archive.
+#[test]
+fn a_run_only_job_answers_without_an_archive() {
+    let acceptance = json!({"state": "run_only", "reason": "run_only", "changed": false});
+    let text = super::run_only_text(&acceptance, &json!("La media si calcola in main.py, righe 12-14."));
+    assert!(text.starts_with("Solo esecuzione") && text.contains("main.py, righe 12-14"), "{text}");
+    assert!(!text.contains("Scarica") && !text.contains("archivio"), "{text}");
+    for reason in ["local_model_failed", "developer_deadline", "internal_error"] {
+        let text = super::run_only_failure_text(reason);
+        assert!(text.contains("Non ho cambiato nessun file"), "{text}");
+        assert!(!text.contains("archivio") && !text.contains("build e test"), "{text}");
+    }
+    assert!(super::run_only_failure_text("local_model_failed").contains("modello"));
+}

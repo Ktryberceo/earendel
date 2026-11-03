@@ -47,6 +47,8 @@ pub enum Stop {
     Os { errno: i32, strerror: String },
     /// Any other Python exception, by class name and arguments.
     Py { kind: &'static str, args: Vec<Value> },
+    /// A status other than 200: `local_model_failed`, with the status and the engine's words.
+    Refused { status: i64, error: String },
 }
 
 impl From<Fail> for Stop {
@@ -97,6 +99,12 @@ fn raise_for(stop: Stop, metrics: Map<String, Value>, cancel_metrics: bool) -> R
         Stop::Cancelled => with_metrics(raised("CancelledError", vec![]), cancel_metrics.then_some(metrics)),
         Stop::Os { errno, strerror } => with_metrics(raised("OSError", vec![errno.into(), Value::String(strerror)]), None),
         Stop::Py { kind, args } => with_metrics(raised(kind, args), None),
+        Stop::Refused { status, error } => {
+            let mut metrics = metrics;
+            metrics.insert("upstream_status".into(), json!(status));
+            metrics.insert("upstream_error".into(), if error.is_empty() { Value::Null } else { Value::String(error) });
+            with_metrics(raised("ValueError", vec![json!(stream::MODEL_FAILED)]), Some(metrics))
+        }
     }
 }
 
@@ -302,7 +310,10 @@ async fn exchange(
     wire.extend_from_slice(request);
     conn.send(&wire).await?;
     let head = conn.read_head(reader_limit).await?;
-    let headers = parse_head(&head, strict)?;
+    let headers = match parse_head(&head, strict) {
+        Err(fail) if fail == code(stream::MODEL_FAILED) => return Err(refused(&head, &mut conn).await),
+        other => other?,
+    };
     let mut body = BodyReader::new(&headers, body_limit, reader_limit)?;
     let mut input = std::mem::take(&mut conn.buf);
     loop {
@@ -323,6 +334,26 @@ async fn exchange(
     }
     lines.finish(ms(started), sink)?;
     Ok(())
+}
+
+/// A refused request: its status and the engine's `error` (or the start of its body), read up to 8 KiB.
+/// Live final27t: a 503 while Heavy waited for memory reached the job as a bare local_model_failed.
+async fn refused(head: &[u8], conn: &mut Conn) -> Stop {
+    let status = latin1(head).split_whitespace().nth(1).and_then(|t| t.parse::<i64>().ok()).unwrap_or(0);
+    let mut body = std::mem::take(&mut conn.buf);
+    while body.len() < 8192 {
+        match conn.read_piece().await {
+            Ok(piece) if !piece.is_empty() => body.extend_from_slice(&piece),
+            _ => break,
+        }
+    }
+    body.truncate(8192);
+    let text = String::from_utf8_lossy(&body).to_string();
+    let error = match serde_json::from_str::<Value>(text.trim()) {
+        Ok(Value::Object(m)) => m.get("error").and_then(Value::as_str).map(str::to_string).unwrap_or_default(),
+        _ => text.trim().chars().take(300).collect(),
+    };
+    Stop::Refused { status, error }
 }
 
 /// `asyncio.timeout(timeout)` around `work`, raced against cancellation of the awaiting task.
@@ -1134,6 +1165,22 @@ mod tests {
             let body = "{\"model\": \"m\", \"messages\": [{\"role\": \"user\", \"content\": \"caffè\"}], \"tools\": [], \"stream\": true, \"think\": false, \"options\": {\"num_ctx\": 262144, \"num_predict\": 8192, \"temperature\": 0}, \"keep_alive\": \"30m\"}";
             let head = format!("POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
             assert_eq!(String::from_utf8(request).unwrap(), head + body);
+        });
+    }
+
+    /// Live final27t, 2026-11-03: the engine answered 503 while Heavy waited for memory, and the job
+    /// saw only local_model_failed. The status and the engine's words come with the error.
+    #[test]
+    fn a_refused_request_keeps_the_status_and_the_engines_words() {
+        crate::bridge::block_on(async {
+            let body = "{\"error\":\"Arc Heavy aspetta che il Mac liberi memoria\"}".as_bytes();
+            let mut reply = format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", body.len()).into_bytes();
+            reply.extend_from_slice(body);
+            let (port, _) = serve(reply, false).await;
+            let Raised(e) = chat_turn(&turn(port, 5.0), &mut NoSink, never()).await.unwrap_err();
+            assert_eq!(e["args"], json!(["local_model_failed"]));
+            assert_eq!(e["metrics"]["upstream_status"], json!(503), "{e:?}");
+            assert_eq!(e["metrics"]["upstream_error"], "Arc Heavy aspetta che il Mac liberi memoria");
         });
     }
 

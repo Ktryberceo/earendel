@@ -377,7 +377,15 @@ impl<'e> Rt<'e> {
             let Some(reason_text) = reason.as_str() else {
                 return Err(RtErr::raise("AttributeError", format!("'{}' object has no attribute 'startswith'", py::type_name(&reason))));
             };
-            let request = py::str_of(&py::dget(&self.item(turn, "developer_contract")?, "request")?);
+            let contract = self.item(turn, "developer_contract")?;
+            if py::dget(&contract, "run_only")? == json!(true) {
+                // A question or a run changed nothing: no archive of the sources (live final27t).
+                let text = super::run_only_failure_text(reason_text);
+                self.terminal_message(lp, turn, &s(&text))?;
+                self.update(turn, vec![("outcome", s("fallita")), ("phase", s("fallita")), ("notice", s(&text)), ("settled", json!(true))])?;
+                return Ok(Ended::Done);
+            }
+            let request = py::str_of(&py::dget(&contract, "request")?);
             let mut text = super::failure_with_helpers(reason_text, &result_ref, &rows, &request)?;
             let published = self.publish_incomplete_sources(lp, turn, workspace, record, identity, reason_text, &text)?;
             if published {
@@ -426,8 +434,13 @@ impl<'e> Rt<'e> {
         let concerns = self.get(&result_ref, "review_concerns")?;
         let project_dir = self.project_folder(workspace)?;
         let acceptance = self.get(&result_ref, "acceptance")?;
-        let text = self.delivery_text(&contract, verification, &concerns, desktop_name.as_deref(), &example, project_dir.as_deref(), &acceptance)?;
-        let mut text = super::with_summary_checked(&text, &self.get(&result_ref, "finish_summary")?, &acceptance);
+        let run_only = py::dget(&contract, "run_only")? == json!(true);
+        let mut text = if run_only {
+            super::run_only_text(&acceptance, &self.get(&result_ref, "finish_summary")?)
+        } else {
+            let text = self.delivery_text(&contract, verification, &concerns, desktop_name.as_deref(), &example, project_dir.as_deref(), &acceptance)?;
+            super::with_summary_checked(&text, &self.get(&result_ref, "finish_summary")?, &acceptance)
+        };
         let request = py::str_of(&py::dget(&contract, "request")?);
         text = super::with_helpers(&text, &request, &rows);
         text.push_str(&self.migration_notice(turn)?);
@@ -449,7 +462,9 @@ impl<'e> Rt<'e> {
         let remaining = self.publication_remaining(turn)?;
         let ok = self.with_timeout(remaining, || {
             let args = vec![self.item(turn, "chat_id")?, self.item(turn, "message_id")?, self.item(turn, "auth")?, s(&self.with_steps(turn, &text)?)];
-            self.declare(lp, args, vec![("files", json!([card])), ("guard", turn.clone()), ("file_event", json!(true))])
+            // A run-only answer carries no archive in the chat; the receipt keeps it (replays, Artefatti).
+            let files = if run_only { json!([]) } else { json!([card]) };
+            self.declare(lp, args, vec![("files", files), ("guard", turn.clone()), ("file_event", json!(true))])
         })?;
         self.cancelled_check(turn)?;
         self.publication_remaining(turn)?;

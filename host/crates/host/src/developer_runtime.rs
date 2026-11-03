@@ -892,6 +892,30 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
     Ok(format!("{text}\n\nSe vuoi una copia, usa Scarica."))
 }
 
+/// A run-only job's answer in the chat: the host's headline and Arc's report, no archive and no
+/// command to run (live final27t, 2026-11-03: a question about the code ended with an archive).
+pub fn run_only_text(acceptance: &Value, summary: &Value) -> String {
+    let headline = earendel_job::developer_checker::headline("", &Value::Null, acceptance).unwrap_or_default();
+    // The answer keeps its lines (files and line numbers); finish already caps its length.
+    match summary.as_str().map(str::trim).filter(|t| !t.is_empty()) {
+        Some(answer) => format!("{headline}\n\n{answer}"),
+        None => headline,
+    }
+}
+
+/// Why a run-only job gave no answer, in the chat: never an archive, never "build e test".
+pub fn run_only_failure_text(reason: &str) -> String {
+    let why = match reason {
+        "local_model_failed" | "local_model_unreachable" | "local_model_incomplete" | "local_model_truncated" => {
+            "il modello locale non ha risposto (può essere ancora in caricamento: riprova tra qualche minuto)"
+        }
+        "local_model_timeout" | "developer_deadline" => "è finito il tempo a disposizione",
+        "project_context_too_large" => "il progetto è troppo grande da leggere in una volta",
+        _ => "il lavoro si è fermato per un errore",
+    };
+    format!("Non ho potuto rispondere: {why}. Non ho cambiato nessun file del progetto.")
+}
+
 /// `incomplete_text(text)`.
 pub fn incomplete_text(text: &str) -> String {
     text.replace("nessun artefatto pubblicato.", "nessun eseguibile verificato.")

@@ -2468,3 +2468,20 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
   cambiare nulla» and «non modificare» left out of the change check; and `project_read` routes
   such a request in a chat with a project to that project by rule. A general question in a
   project chat still goes to the classifier.
+
+## 2026-11-03 — A job ended in 1.9 s because the engine was reloading Heavy for it
+
+- Live final27t: a read-only question in a project chat routed develop in 0.08 s and the job ended
+  `local_model_failed` 0.17 s after measuring the existing tests. engine.log: on "job opened" the engine
+  unloaded Light, then unloaded Heavy to reload it with one slot, and refused six requests with
+  "Arc Heavy aspetta che il Mac liberi memoria (servono 34,0 GB, macOS ne ha liberi 7,6)"; Heavy loaded
+  by itself a little later. Not specific to the read-only path: any job opening then would fail.
+- Why the job gave up: the client turned every non-200 answer into a bare `local_model_failed` and
+  dropped the engine's words; the one retry waited only for `/api/version`, which already answered.
+- Fix: a refused request keeps `upstream_status` and `upstream_error`; a 503 is waited out (asked
+  again every 10 s, at most 10 minutes, within the job's time) and is not counted as a retry.
+- Also: a read-only job's request is the person's last message only, and it answers in the chat (headline
+  and report, lines kept) with no archive; when it fails it says why, never "archivio incompleto".
+- Tests: `ollama::tests::a_refused_request_keeps_the_status_and_the_engines_words`,
+  `job_tests::a_model_waiting_for_memory_is_waited_for`, `developer_intent::tests::a_request_only_to_run_or_check_is_run_only`,
+  `developer_runtime::tests::a_run_only_job_answers_without_an_archive`.

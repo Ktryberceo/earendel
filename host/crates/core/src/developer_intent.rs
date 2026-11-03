@@ -501,6 +501,14 @@ pub fn contract(request: &str) -> Value {
     {
         set_invalid(&mut result);
     }
+    // A read-only job answers the person's last message; the earlier change requests stay in the
+    // chat (live final27t, 2026-11-03: «aggiungi --decimali…» was part of a question's request).
+    if result.get("run_only") == Some(&Value::Bool(true)) {
+        if let Some(last) = last_request(request).filter(|last| *last != request) {
+            result.insert("request".into(), py::s(last));
+            result.insert("request_sha256".into(), py::s(&sha256_hex(last.as_bytes())));
+        }
+    }
     Value::Object(result)
 }
 
@@ -934,6 +942,13 @@ mod tests {
         assert_eq!(contract(&follow)["run_only"], json!(false));
         let c = routed("Esegui i test del progetto e dimmi in una riga se passano", develop(json!("python"), false));
         assert_eq!(c["run_only"], json!(true), "{c}");
+        // A read-only job's request is the person's last message, not the earlier change requests
+        // (live final27t: the job's request carried «aggiungi --decimali…» before the question).
+        let question = "Nel progetto trova in quali file e in quali righe si calcola la media dei voti, e mostrami quelle righe senza cambiare nulla.";
+        let joined = format!("Crea uno script che stampa la media{FOLLOW_LABEL}aggiungi l'opzione --decimali N{FOLLOW_LABEL}{question}");
+        assert_eq!(contract(&joined)["request"], json!(question));
+        let change = format!("Crea uno script che stampa la media{FOLLOW_LABEL}aggiungi l'opzione --decimali N");
+        assert_eq!(contract(&change)["request"], json!(change));
         let clarified = format!("Crea un programma che conta le parole{CLARIFIED_LABEL}esegui i test");
         assert_eq!(contract(&clarified)["run_only"], json!(false));
     }
