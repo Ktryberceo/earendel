@@ -67,6 +67,7 @@ run's files and questions).
 - another model job runs (`bench/run`, `developer_evaluation`, `review_evaluation`, AGENTS.md §1.4);
 - Arc is working (status bar «Arc al lavoro») or a chat request of the last 3 minutes has not ended;
 - Earendel is not running (without `--launch`), or more than one copy runs;
+- the `--launch` path holds no app (checked before `--relaunch` quits anything);
 - the terminal lacks the Accessibility permission, or another live run holds `output/live/.lock`.
 
 ## Scenarios

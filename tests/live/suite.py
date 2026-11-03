@@ -30,6 +30,9 @@ def preflight(d: Driver, ctx: sc.Ctx, opts: sc.Options) -> list[str]:
     jobs = other_model_jobs()
     if jobs:
         reasons.append("another model job is running: " + "; ".join(j[:120] for j in jobs))
+    if opts.launch and not (Path(opts.launch) / "Contents" / "MacOS").is_dir():
+        # Checked before anything is quit: a failed build must not leave the Mac without Earendel.
+        reasons.append(f"--launch: no app at {opts.launch} (did the build produce it?)")
     if opts.dry:
         return reasons
     if opts.foreground:
@@ -198,7 +201,18 @@ def _run(a, opts, d, ctx, run_dir, stamp, run_id, seed) -> int:
 
 def _capture(ctx: sc.Ctx) -> None:
     """On a failure: the app's windows as pictures, and the chat's accessibility text (not the sidebar).
-    When the app does not answer accessibility at all, a `sample` of it says where it is stuck."""
+    When the app does not answer accessibility at all, a `sample` of it says where it is stuck.
+    Never raises: a capture that cannot be made is said in the reason, and the report still gets written."""
+    if not ctx.d.dry and len(ctx.d.app_pids()) != 1:
+        ctx.result.reason += f" — nothing captured: Earendel is not running as one copy (pids {ctx.d.app_pids()})"
+        return
+    try:
+        _capture_app(ctx)
+    except Blocked as e:
+        ctx.result.reason += f" — capture incomplete: {e}"
+
+
+def _capture_app(ctx: sc.Ctx) -> None:
     if not ctx.d.dry:
         alive, took = ctx.d.responsive()
         if not alive:

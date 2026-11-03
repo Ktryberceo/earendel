@@ -327,6 +327,27 @@ class AttachMenu(unittest.TestCase):
         self.assertFalse(any(a[0] == "click" for a in d.actions))
 
 
+class NoApp(unittest.TestCase):
+    """A failed build leaves no Earendel: the suite refuses with a report, it does not crash."""
+
+    def test_a_missing_launch_path_is_refused_before_anything_is_quit(self):
+        import suite
+        d = FakeDriver("", [])
+        opts = scenarios.Options(launch="/nonexistent/Earendel.app", relaunch=True)
+        with mock.patch.object(suite, "other_model_jobs", return_value=[]):
+            reasons = suite.preflight(d, ctx_with(d), opts)
+        self.assertTrue(any("--launch: no app at" in r for r in reasons))
+        self.assertTrue(all(a[0] == "trusted" for a in d.actions), d.actions)  # reads only
+
+    def test_capture_without_the_app_does_not_raise(self):
+        import suite
+        d = FakeDriver("", [])
+        d.app_pids = lambda: []
+        ctx = ctx_with(d)
+        suite._capture(ctx)
+        self.assertIn("not running", ctx.result.reason)
+
+
 class EmptiedComposer(unittest.TestCase):
     def test_an_emptied_composer_waits_for_the_late_request(self):
         events = Path(tempfile.mkdtemp()) / "events.jsonl"
@@ -362,6 +383,7 @@ class Foreground(unittest.TestCase):
         d.clock = lambda: clock["now"]
         d.last_input = 0.0  # clock time of the last HID input
         d.idle_seconds = lambda: clock["now"] - d.last_input
+        d.frontmost = lambda: False  # not the real app (it may not be running): each key activates first
         d.run = lambda *a, **kw: (d.own_input.append(clock["now"]) if a[0] in ("key", "activate") else None) or (0, "")
         return d, clock
 
