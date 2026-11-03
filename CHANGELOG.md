@@ -117,6 +117,9 @@
   while it grows: under compile load Heavy no longer waits with half the Mac free (final27r).
 - Room must hold for two minutes before a load counts on it: «Riavvia ora» no longer lets the
   engine load Light into the memory the restarting app frees for a moment (final27s: swap +5.9 GB).
+- What the engine frees itself counts at once: a job that unloads Light and Heavy to bring Heavy back
+  with two slots no longer waits two minutes for the readings taken before (final27u: 2 min 15 s for
+  a 13 s answer).
 - Notes say what decided: «lo swap è cresciuto di N GB» when growth refused, and after 10 minutes a
   waiting Heavy's note stops saying «aspetta» and says the resident answers until memory frees.
 

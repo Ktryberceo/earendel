@@ -5,6 +5,22 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-03 — A window over macOS's readings must not remember the engine's own models.** final27u,
+  02:01: a job opened with Heavy at one slot; `job_open` unloaded Light and Heavy (36.5 GB) so Heavy
+  loads again with two, then refused Heavy for 2 min 15 s («servono 34,0 GB compreso il margine,
+  macOS ne ha liberi 7,6 … 8,9 … 10,3») and loaded it with «46.2 GB left» once the readings taken while
+  both were loaded left the two-minute window; the job's real work took 13 s. Fix: `policy::Settle`
+  records each reading with what the engine's models held then and returns the lowest room outside
+  the engine less what it holds now; readings within 20 s (`ENGINE_SETTLE`) of a change of the engine's
+  own memory are not recorded. So the engine's unloads count at once and a restart's moment of room
+  still does not. Tests: `memory_sim` invariant 7 (Heavy never waits when, outside memory settled, it
+  fits once idle models leave; five scenarios broke it), `facade::the_engine_s_own_unloads_count_at_once_and_heavy_loads_for_the_job`
+  (prints the live line without the fix). The «0.0 GB read» beside «19.2 by macOS» after Heavy loads is
+  the strict figure clamped at zero: free + file-backed + purgeable less the loaded weight files went
+  below zero, so the weights of a just-loaded model are apparently not counted as file-backed pages.
+  It decides nothing while swap is steady (macOS's figure is the larger); a `vm_stat` before and
+  after one load would settle whether the subtraction double counts.
+
 - **2026-11-03 — final27t's +2.3 GB of swap during «rename-delete» and «settings» was not a model load.**
   00:43–00:48: engine.log has no line after 00:42 (slot saves, restores, prewarm and «loaded again» all
   log); the only llama-server children started at 00:40:43 and 00:40:47 (Heavy, Light); the only model

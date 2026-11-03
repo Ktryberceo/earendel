@@ -10,7 +10,9 @@
 //! 4. every note's numbers are the decision's, and say why (needed > left, or swap growing);
 //! 5. every request is answered in the step it arrives; a resident waits at most `WAIT_MAX`, then the
 //!    note says the resident model answers until memory frees;
-//! 6. the person's explicit choice (Medium) loads whenever it fits once idle models but Light left.
+//! 6. the person's explicit choice (Medium) loads whenever it fits once idle models but Light left;
+//! 7. a request for Heavy never waits when, with the memory outside the engine unchanged for
+//!    `ROOM_WINDOW`, Heavy fits once the idle models leave: the engine's own unloads count at once.
 //!
 //! The policy is the facade's own code; only the Mac and the request sequence are simulated.
 
@@ -20,7 +22,7 @@ use std::time::{Duration, Instant};
 use earendel_engine::catalog::{heavy_slots_available, memory_gb, Role, AVAILABLE_MARGIN_GB};
 use earendel_engine::memory::room_for;
 use earendel_engine::plan::budget_gb;
-use earendel_engine::policy::{Action, Decision, Model, Note, Policy, Reading, Settle, View, ROOM_WINDOW, WAIT_MAX};
+use earendel_engine::policy::{Action, Decision, Model, Note, Policy, Reading, Settle, View, ENGINE_SETTLE, ROOM_WINDOW, WAIT_MAX};
 
 /// The founder's M2 Max: 64 GiB.
 const RAM: f64 = 68.72;
@@ -52,6 +54,9 @@ const APPS_GROWN: Mem = Mem { outside: 42.0, compress: 4.0 };
 const COMPILE: Mem = Mem { outside: 53.83, compress: 32.6 };
 /// final27f: Docker on, ≈9 GB wired outside the models, 25.9 GB available at start.
 const DOCKER: Mem = Mem { outside: 42.8, compress: 3.0 };
+/// final27u, 02:01: 34.6 GB read before any model, macOS 21.3 GB free with Heavy alone at one slot,
+/// 7.6 with Light beside it.
+const JOB_START: Mem = Mem { outside: 34.1, compress: 12.0 };
 
 #[derive(Debug, Clone)]
 enum Ev {
@@ -109,6 +114,8 @@ struct Sim {
     yielded: bool,
     /// Model id → step of its last request (the reaper's keep_alive of 5 minutes).
     last_used: HashMap<String, u64>,
+    /// When the memory outside the engine last changed (invariant 7).
+    mem_since: u64,
 }
 
 fn model(id: &str, role: Role, resident: bool, projector: bool) -> Model {
@@ -140,10 +147,11 @@ impl Sim {
             swaps: 0,
             waiting_since: HashMap::new(),
             answered: 0,
-            settle: Settle::new(ROOM_WINDOW),
+            settle: Settle::new(ROOM_WINDOW, ENGINE_SETTLE),
             gap: false,
             yielded: false,
             last_used: HashMap::new(),
+            mem_since: 0,
         }
     }
 
@@ -188,7 +196,7 @@ impl Sim {
             }
         }
         let now = self.now();
-        let reading = self.settle.reading(now, Reading { strict_gb: Some(strict), macos_gb: Some(strict + self.mem.compress), swap_growth_gb: self.growth() });
+        let reading = self.settle.reading(now, Reading { strict_gb: Some(strict), macos_gb: Some(strict + self.mem.compress), swap_growth_gb: self.growth() }, loaded);
         View {
             budget_gb: Some(self.budget),
             models: self.models.clone(),
@@ -275,6 +283,13 @@ impl Sim {
             let need = memory_gb(Role::Medium, 1);
             need + AVAILABLE_MARGIN_GB <= room + idle && self.loaded_gb() - idle + need <= self.budget
         });
+        // Invariant 7's oracle: outside memory settled, Heavy fits by what the Mac holds now once the
+        // idle models leave.
+        let heavy_fits = (asked == Role::Heavy && !preload && v.reading.swap_growth_gb.is_none() && self.t >= self.mem_since + ROOM_WINDOW.as_secs()).then(|| {
+            let idle: f64 = self.models.iter().filter(|m| m.loaded && !m.busy && m.role != Role::Heavy).map(|m| m.gb).sum();
+            let need = v.model(&id).unwrap().gb;
+            need + AVAILABLE_MARGIN_GB <= self.strict() + self.mem.compress + idle && self.loaded_gb() - idle + need <= self.budget
+        });
         self.yielded = self.policy.light_yields();
         let decision = self.policy.admit(&v, &id, explicit, preload, self.now());
         if std::env::var("SIM_TRACE").is_ok() {
@@ -334,6 +349,9 @@ impl Sim {
                 None
             }
         };
+        if heavy_fits == Some(true) && used.as_deref() != Some("heavy") {
+            self.fail(format!("invariant 7: Heavy fits once idle models leave ({:.1} GB free by macOS now), yet answered by {used:?}", self.strict() + self.mem.compress));
+        }
         if medium_fits == Some(true) && used.as_deref() != Some("medium") {
             self.fail(format!("invariant 6: Medium chosen and it fits once idle models leave, yet answered by {used:?}"));
         }
@@ -385,6 +403,7 @@ impl Sim {
                 Ev::Mem(m) => {
                     self.mem = m;
                     self.swaps = 0;
+                    self.mem_since = self.t;
                 }
                 Ev::SwapGrows(g) => self.external_growth = g,
                 Ev::Start => {
@@ -404,12 +423,16 @@ impl Sim {
                 }
                 Ev::Job(mins) => {
                     let heavy = self.role_id(Role::Heavy);
-                    // The facade's job_open: with Heavy at one slot, Light is kept out and an idle one unloaded.
+                    // The facade's job_open: with Heavy at one slot, Light is kept out and an idle one
+                    // unloaded, and an idle Heavy unloaded to load again with two (final27u).
                     if self.models.iter().any(|m| m.id == heavy && m.loaded && m.gb < memory_gb(Role::Heavy, 2)) {
                         self.held = true;
                         let light = self.role_id(Role::Light);
                         if self.models.iter().any(|m| m.id == light && m.loaded) {
                             self.unload(&light);
+                        }
+                        if !self.busy_until.get(&heavy).is_some_and(|u| *u > self.t) {
+                            self.unload(&heavy);
                         }
                     }
                     let by = self.request(Role::Heavy, false, false, mins * STEP);
@@ -446,6 +469,7 @@ impl Sim {
                     self.advance();
                     self.gap = false;
                     self.mem = before;
+                    self.mem_since = self.t;
                 }
                 Ev::Image => {
                     self.request(Role::Vision, false, false, 0);
@@ -587,3 +611,17 @@ fn a_restart_s_moment_of_free_memory_loads_nothing() {
     s.run(&day());
 }
 
+
+/// final27u, 02:01: a job opened with Heavy at one slot; the engine unloaded Light and Heavy (36.5 GB)
+/// so Heavy loads again with two, and Heavy then waited 2 min 15 s («macOS ne ha liberi 7,6 … 10,3»)
+/// because the readings of the last two minutes were taken with both still loaded. The engine's own
+/// unloads count at once: the job starts on Heavy in the step it opens.
+#[test]
+fn a_job_starts_at_once_after_the_engine_s_own_unloads() {
+    let mut s = Sim::new("job start", JOB_START, (15.0, 25.6));
+    s.run(&[Start, Wait(3), Chat(Role::Heavy)]);
+    assert!(s.loaded(Role::Heavy) && s.loaded(Role::Light), "both loaded, Heavy at one slot");
+    assert!(s.models.iter().any(|m| m.role == Role::Heavy && m.gb < memory_gb(Role::Heavy, 2)));
+    s.run(&[Job(3), Wait(2), Chat(Role::Heavy), Job(2)]);
+    s.run(&day());
+}

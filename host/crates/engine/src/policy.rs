@@ -12,8 +12,8 @@
 //!   forth while memory stays the same;
 //! - otherwise a loaded chat model answers and says so, or the request is refused with the reason.
 //!   Nothing waits for memory: a resident that does not fit is loaded later by [`Policy::tick`].
-//! - the reading is the lowest of the last [`ROOM_WINDOW`] ([`Settle`]): room that appears for a
-//!   moment, while an app restarts, is not room.
+//! - the reading is the lowest room outside the engine of the last [`ROOM_WINDOW`] ([`Settle`]):
+//!   room that appears for a moment, while an app restarts, is not room; what the engine frees is.
 
 use earendel_i18n::{tr, trf};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -58,31 +58,54 @@ pub struct Reading {
     pub swap_growth_gb: Option<f64>,
 }
 
-/// How long room must have been there before a load counts on it ([`Settle`]).
+/// How long room outside the engine must have been there before a load counts on it ([`Settle`]).
 pub const ROOM_WINDOW: Duration = Duration::from_secs(120);
+/// After the engine's own memory changes (a load, an unload), readings wait this long before they
+/// are recorded: macOS shows the change a moment later.
+pub const ENGINE_SETTLE: Duration = Duration::from_secs(20);
 
-/// The readings of the last [`ROOM_WINDOW`]: decisions take the lowest, so memory free for a moment
-/// does not count. final27s, «Riavvia ora»: the old app, host and Open WebUI quit, the reaper saw room
-/// and loaded Light («back beside Heavy … 20.9 left»), the new copies took their memory back and swap
-/// grew 15.6 -> 21.5 GB. Swap's growth is the current one.
+/// The readings of the last [`ROOM_WINDOW`], each recorded with what the engine's models held then:
+/// decisions take the lowest room outside the engine, less what the engine holds now. So memory free
+/// for a moment outside it does not count, and what the engine itself frees counts at once.
+/// final27s, «Riavvia ora»: the old app, host and Open WebUI quit, the reaper saw room and loaded
+/// Light («back beside Heavy … 20.9 left»), the new copies took their memory back and swap grew
+/// 15.6 -> 21.5 GB. final27u: a job unloaded Light and Heavy (36.5 GB) so Heavy loads again with two
+/// slots, and Heavy waited 2 min 15 s on the readings taken while both were loaded («macOS ne ha
+/// liberi 7,6»). Swap's growth is the current one.
 #[derive(Debug, Clone)]
 pub struct Settle {
     window: Duration,
+    /// [`ENGINE_SETTLE`], shorter in tests.
+    lag: Duration,
     seen: VecDeque<(Instant, Reading)>,
+    /// The engine's GB and since when they hold.
+    engine: Option<(f64, Instant)>,
 }
 
 impl Settle {
-    pub fn new(window: Duration) -> Settle {
-        Settle { window, seen: VecDeque::new() }
+    pub fn new(window: Duration, lag: Duration) -> Settle {
+        Settle { window, lag, seen: VecDeque::new(), engine: None }
     }
 
-    /// Records `now`'s reading and returns the lowest of the window.
-    pub fn reading(&mut self, now: Instant, r: Reading) -> Reading {
-        self.seen.push_back((now, r));
+    /// Records `now`'s reading, taken while the engine's models hold `engine_gb`, and returns the
+    /// lowest of the window as room beside them. A reading taken within `lag` of a change
+    /// of `engine_gb` is used only when there is no other.
+    pub fn reading(&mut self, now: Instant, r: Reading, engine_gb: f64) -> Reading {
+        if self.engine.is_none_or(|(gb, _)| (gb - engine_gb).abs() > 0.05) {
+            self.engine = Some((engine_gb, now));
+        }
+        let steady = self.engine.is_some_and(|(_, since)| now.saturating_duration_since(since) >= self.lag);
+        let outside = |g: Option<f64>| g.map(|g| g + engine_gb);
+        if steady {
+            self.seen.push_back((now, Reading { strict_gb: outside(r.strict_gb), macos_gb: outside(r.macos_gb), swap_growth_gb: None }));
+        }
         while self.seen.front().is_some_and(|(t, _)| now.saturating_duration_since(*t) > self.window) {
             self.seen.pop_front();
         }
-        let low = |f: fn(&Reading) -> Option<f64>| self.seen.iter().filter_map(|(_, r)| f(r)).reduce(f64::min);
+        if self.seen.is_empty() {
+            return r;
+        }
+        let low = |f: fn(&Reading) -> Option<f64>| self.seen.iter().filter_map(|(_, r)| f(r)).reduce(f64::min).map(|g| (g - engine_gb).max(0.0));
         Reading { strict_gb: low(|r| r.strict_gb), macos_gb: low(|r| r.macos_gb), swap_growth_gb: r.swap_growth_gb }
     }
 }

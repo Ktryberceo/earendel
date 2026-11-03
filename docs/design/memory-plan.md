@@ -61,7 +61,7 @@ count it in `memory_of` for CPU placement. On the GPU it counts 3.77 and waits w
 Every decision is a pure function of a view (the models: GB, loaded, busy, resident, kept; what
 macOS reads; swap's growth) in `host/crates/engine/src/policy.rs`. The facade only builds the view and
 carries the decision out. `tests/memory_sim.rs` runs the same functions over recorded memory
-timelines and checks six invariants on every step (below).
+timelines and checks seven invariants on every step (below).
 
 **A load fits** when the model (with Light still to load beside a resident) plus the 5 GB margin
 is within the reading plus what idle models that may leave free, the loaded models stay within the
@@ -70,9 +70,13 @@ least as large. The reading is the larger of the strict figure (free + file-back
 less the loaded weights) and macOS's own estimate (`memory_pressure`'s free percentage) while swap is
 steady, the strict figure alone while swap grows (final27r: the strict figure said 3.8 GB with macOS at
 53 % free and swap still, under eight compilers of other sessions, and Heavy waited). Each figure is
-the lowest of the last two minutes (`ROOM_WINDOW`, sampled by the reaper every tick): room that appears
-for a moment is not room (final27s: during «Riavvia ora» the old app, host and Open WebUI had quit, the
-reaper loaded Light into their memory, the new copies took it back, swap +5.9 GB). Swap growth is the
+the lowest room outside the engine of the last two minutes (`ROOM_WINDOW`, sampled by the reaper every
+tick; each reading recorded with what the engine's models held then, and not recorded within 20 s of
+a change of them, `ENGINE_SETTLE`), less what the engine holds now: room that appears for a moment
+outside the engine is not room (final27s: during «Riavvia ora» the old app, host and Open WebUI had
+quit, the reaper loaded Light into their memory, the new copies took it back, swap +5.9 GB), and what
+the engine frees itself counts at once (final27u: a job unloaded Light and Heavy to bring Heavy back
+with two slots, and Heavy waited 2 min 15 s on the readings taken before). Swap growth is the
 guard: it stops every load. The same rule holds for every model, Light included: Light is no longer a floor that loads whatever macOS
 reads (final27f: 7.6 GB available, swap +6 GB).
 
@@ -107,7 +111,8 @@ Timelines: idle Mac, the founder's apps (≈23 GB beside Light by the strict fig
 the same apps with macOS's figure tight, apps growing during a job, Docker at start (25.9 GB
 available), compile load (final27r: strict 3.8 GB, macOS 36.4, swap steady), two app restarts with the old
 copy's memory free for a moment (final27s), swap full but steady,
-swap growing, memory going up and down. The simulator takes macOS's figure as memory that can be used
+swap growing, memory going up and down, a job that unloads Light and Heavy to bring Heavy back with
+two slots (final27u). The simulator takes macOS's figure as memory that can be used
 without swap; only live use can confirm that. Requests:
 chats on each level, the classifier, a job with chats during it, a document, an image, a cloud chat,
 Verifica, held pressure.
@@ -119,6 +124,8 @@ Verifica, held pressure.
 4. Every note's numbers are the decision's and say why.
 5. Every request is answered in its step; a resident's note stops saying «aspetta» after `WAIT_MAX`.
 6. The person's explicit choice loads whenever it fits once idle models but Light left.
+7. Heavy, asked by a request, never waits when the memory outside the engine has been the same for
+   `ROOM_WINDOW` and Heavy fits once the idle models leave (final27u).
 
 Each invariant was checked against a mutation of the policy back to an old behaviour (Light always
 loads, growth ignored, waits forever, busy models evicted, the explicit choice unable to unload, the
