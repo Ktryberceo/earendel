@@ -684,5 +684,37 @@ class DryRun(unittest.TestCase):
         self.assertIn("Cleanup", report)
 
 
+def inventory_ids(part: str) -> list[str] | None:
+    """The row IDs of one part of output/final26-inventario.md, from this checkout or the main one
+    (output/ is not in git); None when neither has it."""
+    import subprocess
+    common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=livekit.ROOT,
+                            capture_output=True, text=True).stdout.strip()
+    for root in (livekit.ROOT, Path(common).parent if common else livekit.ROOT):
+        path = root / "output" / "final26-inventario.md"
+        if path.is_file():
+            text = path.read_text()
+            section = re.search(rf"^## {part}\..*?(?=^## )", text, re.M | re.S)  # not «Righe di A-F da rivedere»
+            return re.findall(rf"^\| ({part}-\d{{3}}) \|", section.group(0) if section else "", re.M)
+    return None
+
+
+class InventoryParts(unittest.TestCase):
+    """Each part of the live inventory has exactly the inventory's rows, in order (A-001…A-120, E-001…E-050)."""
+
+    def check(self, part: str, count: int):
+        import importlib
+        rows = importlib.import_module(f"inventory_parts.part_{part.lower()}").CHECKS
+        ids = [r.id for r in rows]
+        self.assertEqual(ids, [f"{part}-{i:03d}" for i in range(1, count + 1)])
+        self.assertTrue(all(r.title and callable(r.run) for r in rows))
+        listed = inventory_ids(part)
+        if listed is not None:
+            self.assertEqual(ids, listed)
+
+    def test_part_a(self):
+        self.check("A", 120)
+
+
 if __name__ == "__main__":
     unittest.main()
