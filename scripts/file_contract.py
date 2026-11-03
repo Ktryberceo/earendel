@@ -173,6 +173,41 @@ def requested_file(body, use_routes=True):
     return _keyword_file(body)
 
 
+# Words that point at the attachment («il file allegato», «the attached file»), never a bare «file».
+_POINTERS = re.compile(r'\b(?:(?:file|tabella|documento)\s+)?allegat[oaie]\b|\b(?:the\s+)?attached\s+(?:file|table|document)\b|'
+                       r'\b(?:the\s+)?attachment\b', re.I)
+
+
+def _attached_names(body):
+    """The names of the files attached to the body or to its messages, lowercase."""
+    groups = [body.get('files')]
+    direct = body.get('user_message')
+    if isinstance(direct, dict):
+        groups.append(direct.get('files'))
+    groups += [m.get('files') for m in body.get('messages') or [] if isinstance(m, dict)]
+    names = set()
+    for group in groups:
+        for item in group if isinstance(group, list) else []:
+            if not isinstance(item, dict):
+                continue
+            inner = item.get('file') if isinstance(item.get('file'), dict) else {}
+            name = item.get('name') or inner.get('filename') or (inner.get('meta') or {}).get('name')
+            if isinstance(name, str) and name.strip():
+                names.add(name.strip().lower())
+    return names
+
+
+def _without_attached(body, intent):
+    """The request without the attached files' names and the words that only point at them: «Dal file
+    allegato utenze.csv: quanto ho speso? Dammi i totali» asks for no .csv (live final27y)."""
+    names = _attached_names(body)
+    if not names:
+        return intent
+    for name in sorted(names, key=len, reverse=True):
+        intent = re.sub(re.escape(name), ' ', intent, flags=re.I)
+    return _POINTERS.sub(' ', intent)
+
+
 def _keyword_suffix(body):
     contract = _keyword_file(body, require_action=False)
     return (contract or {}).get('suffix', '')
@@ -193,6 +228,7 @@ def _keyword_file(body, require_action=True):
         r'\b(?:con|contenente|contenenti|containing|with)\s+'
         r'(?:(?:queste|le|seguenti|delle|these|the|following)\s+)*'
         r'(?:istruzioni|instructions|tutorial)\b', '', intent, flags=re.I)
+    intent = _without_attached(body, intent)
     if require_action and (_DISCUSSION.search(intent) or not _ACTION.search(intent)):
         return None
     # An explicitly introduced document payload is data: its format words do

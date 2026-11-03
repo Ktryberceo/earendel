@@ -131,6 +131,36 @@ class FileTests(unittest.IsolatedAsyncioTestCase):
         ordinary = {'choices': [{'delta': {'content': 'Un PDF è un documento.'}}]}
         self.assertEqual(await Filter().stream(ordinary, __body__=body('Spiega cosa è un PDF.')), ordinary)
 
+    async def test_a_question_naming_the_attached_table_keeps_its_streamed_answer(self):
+        """Live final27y (04:26, utenze-r093e.csv): Heavy wrote 104 tokens, then 82 when asked again, and
+        the chat showed none: the stream filter judged «Dal file allegato utenze-r093e.csv: … Dammi i tre
+        totali.» a request for a .csv file and dropped every word. Open WebUI hands stream() its
+        form_data after the files step (`files` popped, the question wrapped in the sources), so the
+        host's «chat» route no longer matched the text; the inlet's verdict on the original body holds."""
+        question = 'Dal file allegato utenze-r093e.csv: quanto ho speso in totale per ogni anno? Dammi i tre totali.'
+        item = {'type': 'file', 'id': '2b735723', 'name': 'utenze-r093e.csv',
+                'file': {'id': '2b735723', 'filename': 'utenze-r093e.csv'}}
+        route = {'route': 'chat', 'source': 'rule', 'figures': True,
+                 'text_sha256': hashlib.sha256(question.encode()).hexdigest()}
+        sent = {'model': 'qwen3.6:35b-coding', 'earendel_route': route, 'files': [item],
+                'messages': [{'role': 'user', 'content': question}]}
+        metadata = {'chat_id': 'chat', 'message_id': 'reply'}
+        lookup = AsyncMock(return_value=None)
+        with patch('context_budget.file_record', lookup):
+            await Filter().inlet(sent, __metadata__=metadata)
+        processed = {'model': 'qwen3.6:35b-coding', 'earendel_route': route, 'messages': [
+            {'role': 'system', 'content': 'Arc.'},
+            {'role': 'user', 'content': f'### Task:\nRispondi.\n<context>data;voce;importo</context>\n<user_query>{question}</user_query>'}]}
+        answer = {'choices': [{'delta': {'content': '2023: 2.422,49 €'}}]}
+        kept = await Filter().stream(json.loads(json.dumps(answer)), __body__=processed, __metadata__=metadata)
+        self.assertEqual(kept, answer)
+        # Without the host's route, naming the attached table is still no request for a file.
+        alone = {'files': [item], 'messages': [{'role': 'user', 'content': question}]}
+        self.assertIsNone(contract.requested_file(alone))
+        for asked in ('Dal file allegato utenze-r093e.csv: salvami i totali per anno in un file Excel',
+                      'Crea un file totali.csv con i totali per anno'):
+            self.assertIsNotNone(contract.requested_file({'files': [item], 'messages': [{'role': 'user', 'content': asked}]}), asked)
+
     async def test_concurrent_and_changed_retry_produce_one_artifact(self):
         stores, events = [], []
         async def store(name, data, user):
