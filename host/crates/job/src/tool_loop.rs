@@ -1839,6 +1839,11 @@ impl Job {
                 }
                 Ok((Some(out), None))
             }
+            dt::QUERY_TABLE => {
+                let path = py::str_or_empty(&arg("path"));
+                let listed = find(&path).is_some();
+                Ok((Some(self.query_table(h, &path, &py::str_or_empty(&arg("sql")), &py::str_or_empty(&arg("limit")), listed).await?), None))
+            }
             dt::VIEW_IMAGE => Ok((Some(self.view_image(h, &py::str_or_empty(&arg("path")), &py::str_or_empty(&arg("question"))).await?), None)),
             "run_check" | "run_command" if !(on == "current" || on == "previous") => {
                 Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("invalid_on")), ("allowed", json!(["current", "previous"]))])), None))
@@ -2027,6 +2032,60 @@ impl Job {
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// `query_table` (docs/design/big-tables.md): the card of a table the job can read, or one SQL
+    /// query over it, by the host's DuckDB off the job's loop. The file is never read whole.
+    async fn query_table(&self, h: &Host<'_>, path: &str, sql: &str, limit: &str, listed: bool) -> JR<Value> {
+        let refused = |reason: &str, detail: &str| dict(vec![("ok", json!(false)), ("reason", s(reason)), ("path", s(path)), ("detail", s(detail))]);
+        if !earendel_tables::is_table(path) {
+            return Ok(refused("not_a_table", "Give a .csv, .tsv, .txt, .xlsx, .xlsm, .xls or .ods file."));
+        }
+        let Some(file) = self.table_file(h, path, listed)? else {
+            return Ok(refused("file_missing", "No such table among the project's files or the person's files in build/in/."));
+        };
+        let (sql, limit) = (sql.trim().to_string(), limit.trim().parse::<usize>().ok());
+        let mut out = tokio::task::spawn_blocking(move || {
+            let tables = earendel_tables::Tables::shared();
+            if !sql.is_empty() {
+                return tables.query(&file, &sql, limit);
+            }
+            let card = tables.card(&file);
+            if card["ok"] != json!(true) {
+                return card;
+            }
+            json!({"ok": true, "card": earendel_tables::card_text(&card)})
+        })
+        .await
+        .map_err(|e| JobError::raise("RuntimeError", e.to_string()))?;
+        py::set(&mut out, "path", s(path));
+        Ok(out)
+    }
+
+    /// The file behind a table path: one of the person's files in build/in/ (its bytes, written once
+    /// to the tables cache by their hash, also when kept in memory only), or a file in the project
+    /// folder that the job lists or wrote under build/; never outside the project.
+    fn table_file(&self, h: &Host<'_>, path: &str, listed: bool) -> JR<Option<std::path::PathBuf>> {
+        if let Some(item) = self.readable_inputs().into_iter().find(|i| py::str_of(get(i, "path")) == path) {
+            let bytes = py::bytes_of(get(&item, "data")).unwrap_or_else(|| py::str_of(get(&item, "data")).into_bytes());
+            let name = path.rsplit('/').next().unwrap_or("table.csv");
+            let dir = earendel_tables::Tables::shared().cache_dir().join("inputs");
+            let file = dir.join(format!("{}-{name}", &py::sha256_hex(&bytes)[..16]));
+            if !file.is_file() && (std::fs::create_dir_all(&dir).is_err() || std::fs::write(&file, &bytes).is_err()) {
+                return Ok(None);
+            }
+            return Ok(Some(file));
+        }
+        let relative = std::path::Path::new(path);
+        let plain = relative.components().all(|c| matches!(c, std::path::Component::Normal(_)));
+        if !plain || !(listed || path.starts_with("build/")) {
+            return Ok(None);
+        }
+        let Some(root) = h.workspace.root()? else { return Ok(None) };
+        let (Ok(root), Ok(file)) = (std::fs::canonicalize(&root), std::fs::canonicalize(std::path::Path::new(&root).join(relative))) else {
+            return Ok(None);
+        };
+        Ok((file.starts_with(&root) && file.is_file()).then_some(file))
     }
 
     /// web_search and read_web_page, run off the job's loop (blocking HTTP, bounded by earendel-web).

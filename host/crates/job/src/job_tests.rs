@@ -1190,6 +1190,32 @@ fn read_file_returns_an_attached_document_page_by_page() {
     assert_eq!(read(&job, &h, json!({"path": "main.py"}))["content"], json!("print('ok')\n"));
 }
 
+/// docs/design/big-tables.md: a table is answered by queries in the host, never read whole.
+#[test]
+fn query_table_gives_a_card_and_exact_totals_of_an_attached_table() {
+    std::env::set_var("EARENDEL_TABLES_CACHE", std::env::temp_dir().join(format!("earendel-job-tables-{}", std::process::id())));
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let table = "\u{feff}Cliente;Importo;Scadenza;\nAlfa Srl;1.200,50;01/02/2026;\nBeta Snc;79,50;15/03/2026;\nAlfa Srl;0,05;31/12/2025;\n";
+    attach(&job, &h, vec![("fatture.csv", table.as_bytes().to_vec())]);
+    let call = |arguments: Value| block(job.call_tool(&h, "query_table", &arguments, 1)).unwrap().0.unwrap();
+    let card = call(json!({"path": "build/in/fatture.csv"}));
+    assert_eq!(card["ok"], json!(true), "{card}");
+    let text = card["card"].as_str().unwrap();
+    assert!(text.contains("Table t: 3 rows") && text.contains("\"Importo\" number") && text.contains("\"Scadenza\" date dd/mm/yyyy"), "{text}");
+    let sums = call(json!({"path": "build/in/fatture.csv", "sql": "SELECT \"Cliente\", sum(\"Importo\") FROM t GROUP BY 1 ORDER BY 1"}));
+    assert_eq!(sums["rows"], json!([["Alfa Srl", "1200.55"], ["Beta Snc", "79.50"]]), "{sums}");
+    let wrong = call(json!({"path": "build/in/fatture.csv", "sql": "SELECT \"Totale\" FROM t"}));
+    assert_eq!((wrong["ok"].clone(), wrong["reason"].clone()), (json!(false), json!("query_failed")), "{wrong}");
+    assert_eq!(call(json!({"path": "main.py"}))["reason"], json!("not_a_table"));
+    assert_eq!(call(json!({"path": "../../etc/hosts.csv"}))["reason"], json!("file_missing"));
+    assert_eq!(call(json!({"path": "build/in/altro.csv"}))["reason"], json!("file_missing"));
+}
+
 #[test]
 fn a_background_command_runs_while_the_job_works_and_is_read_in_parts() {
     let ws = MemWs::with(&[("main.py", "print('ok')\n")]);

@@ -203,6 +203,21 @@ pub fn view_image_tool() -> Value {
         }, "required": ["path"]}}})
 }
 
+pub const QUERY_TABLE: &str = "query_table";
+
+/// `query_table` (docs/design/big-tables.md): a CSV or spreadsheet of any size answered by one
+/// read-only SQL query in the host (earendel-tables), never read whole; local and cloud models get
+/// the same schema.
+pub fn query_table_tool() -> Value {
+    json!({"type": "function", "function": {"name": QUERY_TABLE,
+        "description": "Answer from a CSV, TSV or spreadsheet (.xlsx, .xls, .ods) of any size without reading it: without sql, the table's columns, types and first rows; with sql, one DuckDB SELECT over it, with exact totals. Use it for any total, count, ranking or filter over a table.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string", "description": "Workspace-relative path of the table, e.g. build/in/fatture.csv."},
+            "sql": {"type": "string", "description": "One SELECT over the table names the first call gave, e.g. SELECT \"Cliente\", sum(\"Importo\") FROM t GROUP BY ALL ORDER BY 2 DESC LIMIT 10 (optional)."},
+            "limit": {"type": "string", "description": "Rows to show, at most 200 (optional, default 50)."}
+        }, "required": ["path"]}}})
+}
+
 /// The tools added after the port (docs/design/tool-parity.md), each defined once in its own
 /// module, placed after read_file in both tables.
 fn with_shared_tools(mut table: Value) -> Value {
@@ -210,6 +225,7 @@ fn with_shared_tools(mut table: Value) -> Value {
         let at = list.iter().position(|t| t["function"]["name"] == "read_file").map_or(list.len(), |i| i + 1);
         list.insert(at, crate::search_files::tool().clone());
         list.insert(at + 1, view_image_tool());
+        list.insert(at + 2, query_table_tool());
         let edit = list.iter().position(|t| t["function"]["name"] == "apply_edit").map_or(list.len(), |i| i + 1);
         list.insert(edit, crate::notebook_edit::tool().clone());
     }
@@ -235,11 +251,12 @@ pub fn no_shell_tools() -> &'static Value {
 
 /// Exact argument contract per tool: (required, optional). `delegate` (developer_subagent) is
 /// offered and accepted only when the job's `delegate` is on.
-pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 19] = [
+pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 20] = [
     ("list_files", &[], &[]),
     ("read_file", &["path"], &["page", "from_line", "lines"]),
     (crate::search_files::NAME, crate::search_files::ARGUMENTS.0, crate::search_files::ARGUMENTS.1),
     (VIEW_IMAGE, &["path"], &["question"]),
+    (QUERY_TABLE, &["path"], &["sql", "limit"]),
     ("write_file", &["path", "content"], &[]),
     ("apply_edit", &["path", "old", "new"], &[]),
     (crate::notebook_edit::NAME, crate::notebook_edit::ARGUMENTS.0, crate::notebook_edit::ARGUMENTS.1),
@@ -888,6 +905,8 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
         "ask_person" => format!("chiede alla persona: {}", code(&arg("question"), 80)),
         "command_status" => format!("guarda il comando in sottofondo {}", py::str_of(&arg("id"))),
         "view_image" => format!("guarda l\u{2019}immagine {}", code(&arg("path"), 80)),
+        "query_table" if py::truthy(&arg("sql")) => format!("interroga la tabella {}: {}", code(&arg("path"), 60), code(&arg("sql"), 120)),
+        "query_table" => format!("guarda la tabella {}", code(&arg("path"), 80)),
         "search_files" => format!("cerca nei file: {}", code(&if py::truthy(&arg("pattern")) { arg("pattern") } else { arg("glob") }, 80)),
         "write_file" => format!("scrive {}", code(&arg("path"), 80)),
         "apply_edit" => format!("modifica {}", code(&arg("path"), 80)),

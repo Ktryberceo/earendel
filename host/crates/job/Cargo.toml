@@ -18,6 +18,8 @@ earendel-data = { path = "../data" }
 earendel-web = { path = "../web" }
 # read_file on attached PDF, Office files and notebooks (2026-10-29).
 earendel-documents = { path = "../documents" }
+# query_table: CSV and spreadsheets of any size answered by DuckDB queries (docs/design/big-tables.md).
+earendel-tables = { path = "../tables" }
 serde_json.workspace = true
 # notebook_edit writes nbformat's 1-space indent (serde_json's PrettyFormatter).
 serde.workspace = true
