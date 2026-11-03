@@ -4,8 +4,8 @@ import CoreGraphics
 import Foundation
 
 // live: drives a running Earendel.app in the background, for tests/live. It never moves the
-// pointer and never posts to the HID stream except `hidkey`, which only the Quick Entry scenario
-// uses and only when the runner was given --hid-hotkey. Keys and text go to one pid
+// pointer and never posts to the HID stream except `hidkey` and `click`, which the runner uses only
+// with --hid-hotkey (Quick Entry) or --foreground (nobody at the Mac, Earendel in front). Keys and text go to one pid
 // (CGEvent.postToPid, from a private event source); everything else is accessibility (AXPress,
 // AXValue, AXFocused, AXRaise). The menu bar is searched only by `menu`/`menuitems`, and never its
 // first menu (Apple: Log Out, Restart, Shut Down live there).
@@ -282,7 +282,7 @@ let board = ProcessInfo.processInfo.environment["LIVE_PASTEBOARD"].map { NSPaste
 
 func execute(_ args: [String]) throws -> String {
     guard let command = args.first else {
-        throw Failure(code: 2, message: "usage: live <serve|reset|trusted|windows|tree|find|press|showmenu|focus|raise|set|value|texts|menu|menuitems|key|type|cgwindows|frontmost|idle|activate|hidkey|pasteboard-save|pasteboard-restore|pasteboard-file|pasteboard-text> …")
+        throw Failure(code: 2, message: "usage: live <serve|reset|trusted|windows|tree|find|press|showmenu|focus|raise|set|value|texts|center|click|menu|menuitems|key|type|cgwindows|frontmost|idle|activate|hidkey|pasteboard-save|pasteboard-restore|pasteboard-file|pasteboard-text> …")
     }
     let o = parse(Array(args.dropFirst()))
     func pid() throws -> pid_t {
@@ -344,6 +344,17 @@ func execute(_ args: [String]) throws -> String {
 
     case "value":
         out.append(try target(try pid(), o).value)
+
+    case "center":
+        // center <pid> <role> <match>: the element's middle in screen points, for `click`.
+        let n = try target(try pid(), o)
+        var p: CFTypeRef?, z: CFTypeRef?
+        var origin = CGPoint.zero, size = CGSize.zero
+        guard AXUIElementCopyAttributeValue(n.element, "AXPosition" as CFString, &p) == .success,
+              AXUIElementCopyAttributeValue(n.element, "AXSize" as CFString, &z) == .success,
+              AXValueGetValue(p as! AXValue, .cgPoint, &origin), AXValueGetValue(z as! AXValue, .cgSize, &size),
+              size.width > 0, size.height > 0 else { throw Failure(code: 4, message: "no frame: \(line(n))") }
+        out.append("\(Int(origin.x + size.width / 2)) \(Int(origin.y + size.height / 2))")
 
     case "texts":
         // Every static text (and text area value) in order, one per line: what a person reads.
@@ -427,6 +438,21 @@ func execute(_ args: [String]) throws -> String {
             e.flags = f
             e.post(tap: .cghidEventTap)
             usleep(50_000)
+        }
+
+    case "click":
+        // click <x> <y>: a real pointer click at screen points. Only --foreground runs use it
+        // (nobody at the Mac): Open WebUI's menus and the composer open only on a real pointer event.
+        guard o.positional.count >= 2, let x = Double(o.positional[0]), let y = Double(o.positional[1]) else {
+            throw Failure(code: 2, message: "usage: click <x> <y>")
+        }
+        let at = CGPoint(x: x, y: y)
+        let source = CGEventSource(stateID: .hidSystemState)
+        for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+            let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: .left)!
+            if type != .mouseMoved { e.setIntegerValueField(.mouseEventClickState, value: 1) }
+            e.post(tap: .cghidEventTap)
+            usleep(type == .mouseMoved ? 80_000 : 60_000)
         }
 
     case "pasteboard-save":

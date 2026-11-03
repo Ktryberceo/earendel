@@ -121,7 +121,7 @@ class Driver:
     # the Swift tool
 
     def run(self, *args: str, pid: bool = True, quiet: bool = False) -> tuple[int, str]:
-        if args[0] in ("key", "type", "hidkey", "activate", "press", "focus", "set", "raise", "menu"):
+        if args[0] in ("key", "type", "hidkey", "click", "activate", "press", "focus", "set", "raise", "menu"):
             self.own_input.append(self.clock())
         argv = [args[0]] + ([str(self.pid)] if pid else []) + [str(a) for a in args[1:]]
         shown = " ".join(argv)
@@ -154,6 +154,7 @@ class Driver:
         if self._proc is not None:
             self._proc.stdin.close()
             self._proc.wait(timeout=10)
+            self._proc.stdout.close()
             self._proc = None
 
     def _opts(self, window, sheet, web, within, nth) -> list[str]:
@@ -196,7 +197,28 @@ class Driver:
         return self.act("press", role, match, **kw)
 
     def focus(self, role, match, **kw) -> bool:
+        """Accessibility focus; in --foreground first a real click on the element, which is what
+        Open WebUI's composer and the terminal answer to reliably (live run 2026-11-03)."""
+        if self.foreground:
+            self.click_element(role, match, **{k: v for k, v in kw.items() if k != "required"})
         return self.act("focus", role, match, **kw)
+
+    def click_element(self, role, match, window=None, sheet=False, web=False, within=None, nth=1) -> bool:
+        """--foreground only: a real pointer click in the middle of the element."""
+        if not self.foreground:
+            raise Blocked("a pointer click outside --foreground")
+        self.front()
+        code, out = self.run("center", role, match, *self._opts(window, sheet, web, within, nth))
+        if code != 0 or len(out.split()) != 2:
+            return False
+        self.run("click", *out.split(), pid=False)
+        time.sleep(0.3)
+        return True
+
+    def front(self) -> None:
+        """--foreground: Earendel in front before any HID event, so it lands in Earendel."""
+        if self.foreground and not self.dry and not self.frontmost():
+            self.activate()
 
     def set(self, role, match, value, **kw) -> bool:
         return self.act("set", role, match, value, **kw)
@@ -220,11 +242,22 @@ class Driver:
         self.run("raise", title)
 
     def key(self, code: int, mods: str = "") -> None:
-        self.run("key", str(code), *([mods] if mods else []))
+        """A key to Earendel: posted to its pid in background, a HID event in --foreground (Earendel
+        in front), which is what reliably reaches the web view there (live run 2026-11-03)."""
+        if self.foreground:
+            self.front()
+            self.run("hidkey", str(code), mods, pid=False)
+        else:
+            self.run("key", str(code), *([mods] if mods else []))
         time.sleep(0.15)
 
     def type(self, text: str) -> None:
-        self.run("type", text)
+        """Text to Earendel: Unicode key events to the pid in background; in --foreground the text on
+        the pasteboard and a HID ⌘V (the pasteboard put back)."""
+        if self.foreground:
+            self.paste(text=text)
+        else:
+            self.run("type", text)
         time.sleep(0.3)
 
     def menu_bars(self) -> list[str]:
