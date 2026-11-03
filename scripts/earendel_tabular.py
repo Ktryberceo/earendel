@@ -10,6 +10,7 @@ between fields, decimal commas and thousands dots kept as written.
 import csv
 import io
 import re
+from datetime import date
 from decimal import Decimal
 
 # A number written with a decimal comma (thousands dots allowed), or with a decimal point (thousands
@@ -88,11 +89,114 @@ def parse(text, sep=None):
     return {'delimiter': sep, 'columns': columns, 'rows': rows}
 
 
+def row_documents_text(text):
+    """One text per row, "column: value" per line."""
+    return ['\n'.join(f'{name}: {value}' for name, value in row.items()) for row in parse(text)['rows']]
+
+
 def row_documents(file_path, encoding):
     """What Open WebUI stores for a CSV: one text per row, "column: value" per line."""
     with open(file_path, newline='', encoding=encoding or 'utf-8') as file:
-        table = parse(file.read())
-    return ['\n'.join(f'{name}: {value}' for name, value in row.items()) for row in table['rows']]
+        return row_documents_text(file.read())
+
+
+def sample(text, chars):
+    """The table's first lines as written, up to `chars`, under one line saying how many rows there are
+    and where the rest is: the model reads the columns and a few rows, never the whole table. Live
+    final28f: a 174 KB table went whole as 177,615 tokens and no answer came in ten minutes."""
+    body = text.lstrip('\ufeff').replace('\r\n', '\n')
+    lines = [line for line in body.split('\n') if line.strip()]
+    if not lines:
+        return ''
+    rows = len(parse(text)['rows'])
+    kept = [lines[0]]
+    size = len(lines[0])
+    for line in lines[1:]:
+        if size + len(line) + 1 > chars:
+            break
+        kept.append(line)
+        size += len(line) + 1
+    shown = len(kept) - 1
+    head = (f'[A table of {rows} rows; below, its header and the first {shown} rows as written. For any total, '
+            f'count or row over the table use the exact figures in the system message, or call search_document '
+            f'(a column name as text takes every row; `where` keeps rows by number, date or value).]')
+    return head + '\n' + '\n'.join(kept)
+
+
+# `where` in search_document: conditions separated by ";", each "column op value" with op one of
+# = != > >= < <=; a value is a number (decimal comma or point), a date (dd/mm/yyyy, yyyy-mm-dd, or
+# "oggi"/"today") or a text (= and != only, case ignored).
+CONDITION = re.compile(r'^\s*(.+?)\s*(>=|<=|!=|<>|=|>|<)\s*(.*?)\s*$')
+DATE = re.compile(r'^(?:(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})|(\d{4})-(\d{1,2})-(\d{1,2}))(?:[ T].*)?$')
+
+
+def _date(value):
+    match = DATE.match(value.strip())
+    if not match:
+        return None
+    try:
+        if match.group(1):
+            return date(int(match.group(3)), int(match.group(2)), int(match.group(1)))
+        return date(int(match.group(4)), int(match.group(5)), int(match.group(6)))
+    except ValueError:
+        return None
+
+
+def _number(value, comma):
+    value = value.strip(AROUND_NUMBERS)
+    if comma and COMMA_DECIMAL.match(value):
+        return Decimal(value.replace('.', '').replace(',', '.'))
+    if not comma and POINT_DECIMAL.match(value):
+        return Decimal(value.replace(',', ''))
+    return None
+
+
+def _comma_column(rows, name):
+    filled = [(row.get(name) or '').strip(AROUND_NUMBERS) for row in rows]
+    filled = [value for value in filled if value]
+    return any(',' in value for value in filled) and all(COMMA_DECIMAL.match(value) for value in filled)
+
+
+def conditions(where, columns, rows, today=None):
+    """A function row -> bool for `where`, or an error text naming what is wrong and the columns."""
+    today = today or date.today()
+    by_name = {name.casefold(): name for name in columns}
+    tests = []
+    for part in [p for p in re.split(r'[;\n]', where or '') if p.strip()]:
+        match = CONDITION.match(part)
+        name = by_name.get(match.group(1).strip().strip('"\'').casefold()) if match else None
+        if not match or name is None:
+            return f'Condizione non valida: "{part.strip()}". Scrivi colonna operatore valore (= != > >= < <=), separate da ";". Colonne: {", ".join(columns)}.'
+        op, raw = ('!=' if match.group(2) == '<>' else match.group(2)), match.group(3).strip().strip('"\'')
+        when = today if raw.casefold() in ('oggi', 'today') else _date(raw)
+        if when is not None:
+            tests.append((name, op, 'date', when))
+            continue
+        comma = _comma_column(rows, name)
+        number = _number(raw, ',' in raw) if raw else None
+        if number is not None:
+            tests.append((name, op, 'number', (number, comma)))
+            continue
+        if op not in ('=', '!='):
+            return f'Condizione non valida: "{part.strip()}": {op} vuole un numero o una data.'
+        tests.append((name, op, 'text', raw.casefold()))
+
+    def keep(row):
+        for name, op, kind, value in tests:
+            cell = row.get(name) or ''
+            if kind == 'date':
+                left, right = _date(cell), value
+            elif kind == 'number':
+                left, right = _number(cell, value[1]), value[0]
+            else:
+                left, right = cell.strip().casefold(), value
+            if left is None:
+                return False
+            if not {'=': left == right, '!=': left != right, '>': left > right, '>=': left >= right,
+                    '<': left < right, '<=': left <= right}[op]:
+                return False
+        return True
+    return keep
 
 
 def totals(columns, rows):
@@ -157,15 +261,11 @@ def figures(text):
              and len(set(year[1])) * len(set(other[1])) <= 2 * MAX_GROUPS]
     groups = []
     for parts in [[k] for k in keys] + [list(p) for p in pairs]:
-        order = []
-        for index in range(len(rows)):
-            key = tuple(part[1][index] for part in parts)
-            if key not in order:
-                order.append(key)
-        values = []
-        for key in order:
-            chosen = [row for index, row in enumerate(rows) if tuple(part[1][index] for part in parts) == key]
-            values.append({'key': list(key), 'rows': len(chosen), 'totals': totals(numeric, chosen)})
+        # One pass per group, in the order keys first appear (a few MB stay within seconds).
+        buckets = {}
+        for index, row in enumerate(rows):
+            buckets.setdefault(tuple(part[1][index] for part in parts), []).append(row)
+        values = [{'key': list(key), 'rows': len(chosen), 'totals': totals(numeric, chosen)} for key, chosen in buckets.items()]
         groups.append({'by': [part[0] for part in parts], 'values': values})
     return {'rows': len(rows), 'columns': columns, 'totals': sums, 'groups': groups}
 

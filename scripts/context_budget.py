@@ -178,6 +178,9 @@ async def file_record(file_id):
 
 TABLE_SUFFIXES = (".csv", ".tsv")
 TABLE_CHARS = 4_000_000
+# A table larger than SMALL_FILE_CHARS goes as its header and first rows, about 2,000 tokens, with the
+# exact figures and search_document for the rest (live final28f: 177,615 tokens, no answer in 10 min).
+TABLE_SAMPLE_CHARS = 6_000
 
 
 def _original_text(found):
@@ -232,16 +235,19 @@ async def choose_file_context(body, lookup=None, question=None, tables=None):
             record = await lookup(item.get("id")) if item.get("id") else None
             content = record.get("content", "") if isinstance(record, dict) else None
             original = record.get("original") if isinstance(record, dict) else None
-            if tables is not None and earendel_tabular is not None and isinstance(original, str):
+            if earendel_tabular is not None and isinstance(original, str) and earendel_tabular.delimiter(original):
                 if item.get("id") not in seen:
                     seen[item.get("id")] = earendel_tabular.figures(original)
-                    if seen[item.get("id")]:
+                    if seen[item.get("id")] and tables is not None:
                         tables.append(seen[item.get("id")])
-                if seen[item.get("id")] and len(original) <= SMALL_FILE_CHARS:
-                        # Its own text: Open WebUI stores a CSV as "column: value" lines, about three
-                        # times longer (live final27j: 3,300 prompt tokens before the first word).
-                        group[index] = {"type": "text", "name": item.get("name") or "tabella", "content": original}
-                        continue
+                # Its own text, never Open WebUI's: it stores a CSV as "column: value" lines, two to
+                # three times longer (live final27j: 3,300 prompt tokens before the first word), and
+                # whole (live final28f: 361,605 characters, 177,615 tokens). A small table whole; a
+                # larger one its first rows, with the exact figures and search_document for the rest.
+                # Full context: Open WebUI asks the model for search queries unless every file is.
+                text = original if len(original) <= SMALL_FILE_CHARS else earendel_tabular.sample(original, TABLE_SAMPLE_CHARS)
+                group[index] = {"type": "text", "name": item.get("name") or "tabella", "content": text, "context": "full"}
+                continue
             # Open WebUI stores the text before it indexes it (live final27y: 47 s to 14 minutes for
             # a 118.5 KB text), and a text that fits needs no index: whole whatever the status.
             if content is None or len(content) <= SMALL_FILE_CHARS or record.get("status") == "failed" \
@@ -286,8 +292,9 @@ def figures_note(tables):
     lines = ["<earendel>Exact figures computed by Earendel from the attached tables. For any total, sum or count "
              "over a table use these numbers as they are: answer from them directly, without calling "
              "search_document, and do not add up rows yourself; quote each figure exactly as listed, never as "
-             "more or less than it; for a figure not listed, say that it was not "
-             "computed."]
+             "more or less than it. For a total not listed here (rows over a number, before a date, with a "
+             "value), call search_document once per total with the numeric column's name as text and `where` "
+             "holding the conditions, and answer from its exact totals."]
     for number, table in enumerate(tables, 1):
         names = {c: _label(c, f"column {i}") for i, c in enumerate(table["columns"], 1)}
         def amounts(sums):

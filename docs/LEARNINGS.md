@@ -2814,3 +2814,21 @@ to zero. Evidence: `xai_usage_from_its_documented_stream_is_counted_exactly`,
   answer slower. Before turning it on again: capture the two requests' tools from the engine log
   (both are now logged) and make the prewarm's request carry the question's tools, or have the
   engine read the start with the question's own tools.
+
+## 2026-11-03 — A large table went whole as «column: value» text: 177,615 tokens and no answer
+
+- Live final28f 13:35: a 174 KB CSV (874 rows, 18 quoted columns, BOM, one unnamed column) and a
+  question asking for totals. The message's status history (webui.db) shows the engine reading
+  «0 … 12.800 di 177.615 token» about 500 tokens per second while the documents model embedded the
+  rows on the CPU at ~245 %. «No engine line for qwen3.6» did not mean no request: the engine logs a
+  request's cache line only at its end.
+- Cause: `context_budget.choose_file_context` sent a table as its own text only up to
+  SMALL_FILE_CHARS (24,000). Past that it fell to the document rules, which read Open WebUI's stored
+  copy (one «column: value» block per row, 361,605 characters, about twice the file) and, for a
+  question about the whole document, sent it whole because `fits_whole` counts three bytes a token.
+  On this text it was about two: 177,615 tokens, not ~120,000.
+- Rule: a table never goes as Open WebUI's copy. Its own text whole when small, else a sample with
+  the exact figures and a filtering tool (`search_document` `where`) for totals over conditions. The
+  model never reads all the rows to add them up. Read the stored message's statusHistory before
+  concluding a request never reached the model.
+

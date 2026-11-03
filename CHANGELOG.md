@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### A large table in chat answers in seconds, from Earendel's exact figures
+- Live final28f: a 174 KB receivables CSV (874 rows, 18 columns) and a question on what is still to
+  collect, overdue and over 90 days: no answer after ten minutes. Being over 24,000 characters the
+  table was not sent as its own text, and Open WebUI's «column: value» copy (361,605 characters) went
+  whole: 177,615 tokens for Heavy to read while the documents model indexed the same rows on the CPU.
+- Now any CSV or TSV goes as its own text: whole up to 24,000 characters, otherwise its header and
+  first rows (about 6,000 characters) with the row count, beside the exact figures Earendel computes.
+  Open WebUI's copy and its index are never read for a table, so indexing no longer delays the answer.
+- `search_document` takes `where` for tables: conditions such as «Ritardo > 90» or «Scadenza < oggi»
+  (numbers, dates dd/mm/yyyy or yyyy-mm-dd, values), and sums the kept rows exactly; such a result
+  shows five rows. The figures note tells the model to use it for a total it does not list.
+- Table figures for a few MB take seconds (one pass per group instead of one per key).
+
 ### Voice: Arc hears the person while a job runs, and says why when it cannot
 - Live final28e (12:55–13:00, a job on Heavy, swap ~25 of 26.6 GB): every voice chunk was refused,
   «voice: transcription not started (1.5 GB needed, 0.0 GB available)», and the chat showed «Error
