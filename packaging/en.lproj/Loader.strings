@@ -93,3 +93,6 @@
 "Token: {{list}}" = "Tokens: {{list}}";
 "Velocità: {{speed}} token al secondo" = "Speed: {{speed}} tokens per second";
 "{{whole}},{{tenth}}" = "{{whole}}.{{tenth}}";
+
+/* Voice conversation */
+"Il microfono non manda suono: scegli l'ingresso giusto in Impostazioni di Sistema › Suono." = "The microphone sends no sound: choose the right input in System Settings › Sound.";

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Voice: the call hears the microphone, and Arc's orb moves with it
+- Live final28c: the voice call listened forever and never answered. WebKit captured a Universal Audio
+  interface through Apple's voice processing, which gave the page digital silence (uplink −119.8 dB), so
+  Open WebUI never sent a word. A dead microphone stream is now asked for again without voice
+  processing; if it is still silent the call says so («Il microfono non manda suono…»). A gate passes the
+  voice and gives silence between words, so a sentence ends after 2 s even with fans running; without
+  voice processing the microphone closes while Arc speaks.
+- The call's Arc logo is now the site's field of light (earendel.io): the Earendel symbol in particles
+  when idle, a cold Einstein ring that swells and trembles with the microphone while listening, a fast
+  turning ring while Arc thinks, an amber ring that ripples with Arc's voice while it speaks. WebGL, at
+  most 30 frames a second and only while the call is open and visible; with Reduce Motion one still
+  frame per state.
+
 ### Engine: a document's pieces wait for swap to settle instead of being refused in a loop
 - Live final28b (07:01, swap 20.9 of 20.5 GB): every piece of a long document asked for the documents
   model and was refused on the spot («servono 0,0 GB, ne restano 0,0»), dozens of identical engine.log
