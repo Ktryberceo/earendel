@@ -338,6 +338,11 @@ func execute(_ args: [String]) throws -> String {
         let n = try target(try pid(), o)
         out.append(try check(AXUIElementSetAttributeValue(n.element, "AXFocused" as CFString, kCFBooleanTrue), "focus", n))
 
+    case "focused":
+        // focused <pid> <role> <match>: "yes" when the element has the keyboard focus (AXFocused).
+        let n = try target(try pid(), o)
+        out.append(attr(n.element, "AXFocused") == "1" || attr(n.element, "AXFocused") == "true" ? "yes" : "no")
+
     case "raise":
         // raise <pid> <window title>: the app's main and key window, without activating the app,
         // so keys posted to the pid reach it (not Impostazioni's search field).
@@ -463,7 +468,14 @@ func execute(_ args: [String]) throws -> String {
         guard o.positional.count >= 2, let x = Double(o.positional[0]), let y = Double(o.positional[1]) else {
             throw Failure(code: 2, message: "usage: click <x> <y>")
         }
+        // Accessibility frames and CGEvent share one space: global points, origin at the top left of
+        // the main display, y negative on a display above it (AppKit's NSScreen frames are the
+        // flipped, bottom-left one and are not used here). A point on no display is refused.
         let at = CGPoint(x: x, y: y)
+        var displays = [CGDirectDisplayID](repeating: 0, count: 8), count: UInt32 = 0
+        guard CGGetDisplaysWithPoint(at, 8, &displays, &count) == .success, count > 0 else {
+            throw Failure(code: 4, message: "click: \(Int(x)) \(Int(y)) is on no display")
+        }
         let source = CGEventSource(stateID: .hidSystemState)
         for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
             let e = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: at, mouseButton: .left)!

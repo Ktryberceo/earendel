@@ -333,6 +333,7 @@ class NoApp(unittest.TestCase):
     def test_a_missing_launch_path_is_refused_before_anything_is_quit(self):
         import suite
         d = FakeDriver("", [])
+        d.app_pids = lambda: []  # whether or not Earendel runs on this Mac now
         opts = scenarios.Options(launch="/nonexistent/Earendel.app", relaunch=True)
         with mock.patch.object(suite, "other_model_jobs", return_value=[]):
             reasons = suite.preflight(d, ctx_with(d), opts)
@@ -346,6 +347,57 @@ class NoApp(unittest.TestCase):
         ctx = ctx_with(d)
         suite._capture(ctx)
         self.assertIn("not running", ctx.result.reason)
+
+
+class OpenPanel(unittest.TestCase):
+    """The open panel is closed whatever happens: left open, its sheet blocks every later step
+    (run on final27y, 2026-11-03)."""
+
+    def driver(self, shows_file):
+        d = FakeDriver("", [])
+        d.foreground, d.frontmost = True, lambda: True
+        state = {"panel": True}
+
+        def run(*args, pid=True, quiet=False):
+            d.actions.append(args)
+            if args[0] == "press" and args[2] in ("=Annulla", "=Apri"):
+                state["panel"] = False
+            return 0, ""
+        d.run = run
+
+        def find(role, match, sheet=False, **kw):
+            if sheet and match == "=Apri":
+                return [{}] if state["panel"] else []
+            if sheet and match == "v~utenze-r0.csv":
+                return [{}] if shows_file and state["panel"] else []
+            return []
+        d.find = find
+        return d, state
+
+    def test_a_file_the_panel_does_not_show_closes_it(self):
+        d, state = self.driver(shows_file=False)
+        with mock.patch("time.sleep"):
+            how = ctx_with(d)._open_in_panel(Path("/x/utenze-r0.csv"), lambda: False)
+        self.assertEqual(how, "")
+        self.assertFalse(state["panel"])
+        self.assertIn(("press", "AXButton", "=Annulla"), [a[:3] for a in d.actions])
+
+    def test_a_shown_file_is_opened_with_apri(self):
+        d, state = self.driver(shows_file=True)
+        with mock.patch("time.sleep"):
+            how = ctx_with(d)._open_in_panel(Path("/x/utenze-r0.csv"), lambda: True)
+        self.assertEqual(how, "open panel (foreground)")
+        self.assertIn(("press", "AXButton", "=Apri"), [a[:3] for a in d.actions])
+
+
+class FocusAfterClick(unittest.TestCase):
+    def test_a_click_that_does_not_focus_is_reported(self):
+        d = FakeDriver("", [])
+        d.foreground, d.frontmost = True, lambda: True
+        d.run = lambda *a, **kw: (d.actions.append(a), (0, "no" if a[0] == "focused" else "10 -800"))[1]
+        with mock.patch("time.sleep"):
+            self.assertFalse(d.focus("AXTextArea", "#chat-input", window="Earendel", web=True))
+        self.assertEqual([a[0] for a in d.actions], ["center", "click", "focused", "focus", "focused"])
 
 
 class EmptiedComposer(unittest.TestCase):

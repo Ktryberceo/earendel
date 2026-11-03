@@ -200,8 +200,18 @@ class Driver:
         """Accessibility focus; in --foreground first a real click on the element, which is what
         Open WebUI's composer and the terminal answer to reliably (live run 2026-11-03)."""
         if self.foreground:
-            self.click_element(role, match, **{k: v for k, v in kw.items() if k != "required"})
+            where = {k: v for k, v in kw.items() if k != "required"}
+            self.click_element(role, match, **where)
+            if self.dry or self.focused(role, match, **where):
+                return True
+            # The click did not give it the focus (it landed elsewhere): accessibility, then check again.
+            self.act("focus", role, match, **kw)
+            return self.focused(role, match, **where)
         return self.act("focus", role, match, **kw)
+
+    def focused(self, role, match, window=None, sheet=False, web=False, within=None, nth=1) -> bool:
+        code, out = self.run("focused", role, match, *self._opts(window, sheet, web, within, nth), quiet=True)
+        return code == 0 and out.strip() == "yes"
 
     def click_element(self, role, match, window=None, sheet=False, web=False, within=None, nth=1) -> bool:
         """--foreground only: a real pointer click in the middle of the element."""

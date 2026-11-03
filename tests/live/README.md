@@ -127,7 +127,12 @@ run's files and questions).
   only when the panel shows this run's file name. The «+» trigger («Altro») is pressed through
   accessibility: its frame is a 10-pt strip across the whole toolbar, so a click on its middle
   misses it. A large file's chip may show only «… KB Rimuovi il file» while it is processed; it
-  counts once the upload is logged, and the panel path waits up to 20 s for it.
+  counts once the upload is logged, and the panel path waits up to 20 s for it. The panel's file is
+  looked for in its rows' text, opened with «Apri», and the panel is always closed (Annulla) when
+  the step ends: left open, its sheet made the window modal and blocked every later step (run on
+  final27y). In `--foreground` every click is checked: the point must lie on a display (accessibility
+  and CGEvent share global points, top-left of the main display, y negative on a display above it),
+  and the field must report AXFocused before anything is pasted.
 - **Cloud spend**: one Haiku-sized question in the full set, skipped when today's budget left in
   `cloud-usage.json` is under 0.10 USD (and never counted against more than the 20 USD test line).
 
