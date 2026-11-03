@@ -805,5 +805,45 @@ class InventoryParts(unittest.TestCase):
                 self.assertTrue(row.title.strip() and callable(row.run), row.id)
 
 
+def _inventory_file() -> Path | None:
+    """output/final26-inventario.md, in this checkout or in the main one (output/ is not tracked)."""
+    root = Path(__file__).resolve().parents[1]
+    places = [root / "output" / "final26-inventario.md"]
+    common = subprocess.run(["git", "-C", str(root), "rev-parse", "--git-common-dir"], capture_output=True, text=True).stdout.strip()
+    if common:
+        places.append((root / common).resolve().parent / "output" / "final26-inventario.md")
+    return next((p for p in places if p.is_file()), None)
+
+
+class InventoryPartG(unittest.TestCase):
+    def setUp(self):
+        import inventory
+        self.inventory = inventory
+        self.rows = inventory.load("G")
+
+    def test_one_check_per_g_row_in_order(self):
+        ids = [r.id for r in self.rows]
+        self.assertEqual(ids, sorted(set(ids)))
+        self.assertTrue(all(re.fullmatch(r"G-\d{3}", i) for i in ids), ids)
+        found = _inventory_file()
+        if found is None:
+            self.skipTest("output/final26-inventario.md is not on this Mac")
+        expected = re.findall(r"^\| (G-\d{3}) \|", found.read_text(), re.M)
+        self.assertEqual(ids, expected)
+
+    def test_every_row_runs_dry_and_says_a_status(self):
+        out = Path(tempfile.mkdtemp())
+        d = livekit.Driver(dry=True)
+        ctx = scenarios.Ctx(d=d, opts=scenarios.Options(dry=True), run_dir=out, run_id="ig", rng=random.Random(3))
+        with mock.patch("time.sleep"), mock.patch.object(livekit.subprocess, "run", wraps=livekit.subprocess.run) as run:
+            for row in self.rows:
+                ctx.result = livekit.Result(name=row.id, title=row.title)
+                status, evidence = row.run(ctx)
+                self.assertIn(status, ("PASS", "NOT_RUN", "CHANGED"), f"{row.id}: {status} {evidence}")
+                if status == "NOT_RUN":
+                    self.assertTrue(evidence.strip(), row.id)
+        self.assertEqual([c for c in run.call_args_list if str(livekit.TOOL) in str(c)], [])
+
+
 if __name__ == "__main__":
     unittest.main()
