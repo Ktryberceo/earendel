@@ -13,7 +13,8 @@ import urllib.request
 from pathlib import Path
 
 import scenarios as sc
-from inventory_parts.common_cf import project_on, project_session, shell_type
+from inventory_parts.common_cf import close_shell, open_shell, project_on, project_session, shell_type
+from inventory_parts.common_cf import screen as cf_screen
 from livekit import KEY_A, KEY_DELETE, KEY_ESCAPE, KEY_RETURN, SUPPORT, TEST_PREFIX, Blocked, defaults_read
 
 
@@ -91,6 +92,13 @@ def g_settings(ctx, section: str | None = None, sub: str | None = None, item: st
     """Opens Impostazioni by a menu item of the Earendel menu, then the section and its page by
     their rows in the left column; returns the breadcrumb shown («Impostazioni › …»)."""
     ctx.open_settings(ctx.L(item))
+    # A search left in the field (the window keeps it between openings) lists results instead of
+    # the sections: second run 2026-11-04, every row from G-045 stayed on «Fornitori › Account».
+    if ctx.d.value("AXTextField", "=Cerca (⌘F)", window=SET):
+        ctx.d.focus("AXTextField", "=Cerca (⌘F)", window=SET, required=False)
+        g_clear_field(ctx)
+        ctx.d.key(KEY_ESCAPE)
+        ctx.d.wait(lambda: not ctx.d.value("AXTextField", "=Cerca (⌘F)", window=SET), 3)
     for name in [n for n in (section, sub) if n]:
         ctx.d.press("AXButton", "=" + ctx.L(name), window=SET, required=False)
         time.sleep(0.4)
@@ -267,9 +275,12 @@ def g_composer_clear(ctx) -> None:
 
 
 def g_type(ctx, text: str) -> str:
-    """Types `text` into the composer: once, and when it did not arrive (night run 2026-11-04:
-    «the text did not arrive by a click and a HID ⌘V in front» for every G chat row) once more
-    after Escape, the work window raised and the composer emptied (as parts B and C do)."""
+    """Types `text` into the composer: once; once more after Escape, the work window raised and
+    the composer emptied (as parts B and C do); then by setting the composer's value through
+    accessibility. When none arrives, the Blocked message says what held the screen (sheets, la
+    presentazione, the front app, the focused composer) and pictures of the windows are saved:
+    every chat row of part G failed this way on 2026-11-04 from 02:45, and F-068… with it."""
+    landed = lambda: text[:30] in ctx.composer_text()
     g_composer_ready(ctx)
     try:
         return ctx.type_in_composer(text)
@@ -281,7 +292,22 @@ def g_type(ctx, text: str) -> str:
         try:
             return ctx.type_in_composer(text) + " (second try)"
         except Blocked as second:
-            raise Blocked(f"the composer did not take the text twice: {first}; {second}")
+            g_composer_clear(ctx)
+            ctx.d.set("AXTextArea", "#chat-input", text, window=WORK, web=True, required=False)
+            if ctx.d.wait(landed, 3):
+                return "set through accessibility (third try)"
+            raise Blocked(f"the composer did not take the text three times ({first}; {second}); on screen: {g_screen_state(ctx)}")
+
+
+def g_screen_state(ctx) -> str:
+    """What may hold the keyboard: sheets, la presentazione, the front app, the composer's focus;
+    pictures of Earendel's windows go to the run's folder."""
+    sheets = [t[:60] for t in ctx.d.texts(window=WORK, sheet=True)][:3]
+    onboarding = bool(ctx.d.find("AXGroup", "=" + ctx.L("Presentazione di Arc"), window=WORK, limit=1))
+    focused = ctx.d.focused("AXTextArea", "#chat-input", window=WORK, web=True)
+    shots = g_shot(ctx, "composer")
+    return (f"windows {ctx.d.windows()}, sheet texts {sheets}, la presentazione open {onboarding}, "
+            f"Earendel in front {ctx.d.frontmost()}, composer focused {focused}, composer «{g_short(ctx.composer_text(), 60)}», pictures {shots}")
 
 
 def g_type_send(ctx, text: str):
@@ -371,45 +397,31 @@ def g_show_terminal(ctx) -> None:
 
 
 def g_new_shell(ctx, show: bool = True) -> str:
-    """Opens a shell with «Nuovo terminale» and returns its tab's name."""
+    """Opens a shell with «Nuovo terminale» (common_cf.open_shell) and returns its tab's name."""
     if show:
         g_show_terminal(ctx)
-    before = g_terminal_tabs(ctx)
-    ctx.d.press("AXButton", "=" + ctx.L("Nuovo terminale"), window=WORK)
-    added = ctx.d.wait(lambda: [t for t in g_terminal_tabs(ctx) if t not in before], 8)
-    if not added and not ctx.d.dry:
-        raise Blocked("«Nuovo terminale» opened no tab")
-    return (added or ["zsh"])[0]
+    return open_shell(ctx)
 
 
 def g_shell_run(ctx, command: str, pattern: str, timeout: float = 8) -> str:
-    """Types `command` into the shown shell, Return, and returns the first output line matching
-    `pattern` (a regular expression) that appears after it, or ""."""
-    screen = lambda: ctx.d.value("AXTextArea", "=" + ctx.L("Terminale"), window=WORK)
-    # The shell view has no AXFocused of its own: common_cf.shell_type focuses it by its tab and,
-    # on a second try, a real click (night run 2026-11-04: «the click did not give the field the
-    # keyboard focus» for G-083, G-089, G-091).
+    """Types `command` into the shown shell, Return, and returns the last match of `pattern` (a
+    regular expression; its group when it has one) once one more match is on the screens than
+    before. Every shell's screen is read (common_cf.screen: a hidden tab's screen comes first)."""
+    found = lambda: list(re.finditer(pattern, cf_screen(ctx), re.M))
+    before = len(found())
     shell_type(ctx, command)
     ctx.d.key(KEY_RETURN)
-
-    def found():
-        text = screen()
-        tail = text[text.rfind(command) + len(command):] if command in text else ""
-        return next((m.group(1) if m.groups() else m.group(0) for line in tail.splitlines() for m in [re.search(pattern, line.strip())] if m), "")
-    return ctx.d.wait(found, timeout) or ""
+    got = ctx.d.wait(lambda: (m := found()) and len(m) > before and m, timeout)
+    if not got:
+        return ""
+    last = got[-1]
+    return last.group(1) if last.groups() else last.group(0)
 
 
 def g_close_shell(ctx, tab: str) -> None:
-    """Ends a shell with «exit» when it is shown, then closes its tab."""
-    if ctx.d.dry or not tab:
-        return
-    tabs = g_terminal_tabs(ctx)
-    name = next((t for t in tabs if t.startswith(tab)), None)
-    if not name:
-        return
-    ctx.d.press("AXRadioButton", "=" + name, window=WORK, within="=" + ctx.L("Terminali"), required=False)
-    ctx.d.press("AXButton", "=" + ctx.L("Chiudi la tab"), window=WORK, within="=" + name, required=False)
-    ctx.d.wait(lambda: not any(t.startswith(tab) for t in g_terminal_tabs(ctx)), 4)
+    """Closes the shell's tab (common_cf.close_shell)."""
+    if not ctx.d.dry and tab:
+        close_shell(ctx, tab)
 
 
 def g_status_line(ctx) -> str:
