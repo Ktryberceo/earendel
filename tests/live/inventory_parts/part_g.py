@@ -78,7 +78,7 @@ import scenarios as sc
 from inventory import Row
 from inventory_parts.common_g import (
     HELP, KEY_COMMA, KEY_DOWN, KEY_J, KEY_M, KEY_MINUS, KEY_N, KEY_SLASH, KEY_T, KEY_W, SET, WORK,
-    g_blob, g_blob_if, g_cancel_sheet, g_composer_ready, g_send, g_type_send, g_zoom_back, g_shot, g_approval_card, g_popup_set, g_card_shown, g_card_answer, g_job_end, project_on, project_session, g_tool_events, g_changed, g_choose_layout, g_clear_field, g_close_settings, g_close_shell, g_close_window,
+    g_blob, g_blob_if, g_cancel_sheet, g_composer_ready, g_send, g_type_send, g_zoom_back, g_shot, g_approval_card, g_popup_set, g_card_shown, g_card_answer, g_job_end, project_on, project_session, g_tool_events, g_choose_layout, g_clear_field, g_close_settings, g_close_shell, g_close_window,
     g_alert_press, g_alert_text, g_context_pick, g_crumb, g_downloading, g_finish, g_frames, g_json, g_layout, g_missing, g_new_shell, g_ok,
     g_onboarding, g_onboarding_continue, g_onboarding_skip, g_onboarding_step, g_pick, g_popup, g_popup_items,
     g_record_shortcut, g_saved_shortcuts, g_settings, g_sheet_text, g_shell_run, g_short, g_shortcut_rows,
@@ -169,8 +169,10 @@ def _terminal_item(ctx) -> str:
     return next((t for t in ctx.d.menu_items("Vista") if t in ("Mostra il terminale", "Nascondi il terminale")), "")
 
 
-@row("G-005", "Vista › Mostra il terminale / Nascondi il terminale")
+@row("G-005", "Vista › Mostra il terminale / Nascondi il terminale (⌃⌘T)")
 def g005(ctx):
+    """Since 41d8635e the item's key is ⌃⌘T (⌃` needs ⌥ on the Italian layout): the menu item and
+    the key each open and close the terminal, and the title follows the state."""
     ctx.work_window()
     first = _terminal_item(ctx)
     before = bool(g_terminal_tabs(ctx))
@@ -179,16 +181,22 @@ def g005(ctx):
     middle, second = bool(g_terminal_tabs(ctx)), _terminal_item(ctx)
     ctx.d.menu(second or "Mostra il terminale", bar="Vista")
     time.sleep(1.0)
-    after, third = bool(g_terminal_tabs(ctx)), _terminal_item(ctx)
+    after = bool(g_terminal_tabs(ctx))
+    ctx.work_window()
+    ctx.d.key(KEY_T, "cmd,ctrl")
+    by_key = ctx.d.wait(lambda: bool(g_terminal_tabs(ctx)) != before, 3) is not None or bool(g_terminal_tabs(ctx)) != before
+    ctx.d.key(KEY_T, "cmd,ctrl")
+    key_back = ctx.d.wait(lambda: bool(g_terminal_tabs(ctx)) == before, 3) is not None or bool(g_terminal_tabs(ctx)) == before
     try:
         g_settings(ctx, "Scorciatoie")
         keys = dict(g_shortcut_rows(ctx)).get("Mostra o nascondi il terminale", "")
     finally:
         g_close_settings(ctx)
-    toggled = middle != before and after == before and first != second
-    return g_changed(ctx, toggled and "T" in keys and "⌃" in keys,
-                     f"layout {g_layout(ctx)}: «{first}» → terminal {before}→{middle}, item «{second}» → {after}, item «{third}»; "
-                     f"its key is {keys or '?'} (⌃` in final26; ⌃⌘T now: AppShortcuts.swift:59-60, EarendelWindow.swift:166)")
+    titles = {True: "Nascondi il terminale", False: "Mostra il terminale"}
+    menu_ok = middle != before and after == before and first == titles[before] and second == titles[middle]
+    return g_ok(ctx, menu_ok and by_key and key_back and keys == "⌃⌘T",
+                f"layout {g_layout(ctx)}: «{first}» → terminal {before}→{middle}, «{second}» → {after}; ⌃⌘T toggled it {by_key}, again back {key_back}; "
+                f"Scorciatoie shows {keys or '?'} (41d8635e, AppShortcuts.swift:59-60, EarendelWindow.swift:166)")
 
 
 @row("G-006", "Finestra › Riduci a icona (⌘M)")
@@ -300,9 +308,8 @@ def g013(ctx):
         g_close_settings(ctx)
     keys = dict(rows)
     term, mini, helpk = keys.get("Mostra o nascondi il terminale", ""), keys.get("Riduci a icona", ""), keys.get("Aiuto di Earendel", "")
-    ok = len(rows) == 24 and mini == "⌘M" and "⇧⌘" in helpk and "⌃⌘T" == term
-    return g_changed(ctx, ok, f"{len(rows)} commands; terminal {term or '?'} (⌃` in final26, ⌃⌘T now: AppShortcuts.swift:59-60), "
-                              f"Riduci a icona {mini or '?'}, Aiuto {helpk or '?'}")
+    ok = len(rows) == 24 and mini == "⌘M" and helpk == "⇧⌘/" and term == "⌃⌘T"
+    return g_ok(ctx, ok, f"{len(rows)} commands; terminal {term or '?'} (⌃⌘T since 41d8635e), Riduci a icona {mini or '?'}, Aiuto {helpk or '?'}")
 
 
 @row("G-014", "Vista › Ingrandisci / Rimpicciolisci / Dimensione reale dopo un cambio di scorciatoia")
@@ -370,21 +377,34 @@ def g016(ctx):
 
 # --- G.2 Impostazioni: finestra, sezioni, pagine ---------------------------------------------
 
-@row("G-017", "Impostazioni: dimensione fissa")
+@row("G-017", "Impostazioni: dimensione dalla finestra principale, non ridimensionabile")
 def g017(ctx):
+    """Since fc687116 Impostazioni opens as large as the work window less 50 pt a side, at least
+    1100×760 and never more than its screen (SettingsWindow.swift:181-193), and keeps that size:
+    contentMinSize = contentMaxSize. In --foreground a drag of its corner must not change it."""
+    dragged = None
     try:
         ctx.work_window()
         main = g_window_frame(ctx, WORK)
         g_settings(ctx)
         frame = g_window_frame(ctx, SET)
+        if ctx.d.foreground and frame:
+            x, y, w, h = frame
+            ctx.d.drag(x + w - 3, y + h - 3, x + w - 103, y + h - 83)
+            time.sleep(0.8)
+            dragged = g_window_frame(ctx, SET)
     finally:
         g_close_settings(ctx)
     if not main or not frame:
         return g_ok(ctx, False, f"frames not readable: main {main}, settings {frame}")
-    want = (max(1100, main[2] - 100), max(760, main[3] - 100))
-    return g_changed(ctx, abs(frame[2] - want[0]) <= 2 or abs(frame[3] - want[1]) <= 2,
-                     f"Impostazioni {frame[2]}×{frame[3]} with the main window {main[2]}×{main[3]}: it follows the main window less 50 pt a side, "
-                     f"at least 1100×760 (SettingsWindow.swift:181-193, SettingsControls.swift:28-29), not 920×640; resizing by hand not tried (pointer)")
+    screen = next((d for d in ctx.d.displays() if d.contains((main[0] + main[2] / 2, main[1] + main[3] / 2))), None)
+    want_w, want_h = max(1100, main[2] - 100), max(760, main[3] - 100)
+    if screen:
+        want_w, want_h = min(want_w, screen.w), min(want_h, screen.h)
+    sized = abs(frame[2] - want_w) <= 2 and abs(frame[3] - want_h) <= 2
+    fixed = dragged is None or dragged[2:] == frame[2:]
+    return g_ok(ctx, sized and fixed, f"Impostazioni {frame[2]}×{frame[3]} with the main window {main[2]}×{main[3]} (expected {want_w:.0f}×{want_h:.0f}); "
+                                      f"after a corner drag {dragged[2:] if dragged else 'not tried (background)'}")
 
 
 SECTIONS = ["Generale", "Aspetto", "Notifiche", "Scorciatoie", "Chat", "Sessioni", "Fornitori", "Modelli", "Progetti",
@@ -502,25 +522,22 @@ def _search(ctx, word: str) -> str:
     return g_crumb(ctx)
 
 
-@row("G-024", "Impostazioni › ricerca: budget, chatgpt, endpoint, aiutante")
+@row("G-024", "Impostazioni › ricerca: budget, chatgpt, endpoint, sotto-agente")
 def g024(ctx):
+    """«Aiutanti» is «Sotto-agenti» since 6da74329 (founder, 2026-11-02): the search finds the page
+    by the word now in use."""
     want = {"budget": "Impostazioni › Fornitori › Chiavi API", "chatgpt": "Impostazioni › Fornitori › Account",
-            "endpoint": "Impostazioni › Fornitori › Endpoint personalizzati", "aiutante": "Impostazioni › Modelli › Aiutanti"}
+            "endpoint": "Impostazioni › Fornitori › Endpoint personalizzati", "sotto-agente": "Impostazioni › Modelli › Sotto-agenti"}
     got = {}
     try:
         g_settings(ctx, "Generale")
-        for word in list(want) + ["sotto-agente"]:
+        for word in want:
             got[word] = _search(ctx, word)
         ctx.d.focus("AXTextField", "=Cerca (⌘F)", window=SET, required=False)
         g_clear_field(ctx)
     finally:
         g_close_settings(ctx)
-    three = all(got[w] == want[w] for w in ("budget", "chatgpt", "endpoint"))
-    seen = "; ".join(f"«{w}» → «{c}»" for w, c in got.items())
-    if three and got["aiutante"] == want["aiutante"]:
-        return g_ok(ctx, True, seen)
-    return g_changed(ctx, three and got["sotto-agente"] == "Impostazioni › Modelli › Sotto-agenti",
-                     seen + " (the page is «Sotto-agenti» now: SettingsSections.swift:57, 431-432)")
+    return g_ok(ctx, all(got[w] == want[w] for w in want), "; ".join(f"«{w}» → «{c}»" for w, c in got.items()))
 
 
 @row("G-025", "Impostazioni: controlli propri (interruttori, menu, pulsanti, campi)")
@@ -551,16 +568,26 @@ def _chatgpt_connected(blob: str) -> bool:
 
 @row("G-026", "Fornitori › Account: pagina")
 def g026(ctx):
+    """The page of fc687116: «Collega un account» (Esegui i modelli in locale, Hai una chiave API?),
+    «Collegati», and «Collega un altro fornitore», which shows ChatGPT/Anthropic/xAI and becomes Chiudi."""
     try:
         closed = (g_settings(ctx, "Fornitori", "Account"), g_blob(ctx))[1]
         opened = _accounts(ctx)
+        chiudi = bool(ctx.d.find("AXButton", "=Chiudi", window=SET, limit=1))
         ctx.d.press("AXButton", "=Chiudi", window=SET, required=False)
+        time.sleep(0.6)
+        again = g_blob(ctx)
+        local = bool(ctx.d.find("AXButton", "=Esegui i modelli in locale", window=SET, limit=1))
+        ctx.d.press("AXButton", "=Esegui i modelli in locale", window=SET, required=False)
+        to_arc = ctx.d.wait(lambda: g_crumb(ctx) == "Impostazioni › Fornitori › Arc", 4)
     finally:
         g_close_settings(ctx)
-    need = ["Collega un account", "Esegui i modelli in locale", "Collegati", "Collega un altro fornitore"]
+    need = ["Collega un account", "Esegui i modelli in locale", "Hai una chiave API?", "Collegati", "Collega un altro fornitore"]
     miss = g_missing(closed, need) + g_missing(opened, ["ChatGPT (Plus/Pro)", "Anthropic (Claude)", "xAI (Grok)", "Portachiavi"])
-    return g_changed(ctx, not miss, f"groups «Collega un account» (Esegui i modelli in locale, Hai una chiave API?), «Collegati», "
-                                    f"«Collega un altro fornitore» opening ChatGPT/Anthropic/xAI (ProviderAccounts.swift:157-207); missing {miss or 'none'}")
+    hidden = "Anthropic (Claude)" not in again
+    return g_ok(ctx, not miss and chiudi and hidden and local and to_arc,
+                f"missing {miss or 'none'}; «Collega un altro fornitore» → «Chiudi» {chiudi}, closed again hides the others {hidden}; "
+                f"«Esegui i modelli in locale» opens Fornitori › Arc {bool(to_arc)} (ProviderAccounts.swift:140-240)")
 
 
 @row("G-027", "Fornitori › Account › ChatGPT: stato iniziale")
@@ -622,7 +649,7 @@ def g033(ctx):
     now = ["Anthropic non consente di usare l’abbonamento Claude in altre app: per Claude serve una chiave API, nella pagina Fornitori › Chiavi API.",
            "Non disponibile: xAI non ha pubblicato una regola per l’accesso con l’abbonamento. Puoi usare una chiave API, nella pagina Fornitori › Chiavi API."]
     miss = g_missing(blob, now)
-    return g_changed(ctx, not miss, f"both rows without buttons, texts end «nella pagina Fornitori › Chiavi API» instead of «qui sotto» "
+    return g_ok(ctx, not miss, f"both rows without buttons, texts end «nella pagina Fornitori › Chiavi API» instead of «qui sotto» "
                                     f"(ProviderAccounts.swift:45-48); missing {miss or 'none'}")
 
 
@@ -661,7 +688,7 @@ def g035(ctx):
         g_close_settings(ctx)
     flipped = len(seen) == 2 and seen[0][0] != before and seen[1][0] == before
     texts = all((on and a) or (not on and s) for on, a, s in seen)
-    return g_changed(ctx, flipped and texts, f"cloud.json enabled {before} → {[s[0] for s in seen]}; texts now «Accesi: ogni chat può scegliere…» / "
+    return g_ok(ctx, flipped and texts, f"cloud.json enabled {before} → {[s[0] for s in seen]}; texts now «Accesi: ogni chat può scegliere…» / "
                                              f"«Spenti: tutto resta sul Mac finché non li accendi.» (CloudSettingsView.swift:187-188) shown {texts}; restored {g_json('cloud.json').get('enabled') == before}")
 
 
@@ -686,7 +713,7 @@ def g036(ctx):
     off_text = f"{label} spento." in (seen[0][1] if seen else "")
     on_text = f"{label} acceso: scegli il modello di ogni chat dal selettore" in (seen[1][1] if len(seen) > 1 else "")
     ok = [s[0] for s in seen] == [False, True]
-    return g_changed(ctx, ok and off_text and on_text, f"{label} enabled → {[s[0] for s in seen]} in cloud.json; messages «{label} spento.» {off_text}, "
+    return g_ok(ctx, ok and off_text and on_text, f"{label} enabled → {[s[0] for s in seen]} in cloud.json; messages «{label} spento.» {off_text}, "
                                                        f"«{label} acceso: …» {on_text} instead of «Salvato.» (CloudSettingsView.swift:295)")
 
 
@@ -970,22 +997,24 @@ def g049(ctx):
     order = ["Motore locale", "Questo Mac", "Arc oggi usa", "Altri modelli, divisi per ruolo", "Per Arc Light", "Per Arc Medium", "Per Arc Heavy", "Trova altri modelli"]
     pos = [blob.find(t) for t in order]
     ok = all(p >= 0 for p in pos) and pos == sorted(pos)
-    return g_changed(ctx, ok, f"groups in order {order} at {pos} (SettingsWindow.swift:883-1090, commit 3313df7c): cards «Arc oggi usa» and the catalog by role "
+    return g_ok(ctx, ok, f"groups in order {order} at {pos} (SettingsWindow.swift:883-1090, commit 3313df7c): cards «Arc oggi usa» and the catalog by role "
                               f"instead of «Modelli di Arc» and «Equivalenti di …»; «I tuoi modelli» shown {'I tuoi modelli' in blob}")
 
 
-@row("G-050", "Fornitori › Arc › Questo Mac: righe della memoria")
+@row("G-050", "Fornitori › Arc › Questo Mac: memoria")
 def g050(ctx):
+    """Since fc687116 «Questo Mac» is one line of facts with the badge «Memoria unificata» and the
+    footnote with what Arc's models may take together (SettingsWindow.swift:1225-1260)."""
     try:
         blob = _arc(ctx)
     finally:
         g_close_settings(ctx)
-    mem = int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout or 0) / 2**30
-    gb = re.findall(r"(\d+(?:,\d)?) GB", blob)
-    budget = re.search(r"Fino a [\d,]+ GB per i modelli di Arc insieme: il resto resta a macOS e alle tue app\.", blob)
-    ok = "Memoria unificata" in blob and budget
-    return g_changed(ctx, ok, f"Mac has {mem:.0f} GB (sysctl); page shows GB values {gb[:6]}, badge «Memoria unificata», footnote «{budget.group(0) if budget else '?'}» "
-                              f"(SettingsWindow.swift:1095-1124: one line of facts, no rows «Libera adesso» / «In uso dai modelli»)")
+    size = int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True).stdout or 0)
+    total = f"{size / 1e9:.1f}".replace(".", ",") + " GB"
+    budget = re.search(r"Fino a ([\d,]+) GB per i modelli di Arc insieme: il resto resta a macOS e alle tue app\.", blob)
+    within = budget and float(budget.group(1).replace(",", ".")) < size / 1e9
+    return g_ok(ctx, "Memoria unificata" in blob and total in blob and within,
+                f"sysctl {total}: shown {total in blob}; badge «Memoria unificata» {'Memoria unificata' in blob}; footnote «{budget.group(0) if budget else '?'}»")
 
 
 @row("G-051", "Fornitori › Arc › Modelli di Arc: Light / Medium / Heavy")
@@ -997,7 +1026,7 @@ def g051(ctx):
         g_close_settings(ctx)
     states = re.findall(r"\b(in memoria|scaricato|da scaricare|scarico…[^⏐]{0,6})", blob)
     ok = len(cards) == 3 and "Arc oggi usa" in blob and "Scarica Arc Heavy" not in blob and len(states) >= 3
-    return g_changed(ctx, ok, f"«Arc oggi usa»: one card per level with «Cambia» {cards}; states {states[:3]} (SettingsWindow.swift:883-990); "
+    return g_ok(ctx, ok, f"«Arc oggi usa»: one card per level with «Cambia» {cards}; states {states[:3]} (SettingsWindow.swift:883-990); "
                               f"«Scarica Arc Heavy…» present {'Scarica Arc Heavy' in blob}")
 
 
@@ -1019,7 +1048,7 @@ def g053(ctx):
     note = "Modelli aperti verificati su Hugging Face: file, dimensione e impronta SHA-256 fissati. «Ci sta» viene dalla memoria di questo Mac." in blob
     groups = [g for g in ("Per Arc Light", "Per Arc Medium", "Per Arc Heavy") if g in blob]
     badges = [b for b in ("Ci sta sul tuo Mac", "Troppo grande per questo Mac", "Contesto 256K pieno", "Vede le immagini", "Consigliato") if b in blob]
-    return g_changed(ctx, note and len(groups) == 3 and badges, f"«Altri modelli, divisi per ruolo» with {groups} (SettingsWindow.swift:995-1030): badges {badges}; footnote {note}")
+    return g_ok(ctx, note and len(groups) == 3 and badges, f"«Altri modelli, divisi per ruolo» with {groups} (SettingsWindow.swift:995-1030): badges {badges}; footnote {note}")
 
 
 @row("G-054", "Fornitori › Arc › catalogo: stato a destra")
@@ -1031,7 +1060,7 @@ def g054(ctx):
     finally:
         g_close_settings(ctx)
     states = [s for s in ("In uso come", "Già sul Mac · Arc", "Scaricato e verificato", "Non riuscito:", "Annullato", "Troppo grande", "Ci sta") if s in blob]
-    return g_changed(ctx, bool(actions) and bool(states), f"actions {actions}; states {states} (SettingsSections.swift:600-640, commit 3313df7c: «In uso come …», "
+    return g_ok(ctx, bool(actions) and bool(states), f"actions {actions}; states {states} (SettingsSections.swift:600-640, commit 3313df7c: «In uso come …», "
                                                           "«Usa come …», «Scarica e usa come …»)")
 
 
@@ -1051,7 +1080,7 @@ def g055(ctx):
     if not buttons and not ctx.d.dry:
         return "NOT_RUN", "no catalog model to download (all on the Mac or too large)"
     ok = text.startswith("Scaricare ") and "da Hugging Face, controllati con la loro impronta SHA-256" in text and not growing
-    return g_changed(ctx, ok, f"«{buttons[0] if buttons else '?'}» asks first: «{g_short(text, 200)}»; Annulla pressed, files growing {growing or 'none'} "
+    return g_ok(ctx, ok, f"«{buttons[0] if buttons else '?'}» asks first: «{g_short(text, 200)}»; Annulla pressed, files growing {growing or 'none'} "
                               "(SettingsWindow.swift:1102-1110: «Scarica e usa come …» confirms with the GB)")
 
 
@@ -1091,7 +1120,7 @@ def g057(ctx):
     if not seen["button"] and not ctx.d.dry:
         return "NOT_RUN", "no catalog model on the Mac that a level does not use already (needs a download)"
     ok = seen["said"].startswith("Arc ") and seen["after"] == seen["before"]
-    return g_changed(ctx, ok, f"«{seen['button']}» → «{seen['said']}», model-engine.json roles {seen['before']} → {seen['during']}; "
+    return g_ok(ctx, ok, f"«{seen['button']}» → «{seen['said']}», model-engine.json roles {seen['before']} → {seen['during']}; "
                               f"«Torna al modello di Arc» → «{seen['back_said']}», roles {seen['after']} (the button is «Usa come …» now: commit 3313df7c)")
 
 
@@ -1135,7 +1164,7 @@ def g059(ctx):
     finally:
         g_close_settings(ctx)
     ok = "Non provati da Earendel: leggi la licenza prima di usarli." in blob and 0 < files <= 20
-    return g_changed(ctx, ok, f"{files} repositories with «File…», «Non provato da Earendel» ×{badges}, licences {licences}; row «Solo file GGUF. Non provati da "
+    return g_ok(ctx, ok, f"{files} repositories with «File…», «Non provato da Earendel» ×{badges}, licences {licences}; row «Solo file GGUF. Non provati da "
                               f"Earendel: leggi la licenza…» and «Da leggere: non è Apache 2.0 né MIT.» replace final26's wording (ModelSearch.swift:185-196)")
 
 
@@ -1224,7 +1253,7 @@ def g065(ctx):
     finally:
         g_close_settings(ctx)
     note = "Il motore li lancia insieme solo se la memoria libera basta; altrimenti uno alla volta. Valgono dal prossimo lavoro." in blob
-    return g_changed(ctx, crumb == "Impostazioni › Modelli › Sotto-agenti" and note,
+    return g_ok(ctx, crumb == "Impostazioni › Modelli › Sotto-agenti" and note,
                      f"the page is «Sotto-agenti» («{crumb}»), not «Aiutanti» (SettingsSections.swift:57, SettingsArcPages.swift:287-297); note shown {note}")
 
 
@@ -1235,7 +1264,7 @@ def g066(ctx):
         ok, ev = _limit_row(ctx, "Sotto-agenti in parallelo", "max_helpers", "2", 2)
     finally:
         g_close_settings(ctx)
-    return g_changed(ctx, ok, ev + " (named «Sotto-agenti in parallelo» now: ArcSettings.swift:28)")
+    return g_ok(ctx, ok, ev + " (named «Sotto-agenti in parallelo» now: ArcSettings.swift:28)")
 
 
 @row("G-067", "Modelli › Aiutanti: Passi massimi di un aiutante")
@@ -1245,7 +1274,7 @@ def g067(ctx):
         ok, ev = _limit_row(ctx, "Passi massimi di un sotto-agente", "helper_turns", "4", 4)
     finally:
         g_close_settings(ctx)
-    return g_changed(ctx, ok, ev + " (named «…di un sotto-agente» now: ArcSettings.swift:29)")
+    return g_ok(ctx, ok, ev + " (named «…di un sotto-agente» now: ArcSettings.swift:29)")
 
 
 @row("G-068", "Modelli › Aiutanti: Tempo massimo di un aiutante (minuti)")
@@ -1255,7 +1284,7 @@ def g068(ctx):
         ok, ev = _limit_row(ctx, "Tempo massimo di un sotto-agente (minuti)", "helper_minutes", "5", 5)
     finally:
         g_close_settings(ctx)
-    return g_changed(ctx, ok, ev + " (named «…di un sotto-agente» now: ArcSettings.swift:30)")
+    return g_ok(ctx, ok, ev + " (named «…di un sotto-agente» now: ArcSettings.swift:30)")
 
 
 @row("G-069", "Modelli › Aiutanti: Quanto pensa un aiutante")
@@ -1275,7 +1304,7 @@ def g069(ctx):
     finally:
         g_close_settings(ctx)
     ok = items == ["Normale", "Spento: risponde subito", "Profondo: pensa di più"] and "'off'" in seen[0] and "'deep'" in seen[1]
-    return g_changed(ctx, ok, f"items {items} («Normale», no «(come oggi)»: ArcSettings.swift:35); {'; '.join(seen)}; back to «{before}»")
+    return g_ok(ctx, ok, f"items {items} («Normale», no «(come oggi)»: ArcSettings.swift:35); {'; '.join(seen)}; back to «{before}»")
 
 
 @row("G-070", "Modelli › Riserva: Modello di riserva")
@@ -1615,7 +1644,7 @@ def g089(ctx):
             alive = g_shell_run(ctx, "echo vivo-$((6*7))", r"vivo-42")
         finally:
             g_close_shell(ctx, tab)
-        return g_changed(ctx, hidden and tabs2 == tabs0 and alive, f"⌃⌘T (⌃` in final26: AppShortcuts.swift:59-60) hid the terminal {hidden}, "
+        return g_ok(ctx, hidden and tabs2 == tabs0 and alive, f"⌃⌘T (⌃` in final26: AppShortcuts.swift:59-60) hid the terminal {hidden}, "
                                                                     f"showed it again with the same tabs {tabs2 == tabs0} ({tabs2}); the shell still answers {bool(alive)}")
     return _with_develop(ctx, body)
 
@@ -1942,34 +1971,62 @@ def g111(ctx):
                                          f"aligned {aligned}, held 8 px inside the page {clamped} (loader.js:405-414); opacity and stacking are visual, not checked")
 
 
-@row("G-112", "Chat › menu del ragionamento: «QUANTO RAGIONA»")
+@row("G-112", "Chat › menu del ragionamento: «OPZIONI», «QUANTO RAGIONA», Automatico e quattro livelli")
 def g112(ctx):
+    """The menu of b6ae4da5 (automatic thinking level): OPZIONI with the Ragionamento switch, then
+    QUANTO RAGIONA with Automatico and the four levels, each with its hint (loader.js:296-301, 466-487)."""
     ctx.work_window()
     try:
         _thinking_open(ctx)
-        # Each hint is a span inside its row's name: read the texts too, not only the rows' titles.
         blob = g_blob(ctx, WORK, web=True, within="#earendel-thinking-menu") + " ⏐ " + \
             " ⏐ ".join(ctx.d.texts(window=WORK, web=True, within="#earendel-thinking-menu"))
     finally:
         _thinking_close(ctx)
-    levels = ["Rapido", "risponde quasi subito · fino a 128 token", "Equilibrato", "pensa un poco · fino a 384 token",
-              "Accurato", "pensa di più · fino a 768 token", "Profondo", "pensa a fondo · fino a 1536 token, il tetto della chat"]
-    miss = g_missing(blob, ["QUANTO RAGIONA"] + levels)
-    extra = [w for w in ("Automatico", "OPZIONI") if w in blob]
-    return g_changed(ctx, not miss and "SFORZO" not in blob, f"missing {miss or 'none'}; also shown now {extra} (loader.js:296-301, 476-479)")
+    need = ["OPZIONI", "QUANTO RAGIONA", "Automatico", "pensa quanto serve alla domanda", "Rapido", "risponde quasi subito · fino a 128 token",
+            "Equilibrato", "pensa un poco · fino a 384 token", "Accurato", "pensa di più · fino a 768 token",
+            "Profondo", "pensa a fondo · fino a 1536 token, il tetto della chat"]
+    miss = g_missing(blob, need)
+    return g_ok(ctx, not miss and "SFORZO" not in blob, f"missing {miss or 'none'}; «SFORZO» gone {'SFORZO' not in blob}")
 
 
-@row("G-113", "Chat › menu del ragionamento: predefinito")
+def _thinking_title(ctx) -> str:
+    found = ctx.d.wait(lambda: ctx.d.find("*", "^Ragionamento", window=WORK, web=True, limit=1), 8) or []
+    return next((r["desc"] or r["title"] for r in found), "")
+
+
+def _thinking_pick(ctx, name: str) -> None:
+    _thinking_open(ctx)
+    ctx.d.press("*", "^" + name, window=WORK, web=True, within="#earendel-thinking-menu", required=False)
+    ctx.d.wait(lambda: _thinking_title(ctx).startswith(f"Ragionamento: {name}"), 3)
+    _thinking_close(ctx)
+
+
+@row("G-113", "Chat › menu del ragionamento: una sessione nuova parte dall'ultima scelta")
 def g113(ctx):
+    """Since b6ae4da5 the default is Automatico and a new chat starts from the last choice
+    (loader.js:303-305, «earendel-thinking-next»): Rapido chosen in a new session shows again in
+    the next new one; the person's level is put back."""
     ctx.new_session()
+    g_composer_ready(ctx)
+    first = _thinking_title(ctx)
+    original = re.match(r"Ragionamento: (\w+)", first)
+    target = "Rapido" if not (original and original.group(1) == "Rapido") else "Equilibrato"
+    next_title = ""
     try:
+        _thinking_pick(ctx, target)
+        picked = _thinking_title(ctx)
+        ctx.d.key(KEY_W, "cmd")
+        ctx.new_session()
         g_composer_ready(ctx)
-        found = ctx.d.wait(lambda: ctx.d.find("*", "^Ragionamento", window=WORK, web=True, limit=1), 8) or []
-        title = next((r["desc"] or r["title"] for r in found), "")
+        next_title = _thinking_title(ctx)
     finally:
-        ctx.d.key(KEY_W, "cmd")  # the empty «Nuova sessione» tab goes
-    return g_changed(ctx, title.startswith("Ragionamento:"),
-                     f"a new session's button says «{title}»: «Automatico» is the default now (loader.js:303) and a new chat starts from the last choice, not «Profondo»")
+        if original:
+            _thinking_pick(ctx, original.group(1))
+        back = _thinking_title(ctx)
+        ctx.d.key(KEY_W, "cmd")
+    valid = re.match(r"Ragionamento: (Automatico|Rapido|Equilibrato|Accurato|Profondo) \(", first) or first.startswith("Ragionamento spento")
+    ok = bool(valid) and picked.startswith(f"Ragionamento: {target}") and next_title.startswith(f"Ragionamento: {target}")
+    return g_ok(ctx, ok, f"a new session said «{first}»; chose {target} → «{picked}»; the next new session «{next_title}»; put back «{back}»")
 
 
 def _plus_shown(ctx) -> bool:
