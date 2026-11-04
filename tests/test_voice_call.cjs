@@ -177,6 +177,37 @@ test('the orb shows what the call does', () => {
   assert.equal(orbState(false, {}), 'idle');
 });
 
+test('every orb state is a target of the same ring, so a change is a transformation', () => {
+  const {targets} = page({levels: [0]}).window.__earendelOrb;
+  const keys = Object.keys(targets.idle).sort();
+  for (const state of ['idle', 'listening', 'thinking', 'speaking']) {
+    assert.deepEqual(Object.keys(targets[state]).sort(), keys, state);
+  }
+  assert.ok(targets.speaking.warm > targets.listening.warm, 'speaking is warmer');
+  assert.ok(targets.thinking.violet > targets.idle.violet, 'thinking turns violet');
+  assert.ok(targets.listening.tilt < targets.idle.tilt, 'listening faces the person');
+});
+
+test('the orb eases into a new state without overshooting', () => {
+  const {spring} = page({levels: [0]}).window.__earendelOrb;
+  let s = {value: 0, velocity: 0};
+  let peak = 0;
+  for (let i = 0; i < 300; i++) { s = spring(s.value, s.velocity, 1, 1 / 30); peak = Math.max(peak, s.value); }
+  assert.ok(peak <= 1 + 1e-6, `peak ${peak}`);
+  assert.ok(Math.abs(s.value - 1) < 0.01, `settles near the goal: ${s.value}`);
+  const first = spring(0, 0, 1, 1 / 30).value;
+  assert.ok(first < 0.01, `no jump on the first frame: ${first}`);
+});
+
+test('the voice envelope rises fast and falls slowly', () => {
+  const {envelope} = page({levels: [0]}).window.__earendelOrb;
+  let env = 0;
+  for (let i = 0; i < 3; i++) env = envelope(env, 1, 1 / 30); // 100 ms of voice
+  assert.ok(env > 0.9, `attack: ${env}`);
+  for (let i = 0; i < 3; i++) env = envelope(env, 0, 1 / 30); // 100 ms of silence
+  assert.ok(env > 0.65, `release: ${env}`);
+});
+
 test('the dead-microphone note is in English too', () => {
   const table = fs.readFileSync('packaging/en.lproj/Loader.strings', 'utf8');
   assert.match(table, /"Il microfono non manda suono: scegli l'ingresso giusto in Impostazioni di Sistema › Suono\." = "/);

@@ -2041,21 +2041,19 @@
   window.__earendelVoice = {state: voice, gate: gate, plain: plain, envelopeOf: envelopeOf};
 })();
 
-// Voice orb (final28): the call's Arc logo becomes the site's field of light (earendel.io,
-// site/js/cosmos.js on ai/site-copy): the Einstein ring with Earendel on its arc, the Earendel
-// symbol, drawn with plain WebGL inside a dark lens. Idle (nothing to hear) the particles hold the
-// symbol and breathe; listening they open into the ring, cold, and the ring swells and trembles with
-// the microphone; thinking (Open WebUI's spinner) the ring turns fast; speaking it warms to amber and
-// ripples with Arc's voice. 30 frames a second at most, only while the call is open and the page
-// visible; with Reduce Motion one still frame per state, no movement.
+// Voice orb (final29): the call's Arc logo becomes a ring of light in space colours, designed with
+// the founder on 2026-11-04 (no disc, it lies on the window in dark and light themes). One ring
+// bends slowly in 3D; the fan of colour is the same ring seen a moment earlier along its own path,
+// 28 times (a long exposure), so the shape always moves as one body and never jumps. States are
+// targets the ring springs to, never crossfades: idle it leans back and breathes; listening it faces
+// the person and opens; thinking (Open WebUI's spinner) it tilts, the fan widens and turns violet;
+// speaking it warms to amber. The voice drives an envelope (fast attack, slow release) and a short
+// pulse on each syllable. One fragment shader, 30 frames a second at most, only while the call is
+// open and the page visible; with Reduce Motion one still frame per state.
 (function () {
   if (typeof document === "undefined" || typeof window === "undefined" || typeof document.createElement !== "function" ||
       typeof document.querySelector !== "function") return;
   var t = window.__earendelText || function (text) { return text; };
-  var SYMBOL = "data:image/svg+xml;utf8," + encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="0 0 512 512"><g fill="#fff">' +
-    '<path d="M4 256 A252 252 0 0 1 508 256 C492 305 444 333 391 324 C326 315 292 277 257 224 C217 160 193 116 153 116 C99 116 54 170 4 256 Z"/>' +
-    '<path d="M5.145 280 C14 228 58 186 97 192 C148 200 179 263 215 307 C265 368 318 382 371 370 C437 356 488 321 506.855 280 A252 252 0 0 1 5.145 280 Z"/></g></svg>');
 
   // The orb's state from what the call shows and hears.
   function orbState(spinner, voice) {
@@ -2064,65 +2062,61 @@
     if (voice && voice.live && !voice.dead) return "listening";
     return "idle";
   }
+  // fan: how far the earlier rings spread; tilt: radians away from facing the person; speed: how fast
+  // the ring travels along its path; warm and violet: colour; glow: brightness.
   var TARGETS = {
-    idle:      {sym: 1, listen: 0, think: 0, speak: 0},
-    listening: {sym: 0, listen: 1, think: 0, speak: 0},
-    thinking:  {sym: 0, listen: 0.4, think: 1, speak: 0},
-    speaking:  {sym: 0, listen: 0, think: 0, speak: 1}
+    idle:      {fan: 0.8,  radius: 0.62, tilt: 0.95, lag: 0.9, speed: 0.35, warm: 0.15, violet: 0.1,  glow: 0.9},
+    listening: {fan: 0.55, radius: 0.66, tilt: 0.35, lag: 0.7, speed: 0.45, warm: 0.05, violet: 0,    glow: 1.1},
+    thinking:  {fan: 1.3,  radius: 0.58, tilt: 1.05, lag: 1.7, speed: 1.0,  warm: 0.1,  violet: 1,    glow: 1.05},
+    speaking:  {fan: 0.7,  radius: 0.65, tilt: 0.45, lag: 0.8, speed: 0.5,  warm: 1,    violet: 0.05, glow: 1.15}
   };
+  // A critically damped spring: the ring eases into a new state and never overshoots or snaps.
+  function spring(value, velocity, goal, dt) {
+    var w = 1.6, a = w * w * (goal - value) - 2 * w * velocity;
+    velocity += a * dt;
+    return {value: value + velocity * dt, velocity: velocity};
+  }
+  // The voice envelope: rises in ≈35 ms, falls in ≈380 ms, like a heartbeat rather than a meter.
+  function envelope(env, level, dt) {
+    return env + (level - env) * (1 - Math.exp(-dt / (level > env ? 0.035 : 0.38)));
+  }
 
-  var VS = [
-    "precision highp float;",
-    "attribute vec4 aSeed; attribute vec3 aSym;",
-    "uniform float uTime, uMic, uOut, uSym, uListen, uThink, uSpeak, uPx;",
-    "varying vec3 vCol; varying float vA; varying float vSpike;",
-    "const float TAU = 6.2831853;",
-    "float h(float n) { return fract(sin(n) * 43758.5453); }",
-    "vec3 ICE = vec3(0.78, 0.90, 0.96); vec3 WARM = vec3(1.0, 0.93, 0.80); vec3 AMBER = vec3(0.94, 0.62, 0.25);",
-    "void main() {",
-    "  vec4 q = aSeed; float kind = aSym.z;",
-    "  float spin = uTime * (0.05 + 0.9 * uThink);",
-    "  float an = q.x * TAU + spin;",
-    "  float arc = pow(abs(cos(an - 0.62 - spin)), 4.0);",
-    "  float w = (q.y + q.z + h(q.w * 13.1) - 1.5) * 0.07;",
-    "  float tremble = sin(uTime * 13.0 + q.w * 61.0) * uMic * 0.10;",
-    "  float ripple = sin(an * 5.0 - uTime * 6.0) * uOut * 0.09 * uSpeak;",
-    "  float r = 0.64 * (1.0 + w * (1.0 + arc)) + uMic * 0.16 * (0.4 + arc) + tremble * uListen + ripple;",
-    "  vec2 ring = vec2(cos(an), sin(an)) * r;",
-    "  float aRing = (0.22 + 1.6 * arc) * (0.7 + 1.2 * uMic * uListen + 1.4 * uOut * uSpeak);",
-    "  if (q.w < 0.06) {",            // the lens's warm core
-    "    float rc = pow(q.x, 2.0) * 0.14 * (1.0 + uOut * uSpeak);",
-    "    ring = vec2(cos(q.y * TAU), sin(q.y * TAU)) * rc; aRing = 0.9 + uOut * uSpeak;",
-    "  }",
-    "  vec2 sym = vec2(aSym.x, -aSym.y) * 0.66 * (1.0 + 0.02 * sin(uTime * 0.7 + q.x * 6.0));",
-    "  vec2 n = vec2(h(q.x * 11.3), h(q.y * 17.1)) - 0.5;",
-    "  vec2 p = mix(ring, sym, uSym) + n * sin(3.14159 * uSym) * 0.5;",
-    "  vec3 cold = mix(ICE, vec3(0.92, 0.96, 1.0), arc);",
-    "  vec3 col = mix(cold, mix(WARM, AMBER, 0.35 + 0.4 * arc), uSpeak);",
-    "  float al = mix(aRing, 0.75 + 0.25 * sin(uTime * 0.7 + q.x * 6.0), uSym);",
-    "  float size = 1.2 + pow(q.w, 5.0) * 3.0;",
-    "  vSpike = 0.0;",
-    "  if (kind > 1.5) {",              // Earendel, on the arc
-    "    p = mix(vec2(cos(0.62 + spin * 2.0), sin(0.62 + spin * 2.0)) * (0.64 + uMic * 0.16), vec2(0.33, 0.62) * 0.66, uSym);",
-    "    size = 22.0; al = 1.0; vSpike = 1.0; col = WARM;",
-    "  }",
-    "  gl_Position = vec4(p, 0.0, 1.0);",
-    "  gl_PointSize = max(1.0, size * uPx);",
-    "  vCol = col; vA = al;",
-    "}"
-  ].join("\n");
+  var VS = "attribute vec2 aP; void main() { gl_Position = vec4(aP, 0.0, 1.0); }";
   var FS = [
-    "precision mediump float;",
-    "varying vec3 vCol; varying float vA; varying float vSpike;",
+    "precision highp float;",
+    "uniform vec2 uRes;",
+    "uniform float uT, uClk, uLag, uFan, uTilt, uR, uEnv, uKick, uWarm, uVio, uBr, uLight;",
+    // Along the fan: cyan, blue, indigo, then a warm orange at its far edge.
+    "vec3 pal(float x) {",
+    "  vec3 c1 = vec3(0.3, 0.88, 1.0), c2 = vec3(0.08, 0.5, 1.0), c3 = vec3(0.32, 0.2, 1.0), c4 = vec3(1.0, 0.4, 0.1);",
+    "  return x < 0.3 ? mix(c1, c2, x / 0.3) : x < 0.65 ? mix(c2, c3, (x - 0.3) / 0.35) : mix(c3, c4, (x - 0.65) / 0.35);",
+    "}",
     "void main() {",
-    "  vec2 c = gl_PointCoord * 2.0 - 1.0; float d = dot(c, c); float g = exp(-d * 4.5);",
-    "  if (vSpike > 0.5) {",
-    "    g = exp(-d * 60.0) * 2.0 + exp(-d * 9.0) * 0.45;",
-    "    g += (exp(-abs(c.y) * 90.0) * (1.0 - abs(c.x)) + exp(-abs(c.x) * 90.0) * (1.0 - abs(c.y))) * 0.8;",
+    "  vec2 p = (gl_FragCoord.xy / uRes) * 2.0 - 1.0; vec3 acc = vec3(0.0);",
+    "  for (int i = 0; i < 28; i++) {",
+    "    float fi = float(i) / 27.0; float tau = uClk - fi * uLag;",
+    "    float tl = uTilt + 0.3 * sin(0.53 * tau) + 0.18 * sin(0.31 * tau + 1.0) + fi * 0.55 * uFan;",
+    "    float ct = max(0.25, abs(cos(tl)));",
+    "    float rt = 0.7 * sin(0.23 * tau) + 0.35 * sin(0.41 * tau + 2.0) + fi * 0.4 * uFan;",
+    "    vec2 q = p - 0.035 * vec2(sin(0.37 * tau), cos(0.29 * tau));",
+    "    q = vec2(cos(rt) * q.x - sin(rt) * q.y, sin(rt) * q.x + cos(rt) * q.y);",
+    "    vec2 e = vec2(q.x, q.y / ct); float l = max(length(e), 1e-3); float th = atan(e.y, e.x);",
+    "    float R = uR * (1.0 - fi * 0.1 * uFan) * (1.0 + 0.06 * sin(2.0 * th + 0.7 * tau) + 0.04 * sin(3.0 * th - 0.5 * tau + 1.0))",
+    "      + (uEnv * 0.05 + uKick * 0.035) * sin(4.0 * th - uT * 5.0 + fi * 2.0);",
+    // Distance to the tilted ring (an ellipse), corrected by its gradient so the line keeps its width.
+    "    vec2 g = vec2(e.x, e.y / ct) / l; float d = (l - R) / max(length(g), 1e-3);",
+    "    float w = 0.005 + 0.008 * fi; float line = exp(-d * d / (w * w)); float halo = exp(-abs(d) * 22.0) * 0.08;",
+    "    vec3 col = pal(fi); float side = 0.5 + 0.5 * cos(th + 2.3);",
+    "    col = mix(col, vec3(1.0, 0.48, 0.14), side * side * (0.25 + 0.6 * uWarm) * fi);",
+    "    col = mix(col, vec3(0.66, 0.36, 1.0), uVio * 0.55 * (0.5 + 0.5 * sin(th * 2.0 + tau * 0.3)));",
+    "    col = mix(col, vec3(1.0, 0.62, 0.25), uWarm * 0.3);",
+    "    acc += col * (line + halo) * (0.35 + 0.65 * pow(1.0 - fi, 1.5)) * (0.72 + 0.28 * sin(th));",
     "  }",
-    "  if (g < 0.004) discard;",
-    "  vec3 col = vCol * vA * g;",
-    "  gl_FragColor = vec4(col, max(col.r, max(col.g, col.b)));",
+    "  acc *= uBr * 0.42 * (1.0 + uEnv * 0.6 + uKick * 0.5);",
+    "  vec3 c = 1.0 - exp(-acc * 1.3); float a = max(c.r, max(c.g, c.b));",
+    // Light theme: the same hues as ink, deeper, laid over the page instead of added to it.
+    "  if (uLight > 0.5) { float k = clamp(a * 1.1, 0.0, 1.0); gl_FragColor = vec4((c / max(a, 1e-3)) * vec3(0.42, 0.5, 0.82) * k, k); }",
+    "  else gl_FragColor = vec4(c, a);",
     "}"
   ].join("\n");
 
@@ -2143,94 +2137,68 @@
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
     gl.useProgram(prog);
-    var N = 9000;
-    var seed = new Float32Array(N * 4), sym = new Float32Array(N * 3);
-    var rnd = (function (s) { return function () { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; }; })(20220330);
-    for (var i = 0; i < N; i++) {
-      for (var k = 0; k < 4; k++) seed[i * 4 + k] = rnd();
-      sym[i * 3 + 2] = i === 0 ? 2 : 0;
-    }
-    function buffer(data, name, size) {
-      var b = gl.createBuffer(), at = gl.getAttribLocation(prog, name);
-      gl.bindBuffer(gl.ARRAY_BUFFER, b);
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-      gl.enableVertexAttribArray(at);
-      gl.vertexAttribPointer(at, size, gl.FLOAT, false, 0, 0);
-      return b;
-    }
-    buffer(seed, "aSeed", 4);
-    var symBuf = buffer(sym, "aSym", 3);
-    // The symbol's points, sampled from its own SVG (as the site does).
-    var img = new Image();
-    img.onload = function () {
-      var n = 160, cv = document.createElement("canvas");
-      cv.width = cv.height = n;
-      var cx = cv.getContext("2d");
-      cx.drawImage(img, 0, 0, n, n);
-      var data = cx.getImageData(0, 0, n, n).data, pts = [];
-      for (var y = 0; y < n; y++) for (var x = 0; x < n; x++) {
-        if (data[(y * n + x) * 4 + 3] > 128) pts.push((x / n) * 2 - 1, (y / n) * 2 - 1);
-      }
-      if (!pts.length) return;
-      for (var i = 1; i < N; i++) {
-        var j = Math.floor(rnd() * (pts.length / 2));
-        sym[i * 3] = pts[j * 2] + (rnd() - 0.5) * 0.012;
-        sym[i * 3 + 1] = pts[j * 2 + 1] + (rnd() - 0.5) * 0.012;
-      }
-      gl.bindBuffer(gl.ARRAY_BUFFER, symBuf);
-      gl.bufferData(gl.ARRAY_BUFFER, sym, gl.STATIC_DRAW);
-      dirty = true;
-    };
-    img.src = SYMBOL;
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    var at = gl.getAttribLocation(prog, "aP");
+    gl.enableVertexAttribArray(at);
+    gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
     var U = {};
-    ["uTime", "uMic", "uOut", "uSym", "uListen", "uThink", "uSpeak", "uPx"].forEach(function (n) { U[n] = gl.getUniformLocation(prog, n); });
-    gl.disable(gl.DEPTH_TEST);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE);
-    var now = {sym: 1, listen: 0, think: 0, speak: 0, mic: 0, out: 0}, target = TARGETS.idle;
-    var dirty = true, time = 14, t0 = performance.now(), last = 0, dpr = Math.min(window.devicePixelRatio || 1, 2);
-    function resize() {
+    ["uRes", "uT", "uClk", "uLag", "uFan", "uTilt", "uR", "uEnv", "uKick", "uWarm", "uVio", "uBr", "uLight"].forEach(function (n) {
+      U[n] = gl.getUniformLocation(prog, n);
+    });
+    var now = {}, vel = {};
+    Object.keys(TARGETS.idle).forEach(function (k) { now[k] = TARGETS.idle[k]; vel[k] = 0; });
+    var env = 0, kick = 0, heard = 0, clock = 7, time = 0, last = 0, drawn = "";
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    function draw(light) {
       var w = Math.max(1, Math.round(canvas.clientWidth * dpr)), h = Math.max(1, Math.round(canvas.clientHeight * dpr));
       if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
       gl.viewport(0, 0, canvas.width, canvas.height);
-    }
-    function draw() {
-      resize();
-      gl.uniform1f(U.uTime, time);
-      gl.uniform1f(U.uMic, still ? 0 : now.mic);
-      gl.uniform1f(U.uOut, still ? 0 : now.out);
-      gl.uniform1f(U.uSym, now.sym);
-      gl.uniform1f(U.uListen, now.listen);
-      gl.uniform1f(U.uThink, still ? 0 : now.think);
-      gl.uniform1f(U.uSpeak, now.speak);
-      gl.uniform1f(U.uPx, dpr * Math.max(0.6, canvas.clientHeight / 220));
+      gl.uniform2f(U.uRes, canvas.width, canvas.height);
+      gl.uniform1f(U.uT, time);
+      gl.uniform1f(U.uClk, clock);
+      gl.uniform1f(U.uLag, now.lag);
+      gl.uniform1f(U.uFan, now.fan + env * 0.5);
+      gl.uniform1f(U.uTilt, now.tilt);
+      gl.uniform1f(U.uR, now.radius);
+      gl.uniform1f(U.uEnv, env);
+      gl.uniform1f(U.uKick, kick);
+      gl.uniform1f(U.uWarm, now.warm);
+      gl.uniform1f(U.uVio, now.violet);
+      gl.uniform1f(U.uBr, now.glow);
+      gl.uniform1f(U.uLight, light ? 1 : 0);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.drawArrays(gl.POINTS, 0, N);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     return {
-      // One step: `state` from orbState, `mic` and `out` as rms (0…1).
-      step: function (state, mic, out, stamp) {
+      // One step: `state` from orbState, `mic` and `out` as rms (0…1), `light` for the light theme.
+      step: function (state, mic, out, stamp, light) {
         var goal = TARGETS[state] || TARGETS.idle;
         if (still) {
-          if (goal === target && !dirty) return false;
-          target = goal;
-          Object.keys(goal).forEach(function (k) { now[k] = goal[k]; });
-          dirty = false;
-          draw();
+          var key = state + (light ? ":light" : ":dark");
+          if (key === drawn) return false;
+          Object.keys(goal).forEach(function (k) { now[k] = goal[k]; vel[k] = 0; });
+          drawn = key;
+          draw(light);
           return true;
         }
-        target = goal;
         if (stamp - last < 32) return false;
-        var dt = Math.min(0.1, (stamp - (last || stamp)) / 1000);
+        var dt = Math.min(0.05, (stamp - (last || stamp)) / 1000);
         last = stamp;
-        time = (stamp - t0) / 1000;
-        var k = 1 - Math.exp(-dt * 3.0);
-        Object.keys(goal).forEach(function (key) { now[key] += (goal[key] - now[key]) * k; });
+        time += dt;
+        Object.keys(goal).forEach(function (k) {
+          var s = spring(now[k], vel[k], goal[k], dt);
+          now[k] = s.value; vel[k] = s.velocity;
+        });
         // rms of a voice is ≈ 0.01–0.2: a square root makes a quiet voice visible.
-        now.mic += (Math.min(1, Math.sqrt(mic) * 1.6) - now.mic) * (1 - Math.exp(-dt * 14));
-        now.out += (Math.min(1, Math.sqrt(out) * 1.6) - now.out) * (1 - Math.exp(-dt * 14));
-        draw();
+        var raw = state === "speaking" ? out : state === "listening" ? mic : 0;
+        var level = Math.min(1, Math.sqrt(raw) * 1.6);
+        env = envelope(env, level, dt);
+        kick = Math.max(kick * Math.exp(-dt / 0.18), Math.max(0, level - heard) * 1.3);
+        heard = level;
+        clock += dt * now.speed * (1 + env * 0.8);
+        draw(light);
         return true;
       }
     };
@@ -2258,7 +2226,9 @@
     if (!host || !host.isConnected) { unmount(); return; }
     var voice = (window.__earendelVoice || {}).state || {};
     var spinner = !host.querySelector('div[style*="voice=true"]');
-    if (orb) orb.step(orbState(spinner, voice), voice.mic || 0, voice.out || 0, stamp);
+    var light = !(document.documentElement && document.documentElement.classList &&
+      document.documentElement.classList.contains("dark"));
+    if (orb) orb.step(orbState(spinner, voice), voice.mic || 0, voice.out || 0, stamp, light);
     note.textContent = voice.dead ? t("Il microfono non manda suono: scegli l'ingresso giusto in Impostazioni di Sistema › Suono.") : "";
     if (!still() && !document.hidden) raf = requestAnimationFrame(frame);
   }
@@ -2291,15 +2261,15 @@
   }
   var style = document.createElement("style");
   style.textContent = [
-    ".earendel-orb-host{position:relative;}",
+    // The ring lies on the window: whatever the button under it paints is cleared.
+    ".earendel-orb-host{position:relative;background:transparent !important;box-shadow:none !important;}",
     ".earendel-orb-host>:not(.earendel-orb){visibility:hidden;}",
     ".earendel-orb{position:absolute;left:50%;top:50%;width:13rem;height:13rem;",
-    "transform:translate(-50%,-50%);border-radius:50%;overflow:visible;pointer-events:none;",
-    "background:radial-gradient(circle at 50% 45%,#0d1626 0%,#070b13 62%,#03050a 100%);",
-    "box-shadow:0 0 0 1px rgba(199,230,243,.10),0 18px 60px rgba(7,11,19,.35);}",
-    ".earendel-orb canvas{position:absolute;inset:0;width:100%;height:100%;border-radius:50%;}",
+    "transform:translate(-50%,-50%);overflow:visible;pointer-events:none;}",
+    ".earendel-orb canvas{position:absolute;inset:0;width:100%;height:100%;}",
     ".earendel-orb-small{width:4.5rem;height:4.5rem;}",
-    ".earendel-orb-flat{background:#05070b;}",
+    // Without WebGL a plain ring in the orb's blue stands in.
+    ".earendel-orb-flat{border-radius:50%;box-shadow:inset 0 0 0 2px rgba(56,140,255,.55);}",
     ".earendel-orb-note{position:absolute;left:50%;top:calc(100% + .75rem);transform:translateX(-50%);width:16rem;",
     "margin:0;font-size:.75rem;line-height:1.3;text-align:center;color:#b45309;}",
     ".earendel-orb-note:empty{display:none;}"
@@ -2316,7 +2286,8 @@
   }
   if (reduce && reduce.addEventListener) reduce.addEventListener("change", function () { if (host) mount(host); });
   if (document.addEventListener) document.addEventListener("visibilitychange", function () { if (host && !raf && !still() && !document.hidden) raf = requestAnimationFrame(frame); });
-  window.__earendelOrb = {orbState: orbState, look: look, mounted: function () { return host; }};
+  window.__earendelOrb = {orbState: orbState, targets: TARGETS, spring: spring, envelope: envelope, look: look,
+    mounted: function () { return host; }};
   look();
 })();
 

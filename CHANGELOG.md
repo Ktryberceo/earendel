@@ -25,6 +25,14 @@
   asks first, with the GB; once verified the level uses it). The «Usa per…» menu is gone; another level is a
   secondary «…» beside a downloaded model.
 
+### Voice: a new orb, a ring of light that lies on the window
+- The call's orb was a field of particles inside a dark disc, and it spun. It is now a single ring of light in
+  space colours (cyan, blue, indigo, a warm edge) with no disc, so it lies on the window in dark and light
+  themes. It bends slowly in 3D; its states (resting, listening, thinking, speaking) are shapes the same ring
+  eases into, never crossfades. It answers the voice with a fast-rising, slowly falling envelope and a pulse on
+  each syllable, warms to amber while Arc speaks and turns violet while it thinks. 30 frames a second at most,
+  only while the call is visible; with Reduce Motion one still frame per state.
+
 ### Chat: a «/» command works as the first message of a new session
 - /learn, /guide, /approva, /dimentica and the other commands failed at once («Server connection failed») when
   they opened a new session: a new chat has no id until Open WebUI handles the message, and the host answers
