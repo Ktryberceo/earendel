@@ -511,7 +511,7 @@ def d027(ctx):
 def d028(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
     W = d_open(ctx, "Generale", "Il tuo avatar")
-    if d_pill(ctx, [L("Iniziali"), L("Immagine")], L("Tipo di avatar")) == L("Immagine") and not r.dry:
+    if d_default("EarendelPersonAvatar") == "image" and not r.dry:
         return "NOT_RUN", "the avatar is Giuseppe's image: the initials field is off by design and his kind is not changed"
     field = "=" + L("Iniziali")
     original = d.value("AXTextField", field, window=W)
@@ -618,6 +618,24 @@ def _record_qe(ctx, r):
         r.ok("saved", d_wait_store(ctx, "defaults", "EarendelQuickEntryShortcut", lambda v: v is not None) is not None)
 
 
+QE_STANDARD = "control+option+49"  # ⌃⌥Spazio as QuickEntryShortcut.stored writes it (QuickEntry.swift:39-42)
+
+
+def _qe_custom() -> bool:
+    """Giuseppe's own combination: saved and not the standard one (fourth pass 2026-11-04: the
+    standard one was saved explicitly, and D-034/D-035 had not run for that)."""
+    return d_default("EarendelQuickEntryShortcut") not in (None, QE_STANDARD)
+
+
+def _qe_put_back(ctx, stored, r) -> None:
+    """Ripristina removes the saved choice; an explicitly saved standard one is written back."""
+    import subprocess
+    if stored is not None and not ctx.d.dry:
+        subprocess.run(["defaults", "write", "com.formray.earendel", "EarendelQuickEntryShortcut", stored], capture_output=True)
+    back = d_default("EarendelQuickEntryShortcut")
+    r.ok("standard combination back", back == stored, f"{back!r}")
+
+
 def _qe_reset(ctx):
     W = d_open(ctx, "Generale", "Quick Entry")
     ctx.d.press("AXButton", "=" + ctx.L("Ripristina"), window=W, required=False)
@@ -625,8 +643,9 @@ def _qe_reset(ctx):
 
 def d034(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
-    if d_default("EarendelQuickEntryShortcut") is not None and not r.dry:
+    if _qe_custom() and not r.dry:
         return "NOT_RUN", "Giuseppe chose his own Quick Entry combination: the check records only over the standard one"
+    stored = d_default("EarendelQuickEntryShortcut")
     try:
         if _record_qe(ctx, r):
             W = d_settings_window(ctx)
@@ -637,20 +656,23 @@ def d034(ctx):
             r.ok("Esc keeps ⌃⌥K", d.wait(lambda: _qe_button(ctx, "⌃⌥K"), 3))
     finally:
         _qe_reset(ctx)
-        r.ok("standard combination back", d_wait_store(ctx, "defaults", "EarendelQuickEntryShortcut", lambda v: v is None) is None)
+        d_wait_store(ctx, "defaults", "EarendelQuickEntryShortcut", lambda v: v is None)
+        _qe_put_back(ctx, stored, r)
     return r.verdict()
 
 
 def d035(ctx):
     r, L = DRun(ctx), ctx.L
-    if d_default("EarendelQuickEntryShortcut") is not None and not r.dry:
+    if _qe_custom() and not r.dry:
         return "NOT_RUN", "Giuseppe chose his own Quick Entry combination: Ripristina would discard it"
+    stored = d_default("EarendelQuickEntryShortcut")
     try:
         _record_qe(ctx, r)
     finally:
         _qe_reset(ctx)
     r.ok("Ripristina: back to ⌃⌥Spazio", ctx.d.wait(lambda: _qe_button(ctx, "⌃⌥" + L("Spazio")), 3))
     r.ok("saved choice removed", d_wait_store(ctx, "defaults", "EarendelQuickEntryShortcut", lambda v: v is None) is None)
+    _qe_put_back(ctx, stored, r)
     return r.verdict()
 
 
@@ -938,7 +960,7 @@ def d063(ctx):
                 time.sleep(0.6)
                 d.key(KEY_ESCAPE)  # and the recording, if it still waits
             r.ok("Quick Entry's combination is refused", refused,
-                 f"keys {qe_mods}+{qe_code}" + (f"; the global hotkey opened {opened} instead of reaching the recording "
+                 f"keys {qe_mods}+{qe_code}" + (f"; a window without a title (Quick Entry's panel) opened instead of the refusal: the global hotkey took the keys "
                                                 f"(QuickEntry.swift RegisterEventHotKey stays active while SettingsArcPages.swift:606-615 records)"
                                                 if opened else ""))
         d.key(KEY_ESCAPE)
@@ -1061,16 +1083,32 @@ def d071(ctx):
 
 
 def d072(ctx):
+    """Archives a «[prova]» chat of its own from the sidebar (right click › Archivia), then restores
+    it from Sessioni › Archiviate; Giuseppe's archived chats are never touched."""
     r, d, L = DRun(ctx), ctx.d, ctx.L
-    W = d_open(ctx, "Sessioni", "Archiviate")
-    rows = [x for x in d.find("AXStaticText", "v~" + TEST_PREFIX, window=W)]
-    if not rows and not r.dry:
-        return "NOT_RUN", "no archived «[prova]» chat: restoring one of Giuseppe's archived chats changes his sidebar"
-    title = rows[0]["value"] if rows else TEST_PREFIX
-    d.press("AXButton", "=" + title, window=W)
-    r.ok("it leaves the list", d.wait(lambda: not d.find("AXStaticText", "v=" + title, window=W, limit=1), 4))
-    r.ok("it is back in the sidebar", d.wait(lambda: d.find("AXButton", "^" + title, window=WORK, limit=1), 6))
-    r.note("the restored «[prova]» chat is left for the suite's sweep")
+    if not d.foreground:
+        return "NOT_RUN", "needs --foreground: «Archivia» is in the session row's context menu (a real right click)"
+    name = f"{TEST_PREFIX} archivio {ctx.run_id}"
+    ctx.new_session()
+    turn = ctx.send(f"rispondi solo con ok {ctx.run_id}", timeout=120)
+    try:
+        r.ok("renamed", ctx.rename_shown(name))
+        d.right_click_element("AXButton", "^" + name, window=WORK)
+        d.wait(lambda: d.find("AXMenuItem", "=" + L("Archivia"), limit=1), 3)
+        d.press("AXMenuItem", "=" + L("Archivia"), required=False)
+        r.ok("archived: it leaves the sidebar", d.wait(lambda: not d.find("AXButton", "^" + name, window=WORK, limit=1), 6))
+        W = d_open(ctx, "Sessioni", "Archiviate")
+        r.ok("listed in Archiviate", d.wait(lambda: d.find("AXButton", "=" + name, window=W, limit=1), 6))
+        d.press("AXButton", "=" + name, window=W)
+        r.ok("Ripristina: it leaves the list", d.wait(lambda: not d.find("AXButton", "=" + name, window=W, limit=1), 6))
+        r.ok("it is back in the sidebar", d.wait(lambda: d.find("AXButton", "^" + name, window=WORK, limit=1), 8))
+    finally:
+        ctx.work_window()
+        if d.find("AXButton", "^" + name, window=WORK, limit=1):
+            d.press("AXButton", "^" + name, window=WORK, required=False)
+            time.sleep(1.5)
+        ctx.finish_session(turn.question, "archivio")
+    r.note("one short chat turn (one model job)")
     return r.verdict()
 
 
@@ -1684,21 +1722,96 @@ def d109(ctx):
     return r.verdict()
 
 
-d110 = not_run("lo fa Giuseppe: an editor connected with `earendel-host acp` asks for his yes")
+def _host_binary() -> str:
+    """The running app's earendel-host (its serving copy, not the resident hold)."""
+    import subprocess
+    out = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True).stdout
+    return next((l.split(" ")[0] for l in out.splitlines() if l.split(" ")[0].endswith("/earendel-host") and "resident hold" not in l), "")
+
+
+def _test_client(ctx, name):
+    """`earendel-host mcp` introducing itself as `name`: the app asks ««name» vuole usare Arc»."""
+    import subprocess
+    binary = _host_binary()
+    if not binary or ctx.d.dry:
+        return None
+    p = subprocess.Popen([binary, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
+    p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                              "params": {"protocolVersion": "2025-06-18", "clientInfo": {"name": name}}}) + "\n")
+    p.stdin.flush()
+    return p
+
+
+def _answer_client(ctx, name, button) -> bool:
+    """Answers the app's question about the check's own client, never another's."""
+    asked = d_dialog_text(ctx, ctx.L(f"«{name}» vuole usare Arc"), 20)
+    return bool(asked) and d_sheet_button(ctx, ctx.L(button))
+
+
+def _revoke_own(ctx, name, r) -> None:
+    """Revoca on the check's own client: the confirmation must name it, else Annulla."""
+    d, L = ctx.d, ctx.L
+    W = d_open(ctx, "Connessioni", "App collegate")
+    revokes = d.find("AXButton", "=" + L("Revoca"), window=W)
+    for nth in range(1, len(revokes) + 1):
+        d_press_opening(ctx, "AXButton", "=" + L("Revoca"), window=W, nth=nth)
+        if d_dialog_text(ctx, f"«{name}»", 3):
+            r.ok("Revoca asks «Revocare «…»?»", d_dialog_text(ctx, L("Revocare"), 1))
+            r.ok("confirmed on the check's own client", d_sheet_button(ctx, L("Revoca")))
+            r.ok("«… è stata revocata.»", d_shows(ctx, L(f"«{name}» è stata revocata."), 5))
+            return
+        d_sheet_button(ctx, L("Annulla"))
+    r.ok("the check's own client had a Revoca", d.dry, f"{len(revokes)} Revoca buttons, none for «{name}»")
+
+
+def d110(ctx):
+    r, d, L = DRun(ctx), ctx.d, ctx.L
+    if not _host_binary() and not r.dry:
+        return "NOT_RUN", "no running earendel-host to start a test client with"
+    yes, no = f"{TEST_PREFIX} app {ctx.run_id}", f"{TEST_PREFIX} rifiutata {ctx.run_id}"
+    clients = []
+    try:
+        clients.append(_test_client(ctx, yes))
+        r.ok(f"«{yes} vuole usare Arc» → Consenti", _answer_client(ctx, yes, "Consenti"))
+        W = d_open(ctx, "Connessioni", "App collegate")
+        r.ok("it is in «Collegate» with Revoca", d.wait(lambda: d_shows(ctx, yes, 0.5) and d.find("AXButton", "=" + L("Revoca"), window=W, limit=1), 6))
+        clients.append(_test_client(ctx, no))
+        r.ok(f"«{no} vuole usare Arc» → Non consentire", _answer_client(ctx, no, "Non consentire"))
+        d_goto(ctx, "Connessioni", "Connettori")
+        d_goto(ctx, "Connessioni", "App collegate")
+        r.ok("the refused one is not listed", d.dry or not d_shows(ctx, no, 3))
+    finally:
+        _revoke_own(ctx, yes, r)
+        for p in clients:
+            if p:
+                p.terminate()
+    r.note("two «[prova]» clients of `earendel-host mcp`, not an editor; the revoked ones stay in the host's list as revoked")
+    return r.verdict()
 
 
 def d111(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
-    W = d_open(ctx, "Connessioni", "App collegate")
-    if not d.wait(lambda: d.find("AXButton", "=" + L("Revoca"), window=W, limit=1), 4) and not r.dry:
-        return "NOT_RUN", "no connected app to revoke"
-    d_press_opening(ctx, "AXButton", "=" + L("Revoca"), window=W)
-    r.ok("«Revocare «…»?»", d_dialog_text(ctx, L("Revocare")))
-    r.ok("Annulla", d_sheet_button(ctx, L("Annulla")))
-    time.sleep(1)
-    r.ok("still listed", d.dry or d.find("AXButton", "=" + L("Revoca"), window=W, limit=1))
+    if not _host_binary() and not r.dry:
+        return "NOT_RUN", "no running earendel-host to start a test client with"
+    name = f"{TEST_PREFIX} da revocare {ctx.run_id}"
+    client = _test_client(ctx, name)
+    try:
+        r.ok("the test client allowed", _answer_client(ctx, name, "Consenti"))
+        W = d_open(ctx, "Connessioni", "App collegate")
+        d.wait(lambda: d_shows(ctx, name, 0.5), 6)
+        # Annulla first: nothing changes.
+        revokes = d.find("AXButton", "=" + L("Revoca"), window=W)
+        if len(revokes) == 1 or r.dry:
+            d_press_opening(ctx, "AXButton", "=" + L("Revoca"), window=W)
+            r.ok("«Revocare «…»?» names it", d_dialog_text(ctx, f"«{name}»", 4))
+            r.ok("Annulla", d_sheet_button(ctx, L("Annulla")))
+            r.ok("still listed after Annulla", d.dry or d_shows(ctx, name, 2))
+        _revoke_own(ctx, name, r)
+        r.ok("gone from «Collegate»", d.dry or d.wait(lambda: not d.find("AXButton", "=" + L("Revoca"), window=W, limit=1) or not d_shows(ctx, name, 0.5), 6))
+    finally:
+        if client:
+            client.terminate()
     return r.verdict()
-
 
 
 # --- D.12 Voce ---------------------------------------------------------------------------------------
@@ -1847,7 +1960,7 @@ def d120(ctx):
     if swept:
         r.note(f"{swept} «[prova]» entries of an earlier run deleted first")
     text = _memory_text(ctx, "da eliminare")
-    _memory_add(ctx, text)
+    r.ok("test entry added", _memory_add(ctx, text))
     W = d_settings_window(ctx)
     d_press_opening(ctx, "AXButton", "=" + L("Elimina: ") + text, window=W)
     r.ok("«Eliminare questo ricordo?»", d_dialog_text(ctx, L("Eliminare questo ricordo?")))

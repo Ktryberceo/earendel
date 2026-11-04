@@ -246,14 +246,21 @@ D_PAGES_WINDOWS = ("Impostazioni", "Earendel", "Progetti · Earendel")
 
 
 def d_press_opening(ctx, role: str, match: str, **where) -> bool:
-    """Presses a control whose action opens an app-modal alert (NSAlert.runModal): AXPress does not
-    return until the alert is answered, so it fails with -25204 although it worked (night run
-    2026-11-04: D-107, D-118…D-120, D-123, each leaving its alert open over the next rows). A real
-    click in --foreground; otherwise AXPress, its error ignored."""
+    """Presses a control whose action opens an app-modal alert (NSAlert.runModal). AXPress first:
+    it does not return until the alert is answered, so it fails with -25204 although it worked
+    (first night run 2026-11-04), but it reaches a control scrolled out of sight, where a real
+    click lands on whatever is drawn there instead (fourth pass: D-120's new memory entry, at the
+    bottom of a long list, was never clicked). A real click only when no alert or sheet came up."""
     d = ctx.d
-    if d.foreground and d.click_element(role, match, **where):
+    window = where.get("window")
+    before = d.windows()
+    d.press(role, match, required=False, **where)
+    came = lambda: len(d.windows()) > len(before) or (window and d.find("*", "*", window=window, sheet=True, limit=1))
+    if d.dry or d.wait(came, 3):
         return True
-    return d.press(role, match, required=False, **where) or True
+    if d.foreground:
+        d.click_element(role, match, **where)
+    return bool(d.wait(came, 3))
 
 
 def _alert_button(ctx, title: str, window: str | None) -> int:
