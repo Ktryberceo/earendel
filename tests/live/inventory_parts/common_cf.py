@@ -328,18 +328,38 @@ def open_session(ctx, name: str) -> bool:
     return bool(ctx.d.wait(lambda: ctx.selected_tab().startswith(name), 8)) or ctx.d.dry
 
 
+def project_state(ctx) -> bool | None:
+    """The «Progetto» pill's state from its own tooltip (loader.js paint: «Disattiva: …» while on,
+    «Attiva: …» while off); None when the pill is not there. Its row (#earendel-project-row) is a
+    plain <div>, which WebKit leaves out of the accessibility tree, so nothing can be read «within»
+    it (night run F 2026-11-04: the hint read as off every time, and project_on toggled blindly)."""
+    rows = ctx.d.find("*", "#earendel-project-toggle", window=WORK, web=True, limit=1)
+    if not rows:
+        return None
+    return rows[0].get("help", "").startswith(ctx.L("Disattiva"))
+
+
+def project_hint(ctx) -> str:
+    """The text beside the pill while it is on, read anywhere in the page."""
+    rows = ctx.d.find("AXStaticText", "v~" + ctx.L("Attivo: il messaggio va al lavoro sul progetto")[:30], window=WORK, web=True, limit=1)
+    return rows[0].get("value", "") if rows else ""
+
+
 def project_on(ctx, on: bool) -> bool:
-    """The composer's «Progetto» pill on or off; True once its hint says so."""
-    hint = lambda: any(ctx.L("Attivo: il messaggio va al lavoro sul progetto")[:30] in t
-                       for t in ctx.d.texts(window=WORK, web=True, within="#earendel-project-row"))
-    if ctx.d.dry or hint() == on:
+    """The composer's «Progetto» pill on or off, pressed only when its state differs; True once
+    its tooltip says so."""
+    if ctx.d.dry:
         return True
     # loader.js puts the pill back every second once #message-input-container exists: a session
     # just opened may not have it yet (C-062, night run 2026-11-04).
-    if not ctx.d.wait(lambda: ctx.d.find("*", "#earendel-project-toggle", window=WORK, web=True, limit=1), 10):
+    if not ctx.d.wait(lambda: project_state(ctx) is not None, 10):
         raise Blocked("the composer's «Progetto» pill did not appear within 10 s of showing the session")
+    if project_state(ctx) == on:
+        return True
     ctx.d.press("*", "#earendel-project-toggle", window=WORK, web=True)
-    return bool(ctx.d.wait(lambda: hint() == on, 4))
+    if ctx.d.wait(lambda: project_state(ctx) == on, 4):
+        return True
+    raise Blocked(f"the «Progetto» pill did not turn {'on' if on else 'off'} (tooltip «{(ctx.d.find('*', '#earendel-project-toggle', window=WORK, web=True, limit=1) or [{}])[0].get('help', '')}»)")
 
 
 def project_session(ctx, key: str, request: str | None = None) -> dict:
@@ -404,8 +424,12 @@ def drop_project(ctx, key: str) -> str:
     state = json.loads(path.read_text())
     done = []
     if open_session(ctx, state["session"]):
-        ok, detail = ctx.delete_shown()
-        done.append(f"session deleted: {ok} ({short(detail, 60)})")
+        try:
+            ok, detail = ctx.delete_shown()
+            done.append(f"session deleted: {ok} ({short(detail, 60)})")
+        except Blocked as e:
+            done.append(f"session not deleted: {short(str(e), 80)}")
+        done += tidy(ctx)
     if to_trash(Path(state["folder"])):
         done.append(f"folder to the Trash: {Path(state['folder']).name}")
     path.unlink()
@@ -557,19 +581,141 @@ def plus_menu(ctx) -> list[str]:
     return [r.get("desc") or r.get("title") or r.get("value") for r in rows]
 
 
+def hit(ctx, *names: str, role: str = "*") -> dict:
+    """The first web element named by any of `names`: exact, then prefix, then a static text that
+    holds it (a button's words may sit in its texts). {} when none is there."""
+    for n in names:
+        for m in ("=" + n, "^" + n):
+            rows = ctx.d.find(role, m, window=WORK, web=True, limit=1)
+            if rows:
+                return rows[0]
+    for n in names:
+        rows = ctx.d.find("AXStaticText", "v~" + n, window=WORK, web=True, limit=1)
+        if rows:
+            return rows[0]
+    return {}
+
+
+def match_of(row: dict) -> str:
+    if row.get("desc"):
+        return "=" + row["desc"]
+    if row.get("title"):
+        return "=" + row["title"]
+    return "v=" + row.get("value", "")
+
+
+def act(ctx, row: dict) -> bool:
+    """Presses a web element found by hit(): a real click in --foreground (Open WebUI's menus and
+    toolbars answer a pointer), AXPress otherwise. False when there is nothing to press."""
+    if not row:
+        return False
+    if ctx.d.foreground and ctx.d.click_element(row.get("role") or "*", match_of(row), window=WORK, web=True):
+        return True
+    return ctx.d.press(row.get("role") or "*", match_of(row), window=WORK, web=True, required=False)
+
+
+def page_find(ctx, *fragments: str) -> str:
+    """A line of the chat holding a fragment: its texts, then the titles and labels of its
+    elements (a collapsed «Pensiero per…» or a tool's row is a button whose words are its title)."""
+    line = page_has(ctx, *fragments)
+    if line:
+        return line
+    for f in fragments:
+        rows = ctx.d.find("*", "~" + f, window=WORK, web=True, limit=1)
+        if rows:
+            return rows[0].get("title") or rows[0].get("desc") or rows[0].get("value", "")
+    return ""
+
+
+def watch_page(ctx, since, fragments: tuple, timeout: float) -> str:
+    """Reads the chat while the request after `since` runs: the first line holding a fragment
+    (a status line lives only while the turn works)."""
+    def look():
+        got = page_has(ctx, *fragments)
+        if got:
+            return got
+        if any(r.get("event") == "terminal" for r in ctx.events.records(since)):
+            return "-"
+        return ""
+    got = ctx.d.wait(look, timeout) or ""
+    return "" if got == "-" else got
+
+
+def rename_ready(ctx, timeout: float = 20) -> bool:
+    """«Rinomina la sessione…» turns on only once the new chat has its id (EarendelWindow.swift
+    validateMenuItem, shownChat): right after a host-only answer it is still off (night run F-031…)."""
+    title = ctx.L("Rinomina la sessione…")
+    return ctx.d.dry or bool(ctx.d.wait(lambda: any(ctx.d.menu_items(b).get(title) for b in ctx.d.menu_bars()), timeout))
+
+
+def finish(ctx, marker: str, label: str) -> str:
+    """ctx.finish_session once the chat has its id; a chat that never got one was never saved."""
+    if not rename_ready(ctx):
+        ctx.note("cleanup", "the chat has no id after 20 s: nothing saved to remove")
+        return "no id"
+    ctx.finish_session(marker, label)
+    return "removed"
+
+
+SAFE_CLOSE = ("Lascia così", "Annulla", "Chiudi", "OK")
+
+
+def tidy(ctx) -> list[str]:
+    """Leaves no menu, sheet or extra window: Escape, then only non-destructive buttons of a sheet
+    on the work window (Lascia così, Annulla, Chiudi, OK) and of other Earendel windows."""
+    done = []
+    if ctx.d.dry:
+        return done
+    ctx.d.key(KEY_ESCAPE)
+    for _ in range(3):
+        if not ctx.d.find("*", "*", window=WORK, sheet=True, limit=1):
+            break
+        for b in SAFE_CLOSE:
+            if ctx.d.press("AXButton", "=" + ctx.L(b), window=WORK, sheet=True, required=False):
+                done.append(f"sheet: {b}")
+                time.sleep(0.6)
+                break
+        else:
+            ctx.d.key(KEY_ESCAPE)
+    for w in ctx.d.windows():
+        if w and w != WORK:
+            for b in ("Chiudi le impostazioni",) + SAFE_CLOSE:
+                if ctx.d.press("AXButton", "=" + ctx.L(b), window=w, required=False):
+                    done.append(f"{w}: {b}")
+                    break
+    return done
+
+
 def close_menu(ctx) -> None:
     ctx.d.key(KEY_ESCAPE)
     time.sleep(0.3)
 
 
+def _trigger_match(ctx) -> str:
+    """The reasoning button's label: «Ragionamento: NAME (hint)» or «Ragionamento spento: …»
+    (loader.js paint). Looked up in the whole page: #earendel-thinking is a plain <div>, not in
+    the accessibility tree (night run F-015…F-020)."""
+    for m in ("^" + ctx.L("Ragionamento") + ":", "^" + ctx.L("Ragionamento spento")):
+        if web(ctx, m, role="AXButton", limit=1):
+            return m
+    return "^" + ctx.L("Ragionamento") + ":"
+
+
 def thinking_trigger(ctx) -> str:
-    rows = web(ctx, "^" + ctx.L("Ragionamento"), role="AXButton", within="#earendel-thinking", limit=1)
+    rows = web(ctx, _trigger_match(ctx), role="AXButton", limit=1)
     return (rows[0].get("desc") or rows[0].get("title")) if rows else ""
 
 
 def thinking_open(ctx) -> bool:
-    ctx.d.press("AXButton", "^" + ctx.L("Ragionamento"), window=WORK, web=True, within="#earendel-thinking")
-    return bool(ctx.d.wait(lambda: web(ctx, "*", within="#earendel-thinking-menu", limit=1), 4)) or ctx.d.dry
+    shown = lambda: web(ctx, "*", within="#earendel-thinking-menu", limit=1)
+    if shown():
+        return True
+    match = _trigger_match(ctx)
+    if ctx.d.foreground:
+        ctx.d.click_element("AXButton", match, window=WORK, web=True)
+    else:
+        ctx.d.press("AXButton", match, window=WORK, web=True)
+    return bool(ctx.d.wait(shown, 4)) or ctx.d.dry
 
 
 def thinking_level(ctx, name: str) -> bool:
