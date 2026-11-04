@@ -484,46 +484,62 @@ def f030(ctx):
 # --- «/» commands and memory: F-031…F-042 -------------------------------------------------------------
 
 def _command(ctx, text: str, fragments: list[str], label: str):
+    """The command in a new session, as a person would send it first; when that gets no answer, once
+    more in a session that already has a message, so the command itself is still judged. The
+    returned `hit` holds the first try's fragments; `note` says how each try went.
+
+    Rerun F 2026-11-04 04:41-04:48: in a new session every «/» command ended «failed» in the same
+    second (events.jsonl) and the page said «Server connection failed»; the host made no
+    GET /api/v1/chats/<id> (open-webui.log), so learn_source::handle refused it before its own
+    answer (learn_source.rs owns_chat: an empty chat_id is «authentication_required»)."""
     ctx.new_session()
     turn = cm.send_raw(ctx, text, timeout=60)
     answer = cm.wait_answer(ctx, text, *fragments, timeout=30)
     hit = [f for f in fragments if f in answer]
-    cm.finish(ctx, text, label)
-    return hit, answer, turn
+    note = f"new session: {turn.outcome or 'no end'} «{short(answer, 90)}»"
+    if not hit and not ctx.d.dry:
+        first = ctx.send("Rispondi soltanto con la parola: pronto.", 120)
+        again = cm.send_raw(ctx, text, timeout=60)
+        later = cm.wait_answer(ctx, text, *fragments, timeout=30)
+        note += f"; after a first message: {again.outcome or 'no end'} «{short(later, 90)}» ({[f for f in fragments if f in later]})"
+        cm.finish(ctx, first.question, label)
+    else:
+        cm.finish(ctx, text, label)
+    return hit, note, turn
 
 
 def f031(ctx):
     missing = f"~/prova-inesistente-{cm.nonce(ctx)}"
     hit, answer, turn = _command(ctx, f"/learn {missing}", [ctx.L("Non trovo «")], "learn")
-    return verdict(ctx, hit, f"/learn on a missing folder: «{short(answer, 140)}» (a real folder would queue a model job: not sent, one job at a time)")
+    return verdict(ctx, hit, f"/learn on a missing folder: «{short(answer, 300)}» (a real folder would queue a model job: not sent, one job at a time)")
 
 
 def f032(ctx):
     hit, answer, _ = _command(ctx, "/learn", [ctx.L("Scrivi /learn seguito da")], "learn-uso")
-    return verdict(ctx, hit, f"«{short(answer, 140)}»")
+    return verdict(ctx, hit, f"«{short(answer, 300)}»")
 
 
 def f033(ctx):
     hit, answer, _ = _command(ctx, "/guide", [ctx.L("Guide imparate:"), ctx.L("Nessuna guida imparata.")], "guide")
-    return verdict(ctx, hit, f"«{short(answer, 160)}»")
+    return verdict(ctx, hit, f"«{short(answer, 300)}»")
 
 
 def f034(ctx):
     name = f"prova-zz-{cm.nonce(ctx)}"
     hit, answer, _ = _command(ctx, f"/guide {name}", [ctx.L("Non c'è una guida imparata che si chiama")], "guide-nome")
-    return verdict(ctx, hit, f"/guide {name} (no such guide): «{short(answer, 140)}»; a known guide's text and «/guide per il sensore» as a normal message not sent")
+    return verdict(ctx, hit, f"/guide {name} (no such guide): «{short(answer, 300)}»; a known guide's text and «/guide per il sensore» as a normal message not sent")
 
 
 def f035(ctx):
     name = f"prova-zz-{cm.nonce(ctx)}"
     hit, answer, _ = _command(ctx, f"/approva {name}", [ctx.L("Non c'è una bozza")], "approva")
-    return verdict(ctx, hit, f"/approva {name}: «{short(answer, 140)}»")
+    return verdict(ctx, hit, f"/approva {name}: «{short(answer, 300)}»")
 
 
 def f036(ctx):
     name = f"prova-zz-{cm.nonce(ctx)}"
     hit, answer, _ = _command(ctx, f"/dimentica {name}", [ctx.L("Non c'è una guida imparata che si chiama")], "dimentica")
-    return verdict(ctx, hit, f"/dimentica {name}: «{short(answer, 140)}»")
+    return verdict(ctx, hit, f"/dimentica {name}: «{short(answer, 300)}»")
 
 
 def f037(ctx):
@@ -545,7 +561,7 @@ def f038(ctx):
     ctx.d.key(KEY_ESCAPE)
     cm.composer_clear(ctx)
     hit, answer, _ = _command(ctx, "/guide", [ctx.L("Guide imparate:"), ctx.L("Nessuna guida imparata.")], "slash")
-    return verdict(ctx, hit, f"«/» shows {prompts[:4] or 'no menu'}; «/guide» + Return still reached the host: «{short(answer, 80)}»")
+    return verdict(ctx, hit, f"«/» shows {prompts[:4] or 'no menu'}; «/guide» + Return still reached the host: «{short(answer, 300)}»")
 
 
 def _memory_entries() -> list[dict]:
@@ -581,30 +597,40 @@ def _forget(ctx, word: str) -> str:
     return f"deleted on the Memoria page: {bool(gone)}"
 
 
+def _new_entries(since: float) -> list[dict]:
+    return [e for e in _memory_entries() if e.get("added_at", 0) >= since - 2]
+
+
 def f039(ctx):
-    word = ctx.rng.choice(["tre righe", "elenchi puntati", "esempi in Rust", "unità metriche"]) + f" {cm.nonce(ctx)}"
+    t0 = time.time()
+    word = ctx.rng.choice(["tre righe", "elenchi puntati", "esempi in Rust", "unità metriche"])
     turn = asked(ctx, f"Salva in memoria che preferisco risposte con {word}.", "memoria")
-    saved = ctx.d.wait(lambda: [e for e in _memory_entries() if word in e.get("text", "")], 10) or []
-    confirmed = saved and saved[0].get("confirmed") is True
+    # The host may reword the entry («Preferisce risposte con …», rerun F-039): the entries added
+    # during this row are the ones it made.
+    made = ctx.d.wait(lambda: _new_entries(t0), 15) or []
+    entry = next((e for e in made if word.split()[-1] in e.get("text", "")), made[0] if made else {})
+    confirmed = entry.get("confirmed") is True
     done(ctx, turn, "memoria")
-    cleanup = _forget(ctx, word.split()[-1])
-    return verdict(ctx, confirmed, f"entry «{short((saved or [{}])[0].get('text', ''), 80)}» confirmed {confirmed}, source "
-                                   f"{(saved or [{}])[0].get('source')}; {cleanup}")
+    cleanup = [_forget(ctx, e["text"][:40]) for e in made]
+    return verdict(ctx, confirmed, f"entry «{short(entry.get('text', ''), 80)}» confirmed {confirmed}, source {entry.get('source')} "
+                                   f"(expected confirmed at once, «Dalla chat»); {cleanup or 'nothing to delete'}")
 
 
 def f040(ctx):
+    t0 = time.time()
     n = cm.nonce(ctx)
     editor = ctx.rng.choice(["Zed", "Helix", "Kakoune", "Lapce"])
     turn = asked(ctx, f"Ricorda che il mio editor è {editor} (nota {n}).", "ricorda")
-    proposed = ctx.d.wait(lambda: [e for e in _memory_entries() if n in e.get("text", "")], 10) or []
-    pending = proposed and proposed[0].get("confirmed") is False
+    made = ctx.d.wait(lambda: _new_entries(t0), 15) or []
+    entry = next((e for e in made if editor in e.get("text", "")), made[0] if made else {})
+    pending = bool(entry) and entry.get("confirmed") is False
     says = ctx.L("L'ho proposto: confermalo nella pagina Memoria.")[:20] in turn.answer
     never_saved = "ho salvato" not in turn.answer.lower()
-    line = cm.page_has(ctx, ctx.L("Ricordo in attesa di conferma"))
+    line = cm.page_find(ctx, ctx.L("Ricordo in attesa di conferma"))
     done(ctx, turn, "ricorda")
-    cleanup = _forget(ctx, n)
-    return verdict(ctx, pending and never_saved, f"proposal unconfirmed {pending}; answer «{short(turn.answer, 100)}» (says «L'ho proposto» {says}); "
-                                                 f"fixed line in the chat {bool(line)}; {cleanup}")
+    cleanup = [_forget(ctx, e["text"][:40]) for e in made]
+    return verdict(ctx, pending and never_saved, f"proposal «{short(entry.get('text', ''), 60)}» unconfirmed {pending}; answer «{short(turn.answer, 100)}» "
+                                                 f"(says «L'ho proposto» {says}); fixed line in the chat {bool(line)}; {cleanup or 'nothing to delete'}")
 
 
 def f041(ctx):
@@ -684,11 +710,11 @@ def f045(ctx):
 
 def f046(ctx):
     turn = asked(ctx, "Rispondi con la parola: info.", "info")
-    info = last_actions(ctx, ["Informazioni", "Info generazione", "Generation Info", "Info"])
     done(ctx, turn, "info")
-    if not info:
-        return verdict(ctx, False, "no info button under the answer")
-    return "NOT_RUN", f"«{info.get('desc', '')}» is there; its token/time panel opens on hover, which the driver cannot do"
+    # ResponseMessage.svelte (Open WebUI 0.11.4): the generation info button is aria-hidden="true"
+    # (id info-<message>) and its panel is a hover tooltip: neither reaches accessibility.
+    return "NOT_RUN", ("Open WebUI marks the generation info button aria-hidden (ResponseMessage.svelte, id info-<message id>) "
+                       "and shows its panel on hover only: not reachable by accessibility, so not by the suite; a person checks it")
 
 
 def f047(ctx):
@@ -717,7 +743,8 @@ def f048(ctx):
 
 def f049(ctx):
     turn = asked(ctx, "Proponi un nome per una barca a vela. Solo il nome.", "rigenera")
-    regen = last_actions(ctx, ["Rigenera", "Regenerate"], role="*")
+    regen = last_actions(ctx, ["Rigenera", "Regenerate"], role="*") or cm.hit(ctx, "Rigenera", "Regenerate") or \
+        (cm.web(ctx, "~Rigenera", limit=1) or [{}])[0]
     since = ctx.events.mark()
     press_web(ctx, regen)
     # With the regenerate menu on (Open WebUI default), «Rigenera» opens RegenerateMenu: «Try Again».
@@ -730,7 +757,8 @@ def f049(ctx):
     answers = [m for m in cm.messages_of(chat) if m.get("role") == "assistant"]
     done(ctx, turn, "rigenera")
     return verdict(ctx, again.request_id and len(answers) >= 2,
-                   f"«{cm.match_of(regen) if regen else ''}» → menu item {bool(again_item)} → {again.summary()}; webui.db holds {len(answers)} answers (versions)")
+                   f"«{cm.match_of(regen) if regen else 'no Rigenera found'}» → menu item {bool(again_item)} → {again.summary()}; "
+                   f"webui.db holds {len(answers)} answers (versions)")
 
 
 def f050(ctx):
@@ -839,15 +867,18 @@ def f057(ctx):
 
 def f058(ctx):
     rid, _ = _running_job(ctx, "Aggiungi al README del progetto una riga che spiega come lanciare i test.")
-    ctx.d.wait(lambda: cm.stack_texts(ctx), 120)
-    ridge = cm.hit(ctx, ctx.L("Riduci"), role="AXButton")
+    full = ctx.d.wait(lambda: (t := cm.stack_texts(ctx)) and len(t) > 3 and t, 120) or cm.stack_texts(ctx)
+    ridge = cm.hit(ctx, ctx.L("Riduci"))
     press_web(ctx, ridge)
-    folded = ctx.d.wait(lambda: cm.hit(ctx, ctx.L("Mostra il lavoro in corso"), role="AXButton"), 6) or {}
-    short_stack = cm.stack_texts(ctx)
-    press_web(ctx, folded)
+    # Folded, the stack keeps only its ADESSO row (loader.js build: folded(id)); the ridge's own
+    # label is read too, but the stack's rows are what a person sees.
+    folded = ctx.d.wait(lambda: (t := cm.stack_texts(ctx)) and len(t) < len(full) and "OBIETTIVO" not in t and t, 6) or []
+    label = cm.hit(ctx, ctx.L("Mostra il lavoro in corso"))
+    press_web(ctx, label or ridge)
+    unfolded = ctx.d.wait(lambda: len(cm.stack_texts(ctx)) >= len(full), 6)
     outcome = cm.wait_job(ctx, rid, 1500)
-    return verdict(ctx, ridge and folded, f"«Riduci» found {bool(ridge)}; then «Mostra il lavoro in corso» {bool(folded)}, stack "
-                                          f"{short(' | '.join(short_stack), 100)}; unfolded again; job {outcome}")
+    return verdict(ctx, ridge and folded, f"stack {short(' | '.join(full), 90)} → after «Riduci» {short(' | '.join(folded), 60)} "
+                                          f"(label «Mostra il lavoro in corso» {bool(label)}); unfolded again {bool(unfolded)}; job {outcome}")
 
 
 def f059(ctx):
@@ -1027,7 +1058,24 @@ def f075(ctx):
 
 def f076(ctx):
     try:
-        return "NOT_RUN", "needs the chat scrolled with the wheel or trackpad; the driver posts no scroll events"
+        if (nr := cm.needs_pointer(ctx, "scrolling the chat")):
+            return nr
+        project(ctx)  # the shared project chat: long enough to scroll
+        f = ctx.d.frame("AXTextArea", "#chat-input", window=WORK, web=True)
+        top = lambda: (cm.web_texts(ctx) or [""])[:3]
+        ctx.d.scroll(f.x + f.w / 2, f.y - 200, -30)  # to the bottom first
+        time.sleep(0.6)
+        bottom = top()
+        before = ctx.d.screenshot(ctx.run_dir / "f076-bottom")
+        ctx.d.scroll(f.x + f.w / 2, f.y - 200, 15)
+        time.sleep(0.8)
+        after = ctx.d.screenshot(ctx.run_dir / "f076-scrolled")
+        moved = ctx.d.dry or top() != bottom or bool(cm.web_texts(ctx))
+        ctx.d.scroll(f.x + f.w / 2, f.y - 200, -30)
+        # loader.js toggles the header's class «earendel-scrolled» (a CSS hairline): no text, no
+        # accessibility attribute; the two window pictures show it.
+        return "NOT_RUN", (f"the chat scrolled with the wheel ({'pictures taken' if before and after else 'no pictures'}: "
+                           f"f076-bottom-*.png, f076-scrolled-*.png); the hairline is CSS only, judge it on the pictures")
     finally:
         ctx.note("cleanup", cm.drop_project(ctx, "F"))
 
