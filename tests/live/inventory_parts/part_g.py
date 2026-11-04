@@ -222,12 +222,12 @@ def g007(ctx):
 def g008(ctx):
     agents = ctx.L("Agenti")
     try:
-        g_settings(ctx)
         ctx.work_window()
         ctx.d.press("AXButton", "=" + agents, window=WORK, required=False)
         ctx.d.wait(lambda: agents in ctx.d.windows(), 6)
         ctx.d.menu(HELP, bar="Aiuto")
         ctx.d.wait(lambda: HELP in ctx.d.windows(), 4)
+        ctx.open_settings(ctx.L("Impostazioni…"))  # last: work_window would close it
         opened = [w for w in (SET, agents, HELP) if w in ctx.d.windows()]
         items = ctx.d.menu_items("Finestra")
         listed = [w for w in (SET, agents, HELP) if w in items]
@@ -792,8 +792,11 @@ def g041(ctx):
         blob = _cloud(ctx)
     finally:
         g_close_settings(ctx)
+    # After a Collega in the same app session (G-038) the row says what Collega answered instead.
     miss = [l for l in lines.values() if l not in blob]
-    return g_ok(ctx, not miss, f"expected from cloud.json {list(lines.values())}; missing {miss or 'none'}")
+    collega = re.findall(r"\d+ modelli per la tua chiave\.", blob)
+    return g_ok(ctx, len(miss) <= len(collega), f"expected from cloud.json {list(lines.values())}; missing {miss or 'none'}; "
+                                                f"rows showing a Collega answer instead {len(collega)}")
 
 
 @row("G-042", "Fornitori › Chiavi API › fornitore: Rimuovi (fino alla conferma)")
@@ -816,15 +819,25 @@ def g042(ctx):
     return g_ok(ctx, ok and kept, f"sheet «{g_short(text, 180)}»; Annulla pressed, key still saved: {kept}")
 
 
+def _budget(ctx) -> str:
+    """The daily budget popup by the title it shows: its row's label sits on the stack of popup,
+    field and Salva (CloudSettingsView.swift:153), so the popup itself has none (second run
+    2026-11-04: G-043 read no items and G-044 typed into the sidebar's search)."""
+    for r in ctx.d.find("AXPopUpButton", "*", window=SET):
+        if r["value"].endswith("al giorno") or r["value"] == "Altro…":
+            return "v=" + r["value"]
+    return "v~al giorno"
+
+
 def _budget_restore(ctx, value) -> None:
     """Puts the daily budget back through the page: a menu choice, or Altro… with the value."""
     if value is None or ctx.d.dry or g_json("cloud.json").get("daily_budget_usd") == value:
         return
     title = {1.0: "1,00 $ al giorno", 5.0: "5,00 $ al giorno", 20.0: "20,00 $ al giorno"}.get(float(value))
     if title:
-        g_pick(ctx, "Budget giornaliero", title)
+        g_pick(ctx, "Budget giornaliero", title, match=_budget(ctx))
     else:
-        g_pick(ctx, "Budget giornaliero", "Altro…")
+        g_pick(ctx, "Budget giornaliero", "Altro…", match=_budget(ctx))
         g_clear_field(ctx)
         ctx.d.type(f"{float(value):.2f}".replace(".", ","))
         ctx.d.press("AXButton", "=Salva", window=SET, required=False)
@@ -836,9 +849,9 @@ def g043(ctx):
     before = g_json("cloud.json").get("daily_budget_usd")
     try:
         _cloud(ctx)
-        items = g_popup_items(ctx, "Budget giornaliero")
+        items = g_popup_items(ctx, "Budget giornaliero", match=_budget(ctx))
         target = "5,00 $ al giorno" if before != 5 else "1,00 $ al giorno"
-        g_pick(ctx, "Budget giornaliero", target)
+        g_pick(ctx, "Budget giornaliero", target, match=_budget(ctx))
         blob = g_wait_text(ctx, "Budget salvato.", timeout=4)
         saved = g_json("cloud.json").get("daily_budget_usd")
         line = re.search(r"Oggi [\d,]+ \$ di [\d,]+ \$ · \d+ richieste", blob)
@@ -855,7 +868,7 @@ def g044(ctx):
     before = g_json("cloud.json").get("daily_budget_usd")
     try:
         _cloud(ctx)
-        g_pick(ctx, "Budget giornaliero", "Altro…")
+        g_pick(ctx, "Budget giornaliero", "Altro…", match=_budget(ctx))
         ctx.d.type("2,50")
         ctx.d.press("AXButton", "=Salva", window=SET)
         ctx.d.wait(lambda: g_json("cloud.json").get("daily_budget_usd") == 2.5, 4)
@@ -1395,7 +1408,7 @@ def g083(ctx):
     tab, font, target = g_new_shell(ctx), "", ""
     before = after = ""
     try:
-        cols = lambda: g_shell_run(ctx, "tput cols", r"^(\d+)\s*$")
+        cols = lambda: g_shell_run(ctx, "echo colonne=$(tput cols)=", r"colonne=(\d+)=")
         before = cols()
         g_settings(ctx, "Spazio di lavoro", "Terminale")
         font = ctx.d.value("AXPopUpButton", "*", window=SET)
@@ -1833,13 +1846,16 @@ def g111(ctx):
         _thinking_open(ctx)
         trigger = (g_frames(ctx, WORK, "*", "Ragionamento:", web=True) or g_frames(ctx, WORK, "*", "Ragionamento spento", web=True) or [None])[0]
         menu = (g_frames(ctx, WORK, "*", "#earendel-thinking-menu", web=True) or [None])[0]
+        page = (g_frames(ctx, WORK, "AXWebArea", web=True) or [None])[0]
     finally:
         _thinking_close(ctx)
     if not (trigger and menu):
         return g_ok(ctx, False, f"frames: trigger {trigger}, menu {menu}")
     aligned = abs((menu[0] + menu[2]) - (trigger[0] + trigger[2])) <= 6
-    return g_ok(ctx, aligned, f"menu right edge {menu[0] + menu[2]} vs button {trigger[0] + trigger[2]} (aligned {aligned}); menu {menu[2]}×{menu[3]}; "
-                              "opacity and stacking above the suggestions are visual, not checked")
+    # loader.js menuSpot: right edge on the button's, but never closer than 8 px to the page's left.
+    clamped = bool(page) and abs(menu[0] - (page[0] + 8)) <= 3 and trigger[0] + trigger[2] - menu[2] < page[0] + 8
+    return g_ok(ctx, aligned or clamped, f"menu x {menu[0]}…{menu[0] + menu[2]}, button right edge {trigger[0] + trigger[2]}, page left {page[0] if page else '?'}: "
+                                         f"aligned {aligned}, held 8 px inside the page {clamped} (loader.js:405-414); opacity and stacking are visual, not checked")
 
 
 @row("G-112", "Chat › menu del ragionamento: «QUANTO RAGIONA»")
@@ -1847,7 +1863,9 @@ def g112(ctx):
     ctx.work_window()
     try:
         _thinking_open(ctx)
-        blob = g_blob(ctx, WORK, web=True, within="#earendel-thinking-menu")
+        # Each hint is a span inside its row's name: read the texts too, not only the rows' titles.
+        blob = g_blob(ctx, WORK, web=True, within="#earendel-thinking-menu") + " ⏐ " + \
+            " ⏐ ".join(ctx.d.texts(window=WORK, web=True, within="#earendel-thinking-menu"))
     finally:
         _thinking_close(ctx)
     levels = ["Rapido", "risponde quasi subito · fino a 128 token", "Equilibrato", "pensa un poco · fino a 384 token",
@@ -1907,8 +1925,8 @@ def g115(ctx):
 @row("G-116", "Chat › «+»: Allega un'altra chat")
 def g116(ctx):
     blob = _plus_items(ctx)
-    return g_ok(ctx, "Allega un'altra chat" in blob and "Riferimenti chat" not in blob,
-                f"listed {'Allega un' + chr(39) + 'altra chat' in blob}; using a chat as context not tried")
+    listed = "Allega un'altra chat" in blob.replace("’", "'")
+    return g_ok(ctx, listed and "Riferimenti chat" not in blob, f"listed {listed}; using a chat as context not tried")
 
 
 @row("G-117", "Chat › «+»: voci tolte")
