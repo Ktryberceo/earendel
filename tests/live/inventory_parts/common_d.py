@@ -70,6 +70,7 @@ def d_settings_window(ctx) -> str:
 def d_open(ctx, section: str | None = None, sub: str | None = None) -> str:
     """Impostazioni open (menu «Impostazioni…» when it is not), on `section` › `sub` when given."""
     W = d_settings_window(ctx)
+    d_close_panels(ctx)
     if ctx.d.dry or W not in ctx.d.windows():
         ctx.open_settings(ctx.L("Impostazioni…"))
     else:
@@ -154,14 +155,25 @@ def d_popup(ctx, title: str) -> str:
 
 
 def d_choose(ctx, title: str, item: str, match: str | None = None) -> bool:
-    """Opens the menu of the row `title` and picks `item` (already in the app's language)."""
+    """Opens the menu of the row `title` and picks `item` (already in the app's language): AXPress
+    on the item, then, when the value did not follow, once more with a real click on it
+    (--foreground). Night run 2026-11-04: a put-back that AXPress alone left undone (D-042)."""
     d, W = ctx.d, d_settings_window(ctx)
-    d.press("AXPopUpButton", match or "=" + ctx.L(title), window=W)
-    if not d.wait(lambda: d.find("AXMenuItem", "=" + item, window=W, limit=1), 3) and not d.dry:
+    popup = match or "=" + ctx.L(title)
+    chosen = lambda: d.value("AXPopUpButton", popup, window=W) == item
+    for attempt in (1, 2):
+        d.press("AXPopUpButton", popup, window=W)
+        if not d.wait(lambda: d.find("AXMenuItem", "=" + item, window=W, limit=1), 3) and not d.dry:
+            d.key(KEY_ESCAPE)
+            continue
+        if attempt == 2 and d.foreground:
+            d.click_element("AXMenuItem", "=" + item, window=W) or d.press("AXMenuItem", "=" + item, window=W, required=False)
+        else:
+            d.press("AXMenuItem", "=" + item, window=W, required=False)
+        if d.dry or d.wait(chosen, 3):
+            return True
         d.key(KEY_ESCAPE)
-        return False
-    d.press("AXMenuItem", "=" + item, window=W, required=False)
-    return bool(d.dry or d.wait(lambda: d.value("AXPopUpButton", match or "=" + ctx.L(title), window=W) == item, 3))
+    return False
 
 
 def d_switch(ctx, title: str, **kw) -> str:
@@ -178,20 +190,29 @@ def d_flip(ctx, title: str, **kw) -> str:
     return d.wait(lambda: (lambda v: v if v and v != before else "")(d_switch(ctx, title, window=window, **kw)), 3) or ""
 
 
-def d_pill(ctx, labels: list[str]) -> str:
-    """The chosen one of a row of pills (a segmented control: one AXRadioButton per label)."""
+def _pill_where(ctx, label: str, row: str | None) -> dict:
+    """Where the row's pill `label` is: inside the control labelled `row` (the row's title) when it
+    holds it. The other pages' pills stay in the accessibility tree while hidden, so a bare
+    «=Stretta» was Interlinea's on Aspetto › Chat (night run 2026-11-04, D-047)."""
     W = d_settings_window(ctx)
+    if row and ctx.d.find("AXRadioButton", "=" + label, window=W, within="=" + row, limit=1):
+        return {"window": W, "within": "=" + row}
+    return {"window": W}
+
+
+def d_pill(ctx, labels: list[str], row: str | None = None) -> str:
+    """The chosen one of a row of pills (a segmented control: one AXRadioButton per label)."""
     for label in labels:
-        rows = ctx.d.find("AXRadioButton", "=" + label, window=W, limit=1)
+        rows = ctx.d.find("AXRadioButton", "=" + label, limit=1, **_pill_where(ctx, label, row))
         if rows and rows[0].get("value") == "1":
             return label
     return ""
 
 
-def d_pick(ctx, label: str, labels: list[str]) -> bool:
-    d, W = ctx.d, d_settings_window(ctx)
-    d.press("AXRadioButton", "=" + label, window=W)
-    return bool(d.dry or d.wait(lambda: d_pill(ctx, labels) == label, 3))
+def d_pick(ctx, label: str, labels: list[str], row: str | None = None) -> bool:
+    d = ctx.d
+    d.press("AXRadioButton", "=" + label, **_pill_where(ctx, label, row))
+    return bool(d.dry or d.wait(lambda: d_pill(ctx, labels, row) == label, 3))
 
 
 def d_fill(ctx, role: str, match: str, text: str, end: int | None = KEY_TAB, window: str | None = None) -> None:
@@ -208,14 +229,43 @@ def d_fill(ctx, role: str, match: str, text: str, end: int | None = KEY_TAB, win
     time.sleep(0.4)
 
 
-def d_sheet_button(ctx, title: str, window: str | None = None, timeout: float = 4) -> bool:
-    """Waits for a sheet (or alert) holding `title` and presses it."""
+D_PAGES_WINDOWS = ("Impostazioni", "Earendel", "Progetti · Earendel")
+
+
+def d_press_opening(ctx, role: str, match: str, **where) -> bool:
+    """Presses a control whose action opens an app-modal alert (NSAlert.runModal): AXPress does not
+    return until the alert is answered, so it fails with -25204 although it worked (night run
+    2026-11-04: D-107, D-118…D-120, D-123, each leaving its alert open over the next rows). A real
+    click in --foreground; otherwise AXPress, its error ignored."""
+    d = ctx.d
+    if d.foreground and d.click_element(role, match, **where):
+        return True
+    return d.press(role, match, required=False, **where) or True
+
+
+def _alert_button(ctx, title: str, window: str | None) -> int:
+    """The global nth (from 1) of an alert's button `title`: in a sheet of `window`, or in a window
+    that is none of the app's pages (an alert's window has no title). 0 when none shows."""
     d, W = ctx.d, window or d_settings_window(ctx)
-    if not d.wait(lambda: d.find("AXButton", "=" + title, window=W, sheet=True, limit=1)
-                  or d.find("AXButton", "=" + title, limit=1), timeout) and not d.dry:
+    pages = {ctx.L(x) for x in D_PAGES_WINDOWS} | set(D_PAGES_WINDOWS)
+    for i, row in enumerate(d.find("AXButton", "=" + title), start=1):
+        if (row.get("sheet") == "1" and (window is None or row.get("window") == W)) or row.get("window") not in pages:
+            return i
+    return 0
+
+
+def d_sheet_button(ctx, title: str, window: str | None = None, timeout: float = 4) -> bool:
+    """Waits for a sheet of `window` or an alert holding the button `title` and presses it, never a
+    page's own button of the same name (a memory row's «Elimina» is titled «Elimina» too)."""
+    d = ctx.d
+    nth = d.wait(lambda: _alert_button(ctx, title, window), timeout)
+    if d.dry:
+        return True
+    if not nth:
         return False
-    return d.press("AXButton", "=" + title, window=W, sheet=True, required=False) or \
-        d.press("AXButton", "=" + title, required=False)
+    if d.foreground and d.click_element("AXButton", "=" + title, nth=nth):
+        return True
+    return d.press("AXButton", "=" + title, nth=nth, required=False)
 
 
 def d_dialog_text(ctx, text: str, timeout: float = 4) -> str:
@@ -252,9 +302,27 @@ def d_panel(ctx, path: Path, then: str | None = None, timeout: float = 6) -> boo
     return bool(d.dry or d.wait(lambda: not d.find("AXButton", "=" + ctx.L("Annulla"), window=W, sheet=True, limit=1), 4))
 
 
+def d_close_panels(ctx) -> None:
+    """Annulla on every open or save panel the app shows as a window of its own («Apri», «Salva»):
+    a panel left open keeps the keys of the next rows (night run 2026-11-04: D-026's chooser stayed
+    open, then D-041's ⌘+ and D-089's ⌘⇧G went to it)."""
+    d = ctx.d
+    titles = {ctx.L("Apri"), "Apri", "Open", ctx.L("Salva"), "Salva", "Save"}
+    for _ in range(5):
+        open_ = [w for w in d.windows() if w in titles]
+        if d.dry or not open_:
+            return
+        if not d.press("AXButton", "=" + ctx.L("Annulla"), window=open_[0], required=False) and \
+                not d.press("AXButton", "=Cancel", window=open_[0], required=False):
+            d.raise_window(open_[0])
+            d.key(KEY_ESCAPE)
+        time.sleep(0.6)
+
+
 def d_cancel_panel(ctx) -> None:
     """Escape until no panel or sheet of Impostazioni is left."""
     d, W = ctx.d, d_settings_window(ctx)
+    d_close_panels(ctx)
     for _ in range(3):
         if d.dry or not d.find("AXButton", "=" + ctx.L("Annulla"), window=W, sheet=True, limit=1):
             return
@@ -328,3 +396,26 @@ def d_tiny_png(path: Path, rgb: tuple[int, int, int] = (110, 63, 127)) -> Path:
     path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
                      + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
     return path
+
+
+def d_dismiss(ctx) -> list[str]:
+    """Answers «Annulla» to every alert or sheet still open and closes every file panel: what a row
+    opened never outlives it, also when its press failed (night run 2026-11-04: D-107's «Installare
+    il connettore di Blender?», D-118…D-120's «Eliminare questo ricordo?», D-123's «Faccio una
+    copia.» and three «Apri» panels left the whole app modal for parts E and F). Never a confirm:
+    only «Annulla». Returns what it closed."""
+    d, closed = ctx.d, []
+    if d.dry:
+        return closed
+    for _ in range(8):
+        nth = _alert_button(ctx, ctx.L("Annulla"), None)
+        if not nth:
+            break
+        rows = d.find("AXButton", "=" + ctx.L("Annulla"))
+        closed.append(f"alert in «{rows[nth - 1].get('window', '')}»" if len(rows) >= nth else "alert")
+        if not d.press("AXButton", "=" + ctx.L("Annulla"), nth=nth, required=False):
+            d.key(KEY_ESCAPE)
+        time.sleep(0.6)
+    panels = [w for w in d.windows() if w in {ctx.L("Apri"), "Apri", "Open", ctx.L("Salva"), "Salva", "Save"}]
+    d_close_panels(ctx)
+    return closed + [f"panel «{w}»" for w in panels]

@@ -21,7 +21,7 @@ from scenarios import WORK
 
 from inventory_parts.common_d import (D_KEYS, DRun, d_at, d_cancel_panel, d_choose, d_close, d_crumb, d_crumb_for,
                                     d_default, d_dialog_text, d_fill, d_flip, d_goto, d_json, d_open, d_panel,
-                                    d_pick, d_pill, d_popup, d_pref_diff, d_prefs, d_search, d_search_field,
+                                    d_pick, d_pill, d_popup, d_press_opening, d_close_panels, d_dismiss, d_pref_diff, d_prefs, d_search, d_search_field,
                                     d_settings_window, d_sheet_button, d_shows, d_store, d_switch, d_tiny_png,
                                     d_wait_store)
 
@@ -101,24 +101,25 @@ def switch_round(section, sub, title, kind, key, note="", change="", within=None
     return run
 
 
-def pill_round(section, sub, labels, kind, key, note="", change=""):
+def pill_round(section, sub, labels, kind, key, note="", change="", row=None):
     """A row of pills: pick another, read the store, pick the original, read it again."""
     def run(ctx):
         r, L = DRun(ctx), ctx.L
         d_open(ctx, section, sub)
         names = [L(x) for x in labels]
-        original = d_pill(ctx, names)
+        title = L(row) if row else None
+        original = d_pill(ctx, names, title)
         stored = d_store(kind, key)
         r.ok("a pill is chosen", original, original)
         targets = [n for n in names if n != original] or names
         try:
             for target in targets:
-                r.ok(f"chose «{target}»", d_pick(ctx, target, names))
+                r.ok(f"chose «{target}»", d_pick(ctx, target, names, title))
                 got = d_wait_store(ctx, kind, key, lambda v: v != stored)
                 r.ok(f"{key} saved for «{target}»", got != stored, f"{stored!r} → {got!r}")
         finally:
             if original:
-                r.ok(f"put back «{original}»", d_pick(ctx, original, names))
+                r.ok(f"put back «{original}»", d_pick(ctx, original, names, title))
                 back = d_wait_store(ctx, kind, key, lambda v: v == stored)
                 r.ok(f"{key} back", _same(stored, back), f"{back!r}")
         if note:
@@ -172,8 +173,11 @@ def d002(ctx):
     W = d_open(ctx)
     titles = [ctx.L(t) for t, _ in PAGES]
     shown = [x["desc"] or x["title"] for x in d.find("AXButton", "*", window=W)]
-    order = [t for t in shown if t in titles]
-    r.ok(f"{len(titles)} sections in the source's order", d.dry or order[:len(titles)] == titles, " · ".join(order))
+    # The open section's subsections sit among the sections (Aspetto › Chat before the section Chat)
+    # and the breadcrumb repeats one: the sections must appear in order, others may come between.
+    rest = iter(shown)
+    in_order = all(any(t == x for x in rest) for t in titles)
+    r.ok(f"{len(titles)} sections in the source's order", d.dry or in_order, " · ".join(t for t in shown if t in titles))
     for title, subs in PAGES:
         d_goto(ctx, title)
         r.ok(f"{title}", d_crumb(ctx).startswith(d_crumb_for(ctx, title)), d_crumb(ctx))
@@ -237,8 +241,11 @@ def d006(ctx):
         r.ok("«prugna» finds the accent with its place", d.wait(lambda: want in _results(ctx), 3), "; ".join(_results(ctx))[:200])
         d_search(ctx, "PRUGNA")
         r.ok("capitals do not matter", d.wait(lambda: want in _results(ctx), 3))
-        d_search(ctx, "attivita")
-        r.ok("«attivita» without the accent finds rows", d.wait(lambda: _results(ctx), 3), "; ".join(_results(ctx))[:200])
+        # «attivita» (the inventory's word) is in no row now; «personalita» finds «Personalità di Arc».
+        d_search(ctx, "personalita")
+        want = f"{L('Personalità di Arc')}, {L('Chat')} › {L('Personalità')}"
+        r.ok("«personalita» without the accent finds «Personalità di Arc»", d.wait(lambda: want in _results(ctx), 3),
+             "; ".join(_results(ctx))[:200])
         d_search(ctx, "accento zzz")
         r.ok("every word must appear", d.wait(lambda: not _results(ctx), 3))
         d_search(ctx, "zzz")
@@ -393,28 +400,55 @@ d022 = menu_entry("Tieni sveglio il Mac mentre Arc lavora…", ["Generale", "Lav
 
 # --- D.1 Generale ------------------------------------------------------------------------------------
 
+LANGUAGE_TITLES = {"it": "Italiano", "en": "English", "system": "Come il Mac"}  # L10n.swift:7-18, the same in both languages
+
+
+def _language_popup(ctx) -> str:
+    """The language popup's value: the row has no label, its value is one of the three titles."""
+    titles = {ctx.L(t) for t in LANGUAGE_TITLES.values()} | set(LANGUAGE_TITLES.values())
+    return next((x["value"] for x in ctx.d.find("AXPopUpButton", "*", window=d_settings_window(ctx)) if x.get("value") in titles), "")
+
+
+def _pick_language(ctx, choice: str) -> bool:
+    """Chooses `choice` ("it", "en", "system") and waits until appLanguage says so."""
+    d, W = ctx.d, d_settings_window(ctx)
+    title = LANGUAGE_TITLES[choice]
+    for attempt in (1, 2):
+        current = _language_popup(ctx)
+        if not current and not d.dry:
+            return False
+        d.press("AXPopUpButton", "v=" + current, window=W)
+        names = [title, ctx.L(title)]
+        d.wait(lambda: any(d.find("AXMenuItem", "=" + n, window=W, limit=1) for n in names), 3)
+        name = next((n for n in names if d.find("AXMenuItem", "=" + n, window=W, limit=1)), title)
+        if attempt == 2 and d.foreground:
+            d.click_element("AXMenuItem", "=" + name, window=W)
+        else:
+            d.press("AXMenuItem", "=" + name, window=W, required=False)
+        if d.dry or d_wait_store(ctx, "defaults", "appLanguage", lambda v: v == choice) == choice:
+            return True
+        d.key(KEY_ESCAPE)
+    return False
+
+
 def d023(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
-    W = d_open(ctx, "Generale", "Lingua")
-    original = "English" if d.exists("AXPopUpButton", "v=English", window=W) and not d.dry else "Italiano"
-    other = "Italiano" if original == "English" else "English"
-    saved0, host0 = d_default("appLanguage"), (SUPPORT / "language").read_text().strip() if (SUPPORT / "language").exists() else ""
-
-    def pick(frm, to):
-        d.press("AXPopUpButton", "v=" + frm, window=W)
-        d.wait(lambda: d.find("AXMenuItem", "=" + to, window=W, limit=1), 3)
-        d.press("AXMenuItem", "=" + to, window=W, required=False)
-        return d.dry or d.wait(lambda: d.exists("AXPopUpButton", "v=" + to, window=W), 3)
-
+    d_open(ctx, "Generale", "Lingua")
+    language = SUPPORT / "language"
+    saved0 = d_default("appLanguage")
+    host0 = language.read_text() if language.exists() else None
+    original = saved0 if saved0 in LANGUAGE_TITLES else "system"
+    other = "en" if original != "en" else "it"
     try:
-        r.ok(f"chose {other}", pick(original, other))
-        r.ok("appLanguage saved", d_wait_store(ctx, "defaults", "appLanguage", lambda v: v != saved0) != saved0)
-        r.ok("the host's language file follows", d.dry or d.wait(lambda: (SUPPORT / "language").read_text().strip() != host0, 3))
-        r.ok("«Riavvia ora» offered for windows and menus", d.wait(lambda: d.find("AXButton", "=" + L("Riavvia ora"), window=W, limit=1), 3))
+        r.ok(f"chose {LANGUAGE_TITLES[other]}", _pick_language(ctx, other), _language_popup(ctx))
+        r.ok("the host's language file follows", d.dry or d.wait(lambda: language.exists() and language.read_text() != host0, 3))
+        r.ok("«Riavvia ora» offered for windows and menus", d.wait(lambda: d.find("AXButton", "=" + L("Riavvia ora"), window=d_settings_window(ctx), limit=1), 3))
     finally:
-        r.ok(f"back to {original}", pick(other, original))
-        r.ok("appLanguage back", d_wait_store(ctx, "defaults", "appLanguage", lambda v: v == saved0) == saved0)
-        r.ok("«Riavvia ora» hidden again", d.dry or d.wait(lambda: not d.find("AXButton", "=" + L("Riavvia ora"), window=W, limit=1), 3))
+        r.ok(f"back to {LANGUAGE_TITLES[original]} through the popup", _pick_language(ctx, original), _language_popup(ctx))
+        back = d_default("appLanguage")
+        r.ok("appLanguage back", back == saved0 or (saved0 is None and back == "system"), f"{saved0!r} → {back!r}")
+        r.ok("the language file back", d.dry or (language.read_text() if language.exists() else None) == host0)
+        # The guard (guarded) writes appLanguage, chatLocale, AppleLanguages and the file back if not.
     r.changed("menus and windows change language after «Riavvia ora» (SettingsWindow.swift:1153-1163), not «stay in the Mac's "
               "language»; the restart itself is the suite's «language» scenario")
     return r.verdict()
@@ -443,18 +477,19 @@ def d026(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
     W = d_open(ctx, "Generale", "Il tuo avatar")
     names = [L("Iniziali"), L("Immagine")]
-    original, stored = d_pill(ctx, names), d_default("EarendelPersonAvatar")
+    original, stored = d_pill(ctx, names, L("Tipo di avatar")), d_default("EarendelPersonAvatar")
     r.ok("a kind is chosen", original, original)
     if AVATAR.exists() or r.dry:
-        return pill_round("Generale", "Il tuo avatar", ["Iniziali", "Immagine"], "defaults", "EarendelPersonAvatar",
+        return pill_round("Generale", "Il tuo avatar", ["Iniziali", "Immagine"], "defaults", "EarendelPersonAvatar", row="Tipo di avatar",
                           note="sidebar and message avatars follow the same preference")(ctx)
     before = set(d.windows())
-    d.press("AXRadioButton", "=" + L("Immagine"), window=W)
+    d.press("AXRadioButton", "=" + L("Immagine"), window=W, within="=" + L("Tipo di avatar"))
     r.ok("Immagine without a photo opens the file chooser", d.wait(lambda: set(d.windows()) - before or
                                                                    d.find("*", "*", window=W, sheet=True, limit=1), 4))
-    d.key(KEY_ESCAPE)
+    d_close_panels(ctx)  # Escape went to Impostazioni, not to the chooser (night run 2026-11-04)
     time.sleep(0.8)
-    r.ok("cancelled: kind unchanged", d_default("EarendelPersonAvatar") == stored and d_pill(ctx, names) == original, d_pill(ctx, names))
+    now = d_pill(ctx, names, L("Tipo di avatar"))
+    r.ok("cancelled: kind unchanged", d_default("EarendelPersonAvatar") == stored and now == original, now)
     return r.verdict()
 
 
@@ -467,7 +502,8 @@ def d027(ctx):
     try:
         d_fill(ctx, "AXTextField", field, new)
         r.ok("name saved", d_wait_store(ctx, "defaults", "EarendelPersonName", lambda v: v == new) == new)
-        r.ok("the sidebar shows it", d.wait(lambda: d.find("*", "v=" + new, window=WORK, limit=1) or d.find("*", "=" + new, window=WORK, limit=1), 3))
+        # The sidebar's Impostazioni row carries the name in its help («Nome · Scorciatoia ⌘,», SidebarControls.swift:180-186).
+        r.ok("the sidebar's Impostazioni row names it", d.wait(lambda: d.find("*", "~" + new, window=WORK, limit=1), 3))
     finally:
         d_fill(ctx, "AXTextField", field, original)
         back = d_wait_store(ctx, "defaults", "EarendelPersonName", lambda v: (v or "") == original)
@@ -479,7 +515,7 @@ def d027(ctx):
 def d028(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
     W = d_open(ctx, "Generale", "Il tuo avatar")
-    if d_pill(ctx, [L("Iniziali"), L("Immagine")]) == L("Immagine") and not r.dry:
+    if d_pill(ctx, [L("Iniziali"), L("Immagine")], L("Tipo di avatar")) == L("Immagine") and not r.dry:
         return "NOT_RUN", "the avatar is Giuseppe's image: the initials field is off by design and his kind is not changed"
     field = "=" + L("Iniziali")
     original = d.value("AXTextField", field, window=W)
@@ -506,7 +542,7 @@ def _choose_image(ctx, path) -> None:
 def d029(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
     d_open(ctx, "Generale", "Il tuo avatar")
-    kind0 = d_pill(ctx, [L("Iniziali"), L("Immagine")])
+    kind0 = d_pill(ctx, [L("Iniziali"), L("Immagine")], L("Tipo di avatar"))
     real = ctx.run_dir / "avatar-before.png"
     had = AVATAR.exists()
     if had:
@@ -531,16 +567,16 @@ def d029(ctx):
             d.press("AXButton", "=" + L("Rimuovi"), window=W)
             d_sheet_button(ctx, L("Rimuovi"))
             r.ok("test image removed", d.wait(lambda: not AVATAR.exists(), 4))
-        if kind0 and d_pill(ctx, [L("Iniziali"), L("Immagine")]) != kind0:
-            d_pick(ctx, kind0, [L("Iniziali"), L("Immagine")])
-        r.ok("kind back", d.dry or d_pill(ctx, [L("Iniziali"), L("Immagine")]) == kind0, kind0)
+        if kind0 and d_pill(ctx, [L("Iniziali"), L("Immagine")], L("Tipo di avatar")) != kind0:
+            d_pick(ctx, kind0, [L("Iniziali"), L("Immagine")], L("Tipo di avatar"))
+        r.ok("kind back", d.dry or d_pill(ctx, [L("Iniziali"), L("Immagine")], L("Tipo di avatar")) == kind0, kind0)
     return r.verdict()
 
 
 def d030(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
     W = d_open(ctx, "Generale", "Il tuo avatar")
-    kind0 = d_pill(ctx, [L("Iniziali"), L("Immagine")])
+    kind0 = d_pill(ctx, [L("Iniziali"), L("Immagine")], L("Tipo di avatar"))
     if AVATAR.exists() and not r.dry:
         d.press("AXButton", "=" + L("Rimuovi"), window=W)
         r.ok("sheet «Rimuovere l’immagine?»", d_dialog_text(ctx, L("Rimuovere l’immagine?")))
@@ -555,14 +591,14 @@ def d030(ctx):
     r.ok("sheet «Rimuovere l’immagine?»", d_dialog_text(ctx, L("Rimuovere l’immagine?")))
     r.ok("Rimuovi confirmed", d_sheet_button(ctx, L("Rimuovi")))
     r.ok("the file is deleted", d.wait(lambda: not AVATAR.exists(), 4))
-    r.ok("the avatar is back to the initials", d.dry or d_pill(ctx, [L("Iniziali"), L("Immagine")]) == L("Iniziali"))
-    if kind0 and d_pill(ctx, [L("Iniziali"), L("Immagine")]) != kind0:
-        d_pick(ctx, kind0, [L("Iniziali"), L("Immagine")])
+    r.ok("the avatar is back to the initials", d.dry or d_pill(ctx, [L("Iniziali"), L("Immagine")], L("Tipo di avatar")) == L("Iniziali"))
+    if kind0 and d_pill(ctx, [L("Iniziali"), L("Immagine")], L("Tipo di avatar")) != kind0:
+        d_pick(ctx, kind0, [L("Iniziali"), L("Immagine")], L("Tipo di avatar"))
     return r.verdict()
 
 
 d031 = _preview("Così compare Arc.")
-d032 = pill_round("Generale", "Avatar di Arc", ["Cerchio di Earendel", "Particelle"], "defaults", "EarendelArcAvatar",
+d032 = pill_round("Generale", "Avatar di Arc", ["Cerchio di Earendel", "Particelle"], "defaults", "EarendelArcAvatar", row="Avatar di Arc",
                   note="the avatar beside Arc's answers is drawn in the chat (part F)")
 d033 = switch_round("Generale", "Quick Entry", "Quick Entry da qualunque app", "defaults", "EarendelQuickEntryEnabled",
                     note="the global combination in another app is not pressed: it would type into Giuseppe's apps",
@@ -650,7 +686,7 @@ def d037(ctx):
     return r.verdict()
 
 
-d038 = pill_round("Aspetto", "Tema e colore", ["Sistema", "Chiaro", "Scuro"], "defaults", "EarendelAppearance",
+d038 = pill_round("Aspetto", "Tema e colore", ["Sistema", "Chiaro", "Scuro"], "defaults", "EarendelAppearance", row="Chiaro o scuro",
                   note="the windows' and the chat's colours are drawn, not read here",
                   change="row titled «Chiaro o scuro» above an 11-theme gallery «Tema» (SettingsWindow.swift:39-40, G-071, G-072)")
 d039 = popup_round("Aspetto", "Tema e colore", "Colore d’accento", ["Prugna", "Grafite"], "defaults", "EarendelAccent",
@@ -690,16 +726,16 @@ def d041(ctx):
 
 d042 = popup_round("Aspetto", "Testo", "Testo della chat", ["130 %", "115 %"], "defaults", "EarendelChatTextSize",
                    note="the size of the messages is drawn in the chat (part F)")
-d043 = pill_round("Aspetto", "Testo", ["Stretta", "Normale", "Ariosa"], "defaults", "EarendelLineSpacing")
+d043 = pill_round("Aspetto", "Testo", ["Stretta", "Normale", "Ariosa"], "defaults", "EarendelLineSpacing", row="Interlinea della chat")
 d044 = popup_round("Aspetto", "Codice", "Carattere del codice", ["Courier New", "Menlo"], "defaults", "EarendelCodeFont")
 d045 = popup_round("Aspetto", "Codice", "Dimensione del codice", ["18 pt", "16 pt"], "defaults", "EarendelCodeSize")
-d046 = pill_round("Aspetto", "Densità", ["Comoda", "Compatta"], "defaults", "EarendelDensity")
-d047 = pill_round("Aspetto", "Chat", ["Stretta", "Media", "Piena"], "defaults", "EarendelChatWidth")
+d046 = pill_round("Aspetto", "Densità", ["Comoda", "Compatta"], "defaults", "EarendelDensity", row="Densità")
+d047 = pill_round("Aspetto", "Chat", ["Stretta", "Media", "Piena"], "defaults", "EarendelChatWidth", row="Larghezza dei messaggi")
 d048 = switch_round("Aspetto", "Chat", "Mostra il ragionamento aperto", "defaults", "EarendelReasoningOpen",
                     note="Open WebUI's «expand details» and the chat's reload are not read here")
-d049 = pill_round("Aspetto", "Chat", ["Tecnica", "Prodotto"], "defaults", "EarendelToolView",
+d049 = pill_round("Aspetto", "Chat", ["Tecnica", "Prodotto"], "defaults", "EarendelToolView", row="Chiamate degli strumenti",
                   note="«Ha usato: …» in Prodotto is part G-119")
-d050 = pill_round("Aspetto", "Chat", ["Aperti", "Chiusi", "Nascosti"], "defaults", "EarendelDiffView")
+d050 = pill_round("Aspetto", "Chat", ["Aperti", "Chiusi", "Nascosti"], "defaults", "EarendelDiffView", row="Diff dei file")
 
 
 def d051(ctx):
@@ -885,14 +921,19 @@ def d063(ctx):
     if _custom_shortcuts(ctx):
         return "NOT_RUN", "Giuseppe changed some combinations (EarendelShortcuts): the check records only over the defaults"
     W = d_open(ctx, "Scorciatoie")
+    # A refusal ends the recording (SettingsArcPages.swift:618-626): each try presses ⌘N again.
+    qe_code, qe_mods = _quick_entry_keys()
     try:
         _record(ctx, "⌘N", D_KEYS["n"])
         r.ok("a key alone is refused", d_shows(ctx, L("Usa almeno ⌘, ⌃ o ⌥: senza, il tasto si scriverebbe nel testo.")))
-        d.key(D_KEYS["c"], "cmd")
+        _record(ctx, "⌘N", D_KEYS["c"], "cmd")
         r.ok("⌘C is Copia's", d_shows(ctx, L("⌘C è già «Copia». Cambia prima quella.")))
-        d.key(D_KEYS["space"], "ctrl,opt")
-        r.ok("⌃⌥Spazio is Quick Entry's", d_shows(ctx, L("apre già Quick Entry da qualunque app.")) or
-             d_shows(ctx, L(f"⌃⌥{L('Spazio')} apre già Quick Entry da qualunque app.")))
+        if d_default("EarendelQuickEntryEnabled") == "0":
+            r.note("Quick Entry's global combination is off: no conflict with it to show")
+        else:
+            _record(ctx, "⌘N", qe_code, qe_mods)
+            r.ok("Quick Entry's combination is refused", d_shows(ctx, L("apre già Quick Entry da qualunque app.")),
+                 f"keys {qe_mods}+{qe_code}")
         d.key(KEY_ESCAPE)
         r.ok("Esc: ⌘N unchanged", d.wait(lambda: d.exists("AXButton", "=⌘N", window=W), 3))
         r.ok("nothing saved", d_default("EarendelShortcuts") is None)
@@ -900,6 +941,18 @@ def d063(ctx):
     finally:
         d.key(KEY_ESCAPE)
     return r.verdict()
+
+
+def _quick_entry_keys() -> tuple[int, str]:
+    """Quick Entry's global combination as (key code, driver modifiers): Giuseppe's own when saved
+    («control+option+40», QuickEntry.swift:39-42), else ⌃⌥Spazio."""
+    stored = d_default("EarendelQuickEntryShortcut") or "control+option+49"
+    parts = stored.split("+")
+    names = {"control": "ctrl", "option": "opt", "shift": "shift", "command": "cmd"}
+    try:
+        return int(parts[-1]), ",".join(names[p] for p in parts[:-1] if p in names)
+    except ValueError:
+        return D_KEYS["space"], "ctrl,opt"
 
 
 def d064(ctx):
@@ -1083,8 +1136,9 @@ def d078(ctx):
     d_open(ctx, "Fornitori", "Chiavi API")
     name = L("Usa i modelli cloud")
     original, stored = d_switch(ctx, name), d_store("cloud", "enabled")
-    lines = {"1": L("Modelli cloud accesi: scegli il modello di ogni chat dal selettore, nel gruppo «Nel cloud»."),
-             "0": L("Modelli cloud spenti: tutto resta sul Mac.")}
+    # The master switch's own row text (CloudSettingsView.swift:186-189, masterDetail).
+    lines = {"1": L("Accesi: ogni chat può scegliere un modello cloud nel selettore, nel gruppo «Nel cloud»."),
+             "0": L("Spenti: tutto resta sul Mac finché non li accendi.")}
     try:
         now = d_flip(ctx, name)
         r.ok("switch flipped", now and now != original, f"{original} → {now}")
@@ -1094,7 +1148,8 @@ def d078(ctx):
         if d_switch(ctx, name) != original:
             d_flip(ctx, name)
         r.ok("cloud back", d_wait_store(ctx, "cloud", "enabled", lambda v: v == stored) == stored)
-    r.changed("moved to Fornitori › Chiavi API, text «…dal selettore, nel gruppo «Nel cloud».» (CloudSettingsView.swift:83, G-035)")
+    r.changed("moved to Fornitori › Chiavi API; the row says «Accesi: ogni chat può scegliere un modello cloud nel selettore, "
+              "nel gruppo «Nel cloud».» / «Spenti: tutto resta sul Mac finché non li accendi.» (CloudSettingsView.swift:186-189)")
     return r.verdict()
 
 
@@ -1133,7 +1188,7 @@ def d081(ctx):
     if not d.find("AXButton", "=" + L("Rimuovi"), window=W, within="=Anthropic", limit=1) and not r.dry:
         return "NOT_RUN", "no Anthropic key saved: «Rimuovi» shows only with a key"
     cloud = d_json("cloud.json")
-    d.press("AXButton", "=" + L("Rimuovi"), window=W, within="=Anthropic")
+    d_press_opening(ctx, "AXButton", "=" + L("Rimuovi"), window=W, within="=Anthropic")
     r.ok("sheet «Rimuovere la chiave di Anthropic?»", d_dialog_text(ctx, L("Rimuovere la chiave di Anthropic?")))
     r.ok("its «Rimuovi la chiave»", d.dry or d.find("AXButton", "=" + L("Rimuovi la chiave"), limit=1))
     r.ok("Annulla", d_sheet_button(ctx, L("Annulla")))
@@ -1339,6 +1394,9 @@ def d091(ctx):
     return r.verdict()
 
 
+STANDARD_EXCLUDES = ["node_modules", ".build", "build", "target", "Library", ".Trash"]
+
+
 def d092(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
     W = d_open(ctx, "Spazio di lavoro", "Repository")
@@ -1351,7 +1409,9 @@ def d092(ctx):
              str(d_prefs().get("EarendelRepoExcludes")))
     finally:
         d_fill(ctx, "AXTextField", field, original)
-        r.ok("excludes back", d.dry or d.wait(lambda: d_prefs().get("EarendelRepoExcludes") == stored, 3), str(d_prefs().get("EarendelRepoExcludes")))
+        # Unset means the standard list (ArcSettings.swift:152); the field writes it out when typed back.
+        same = lambda v: v == stored or (stored is None and v == STANDARD_EXCLUDES)
+        r.ok("excludes back", d.dry or d.wait(lambda: same(d_prefs().get("EarendelRepoExcludes")), 3), str(d_prefs().get("EarendelRepoExcludes")))
     r.note("the list's recount without those folders is read in D-090")
     return r.verdict()
 
@@ -1366,7 +1426,10 @@ def d093(ctx):
         d.wait(lambda: d.find("AXButton", "=" + repo.name, window=W, limit=1), 8)
         d.press("AXButton", "=" + repo.name, window=W)
         r.ok("the projects window opens", d.wait(lambda: PROJECTS_WINDOW in d.windows(), 6), ", ".join(d.windows()))
-        r.ok("on the import of that folder", d.wait(lambda: any(repo.name in l for l in d.texts(window=PROJECTS_WINDOW)), 6))
+        # Importa… copies the folder at once (DeveloperWindow.swift:377-392): the status says so.
+        status = lambda: next((l for l in d.texts(window=PROJECTS_WINDOW)
+                               if l.startswith((L("Creazione della copia di lavoro…"), L("Copia pronta: "))) or repo.name in l), "")
+        r.ok("the copy of that folder starts", d.wait(status, 10), status())
         d.press("AXButton", "=" + L("Annulla"), window=PROJECTS_WINDOW, required=False)
     finally:
         if PROJECTS_WINDOW in d.windows():
@@ -1519,7 +1582,7 @@ def _with_connected(action):
 def _d104(ctx, name):
     r, d, L = DRun(ctx), ctx.d, ctx.L
     W = d_settings_window(ctx)
-    d.press("AXButton", "=" + L("Scollega"), window=W)
+    d_press_opening(ctx, "AXButton", "=" + L("Scollega"), window=W)
     r.ok(f"«Scollegare {name}?»", d_dialog_text(ctx, L(f"Scollegare {name}?")))
     r.ok("Annulla", d_sheet_button(ctx, L("Annulla")))
     time.sleep(1)
@@ -1580,11 +1643,11 @@ def d107(ctx):
     install = next((x["title"] or x["desc"] for x in d.find("AXButton", "^" + L("Installa"), window=W)), "")
     uninstall = d.find("AXButton", "=" + L("Disinstalla"), window=W, limit=1)
     if install or d.dry:
-        d.press("AXButton", "=" + (install or L("Installa")), window=W)
+        d_press_opening(ctx, "AXButton", "=" + (install or L("Installa")), window=W)
         r.ok(f"«{install}» asks first", d_dialog_text(ctx, L("Installare il connettore di")) or d_dialog_text(ctx, L("In quale progetto Unity?"), 1)
              or d_dialog_text(ctx, L("Aggiungere il connettore di Unity"), 1))
     elif uninstall:
-        d.press("AXButton", "=" + L("Disinstalla"), window=W)
+        d_press_opening(ctx, "AXButton", "=" + L("Disinstalla"), window=W)
         r.ok("Disinstalla asks first", d_dialog_text(ctx, L("Disinstallare il connettore di")))
     else:
         return "NOT_RUN", "no app connector to install or uninstall on this Mac (Blender, Unity not found)"
@@ -1617,7 +1680,7 @@ def d111(ctx):
     W = d_open(ctx, "Connessioni", "App collegate")
     if not d.wait(lambda: d.find("AXButton", "=" + L("Revoca"), window=W, limit=1), 4) and not r.dry:
         return "NOT_RUN", "no connected app to revoke"
-    d.press("AXButton", "=" + L("Revoca"), window=W)
+    d_press_opening(ctx, "AXButton", "=" + L("Revoca"), window=W)
     r.ok("«Revocare «…»?»", d_dialog_text(ctx, L("Revocare")))
     r.ok("Annulla", d_sheet_button(ctx, L("Annulla")))
     time.sleep(1)
@@ -1639,7 +1702,7 @@ def d112(ctx):
     try:
         d.press("AXButton", button, window=W)
         d.key(D_KEYS["d"], "cmd,shift")
-        r.ok("⇧⌘D recorded", d.wait(lambda: shown() == "⇧⌘D", 3), shown())
+        r.ok("⇧⌘D recorded", d.wait(lambda: shown() == "⇧⌘D", 3), f"{shown()} {d_shows(ctx, L('è già'), 0.5)}".strip())
         r.ok("saved", d.dry or d.wait(lambda: "dictation" in (d_default("EarendelShortcuts") or ""), 3))
     finally:
         if shown() != "⌘D" and not d.dry:
@@ -1668,6 +1731,18 @@ def _memory(ctx):
     return W
 
 
+def _memory_sweep(ctx) -> int:
+    """Deletes the «[prova]» entries an earlier run left in Arc's memory (only the check's own: their
+    text starts with the test prefix). Returns how many."""
+    d, L = ctx.d, ctx.L
+    W = _memory(ctx)
+    gone = 0
+    for row in d.find("AXButton", "^" + L("Elimina: ") + TEST_PREFIX, window=W)[:10]:
+        if _memory_delete(ctx, row["desc"][len(L("Elimina: ")):]):
+            gone += 1
+    return gone
+
+
 def _memory_add(ctx, text) -> bool:
     d, L = ctx.d, ctx.L
     W = _memory(ctx)
@@ -1681,7 +1756,7 @@ def _memory_delete(ctx, text) -> bool:
     W = _memory(ctx)
     if not d.dry and not d.find("AXButton", "=" + L("Elimina: ") + text, window=W, limit=1):
         return True
-    d.press("AXButton", "=" + L("Elimina: ") + text, window=W)
+    d_press_opening(ctx, "AXButton", "=" + L("Elimina: ") + text, window=W)
     d_sheet_button(ctx, L("Elimina"))
     return bool(d.dry or d.wait(lambda: not d.find("AXButton", "=" + L("Elimina: ") + text, window=W, limit=1), 6))
 
@@ -1706,6 +1781,9 @@ def d117(ctx):
 
 def d118(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
+    swept = _memory_sweep(ctx)
+    if swept:
+        r.note(f"{swept} «[prova]» entries of an earlier run deleted first")
     text = _memory_text(ctx, "Uso Rust")
     try:
         r.ok("added in IN MEMORIA", _memory_add(ctx, text))
@@ -1723,6 +1801,9 @@ def d118(ctx):
 
 def d119(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
+    swept = _memory_sweep(ctx)
+    if swept:
+        r.note(f"{swept} «[prova]» entries of an earlier run deleted first")
     text = _memory_text(ctx, "da modificare")
     edited = text + " bis"
     try:
@@ -1750,10 +1831,13 @@ def d119(ctx):
 
 def d120(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
+    swept = _memory_sweep(ctx)
+    if swept:
+        r.note(f"{swept} «[prova]» entries of an earlier run deleted first")
     text = _memory_text(ctx, "da eliminare")
     _memory_add(ctx, text)
     W = d_settings_window(ctx)
-    d.press("AXButton", "=" + L("Elimina: ") + text, window=W)
+    d_press_opening(ctx, "AXButton", "=" + L("Elimina: ") + text, window=W)
     r.ok("«Eliminare questo ricordo?»", d_dialog_text(ctx, L("Eliminare questo ricordo?")))
     r.ok("Elimina confirmed", d_sheet_button(ctx, L("Elimina")))
     r.ok("the entry is gone", d.dry or d.wait(lambda: not d.find("*", "~" + text, window=W, limit=1), 4))
@@ -1763,6 +1847,9 @@ def d120(ctx):
 
 def d121(ctx):
     r, d, L = DRun(ctx), ctx.d, ctx.L
+    swept = _memory_sweep(ctx)
+    if swept:
+        r.note(f"{swept} «[prova]» entries of an earlier run deleted first")
     marker = f"Swift-{ctx.run_id}"
     ctx.new_session()
     turn = ctx.send(f"ricorda che preferisco {marker}", timeout=180)
@@ -1813,7 +1900,7 @@ def d123(ctx):
     backups = SUPPORT / "backups"
     before = sorted(p.name for p in backups.iterdir()) if backups.exists() else []
     r.ok("«Ultima copia: …» or «Nessuna copia ancora.»", d_shows(ctx, L("Ultima copia: "), 2) or d_shows(ctx, L("Nessuna copia ancora."), 1))
-    d.press("AXButton", "=" + L("Fai una copia ora…"), window=W)
+    d_press_opening(ctx, "AXButton", "=" + L("Fai una copia ora…"), window=W)
     r.ok("«Faccio una copia.»", d_dialog_text(ctx, L("Faccio una copia.")))
     r.ok("Annulla", d_sheet_button(ctx, L("Annulla")))
     time.sleep(2)
@@ -1891,135 +1978,197 @@ d129 = popup_round("Avanzate", "Limiti di Arc", "Lettura massima di un file (KB)
 d130 = popup_round("Avanzate", "Limiti di Arc", "Uscita di un comando mostrata ad Arc (byte)", ["1024", "2048"], "arc", "output_excerpt_bytes")
 
 
+
+# What a row may change for a moment but must leave as it found it (the next parts depend on it).
+LANGUAGE_KEYS = ("appLanguage", "chatLocale", "AppleLanguages")
+GLOBAL_PREFIX = ("Earendel", "notifyWhenArcFinishes", "keepMacAwakeWhileArcWorks") + LANGUAGE_KEYS
+CHURN = ("EarendelSidebarWidth", "EarendelPanelWidth", "EarendelSession", "EarendelLast", "EarendelSeen",
+         "EarendelUnread", "EarendelWindow", "EarendelOnboarding", "EarendelTab")
+FILES = ("arc-settings.json", "developer-settings.json", "connectors.json", "language")
+
+
+def _global_state() -> tuple[dict, dict]:
+    prefs = {k: v for k, v in d_prefs().items() if k.startswith(GLOBAL_PREFIX) and not k.startswith(CHURN)}
+    files = {}
+    for name in FILES:
+        path = SUPPORT / name
+        files[name] = path.read_text() if path.exists() else None
+    cloud = d_json("cloud.json")
+    files["cloud.json"] = json.dumps({k: cloud.get(k) for k in ("enabled", "daily_budget_usd", "fallback_model")}
+                                     | {p: (cloud.get(p) or {}).get("enabled") for p in ("anthropic", "openai", "xai", "custom")},
+                                     sort_keys=True)
+    return prefs, files
+
+
+def _put_language_back(before: dict, files: dict) -> None:
+    """appLanguage, chatLocale, AppleLanguages and the host's language file as they were: a row
+    that left English behind made the next launch (part E) English (night run 2026-11-04, D-023)."""
+    import plistlib
+    import subprocess
+    for key in LANGUAGE_KEYS:
+        if key in before:
+            subprocess.run(["defaults", "import", "com.formray.earendel", "-"], input=plistlib.dumps({key: before[key]}),
+                           capture_output=True)
+        else:
+            subprocess.run(["defaults", "delete", "com.formray.earendel", key], capture_output=True)
+    path = SUPPORT / "language"
+    if files.get("language") is not None:
+        path.write_text(files["language"])
+
+
+def guarded(run):
+    """The row, then «Annulla» on anything it left open (alerts, sheets, panels), even when it failed;
+    then the app's settings must be as before the row: a difference is a FAIL naming the keys, and
+    the language is written back at once."""
+    def checked(ctx):
+        before = None if ctx.d.dry else _global_state()
+        try:
+            status, evidence = run(ctx)
+        finally:
+            left = d_dismiss(ctx)
+        if left:
+            evidence += f"; closed after the row: {', '.join(left)}"
+        if before is not None:
+            prefs, files = _global_state()
+            keys = d_pref_diff(before[0], prefs) + [n for n in files if files[n] != before[1].get(n)]
+            if keys:
+                if any(k in LANGUAGE_KEYS or k == "language" for k in keys):
+                    _put_language_back(before[0], before[1])
+                status = "FAIL" if status in ("PASS", "CHANGED", "NOT_RUN") else status
+                evidence = f"NO: left changed after the row: {', '.join(keys)}; " + evidence
+        return status, evidence
+    return checked
+
+
 CHECKS = [
-    Row("D-001", "Impostazioni… (⌘,)", d001),
-    Row("D-002", "Elenco sezioni", d002),
-    Row("D-003", "Sottosezione", d003),
-    Row("D-004", "Percorso", d004),
-    Row("D-005", "Campo «Cerca (⌘F)»", d005),
-    Row("D-006", "Risultati", d006),
-    Row("D-007", "Salto alla voce", d007),
-    Row("D-008", "Voci del piè di pagina", d008),
-    Row("D-009", "Esporta le impostazioni…", d009),
-    Row("D-010", "Importa le impostazioni…", d010),
-    Row("D-011", "Ripristina i predefiniti…", d011),
-    Row("D-012", "Lingua", d012),
-    Row("D-013", "Copia di sicurezza", d013),
-    Row("D-014", "Scarica Arc Heavy…", d014),
-    Row("D-015", "Esporta diagnostica runtime (24 ore)…", d015),
-    Row("D-016", "Verifica Earendel…", d016),
-    Row("D-017", "Modelli cloud…", d017),
-    Row("D-018", "Progetti locali…", d018),
-    Row("D-019", "App collegate…", d019),
-    Row("D-020", "Sviluppo con un piano per giro…", d020),
-    Row("D-021", "Avvisa quando Arc finisce un lavoro…", d021),
-    Row("D-022", "Tieni sveglio il Mac mentre Arc lavora…", d022),
-    Row("D-023", "Lingua della chat", d023),
-    Row("D-024", "Tieni sveglio il Mac", d024),
-    Row("D-025", "Anteprima", d025),
-    Row("D-026", "Tipo di avatar", d026),
-    Row("D-027", "Nome", d027),
-    Row("D-028", "Iniziali", d028),
-    Row("D-029", "Immagine › Scegli…", d029),
-    Row("D-030", "Immagine › Rimuovi", d030),
-    Row("D-031", "Anteprima", d031),
-    Row("D-032", "Avatar di Arc", d032),
-    Row("D-033", "Apri Quick Entry da qualunque app con", d033),
-    Row("D-034", "Pulsante combinazione", d034),
-    Row("D-035", "Ripristina", d035),
-    Row("D-036", "Rifai la presentazione (Rifai…)", d036),
-    Row("D-037", "Anteprima dell’aspetto", d037),
-    Row("D-038", "Tema", d038),
-    Row("D-039", "Colore d’accento", d039),
-    Row("D-040", "Carattere dell’interfaccia", d040),
-    Row("D-041", "Scala dell’interfaccia", d041),
-    Row("D-042", "Testo della chat", d042),
-    Row("D-043", "Interlinea della chat", d043),
-    Row("D-044", "Carattere del codice", d044),
-    Row("D-045", "Dimensione del codice", d045),
-    Row("D-046", "Densità", d046),
-    Row("D-047", "Larghezza dei messaggi", d047),
-    Row("D-048", "Mostra il ragionamento aperto", d048),
-    Row("D-049", "Chiamate degli strumenti", d049),
-    Row("D-050", "Diff dei file", d050),
-    Row("D-051", "Riduci le animazioni", d051),
-    Row("D-052", "Disposizione della finestra", d052),
-    Row("D-053", "Notifiche di Earendel", d053),
-    Row("D-054", "Prova notifica", d054),
-    Row("D-055", "Approvazione richiesta", d055),
-    Row("D-056", "Arc ha bisogno di una risposta", d056),
-    Row("D-057", "Risposta pronta", d057),
-    Row("D-058", "Lavoro non riuscito", d058),
-    Row("D-059", "Lavoro in background finito", d059),
-    Row("D-060", "Cerca una scorciatoia", d060),
-    Row("D-061", "Elenco (21 comandi)", d061),
-    Row("D-062", "Pulsante combinazione di un comando", d062),
-    Row("D-063", "Registrazione rifiutata", d063),
-    Row("D-064", "Togli (x accanto)", d064),
-    Row("D-065", "Avviso doppione", d065),
-    Row("D-066", "Ripristina tutte", d066),
-    Row("D-067", "Personalità di Arc", d067),
-    Row("D-068", "Fuso orario", d068),
-    Row("D-069", "Errore di salvataggio", d069),
-    Row("D-070", "Archivia le chat inattive", d070),
-    Row("D-071", "Chat archiviate", d071),
-    Row("D-072", "Ripristina", d072),
-    Row("D-073", "Cartella dei progetti nuovi (Scegli…)", d073),
-    Row("D-074", "Arc Light", d074),
-    Row("D-075", "Arc Medium", d075),
-    Row("D-076", "Scarica e configura (Light/Medium)", d076),
-    Row("D-077", "Arc Heavy · Scarica Arc Heavy… / Arc Heavy…", d077),
-    Row("D-078", "Usa i modelli cloud", d078),
-    Row("D-079", "Attivo", d079),
-    Row("D-080", "Chiave API · Salva chiave", d080),
-    Row("D-081", "Chiave API · Rimuovi", d081),
-    Row("D-082", "Modelli · Prezzi ufficiali", d082),
-    Row("D-083", "Aggiungi un modello", d083),
-    Row("D-084", "Budget giornaliero · Salva", d084),
-    Row("D-085", "Speso oggi", d085),
-    Row("D-086", "Modello di riserva", d086),
-    Row("D-087", "Aiutanti in parallelo", d087),
-    Row("D-088", "Progetti locali (Apri…)", d088),
-    Row("D-089", "Cartella di lavoro (Scegli…)", d089),
-    Row("D-090", "Cerca repository in · Aggiungi…", d090),
-    Row("D-091", "Cerca repository in · Svuota", d091),
-    Row("D-092", "Escludi", d092),
-    Row("D-093", "Importa… (per repository)", d093),
-    Row("D-094", "Variabili del terminale", d094),
-    Row("D-095", "Comandi di Arc (testo)", d095),
-    Row("D-096", "Approvazione dei comandi", d096),
-    Row("D-097", "Attesa dell’approvazione", d097),
-    Row("D-098", "Comandi sempre permessi · Togli", d098),
-    Row("D-099", "Oscura i segreti", d099),
-    Row("D-100", "Elenco", d100),
-    Row("D-101", "Interruttore del servizio", d101),
-    Row("D-102", "Collega / Collega di nuovo", d102),
-    Row("D-103", "Incolla qui il token · Salva token · Crea un token (GitHub)", d103),
-    Row("D-104", "Scollega", d104),
-    Row("D-105", "Modifiche permesse senza chiedere", d105),
-    Row("D-106", "▸ Strumenti che Arc può usare: N di M", d106),
-    Row("D-107", "Installa… / Installa in un progetto Unity… / Aggiungi a un altro progetto… / Disinstalla", d107),
-    Row("D-108", "Consenti / Rifiuta (richiesta in attesa)", d108),
-    Row("D-109", "Elenco", d109),
-    Row("D-110", "Consenti / Non consentire", d110),
-    Row("D-111", "Revoca", d111),
-    Row("D-112", "Scorciatoia della dettatura", d112),
-    Row("D-113", "Lingua della dettatura", d113),
-    Row("D-114", "Durata massima della registrazione", d114),
-    Row("D-115", "Leggi le risposte ad alta voce", d115),
-    Row("D-116", "Voce", d116),
-    Row("D-117", "Elenco", d117),
-    Row("D-118", "Aggiungi qualcosa che Arc deve sapere di te · Aggiungi", d118),
-    Row("D-119", "Modifica · Salva / Annulla", d119),
-    Row("D-120", "Elimina", d120),
-    Row("D-121", "Conferma (proposta)", d121),
-    Row("D-122", "Usa la memoria anche con modelli fuori da questo Mac", d122),
-    Row("D-123", "Copia di sicurezza (Fai una copia ora…)", d123),
-    Row("D-124", "Verifica Earendel (Verifica…)", d124),
-    Row("D-125", "Diagnostica runtime (Esporta…)", d125),
-    Row("D-126", "Sviluppo con un piano per giro", d126),
-    Row("D-127", "Passi massimi di un lavoro", d127),
-    Row("D-128", "Tentativi se il modello si interrompe", d128),
-    Row("D-129", "Lettura massima di un file (KB)", d129),
-    Row("D-130", "Uscita di un comando mostrata ad Arc (byte)", d130),
+    Row("D-001", "Impostazioni… (⌘,)", guarded(d001)),
+    Row("D-002", "Elenco sezioni", guarded(d002)),
+    Row("D-003", "Sottosezione", guarded(d003)),
+    Row("D-004", "Percorso", guarded(d004)),
+    Row("D-005", "Campo «Cerca (⌘F)»", guarded(d005)),
+    Row("D-006", "Risultati", guarded(d006)),
+    Row("D-007", "Salto alla voce", guarded(d007)),
+    Row("D-008", "Voci del piè di pagina", guarded(d008)),
+    Row("D-009", "Esporta le impostazioni…", guarded(d009)),
+    Row("D-010", "Importa le impostazioni…", guarded(d010)),
+    Row("D-011", "Ripristina i predefiniti…", guarded(d011)),
+    Row("D-012", "Lingua", guarded(d012)),
+    Row("D-013", "Copia di sicurezza", guarded(d013)),
+    Row("D-014", "Scarica Arc Heavy…", guarded(d014)),
+    Row("D-015", "Esporta diagnostica runtime (24 ore)…", guarded(d015)),
+    Row("D-016", "Verifica Earendel…", guarded(d016)),
+    Row("D-017", "Modelli cloud…", guarded(d017)),
+    Row("D-018", "Progetti locali…", guarded(d018)),
+    Row("D-019", "App collegate…", guarded(d019)),
+    Row("D-020", "Sviluppo con un piano per giro…", guarded(d020)),
+    Row("D-021", "Avvisa quando Arc finisce un lavoro…", guarded(d021)),
+    Row("D-022", "Tieni sveglio il Mac mentre Arc lavora…", guarded(d022)),
+    Row("D-023", "Lingua della chat", guarded(d023)),
+    Row("D-024", "Tieni sveglio il Mac", guarded(d024)),
+    Row("D-025", "Anteprima", guarded(d025)),
+    Row("D-026", "Tipo di avatar", guarded(d026)),
+    Row("D-027", "Nome", guarded(d027)),
+    Row("D-028", "Iniziali", guarded(d028)),
+    Row("D-029", "Immagine › Scegli…", guarded(d029)),
+    Row("D-030", "Immagine › Rimuovi", guarded(d030)),
+    Row("D-031", "Anteprima", guarded(d031)),
+    Row("D-032", "Avatar di Arc", guarded(d032)),
+    Row("D-033", "Apri Quick Entry da qualunque app con", guarded(d033)),
+    Row("D-034", "Pulsante combinazione", guarded(d034)),
+    Row("D-035", "Ripristina", guarded(d035)),
+    Row("D-036", "Rifai la presentazione (Rifai…)", guarded(d036)),
+    Row("D-037", "Anteprima dell’aspetto", guarded(d037)),
+    Row("D-038", "Tema", guarded(d038)),
+    Row("D-039", "Colore d’accento", guarded(d039)),
+    Row("D-040", "Carattere dell’interfaccia", guarded(d040)),
+    Row("D-041", "Scala dell’interfaccia", guarded(d041)),
+    Row("D-042", "Testo della chat", guarded(d042)),
+    Row("D-043", "Interlinea della chat", guarded(d043)),
+    Row("D-044", "Carattere del codice", guarded(d044)),
+    Row("D-045", "Dimensione del codice", guarded(d045)),
+    Row("D-046", "Densità", guarded(d046)),
+    Row("D-047", "Larghezza dei messaggi", guarded(d047)),
+    Row("D-048", "Mostra il ragionamento aperto", guarded(d048)),
+    Row("D-049", "Chiamate degli strumenti", guarded(d049)),
+    Row("D-050", "Diff dei file", guarded(d050)),
+    Row("D-051", "Riduci le animazioni", guarded(d051)),
+    Row("D-052", "Disposizione della finestra", guarded(d052)),
+    Row("D-053", "Notifiche di Earendel", guarded(d053)),
+    Row("D-054", "Prova notifica", guarded(d054)),
+    Row("D-055", "Approvazione richiesta", guarded(d055)),
+    Row("D-056", "Arc ha bisogno di una risposta", guarded(d056)),
+    Row("D-057", "Risposta pronta", guarded(d057)),
+    Row("D-058", "Lavoro non riuscito", guarded(d058)),
+    Row("D-059", "Lavoro in background finito", guarded(d059)),
+    Row("D-060", "Cerca una scorciatoia", guarded(d060)),
+    Row("D-061", "Elenco (21 comandi)", guarded(d061)),
+    Row("D-062", "Pulsante combinazione di un comando", guarded(d062)),
+    Row("D-063", "Registrazione rifiutata", guarded(d063)),
+    Row("D-064", "Togli (x accanto)", guarded(d064)),
+    Row("D-065", "Avviso doppione", guarded(d065)),
+    Row("D-066", "Ripristina tutte", guarded(d066)),
+    Row("D-067", "Personalità di Arc", guarded(d067)),
+    Row("D-068", "Fuso orario", guarded(d068)),
+    Row("D-069", "Errore di salvataggio", guarded(d069)),
+    Row("D-070", "Archivia le chat inattive", guarded(d070)),
+    Row("D-071", "Chat archiviate", guarded(d071)),
+    Row("D-072", "Ripristina", guarded(d072)),
+    Row("D-073", "Cartella dei progetti nuovi (Scegli…)", guarded(d073)),
+    Row("D-074", "Arc Light", guarded(d074)),
+    Row("D-075", "Arc Medium", guarded(d075)),
+    Row("D-076", "Scarica e configura (Light/Medium)", guarded(d076)),
+    Row("D-077", "Arc Heavy · Scarica Arc Heavy… / Arc Heavy…", guarded(d077)),
+    Row("D-078", "Usa i modelli cloud", guarded(d078)),
+    Row("D-079", "Attivo", guarded(d079)),
+    Row("D-080", "Chiave API · Salva chiave", guarded(d080)),
+    Row("D-081", "Chiave API · Rimuovi", guarded(d081)),
+    Row("D-082", "Modelli · Prezzi ufficiali", guarded(d082)),
+    Row("D-083", "Aggiungi un modello", guarded(d083)),
+    Row("D-084", "Budget giornaliero · Salva", guarded(d084)),
+    Row("D-085", "Speso oggi", guarded(d085)),
+    Row("D-086", "Modello di riserva", guarded(d086)),
+    Row("D-087", "Aiutanti in parallelo", guarded(d087)),
+    Row("D-088", "Progetti locali (Apri…)", guarded(d088)),
+    Row("D-089", "Cartella di lavoro (Scegli…)", guarded(d089)),
+    Row("D-090", "Cerca repository in · Aggiungi…", guarded(d090)),
+    Row("D-091", "Cerca repository in · Svuota", guarded(d091)),
+    Row("D-092", "Escludi", guarded(d092)),
+    Row("D-093", "Importa… (per repository)", guarded(d093)),
+    Row("D-094", "Variabili del terminale", guarded(d094)),
+    Row("D-095", "Comandi di Arc (testo)", guarded(d095)),
+    Row("D-096", "Approvazione dei comandi", guarded(d096)),
+    Row("D-097", "Attesa dell’approvazione", guarded(d097)),
+    Row("D-098", "Comandi sempre permessi · Togli", guarded(d098)),
+    Row("D-099", "Oscura i segreti", guarded(d099)),
+    Row("D-100", "Elenco", guarded(d100)),
+    Row("D-101", "Interruttore del servizio", guarded(d101)),
+    Row("D-102", "Collega / Collega di nuovo", guarded(d102)),
+    Row("D-103", "Incolla qui il token · Salva token · Crea un token (GitHub)", guarded(d103)),
+    Row("D-104", "Scollega", guarded(d104)),
+    Row("D-105", "Modifiche permesse senza chiedere", guarded(d105)),
+    Row("D-106", "▸ Strumenti che Arc può usare: N di M", guarded(d106)),
+    Row("D-107", "Installa… / Installa in un progetto Unity… / Aggiungi a un altro progetto… / Disinstalla", guarded(d107)),
+    Row("D-108", "Consenti / Rifiuta (richiesta in attesa)", guarded(d108)),
+    Row("D-109", "Elenco", guarded(d109)),
+    Row("D-110", "Consenti / Non consentire", guarded(d110)),
+    Row("D-111", "Revoca", guarded(d111)),
+    Row("D-112", "Scorciatoia della dettatura", guarded(d112)),
+    Row("D-113", "Lingua della dettatura", guarded(d113)),
+    Row("D-114", "Durata massima della registrazione", guarded(d114)),
+    Row("D-115", "Leggi le risposte ad alta voce", guarded(d115)),
+    Row("D-116", "Voce", guarded(d116)),
+    Row("D-117", "Elenco", guarded(d117)),
+    Row("D-118", "Aggiungi qualcosa che Arc deve sapere di te · Aggiungi", guarded(d118)),
+    Row("D-119", "Modifica · Salva / Annulla", guarded(d119)),
+    Row("D-120", "Elimina", guarded(d120)),
+    Row("D-121", "Conferma (proposta)", guarded(d121)),
+    Row("D-122", "Usa la memoria anche con modelli fuori da questo Mac", guarded(d122)),
+    Row("D-123", "Copia di sicurezza (Fai una copia ora…)", guarded(d123)),
+    Row("D-124", "Verifica Earendel (Verifica…)", guarded(d124)),
+    Row("D-125", "Diagnostica runtime (Esporta…)", guarded(d125)),
+    Row("D-126", "Sviluppo con un piano per giro", guarded(d126)),
+    Row("D-127", "Passi massimi di un lavoro", guarded(d127)),
+    Row("D-128", "Tentativi se il modello si interrompe", guarded(d128)),
+    Row("D-129", "Lettura massima di un file (KB)", guarded(d129)),
+    Row("D-130", "Uscita di un comando mostrata ad Arc (byte)", guarded(d130)),
 ]
