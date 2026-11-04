@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Voice: the microphone closes when the call ends or the chat changes
+- After «Termina» and ⌘N the voice log had no «stop»: the microphone closed only when the chat page stopped the
+  exact track it had been given. Every open microphone now also closes when the call's button leaves the page,
+  when another chat opens and when the page is hidden, with one «stop» in the log.
+
 ### Chat: an attached video is read again
 - A .mov attached to a chat was uploaded but never read, and Arc said it could not open videos. The chat's
   database had kept an empty list of transcribed uploads from its first start, and a saved value wins over the
