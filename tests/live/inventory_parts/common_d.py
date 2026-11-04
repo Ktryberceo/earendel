@@ -51,18 +51,19 @@ class DRun:
         self.notes.append(text)
 
     def changed(self, text, file: str | None = None, needle: str | None = None) -> None:
-        """Why the row no longer matches the app. With `file` and `needle` (or `text` given as such a
-        triple) the reason cites the source line that makes it so by design, found at run time; a
-        reason whose line is gone is a FAIL, never a CHANGED (second night pass 2026-11-04: cited
-        lines had drifted and D-001 named a size the app no longer has)."""
+        """What the app does now where the inventory (final26) said otherwise. The row's checks
+        verify the new behaviour, so it is PASS or FAIL like any other (2026-11-05: CHANGED hid
+        the real pass rate). With `file` and `needle` (or `text` as such a triple) the reason cites
+        the source line that makes it so by design, found at run time; a reason whose line is gone
+        is a FAIL."""
         if isinstance(text, tuple):
             text, file, needle = text
         if file is None:
-            self.change.append(text)
+            self.notes.insert(0, f"now: {text}")
             return
         at = d_source_line(file, needle)
         if at:
-            self.change.append(f"{text} ({at})")
+            self.notes.insert(0, f"now, by design: {text} ({at})")
         else:
             self.fails.append(f"NO: the design reason is gone from {file} («{needle}»): {text}")
 
@@ -71,8 +72,6 @@ class DRun:
             return "PASS", f"dry run: {len(self.ctx.d.trace) - self.start} driver actions"
         if self.fails:
             return "FAIL", "; ".join(self.fails + self.notes)
-        if self.change:
-            return "CHANGED", "; ".join(self.change + self.notes)
         return "PASS", "; ".join(self.notes)
 
 
