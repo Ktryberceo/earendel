@@ -562,6 +562,40 @@ func execute(_ args: [String]) throws -> String {
             usleep(50_000)
         }
 
+    case "hidchord":
+        // hidchord <keycode> <mods>: like hidkey, but each modifier key is held down first (its own
+        // flagsChanged event) and let go after, as a person types the chord. A Carbon hot key
+        // (RegisterEventHotKey: Quick Entry) is matched against the modifier keys held, which a
+        // lone key event with flags set does not change (inventory B-097…B-104, 2026-11-04).
+        guard o.positional.count >= 1, let code = CGKeyCode(o.positional[0]) else { throw Failure(code: 2, message: "usage: hidchord <keycode> [mods]") }
+        let names = o.positional.count > 1 ? o.positional[1].split(separator: ",").map(String.init) : []
+        let keys: [String: (CGKeyCode, CGEventFlags)] = ["cmd": (55, .maskCommand), "shift": (56, .maskShift),
+                                                         "opt": (58, .maskAlternate), "alt": (58, .maskAlternate), "ctrl": (59, .maskControl)]
+        let source = CGEventSource(stateID: .hidSystemState)
+        var held = CGEventFlags()
+        for name in names {
+            guard let (key, flag) = keys[name] else { throw Failure(code: 2, message: "unknown modifier \(name)") }
+            held.insert(flag)
+            let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: true)!
+            e.flags = held
+            e.post(tap: .cghidEventTap)
+            usleep(40_000)
+        }
+        for down in [true, false] {
+            let e = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down)!
+            e.flags = held
+            e.post(tap: .cghidEventTap)
+            usleep(50_000)
+        }
+        for name in names.reversed() {
+            let (key, flag) = keys[name]!
+            held.remove(flag)
+            let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: false)!
+            e.flags = held
+            e.post(tap: .cghidEventTap)
+            usleep(40_000)
+        }
+
     case "click", "dclick", "rclick", "mclick":
         // click <x> <y> [mods] · dclick <x> <y> · rclick <x> <y> · mclick <x> <y>: a real pointer
         // click at screen points (left with modifiers, double, right, middle). Only --foreground runs

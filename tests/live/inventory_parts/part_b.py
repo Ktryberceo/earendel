@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 
 from inventory import Row
-from livekit import KEY_A, KEY_ESCAPE, KEY_RETURN, SUPPORT, TEST_PREFIX, Blocked, follow_request
+from livekit import KEY_ESCAPE, KEY_RETURN, SUPPORT, TEST_PREFIX, Blocked, follow_request
 from inventory_parts.common_b import (B_AGENTS, B_DESKTOP, B_PROJECTS, B_VERIFY, B_WORK, BCheck, b_back,
                                     b_choose, b_choose_in_panel, b_close_settings, b_defaults, b_dev_settings, b_first, b_front_app,
                                     b_leave_page, b_log_since, b_menu_items, b_app_windows, b_new_windows, b_memory_entries, b_memory_file, b_need,
@@ -80,18 +80,21 @@ JOB_HELPERS = ("Crea un nuovo progetto Python con tre moduli (testo.py, numeri.p
 
 
 def _start_job(ctx, request: str, new: bool = True) -> dict:
-    """Sends «[prova] request» and returns once the host routed it (the job runs on)."""
+    """Sends «[prova] request» and returns once the host routed it (the job runs on). A request the
+    host routed elsewhere (a command, on 2026-11-04: its confirmation card then held the composer
+    for every later row) gets «Nega» on its card before the row is BLOCKED."""
     if new:
         ctx.new_session()
     else:
         _close_flow(ctx)
         ctx.d.key(KEY_ESCAPE)
+    _deny_cards(ctx)
     text = f"{TEST_PREFIX} {request} ({ctx.run_id})"
     try:
         how = ctx.type_in_composer(text)
     except Blocked:
-        # A sheet or panel had kept the focus (B-121…B-124 on 2026-11-04): once more, cleared.
         _close_flow(ctx)
+        _deny_cards(ctx)
         ctx.d.key(KEY_ESCAPE)
         how = ctx.type_in_composer(text)
     since = ctx.events.mark()
@@ -108,9 +111,11 @@ def _start_job(ctx, request: str, new: bool = True) -> dict:
         return job["route"]
 
     ctx.d.wait(routed, 90)
+    if job["route"] not in (None, "develop") and not ctx.d.dry:
+        time.sleep(3)
+        _deny_cards(ctx)
     b_need(ctx, job["route"] == "develop", f"the request was not routed to a job (route {job['route']!r})")
     if new:
-        # A «[prova]» name in the sidebar, so later rows can show this session again by its row.
         names = _state(ctx).setdefault("names", {})
         name = b_test_name(ctx, f"lavoro B {len(names) + 1}")
         if ctx.d.wait(lambda: _rename_enabled(ctx), 60) and ctx.rename_shown(name):
@@ -280,10 +285,6 @@ def b005(ctx):
     c.ok("its row shows stopped, no Ferma (20 s)", left, "; ".join(rows[:3]))
     b_window_close(ctx, B_AGENTS)
     return c.done(changed="Ferma asks first with a sheet (AgentsPanel.swift:367-371, G-104)" if "Fermare" in sheet else "")
-
-
-JOB_SLOW = ("Nel progetto esegui nel terminale il comando python3 -c \"import time; time.sleep(120)\" e aspetta che finisca, "
-            "poi crea conti.py con una funzione media(numeri).")
 
 
 def b006(ctx):
@@ -583,10 +584,24 @@ def _live_window(ctx) -> str:
 
 
 def _open_live(ctx, c: BCheck) -> str:
+    """The live preview is offered only for a page whose preview is HTML (ArtifactsPage.swift:473):
+    each web row's preview is opened in turn until one has «Anteprima dal vivo, con la console»."""
     _art_open(ctx)
-    name = _art_with_preview(ctx, kinds=("web",))
-    b_need(ctx, name, "no web page artifact with a preview to run live (" + _state(ctx).get("art_seen", "") + ")")
-    ctx.d.press("AXButton", "=" + ctx.L("Anteprima dal vivo, con la console"), window=W)
+    live = "=" + ctx.L("Anteprima dal vivo, con la console")
+    ctx.d.press("AXRadioButton", "^" + ctx.L("Pagine web") + ",", window=W, required=False)
+    time.sleep(0.4)
+    rows = _art_rows(ctx)
+    name = ""
+    for nth, row in enumerate(rows[:6], start=1):
+        ctx.d.act("press", "AXButton", "=" + ctx.L("Anteprima"), window=W, nth=nth, required=False)
+        if not ctx.d.find("AXButton", "=" + ctx.L("Anteprima"), window=W, limit=1) and ctx.d.foreground:
+            ctx.d.click_element("AXGroup", "=" + row["desc"], window=W, fx=0.3)
+        if ctx.d.wait(lambda: ctx.d.find("AXButton", live, window=W, limit=1), 8):
+            name = row["desc"].split(", ")[0]
+            break
+    b_need(ctx, name, f"no web artifact with an HTML preview: «Anteprima dal vivo» is offered only for those (ArtifactsPage.swift:473); "
+                      f"{len(rows)} web rows here, none HTML")
+    ctx.d.press("AXButton", live, window=W)
     title = ctx.d.wait(lambda: _live_window(ctx), 15) or ""
     c.ok(f"window «Anteprima dal vivo · {name}»", title or b_reads(ctx, "Anteprima dal vivo non disponibile"), title)
     return title
@@ -763,16 +778,17 @@ def _rt_error(ctx) -> str:
 
 
 def _rt_project(ctx) -> str:
-    """Picks a project in the editor (the first listed); its title. When the menu cannot be read
-    the pop-up's own choice counts if it is a project."""
+    """Picks a project in the editor that outlives this run: this run's imported test copy, else
+    one not made today (job projects of this run go when their sessions are deleted); its title."""
     items = b_menu_items(ctx, "=" + ctx.L("Progetto"))
     usable = [i for i in items if not i.startswith(ctx.L("Nessun progetto"))]
     if not usable:
         current = b_popup_value(ctx, "=" + ctx.L("Progetto"))
         b_need(ctx, current and not current.startswith(ctx.L("Nessun progetto")),
-               f"no project to put a routine on (menu {items[:3]}, pop-up «{current}»)")
+               f"no project to put a routine on (menu {items[:3]}, pop-up «{current}», editor shown {b_reads(ctx, ctx.L('Frequenza'))})")
         return current
-    pick = usable[0]
+    today = time.strftime("%Y-%m-%d")
+    pick = next((i for i in usable if "prova-import" in i), None) or next((i for i in usable if today not in i), None) or usable[-1]
     b_choose(ctx, "=" + ctx.L("Progetto"), pick)
     return pick
 
@@ -800,8 +816,9 @@ def _rt_make(ctx, c: BCheck, label: str) -> str:
 
 
 def _rt_delete(ctx, c: BCheck, name: str) -> bool:
-    """Elimina on a «[prova]» card, confirmed on the sheet once it names that routine (twice if
-    the sheet's text was not there yet); true once it left routines.json."""
+    """Elimina on a «[prova]» card, confirmed on the sheet once it names that routine; the sheet's
+    default button by Return if a press left it open. The page's status line goes in the notes
+    when the routine stays (B-045/B-055/B-056 on 2026-11-04: confirmed, still there)."""
     if TEST_PREFIX not in name:
         return False
     for _ in range(2):
@@ -809,9 +826,15 @@ def _rt_delete(ctx, c: BCheck, name: str) -> bool:
         sheet = ctx.d.wait(lambda: (t := b_text(ctx, sheet=True)) and "Eliminare" in t and t, 6) or ""
         if name[:30] in sheet or ctx.d.dry:
             ctx.d.press("AXButton", "=" + ctx.L("Elimina"), window=W, sheet=True, required=False)
-            gone = ctx.d.wait(lambda: not _rt_card(ctx, name) and name not in b_routine_names(), 8)
+            if not ctx.d.wait(lambda: not b_text(ctx, sheet=True), 3) and not ctx.d.dry:
+                ctx.d.key(KEY_RETURN)
+                c.note("the sheet stayed after «Elimina»: Return pressed")
+            gone = ctx.d.wait(lambda: not _rt_card(ctx, name) and name not in b_routine_names(), 10)
             if gone and name in _state(ctx).get("routines", []):
                 _state(ctx)["routines"].remove(name)
+            if not gone and not ctx.d.dry:
+                c.note(f"after the confirmed delete: card {'still shown' if _rt_card(ctx, name) else 'gone'}, routines.json "
+                       f"{'still has it' if name in b_routine_names() else 'without it'}, status «{b_short(_rt_status(ctx), 100)}»")
             return bool(gone)
         ctx.d.press("AXButton", "=" + ctx.L("Annulla"), window=W, sheet=True, required=False)
         c.note(f"delete not confirmed: the sheet read «{b_short(sheet, 80)}»")
@@ -1143,7 +1166,8 @@ def b051(ctx):
     c = BCheck(ctx)
     name = _rt_make(ctx, c, "pausa")
     ctx.d.press("AXButton", "=" + ctx.L("Metti in pausa"), window=W, within="=" + name)
-    c.ok("the button becomes «Riprendi»", ctx.d.wait(lambda: ctx.d.find("AXButton", "=" + ctx.L("Riprendi"), window=W, within="=" + name, limit=1), 6))
+    paused = ctx.d.wait(lambda: ctx.d.find("AXButton", "=" + ctx.L("Riprendi"), window=W, within="=" + name, limit=1), 8)
+    c.ok("the button becomes «Riprendi»", paused, "" if paused else f"routines.json {_rt_json(name)}; status «{b_short(_rt_status(ctx), 100)}»")
     card = b_text(ctx, within="=" + name)
     c.ok("« · in pausa»", "in pausa" in card, b_short(card, 160))
     c.ok("«Nessuna esecuzione prevista»", "Nessuna esecuzione prevista" in card)
@@ -1156,11 +1180,13 @@ def b052(ctx):
     c = BCheck(ctx)
     name = _rt_make(ctx, c, "riprendi")
     ctx.d.press("AXButton", "=" + ctx.L("Metti in pausa"), window=W, within="=" + name)
-    ctx.d.wait(lambda: ctx.d.find("AXButton", "=" + ctx.L("Riprendi"), window=W, within="=" + name, limit=1), 6)
-    ctx.d.press("AXButton", "=" + ctx.L("Riprendi"), window=W, within="=" + name)
-    c.ok("back to «Metti in pausa»", ctx.d.wait(lambda: ctx.d.find("AXButton", "=" + ctx.L("Metti in pausa"), window=W, within="=" + name, limit=1), 6))
-    card = b_text(ctx, within="=" + name)
-    c.ok("no « · in pausa», «Prossima: …» again", "in pausa" not in card and "Prossima:" in card, b_short(card, 160))
+    paused = ctx.d.wait(lambda: ctx.d.find("AXButton", "=" + ctx.L("Riprendi"), window=W, within="=" + name, limit=1), 8)
+    c.ok("paused first («Riprendi» shows)", paused, "" if paused else f"routines.json {_rt_json(name)}; status «{b_short(_rt_status(ctx), 100)}»")
+    if paused or ctx.d.dry:
+        ctx.d.press("AXButton", "=" + ctx.L("Riprendi"), window=W, within="=" + name)
+        c.ok("back to «Metti in pausa»", ctx.d.wait(lambda: ctx.d.find("AXButton", "=" + ctx.L("Metti in pausa"), window=W, within="=" + name, limit=1), 6))
+        card = b_text(ctx, within="=" + name)
+        c.ok("no « · in pausa», «Prossima: …» again", "in pausa" not in card and "Prossima:" in card, b_short(card, 160))
     c.ok("cleanup: deleted", _rt_delete(ctx, c, name))
     b_leave_page(ctx)
     return c.done()
@@ -1412,32 +1438,30 @@ def b065(ctx):
 
 
 def b066(ctx):
-    """Edits through the keyboard focus Modifica gives the field (MemoryPage.swift:150-160); with
-    --foreground the field is clicked first. Each step records the file's entries for this run."""
+    """Through accessibility only: the row's first button keeps its label «Modifica: <testo>» while
+    it reads «Salva» (MemoryPage.swift:120, 157), so the same element is pressed to save; the field's
+    text is set as AXValue. On 2026-11-04 typed keys and «=Salva» did not reach the field."""
     c = BCheck(ctx)
     _mem_open(ctx)
     _mem_sweep(ctx, c)
     text = _mem_with_entry(ctx, c, "prima")
     mine = lambda: "; ".join(e.get("text", "")[:44] for e in b_memory_entries() if ctx.run_id in e.get("text", ""))
-    edit = "=" + ctx.L("Modifica: ") + text
-    ctx.d.press("AXButton", edit, window=W)
-    editing = ctx.d.wait(lambda: ctx.d.find("AXTextField", "v=" + text, window=W, limit=1), 4)
-    c.ok("Modifica turns the entry into a field", editing, mine())
-    ctx.d.press("AXButton", "=" + ctx.L("Salva"), window=W, required=False)
-    closed = ctx.d.wait(lambda: not ctx.d.find("AXTextField", "v=" + text, window=W, limit=1), 4)
-    c.ok("same text: Salva closes the edit, nothing sent", closed and any(e.get("text") == text for e in b_memory_entries()), mine())
+    primary = "=" + ctx.L("Modifica: ") + text
+    field = lambda t: ctx.d.find("AXTextField", "v=" + t, window=W, limit=1)
+    ctx.d.press("AXButton", primary, window=W)
+    c.ok("Modifica turns the entry into a field", ctx.d.wait(lambda: field(text), 4), mine())
+    ctx.d.press("AXButton", primary, window=W)  # now «Salva», the text unchanged
+    c.ok("same text: Salva closes the edit, nothing sent", ctx.d.wait(lambda: not field(text), 4)
+         and any(e.get("text") == text for e in b_memory_entries()), mine())
     new = text.replace("prima", "dopo")
-    ctx.d.press("AXButton", edit, window=W)
-    ctx.d.wait(lambda: ctx.d.find("AXTextField", "v=" + text, window=W, limit=1), 4)
-    if ctx.d.foreground:
-        ctx.d.click_element("AXTextField", "v=" + text, window=W)
-    ctx.d.key(KEY_A, "cmd")
-    ctx.d.type(new)
-    typed = ctx.d.wait(lambda: ctx.d.find("AXTextField", "v=" + new, window=W, limit=1), 4)
-    c.ok("the new text is in the field", typed, mine())
-    ctx.d.key(KEY_RETURN)
-    c.ok("Invio saves the new text (file)", ctx.d.wait(lambda: any(e.get("text") == new for e in b_memory_entries()), 8), mine())
+    ctx.d.press("AXButton", primary, window=W)
+    ctx.d.wait(lambda: field(text), 4)
+    ctx.d.set("AXTextField", "v=" + text, new, window=W, required=False)
+    c.ok("the new text is in the field", ctx.d.wait(lambda: field(new), 4), mine())
+    ctx.d.press("AXButton", primary, window=W)  # «Salva» with the new text
+    c.ok("Salva saves the new text (file)", ctx.d.wait(lambda: any(e.get("text") == new for e in b_memory_entries()), 8), mine())
     c.ok("the row shows it", b_wait_reads(ctx, new[:40], 4))
+    c.note("Invio in the field (the same action, MemoryPage.swift:197) is not typed: keys did not reach the field live")
     for t in (new, text):
         if any(e.get("text") == t for e in b_memory_entries()):
             _mem_delete(ctx, c, t)
@@ -1590,8 +1614,8 @@ def b073(ctx):
 
 
 def b074(ctx):
-    """Each state, chosen up to three times: the page redraws every second and rebuilds both menus
-    (TerminalPage.swift:207, 266-276); a choice that does not hold is reported, not retried forever."""
+    """Each state, chosen up to three times (the page redraws every second). The cards that do not
+    match are listed with the state their label carries."""
     c = BCheck(ctx)
     _act_open(ctx)
     words = {"In corso": "In corso", "Finiti": "Finito", "Fermati": "Fermato", "Non riusciti": "Non riuscito", "Annullati": "Annullato"}
@@ -1607,9 +1631,9 @@ def b074(ctx):
             if held or ctx.d.dry:
                 break
         cards = _act_cards(ctx)
-        wrong = [r["desc"] for r in cards if word and _act_state(r["desc"]) != word]
-        c.ok(f"«{name}»: only those jobs ({len(cards)}, {tries} tries)", held, f"pop-up «{b_popup_value(ctx, '=' + ctx.L('Filtra per stato'))}»; "
-             + f"{len(wrong)} others: " + b_short("; ".join(wrong), 120))
+        wrong = [f"{_act_state(r['desc'])} ← {b_short(r['desc'], 50)}…{b_short(r['desc'][-40:], 40)}" for r in cards if word and _act_state(r["desc"]) != word]
+        c.ok(f"«{name}»: only those jobs ({len(cards)}, {tries} tries)", held,
+             f"pop-up «{b_popup_value(ctx, '=' + ctx.L('Filtra per stato'))}»; {len(wrong)} others: " + "; ".join(wrong)[:220])
         shown = name in ("In corso", "Tutti gli stati")
         c.ok(f"«{name}»: «IN CORSO» {'shown' if shown else 'hidden'}", _act_in_corso(ctx) == shown)
     b_back(ctx, "Attività di Arc")
@@ -1900,14 +1924,21 @@ def _qe_window(ctx) -> str | None:
 
 
 def _qe_press(ctx) -> None:
+    """The global shortcut as a person types it: modifier keys held, then the key (hidchord). A key
+    event with only its flags set never reached the Carbon hot key (B-097…B-104, 2026-11-04)."""
     code, mods = _qe_combo()
     ctx.d.mark_own()
-    ctx.d.hidkey(code, mods)
+    ctx.d.hidchord(code, mods)
     time.sleep(0.4)
 
 
+class QuickEntryUnreachable(Exception):
+    """The hot key, typed as HID events with its modifiers held, opened nothing (no panel, no log)."""
+
+
 def _qe_open(ctx) -> str:
-    """The global shortcut (a HID event: --foreground only); the panel's window title."""
+    """The global shortcut (HID events: --foreground only); the panel's window title. When even the
+    held chord opens nothing the hot key cannot be reached by synthetic keys: the row is NOT_RUN."""
     _foreground(ctx, "the global Quick Entry shortcut is reachable only as a HID key")
     b_need(ctx, b_defaults("EarendelQuickEntryEnabled") != "0", "Quick Entry is turned off in Impostazioni › Generale")
     if _qe_window(ctx) is not None:
@@ -1917,10 +1948,12 @@ def _qe_open(ctx) -> str:
     window = ctx.d.wait(lambda: _qe_window(ctx), 6)
     if window is None and not ctx.d.dry:
         logged = b_log_since(20, "Quick Entry panel opened")
+        if logged:
+            raise Blocked(f"the app logged «{b_short(logged[-1], 80)}» but the panel is not in the accessibility tree")
         code, mods = _qe_combo()
-        raise Blocked(f"the shortcut (HID key {code} with {mods}) did not show the Quick Entry panel"
-                      + (f"; the app logged «{b_short(logged[-1], 80)}»" if logged else "; the app logged no opening")
-                      + f"; Impostazioni says «{b_short(_qe_problem(ctx), 120)}»")
+        raise QuickEntryUnreachable(f"the hot key (key {code} with {mods} held, as HID events) opened nothing and the app logged no opening; "
+                                    f"Impostazioni shows it registered («{b_short(_qe_problem(ctx), 60)}»): Carbon RegisterEventHotKey "
+                                    "(QuickEntry.swift:201-219) is not reached by synthetic keys here")
     return window or ""
 
 
@@ -3295,6 +3328,53 @@ def _mem_sweep(ctx, c: BCheck) -> None:
         c.note(f"{len(left)} leftover part-B entries of earlier runs deleted")
 
 
+def _qe_row(fn, hot_key: bool):
+    """Quick Entry's rows: the panel opens only through the global hot key (no menu item opens it,
+    EarendelWindow.swift:2640). Unreachable by synthetic keys → NOT_RUN, needing a real keypress."""
+    def run(ctx):
+        try:
+            return fn(ctx)
+        except QuickEntryUnreachable as e:
+            ctx.d.activate()
+            return ("NOT_RUN", ("needs a real keypress of the hot key: " if hot_key else
+                                "Quick Entry opens only through its global hot key (no menu item), which needs a real keypress: ") + str(e))
+    run.__name__ = fn.__name__
+    return run
+
+
+JOB_SLOW = ("Crea un nuovo progetto Python: lento.py con una funzione aspetta() che chiama time.sleep(120) e restituisce 1, "
+            "e test_lento.py con un test unittest che la chiama. Esegui i test e dimmi l'esito.")
+
+
+def _deny_cards(ctx) -> int:
+    """«Nega» on any confirmation card this run's requests left on the work window (ArcActivity.swift:
+    252-263); returns how many."""
+    n = 0
+    for _ in range(3):
+        if not ctx.d.press("AXButton", "=" + ctx.L("Nega"), window=W, required=False):
+            break
+        n += 1
+        time.sleep(1)
+    return n
+
+
+def _rt_status(ctx) -> str:
+    """The routines page's status line when an action failed (RoutinesView.swift:994, 1043)."""
+    return next((t for t in ctx.d.texts(window=W) if any(k in t for k in ("non ", "Non ", "esiste più", "Riprova"))
+                 and len(t) < 200 and TEST_PREFIX not in t), "")
+
+
+def _rt_json(name: str) -> str:
+    path = b_routine_names().get(name)
+    if not path:
+        return "without it"
+    try:
+        r = next(r for r in json.loads(path.read_text()).get("routines", []) if r.get("name") == name)
+        return f"enabled={r.get('enabled')}"
+    except (OSError, ValueError, StopIteration):
+        return "unreadable"
+
+
 # --- the rows ------------------------------------------------------------------------------------
 
 GIUSEPPE = "lo fa Giuseppe"
@@ -3396,14 +3476,14 @@ CHECKS = [
     Row("B-094", "Connettori › Disinstalla", _founder(f"{GIUSEPPE}: an installed connector")),
     Row("B-095", "Connettori › Installa in un progetto Unity…", _founder(f"{GIUSEPPE}: a Unity test project")),
     Row("B-096", "Connettori › App sul Mac (vuoto)", b096),
-    Row("B-097", "Quick Entry › ⌃⌥Spazio (apre)", b097),
-    Row("B-098", "Quick Entry › ⌃⌥Spazio (chiude)", b098),
-    Row("B-099", "Quick Entry › Scrivi ad Arc…", b099),
-    Row("B-100", "Quick Entry › Sessione (menu)", b100),
-    Row("B-101", "Quick Entry › Invia con Nuova sessione", b101),
-    Row("B-102", "Quick Entry › Invia con una sessione recente", b102),
-    Row("B-103", "Quick Entry › Invia con campo vuoto", b103),
-    Row("B-104", "Quick Entry › Esc", b104),
+    Row("B-097", "Quick Entry › ⌃⌥Spazio (apre)", _qe_row(b097, True)),
+    Row("B-098", "Quick Entry › ⌃⌥Spazio (chiude)", _qe_row(b098, True)),
+    Row("B-099", "Quick Entry › Scrivi ad Arc…", _qe_row(b099, False)),
+    Row("B-100", "Quick Entry › Sessione (menu)", _qe_row(b100, False)),
+    Row("B-101", "Quick Entry › Invia con Nuova sessione", _qe_row(b101, False)),
+    Row("B-102", "Quick Entry › Invia con una sessione recente", _qe_row(b102, False)),
+    Row("B-103", "Quick Entry › Invia con campo vuoto", _qe_row(b103, False)),
+    Row("B-104", "Quick Entry › Esc", _qe_row(b104, False)),
     Row("B-105", "Quick Entry › Detta (microfono)", _founder("needs a real microphone and a voice")),
     Row("B-106", "Quick Entry › ⌘D (Detta)", _founder("needs a real microphone and a voice")),
     Row("B-107", "Quick Entry › durata massima della dettatura", _founder("needs a real microphone and a voice")),

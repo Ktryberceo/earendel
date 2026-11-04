@@ -180,7 +180,7 @@ class Driver:
     # the Swift tool
 
     def run(self, *args: str, pid: bool = True, quiet: bool = False) -> tuple[int, str]:
-        if args[0] in ("key", "type", "hidkey", "click", "dclick", "rclick", "mclick", "drag", "activate", "press", "focus",
+        if args[0] in ("key", "type", "hidkey", "hidchord", "click", "dclick", "rclick", "mclick", "drag", "activate", "press", "focus",
                        "set", "raise", "menu"):
             self.own_input.append(self.clock())
         argv = [args[0]] + ([str(self.pid)] if pid else []) + [str(a) for a in args[1:]]
@@ -474,6 +474,11 @@ class Driver:
 
     def hidkey(self, code: int, mods: str) -> None:
         self.run("hidkey", str(code), mods, pid=False)
+
+    def hidchord(self, code: int, mods: str) -> None:
+        """A key with its modifier keys held down first (live.swift `hidchord`): what a Carbon hot
+        key such as Quick Entry's answers to."""
+        self.run("hidchord", str(code), mods, pid=False)
 
     def idle_seconds(self) -> float:
         """Seconds since the last real input event (posted-to-pid events do not count)."""
