@@ -13,7 +13,7 @@ import subprocess
 import time
 
 from inventory import Row
-from inventory_parts.common import (menu_window_open, KEY, L, changed, close_popup, close_settings, crumb, default, drop_all,
+from inventory_parts.common import (menu_window_open, KEY, L, close_popup, close_settings, crumb, default, drop_all,
                                     drop_session, ensure_running, flag, goto, items, key, launch, not_run,
                                     open_popup, open_settings, popup, popup_items, prepare, press_menu, prova_session,
                                     quit_app, section_headers, selected_tab, short, show_session, sidebar_rows,
@@ -76,7 +76,7 @@ def menu_renamed(old: str | None, new: str, parts: list[str], where: str):
         got = wait(ctx, lambda: crumb(ctx) == want, 4)
         seen = crumb(ctx)
         close_settings(ctx)
-        return changed(ctx, got, (f"no «{old}»; " if old else "") + f"«{new}» opens «{seen}» (expected «{want}», {where})")
+        return verdict(ctx, got, (f"no «{old}»; " if old else "") + f"«{new}» opens «{seen}» (expected «{want}», {where})")
     return run
 
 
@@ -1202,12 +1202,12 @@ def row_menu_check(label: str, changed_to: str | None = None):
                 sheet = wait(ctx, lambda: ctx.d.find("AXTextField", "*", window=WORK, sheet=True, limit=1), 5)
                 value = ctx.d.value("AXTextField", "*", window=WORK, sheet=True)
                 ctx.d.press("AXButton", "=" + L(ctx, "Annulla"), window=WORK, sheet=True, required=False)
-                return changed(ctx, sheet and value.startswith(name), f"{changed_to}; the sheet opens with «{value}» (Annulla)")
+                return verdict(ctx, sheet and value.startswith(name), f"{changed_to}; the sheet opens with «{value}» (Annulla)")
             row_action(ctx, name, "Elimina…")
             sheet = wait(ctx, lambda: " ".join(ctx.d.texts(window=WORK, sheet=True)), 5) or ""
             ctx.d.press("AXButton", "=" + L(ctx, "Annulla"), window=WORK, sheet=True, required=False)
             still = bool(sidebar_rows(ctx, name))
-            return changed(ctx, TEST_PREFIX in sheet and still, f"{changed_to}; the sheet names «{short(sheet, 80)}»; Annulla keeps the session {still}")
+            return verdict(ctx, TEST_PREFIX in sheet and still, f"{changed_to}; the sheet names «{short(sheet, 80)}»; Annulla keeps the session {still}")
         finally:
             close_popup(ctx)
             restore_filter(ctx, snap)
@@ -1619,7 +1619,7 @@ def a113(ctx):
         at_once = wait(ctx, lambda: flag("EarendelSessionsHidden"), 4)
         ctx.d.press("*", "=" + L(ctx, "Salta"), window=WORK)
         back = wait(ctx, lambda: layout_now() == snap, 4)
-        return changed(ctx, at_once and back, f"the tile applies at once ({layout_now() if not back else 'Concentrato seen'}: sessions hidden "
+        return verdict(ctx, at_once and back, f"the tile applies at once ({layout_now() if not back else 'Concentrato seen'}: sessions hidden "
                        f"{bool(at_once)}) and Salta puts {snap} back {bool(back)} (G-126, G-127){ob}")
     finally:
         close_onboarding(ctx)
