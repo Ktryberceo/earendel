@@ -2301,8 +2301,10 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
         }
         return originalFetch.call(this, input, init);
       };
-      // The chat's own Stop goes away once the host takes a project job over: keep one visible
-      // while the host says this window's open chat has a job running.
+      // The chat's own Stop goes away once the host takes a project job over. While the host says this
+      // window's open chat has a job running, the composer's send button shows as Open WebUI's own Stop
+      // (its classes and icon, in the same place); no composer, no Stop (Giuseppe, 2026-11-05: the
+      // floating red pill was detached from the composer and styled outside the theme).
       (function() {
         let button = null, chat = null, stopping = null;
         const login = function() {
@@ -2312,28 +2314,42 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
           const match = location.pathname.match(/^\\/c\\/([0-9A-Za-z-]{1,64})$/);
           return match ? match[1] : null;
         };
+        const make = function() {
+          const made = document.createElement('button');
+          made.id = 'earendel-arc-stop';
+          made.type = 'button';
+          made.className = 'bg-white hover:bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-white dark:hover:bg-gray-800 transition rounded-full p-[0.3125rem] self-center';
+          made.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-5" aria-hidden="true">' +
+            '<path fill-rule="evenodd" d="M2.25 12c0-5.385 4.365-9.75 9.75-9.75s9.75 4.365 9.75 9.75-4.365 9.75-9.75 9.75S2.25 17.385 2.25 12zm6-2.438c0-.724.588-1.312 1.313-1.312h4.874c.725 0 1.313.588 1.313 1.313v4.874c0 .725-.588 1.313-1.313 1.313H9.564a1.312 1.312 0 01-1.313-1.313V9.564z" clip-rule="evenodd"/></svg>';
+          made.addEventListener('click', function(event) {
+            event.preventDefault();
+            if (!chat || stopping) return;
+            stopping = chat;
+            show(true);
+            window.fetch('/api/tasks/chat/' + encodeURIComponent(chat) + '/stop', {method: 'POST', headers: {
+              'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'Content-Type': 'application/json'
+            }, body: '{}'}).catch(() => {}).finally(() => setTimeout(poll, 500));
+          });
+          return made;
+        };
         const show = function(visible) {
-          if (!document.body) return;
-          if (!button) {
-            button = document.createElement('button');
-            button.id = 'earendel-arc-stop';
-            button.type = 'button';
-            button.style.cssText = 'position:fixed;right:24px;bottom:110px;z-index:2147483000;padding:8px 16px;' +
-              'border-radius:999px;border:0;background:#b42318;color:#fff;font:600 13px -apple-system,system-ui,sans-serif;' +
-              'box-shadow:0 2px 10px rgba(0,0,0,.25);cursor:pointer';
-            button.addEventListener('click', function() {
-              if (!chat || stopping) return;
-              stopping = chat;
-              show(true);
-              window.fetch('/api/tasks/chat/' + encodeURIComponent(chat) + '/stop', {method: 'POST', headers: {
-                'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'Content-Type': 'application/json'
-              }, body: '{}'}).catch(() => {}).finally(() => setTimeout(poll, 500));
-            });
-            document.body.appendChild(button);
+          const send = document.getElementById('send-message-button');
+          if (!send) {
+            if (button && button.parentElement) button.remove();
+            return;
           }
+          // Open WebUI may draw the composer again: the Stop follows its send button.
+          if (visible && (!button || button.previousElementSibling !== send)) {
+            button = button || make();
+            send.insertAdjacentElement('afterend', button);
+          }
+          send.style.display = visible ? 'none' : '';
+          if (!button) return;
           button.style.display = visible ? '' : 'none';
           button.disabled = stopping !== null && stopping === chat;
-          button.textContent = button.disabled ? '\(jsString(stoppingLabel))' : '\(jsString(stopLabel))';
+          const label = button.disabled ? '\(jsString(stoppingLabel))' : '\(jsString(stopLabel))';
+          button.setAttribute('aria-label', label);
+          button.title = label;
         };
         const poll = function() {
           const id = openChat();
