@@ -21,7 +21,7 @@ from scenarios import WORK
 
 from inventory_parts.common_d import (D_KEYS, DRun, d_at, d_cancel_panel, d_choose, d_close, d_crumb, d_crumb_for,
                                     d_default, d_dialog_text, d_fill, d_flip, d_goto, d_json, d_open, d_panel,
-                                    d_pick, d_pill, d_popup, d_press_opening, d_close_panels, d_dismiss, d_pref_diff, d_prefs, d_search, d_search_field,
+                                    d_pick, d_pill, d_popup, d_press_opening, d_close_panels, d_dismiss, d_press_row, d_pref_diff, d_prefs, d_search, d_search_field,
                                     d_settings_window, d_sheet_button, d_shows, d_store, d_switch, d_tiny_png,
                                     d_wait_store)
 
@@ -163,8 +163,7 @@ def d001(ctx):
     r.ok("⌘, opens Impostazioni", opened)
     r.ok(f"on the last section ({last})", d_crumb(ctx).startswith(d_crumb_for(ctx, last)), d_crumb(ctx))
     r.ok("the first key goes to the search", d.focused("AXTextField", d_search_field(ctx), window=W))
-    r.changed("fixed size following the main window less a margin (920×640 at least, SettingsWindow.swift:174-195) "
-              "instead of 900×640 resizable; the search has the focus on opening (G-017, G-020)")
+    r.changed(*("the window is not resizable: it follows the main window less a margin, never under 1100×760 (SettingsControls.swift windowSize, SettingsWindow.swift «Not resizable by hand»); the search has the focus on opening (final26 #38)", "SettingsWindow.swift", "Not resizable by hand"))
     return r.verdict()
 
 
@@ -184,8 +183,7 @@ def d002(ctx):
         if len(subs) > 1:
             listed = [s for s in subs if d.exists("AXButton", "=" + ctx.L(s), window=W)]
             r.ok(f"{title} expands to {len(subs)} subsections", len(listed) == len(subs), ", ".join(listed))
-    r.changed("16 sections: Fornitori between Sessioni and Modelli; Modelli holds Sotto-agenti and Riserva "
-              "(SettingsSections.swift:6, 53-63)")
+    r.changed(*("16 sections: Fornitori between Sessioni and Modelli; Modelli holds Sotto-agenti and Riserva (the section enum)", "SettingsSections.swift", "case general, appearance, notifications, shortcuts, chat, sessions, providers, models"))
     return r.verdict()
 
 
@@ -198,8 +196,7 @@ def d003(ctx):
         for sub in subs:
             d_goto(ctx, title, sub)
             r.ok(f"{title} › {sub}", d_at(ctx, title, sub, timeout=2), d_crumb(ctx))
-    r.changed("every subsection is a page of its own (SettingsSections.swift:65-66, SettingsWindow.swift:212-215); "
-              "no page scrolls to a group any more, so anomaly 3 is gone (G-019)")
+    r.changed(*("every subsection is a page of its own (final26 #6), so no page scrolls to a group and anomaly 3 is gone", "SettingsSections.swift", "Every subsection is a page of its own (final26 #6"))
     return r.verdict()
 
 
@@ -213,7 +210,7 @@ def d004(ctx):
     r.ok("«Impostazioni» → Generale › Lingua", d_at(ctx, "Generale", "Lingua"), d_crumb(ctx))
     d_goto(ctx, "Progetti")
     r.ok("a section with one subsection stops at the section", d_at(ctx, "Progetti"), d_crumb(ctx))
-    r.changed("the row's example Modelli › Nel cloud is now Fornitori › Chiavi API (SettingsSections.swift:186-189, G-023)")
+    r.changed(*("the row's example Modelli › Nel cloud is now Fornitori › Chiavi API; «Fornitori» opens Account, its first page", "SettingsSections.swift", "func settingsBreadcrumb"))
     return r.verdict()
 
 
@@ -268,7 +265,7 @@ def d007(ctx):
     d.wait(lambda: _results(ctx), 3)
     d.press("AXButton", "~, ", window=W)
     r.ok("«budget» opens Fornitori › Chiavi API", d_at(ctx, "Fornitori", "Chiavi API"), d_crumb(ctx))
-    r.changed("«budget» lands on Fornitori › Chiavi API, not Modelli › Nel cloud (SettingsSections.swift settingsIndex «cloud», G-024)")
+    r.changed(*("«budget» lands on Fornitori › Chiavi API (the cloud row moved to Fornitori), not Modelli › Nel cloud", "SettingsSections.swift", "SettingsItem(id: \"cloud\""))
     return r.verdict()
 
 
@@ -386,11 +383,11 @@ def d011(ctx):
 d012 = menu_entry("Lingua", ["Generale", "Lingua"])
 d013 = menu_entry("Copia di sicurezza", ["Memoria e copia", "Copia di sicurezza"])
 d014 = menu_entry("Modelli di Arc…", ["Fornitori", "Arc"], gone="Scarica Arc Heavy…",
-                  change="«Scarica Arc Heavy…» is gone; «Modelli di Arc…» opens Fornitori › Arc (SettingsSections.swift:89, G-001)")
+                  change=("«Scarica Arc Heavy…» is gone; «Modelli di Arc…» opens Fornitori › Arc", "SettingsSections.swift", "L(\"Modelli di Arc…\"), english"))
 d015 = menu_entry("Esporta diagnostica runtime (24 ore)…", ["Diagnostica", "Diagnostica runtime"])
 d016 = menu_entry("Verifica Earendel…", ["Diagnostica", "Verifica"])
 d017 = menu_entry("Modelli cloud…", ["Fornitori", "Chiavi API"],
-                  change="opens Fornitori › Chiavi API, not Modelli › Nel cloud (SettingsSections.swift:92, G-002)")
+                  change=("opens Fornitori › Chiavi API, not Modelli › Nel cloud", "SettingsSections.swift", "L(\"Modelli cloud…\"), english"))
 d018 = menu_entry("Progetti locali…", ["Progetti"])
 d019 = menu_entry("App collegate…", ["Connessioni", "App collegate"])
 d020 = menu_entry("Sviluppo con un piano per giro…", ["Avanzate", "Motore dei progetti"])
@@ -449,8 +446,7 @@ def d023(ctx):
         r.ok("appLanguage back", back == saved0 or (saved0 is None and back == "system"), f"{saved0!r} → {back!r}")
         r.ok("the language file back", d.dry or (language.read_text() if language.exists() else None) == host0)
         # The guard (guarded) writes appLanguage, chatLocale, AppleLanguages and the file back if not.
-    r.changed("menus and windows change language after «Riavvia ora» (SettingsWindow.swift:1153-1163), not «stay in the Mac's "
-              "language»; the restart itself is the suite's «language» scenario")
+    r.changed(*("menus and windows change language after «Riavvia ora» (they are built at launch), not «stay in the Mac's language»; the restart itself is the suite's «language» scenario", "SettingsWindow.swift", "windows and menus are built at launch"))
     return r.verdict()
 
 
@@ -602,7 +598,7 @@ d032 = pill_round("Generale", "Avatar di Arc", ["Cerchio di Earendel", "Particel
                   note="the avatar beside Arc's answers is drawn in the chat (part F)")
 d033 = switch_round("Generale", "Quick Entry", "Quick Entry da qualunque app", "defaults", "EarendelQuickEntryEnabled",
                     note="the global combination in another app is not pressed: it would type into Giuseppe's apps",
-                    change="row titled «Quick Entry da qualunque app» (SettingsSections.swift settingsIndex «quickEntry»)")
+                    change=("row titled «Quick Entry da qualunque app»", "SettingsSections.swift", "SettingsItem(id: \"quickEntry\""))
 
 
 def _qe_button(ctx, combo):
@@ -688,7 +684,7 @@ def d037(ctx):
 
 d038 = pill_round("Aspetto", "Tema e colore", ["Sistema", "Chiaro", "Scuro"], "defaults", "EarendelAppearance", row="Chiaro o scuro",
                   note="the windows' and the chat's colours are drawn, not read here",
-                  change="row titled «Chiaro o scuro» above an 11-theme gallery «Tema» (SettingsWindow.swift:39-40, G-071, G-072)")
+                  change=("row titled «Chiaro o scuro» above an 11-theme gallery «Tema» (final26 #9)", "SettingsWindow.swift", "above the gallery (final26 #9)"))
 d039 = popup_round("Aspetto", "Tema e colore", "Colore d’accento", ["Prugna", "Grafite"], "defaults", "EarendelAccent",
                    note="with a theme other than Earendel the first item is «Del tema» (G-075)")
 d040 = popup_round("Aspetto", "Testo", "Carattere dell’interfaccia", ["Serif (New York)", "Charter"], "defaults", "EarendelInterfaceFont")
@@ -704,13 +700,16 @@ def d041(ctx):
     original = d_popup(ctx, "Scala dell’interfaccia")
     stored = d_default("EarendelInterfaceScale")
     try:
+        # Vista › Ingrandisci / Rimpicciolisci, the items ⌘+ and ⌘− call (ZoomStep, AppShortcuts.swift:23-33):
+        # key code 24 is «=» only on a US layout; on this Mac's Italian layout it types «ì» and no
+        # item answers (second night pass 2026-11-04). ⌘0 (key 29) is «0» on both.
         ctx.work_window()
-        d.key(D_KEYS["equal"], "cmd")
+        d.menu(L("Ingrandisci"), bar=L("Vista"))
         up = d_wait_store(ctx, "defaults", "EarendelInterfaceScale", lambda v: v != stored)
-        r.ok("⌘+ is one step up", up != stored, f"{stored!r} → {up!r}")
-        d.key(D_KEYS["minus"], "cmd")
+        r.ok("Ingrandisci (⌘+) is one step up", up != stored, f"{stored!r} → {up!r}")
+        d.menu(L("Rimpicciolisci"), bar=L("Vista"))
         down = d_wait_store(ctx, "defaults", "EarendelInterfaceScale", lambda v: v == stored)
-        r.ok("⌘− one step back", down == stored, f"{down!r}")
+        r.ok("Rimpicciolisci (⌘−) one step back", down == stored, f"{down!r}")
         d.key(D_KEYS["zero"], "cmd")
         zero = d_wait_store(ctx, "defaults", "EarendelInterfaceScale", lambda v: v == "100")
         r.ok("⌘0 is 100 %", zero == "100", f"{zero!r}")
@@ -809,7 +808,7 @@ def d054(ctx):
         return "FAIL", "no answer under «Prova notifica» within 8 s: " + " | ".join(l for l in d.texts(window=W) if "notific" in l.lower())[:300]
     kind, line = got
     r.note(f"answer: «{line}»")
-    r.changed("new texts: «Controllo il permesso di macOS…» then the delivery check (SettingsArcPages.swift:400-408, G-077…G-079)")
+    r.changed(*("new texts: «Controllo il permesso di macOS…» then the delivery check (G-077…G-079)", "SettingsArcPages.swift", "Controllo il permesso di macOS"))
     if kind != "shown":
         r.note("macOS did not show it: Giuseppe's System Settings decide (G-078, G-079); System Settings may have opened")
     return r.verdict()
@@ -821,7 +820,7 @@ def _notice(kind, title, note="", change=""):
 
 
 d055 = _notice("approval", "Approvazione richiesta",
-               change="the notification brings back the card in its chat with «Apri», not Connettori (G-080, G-099)")
+               change=("the notification says «Arc aspetta un’approvazione» and sends to the chat where the card is, not to Connettori", "ArcActivity.swift", "Arc aspetta un’approvazione"))
 d056 = _notice("needsAnswer", "Arc ha bisogno di una risposta")
 d057 = _notice("replyReady", "Risposta pronta")
 d058 = _notice("failed", "Lavoro non riuscito")
@@ -875,8 +874,7 @@ def d061(ctx):
         r.ok(f"{name} {combo}", _listed(ctx, name) and (combo in buttons or custom is not None), "")
     if custom is not None:
         r.note("Giuseppe changed some combinations (EarendelShortcuts): only the names are checked")
-    r.changed(f"{len(SHORTCUTS)} commands, not 21: also «Mostra o nascondi il terminale» ⌃⌘T, «Riduci a icona» ⌘M, "
-              "«Aiuto di Earendel» ⇧⌘/ (AppShortcuts.swift:37-64, G-013)")
+    r.changed(*(f"{len(SHORTCUTS)} commands, not 21: also «Mostra o nascondi il terminale» ⌃⌘T (⌃` could not be pressed on the Italian layout, final27c), «Riduci a icona» ⌘M, «Aiuto di Earendel» ⇧⌘/", "AppShortcuts.swift", "AppShortcut(\"toggleTerminal\""))
     return r.verdict()
 
 
@@ -931,9 +929,18 @@ def d063(ctx):
         if d_default("EarendelQuickEntryEnabled") == "0":
             r.note("Quick Entry's global combination is off: no conflict with it to show")
         else:
+            windows = set(d.windows())
             _record(ctx, "⌘N", qe_code, qe_mods)
-            r.ok("Quick Entry's combination is refused", d_shows(ctx, L("apre già Quick Entry da qualunque app.")),
-                 f"keys {qe_mods}+{qe_code}")
+            refused = d_shows(ctx, L("apre già Quick Entry da qualunque app."))
+            opened = [w for w in d.windows() if w not in windows]
+            if opened:
+                d.key(KEY_ESCAPE)  # Quick Entry's panel: Esc closes it
+                time.sleep(0.6)
+                d.key(KEY_ESCAPE)  # and the recording, if it still waits
+            r.ok("Quick Entry's combination is refused", refused,
+                 f"keys {qe_mods}+{qe_code}" + (f"; the global hotkey opened {opened} instead of reaching the recording "
+                                                f"(QuickEntry.swift RegisterEventHotKey stays active while SettingsArcPages.swift:606-615 records)"
+                                                if opened else ""))
         d.key(KEY_ESCAPE)
         r.ok("Esc: ⌘N unchanged", d.wait(lambda: d.exists("AXButton", "=⌘N", window=W), 3))
         r.ok("nothing saved", d_default("EarendelShortcuts") is None)
@@ -1075,7 +1082,7 @@ def _folder_row(section, sub, title, key, line):
         original = d_default(key)
         target = ctx.run_dir
         try:
-            d.press("AXButton", "=" + L(title), window=W)
+            r.ok("«Scegli…» of the row pressed", d_press_row(ctx, L(title), L("Scegli…"), W))
             d_panel(ctx, target)
             got = d_wait_store(ctx, "defaults", key, lambda v: v is not None and target.name in v)
             r.ok(f"{key} is the chosen folder", got is not None and target.name in got, f"{got!r}")
@@ -1083,7 +1090,7 @@ def _folder_row(section, sub, title, key, line):
         finally:
             d_cancel_panel(ctx)
             if original and target.name not in original:
-                d.press("AXButton", "=" + L(title), window=W)
+                d_press_row(ctx, L(title), L("Scegli…"), W)
                 d_panel(ctx, original.replace("file://", ""))
             elif original is None and not r.dry:
                 import subprocess
@@ -1110,7 +1117,7 @@ def _local_model(title, purpose):
         silent = d_shows(ctx, L("Il motore non ha risposto: lo stato dei modelli tornerà appena è pronto."), 1)
         r.ok("the engine answered", r.dry or not silent, silent)
         r.ok("a state from the engine", r.dry or not d_shows(ctx, L("Stato non disponibile"), 1))
-        r.changed("moved to Fornitori › Arc, with the model's facts and file (SettingsSections.swift:150-165, G-051)")
+        r.changed(*("moved to Fornitori › Arc (the local models' page), with the model's facts and file", "SettingsWindow.swift", "private func modelsPage"))
         return r.verdict()
     return run
 
@@ -1127,7 +1134,7 @@ def d077(ctx):
     r.ok("no «Scarica Arc Heavy…» button", d.dry or not d.find("AXButton", "^" + L("Scarica Arc Heavy"), window=W, limit=1))
     r.ok("no «Arc Heavy…» button", d.dry or not d.find("AXButton", "=" + L("Arc Heavy…"), window=W, limit=1))
     r.ok("Arc Heavy is a row of the page", d_shows(ctx, L("Il più capace: scrive e rivede il codice."), 2))
-    r.changed("«Scarica Arc Heavy…» and its window are gone: Heavy is a row of Fornitori › Arc (SettingsSections.swift:150-165, G-051, G-053)")
+    r.changed(*("«Scarica Arc Heavy…» and its window are gone: Heavy is a row of Fornitori › Arc like Light and Medium", "SettingsSections.swift", "(\"heavy\", \"Arc Heavy\""))
     return r.verdict()
 
 
@@ -1148,8 +1155,7 @@ def d078(ctx):
         if d_switch(ctx, name) != original:
             d_flip(ctx, name)
         r.ok("cloud back", d_wait_store(ctx, "cloud", "enabled", lambda v: v == stored) == stored)
-    r.changed("moved to Fornitori › Chiavi API; the row says «Accesi: ogni chat può scegliere un modello cloud nel selettore, "
-              "nel gruppo «Nel cloud».» / «Spenti: tutto resta sul Mac finché non li accendi.» (CloudSettingsView.swift:186-189)")
+    r.changed(*("moved to Fornitori › Chiavi API; the row says «Accesi: ogni chat può scegliere un modello cloud nel selettore, nel gruppo «Nel cloud».» / «Spenti: tutto resta sul Mac finché non li accendi.»", "CloudSettingsView.swift", "private var masterDetail"))
     return r.verdict()
 
 
@@ -1175,7 +1181,7 @@ def d079(ctx):
         r.ok("Anthropic back", d_wait_store(ctx, "cloud", "anthropic.enabled", lambda v: v == stored) == stored)
         r.ok("cloud switch back", d.dry or d_switch(ctx, master) == master0)
     r.note("grey while the cloud is off: AXEnabled is not exposed by the driver")
-    r.changed("moved to Fornitori › Chiavi API (CloudSettingsView.swift:111, G-036)")
+    r.changed(*("moved to Fornitori › Chiavi API, one «Attivo» per provider", "CloudSettingsView.swift", "s.activeRow = SettingsRow(title: L(\"Attivo\")"))
     return r.verdict()
 
 
@@ -1195,7 +1201,7 @@ def d081(ctx):
     time.sleep(1)
     r.ok("the key is still there (Rimuovi shown, cloud.json unchanged)", d.dry or (d.find("AXButton", "=" + L("Rimuovi"), window=W, within="=Anthropic", limit=1)
                                                                         and d_json("cloud.json") == cloud))
-    r.changed("moved to Fornitori › Chiavi API (CloudSettingsView.swift:308-312, G-042)")
+    r.changed(*("moved to Fornitori › Chiavi API", "CloudSettingsView.swift", "Chiave rimossa dal Portachiavi."))
     return r.verdict()
 
 
@@ -1210,8 +1216,10 @@ def _gone(control, change):
     return run
 
 
-d082 = _gone("Prezzi ufficiali", "«Prezzi ufficiali» is gone: prices come from the engine's table after «Collega» (CloudSettingsView.swift:39-45, G-038, G-039)")
-d083 = _gone("Aggiungi un modello", "hand-written models are gone: «Collega» asks the provider and lists its models with prices (G-038…G-040)")
+d082 = _gone("Prezzi ufficiali", ("«Prezzi ufficiali» is gone: prices come from the engine's table after «Collega»",
+                                  "CloudSettingsView.swift", "the key, «Collega», then its models to choose"))
+d083 = _gone("Aggiungi un modello", ("hand-written models are gone: «Collega» asks the provider and lists its models with prices",
+                                     "CloudSettingsView.swift", "the key, «Collega», then its models to choose"))
 
 
 def _budget_popup(ctx):
@@ -1274,7 +1282,7 @@ def d084(ctx):
                     d.press("AXButton", "=" + L("Salva"), window=W)
         back = d_wait_store(ctx, "cloud", "daily_budget_usd", lambda v: v == budget0)
         r.ok("budget back", back == budget0, f"{back!r}")
-    r.changed("a menu 1/5/20 $ plus «Altro…» with a field, on Fornitori › Chiavi API (CloudSettingsView.swift:21, 356-374, G-043, G-044)")
+    r.changed(*("a menu 1/5/20 $ plus «Altro…» with a field, on Fornitori › Chiavi API", "CloudSettingsView.swift", "let budget = SettingsControl.popup(cloudBudgetChoices"))
     return r.verdict()
 
 
@@ -1285,15 +1293,15 @@ def d085(ctx):
     r.ok("«Oggi X $ di Y $»", line, line or "")
     r.ok("the bar of today's spend", d.exists("AXProgressIndicator", "*", window=W) or d.exists("AXLevelIndicator", "*", window=W))
     r.note("the bar's fill after a cloud chat is part F's (a cloud chat spends from the budget)")
-    r.changed("moved to Fornitori › Chiavi API (CloudSettingsView.swift:24, 133-135, G-045)")
+    r.changed(*("moved to Fornitori › Chiavi API", "CloudSettingsView.swift", "private let budgetBar"))
     return r.verdict()
 
 
 d086 = popup_round("Modelli", "Riserva", "Modello di riserva", ["Arc Medium", "Arc Light"], "cloud", "fallback_model",
-                   change="a page of its own, Modelli › Riserva (SettingsArcPages.swift:298-304, G-070)")
+                   change=("a page of its own, Modelli › Riserva", "SettingsArcPages.swift", "func reservePage()"))
 d087 = popup_round("Modelli", "Sotto-agenti", "Sotto-agenti in parallelo", ["1", "2"], "arc", "max_helpers",
                    note="how many run at once in the next job needs a model job (not run here)",
-                   change="Modelli › Sotto-agenti, row «Sotto-agenti in parallelo» (SettingsArcPages.swift:284-295, G-066)")
+                   change=("Modelli › Sotto-agenti, row «Sotto-agenti in parallelo»", "SettingsArcPages.swift", "func helpersPage()"))
 
 
 # --- D.8 Progetti ------------------------------------------------------------------------------------
@@ -1344,6 +1352,7 @@ def _scratch_repo(ctx):
     repo = root / f"prova-demo-{ctx.run_id}"
     repo.mkdir(parents=True, exist_ok=True)
     subprocess.run(["git", "init", "-q", str(repo)], capture_output=True)
+    (repo / "README.md").write_text("# prova\n")  # a repository with nothing in it has nothing to copy
     return root, repo
 
 
@@ -1427,9 +1436,12 @@ def d093(ctx):
         d.press("AXButton", "=" + repo.name, window=W)
         r.ok("the projects window opens", d.wait(lambda: PROJECTS_WINDOW in d.windows(), 6), ", ".join(d.windows()))
         # Importa… copies the folder at once (DeveloperWindow.swift:377-392): the status says so.
+        before = set(d.texts(window=PROJECTS_WINDOW))
         status = lambda: next((l for l in d.texts(window=PROJECTS_WINDOW)
                                if l.startswith((L("Creazione della copia di lavoro…"), L("Copia pronta: "))) or repo.name in l), "")
-        r.ok("the copy of that folder starts", d.wait(status, 10), status())
+        got = d.wait(status, 20)
+        new_lines = [l for l in d.texts(window=PROJECTS_WINDOW) if l not in before][:6]
+        r.ok("the copy of that folder starts", got, got or f"no copy status; new lines: {new_lines}")
         d.press("AXButton", "=" + L("Annulla"), window=PROJECTS_WINDOW, required=False)
     finally:
         if PROJECTS_WINDOW in d.windows():
@@ -1507,7 +1519,7 @@ def d098(ctx):
 
 d099 = switch_round("Sicurezza", "Segreti", "Oscura i segreti", "arc", "redact_secrets",
                     note="«[segreto]» in a cloud request needs a cloud chat (spends from the budget, part F)",
-                    change="on by default (founder decision 2026-11-02, ArcSettings.swift:39-40); the file keeps only an «off»")
+                    change=("on by default (founder decision 2026-11-02); the file keeps only an «off»", "ArcSettings.swift", "founder decision 2026-11-02"))
 
 
 # --- D.11 Connessioni --------------------------------------------------------------------------------
@@ -1587,7 +1599,7 @@ def _d104(ctx, name):
     r.ok("Annulla", d_sheet_button(ctx, L("Annulla")))
     time.sleep(1)
     r.ok(f"{name} still connected", d.dry or _connected(ctx) == name)
-    r.changed("Scollega asks first (ConnectorsPage.swift:819, G-107); the confirmed disconnect is Giuseppe's")
+    r.changed(*("Scollega asks first «Scollegare …?»; the confirmed disconnect is Giuseppe's", "ConnectorsPage.swift", "Scollegare \\(row.title)?"))
     return r.verdict()
 
 
@@ -1841,7 +1853,7 @@ def d120(ctx):
     r.ok("«Eliminare questo ricordo?»", d_dialog_text(ctx, L("Eliminare questo ricordo?")))
     r.ok("Elimina confirmed", d_sheet_button(ctx, L("Elimina")))
     r.ok("the entry is gone", d.dry or d.wait(lambda: not d.find("*", "~" + text, window=W, limit=1), 4))
-    r.changed("Elimina asks first: «Eliminare questo ricordo?» (MemoryPage.swift:377, G-108)")
+    r.changed(*("Elimina asks first: «Eliminare questo ricordo?»", "MemoryPage.swift", "Eliminare questo ricordo?"))
     return r.verdict()
 
 

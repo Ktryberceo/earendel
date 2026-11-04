@@ -190,6 +190,15 @@ class InventoryPartD(unittest.TestCase):
             self.assertEqual(dismiss.call_count, 1)
             self.assertIn("closed after the row: alert", part_d.guarded(lambda ctx: ("PASS", "ok"))(mock.Mock())[1])
 
+    def test_every_changed_reason_cites_a_line_still_in_the_source(self):
+        from inventory_parts import part_d
+        from inventory_parts.common_d import d_source_line
+        text = Path(part_d.__file__).read_text()
+        cites = re.findall(r'"(\w+\.swift)", "((?:[^"\\]|\\.)*)"', text)
+        self.assertGreaterEqual(len(cites), 25)
+        missing = [(f, n) for f, n in cites if not d_source_line(f, n.replace('\\"', '"').replace("\\\\", "\\"))]
+        self.assertEqual(missing, [])
+
     def test_quick_entry_keys_follow_giuseppes_combination(self):
         from inventory_parts import part_d
         with mock.patch.object(part_d, "d_default", return_value="control+option+40"):
