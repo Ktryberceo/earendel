@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Finestra lists Agenti, Aiuto, Progetti and Verifica
+- The Finestra menu listed only Impostazioni: the other windows are panels, which macOS leaves out of the Window
+  menu. A shown panel now lists itself by its title and leaves when hidden or closed.
+
 ### Voice: the microphone closes when the call ends or the chat changes
 - After «Termina» and ⌘N the voice log had no «stop»: the microphone closed only when the chat page stopped the
   exact track it had been given. Every open microphone now also closes when the call's button leaves the page,

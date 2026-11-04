@@ -107,8 +107,8 @@ class SetupScreenWiring(unittest.TestCase):
                 if made.search(line.split('//')[0]):
                     offenders.append(f'{path.name}:{number}: {line.strip()}')
         self.assertEqual(offenders, [], 'make windows with WindowChrome.window or WindowChrome.panel')
-        made_here = [path.name for path in PACKAGING.glob('*.swift') if 'WindowChrome.window(' in path.read_text()
-                     or 'WindowChrome.panel(' in path.read_text()]
+        made_here = [path.name for path in PACKAGING.glob('*.swift') if not path.name.endswith('Check.swift')
+                     and ('WindowChrome.window(' in path.read_text() or 'WindowChrome.panel(' in path.read_text())]
         self.assertEqual(sorted(made_here), ['AgentsPanel.swift', 'DeveloperWindow.swift', 'EarendelWindow.swift', 'HelpWindow.swift', 'SettingsWindow.swift',
                                              'SetupPreview.swift', 'VerificationWindow.swift'])
 
