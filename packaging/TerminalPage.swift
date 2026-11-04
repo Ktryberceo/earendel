@@ -204,7 +204,7 @@ final class TerminalPageView: NSView {
         var jobs = scoped.filter { projectFilter == nil || $0.project == projectFilter }
         if !embedded {
             fillFilters(projects: orderedProjects(state.jobs))
-            add(filters)
+            if filters.superview == nil { add(filters) }
         }
         if let stateFilter { jobs = jobs.filter { activityState($0, working: working, now: now) == stateFilter } }
         // The work in progress, on top, with Ferma (in the panel: this project's only).
@@ -264,18 +264,27 @@ final class TerminalPageView: NSView {
 
     private func sessionTitle(_ project: String) -> String? { session(project)?.title }
 
+    /// The menus change only when their items do: the page redraws every second while a job runs,
+    /// and rebuilding them then lost a choice made in an open menu (B-074/B-075).
     private func fillFilters(projects: [String]) {
-        statePopup.removeAllItems()
-        statePopup.addItem(withTitle: L("Tutti gli stati"))
-        ActivityState.allCases.forEach { statePopup.addItem(withTitle: $0.filterTitle) }
-        statePopup.selectItem(at: stateFilter.flatMap { ActivityState.allCases.firstIndex(of: $0) }.map { $0 + 1 } ?? 0)
-        projectPopup.removeAllItems()
-        projectPopup.addItem(withTitle: L("Tutti i progetti"))
-        for project in projects {
-            projectPopup.addItem(withTitle: projectNames[project] ?? project)
-            projectPopup.lastItem?.representedObject = project
+        if statePopup.numberOfItems == 0 {
+            statePopup.addItem(withTitle: L("Tutti gli stati"))
+            ActivityState.allCases.forEach { statePopup.addItem(withTitle: $0.filterTitle) }
         }
-        if let projectFilter, let index = projects.firstIndex(of: projectFilter) { projectPopup.selectItem(at: index + 1) }
+        let state = stateFilter.flatMap { ActivityState.allCases.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+        if statePopup.indexOfSelectedItem != state { statePopup.selectItem(at: state) }
+        let titles = [L("Tutti i progetti")] + projects.map { projectNames[$0] ?? $0 }
+        let ids = projectPopup.itemArray.dropFirst().map { $0.representedObject as? String }
+        if projectPopup.itemTitles != titles || ids != projects.map(Optional.some) {
+            projectPopup.removeAllItems()
+            projectPopup.addItem(withTitle: titles[0])
+            for (project, title) in zip(projects, titles.dropFirst()) {
+                projectPopup.addItem(withTitle: title)
+                projectPopup.lastItem?.representedObject = project
+            }
+        }
+        let project = projectFilter.flatMap { projects.firstIndex(of: $0) }.map { $0 + 1 } ?? 0
+        if projectPopup.indexOfSelectedItem != project { projectPopup.selectItem(at: project) }
     }
 
     @objc private func filterChosen(_ sender: NSPopUpButton) {
@@ -413,9 +422,10 @@ final class TerminalPageView: NSView {
         redraw()
     }
 
+    /// Everything but the filter bar, which stays in place so an open menu is not taken away.
     private func clear() {
         stopButtons = [:]
-        list.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        list.arrangedSubviews.filter { $0 !== filters }.forEach { $0.removeFromSuperview() }
     }
 
     private func add(_ view: NSView) {

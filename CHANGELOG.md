@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Attività di Arc: the state and project filters hold
+- While a job ran, the page redrew every second and rebuilt both «Mostra» menus each time, so a choice made in
+  an open menu was lost: «In corso» listed jobs of every state, a project kept the others' headings. The menus
+  now change only when their items do, and the filter bar stays in place across refreshes.
+
 ### Routine: «Ogni N ore» shows the hours it will use
 - Typing 200 and Invio scheduled the routine every 168 hours while the field still read 200. The field now
   shows the value the schedule uses (1 to 168).

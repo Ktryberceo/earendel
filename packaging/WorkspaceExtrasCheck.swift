@@ -420,6 +420,20 @@ extension WorkspaceExtrasCheck {
         terminal.projectPopup.selectItem(at: 1)
         _ = terminal.projectPopup.target?.perform(terminal.projectPopup.action, with: terminal.projectPopup)
         expect(terminal.projectFilter == "progetto-1", "the filter keeps the folder: \(terminal.projectFilter ?? "nil")")
+        // B-074/B-075: the page redraws every second while a job runs; that rebuilt both menus and put the
+        // filter bar back into the page each time, so a choice made in an open menu was lost. The menus and
+        // the bar stay as they are across a refresh, and the choice keeps filtering.
+        let menuItems = terminal.statePopup.itemArray + terminal.projectPopup.itemArray
+        terminal.statePopup.selectItem(at: 2)
+        _ = terminal.statePopup.target?.perform(terminal.statePopup.action, with: terminal.statePopup)
+        terminal.show(TerminalState(background: background, jobs: [job], agentsKnown: true), trees: agents.trees)
+        terminal.show(TerminalState(background: background, jobs: [job], agentsKnown: true), trees: agents.trees)
+        expect(zip(menuItems, terminal.statePopup.itemArray + terminal.projectPopup.itemArray).allSatisfy { $0 === $1 },
+               "a refresh keeps the menus' items")
+        expect(terminal.stateFilter == .done && terminal.projectFilter == "progetto-1" && terminal.statePopup.indexOfSelectedItem == 2
+               && terminal.projectPopup.indexOfSelectedItem == 1, "both choices hold after a refresh")
+        expect(!texts(terminal).contains("Somma le spese del CSV"), "and still filter: \(texts(terminal))")
+        terminal.stateFilter = nil
         terminal.projectFilter = nil
         terminal.projectNames = [:]
         terminal.stateFilter = .done
