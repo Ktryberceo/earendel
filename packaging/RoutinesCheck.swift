@@ -207,6 +207,13 @@ enum RoutinesCheck {
         expect(!page.editor.project.isEnabled, "a routine stays on its project")
         page.editor.set(.hours(6))
         expect(page.editor.time.isHiddenOrHasHiddenAncestor && !page.editor.hours.isHiddenOrHasHiddenAncestor, "hours mode")
+        // B-043: 200 and Invio scheduled «Ogni 168 ore» while the field still read 200.
+        for (typed, kept) in [("200", 168), ("0", 1), ("12", 12)] {
+            page.editor.hours.stringValue = typed
+            _ = page.editor.hours.sendAction(page.editor.hours.action, to: page.editor.hours.target)
+            expect(page.editor.hours.integerValue == kept && page.editor.value == .hours(kept) && page.editor.hoursStepper.integerValue == kept,
+                   "typed \(typed): field \(page.editor.hours.stringValue), schedule \(page.editor.value)")
+        }
         page.editor.set(.daily(minute: 9 * 60))
         expect(page.editor.time.stringValue == "09:00", "24-hour time: \(page.editor.time.stringValue)")
         for (typed, minute) in [("8:30", 510), ("18.05", 1085), ("7", 420), ("23:59", 1439)] {

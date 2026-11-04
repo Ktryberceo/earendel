@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Routine: «Ogni N ore» shows the hours it will use
+- Typing 200 and Invio scheduled the routine every 168 hours while the field still read 200. The field now
+  shows the value the schedule uses (1 to 168).
+
 ### Chat: a turn still calling tools is not stopped at 45 s
 - A question in a project session ended «scaduta dopo 45 s: Arc aveva usato 1 strumenti»: the 45 s limit of a
   short answer was renewed only while the visible answer grew, so a turn busy with tools ran out. Each new tool
