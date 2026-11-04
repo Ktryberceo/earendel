@@ -59,6 +59,23 @@ repeat 6 times
       exit repeat
     end if
   end repeat
+  if not found then
+    repeat with w in (every window)
+      if exists sheet 1 of w then
+        set s to sheet 1 of w
+        if exists button "Annulla" of s then
+          click button "Annulla" of s
+          set n to n + 1
+          set found to true
+        else if exists button "Lascia così" of s then
+          click button "Lascia così" of s
+          set n to n + 1
+          set found to true
+        end if
+        if found then exit repeat
+      end if
+    end repeat
+  end if
   if not found then exit repeat
   delay 0.4
 end repeat
