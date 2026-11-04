@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Chat: a «/» command as a new session's first message works (second part)
+- final28p: the chat the host creates for it was refused by Open WebUI (422) because the request had no JSON
+  content type; it now carries one.
+
 ### Routine: cards follow an action at once
 - After Esegui ora, Metti in pausa or Salva the cards changed only once the list of projects had answered, so a
   card lagged or showed its old state. The routines are now read at once; the project names follow when they come.

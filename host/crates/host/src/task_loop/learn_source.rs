@@ -102,9 +102,16 @@ pub fn new_chat_form(body: &Value, message_id: &str) -> Option<Value> {
     }}))
 }
 
+/// The login and a JSON content type: without it Open WebUI answers 422 (final28p, request c7579318).
+fn create_chat_headers(headers: &Headers) -> Headers {
+    let mut sent = auth_from(headers);
+    sent.insert("content-type".into(), json!("application/json"));
+    sent
+}
+
 /// `POST /api/v1/chats/new` with `form`: the new chat's id, or empty when Open WebUI refused it.
 async fn create_chat(host: &Host, headers: &Headers, form: &Value) -> Res<String> {
-    let ex = host.exchange("POST", "/api/v1/chats/new", &auth_from(headers), Some(&dumps(form)), super::CHAT_TIMEOUT).await?;
+    let ex = host.exchange("POST", "/api/v1/chats/new", &create_chat_headers(headers), Some(&dumps(form)), super::CHAT_TIMEOUT).await?;
     if ex.status != 200 {
         return Ok(String::new());
     }
@@ -265,6 +272,15 @@ mod tests {
         off.switch = "0".into();
         assert_eq!(answer(&off, &home, Command::Learn("~/Documenti/manuale".into()), "/learn ~/Documenti/manuale", &json!("m")), (ss::OFF.to_string(), false));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// final28p, request c7579318: `POST /api/v1/chats/new` answered 422 without a JSON content type.
+    #[test]
+    fn the_new_chat_is_posted_as_json_with_the_login_only() {
+        let h = |pairs: &[(&str, &str)]| -> Headers { pairs.iter().map(|(k, v)| (k.to_string(), json!(v))).collect() };
+        let sent = create_chat_headers(&h(&[("authorization", "Bearer t"), ("cookie", "token=t"), ("origin", "http://127.0.0.1:47321"),
+                                            ("content-type", "text/plain")]));
+        assert_eq!(sent, h(&[("authorization", "Bearer t"), ("cookie", "token=t"), ("content-type", "application/json")]));
     }
 
     #[test]
