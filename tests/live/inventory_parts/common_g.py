@@ -52,12 +52,14 @@ def g_short(text: str, n: int = 200) -> str:
 
 
 def g_tree(ctx, window=SET, sheet=False, web=False, within=None) -> list[dict]:
-    """The window's elements in order: role, title, desc, value (from `live tree`)."""
+    """The window's elements in order: role, title, desc, value, help (from `live find --json`).
+    Not `live tree`: a title with a line break (a menu row with its hint, display:block) split its
+    line in two and the hint was lost (G-112, runs of 2026-11-04); values there stop at 300 chars."""
     out = []
-    for line in ctx.d.tree(window=window, sheet=sheet, web=web, within=within).splitlines():
-        m = re.match(r"\[[^\]]*\](?:\[sheet\])? *(\S+) · (.*?) · (.*?) · (.*)$", line)
-        if m:
-            out.append({"role": m.group(1), "title": m.group(2), "desc": m.group(3), "value": m.group(4)})
+    for r in ctx.d.find("*", "*", window=window, sheet=sheet, web=web, within=within):
+        if sheet and r.get("sheet") != "1":
+            continue
+        out.append({k: " ".join(str(r.get(k, "")).split()) for k in ("role", "title", "desc", "value", "help")})
     return out
 
 
@@ -351,7 +353,11 @@ def g_finish(ctx, marker: str, label: str) -> None:
 def g_context_pick(ctx, role: str, match: str, position: int, within: str | None = None) -> None:
     """Opens an element's right-click menu through accessibility (AXShowMenu) and chooses its
     `position`-th item with ↓ and Return (separators are skipped by the menu itself)."""
-    ctx.d.act("showmenu", role, match, window=WORK, within=within)
+    # AXShowMenu is refused by the sidebar rows and the tabs (-25206, run of 2026-11-04): a real
+    # right click on the element in --foreground.
+    if not ctx.d.act("showmenu", role, match, window=WORK, within=within, required=not ctx.d.foreground):
+        if not ctx.d.right_click_element(role, match, window=WORK, within=within):
+            raise Blocked(f"neither AXShowMenu nor a right click opened the menu of {match}")
     time.sleep(0.5)
     ctx.d.key(KEY_DOWN, "")
     for _ in range(position - 1):
@@ -529,3 +535,10 @@ def g_card_answer(ctx, button: str) -> bool:
 
 def g_job_end(ctx, since, timeout: float = 900) -> sc.Turn:
     return sc.follow_request(ctx.events, since, timeout, ctx.d, ctx.claimed)
+
+
+def g_tool_events(ctx, since) -> list[str]:
+    """The host's «tool» events (tool, outcome) of the first request after `since` (events.jsonl)."""
+    recs = ctx.events.records(since)
+    rid = next((r.get("request_id") for r in recs if r.get("event") == "request"), None)
+    return [f"{r.get('tool')}:{r.get('tool_outcome')}" for r in recs if r.get("event") == "tool" and r.get("request_id") == rid]
