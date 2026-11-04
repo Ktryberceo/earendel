@@ -880,102 +880,216 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         L10n.resolve(L10n.choice(defaults)) == "en" ? "en-US" : "it-IT"
     }
 
-    /// Arc Light, Medium and Heavy: the model each one uses now, its state on the right;
-    /// «Torna al modello di Arc» where «Usa per» gave it another file, «Scarica e configura» where
-    /// its download stopped.
+    /// «Arc oggi usa»: one card per level side by side, the model it uses now (the engine's name for
+    /// it), size and context, its state, «Cambia» to that level's models below; «Torna al modello di
+    /// Arc» where «Usa come» gave it another file, «Scarica e configura» where its download stopped.
     private func showModels(_ models: [LocalModelRow]) {
         localRows = models
-        var rowViews: [NSView] = models.map { model in
-            let detail = [model.purpose, shownFacts(model.facts)].filter { !$0.isEmpty }.joined(separator: "\n")
-            let hover = [model.facts, model.path.map { ($0 as NSString).abbreviatingWithTildeInPath }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
-            var control: NSView
-            if machine?.changed[model.role] != nil {
-                let back = SettingsControl.button(L("Torna al modello di Arc"), self, #selector(resetRolePressed(_:)))
-                back.identifier = NSUserInterfaceItemIdentifier(model.role)
-                control = back
-            } else if model.canDownload {
-                let button = SettingsControl.button(L("Scarica e configura"), role: .primary, self, #selector(downloadModelPressed(_:)))
-                button.identifier = NSUserInterfaceItemIdentifier("download-" + model.role)
-                control = button
-            } else {
-                let state = SettingsText.label(model.status, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet)
-                state.alignment = .right
-                control = state
-            }
-            let changed = machine?.changed[model.role].map { file -> SettingsBadge in
-                let badge = SettingsBadge(L("Cambiato"), tone: .accent)
-                badge.toolTip = (file as NSString).lastPathComponent
-                return badge
-            }
-            let row = SettingsRow(title: model.title, detail: detail, control: control, accessory: changed)
-            row.toolTip = hover.isEmpty ? nil : hover
-            row.identifier = NSUserInterfaceItemIdentifier("model-" + model.role)
-            return row
-        }
+        let cards = NSStackView(views: models.map(levelCard))
+        cards.distribution = .fillEqually
+        cards.alignment = .top
+        cards.spacing = 12
+        cards.translatesAutoresizingMaskIntoConstraints = false
+        // As tall as the tallest.
+        for card in cards.arrangedSubviews { card.heightAnchor.constraint(equalTo: cards.heightAnchor).isActive = true }
+        // A list group's rows reach past its edge by the row inset: the cards line up with the title.
+        let holder = NSView()
+        holder.translatesAutoresizingMaskIntoConstraints = false
+        holder.addSubview(cards)
+        NSLayoutConstraint.activate([
+            cards.topAnchor.constraint(equalTo: holder.topAnchor),
+            cards.bottomAnchor.constraint(equalTo: holder.bottomAnchor),
+            cards.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: SettingsStyle.rowInset.left),
+            cards.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -SettingsStyle.rowInset.right),
+        ])
+        var rowViews: [NSView] = [holder]
         if models.allSatisfy({ $0.status == L("Stato non disponibile") }) {
             rowViews.insert(settingsState(L("Il motore non ha risposto: lo stato dei modelli tornerà appena è pronto."), problem: true), at: 0)
         }
-        let group = SettingsGroup("Arc Light, Medium e Heavy", footnote: L("Arc risponde con questi modelli, senza internet. Ognuno resta sul Mac; il motore li scarica e li carica da solo."),
+        let group = SettingsGroup(L("Arc oggi usa"), footnote: L("Arc risponde con questi modelli, senza internet. Ognuno resta sul Mac; il motore li scarica e li carica da solo."),
                                   style: .list(symbol: "square.stack.3d.up", tag: nil, accessory: nil), rowViews)
         group.identifier = NSUserInterfaceItemIdentifier("localModels")
         fill(localGroupSlot, group)
     }
 
-    /// Modelli: every verified equivalent in one list, its badges under the description and one
-    /// action at the right (Scarica, Annulla while it downloads, Usa per… once verified).
-    private func showOffers(_ list: [ModelOffer]) {
-        offers = list
-        let rows: [NSView] = list.isEmpty ? [settingsState(L("Il catalogo arriva dal motore appena è pronto."))] : list.map { offer in
-            var control: NSView
-            var trash: SettingsButton?
-            if offer.installed {
-                trash = SettingsControl.button("", self, #selector(removeOfferPressed(_:))) as? SettingsButton
-                trash?.symbol = "trash"
-                trash?.role = .link
-                trash?.toolTip = L("Rimuovi dal Mac")
-                trash?.setAccessibilityLabel(L("Rimuovi \(offer.name)"))
-                trash?.identifier = NSUserInterfaceItemIdentifier("remove-" + offer.file)
-            }
-            if let title = offer.actionTitle {
-                let action = offer.installed ? #selector(useOfferMenu(_:)) : offer.downloading ? #selector(cancelOfferPressed(_:)) : #selector(downloadOfferPressed(_:))
-                let button = SettingsControl.button(title, role: offer.installed ? .primary : .normal, self, action) as! SettingsButton
-                button.symbol = offer.installed ? nil : offer.downloading ? "xmark" : "arrow.down.to.line"
-                button.identifier = NSUserInterfaceItemIdentifier(offer.file)
-                if !offer.installed && !offer.downloading && offer.fits == false {
-                    button.isEnabled = false
-                    button.toolTip = L("Troppo grande per la memoria di questo Mac.")
-                }
-                control = button
-            } else {
-                control = SettingsBadge(offer.stateText, tone: .good, symbol: "checkmark")
-            }
-            if let trash {
-                let pair = NSStackView(views: [control, trash])
-                pair.spacing = 6
-                pair.alignment = .centerY
-                control = pair
-            }
-            let badges = SettingsBadge.row(offer.toned.map { SettingsBadge($0.0, tone: $0.1, symbol: $0.2) })
-            var detail = offer.about
-            if let d = offer.download, d.state == "failed" { detail = L("Non riuscito: ") + (d.error ?? "") }
-            let row = SettingsRow(title: offer.name, detail: detail, control: control, below: badges,
-                                  accessory: offer.recommended ? SettingsBadge(L("Consigliato"), tone: .accent) : nil)
-            if offer.download?.state == "failed" { row.say(detail, problem: true) }
-            if let note = offerNotes[offer.file] { row.say(note.0, problem: note.1) }
-            row.identifier = NSUserInterfaceItemIdentifier("offer-" + offer.file)
-            return row
+    /// One level's card: «Arc Medium», what it is for, the model's name, «19,6 GB · 256K», its state
+    /// and its buttons. The tag, quantization and file are on hover (final26 point 7).
+    private func levelCard(_ model: LocalModelRow) -> NSView {
+        let card = SettingsCard()
+        card.identifier = NSUserInterfaceItemIdentifier("model-" + model.role)
+        card.toolTip = [model.facts, model.path.map { ($0 as NSString).abbreviatingWithTildeInPath }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+        if card.toolTip?.isEmpty == true { card.toolTip = nil }
+        var heading: [NSView] = [SettingsText.label(model.title, font: SettingsStyle.rowTitle, color: SettingsPalette.text)]
+        if let file = machine?.changed[model.role] {
+            let badge = SettingsBadge(L("Cambiato"), tone: .accent)
+            badge.toolTip = (file as NSString).lastPathComponent
+            heading.append(badge)
         }
-        let group = SettingsGroup(L("Modelli"), footnote: L("Modelli aperti verificati su Hugging Face: file, dimensione e impronta SHA-256 fissati. «Ci sta» viene dalla memoria di questo Mac."),
-                                  style: .list(symbol: "arrow.down.circle", tag: list.isEmpty ? nil : "\(list.count)", accessory: nil), rows)
-        group.identifier = NSUserInterfaceItemIdentifier("offers")
-        fill(offersSlot, group)
+        // The room left goes to a spacer, never to the badge.
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        spacer.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        let top = NSStackView(views: heading + [spacer])
+        top.spacing = 6
+        top.alignment = .centerY
+        let name = SettingsText.label(model.model.isEmpty ? "—" : model.model, font: .systemFont(ofSize: 15, weight: .semibold), color: SettingsPalette.text, wraps: true)
+        let facts = SettingsText.label(model.cardFacts, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet)
+        facts.isHidden = model.cardFacts.isEmpty
+        let ready = ["loaded", "downloaded"].contains(model.state ?? "")
+        let state = SettingsBadge(model.cardState, tone: model.state == "loaded" ? .good : .neutral,
+                                  symbol: ready ? "checkmark" : model.state == "downloading" ? "arrow.down" : nil)
+        let change = SettingsControl.button(L("Cambia"), self, #selector(changeLevelPressed(_:)))
+        change.identifier = NSUserInterfaceItemIdentifier("change-" + model.role)
+        change.setAccessibilityLabel(L("Cambia il modello di \(model.title)"))
+        var buttons: [NSView] = [change]
+        if machine?.changed[model.role] != nil {
+            let back = SettingsControl.button(L("Torna al modello di Arc"), role: .link, self, #selector(resetRolePressed(_:)))
+            back.identifier = NSUserInterfaceItemIdentifier(model.role)
+            buttons.append(back)
+        } else if model.canDownload {
+            let download = SettingsControl.button(L("Scarica e configura"), role: .primary, self, #selector(downloadModelPressed(_:)))
+            download.identifier = NSUserInterfaceItemIdentifier("download-" + model.role)
+            buttons.append(download)
+        }
+        // A card taller than its lines (the tallest sets them all) keeps the room above its
+        // buttons, so «Cambia» sits at the same height on every card.
+        let filler = NSView()
+        filler.translatesAutoresizingMaskIntoConstraints = false
+        filler.setContentHuggingPriority(.init(1), for: .vertical)
+        filler.heightAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
+        let flow = SettingsFlow(buttons, spacing: 8)
+        let column = NSStackView(views: [top, SettingsText.label(model.purpose, font: SettingsStyle.rowDetail, color: SettingsPalette.quiet), name, facts,
+                                         SettingsBadge.row([state]), filler, flow])
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.distribution = .fill
+        column.spacing = 4
+        column.setCustomSpacing(10, after: column.arrangedSubviews[1])
+        column.setCustomSpacing(10, after: facts)
+        column.setCustomSpacing(0, after: column.arrangedSubviews[4])
+        column.setCustomSpacing(12, after: filler)
+        column.translatesAutoresizingMaskIntoConstraints = false
+        for view in column.arrangedSubviews where view !== filler { view.setContentHuggingPriority(.required, for: .vertical) }
+        card.addSubview(column)
+        NSLayoutConstraint.activate([
+            column.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
+            column.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
+            column.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+            column.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+            name.widthAnchor.constraint(equalTo: column.widthAnchor),
+            flow.widthAnchor.constraint(equalTo: column.widthAnchor),
+        ])
+        card.setAccessibilityElement(true)
+        card.setAccessibilityRole(.group)
+        card.setAccessibilityLabel([model.title, model.model, model.cardFacts, model.cardState].filter { !$0.isEmpty }.joined(separator: ", "))
+        return card
+    }
+
+    /// «Cambia»: the page scrolls to that level's models.
+    @objc func changeLevelPressed(_ sender: NSButton) {
+        guard let role = sender.identifier?.rawValue.replacingOccurrences(of: "change-", with: "") else { return }
+        let target = find("offers-" + role, in: offersSlot) ?? offersSlot
+        (target.enclosingScrollView as? SettingsPageView)?.reveal(target)
+    }
+
+    /// Altri modelli, divisi per ruolo: the catalog under «Per Arc Light», «Per Arc Medium», «Per Arc
+    /// Heavy» (the level from [`arcTier`]), each row with its badges and the one action that says
+    /// what it does: «In uso come Medium», «Usa come Light», «Scarica e usa come Heavy».
+    private func showOffers(_ list: [ModelOffer]) {
+        offers = list.map { offer in
+            var offer = offer
+            offer.usedBy = offer.inUse ? (offer.arcLevel ?? machine?.changed.first { $0.value == offer.path }?.key) : nil
+            return offer
+        }
+        // A model downloaded with «Scarica e usa come»: its level changes once it is verified.
+        for offer in offers {
+            if offer.installed, let role = useAfterDownload.removeValue(forKey: offer.file) { useOffer(offer.file, role: role) }
+            if ["failed", "cancelled"].contains(offer.download?.state ?? "") { useAfterDownload[offer.file] = nil }
+        }
+        let head = SettingsGroup(L("Altri modelli, divisi per ruolo"),
+                                 footnote: L("Modelli aperti verificati su Hugging Face: file, dimensione e impronta SHA-256 fissati. «Ci sta» viene dalla memoria di questo Mac."),
+                                 style: .list(symbol: "arrow.down.circle", tag: offers.isEmpty ? nil : "\(offers.count)", accessory: nil),
+                                 offers.isEmpty ? [settingsState(L("Il catalogo arriva dal motore appena è pronto."))] : [])
+        let column = NSStackView(views: [head])
+        column.orientation = .vertical
+        column.alignment = .leading
+        column.spacing = SettingsStyle.groupSpacing
+        column.identifier = NSUserInterfaceItemIdentifier("offers")
+        head.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+        let notes = ["light": L("Veloci, per le risposte rapide."), "medium": L("Ragionano di più, per i lavori lunghi."), "heavy": L("Per il codice e i progetti.")]
+        for role in ["light", "medium", "heavy"] {
+            let members = offers.filter { $0.tier == role }
+            guard !members.isEmpty else { continue }
+            let group = SettingsGroup(L("Per Arc \(levelName(role))"), footnote: notes[role],
+                                      style: .list(symbol: nil, tag: tierSizeRange(members), accessory: nil), members.map(offerRow))
+            group.identifier = NSUserInterfaceItemIdentifier("offers-" + role)
+            column.addArrangedSubview(group)
+            group.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+        }
+        fill(offersSlot, column)
+    }
+
+    /// One catalog model: its name («Consigliato» beside it), what it is, its size and badges, and
+    /// at the right its action, a trash and «Altro livello» once it is on the Mac.
+    private func offerRow(_ offer: ModelOffer) -> NSView {
+        var control: NSView
+        var extras: [SettingsButton] = []
+        if offer.installed {
+            let other = SettingsControl.button("", self, #selector(useOfferMenu(_:))) as! SettingsButton
+            other.symbol = "ellipsis"
+            other.role = .link
+            other.toolTip = L("Usa per un altro livello…")
+            other.setAccessibilityLabel(L("Usa \(offer.name) per un altro livello"))
+            other.identifier = NSUserInterfaceItemIdentifier("other-" + offer.file)
+            let trash = SettingsControl.button("", self, #selector(removeOfferPressed(_:))) as! SettingsButton
+            trash.symbol = "trash"
+            trash.role = .link
+            trash.toolTip = L("Rimuovi dal Mac")
+            trash.setAccessibilityLabel(L("Rimuovi \(offer.name)"))
+            trash.identifier = NSUserInterfaceItemIdentifier("remove-" + offer.file)
+            extras = [other, trash]
+        }
+        if let title = offer.actionTitle {
+            let ready = offer.installed || offer.arcLevel != nil
+            let action = offer.downloading ? #selector(cancelOfferPressed(_:)) : ready ? #selector(useOfferPressed(_:)) : #selector(downloadOfferPressed(_:))
+            let button = SettingsControl.button(title, role: ready ? .primary : .normal, self, action) as! SettingsButton
+            button.symbol = ready ? nil : offer.downloading ? "xmark" : "arrow.down.to.line"
+            button.identifier = NSUserInterfaceItemIdentifier(offer.file)
+            if !ready && !offer.downloading && offer.fits == false {
+                button.isEnabled = false
+                button.toolTip = L("Troppo grande per la memoria di questo Mac.")
+            }
+            control = button
+        } else {
+            control = SettingsBadge(offer.stateText, tone: .good, symbol: "checkmark")
+        }
+        if !extras.isEmpty {
+            let pair = NSStackView(views: [control] + extras)
+            pair.spacing = 6
+            pair.alignment = .centerY
+            control = pair
+        }
+        let size = offer.size > 0 ? [SettingsBadge(MachineInfo.gb(Double(offer.size) / 1e9))] : []
+        let badges = SettingsBadge.row(size + offer.toned.map { SettingsBadge($0.0, tone: $0.1, symbol: $0.2) })
+        var detail = offer.about
+        if let d = offer.download, d.state == "failed" { detail = L("Non riuscito: ") + (d.error ?? "") }
+        let row = SettingsRow(title: offer.name, detail: detail, control: control, below: badges,
+                              accessory: offer.recommended ? SettingsBadge(L("Consigliato"), tone: .accent) : nil)
+        if offer.download?.state == "failed" { row.say(detail, problem: true) }
+        if let note = offerNotes[offer.file] { row.say(note.0, problem: note.1) }
+        row.identifier = NSUserInterfaceItemIdentifier("offer-" + offer.file)
+        return row
     }
 
     // MARK: - Catalog actions (engine: offer_downloads.rs, role_files.rs)
 
     private func offer(_ sender: NSButton) -> ModelOffer? {
-        offers.first { $0.file == sender.identifier?.rawValue }
+        let file = sender.identifier?.rawValue.replacingOccurrences(of: "other-", with: "")
+        return offers.first { $0.file == file }
     }
+
+    /// Models downloaded with «Scarica e usa come», and the level each one goes to once verified.
+    private var useAfterDownload: [String: String] = [:]
 
     /// The row's message (an error in orange) after an action on an offer; it stays when the list
     /// is read again.
@@ -985,17 +1099,34 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         row("offer-" + file)?.say(text, problem: problem)
     }
 
+    /// «Scarica e usa come Heavy»: asks with the GB first; once downloaded and verified, the level uses it.
     @objc func downloadOfferPressed(_ sender: NSButton) {
         guard let offer = offer(sender) else { return }
-        arc.request("POST", "/earendel/models/download", ["file": offer.file]) { [weak self] code, value in
-            guard let self else { return }
-            if code != 200 { return self.sayOffer(offer.file, L("Non partito: \(value?["error"] as? String ?? "errore \(code)")"), problem: true) }
-            self.followDownloads()
+        let level = levelName(offer.target)
+        let text = L("Sono \(MachineInfo.gb(Double(offer.size) / 1e9)) da Hugging Face, controllati con la loro impronta SHA-256. Finito il download, Arc \(level) usa questo modello.")
+        SettingsConfirm.ask(window, title: L("Scaricare \(offer.name)?"), text: text, action: L("Scarica e usa")) { [weak self] in
+            self?.useAfterDownload[offer.file] = offer.target
+            self?.arc.request("POST", "/earendel/models/download", ["file": offer.file]) { code, value in
+                guard let self else { return }
+                if code != 200 {
+                    self.useAfterDownload[offer.file] = nil
+                    return self.sayOffer(offer.file, L("Non partito: \(value?["error"] as? String ?? "errore \(code)")"), problem: true)
+                }
+                self.followDownloads()
+            }
         }
+    }
+
+    /// «Usa come Light»: a downloaded model goes to its level; Arc's own model takes its level back.
+    @objc func useOfferPressed(_ sender: NSButton) {
+        guard let offer = offer(sender) else { return }
+        if offer.installed { return useOffer(offer.file, role: offer.target) }
+        if let level = offer.arcLevel { resetRole(level) }
     }
 
     @objc func cancelOfferPressed(_ sender: NSButton) {
         guard let offer = offer(sender) else { return }
+        useAfterDownload[offer.file] = nil
         arc.request("POST", "/earendel/models/download/cancel", ["file": offer.file]) { [weak self] _, _ in self?.refreshModels() }
     }
 
@@ -1023,12 +1154,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         }
     }
 
-    /// «Usa per…»: the three levels, the catalog's own one first and marked.
+    /// «Altro livello» (the ellipsis beside a downloaded model): the two levels its action does not name.
     @objc func useOfferMenu(_ sender: NSButton) {
         guard let offer = offer(sender) else { return }
         let menu = NSMenu()
-        for (role, title) in [("light", "Arc Light"), ("medium", "Arc Medium"), ("heavy", "Arc Heavy")] {
-            let item = NSMenuItem(title: role == offer.role ? L("\(title) (pensato per questo)") : title, action: #selector(useOfferPicked(_:)), keyEquivalent: "")
+        for (role, title) in [("light", "Arc Light"), ("medium", "Arc Medium"), ("heavy", "Arc Heavy")] where role != offer.target {
+            let item = NSMenuItem(title: L("Usa come \(title)"), action: #selector(useOfferPicked(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = [offer.file, role]
             menu.addItem(item)
@@ -1060,6 +1191,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     @objc func resetRolePressed(_ sender: NSButton) {
         guard let role = sender.identifier?.rawValue else { return }
+        resetRole(role)
+    }
+
+    /// «Torna al modello di Arc»: the level goes back to Arc's own model.
+    private func resetRole(_ role: String) {
         arc.request("POST", "/earendel/models/use", ["role": role, "reset": true]) { [weak self] code, value in
             guard let self else { return }
             if code == 200 { for offer in self.offers where offer.role == role { self.offerNotes[offer.file] = nil } }
@@ -1124,6 +1260,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         let footnote = [budget, info == nil ? nil : MachineInfo.footnote].compactMap { $0 }.joined(separator: " ")
         fill(machineSlot, SettingsGroup(L("Questo Mac"), footnote: footnote.isEmpty ? nil : footnote, style: .list(symbol: "desktopcomputer", tag: nil, accessory: nil), warning + [line]))
         showModels(localRows)
+        showOffers(offers)
     }
 
     /// The local models' state: the engine's models and downloads (`/earendel/status`).

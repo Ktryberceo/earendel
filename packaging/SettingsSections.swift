@@ -142,6 +142,7 @@ struct DeveloperEngineSetting {
 struct LocalModelRow: Equatable {
     var role: String
     var title: String
+    /// What the level is for, under its name on the card: «risposte rapide».
     var purpose: String
     var status: String
     /// Light or Medium not on the Mac yet and not downloading (paused, stopped, failed): the row
@@ -151,19 +152,45 @@ struct LocalModelRow: Equatable {
     var facts = ""
     /// Where its file is on this Mac.
     var path: String?
+    /// The model's name for a person («Qwen3.6 35B-A3B coding»), its size on disk and context.
+    var model = ""
+    var size: Int64?
+    var context: Int?
+    /// The engine's download state (loaded, downloaded, downloading, …); nil when it did not answer.
+    var state: String?
+    var percent: Int?
+
+    /// «6,6 GB · 256K»: what is on disk and how much it reads at once.
+    var cardFacts: String {
+        [size.flatMap { $0 > 0 ? MachineInfo.gb(Double($0) / 1e9) : nil }, context.flatMap { $0 > 0 ? ($0 >= 1024 ? "\($0 / 1024)K" : "\($0)") : nil }]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// «in memoria», «scaricato», «scarico… 45 %», «da scaricare».
+    var cardState: String {
+        switch state {
+        case "loaded"?: return L("in memoria")
+        case "downloaded"?: return L("scaricato")
+        case "downloading"?: return percent.map { L("scarico… \($0) %") } ?? L("scarico…")
+        case nil: return L("Stato non disponibile")
+        default: return L("da scaricare")
+        }
+    }
 }
 
 func localModelRows(_ downloads: DownloadsStatus?) -> [LocalModelRow] {
-    let rows = [("light", "Arc Light", "Risposte rapide in chat."),
-                ("medium", "Arc Medium", L("Ragiona di più: lavori lunghi e progetti.")),
-                ("heavy", "Arc Heavy", L("Il più capace: scrive e rivede il codice."))]
+    let rows = [("light", "Arc Light", L("risposte rapide")),
+                ("medium", "Arc Medium", L("ragiona di più")),
+                ("heavy", "Arc Heavy", L("codice e progetti"))]
     return rows.map { role, title, purpose in
         let listed = downloads?.models.first { $0.role == role }
         // The download line without its leading label: "in memoria, pronto".
         let state = listed.map { String($0.line.dropFirst($0.label.count + 3)) } ?? L("Stato non disponibile")
         let stopped = listed.map { !$0.usable && ["paused", "missing", "failed"].contains($0.state) } ?? false
         return LocalModelRow(role: role, title: listed?.label ?? title, purpose: purpose, status: state, canDownload: stopped,
-                             facts: listed.map(modelFacts) ?? "", path: listed?.path)
+                             facts: listed.map(modelFacts) ?? "", path: listed?.path,
+                             model: listed.map { $0.title ?? $0.model ?? $0.name } ?? "", size: listed?.size, context: listed?.context,
+                             state: listed?.state, percent: listed?.percent)
     }
 }
 
@@ -548,6 +575,28 @@ func levelChangeText(_ answer: [String: Any]?, level: String, model: String?) ->
     }
 }
 
+/// The level a catalog model is for, from the catalog's own data: the one rule, checked in
+/// SettingsCheck. Under 10 GB it answers fast: Light. A mixture of experts (a few billion active per
+/// word, «35B-A3B», «esperti misti») or a model made for code: Heavy, Arc's coding level. The dense
+/// rest reasons at length: Medium.
+func arcTier(sizeBytes: Int64, params: String, name: String) -> String {
+    if sizeBytes > 0 && sizeBytes < 10_000_000_000 { return "light" }
+    let lower = (name + " " + params).lowercased()
+    let experts = lower.contains("attivi") || lower.contains("esperti") || name.range(of: "[0-9]B-A[0-9]+B", options: .regularExpression) != nil
+    return experts || lower.contains("coder") || lower.contains("coding") ? "heavy" : "medium"
+}
+
+/// «Light», «Medium», «Heavy».
+func levelName(_ role: String) -> String { ["light": "Light", "medium": "Medium", "heavy": "Heavy"][role] ?? role }
+
+/// A tier group's header: the range of its models' sizes, «5,0–6,1 GB».
+func tierSizeRange(_ offers: [ModelOffer]) -> String {
+    let sizes = offers.map(\.size).filter { $0 > 0 }
+    guard let low = sizes.min(), let high = sizes.max() else { return "" }
+    let lowText = MachineInfo.gb(Double(low) / 1e9)
+    return low == high ? lowText : lowText.replacingOccurrences(of: " GB", with: "") + "–" + MachineInfo.gb(Double(high) / 1e9)
+}
+
 struct ModelOffer: Equatable {
     var role: String
     var name: String
@@ -568,8 +617,14 @@ struct ModelOffer: Equatable {
     var arcLevel: String?
     /// downloading, verifying, failed, cancelled, installed; done and total bytes.
     var download: (state: String, done: Int64, total: Int64, error: String?)?
+    /// The level using it now (`arc_level`, or the level whose file it is in Questo Mac's roles),
+    /// set by the page; nil when no level uses it.
+    var usedBy: String?
 
-    static func == (a: ModelOffer, b: ModelOffer) -> Bool { a.file == b.file && a.installed == b.installed && a.inUse == b.inUse && a.arcLevel == b.arcLevel && a.download?.done == b.download?.done }
+    /// Its group on the page and the level its action gives it ([`arcTier`]).
+    var tier: String { arcTier(sizeBytes: size, params: params, name: name) }
+
+    static func == (a: ModelOffer, b: ModelOffer) -> Bool { a.file == b.file && a.installed == b.installed && a.inUse == b.inUse && a.arcLevel == b.arcLevel && a.usedBy == b.usedBy && a.download?.done == b.download?.done }
 
     init?(_ value: [String: Any]) {
         guard let role = value["role"] as? String, ["light", "medium", "heavy"].contains(role), let name = value["name"] as? String,
@@ -598,8 +653,8 @@ struct ModelOffer: Equatable {
 
     /// What the row says on the right: in use, ready, the download's percent, or its error.
     var stateText: String {
-        if inUse { return L("In uso") }
-        if let level = arcLevel { return L("Già sul Mac · Arc ") + (["light": "Light", "medium": "Medium", "heavy": "Heavy"][level] ?? level) }
+        if inUse { return L("In uso come \(levelName(usedBy ?? arcLevel ?? tier))") }
+        if let level = arcLevel { return L("Già sul Mac · Arc ") + levelName(level) }
         if installed { return L("Scaricato e verificato") }
         if let d = download {
             switch d.state {
@@ -630,13 +685,16 @@ struct ModelOffer: Equatable {
         return out
     }
 
-    /// The one action's title: «Scarica · 17,3 GB», «Annulla · 45 %», «Usa per…»; nil when in use
-    /// or already a level's own model.
+    /// The level its action gives it: Arc's own model goes back to its level, any other to its tier.
+    var target: String { arcLevel ?? tier }
+
+    /// The one action's title, naming its effect: «Usa come Light», «Scarica e usa come Heavy»,
+    /// «Annulla · 45 %»; nil when in use («In uso come Medium» is said instead).
     var actionTitle: String? {
-        if inUse || arcLevel != nil { return nil }
-        if installed { return L("Usa per…") }
+        if inUse { return nil }
         if downloading, let d = download { return d.total > 0 ? L("Annulla · \(Int(Double(d.done) / Double(d.total) * 100)) %") : L("Annulla") }
-        return "Scarica · " + MachineInfo.gb(Double(size) / 1e9)
+        if installed || arcLevel != nil { return L("Usa come \(levelName(target))") }
+        return L("Scarica e usa come \(levelName(target))")
     }
 
     static func list(_ value: [String: Any]?) -> [ModelOffer] {

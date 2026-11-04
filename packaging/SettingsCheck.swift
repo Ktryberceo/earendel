@@ -127,16 +127,33 @@ enum SettingsCheck {
         expect(settings.localRows[0].facts.hasPrefix("qwen3.5:9b · Q4_K_M · 5") && settings.localRows[0].facts.hasSuffix("contesto 256K · 1 richiesta alla volta")
                && settings.localRows[0].path?.hasSuffix("qwen3.5-9b.gguf") == true, "facts: \(settings.localRows[0].facts)")
         expect(settings.localRows[2].facts == "qwen3.6:35b-coding · Q4_K_M · contesto 256K · 2 richieste insieme" && settings.localRows[2].canDownload, "Heavy stopped: download here")
-        expect(settings.row("model-light")?.detailLabel.stringValue.contains("~/Library/Application Support/Earendel/engine/models") == false, "the path is shown as written")
-        // final26 point 7: the row speaks of the model, not of its file: no path (…/blobs/sha256-…),
-        // no tag or quantization in sight; they are a hover away.
-        let lightRow = settings.row("model-light")!
-        let shownText = lightRow.detailLabel.stringValue
-        expect(!shownText.contains("/") && !shownText.contains("qwen3.5:9b") && !shownText.contains("Q4_K_M") && shownText.contains("contesto 256K"),
-               "Arc Light shows what the model is for and what it holds: \(shownText)")
-        expect(lightRow.toolTip?.contains("qwen3.5:9b · Q4_K_M") == true && lightRow.toolTip?.contains("qwen3.5-9b.gguf") == true,
-               "the tag and the file on hover: \(lightRow.toolTip ?? "none")")
-        expect(settings.machine?.rows.map(\.0) == ["Memoria unificata", "Per i modelli di Arc", "Libera adesso", "In uso dai modelli"]
+        // «Arc oggi usa» (approved mockup, 2026-11-04): a card per level with the model's name, size
+        // and context, its state and «Cambia». final26 point 7 holds: no path, tag or quantization in
+        // sight; they are a hover away.
+        let card = { (role: String) in all(settings.pages[.providers]![3]).first { $0.identifier?.rawValue == "model-" + role } }
+        let cardTexts = { (role: String) in card(role).map { all($0).compactMap { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSButton)?.title } } ?? [] }
+        expect(cardTexts("light") == ["Arc Light", "risposte rapide", "qwen3.5:9b", "5,7 GB · 256K", "in memoria", "Cambia"], "Arc Light's card: \(cardTexts("light"))")
+        expect(cardTexts("medium").contains("scaricato") && cardTexts("heavy").contains("da scaricare") && cardTexts("heavy").contains("Scarica e configura")
+               && cardTexts("heavy").contains("codice e progetti"), "states and the stopped download: \(cardTexts("medium")) \(cardTexts("heavy"))")
+        expect(!cardTexts("light").contains { $0.contains("/") || $0.contains("Q4_K_M") }, "the card speaks of the model, not its file")
+        expect(card("light")?.toolTip?.contains("qwen3.5:9b · Q4_K_M") == true && card("light")?.toolTip?.contains("qwen3.5-9b.gguf") == true,
+               "the tag and the file on hover: \(card("light")?.toolTip ?? "none")")
+        // The engine's name for the model when it gives one (`title`).
+        var titled = fixtures["/earendel/status"]!.1!
+        var titledModels = (titled["downloads"] as! [String: Any])["models"] as! [[String: Any]]
+        titledModels[2]["title"] = "Qwen3.6 35B-A3B coding"
+        titled["downloads"] = ["downloads_on": true, "models": titledModels]
+        expect(localModelRows(DownloadsStatus(status: titled))[2].model == "Qwen3.6 35B-A3B coding", "the engine's title on the card")
+        // The tier of a catalog model comes from its data, one rule for every row (arcTier).
+        let tiers = [(5_198_911_904 + 858_283_168, "8,9 miliardi", "Ministral 3 8B", "light"), (5_027_783_488, "8,2 miliardi", "Qwen3 8B", "light"),
+                     (19_603_117_536, "27,8 miliardi", "Qwen3.8 27B", "medium"), (14_334_432_256, "24 miliardi", "Magistral Small 2509", "medium"),
+                     (17_721_455_328, "29,3 miliardi", "Granite 4.2 30B", "medium"),
+                     (21_033_759_872, "36 miliardi, 3 attivi", "Qwen3.6 35B-A3B", "heavy"), (17_988_419_552, "30,5 miliardi, 3 attivi", "Qwen3-Coder 30B-A3B", "heavy"),
+                     (18_244_193_920, "31,2 miliardi, esperti misti", "GLM-4.7-Flash", "heavy"), (18_000_000_000, "", "Some Coder 20B", "heavy")]
+        for (size, params, name, tier) in tiers {
+            expect(arcTier(sizeBytes: Int64(size), params: params, name: name) == tier, "\(name) is for \(tier): \(arcTier(sizeBytes: Int64(size), params: params, name: name))")
+        }
+                expect(settings.machine?.rows.map(\.0) == ["Memoria unificata", "Per i modelli di Arc", "Libera adesso", "In uso dai modelli"]
                && settings.machine?.rows[3].1 == "11,1 GB: Arc Light 11,1 GB", "Questo Mac: \(settings.machine?.rows ?? [])")
         expect(settings.machine?.warning == nil, "no swap word when swap has room")
         // final26: «Libera adesso 48,8 GB» beside «In uso dai modelli 36,4 GB» on a 68.7 GB Mac, and
@@ -178,10 +195,10 @@ enum SettingsCheck {
         ]])
         settings.refreshModels()
         let ownButtons = all(settings.pages[.providers]![3]).compactMap { $0 as? NSButton }.filter { ["q38.gguf", "q38-used.gguf"].contains($0.identifier?.rawValue ?? "") }
-        expect(ownButtons.isEmpty && settings.offers.map(\.stateText) == ["Già sul Mac · Arc Medium", "In uso"]
-               && settings.offers.allSatisfy { $0.actionTitle == nil }, "Arc's own model is not offered again: \(ownButtons.map(\.title)), \(settings.offers.map(\.stateText))")
-        expect(all(settings.row("offer-q38.gguf")!).compactMap { $0 as? SettingsBadge }.map(\.text).contains("Già sul Mac · Arc Medium")
-               && all(settings.row("offer-q38.gguf")!).compactMap { $0 as? NSButton }.isEmpty, "said on the row, nothing to remove from the catalog")
+        expect(ownButtons.map(\.title) == ["Usa come Medium"] && settings.offers.map(\.stateText) == ["Già sul Mac · Arc Medium", "In uso come Medium"],
+               "Arc's own model is never downloaded again; when another file has its level, «Usa come Medium» takes it back: \(ownButtons.map(\.title)), \(settings.offers.map(\.stateText))")
+        expect(all(settings.row("offer-q38-used.gguf")!).compactMap { $0 as? SettingsBadge }.map(\.text).contains("In uso come Medium")
+               && all(settings.row("offer-q38-used.gguf")!).compactMap { $0 as? NSButton }.isEmpty, "in use: said on the row, no button, nothing to remove")
         fixtures["/earendel/status"] = (0, nil)
         settings.refreshModels()
         expect(settings.localRows.map(\.status) == ["Stato non disponibile", "Stato non disponibile", "Stato non disponibile"], "no downloads: \(settings.localRows.map(\.status))")
@@ -590,6 +607,7 @@ enum SettingsCheck {
         // The last choice for Light decides: «Torna al modello di Arc» (reset) or a file again.
         let lightOwn = { sent.last { $0.1 == "/earendel/models/use" && $0.2?["role"] as? String == "light" }?.2?["reset"] as? Bool == true }
         var catalogReads = 0
+        var coderInstalled = false
         settings.fetch = { path, done in
             switch path {
             case "/earendel/status":
@@ -603,9 +621,9 @@ enum SettingsCheck {
                 catalogReads += 1
                 done(200, ["offers": [
                     ["role": "heavy", "name": "Qwen3-Coder 30B-A3B", "file": "coder.gguf", "size_bytes": 18_000_000_000, "fits": true,
-                     "badges": ["Ci sta sul tuo Mac", "Contesto 256K pieno", "Consigliato"], "license": "apache-2.0", "installed": false],
+                     "badges": ["Ci sta sul tuo Mac", "Contesto 256K pieno", "Consigliato"], "license": "apache-2.0", "installed": coderInstalled, "path": "/m/coder.gguf"],
                     ["role": "heavy", "name": "Big One", "file": "big.gguf", "size_bytes": 91_900_000_000, "fits": false, "badges": ["Troppo grande per questo Mac"], "installed": false],
-                    ["role": "heavy", "name": "GLM-4.7-Flash", "file": "glm.gguf", "size_bytes": 18_000_000_000, "fits": true, "badges": [],
+                    ["role": "heavy", "name": "GLM-4.7-Flash", "file": "glm.gguf", "size_bytes": 18_000_000_000, "params": "31,2 miliardi, esperti misti", "fits": true, "badges": [],
                      "download": ["state": "downloading", "done": 9_000_000_000, "total": 18_000_000_000]],
                     ["role": "medium", "name": "Qwen3.6 27B", "file": "q27.gguf", "size_bytes": 19_000_000_000, "fits": true, "badges": [], "installed": true,
                      "path": "/m/q27.gguf", "mmproj_path": "/m/p.gguf", "in_use": mediumInUse()],
@@ -621,26 +639,53 @@ enum SettingsCheck {
         settings.show(.providers, pane: 3)
         let page2 = settings.pages[.providers]![3]
         let button = { (file: String) in all(page2).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == file } }
-        expect(settings.offers.map(\.stateText) == ["Ci sta", "Troppo grande", "Scarico… 50%", "Scaricato e verificato", "In uso"], "states: \(settings.offers.map(\.stateText))")
-        expect(button("coder.gguf")?.title == "Scarica · 18,0 GB" && button("glm.gguf")?.title == "Annulla · 50 %" && button("q27.gguf")?.title == "Usa per…"
+        expect(settings.offers.map(\.stateText) == ["Ci sta", "Troppo grande", "Scarico… 50%", "Scaricato e verificato", "In uso come Light"], "states: \(settings.offers.map(\.stateText))")
+        expect(button("coder.gguf")?.title == "Scarica e usa come Heavy" && button("glm.gguf")?.title == "Annulla · 50 %" && button("q27.gguf")?.title == "Usa come Medium"
                && button("g8.gguf") == nil && button("big.gguf")?.isEnabled == false, "one action per offer: \(all(page2).compactMap { ($0 as? NSButton)?.title })")
         // The catalog's grammar: badges coloured under the description, «Consigliato» beside the name,
         // «Motore locale» with the engine's version, «Questo Mac» on one line.
         let coder = settings.row("offer-coder.gguf")!
         let badges = all(coder).compactMap { $0 as? SettingsBadge }
-        expect(badges.map(\.text) == ["Consigliato", "Ci sta sul tuo Mac", "Contesto 256K pieno", "APACHE 2.0".replacingOccurrences(of: "APACHE 2.0", with: "Apache 2.0")]
+        expect(badges.map(\.text) == ["Consigliato", "18,0 GB", "Ci sta sul tuo Mac", "Contesto 256K pieno", "APACHE 2.0".replacingOccurrences(of: "APACHE 2.0", with: "Apache 2.0")]
                && badges.first { $0.text == "Ci sta sul tuo Mac" }?.tone == .good, "badges: \(badges.map(\.text))")
-        expect(all(settings.row("offer-big.gguf")!).compactMap { $0 as? SettingsBadge }.first?.tone == .bad, "too big in red")
+        expect(all(settings.row("offer-big.gguf")!).compactMap { $0 as? SettingsBadge }.first { $0.text == "Troppo grande per questo Mac" }?.tone == .bad, "too big in red")
         expect(all(settings.row("runtime")!).compactMap { $0 as? SettingsBadge }.map(\.text) == ["Incluso · b11960"], "the bundled engine, no install")
         let facts = all(page2).first { $0.identifier?.rawValue == "machine-facts" }
         let factTexts = facts.map { all($0).compactMap { ($0 as? NSTextField)?.stringValue } } ?? []
         expect(factTexts.contains("68,7 GB di memoria") && factTexts.contains("In uso dai modelli 23,1 GB") && factTexts.contains("Libera adesso 18,0 GB")
                && factTexts.contains("Memoria unificata"), "Questo Mac on one line: \(factTexts)")
         let groups = all(page2).compactMap { $0 as? SettingsGroup }
-        expect(groups.map(\.title).prefix(4) == ["Motore locale", "Questo Mac", "Arc Light, Medium e Heavy", "Modelli"] && groups.allSatisfy(\.isList)
-               && groups.first { $0.title == "Modelli" }?.headerRow.map { all($0).compactMap { $0 as? SettingsBadge }.map(\.text) } == ["5"], "groups: \(groups.map(\.title))")
+        let tag = { (title: String) in groups.first { $0.title == title }?.headerRow.map { all($0).compactMap { $0 as? SettingsBadge }.map(\.text) } }
+        expect(groups.map(\.title).prefix(7) == ["Motore locale", "Questo Mac", "Arc oggi usa", "Altri modelli, divisi per ruolo", "Per Arc Light", "Per Arc Medium", "Per Arc Heavy"]
+               && groups.allSatisfy(\.isList) && tag("Altri modelli, divisi per ruolo") == ["5"] && tag("Per Arc Medium") == ["19,0–91,9 GB"] && tag("Per Arc Heavy") == ["18,0 GB"],
+               "groups: \(groups.map(\.title)), \(tag("Per Arc Medium") ?? [])")
+        expect(groups.first { $0.title == "Per Arc Heavy" }?.rows.compactMap { $0.identifier?.rawValue } == ["offer-coder.gguf", "offer-glm.gguf"], "Heavy's models under Heavy")
+        // «Cambia» on a card: the page goes to that level's models.
+        let arcPage = page2 as! SettingsPageView
+        arcPage.reveal(arcPage.stack)
+        button("change-heavy")?.performClick(nil)
+        let heavyGroup = groups.first { $0.title == "Per Arc Heavy" }!
+        let heavyTop = heavyGroup.convert(heavyGroup.bounds, to: arcPage.documentView!).minY - 12
+        let lastTop = arcPage.documentView!.bounds.height - arcPage.contentView.bounds.height
+        expect(arcPage.contentView.bounds.minY > 0 && abs(arcPage.contentView.bounds.minY - min(heavyTop, lastTop)) < 1,
+               "Cambia scrolls to Per Arc Heavy: \(arcPage.contentView.bounds.minY)")
+        // «Scarica e usa come Heavy» asks first, with the GB and the level; declined, nothing starts.
+        SettingsConfirm.answer = { _ in false }
         button("coder.gguf")?.performClick(nil)
+        expect(SettingsConfirm.lastText.contains("18,0 GB") && SettingsConfirm.lastText.contains("Arc Heavy usa questo modello")
+               && !sent.contains { $0.1 == "/earendel/models/download" }, "asks before downloading: \(SettingsConfirm.lastText)")
+        SettingsConfirm.answer = { _ in true }
+        button("coder.gguf")?.performClick(nil)
+        SettingsConfirm.answer = nil
         expect(sent.contains { $0.1 == "/earendel/models/download" && $0.2?["file"] as? String == "coder.gguf" }, "Scarica")
+        // Downloaded and verified: Arc Heavy uses it, once.
+        coderInstalled = true
+        answers["/earendel/models/use"] = (200, ["applied": true])
+        settings.refreshModels()
+        let usedCoder = sent.filter { $0.1 == "/earendel/models/use" && $0.2?["gguf"] as? String == "/m/coder.gguf" }
+        expect(usedCoder.count == 1 && usedCoder[0].2?["role"] as? String == "heavy", "after the download Arc Heavy uses it: \(usedCoder.map { $0.2 ?? [:] })")
+        coderInstalled = false
+        settings.refreshModels()
         button("glm.gguf")?.performClick(nil)
         expect(sent.contains { $0.1 == "/earendel/models/download/cancel" }, "Annulla")
         answers["/earendel/models/use"] = (200, ["applied": true])
@@ -651,7 +696,7 @@ enum SettingsCheck {
         expect(settings.row("offer-q27.gguf")?.detailLabel.stringValue.contains("Arc Medium usa Qwen3.6 27B da ora.") == true, "a free level changes at once")
         // final26: the button stayed «Usa per Light», «In uso» and «Torna al modello di Arc» came only
         // after reopening, the Arc card kept the old model: the page reads the engine again at once.
-        expect(catalogReads == readsBefore + 1 && button("q27.gguf") == nil && settings.offers.first { $0.file == "q27.gguf" }?.stateText == "In uso"
+        expect(catalogReads == readsBefore + 1 && button("q27.gguf") == nil && settings.offers.first { $0.file == "q27.gguf" }?.stateText == "In uso come Medium"
                && button("medium")?.title == "Torna al modello di Arc", "after Usa per: In uso and Torna al modello di Arc at once: reads \(catalogReads), \(button("q27.gguf")?.title ?? "no button"), \(settings.offers.first { $0.file == "q27.gguf" }?.stateText ?? "-"), \(button("medium")?.title ?? "no Torna")")
         expect(settings.localRows.first { $0.role == "medium" }?.facts.hasPrefix("Qwen3.6 27B") == true && settings.localRows.first { $0.role == "medium" }?.path == "/m/q27.gguf",
                "the Arc Medium card follows: \(settings.localRows.map(\.facts))")
@@ -660,7 +705,7 @@ enum SettingsCheck {
         readsBefore = catalogReads
         all(page2).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "light" }?.performClick(nil)
         expect(sent.contains { $0.1 == "/earendel/models/use" && $0.2?["reset"] as? Bool == true && $0.2?["role"] as? String == "light" }, "Torna al modello di Arc")
-        expect(catalogReads == readsBefore + 1 && button("light") == nil && button("g8.gguf")?.title == "Usa per…"
+        expect(catalogReads == readsBefore + 1 && button("light") == nil && button("g8.gguf")?.title == "Usa come Light"
                && settings.localRows.first { $0.role == "light" }?.facts.hasPrefix("qwen3.5:9b") == true, "after Torna al modello di Arc: \(settings.localRows.map(\.facts))")
 
         // «Rimuovi»: a trash beside each downloaded model, never on Arc's own levels; it asks with the
@@ -669,7 +714,7 @@ enum SettingsCheck {
         settings.show(.providers, pane: 3)
         let trash = { (file: String) in all(page2).compactMap { $0 as? SettingsButton }.first { $0.identifier?.rawValue == "remove-" + file } }
         expect(trash("q27.gguf")?.symbol == "trash" && trash("g8.gguf") != nil && trash("coder.gguf") == nil && trash("glm.gguf") == nil, "a trash on downloaded models only")
-        expect(["light", "medium", "heavy"].allSatisfy { role in all(settings.row("model-" + role)!).compactMap { $0 as? SettingsButton }.allSatisfy { $0.symbol != "trash" } },
+        expect(["light", "medium", "heavy"].allSatisfy { role in all(all(page2).first { $0.identifier?.rawValue == "model-" + role }!).compactMap { $0 as? SettingsButton }.allSatisfy { $0.symbol != "trash" } },
                "Arc's own models have no trash")
         SettingsConfirm.answer = { _ in true }
         answers["/earendel/models/remove"] = (200, ["removed": false, "waiting": true, "role": "light", "bytes": 5_000_000_000])
@@ -838,9 +883,9 @@ enum SettingsCheck {
         ]]
         let blob = "/Users/persona/Library/Application Support/Earendel/models/blobs/sha256-"
         let downloads: [String: Any] = ["downloads": ["downloads_on": true, "paused": false, "models": [
-            ["name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true, "quant": "Q4_K_M", "ctx": 262_144, "slots": 1, "size_bytes": 6_550_813_952, "path": blob + "02d45dc1"],
-            ["name": "qwen3.8:27b", "label": "Arc Medium", "role": "medium", "state": "downloaded", "usable": true, "quant": "Q4_K_M", "ctx": 262_144, "slots": 1, "size_bytes": 17_741_000_000, "path": blob + "f5f1dd89"],
-            ["name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "state": "loaded", "usable": true, "quant": "Q4_K_M", "ctx": 262_144, "slots": 1, "size_bytes": 22_620_000_000, "path": blob + "d372de8e"],
+            ["name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true, "quant": "Q4_K_M", "ctx": 262_144, "slots": 1, "size_bytes": 6_550_813_952, "title": "Qwen3.5 9B", "path": blob + "02d45dc1"],
+            ["name": "qwen3.8:27b", "label": "Arc Medium", "role": "medium", "state": "downloaded", "usable": true, "quant": "Q4_K_M", "ctx": 262_144, "slots": 1, "size_bytes": 17_741_000_000, "title": "Qwen3.8 27B", "path": blob + "f5f1dd89"],
+            ["name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "state": "loaded", "usable": true, "quant": "Q4_K_M", "ctx": 262_144, "slots": 1, "size_bytes": 22_620_000_000, "title": "Qwen3.6 35B-A3B", "path": blob + "d372de8e"],
         ]]]
         let machine: [String: Any] = ["memory_gb": 68.7, "budget_gb": 41.2, "available_gb": 30.4, "used_gb": 36.4, "runtime": "llama.cpp b11960", "disk_free_gb": 412.6,
                                       "loaded": [["label": "Arc Light", "gb": 11.1], ["label": "Arc Heavy", "gb": 25.3]],
