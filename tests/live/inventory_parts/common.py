@@ -113,18 +113,34 @@ def popup_items(ctx, *path: str) -> list[tuple[str, bool, bool]]:
     return rows
 
 
+def menu_window_open(ctx) -> bool:
+    """A menu window of the app is on screen (layer above the normal one): the menu opened, whether
+    or not accessibility can read it."""
+    code, out = ctx.d.run("menuwindows", quiet=True)
+    return code == 0 and any(l.startswith("layer=101\t") for l in out.splitlines())  # kCGPopUpMenuWindowLevel
+
+
 def open_popup(ctx, role: str, match: str, **where) -> list[tuple[str, bool, bool]]:
-    """Presses a control that pops up a menu; the press itself waits on the menu (AppKit tracks it
-    inside the action), so its timeout is expected. Blocked when no menu shows."""
-    ctx.d.press(role, match, required=False, **where)
-    got = wait(ctx, lambda: popup_items(ctx), 5)
-    if not got and ctx.d.foreground and not ctx.d.dry:
-        # AXPress does not pop the funnel's menu up (live rerun 2026-11-04): a real click does.
+    """Opens the menu a control pops up and returns its items.
+
+    In --foreground: a real click first. AXPress on such a control runs the menu inside the
+    accessibility call, so the app answers no other accessibility request until the menu closes;
+    the click fallback after it never reached the app (reruns of 2026-11-04). In background only
+    AXPress exists. Blocked when no menu window shows; when one shows but its items cannot be read,
+    returns [] and sets ctx._menu_unread (callers can still drive it with the keyboard)."""
+    ctx._menu_unread = False
+    close_popup(ctx)
+    if ctx.d.foreground:
         ctx.d.click_element(role, match, **where)
-        got = wait(ctx, lambda: popup_items(ctx), 5)
-    if not got and not ctx.d.dry:
-        raise Blocked(f"pressing {match!r} showed no menu" + ("" if ctx.d.foreground else " (a real click needs --foreground)"))
-    return got or []
+    else:
+        ctx.d.press(role, match, required=False, **where)
+    got = wait(ctx, lambda: popup_items(ctx), 5)
+    if got or ctx.d.dry:
+        return got or []
+    if menu_window_open(ctx):
+        ctx._menu_unread = True
+        return []
+    raise Blocked(f"pressing {match!r} showed no menu (no menu window on screen)" + ("" if ctx.d.foreground else "; a real click needs --foreground"))
 
 
 def popup(ctx, *path: str) -> None:
@@ -135,7 +151,7 @@ def popup(ctx, *path: str) -> None:
 
 
 def close_popup(ctx) -> None:
-    if ctx.d.dry or not popup_items(ctx):
+    if ctx.d.dry or not (popup_items(ctx) or menu_window_open(ctx)):
         return
     key(ctx, "esc")
     wait(ctx, lambda: not popup_items(ctx), 3)

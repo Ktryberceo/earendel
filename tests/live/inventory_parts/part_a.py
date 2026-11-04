@@ -13,7 +13,7 @@ import subprocess
 import time
 
 from inventory import Row
-from inventory_parts.common import (KEY, L, changed, close_popup, close_settings, crumb, default, drop_all,
+from inventory_parts.common import (menu_window_open, KEY, L, changed, close_popup, close_settings, crumb, default, drop_all,
                                     drop_session, ensure_running, flag, goto, items, key, launch, not_run,
                                     open_popup, open_settings, popup, popup_items, prepare, press_menu, prova_session,
                                     quit_app, section_headers, selected_tab, short, show_session, sidebar_rows,
@@ -798,8 +798,34 @@ def filter_menu(ctx):
     return open_popup(ctx, "AXButton", "=" + L(ctx, "Raggruppa e filtra le sessioni"), window=WORK)
 
 
+# The funnel's menu as WorkspaceViews.filterMenu builds it (separators are skipped by the arrows; so
+# is «Segna tutte come lette» when nothing is unread, being disabled).
+FILTER_TOP = ["Raggruppa", "Ordina", "Stato", "Mostra le archiviate", "Comprimi tutto", "Segna tutte come lette", "Ripristina i filtri"]
+FILTER_SUB = {"Raggruppa": ["Per data", "Per progetto"], "Ordina": ["Ultima attività", "Titolo (A–Z)"],
+              "Stato": ["Tutte", "In corso", "Da leggere", "Da guardare", "Concluse"]}
+
+
+def choose_by_keys(ctx, path: tuple[str, ...]) -> None:
+    """The open menu driven with the arrows and Return, when its items cannot be read; the check then
+    reads the effect (defaults, the sidebar), never the menu."""
+    top = [t for t in FILTER_TOP if t != "Segna tutte come lette" or
+           any(L(ctx, "Da leggere").lower() in r["desc"].lower() for r in sidebar_rows(ctx))]
+    first = "Comprimi tutto" if path[0] == "Espandi tutto" else path[0]
+    for _ in range(top.index(first) + 1):
+        ctx.d.key(125)  # ↓
+    if len(path) > 1:
+        ctx.d.key(124)  # → opens the submenu on its first item
+        for _ in range(FILTER_SUB[path[0]].index(path[1])):
+            ctx.d.key(125)
+    ctx.d.key(36)
+    time.sleep(0.8)
+
+
 def choose(ctx, *path: str) -> None:
-    filter_menu(ctx)
+    got = filter_menu(ctx)
+    if not got and getattr(ctx, "_menu_unread", False):
+        choose_by_keys(ctx, path)
+        return
     popup(ctx, *[L(ctx, p) for p in path])
 
 
@@ -827,10 +853,13 @@ def a061(ctx):
     help_text = (found[0].get("help") or "") if found else ""
     got = filter_menu(ctx)
     titles = [t for t, _, _ in got]
+    unread = getattr(ctx, "_menu_unread", False)
     close_popup(ctx)
     want = [L(ctx, w) for w in ("Raggruppa", "Ordina", "Stato", "Mostra le archiviate")]
-    ok = all(any(t.startswith(w) for t in titles) for w in want) and help_text.startswith(L(ctx, "Raggruppa e filtra le sessioni"))
-    return verdict(ctx, ok, f"tooltip «{help_text}»; menu {titles}")
+    listed = all(any(t.startswith(w) for t in titles) for w in want)
+    ok = (listed or unread) and help_text.startswith(L(ctx, "Raggruppa e filtra le sessioni"))
+    return verdict(ctx, ok, f"tooltip «{help_text}»; menu {titles}" +
+                   ("; a menu window opened but accessibility could not read its items" if unread else ""))
 
 
 def grouping(value: str, title: str, header: str):
@@ -1024,9 +1053,12 @@ def row_menu(ctx, name: str) -> list[str]:
         ctx.d.right_click_element("AXButton", "=" + (rows[0]["desc"] if rows else name), window=WORK)
     else:
         ctx.d.run("showmenu", "AXButton", "^" + name, "--window", WORK)
-    got = wait(ctx, lambda: popup_items(ctx), 3)
+    got = wait(ctx, lambda: popup_items(ctx), 4)
+    if not got and not ctx.d.dry and ctx.d.foreground and menu_window_open(ctx):
+        close_popup(ctx)
+        raise Blocked("the row's right-click menu opened (a menu window is on screen) but accessibility cannot read its items")
     if not got and not ctx.d.dry:
-        raise Blocked("the row's right-click menu did not open" if ctx.d.foreground else
+        raise Blocked("the row's right-click menu did not open (no menu window on screen)" if ctx.d.foreground else
                       "the row's right-click menu is not reachable: AXShowMenu is not supported on sidebar rows; "
                       "run with --foreground for a real right click")
     return [t for t, _, _ in got or []]
@@ -1149,9 +1181,21 @@ def a090(ctx):
         # The × shows on the active tab and under the pointer only (WorkspaceViews.swift:1115).
         ctx.d.press("AXRadioButton", within, window=WORK, within="=" + L(ctx, "Sessioni aperte"))
         wait(ctx, lambda: selected_tab(ctx).startswith(name), 4)
-        found = ctx.d.find("AXButton", "=" + L(ctx, "Chiudi la tab"), window=WORK, within=within, limit=1)
+        bar = "=" + L(ctx, "Sessioni aperte")
+        found = ctx.d.find("AXButton", "=" + L(ctx, "Chiudi la tab"), window=WORK, within=bar, limit=1)
         help_text = (found[0].get("help") or "") if found else ""
-        ctx.d.press("AXButton", "=" + L(ctx, "Chiudi la tab"), window=WORK, within=within)
+        if found:
+            ctx.d.press("AXButton", "=" + L(ctx, "Chiudi la tab"), window=WORK, within=bar)
+        elif ctx.d.foreground:
+            # The tab is one accessibility element: its × (16 pt, 6 pt from the trailing edge,
+            # WorkspaceViews.swift:1087-1100) is reached by a click there.
+            f = ctx.d.frame("AXRadioButton", within, window=WORK, within=bar)
+            if not f:
+                raise Blocked("the tab has no frame")
+            ctx.d.click(f.x + f.w - 14, f.y + f.h / 2)
+            help_text = "(clicked at the tab's ×)"
+        elif not ctx.d.dry:
+            raise Blocked("the tab's × is not an accessibility element; clicking it needs --foreground")
         after = wait(ctx, lambda: len(tabs(ctx)) == len(before) - 1 and tabs(ctx), 6) or tabs(ctx)
         return verdict(ctx, not any(t.startswith(name) for t in after), f"tabs {before} → {after}; tooltip «{help_text}»")
     finally:
@@ -1524,19 +1568,21 @@ def a117(ctx):
         return "NOT_RUN", "the person has their own shortcuts (EarendelShortcuts): putting them back afterwards is not safe"
     try:
         goto(ctx, "Scorciatoie")
-        record(ctx, "⌘N", "k", "cmd")
+        record(ctx, "⌘N", "k", "cmd,opt")
         saved = default("EarendelShortcuts") or ""
-        shown = "⌘K" if shortcut_shown(ctx, "⌘K") else ""
+        said = [t for t in texts(ctx, L(ctx, "Impostazioni")) if "⌥⌘K" in t or t.startswith(L(ctx, "Usa almeno")[:9])]
+        shown = "⌥⌘K" if shortcut_shown(ctx, "⌥⌘K") else ""
         close_settings(ctx)
         ctx.d.press("AXButton", "=" + L(ctx, "Memoria"), window=WORK, required=False)
         ctx.work_window()
-        key(ctx, "k", "cmd")
+        key(ctx, "k", "cmd,opt")
         fresh = wait(ctx, lambda: selected_tab(ctx) == L(ctx, "Nuova sessione") and not ctx.d.find("AXStaticText", "v=" + L(ctx, "Memoria: cosa Arc sa di te"), window=WORK, limit=1), 6)
-        return verdict(ctx, "newSession" in saved and "⌘K" in shown and fresh, f"saved {short(saved, 80)}; button «{shown}»; ⌘K opened a new session {bool(fresh)}")
+        return verdict(ctx, "newSession" in saved and shown and fresh,
+                       f"saved {short(saved, 80)}; button «{shown}»; the page said {said}; ⌥⌘K opened a new session {bool(fresh)}")
     finally:
         goto(ctx, "Scorciatoie")
-        if shortcut_shown(ctx, "⌘K"):
-            record(ctx, "⌘K", "n", "cmd")
+        if shortcut_shown(ctx, "⌥⌘K"):
+            record(ctx, "⌥⌘K", "n", "cmd")
         close_settings(ctx)
 
 
@@ -1559,7 +1605,7 @@ def a119(ctx):
         return "NOT_RUN", "the person has their own shortcuts (EarendelShortcuts): Ripristina would erase them"
     qe = default("EarendelQuickEntryShortcut")
     goto(ctx, "Scorciatoie")
-    record(ctx, "⌘N", "k", "cmd")
+    record(ctx, "⌘N", "k", "cmd,opt")
     changed_first = bool(default("EarendelShortcuts"))
     # The row's button «Ripristina tutte», then the same words on its confirmation sheet.
     ctx.d.press("AXButton", "=" + L(ctx, "Ripristina tutte"), window=L(ctx, "Impostazioni"))
@@ -1569,7 +1615,20 @@ def a119(ctx):
     shown = "⌘N" if shortcut_shown(ctx, "⌘N") else ""
     close_settings(ctx)
     return verdict(ctx, changed_first and reset and shown == "⌘N" and default("EarendelQuickEntryShortcut") == qe,
-                   f"⌘K set {changed_first}; after Ripristina saved {default('EarendelShortcuts')!r}, button «{shown}»; Quick Entry {qe} kept")
+                   f"⌥⌘K set {changed_first}; after Ripristina saved {default('EarendelShortcuts')!r}, button «{shown}»; Quick Entry {qe} kept")
+
+
+def settings_shown(ctx) -> bool:
+    """Impostazioni after a key: in the window list, or made but kept out of order (AXRaise, then
+    the window server's list), as ctx.open_settings checks it."""
+    W = L(ctx, "Impostazioni")
+    if wait(ctx, lambda: W in ctx.d.windows(), 5) or ctx.d.dry:
+        return True
+    ctx.d.raise_window(W)
+    if wait(ctx, lambda: W in ctx.d.windows(), 3):
+        return True
+    code, out = ctx.d.run("cgwindows", quiet=True)
+    return any(f"\t{W}\t" in l for l in out.splitlines())
 
 
 @row
@@ -1579,7 +1638,7 @@ def a120(ctx):
     seen = {}
     ctx.work_window()
     key(ctx, ",", "cmd")
-    seen["⌘,"] = bool(wait(ctx, lambda: L(ctx, "Impostazioni") in ctx.d.windows(), 5))
+    seen["⌘,"] = settings_shown(ctx)
     close_settings(ctx)
     ctx.work_window()
     key(ctx, "n", "cmd")

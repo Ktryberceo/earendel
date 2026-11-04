@@ -299,6 +299,31 @@ func menuBar(_ pid: pid_t) -> [AXUIElement] {
     return Array(elements(bar as! AXUIElement, "AXChildren").dropFirst())
 }
 
+/// The menus the app shows now outside its menu bar: the application's AXMenu children, else one
+/// under a window, else the menu holding the system-wide focus (a menu being tracked has it).
+func openMenus(_ p: pid_t) -> [AXUIElement] {
+    let a = app(p)
+    var found = elements(a, "AXChildren").filter { attr($0, "AXRole") == "AXMenu" }
+    if found.isEmpty {
+        for w in elements(a, "AXWindows") { found += elements(w, "AXChildren").filter { attr($0, "AXRole") == "AXMenu" } }
+    }
+    if found.isEmpty {
+        var raw: CFTypeRef?
+        var e: AXUIElement?
+        if AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), "AXFocusedUIElement" as CFString, &raw) == .success,
+           let raw, CFGetTypeID(raw) == AXUIElementGetTypeID() { e = (raw as! AXUIElement) }
+        var hops = 0
+        while let current = e, hops < 8 {
+            if attr(current, "AXRole") == "AXMenu" && attr(current, "AXRole") != "AXMenuBar" { found.append(current); break }
+            var parent: CFTypeRef?
+            if AXUIElementCopyAttributeValue(current, "AXParent" as CFString, &parent) == .success, let parent,
+               CFGetTypeID(parent) == AXUIElementGetTypeID() { e = (parent as! AXUIElement) } else { e = nil }
+            hops += 1
+        }
+    }
+    return found
+}
+
 func menuItems(_ barItem: AXUIElement) -> [AXUIElement] {
     elements(barItem, "AXChildren").flatMap { elements($0, "AXChildren") }.filter { attr($0, "AXRole") == "AXMenuItem" }
 }
@@ -363,8 +388,7 @@ func execute(_ args: [String]) throws -> String {
         // title is a prefix («Raggruppa» for «Raggruppa  Per data»).
         let path = Array(o.positional.dropFirst())
         if command == "popup" && path.isEmpty { throw Failure(code: 2, message: "usage: popup <pid> <item> [sub]") }
-        var items = elements(app(try pid()), "AXChildren").filter { attr($0, "AXRole") == "AXMenu" }
-            .flatMap { elements($0, "AXChildren") }.filter { attr($0, "AXRole") == "AXMenuItem" }
+        var items = openMenus(try pid()).flatMap { elements($0, "AXChildren") }.filter { attr($0, "AXRole") == "AXMenuItem" }
         var chosen: AXUIElement?
         for (i, title) in path.enumerated() {
             guard let item = items.first(where: { attr($0, "AXTitle").hasPrefix(title) }) else { throw Failure(code: 3, message: "no open menu item \(title)") }
@@ -379,6 +403,16 @@ func execute(_ args: [String]) throws -> String {
         } else {
             out += items.filter { !attr($0, "AXTitle").isEmpty }
                 .map { "\(attr($0, "AXTitle"))\tenabled=\(attr($0, "AXEnabled"))\tmark=\(attr($0, "AXMenuItemMarkChar"))" }
+        }
+
+    case "menuwindows":
+        // menuwindows <pid>: the app's on-screen windows above the normal layer (a pop-up or context
+        // menu is one, at layer 101): proof that a menu opened even when accessibility cannot read it.
+        let p = Int(try pid())
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        for w in list where (w[kCGWindowOwnerPID as String] as? Int) == p && ((w[kCGWindowLayer as String] as? Int) ?? 0) > 0 {
+            let b = w[kCGWindowBounds as String] as? [String: Any] ?? [:]
+            out.append("layer=\(w[kCGWindowLayer as String]!)\t\(b["X"] ?? "") \(b["Y"] ?? "") \(b["Width"] ?? "") \(b["Height"] ?? "")")
         }
 
     case "winattr":
