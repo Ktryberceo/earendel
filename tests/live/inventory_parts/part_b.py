@@ -585,22 +585,28 @@ def _live_window(ctx) -> str:
 
 def _open_live(ctx, c: BCheck) -> str:
     """The live preview is offered only for a page whose preview is HTML (ArtifactsPage.swift:473):
-    each web row's preview is opened in turn until one has «Anteprima dal vivo, con la console»."""
-    _art_open(ctx)
+    each web row's preview is opened in turn until one has «Anteprima dal vivo, con la console»;
+    with none, a job makes an HTML page first."""
     live = "=" + ctx.L("Anteprima dal vivo, con la console")
-    ctx.d.press("AXRadioButton", "^" + ctx.L("Pagine web") + ",", window=W, required=False)
-    time.sleep(0.4)
-    rows = _art_rows(ctx)
-    name = ""
-    for nth, row in enumerate(rows[:6], start=1):
-        ctx.d.act("press", "AXButton", "=" + ctx.L("Anteprima"), window=W, nth=nth, required=False)
-        if not ctx.d.find("AXButton", "=" + ctx.L("Anteprima"), window=W, limit=1) and ctx.d.foreground:
-            ctx.d.click_element("AXGroup", "=" + row["desc"], window=W, fx=0.3)
-        if ctx.d.wait(lambda: ctx.d.find("AXButton", live, window=W, limit=1), 8):
-            name = row["desc"].split(", ")[0]
+    name, rows = "", []
+    for attempt in range(2):
+        _art_open(ctx)
+        ctx.d.press("AXRadioButton", "^" + ctx.L("Pagine web") + ",", window=W, required=False)
+        time.sleep(0.4)
+        rows = _art_rows(ctx)
+        for nth, row in enumerate(rows[:6], start=1):
+            ctx.d.act("press", "AXButton", "=" + ctx.L("Anteprima"), window=W, nth=nth, required=False)
+            if not ctx.d.find("AXButton", "=" + ctx.L("Anteprima"), window=W, limit=1) and ctx.d.foreground:
+                ctx.d.click_element("AXGroup", "=" + row["desc"], window=W, fx=0.3)
+            if ctx.d.wait(lambda: ctx.d.find("AXButton", live, window=W, limit=1), 8):
+                name = row["desc"].split(", ")[0]
+                break
+        if name or attempt or ctx.d.dry:
             break
-    b_need(ctx, name, f"no web artifact with an HTML preview: «Anteprima dal vivo» is offered only for those (ArtifactsPage.swift:473); "
-                      f"{len(rows)} web rows here, none HTML")
+        b_leave_page(ctx)
+        _html_artifact(ctx, c)
+    b_need(ctx, name, f"no web artifact with an HTML preview, even after a job asked for one: «Anteprima dal vivo» is offered only for "
+                      f"those (ArtifactsPage.swift:473); {len(rows)} web rows")
     ctx.d.press("AXButton", live, window=W)
     title = ctx.d.wait(lambda: _live_window(ctx), 15) or ""
     c.ok(f"window «Anteprima dal vivo · {name}»", title or b_reads(ctx, "Anteprima dal vivo non disponibile"), title)
@@ -738,8 +744,10 @@ def b031(ctx):
 # --- B.4 Routine ---------------------------------------------------------------------------------
 
 def _rt_open(ctx) -> bool:
+    """The page lists its routines only after /earendel/projects answered (RoutinesView.swift:
+    1026-1031, a 15 s timeout): up to 40 s for «Carico le routine…» to go."""
     ok = b_page(ctx, "Routine")
-    ctx.d.wait(lambda: not b_reads(ctx, ctx.L("Carico le routine…")), 15)
+    ctx.d.wait(lambda: not b_reads(ctx, ctx.L("Carico le routine…")), 40)
     return ok
 
 
@@ -817,8 +825,7 @@ def _rt_make(ctx, c: BCheck, label: str) -> str:
 
 def _rt_delete(ctx, c: BCheck, name: str) -> bool:
     """Elimina on a «[prova]» card, confirmed on the sheet once it names that routine; the sheet's
-    default button by Return if a press left it open. The page's status line goes in the notes
-    when the routine stays (B-045/B-055/B-056 on 2026-11-04: confirmed, still there)."""
+    default button by Return if a press left it open; then the file and the page (_rt_follow)."""
     if TEST_PREFIX not in name:
         return False
     for _ in range(2):
@@ -829,13 +836,10 @@ def _rt_delete(ctx, c: BCheck, name: str) -> bool:
             if not ctx.d.wait(lambda: not b_text(ctx, sheet=True), 3) and not ctx.d.dry:
                 ctx.d.key(KEY_RETURN)
                 c.note("the sheet stayed after «Elimina»: Return pressed")
-            gone = ctx.d.wait(lambda: not _rt_card(ctx, name) and name not in b_routine_names(), 10)
-            if gone and name in _state(ctx).get("routines", []):
+            gone = _rt_follow(ctx, c, "delete", lambda: name not in b_routine_names(), lambda: not _rt_card(ctx, name))
+            if name not in b_routine_names() and name in _state(ctx).get("routines", []):
                 _state(ctx)["routines"].remove(name)
-            if not gone and not ctx.d.dry:
-                c.note(f"after the confirmed delete: card {'still shown' if _rt_card(ctx, name) else 'gone'}, routines.json "
-                       f"{'still has it' if name in b_routine_names() else 'without it'}, status «{b_short(_rt_status(ctx), 100)}»")
-            return bool(gone)
+            return gone
         ctx.d.press("AXButton", "=" + ctx.L("Annulla"), window=W, sheet=True, required=False)
         c.note(f"delete not confirmed: the sheet read «{b_short(sheet, 80)}»")
         time.sleep(1)
@@ -1166,8 +1170,9 @@ def b051(ctx):
     c = BCheck(ctx)
     name = _rt_make(ctx, c, "pausa")
     ctx.d.press("AXButton", "=" + ctx.L("Metti in pausa"), window=W, within="=" + name)
-    paused = ctx.d.wait(lambda: ctx.d.find("AXButton", "=" + ctx.L("Riprendi"), window=W, within="=" + name, limit=1), 8)
-    c.ok("the button becomes «Riprendi»", paused, "" if paused else f"routines.json {_rt_json(name)}; status «{b_short(_rt_status(ctx), 100)}»")
+    paused = _rt_follow(ctx, c, "pause", lambda: _rt_enabled(name) is False,
+                        lambda: ctx.d.find("AXButton", "=" + ctx.L("Riprendi"), window=W, within="=" + name, limit=1))
+    c.ok("the button becomes «Riprendi» (routines.json enabled=false)", paused)
     card = b_text(ctx, within="=" + name)
     c.ok("« · in pausa»", "in pausa" in card, b_short(card, 160))
     c.ok("«Nessuna esecuzione prevista»", "Nessuna esecuzione prevista" in card)
@@ -1180,11 +1185,14 @@ def b052(ctx):
     c = BCheck(ctx)
     name = _rt_make(ctx, c, "riprendi")
     ctx.d.press("AXButton", "=" + ctx.L("Metti in pausa"), window=W, within="=" + name)
-    paused = ctx.d.wait(lambda: ctx.d.find("AXButton", "=" + ctx.L("Riprendi"), window=W, within="=" + name, limit=1), 8)
-    c.ok("paused first («Riprendi» shows)", paused, "" if paused else f"routines.json {_rt_json(name)}; status «{b_short(_rt_status(ctx), 100)}»")
+    paused = _rt_follow(ctx, c, "pause", lambda: _rt_enabled(name) is False,
+                        lambda: ctx.d.find("AXButton", "=" + ctx.L("Riprendi"), window=W, within="=" + name, limit=1))
+    c.ok("paused first («Riprendi» shows)", paused)
     if paused or ctx.d.dry:
         ctx.d.press("AXButton", "=" + ctx.L("Riprendi"), window=W, within="=" + name)
-        c.ok("back to «Metti in pausa»", ctx.d.wait(lambda: ctx.d.find("AXButton", "=" + ctx.L("Metti in pausa"), window=W, within="=" + name, limit=1), 6))
+        back = _rt_follow(ctx, c, "resume", lambda: _rt_enabled(name) is True,
+                          lambda: ctx.d.find("AXButton", "=" + ctx.L("Metti in pausa"), window=W, within="=" + name, limit=1))
+        c.ok("back to «Metti in pausa»", back)
         card = b_text(ctx, within="=" + name)
         c.ok("no « · in pausa», «Prossima: …» again", "in pausa" not in card and "Prossima:" in card, b_short(card, 160))
     c.ok("cleanup: deleted", _rt_delete(ctx, c, name))
@@ -1273,13 +1281,48 @@ def b057(ctx):
 
 
 def b058(ctx):
+    """Two errors provoked on test data only: a routine removed from routines.json behind the page
+    (its Metti in pausa answers «La routine non esiste più.» at the top), and a damaged
+    .earendel/routines.json in the imported test copy («Le routine di 1 progetto non si leggono: il
+    file è danneggiato.»); the damaged file goes to the Trash after. «Non è stato possibile
+    salvare» (host down) is not provoked."""
     c = BCheck(ctx)
-    _rt_open(ctx)
-    c.ok("no damaged-file line today", not b_reads(ctx, "il file è danneggiato"))
-    c.ok("no save error under a closed editor", not b_reads(ctx, "Non è stato possibile salvare"))
+    name = _rt_make(ctx, c, "sparita")
+    path = b_routine_names().get(name)
+    if path and not ctx.d.dry:
+        data = json.loads(path.read_text())
+        data["routines"] = [r for r in data.get("routines", []) if r.get("name") != name]
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    ctx.d.press("AXButton", "=" + ctx.L("Metti in pausa"), window=W, within="=" + name, required=False)
+    c.ok("a card action that fails shows its reason at the top («La routine non esiste più.»)",
+         ctx.d.wait(lambda: "La routine non esiste più" in _rt_status(ctx), 20), _rt_status(ctx))
+    c.ok("and the stale card goes", ctx.d.wait(lambda: not _rt_card(ctx, name), 30))
+    if name in _state(ctx).get("routines", []):
+        _state(ctx)["routines"].remove(name)
+    folder = _test_copy_dir()
+    if folder is None and ctx.d.foreground:
+        _proj_open(ctx)
+        _import_test_project(ctx)
+        b_window_close(ctx, P)
+        folder = _test_copy_dir()
+    if folder is None and not ctx.d.dry:
+        c.note("the damaged-file line needs the imported test copy (B-128, --foreground): not tried")
+    elif not ctx.d.dry:
+        damaged = folder / ".earendel" / "routines.json"
+        b_need(ctx, not damaged.exists(), f"the test copy already has a routines.json ({damaged}): left alone")
+        damaged.parent.mkdir(exist_ok=True)
+        damaged.write_text("{ [prova] non è json\n")
+        b_leave_page(ctx)
+        _rt_open(ctx)
+        c.ok("«Le routine di 1 progetto non si leggono: il file è danneggiato.»", ctx.d.wait(lambda: "il file è danneggiato" in _rt_status(ctx), 20),
+             _rt_status(ctx))
+        c.note("damaged test file " + b_to_trash(damaged))
     b_leave_page(ctx)
-    status, evidence = c.done()
-    return ("NOT_RUN", "provoking a save error means stopping the host or damaging a project's routines.json; " + evidence) if status == "PASS" else (status, evidence)
+    return c.done()
+
+
+HTML_JOB = ("Crea un nuovo progetto web statico: index.html con il titolo «Prova Earendel» e un pulsante che, premuto, scrive "
+            "«ciao» nella console con console.log. Nessun server, solo il file HTML. Verifica che la pagina si apra.")
 
 
 # --- B.5 Memoria ---------------------------------------------------------------------------------
@@ -1572,9 +1615,17 @@ def b071(ctx):
 # --- B.6 Attività di Arc -------------------------------------------------------------------------
 
 def _act_open(ctx) -> bool:
+    """The page reads the jobs' journals from disk; with many jobs that takes a while (B-074 found
+    no filter on 2026-11-04 after 10 s)."""
     ok = b_page(ctx, "Attività di Arc")
-    ctx.d.wait(lambda: b_reads(ctx, ctx.L("IN CORSO")) or b_reads(ctx, "CRONOLOGIA"), 10)
+    ctx.d.wait(lambda: ctx.d.find("AXPopUpButton", "=" + ctx.L("Filtra per stato"), window=W, limit=1)
+               and (ctx.L("IN CORSO") in ctx.d.texts(window=W) or b_reads(ctx, "CRONOLOGIA")), 30)
+    b_need(ctx, ctx.d.find("AXPopUpButton", "=" + ctx.L("Filtra per stato"), window=W, limit=1), "the Attività page showed no filters in 30 s")
     return ok
+
+
+ROUTINE_STATUS = ("La routine non esiste più.", "Questo progetto ha già 50 routine.", "Accedi alla chat per vedere le routine.",
+                  "Il modulo di Earendel non risponde.", "il file è danneggiato", "Non è stato possibile salvare")
 
 
 def _act_cards(ctx) -> list[dict]:
@@ -3359,20 +3410,54 @@ def _deny_cards(ctx) -> int:
 
 
 def _rt_status(ctx) -> str:
-    """The routines page's status line when an action failed (RoutinesView.swift:994, 1043)."""
-    return next((t for t in ctx.d.texts(window=W) if any(k in t for k in ("non ", "Non ", "esiste più", "Riprova"))
-                 and len(t) < 200 and TEST_PREFIX not in t), "")
+    """The routines page's own status line (RoutinesView.swift:994, 1038, 1049): only its texts,
+    never the project panel's beside it (read by mistake on 2026-11-04)."""
+    return next((t for t in ctx.d.texts(window=W) if any(k in t for k in ROUTINE_STATUS)), "")
 
 
-def _rt_json(name: str) -> str:
+def _rt_follow(ctx, c: BCheck, what: str, saved, shown, wait_ui: float = 30) -> bool:
+    """An action on a card: the host's file first, then the page. The page follows only after it has
+    asked /earendel/projects again (RoutinesView.swift:998-1001, 1026-1031); how long it took is noted."""
+    t0 = time.monotonic()
+    in_file = ctx.d.wait(saved, 10)
+    t1 = time.monotonic()
+    on_page = ctx.d.wait(shown, wait_ui)
+    t2 = time.monotonic()
+    if not ctx.d.dry:
+        c.note(f"{what}: file {'after %.1f s' % (t1 - t0) if in_file else 'unchanged'}, page "
+               + (f"after {t2 - t0:.1f} s" if on_page else f"not after {wait_ui:.0f} s") + (f"; status «{b_short(_rt_status(ctx), 80)}»" if _rt_status(ctx) else ""))
+    return bool(in_file and on_page)
+
+
+def _rt_enabled(name: str):
     path = b_routine_names().get(name)
-    if not path:
-        return "without it"
     try:
-        r = next(r for r in json.loads(path.read_text()).get("routines", []) if r.get("name") == name)
-        return f"enabled={r.get('enabled')}"
+        return next(r for r in json.loads(path.read_text()).get("routines", []) if r.get("name") == name).get("enabled") if path else None
     except (OSError, ValueError, StopIteration):
-        return "unreadable"
+        return None
+
+
+def _test_copy_dir() -> Path | None:
+    """The folder of this machine's imported test copy (B-128: index.html with «[prova] Earendel»)."""
+    for page in (SUPPORT / "Projects").glob("*/*/index.html"):
+        try:
+            if "[prova] Earendel" in page.read_text(errors="replace"):
+                return page.parent
+        except OSError:
+            continue
+    return None
+
+
+def _html_artifact(ctx, c: BCheck) -> None:
+    """When no web artifact has an HTML preview, a small job makes one (once a run; local model,
+    up to 15 minutes): «Anteprima dal vivo» exists only for those (ArtifactsPage.swift:473)."""
+    st = _state(ctx)
+    if st.get("html_job") or ctx.d.dry:
+        return
+    st["html_job"] = True
+    job = _start_job(ctx, HTML_JOB)
+    st.setdefault("sessions", []).append(job["text"])
+    c.note(f"no HTML page among the artifacts: a job made one ({_job_end(ctx, job) or 'did not end in 15 min'})")
 
 
 # --- the rows ------------------------------------------------------------------------------------
