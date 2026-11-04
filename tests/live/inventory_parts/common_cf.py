@@ -191,8 +191,27 @@ def open_shell(ctx) -> str:
     added = ctx.d.wait(lambda: [t for t in term_tabs(ctx) if t not in before], 8)
     if not added and not ctx.d.dry:
         raise Blocked("«Nuovo terminale» added no tab")
-    time.sleep(0.8)
+    wait_prompt(ctx)
     return (added or ["zsh 1"])[0]
+
+
+def wait_prompt(ctx, timeout: float = 20) -> bool:
+    """Waits until the newest shell has drawn its prompt and stopped drawing for a second: a login
+    zsh with a prompt theme takes seconds, and text pasted before its line editor runs never shows
+    (third pass C 2026-11-04: six rows' first command did not reach the screen). The newest
+    shell's view is the last «Terminale» (TerminalDockView.place adds it last)."""
+    if ctx.d.dry:
+        return True
+    last = {"text": None, "since": time.monotonic()}
+
+    def settled():
+        rows = screens(ctx)
+        now = rows[-1].strip() if rows else ""
+        if now != last["text"]:
+            last["text"], last["since"] = now, time.monotonic()
+            return False
+        return bool(now) and time.monotonic() - last["since"] >= 1.0
+    return bool(ctx.d.wait(settled, timeout, every=0.25))
 
 
 def screens(ctx) -> list[str]:
@@ -231,15 +250,26 @@ def shell_type(ctx, text: str) -> str:
     tab pressed (focus), the text typed (pasted in --foreground); then once more after a real click
     on the terminal, the line cleared with ⌃U first."""
     landed = lambda: on_screen(ctx, text[-30:])
-    for attempt in range(2):
+    shown = active_term_tab(ctx)
+    for attempt in range(3):
         shell_focus(ctx)
-        if attempt and ctx.d.foreground:
-            ctx.d.click_element("AXTextArea", "=" + ctx.L("Terminale"), window=WORK)
-        ctx.d.type(text)
-        if ctx.d.dry or ctx.d.wait(landed, 4):
-            return "typed" if not attempt else "typed after a click"
+        if ctx.d.foreground:
+            # A real click in the shown shell: its mouseDown makes it first responder
+            # (ShellTerminal.swift mouseDown). The shown shell is the one whose tab is active;
+            # hidden shells keep a frame, so the click goes to the terminal area's centre.
+            ctx.d.click_element("AXTextArea", "=" + ctx.L("Terminale"), window=WORK,
+                                nth=max(1, len(screens(ctx))) if attempt == 1 else 1)
+        if attempt < 2:
+            ctx.d.type(text)  # --foreground: the text on the pasteboard and a HID ⌘V
+        else:
+            ctx.d.paste(text=text)
+        if ctx.d.dry or ctx.d.wait(landed, 6):
+            return ["typed", "typed after a click on the newest shell", "pasted"][attempt]
         ctx.d.key(32, "ctrl")  # ⌃U: the shell drops whatever reached the line
-    raise Blocked(f"«{text[:30]}» did not reach the shell's screen (tab pressed, then a click)")
+        wait_prompt(ctx, 6)
+    rows = screens(ctx)
+    raise Blocked(f"«{text[:30]}» did not reach the shell's screen (tab «{shown}» pressed, clicks, paste); "
+                  f"{len(rows)} screens, the last ends «{short(rows[-1][-80:] if rows else '', 80)}»")
 
 
 def shell_run(ctx, command: str) -> None:
@@ -475,7 +505,15 @@ def start_project_job(ctx, request: str):
     without waiting for the end: (request id, events mark)."""
     project_on(ctx, True)
     text = f"{TEST_PREFIX} {request}"
-    how = ctx.type_in_composer(text)
+    try:
+        how = ctx.type_in_composer(text)
+    except Blocked:
+        # The keys may still belong to a shell the previous row used (third pass C-062): Escape,
+        # the work window again, the composer once more.
+        ctx.d.key(KEY_ESCAPE)
+        ctx.work_window()
+        composer_clear(ctx)
+        how = ctx.type_in_composer(text)
     since = ctx.events.mark()
     ctx.submit(text, since, how)
     turn = sc.Turn(question=text)
