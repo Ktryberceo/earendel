@@ -164,8 +164,20 @@ def new_session(ctx) -> None:
 def ask_about(ctx, path: Path, question: str, timeout: float = 300):
     """A new session, the file attached, the question sent: the turn as the host recorded it."""
     new_session(ctx)
+    pill_off(ctx)
     ctx.note("attached", attach(ctx, path))
     return send(ctx, question, timeout=timeout)
+
+
+def pill_off(ctx) -> None:
+    """The «Progetto» pill off, noted when a new session showed it on (G-118: a new session starts
+    off). With it on the host skips the chat's rules (chat_agent.rs `if !project_mode`), so the
+    routing rows read a project's route (pass 4 on final28p: H-070…H-072 «chat/model» 13–19 s)."""
+    if ctx.d.dry:
+        return
+    if cm.project_state(ctx):
+        ctx.note("Progetto pill", "on in a new session: turned off before asking")
+    cm.project_on(ctx, False)
 
 
 def succeeded(ctx, turn) -> None:
@@ -252,6 +264,9 @@ def run_job(ctx, request: str, file: Path | None = None, keep_session: bool = Fa
         ctx.note("job", f"{job['journal'].name} in {job['project'].name}: end {end_of(job).get('outcome')}, tools {dict(tools_of(job))}")
         ctx.result.evidence.append(str(job["project"]))
     elif not ctx.d.dry:
+        card = cg.g_card_shown(ctx)
+        if card:
+            ctx.note("approval card waiting", short(card, 160))
         stopped = cm.stop_shown_job(ctx)
         ctx.check("the job ended within its limit (journal «end»)", False, f"{JOB_LIMIT_S / 60:.0f} min, then {stopped}; {turn.summary()}")
     turn.answer = ctx.answer_after(turn.question) if not ctx.d.dry else ""
@@ -301,7 +316,8 @@ def free_port() -> int:
 def try_server(project: Path) -> str:
     """L3: starts the delivered server on a free port (PORT and argv) and asks /maiuscolo; the
     process is stopped before returning. Returns what it saw."""
-    sources = {k: v for k, v in files_of(project).items() if k.endswith(".py") and "maiuscolo" in v and "test" not in k.lower()}
+    sources = {k: v for k, v in files_of(project).items() if k.endswith(".py") and "maiuscolo" in v
+               and not Path(k).name.lower().startswith("test")}
     if not sources:
         return "no server source with /maiuscolo"
     rel = sorted(sources, key=len)[0]
@@ -466,6 +482,14 @@ def h010(ctx):
 # File readers
 # =================================================================================================
 
+def heard(word: str, text: str) -> bool:
+    """`word` in the answer, allowing one letter dropped, added or changed (a transcript's spelling)."""
+    import difflib
+    words = re.findall(r"\w+", (text or "").lower())
+    return any(w == word or (abs(len(w) - len(word)) <= 1 and difflib.SequenceMatcher(None, w, word).ratio() >= 0.88)
+               for w in words)
+
+
 def media_cache_count() -> int:
     folder = SUPPORT / "media"
     return sum(1 for _ in folder.rglob("*") if _.is_file()) if folder.exists() else 0
@@ -481,7 +505,7 @@ def h020(ctx):
     before = media_cache_count()
     turn = ask_about(ctx, path, "Ascolta la registrazione: quali sono le due parole chiave che dice?", timeout=420)
     for w in words:
-        ctx.check(f"says «{w}»", w in turn.answer.lower(), short(turn.answer))
+        ctx.check(f"says «{w}»", heard(w, turn.answer), short(turn.answer))
     ctx.check("the reading is cached (Application Support/Earendel/media)", media_cache_count() > before or ctx.d.dry,
               f"{before} → {media_cache_count()} files")
     finish(ctx, turn.question, "audio")
@@ -496,7 +520,7 @@ def h021(ctx):
     ctx.result.evidence.append(path.name)
     turn = ask_about(ctx, path, "Che cosa dice questa nota vocale? Riporta le due password.", timeout=420)
     for w in words:
-        ctx.check(f"says «{w}»", w in turn.answer.lower(), short(turn.answer))
+        ctx.check(f"says «{w}»", heard(w, turn.answer), short(turn.answer))
     finish(ctx, turn.question, "audio-en")
 
 
@@ -507,10 +531,13 @@ def h022(ctx):
     else:
         path, truth = hf.video(ctx.rng, ctx.run_dir, f"clip-{nonce(ctx)}")
     ctx.result.evidence.append(path.name)
+    before = {p.name for p in (SUPPORT / "media").glob("*.json")} if (SUPPORT / "media").exists() else set()
     turn = ask_about(ctx, path, "Guarda il video allegato: cosa si sente dire, e di che colore è lo sfondo con quali numeri?",
                      timeout=600)
+    read = sorted({p.name for p in (SUPPORT / "media").glob("*.json")} - before) if (SUPPORT / "media").exists() else []
+    ctx.check("the host read the video (a new reading in Application Support/Earendel/media)", read or ctx.d.dry, ", ".join(read) or "none")
     for w in truth["words"]:
-        ctx.check(f"speech: «{w}»", w in turn.answer.lower(), short(turn.answer))
+        ctx.check(f"speech: «{w}»", heard(w, turn.answer), short(turn.answer))
     ctx.check(f"frames: colours {truth['colors']}", all(c[:4] in turn.answer.lower() for c in truth["colors"]), short(turn.answer))
     ctx.check(f"frames: numbers {truth['numbers']}", all(n in turn.answer for n in truth["numbers"]), short(turn.answer))
     finish(ctx, turn.question, "video")
@@ -576,8 +603,13 @@ def h030(ctx):
             ctx.d.wait(lambda: any(" stop " in l for l in log.lines()), 6)
     lines = log.lines()
     stop_at = next((i for i, l in enumerate(lines) if " stop " in l), None)
-    ctx.check("closing the call writes «stop» and the level lines end", stop_at is not None and
-              not any(" level " in l for l in lines[stop_at + 1:]), f"closed by {how}")
+    time.sleep(3)
+    lines = log.lines()
+    stop_at = next((i for i, l in enumerate(lines) if " stop " in l), None)
+    after = sum(" level " in l for l in lines[(stop_at + 1) if stop_at is not None else len(lines):])
+    last = next((l for l in reversed(lines) if " level " in l), "")
+    ctx.check("closing the call writes «stop» and the level lines end", stop_at is not None and not after,
+              f"closed by {how}; stop {'written' if stop_at is not None else 'missing'}; {after} level lines after it; last «{short(last, 90)}»")
 
 
 @row("H-031", "Voice call: a spoken question gets a spoken answer (orb listening → thinking → speaking)")
@@ -630,7 +662,8 @@ def h042(ctx):
         raise NotRun("no ended job to judge (see H-040's evidence)")
     end = end_of(job)
     ctx.check("job not cancelled", end.get("outcome") not in ("cancelled", None) or ctx.d.dry, json.dumps(end)[:200])
-    cancelled = [r for r in (job or {}).get("recs", []) if r.get("kind") == "command" and r.get("cancelled")]
+    cancelled = [r for r in (job or {}).get("recs", []) if r.get("kind") == "command" and r.get("cancelled")
+                 and not r.get("background")]  # the server itself is stopped at the job's end by design
     ctx.check("no command reported as cancelled", not cancelled, short(json.dumps(cancelled[:1]), 160))
 
 
@@ -648,7 +681,7 @@ def code_project(ctx, label: str):
 
 
 def code_lines(files: dict[str, str], needle: str) -> set[tuple[str, int]]:
-    return {(f, i + 1) for f, t in files.items() if f.endswith(".py") and "test" not in f.lower()
+    return {(f, i + 1) for f, t in files.items() if f.endswith(".py") and not Path(f).name.lower().startswith("test")
             for i, l in enumerate(t.splitlines()) if needle in l}
 
 
@@ -732,9 +765,12 @@ def h047(ctx):
     card = ctx.d.wait(lambda: ctx.d.find("AXButton", "=" + ctx.L("Decidi tu"), limit=1), 30)
     ctx.check("the card shows «Decidi tu» and the options", card or ctx.d.dry, f"options {options}")
     choice = options[-1]
-    ctx.d.press("AXButton", "=" + choice, required=False)
+    gone = cg.g_card_answer(ctx, choice)
+    ctx.check(f"pressing «{choice}» closes the card", gone or ctx.d.dry, "")
     job = job_for(ctx, request[:60], since)
-    answered = [r for r in (job or {}).get("recs", []) if r.get("kind") == "result" and choice[:20] in json.dumps(r, ensure_ascii=False)]
+    call = asked[0].get("call_id") if asked else None
+    answered = [r for r in (job or {}).get("recs", []) if r.get("kind") == "result" and r.get("call_id") == call
+                and choice[:20] in json.dumps(r, ensure_ascii=False)]
     ctx.check(f"the job got «{choice}»", answered or ctx.d.dry, short(json.dumps(answered[:1], ensure_ascii=False), 160))
     ctx.check("job delivered", end_of(job).get("outcome") == "delivered" or ctx.d.dry, json.dumps(end_of(job).get("outcome")))
     finish(ctx, turn.question, "domanda")
@@ -775,7 +811,7 @@ def h050(ctx):
         md = next(iter(job["project"].rglob("verbale.md")), None)
         text = md.read_text().lower() if md else ""
         for w in words:
-            ctx.check(f"verbale.md has «{w}»", w in text, short(text, 120))
+            ctx.check(f"verbale.md has «{w}»", heard(w, text), short(text, 120))
     tool_used(ctx, job, "read_file", lambda c: Path(str((c.get("args") or {}).get("path", ""))).suffix in (".m4a", ".wav", ".mp3"))
 
 
@@ -812,7 +848,10 @@ def h060(ctx):
         ctx.check(f"answered by {item} (cloud-egress.jsonl ok)", calls or ctx.d.dry,
                   "; ".join(f"{r.get('provider')} {r.get('model')} {r.get('cost_usd')} $" for r in calls))
         card = ctx.d.wait(lambda: ctx.d.find("*", f"~promemoria-{n}", window=WORK, web=True, limit=1), 20)
-        ctx.check(f"file card promemoria-{n}.txt in the answer", card or ctx.d.dry, short(turn.answer))
+        saved = json.dumps(cm.webui_chat(turn.question[:40]) or {}, ensure_ascii=False) if not ctx.d.dry else ""
+        tool = re.search(r"write_file", saved) is not None
+        ctx.check(f"file card promemoria-{n}.txt in the answer", card or ctx.d.dry,
+                  f"write_file in the saved chat: {tool}; name in the saved chat: {f'promemoria-{n}' in saved}; «{short(turn.answer)}»")
     finally:
         if original:
             sc.choose(ctx, original)
@@ -987,8 +1026,10 @@ def h076(ctx):
     ctx.submit(text, since, "typed")
     ctx.d.wait(lambda: any(r.get("event") == "first_content" for r in ctx.events.records(since)), 60)
     bar = ctx.d.find("AXStaticText", "v~" + ctx.L("Arc al lavoro"), window=WORK, limit=1)
-    ctx.d.press("AXButton", "=" + ctx.L("Attività di Arc"), window=WORK, required=False)
+    cm.open_activity(ctx)
     listed = ctx.d.wait(lambda: ctx.d.find("*", "~" + ctx.L("Risponde in chat"), limit=1), 8)
+    ctx.note("Attività di Arc", short(" | ".join(cm.jobs_text(ctx)), 240))
+    cm.close_activity(ctx)
     ctx.check("status bar «Arc al lavoro» while it answers", bar or ctx.d.dry, "")
     ctx.check("Attività di Arc lists «Arc · Risponde in chat»", listed or ctx.d.dry, "")
     ctx.d.wait(lambda: any(r.get("event") == "terminal" for r in ctx.events.records(since)), 240)
@@ -1061,7 +1102,10 @@ def h082(ctx):
     folder = SUPPORT / "memory"
     since = time.time() - 2
     new_session(ctx)
-    turn = send(ctx, f"Tieni a mente che {fact}.", timeout=180)
+    # Without «[prova]» in front: a proposal is recognised only at the message's start
+    # (personal_memory.rs proposed_statement); pass 4 found 0 proposals for that reason.
+    turn = cm.send_raw(ctx, f"Tieni a mente che {fact}.", timeout=180)
+    ctx.note("answer", short(turn.answer))
     ctx.d.wait(lambda: False, 30)  # the proposal is written after the answer
     hits = 0
     for p in folder.rglob("*.json") if folder.exists() else []:
