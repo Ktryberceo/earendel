@@ -757,6 +757,10 @@ def tidy(ctx) -> list[str]:
     done = []
     if ctx.d.dry:
         return done
+    from inventory_parts import common as ci
+    if ci.popup_items(ctx):
+        ci.close_popup(ctx)
+        done.append("an open pop-up menu")
     ctx.d.key(KEY_ESCAPE)
     for _ in range(3):
         if not ctx.d.find("*", "*", window=WORK, sheet=True, limit=1):
@@ -787,13 +791,14 @@ def _trigger_match(ctx) -> str:
     (loader.js paint). Looked up in the whole page: #earendel-thinking is a plain <div>, not in
     the accessibility tree (night run F-015…F-020)."""
     for m in ("^" + ctx.L("Ragionamento") + ":", "^" + ctx.L("Ragionamento spento")):
-        if web(ctx, m, role="AXButton", limit=1):
+        if web(ctx, m, limit=1):
             return m
     return "^" + ctx.L("Ragionamento") + ":"
 
 
 def thinking_trigger(ctx) -> str:
-    rows = web(ctx, _trigger_match(ctx), role="AXButton", limit=1)
+    # aria-haspopup="menu" makes WebKit expose the trigger as AXPopUpButton (rerun F-015…F-020).
+    rows = web(ctx, _trigger_match(ctx), limit=1)
     return (rows[0].get("desc") or rows[0].get("title")) if rows else ""
 
 
@@ -802,10 +807,8 @@ def thinking_open(ctx) -> bool:
     if shown():
         return True
     match = _trigger_match(ctx)
-    if ctx.d.foreground:
-        ctx.d.click_element("AXButton", match, window=WORK, web=True)
-    else:
-        ctx.d.press("AXButton", match, window=WORK, web=True)
+    if not (ctx.d.foreground and ctx.d.click_element("*", match, window=WORK, web=True)):
+        ctx.d.press("*", match, window=WORK, web=True)
     return bool(ctx.d.wait(shown, 4)) or ctx.d.dry
 
 
