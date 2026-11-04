@@ -2964,3 +2964,13 @@ the worktree it must not touch. Evidence: `git reflog --date=iso` of `031-integr
   refused request's message shapes («system:str(…) user:… assistant:none+tool_calls …»). Next time,
   read that line first.
 
+
+## 2026-11-04 — Voice orb: what made earlier orbs look detached, jerky or blank
+- Separate points (particles, threads) never read as one fluid body, whatever their number: the founder
+  rejected every point-based preview. A per-pixel field (distance to a deformed, tilted ring, summed over
+  the same ring a moment earlier along its path) did: the motion is continuous by construction.
+- A phase written as `twist * angle` where the angle grows without bound makes any change of `twist` flip
+  the whole shape (the «spasm» of the thinking state). Keep periodic phases bounded or the multiplier fixed.
+- A WebGL uniform declared in both shaders must have the same precision (highp in the vertex shader,
+  mediump in the fragment one): otherwise the program does not link and nothing is drawn, with no error
+  unless LINK_STATUS is checked. Check it, and look at the canvas in a browser before showing a preview.
