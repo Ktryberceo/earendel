@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Chat: a project job stops from the composer's own Stop
+- While the host runs a job for the open chat, the composer's send button shows as Open WebUI's Stop, in the same
+  place and look as while an answer streams, named «Arresta il lavoro di Arc». The floating red pill is gone.
+
 ### Chat: a «/» command as a new session's first message works (second part)
 - final28p: the chat the host creates for it was refused by Open WebUI (422) because the request had no JSON
   content type; it now carries one.
