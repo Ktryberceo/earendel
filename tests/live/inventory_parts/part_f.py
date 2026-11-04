@@ -168,6 +168,9 @@ def f006(ctx):
                                         f"{rows} rows expected, answer «{short(turn.answer, 120)}»")
 
 
+PLUS_NOW = ["Allega un file dal Mac", "Allega una pagina web (indirizzo)", "Allega un'altra chat"]
+
+
 def _menu_has(ctx, *old: str) -> tuple[list[str], list[str]]:
     ctx.new_session()
     items = cm.plus_menu(ctx)
@@ -175,11 +178,17 @@ def _menu_has(ctx, *old: str) -> tuple[list[str], list[str]]:
     return items, [i for i in items if any(o.lower() in i.lower() for o in old)]
 
 
+def _removed(ctx, *old: str):
+    """Since final26 (21112e17; loader.js HIDDEN, G-117) the «+» menu keeps only what works in the
+    app: exactly the three items of PLUS_NOW, and none of `old`. PASS only on that menu."""
+    items, found = _menu_has(ctx, *old)
+    want = [ctx.L(i) for i in PLUS_NOW]
+    exact = sorted(items) == sorted(want)
+    return verdict(ctx, exact and not found, f"«+» shows {items} (expected exactly {want}); {old[0]} present: {found or 'no'}")
+
+
 def f007(ctx):
-    items, found = _menu_has(ctx, "Cattura", "Capture")
-    if found:
-        return "FAIL", f"«Cattura» is still in «+»: {items}"
-    return ("CHANGED" if not ctx.d.dry else "PASS"), f"«Cattura» removed by design (loader.js HIDDEN, G-117); «+» now: {items}"
+    return _removed(ctx, "Cattura", "Capture")
 
 
 def f008(ctx):
@@ -210,25 +219,15 @@ def f008(ctx):
 
 
 def f009(ctx):
-    items, found = _menu_has(ctx, "Allega file", "Attach Files")
-    found = [i for i in found if "dal Mac" not in i]
-    if found:
-        return "FAIL", f"«Allega file» is still in «+»: {items}"
-    return ("CHANGED" if not ctx.d.dry else "PASS"), f"«Allega file» removed by design (G-117); «+» now: {items}"
+    return _removed(ctx, "Allega file", "Attach Files")
 
 
 def f010(ctx):
-    items, found = _menu_has(ctx, "Allega note", "Attach Notes")
-    if found:
-        return "FAIL", f"«Allega note» is still in «+»: {items}"
-    return ("CHANGED" if not ctx.d.dry else "PASS"), f"«Allega note» removed by design (G-117); «+» now: {items}"
+    return _removed(ctx, "Allega note", "Attach Notes")
 
 
 def f011(ctx):
-    items, found = _menu_has(ctx, "Allega conoscenza", "Attach Knowledge")
-    if found:
-        return "FAIL", f"«Allega conoscenza» is still in «+»: {items}"
-    return ("CHANGED" if not ctx.d.dry else "PASS"), f"«Allega conoscenza» removed by design (G-117); «+» now: {items}"
+    return _removed(ctx, "Allega conoscenza", "Attach Knowledge")
 
 
 def f012(ctx):
@@ -280,17 +279,24 @@ def f014(ctx):
                    f"(job {outcome}); a new session starts off (G-118) {fresh_off}")
 
 
+LEVELS_NOW = [("Automatico", "pensa quanto serve alla domanda"), ("Rapido", "risponde quasi subito · fino a 128 token"),
+              ("Equilibrato", "pensa un poco · fino a 384 token"), ("Accurato", "pensa di più · fino a 768 token"),
+              ("Profondo", "pensa a fondo · fino a 1536 token, il tetto della chat")]
+
+
 def f015(ctx):
+    """The reasoning menu since final26 (21112e17, G-111/G-112; Automatico since 288cff9c): sections
+    OPZIONI and QUANTO RAGIONA (no SFORZO), the five levels with their hints, Esc closes it."""
     ctx.new_session()
     opened = cm.thinking_open(ctx)
     has = cm.thinking_menu_texts(ctx)
+    old = bool(ctx.d.find("AXStaticText", "v=" + ctx.L("SFORZO"), window=WORK, web=True, limit=1))
+    texts = " ".join(cm.web_texts(ctx))
+    levels = [n for n, h in LEVELS_NOW if ctx.L(n) in texts and ctx.L(h) in texts]
     ctx.d.key(KEY_ESCAPE)
     closed = ctx.d.wait(lambda: not cm.thinking_menu_texts(ctx), 3)
-    status, ev = verdict(ctx, opened and ctx.L("OPZIONI") in has and closed,
-                         f"menu sections {has}; Esc closed it {bool(closed)}")
-    if status == "PASS" and "QUANTO RAGIONA" in has and not ctx.d.dry:
-        return "CHANGED", ev + " (final26 G-111/G-112: «QUANTO RAGIONA» instead of «SFORZO»)"
-    return status, ev
+    ok = opened and has == [ctx.L("OPZIONI"), "QUANTO RAGIONA"] and not old and len(levels) == len(LEVELS_NOW) and closed
+    return verdict(ctx, ok, f"sections {has}, SFORZO {'present' if old else 'absent'}; levels with their hints {levels}; Esc closed it {bool(closed)}")
 
 
 def f016(ctx):
@@ -309,46 +315,47 @@ def f016(ctx):
 
 
 def _level(ctx, name: str, hint: str, question: str | None = None):
+    """A level of QUANTO RAGIONA (G-112): chosen, the button names it with its hint, the menu
+    closes; the choice is saved and a new session starts from it (loader.js choose(): the chat's
+    key and earendel-thinking-next); a question gets its answer. Put back to Automatico."""
     ctx.new_session()
-    before = cm.thinking_trigger(ctx)
     chosen = cm.thinking_level(ctx, name)
     label = cm.thinking_trigger(ctx)
     closed = not cm.thinking_menu_texts(ctx)
+    want = f"{ctx.L('Ragionamento')}: {ctx.L(name)} ({ctx.L(hint)})"
     turn = ctx.send(question, 180) if question else None
-    original = before.split(":")[1].split("(")[0].strip() if ":" in before else "Automatico"
-    if not cm.thinking_level(ctx, original):
-        ctx.note("restore", f"the level could not be put back to «{original}»")
     if turn:
         done(ctx, turn, "livello")
-    ok = chosen and hint in label and closed and (turn is None or turn.outcome == "succeeded")
-    status, ev = verdict(ctx, ok, f"chose «{name}»: button «{label}»; menu closed {closed}"
-                                  + (f"; answer {turn.summary()}" if turn else "") + f"; back to «{original}»; token cap not observable from outside")
-    return status, ev
+    ctx.new_session()
+    carried = cm.thinking_trigger(ctx)
+    restored = cm.thinking_level(ctx, "Automatico")
+    ok = chosen and label == want and closed and carried == want and (turn is None or turn.outcome == "succeeded")
+    return verdict(ctx, ok, f"chose «{name}»: button «{label}» (expected «{want}»); menu closed {closed}; a new session starts from it "
+                            f"«{carried}»" + (f"; answer {turn.summary()}" if turn else "") + f"; put back to Automatico {restored}")
 
 
 def f017(ctx):
-    s, e = _level(ctx, "Rapido", "128 token", "Perché il cielo è blu? Una frase.")
-    return ("CHANGED", e + " (Minimo is now «Rapido», G-112)") if s == "PASS" and not ctx.d.dry else (s, e)
+    return _level(ctx, "Rapido", "risponde quasi subito · fino a 128 token", "Perché il cielo è blu? Una frase.")
 
 
 def f018(ctx):
-    s, e = _level(ctx, "Equilibrato", "384 token")
-    return ("CHANGED", e + " (Basso is now «Equilibrato», G-112)") if s == "PASS" and not ctx.d.dry else (s, e)
+    return _level(ctx, "Equilibrato", "pensa un poco · fino a 384 token")
 
 
 def f019(ctx):
-    s, e = _level(ctx, "Accurato", "768 token")
-    return ("CHANGED", e + " (Medio is now «Accurato», G-112)") if s == "PASS" and not ctx.d.dry else (s, e)
+    return _level(ctx, "Accurato", "pensa di più · fino a 768 token")
 
 
 def f020(ctx):
+    """Automatico is the default level since 288cff9c (the host picks the level from the message,
+    chat_agent::adaptive_thinking_level): after Automatico is chosen, a new session shows it; Profondo
+    (the old default «Alto») is a level of its own. Only the button's text is read here."""
+    ctx.new_session()
+    cm.thinking_level(ctx, "Automatico")
     ctx.new_session()
     label = cm.thinking_trigger(ctx)
-    if ctx.d.dry:
-        return "PASS", "dry run: default level read from the button"
-    if ctx.L("Automatico") in label:
-        return "CHANGED", f"a new session shows «{label}»: the default is now Automatico (loader.js DEFAULT level auto), not Alto/Profondo"
-    return verdict(ctx, ctx.L("Profondo") in label, f"a new session shows «{label}»")
+    want = f"{ctx.L('Ragionamento')}: {ctx.L('Automatico')} ({ctx.L('pensa quanto serve alla domanda')})"
+    return verdict(ctx, label == want, f"a new session shows «{label}» (expected «{want}»)")
 
 
 def f021(ctx):
@@ -812,8 +819,8 @@ def f052(ctx):
     done(ctx, turn, "prodotto")
     if before and before != ctx.L("Prodotto"):
         cm.settings_pill(ctx, "Aspetto", "Chat", before)
-    s, e = verdict(ctx, line and not raw, f"Prodotto: «{short(line, 100)}», raw tool name hidden {not raw}")
-    return ("CHANGED", e + " (final26 G-119: the tool is named in words)") if s == "PASS" and not ctx.d.dry else (s, e)
+    # Prodotto names the tool in words since final26 (21112e17, G-119): «Ha usato: Ricerca sul web».
+    return verdict(ctx, line and not raw, f"Prodotto: «{short(line, 100)}» (expected «Ha usato: …»), raw tool name hidden {not raw}")
 
 
 def f053(ctx):
@@ -1065,16 +1072,19 @@ def f073(ctx):
 
 
 def f074(ctx):
+    """Open WebUI 0.11.4 has no header «Nuova chat» on a desktop window (Navbar.svelte: a hidden
+    #new-chat-button, the visible one only on mobile); Earendel's own is the sidebar's «Nuova
+    sessione» row (WorkspaceViews.swift newRow, ⌘N). Pressing it gives an empty chat with the
+    suggestions, and no visible header button is expected."""
     ctx.work_window()
-    new = button_any(ctx, [ctx.L("Nuova sessione"), "Nuova chat", "New Chat"])
-    if not new:
-        before = ctx.selected_tab()
-        ctx.new_session()
-        return ("CHANGED" if not ctx.d.dry else "PASS"), (f"no «Nuova sessione» in Open WebUI's header (the native sidebar and ⌘N make it: "
-                                                          f"«{before}» → «{ctx.selected_tab()}»)")
-    press_web(ctx, new)
-    empty = ctx.d.wait(lambda: button_any(ctx, [ctx.L("Fammi una nota")]), 6)
-    return verdict(ctx, empty, f"«{new.get('desc', '')}» showed an empty chat with the suggestions {bool(empty)}")
+    header = [r for r in cm.web(ctx, "=" + ctx.L("Nuova sessione"), role="AXButton") if r.get("dom") != "new-chat-button"]
+    ctx.d.press("AXButton", "=" + ctx.L("Nuova sessione"), window=WORK)
+    fresh = ctx.d.wait(lambda: ctx.selected_tab() == ctx.L("Nuova sessione"), 8)
+    empty = not ctx.composer_text().replace(ctx.L("Come posso aiutarti oggi?"), "").strip()
+    cm.composer_clear(ctx)
+    tips = ctx.d.wait(lambda: cm.hit(ctx, ctx.L("Fammi una nota")), 6)
+    return verdict(ctx, fresh and empty and tips, f"sidebar «Nuova sessione» → tab «{ctx.selected_tab()}» {bool(fresh)}, empty composer {empty}, "
+                                                  f"suggestions {bool(tips)}; Open WebUI header buttons named so: {len(header)}")
 
 
 def f075(ctx):

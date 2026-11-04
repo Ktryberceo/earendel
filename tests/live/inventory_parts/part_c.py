@@ -131,25 +131,31 @@ def c004(ctx):
 
 @keeps_panel
 def c005(ctx):
+    """Sviluppo since final26 (21112e17, LayoutPresets.swift detail and terminalBottom): sessions,
+    chat, files on the right and the terminal across the window's bottom, view Avanzata;
+    Semplice closes the panel and the bottom terminal; Concentrato hides the sessions too."""
+    want = ctx.L("Sviluppo") + ": " + ctx.L("Sessioni, chat, file a destra e terminale in basso a tutta larghezza.")
     before = cm.current_layout(ctx)
     cm.close_settings(ctx)
-    cm.choose_layout(ctx, "Sviluppo")
-    W = cm.open_settings_page(ctx, "Aspetto", "Finestra")
-    tile = ctx.d.find("AXRadioButton", "^" + ctx.L("Sviluppo") + ":", window=W, limit=1)
-    cm.close_settings(ctx)
-    develop = cm.panel_shown(ctx) and bool(ctx.d.find("AXButton", "=" + ctx.L("Nuovo terminale"), window=WORK, limit=1))
-    mode = defaults_read("EarendelViewMode")
-    cm.choose_layout(ctx, "Semplice")
-    simple_closed = not cm.panel_shown(ctx)
-    cm.choose_layout(ctx, "Concentrato")
-    focus_closed = not cm.panel_shown(ctx)
-    cm.choose_layout(ctx, before or "Semplice")
-    desc = (tile or [{}])[0].get("desc", "")
-    if not tile and not ctx.d.dry:
-        return "FAIL", "no «Sviluppo» tile in Impostazioni › Aspetto › Finestra"
-    return ("CHANGED" if not ctx.d.dry else "PASS",
-            f"Sviluppo now reads «{desc}» (final26 G-076: terminal at the bottom); after it the panel and terminals show "
-            f"{develop}, view mode {mode}; Semplice closes the panel {simple_closed}, Concentrato {focus_closed}; put back «{before or 'Semplice'}»")
+    try:
+        cm.choose_layout(ctx, "Sviluppo")
+        W = cm.open_settings_page(ctx, "Aspetto", "Finestra")
+        tile = (ctx.d.find("AXRadioButton", "^" + ctx.L("Sviluppo") + ":", window=W, limit=1) or [{}])[0]
+        cm.close_settings(ctx)
+        deck = bool(ctx.d.find("AXSplitter", "=" + ctx.L("Bordo del terminale"), window=WORK, limit=1))
+        develop = {"panel": cm.panel_shown(ctx), "bottom terminal": deck and defaults_read("EarendelTerminalBottom") == "1",
+                   "terminal tabs": bool(ctx.d.find("AXButton", "=" + ctx.L("Nuovo terminale"), window=WORK, limit=1)),
+                   "Avanzata": defaults_read("EarendelViewMode") == "advanced", "sessions": defaults_read("EarendelSessionsHidden") != "1"}
+        cm.choose_layout(ctx, "Semplice")
+        simple = {"panel closed": not cm.panel_shown(ctx), "no bottom terminal": defaults_read("EarendelTerminalBottom") != "1",
+                  "sessions": defaults_read("EarendelSessionsHidden") != "1"}
+        cm.choose_layout(ctx, "Concentrato")
+        focus = {"panel closed": not cm.panel_shown(ctx), "sessions hidden": defaults_read("EarendelSessionsHidden") == "1"}
+    finally:
+        cm.choose_layout(ctx, before or "Semplice")
+    ok = tile.get("desc") == want and all(develop.values()) and all(simple.values()) and all(focus.values())
+    return verdict(ctx, ok, f"Sviluppo tile «{tile.get('desc', '')}» (expected «{want}»); Sviluppo {develop}; Semplice {simple}; "
+                            f"Concentrato {focus}; put back «{before or 'Semplice'}»")
 
 
 EDGE = ("AXSplitter", "=Bordo del pannello file e terminale")
@@ -205,11 +211,10 @@ def c007(ctx):
     saved = defaults_read("EarendelPanelWidth")
     reset = _panel_width(ctx)
     _back_to(ctx, w0)
-    if ctx.d.dry:
-        return "PASS", "dry run: double click on the edge"
-    if saved and float(saved) == 280:
-        return "CHANGED", f"the double click resets EarendelPanelWidth to 280 (Workspace.swift PaneWidths.panelDefault), not 340; panel {reset:.0f} pt; back to {_panel_width(ctx):.0f}"
-    return verdict(ctx, saved and float(saved) == 340, f"after the double click EarendelPanelWidth={saved}, panel {reset:.0f} pt")
+    # The default is 280 pt since 45372fc6 («the project panel opens narrower (280 pt, minimum 240)»,
+    # Workspace.swift PaneWidths.panelDefault); the inventory's 340 is final25's.
+    ok = bool(saved) and float(saved) == 280
+    return verdict(ctx, ok, f"after the double click EarendelPanelWidth={saved} (expected 280), panel {reset:.0f} pt; back to {_panel_width(ctx):.0f}")
 
 
 def c008(ctx):
@@ -745,12 +750,13 @@ def c031(ctx):
     time.sleep(0.6)
     term_min = cm.height_of(ctx, "AXTextArea", "=" + ctx.L("Terminale"))
     ctx.d.drag_element(role, match, 0, -(term0 - term_min), window=WORK, nth=nth)
-    status, ev = verdict(ctx, term_max > term0 > term_min > 0,
-                         f"{kind} edge: terminal {term0:.0f} pt → up {term_max:.0f} (tree {tree0:.0f} → {tree_min:.0f}) → down {term_min:.0f}; "
-                         f"saved height {defaults_read('EarendelTerminalHeight')}")
-    if status == "PASS" and kind == "deck":
-        return "CHANGED", ev + " (Sviluppo: the terminal is at the window's bottom, 120…640 pt, G-087)"
-    return status, ev
+    # In Sviluppo the terminal is at the window's bottom (21112e17, G-087: 120…640 pt, saved as
+    # EarendelTerminalHeight); elsewhere the files/terminal split in the panel (tree ≥ 80, terminal ≥ 140).
+    saved = defaults_read("EarendelTerminalHeight")
+    bounds = (120 - 4 <= term_min and term_max <= 640 + 4) if kind == "deck" else (tree_min >= 80 - 4 and term_min >= 140 - 4)
+    return verdict(ctx, term_max > term0 > term_min > 0 and bounds,
+                   f"{kind} edge: terminal {term0:.0f} pt → up {term_max:.0f} (tree {tree0:.0f} → {tree_min:.0f}) → down {term_min:.0f}; "
+                   f"within its bounds {bounds}; saved height {saved}")
 
 
 def c032(ctx):
@@ -779,22 +785,33 @@ def c032(ctx):
 
 @keeps_panel
 def c033(ctx):
+    """The terminal's tab bar since final26 (45372fc6, 21112e17; G-090): «Comandi di Arc» first,
+    shown and without ×, «+» (Nuovo terminale) inside the bar, no «TERMINALE» label; Stop on Arc's
+    tab says to use Ferma and stops nothing (a shell's sleep in another tab keeps running)."""
     ctx.new_session()
     cm.set_panel(ctx, True)
     cm.show_terminals(ctx)
     tabs = cm.term_tabs(ctx)
     active = cm.active_term_tab(ctx)
     no_close = not ctx.d.find("AXButton", "=" + ctx.L("Chiudi la tab"), window=WORK, within="=" + ctx.L("Comandi di Arc"), limit=1)
+    plus_in_bar = bool(ctx.d.find("AXButton", "=" + ctx.L("Nuovo terminale"), window=WORK, within="=" + ctx.L("Terminali"), limit=1))
+    no_label = not ctx.d.find("AXStaticText", "v=" + ctx.L("TERMINALE"), window=WORK, limit=1)
     tip = cm.stop_button(ctx).get("help", "")
-    pic = ctx.d.screenshot(ctx.run_dir / "c033-stop")
-    label = ctx.d.find("AXStaticText", "v=" + ctx.L("TERMINALE"), window=WORK, limit=1)
-    ok = tabs[:1] == [ctx.L("Comandi di Arc")] and active == ctx.L("Comandi di Arc") and no_close and \
-        tip == ctx.L("Per fermare Arc usa Ferma accanto al suo comando")
-    status, ev = verdict(ctx, ok, f"tabs {tabs}, active «{active}», no × on it {no_close}, Stop tooltip «{tip}» (the Arc "
-                                  f"tab's); greyed Stop in c033-stop-*.png ({'taken' if pic else 'not taken'}); {cm.NO_ENABLED}")
-    if status == "PASS" and not label and not ctx.d.dry:
-        return "CHANGED", ev + "; no «TERMINALE» label any more (final26 G-090: a tab bar with Comandi di Arc first)"
-    return status, ev
+    first = tabs[:1] == [ctx.L("Comandi di Arc")] and active == ctx.L("Comandi di Arc")
+    # Stop on Arc's tab: a shell's command elsewhere is left alone.
+    n = cm.nonce(ctx)
+    shell = cm.open_shell(ctx)
+    cm.shell_run(ctx, f"sleep 300.{n}")
+    time.sleep(1.5)
+    cm.select_term_tab(ctx, ctx.L("Comandi di Arc"))
+    ctx.d.press("AXButton", "=" + ctx.L("Interrompi il comando del terminale"), window=WORK, required=False)
+    time.sleep(1.5)
+    alive = ctx.d.dry or subprocess.run(["pgrep", "-f", f"sleep 300.{n}"], capture_output=True).returncode == 0
+    cm.select_term_tab(ctx, shell)
+    ctx.d.key(KEY_C, "ctrl")
+    ok = first and no_close and plus_in_bar and no_label and tip == ctx.L("Per fermare Arc usa Ferma accanto al suo comando") and alive
+    return verdict(ctx, ok, f"first-time tabs {tabs}, shown «{active}», no × on it {no_close}, «+» in the bar {plus_in_bar}, no «TERMINALE» "
+                            f"label {no_label}; Stop tooltip «{tip}»; Stop on Arc's tab left the shell's sleep running {alive}")
 
 
 @keeps_panel
