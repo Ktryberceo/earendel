@@ -1837,3 +1837,25 @@ fn test_an_upload_is_not_read_ahead_unless_the_prewarm_is_on() {
     assert!(lock(&calls).is_empty(), "nothing polled or sent: {:?}", paths(&calls));
     set_enabled_for_tests(true);
 }
+
+/// F-039 (night run 2026-11-04, request d1741761) left only the model's proposal: the live suite sent
+/// «[prova] Salva in memoria che …» (scenarios.py TEST_PREFIX), so the opening was not at the start.
+/// As a person types it, as a new session's first message, it is kept confirmed before the chat answers.
+#[test]
+fn salva_in_memoria_as_a_new_chats_first_message_is_kept_confirmed() {
+    let dir = scratch("memory-first-message");
+    let memory = dir.join("memory");
+    std::env::set_var(crate::personal_memory::ENV, &memory);
+    let mut services = quiet_services();
+    services.route_model = Box::new(Recording(Arc::new(Mutex::new(Vec::new()))));
+    let (host, _calls) = host_with(&dir, services, Box::new(|c| if c.path == "/api/v1/auths/" { ok(200, br#"{"id": "user-1"}"#) } else { ok(404, b"{}") }));
+    let text = "Salva in memoria che preferisco risposte con elenchi puntati.";
+    let raw = super::view::dumps(&json!({"model": "qwen3.6:35b-coding", "parent_id": null, "id": "a1",
+        "user_message": {"id": "u1", "parentId": null, "childrenIds": [], "role": "user", "content": text, "timestamp": 1},
+        "messages": [{"role": "user", "content": text}]}));
+    run(&host, async { route_entry(&host, &raw, &headers(&[("authorization", "Bearer t")]), None).await.unwrap() });
+    std::env::remove_var(crate::personal_memory::ENV);
+    let kept = crate::personal_memory::load(&memory.join(format!("{}.json", crate::personal_memory::key("user-1")))).unwrap();
+    let entry = kept.entries.iter().find(|e| e.text.contains("elenchi puntati")).expect("an entry");
+    assert!(entry.confirmed && entry.source == "chat", "{entry:?}");
+}
