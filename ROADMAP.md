@@ -93,6 +93,17 @@ may be re-based once, with the reason written here, after their first baseline r
 
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
+**final28 live inventory, 2026-11-03/05** (`ai/final27`, builds final28m → final28r, results in
+`output/live/inventory/<part>.md` and `output/final27-esiti.md`): 817 controls (final26 inventory A–G,
+768, plus part H, 49, for the tools added since) driven live by `tests/live/inventory.py`. Five passes,
+fixes between them: PASS 36.6 % → 47.5 % → 55 % → 60.6 % → 63.8 % (521). 81 rows were CHANGED (the app
+moved on by design: Arc Heavy into Fornitori › Arc, Ferma asks first, …); on 2026-11-05 every one
+was rewritten to check today's behaviour strictly (all judged intended, none a defect) and is being
+rerun on final28r. Ceiling without the founder ≈ 80 %: 165 NOT_RUN need him, accounts, keys or
+downloads. **Next:** the rerun's real percentage; triage of the 31 FAIL / 19 BLOCKED (H: view_image,
+table routing by rule, cloud write_file card, memory proposal); live check of personality and of the
+composer Stop on final28r; then one `check.sh`, notarize, Gatekeeper, hand-over.
+
 **final27 live A-to-Z test, 2026-11-02/03** (`ai/final27`, builds final27d → final28a, results in
 `output/final27-esiti.md`): CSV totals, long documents, Heavy-first memory without swap growth,
 cloud models with tools and per-project consent, read-only project questions, English app and host,

@@ -12,7 +12,8 @@ the run stops and can be resumed with --from).
 
 Usage: python3 tests/live/inventory.py --part A [--from A-031] [--only A-001,A-002] [--dry-run] [--foreground]
 Results: output/live/inventory/<part>.jsonl (one line per row, appended; the last line for an ID
-wins) and output/live/inventory/<part>.md, rebuilt from the jsonl after every row."""
+wins) and output/live/inventory/<part>.md, rebuilt from the jsonl after every row. A dry run writes
+under output/live/inventory/dry/, never over the live results."""
 from __future__ import annotations
 
 import argparse
@@ -133,6 +134,8 @@ def main(argv: list[str]) -> int:
     elif a.start:
         rows = [r for r in rows if r.id >= a.start]
     out = ROOT / "output" / "live" / "inventory"
+    if a.dry_run:  # 2026-11-05: 53 dry lines once overwrote the live results (the last line for an ID wins)
+        out = out / "dry"
     out.mkdir(parents=True, exist_ok=True)
     run_dir = out / f"{part}-{time.strftime('%Y%m%d_%H%M%S')}"
     run_dir.mkdir()

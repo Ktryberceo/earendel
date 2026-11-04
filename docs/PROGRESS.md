@@ -796,3 +796,12 @@ cambiato, risultato misurato, prossimo passo.
 - Misure: chat 1–8 s al primo testo; CSV 1–3 s; lavoro CSV→JSON da 47 min a 7 min 39 s; speculazione MTP senza differenza misurabile (riscaldamento).
 - Aperto: lettura anticipata dei documenti (oggi peggiora: da correggere o spegnere), test instabili sotto carico, voce, Blender/Unity e chiavi con Giuseppe.
 - Prossimo: un solo `check.sh` sull'albero finale, notarizzazione, Gatekeeper, consegna a Giuseppe.
+
+## 2026-11-03/05 — final28: inventario dal vivo di 817 controlli (Claude, coordinatore)
+
+- `tests/live/inventory.py` prova dal vivo ogni riga dell'inventario (A–G di final26 più H, gli strumenti nuovi); sessioni per parte, correzioni dell'app tra un giro e l'altro (final28m → final28r).
+- Cinque giri: PASS dal 36,6 % al 63,8 % (521/817). 22 difetti veri corretti, tra cui comandi «/» come primo messaggio, personalità che conta, menu Finestra, ⇧⌘/ su tastiera italiana, scorciatoia globale durante la registrazione, microfono che resta aperto, xlsx rotto, video non letto.
+- 81 righe «cambiate» (l'app è cambiata apposta) riscritte il 5/11 per controllare il comportamento di oggi; nessun difetto nascosto. Rigiro su final28r in corso.
+- Il pulsante rosso sospeso «Arresta il lavoro di Arc» è sostituito dallo Stop del composer (richiesta di Giuseppe).
+- Massimo raggiungibile senza Giuseppe ≈ 80 %: 165 righe hanno bisogno di lui, di account, chiavi o download.
+- Prossimo: percentuale vera dopo il rigiro, triage dei 31 FAIL e 19 BLOCKED, poi `check.sh`, notarizzazione, consegna.

@@ -2974,3 +2974,19 @@ the worktree it must not touch. Evidence: `git reflog --date=iso` of `031-integr
 - A WebGL uniform declared in both shaders must have the same precision (highp in the vertex shader,
   mediump in the fragment one): otherwise the program does not link and nothing is drawn, with no error
   unless LINK_STATUS is checked. Check it, and look at the canvas in a browser before showing a preview.
+
+## 2026-11-05 — Live inventory: what five passes over 817 controls taught
+
+- **CHANGED hides the real rate.** A row whose control moved on by design is neither PASS nor FAIL; 81 of 817
+  (10 %) sat there. When a design change lands, rewrite its inventory check to the new behaviour in the same
+  change, or the percentage stops meaning anything. Evidence: `output/live/inventory/*.md`, 2026-11-05.
+- **One row's leftovers break every next row.** Open dialogs left by part D disabled every menu of part E (all
+  BLOCKED); a row left the app in English; F-070 left `approval_mode` on «always», so every later job waited for
+  «Consenti». The runner now cancels dialogs and sheets after each row (never confirms), and rows must restore
+  every setting they change.
+- **Dry runs must not write the live results.** The last line for an ID wins, so 53 dry PASS lines silently
+  replaced the live results on 2026-11-05 (caught and removed). Dry runs now write under `dry/`.
+- **Never edit a bash script while it runs.** bash reads it by offset; the edit lands mid-command when the loop
+  ends. Copy it (`rerun2.sh`) instead.
+- **Other sessions moved this worktree's HEAD** twice (detached, branch switch). The merge helper refuses unless
+  the integration worktree is on its branch.

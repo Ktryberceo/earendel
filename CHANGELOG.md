@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Live inventory: every control of the app checked on the real app
+- `tests/live/inventory.py` runs one live check per row of the control inventory (817 rows, parts A–H), records
+  PASS/FAIL/NOT_RUN/CHANGED/BLOCKED with evidence, cancels what a row leaves open, and resumes where a person
+  interrupted it. A dry run writes under `output/live/inventory/dry/`, never over the live results.
+
 ### Chat: a project job stops from the composer's own Stop
 - While the host runs a job for the open chat, the composer's send button shows as Open WebUI's Stop, in the same
   place and look as while an answer streams, named «Arresta il lavoro di Arc». The floating red pill is gone.
