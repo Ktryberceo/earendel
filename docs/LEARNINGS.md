@@ -2990,3 +2990,7 @@ the worktree it must not touch. Evidence: `git reflog --date=iso` of `031-integr
   ends. Copy it (`rerun2.sh`) instead.
 - **Other sessions moved this worktree's HEAD** twice (detached, branch switch). The merge helper refuses unless
   the integration worktree is on its branch.
+- **The engine outlives an app swap.** After quitting final28p and opening final28q the host on 47321 was
+  28q's, but `earendel-engine serve`, its llama-servers and `earendel-host resident hold` still ran from
+  28p's bundle (2026-11-05, `pgrep -fl dist-031-final28p`). Before trashing an old build, check
+  `pgrep -f <its path>`; for an engine change, stop the engine too, not only the app.
