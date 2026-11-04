@@ -863,6 +863,9 @@ final class RoutinesView: NSView {
         create.isHidden = editing
     }
 
+    /// The status line as shown (the check reads it).
+    var statusText: String { status.stringValue }
+
     func showStatus(_ text: String?) {
         status.stringValue = text ?? ""
         status.isHidden = text == nil
@@ -993,6 +996,8 @@ final class RoutinesController {
     /// The person's projects (id, name), from `/earendel/projects`.
     var loadProjects: ((@escaping ([(id: String, name: String)]) -> Void) -> Void)?
     private var projects: [(id: String, name: String)] = []
+    /// The run under way in the last list, for a redraw with new project names.
+    private var running: String?
 
     init() {
         view.onAction = { [weak self] action, body in
@@ -1023,11 +1028,15 @@ final class RoutinesController {
         }
     }
 
+    /// The routines at once, with the project names known so far; the names, when they come, redraw
+    /// the cards only if they changed (live pass 4: a card lagged until /earendel/projects answered).
     func reload() {
-        guard let load = loadProjects else { list(); return }
-        load { [weak self] projects in
-            self?.projects = projects
-            self?.list()
+        list()
+        loadProjects? { [weak self] projects in
+            guard let self else { return }
+            let changed = projects.map(\.id) != self.projects.map(\.id) || projects.map(\.name) != self.projects.map(\.name)
+            self.projects = projects
+            if changed && self.view.loaded { self.view.show(routines: self.view.items, projects: projects, running: self.running) }
         }
     }
 
@@ -1047,7 +1056,8 @@ final class RoutinesController {
             let routines = (value["routines"] as? [Any] ?? []).compactMap(RoutineItem.init)
             let damaged = (value["damaged"] as? [String] ?? []).count
             self.view.showStatus(damaged > 0 ? L("Le routine di \(damaged) progetto non si leggono: il file è danneggiato.") : nil)
-            self.view.show(routines: routines, projects: self.projects, running: value["running"] as? String)
+            self.running = value["running"] as? String
+            self.view.show(routines: routines, projects: self.projects, running: self.running)
             // While a run is under way the cards follow it until it ends.
             if !self.watching && routinesNeedWatch(routines, running: value["running"] as? String, starting: value["starting"] as? String) {
                 self.watching = true

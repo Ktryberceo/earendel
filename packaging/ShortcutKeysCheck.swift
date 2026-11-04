@@ -63,6 +63,7 @@ enum ShortcutKeysCheck {
         let helpMenu = NSMenu(title: "Aiuto")
         helpTop.submenu = helpMenu
         helpMenu.addItem(withTitle: "Aiuto di Earendel", action: #selector(Target.showHelp(_:)), keyEquivalent: "?").target = target
+        helpMenu.items.last?.identifier = NSUserInterfaceItemIdentifier("help")  // as in EarendelWindow.installMenus
         AppShortcuts.apply(to: main, defaults)
         func item(_ id: String) -> NSMenuItem { view.items.first { $0.identifier?.rawValue == id }! }
 
@@ -150,6 +151,9 @@ enum ShortcutKeysCheck {
         expect(first("\t", kVK_Tab, [.control]) && target.tabs == 1, "⌃Tab reaches Tab successiva first")
         expect(first("?", kVK_ANSI_Slash, [.command, .shift]) && target.help == 1, "US ⇧⌘? opens the help first")
         expect(first("?", kVK_ANSI_Minus, [.command, .shift]) && target.help == 2, "IT ⇧⌘? (⇧⌘') opens the help first")
+        // G-009: Aiuto's default is a key position, ⇧⌘ on the US «/» key; on the Italian layout that key
+        // types «-» and «_», so the item's «?» never matched it. The position opens the help too.
+        expect(first("_", kVK_ANSI_Slash, [.command, .shift]) && target.help == 3, "IT ⇧⌘ on the «/» key position opens the help")
         expect(!first("c", kVK_ANSI_C, [.command]) && target.copied == 0, "⌘C stays with the page")
         expect(!first("a", kVK_ANSI_A, []) && !first("A", kVK_ANSI_A, [.shift]), "typing never reaches the menus first")
 

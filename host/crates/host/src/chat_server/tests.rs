@@ -640,3 +640,22 @@ fn the_chat_is_told_where_the_memoria_profiles_are() {
     assert_eq!(dir, crate::personal_memory::dir().display().to_string());
     assert!(dir.ends_with(crate::personal_memory::DIR), "{dir}");
 }
+
+/// Live H-022: an attached .mov was never read. The chat's database kept
+/// `audio.stt.supported_content_types` as `[]` from its first start, a saved value wins over the
+/// environment, so a video took Open WebUI's «stored as-is» path and never reached the host's
+/// media reader. The list is saved whenever that reader is wired, with or without the voice.
+#[test]
+fn a_saved_empty_upload_list_still_sends_videos_to_the_media_reader() {
+    for voice in [Voice { stt: true, tts: true }, Voice::default()] {
+        let temp = Temp::new();
+        let cfg = Config { voice, tables: Some(("http://127.0.0.1:47321/earendel/tables".into(), "k".into())), ..config(&temp.0, Search::Off) };
+        std::fs::create_dir_all(&cfg.data).unwrap();
+        let db = chat_db(&cfg.data.join("webui.db"));
+        db.execute("INSERT INTO config (key, value, updated_at) VALUES ('audio.stt.supported_content_types', '[]', 1)", []).unwrap();
+        assert_eq!(cfg.pin_saved_settings(), Ok(true));
+        let list: Vec<String> = serde_json::from_str(&saved(&db, "audio.stt.supported_content_types").unwrap()).unwrap();
+        assert!(list.contains(&"video/quicktime".to_string()) && list.contains(&"audio/*".to_string()), "{list:?}");
+        assert_eq!(get(&cfg.child_env(&[]), "AUDIO_STT_SUPPORTED_CONTENT_TYPES"), Some(list.join(",").as_str()));
+    }
+}

@@ -17,7 +17,7 @@ enum WindowChrome {
     /// A panel whose content view stays its own: controls anchored to the content view's
     /// `safeAreaLayoutGuide` (or placed by frame from the bottom) stay below the bar.
     static func panel(_ rect: NSRect, style: NSWindow.StyleMask) -> NSPanel {
-        let panel = NSPanel(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
+        let panel = ListedPanel(contentRect: rect, styleMask: style, backing: .buffered, defer: false)
         apply(panel)
         if let content = panel.contentView { addDragArea(to: content) }
         return panel
@@ -53,6 +53,36 @@ enum WindowChrome {
             area.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
         ])
         return area
+    }
+}
+
+/// AppKit lists only windows that can become main in the Window menu, never a panel: Agenti, Aiuto,
+/// Progetti and Verifica were missing from Finestra (G-008). A shown panel lists itself by its title
+/// and leaves when hidden or closed.
+final class ListedPanel: NSPanel {
+    override func orderFront(_ sender: Any?) {
+        super.orderFront(sender)
+        list()
+    }
+
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        super.makeKeyAndOrderFront(sender)
+        list()
+    }
+
+    override func orderOut(_ sender: Any?) {
+        NSApp.removeWindowsItem(self)
+        super.orderOut(sender)
+    }
+
+    override func close() {
+        NSApp.removeWindowsItem(self)
+        super.close()
+    }
+
+    private func list() {
+        guard !isExcludedFromWindowsMenu, !title.isEmpty else { return }
+        NSApp.addWindowsItem(self, title: title, filename: false)
     }
 }
 

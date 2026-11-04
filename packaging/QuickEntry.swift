@@ -254,6 +254,25 @@ final class QuickEntryHotKeyCenter {
         defaults.string(forKey: Self.shortcutKey).flatMap(QuickEntryShortcut.init(stored:)) ?? .standard
     }
 
+    /// Recorders listening now: while any does, the global key is off, or pressing it (or recording
+    /// over it) would open Quick Entry instead of reaching the recorder (D-063).
+    private var pauses = 0
+    private var resumeActive = false
+
+    func pause() {
+        pauses += 1
+        guard pauses == 1 else { return }
+        resumeActive = active
+        if active { registrar.unregister() }
+    }
+
+    func resume() {
+        guard pauses > 0 else { return }
+        pauses -= 1
+        guard pauses == 0, resumeActive else { return }
+        active = registrar.register(shortcut) { [weak self] in self?.action() } == noErr
+    }
+
     /// Registers the saved choice (at launch); a problem is kept for the setting to show.
     @discardableResult
     func start() -> String? { apply(shortcut, enabled: enabled, save: false) }
@@ -654,6 +673,7 @@ final class QuickEntryShortcutControl: NSStackView {
     @objc func startRecording(_ sender: Any?) {
         guard !recording else { return }
         recording = true
+        center.pause()
         refresh()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
@@ -666,8 +686,14 @@ final class QuickEntryShortcutControl: NSStackView {
     func pressed(_ shortcut: QuickEntryShortcut) {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        if recording { center.resume() }
         recording = false
         if shortcut.keyCode == UInt32(kVK_Escape) && shortcut.modifiers.isEmpty { return refresh() }
         refresh(center.apply(shortcut, enabled: true))
+    }
+
+    deinit {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        if recording { center.resume() }
     }
 }

@@ -435,8 +435,43 @@ def figures_in(text):
     return found
 
 
+ROWS_COUNT = re.compile(r'\((\d+) rows?\)')
+
+
+def _means(text):
+    """The means a verified sum over its verified row count gives (live H-009: monthly means refused):
+    in the filter's figures, each sum before «(N rows)» of the same item; in a query's JSON rows, each
+    number of a row over a positive whole number of the same row."""
+    means = set()
+    for item in re.split(r'[;\n]', text or ''):
+        count = ROWS_COUNT.search(item)
+        if count and int(count.group(1)) > 0:
+            for match in NUMBER.finditer(item[:count.start()]):
+                for value in readings(match.group(0).rstrip('.,')):
+                    means.add(value / int(count.group(1)))
+    try:
+        rows = json.loads(text) if (text or '').lstrip().startswith('[') else []
+    except ValueError:
+        rows = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, list):
+            continue
+        numbers = []
+        for cell in row:
+            try:
+                numbers.append(Decimal(str(cell)) if isinstance(cell, (int, float, str)) and not isinstance(cell, bool) else None)
+            except InvalidOperation:
+                numbers.append(None)
+        for i, count in enumerate(numbers):
+            if count is None or count <= 0 or count != count.to_integral_value():
+                continue
+            means.update(value / count for j, value in enumerate(numbers) if j != i and value is not None)
+    return means
+
+
 def remember_figures(chat_id, text, result=False):
-    """The numbers in `text` (a query result, a card, the filter's figures) may be quoted in `chat_id`."""
+    """The numbers in `text` (a query result, a card, the filter's figures) may be quoted in `chat_id`,
+    and the means they give."""
     if not chat_id:
         return
     entry = _chat(chat_id)
@@ -444,6 +479,7 @@ def remember_figures(chat_id, text, result=False):
         entry['figures'].update(values)
     for match in NUMBER.finditer(text or ''):
         entry['figures'].update(readings(match.group(0).rstrip('.,')))
+    entry['figures'].update(_means(text))
     if result:
         entry['results'] += 1
 
@@ -468,6 +504,11 @@ def table_turn(chat_id, on):
     """Whether this turn of `chat_id` carries an attached table (set by the filter's inlet)."""
     if chat_id:
         _chat(chat_id)['active'] = bool(on)
+
+
+def is_table_turn(chat_id):
+    """Whether the inlet marked this turn of `chat_id` as one on an attached table."""
+    return bool(chat_id) and bool(TABLE_CHATS.get(chat_id, {}).get('active'))
 
 
 CURRENCY_CODES = {'EUR', 'USD', 'GBP', 'CHF', 'JPY', 'CNY', 'CAD', 'AUD', 'SEK', 'NOK', 'DKK', 'PLN'}

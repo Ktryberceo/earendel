@@ -90,6 +90,17 @@ enum WindowChromeCheck {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
 
+        // G-008: Agenti, Aiuto, Progetti and Verifica are panels; a panel is out of the Finestra menu by
+        // default, so the menu listed only Impostazioni.
+        let windows = NSMenu(title: "Finestra")
+        NSApp.windowsMenu = windows
+        let panel = WindowChrome.panel(NSRect(x: 0, y: 0, width: 400, height: 300), style: [.titled, .closable, .resizable])
+        panel.title = "Agenti"
+        panel.orderFront(nil)
+        expect(windows.items.contains { $0.title == "Agenti" }, "a shown panel is listed in the Finestra menu: \(windows.items.map(\.title))")
+        panel.close()
+        expect(!windows.items.contains { $0.title == "Agenti" }, "and leaves it when closed: \(windows.items.map(\.title))")
+
         // Setup: the sky runs to the top edge, behind the traffic lights.
         let setup = SetupView(rendering: false, defaults: defaults)
         let setupWindow = window(setup)

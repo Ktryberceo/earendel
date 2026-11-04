@@ -1847,6 +1847,12 @@
   var voice = {mic: 0, out: 0, live: false, dead: false, plain: false, speaking: false};
   var context = null;
   var processingDead = false; // a processed stream was dead in this page: ask without it at once
+  // H-030 (live final28p): after «Termina» and ⌘N the log had no «stop»: Open WebUI did not stop the
+  // track it was given. Every open microphone also stops when the page leaves its chat or is hidden.
+  var open = [];
+  function stopAll(why) {
+    open.slice().forEach(function (end) { end(why); });
+  }
 
   function audioOnly(constraints) { return !!(constraints && constraints.audio && !constraints.video); }
   function plain(constraints) {
@@ -2012,15 +2018,21 @@
       }
     }, TICK * 1000);
     var track = destination.stream.getAudioTracks()[0];
+    function end(why) {
+      if (stopped) return;
+      stopped = true;
+      open = open.filter(function (other) { return other !== end; });
+      clearInterval(timer);
+      stopRaw();
+      if (source) source.disconnect();
+      voice.live = false; voice.mic = 0;
+      report("stop", why ? {why: why} : {});
+    }
+    open.push(end);
     if (track) {
       var stop = track.stop.bind(track);
       track.stop = function () {
-        stopped = true;
-        clearInterval(timer);
-        stopRaw();
-        if (source) source.disconnect();
-        voice.live = false; voice.mic = 0;
-        report("stop", {});
+        end();
         stop();
       };
     }
@@ -2038,7 +2050,21 @@
   };
   wrapped.__earendel = true;
   devices.getUserMedia = wrapped;
-  window.__earendelVoice = {state: voice, gate: gate, plain: plain, envelopeOf: envelopeOf};
+  // Another chat (⌘N, a session in the sidebar) or a hidden page: no microphone stays open.
+  if (typeof history !== "undefined" && typeof location !== "undefined") {
+    var shown = location.pathname;
+    var moved = function () {
+      if (location.pathname !== shown) { shown = location.pathname; stopAll("navigation"); }
+    };
+    ["pushState", "replaceState"].forEach(function (name) {
+      var go = history[name];
+      if (typeof go !== "function") return;
+      history[name] = function () { var result = go.apply(history, arguments); moved(); return result; };
+    });
+    if (window.addEventListener) window.addEventListener("popstate", moved);
+  }
+  if (window.addEventListener) window.addEventListener("pagehide", function () { stopAll("pagehide"); });
+  window.__earendelVoice = {state: voice, gate: gate, plain: plain, envelopeOf: envelopeOf, stopAll: stopAll};
 })();
 
 // Voice orb (final29): the call's Arc logo becomes a ring of light in space colours, designed with
@@ -2223,7 +2249,7 @@
   }
   function frame(stamp) {
     raf = 0;
-    if (!host || !host.isConnected) { unmount(); return; }
+    if (!host || !host.isConnected) { unmount(); callClosed(); return; }
     var voice = (window.__earendelVoice || {}).state || {};
     var spinner = !host.querySelector('div[style*="voice=true"]');
     var light = !(document.documentElement && document.documentElement.classList &&
@@ -2257,7 +2283,12 @@
   function look() {
     var found = findHost();
     if (found && found !== host) mount(found);
-    else if (!found && host && !host.isConnected) unmount();
+    else if (!found && host && !host.isConnected) { unmount(); callClosed(); }
+  }
+  // «Termina»: the call's button left the page, so its microphone stops too (H-030).
+  function callClosed() {
+    var voice = window.__earendelVoice;
+    if (voice && voice.stopAll) voice.stopAll("call_closed");
   }
   var style = document.createElement("style");
   style.textContent = [

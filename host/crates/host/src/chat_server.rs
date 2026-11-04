@@ -23,6 +23,10 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// The launcher inside the bundled folder; also the marker of a leftover child's command line.
+/// The uploads Open WebUI sends to transcription (its default is audio/* and video/webm): there the
+/// host's media reader reads a recording or a video (scripts/open_webui_serve.py).
+pub const UPLOAD_MEDIA_TYPES: [&str; 5] = ["audio/*", "video/mp4", "video/quicktime", "video/x-m4v", "video/webm"];
+
 pub const LAUNCHER: &str = "serve.py";
 /// Keys copied from Earendel's `.env` (the Docker service read the whole file; Postgres is gone).
 pub const ENV_KEYS: [&str; 4] = ["WEBUI_SECRET_KEY", "WEBUI_ADMIN_EMAIL", "WEBUI_ADMIN_PASSWORD", "WEBUI_ADMIN_NAME"];
@@ -273,10 +277,10 @@ impl Config {
             set(crate::media_route::URL_ENV, &url.replace(crate::tables_route::ROUTE, crate::media_route::ROUTE));
             set(crate::media_route::KEY_ENV, key);
         }
-        if self.voice.stt {
+        if self.reads_media() {
             // An uploaded video goes the way of an uploaded recording (Open WebUI's default list is
             // audio/* and video/webm), to the host's reader above.
-            set("AUDIO_STT_SUPPORTED_CONTENT_TYPES", "audio/*,video/mp4,video/quicktime,video/x-m4v,video/webm");
+            set("AUDIO_STT_SUPPORTED_CONTENT_TYPES", &UPLOAD_MEDIA_TYPES.join(","));
         }
         // Memoria (personal_memory.rs): the chat's filter adds its saved profile to the system message.
         set(crate::personal_memory::ENV, &crate::personal_memory::dir().display().to_string());
@@ -331,6 +335,11 @@ impl Config {
         servers
     }
 
+    /// Uploaded recordings and videos reach a reader: the host's (media_route.rs) or the voice's.
+    fn reads_media(&self) -> bool {
+        self.tables.is_some() || self.voice.stt
+    }
+
     /// The settings above that Open WebUI also saves in its database, where a saved value wins
     /// over the environment: written into an existing `webui.db` before the chat starts, so a chat
     /// created by an earlier version follows them too. `Ok(false)` when there is no such database
@@ -354,6 +363,10 @@ impl Config {
             ("web.fetch.max_content_length", serde_json::json!(CHAT_PAGE_CHARS)),
         ];
         let audio = format!("{}/v1", self.ollama.trim_end_matches('/'));
+        if self.reads_media() {
+            // Saved as `[]` at a chat's first start, it hid every video from the reader (live H-022).
+            values.push(("audio.stt.supported_content_types", serde_json::json!(UPLOAD_MEDIA_TYPES)));
+        }
         if self.voice.stt {
             values.push(("audio.stt.engine", serde_json::json!("openai")));
             values.push(("audio.stt.openai.api_base_url", serde_json::json!(audio)));

@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+### Routine: cards follow an action at once
+- After Esegui ora, Metti in pausa or Salva the cards changed only once the list of projects had answered, so a
+  card lagged or showed its old state. The routines are now read at once; the project names follow when they come.
+
+### Recording a shortcut no longer opens Quick Entry
+- While Impostazioni › Scorciatoie (or the Quick Entry setting) waited for a new combination, the global Quick
+  Entry key still answered and opened its panel. It is now off while a combination is recorded and back right
+  after.
+
+### Aiuto opens with its shortcut on an Italian keyboard
+- ⇧⌘/ did not open Aiuto on the Italian layout, where that key types «-» and «_». Aiuto now answers ⌘? by the
+  character (⇧⌘' on an Italian keyboard, ⇧⌘/ on a US one) and the ⇧⌘ «/» key position on any layout.
+
+### Finestra lists Agenti, Aiuto, Progetti and Verifica
+- The Finestra menu listed only Impostazioni: the other windows are panels, which macOS leaves out of the Window
+  menu. A shown panel now lists itself by its title and leaves when hidden or closed.
+
+### Voice: the microphone closes when the call ends or the chat changes
+- After «Termina» and ⌘N the voice log had no «stop»: the microphone closed only when the chat page stopped the
+  exact track it had been given. Every open microphone now also closes when the call's button leaves the page,
+  when another chat opens and when the page is hidden, with one «stop» in the log.
+
+### Chat: an attached video is read again
+- A .mov attached to a chat was uploaded but never read, and Arc said it could not open videos. The chat's
+  database had kept an empty list of transcribed uploads from its first start, and a saved value wins over the
+  app's setting, so videos were stored without being read. The host now writes the list (recordings and
+  videos) into that database at every start, with or without the voice package.
+
+### Chat: a mean from a table's verified figures is no longer refused
+- Monthly means on a small CSV ended «Non sono riuscito a interrogare la tabella»: no query had run and the means
+  were not among the exact figures. A mean that is a verified sum over its verified row count (in the exact
+  figures or in a query's row) now passes, and the exact figures tell the model to call query_table for an
+  average or a monthly figure they do not list.
+
+### Chat: a table that cannot be read says why, also for a calculation question
+- A sum asked on a damaged .xlsx answered «Non ho un calcolo verificato…»: the calculator's refusal replaced the
+  table's own answer, «Non riesco a preparare la tabella: …». A turn on an attached table now keeps that answer.
+
 ### Impostazioni › Chat › Personalità changes the answers
 - Concisa, Calorosa, Didattica and Tecnica gave practically the same answer as «Come sempre» (80-83 words, the
   same text): one «Tono: …» line among the system message's first lines was ignored. Each personality is now
