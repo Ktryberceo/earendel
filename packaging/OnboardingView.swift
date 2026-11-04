@@ -64,7 +64,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
 
     private(set) var flow: OnboardingFlow
     private let startLanguage: String
-    /// The answers the presentation began with: Salva writes the voice only when it changed.
+    /// The answers the presentation began with: Salva writes voice and layout only when changed.
     private let startAnswers: OnboardingAnswers
     private(set) var finished = false
     private(set) var greeting = ""

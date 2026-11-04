@@ -228,14 +228,16 @@ struct OnboardingStore {
 
     /// The settings part of Fine (accent and theme go through OnboardingLook). Voice is written only
     /// when its step was shown and its answer differs from `start` (what the presentation began
-    /// with): an unchanged Rifai answer leaves read-aloud and dictation each as they were (E-046).
+    /// with): an unchanged Rifai answer leaves read-aloud and dictation each as they were, and an
+    /// unchanged layout leaves a hand-made one as it is (E-046).
     func save(_ answers: OnboardingAnswers, voiceShown: Bool, from start: OnboardingAnswers) {
         defaults.set(answers.trimmedName, forKey: Self.nameKey)
         defaults.set(answers.trimmedCallName, forKey: Self.callNameKey)
         L10n.save(answers.language == "en-US" ? .en : .it, defaults: defaults)
         defaults.set(answers.trimmedAbout, forKey: Self.aboutKey)
         if let folder = answers.folder { defaults.set(folder, forKey: Self.projectsFolderKey) }
-        answers.layout.save(defaults)
+        // A layout that is none of the presets reads as Semplice: it stays unless one is picked (E-046).
+        if answers.layout != start.layout || LayoutPreset.current(defaults) != nil { answers.layout.save(defaults) }
         if voiceShown, let voice = answers.voice, voice != start.voice {
             defaults.set(voice, forKey: Self.readAloudKey)
             defaults.set(voice, forKey: Self.dictationKey)

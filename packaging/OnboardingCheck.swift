@@ -79,6 +79,25 @@ enum OnboardingCheck {
         expect(defaults.bool(forKey: OnboardingStore.readAloudKey) && OnboardingStore.dictation(defaults), "a changed answer sets both")
     }
 
+    /// E-046: a layout that is none of the three presets read as Semplice and Salva wrote Semplice
+    /// over it. It stays unless the person picks a preset.
+    static func redoKeepsAHandMadeLayout() {
+        let defaults = fresh("redo-layout")
+        defaults.set(true, forKey: OnboardingStore.seenKey)
+        LayoutPreset.develop.save(defaults)
+        WorkspacePrefs(defaults: defaults).rightColumnOpen = !LayoutPreset.develop.panel
+        expect(LayoutPreset.current(defaults) == nil, "a hand-made layout")
+        let before = LayoutPreset.snapshot(defaults).mapValues { $0.map { "\($0)" } }
+        let store = OnboardingStore(defaults: defaults)
+        let start = store.current(accent: "", theme: .dark)
+        store.save(start, voiceShown: false, from: start)
+        expect(LayoutPreset.snapshot(defaults).mapValues { $0.map { "\($0)" } } == before, "Rifai then Salva keeps the hand-made layout")
+        var picked = start
+        picked.layout = .focus
+        store.save(picked, voiceShown: false, from: start)
+        expect(LayoutPreset.current(defaults) == .focus, "a picked preset is saved")
+    }
+
     static func fresh(_ name: String) -> UserDefaults {
         let defaults = UserDefaults(suiteName: "earendel.onboarding.check.\(name)")!
         defaults.removePersistentDomain(forName: "earendel.onboarding.check.\(name)")
@@ -116,6 +135,7 @@ enum OnboardingCheck {
         answersReachSettingsAndMemory()
         redoEditsTheSameEntries()
         redoKeepsEachVoiceSetting()
+        redoKeepsAHandMadeLayout()
         voiceStepOnlyWithThePackage()
         voiceWaitsForAnAnswer()
         theNameReachesTheChatAccount()

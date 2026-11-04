@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Presentation: Rifai then Salva keeps a hand-made window layout
+- A layout that is none of Semplice, Sviluppo and Concentrato read as Semplice in «Rivedi la presentazione»,
+  and Salva wrote Semplice over it. It now stays unless the person picks a layout.
+
 ### Presentation: Rifai then Salva no longer turns dictation off
 - «Rivedi la presentazione» took the voice answer from read-aloud alone and Salva wrote it to dictation too:
   with read-aloud off, Rifai and Salva without changes switched Quick Entry's microphone off. An unchanged
