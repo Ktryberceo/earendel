@@ -10,8 +10,10 @@ import json
 import re
 import time
 import urllib.request
+from pathlib import Path
 
 import scenarios as sc
+from inventory_parts.common_cf import project_on, project_session, shell_type
 from livekit import KEY_A, KEY_DELETE, KEY_ESCAPE, KEY_RETURN, SUPPORT, TEST_PREFIX, Blocked, defaults_read
 
 
@@ -21,7 +23,7 @@ SET = "Impostazioni"
 WORK = sc.WORK
 HELP = "Aiuto di Earendel"
 KEY_COMMA, KEY_F, KEY_M, KEY_N, KEY_T, KEY_W, KEY_SLASH = 43, 3, 46, 45, 17, 13, 44
-KEY_MINUS, KEY_DOWN = 27, 125
+KEY_MINUS, KEY_DOWN, KEY_J = 27, 125, 38
 
 
 def g_ok(ctx, ok, evidence: str) -> tuple[str, str]:
@@ -106,9 +108,15 @@ def g_close_settings(ctx) -> None:
         ctx.d.wait(lambda: SET not in ctx.d.windows(), 4)
 
 
+def g_blob_if(ctx, test, window=SET, sheet=False, web=False) -> str | None:
+    """The window's text when test(text) holds, else None: the condition for ctx.d.wait."""
+    blob = g_blob(ctx, window, sheet, web)
+    return blob if test(blob) else None
+
+
 def g_wait_text(ctx, needle: str, window=SET, timeout: float = 8, sheet=False, web=False) -> str:
     """Waits until `needle` is among the window's texts; returns the whole text then (or now)."""
-    got = ctx.d.wait(lambda: (b := g_blob(ctx, window, sheet, web)) if needle in b else None, timeout)
+    got = ctx.d.wait(lambda: g_blob_if(ctx, lambda b: needle in b, window, sheet, web), timeout)
     return got or g_blob(ctx, window, sheet, web)
 
 
@@ -123,22 +131,33 @@ def g_popup(ctx, label: str, window=SET) -> str:
     return ctx.d.value("AXPopUpButton", "=" + label, window=window)
 
 
-def g_pick(ctx, label: str, item: str, window=SET) -> bool:
-    """Opens the popup labelled `label` and picks the menu item `item` (exact title)."""
-    ctx.d.press("AXPopUpButton", "=" + label, window=window, required=False)
-    if not ctx.d.wait(lambda: ctx.d.find("AXMenuItem", "=" + item, window=window, limit=1), 4) and not ctx.d.dry:
+def g_pick(ctx, label: str, item: str, window=SET, match: str | None = None) -> bool:
+    """Opens the popup labelled `label` (or found by `match`) and picks the menu item `item`
+    (exact title); the open menu's items are looked for in the window, then anywhere."""
+    match = match or "=" + label
+    ctx.d.press("AXPopUpButton", match, window=window, required=False)
+    if not ctx.d.wait(lambda: _menu_rows(ctx, window, "=" + item), 6) and not ctx.d.dry:
         ctx.d.key(KEY_ESCAPE)
         return False
-    ctx.d.press("AXMenuItem", "=" + item, window=window, required=False)
+    if not ctx.d.press("AXMenuItem", "=" + item, window=window, required=False):
+        ctx.d.press("AXMenuItem", "=" + item, required=False)
     time.sleep(0.6)
-    return ctx.d.dry or g_popup(ctx, label, window) == item
+    return ctx.d.dry or ctx.d.value("AXPopUpButton", match, window=window) == item
 
 
-def g_popup_items(ctx, label: str, window=SET) -> list[str]:
-    """The items of the popup labelled `label` (it is opened and closed again with Escape)."""
-    ctx.d.press("AXPopUpButton", "=" + label, window=window, required=False)
-    rows = ctx.d.wait(lambda: ctx.d.find("AXMenuItem", "*", window=window), 4) or []
+def _menu_rows(ctx, window, match: str = "*") -> list[dict]:
+    """The items of an open popup menu: in the window first, then wherever accessibility shows them."""
+    return ctx.d.find("AXMenuItem", match, window=window, limit=80) or ctx.d.find("AXMenuItem", match, limit=80)
+
+
+def g_popup_items(ctx, label: str, window=SET, match: str | None = None) -> list[str]:
+    """The items of the popup labelled `label` (or found by `match`); opened, read, closed with
+    Escape, and checked closed (no menu left open for the next row)."""
+    ctx.d.press("AXPopUpButton", match or "=" + label, window=window, required=False)
+    rows = ctx.d.wait(lambda: _menu_rows(ctx, window), 6) or []
     ctx.d.key(KEY_ESCAPE)
+    if not ctx.d.wait(lambda: not _menu_rows(ctx, window), 3) and not ctx.d.dry:
+        ctx.d.key(KEY_ESCAPE)
     time.sleep(0.3)
     return [r["title"] for r in rows if r["title"]]
 
@@ -230,16 +249,75 @@ def g_test_session(ctx, label: str, new: bool = True) -> str:
     renames and deletes the session."""
     if new:
         ctx.new_session()
-    turn = ctx.send(f"Rispondi soltanto con la parola: {label}.", timeout=180)
+    turn = g_send(ctx, f"Rispondi soltanto con la parola: {label}.", timeout=180)
     if not ctx.shows_own_session(turn.question):
         raise Blocked("the shown chat is not the one just sent")
+    g_wait_chat_id(ctx)
     return turn.question
+
+
+def g_composer_ready(ctx, timeout: float = 15) -> bool:
+    """The chat's composer is on the page (a session just opened may not have it yet)."""
+    return bool(ctx.d.dry or ctx.d.wait(lambda: ctx.d.find("*", "#chat-input", window=WORK, web=True, limit=1), timeout))
+
+
+def g_composer_clear(ctx) -> None:
+    ctx.d.focus("AXTextArea", "#chat-input", window=WORK, web=True, required=False)
+    g_clear_field(ctx)
+
+
+def g_type(ctx, text: str) -> str:
+    """Types `text` into the composer: once, and when it did not arrive (night run 2026-11-04:
+    «the text did not arrive by a click and a HID ⌘V in front» for every G chat row) once more
+    after Escape, the work window raised and the composer emptied (as parts B and C do)."""
+    g_composer_ready(ctx)
+    try:
+        return ctx.type_in_composer(text)
+    except Blocked as first:
+        ctx.d.key(KEY_ESCAPE)
+        ctx.work_window()
+        g_composer_ready(ctx)
+        g_composer_clear(ctx)
+        try:
+            return ctx.type_in_composer(text) + " (second try)"
+        except Blocked as second:
+            raise Blocked(f"the composer did not take the text twice: {first}; {second}")
+
+
+def g_type_send(ctx, text: str):
+    """Types `text` and sends it; returns the events mark the request is followed from."""
+    how = g_type(ctx, text)
+    since = ctx.events.mark()
+    ctx.submit(text, since, how)
+    return since
+
+
+def g_send(ctx, question: str, timeout: float = 240) -> sc.Turn:
+    """ctx.send, with g_type's second try when the composer did not take the text."""
+    try:
+        return ctx.send(question, timeout=timeout)
+    except Blocked as first:
+        if "did not arrive" not in str(first) and "reached neither" not in str(first):
+            raise
+        ctx.d.key(KEY_ESCAPE)
+        ctx.work_window()
+        g_composer_ready(ctx)
+        g_composer_clear(ctx)
+        return ctx.send(question, timeout=timeout)
+
+
+def g_wait_chat_id(ctx, timeout: float = 60) -> bool:
+    """«Rinomina la sessione…» is enabled only once the new chat has its id (EarendelWindow.swift:
+    shownChat); right after the first answer it may still be off (part B, night run 2026-11-04)."""
+    on = lambda: ctx.d.menu_items("Vista").get("Rinomina la sessione…")
+    return bool(ctx.d.dry or ctx.d.wait(on, timeout, every=1))
 
 
 def g_finish(ctx, marker: str, label: str) -> None:
     """Renames the shown test session «[prova] label run» and deletes it (scenarios.Ctx.finish_session:
     only when the page shows this run's message and the delete sheet names a «[prova]» session).
     A session not shown any more is left to the suite's final sweep."""
+    ctx.d.key(KEY_ESCAPE)  # a menu or sheet a failed step left open goes first
     ctx.work_window()
     ctx.finish_session(marker, label)
 
@@ -308,8 +386,10 @@ def g_shell_run(ctx, command: str, pattern: str, timeout: float = 8) -> str:
     """Types `command` into the shown shell, Return, and returns the first output line matching
     `pattern` (a regular expression) that appears after it, or ""."""
     screen = lambda: ctx.d.value("AXTextArea", "=" + ctx.L("Terminale"), window=WORK)
-    focus = lambda: ctx.d.focus("AXTextArea", "=" + ctx.L("Terminale"), window=WORK)
-    ctx.enter(command, lambda: command in screen(), focus)
+    # The shell view has no AXFocused of its own: common_cf.shell_type focuses it by its tab and,
+    # on a second try, a real click (night run 2026-11-04: «the click did not give the field the
+    # keyboard focus» for G-083, G-089, G-091).
+    shell_type(ctx, command)
     ctx.d.key(KEY_RETURN)
 
     def found():
@@ -374,3 +454,66 @@ def g_prova(ctx, text: str) -> str:
     return f"{TEST_PREFIX} {text}"
 
 
+
+
+def g_zoom_back(ctx, scale: float) -> None:
+    """Steps Vista › Ingrandisci / Rimpicciolisci until the interface scale is `scale` again."""
+    now = lambda: float(defaults_read("EarendelInterfaceScale") or 100)
+    for _ in range(8):
+        if ctx.d.dry or now() == scale:
+            return
+        before = now()
+        ctx.d.menu("Ingrandisci" if before < scale else "Rimpicciolisci", bar="Vista")
+        ctx.d.wait(lambda: now() != before, 3)
+
+
+def g_shot(ctx, name: str) -> list[str]:
+    """Pictures of Earendel's own windows (screencapture -l) in the run's folder, for a person to
+    judge what accessibility cannot (colours, shapes); returns the files' names."""
+    path = ctx.run_dir / f"{ctx.result.name if ctx.result else 'G'}-{name}.png"
+    ctx.d.screenshot(path)
+    return sorted(p.name for p in ctx.run_dir.glob(f"{path.stem}-*.png"))
+
+
+# The approval card (G-093…G-098): a test project's job asked to remove a file it just made.
+
+def g_popup_set(ctx, section: str, sub: str, label: str, item: str) -> str:
+    """Sets a popup of Impostazioni and returns the title it had (to put it back)."""
+    g_settings(ctx, section, sub)
+    before = g_popup(ctx, label)
+    if before != item:
+        g_pick(ctx, label, item)
+    g_close_settings(ctx)
+    return before
+
+
+def g_card_shown(ctx) -> str:
+    """The card's text when it is on the main window (a sheet), else ""."""
+    text = " ".join(ctx.d.texts(window=WORK, sheet=True))
+    return text if "Arc vuole" in text else ""
+
+
+def g_approval_card(ctx, nonce: str, other_session: bool = False, timeout: float = 600) -> dict:
+    """Shows the test project («[prova] progetto g», common_cf.project_session) and asks its job to
+    make prova-NONCE.txt and remove it with rm: with «Solo rischiosi» the rm waits for a card.
+    With other_session a new empty session is shown right after sending. Returns {"since",
+    "folder", "file", "session", "card" (its text), "buttons", "tab" (shown when it came)}."""
+    state = project_session(ctx, "g")
+    project_on(ctx, True)
+    name = f"prova-{nonce}.txt"
+    since = g_type_send(ctx, f"{TEST_PREFIX} Nel progetto crea il file vuoto {name} e poi cancellalo con il comando rm {name}.")
+    if other_session:
+        ctx.d.key(KEY_N, "cmd")
+    card = ctx.d.wait(lambda: g_card_shown(ctx), timeout, every=2) or ""
+    buttons = [b["title"] for b in ctx.d.find("AXButton", "*", window=WORK, sheet=True)] if card else []
+    return {"since": since, "folder": state["folder"], "file": str(Path(state["folder"]) / name), "session": state["session"],
+            "card": card, "buttons": buttons, "tab": ctx.selected_tab()}
+
+
+def g_card_answer(ctx, button: str) -> bool:
+    ctx.d.press("AXButton", "=" + button, window=WORK, sheet=True, required=False)
+    return bool(ctx.d.dry or ctx.d.wait(lambda: not g_card_shown(ctx), 6))
+
+
+def g_job_end(ctx, since, timeout: float = 900) -> sc.Turn:
+    return sc.follow_request(ctx.events, since, timeout, ctx.d, ctx.claimed)

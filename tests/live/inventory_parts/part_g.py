@@ -77,14 +77,14 @@ from pathlib import Path
 import scenarios as sc
 from inventory import Row
 from inventory_parts.common_g import (
-    HELP, KEY_COMMA, KEY_DOWN, KEY_M, KEY_MINUS, KEY_N, KEY_SLASH, KEY_T, KEY_W, SET, WORK,
-    g_blob, g_cancel_sheet, g_changed, g_choose_layout, g_clear_field, g_close_settings, g_close_shell, g_close_window,
+    HELP, KEY_COMMA, KEY_DOWN, KEY_J, KEY_M, KEY_MINUS, KEY_N, KEY_SLASH, KEY_T, KEY_W, SET, WORK,
+    g_blob, g_blob_if, g_cancel_sheet, g_composer_ready, g_send, g_type_send, g_zoom_back, g_shot, g_approval_card, g_popup_set, g_card_shown, g_card_answer, g_job_end, project_on, project_session, g_changed, g_choose_layout, g_clear_field, g_close_settings, g_close_shell, g_close_window,
     g_alert_press, g_alert_text, g_context_pick, g_crumb, g_downloading, g_finish, g_frames, g_json, g_layout, g_missing, g_new_shell, g_ok,
     g_onboarding, g_onboarding_continue, g_onboarding_skip, g_onboarding_step, g_pick, g_popup, g_popup_items,
     g_record_shortcut, g_saved_shortcuts, g_settings, g_sheet_text, g_shell_run, g_short, g_shortcut_rows,
     g_show_terminal, g_status_line, g_switch, g_terminal_tabs, g_test_session, g_tree, g_wait_text, g_window_frame,
 )
-from livekit import KEY_ESCAPE, KEY_RETURN, TEST_PREFIX, defaults_read
+from livekit import KEY_ESCAPE, KEY_RETURN, TEST_PREFIX, Blocked, defaults_read
 
 CHECKS: list[Row] = []
 
@@ -220,20 +220,28 @@ def g007(ctx):
 
 @row("G-008", "Finestra › Porta tutto in primo piano; elenco finestre")
 def g008(ctx):
+    agents = ctx.L("Agenti")
     try:
         g_settings(ctx)
+        ctx.work_window()
+        ctx.d.press("AXButton", "=" + agents, window=WORK, required=False)
+        ctx.d.wait(lambda: agents in ctx.d.windows(), 6)
         ctx.d.menu(HELP, bar="Aiuto")
         ctx.d.wait(lambda: HELP in ctx.d.windows(), 4)
+        opened = [w for w in (SET, agents, HELP) if w in ctx.d.windows()]
         items = ctx.d.menu_items("Finestra")
-        listed = [w for w in (SET, HELP) if w in items]
+        listed = [w for w in (SET, agents, HELP) if w in items]
         ctx.d.menu("Porta tutto in primo piano", bar="Finestra")
         time.sleep(0.6)
-        still = [w for w in (SET, HELP) if w in ctx.d.windows()]
-        return g_ok(ctx, len(listed) == 2 and len(still) == 2,
-                    f"Finestra lists {listed} (items: {g_short(', '.join(items), 160)}); after «Porta tutto in primo piano» open: {still}")
+        still = [w for w in (SET, agents, HELP) if w in ctx.d.windows()]
     finally:
         g_close_window(ctx, HELP)
+        g_close_window(ctx, agents)
         g_close_settings(ctx)
+    return g_ok(ctx, len(listed) == 3 and len(still) == 3,
+                f"open {opened}; Finestra lists {listed}; after «Porta tutto in primo piano» open {still}. "
+                "Agenti and Aiuto are NSPanels (WindowChrome.swift:19-20, AgentsPanel.swift:330, HelpWindow.swift:50), "
+                "which macOS leaves out of the Window menu")
 
 
 @row("G-009", "Aiuto › Aiuto di Earendel (⇧⌘/)")
@@ -243,18 +251,19 @@ def g009(ctx):
         ctx.work_window()
         ctx.d.menu(HELP, bar="Aiuto")
         opened = ctx.d.wait(lambda: HELP in ctx.d.windows(), 4)
-        text = g_blob(ctx, HELP)
+        # The whole text: `tree` cuts each value at 300 characters (live.swift line()).
+        text = ctx.d.value("AXTextArea", "*", window=HELP) + " " + g_blob(ctx, HELP)
         frame = g_window_frame(ctx, HELP)
         miss = g_missing(text, sections)
         g_close_window(ctx, HELP)
         ctx.work_window()
         ctx.d.key(KEY_SLASH, "cmd,shift")  # ⇧⌘/ by its key code; on the Italian layout that key is «-»
         by_key = ctx.d.wait(lambda: HELP in ctx.d.windows(), 4)
-        return g_ok(ctx, opened and not miss and by_key,
-                    f"menu opens it: {bool(opened)}, frame {frame}; sections missing {miss or 'none'}; ⇧⌘/ posted to the app opens it: {bool(by_key)} "
-                    "(final26 defect: on the Italian layout the key reaches Open WebUI)")
     finally:
         g_close_window(ctx, HELP)
+    return g_ok(ctx, opened and not miss and by_key,
+                f"menu opens it: {bool(opened)}, frame {frame}; sections missing {miss or 'none'}; ⇧⌘/ (key code 44 with ⇧⌘) opens it: {bool(by_key)} "
+                "(the item's key is «?», EarendelWindow.swift:213: on the Italian layout that key types «-»/«_», final26 defect still open)")
 
 
 not_run("G-010", "Aiuto › campo di ricerca di macOS",
@@ -300,29 +309,31 @@ def g014(ctx):
     raw = ctx.d.run("menuitems", "Vista", quiet=True)[1]
     ingrandisci = sum(1 for l in raw.splitlines() if l.startswith("Ingrandisci\t"))
     saved0 = g_saved_shortcuts()
-    scale = lambda: float(defaults_read("EarendelInterfaceScale") or 0)
-    s0 = scale()
+    scale = lambda: float(defaults_read("EarendelInterfaceScale") or 100)
+    s0, s1, s2, keys = scale(), None, None, ""
     try:
         g_settings(ctx, "Scorciatoie")
-        g_record_shortcut(ctx, "Rimpicciolisci", KEY_MINUS, "cmd,opt,ctrl")
+        # ⌃⌘J: a letter with no macOS meaning (⌃⌥⌘- of the first run did nothing on the Mac).
+        g_record_shortcut(ctx, "Rimpicciolisci", KEY_J, "cmd,ctrl")
         keys = dict(g_shortcut_rows(ctx)).get("Rimpicciolisci", "")
         g_close_settings(ctx)
         ctx.work_window()
-        ctx.d.key(KEY_MINUS, "cmd,opt,ctrl")
-        time.sleep(1.0)
+        ctx.d.key(KEY_J, "cmd,ctrl")
+        ctx.d.wait(lambda: scale() != s0, 3)
         s1 = scale()
-        ctx.d.menu("Ingrandisci", bar="Vista")  # one step back up
-        time.sleep(1.0)
+        ctx.d.menu("Ingrandisci", bar="Vista")
+        ctx.d.wait(lambda: scale() != s1, 3)
         s2 = scale()
     finally:
         g_settings(ctx, "Scorciatoie")
         g_record_shortcut(ctx, "Rimpicciolisci", KEY_MINUS, "cmd")
         restored = dict(g_shortcut_rows(ctx)).get("Rimpicciolisci", "")
         g_close_settings(ctx)
-    ok = ingrandisci == 1 and keys == "⌃⌥⌘-" and 0 < s1 < (s0 or s2) and abs(s2 - (s0 or s2)) < 1e-6
-    return g_ok(ctx, ok, f"Vista has {ingrandisci} «Ingrandisci»; Rimpicciolisci recorded as {keys or '?'}; scale {s0 or 'default'} → "
-                         f"{s1} with the new key → {s2} after Ingrandisci; keys back to {restored} (saved before «{g_short(saved0, 60)}», "
-                         f"now «{g_short(g_saved_shortcuts(), 60)}»)")
+        g_zoom_back(ctx, s0)
+    ok = ingrandisci == 1 and keys == "⌃⌘J" and s1 is not None and s1 < s0 and s2 == s0
+    return g_ok(ctx, ok, f"Vista has {ingrandisci} «Ingrandisci»; Rimpicciolisci recorded as {keys or '?'}; scale {s0} → {s1} with ⌃⌘J → {s2} after "
+                         f"Ingrandisci; keys back to {restored} (saved before «{g_short(saved0, 60)}», now «{g_short(g_saved_shortcuts(), 60)}»); "
+                         f"scale now {scale()}")
 
 
 @row("G-015", "Barra laterale: tasti accanto a «Nuova sessione»")
@@ -511,8 +522,15 @@ def g024(ctx):
                      seen + " (the page is «Sotto-agenti» now: SettingsSections.swift:57, 431-432)")
 
 
-not_run("G-025", "Impostazioni: controlli propri (interruttori, menu, pulsanti, campi)",
-        "visual: pill shapes and accent colours need eyes; accessibility shows roles, not how a control is drawn")
+@row("G-025", "Impostazioni: controlli propri (interruttori, menu, pulsanti, campi)")
+def g025(ctx):
+    try:
+        g_settings(ctx, "Fornitori", "Chiavi API")
+        shots = g_shot(ctx, "chiavi-api")
+        roles = sorted({r["role"] for r in g_tree(ctx, SET)} & {"AXCheckBox", "AXPopUpButton", "AXButton", "AXTextField"})
+    finally:
+        g_close_settings(ctx)
+    return "NOT_RUN", f"{FOUNDER} (visual): pill shapes and accent colours need eyes; pictures {shots or 'none'} in {ctx.run_dir.name}; roles seen {roles}"
 
 
 # --- G.3 Fornitori › Account -----------------------------------------------------------------
@@ -684,21 +702,83 @@ def g037(ctx):
         else ("FAIL", "Salva chiave with the field empty did not say «Incolla prima la chiave.»")
 
 
+PROVIDERS = {"anthropic": "Anthropic", "openai": "OpenAI", "xai": "xAI (Grok)"}
+
+
+def _keyed(cloud: dict) -> str | None:
+    """The first provider whose key is saved and whose models are chosen (cloud.json): Collega
+    with it lists the provider's models and, models being chosen already, changes nothing
+    (CloudSettingsView.swift:317-331). The key itself is never typed or read."""
+    return next((p for p in ("anthropic", "openai", "xai") if (cloud.get(p) or {}).get("models")), None)
+
+
+def _collega(ctx, provider: str) -> str:
+    """Fornitori › Chiavi API › the provider's Collega; returns the page's text once it answered."""
+    _cloud(ctx)
+    ctx.d.act("press", "AXButton", "=Collega", window=SET, nth=("anthropic", "openai", "xai").index(provider) + 1)
+    label = PROVIDERS[provider]
+    return ctx.d.wait(lambda: g_blob_if(ctx, lambda b: "modelli per la tua chiave" in b or "Non collegato:" in b or f"{label} non offre" in b), 30) or g_blob(ctx)
+
+
 @row("G-038", "Fornitori › Chiavi API › fornitore: Collega")
 def g038(ctx):
     cloud = g_json("cloud.json")
+    provider = _keyed(cloud)
+    if not provider and not ctx.d.dry:
+        return "NOT_RUN", f"{FOUNDER}: no provider has a saved key with chosen models"
+    provider = provider or "anthropic"
+    before = (cloud.get(provider) or {}).get("models")
     try:
-        blob = _cloud(ctx)
+        blob = _collega(ctx, provider)
     finally:
         g_close_settings(ctx)
-    keyless = [p for p in ("anthropic", "openai", "xai") if not (cloud.get(p) or {}).get("models")]
-    ok = "Incolla prima la chiave e premi Salva chiave." in blob or not keyless
-    return ("NOT_RUN", f"{FOUNDER}: Collega asks the provider with the key; checked: a provider without a key says «Incolla prima la chiave e premi Salva chiave.» ({keyless or 'all have keys'})") \
-        if ok or ctx.d.dry else ("FAIL", f"no «Incolla prima la chiave e premi Salva chiave.» for {keyless}")
+    keyless = [PROVIDERS[p] for p in ("anthropic", "openai", "xai") if not (cloud.get(p) or {}).get("models")]
+    said = re.search(r"\d+ modelli per la tua chiave\. Accendi quelli che vuoi nel selettore della chat\.", blob)
+    unchanged = (g_json("cloud.json").get(provider) or {}).get("models") == before
+    nokey = not keyless or "Incolla prima la chiave e premi Salva chiave." in blob
+    return g_ok(ctx, said and unchanged and nokey, f"{PROVIDERS[provider]} Collega → «{said.group(0) if said else g_short(blob[-160:], 160)}»; chosen models unchanged {unchanged}; "
+                                                    f"without a key ({keyless or 'none'}) «Incolla prima la chiave e premi Salva chiave.» {nokey}")
 
 
-not_run("G-039", "Fornitori › Chiavi API › fornitore: elenco dei modelli con prezzo", f"{FOUNDER}: the list shows after Collega with a key (G-038)")
-not_run("G-040", "Fornitori › Chiavi API › fornitore › modello: interruttore", f"{FOUNDER}: the model switches show after Collega with a key (G-038)")
+@row("G-039", "Fornitori › Chiavi API › fornitore: elenco dei modelli con prezzo")
+def g039(ctx):
+    provider = _keyed(g_json("cloud.json"))
+    if not provider and not ctx.d.dry:
+        return "NOT_RUN", f"{FOUNDER}: no provider has a saved key with chosen models"
+    try:
+        blob = _collega(ctx, provider or "anthropic")
+    finally:
+        g_close_settings(ctx)
+    prices = re.findall(r"[\d,]+ \$ / [\d,]+ \$ per milione di token \(ingresso / uscita\)(?:, prezzo prudente)?", blob)
+    return g_ok(ctx, len(prices) >= 1 and "Consigliato dal fornitore." in blob,
+                f"{len(prices)} priced rows (e.g. «{prices[0] if prices else '?'}»); «Consigliato dal fornitore.» shown {'Consigliato dal fornitore.' in blob}")
+@row("G-040", "Fornitori › Chiavi API › fornitore › modello: interruttore")
+def g040(ctx):
+    cloud = g_json("cloud.json")
+    provider = _keyed(cloud)
+    if not provider and not ctx.d.dry:
+        return "NOT_RUN", f"{FOUNDER}: no provider has a saved key with chosen models"
+    provider = provider or "anthropic"
+    ids = lambda: [m.get("id") for m in (g_json("cloud.json").get(provider) or {}).get("models", [])]
+    before, picked, during, said = ids(), "", [], False
+    try:
+        _collega(ctx, provider)
+        chosen = {m.get("label") for m in (cloud.get(provider) or {}).get("models", [])}
+        off = [r for r in ctx.d.find("AXCheckBox", "*", window=SET)
+               if r["value"] == "0" and (r["desc"] or r["title"]) not in chosen | {"Usa i modelli cloud", "Attivo"}]
+        picked = (off[0]["desc"] or off[0]["title"]) if off else ""
+        if picked:
+            ctx.d.press("AXCheckBox", "=" + picked, window=SET)
+            ctx.d.wait(lambda: len(ids()) > len(before), 4)
+            during = ids()
+            said = f"Modelli di {PROVIDERS[provider]} salvati: compaiono nel selettore della chat, nel gruppo «Nel cloud»." in g_blob(ctx)
+    finally:
+        if picked and ids() != before and not ctx.d.dry:
+            ctx.d.press("AXCheckBox", "=" + picked, window=SET, required=False)
+            ctx.d.wait(lambda: ids() == before, 4)
+        g_close_settings(ctx)
+    return g_ok(ctx, picked and len(during) == len(before) + 1 and said and ids() == before,
+                f"turned on «{picked or '?'}»: cloud.json models {before} → {during}; message shown {said}; turned off again → {ids()}")
 
 
 @row("G-041", "Fornitori › Chiavi API › fornitore: riga «Scelti: …»")
@@ -970,7 +1050,7 @@ def _hf_search(ctx, words: str) -> str:
     ctx.d.focus("AXTextField", "*", window=SET, nth=2, required=False)
     ctx.d.set("AXTextField", "*", words, window=SET, nth=2, required=False)
     ctx.d.press("AXButton", "=Cerca", window=SET)
-    done = lambda: (b := g_blob(ctx)) if any(t in b for t in ("Non provati da Earendel: leggi la licenza prima di usarli.", "Nessun modello GGUF", "Hugging Face non ha risposto")) else None
+    done = lambda: g_blob_if(ctx, lambda b: any(t in b for t in ("Non provati da Earendel: leggi la licenza prima di usarli.", "Nessun modello GGUF", "Hugging Face non ha risposto")))
     return ctx.d.wait(done, 30) or g_blob(ctx)
 
 
@@ -1201,7 +1281,20 @@ def g073(ctx):
     return g_ok(ctx, right == order[1] and down == order[5], f"from Earendel: → {right}, ↓ {down} (expected {order[1]}, {order[5]}); back to {_theme()}")
 
 
-not_run("G-074", "Aspetto › Tema non Earendel su chat e barra laterale", "visual: the chat's grey scale and the sidebar's colours need eyes; accessibility has no colours")
+@row("G-074", "Aspetto › Tema non Earendel su chat e barra laterale")
+def g074(ctx):
+    before = _theme()
+    try:
+        g_settings(ctx, "Aspetto", "Tema e colore")
+        _set_theme(ctx, "nord")
+        g_close_settings(ctx)
+        ctx.work_window()
+        shots = g_shot(ctx, "nord")
+    finally:
+        g_settings(ctx, "Aspetto", "Tema e colore")
+        _set_theme(ctx, before)
+        g_close_settings(ctx)
+    return "NOT_RUN", f"{FOUNDER} (visual): the chat's greys and the sidebar in Nord need eyes; pictures {shots or 'none'} in {ctx.run_dir.name}; theme back to {_theme()}"
 
 
 @row("G-075", "Aspetto › Colore d’accento con un tema non Earendel")
@@ -1247,7 +1340,7 @@ def g077(ctx):
     try:
         g_settings(ctx, "Notifiche", "Notifiche di macOS")
         ctx.d.press("AXButton", "=Prova notifica", window=SET)
-        blob = ctx.d.wait(lambda: (b := g_blob(ctx)) if any(o in b for o in outcomes) else None, 6) or g_blob(ctx)
+        blob = ctx.d.wait(lambda: g_blob_if(ctx, lambda b: any(o in b for o in outcomes)), 6) or g_blob(ctx)
     finally:
         g_close_settings(ctx)
     said = next((o for o in outcomes if o in blob), "nothing")
@@ -1277,7 +1370,9 @@ def g080(ctx):
 def g081(ctx):
     try:
         g_settings(ctx, "Spazio di lavoro", "Terminale")
-        items = g_popup_items(ctx, "Carattere del terminale")
+        # The row's label sits on the stack that holds the popup and its preview, not on the popup
+        # (SettingsArcPages.swift:212-230): the page's only popup is found by its role.
+        items = g_popup_items(ctx, "Carattere del terminale", match="*")
     finally:
         g_close_settings(ctx)
     tail = [i for i in items if i in ("SF Mono", "Menlo", "Monaco")]
@@ -1285,33 +1380,40 @@ def g081(ctx):
                 f"{len(items)} items: first «{items[0] if items else '?'}», last {items[-3:]}")
 
 
-not_run("G-082", "Spazio di lavoro › Terminale: anteprima del prompt", "visual: the drawn prompt and its Powerline glyphs need eyes")
+@row("G-082", "Spazio di lavoro › Terminale: anteprima del prompt")
+def g082(ctx):
+    try:
+        g_settings(ctx, "Spazio di lavoro", "Terminale")
+        shots = g_shot(ctx, "anteprima")
+    finally:
+        g_close_settings(ctx)
+    return "NOT_RUN", f"{FOUNDER} (visual): the drawn prompt and its glyphs need eyes; pictures {shots or 'none'} in {ctx.run_dir.name}"
 
 
 @row("G-083", "Spazio di lavoro › Terminale: cambio del carattere a terminale aperto")
 def g083(ctx):
-    label = "Carattere del terminale"
     tab, font, target = g_new_shell(ctx), "", ""
+    before = after = ""
     try:
         cols = lambda: g_shell_run(ctx, "tput cols", r"^(\d+)\s*$")
         before = cols()
         g_settings(ctx, "Spazio di lavoro", "Terminale")
-        font = g_popup(ctx, label)
+        font = ctx.d.value("AXPopUpButton", "*", window=SET)
         target = "Menlo" if font != "Menlo" else "Monaco"
-        g_pick(ctx, label, target)
+        g_pick(ctx, "Carattere del terminale", target, match="*")
         g_close_settings(ctx)
         time.sleep(1.0)
         after = cols()
     finally:
-        g_settings(ctx, "Spazio di lavoro", "Terminale")
         if font:
-            g_pick(ctx, label, font)
-        g_close_settings(ctx)
+            g_settings(ctx, "Spazio di lavoro", "Terminale")
+            g_pick(ctx, "Carattere del terminale", font, match="*")
+            g_close_settings(ctx)
         g_close_shell(ctx, tab)
     return g_ok(ctx, before and after and before != after, f"tput cols {before} with «{font}», {after} with «{target}»; font back to «{font}»")
 
 
-not_run("G-084", "Terminale: prompt con glifi Nerd Font", "needs a Powerline/Starship zsh theme and eyes on the glyphs")
+not_run("G-084", "Terminale: prompt con glifi Nerd Font", f"{FOUNDER}: needs his Powerline/Starship zsh theme and eyes on the glyphs")
 
 
 @row("G-085", "Spazio di lavoro › Terminale: Variabili del terminale")
@@ -1357,8 +1459,54 @@ def g086(ctx):
     return _with_develop(ctx, body)
 
 
-not_run("G-087", "Terminale in basso: bordo superiore", "needs a pointer drag of the border (the suite never moves the pointer)")
-not_run("G-088", "Terminale in basso: finestra bassa", "needs the window resized by hand (pointer)")
+@row("G-087", "Terminale in basso: bordo superiore")
+def g087(ctx):
+    if not ctx.d.foreground:
+        return "NOT_RUN", "a pointer drag: runs with --foreground only"
+
+    def body(before):
+        # The bottom terminal's edge is the window's one splitter without a label (WorkspaceViews.swift:1415-1423).
+        splitters = ctx.d.find("AXSplitter", "*", window=WORK)
+        nth = next((i for i, r in enumerate(splitters, 1) if not (r["desc"] or r["title"])), 0) or (1 if ctx.d.dry else 0)
+        if not nth:
+            return g_ok(ctx, False, f"no unlabelled splitter: {[r['desc'] for r in splitters]}")
+        height = lambda: float(defaults_read("EarendelTerminalHeight") or 0)
+        h0 = height()
+        ctx.d.drag_element("AXSplitter", "*", 0, -80, window=WORK, nth=nth)
+        ctx.d.wait(lambda: height() != h0, 3)
+        h1 = height()
+        ctx.d.double_click_element("AXSplitter", "*", window=WORK, nth=nth)
+        ctx.d.wait(lambda: height() != h1, 3)
+        h2 = height()
+        if h0 and h2 != h0:
+            ctx.d.drag_element("AXSplitter", "*", 0, h2 - h0, window=WORK, nth=nth)  # back to the person's height
+            ctx.d.wait(lambda: abs(height() - h0) < 4, 3)
+        return g_ok(ctx, h1 > h0 and h2 == 220, f"EarendelTerminalHeight {h0 or 'default'} → {h1} after dragging the edge 80 pt up → {h2} after a "
+                                                 f"double click (220 expected) → {height()} put back")
+    return _with_develop(ctx, body)
+@row("G-088", "Terminale in basso: finestra bassa")
+def g088(ctx):
+    if not ctx.d.foreground:
+        return "NOT_RUN", "a window resize by its corner: runs with --foreground only"
+
+    def body(before):
+        win = g_window_frame(ctx, WORK) or ((100, 100, 1200, 800) if ctx.d.dry else None)
+        if not win:
+            return g_ok(ctx, False, "the main window's frame is not readable")
+        x, y, w, h = win
+        corner = (x + w - 3, y + h - 3)
+        bar = lambda: (g_frames(ctx, WORK, "*", "Terminali") or [None])[0]
+        tall = bar()
+        ctx.d.drag(*corner, corner[0], y + 520)  # the window 520 pt high: 420 for the chat leaves under 120
+        time.sleep(1.0)
+        short_bar, short = bar(), g_window_frame(ctx, WORK)
+        ctx.d.drag(corner[0], y + (short[3] if short else 520) - 3, *corner)  # back to the person's size
+        time.sleep(1.0)
+        back = g_window_frame(ctx, WORK)
+        return g_ok(ctx, tall and not short_bar and back == win,
+                    f"window {w}×{h} with the terminal bar {tall[:4] if tall else None}; at {short[2:] if short else '?'} the bar is "
+                    f"{'gone' if not short_bar else short_bar[:4]}; window back to {back[2:] if back else '?'}")
+    return _with_develop(ctx, body)
 
 
 @row("G-089", "Terminale in basso: ⌃` due volte")
@@ -1423,14 +1571,96 @@ not_run("G-092", "Uscita da Earendel: shell chiuse all'uscita", "quits Earendel 
 
 # --- G.12 Carta di conferma ------------------------------------------------------------------
 
-not_run("G-093", "Carta per un comando", "needs a model job in a test project that asks to delete a file: no fixture project in the suite")
-not_run("G-094", "Carta: comando troppo lungo", "no known way to make Arc propose a command over 1500 characters")
+@row("G-093", "Carta per un comando")
+def g093(ctx):
+    nonce = f"{ctx.rng.randint(10000, 99999)}"
+    mode = g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Approvazione dei comandi", "Solo rischiosi (consigliato)")
+    card = {}
+    try:
+        card = g_approval_card(ctx, nonce)
+        answered = g_card_answer(ctx, "Nega") if card["card"] else False
+        turn = g_job_end(ctx, card["since"])
+        kept = Path(card["file"]).exists()
+    finally:
+        if card.get("card") and g_card_shown(ctx):
+            g_card_answer(ctx, "Nega")
+        project_on(ctx, False)
+        g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Approvazione dei comandi", mode or "Mai")
+    text = card.get("card", "")
+    need = ["Arc vuole eseguire un comando", f"prova-{nonce}.txt", "Perché te lo chiedo:", "finché rispondi; tra", "vale come Nega."]
+    miss = g_missing(text, need)
+    return g_ok(ctx, not miss and card.get("buttons", [])[:2] == ["Nega", "Consenti"] and answered and kept,
+                f"card «{g_short(text, 200)}»; buttons {card.get('buttons')}; missing {miss or 'none'}; Nega closed it {answered}; "
+                f"the file was kept {kept}; {turn.summary()}; approval mode back to «{mode or 'Mai'}»")
+not_run("G-094", "Carta: comando troppo lungo", "no reliable way to make Arc propose a command over 1500 characters (the model writes the command)")
 not_run("G-095", "Carta per una scrittura su un servizio collegato", f"{FOUNDER}: needs a connected service (account)")
-not_run("G-096", "Carta: la chat che ha chiesto torna davanti", "needs an approval card (G-093)")
-not_run("G-097", "Carta: scadenza", "needs an approval card (G-093) and 2 minutes without an answer")
-not_run("G-098", "Carta: Nega / Consenti / Consenti sempre", "needs an approval card (G-093)")
-not_run("G-099", "Notifica della carta con «Apri»", "needs an approval card (G-093) with Earendel in the background")
-not_run("G-100", "Notifica della carta: Apri", "needs an approval card (G-093) and its notification (G-099)")
+@row("G-096", "Carta: la chat che ha chiesto torna davanti")
+def g096(ctx):
+    nonce = f"{ctx.rng.randint(10000, 99999)}"
+    mode = g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Approvazione dei comandi", "Solo rischiosi (consigliato)")
+    card = {}
+    try:
+        card = g_approval_card(ctx, nonce, other_session=True)
+        cards = len(ctx.d.find("*", "~Arc vuole", window=WORK, sheet=True))
+        g_card_answer(ctx, "Nega") if card["card"] else None
+        turn = g_job_end(ctx, card["since"])
+    finally:
+        if card.get("card") and g_card_shown(ctx):
+            g_card_answer(ctx, "Nega")
+        project_on(ctx, False)
+        within = "=" + ctx.L("Sessioni aperte")
+        if ctx.d.find("AXRadioButton", "=" + ctx.L("Nuova sessione"), window=WORK, within=within, limit=1):
+            ctx.d.press("AXRadioButton", "=" + ctx.L("Nuova sessione"), window=WORK, within=within, required=False)
+            ctx.d.key(KEY_W, "cmd")
+        g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Approvazione dei comandi", mode or "Mai")
+    back = card.get("tab", "").startswith(card.get("session", "?")[:30])
+    return g_ok(ctx, bool(card.get("card")) and back and cards == 1,
+                f"a new session was shown after sending; when the card came the shown tab was «{card.get('tab')}» (the project's «{card.get('session')}»: {back}); "
+                f"cards on screen {cards}; {turn.summary()}")
+@row("G-097", "Carta: scadenza")
+def g097(ctx):
+    nonce = f"{ctx.rng.randint(10000, 99999)}"
+    mode = g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Approvazione dei comandi", "Solo rischiosi (consigliato)")
+    wait = g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Attesa dell’approvazione", "2 minuti")
+    card, gone_after = {}, None
+    try:
+        card = g_approval_card(ctx, nonce)
+        t0 = time.monotonic()
+        gone = ctx.d.wait(lambda: not g_card_shown(ctx), 180, every=2) if card["card"] else None
+        gone_after = time.monotonic() - t0 if gone else None
+        turn = g_job_end(ctx, card["since"])
+        kept = Path(card["file"]).exists()
+    finally:
+        if card.get("card") and g_card_shown(ctx):
+            g_card_answer(ctx, "Nega")
+        project_on(ctx, False)
+        g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Attesa dell’approvazione", wait or "30 minuti")
+        g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Approvazione dei comandi", mode or "Mai")
+    ok = bool(card.get("card")) and "tra 2 min" in card.get("card", "") and gone_after is not None and 100 <= gone_after <= 170 and kept
+    return g_ok(ctx, ok, f"card «{g_short(card.get('card', ''), 120)}»; unanswered, it went after {gone_after and round(gone_after)} s; file kept {kept}; "
+                         f"{turn.summary()}; settings back to «{mode}», «{wait}»")
+@row("G-098", "Carta: Nega / Consenti / Consenti sempre")
+def g098(ctx):
+    nonce = f"{ctx.rng.randint(10000, 99999)}"
+    allowed0 = list(g_json("arc-settings.json").get("allow_commands") or [])
+    mode = g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Approvazione dei comandi", "Solo rischiosi (consigliato)")
+    card = {}
+    try:
+        card = g_approval_card(ctx, nonce)
+        answered = g_card_answer(ctx, "Consenti") if card["card"] else False
+        turn = g_job_end(ctx, card["since"])
+        removed = not Path(card["file"]).exists()
+    finally:
+        if card.get("card") and g_card_shown(ctx):
+            g_card_answer(ctx, "Nega")
+        project_on(ctx, False)
+        g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Approvazione dei comandi", mode or "Mai")
+    same = list(g_json("arc-settings.json").get("allow_commands") or []) == allowed0
+    return g_ok(ctx, answered and removed and same,
+                f"Consenti: the rm ran, prova-{nonce}.txt removed {removed}; {turn.summary()}; Nega is G-093; «Consenti sempre» not pressed: it adds to "
+                f"the person's own list (allowed commands unchanged {same})")
+not_run("G-099", "Notifica della carta con «Apri»", "the card's notification is macOS's banner: the suite can neither read the Notification Centre nor find the banner to click")
+not_run("G-100", "Notifica della carta: Apri", "needs a click on macOS's notification banner (G-099)")
 
 
 # --- G.13 Sessioni: Rinomina, Elimina, menu delle schede ---------------------------------------
@@ -1503,9 +1733,18 @@ def g103(ctx):
 
 # --- G.14 Conferme in Agenti, Attività, Connettori, Memoria, Verifica --------------------------
 
-not_run("G-104", "Finestra Agenti: Ferma", "needs an Arc job running (a project job); not started by the suite")
-not_run("G-105", "Attività di Arc / Comandi di Arc: Ferma", "needs an Arc job running; not started by the suite")
-not_run("G-106", "Attività di Arc › scheda lavoro: Apri la chat", "needs a job started from a session that is not the most recent one")
+def _as_in(part: str, fn: str, row: str, note: str):
+    """A G row that is the same control and effect as a row of another part: runs that check."""
+    def run(ctx):
+        import importlib
+        status, evidence = getattr(importlib.import_module(f"inventory_parts.part_{part}"), fn)(ctx)
+        return status, f"as {row}: {evidence} ({note})"
+    return run
+
+
+CHECKS.append(Row("G-104", "Finestra Agenti: Ferma", _as_in("b", "b005", "B-005", "Ferma asks «Fermare questo lavoro di Arc?» first")))
+CHECKS.append(Row("G-105", "Attività di Arc / Comandi di Arc: Ferma", _as_in("b", "b078", "B-078", "the same sheet before the stop")))
+CHECKS.append(Row("G-106", "Attività di Arc › scheda lavoro: Apri la chat", _as_in("b", "b076", "B-076", "the job's own session from its journal")))
 
 
 @row("G-107", "Connettori › servizio collegato: Scollega (fino alla conferma)")
@@ -1550,22 +1789,41 @@ def g108(ctx):
     return g_ok(ctx, ok, f"alert «{g_short(text, 160)}»; Annulla kept the entry {bool(kept)}; the test entry was then deleted")
 
 
-not_run("G-109", "Connettori: interruttori e caselle degli strumenti", "visual: Impostazioni's own switches versus macOS controls need eyes; accessibility shows only checkboxes")
+
+@row("G-109", "Connettori: interruttori e caselle degli strumenti")
+def g109(ctx):
+    try:
+        g_settings(ctx, "Connessioni", "Connettori")
+        time.sleep(1.0)
+        shots = g_shot(ctx, "connettori")
+        switches = len(ctx.d.find("AXCheckBox", "*", window=SET))
+    finally:
+        g_close_settings(ctx)
+    return "NOT_RUN", f"{FOUNDER} (visual): Impostazioni's own switches versus macOS's need eyes; {switches} switches; pictures {shots or 'none'} in {ctx.run_dir.name}"
 not_run("G-110", "Finestra Verifica: chiusura ferma l'aggiornamento", "the once-a-second refresh leaves no record (the host does not log requests)")
 
 
 # --- G.15 Chat: composer, selettore, strumenti --------------------------------------------------
 
 def _thinking_open(ctx) -> None:
-    ctx.d.press("AXButton", "^Ragionamento", window=WORK, web=True)
-    ctx.d.wait(lambda: ctx.d.find("*", "~QUANTO RAGIONA", window=WORK, web=True, limit=1) or
-               ctx.d.find("AXStaticText", "v~QUANTO RAGIONA", window=WORK, web=True, limit=1), 4)
+    """Opens the reasoning menu. Its button has aria-haspopup="menu", so WebKit shows it as a
+    pop-up button, not AXButton (night run 2026-11-04: «'^Ragionamento' not found»)."""
+    g_composer_ready(ctx)
+    if not _thinking_shown(ctx):
+        ctx.d.press("*", "^Ragionamento", window=WORK, web=True)
+    ctx.d.wait(lambda: _thinking_shown(ctx), 4)
+
+
+def _thinking_shown(ctx) -> bool:
+    return bool(ctx.d.find("*", "~QUANTO RAGIONA", window=WORK, web=True, limit=1) or
+                ctx.d.find("AXStaticText", "v~QUANTO RAGIONA", window=WORK, web=True, limit=1))
 
 
 def _thinking_close(ctx) -> None:
     ctx.d.key(KEY_ESCAPE)
-    if ctx.d.find("AXStaticText", "v~QUANTO RAGIONA", window=WORK, web=True, limit=1):
-        ctx.d.press("AXButton", "^Ragionamento", window=WORK, web=True, required=False)
+    if not ctx.d.dry and not ctx.d.wait(lambda: not _thinking_shown(ctx), 2):
+        ctx.d.press("*", "^Ragionamento", window=WORK, web=True, required=False)
+        ctx.d.wait(lambda: not _thinking_shown(ctx), 2)
 
 
 @row("G-111", "Chat › composer › menu del ragionamento: aspetto")
@@ -1573,7 +1831,7 @@ def g111(ctx):
     ctx.work_window()
     try:
         _thinking_open(ctx)
-        trigger = (g_frames(ctx, WORK, "AXButton", "Ragionamento:", web=True) or g_frames(ctx, WORK, "AXButton", "Ragionamento spento", web=True) or [None])[0]
+        trigger = (g_frames(ctx, WORK, "*", "Ragionamento:", web=True) or g_frames(ctx, WORK, "*", "Ragionamento spento", web=True) or [None])[0]
         menu = (g_frames(ctx, WORK, "*", "#earendel-thinking-menu", web=True) or [None])[0]
     finally:
         _thinking_close(ctx)
@@ -1603,19 +1861,32 @@ def g112(ctx):
 def g113(ctx):
     ctx.new_session()
     try:
-        title = next((r["desc"] or r["title"] for r in ctx.d.find("AXButton", "^Ragionamento", window=WORK, web=True, limit=1)), "")
+        g_composer_ready(ctx)
+        found = ctx.d.wait(lambda: ctx.d.find("*", "^Ragionamento", window=WORK, web=True, limit=1), 8) or []
+        title = next((r["desc"] or r["title"] for r in found), "")
     finally:
         ctx.d.key(KEY_W, "cmd")  # the empty «Nuova sessione» tab goes
-    return g_changed(ctx, title.startswith("Ragionamento: Automatico") or title.startswith("Ragionamento:"),
+    return g_changed(ctx, title.startswith("Ragionamento:"),
                      f"a new session's button says «{title}»: «Automatico» is the default now (loader.js:303) and a new chat starts from the last choice, not «Profondo»")
 
 
+def _plus_shown(ctx) -> bool:
+    return bool(ctx.d.find("*", "~Allega un file", window=WORK, web=True, limit=1))
+
+
 def _plus_items(ctx) -> str:
+    """The «+» menu's text; opened only when closed (a press on an open menu closes it: G-115…G-117
+    read nothing after G-114 on 2026-11-04) and checked closed again at the end."""
     ctx.work_window()
-    ctx.d.press("AXPopUpButton", "^Altro", window=WORK, web=True, required=False)
-    ctx.d.wait(lambda: ctx.d.find("*", "~Allega un file", window=WORK, web=True, limit=1), 4)
+    g_composer_ready(ctx)
+    if not _plus_shown(ctx):
+        ctx.d.press("AXPopUpButton", "^Altro", window=WORK, web=True, required=False)
+    ctx.d.wait(lambda: _plus_shown(ctx), 4)
     blob = g_blob(ctx, WORK, web=True)
     ctx.d.key(KEY_ESCAPE)
+    if not ctx.d.dry and not ctx.d.wait(lambda: not _plus_shown(ctx), 2):
+        ctx.d.press("AXPopUpButton", "^Altro", window=WORK, web=True, required=False)
+        ctx.d.wait(lambda: not _plus_shown(ctx), 2)
     return blob
 
 
@@ -1653,16 +1924,37 @@ def _project_pill(ctx) -> str:
     return rows[0]["value"] if rows else ""
 
 
+def _selector(ctx, tries: int = 2) -> list[str]:
+    """The model selector's rows in a session just opened: its button may come a moment after the
+    page (G-121 read an empty list on 2026-11-04); an empty read is tried again."""
+    items = []
+    for _ in range(tries):
+        ctx.d.wait(lambda: ctx.d.find("AXPopUpButton", "^Modello scelto:", window=WORK, web=True, limit=1), 10)
+        items = sc.selector_items(ctx)
+        if items or ctx.d.dry:
+            break
+        ctx.d.key(KEY_ESCAPE)
+        time.sleep(1.0)
+    return items
+
+
+def _selector_close(ctx) -> None:
+    ctx.d.key(KEY_ESCAPE)
+    if not ctx.d.dry and not ctx.d.wait(lambda: not ctx.d.find("*", "^Scegli il modello ", window=WORK, web=True, limit=1), 2):
+        ctx.d.press("AXPopUpButton", "^Modello scelto:", window=WORK, web=True, required=False)
+
+
 @row("G-118", "Chat › composer: Progetto per sessione")
 def g118(ctx):
     marker = g_test_session(ctx, "progetto")
     try:
+        ctx.d.wait(lambda: ctx.d.find("*", "#earendel-project-toggle", window=WORK, web=True, limit=1), 10)
         a0 = _project_pill(ctx)
         ctx.d.press("*", "#earendel-project-toggle", window=WORK, web=True)
-        a1 = ctx.d.wait(lambda: (v := _project_pill(ctx)) != a0 and v, 3) or _project_pill(ctx)
+        a1 = ctx.d.wait(lambda: _project_pill(ctx) != a0 and _project_pill(ctx), 3) or _project_pill(ctx)
         ctx.d.key(KEY_N, "cmd")
         ctx.d.wait(lambda: ctx.selected_tab() == ctx.L("Nuova sessione"), 6)
-        time.sleep(1.0)
+        ctx.d.wait(lambda: ctx.d.find("*", "#earendel-project-toggle", window=WORK, web=True, limit=1), 10)
         fresh = _project_pill(ctx)
         ctx.d.key(KEY_W, "cmd")
         ctx.d.wait(lambda: ctx.shows_own_session(marker), 6)
@@ -1679,7 +1971,7 @@ def g119(ctx):
     if view != "product" and not ctx.d.dry:
         return "NOT_RUN", f"Aspetto › Chiamate degli strumenti is «{view}»: this row reads the Prodotto view as the person set it"
     ctx.new_session()
-    turn = ctx.send("Cerca sul web la versione stabile più recente di Python e dimmi solo il numero.", timeout=300)
+    turn = g_send(ctx, "Cerca sul web la versione stabile più recente di Python e dimmi solo il numero.", timeout=300)
     try:
         page = " ".join(ctx.page_texts())
     finally:
@@ -1692,16 +1984,21 @@ def g119(ctx):
 def g120(ctx):
     ctx.new_session()
     try:
-        items = sc.selector_items(ctx)
-        groups = g_blob(ctx, WORK, web=True)
-        ctx.d.key(KEY_ESCAPE)
+        items = _selector(ctx)
+        chips = [t for t in ("Sul Mac", "Nel cloud", "Nel cloud · ChatGPT") if ctx.d.find("*", "=" + t, window=WORK, web=True, limit=1)]
+        text = g_blob(ctx, WORK, web=True)
+        _selector_close(ctx)
     finally:
         ctx.d.key(KEY_W, "cmd")
     arc = [i for i in items if i.startswith("Arc ")]
-    cloud = [i for i in items if i.endswith("· esce dal Mac")]
-    labels = sc.cloud_labels()
-    ok = len(arc) >= 3 and "Sul Mac" in groups and (not labels or ("Nel cloud" in groups and all(any(l in c for c in cloud) for l in labels)))
-    return g_ok(ctx, ok, f"Arc {arc}; cloud {cloud[:4]} (turned on in cloud.json: {labels}); groups «Sul Mac» {'Sul Mac' in groups}, «Nel cloud» {'Nel cloud' in groups}")
+    cloud = [i for i in items if not i.startswith("Arc ")]
+    named = all(i.endswith("· esce dal Mac") for i in cloud)
+    groups = [t for t in ("Sul Mac", "Nel cloud") if t in chips or f"⏐ {t} ⏐" in f"⏐ {text} ⏐"]
+    missing = [l for l in sc.cloud_labels() if not any(l in c for c in cloud)]
+    return g_ok(ctx, len(arc) >= 3 and named and groups == ["Sul Mac", "Nel cloud"],
+                f"Arc {arc}; cloud {cloud[:5]} (all «… · esce dal Mac» {named}); group labels seen {groups or 'none'} "
+                f"(pin_chat_models.rs / cloud_gate.rs:362-370 tag them «Sul Mac» / «Nel cloud»); turned on in cloud.json but not listed "
+                f"(no key in the engine?) {missing or 'none'}")
 
 
 @row("G-121", "Chat › selettore del modello: segue subito un cambio cloud")
@@ -1715,12 +2012,13 @@ def g121(ctx):
     label = ((cloud.get(provider) or {}).get("models") or [{}])[0].get("label", "?")
     nth = order.index(provider) + 1
 
-    def listed() -> bool:
+    def listed() -> tuple[bool, int]:
         ctx.new_session()
         try:
-            return any(label in i for i in sc.selector_items(ctx))
+            items = _selector(ctx)
+            return any(label in i for i in items), len(items)
         finally:
-            ctx.d.key(KEY_ESCAPE)
+            _selector_close(ctx)
             ctx.d.key(KEY_W, "cmd")
 
     before = listed()
@@ -1737,13 +2035,89 @@ def g121(ctx):
             ctx.d.wait(lambda: (g_json("cloud.json").get(provider) or {}).get("enabled") is True, 4)
         g_close_settings(ctx)
     on = listed()
-    return g_ok(ctx, before and not off and on, f"«{label}» in the selector: before {before}, {provider} turned off {off}, on again {on} "
-                                                "(through the provider's Attivo: single model switches need Collega, founder)")
+    return g_ok(ctx, before[0] and not off[0] and on[0] and off[1] > 0,
+                f"«{label}» in the selector (rows read): before {before}, {provider} turned off {off}, on again {on} "
+                "(through the provider's Attivo: single model switches need Collega, founder)")
 
 
-not_run("G-122", "Barra di stato › chip del cloud: menu con il piano ChatGPT", f"{FOUNDER}: needs ChatGPT connected")
-not_run("G-123", "Barra di stato › chip del cloud: testo con il piano ChatGPT", f"{FOUNDER}: needs ChatGPT connected and a plan model chosen")
-not_run("G-124", "Chat in un progetto: richiesta esplicita di cambiare file", "needs a chat with a delivered project (a project job building one first)")
+def _chip(ctx) -> dict:
+    """The status bar's cloud chip (WorkspaceViews.swift:153, 318-324): «Sul Mac», «Cloud: …», «ChatGPT: …»."""
+    rows = [r for r in ctx.d.find("AXButton", "*", window=WORK) if r.get("web") == "0"
+            and re.match(r"(Sul Mac|Cloud: |ChatGPT: |Dati in uscita)", r["title"] or r["desc"])]
+    return rows[0] if rows else {}
+
+
+def _chip_menu(ctx) -> list[str]:
+    """Opens the chip's menu and returns its items (left open: the caller picks one or presses Escape)."""
+    chip = _chip(ctx)
+    if not chip and not ctx.d.dry:
+        raise Blocked("no cloud chip in the status bar (cloud models off?)")
+    ctx.d.press("AXButton", "=" + (chip.get("title") or chip.get("desc") or "Sul Mac"), window=WORK)
+    rows = ctx.d.wait(lambda: ctx.d.find("AXMenuItem", "*", window=WORK, limit=40) or ctx.d.find("AXMenuItem", "*", limit=40), 4) or []
+    return [r["title"] for r in rows if r.get("title")]
+
+
+def _plan_connected(ctx) -> bool:
+    return any("con il tuo piano" in i for i in _selector(ctx))
+
+
+@row("G-122", "Barra di stato › chip del cloud: menu con il piano ChatGPT")
+def g122(ctx):
+    ctx.new_session()
+    try:
+        if not _plan_connected(ctx) and not ctx.d.dry:
+            _selector_close(ctx)
+            return "NOT_RUN", f"{FOUNDER}: needs ChatGPT connected (no «con il tuo piano» model in the selector)"
+        _selector_close(ctx)
+        items = _chip_menu(ctx)
+        ctx.d.key(KEY_ESCAPE)
+    finally:
+        ctx.d.key(KEY_W, "cmd")
+    plan = [i for i in items if i.endswith("(con il tuo piano, esce dal Mac)")]
+    ok = items[:1] == ["Sul Mac (Arc, niente esce dal Mac)"] and "Nel cloud · ChatGPT" in items and plan and \
+        items.index("Nel cloud · ChatGPT") < items.index(plan[0])
+    return g_ok(ctx, ok, f"chip menu {items}")
+@row("G-123", "Barra di stato › chip del cloud: testo con il piano ChatGPT")
+def g123(ctx):
+    ctx.new_session()
+    chosen, text, help_, back = "", "", "", ""
+    try:
+        if not _plan_connected(ctx) and not ctx.d.dry:
+            _selector_close(ctx)
+            return "NOT_RUN", f"{FOUNDER}: needs ChatGPT connected (no «con il tuo piano» model in the selector)"
+        _selector_close(ctx)
+        items = _chip_menu(ctx)
+        chosen = next((i for i in items if i.endswith("(con il tuo piano, esce dal Mac)")), "")
+        if chosen:
+            ctx.d.press("AXMenuItem", "=" + chosen, required=False)
+            ctx.d.wait(lambda: (_chip(ctx).get("title") or "").startswith("ChatGPT: "), 6)
+            chip = _chip(ctx)
+            text, help_ = chip.get("title", ""), chip.get("help", "")
+        else:
+            ctx.d.key(KEY_ESCAPE)
+    finally:
+        # Back to the Mac: the choice of a chat not made yet is kept for the next new one (cloud_gate.rs NEW_CHAT).
+        if chosen and not ctx.d.dry:
+            _chip_menu(ctx)
+            ctx.d.press("AXMenuItem", "=Sul Mac (Arc, niente esce dal Mac)", required=False)
+            ctx.d.wait(lambda: (_chip(ctx).get("title") or "") == "Sul Mac", 6)
+            back = _chip(ctx).get("title", "")
+        ctx.d.key(KEY_W, "cmd")
+    label = chosen.replace(" (con il tuo piano, esce dal Mac)", "")
+    ok = text == f"ChatGPT: {label} · Usa il tuo piano" and f"Questa chat usa {label} con il tuo piano ChatGPT: i messaggi escono dal Mac verso OpenAI." in help_
+    return g_ok(ctx, ok and back == "Sul Mac", f"chose «{chosen}»: chip «{text}», help «{g_short(help_, 140)}»; back to «{back}»")
+@row("G-124", "Chat in un progetto: richiesta esplicita di cambiare file")
+def g124(ctx):
+    state = project_session(ctx, "g")
+    project_on(ctx, False)
+    folder = Path(state["folder"])
+    source = next((p.name for p in sorted(folder.glob("*.py")) if not p.name.startswith("test_")), "saluta.py")
+    target = f"rinominato_{ctx.rng.randint(100, 999)}.py"
+    change = g_send(ctx, f"Nel progetto rinomina {source} in {target} usando mv", timeout=1500)
+    question = g_send(ctx, "cosa fa rm -r?", timeout=300)
+    moved = (folder / target).exists()
+    return g_ok(ctx, change.route == "develop" and question.route == "chat" and moved,
+                f"«rinomina … usando mv» routed {change.route!r} ({change.summary()}), {target} there {moved}; «cosa fa rm -r?» routed {question.route!r}")
 
 
 # --- G.16 La presentazione -------------------------------------------------------------------
@@ -1923,11 +2297,32 @@ not_run("G-136", "Primo avvio dopo un reset pulito: tempo fino alla chat pronta"
 
 @row("G-137", "Ogni finestra si apre sullo schermo in uso (due schermi)")
 def g137(ctx):
-    out = subprocess.run(["system_profiler", "SPDisplaysDataType"], capture_output=True, text=True, timeout=30).stdout
-    screens = len(re.findall(r"Resolution:", out))
-    if screens < 2:
-        return "NOT_RUN", f"needs two screens ({screens} connected)"
-    return "NOT_RUN", f"{screens} screens connected: which screen a window lands on needs the screens' frames, which the suite does not read; check by eye"
+    displays = ctx.d.displays()
+    if len(displays) < 2 and not ctx.d.dry:
+        return "NOT_RUN", f"needs two screens ({len(displays)} connected)"
+    agents = ctx.L("Agenti")
+    seen, opened = {}, []
+    try:
+        ctx.work_window()
+        main = g_window_frame(ctx, WORK)
+        home = next((d for d in displays if main and d.contains((main[0] + main[2] / 2, main[1] + main[3] / 2))), None)
+        g_settings(ctx)
+        ctx.work_window()
+        ctx.d.press("AXButton", "=" + agents, window=WORK, required=False)
+        ctx.d.menu(HELP, bar="Aiuto")
+        ctx.d.wait(lambda: agents in ctx.d.windows() and HELP in ctx.d.windows(), 6)
+        for title in (SET, agents, HELP):
+            f = g_window_frame(ctx, title)
+            opened.append(title)
+            seen[title] = f
+    finally:
+        g_close_window(ctx, HELP)
+        g_close_window(ctx, agents)
+        g_close_settings(ctx)
+    inside = {t: bool(home and f and home.contains((f[0] + 1, f[1] + 1)) and home.contains((f[0] + f[2] - 1, f[1] + f[3] - 1)))
+              for t, f in seen.items()}
+    return g_ok(ctx, home and all(inside.values()) and len(inside) == 3,
+                f"main window on display {home}; frames {seen}; inside that display {inside}")
 
 
 @row("G-138", "Impostazioni › Sicurezza: «Oscura i segreti» acceso di partenza")
@@ -1963,9 +2358,7 @@ def g139(ctx):
 def g140(ctx):
     ctx.new_session()
     text = f"{TEST_PREFIX} Scrivi tre frasi su un faro."
-    how = ctx.type_in_composer(text)
-    since = ctx.events.mark()
-    ctx.submit(text, since, how)
+    since = g_type_send(ctx, text)
     seen = []
     end = time.monotonic() + 180
     while time.monotonic() < end and not ctx.d.dry:
@@ -1999,9 +2392,7 @@ def g141(ctx):
 def g142(ctx):
     ctx.new_session()
     text = f"{TEST_PREFIX} Controlla in rete qual è oggi la versione stabile più recente di Rust e dimmi solo il numero."
-    how = ctx.type_in_composer(text)
-    since = ctx.events.mark()
-    ctx.submit(text, since, how)
+    since = g_type_send(ctx, text)
     seen, end = [], time.monotonic() + 240
     while time.monotonic() < end and not ctx.d.dry:
         for t in ctx.d.texts(window=WORK, web=True, within="#messages-container"):
@@ -2022,7 +2413,7 @@ def g143(ctx):
     nonce = f"{ctx.rng.randint(10000, 99999)}"
     fact = f"il mio colore di prova è il turchese {nonce}"
     ctx.new_session()
-    turn = ctx.send(f"D'ora in poi tieni a mente che {fact}.", timeout=240)
+    turn = g_send(ctx, f"D'ora in poi tieni a mente che {fact}.", timeout=240)
     g_finish(ctx, turn.question, "g143")
     try:
         g_settings(ctx, "Memoria e copia", "Memoria")
