@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Recording a shortcut no longer opens Quick Entry
+- While Impostazioni › Scorciatoie (or the Quick Entry setting) waited for a new combination, the global Quick
+  Entry key still answered and opened its panel. It is now off while a combination is recorded and back right
+  after.
+
 ### Aiuto opens with its shortcut on an Italian keyboard
 - ⇧⌘/ did not open Aiuto on the Italian layout, where that key types «-» and «_». Aiuto now answers ⌘? by the
   character (⇧⌘' on an Italian keyboard, ⇧⌘/ on a US one) and the ⇧⌘ «/» key position on any layout.

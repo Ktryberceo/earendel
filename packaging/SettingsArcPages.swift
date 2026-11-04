@@ -115,7 +115,10 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         for (index, zone) in zones.enumerated() { timeZone.item(at: index)?.representedObject = zone }
     }
 
-    deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+    deinit {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        if recording != nil { QuickEntryHotKeyCenter.shared.resume() }
+    }
 
     private func wire(_ control: NSControl, _ action: Selector) {
         control.target = self
@@ -638,6 +641,8 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
 
     func startRecording(_ id: String) {
         if let monitor { NSEvent.removeMonitor(monitor) }
+        // The global Quick Entry key is off while a key is recorded here (D-063).
+        if recording == nil { QuickEntryHotKeyCenter.shared.pause() }
         recording = id
         load()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -653,6 +658,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         monitor = nil
         guard let id = recording else { return }
         recording = nil
+        QuickEntryHotKeyCenter.shared.resume()
         if shortcut.keyCode == UInt32(kVK_Escape) && shortcut.modifiers.isEmpty { return load() }
         if let problem = AppShortcuts.conflict(id, shortcut, defaults: defaults, quickEntry: quickEntryShortcut(), system: systemShortcuts()) {
             load()
