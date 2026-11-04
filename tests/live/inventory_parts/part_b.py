@@ -268,27 +268,38 @@ def _confirm_stop_sheet(ctx, window) -> str:
 
 
 def b005(ctx):
+    """Ferma on the job's row asks first; Annulla leaves the job running; Ferma on the sheet stops
+    it and the row loses its Ferma (AgentsPanel.swift:367-376, SidebarControls.swift:370-374;
+    intended: final26 point, G-104)."""
     c = BCheck(ctx)
     _quiet(ctx)
     job = _start_job(ctx, JOB_FILES)
     _state(ctx).setdefault("sessions", []).append(job["text"])
     _open_agents(ctx)
-    stop = ctx.d.wait(lambda: ctx.d.find("AXButton", "^" + ctx.L("Ferma"), window=B_AGENTS, limit=1), 60)
+    stop = ctx.d.wait(lambda: [r for r in ctx.d.find("AXButton", "^" + ctx.L("Ferma"), window=B_AGENTS, limit=4)
+                               if "tutto il lavoro" in r.get("help", "")], 60)
     b_need(ctx, stop, "no «Ferma» on the job's row")
-    c.ok("tooltip «Ferma tutto il lavoro di Arc»", "Ferma tutto il lavoro di Arc" in (stop or [{}])[0].get("help", ""), (stop or [{}])[0].get("help", ""))
-    ctx.d.press("AXButton", "=" + b_first(stop), window=B_AGENTS)
-    sheet = _confirm_stop_sheet(ctx, B_AGENTS)
-    c.ok("asks first: «Fermare questo lavoro di Arc?» (G-104)", "Fermare" in sheet, b_short(sheet, 120))
-    c.ok("the job stops", _job_end(ctx, job, 60) in ("stopped", "cancelled", "failed", "succeeded", "ended"), job.get("outcome") or "")
-    left = ctx.d.wait(lambda: not ctx.d.find("AXButton", "^" + ctx.L("Ferma"), window=B_AGENTS, limit=1), 20)
+    c.ok("tooltip «Ferma tutto il lavoro di Arc»", stop, (stop or [{}])[0].get("help", ""))
+    label = b_first(stop or [])
+    ctx.d.press("AXButton", "=" + label, window=B_AGENTS)
+    _check_stop_sheet(ctx, c, _stop_sheet(ctx, B_AGENTS, "Annulla"))
+    time.sleep(5)
+    c.ok("Annulla: the job goes on", _running(ctx, job), job.get("outcome") or "running")
+    ctx.d.press("AXButton", "=" + label, window=B_AGENTS, required=False)
+    c.ok("Ferma on the sheet", _stop_sheet(ctx, B_AGENTS, "Ferma"))
+    c.ok("the job stops", _job_end(ctx, job, 60), job.get("outcome") or "still running after 60 s")
+    left = ctx.d.wait(lambda: not [r for r in ctx.d.find("AXButton", "^" + ctx.L("Ferma"), window=B_AGENTS, limit=4)
+                                   if "tutto il lavoro" in r.get("help", "")], 20)
     rows = [b_short(r.get("desc", ""), 70) for r in ctx.d.find("AXGroup", "*", window=B_AGENTS, limit=6)]
     c.ok("its row shows stopped, no Ferma (20 s)", left, "; ".join(rows[:3]))
     b_window_close(ctx, B_AGENTS)
-    return c.done(changed="Ferma asks first with a sheet (AgentsPanel.swift:367-371, G-104)" if "Fermare" in sheet else "")
+    return c.done()
 
 
 def b006(ctx):
+    """Ferma on a helper asks first; after Ferma only that helper stops and the job goes on (G-104)."""
     c = BCheck(ctx)
+    _quiet(ctx)
     job = _start_job(ctx, JOB_HELPERS)
     _state(ctx).setdefault("sessions", []).append(job["text"])
     _open_agents(ctx)
@@ -297,20 +308,26 @@ def b006(ctx):
     found = ctx.d.wait(helper, 420, every=3)
     if not found and not ctx.d.dry:
         ctx.d.press("AXButton", "^" + ctx.L("Ferma"), window=B_AGENTS, required=False)
-        _confirm_stop_sheet(ctx, B_AGENTS)
+        _stop_sheet(ctx, B_AGENTS, "Ferma")
         _job_end(ctx, job, 60)
         b_window_close(ctx, B_AGENTS)
         raise Blocked("the job used no helper in 7 minutes: no helper row to stop")
-    ctx.d.press("AXButton", "=" + b_first(found or []), window=B_AGENTS)
-    sheet = _confirm_stop_sheet(ctx, B_AGENTS)
-    c.ok("asks first (G-104)", "Fermare" in sheet, b_short(sheet, 100))
+    c.ok("tooltip «Ferma solo questo aiuto: Arc continua il suo lavoro»", found, (found or [{}])[0].get("help", ""))
+    label = b_first(found or [])
+    ctx.d.press("AXButton", "=" + label, window=B_AGENTS)
+    _check_stop_sheet(ctx, c, _stop_sheet(ctx, B_AGENTS, "Ferma"))
+    gone = ctx.d.wait(lambda: not ctx.d.find("AXButton", "=" + label, window=B_AGENTS, limit=1), 20)
+    c.ok("that helper stops (its Ferma goes)", gone)
     time.sleep(5)
     c.ok("the main job goes on", _running(ctx, job), job.get("outcome") or "running")
     ctx.d.press("AXButton", "^" + ctx.L("Ferma"), window=B_AGENTS, required=False)
-    _confirm_stop_sheet(ctx, B_AGENTS)
+    _stop_sheet(ctx, B_AGENTS, "Ferma")
     _job_end(ctx, job, 90)
     b_window_close(ctx, B_AGENTS)
-    return c.done(changed="Ferma on a helper asks first (G-104); only that helper stops" if "Fermare" in sheet else "")
+    return c.done()
+
+
+MEMORY_ASK = "Eliminare questo ricordo?"
 
 
 def b007(ctx):
@@ -1452,11 +1469,10 @@ def b064(ctx):
     b_need(ctx, pending, "no «[prova]» proposal to delete")
     text = pending[0]["text"] if pending else "x"
     _mem_open(ctx)
-    gone = _mem_delete(ctx, c, text)
-    asked = any("asked first" in n for n in c.notes)
-    c.ok("the proposal leaves the page and the file", gone)
-    b_back(ctx)
-    return c.done(changed="Elimina asks first: «Eliminare questo ricordo?» (MemoryPage.swift:375-378, G-108)" if asked else "")
+    c.ok("the proposal is under «DA CONFERMARE»", b_reads(ctx, ctx.L("DA CONFERMARE")) and b_reads(ctx, text[:40]))
+    _mem_delete_strict(ctx, c, text, "proposal")
+    b_back(ctx, "Memoria")
+    return c.done()
 
 
 def _mem_with_entry(ctx, c: BCheck, label: str) -> str:
@@ -1534,11 +1550,9 @@ def b067(ctx):
 def b068(ctx):
     c = BCheck(ctx)
     text = _mem_with_entry(ctx, c, "da eliminare")
-    gone = _mem_delete(ctx, c, text)
-    asked = any("asked first" in n for n in c.notes)
-    c.ok("the entry leaves the page and the memory file", gone and not b_reads(ctx, text[:40]))
-    b_back(ctx)
-    return c.done(changed="Elimina asks first: «Eliminare questo ricordo?» (MemoryPage.swift:375-378, G-108)" if asked else "")
+    _mem_delete_strict(ctx, c, text, "entry")
+    b_back(ctx, "Memoria")
+    return c.done()
 
 
 def b069(ctx):
@@ -1712,16 +1726,22 @@ def b075(ctx):
 
 
 def b076(ctx):
+    """«Apri la chat» opens the session the job started from (its journal's chat_id), not the
+    project's newest (TerminalPage.swift:312-319, G-106), and hides the page (navigate,
+    EarendelWindow.swift:1913-1918). This run's own job is used when it has one."""
     c = BCheck(ctx)
     _act_open(ctx)
-    buttons = ctx.d.find("AXButton", "^" + ctx.L("Apri la chat "), window=W, limit=5)
+    buttons = ctx.d.find("AXButton", "^" + ctx.L("Apri la chat "), window=W, limit=40)
+    names = set(_state(ctx).get("names", {}).values())
+    mine = [r for r in buttons if r.get("desc", "")[len(ctx.L("Apri la chat ")):] in names]
     b_need(ctx, buttons, "no job card with «Apri la chat»")
-    label = b_first(buttons)
+    label = b_first(mine or buttons)
     session = label[len(ctx.L("Apri la chat ")):]
     ctx.d.press("AXButton", "=" + label, window=W)
     c.ok("the page closes", ctx.d.wait(lambda: not b_page_shown(ctx, "Attività di Arc"), 6))
-    c.ok(f"the job's session «{session}» shows", ctx.d.wait(lambda: _selected_tab(ctx).startswith(session[:30]), 6), _selected_tab(ctx))
-    return c.done(changed="«Apri la chat» opens the job's own session (chat_id from its journal), not the project's newest (TerminalPage.swift:312-319, G-106)")
+    c.ok(f"the job's own session «{session}» shows", ctx.d.wait(lambda: _selected_tab(ctx).startswith(session[:30]), 8), _selected_tab(ctx))
+    c.note("this run's own job" if mine else "a job of an earlier run (this run has none on the page)")
+    return c.done()
 
 
 def b077(ctx):
@@ -1740,11 +1760,10 @@ def b077(ctx):
     return c.done()
 
 
-def _activity_stop(ctx, c: BCheck, step_level: bool) -> str:
+def _activity_stop(ctx, c: BCheck, step_level: bool) -> None:
     """Ferma on the running job: IN CORSO's card («Ferma Arc…») or a running command's step (any
-    other «Ferma …»; the step row's job runs a 2-minute command so its Ferma stays long enough).
-    A stopped job may read «In corso» up to 2 minutes when its journal has no outcome yet
-    (WorkspaceLocal.swift:280-282)."""
+    other «Ferma …»). It asks first (TerminalPage.swift:645-655, G-105): Annulla leaves the job
+    running, Ferma stops it and the card turns «Fermato»."""
     _quiet(ctx)
     job = _start_job(ctx, JOB_SLOW if step_level else JOB_FILES)
     _state(ctx).setdefault("sessions", []).append(job["text"])
@@ -1753,34 +1772,38 @@ def _activity_stop(ctx, c: BCheck, step_level: bool) -> str:
     stop = ctx.d.wait(lambda: [r for r in ctx.d.find("AXButton", "^" + ctx.L("Ferma "), window=W, limit=10)
                                if card_stop(r) != step_level], 300, every=1)
     b_need(ctx, stop, "no «Ferma» on the running job" + (" step (no command ran while watched)" if step_level else ""))
+    label = b_first(stop or [])
     c.ok("tooltip «Ferma il lavoro di Arc che esegue questo comando»", "esegue questo comando" in (stop or [{}])[0].get("help", ""))
-    ctx.d.press("AXButton", "=" + b_first(stop or []), window=W, required=False)
-    sheet = _confirm_stop_sheet(ctx, W)
-    c.ok("asks first (G-105)", "Fermare" in sheet, b_short(sheet, 100))
-    c.ok("the job stops", _job_end(ctx, job, 120), job.get("outcome") or f"still running 120 s after «{b_first(stop or [])}»")
+    ctx.d.press("AXButton", "=" + label, window=W, required=False)
+    _check_stop_sheet(ctx, c, _stop_sheet(ctx, W, "Annulla"))
+    time.sleep(5)
+    c.ok("Annulla: the job goes on", _running(ctx, job), job.get("outcome") or "running")
+    again = ctx.d.find("AXButton", "=" + label, window=W, limit=1) or ctx.d.find("AXButton", "^" + ctx.L("Ferma "), window=W, limit=1)
+    ctx.d.press("AXButton", "=" + b_first(again or stop or []), window=W, required=False)
+    c.ok("Ferma on the sheet", _stop_sheet(ctx, W, "Ferma"))
+    c.ok("the job stops", _job_end(ctx, job, 120), job.get("outcome") or f"still running 120 s after «{label}»")
     c.ok("the card turns «Fermato»", ctx.d.wait(lambda: any(_act_state(r["desc"]) == "Fermato" for r in _act_cards(ctx)), 150, every=3),
          "; ".join(b_short(r["desc"], 60) for r in _act_cards(ctx)[:2]))
     if job.get("outcome") is None and not ctx.d.dry:
         _open_agents(ctx)
         ctx.d.press("AXButton", "^" + ctx.L("Ferma"), window=B_AGENTS, required=False)
-        _confirm_stop_sheet(ctx, B_AGENTS)
+        _stop_sheet(ctx, B_AGENTS, "Ferma")
         _job_end(ctx, job, 90)
         b_window_close(ctx, B_AGENTS)
         c.note("stopped through Agenti afterwards")
     b_back(ctx, "Attività di Arc")
-    return sheet
 
 
 def b078(ctx):
     c = BCheck(ctx)
-    sheet = _activity_stop(ctx, c, False)
-    return c.done(changed="Ferma asks first with the stop sheet (TerminalPage.swift:645-655, G-105)" if "Fermare" in sheet else "")
+    _activity_stop(ctx, c, False)
+    return c.done()
 
 
 def b079(ctx):
     c = BCheck(ctx)
-    sheet = _activity_stop(ctx, c, True)
-    return c.done(changed="Ferma on a running command asks first (G-105)" if "Fermare" in sheet else "")
+    _activity_stop(ctx, c, True)
+    return c.done()
 
 
 def b080(ctx):
@@ -1837,6 +1860,11 @@ def b082(ctx):
 
 
 def b083(ctx):
+    """A service's switch (connectors.rs:496-515, ConnectorsPage.swift:348-378): on, a service whose
+    program is not installed reads «Non disponibile: Il programma del connettore non è ancora
+    installato su questo Mac.» with «Installa il server ufficiale (vX)» (installed on request,
+    connectors/install.rs); an installed one reads «Da collegare» with «Collega» or the token
+    field. Off again restores connectors.json."""
     c = BCheck(ctx)
     _con_open(ctx)
     off = [r for r in _con_cards(ctx) if "Spento" in r["desc"]]
@@ -1847,20 +1875,23 @@ def b083(ctx):
     state = ctx.d.wait(lambda: (d := _con_card(ctx, title)) and "Spento" not in d and d, 10) or ""
     c.ok(f"{title}: no longer «Spento»", state, b_short(state, 160))
     c.ok("connectors.json has it on", any(v for k, v in _con_enabled().items() if before.get(k) != v), json.dumps(_con_enabled()))
-    needs = "Da collegare" in state
-    install = ctx.d.find("AXButton", "^" + ctx.L("Installa"), window=W, limit=1)
-    if needs:
-        c.ok("«Collega» or the token field shows", ctx.d.find("AXButton", "=" + ctx.L("Collega"), window=W, limit=1)
+    if "Da collegare" in state:
+        c.ok("installed program: «Collega» or the token field", ctx.d.find("AXButton", "=" + ctx.L("Collega"), window=W, limit=1)
              or ctx.d.find("AXTextField", "^" + ctx.L("Token di "), window=W, limit=1))
     else:
-        c.ok("«Non disponibile» with «Installa il server ufficiale (vX)»", "Non disponibile" in state and install, b_first(install, "title"))
+        install = ctx.d.find("AXButton", "^" + ctx.L("Installa il server ufficiale"), window=W, limit=1)
+        c.ok("program not installed: «Non disponibile: Il programma del connettore non è ancora installato su questo Mac.»",
+             "Non disponibile" in state and "non è ancora installato" in state, b_short(state, 160))
+        c.ok("with «Installa il server ufficiale (vX)»", install, b_first(install, "title"))
     ctx.d.press("*", "=" + title, window=W)
     c.ok("turned off again: connectors.json as before", ctx.d.wait(lambda: _con_enabled() == before, 8), json.dumps(_con_enabled()))
     b_back(ctx, "Connettori")
-    if needs or ctx.d.dry:
-        return c.done()
-    return c.done(changed=f"{title}'s program is not installed on this Mac: on, the card reads «Non disponibile» with «Installa il server "
-                          "ufficiale» (connectors.rs:503-509, ConnectorsPage.swift:376-378); «Da collegare» comes after the install")
+    return c.done()
+
+
+# --- Arc Heavy: the window is gone (e458f8c4, 2026-11-01, CHANGELOG «Impostazioni › Fornitori › Arc») ---
+
+HEAVY_STATES = ("in memoria", "scaricato", "scarico…", "da scaricare", "Stato non disponibile")
 
 
 def b086(ctx):
@@ -3089,32 +3120,21 @@ def b158(ctx):
     return "NOT_RUN", "a download is in progress: its «<modello> è pronto» notification comes at its end (minutes to hours)"
 
 
-def _heavy_gone(ctx, row: str):
-    """The Arc Heavy window is gone since final26 (G-051, G-064): looked for where it was."""
-    W2 = b_settings(ctx, "Fornitori", "Arc")
-    button = ctx.d.find("AXButton", "~Arc Heavy…", window=W2, limit=1)
-    models = b_text(ctx, window=W2)
-    windows = ctx.d.windows()
-    b_close_settings(ctx)
-    if ctx.d.dry:
-        return "PASS", "dry run"
-    if button or "Arc Heavy" in windows:
-        return "FAIL", f"{row}: G-051 says the Arc Heavy window is gone, but «{b_first(button, 'title')}» is still there"
-    return ("CHANGED", f"no «Arc Heavy…» button nor window (G-051): Heavy is a row of Impostazioni › Fornitori › Arc, downloaded by the engine "
-                       f"(SettingsWindow.swift Modelli di Arc); page reads «{b_short(models, 100)}»")
-
-
 def b160(ctx):
-    _heavy = ctx.d.find("*", "~open-heavy", window=W, web=True, limit=1)
-    if not _heavy and not ctx.d.dry:
-        st, ev = _heavy_gone(ctx, "B-160")
-        return st, ev + "; no /earendel/open-heavy link in the shown chat (G-064: it opens Impostazioni › Fornitori › Arc, EarendelWindow.swift:810-816)"
+    """/earendel/open-heavy is taken only by an old pinned chat link to Heavy while Heavy is not on
+    the Mac (heavy-discovery.js:18-25); it opens Fornitori › Arc (EarendelWindow.swift:816-821)."""
+    h = _heavy_card(ctx)
+    b_close_settings(ctx)
+    link = ctx.d.find("*", "~qwen3.6:35b-coding", window=W, web=True, limit=1)
+    if (h["ready"] or not link) and not ctx.d.dry:
+        return ("NOT_RUN", "the route is taken only by an old pinned link to Heavy when Heavy is not on the Mac (heavy-discovery.js:18-25): "
+                           f"here Heavy is «{h['state'] or '?'}» and the shown chat has {'a' if link else 'no'} such link")
     c = BCheck(ctx)
-    ctx.d.press("*", "~open-heavy", window=W, web=True)
+    ctx.d.press("*", "~qwen3.6:35b-coding", window=W, web=True)
     W2 = ctx.L("Impostazioni")
     c.ok("opens Impostazioni › Fornitori › Arc", ctx.d.wait(lambda: ctx.d.value("AXGroup", "=" + ctx.L("Percorso"), window=W2).endswith("Arc"), 6))
     b_close_settings(ctx)
-    return c.done(changed="the link opens Impostazioni › Fornitori › Arc, not an Arc Heavy window (G-064)")
+    return c.done()
 
 
 # --- B.14 Avatar ---------------------------------------------------------------------------------
@@ -3460,6 +3480,164 @@ def _html_artifact(ctx, c: BCheck) -> None:
     c.note(f"no HTML page among the artifacts: a job made one ({_job_end(ctx, job) or 'did not end in 15 min'})")
 
 
+STOP_TITLE = "Fermare questo lavoro di Arc?"
+STOP_TEXT = ("Arc si ferma qui: quello che ha già scritto resta, e puoi riprendere con un nuovo messaggio. "
+             "Fermare un sotto-agente non ferma il resto.")
+
+
+def _stop_sheet(ctx, window, answer: str) -> str:
+    """The stop confirmation (SidebarControls.swift:370-374, G-104/G-105): its text, then `answer`
+    («Ferma» or «Annulla») pressed on it; "" when no sheet came."""
+    sheet = ctx.d.wait(lambda: (t := b_text(ctx, window=window, sheet=True) or b_text(ctx, window=None, sheet=True)) and STOP_TITLE[:12] in t and t, 6) or ""
+    if sheet or ctx.d.dry:
+        ctx.d.press("AXButton", "=" + ctx.L(answer), window=window, sheet=True, required=False) or \
+            ctx.d.press("AXButton", "=" + ctx.L(answer), sheet=True, required=False)
+    return sheet
+
+
+def _check_stop_sheet(ctx, c: BCheck, sheet: str) -> None:
+    c.ok(f"asks first: «{STOP_TITLE}»", ctx.L(STOP_TITLE) in sheet, b_short(sheet, 120))
+    c.ok("with «Arc si ferma qui: … Fermare un sotto-agente non ferma il resto.»", ctx.L(STOP_TEXT)[:60] in sheet and "non ferma il resto" in sheet)
+
+
+def _mem_delete_strict(ctx, c: BCheck, text: str, what: str) -> None:
+    """Elimina asks first (MemoryPage.swift:375-378, G-108): the alert's words, Annulla keeps the
+    entry, Elimina removes it from the page and from memory/<key>.json."""
+    button = "=" + ctx.L("Elimina: ") + text
+    alert = lambda: [r for r in ctx.d.find("AXButton", "=" + ctx.L("Annulla"), limit=6) if r.get("window") != W]
+    ctx.d.press("AXButton", button, window=W, required=False)  # an app-modal alert: the press waits for it
+    shown = ctx.d.wait(alert, 6) or []
+    words = " ".join(ctx.d.texts(window=shown[0]["window"])) if shown else ""
+    c.ok(f"alert «{MEMORY_ASK}»", ctx.L(MEMORY_ASK) in words, b_short(words, 120))
+    c.ok("««…» non resta più nella memoria di Arc. Non si può annullare.»", "non resta più nella memoria di Arc" in words and "Non si può annullare" in words)
+    if shown:
+        ctx.d.press("AXButton", "=" + ctx.L("Annulla"), window=shown[0]["window"], required=False)
+    time.sleep(1)
+    c.ok(f"Annulla keeps the {what}", any(e.get("text") == text for e in b_memory_entries()))
+    ctx.d.press("AXButton", button, window=W, required=False)
+    shown = ctx.d.wait(lambda: [r for r in ctx.d.find("AXButton", "=" + ctx.L("Elimina"), limit=6) if r.get("window") != W], 6) or []
+    if shown:
+        ctx.d.press("AXButton", "=" + ctx.L("Elimina"), window=shown[0]["window"], required=False)
+    c.ok(f"Elimina removes the {what} from the memory file", ctx.d.wait(lambda: not any(e.get("text") == text for e in b_memory_entries()), 8))
+    c.ok("and from the page", ctx.d.wait(lambda: not b_reads(ctx, text[:40]), 6))
+
+
+def _heavy_card(ctx) -> dict:
+    """Impostazioni › Fornitori › Arc, «Arc oggi usa»: the Arc Heavy card's texts (title, purpose
+    «codice e progetti», model, facts, state; SettingsWindow.swift:916-968, SettingsSections.swift:
+    181-195) and whether it offers «Scarica e configura». Leaves Impostazioni open (title in "W")."""
+    W2 = b_settings(ctx, "Fornitori", "Arc")
+    ctx.d.wait(lambda: ctx.L("Arc oggi usa") in b_text(ctx, window=W2) or ctx.L("Arc oggi usa").upper() in b_text(ctx, window=W2), 10)
+    texts = ctx.d.texts(window=W2)
+    i = next((n for n, t in enumerate(texts) if t == "Arc Heavy"), -1)
+    card = texts[i:i + 8] if i >= 0 else []
+    state = next((t for t in card if any(t.startswith(s) for s in HEAVY_STATES)), "")
+    downloads = len(ctx.d.find("AXButton", "=" + ctx.L("Scarica e configura"), window=W2, limit=4))
+    states = [t for t in texts if any(t.startswith(s) for s in HEAVY_STATES)]
+    return {"W": W2, "texts": card, "state": state, "ready": state in ("in memoria", "scaricato"),
+            "download_buttons": downloads, "stopped_cards": sum(s == "da scaricare" for s in states),
+            "old": ctx.d.find("AXButton", "~Arc Heavy…", window=W2, limit=1), "windows": ctx.d.windows()}
+
+
+def _no_old_heavy(c: BCheck, h: dict) -> None:
+    c.ok("no «Arc Heavy…» button nor «Arc Heavy» window (removed in e458f8c4)", not h["old"] and "Arc Heavy" not in h["windows"])
+
+
+def b159(ctx):
+    """«Scarica Arc Heavy…» is gone: Heavy is a card of Fornitori › Arc, downloaded by the engine."""
+    c = BCheck(ctx)
+    h = _heavy_card(ctx)
+    _no_old_heavy(c, h)
+    c.ok("«Arc oggi usa» has the Arc Heavy card: «codice e progetti», the model, its state", h["texts"] and ctx.L("codice e progetti") in h["texts"]
+         and h["state"], " · ".join(h["texts"][:6]))
+    c.ok("with «Cambia il modello di Arc Heavy»", ctx.d.find("AXButton", "=" + ctx.L("Cambia il modello di Arc Heavy"), window=h["W"], limit=1))
+    b_close_settings(ctx)
+    return c.done()
+
+
+def _download_offer(ctx, row: str) -> tuple[str, str]:
+    """«Scarica e configura» replaces Prepara/Scarica/Riprova/Riprendi and Completa configurazione:
+    it is on a card exactly when that model's download stopped (paused, missing, failed;
+    SettingsSections.swift:189, SettingsWindow.swift:949-952). The button is not pressed: it downloads."""
+    c = BCheck(ctx)
+    h = _heavy_card(ctx)
+    _no_old_heavy(c, h)
+    c.ok("the Heavy card shows its state", h["state"], " · ".join(h["texts"][:6]))
+    c.ok("«Scarica e configura» on exactly the cards whose download stopped",
+         h["download_buttons"] == h["stopped_cards"], f"{h['download_buttons']} buttons, {h['stopped_cards']} cards «da scaricare»; Heavy «{h['state']}»")
+    b_close_settings(ctx)
+    return c.done()
+
+
+def b161(ctx):
+    return _download_offer(ctx, "B-161")
+
+
+def b162(ctx):
+    """«Interrompi» is gone with the window: a download in progress is paused from the status bar's
+    chip (B-156, WorkspaceViews.swift:157, 304-308)."""
+    h = _heavy_card(ctx)
+    b_close_settings(ctx)
+    ctx.work_window()
+    if not _downloads_chip(ctx) and not ctx.d.dry:
+        return ("NOT_RUN", f"no model is downloading (Heavy «{h['state'] or '?'}»): the pause of the status bar's chip has nothing to stop; "
+                           "starting a download is Giuseppe's call")
+    status, evidence = _pause_resume(ctx, "Metti in pausa i download", "Riprendi i download")
+    return status, "the status bar's pause replaces «Interrompi»: " + evidence
+
+
+def b163(ctx):
+    """«Apri chat Heavy» is gone: Heavy is chosen in the chat's model selector (Open WebUI's, with
+    Arc Light/Medium/Heavy). The original choice is put back."""
+    from scenarios import choose, selector_choice, selector_items
+    h = _heavy_card(ctx)
+    b_close_settings(ctx)
+    if not h["ready"] and not ctx.d.dry:
+        return ("NOT_RUN", f"Heavy is not on this Mac («{h['state'] or '?'}»): downloading it is Giuseppe's call")
+    c = BCheck(ctx)
+    ctx.new_session()
+    original = selector_choice(ctx)
+    items = selector_items(ctx)
+    heavy = next((i for i in items if i.startswith("Arc Heavy")), "")
+    c.ok("the selector lists Arc Heavy", heavy, ", ".join(items[:6]))
+    c.ok("choosing it makes it the chat's model", heavy and choose(ctx, heavy), selector_choice(ctx))
+    if original and not original.startswith("Arc Heavy"):
+        back = next((i for i in items if i.startswith(original)), original)
+        c.ok(f"back to {original}", choose(ctx, back), selector_choice(ctx))
+    ctx.d.key(KEY_ESCAPE)
+    return c.done()
+
+
+def b164(ctx):
+    return _download_offer(ctx, "B-164")
+
+
+def b165(ctx):
+    """«Mostra rapporto» (the preparation's report) is gone: the engine downloads Heavy, and the card
+    itself names the model, its size and context (the file path is in its tooltip)."""
+    c = BCheck(ctx)
+    h = _heavy_card(ctx)
+    _no_old_heavy(c, h)
+    c.ok("no «Mostra rapporto»", not ctx.d.find("AXButton", "=" + ctx.L("Mostra rapporto"), window=h["W"], limit=1))
+    facts = next((t for t in h["texts"] if re.search(r"\d+[,.]?\d* GB", t)), "")
+    c.ok("the card names Heavy's model and «N GB · contesto»", len(h["texts"]) >= 4 and facts, " · ".join(h["texts"][:6]))
+    b_close_settings(ctx)
+    return c.done()
+
+
+def b166(ctx):
+    """The «Completa prima la preparazione» guard went with the window: the way in is the menu's
+    «Modelli di Arc…», which opens Impostazioni › Fornitori › Arc (SettingsSections.swift:90)."""
+    c = BCheck(ctx)
+    W2 = ctx.open_settings(ctx.L("Modelli di Arc…"))
+    crumb = lambda: ctx.d.value("AXGroup", "=" + ctx.L("Percorso"), window=W2)
+    want = " › ".join([ctx.L("Impostazioni"), ctx.L("Fornitori"), ctx.L("Arc")])
+    c.ok("«Modelli di Arc…» opens Impostazioni › Fornitori › Arc", ctx.d.wait(lambda: crumb() == want, 6), crumb())
+    c.ok("with the Arc Heavy card", ctx.d.wait(lambda: "Arc Heavy" in ctx.d.texts(window=W2), 8))
+    b_close_settings(ctx)
+    return c.done()
+
+
 # --- the rows ------------------------------------------------------------------------------------
 
 GIUSEPPE = "lo fa Giuseppe"
@@ -3623,14 +3801,14 @@ CHECKS = [
     Row("B-156", "Barra di stato › Metti in pausa i download", b156),
     Row("B-157", "Barra di stato › Riprendi i download", b157),
     Row("B-158", "Notifica «modello pronto»", b158),
-    Row("B-159", "Impostazioni › Modelli › Scarica Arc Heavy…", lambda ctx: _heavy_gone(ctx, "B-159")),
+    Row("B-159", "Impostazioni › Modelli › Scarica Arc Heavy…", b159),
     Row("B-160", "Chat › link /earendel/open-heavy", b160),
-    Row("B-161", "Arc Heavy › Prepara / Scarica / Riprova / Riprendi", lambda ctx: _heavy_gone(ctx, "B-161")),
-    Row("B-162", "Arc Heavy › Interrompi", lambda ctx: _heavy_gone(ctx, "B-162")),
-    Row("B-163", "Arc Heavy › Apri chat Heavy", lambda ctx: _heavy_gone(ctx, "B-163")),
-    Row("B-164", "Arc Heavy › Completa configurazione", lambda ctx: _heavy_gone(ctx, "B-164")),
-    Row("B-165", "Arc Heavy › Mostra rapporto", lambda ctx: _heavy_gone(ctx, "B-165")),
-    Row("B-166", "Arc Heavy prima della preparazione", lambda ctx: _heavy_gone(ctx, "B-166")),
+    Row("B-161", "Arc Heavy › Prepara / Scarica / Riprova / Riprendi", b161),
+    Row("B-162", "Arc Heavy › Interrompi", b162),
+    Row("B-163", "Arc Heavy › Apri chat Heavy", b163),
+    Row("B-164", "Arc Heavy › Completa configurazione", b164),
+    Row("B-165", "Arc Heavy › Mostra rapporto", b165),
+    Row("B-166", "Arc Heavy prima della preparazione", b166),
     Row("B-167", "Il tuo avatar › Iniziali / Immagine", b167),
     Row("B-168", "Il tuo avatar › Il tuo nome", b168),
     Row("B-169", "Il tuo avatar › Iniziali (campo)", b169),
