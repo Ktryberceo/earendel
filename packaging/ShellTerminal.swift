@@ -213,6 +213,9 @@ final class ShellTerminalView: NSView {
     override func resignFirstResponder() -> Bool { focused = false; return true }
 
     override func accessibilityValue() -> Any? { screen.allText() }
+    /// A terminal in a tab not shown is out of accessibility: VoiceOver read zsh 3 while zsh 4 showed (C-038).
+    override func isAccessibilityElement() -> Bool { !isHiddenOrHasHiddenAncestor && super.isAccessibilityElement() }
+    override func isAccessibilityHidden() -> Bool { isHiddenOrHasHiddenAncestor || super.isAccessibilityHidden() }
 
     func feed(_ data: Data) {
         screen.feed(data)

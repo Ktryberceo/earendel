@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Terminals: a tab not shown is not read aloud
+- A terminal in a tab that was not shown still offered its screen to accessibility, so VoiceOver could read
+  another shell than the one on screen. Only the shown terminal is an accessibility element now.
+
 ### Attività di Arc: the state and project filters hold
 - While a job ran, the page redrew every second and rebuilt both «Mostra» menus each time, so a choice made in
   an open menu was lost: «In corso» listed jobs of every state, a project kept the others' headings. The menus

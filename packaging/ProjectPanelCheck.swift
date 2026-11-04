@@ -270,6 +270,10 @@ enum ProjectPanelCheck {
                "the shell's tab, in the project folder: \(tabs.map(\.title.stringValue)) \(started)")
         dock.openShell()
         expect(dock.shells.count == 2 && dock.active == 2, "a second shell")
+        // Live C-038: zsh 3's screen was read while zsh 4 showed; a hidden tab's screen is out of
+        // accessibility (VoiceOver), the shown one is in.
+        expect(!dock.shells[0].view.isAccessibilityElement() && dock.shells[1].view.isAccessibilityElement(),
+               "only the shown terminal is an accessibility element")
         let first = dock.shells[0].session!
         var exited = false
         first.onExit = { _ in exited = true }
