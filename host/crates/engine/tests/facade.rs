@@ -745,6 +745,7 @@ fn download_status_lists_every_model_for_the_bar() {
     assert_eq!(m("qwen3.5:9b")["usable"], true);
     assert_eq!(m("qwen3-vl:8b")["state"], "queued");
     assert_eq!(m("qwen3-vl:8b")["label"], "Immagini");
+    assert_eq!(m("qwen3.6:35b-coding")["title"], "Qwen3.6 35B-A3B coding", "Impostazioni › Arc's card names the model");
     // Impostazioni › Modelli di Arc: the model itself beside its download.
     let light = m("qwen3.5:9b");
     assert_eq!((light["quant"].clone(), light["ctx"].clone(), light["slots"].clone()), (json!("Q4_K_M"), json!(262_144), json!(1)), "{light}");
@@ -1628,6 +1629,7 @@ fn a_level_takes_a_gguf_only_from_earendels_settings_and_only_when_it_fits() {
     assert_eq!((heavy["name"].clone(), heavy["model"].clone(), heavy["path"].clone(), heavy["ctx"].clone()),
                (json!("qwen3.6:35b-coding"), json!("m"), json!(file), json!(4096)), "{heavy}");
     assert_eq!(heavy["usable"], json!(true), "{heavy}");
+    assert_eq!(heavy["title"], json!("m"), "a chosen file's card names the file: {heavy}");
     std::fs::write(dir.join("bad.gguf"), b"nope").unwrap();
     let (status, reply) = request_with(w.port, "POST", "/earendel/models/use", Some(json!({"role": "heavy", "gguf": dir.join("bad.gguf")})), &admin);
     assert!(status == 400 && String::from_utf8_lossy(&reply).contains("GGUF"), "{}", String::from_utf8_lossy(&reply));

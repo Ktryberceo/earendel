@@ -26,6 +26,9 @@ struct ModelDownload: Equatable {
     var size: Int64?
     /// The model the level uses now (`model`): Arc's own name, or the one chosen with «Usa per».
     var model: String?
+    /// The name a person reads on the level's card (`title`, «Qwen3.6 35B-A3B coding»); nil from an
+    /// older engine.
+    var title: String?
 
     init?(_ value: [String: Any]) {
         guard let name = value["name"] as? String, !name.isEmpty else { return nil }
@@ -45,6 +48,7 @@ struct ModelDownload: Equatable {
         path = (value["path"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         size = (value["size_bytes"] as? NSNumber)?.int64Value
         model = (value["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        title = (value["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// From bytes only, rounded down: 100 only when every byte is there.

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Impostazioni › Fornitori › Arc: which model each level uses, and the others by role
+- «Arc oggi usa»: three cards side by side, Arc Light, Medium and Heavy, each with the model's name from the
+  engine (`title` in `/earendel/downloads`, «Qwen3.6 35B-A3B coding»), size and context, its state (in memoria,
+  scaricato, da scaricare) and «Cambia», which scrolls to that level's models.
+- «Altri modelli, divisi per ruolo»: the catalog under «Per Arc Light / Medium / Heavy» with the size range of
+  each group. The level comes from the catalog's data by one rule (`arcTier`: under 10 GB Light; mixture of
+  experts or made for code Heavy; the dense rest Medium), checked in SettingsCheck.
+- Each row says what its action does: «In uso come Medium», «Usa come Light», «Scarica e usa come Heavy» (it
+  asks first, with the GB; once verified the level uses it). The «Usa per…» menu is gone; another level is a
+  secondary «…» beside a downloaded model.
+
 ### Chat: a «/» command works as the first message of a new session
 - /learn, /guide, /approva, /dimentica and the other commands failed at once («Server connection failed») when
   they opened a new session: a new chat has no id until Open WebUI handles the message, and the host answers

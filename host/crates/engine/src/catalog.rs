@@ -175,6 +175,25 @@ impl Entry {
         format!("{}:{}", self.repo, self.tag)
     }
 
+    /// The name a person reads on Impostazioni › Arc's cards, from the registry source:
+    /// `qwen3.6` + `35b-a3b-coding-mtp-q4_K_M` → «Qwen3.6 35B-A3B coding». Sizes (`35b`, `a3b`)
+    /// join with a hyphen, words follow; the quantization and `mtp` (how it decodes) stay out.
+    pub fn title(&self) -> String {
+        let mut family = self.repo.clone();
+        if let Some(first) = family.get(..1) {
+            family = first.to_ascii_uppercase() + &family[1..];
+        }
+        let quant = crate::facade::quantization(&self.tag).to_ascii_lowercase();
+        let parts: Vec<&str> = self.tag.split('-').filter(|p| *p != "mtp" && (quant.is_empty() || p.to_ascii_lowercase() != quant)).collect();
+        let size = |p: &str| {
+            let core = p.strip_prefix('a').unwrap_or(p);
+            core.len() > 1 && core.ends_with('b') && core[..core.len() - 1].chars().all(|c| c.is_ascii_digit() || c == '.')
+        };
+        let sizes: Vec<String> = parts.iter().filter(|p| size(p)).map(|p| p.to_ascii_uppercase()).collect();
+        let words: Vec<&str> = parts.iter().copied().filter(|p| !size(p)).collect();
+        [family, sizes.join("-"), words.join(" ")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
+    }
+
     /// The router's preset section and model id. llama.cpp canonicalizes the tag after the last
     /// colon of a preset name (`qwen3.5:9b` becomes `qwen3.5:9B`, `…:35b-coding` becomes
     /// `…:CODING`; common/preset.cpp `canonical_tag`), so the id has no colon.
@@ -210,5 +229,16 @@ impl Catalog {
     pub fn find(&self, name: &str) -> Option<&Entry> {
         let name = name.strip_suffix(":latest").unwrap_or(name);
         self.entries.iter().find(|e| e.name == name).or_else(|| self.entries.iter().find(|e| e.source() == name))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn titles_name_the_model_not_its_file() {
+        let titles: Vec<String> = Catalog::pinned().entries.iter().map(Entry::title).collect();
+        assert_eq!(titles, ["Qwen3.5 9B", "Qwen3.8 27B", "Qwen3.6 35B-A3B coding", "Qwen3-vl 8B", "Qwen3-embedding 4B"]);
     }
 }

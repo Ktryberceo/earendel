@@ -671,8 +671,6 @@
 "Notify when Arc finishes a job…" = "Notify when Arc finishes a job…";
 "Tieni sveglio il Mac mentre Arc lavora…" = "Keep the Mac awake while Arc works…";
 "Keep the Mac awake while Arc works…" = "Keep the Mac awake while Arc works…";
-"Ragiona di più: lavori lunghi e progetti." = "Thinks more: long jobs and projects.";
-"Il più capace: scrive e rivede il codice." = "The most capable: writes and reviews code.";
 "Stato non disponibile" = "Status not available";
 "contesto %@" = "context %@";
 "%@ richieste insieme" = "%@ requests at once";
@@ -851,12 +849,10 @@
 "Nessun modello caricato." = "No model loaded.";
 "Arc %@ usa %@" = "Arc %@ uses %@";
 "Arc %@ torna al modello di Arc" = "Arc %@ goes back to Arc’s model";
-"In uso" = "In use";
 "Già sul Mac · Arc " = "Already on the Mac · Arc ";
 "Scaricato e verificato" = "Downloaded and verified";
 "Troppo grande" = "Too large";
 "Ci sta" = "Fits";
-"Usa per…" = "Use for…";
 "Annulla · %@ %%" = "Cancel · %@ %%";
 "Compatta" = "Compact";
 "Comoda" = "Comfortable";
@@ -943,7 +939,6 @@
 "Non rimosso: %@" = "Not removed: %@";
 "Si rimuove appena finisce il lavoro in corso; intanto Arc %@ torna al modello di Arc." = "It is removed as soon as the current job finishes; meanwhile Arc %@ goes back to Arc’s model.";
 "Rimosso: liberati %@." = "Removed: %@ freed.";
-"%@ (pensato per questo)" = "%@ (made for this)";
 "Non scelto: %@" = "Not chosen: %@";
 "Non salvato: riprova." = "Not saved: try again.";
 "Incluso" = "Included";
@@ -1581,3 +1576,29 @@
 "No" = "No";
 "Rispondimi in inglese." = "Answer me in English.";
 "Rispondimi in italiano." = "Answer me in Italian.";
+
+/* Impostazioni › Fornitori › Arc: «Arc oggi usa» cards and the catalog by level (2026-11-04) */
+"Arc oggi usa" = "Arc uses today";
+"risposte rapide" = "quick answers";
+"ragiona di più" = "thinks more";
+"codice e progetti" = "code and projects";
+"in memoria" = "in memory";
+"scaricato" = "downloaded";
+"scarico… %@ %%" = "downloading… %@ %%";
+"scarico…" = "downloading…";
+"da scaricare" = "to download";
+"Cambia" = "Change";
+"Cambia il modello di %@" = "Change the model of %@";
+"Altri modelli, divisi per ruolo" = "Other models, by role";
+"Per Arc %@" = "For Arc %@";
+"Veloci, per le risposte rapide." = "Fast, for quick answers.";
+"Ragionano di più, per i lavori lunghi." = "They think more, for long jobs.";
+"Per il codice e i progetti." = "For code and projects.";
+"In uso come %@" = "In use as %@";
+"Usa come %@" = "Use as %@";
+"Scarica e usa come %@" = "Download and use as %@";
+"Scarica e usa" = "Download and use";
+"Scaricare %@?" = "Download %@?";
+"Sono %@ da Hugging Face, controllati con la loro impronta SHA-256. Finito il download, Arc %@ usa questo modello." = "%@ from Hugging Face, checked against their SHA-256 fingerprint. Once downloaded, Arc %@ uses this model.";
+"Usa per un altro livello…" = "Use for another level…";
+"Usa %@ per un altro livello" = "Use %@ for another level";

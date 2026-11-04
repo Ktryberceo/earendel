@@ -2616,6 +2616,8 @@ fn downloads_status(inner: &Inner) -> Response {
             // The model the level uses now: Arc's own, or the file «Usa per» chose (a catalog
             // offer's name, else the file's name).
             row["model"] = json!(level_model_name(e));
+            // Impostazioni › Arc's card: «Qwen3.6 35B-A3B coding», or the chosen offer's name.
+            row["title"] = json!(if e.file.is_some() { level_model_name(e) } else { e.title() });
             // Impostazioni › Modelli di Arc: the model itself, not only its download.
             row["quant"] = json!(match &e.file {
                 Some(f) => quantization(f.gguf.file_stem().and_then(|s| s.to_str()).unwrap_or("")),
