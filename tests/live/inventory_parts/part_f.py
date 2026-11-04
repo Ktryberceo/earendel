@@ -885,7 +885,8 @@ def f069(ctx):
 def f070(ctx):
     mode = cm.arc_settings().get("approval_mode", "never")
     titles = {"never": "Mai", "risky": "Solo rischiosi (consigliato)", "always": "Sempre"}
-    cm.settings_popup(ctx, "Sicurezza", "Comandi di Arc", titles.get(mode, "Mai"), "Sempre")
+    if not cm.settings_popup(ctx, "Sicurezza", "Comandi di Arc", titles.get(mode, "Mai"), "Sempre") and not ctx.d.dry:
+        raise Blocked(f"Approvazione dei comandi did not take «Sempre» (was {mode}): no job started")
     try:
         project(ctx)
         rid, _ = cm.start_project_job(ctx, "Esegui i test del progetto con pytest e dimmi quanti passano.")

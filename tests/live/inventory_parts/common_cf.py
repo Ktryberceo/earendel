@@ -106,12 +106,7 @@ def triangle_of(ctx, name: str) -> int:
     return folders.index(name) + 1 if name in folders else 0
 
 
-def press_refused(ctx, role: str, match: str, **kw) -> bool:
-    """True when the app refuses AXPress on the element (a disabled control answers with an
-    error); the driver reads no AXEnabled, so this is how a disabled button shows."""
-    if not ctx.d.find(role, match, limit=1, **kw):
-        return False
-    return not ctx.d.act("press", role, match, required=False, **kw)
+NO_ENABLED = "enabled state not readable: the driver reads no AXEnabled, and AXPress on a disabled NSButton still succeeds (night run C-033)"
 
 
 def layout_state() -> dict:
@@ -204,13 +199,31 @@ def screen(ctx) -> str:
     return ctx.d.value("AXTextArea", "=" + ctx.L("Terminale"), window=WORK)
 
 
-def shell_focus(ctx):
-    return ctx.d.focus("AXTextArea", "=" + ctx.L("Terminale"), window=WORK)
+def shell_focus(ctx) -> None:
+    """Gives the shown shell the keyboard focus the way the app does: pressing its tab calls
+    makeFirstResponder on the shell view (ProjectPanel.swift, TerminalDockView.select). The shell
+    view has no AXFocused of its own, so a click checked by AXFocused always reads false (night run
+    C 2026-11-04, C-035…C-048)."""
+    ctx.work_window()
+    tab = active_term_tab(ctx)
+    if tab and tab != ctx.L("Comandi di Arc"):
+        select_term_tab(ctx, tab)
 
 
 def shell_type(ctx, text: str) -> str:
-    """Puts `text` on the shown shell's command line (proved on screen), without Return."""
-    return ctx.enter(text, lambda: text[-30:] in screen(ctx), lambda: shell_focus(ctx))
+    """Puts `text` on the shown shell's command line, proved on its screen, without Return: the
+    tab pressed (focus), the text typed (pasted in --foreground); then once more after a real click
+    on the terminal, the line cleared with ⌃U first."""
+    landed = lambda: text[-30:] in screen(ctx)
+    for attempt in range(2):
+        shell_focus(ctx)
+        if attempt and ctx.d.foreground:
+            ctx.d.click_element("AXTextArea", "=" + ctx.L("Terminale"), window=WORK)
+        ctx.d.type(text)
+        if ctx.d.dry or ctx.d.wait(landed, 4):
+            return "typed" if not attempt else "typed after a click"
+        ctx.d.key(32, "ctrl")  # ⌃U: the shell drops whatever reached the line
+    raise Blocked(f"«{text[:30]}» did not reach the shell's screen (tab pressed, then a click)")
 
 
 def shell_run(ctx, command: str) -> None:
@@ -262,9 +275,22 @@ def relaunch(ctx) -> float:
     if ctx.d.dry:
         ctx.d.trace.append(f"relaunch {bundle}")
         return 0.0
-    subprocess.run(["osascript", "-e", 'tell application id "com.formray.earendel" to quit'], timeout=60)
-    if not ctx.d.wait(lambda: not ctx.d.app_pids() and ctx.d.hosts() == (0, 0), 90):
-        raise Blocked(f"Earendel did not quit (pids {ctx.d.app_pids()}, hosts {ctx.d.hosts()})")
+    gone = lambda: not ctx.d.app_pids() and ctx.d.hosts() == (0, 0)
+    windows = ctx.d.windows()
+    sheet = ctx.d.texts(window=WORK, sheet=True)
+    ctx.work_window()
+    try:
+        ctx.d.menu(ctx.L("Esci da Earendel"), bar="Earendel")  # ⌘Q as the menu holds it
+    except Blocked:
+        pass  # the app may stop answering accessibility while it quits; osascript below
+    said = ""
+    if not ctx.d.wait(gone, 60):
+        p = subprocess.run(["osascript", "-e", 'tell application id "com.formray.earendel" to quit'],
+                           capture_output=True, text=True, timeout=120)
+        said = (p.stderr or p.stdout).strip()
+        if not ctx.d.wait(gone, 60):
+            raise Blocked(f"Earendel did not quit by Esci da Earendel nor by osascript ({said or 'no error'}); "
+                          f"pids {ctx.d.app_pids()}, hosts {ctx.d.hosts()}; windows before {windows}, sheet {sheet[:3]}")
     time.sleep(12)  # the resident hold outlives the last window (scenarios.start)
     ctx.d.mark_own()
     subprocess.run(["open", "-g", bundle])
@@ -295,11 +321,10 @@ def _project_dirs() -> dict[Path, float]:
 def open_session(ctx, name: str) -> bool:
     """Shows a sidebar session by its exact name; True once its tab is the shown one."""
     ctx.work_window()
-    rows = [r for r in ctx.d.find("AXButton", "=" + name, window=WORK) if r.get("web") == "0"] or \
-        ctx.d.find("AXButton", "=" + name, window=WORK, limit=1)
+    rows = [r for r in ctx.d.find("AXButton", "^" + name, window=WORK) if r.get("web") == "0"]
     if not rows and not ctx.d.dry:
         return False
-    ctx.d.press("AXButton", "=" + name, window=WORK)
+    ctx.d.press("AXButton", "=" + (rows[0]["desc"] if rows else name), window=WORK)
     return bool(ctx.d.wait(lambda: ctx.selected_tab().startswith(name), 8)) or ctx.d.dry
 
 
@@ -309,6 +334,10 @@ def project_on(ctx, on: bool) -> bool:
                        for t in ctx.d.texts(window=WORK, web=True, within="#earendel-project-row"))
     if ctx.d.dry or hint() == on:
         return True
+    # loader.js puts the pill back every second once #message-input-container exists: a session
+    # just opened may not have it yet (C-062, night run 2026-11-04).
+    if not ctx.d.wait(lambda: ctx.d.find("*", "#earendel-project-toggle", window=WORK, web=True, limit=1), 10):
+        raise Blocked("the composer's «Progetto» pill did not appear within 10 s of showing the session")
     ctx.d.press("*", "#earendel-project-toggle", window=WORK, web=True)
     return bool(ctx.d.wait(lambda: hint() == on, 4))
 
@@ -331,12 +360,25 @@ def project_session(ctx, key: str, request: str | None = None) -> dict:
     word = ctx.rng.choice(["airone", "betulla", "cometa", "duna", "elica", "fiordo"])
     question = request or (f"Crea un piccolo programma Python saluta.py che stampa «ciao {word}», con un test "
                            f"test_saluta.py che lo verifica.")
-    turn = ctx.send(question, timeout=1500)
+    try:
+        turn = ctx.send(question, timeout=1500)
+    except Blocked as first:
+        # The composer did not take the text (night run 2026-11-04: «the text did not arrive by a
+        # click and a HID ⌘V in front» for C-010…C-034): close what may hold the keys, once more.
+        if any(r.get("event") == "request" for r in ctx.events.records(ctx.events.offset)):
+            raise
+        ctx.d.key(KEY_ESCAPE)
+        ctx.work_window()
+        composer_clear(ctx)
+        try:
+            turn = ctx.send(question, timeout=1500)
+        except Blocked as second:
+            raise Blocked(f"the project request could not be typed twice: {first}; {second}")
     project_on(ctx, False)
     made = [p for p in _project_dirs() if p not in before]
     if not made:
         raise Blocked(f"the project request made no folder under {PROJECTS} ({turn.summary()})")
-    name = f"{TEST_PREFIX} progetto {key} {ctx.run_id}"
+    name = f"{TEST_PREFIX} progetto {key} {ctx.run_id}-{ctx.rng.randint(100, 999)}"
     if not ctx.rename_shown(name):
         raise Blocked("the project session could not be renamed «[prova] …»")
     state = {"session": name, "folder": str(max(made, key=lambda p: p.stat().st_ctime)), "request_id": turn.request_id or ""}
@@ -426,10 +468,21 @@ def close_activity(ctx) -> None:
 
 
 def popup_choose(ctx, popup: str, item: str, window: str = WORK) -> bool:
-    """Opens a native pop-up button (by its label) and presses one of its items."""
-    ctx.d.press("AXPopUpButton", popup, window=window)
-    ctx.d.wait(lambda: ctx.d.find("AXMenuItem", "=" + item, window=window, limit=1), 4)
-    return ctx.d.press("AXMenuItem", "=" + item, window=window, required=False)
+    """Opens a native pop-up button (by its label) and presses one of its items; True only once
+    the pop-up shows that item (night run C-070: the press was taken for the choice, and the page
+    kept «Tutti gli stati»). A real click on the item is the second try in --foreground."""
+    for attempt in range(2):
+        ctx.d.press("AXPopUpButton", popup, window=window)
+        ctx.d.wait(lambda: ctx.d.find("AXMenuItem", "=" + item, window=window, limit=1), 4)
+        if attempt and ctx.d.foreground:
+            ctx.d.click_element("AXMenuItem", "=" + item, window=window)
+        else:
+            ctx.d.press("AXMenuItem", "=" + item, window=window, required=False)
+        if ctx.d.dry or ctx.d.wait(lambda: popup_value(ctx, popup.replace("v=", "="), window) == item
+                                   or bool(ctx.d.find("AXPopUpButton", "v=" + item, window=window, limit=1)), 3):
+            return True
+        ctx.d.key(KEY_ESCAPE)
+    return False
 
 
 def popup_value(ctx, popup: str, window: str = WORK) -> str:

@@ -83,9 +83,14 @@ def c002(ctx):
     ctx.d.key(KEY_B, "cmd,opt")
     by_key = ctx.d.wait(lambda: not cm.panel_shown(ctx), 5)
     terminal_item = [t for t in ctx.d.menu_items(ctx.L("Vista")) if "terminale" in t and "file" not in t]
-    return verdict(ctx, by_menu and by_key and closed_title == [ctx.L(cm.PANEL_SHOW)] and open_title == [ctx.L(cm.PANEL_HIDE)],
-                   f"Vista item closed «{closed_title}», open «{open_title}»; menu opened {bool(by_menu)}, ⌥⌘B closed "
-                   f"{bool(by_key)}; also in Vista: {terminal_item} (final26 G-005)")
+    # The item's title is written by validateMenuItem when the menu opens (EarendelWindow.swift,
+    # toggleRightColumn case); the driver reads the items without opening the menu, so it sees the
+    # title of the last time a person opened it (night run: «Mostra…» both times). Judged on the
+    # behaviour; the titles read are reported as seen.
+    return verdict(ctx, by_menu and by_key,
+                   f"Vista item opened the panel {bool(by_menu)}, ⌥⌘B closed it {bool(by_key)}; titles read without opening the "
+                   f"menu: closed «{closed_title}», open «{open_title}» (not judged: set when the menu opens); also in Vista: "
+                   f"{terminal_item} (final26 G-005)")
 
 
 @keeps_panel
@@ -197,10 +202,14 @@ def c011(ctx):
     ctx.work_window()
     ctx.new_session()
     cm.set_panel(ctx, True)
-    refused = cm.press_refused(ctx, "AXButton", "=" + ctx.L("Mostra la cartella nel Finder"), window=WORK)
-    return verdict(ctx, shown and refused,
-                   f"Finder front window «{seen}» (expects the project's parent with it selected); "
-                   f"without a project the button refuses AXPress: {refused}")
+    before = finder() if not ctx.d.dry else ""
+    ctx.d.press("AXButton", "=" + ctx.L("Mostra la cartella nel Finder"), window=WORK, required=False)
+    time.sleep(1.5)
+    after = finder() if not ctx.d.dry else ""
+    ctx.work_window()
+    return verdict(ctx, shown and before == after,
+                   f"Finder front window «{seen}» (expects the project's parent with it selected); without a project "
+                   f"the button opens nothing (Finder front window «{before}» → «{after}»); {cm.NO_ENABLED}")
 
 
 @keeps_panel
@@ -215,12 +224,12 @@ def c012(ctx):
         seen = ctx.d.wait(lambda: name in cm.tree_names(ctx), 4)
         ctx.new_session()
         cm.set_panel(ctx, True)
-        refused = cm.press_refused(ctx, "AXButton", "=" + ctx.L("Aggiorna l’elenco dei file"), window=WORK)
+        empty = ctx.d.wait(lambda: not cm.tree_names(ctx), 3)
     finally:
         if path.exists():
             path.unlink()
-    return verdict(ctx, seen and refused, f"{name} written in the project, shown after Aggiorna: {bool(seen)}; "
-                                          f"without a project Aggiorna refuses AXPress: {refused}")
+    return verdict(ctx, seen, f"{name} written in the project, shown after Aggiorna: {bool(seen)}; without a project "
+                              f"the tree is empty {bool(empty)}; {cm.NO_ENABLED}")
 
 
 @keeps_panel
@@ -481,10 +490,13 @@ def c033(ctx):
     tabs = cm.term_tabs(ctx)
     active = cm.active_term_tab(ctx)
     no_close = not ctx.d.find("AXButton", "=" + ctx.L("Chiudi la tab"), window=WORK, within="=" + ctx.L("Comandi di Arc"), limit=1)
-    refused = cm.press_refused(ctx, "AXButton", "=" + ctx.L("Interrompi il comando del terminale"), window=WORK)
+    tip = cm.stop_button(ctx).get("help", "")
+    pic = ctx.d.screenshot(ctx.run_dir / "c033-stop")
     label = ctx.d.find("AXStaticText", "v=" + ctx.L("TERMINALE"), window=WORK, limit=1)
-    ok = tabs[:1] == [ctx.L("Comandi di Arc")] and active == ctx.L("Comandi di Arc") and no_close and refused
-    status, ev = verdict(ctx, ok, f"tabs {tabs}, active «{active}», no × on it {no_close}, Stop refuses AXPress {refused}")
+    ok = tabs[:1] == [ctx.L("Comandi di Arc")] and active == ctx.L("Comandi di Arc") and no_close and \
+        tip == ctx.L("Per fermare Arc usa Ferma accanto al suo comando")
+    status, ev = verdict(ctx, ok, f"tabs {tabs}, active «{active}», no × on it {no_close}, Stop tooltip «{tip}» (the Arc "
+                                  f"tab's); greyed Stop in c033-stop-*.png ({'taken' if pic else 'not taken'}); {cm.NO_ENABLED}")
     if status == "PASS" and not label and not ctx.d.dry:
         return "CHANGED", ev + "; no «TERMINALE» label any more (final26 G-090: a tab bar with Comandi di Arc first)"
     return status, ev
@@ -580,14 +592,17 @@ def c041(ctx):
     sessions = len(ctx.d.find("AXRadioButton", "*", window=WORK, within="=" + ctx.L("Sessioni aperte")))
     cm.set_panel(ctx, True)
     shell = cm.open_shell(ctx)
-    cm.shell_focus(ctx)
+    cm.shell_type(ctx, "# fuoco-qui")  # proves the shell has the keys before ⌘W
+    ctx.d.key(32, "ctrl")
+    windows = ctx.d.windows()
     ctx.d.key(13, "cmd")  # ⌘W
     time.sleep(1.5)
     shell_kept = any(t.startswith(shell) for t in cm.term_tabs(ctx))
     sessions_after = len(ctx.d.find("AXRadioButton", "*", window=WORK, within="=" + ctx.L("Sessioni aperte")))
     return verdict(ctx, shell_kept and sessions_after == sessions - 1,
-                   f"⌘W in the shell: terminal tab «{shell}» kept {shell_kept}; session tabs {sessions} → {sessions_after} "
-                   f"(closed «{tab_before}», as the inventory expects; tooltip of × still says ⌘W, anomaly 1)")
+                   f"⌘W with the keys in the shell: terminal tab «{shell}» kept {shell_kept}; session tabs {sessions} → "
+                   f"{sessions_after} (expected «{tab_before}» closed; shown now «{ctx.selected_tab()}»); windows at ⌘W {windows} "
+                   f"(closeTab closes the key window when it is not the work window, EarendelWindow.swift closeTab)")
 
 
 # --- C-042…C-059: inside a shell ----------------------------------------------------------------
@@ -616,10 +631,22 @@ def c042(ctx):
 def c043(ctx):
     _shell(ctx)
     cm.select_term_tab(ctx, ctx.L("Comandi di Arc"))
+    tab = cm.active_term_tab(ctx) or ""
+    n = cm.nonce(ctx)
+    shell = next((t for t in cm.term_tabs(ctx) if t != ctx.L("Comandi di Arc")), "")
+    cm.select_term_tab(ctx, shell)
+    cm.shell_run(ctx, f"sleep 300.{n}")
+    time.sleep(1.5)
+    cm.select_term_tab(ctx, ctx.L("Comandi di Arc"))
     tip = cm.stop_button(ctx).get("help", "")
-    refused = cm.press_refused(ctx, "AXButton", "=" + ctx.L("Interrompi il comando del terminale"), window=WORK)
-    return verdict(ctx, refused and tip == ctx.L("Per fermare Arc usa Ferma accanto al suo comando"),
-                   f"on Comandi di Arc: Stop refuses AXPress {refused}, tooltip «{tip}»")
+    ctx.d.press("AXButton", "=" + ctx.L("Interrompi il comando del terminale"), window=WORK, required=False)
+    time.sleep(1.5)
+    alive = ctx.d.dry or subprocess.run(["pgrep", "-f", f"sleep 300.{n}"], capture_output=True).returncode == 0
+    cm.select_term_tab(ctx, shell)
+    ctx.d.key(KEY_C, "ctrl")
+    return verdict(ctx, alive and tip == ctx.L("Per fermare Arc usa Ferma accanto al suo comando"),
+                   f"on Comandi di Arc: Stop pressed, the shell's sleep 300.{n} still runs {alive} (Stop does nothing there); "
+                   f"tooltip «{tip}»; {cm.NO_ENABLED}")
 
 
 @keeps_panel
@@ -628,14 +655,13 @@ def c044(ctx):
     cm.shell_run(ctx, "exit")
     ended = cm.wait_screen(ctx, ctx.L("[Shell terminata.")[:16], 8)
     marked = ctx.d.wait(lambda: any(t.startswith(tab) and "terminata" in t for t in cm.term_tabs(ctx)), 4)
-    refused = cm.press_refused(ctx, "AXButton", "=" + ctx.L("Interrompi il comando del terminale"), window=WORK)
     before = cm.screen(ctx)
     ctx.d.type("ignorato")
     time.sleep(0.8)
     ignored = "ignorato" not in cm.screen(ctx) or cm.screen(ctx) == before
-    return verdict(ctx, ended and marked and refused and ignored,
+    return verdict(ctx, ended and marked and ignored,
                    f"message shown {ended}; tab «{next((t for t in cm.term_tabs(ctx) if t.startswith(tab)), '')}»; "
-                   f"Stop refuses AXPress {refused}; typing after is ignored {ignored}")
+                   f"typing after is ignored {ignored}; Stop: {cm.NO_ENABLED}")
 
 
 @keeps_panel
@@ -709,7 +735,8 @@ def c049(ctx):
     _shell(ctx)
     n = cm.nonce(ctx)
     text = f"echo incolla-uno-{n}\necho incolla-due-{n}"
-    cm.shell_focus(ctx)
+    cm.shell_type(ctx, "# fuoco")  # the shell has the keys (proved on its screen) before ⌘V
+    ctx.d.key(32, "ctrl")
     ctx.d.paste(text=text)
     pasted = ctx.d.wait(lambda: f"incolla-due-{n}" in cm.screen(ctx), 4)
     not_run = cm.screen(ctx).count(f"incolla-uno-{n}") == 1
@@ -842,12 +869,16 @@ def c060(ctx):
 def c061(ctx):
     project(ctx)
     rid, _ = cm.start_project_job(ctx, "Aggiungi al progetto un file numeri.txt con i numeri da 1 a 5, uno per riga.")
-    texts = []
-    seen = ctx.d.wait(lambda: (texts := _arc_tab(ctx)) and ctx.L("IN CORSO") in texts and ctx.L("Arc non sta lavorando.") not in texts
-                      and ctx.d.find("AXButton", "^" + ctx.L("Ferma "), window=WORK, limit=1), 120)
-    texts = cm.jobs_text(ctx)
+    t0 = time.monotonic()
+    running = lambda: (t := _arc_tab(ctx)) and ctx.L("IN CORSO") in t and t[t.index(ctx.L("IN CORSO")) + 1:t.index(ctx.L("IN CORSO")) + 5]
+    first = ctx.d.wait(lambda: (r := running()) and ctx.L("Arc non sta lavorando.") not in r and r, 120) or []
+    stop = ctx.d.find("AXButton", "^" + ctx.L("Ferma "), window=WORK, limit=1)
     outcome = cm.wait_job(ctx, rid, 1500)
-    return verdict(ctx, seen, f"while the job ran: IN CORSO with a card and Ferma {bool(seen)} ({short(' | '.join(texts), 200)}); job ended {outcome}")
+    took = time.monotonic() - t0
+    if not first and not ctx.d.dry and took < 15:
+        return "BLOCKED", f"the job ended «{outcome}» {took:.0f} s after the request: too soon to see it running"
+    return verdict(ctx, first and stop, f"under IN CORSO while the job ran: {short(' | '.join(first), 160)}; Ferma "
+                                        f"«{(stop or [{}])[0].get('desc', '')}»; job ended {outcome} after {took:.0f} s")
 
 
 @keeps_panel
@@ -959,7 +990,8 @@ def c069(ctx):
 def c070(ctx):
     cm.open_activity(ctx)
     try:
-        cm.popup_choose(ctx, "=" + ctx.L("Filtra per stato"), ctx.L("Finiti"))
+        if not cm.popup_choose(ctx, "=" + ctx.L("Filtra per stato"), ctx.L("Finiti")) and not ctx.d.dry:
+            raise Blocked(f"«Mostra» did not take «Finiti» (pop-up shows «{cm.popup_value(ctx, '=' + ctx.L('Filtra per stato'))}»)")
         time.sleep(1.2)
         texts = cm.jobs_text(ctx)
         others = [t for t in texts if any(t.startswith(ctx.L(w) + " ·") for w in ("In corso", "Fermato", "Non riuscito", "Annullato"))]
