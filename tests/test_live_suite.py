@@ -882,6 +882,29 @@ def inventory_ids(part: str) -> list[str] | None:
     return None
 
 
+class ApprovalRestore(unittest.TestCase):
+    """F-070 leaves the approval keys of arc-settings.json exactly as it found them."""
+
+    def test_written_back_when_the_ui_did_not(self):
+        import json
+        from inventory_parts import common_cf as cm
+        home = Path(tempfile.mkdtemp())
+        path = home / "arc-settings.json"
+        path.write_text(json.dumps({"allow_commands": ["[\"python3\",\"main.py\"]"], "numbers": {"x": 1}}))
+        with mock.patch.object(cm, "SUPPORT", home):
+            before = cm.approval_snapshot()
+            path.write_text(json.dumps({"approval_mode": "always", "allow_commands": ["[\"python3\",\"main.py\"]", "[\"ls\"]"],
+                                        "numbers": {"x": 2}}))
+            said = cm.approval_restore(before)
+            after = json.loads(path.read_text())
+        self.assertNotIn("approval_mode", after)
+        self.assertEqual(after["allow_commands"], ["[\"python3\",\"main.py\"]"])
+        self.assertEqual(after["numbers"], {"x": 2})
+        self.assertIn("written back", said)
+        with mock.patch.object(cm, "SUPPORT", home):
+            self.assertIn("back as they were", cm.approval_restore(before))
+
+
 class InventoryParts(unittest.TestCase):
     """Each part of the live inventory has exactly the inventory's rows, in order (A-001…A-120, E-001…E-050)."""
 
@@ -926,6 +949,29 @@ class InventoryPartB(unittest.TestCase):
         if expected is None:
             self.skipTest("output/final26-inventario.md is not on this Mac")
         self.assertEqual(ids, expected)
+
+
+class ApprovalRestore(unittest.TestCase):
+    """F-070 leaves the approval keys of arc-settings.json exactly as it found them."""
+
+    def test_written_back_when_the_ui_did_not(self):
+        import json
+        from inventory_parts import common_cf as cm
+        home = Path(tempfile.mkdtemp())
+        path = home / "arc-settings.json"
+        path.write_text(json.dumps({"allow_commands": ["[\"python3\",\"main.py\"]"], "numbers": {"x": 1}}))
+        with mock.patch.object(cm, "SUPPORT", home):
+            before = cm.approval_snapshot()
+            path.write_text(json.dumps({"approval_mode": "always", "allow_commands": ["[\"python3\",\"main.py\"]", "[\"ls\"]"],
+                                        "numbers": {"x": 2}}))
+            said = cm.approval_restore(before)
+            after = json.loads(path.read_text())
+        self.assertNotIn("approval_mode", after)
+        self.assertEqual(after["allow_commands"], ["[\"python3\",\"main.py\"]"])
+        self.assertEqual(after["numbers"], {"x": 2})
+        self.assertIn("written back", said)
+        with mock.patch.object(cm, "SUPPORT", home):
+            self.assertIn("back as they were", cm.approval_restore(before))
 
 
 class InventoryParts(unittest.TestCase):

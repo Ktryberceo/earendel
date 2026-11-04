@@ -956,6 +956,38 @@ def arc_settings() -> dict:
         return {}
 
 
+APPROVAL_KEYS = ("approval_mode", "allow_commands")
+
+
+def approval_snapshot() -> dict:
+    """The approval keys of arc-settings.json as they are now (absent keys stay absent)."""
+    data = arc_settings()
+    return {k: json.loads(json.dumps(data[k])) for k in APPROVAL_KEYS if k in data}
+
+
+def approval_restore(snapshot: dict) -> str:
+    """Puts approval_mode and allow_commands back exactly as `snapshot` had them when the UI did
+    not (an F-070 restore through the Settings pop-up failed silently and left «always», so every
+    later job stopped on a confirmation card, 2026-11-04). Other keys are kept as they are now.
+    Returns what was found and done, for the evidence."""
+    path = SUPPORT / "arc-settings.json"
+    now = arc_settings()
+    wrong = [k for k in APPROVAL_KEYS if now.get(k, None) != snapshot.get(k, None) or ((k in now) != (k in snapshot))]
+    if not wrong:
+        return "approval settings back as they were (checked in arc-settings.json)"
+    fixed = dict(now)
+    for k in APPROVAL_KEYS:
+        if k in snapshot:
+            fixed[k] = snapshot[k]
+        else:
+            fixed.pop(k, None)
+    tmp = path.with_name(path.name + ".prova-tmp")
+    tmp.write_text(json.dumps(fixed, ensure_ascii=False, indent=2))
+    tmp.replace(path)
+    seen = {k: now.get(k, "(absent)") for k in wrong}
+    return f"arc-settings.json still had {seen} after the UI restore: written back to {({k: snapshot.get(k, '(absent)') for k in wrong})}"
+
+
 def stack_texts(ctx) -> list[str]:
     return web_texts(ctx, within="#earendel-stack")
 

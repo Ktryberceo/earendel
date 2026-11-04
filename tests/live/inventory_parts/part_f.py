@@ -1005,23 +1005,27 @@ def f069(ctx):
 
 
 def f070(ctx):
-    mode = cm.arc_settings().get("approval_mode", "never")
+    before = cm.approval_snapshot()
+    mode = before.get("approval_mode", "never")
     titles = {"never": "Mai", "risky": "Solo rischiosi (consigliato)", "always": "Sempre"}
-    if not cm.settings_popup(ctx, "Sicurezza", "Comandi di Arc", titles.get(mode, "Mai"), "Sempre") and not ctx.d.dry:
-        raise Blocked(f"Approvazione dei comandi did not take «Sempre» (was {mode}): no job started")
+    card, why, outcome = None, False, None
+    restored = ""
     try:
+        if not cm.settings_popup(ctx, "Sicurezza", "Comandi di Arc", titles.get(mode, "Mai"), "Sempre") and not ctx.d.dry:
+            raise Blocked(f"Approvazione dei comandi did not take «Sempre» (was {mode}): no job started")
         project(ctx)
         rid, _ = cm.start_project_job(ctx, "Esegui i test del progetto con pytest e dimmi quanti passano.")
-        card = ctx.d.wait(lambda: [w for w in ctx.d.windows() if w] and
-                          (ctx.d.find("AXStaticText", "v~" + ctx.L("Arc vuole eseguire un comando"), limit=1)), 600)
+        card = ctx.d.wait(lambda: ctx.d.find("AXStaticText", "v~" + ctx.L("Arc vuole eseguire un comando"), limit=1), 600)
         texts = " ".join(ctx.d.texts(sheet=True) or ctx.d.texts())
         why = ctx.L("Perché te lo chiedo") in texts
+        # Only Nega: «Consenti sempre» would add to allow_commands, which this row never does.
         ctx.d.press("AXButton", "=" + ctx.L("Nega"), required=False)
         outcome = cm.wait_job(ctx, rid, 900)
     finally:
         cm.settings_popup(ctx, "Sicurezza", "Comandi di Arc", "Sempre", titles.get(mode, "Mai"))
-    return verdict(ctx, card and why, f"card «{ctx.L('Arc vuole eseguire un comando')}» {bool(card)}, «Perché te lo chiedo» {why}; Nega pressed; job {outcome}; "
-                                      f"approval mode put back to {mode}")
+        restored = cm.approval_restore(before) if not ctx.d.dry else "dry run"
+    return verdict(ctx, card and why, f"card «{ctx.L('Arc vuole eseguire un comando')}» {bool(card)}, «Perché te lo chiedo» {why}; Nega pressed; "
+                                      f"job {outcome}; {restored}")
 
 
 def f071(ctx):
