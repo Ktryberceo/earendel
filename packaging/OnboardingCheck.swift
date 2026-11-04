@@ -60,6 +60,25 @@ enum OnboardingCheck {
                        })
     }
 
+    /// E-046: Rifai filled the voice answer from read-aloud alone and Salva wrote it to dictation
+    /// too, so Rifai then Salva with nothing changed turned dictation off. An unchanged answer
+    /// writes neither; a changed one sets both, as the step asks one question.
+    static func redoKeepsEachVoiceSetting() {
+        let defaults = fresh("redo-voice")
+        defaults.set(true, forKey: OnboardingStore.seenKey)
+        defaults.set(false, forKey: OnboardingStore.readAloudKey)
+        defaults.set(true, forKey: OnboardingStore.dictationKey)
+        let store = OnboardingStore(defaults: defaults)
+        let start = store.current(accent: "", theme: .dark)
+        store.save(start, voiceShown: true, from: start)
+        expect(defaults.bool(forKey: OnboardingStore.dictationKey) && !defaults.bool(forKey: OnboardingStore.readAloudKey),
+               "Rifai then Salva, nothing changed: each voice setting keeps its own value")
+        var changed = start
+        changed.voice = true
+        store.save(changed, voiceShown: true, from: start)
+        expect(defaults.bool(forKey: OnboardingStore.readAloudKey) && OnboardingStore.dictation(defaults), "a changed answer sets both")
+    }
+
     static func fresh(_ name: String) -> UserDefaults {
         let defaults = UserDefaults(suiteName: "earendel.onboarding.check.\(name)")!
         defaults.removePersistentDomain(forName: "earendel.onboarding.check.\(name)")
@@ -96,6 +115,7 @@ enum OnboardingCheck {
         skipSavesNothing()
         answersReachSettingsAndMemory()
         redoEditsTheSameEntries()
+        redoKeepsEachVoiceSetting()
         voiceStepOnlyWithThePackage()
         voiceWaitsForAnAnswer()
         theNameReachesTheChatAccount()

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Presentation: Rifai then Salva no longer turns dictation off
+- «Rivedi la presentazione» took the voice answer from read-aloud alone and Salva wrote it to dictation too:
+  with read-aloud off, Rifai and Salva without changes switched Quick Entry's microphone off. An unchanged
+  voice answer now leaves both settings as they were; a changed one sets both, as before.
+
 ### App: «Ultima copia» shows the backup just made
 - Impostazioni › Memoria e copia kept the previous copy's date after «Fai una copia» ended; the row was
   written only when Impostazioni loaded. The finished backup now rewrites it.
