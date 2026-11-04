@@ -738,8 +738,12 @@ def act(ctx, row: dict) -> bool:
     toolbars answer a pointer), AXPress otherwise. False when there is nothing to press."""
     if not row:
         return False
-    if ctx.d.foreground and ctx.d.click_element(row.get("role") or "*", match_of(row), window=WORK, web=True):
-        return True
+    if ctx.d.foreground:
+        try:
+            if ctx.d.click_element(row.get("role") or "*", match_of(row), window=WORK, web=True):
+                return True
+        except Blocked:
+            pass  # scrolled out of sight: its frame is on no display (fourth pass F-058); AXPress
     return ctx.d.press(row.get("role") or "*", match_of(row), window=WORK, web=True, required=False)
 
 
@@ -840,28 +844,63 @@ def thinking_trigger(ctx) -> str:
     return (rows[0].get("desc") or rows[0].get("title")) if rows else ""
 
 
+def thinking_menu_texts(ctx) -> list[str]:
+    """The open reasoning menu's section labels and rows, read in the whole page: lookups «within»
+    #earendel-thinking-menu found nothing on three passes (F-015…F-019), so nothing relies on it."""
+    labels = [ctx.L("OPZIONI"), "QUANTO RAGIONA"]
+    return [l for l in labels if ctx.d.find("AXStaticText", "v=" + l, window=WORK, web=True, limit=1)]
+
+
 def thinking_open(ctx) -> bool:
-    shown = lambda: web(ctx, "*", within="#earendel-thinking-menu", limit=1)
+    shown = lambda: thinking_menu_texts(ctx)
     if shown():
         return True
     match = _trigger_match(ctx)
-    if not (ctx.d.foreground and ctx.d.click_element("*", match, window=WORK, web=True)):
-        ctx.d.press("*", match, window=WORK, web=True)
+    clicked = False
+    if ctx.d.foreground:
+        try:
+            clicked = ctx.d.click_element("*", match, window=WORK, web=True)
+        except Blocked:
+            clicked = False
+    if clicked and ctx.d.wait(shown, 3):
+        return True
+    ctx.d.press("*", match, window=WORK, web=True, required=False)
     return bool(ctx.d.wait(shown, 4)) or ctx.d.dry
 
 
+def _menu_row(ctx, match: str) -> bool:
+    """Presses a row of the open reasoning menu (a menu item, never the trigger): a real click in
+    --foreground, AXPress otherwise or when the click found no frame."""
+    rows = [r for r in ctx.d.find("*", match, window=WORK, web=True) if r.get("role") != "AXPopUpButton"
+            and not (r.get("desc") or r.get("title") or "").startswith(ctx.L("Ragionamento") + ":")]
+    if not rows:
+        return False
+    return act(ctx, rows[0])
+
+
 def thinking_level(ctx, name: str) -> bool:
-    """Chooses a level by its shown name (Automatico, Rapido, Equilibrato, Accurato, Profondo)."""
-    thinking_open(ctx)
-    ctx.d.press("*", "^" + ctx.L(name), window=WORK, web=True, within="#earendel-thinking-menu")
-    return bool(ctx.d.wait(lambda: ctx.L(name) in thinking_trigger(ctx), 4)) or ctx.d.dry
+    """Chooses a level by its shown name (Automatico, Rapido, Equilibrato, Accurato, Profondo);
+    True once the button names it. Never raises: a restore that fails is reported by the caller."""
+    if ctx.d.dry:
+        return True
+    for _ in range(2):
+        thinking_open(ctx)
+        _menu_row(ctx, "^" + ctx.L(name))
+        if ctx.d.wait(lambda: ctx.L(name) in thinking_trigger(ctx), 4):
+            close_menu(ctx) if thinking_menu_texts(ctx) else None
+            return True
+        close_menu(ctx)
+    return False
 
 
-def thinking_switch(ctx) -> None:
+def thinking_switch(ctx) -> bool:
+    """Turns Ragionamento off or on (the menu's switch row); True once the button changed."""
+    before = thinking_trigger(ctx)
     thinking_open(ctx)
-    ctx.d.press("*", "=" + ctx.L("Ragionamento"), window=WORK, web=True, within="#earendel-thinking-menu")
-    time.sleep(0.5)
+    _menu_row(ctx, "=" + ctx.L("Ragionamento"))
+    changed = ctx.d.wait(lambda: thinking_trigger(ctx) != before, 4)
     close_menu(ctx)
+    return bool(changed) or ctx.d.dry
 
 
 def webui_chat(marker: str) -> dict | None:

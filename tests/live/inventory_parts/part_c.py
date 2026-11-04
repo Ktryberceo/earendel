@@ -497,8 +497,15 @@ def _quicklook(ctx) -> list[str]:
 
 
 def _quicklook_text(ctx) -> str:
-    """What Quick Look's panel shows: the texts of the untitled window (the file's contents)."""
-    return " ".join(ctx.d.texts(window=""))
+    """What Quick Look's panel shows: the texts of its window («Visualizzazione rapida» in Italian,
+    fourth pass), not of an untitled panel such as Quick Entry («Invio per inviare»)."""
+    out = []
+    for w in _quicklook(ctx):
+        texts = ctx.d.texts(window=w) if w and not w.startswith("main=") else []
+        if any(ctx.L("Invio per inviare") in t for t in texts):
+            continue
+        out += texts
+    return " ".join(out)
 
 
 @keeps_panel
@@ -544,6 +551,9 @@ def c023(ctx):
     finally:
         for p in extra:
             _drop(p)
+    if first and not before and not changed and not ctx.d.dry:
+        return "NOT_RUN", (f"Quick Look opened ({first}) but its window shows no text to accessibility, so which file it "
+                           f"previews after ↓ cannot be read: a person checks it")
     return verdict(ctx, first and changed, f"Quick Look windows {first} on zz-prova-1.txt; after ↓ it shows «{short(changed or '', 80)}» "
                                            f"(was «{short(before if not ctx.d.dry else '', 60)}»)")
 

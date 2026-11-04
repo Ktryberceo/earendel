@@ -283,10 +283,9 @@ def f014(ctx):
 def f015(ctx):
     ctx.new_session()
     opened = cm.thinking_open(ctx)
-    texts = cm.web_texts(ctx, within="#earendel-thinking-menu")
+    has = cm.thinking_menu_texts(ctx)
     ctx.d.key(KEY_ESCAPE)
-    closed = ctx.d.wait(lambda: not cm.web_texts(ctx, within="#earendel-thinking-menu"), 3)
-    has = [t for t in texts if t in (ctx.L("OPZIONI"), "QUANTO RAGIONA", ctx.L("SFORZO"))]
+    closed = ctx.d.wait(lambda: not cm.thinking_menu_texts(ctx), 3)
     status, ev = verdict(ctx, opened and ctx.L("OPZIONI") in has and closed,
                          f"menu sections {has}; Esc closed it {bool(closed)}")
     if status == "PASS" and "QUANTO RAGIONA" in has and not ctx.d.dry:
@@ -300,8 +299,9 @@ def f016(ctx):
     label = cm.thinking_trigger(ctx)
     off = ctx.L("Spento") in label or ctx.L("Ragionamento spento") in label
     turn = ctx.send("Quanto fa 17 per 23? Solo il numero.", 180)
-    no_think = not cm.page_has(ctx, ctx.L("Pensiero per"), ctx.L("Ragionamento"), "Thought for")
-    cm.thinking_switch(ctx)
+    no_think = not cm.page_find(ctx, ctx.L("Pensiero per"), "Thought for")
+    if off:
+        cm.thinking_switch(ctx)
     back = ctx.L("Spento") not in cm.thinking_trigger(ctx)
     done(ctx, turn, "ragionamento-spento")
     return verdict(ctx, off and "391" in turn.answer and back,
@@ -313,10 +313,11 @@ def _level(ctx, name: str, hint: str, question: str | None = None):
     before = cm.thinking_trigger(ctx)
     chosen = cm.thinking_level(ctx, name)
     label = cm.thinking_trigger(ctx)
-    closed = not cm.web_texts(ctx, within="#earendel-thinking-menu")
+    closed = not cm.thinking_menu_texts(ctx)
     turn = ctx.send(question, 180) if question else None
     original = before.split(":")[1].split("(")[0].strip() if ":" in before else "Automatico"
-    cm.thinking_level(ctx, original)
+    if not cm.thinking_level(ctx, original):
+        ctx.note("restore", f"the level could not be put back to «{original}»")
     if turn:
         done(ctx, turn, "livello")
     ok = chosen and hint in label and closed and (turn is None or turn.outcome == "succeeded")
@@ -437,9 +438,12 @@ def _at_query(ctx, before: str, query: str) -> None:
 
 
 def _at_list(ctx) -> list[str]:
-    """What the «@» list (role listbox «File del progetto») shows: its texts and its options."""
-    rows = cm.web(ctx, "*", within="#earendel-at-menu")
-    return [r.get("value") or r.get("title") or r.get("desc") for r in rows if (r.get("value") or r.get("title") or r.get("desc"))]
+    """What the «@» list shows, read in the whole page: its title line («File del progetto NAME ·
+    Invio per inserire…») or «Nessun file corrisponde…», and the lines after it. Lookups «within»
+    #earendel-at-menu found nothing on two passes."""
+    texts = cm.web_texts(ctx)
+    head = next((i for i, t in enumerate(texts) if t.startswith(ctx.L("File del progetto")) or t.startswith(ctx.L("Nessun file corrisponde"))), -1)
+    return texts[head:head + 9] if head >= 0 else []
 
 
 def f028(ctx):
@@ -473,7 +477,7 @@ def f030(ctx):
     ctx.new_session()
     ctx.type_in_composer("@")
     time.sleep(1.2)
-    ours = cm.web_texts(ctx, within="#earendel-at-menu")
+    ours = _at_list(ctx)
     texts = cm.web_texts(ctx)
     models = [t for t in texts if t.startswith("Arc ")]
     ctx.d.key(KEY_ESCAPE)
@@ -499,9 +503,12 @@ def _command(ctx, text: str, fragments: list[str], label: str):
     note = f"new session: {turn.outcome or 'no end'} «{short(answer, 90)}»"
     if not hit and not ctx.d.dry:
         first = ctx.send("Rispondi soltanto con la parola: pronto.", 120)
+        # The page sends the chat's id only once it has one (Rinomina turns on with it); a
+        # command sent before that is a new chat's first message again (fourth pass F-031).
+        has_id = cm.rename_ready(ctx, 30)
         again = cm.send_raw(ctx, text, timeout=60)
         later = cm.wait_answer(ctx, text, *fragments, timeout=30)
-        note += f"; after a first message: {again.outcome or 'no end'} «{short(later, 90)}» ({[f for f in fragments if f in later]})"
+        note += f"; after a first message (chat id {'there' if has_id else 'not yet'}): {again.outcome or 'no end'} «{short(later, 90)}» ({[f for f in fragments if f in later]})"
         cm.finish(ctx, first.question, label)
     else:
         cm.finish(ctx, text, label)
@@ -828,7 +835,12 @@ def f054(ctx):
 
 def _note_session(ctx):
     ctx.new_session()
-    prompt = cm.hit(ctx, ctx.L("Fammi una nota"), role="AXButton") or cm.hit(ctx, ctx.L("Fammi una nota"))
+    # Open WebUI filters the suggestions by what the composer holds (Suggestions.svelte inputValue):
+    # an empty composer shows them all.
+    cm.composer_clear(ctx)
+    ctx.d.wait(lambda: cm.hit(ctx, ctx.L("Fammi una nota")), 6)
+    prompt = cm.hit(ctx, ctx.L("Fammi una nota"), role="AXButton") or cm.hit(ctx, ctx.L("Fammi una nota")) or \
+        (cm.web(ctx, "~" + ctx.L("Fammi una nota"), limit=1) or [{}])[0]
     press_web(ctx, prompt)
     filled = ctx.d.wait(lambda: ctx.L("Crea una nota breve") in ctx.composer_text(), 4)
     text = ctx.composer_text().strip() or ctx.L("Crea una nota breve")
@@ -993,8 +1005,8 @@ def f068(ctx):
     project(ctx)
     rid, _ = cm.start_project_job(ctx, "Con due aiutanti, aggiungi una piccola CLI conta_parole.py che conta le parole di un file, con un test.")
     outcome = cm.wait_job(ctx, rid, 1800)
-    line = cm.page_has(ctx, ctx.L("Aiutanti:"), timeout=10)
-    return verdict(ctx, line, f"job {outcome}; «{short(line, 160)}»")
+    line = ctx.d.wait(lambda: cm.page_find(ctx, ctx.L("Aiutanti:")), 15) or ""
+    return verdict(ctx, line, f"job {outcome}; «{short(line, 160)}» (read in texts and element titles)")
 
 
 def f069(ctx):
