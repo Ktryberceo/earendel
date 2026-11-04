@@ -384,12 +384,24 @@ def scale() -> int:
         return 100
 
 
+def settled_scale(ctx, before: int | None = None, timeout: float = 1.5) -> int:
+    """The scale once the app's write reached `defaults read` (it lags the menu by a moment: live
+    rerun 2026-11-04, A-120 read a stale value and pressed a disabled Rimpicciolisci)."""
+    if before is not None:
+        wait(ctx, lambda: scale() != before, timeout, 0.2)
+    return scale()
+
+
 def restore_scale(ctx, want: int) -> None:
     for _ in range(8):
-        now = scale()
+        now = settled_scale(ctx)
         if now == want or ctx.d.dry:
             return
-        press_menu(ctx, "Vista", "Ingrandisci" if now < want else "Rimpicciolisci")
+        item = "Ingrandisci" if now < want else "Rimpicciolisci"
+        if zoom_item(ctx, item) is False:
+            return
+        press_menu(ctx, "Vista", item)
+        settled_scale(ctx, now)
 
 
 def reset_scale(ctx) -> None:
@@ -421,7 +433,7 @@ def zoom_key(ctx, which: str) -> str | None:
     for keyname, mods, label in ZOOM_KEYS[which]:
         before = scale()
         key(ctx, keyname, mods)
-        if scale() != before:
+        if settled_scale(ctx, before) != before:
             restore_scale(ctx, before)
             return label
     return None
@@ -887,12 +899,44 @@ def ordering(value: str, title: str):
             choose(ctx, "Ordina", title)
             saved = wait(ctx, lambda: default("EarendelSessionOrder") == value, 4)
             marks = [(t, m) for t, _, m in popup_items_of(ctx, "Ordina")]
-            rows = [r["desc"] for r in sidebar_rows(ctx)][:6]
+            unread_menu = getattr(ctx, "_menu_unread", False)
             checked = any(m and t.startswith(L(ctx, title)) for t, m in marks)
-            return verdict(ctx, saved and checked, f"saved {value} {bool(saved)}; ticked {checked}; first rows {rows}")
+            rows = session_rows(ctx)
+            first = [r["name"] for r in rows if r["section"] == (rows[0]["section"] if rows else "")]
+            ordered = True
+            if value == "title":
+                keys = [n.casefold() for n in first]
+                ordered = keys == sorted(keys)
+            note = "the menu's tick is not readable through accessibility" if unread_menu else f"ticked {checked}"
+            return verdict(ctx, saved and (checked or unread_menu) and ordered,
+                           f"saved {value} {bool(saved)}; {note}; first section «{rows[0]['section'] if rows else ''}» rows {first[:6]}"
+                           + ("" if value != "title" else f", in A–Z order {ordered}"))
         finally:
             restore_filter(ctx, snap)
     return run
+
+
+def session_rows(ctx) -> list[dict]:
+    """The sidebar's session rows in order, with the section each is under: the native buttons after
+    the first section header, up to the Impostazioni row."""
+    out, section = [], None
+    for r in ctx.d.find("AXButton", "*", window=WORK):
+        desc = r.get("desc") or ""
+        if r.get("web") != "0" or not desc:
+            continue
+        if desc.endswith((L(ctx, ", espansa"), L(ctx, ", compressa"))):
+            section = desc.rsplit(", ", 1)[0]
+            continue
+        if section is None:
+            continue
+        if desc.startswith(L(ctx, "Impostazioni")) or "·" in desc and desc.endswith(L(ctx, "Impostazioni")):
+            break
+        out.append({**r, "section": section, "name": (r.get("help") or desc).split("\n")[0]})
+    return out
+
+
+def pinned_in_sidebar(ctx, name: str) -> bool:
+    return any(r["name"].startswith(name) and r["section"].lower() == L(ctx, "Fissate").lower() for r in session_rows(ctx))
 
 
 def popup_items_of(ctx, *path):
@@ -930,8 +974,10 @@ def a067(ctx):
         saved = wait(ctx, lambda: flag("EarendelSessionArchived"), 4)
         heads = section_headers(ctx)
         ticked = any(m for t, _, m in popup_items_of(ctx) if t == L(ctx, "Mostra le archiviate"))
+        unread_menu = getattr(ctx, "_menu_unread", False)
         section = any(h.lower().startswith(L(ctx, "Archiviate").lower()) for h in heads)
-        return verdict(ctx, saved and ticked and section, f"saved {bool(saved)}, ticked {ticked}; sections {heads}")
+        return verdict(ctx, saved and (ticked or unread_menu) and section,
+                       f"saved {bool(saved)}, ticked {'unreadable' if unread_menu else ticked}; sections {heads}")
     finally:
         restore_filter(ctx, snap)
 
@@ -941,27 +987,45 @@ def a068(ctx):
     choose(ctx, "Comprimi tutto")
     folded = wait(ctx, lambda: (h := section_headers(ctx)) and all(x.endswith(L(ctx, ", compressa")) for x in h), 4)
     title_now = [t for t, _, _ in popup_items_of(ctx) if t in (L(ctx, "Espandi tutto"), L(ctx, "Comprimi tutto"))]
+    unread_menu = getattr(ctx, "_menu_unread", False)
     choose(ctx, "Espandi tutto")
     open_again = wait(ctx, lambda: (h := section_headers(ctx)) and all(x.endswith(L(ctx, ", espansa")) for x in h), 4)
-    return verdict(ctx, folded and open_again and title_now == [L(ctx, "Espandi tutto")],
+    if unread_menu:
+        title_now = ["(not readable; the same position folds and unfolds)"]
+    return verdict(ctx, folded and open_again and (unread_menu or title_now == [L(ctx, "Espandi tutto")]),
                    f"all folded {bool(folded)}; item then reads {title_now}; all open again {bool(open_again)}")
 
 
 @row
 def a069(ctx):
-    got = popup_items_of(ctx)
-    entry = next(((t, e) for t, e, _ in got if t == L(ctx, "Segna tutte come lette")), None)
-    if entry is None and not ctx.d.dry:
-        return verdict(ctx, False, f"no «Segna tutte come lette» in {[t for t, _, _ in got]}")
-    unread = [r["desc"] for r in sidebar_rows(ctx) if L(ctx, "Da leggere").lower() in r["desc"].lower()]
-    if entry and entry[1]:
-        if not unread or any(not u.startswith(TEST_PREFIX) for u in unread):
-            return "NOT_RUN", (f"enabled while the person has unread sessions ({len(unread)} rows say so): pressing it would "
-                               "mark their sessions read")
+    """Segna tutte come lette, seen through Stato › Da leggere: only when the person has nothing
+    unread (it would mark their sessions read), on one test session left unread on purpose."""
+    snap = snapshot()
+    name = None
+    try:
+        choose(ctx, "Stato", "Da leggere")
+        wait(ctx, lambda: default("EarendelSessionState") == "unread", 4)
+        theirs = [r["name"] for r in session_rows(ctx) if not r["name"].startswith(TEST_PREFIX)]
+        if theirs and not ctx.d.dry:
+            return "NOT_RUN", f"the person has {len(theirs)} unread sessions: the item would mark them read"
+        restore_filter(ctx, snap)
+        name = prova_session(ctx, "da-leggere")
+        q = f"{TEST_PREFIX} Rispondi soltanto con la parola: due."
+        how = ctx.type_in_composer(q)
+        since = ctx.events.mark()
+        ctx.submit(q, since, how)
+        key(ctx, "n", "cmd")  # the answer arrives while another tab is shown: the session is unread
+        follow_request(ctx.events, since, 180, ctx.d, ctx.claimed)
+        time.sleep(3)
+        choose(ctx, "Stato", "Da leggere")
+        unread = wait(ctx, lambda: [r["name"] for r in session_rows(ctx) if r["name"].startswith(name)], 6)
         choose(ctx, "Segna tutte come lette")
-        left = wait(ctx, lambda: not [r for r in sidebar_rows(ctx) if L(ctx, "Da leggere").lower() in r["desc"].lower()], 6)
-        return verdict(ctx, left, f"test sessions {unread} read after the item: {bool(left)}")
-    return verdict(ctx, not unread, f"«Segna tutte come lette» disabled {entry is not None}; unread rows {unread}")
+        read = wait(ctx, lambda: not [r for r in session_rows(ctx) if r["name"].startswith(name)], 8)
+        return verdict(ctx, unread and read, f"«{name}» listed under Da leggere {bool(unread)}; gone after Segna tutte come lette {bool(read)}")
+    finally:
+        restore_filter(ctx, snap)
+        if name:
+            ctx.note("cleanup", drop_session(ctx, name))
 
 
 @row
@@ -1064,18 +1128,89 @@ def row_menu(ctx, name: str) -> list[str]:
     return [t for t, _, _ in got or []]
 
 
+ROW_MENU = ["Apri", "Fissa in alto", "Archivia", "Rinomina…", "Elimina…"]          # WorkspaceViews.rowMenu
+ARCHIVED_MENU = ["Apri", "Ripristina dall’archivio", "Rinomina…", "Elimina…"]   # an archived row: no Fissa
+
+
+def row_action(ctx, name: str, item: str, archived: bool = False) -> None:
+    """Opens the row's right-click menu and picks `item`: by its title when accessibility reads the
+    menu, else by its position with ↓ and Return (the menu opened but AppKit does not expose its
+    items, live rerun 2026-11-04)."""
+    order = ARCHIVED_MENU if archived else ROW_MENU
+    got = []
+    try:
+        got = row_menu(ctx, name)
+    except Blocked:
+        if not menu_window_open(ctx):
+            raise
+    if got:
+        popup(ctx, next(t for t in got if t.startswith(L(ctx, item).rstrip("…")) or
+                        (item == "Fissa in alto" and t.startswith(L(ctx, "Togli dalle fissate")))))
+        return
+    for _ in range(order.index(item) + 1):
+        ctx.d.key(125)
+    ctx.d.key(36)
+    time.sleep(1.0)
+
+
+def show_archived(ctx, on: bool) -> None:
+    if flag("EarendelSessionArchived") != on:
+        choose(ctx, "Mostra le archiviate")
+        wait(ctx, lambda: flag("EarendelSessionArchived") == on, 4)
+
+
 def row_menu_check(label: str, changed_to: str | None = None):
-    @row
+    @pointer_row
     def run(ctx):
         name = prova_session(ctx, "menu-riga")
+        snap = snapshot()
         try:
-            got = row_menu(ctx, name)
-            close_popup(ctx)
-            has = any(t.startswith(L(ctx, label)) for t in got)
-            if changed_to:
-                return changed(ctx, has, f"{changed_to}; the menu now: {got}")
-            return verdict(ctx, has, f"menu {got}")
+            if label == "Apri":
+                key(ctx, "n", "cmd")
+                wait(ctx, lambda: selected_tab(ctx) == L(ctx, "Nuova sessione"), 6)
+                row_action(ctx, name, "Apri")
+                ok = wait(ctx, lambda: selected_tab(ctx).startswith(name), 6)
+                return verdict(ctx, ok, f"Apri: the tab shown «{selected_tab(ctx)}»")
+            if label == "Fissa in alto":
+                row_action(ctx, name, "Fissa in alto")
+                on = wait(ctx, lambda: pinned_in_sidebar(ctx, name), 6)
+                row_action(ctx, name, "Fissa in alto")  # now «Togli dalle fissate», same place
+                off = wait(ctx, lambda: not pinned_in_sidebar(ctx, name), 6)
+                return verdict(ctx, on and off, f"under FISSATE after Fissa in alto {bool(on)}; out after Togli dalle fissate {bool(off)}")
+            if label == "Archivia":
+                row_action(ctx, name, "Archivia")
+                gone = wait(ctx, lambda: not sidebar_rows(ctx, name), 6)
+                show_archived(ctx, True)
+                listed = wait(ctx, lambda: any(r["name"].startswith(name) and r["section"].lower() == L(ctx, "Archiviate").lower()
+                                               for r in session_rows(ctx)), 6)
+                row_action(ctx, name, "Ripristina dall’archivio", archived=True)
+                show_archived(ctx, False)
+                back = wait(ctx, lambda: sidebar_rows(ctx, name), 6)
+                return verdict(ctx, gone and listed, f"Archivia: gone from the list {bool(gone)}, under ARCHIVIATE {bool(listed)}; restored {bool(back)}")
+            if label == "Ripristina dall’archivio":
+                row_action(ctx, name, "Archivia")
+                wait(ctx, lambda: not sidebar_rows(ctx, name), 6)
+                show_archived(ctx, True)
+                row_action(ctx, name, "Ripristina dall’archivio", archived=True)
+                back = wait(ctx, lambda: any(r["name"].startswith(name) and r["section"].lower() != L(ctx, "Archiviate").lower()
+                                             for r in session_rows(ctx)), 6)
+                show_archived(ctx, False)
+                listed = bool(sidebar_rows(ctx, name))
+                return verdict(ctx, back and listed, f"back in the normal list {bool(back)}; listed with archives hidden {listed}")
+            if label == "Rinomina":
+                row_action(ctx, name, "Rinomina…")
+                sheet = wait(ctx, lambda: ctx.d.find("AXTextField", "*", window=WORK, sheet=True, limit=1), 5)
+                value = ctx.d.value("AXTextField", "*", window=WORK, sheet=True)
+                ctx.d.press("AXButton", "=" + L(ctx, "Annulla"), window=WORK, sheet=True, required=False)
+                return changed(ctx, sheet and value.startswith(name), f"{changed_to}; the sheet opens with «{value}» (Annulla)")
+            row_action(ctx, name, "Elimina…")
+            sheet = wait(ctx, lambda: " ".join(ctx.d.texts(window=WORK, sheet=True)), 5) or ""
+            ctx.d.press("AXButton", "=" + L(ctx, "Annulla"), window=WORK, sheet=True, required=False)
+            still = bool(sidebar_rows(ctx, name))
+            return changed(ctx, TEST_PREFIX in sheet and still, f"{changed_to}; the sheet names «{short(sheet, 80)}»; Annulla keeps the session {still}")
         finally:
+            close_popup(ctx)
+            restore_filter(ctx, snap)
             ctx.note("cleanup", drop_session(ctx, name))
     return run
 
@@ -1337,21 +1472,31 @@ def a106(ctx):
     if not labels:
         return "NOT_RUN", "no cloud model turned on (cloud.json): needs the founder's API key"
     ctx.new_session()
-    chip = cloud_chip(ctx)
-    if not chip and not ctx.d.dry:
+    chip = lambda: (cloud_chip(ctx) or [{"desc": "Sul Mac"}])[0]["desc"]
+    start = chip()
+    if not cloud_chip(ctx) and not ctx.d.dry:
         raise Blocked("no cloud chip on the status bar")
-    got = open_popup(ctx, "AXButton", "=" + (chip[0]["desc"] if chip else "Sul Mac"), window=WORK)
-    cloud = next((t for t, _, _ in got if any(l in t for l in labels)), None)
-    if cloud:
-        popup(ctx, cloud)
-    again = open_popup(ctx, "AXButton", "=" + (cloud_chip(ctx) or chip or [{"desc": "Sul Mac"}])[0]["desc"], window=WORK)
-    ticked = [t for t, _, m in again if m]
+    got = open_popup(ctx, "AXButton", "=" + start, window=WORK)
+    if got:
+        cloud = next((t for t, _, _ in got if any(l in t for l in labels)), None)
+        if cloud:
+            popup(ctx, cloud)
+    else:
+        cloud = "(the first cloud model, by position: the menu is not readable)"
+        ctx.d.key(125)
+        ctx.d.key(125)  # «Sul Mac» first, then the cloud models (CloudModels.cloudMenuItems)
+        ctx.d.key(36)
+    to_cloud = wait(ctx, lambda: chip() != start and not chip().startswith(L(ctx, "Sul Mac")), 6)
+    during = chip()
+    again = open_popup(ctx, "AXButton", "=" + during, window=WORK)
     on_mac = next((t for t, _, _ in again if t.startswith(L(ctx, "Sul Mac"))), None)
     if on_mac:
         popup(ctx, on_mac)
     else:
-        close_popup(ctx)
-    return verdict(ctx, cloud and ticked == [cloud], f"menu {[t for t, _, _ in got]}; after choosing «{cloud}» ticked {ticked}; back to «{on_mac}»")
+        ctx.d.key(125)
+        ctx.d.key(36)
+    back = wait(ctx, lambda: chip().startswith(L(ctx, "Sul Mac")), 6)
+    return verdict(ctx, to_cloud and back, f"chip «{short(start, 50)}» → after «{short(cloud, 60)}» «{short(during, 60)}» → «{short(chip(), 50)}»")
 
 
 @row
@@ -1606,7 +1751,7 @@ def a119(ctx):
     qe = default("EarendelQuickEntryShortcut")
     goto(ctx, "Scorciatoie")
     record(ctx, "⌘N", "k", "cmd,opt")
-    changed_first = bool(default("EarendelShortcuts"))
+    changed_first = bool(wait(ctx, lambda: default("EarendelShortcuts"), 3))
     # The row's button «Ripristina tutte», then the same words on its confirmation sheet.
     ctx.d.press("AXButton", "=" + L(ctx, "Ripristina tutte"), window=L(ctx, "Impostazioni"))
     wait(ctx, lambda: ctx.d.find("AXButton", "=" + L(ctx, "Ripristina tutte"), window=L(ctx, "Impostazioni"), sheet=True, limit=1), 4)
@@ -1847,27 +1992,16 @@ a044 = edge_row("Bordo della barra laterale", "EarendelSidebarWidth", "sidebarDe
 a045 = edge_row("Bordo del pannello file e terminale", "EarendelPanelWidth", "panelDefault", "panelRange", -1, panel_shown)
 
 
-def pinned(ctx, name: str) -> bool | None:
-    """From the row's own menu: «Togli dalle fissate» means pinned, «Fissa in alto» not."""
-    got = row_menu(ctx, name)
-    close_popup(ctx)
-    if any(t.startswith(L(ctx, "Togli dalle fissate")) for t in got):
-        return True
-    if any(t.startswith(L(ctx, "Fissa in alto")) for t in got):
-        return False
-    return None
-
-
 @pointer_row
 def a076(ctx):
     name = prova_session(ctx, "maiuscolo")
     try:
-        seen = [pinned(ctx, name)]
+        seen = [pinned_in_sidebar(ctx, name)]
         for _ in range(2):
             rows = sidebar_rows(ctx, name)
             ctx.d.click_element("AXButton", "=" + (rows[0]["desc"] if rows else name), window=WORK, modifiers="shift")
-            time.sleep(0.8)
-            seen.append(pinned(ctx, name))
+            time.sleep(1.5)
+            seen.append(pinned_in_sidebar(ctx, name))
         return verdict(ctx, seen == [False, True, False],
                        f"pinned before, after ⇧-click, after a second ⇧-click: {seen} (the archive case is not tried)")
     finally:
