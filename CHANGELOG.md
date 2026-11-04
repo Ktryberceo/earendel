@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Voice: hear a voice before choosing it
+- Impostazioni › Voce › Lettura ad alta voce: «Ascolta» beside the Voce menu reads one sentence in
+  the chosen Kokoro voice, in that voice's language, through the engine's `/v1/audio/speech` (the
+  route the chat's read-aloud uses), also with «Leggi le risposte ad alta voce» off. A spinner while
+  it is made, «Ferma» stops it, and picking another voice plays it at once. When the voice engine
+  does not answer or the Mac's memory is short, the row says why (the engine's own message).
+
 ### Chat: a «/» command works as the first message of a new session
 - /learn, /guide, /approva, /dimentica and the other commands failed at once («Server connection failed») when
   they opened a new session: a new chat has no id until Open WebUI handles the message, and the host answers
