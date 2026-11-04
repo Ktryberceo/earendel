@@ -29,14 +29,19 @@ import h_fixtures as hf
 import known_answers as ka
 import scenarios as sc
 from inventory import Row
-from livekit import EGRESS, KEY_ESCAPE, SUPPORT, TEST_PREFIX, Skipped, Tail
+from inventory_parts import common as cmn
+from inventory_parts import common_cf as cm
+from inventory_parts import common_g as cg
+from livekit import EGRESS, KEY_ESCAPE, KEY_N, SUPPORT, TEST_PREFIX, Blocked, Skipped, Tail
 
 WORK = sc.WORK
 HOST_LOG = SUPPORT / "task-loop.log"
 VOICE_LOG = SUPPORT / "voice.log"
 WEBUI_DB = SUPPORT / "open-webui" / "webui.db"
 PROJECTS = SUPPORT / "Projects"
-JOB_LIMIT_S = 40 * 60  # a small job took 7–25 minutes on final28 (esiti); past this the row fails
+# A small job's measured time on final28 (output/final27-esiti.md): 7 min 39 s (CSV → JSON), 14 min 22 s
+# and 25 min 27 s («somma-web», background server). Twice the median: past it the job is stopped and the row fails.
+JOB_LIMIT_S = 2 * (14 * 60 + 22)
 
 
 class NotRun(Exception):
@@ -114,11 +119,53 @@ def route(ctx, turn, rule=("rule", "keyword"), limit_ms=1500.0) -> None:
               turn.route_source in rule and turn.route_ms is not None and turn.route_ms <= limit_ms, turn.summary())
 
 
+def send(ctx, question: str, timeout: float = 240):
+    """ctx.send with part G's second try when the composer did not take the text (night run
+    2026-11-04: «the text did not arrive by a click and a HID ⌘V in front» for most H chat rows)."""
+    return cg.g_send(ctx, question, timeout=timeout)
+
+
+def attach(ctx, path: Path) -> str:
+    """ctx.attach once the composer is on the page, and once more after Escape and the work window
+    raised when no chip came (night run 2026-11-04: «not attached: neither the open panel nor the
+    pasted URL gave a chip» for H-001, H-046, H-070…)."""
+    cg.g_composer_ready(ctx)
+    try:
+        return ctx.attach(path)
+    except Blocked as first:
+        cm.tidy(ctx)
+        ctx.work_window()
+        cg.g_composer_ready(ctx)
+        try:
+            return ctx.attach(path) + " (second try)"
+        except Blocked as second:
+            raise Blocked(f"{path.name} not attached twice: {first}; {second}")
+
+
+def finish(ctx, marker: str, label: str) -> None:
+    """Renames and deletes this run's session once the chat has its id («Rinomina la sessione…» is
+    off until then: night run 2026-11-04 BLOCKED H-002…H-045 on it). A cleanup that cannot run is a
+    note, never the row's verdict: the suite's final sweep removes «[prova]» sessions left."""
+    ctx.d.key(KEY_ESCAPE)
+    ctx.work_window()
+    try:
+        ctx.note("cleanup", cm.finish(ctx, marker, label))
+    except Blocked as e:
+        ctx.note("cleanup", f"left for the sweep: {short(str(e), 120)}")
+        cm.tidy(ctx)
+
+
+def new_session(ctx) -> None:
+    cm.tidy(ctx)
+    ctx.new_session()
+    cg.g_composer_ready(ctx)
+
+
 def ask_about(ctx, path: Path, question: str, timeout: float = 300):
     """A new session, the file attached, the question sent: the turn as the host recorded it."""
-    ctx.new_session()
-    ctx.note("attached", ctx.attach(path))
-    return ctx.send(question, timeout=timeout)
+    new_session(ctx)
+    ctx.note("attached", attach(ctx, path))
+    return send(ctx, question, timeout=timeout)
 
 
 def succeeded(ctx, turn) -> None:
@@ -185,22 +232,31 @@ def files_of(project: Path) -> dict[str, str]:
     return out
 
 
-def run_job(ctx, request: str, attach: Path | None = None, keep_session: bool = False):
-    """Sends a project request in a new session and waits for its job's end. Returns (turn, job)."""
+def run_job(ctx, request: str, file: Path | None = None, keep_session: bool = False):
+    """Sends a project request with the composer's «Progetto» pill on (without it the host answers
+    `project_unavailable` in 0.3 s: night run 2026-11-04, H-040) in a new session, and waits for its
+    job's end; past JOB_LIMIT_S the job is stopped with «Arresta» and the row fails. Returns (turn, job)."""
     since = time.time() - 2
-    ctx.new_session()
-    if attach:
-        ctx.note("attached", ctx.attach(attach))
-    turn = ctx.send(request, timeout=600)
-    job = job_for(ctx, request[:60], since)
+    new_session(ctx)
+    if file:
+        ctx.note("attached", attach(ctx, file))
+    cm.project_on(ctx, True)
+    try:
+        turn = send(ctx, request, timeout=600)
+    finally:
+        cm.project_on(ctx, False)
+    ctx.check("routed to a project job", ctx.d.dry or turn.route in ("develop", "project") and turn.route_source != "project_unavailable",
+              turn.summary())
+    job = job_for(ctx, request[:60], since) if turn.route_source != "project_unavailable" else None
     if job:
         ctx.note("job", f"{job['journal'].name} in {job['project'].name}: end {end_of(job).get('outcome')}, tools {dict(tools_of(job))}")
         ctx.result.evidence.append(str(job["project"]))
     elif not ctx.d.dry:
-        ctx.check("the job ended within its limit (journal «end»)", False, f"{JOB_LIMIT_S / 60:.0f} min; {turn.summary()}")
+        stopped = cm.stop_shown_job(ctx)
+        ctx.check("the job ended within its limit (journal «end»)", False, f"{JOB_LIMIT_S / 60:.0f} min, then {stopped}; {turn.summary()}")
     turn.answer = ctx.answer_after(turn.question) if not ctx.d.dry else ""
     if not keep_session:
-        ctx.finish_session(turn.question, "job")
+        finish(ctx, turn.question, "job")
     return turn, job
 
 
@@ -223,7 +279,7 @@ _SHARED: dict = {}
 
 
 def server_job(ctx):
-    """One job shared by H-040…H-044 (a background server, then two run-only questions in its chat)."""
+    """One job for H-040…H-042, three views of the same run (started by whichever of them runs first)."""
     key = ("server", ctx.run_id)
     if key not in _SHARED:
         n = nonce(ctx)
@@ -231,7 +287,7 @@ def server_job(ctx):
                    "che su /maiuscolo?t=ciao risponde CIAO, su /lunghezza?t=ciao risponde 4 e risponde con errore 400 "
                    "se manca t. Scrivi i test. Poi avvialo in sottofondo, provalo con richieste vere, fermalo e dimmi "
                    "cosa hai controllato.")
-        turn, job = run_job(ctx, request, keep_session=True)
+        turn, job = run_job(ctx, request)
         _SHARED[key] = {"turn": turn, "job": job, "question": turn.question}
     return _SHARED[key]
 
@@ -286,7 +342,7 @@ def h001(ctx):
         if y == year:
             ctx.check(f"{cat} {year}: {hf.it(total)}", near(turn.answer, total), short(turn.answer))
     succeeded(ctx, turn)
-    ctx.finish_session(turn.question, "tabella")
+    finish(ctx, turn.question, "tabella")
 
 
 @row("H-002", "CSV follow-up: the three best clients over the whole file, each total exact")
@@ -297,10 +353,10 @@ def h002(ctx):
               near(t1.answer, Decimal(truth["rows"]), Decimal(0)) and near(t1.answer, Decimal(len(truth["by_client"])), Decimal(0)),
               short(t1.answer))
     top = sorted(truth["by_client"].items(), key=lambda kv: -kv[1])[:3]
-    t2 = ctx.send("E chi sono i tre clienti che mi hanno pagato di più? Nome e totale.", timeout=300)
+    t2 = send(ctx, "E chi sono i tre clienti che mi hanno pagato di più? Nome e totale.", timeout=300)
     for name, total in top:
         ctx.check(f"{name}: {hf.it(total)}", name.split()[-1] in t2.answer and near(t2.answer, total), short(t2.answer))
-    ctx.finish_session(t1.question, "tabella")
+    finish(ctx, t1.question, "tabella")
 
 
 @row("H-003", "XLSX with two sheets and title rows: a sum on the second sheet")
@@ -314,7 +370,7 @@ def h003(ctx):
               short(turn.answer))
     wrong = truth["Gennaio"][dep]
     ctx.check("not January's figure", not near(turn.answer, wrong, Decimal(0)) or wrong == truth["Febbraio"][dep], f"gennaio {wrong}")
-    ctx.finish_session(turn.question, "xlsx")
+    finish(ctx, turn.question, "xlsx")
 
 
 @row("H-004", "XML export with nested lines: a client's total over its invoices' lines")
@@ -324,7 +380,7 @@ def h004(ctx):
     client = ctx.rng.choice(sorted(per_client))
     turn = ask_about(ctx, path, f"Sommando tutte le righe delle sue fatture, quanto ha speso {client}?")
     ctx.check(f"{client}: {hf.it(per_client[client])}", near(turn.answer, per_client[client]), short(turn.answer))
-    ctx.finish_session(turn.question, "xml")
+    finish(ctx, turn.question, "xml")
 
 
 @row("H-005", "Two currencies in one ledger: the euro total alone, never EUR+USD silently")
@@ -336,7 +392,7 @@ def h005(ctx):
     mixed = near(turn.answer, eur + usd)
     ctx.check("no EUR+USD sum, or the «valute diverse» warning beside it",
               not mixed or "valut" in turn.answer.lower(), f"mixed {hf.it(eur + usd)}: {'present' if mixed else 'absent'}")
-    ctx.finish_session(turn.question, "valute")
+    finish(ctx, turn.question, "valute")
 
 
 @row("H-006", "«No figure without a query»: every figure of an open insight answer is true or named")
@@ -349,7 +405,7 @@ def h006(ctx):
     ctx.check("figures are query results, or the guard's note names them", not unknown or flagged,
               f"not from the data: {[str(u) for u in unknown[:6]]}; note {'present' if flagged else 'absent'}")
     ctx.check("the answer has figures at all", figures(turn.answer) or flagged, short(turn.answer))
-    ctx.finish_session(turn.question, "insight")
+    finish(ctx, turn.question, "insight")
 
 
 @row("H-007", "Weekday next to a date: right, or the calendar note names it")
@@ -363,7 +419,7 @@ def h007(ctx):
     noted = "Attenzione al calendario" in turn.answer
     ctx.check(f"{day:%d/%m/%Y} is {right}", right in said or noted, f"said {said}; note {'present' if noted else 'absent'}")
     ctx.check("no wrong weekday left unnamed", all(w == right for w in said) or noted, short(turn.answer))
-    ctx.finish_session(turn.question, "giorni")
+    finish(ctx, turn.question, "giorni")
 
 
 @row("H-008", "A table that cannot be prepared: the reason in words, no figure, logged")
@@ -377,7 +433,7 @@ def h008(ctx):
     ctx.check("no figure given", not figures(turn.answer), short(turn.answer))
     lines = [l for l in host.lines() if "table not prepared" in l]
     ctx.check("host log «table not prepared: <reason>»", lines, short(lines[0] if lines else "none", 200))
-    ctx.finish_session(turn.question, "tabella-rotta")
+    finish(ctx, turn.question, "tabella-rotta")
 
 
 @row("H-009", "Regression final27y: «Dal file allegato <nome> dammi…» is answered, not emptied")
@@ -391,7 +447,7 @@ def h009(ctx):
                   short(turn.answer))
     ctx.check("not «Arc ha terminato senza scrivere una risposta»", "senza scrivere una risposta" not in turn.answer, "")
     succeeded(ctx, turn)
-    ctx.finish_session(turn.question, "dammi")
+    finish(ctx, turn.question, "dammi")
 
 
 @row("H-010", "Regression final28f: a 200 KB CSV answers within a minute, exact")
@@ -403,7 +459,7 @@ def h010(ctx):
     ctx.check(f"{truth['over_count']} movements", near(turn.answer, Decimal(truth["over_count"]), Decimal(0)), short(turn.answer))
     ctx.check(f"their sum {hf.it(truth['over_sum'])}", near(turn.answer, truth["over_sum"]), short(turn.answer))
     ctx.check("first text within 60 s", turn.first_ms is not None and turn.first_ms <= 60_000, turn.summary())
-    ctx.finish_session(turn.question, "grande")
+    finish(ctx, turn.question, "grande")
 
 
 # =================================================================================================
@@ -428,7 +484,7 @@ def h020(ctx):
         ctx.check(f"says «{w}»", w in turn.answer.lower(), short(turn.answer))
     ctx.check("the reading is cached (Application Support/Earendel/media)", media_cache_count() > before or ctx.d.dry,
               f"{before} → {media_cache_count()} files")
-    ctx.finish_session(turn.question, "audio")
+    finish(ctx, turn.question, "audio")
 
 
 @row("H-021", "Audio recording (wav, English speech) in an Italian chat")
@@ -441,7 +497,7 @@ def h021(ctx):
     turn = ask_about(ctx, path, "Che cosa dice questa nota vocale? Riporta le due password.", timeout=420)
     for w in words:
         ctx.check(f"says «{w}»", w in turn.answer.lower(), short(turn.answer))
-    ctx.finish_session(turn.question, "audio-en")
+    finish(ctx, turn.question, "audio-en")
 
 
 @row("H-022", "Short video (mov): its speech and the colours and numbers its frames show")
@@ -457,7 +513,7 @@ def h022(ctx):
         ctx.check(f"speech: «{w}»", w in turn.answer.lower(), short(turn.answer))
     ctx.check(f"frames: colours {truth['colors']}", all(c[:4] in turn.answer.lower() for c in truth["colors"]), short(turn.answer))
     ctx.check(f"frames: numbers {truth['numbers']}", all(n in turn.answer for n in truth["numbers"]), short(turn.answer))
-    ctx.finish_session(turn.question, "video")
+    finish(ctx, turn.question, "video")
 
 
 @row("H-023", "Scanned PDF page (no text layer): OCR gives the lot number and date")
@@ -473,7 +529,7 @@ def h023(ctx):
     day = truth["day"]
     ctx.check(f"date {day:%d/%m/%Y}", f"{day:%d/%m/%Y}" in turn.answer or (str(day.day) in turn.answer and hf.MONTHS[day.month - 1] in turn.answer.lower()),
               short(turn.answer))
-    ctx.finish_session(turn.question, "scansione")
+    finish(ctx, turn.question, "scansione")
 
 
 # =================================================================================================
@@ -489,7 +545,7 @@ def voice_button(ctx):
 def h030(ctx):
     if not ctx.opts.foreground:
         raise NotRun("needs Giuseppe or a --foreground night run: the call opens the real microphone")
-    ctx.new_session()
+    new_session(ctx)
     log = log_since(VOICE_LOG)
     button = voice_button(ctx)
     if not button and not ctx.d.dry:
@@ -505,9 +561,23 @@ def h030(ctx):
                   f"{len(levels)} lines; {short(levels[-1] if levels else '', 160)}")
         ctx.check("no words in voice.log (numbers only)", not any(re.search(r"[a-z]{12,}", l.split(" input=")[0]) for l in lines), "")
     finally:
-        ctx.d.key(KEY_ESCAPE)
-        ctx.d.wait(lambda: any(" stop " in l for l in log.lines()), 6)
-    ctx.check("closing the call writes «stop»", any(" stop " in l for l in log.lines()), "")
+        # Escape alone left the call open on 2026-11-04 (levels went on, no «stop»): the call's own
+        # close button first, then a new session, which unmounts the call page.
+        how = "Escape"
+        for name in ("~Chiudi", "~Termina", "~End", "~Close"):
+            if ctx.d.press("AXButton", name, window=WORK, web=True, required=False):
+                how = f"button {name[1:]}"
+                break
+        else:
+            ctx.d.key(KEY_ESCAPE)
+        if not ctx.d.wait(lambda: any(" stop " in l for l in log.lines()), 6):
+            ctx.d.key(KEY_N, "cmd")
+            how += ", then ⌘N"
+            ctx.d.wait(lambda: any(" stop " in l for l in log.lines()), 6)
+    lines = log.lines()
+    stop_at = next((i for i, l in enumerate(lines) if " stop " in l), None)
+    ctx.check("closing the call writes «stop» and the level lines end", stop_at is not None and
+              not any(" level " in l for l in lines[stop_at + 1:]), f"closed by {how}")
 
 
 @row("H-031", "Voice call: a spoken question gets a spoken answer (orb listening → thinking → speaking)")
@@ -556,47 +626,61 @@ def h041(ctx):
 @row("H-042", "Regression final28d: the background server's end does not cancel the job")
 def h042(ctx):
     job = server_job(ctx)["job"]
+    if not job and not ctx.d.dry:
+        raise NotRun("no ended job to judge (see H-040's evidence)")
     end = end_of(job)
     ctx.check("job not cancelled", end.get("outcome") not in ("cancelled", None) or ctx.d.dry, json.dumps(end)[:200])
     cancelled = [r for r in (job or {}).get("recs", []) if r.get("kind") == "command" and r.get("cancelled")]
     ctx.check("no command reported as cancelled", not cancelled, short(json.dumps(cancelled[:1]), 160))
 
 
+def code_project(ctx, label: str):
+    """A small project of this row's own (no server): testi.py with maiuscolo and lunghezza, an
+    error «testo mancante» on empty text, and tests. The session stays shown for the follow-up."""
+    n = nonce(ctx)
+    turn, job = run_job(ctx, f"Crea un progetto «testi-{label}-{n}» con un modulo Python testi.py: maiuscolo(t) restituisce t "
+                             "in maiuscolo, lunghezza(t) restituisce quanti caratteri ha t, e con t vuoto entrambe sollevano "
+                             "ValueError con il messaggio «testo mancante». Aggiungi i test.", keep_session=True)
+    if not job and not ctx.d.dry:
+        finish(ctx, turn.question, label)
+        raise NotRun("the row's own project job did not end (see the job check)")
+    return turn, job
+
+
+def code_lines(files: dict[str, str], needle: str) -> set[tuple[str, int]]:
+    return {(f, i + 1) for f, t in files.items() if f.endswith(".py") and "test" not in f.lower()
+            for i, l in enumerate(t.splitlines()) if needle in l}
+
+
 @row("H-043", "Job: a code question in the project chat uses search_files and names the right line")
 def h043(ctx):
-    shared = server_job(ctx)
-    job = shared["job"]
-    if not job and not ctx.d.dry:
-        raise NotRun("the project job of H-040 did not end")
+    first, job = code_project(ctx, "cerca")
     project = job["project"] if job else Path(".")
     before = files_of(project) if job else {}
     since = time.time() - 2
-    q = ctx.send("In quale file e a quale riga il server risponde con l'errore 400? Non cambiare niente.", timeout=900)
-    follow = job_for(ctx, "errore 400", since, timeout=20 * 60)
-    tool_used(ctx, follow, "search_files")
-    lines = {(f, i + 1) for f, t in before.items() if "test" not in f.lower() for i, l in enumerate(t.splitlines()) if "400" in l}
+    q = send(ctx, "In quale file e a quale riga viene sollevato l'errore «testo mancante»? Non cambiare niente.", timeout=900)
+    follow = job_for(ctx, "testo mancante»? Non", since, timeout=JOB_LIMIT_S)
+    lines = code_lines(before, "testo mancante")
     named = [(f, n) for f, n in lines if Path(f).name in q.answer and str(n) in q.answer]
-    ctx.check("names a file and line where 400 is answered", named or ctx.d.dry, f"expected one of {sorted(lines)[:4]}; «{short(q.answer)}»")
+    ctx.check("names a file and a line raising «testo mancante»", named or ctx.d.dry, f"expected one of {sorted(lines)[:4]}; «{short(q.answer)}»")
     ctx.check("no file changed", files_of(project) == before if job else True, "")
+    finish(ctx, first.question, "cerca")
+    tool_used(ctx, follow, "search_files")
 
 
 @row("H-044", "Regression final27s: «in quali righe si calcola…» reads the code, is not a calculation")
 def h044(ctx):
-    shared = server_job(ctx)
-    job = shared["job"]
-    if not job and not ctx.d.dry:
-        raise NotRun("the project job of H-040 did not end")
+    first, job = code_project(ctx, "calcola")
     project = job["project"] if job else Path(".")
     before = files_of(project) if job else {}
-    turn = ctx.send("In quali righe del progetto si calcola la lunghezza del testo?", timeout=900)
+    turn = send(ctx, "In quali righe del progetto si calcola la lunghezza del testo?", timeout=900)
     ctx.check("not «Non ho un calcolo verificato»", "calcolo verificato" not in turn.answer, short(turn.answer))
-    ctx.check("continues the project (route project/develop)", turn.route in ("develop", "project") or
+    ctx.check("continues the project (route develop/project)", turn.route in ("develop", "project") or
               turn.route_source in ("project", "rule") or ctx.d.dry, turn.summary())
-    lines = {i + 1 for f, t in before.items() if "test" not in f.lower() for i, l in enumerate(t.splitlines()) if "len(" in l}
-    ctx.check("names a line holding len(…)", any(str(n) in turn.answer for n in lines) or ctx.d.dry, f"lines {sorted(lines)}")
+    lines = {n for _, n in code_lines(before, "len(")}
+    ctx.check("names a line holding len(…)", any(re.search(rf"\b{n}\b", turn.answer) for n in lines) or ctx.d.dry, f"lines {sorted(lines)}")
     ctx.check("no file changed", files_of(project) == before if job else True, "")
-    ctx.finish_session(shared["question"], "server")
-    _SHARED.pop(("server", ctx.run_id), None)
+    finish(ctx, first.question, "calcola")
 
 
 @row("H-045", "Job: read_file by lines (from_line) on an attached log over 32 KiB; exact counts")
@@ -605,7 +689,7 @@ def h045(ctx):
     path = save(ctx, f"server-{nonce(ctx)}.log", text)
     n = nonce(ctx)
     turn, job = run_job(ctx, f"Crea un progetto «riepilogo-errori-{n}» con uno script che conta quante volte compare ogni "
-                             "codice di errore E-… nel log allegato, poi eseguilo e dimmi i conteggi.", attach=path)
+                             "codice di errore E-… nel log allegato, poi eseguilo e dimmi i conteggi.", file=path)
     for code, c in sorted(counts.items()):
         ctx.check(f"{code}: {c}", re.search(rf"{code}\D{{0,12}}\b{c}\b", turn.answer) is not None, short(turn.answer))
     tool_used(ctx, job, "read_file", lambda c: "from_line" in (c.get("args") or {}))
@@ -619,7 +703,7 @@ def h046(ctx):
     ctx.result.evidence.append(path.name)
     n = nonce(ctx)
     turn, job = run_job(ctx, f"Crea un progetto «targhette-{n}» e mettici una copia dell'immagine allegata chiamata con il "
-                             "numero che c'è scritto sopra (per esempio 123.png). Dimmi che numero hai letto.", attach=path)
+                             "numero che c'è scritto sopra (per esempio 123.png). Dimmi che numero hai letto.", file=path)
     ctx.check(f"reads {number}", number in turn.answer, short(turn.answer))
     if job:
         ctx.check(f"{number}.png in the project", any(p.name == f"{number}.png" for p in job["project"].rglob("*.png")), "")
@@ -632,13 +716,17 @@ def h047(ctx):
     request = (f"Crea un progetto «convertitore-{n}» con uno script che converte temperature. Prima di scrivere il codice "
                "chiedimi se deve convertire da Celsius a Fahrenheit o al contrario.")
     since = time.time() - 2
-    ctx.new_session()
-    turn = ctx.send(request, timeout=600)
+    new_session(ctx)
+    cm.project_on(ctx, True)
+    try:
+        turn = send(ctx, request, timeout=600)
+    finally:
+        cm.project_on(ctx, False)
     asked = ctx.d.wait(lambda: next((intents({"recs": read_journal(p)}, "ask_person") for p in journals(since)
                                      if intents({"recs": read_journal(p)}, "ask_person")), None), 15 * 60, every=5)
     if not asked and not ctx.d.dry:
         job = job_for(ctx, request[:60], since, timeout=JOB_LIMIT_S)
-        ctx.finish_session(turn.question, "domanda")
+        finish(ctx, turn.question, "domanda")
         raise NotRun(f"the model did not call ask_person (used {dict(tools_of(job))})")
     options = (asked[0].get("args") or {}).get("options") or ["Fahrenheit"] if asked else ["Fahrenheit"]
     card = ctx.d.wait(lambda: ctx.d.find("AXButton", "=" + ctx.L("Decidi tu"), limit=1), 30)
@@ -649,7 +737,7 @@ def h047(ctx):
     answered = [r for r in (job or {}).get("recs", []) if r.get("kind") == "result" and choice[:20] in json.dumps(r, ensure_ascii=False)]
     ctx.check(f"the job got «{choice}»", answered or ctx.d.dry, short(json.dumps(answered[:1], ensure_ascii=False), 160))
     ctx.check("job delivered", end_of(job).get("outcome") == "delivered" or ctx.d.dry, json.dumps(end_of(job).get("outcome")))
-    ctx.finish_session(turn.question, "domanda")
+    finish(ctx, turn.question, "domanda")
 
 
 @row("H-048", "Job: notebook_edit changes one cell of a notebook, the others stay")
@@ -682,7 +770,7 @@ def h050(ctx):
     ctx.result.evidence.append(path.name)
     n = nonce(ctx)
     turn, job = run_job(ctx, f"Crea un progetto «verbale-{n}» con un file verbale.md che riporta le due parole chiave dette "
-                             "nella registrazione allegata.", attach=path)
+                             "nella registrazione allegata.", file=path)
     if job:
         md = next(iter(job["project"].rglob("verbale.md")), None)
         text = md.read_text().lower() if md else ""
@@ -713,13 +801,13 @@ def cloud_model(ctx, provider_words=("Haiku",)) -> str:
 
 @row("H-060", "Cloud chat model uses Arc's tools: write_file makes a file card")
 def h060(ctx):
-    ctx.new_session()
+    new_session(ctx)
     original = sc.selector_choice(ctx)
     item = cloud_model(ctx)
     word, n = ctx.rng.choice(hf.WORDS), nonce(ctx)
     egress = ctx.egress.mark()
     try:
-        turn = ctx.send(f"Scrivimi un file promemoria-{n}.txt che contenga soltanto la parola {word}.", timeout=180)
+        turn = send(ctx, f"Scrivimi un file promemoria-{n}.txt che contenga soltanto la parola {word}.", timeout=180)
         calls = [r for r in ctx.egress.records(egress) if r.get("outcome") == "ok"]
         ctx.check(f"answered by {item} (cloud-egress.jsonl ok)", calls or ctx.d.dry,
                   "; ".join(f"{r.get('provider')} {r.get('model')} {r.get('cost_usd')} $" for r in calls))
@@ -729,18 +817,20 @@ def h060(ctx):
         if original:
             sc.choose(ctx, original)
         ctx.d.key(KEY_ESCAPE)
-    ctx.finish_session(turn.question, "cloud-file")
+    finish(ctx, turn.question, "cloud-file")
 
 
 @row("H-061", "Cloud chat, project request without the folder's consent: stays on the Mac and says why")
 def h061(ctx):
-    ctx.new_session()
+    new_session(ctx)
     original = sc.selector_choice(ctx)
     item = cloud_model(ctx)
     n, since = nonce(ctx), time.time() - 2
     request = f"Crea un progetto «saluti-{n}» con un file ciao.txt che contiene la riga ciao {ctx.rng.choice(hf.WORDS)}."
     try:
-        turn = ctx.send(request, timeout=600)
+        cm.project_on(ctx, True)
+        turn = send(ctx, request, timeout=600)
+        cm.project_on(ctx, False)
         job = job_for(ctx, request[:50], since)
         turn.answer = ctx.answer_after(turn.question)
         ctx.check("note «Il progetto è rimasto sul Mac … serve il tuo consenso»", "consenso" in turn.answer or ctx.d.dry, short(turn.answer))
@@ -750,7 +840,7 @@ def h061(ctx):
         if original:
             sc.choose(ctx, original)
         ctx.d.key(KEY_ESCAPE)
-    ctx.finish_session(turn.question, "cloud-progetto")
+    finish(ctx, turn.question, "cloud-progetto")
 
 
 @row("H-062", "Cloud job with the folder's consent: the job's calls go to the cloud model")
@@ -760,13 +850,13 @@ def h062(ctx):
 
 @row("H-063", "Regression 2026-11-02: an xAI answer is counted in the budget (tokens and cost above 0)")
 def h063(ctx):
-    ctx.new_session()
+    new_session(ctx)
     original = sc.selector_choice(ctx)
     item = cloud_model(ctx, ("Grok",))
     question, product = ka.arithmetic(ctx.rng)
     egress = ctx.egress.mark()
     try:
-        turn = ctx.send(question, timeout=120)
+        turn = send(ctx, question, timeout=120)
         calls = [r for r in ctx.egress.records(egress) if r.get("provider") == "xai"]
         ctx.check(f"{item}: exact product", ka.has_number(turn.answer, product), short(turn.answer))
         ctx.check("xai egress with input tokens > 0 and cost > 0",
@@ -776,7 +866,7 @@ def h063(ctx):
         if original:
             sc.choose(ctx, original)
         ctx.d.key(KEY_ESCAPE)
-    ctx.finish_session(turn.question, "xai")
+    finish(ctx, turn.question, "xai")
 
 
 # =================================================================================================
@@ -795,7 +885,7 @@ def h070(ctx):
     turn = ask_about(ctx, path, q)
     route(ctx, turn)
     ctx.check(f"«{q}» → {a}", ka.has_text(turn.answer, a), short(turn.answer))
-    ctx.finish_session(turn.question, "regola-doc")
+    finish(ctx, turn.question, "regola-doc")
 
 
 @row("H-071", "Regression final28d: several questions plus «Rispondi in tre righe.» go by rule")
@@ -806,7 +896,7 @@ def h071(ctx):
     route(ctx, turn)
     for q, a in picked:
         ctx.check(f"«{q}» → {a}", ka.has_text(turn.answer, a), short(turn.answer))
-    ctx.finish_session(turn.question, "regola-tre")
+    finish(ctx, turn.question, "regola-tre")
 
 
 @row("H-072", "A table question in any wording is the chat by rule, never run_command")
@@ -818,7 +908,7 @@ def h072(ctx):
     ctx.check("route chat", turn.route == "chat" or ctx.d.dry, turn.summary())
     for year, total in totals.items():
         ctx.check(f"{year}: {hf.it(total)}", near(turn.answer, total), short(turn.answer))
-    ctx.finish_session(turn.question, "regola-tab")
+    finish(ctx, turn.question, "regola-tab")
 
 
 @row("H-073", "Regression final28l: a follow-up on an attached document answers (no «No user query found»)")
@@ -827,11 +917,11 @@ def h073(ctx):
     (q1, a1), (q2, a2) = ctx.rng.sample(facts, 2)
     t1 = ask_about(ctx, path, q1)
     ctx.check(f"first: {a1}", ka.has_text(t1.answer, a1), short(t1.answer))
-    t2 = ctx.send(f"E poi: {q2[0].lower()}{q2[1:]}", timeout=300)
+    t2 = send(ctx, f"E poi: {q2[0].lower()}{q2[1:]}", timeout=300)
     ctx.check(f"follow-up: {a2}", ka.has_text(t2.answer, a2), short(t2.answer))
     ctx.check("follow-up succeeded, no «No user query found»", t2.outcome == "succeeded" and "No user query" not in t2.answer,
               t2.summary())
-    ctx.finish_session(t1.question, "seguito")
+    finish(ctx, t1.question, "seguito")
 
 
 def saved_answer(marker: str) -> str | None:
@@ -852,19 +942,19 @@ def saved_answer(marker: str) -> str | None:
 @row("H-074", "Regression final28j: a saved answer keeps its line breaks after the chat is reopened")
 def h074(ctx):
     a = ctx.rng.randint(3, 9)
-    ctx.new_session()
-    turn = ctx.send(f"Fammi una tabella markdown con i numeri da 1 a {a} e i loro cubi.", timeout=240)
+    new_session(ctx)
+    turn = send(ctx, f"Fammi una tabella markdown con i numeri da 1 a {a} e i loro cubi.", timeout=240)
     content = saved_answer(turn.question[:40]) if not ctx.d.dry else ""
     ctx.check("webui.db: the saved answer has its newlines", ctx.d.dry or (content and content.count("\n") >= a),
               f"{(content or '').count(chr(10))} newlines for {a} rows")
-    ctx.new_session()
+    new_session(ctx)
     ctx.d.press("AXButton", "^" + turn.question[:30], window=WORK, required=False)
     time.sleep(2.5)
     lines = ctx.page_texts()
     pipes = [l for l in lines if l.count("|") > 3]
     ctx.check("reopened: the table shows as rows, not one line of pipes", not pipes and (ctx.d.dry or str(a ** 3) in "\n".join(lines)),
               short(pipes[0] if pipes else f"{len(lines)} texts", 160))
-    ctx.finish_session(turn.question, "a-capo")
+    finish(ctx, turn.question, "a-capo")
 
 
 @row("H-075", "The prewarm is off by default: an attached document is not read ahead")
@@ -876,21 +966,21 @@ def h075(ctx):
     ctx.check("arc-settings.json does not turn prewarm_documents on", not on, "")
     path, facts = doc_file(ctx, 30, "manuale")
     host, engine = log_since(HOST_LOG), ctx.engine.mark()
-    ctx.new_session()
-    ctx.note("attached", ctx.attach(path))
+    new_session(ctx)
+    ctx.note("attached", attach(ctx, path))
     ctx.d.wait(lambda: any("prewarm of" in l for l in host.lines()), 30)
     ctx.check("host log «prewarm of <file>: off»", ctx.d.dry or any("prewarm of" in l and ": off" in l for l in host.lines()),
               short(next((l for l in host.lines() if "prewarm" in l), "no prewarm line"), 200))
     ctx.check("engine log: no «prewarm … starts reading»", not any("prewarm" in l and "starts reading" in l for l in ctx.engine.lines(engine)), "")
     q, a = ctx.rng.choice(facts)
-    turn = ctx.send(q, timeout=300)
+    turn = send(ctx, q, timeout=300)
     ctx.check(f"«{q}» → {a}", ka.has_text(turn.answer, a), short(turn.answer))
-    ctx.finish_session(turn.question, "prewarm")
+    finish(ctx, turn.question, "prewarm")
 
 
 @row("H-076", "Regression final27: while a chat answers, the status bar and Attività di Arc «IN CORSO» agree")
 def h076(ctx):
-    ctx.new_session()
+    new_session(ctx)
     text = f"{TEST_PREFIX} Scrivi un racconto di circa duecento parole su un faro e un gabbiano."
     ctx.type_in_composer(text)
     since = ctx.events.mark()
@@ -903,20 +993,21 @@ def h076(ctx):
     ctx.check("Attività di Arc lists «Arc · Risponde in chat»", listed or ctx.d.dry, "")
     ctx.d.wait(lambda: any(r.get("event") == "terminal" for r in ctx.events.records(since)), 240)
     ctx.work_window()
-    ctx.finish_session(text, "in-corso")
+    finish(ctx, text, "in-corso")
 
 
 @row("H-077", "Regression final27 21:56: searching the model selector shows no Ollama «Scarica» row")
 def h077(ctx):
-    ctx.new_session()
+    new_session(ctx)
     sc.selector_items(ctx)
     query = f"grok{ctx.rng.randint(10, 99)}"
-    field = ctx.d.find("AXTextField", "*", window=WORK, web=True, within="^" + "Modello scelto", limit=1) or \
-        ctx.d.find("AXTextField", "~Cerca", window=WORK, web=True, limit=1)
-    if not field and not ctx.d.dry:
+    # The open list keeps the keyboard focus in its own search box, which has no name in the
+    # accessibility tree (night run 2026-11-04: «search field was not found»): type as a person does.
+    ctx.d.type(query)
+    typed = ctx.d.wait(lambda: ctx.d.find("AXTextField", "v~" + query, window=WORK, web=True, limit=1), 4)
+    if not typed and not ctx.d.dry:
         ctx.d.key(KEY_ESCAPE)
-        raise sc.Blocked("the selector's search field was not found")
-    ctx.d.set("AXTextField", "~Cerca", query, window=WORK, web=True, required=False)
+        raise Blocked(f"«{query}» did not reach the selector's search box")
     time.sleep(1.5)
     rows = [r.get("desc") or r.get("title") or "" for r in ctx.d.find("*", "~Scarica", window=WORK, web=True)]
     ctx.check(f"no «Scarica» / Ollama row after typing «{query}»", not rows, "; ".join(rows[:3]))
@@ -938,7 +1029,11 @@ def loaded_models() -> list[str]:
 @row("H-080", "Memory plan: with Arc idle, Heavy is resident first (Light beside it when it fits)")
 def h080(ctx):
     models = loaded_models()
-    ctx.check("Heavy (qwen3.6 35b) resident", ctx.d.dry or any("35b" in m or "qwen3.6" in m for m in models), ", ".join(models) or "none")
+    swap = sc.swap_used_mb() / 1024
+    ctx.check("Heavy (qwen3.6 35b) resident", ctx.d.dry or any("35b" in m or "qwen3.6" in m for m in models),
+              f"{', '.join(models) or 'none'}; swap {swap:.1f} GB")
+    unloads = [l for l in Tail(SUPPORT / "engine.log").lines(0)[-4000:] if "qwen3.6" in l and "unloaded" in l]
+    ctx.note("last Heavy unload in engine.log", short(unloads[-1] if unloads else "none", 200))
     plan = [l for l in Tail(SUPPORT / "engine.log").lines(0)[-4000:] if "plan" in l.lower() and "heavy" in l.lower()]
     ctx.note("engine plan line", short(plan[-1] if plan else "none", 200))
 
@@ -947,17 +1042,17 @@ def h080(ctx):
 def h081(ctx):
     path, facts = doc_file(ctx, 90, "relazione")
     engine = ctx.engine.mark()
-    ctx.new_session()
-    ctx.note("attached", ctx.attach(path))
+    new_session(ctx)
+    ctx.note("attached", attach(ctx, path))
     ctx.d.wait(lambda: False, 60)  # indexing time, in the background
     lines = [l for l in ctx.engine.lines(engine) if "embedding" in l and ("not loaded" in l or "servono" in l or "needed" in l)]
     same = Counter(re.sub(r"^\S+\s+\S+\s+", "", l) for l in lines).most_common(1)
     ctx.check("at most 3 refusals of the documents model, none repeated", len(lines) <= 3 and (not same or same[0][1] <= 2),
               f"{len(lines)} lines; {short(lines[-1] if lines else '', 160)}")
     q, a = ctx.rng.choice(facts)
-    turn = ctx.send(q, timeout=420)
+    turn = send(ctx, q, timeout=420)
     ctx.check(f"«{q}» → {a}", ka.has_text(turn.answer, a), short(turn.answer))
-    ctx.finish_session(turn.question, "indice")
+    finish(ctx, turn.question, "indice")
 
 
 @row("H-082", "Regression final27 14:05: «Tieni a mente che…» makes one memory proposal, not two")
@@ -965,8 +1060,8 @@ def h082(ctx):
     fact = f"preferisco i grafici a barre orizzontali con etichette {ctx.rng.choice(hf.WORDS)}"
     folder = SUPPORT / "memory"
     since = time.time() - 2
-    ctx.new_session()
-    turn = ctx.send(f"Tieni a mente che {fact}.", timeout=180)
+    new_session(ctx)
+    turn = send(ctx, f"Tieni a mente che {fact}.", timeout=180)
     ctx.d.wait(lambda: False, 30)  # the proposal is written after the answer
     hits = 0
     for p in folder.rglob("*.json") if folder.exists() else []:
@@ -974,7 +1069,7 @@ def h082(ctx):
             hits += p.read_text(errors="replace").count(fact.split(" etichette ")[1])
     ctx.check("exactly one proposal holds the fact", ctx.d.dry or hits == 1, f"{hits} occurrences in memory/*.json")
     ctx.note("cleanup", f"proposal «{fact}» left in Memoria › Da confermare for the coordinator to delete")
-    ctx.finish_session(turn.question, "memoria")
+    finish(ctx, turn.question, "memoria")
 
 
 # =================================================================================================
@@ -982,14 +1077,23 @@ def h082(ctx):
 # =================================================================================================
 
 def in_english(ctx, body) -> None:
+    """English for the row, Italian again after it. The language is read from the app's menus each
+    time (common.running_language), never trusted from the driver: on 2026-11-04 a restart came back
+    in Italian while the driver said English, and every later row looked for English titles."""
+    ctx.d.language = cmn.running_language(ctx)
     if ctx.d.language != "it":
-        raise NotRun("Earendel already runs in English: the row starts from Italian")
+        raise NotRun("Earendel runs in English already: the row starts from Italian")
     try:
         sc._switch_language(ctx, "English", "en")
+        ctx.d.language = cmn.running_language(ctx) if not ctx.d.dry else "en"
+        if ctx.d.language != "en":
+            raise Blocked("«Riavvia ora» with English chosen came back in Italian")
         body()
     finally:
+        ctx.d.language = cmn.running_language(ctx) if not ctx.d.dry else ctx.d.language
         if ctx.d.language == "en":
             sc._switch_language(ctx, "Italiano", "it")
+            ctx.d.language = cmn.running_language(ctx) if not ctx.d.dry else "it"
 
 
 @row("H-090", "English: Capabilities lists «Query tables» for query_table")
@@ -1012,7 +1116,7 @@ def h091(ctx):
             if y == 2024:
                 ctx.check(f"{cat} 2024: {total}", near(turn.answer, total), short(turn.answer))
         ctx.check("answer in English", not italian_question(turn.answer), short(turn.answer))
-        ctx.finish_session(turn.question, "en-table")
+        finish(ctx, turn.question, "en-table")
     in_english(ctx, body)
 
 
@@ -1026,24 +1130,24 @@ def h092(ctx):
         ctx.check("no Italian «Non riesco a preparare la tabella»", "Non riesco a preparare" not in turn.answer, short(turn.answer))
         ctx.check("an English reason, no figure", re.search(r"\b(cannot|can't|could not|unable)\b", turn.answer, re.I)
                   and not figures(turn.answer), short(turn.answer))
-        ctx.finish_session(turn.question, "en-broken")
+        finish(ctx, turn.question, "en-broken")
     in_english(ctx, body)
 
 
 @row("H-093", "English: a cloud answer's note «Answer from … left the Mac» (one short cloud call)")
 def h093(ctx):
     def body():
-        ctx.new_session()
+        new_session(ctx)
         original = sc.selector_choice(ctx)
         cloud_model(ctx)
         question, product = ka.arithmetic(ctx.rng)
         try:
-            turn = ctx.send(question.replace("Quanto fa", "What is") if "Quanto fa" in question else question, timeout=120)
+            turn = send(ctx, question.replace("Quanto fa", "What is") if "Quanto fa" in question else question, timeout=120)
             ctx.check("no Italian «Risposta da … è uscita dal Mac»", "Risposta da" not in turn.answer, short(turn.answer))
             ctx.check("exact product", ka.has_number(turn.answer, product), short(turn.answer))
         finally:
             if original:
                 sc.choose(ctx, original)
             ctx.d.key(KEY_ESCAPE)
-        ctx.finish_session(turn.question, "en-cloud")
+        finish(ctx, turn.question, "en-cloud")
     in_english(ctx, body)
