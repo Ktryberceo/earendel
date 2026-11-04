@@ -1581,3 +1581,9 @@
 "No" = "No";
 "Rispondimi in inglese." = "Answer me in English.";
 "Rispondimi in italiano." = "Answer me in Italian.";
+
+/* Impostazioni › Voce: hearing a voice before choosing it */
+"Ascolta" = "Listen";
+"Ascolta la voce scelta" = "Listen to the chosen voice";
+"Il motore vocale non risponde: riprova tra poco." = "The voice engine is not answering: try again shortly.";
+"Anteprima della voce non riuscita." = "The voice sample could not be played.";

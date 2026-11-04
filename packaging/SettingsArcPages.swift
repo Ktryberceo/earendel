@@ -75,6 +75,14 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     let readAloud = SettingsControl.toggle(nil, nil)
     let voiceName = SettingsControl.popup(VoiceSettings.voices.map(\.title), nil, nil)
     private(set) var voiceRow: SettingsRow!
+    /// «Ascolta»: one sentence in the chosen voice (VoicePreview.swift), with read-aloud on or off.
+    let voiceListen = SettingsButton(title: L("Ascolta"), target: nil, action: nil)
+    let voiceSpinner = NSProgressIndicator()
+    lazy var voicePreview: VoicePreview = {
+        let preview = VoicePreview()
+        preview.onChange = { [weak self] state in self?.showPreview(state) }
+        return preview
+    }()
 
     /// Hooks the work window sets; without one the control does nothing.
     var onNoticesChanged: (() -> Void)?
@@ -326,7 +334,15 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     func voicePage() -> NSView {
         wire(dictationShortcut, #selector(recordDictation(_:)))
         for control in [voiceLanguage, voiceMax, readAloud, voiceName] as [NSControl] { wire(control, #selector(voiceChanged(_:))) }
-        voiceRow = SettingsRow("voiceName", control: voiceName)
+        wire(voiceListen, #selector(listenPressed(_:)))
+        voiceListen.identifier = NSUserInterfaceItemIdentifier("voiceListen")
+        voiceListen.setAccessibilityLabel(L("Ascolta la voce scelta"))
+        voiceSpinner.style = .spinning
+        voiceSpinner.controlSize = .small
+        voiceSpinner.isDisplayedWhenStopped = false
+        let voiceControl = NSStackView(views: [voiceSpinner, voiceName, voiceListen])
+        voiceControl.spacing = 6
+        voiceRow = SettingsRow("voiceName", control: voiceControl)
         return SettingsPageView(title: L("Voce"), summary: SettingsSection.voice.summary, groups: [
             SettingsGroup(L("Dettatura"), footnote: L("Il riconoscimento della voce gira sul Mac: l’audio non esce."), [
                 SettingsRow("dictationShortcut", control: dictationShortcut), SettingsRow("voiceLanguage", control: voiceLanguage),
@@ -558,8 +574,25 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         defaults.set(VoiceSettings.languages[max(0, voiceLanguage.indexOfSelectedItem)].id, forKey: VoiceSettings.languageKey)
         defaults.set(VoiceSettings.durations[max(0, voiceMax.indexOfSelectedItem)], forKey: VoiceSettings.maxSecondsKey)
         defaults.set(readAloud.state == .on, forKey: VoiceSettings.readAloudKey)
-        defaults.set(VoiceSettings.voices[max(0, voiceName.indexOfSelectedItem)].id, forKey: VoiceSettings.voiceKey)
+        let voice = VoiceSettings.voices[max(0, voiceName.indexOfSelectedItem)].id
+        let picked = (sender as AnyObject?) === voiceName && voice != VoiceSettings.voice(defaults)
+        defaults.set(voice, forKey: VoiceSettings.voiceKey)
         onVoiceChanged?()
+        // Another voice chosen: hear it at once.
+        if picked { voicePreview.play(voice: voice) }
+    }
+
+    @objc func listenPressed(_ sender: Any?) {
+        voicePreview.toggle(voice: VoiceSettings.voice(defaults))
+    }
+
+    private func showPreview(_ state: VoicePreview.State) {
+        switch state {
+        case .loading: voiceSpinner.startAnimation(nil)
+        default: voiceSpinner.stopAnimation(nil)
+        }
+        voiceListen.title = state == .loading || state == .playing ? L("Ferma") : L("Ascolta")
+        if case .failed(let message) = state { voiceRow?.say(message, problem: true) } else { voiceRow?.say("") }
     }
 
     // MARK: - Shortcuts
