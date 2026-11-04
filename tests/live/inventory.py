@@ -46,6 +46,46 @@ def load(part: str) -> list[Row]:
     return list(module.CHECKS)
 
 
+TIDY = '''tell application "System Events" to tell process "Earendel"
+set n to 0
+repeat 6 times
+  set ds to (every window whose subrole is "AXDialog")
+  set found to false
+  repeat with d in ds
+    if exists button "Annulla" of d then
+      click button "Annulla" of d
+      set n to n + 1
+      set found to true
+      exit repeat
+    end if
+  end repeat
+  if not found then exit repeat
+  delay 0.4
+end repeat
+set p to count of (every window whose name is "Apri")
+return (n as text) & " " & (p as text)
+end tell'''
+
+
+def tidy(ctx) -> str:
+    """Cancels what a row left open (never confirms): dialogs through «Annulla», open panels through
+    Esc. Night of 2026-11-03: three «Eliminare questo ricordo?», «Installare il connettore di
+    Blender?» and three «Apri» panels left by part D disabled every menu of part E."""
+    if ctx.d.dry:
+        return ""
+    import subprocess
+    done = subprocess.run(["osascript", "-e", TIDY], capture_output=True, text=True).stdout.split()
+    cancelled, panels = (int(done[0]), int(done[1])) if len(done) == 2 else (0, 0)
+    for _ in range(panels):
+        subprocess.run(["osascript", "-e", 'tell application "System Events" to tell process "Earendel"\n'
+                        'set frontmost to true\nperform action "AXRaise" of window "Apri"\nend tell'],
+                       capture_output=True)
+        time.sleep(0.5)
+        ctx.d.key(53)  # Esc
+        time.sleep(0.6)
+    return f"tidied {cancelled} dialog(s), {panels} panel(s)" if cancelled or panels else ""
+
+
 def write_md(out: Path, part: str) -> None:
     rows = {}
     for line in (out / f"{part}.jsonl").read_text().splitlines():
@@ -98,6 +138,12 @@ def main(argv: list[str]) -> int:
             status, evidence = "BLOCKED", f"check error: {e!r} {traceback.format_exc(limit=2)[-300:]}"
         if status not in STATUSES:
             status, evidence = "BLOCKED", f"unknown status {status!r}: {evidence}"
+        try:
+            left = tidy(ctx)
+        except Exception as e:  # tidying must never stop the run
+            left = f"tidy failed: {e!r}"
+        if left:
+            evidence = f"{evidence} [left open: {left}]"
         rec = {"id": row.id, "title": row.title, "status": status, "evidence": evidence,
                "at": time.strftime("%H:%M:%S"), "seconds": time.monotonic() - t0, "dry": a.dry_run}
         with (out / f"{part}.jsonl").open("a") as f:
