@@ -62,6 +62,8 @@ una risposta. Non uso un ragionamento interrotto come risposta. Prova con una do
 circoscritta; se ti serve un programma, usa Progetto.";
 pub const TOOLS_EXPIRED: &str = "Questa richiesta è scaduta dopo {seconds} s: Arc aveva usato {tools} strumenti ma non aveva \
 ancora scritto una risposta. Non uso una risposta parziale.";
+pub const TOOL_EXPIRED: &str = "Questa richiesta è scaduta dopo {seconds} s: Arc aveva usato 1 strumento ma non aveva \
+ancora scritto una risposta. Non uso una risposta parziale.";
 pub const ENDED_EMPTY: &str = "Arc ha terminato senza scrivere una risposta{after}. Non invento un risultato: \
 riprova la domanda.";
 pub const CANCELLED: &str = "Richiesta annullata.";
@@ -510,12 +512,17 @@ pub fn extend(turn: &mut Value, prose: &str, now: f64) {
     if truthy(get(turn, "file_contract")) {
         return;
     }
+    // Progress is the visible answer growing or a new tool call: a turn still calling tools is
+    // working, not silent (live final28m: stopped at the 45 s extraction limit after one tool).
     let shown = num(get(turn, "shown_chars")).unwrap_or(0.0);
     let chars = len(prose);
-    if chars as f64 <= shown {
+    let tools = num(get(turn, "tools_seen")).unwrap_or(0.0);
+    let counted = num(get(turn, "tools_extended")).unwrap_or(0.0);
+    if chars as f64 <= shown && tools <= counted {
         return;
     }
-    turn["shown_chars"] = json!(chars);
+    turn["shown_chars"] = json!(chars.max(shown as usize));
+    turn["tools_extended"] = json!(tools.max(counted) as i64);
     let started = num(get(turn, "started_at")).unwrap_or(now);
     let deadline = num(get(turn, "deadline")).unwrap_or(now);
     let read = num(get(turn, "read_s")).unwrap_or(0.0);
@@ -556,7 +563,8 @@ pub fn expired(turn: &Value, prose: &str, now: f64) -> Value {
     }
     let tools = num(get(turn, "tools_seen")).unwrap_or(0.0) as i64;
     if tools > 0 {
-        let text = tr(TOOLS_EXPIRED).replace("{seconds}", &seconds.to_string()).replace("{tools}", &tools.to_string());
+        let template = if tools == 1 { tr(TOOL_EXPIRED) } else { tr(TOOLS_EXPIRED) };
+        let text = template.replace("{seconds}", &seconds.to_string()).replace("{tools}", &tools.to_string());
         return outcome("scaduta", &text, false, false, true);
     }
     if streaming && truthy(get(turn, "thought_seen")) {
@@ -747,6 +755,38 @@ mod tests {
         for text in ["Calcola la media di 4, 6 e 8", "calcola 17 * 23", "Calcola quanto spendo in un anno a 40 euro al mese"] {
             assert_eq!(choose(text, false, true, &routes).kind, CALCULATION, "{text}");
         }
+    }
+
+    /// Live final28m: «Arc aveva usato 1 strumenti»; one tool is «1 strumento», in English «1 tool».
+    #[test]
+    fn one_tool_reads_singular_in_both_languages() {
+        let turn = json!({"kind": EXTRACTION, "started_at": 0.0, "tools_seen": 1});
+        let text = |english: bool| {
+            earendel_i18n::FORCED.with(|f| f.set(Some(english)));
+            let out = expired(&turn, "", 45.5);
+            earendel_i18n::FORCED.with(|f| f.set(None));
+            out["text"].as_str().unwrap().to_string()
+        };
+        assert!(text(false).contains("aveva usato 1 strumento ma"), "{}", text(false));
+        assert!(text(true).contains("had used 1 tool but"), "{}", text(true));
+        let two = json!({"kind": EXTRACTION, "started_at": 0.0, "tools_seen": 2});
+        assert!(expired(&two, "", 45.5)["text"].as_str().unwrap().contains("2 strumenti ma"));
+    }
+
+    /// Live final28m: a project-session turn was stopped at the 45 s extraction limit while it was
+    /// still calling tools. A new tool call is progress, as a growing answer is: the limit starts
+    /// again, up to the same ceiling.
+    #[test]
+    fn a_new_tool_call_gives_the_turn_its_limit_again() {
+        let mut turn = json!({"kind": EXTRACTION, "started_at": 0.0, "deadline": 45.0});
+        turn["tools_seen"] = json!(1);
+        extend(&mut turn, "", 40.0);
+        assert_eq!(turn["deadline"].as_f64(), Some(85.0), "{turn}");
+        extend(&mut turn, "", 80.0);
+        assert_eq!(turn["deadline"].as_f64(), Some(85.0), "the same tool count is no new progress");
+        turn["tools_seen"] = json!(2);
+        extend(&mut turn, "", 590.0);
+        assert_eq!(turn["deadline"].as_f64(), Some(CEILING_S), "never past the ceiling: {turn}");
     }
 
     /// rc1 trial 2026-10-29 (Q19): a 212 KB register was cut on the 120 s analysis limit while
