@@ -687,7 +687,7 @@ impl NativeEnv {
         let _hold = earendel_job::jobs_host::Workspace::root(&job.workspace.rust).ok().flatten().map(|root| CloudHold(PathBuf::from(root)));
         let job2 = job.clone();
         let env = self.clone();
-        self.await_job(
+        let ran = self.await_job(
             async move {
                 env.job_future(&job2, |j, h| {
                     Box::pin(async move {
@@ -707,7 +707,9 @@ impl NativeEnv {
                 .await
             },
             scope,
-        )
+        );
+        close_dropped_board(&job.job.board(), &ran);
+        ran
     }
 
     fn construct_job(&self, choice: &JobChoice, args: &[Value], kwargs: &Map<String, Value>) -> R<Value> {
@@ -1589,6 +1591,20 @@ fn end_board(job: &Job, ran: &earendel_job::jobs_host::JR<Value>) {
     job.board().end(status, &summary);
 }
 
+/// A cancel or an expired scope drops the job's future before `end_board` runs: its row would stay
+/// «Al lavoro» in IN CORSO with its timer counting (live final28m). A row the job closed keeps its end.
+fn close_dropped_board(board: &earendel_job::agent_board::Board, ran: &R<Value>) {
+    use earendel_job::agent_board::Status;
+    if !board.running() {
+        return;
+    }
+    match ran {
+        Err(RtErr::Cancelled) => board.end(Status::Stopped, crate::language::tr("Fermato dalla persona")),
+        Err(RtErr::Expired(_)) => board.end(Status::Failed, "timeout"),
+        _ => {}
+    }
+}
+
 /// The limits of arc-settings.json a new job takes (the rest of `cfg` stays the scripts' values).
 fn apply_limits(cfg: &mut earendel_job::developer_tools::ToolsConfig, arc: &crate::arc_settings::ArcSettings) {
     cfg.generation_retries = arc.generation_retries;
@@ -1790,4 +1806,34 @@ fn today_and_person(job: &NativeJob) -> String {
     let today = arc.today_line();
     let head = match arc.personality_line() { Some(tone) => format!("{today}\n{tone}"), None => today };
     if person.is_empty() { head } else { format!("{head}\n{person}") }
+}
+
+#[cfg(test)]
+mod board_end_tests {
+    use super::close_dropped_board;
+    use crate::developer_runtime::RtErr;
+    use earendel_job::agent_board::Board;
+    use serde_json::json;
+
+    /// Live final28m 03:20: a cancelled job stayed «Al lavoro» in IN CORSO with its timer running,
+    /// because the cancel drops the job's future before `end_board` runs.
+    #[test]
+    fn a_job_dropped_by_its_cancel_or_deadline_leaves_in_corso() {
+        for (out, status) in [(Err(RtErr::Cancelled), "stopped"), (Err(RtErr::Expired(0)), "failed")] {
+            let board = Board::default();
+            board.begin(None, None, Some("j1"), "qwen3.6:35b-coding", "[prova] saluta.py");
+            close_dropped_board(&board, &out);
+            assert!(!board.running(), "{status}");
+            assert_eq!(board.snapshot(1.0)["status"], json!(status));
+        }
+        let ended = Board::default();
+        ended.begin(None, None, Some("j2"), "m", "g");
+        ended.end(earendel_job::agent_board::Status::Done, "Consegnato");
+        close_dropped_board(&ended, &Err(RtErr::Cancelled));
+        assert_eq!(ended.snapshot(1.0)["status"], json!("done"), "a row the job closed keeps its own end");
+        let running = Board::default();
+        running.begin(None, None, Some("j3"), "m", "g");
+        close_dropped_board(&running, &Ok(json!({"ok": true})));
+        assert!(running.running(), "only a job that never closed its row is closed here");
+    }
 }

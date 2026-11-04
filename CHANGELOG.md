@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Comandi di Arc: a cancelled job leaves «IN CORSO»
+- A job cancelled or stopped by its deadline stayed «Al lavoro» in IN CORSO with its timer counting, while its
+  state file said «cancelled»: the cancel drops the job before it closes its row. The row now ends with the job
+  in every state («Fermato», or failed on the deadline), so «Lavori di questa sessione» shows it ended.
+
 ### Presentation: Rifai then Salva keeps a hand-made window layout
 - A layout that is none of Semplice, Sviluppo and Concentrato read as Semplice in «Rivedi la presentazione»,
   and Salva wrote Semplice over it. It now stays unless the person picks a layout.
