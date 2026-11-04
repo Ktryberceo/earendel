@@ -64,6 +64,8 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
 
     private(set) var flow: OnboardingFlow
     private let startLanguage: String
+    /// The answers the presentation began with: Salva writes voice and layout only when changed.
+    private let startAnswers: OnboardingAnswers
     private(set) var finished = false
     private(set) var greeting = ""
     private(set) var memoryFailures: [String] = []
@@ -109,6 +111,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         var answers = store.current(accent: look.accent, theme: look.theme)
         if !look.accents.contains(where: { $0.id == answers.accent }) { answers.accent = look.accents.first?.id ?? "" }
         startLanguage = answers.language
+        startAnswers = answers
         flow = OnboardingFlow(voice: voice, answers: answers)
         super.init(frame: .zero)
         build()
@@ -319,7 +322,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     private func saveAll() {
         let answers = flow.answers
         look.save(answers.accent, answers.theme)
-        store.save(answers, voiceShown: voiceShown)
+        store.save(answers, voiceShown: voiceShown, from: startAnswers)
         onLayout()
         NotificationCenter.default.post(name: AvatarPrefs.changed, object: nil)
         finished = true
