@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Impostazioni › Chat › Personalità changes the answers
+- Concisa, Calorosa, Didattica and Tecnica gave practically the same answer as «Come sempre» (80-83 words, the
+  same text): one «Tono: …» line among the system message's first lines was ignored. Each personality is now
+  one concrete instruction (Concisa: at most 3 sentences; Calorosa: an encouraging opening and an offer of help;
+  Didattica: numbered steps and an example; Tecnica: exact technical terms, no analogies) at the end of the
+  person's message, and the last of a job's context lines.
+
 ### Sidebar: one session row lights up at a time
 - Scrolling the session list under a still pointer left several rows highlighted at once: a row got the
   pointer's arrival and never its departure. A new hover now clears the previous one, and a scroll checks where

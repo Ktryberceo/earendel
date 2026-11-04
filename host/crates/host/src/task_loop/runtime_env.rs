@@ -1801,11 +1801,14 @@ fn today_and_person(job: &NativeJob) -> String {
     let root = earendel_job::jobs_host::Workspace::root(&job.workspace.rust).ok().flatten();
     let file = root.and_then(|r| crate::personal_memory::path_for_workspace(&crate::personal_memory::dir(), std::path::Path::new(&r)));
     let person = file.map(|f| crate::personal_memory::job_line_at(&f, true)).unwrap_or_default();
-    // Impostazioni › Chat: the chosen time zone and tone (arc_settings.rs).
+    // Impostazioni › Chat: the chosen time zone and personality (arc_settings.rs), the personality last.
     let arc = crate::arc_settings::ArcSettings::current();
-    let today = arc.today_line();
-    let head = match arc.personality_line() { Some(tone) => format!("{today}\n{tone}"), None => today };
-    if person.is_empty() { head } else { format!("{head}\n{person}") }
+    personality_last(&arc.today_line(), &person, arc.personality_line())
+}
+
+/// Today's line, the owner's profile, then the personality: the last line of the job's context.
+fn personality_last(today: &str, person: &str, personality: Option<&str>) -> String {
+    [Some(today), Some(person), personality].into_iter().flatten().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
 #[cfg(test)]
@@ -1835,5 +1838,17 @@ mod board_end_tests {
         running.begin(None, None, Some("j3"), "m", "g");
         close_dropped_board(&running, &Ok(json!({"ok": true})));
         assert!(running.running(), "only a job that never closed its row is closed here");
+    }
+}
+
+#[cfg(test)]
+mod personality_tests {
+    /// Live final28p: the personality changed nothing where it sat; in a job it is the context's last line.
+    #[test]
+    fn a_jobs_personality_is_its_last_context_line() {
+        let concise = crate::arc_settings::PERSONALITIES[0].1;
+        assert_eq!(super::personality_last("Oggi è lunedì.", "La persona: Giuseppe.", Some(concise)), format!("Oggi è lunedì.\nLa persona: Giuseppe.\n{concise}"));
+        assert_eq!(super::personality_last("Oggi è lunedì.", "", Some(concise)), format!("Oggi è lunedì.\n{concise}"));
+        assert_eq!(super::personality_last("Oggi è lunedì.", "", None), "Oggi è lunedì.");
     }
 }
