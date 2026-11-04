@@ -604,6 +604,21 @@ func execute(_ args: [String]) throws -> String {
         usleep(100_000)
         pointer(.leftMouseUp, points.last!, .left, [], clicks: 1)
 
+    case "scroll":
+        // scroll <x> <y> <lines>: the pointer moved to (x, y), then one scroll-wheel event of `lines`
+        // lines (positive: up, toward older text). Only --foreground runs use it (a terminal's
+        // scroll-back, a long chat's header line).
+        guard o.positional.count >= 3, let x = Double(o.positional[0]), let y = Double(o.positional[1]),
+              let lines = Int32(o.positional[2]) else { throw Failure(code: 2, message: "usage: scroll <x> <y> <lines>") }
+        let at = try onDisplay(x, y, "scroll")
+        pointer(.mouseMoved, at, .left, [])
+        usleep(80_000)
+        let e = CGEvent(scrollWheelEvent2Source: CGEventSource(stateID: .hidSystemState), units: .line, wheelCount: 1,
+                        wheel1: lines, wheel2: 0, wheel3: 0)!
+        e.location = at
+        e.post(tap: .cghidEventTap)
+        usleep(120_000)
+
     case "frame":
         // frame <pid> <role> <match>: the element's frame in global screen points, "x y w h".
         let n = try target(try pid(), o)

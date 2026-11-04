@@ -195,8 +195,24 @@ def open_shell(ctx) -> str:
     return (added or ["zsh 1"])[0]
 
 
+def screens(ctx) -> list[str]:
+    """Every shell's screen as accessibility shows it. Hidden shells (other tabs) stay in the
+    accessibility tree with their screens (rerun C-038, 2026-11-04: the first «Terminale» was a
+    hidden tab's), so a check reads them all and tells them apart by its own markers."""
+    return [r.get("value", "") for r in ctx.d.find("AXTextArea", "=" + ctx.L("Terminale"), window=WORK)]
+
+
 def screen(ctx) -> str:
-    return ctx.d.value("AXTextArea", "=" + ctx.L("Terminale"), window=WORK)
+    return "\n".join(screens(ctx))
+
+
+def flat(text: str) -> str:
+    """Text without white space: a long command wraps on a narrow terminal (rerun C-055…C-058)."""
+    return re.sub(r"\s+", "", text)
+
+
+def on_screen(ctx, text: str) -> bool:
+    return flat(text) in flat(screen(ctx))
 
 
 def shell_focus(ctx) -> None:
@@ -214,7 +230,7 @@ def shell_type(ctx, text: str) -> str:
     """Puts `text` on the shown shell's command line, proved on its screen, without Return: the
     tab pressed (focus), the text typed (pasted in --foreground); then once more after a real click
     on the terminal, the line cleared with ⌃U first."""
-    landed = lambda: text[-30:] in screen(ctx)
+    landed = lambda: on_screen(ctx, text[-30:])
     for attempt in range(2):
         shell_focus(ctx)
         if attempt and ctx.d.foreground:
@@ -232,7 +248,7 @@ def shell_run(ctx, command: str) -> None:
 
 
 def wait_screen(ctx, text: str, timeout: float = 8) -> bool:
-    return bool(ctx.d.wait(lambda: text in screen(ctx), timeout))
+    return bool(ctx.d.wait(lambda: on_screen(ctx, text), timeout))
 
 
 def close_shell(ctx, tab: str) -> bool:
@@ -481,9 +497,15 @@ def stop_shown_job(ctx) -> str:
 # --- the Attività di Arc page ------------------------------------------------------------------
 
 def open_activity(ctx) -> bool:
+    """Attività di Arc open, with its filters on screen (Blocked otherwise: rerun C-070 found no
+    «Filtra per stato» right after the press)."""
     ctx.work_window()
-    ctx.d.press("AXButton", "=" + ctx.L("Attività di Arc"), window=WORK)
-    return bool(ctx.d.wait(lambda: ctx.d.find("AXButton", "=" + ctx.L("Torna alla conversazione"), window=WORK, limit=1), 6)) or ctx.d.dry
+    shown = lambda: ctx.d.find("AXPopUpButton", "=" + ctx.L("Filtra per stato"), window=WORK, limit=1)
+    if not shown():
+        ctx.d.press("AXButton", "=" + ctx.L("Attività di Arc"), window=WORK)
+    if ctx.d.dry or ctx.d.wait(shown, 8):
+        return True
+    raise Blocked("Attività di Arc showed no «Filtra per stato» within 8 s of its sidebar row")
 
 
 def close_activity(ctx) -> None:
@@ -512,6 +534,75 @@ def popup_choose(ctx, popup: str, item: str, window: str = WORK) -> bool:
 def popup_value(ctx, popup: str, window: str = WORK) -> str:
     rows = ctx.d.find("AXPopUpButton", popup, window=window, limit=1)
     return rows[0].get("value", "") if rows else ""
+
+
+# --- pointer rows (--foreground) and what they open ---------------------------------------------
+
+def needs_pointer(ctx, what: str):
+    """None when the row may use a real pointer; else its NOT_RUN: pointer events go to the HID
+    stream and are allowed only in --foreground runs (livekit._pointer)."""
+    if ctx.d.foreground:
+        return None
+    return "NOT_RUN", f"{what} needs a real pointer: run the part with --foreground"
+
+
+def width_of(ctx, role: str, match: str, **kw) -> float:
+    f = ctx.d.frame(role, match, window=WORK, **kw)
+    return f.w if f else 0.0
+
+
+def height_of(ctx, role: str, match: str, **kw) -> float:
+    f = ctx.d.frame(role, match, window=WORK, **kw)
+    return f.h if f else 0.0
+
+
+def window_size(ctx) -> tuple[int, int] | None:
+    code, out = ctx.d.run("winattr", WORK, "AXSize", quiet=True)
+    try:
+        w, h = out.split()
+        return int(w), int(h)
+    except ValueError:
+        return None
+
+
+def set_window_size(ctx, w: int, h: int) -> tuple[int, int] | None:
+    ctx.d.run("winattr", WORK, "AXSize", f"{w} {h}")
+    time.sleep(0.8)
+    return window_size(ctx)
+
+
+def front_app() -> str:
+    return subprocess.run(["osascript", "-e", 'tell application "System Events" to get name of first process whose frontmost is true'],
+                          capture_output=True, text=True, timeout=10).stdout.strip()
+
+
+def finder_front() -> str:
+    return subprocess.run(["osascript", "-e", 'tell application "Finder" to get POSIX path of (target of front window as alias)'],
+                          capture_output=True, text=True, timeout=10).stdout.strip()
+
+
+def finder_selection() -> str:
+    return subprocess.run(["osascript", "-e", 'tell application "Finder" to get POSIX path of (item 1 of (get selection) as alias)'],
+                          capture_output=True, text=True, timeout=10).stdout.strip()
+
+
+def close_finder_window(folder: str) -> None:
+    """Closes the Finder window this row opened (only one showing `folder`)."""
+    if folder:
+        subprocess.run(["osascript", "-e", f'tell application "Finder" to close (every window whose target is (POSIX file "{folder}" as alias))'],
+                       capture_output=True, timeout=10)
+
+
+def close_document(app: str, name: str) -> None:
+    """Closes the windows of `app` whose name holds `name` (the file a row opened), nothing else."""
+    if app and name and app not in ("Earendel", "Finder"):
+        subprocess.run(["osascript", "-e", f'tell application "{app}" to close (every window whose name contains "{name}")'],
+                       capture_output=True, timeout=15)
+
+
+def row_match(ctx, name: str, folder: bool = False) -> str:
+    """The tree row's cell: a file's name, a folder's «Cartella NAME» (ProjectPanel.swift)."""
+    return "=" + (ctx.L("Cartella ") + name if folder else name)
 
 
 # =============================================================================================

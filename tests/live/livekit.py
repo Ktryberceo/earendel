@@ -324,6 +324,10 @@ class Driver:
     def middle_click(self, x: float, y: float) -> bool:
         return self._pointer("mclick", x, y)
 
+    def scroll(self, x: float, y: float, lines: int) -> bool:
+        """One scroll-wheel event at (x, y): positive lines scroll up (older text)."""
+        return self._pointer("scroll", x, y, float(lines))
+
     def drag(self, x1: float, y1: float, x2: float, y2: float, step: float = 8) -> bool:
         """Button down at (x1, y1), moved in steps of at most `step` points, up at (x2, y2)."""
         return self._pointer("drag", *[n for p in drag_path(x1, y1, x2, y2, step) for n in p])
@@ -352,6 +356,10 @@ class Driver:
     def middle_click_element(self, role, match, fx=0.5, fy=0.5, **where) -> bool:
         at = self._at(role, match, fx, fy, **where)
         return bool(at) and self.middle_click(*at)
+
+    def scroll_element(self, role, match, lines: int, fx=0.5, fy=0.5, **where) -> bool:
+        at = self._at(role, match, fx, fy, **where)
+        return bool(at) and self.scroll(*at, lines)
 
     def drag_element(self, role, match, dx: float, dy: float, fx=0.5, fy=0.5, **where) -> bool:
         """Drags from a point of the element (its middle by default) by (dx, dy) points."""

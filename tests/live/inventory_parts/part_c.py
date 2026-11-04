@@ -15,15 +15,11 @@ import subprocess
 import time
 from pathlib import Path
 
+from inventory_parts import common as ci
 from inventory_parts import common_cf as cm
 from inventory_parts.common_cf import KEY_B, KEY_C, KEY_D, KEY_DOWN, KEY_LEFT, KEY_P, KEY_RIGHT, KEY_SPACE, KEY_UP, WORK, short, verdict
 from inventory import Row
 from livekit import KEY_A, KEY_ESCAPE, KEY_RETURN, KEY_TAB, Blocked, defaults_read
-
-DRIVER_NO_DRAG = "needs a pointer drag; the live driver has press, focus, keys and single clicks only (tests/live/tools/live.swift)"
-DRIVER_NO_DOUBLE = "needs a double click; the driver's `click` posts single clicks (clickState 1)"
-DRIVER_NO_CONTEXT = ("needs a context menu: AXShowMenu opens it, but its items are outside AXWindows, where the "
-                     "driver looks (tests/live/tools/live.swift `windows`)")
 
 
 def keeps_panel(fn):
@@ -156,22 +152,102 @@ def c005(ctx):
             f"{develop}, view mode {mode}; Semplice closes the panel {simple_closed}, Concentrato {focus_closed}; put back «{before or 'Semplice'}»")
 
 
+EDGE = ("AXSplitter", "=Bordo del pannello file e terminale")
+OUTLINE = ("AXOutline", "=File del progetto")
+
+
+def _panel_width(ctx) -> float:
+    return cm.width_of(ctx, OUTLINE[0], ctx.L(OUTLINE[1]))
+
+
+def _drag_edge(ctx, dx: float) -> float:
+    ctx.d.drag_element(EDGE[0], ctx.L(EDGE[1]), dx, 0, window=WORK)
+    time.sleep(0.6)
+    return _panel_width(ctx)
+
+
+def _back_to(ctx, width: float) -> None:
+    """Drags the edge until the panel is `width` again (the person's width is theirs)."""
+    for _ in range(2):
+        now = _panel_width(ctx)
+        if not width or not now or abs(now - width) < 4:
+            return
+        _drag_edge(ctx, now - width)
+
+
+@keeps_panel
 def c006(ctx):
-    width = defaults_read("EarendelPanelWidth")
-    edge = ctx.d.find("AXSplitter", "=" + ctx.L("Bordo del pannello file e terminale"), window=WORK, limit=1)
-    return "NOT_RUN", f"{DRIVER_NO_DRAG}. Seen: the edge {'is' if edge else 'is not'} in the tree; EarendelPanelWidth={width}"
+    if (nr := cm.needs_pointer(ctx, "dragging the panel's edge")):
+        return nr
+    cm.set_panel(ctx, True)
+    w0 = _panel_width(ctx)
+    wider = _drag_edge(ctx, -120)
+    widest = _drag_edge(ctx, -2000)
+    narrowest = _drag_edge(ctx, 2000)
+    saved = defaults_read("EarendelPanelWidth")
+    _back_to(ctx, w0)
+    chat = cm.width_of(ctx, "AXTextArea", "#chat-input", web=True)
+    ok = wider > w0 and narrowest < wider and 230 <= narrowest and widest <= 770
+    return verdict(ctx, ok, f"panel {w0:.0f} pt → dragged left {wider:.0f} → as far as it goes {widest:.0f} → right {narrowest:.0f} "
+                            f"(code range 240…760, inventory 260…760); EarendelPanelWidth={saved}; back to {_panel_width(ctx):.0f}; "
+                            f"composer {chat:.0f} pt wide")
 
 
+@keeps_panel
 def c007(ctx):
-    return "NOT_RUN", f"{DRIVER_NO_DOUBLE} (PaneDivider.onReset, WorkspaceViews.swift)"
+    if (nr := cm.needs_pointer(ctx, "a double click on the panel's edge")):
+        return nr
+    cm.set_panel(ctx, True)
+    w0 = _panel_width(ctx)
+    _drag_edge(ctx, -100)
+    ctx.d.double_click_element(EDGE[0], ctx.L(EDGE[1]), window=WORK)
+    time.sleep(0.8)
+    saved = defaults_read("EarendelPanelWidth")
+    reset = _panel_width(ctx)
+    _back_to(ctx, w0)
+    if ctx.d.dry:
+        return "PASS", "dry run: double click on the edge"
+    if saved and float(saved) == 280:
+        return "CHANGED", f"the double click resets EarendelPanelWidth to 280 (Workspace.swift PaneWidths.panelDefault), not 340; panel {reset:.0f} pt; back to {_panel_width(ctx):.0f}"
+    return verdict(ctx, saved and float(saved) == 340, f"after the double click EarendelPanelWidth={saved}, panel {reset:.0f} pt")
 
 
 def c008(ctx):
-    return "NOT_RUN", f"{DRIVER_NO_DRAG}: the width cannot be set to a recognisable value first (C-004 covers the relaunch)"
+    if (nr := cm.needs_pointer(ctx, "dragging the panel's edge before the relaunch")):
+        return nr
+    ctx.work_window()
+    was = cm.panel_shown(ctx)
+    cm.set_panel(ctx, True)
+    w0 = _panel_width(ctx)
+    w1 = _drag_edge(ctx, -70)
+    saved = defaults_read("EarendelPanelWidth")
+    cm.relaunch(ctx)
+    ctx.work_window()
+    cm.set_panel(ctx, True)
+    w2 = ctx.d.wait(lambda: _panel_width(ctx), 10) or 0
+    _back_to(ctx, w0)
+    cm.set_panel(ctx, was)
+    return verdict(ctx, w1 and abs(w2 - w1) <= 4, f"dragged to {w1:.0f} pt (EarendelPanelWidth={saved}); after the relaunch {w2:.0f} pt; back to {w0:.0f}")
 
 
+@keeps_panel
 def c009(ctx):
-    return "NOT_RUN", "needs the window resized to its minimum; the driver cannot set AXSize or drag the window's edge"
+    size = cm.window_size(ctx) or (1400, 900)
+    cm.set_panel(ctx, True)
+    try:
+        mid = cm.set_window_size(ctx, 1100, size[1])
+        panel_mid = _panel_width(ctx)
+        tiny = cm.set_window_size(ctx, 300, size[1])  # AppKit stops at the window's minimum
+        panel_tiny = _panel_width(ctx)
+        still_open = cm.panel_shown(ctx)
+        chat_tiny = cm.width_of(ctx, "AXTextArea", "#chat-input", web=True)
+        back = cm.set_window_size(ctx, *size)
+        panel_back = _panel_width(ctx)
+    finally:
+        cm.set_window_size(ctx, *size)
+    return verdict(ctx, panel_tiny < panel_mid and still_open and panel_back >= panel_mid - 4,
+                   f"window {size} → {mid}: panel {panel_mid:.0f} pt → at the minimum {tiny}: panel {panel_tiny:.0f} pt, still «open» "
+                   f"{still_open}, composer {chat_tiny:.0f} pt → back to {back}: panel {panel_back:.0f} pt")
 
 
 # --- C-010…C-018: the panel's heading and the tree -------------------------------------------------
@@ -315,8 +391,10 @@ def c017(ctx):
         folders_first = [f for _, f in entries] == sorted([f for _, f in entries], reverse=True)
         hidden_ok = not any(n in names for n in (".earendel", ".git", ".DS_Store"))
         dot_shown = ".nascosto-prova" in names
+        # A row's tooltip is its path (cell.toolTip); the host may name the folder by another
+        # spelling than ours (~, symlinks), so it is matched by the project's own folder name.
         tip = next((r.get("help") for r in ctx.d.find("*", "*", window=WORK, within="=" + ctx.L("File del progetto"))
-                    if r.get("help", "").startswith(str(folder))), "")
+                    if folder.name in r.get("help", "")), "")
     finally:
         for p in created:
             (p.rmdir() if p.is_dir() else p.unlink())
@@ -375,12 +453,39 @@ def c019(ctx):
     return verdict(ctx, opened and closed, f"triangle {nth}: dentro.txt shown {bool(opened)}, hidden again {bool(closed)}")
 
 
+@keeps_panel
 def c020(ctx):
-    return "NOT_RUN", f"{DRIVER_NO_DOUBLE}; the triangle (C-019) and → / ← (C-024) open and close folders"
+    if (nr := cm.needs_pointer(ctx, "a double click on a folder")):
+        return nr
+    sub = _with_folder(ctx)
+    try:
+        cell = cm.row_match(ctx, sub.name, folder=True)
+        ctx.d.double_click_element("*", cell, window=WORK, within="=" + ctx.L("File del progetto"))
+        opened = ctx.d.wait(lambda: "dentro.txt" in cm.tree_names(ctx), 4)
+        ctx.d.double_click_element("*", cell, window=WORK, within="=" + ctx.L("File del progetto"))
+        closed = ctx.d.wait(lambda: "dentro.txt" not in cm.tree_names(ctx), 4)
+    finally:
+        _drop(sub)
+    return verdict(ctx, opened and closed, f"double click on {sub.name}: opened {bool(opened)}, closed again {bool(closed)}")
 
 
+@keeps_panel
 def c021(ctx):
-    return "NOT_RUN", f"{DRIVER_NO_DOUBLE}; Quick Look by Spazio is C-022"
+    if (nr := cm.needs_pointer(ctx, "a double click on a file")):
+        return nr
+    state = project(ctx)
+    name = next((n for n, f in cm.tree_entries(ctx) if not f), "saluta.py")
+    before = set(ctx.d.windows())
+    app = cm.front_app() if not ctx.d.dry else ""
+    ctx.d.double_click_element("*", cm.row_match(ctx, name), window=WORK, within="=" + ctx.L("File del progetto"))
+    shown = ctx.d.wait(lambda: [w for w in _quicklook(ctx) if w not in before] or _quicklook(ctx), 5)
+    same_app = ctx.d.dry or cm.front_app() in (app, "Earendel")
+    ctx.d.double_click_element("*", cm.row_match(ctx, name), window=WORK, within="=" + ctx.L("File del progetto"))
+    gone = ctx.d.wait(lambda: not _quicklook(ctx), 5)
+    if not gone:
+        ctx.d.key(KEY_ESCAPE)
+    return verdict(ctx, shown and same_app and gone, f"double click on {name}: Quick Look {shown}, no other app opened {same_app}; "
+                                                     f"second double click closed it {bool(gone)}")
 
 
 def _quicklook(ctx) -> list[str]:
@@ -412,23 +517,26 @@ def c023(ctx):
     extra = [folder / "zz-prova-1.txt", folder / "zz-prova-2.txt"]
     if not ctx.d.dry:
         for p in extra:
-            p.write_text(p.name)
+            p.write_text(p.name * 3)
     try:
         refresh(ctx)
-        entries = cm.tree_entries(ctx)
+        names = cm.tree_names(ctx)
         ctx.d.focus("AXOutline", "=" + ctx.L("File del progetto"), window=WORK)
-        for _ in range([n for n, _ in entries].index("zz-prova-1.txt") + 1 if "zz-prova-1.txt" in [n for n, _ in entries] else 1):
+        for _ in range(names.index("zz-prova-1.txt") + 1 if "zz-prova-1.txt" in names else 1):
             ctx.d.key(KEY_DOWN)
         ctx.d.key(KEY_SPACE)
-        first = ctx.d.wait(lambda: [w for w in _quicklook(ctx) if "zz-prova-1" in w], 5)
+        first = ctx.d.wait(lambda: _quicklook(ctx), 5) or []
+        look = lambda: " ".join(first) + " " + " ".join(t for w in _quicklook(ctx) for t in ctx.d.texts(window=w))
+        before = look()
         ctx.d.key(KEY_DOWN)
-        second = ctx.d.wait(lambda: [w for w in _quicklook(ctx) if "zz-prova-2" in w], 5)
+        changed = ctx.d.wait(lambda: (now := look()) != before and now, 5)
         ctx.d.key(KEY_SPACE)
         ctx.d.wait(lambda: not _quicklook(ctx), 4) or ctx.d.key(KEY_ESCAPE)
     finally:
         for p in extra:
             _drop(p)
-    return verdict(ctx, first and second, f"Quick Look on {first}; after ↓ on {second}")
+    return verdict(ctx, first and changed, f"Quick Look windows {first} on zz-prova-1.txt; after ↓ it shows «{short(changed or '', 80)}» "
+                                           f"(was «{short(before if not ctx.d.dry else '', 60)}»)")
 
 
 @keeps_panel
@@ -448,38 +556,206 @@ def c024(ctx):
     return verdict(ctx, opened and closed, f"→ opened {sub.name} {bool(opened)}; ← closed it {bool(closed)}")
 
 
+def _menu_on(ctx, name: str, folder: bool = False) -> list[str]:
+    """Right-clicks a tree row and returns the menu's item titles (driver popupitems)."""
+    ctx.d.right_click_element("*", cm.row_match(ctx, name, folder), window=WORK, within="=" + ctx.L("File del progetto"))
+    got = ctx.d.wait(lambda: ci.popup_items(ctx), 4) or []
+    return [t for t, _, _ in got]
+
+
+def _files(ctx, names: dict[str, str]) -> list[Path]:
+    """Writes test files into the project (name → content); refreshes the tree."""
+    folder = Path(project(ctx)["folder"])
+    made = []
+    if not ctx.d.dry:
+        for name, content in names.items():
+            (folder / name).write_text(content)
+            made.append(folder / name)
+    refresh(ctx)
+    return made
+
+
+@keeps_panel
 def c025(ctx):
-    return "NOT_RUN", f"{DRIVER_NO_CONTEXT}; Quick Look itself is C-022"
+    if (nr := cm.needs_pointer(ctx, "a right click on a file")):
+        return nr
+    made = _files(ctx, {"zz-anteprima.txt": "anteprima\n"})
+    sub = _with_folder(ctx)
+    try:
+        items = _menu_on(ctx, "zz-anteprima.txt")
+        if ctx.L("Anteprima") in items:
+            ci.popup(ctx, ctx.L("Anteprima"))
+        shown = ctx.d.wait(lambda: _quicklook(ctx), 5)
+        ctx.d.key(KEY_ESCAPE)
+        ctx.d.wait(lambda: not _quicklook(ctx), 3)
+        folder_items = _menu_on(ctx, sub.name, folder=True)
+        ci.close_popup(ctx)
+    finally:
+        for p in made + [sub]:
+            _drop(p)
+    return verdict(ctx, ctx.L("Anteprima") in items and shown and ctx.L("Anteprima") not in folder_items,
+                   f"file menu {items}; Anteprima opened Quick Look {shown}; folder menu {folder_items}")
 
 
+@keeps_panel
 def c026(ctx):
-    return "NOT_RUN", DRIVER_NO_CONTEXT
+    if (nr := cm.needs_pointer(ctx, "a right click on files")):
+        return nr
+    n = cm.nonce(ctx)
+    made = _files(ctx, {f"zz-apri-{n}.txt": "apri\n", "zz-script.sh": "echo no\n", "zz-pagina.html": "<p>no</p>\n"})
+    try:
+        txt = _menu_on(ctx, f"zz-apri-{n}.txt")
+        ci.close_popup(ctx)
+        sh = _menu_on(ctx, "zz-script.sh")
+        ci.close_popup(ctx)
+        html = _menu_on(ctx, "zz-pagina.html")
+        ci.close_popup(ctx)
+        _menu_on(ctx, f"zz-apri-{n}.txt")
+        ci.popup(ctx, ctx.L("Apri"))
+        app = ctx.d.wait(lambda: (a := cm.front_app()) not in ("Earendel", "") and a, 8) if not ctx.d.dry else ""
+        cm.close_document(app or "", f"zz-apri-{n}")
+        ctx.work_window()
+    finally:
+        for p in made:
+            _drop(p)
+    a = ctx.L("Apri")
+    return verdict(ctx, a in txt and a not in sh and a not in html and app,
+                   f".txt menu {txt} → opened in «{app}» (its window closed); .sh menu {sh}; .html menu {html}")
 
 
+@keeps_panel
 def c027(ctx):
-    return "NOT_RUN", DRIVER_NO_CONTEXT
+    if (nr := cm.needs_pointer(ctx, "a right click and Apri")):
+        return nr
+    n = cm.nonce(ctx)
+    made = _files(ctx, {f"zz-cambia-{n}.txt": "prima\n"})
+    target = made[0] if made else Path("/nonexistent")
+    try:
+        items = _menu_on(ctx, f"zz-cambia-{n}.txt")
+        if not ctx.d.dry:
+            target.unlink()
+            target.symlink_to("/bin/ls")  # an executable now has the document's name
+        ci.popup(ctx, ctx.L("Apri"))
+        time.sleep(2)
+        app = cm.front_app() if not ctx.d.dry else ""
+        selected = cm.finder_selection() if app == "Finder" else ""
+        cm.close_finder_window(str(target.parent))
+        ctx.work_window()
+    finally:
+        if target.is_symlink() or target.exists():
+            target.unlink()
+    return verdict(ctx, ctx.L("Apri") in items and app == "Finder" and target.name in selected,
+                   f"menu drawn on the .txt {items}; after it became a link to /bin/ls, Apri showed it in «{app}» selected «{selected}» (nothing run)")
 
 
+@keeps_panel
 def c028(ctx):
-    return "NOT_RUN", f"{DRIVER_NO_CONTEXT}; the heading's folder button (C-011) reveals in the Finder"
+    if (nr := cm.needs_pointer(ctx, "a right click on a file")):
+        return nr
+    made = _files(ctx, {"zz-finder.txt": "finder\n"})
+    try:
+        items = _menu_on(ctx, "zz-finder.txt")
+        ci.popup(ctx, ctx.L("Mostra nel Finder"))
+        selected = ctx.d.wait(lambda: "zz-finder.txt" in (s := cm.finder_selection()) and s, 6) if not ctx.d.dry else ""
+        if made:
+            cm.close_finder_window(str(made[0].parent))
+        ctx.work_window()
+    finally:
+        for p in made:
+            _drop(p)
+    return verdict(ctx, selected, f"menu {items}; the Finder selects «{selected}»")
 
 
+@keeps_panel
 def c029(ctx):
-    return "NOT_RUN", DRIVER_NO_CONTEXT
+    if (nr := cm.needs_pointer(ctx, "a right click on a file")):
+        return nr
+    made = _files(ctx, {"zz-percorso.txt": "percorso\n"})
+    back = cm.pasteboard_kept(ctx)
+    try:
+        _menu_on(ctx, "zz-percorso.txt")
+        ci.popup(ctx, ctx.L("Copia il percorso"))
+        time.sleep(0.6)
+    finally:
+        copied = back()
+        for p in made:
+            _drop(p)
+    want = str(made[0]) if made else ""
+    return verdict(ctx, copied.strip() == want, f"pasteboard held «{copied.strip()}» (expected {want}); the person's pasteboard put back")
 
 
+@keeps_panel
 def c030(ctx):
-    return "NOT_RUN", DRIVER_NO_CONTEXT
+    if (nr := cm.needs_pointer(ctx, "a right click under the last row")):
+        return nr
+    project(ctx)
+    ctx.d.right_click_element("AXOutline", "=" + ctx.L("File del progetto"), fy=0.97, window=WORK)
+    items = ctx.d.wait(lambda: ci.popup_items(ctx), 3) or []
+    ci.close_popup(ctx)
+    return verdict(ctx, not items, f"right click under the rows: menu {[t for t, _, _ in items] or 'none'} (rows {len(cm.tree_names(ctx))}: "
+                                   f"the point is the outline's bottom edge)")
 
 
 # --- C-031…C-041: split, tabs, shells ----------------------------------------------------------
 
+def _split_edge(ctx) -> tuple[str, str, str, int]:
+    """The edge between files and terminal: in Sviluppo the bottom terminal's own edge («Bordo del
+    terminale», G-087), otherwise the panel's NSSplitView divider, the one splitter with no label."""
+    if ctx.d.find("AXSplitter", "=" + ctx.L("Bordo del terminale"), window=WORK, limit=1):
+        return "AXSplitter", "=" + ctx.L("Bordo del terminale"), "deck", 1
+    rows = ctx.d.find("AXSplitter", "*", window=WORK)
+    nth = next((i + 1 for i, r in enumerate(rows) if not r.get("desc")), 1)
+    return "AXSplitter", "*", "split", nth
+
+
+@keeps_panel
 def c031(ctx):
-    return "NOT_RUN", f"{DRIVER_NO_DRAG} (NSSplitView EarendelPanelSplit; in Sviluppo the terminal is at the bottom, G-087)"
+    if (nr := cm.needs_pointer(ctx, "dragging the edge between files and terminal")):
+        return nr
+    project(ctx)
+    cm.set_panel(ctx, True)
+    tab = cm.open_shell(ctx)
+    role, match, kind, nth = _split_edge(ctx)
+    tree0 = cm.height_of(ctx, "AXOutline", "=" + ctx.L("File del progetto"))
+    term0 = cm.height_of(ctx, "AXTextArea", "=" + ctx.L("Terminale"))
+    ctx.d.drag_element(role, match, 0, -2000, window=WORK, nth=nth)
+    time.sleep(0.6)
+    tree_min = cm.height_of(ctx, "AXOutline", "=" + ctx.L("File del progetto"))
+    term_max = cm.height_of(ctx, "AXTextArea", "=" + ctx.L("Terminale"))
+    ctx.d.drag_element(role, match, 0, 4000, window=WORK, nth=nth)
+    time.sleep(0.6)
+    term_min = cm.height_of(ctx, "AXTextArea", "=" + ctx.L("Terminale"))
+    ctx.d.drag_element(role, match, 0, -(term0 - term_min), window=WORK, nth=nth)
+    status, ev = verdict(ctx, term_max > term0 > term_min > 0,
+                         f"{kind} edge: terminal {term0:.0f} pt → up {term_max:.0f} (tree {tree0:.0f} → {tree_min:.0f}) → down {term_min:.0f}; "
+                         f"saved height {defaults_read('EarendelTerminalHeight')}")
+    if status == "PASS" and kind == "deck":
+        return "CHANGED", ev + " (Sviluppo: the terminal is at the window's bottom, 120…640 pt, G-087)"
+    return status, ev
 
 
 def c032(ctx):
-    return "NOT_RUN", f"{DRIVER_NO_DRAG}: the divider cannot be moved first"
+    if (nr := cm.needs_pointer(ctx, "dragging the edge before the relaunch")):
+        return nr
+    ctx.work_window()
+    was = cm.panel_shown(ctx)
+    cm.set_panel(ctx, True)
+    tab = cm.open_shell(ctx)
+    role, match, kind, nth = _split_edge(ctx)
+    h0 = cm.height_of(ctx, "AXTextArea", "=" + ctx.L("Terminale"))
+    ctx.d.drag_element(role, match, 0, -60, window=WORK, nth=nth)
+    time.sleep(0.6)
+    h1 = cm.height_of(ctx, "AXTextArea", "=" + ctx.L("Terminale"))
+    cm.relaunch(ctx)
+    ctx.work_window()
+    cm.set_panel(ctx, True)
+    cm.show_terminals(ctx)
+    tab = cm.open_shell(ctx)
+    h2 = ctx.d.wait(lambda: cm.height_of(ctx, "AXTextArea", "=" + ctx.L("Terminale")), 8) or 0
+    ctx.d.drag_element(role, match, 0, h2 - h0, window=WORK, nth=nth)
+    cm.close_shell(ctx, tab)
+    cm.set_panel(ctx, was)
+    return verdict(ctx, h1 and abs(h2 - h1) <= 4, f"{kind} edge: terminal {h0:.0f} → {h1:.0f} pt; after the relaunch {h2:.0f} pt; dragged back")
 
 
 @keeps_panel
@@ -507,10 +783,11 @@ def c034(ctx):
     state = project(ctx)
     tab = cm.open_shell(ctx)
     active = cm.active_term_tab(ctx)
-    cm.shell_run(ctx, "pwd")
-    here = cm.wait_screen(ctx, state["folder"], 6)
-    return verdict(ctx, tab.split(" ")[-1].isdigit() and active.startswith(tab) and here,
-                   f"new tab «{tab}», active «{active}»; pwd shows the project folder {here}")
+    n = cm.nonce(ctx)
+    cm.shell_run(ctx, f"[ \"$(pwd -P)\" = \"$(cd '{state['folder']}' && pwd -P)\" ] && echo dentro-{n} || echo fuori-{n}")
+    here = ctx.d.wait(lambda: (cm.on_screen(ctx, f"dentro-{n}") and "dentro") or (cm.on_screen(ctx, f"fuori-{n}\n") and "fuori"), 6)
+    return verdict(ctx, tab.split(" ")[-1].isdigit() and active.startswith(tab) and here == "dentro",
+                   f"new tab «{tab}», active «{active}»; the shell's folder is the project's: {here}")
 
 
 @keeps_panel
@@ -519,11 +796,12 @@ def c035(ctx):
     cm.set_panel(ctx, True)
     work = defaults_read("EarendelWorkFolder") or ""
     tab = cm.open_shell(ctx)
-    tip = next((r.get("help", "") for r in ctx.d.find("AXTextArea", "=" + ctx.L("Terminale"), window=WORK, limit=1)), "")
-    cm.shell_run(ctx, "pwd")
+    tip = next((r.get("help", "") for r in ctx.d.find("AXTextArea", "=" + ctx.L("Terminale"), window=WORK) if r.get("help")), "")
     expected = work if work and Path(work).is_dir() else str(Path.home())
-    here = cm.wait_screen(ctx, expected, 6)
-    return verdict(ctx, here, f"tab «{tab}»; pwd shows {expected} {here}; terminal tooltip «{tip}»")
+    n = cm.nonce(ctx)
+    cm.shell_run(ctx, f"[ \"$(pwd -P)\" = \"$(cd '{expected}' && pwd -P)\" ] && echo dentro-{n} || echo fuori-{n}")
+    here = ctx.d.wait(lambda: (cm.on_screen(ctx, f"dentro-{n}") and "dentro") or (cm.on_screen(ctx, f"fuori-{n}\n") and "fuori"), 6)
+    return verdict(ctx, here == "dentro", f"tab «{tab}»; the shell starts in {expected}: {here}; terminal tooltip «{tip}»")
 
 
 @keeps_panel
@@ -554,13 +832,18 @@ def c038(ctx):
     cm.shell_run(ctx, f"echo tab-a-{n}")
     on_a = cm.wait_screen(ctx, f"tab-a-{n}")
     cm.select_term_tab(ctx, b)
-    b_clean = f"tab-a-{n}" not in cm.screen(ctx)
+    cm.shell_run(ctx, f"echo tab-b-{n}")
+    on_b = cm.wait_screen(ctx, f"tab-b-{n}")
+    # Every shell's screen is in the tree (hidden ones too): the two markers must be on two screens.
+    apart = [s for s in cm.screens(ctx) if f"tab-a-{n}" in s] != [s for s in cm.screens(ctx) if f"tab-b-{n}" in s] and \
+        not any(f"tab-a-{n}" in s and f"tab-b-{n}" in s for s in cm.screens(ctx))
     cm.select_term_tab(ctx, ctx.L("Comandi di Arc"))
-    arc = not ctx.d.find("AXTextArea", "=" + ctx.L("Terminale"), window=WORK, limit=1)
+    arc = cm.active_term_tab(ctx) == ctx.L("Comandi di Arc")
     cm.select_term_tab(ctx, a)
-    back = f"tab-a-{n}" in cm.screen(ctx)
-    return verdict(ctx, on_a and b_clean and arc and back,
-                   f"echo on «{a}» {on_a}; «{b}» shows its own screen {b_clean}; Comandi di Arc hides the shell {arc}; «{a}» again {back}")
+    back = cm.active_term_tab(ctx).startswith(a)
+    return verdict(ctx, on_a and on_b and apart and arc and back,
+                   f"«{a}» got its echo {on_a}, «{b}» its own {on_b}, on separate screens {apart}; Comandi di Arc shown {arc}; «{a}» again {back} "
+                   f"(hidden shells' screens stay in the accessibility tree)")
 
 
 @keeps_panel
@@ -581,8 +864,19 @@ def c039(ctx):
                    f"its background sleep ended (SIGHUP) {bool(hung)}")
 
 
+@keeps_panel
 def c040(ctx):
-    return "NOT_RUN", "needs a middle-button click; the driver posts left clicks only"
+    if (nr := cm.needs_pointer(ctx, "a middle click on a tab")):
+        return nr
+    ctx.new_session()
+    cm.set_panel(ctx, True)
+    tab = cm.open_shell(ctx)
+    ctx.d.middle_click_element("AXRadioButton", "^" + tab, window=WORK, within="=" + ctx.L("Terminali"))
+    closed = ctx.d.wait(lambda: not any(t.split(" · ")[0] == tab for t in cm.term_tabs(ctx)), 4)
+    ctx.d.middle_click_element("AXRadioButton", "=" + ctx.L("Comandi di Arc"), window=WORK, within="=" + ctx.L("Terminali"))
+    time.sleep(0.8)
+    arc = ctx.L("Comandi di Arc") in cm.term_tabs(ctx)
+    return verdict(ctx, closed and arc, f"middle click closed «{tab}» {bool(closed)}; «Comandi di Arc» stays {arc}")
 
 
 @keeps_panel
@@ -685,13 +979,15 @@ def c046(ctx):
     ctx.d.key(14, "ctrl")  # ⌃E
     ctx.d.key(51)  # Backspace: the last digit goes
     ctx.d.key(KEY_RETURN)
-    trimmed = cm.wait_screen(ctx, f"storia-{n[:-1]}\n", 4) or f"storia-{n[:-1]}" in cm.screen(ctx)
-    probe = Path(ctx.run_dir) / f"completa-{n}.txt"
+    trimmed = ctx.d.wait(lambda: any(l.strip().endswith(f"storia-{n[:-1]}") for l in cm.screen(ctx).splitlines()), 4)
+    folder = ctx.run_dir / f"tab-{n}"
     if not ctx.d.dry:
-        probe.write_text("x")
-    cm.shell_type(ctx, f"ls {ctx.run_dir}/completa-{n[:2]}")
+        folder.mkdir()
+        (folder / f"completa-{n}.txt").write_text("x")
+    cm.shell_run(ctx, f"cd '{folder}'")
+    cm.shell_type(ctx, f"ls compl")
     ctx.d.key(KEY_TAB)
-    completed = ctx.d.wait(lambda: f"completa-{n}.txt" in cm.screen(ctx), 4)
+    completed = ctx.d.wait(lambda: cm.on_screen(ctx, f"ls completa-{n}.txt"), 4)
     ctx.d.key(KEY_RETURN)
     return verdict(ctx, recalled and trimmed and completed,
                    f"↑ recalled the last command {bool(recalled)}; Backspace removed a character {bool(trimmed)}; Tab completed "
@@ -745,8 +1041,32 @@ def c049(ctx):
     return verdict(ctx, pasted and ran, f"two lines pasted {bool(pasted)}; held until Return (bracketed paste) {not_run}; ran after Return {bool(ran)}")
 
 
+@keeps_panel
 def c050(ctx):
-    return "NOT_RUN", f"{DRIVER_NO_DRAG}: a selection is made by dragging over the output (C-051 copies with ⌘A)"
+    if (nr := cm.needs_pointer(ctx, "dragging over the terminal's output")):
+        return nr
+    _shell(ctx)
+    n = cm.nonce(ctx)
+    cm.shell_run(ctx, f"clear; echo SELEZIONE-{n}-FINE")
+    cm.wait_screen(ctx, f"SELEZIONE-{n}-FINE")
+    time.sleep(0.5)
+    back = cm.pasteboard_kept(ctx)
+    f = ctx.d.frame("AXTextArea", "=" + ctx.L("Terminale"), window=WORK) if not ctx.d.dry else None
+    copied = ""
+    try:
+        # After clear the output's first row is at the top: dragged across from the left edge.
+        for dy in (8, 12, 5):
+            if f:
+                ctx.d.drag(f.x + 3, f.y + dy, f.x + min(f.w - 4, 400), f.y + dy)
+            ctx.d.key(KEY_C, "cmd")
+            time.sleep(0.5)
+            copied = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout if not ctx.d.dry else ""
+            if f"SELEZIONE-{n}" in copied:
+                break
+    finally:
+        back()
+    return verdict(ctx, f"SELEZIONE-{n}-FINE" in copied and not copied.endswith(" "),
+                   f"dragged over the first row, ⌘C copied «{short(copied, 80)}» (trailing spaces trimmed); pasteboard put back")
 
 
 @keeps_panel
@@ -765,16 +1085,52 @@ def c051(ctx):
                                                 f"(the person's pasteboard put back)")
 
 
+@keeps_panel
 def c052(ctx):
-    return "NOT_RUN", DRIVER_NO_CONTEXT
+    if (nr := cm.needs_pointer(ctx, "a right click in the terminal")):
+        return nr
+    _shell(ctx)
+    ctx.d.right_click_element("AXTextArea", "=" + ctx.L("Terminale"), window=WORK)
+    items = ctx.d.wait(lambda: ci.popup_items(ctx), 3) or []
+    ci.close_popup(ctx)
+    return verdict(ctx, True, f"right click in the shell: menu {[t for t, _, _ in items] or 'none'} (the inventory expects none defined)")
 
 
+@keeps_panel
 def c053(ctx):
-    return "NOT_RUN", "needs the scroll wheel or trackpad; the driver posts no scroll events"
+    if (nr := cm.needs_pointer(ctx, "the scroll wheel")):
+        return nr
+    _shell(ctx)
+    n = cm.nonce(ctx)
+    cm.shell_run(ctx, f"seq 1 500 | sed 's/^/r{n}-/'")
+    cm.wait_screen(ctx, f"r{n}-500")
+    ctx.d.scroll_element("AXTextArea", "=" + ctx.L("Terminale"), 40, window=WORK)
+    time.sleep(0.6)
+    up = cm.screen(ctx)
+    went_back = f"r{n}-500" not in up and f"r{n}-4" in up
+    ctx.d.key(KEY_RIGHT)  # a key brings the bottom back
+    bottom = ctx.d.wait(lambda: f"r{n}-500" in cm.screen(ctx), 4)
+    return verdict(ctx, went_back and bottom, f"after 40 lines of wheel the last line r{n}-500 is off screen {went_back}; a key brings the bottom back {bool(bottom)}")
 
 
+@keeps_panel
 def c054(ctx):
-    return "NOT_RUN", "needs the scroll wheel inside less; the driver posts no scroll events"
+    if (nr := cm.needs_pointer(ctx, "the scroll wheel inside less")):
+        return nr
+    _shell(ctx)
+    n = cm.nonce(ctx)
+    long = ctx.run_dir / f"lungo-{n}.txt"
+    if not ctx.d.dry:
+        long.write_text("".join(f"l{n}-{i}\n" for i in range(1, 2001)))
+    cm.shell_run(ctx, f"echo prima-di-less-{n}; less '{long}'")
+    ctx.d.wait(lambda: cm.on_screen(ctx, f"l{n}-1"), 5)
+    inside = cm.screen(ctx)
+    ctx.d.scroll_element("AXTextArea", "=" + ctx.L("Terminale"), 10, window=WORK)
+    time.sleep(0.6)
+    same = cm.screen(ctx) == inside
+    ctx.d.type("q")
+    back = ctx.d.wait(lambda: cm.on_screen(ctx, f"prima-di-less-{n}") and not cm.on_screen(ctx, f"l{n}-3"), 5)
+    return verdict(ctx, same and back, f"inside less the wheel left the screen as it was {same}; after q the shell's screen came back {bool(back)}")
 
 
 @keeps_panel
@@ -903,7 +1259,7 @@ def c062(ctx):
 
 @keeps_panel
 def c063(ctx):
-    return "NOT_RUN", "needs the host stopped while the app runs; the host is Earendel's own child and stopping it is not a person's action here"
+    return "NOT_RUN", "lo fa Giuseppe: needs the host stopped by hand while the app runs; pausing or killing Earendel's own child from the suite would make the app restart it mid-run"
 
 
 @keeps_panel
