@@ -14,7 +14,7 @@ import subprocess
 import time
 
 from inventory import Row
-from inventory_parts.common import (L, changed, close_settings, default, flag, gone, goto, not_run, prepare,
+from inventory_parts.common import (L, close_settings, default, flag, gone, goto, not_run, prepare,
                                     short, texts, verdict, wait, app_path)
 from inventory_parts.part_a import close_onboarding, ob_header, ob_up, open_onboarding, step_number, to_step, \
     layout_now, restore_layout, tile
@@ -211,9 +211,10 @@ def e008(ctx, obs, seen):
 def e009(ctx, obs, seen):
     old = L(ctx, "Puoi chiudere l’app e riprendere in seguito. I download completati vengono conservati.")
     new = L(ctx, "Puoi chiudere l’app: alla prossima apertura il download riprende da dove era arrivato.")
-    if old in seen:
-        return verdict(ctx, True, f"«{old}»")
-    return changed(ctx, new in seen, f"the hint reads now «{new}» (SetupView.swift:290): seen {new in seen}")
+    # The hint since 7ed58d28 (honest setup progress): what resumes is the download, not «completed
+    # downloads kept»; the final26 text would be a regression.
+    return verdict(ctx, new in seen and old not in seen, f"hint «{new}» shown {new in seen}; the final26 text shown {old in seen} "
+                   "(SetupView.swift:290, 7ed58d28)")
 
 
 def e017(ctx, obs, seen):
@@ -435,7 +436,7 @@ def e031(ctx):
     at_once = wait(ctx, lambda: layout_now() != before, 4)
     press(ctx, "Salta")
     back = wait(ctx, lambda: layout_now() == before, 4)
-    return changed(ctx, at_once and back, f"«{target}»: the layout changes at once {bool(at_once)} ({layout_now() if not back else 'then'} "
+    return verdict(ctx, at_once and back, f"«{target}»: the layout changes at once {bool(at_once)} ({layout_now() if not back else 'then'} "
                    f"Salta puts it back {bool(back)}), by design since final26 (G-126, G-127)")
 
 
@@ -624,7 +625,7 @@ def e045(ctx):
     if back:
         press(ctx, "Indietro", required=False)
     back_to_summary = wait(ctx, lambda: ob_header(ctx) == L(ctx, "Riepilogo"), 3)
-    return changed(ctx, at_one and summary and back and back_to_summary,
+    return verdict(ctx, at_one and summary and back and back_to_summary,
                    f"Modifica → step 1 {bool(at_one)}; Continua → Riepilogo {bool(summary)}; Indietro shown during the Modifica {back} "
                    f"and it returns to Riepilogo {bool(back_to_summary)} (by design since 7ed58d28)")
 
