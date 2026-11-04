@@ -444,14 +444,16 @@ MONTHS = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio"
           "settembre", "ottobre", "novembre", "dicembre")
 
 
-# Impostazioni › Chat (host/crates/host/src/arc_settings.rs writes the file's path here): one short
-# line of tone and the time zone. The same lines as the host's PERSONALITIES.
+# Impostazioni › Chat (host/crates/host/src/arc_settings.rs writes the file's path here): the
+# personality and the time zone. The same lines as the host's PERSONALITIES. A personality is one
+# concrete, checkable instruction at the end of the person's turn ([remind_personality]): a «Tono: …»
+# line in the system head changed nothing (live final28p: 80, 83 and 82 words, the same text).
 ARC_SETTINGS_ENV = "EARENDEL_ARC_SETTINGS"
 PERSONALITIES = {
-    "concisa": "Tono: conciso, frasi brevi, solo l'essenziale.",
-    "calorosa": "Tono: caloroso e incoraggiante, sempre preciso.",
-    "didattica": "Tono: didattico, spiega il perché passo per passo.",
-    "tecnica": "Tono: tecnico e diretto, con i termini esatti.",
+    "concisa": "Personalità scelta dalla persona: concisa. Rispondi in al massimo 3 frasi, senza introduzione né riepilogo.",
+    "calorosa": "Personalità scelta dalla persona: calorosa. Apri con una frase di incoraggiamento rivolta alla persona, resta preciso e chiudi offrendo un aiuto in più.",
+    "didattica": "Personalità scelta dalla persona: didattica. Spiega in passi numerati, ognuno con il suo perché, e chiudi con un esempio concreto.",
+    "tecnica": "Personalità scelta dalla persona: tecnica. Usa i termini tecnici esatti e i nomi propri delle cose, senza analogie né frasi di cortesia.",
 }
 
 
@@ -469,9 +471,16 @@ def arc_choices():
 
 
 def personality_line(choices=None):
-    """The tone line the person chose, "" for Arc as it is."""
+    """The personality the person chose, "" for Arc as it is."""
     choices = arc_choices() if choices is None else choices
     return PERSONALITIES.get(choices.get("personality"), "")
+
+
+def remind_personality(body, choices=None):
+    """The chosen personality closes the person's turn, the last thing the model reads."""
+    line = personality_line(choices)
+    if line:
+        remind_last_user(body, f"\n\n[Earendel: {line}]")
 
 
 # Earendel's language (Impostazioni › Generale, docs/i18n.md): the app writes "it" or "en" to the file
@@ -678,7 +687,7 @@ def arc_system(body, now=None, zone=None, user=None, model_record=None):
     messages = body.get("messages")
     if not isinstance(messages, list):
         return False
-    head = "\n".join(part for part in (identity(ARC_SYSTEM, body.get("model"), model_record), language_line(), personality_line(), today_line(now, zone), person_line(user, body.get("model"))) if part)
+    head = "\n".join(part for part in (identity(ARC_SYSTEM, body.get("model"), model_record), language_line(), today_line(now, zone), person_line(user, body.get("model"))) if part)
     first = messages[0] if messages else None
     if isinstance(first, dict) and first.get("role") == "system":
         content = first.get("content")
@@ -978,6 +987,7 @@ class Filter:
         tables = []
         found = await choose_file_context(body, question=question, tables=tables, user=__user__)
         arc_system(body, user=(__user__ or {}).get("id") if isinstance(__user__, dict) else None, model_record=__model__)
+        remind_personality(body)
         figures = figures_note(tables)
         if figures:
             add_system_note(body, figures)

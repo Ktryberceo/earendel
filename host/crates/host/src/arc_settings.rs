@@ -11,13 +11,15 @@ pub const FILE: &str = "arc-settings.json";
 /// The chat's environment names the file here (scripts/context_budget.py `arc_choices`).
 pub const ENV: &str = "EARENDEL_ARC_SETTINGS";
 
-/// One short line of tone per choice, after Arc's own instructions; the chat's filter keeps the
-/// same lines (`PERSONALITIES` in context_budget.py, checked by a test below).
+/// One concrete, checkable instruction per personality; the chat's filter puts it at the end of the
+/// person's turn and it is the last of a job's context lines (live final28p: a «Tono: …» line in the system head
+/// changed nothing). The filter keeps the same lines (`PERSONALITIES` in context_budget.py, checked by
+/// a test below).
 pub const PERSONALITIES: [(&str, &str); 4] = [
-    ("concisa", "Tono: conciso, frasi brevi, solo l'essenziale."),
-    ("calorosa", "Tono: caloroso e incoraggiante, sempre preciso."),
-    ("didattica", "Tono: didattico, spiega il perché passo per passo."),
-    ("tecnica", "Tono: tecnico e diretto, con i termini esatti."),
+    ("concisa", "Personalità scelta dalla persona: concisa. Rispondi in al massimo 3 frasi, senza introduzione né riepilogo."),
+    ("calorosa", "Personalità scelta dalla persona: calorosa. Apri con una frase di incoraggiamento rivolta alla persona, resta preciso e chiudi offrendo un aiuto in più."),
+    ("didattica", "Personalità scelta dalla persona: didattica. Spiega in passi numerati, ognuno con il suo perché, e chiudi con un esempio concreto."),
+    ("tecnica", "Personalità scelta dalla persona: tecnica. Usa i termini tecnici esatti e i nomi propri delle cose, senza analogie né frasi di cortesia."),
 ];
 
 /// (key, lowest, highest, today's value).
@@ -162,7 +164,7 @@ mod tests {
         let file = dir.join(FILE);
         std::fs::write(&file, r#"{"personality": "tecnica", "time_zone": "Asia/Tokyo", "max_turns": 120, "read_limit_kb": 64, "redact_secrets": true, "approval_minutes": 5}"#).unwrap();
         let s = ArcSettings::read_at(&file);
-        assert_eq!(s.personality_line(), Some("Tono: tecnico e diretto, con i termini esatti."));
+        assert_eq!(s.personality_line(), Some(PERSONALITIES[3].1));
         assert_eq!((s.time_zone.as_str(), s.max_turns, s.read_limit_bytes, s.redact_secrets, s.approval_minutes), ("Asia/Tokyo", 120, 65536, true, 5));
         assert!(s.today_line().ends_with("time zone Asia/Tokyo.</today>"), "{}", s.today_line());
         std::fs::remove_dir_all(&dir).unwrap();
