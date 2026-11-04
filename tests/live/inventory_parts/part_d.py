@@ -163,8 +163,30 @@ def d001(ctx):
     r.ok("⌘, opens Impostazioni", opened)
     r.ok(f"on the last section ({last})", d_crumb(ctx).startswith(d_crumb_for(ctx, last)), d_crumb(ctx))
     r.ok("the first key goes to the search", d.focused("AXTextField", d_search_field(ctx), window=W))
+    sizes = _window_sizes(ctx)
+    if not d.dry:
+        main, own = sizes.get(WORK), sizes.get(W)
+        want = (max(1100, main[0] - 100), max(760, main[1] - 100)) if main else None
+        r.ok("as large as the main window less 50 pt a side, at least 1100×760 (or the screen)",
+             own and want and (all(abs(o - w) <= 2 for o, w in zip(own, want)) or (own[0] >= 1100 and own[1] >= 760 and own[0] < want[0] + 2)),
+             f"Impostazioni {own}, main window {main}, expected {want}")
     r.changed(*("the window is not resizable: it follows the main window less a margin, never under 1100×760 (SettingsControls.swift windowSize, SettingsWindow.swift «Not resizable by hand»); the search has the focus on opening (final26 #38)", "SettingsWindow.swift", "Not resizable by hand"))
     return r.verdict()
+
+
+def _window_sizes(ctx) -> dict:
+    """{window title: (width, height)} from the window server (cgwindows), on-screen windows only."""
+    code, out = ctx.d.run("cgwindows", quiet=True)
+    sizes = {}
+    for line in out.splitlines() if code == 0 else []:
+        parts = line.split("\t")
+        if len(parts) >= 4 and parts[3] == "onscreen=true" and "x" in parts[2]:
+            w, h = parts[2].split("x")
+            try:
+                sizes.setdefault(parts[1], (float(w), float(h)))
+            except ValueError:
+                pass
+    return sizes
 
 
 def d002(ctx):
@@ -704,9 +726,25 @@ def d037(ctx):
     return r.verdict()
 
 
-d038 = pill_round("Aspetto", "Tema e colore", ["Sistema", "Chiaro", "Scuro"], "defaults", "EarendelAppearance", row="Chiaro o scuro",
+_d038_pills = pill_round("Aspetto", "Tema e colore", ["Sistema", "Chiaro", "Scuro"], "defaults", "EarendelAppearance", row="Chiaro o scuro",
                   note="the windows' and the chat's colours are drawn, not read here",
                   change=("row titled «Chiaro o scuro» above an 11-theme gallery «Tema» (final26 #9)", "SettingsWindow.swift", "above the gallery (final26 #9)"))
+THEMES = ["Earendel", "Notte", "Carta", "Ardesia", "Catppuccin", "Solarized", "Everforest", "Nord", "Rosé Pine", "Tokyo Night", "One"]
+
+
+def d038(ctx):
+    """The three pills (round trip in _d038_pills), then the gallery «Tema» beneath: 11 cards, one chosen."""
+    status, evidence = _d038_pills(ctx)
+    r, d = DRun(ctx), ctx.d
+    W = d_open(ctx, "Aspetto", "Tema e colore")
+    cards = d.find("AXRadioButton", "*", window=W, within="=" + ctx.L("Tema"))
+    names = [c.get("desc") or c.get("title") for c in cards]
+    r.ok("gallery «Tema» with the 11 themes", d.dry or all(ctx.L(t) in names for t in THEMES), ", ".join(names))
+    r.ok("one theme chosen", d.dry or sum(c.get("value") == "1" for c in cards) == 1)
+    status2, evidence2 = r.verdict()
+    return ("FAIL" if "FAIL" in (status, status2) else status), evidence + "; " + evidence2
+
+
 d039 = popup_round("Aspetto", "Tema e colore", "Colore d’accento", ["Prugna", "Grafite"], "defaults", "EarendelAccent",
                    note="with a theme other than Earendel the first item is «Del tema» (G-075)")
 d040 = popup_round("Aspetto", "Testo", "Carattere dell’interfaccia", ["Serif (New York)", "Charter"], "defaults", "EarendelInterfaceFont")
@@ -832,7 +870,7 @@ def d054(ctx):
     r.note(f"answer: «{line}»")
     r.changed(*("new texts: «Controllo il permesso di macOS…» then the delivery check (G-077…G-079)", "SettingsArcPages.swift", "Controllo il permesso di macOS"))
     if kind != "shown":
-        r.note("macOS did not show it: Giuseppe's System Settings decide (G-078, G-079); System Settings may have opened")
+        return "NOT_RUN", f"macOS did not show it («{line}»): Giuseppe's System Settings decide (G-078, G-079); the app's answer is the designed one"
     return r.verdict()
 
 
@@ -1146,34 +1184,49 @@ d073 = _folder_row("Sessioni", "Progetti nuovi", "Cartella dei progetti nuovi", 
 
 # --- D.7 Modelli (now Fornitori › Arc, Fornitori › Chiavi API, Modelli › Sotto-agenti / Riserva) ---------
 
+def _level_card(ctx, title):
+    """The card of a level in «Arc oggi usa»: its accessibility label is «title, model, facts, state»."""
+    return next((x for x in ctx.d.find("AXGroup", "^" + title + ",", window=d_settings_window(ctx))), None)
+
+
 def _local_model(title, purpose):
+    """Fornitori › Arc › «Arc oggi usa» (3313df7c): one card per level with what it is for, the
+    model's name from the engine, size and context, its state and «Cambia»."""
     def run(ctx):
         r, d, L = DRun(ctx), ctx.d, ctx.L
-        d_open(ctx, "Fornitori", "Arc")
-        r.ok(f"{title}: «{purpose}»", d_shows(ctx, L(purpose), 6))
-        r.ok(f"{title} named", d_shows(ctx, title, 2))
+        W = d_open(ctx, "Fornitori", "Arc")
+        r.ok("group «Arc oggi usa»", d_shows(ctx, L("Arc oggi usa"), 6))
+        card = d.wait(lambda: _level_card(ctx, title), 6) or {}
+        label = card.get("desc", "")
+        parts = label.split(", ")
+        r.ok(f"{title}'s card", d.dry or card, label)
+        r.ok("the model's name from the engine", d.dry or (len(parts) >= 2 and parts[1] not in ("", "—")), label)
+        states = [L(x) for x in ("in memoria", "scaricato", "da scaricare")]
+        r.ok("its state", d.dry or any(s in label for s in states) or L("scarico…") in label, label)
+        r.ok(f"what it is for: «{purpose}»", d_shows(ctx, L(purpose), 2))
+        r.ok("«Cambia» for that level", d.exists("AXButton", "=" + L(f"Cambia il modello di {title}"), window=W))
         silent = d_shows(ctx, L("Il motore non ha risposto: lo stato dei modelli tornerà appena è pronto."), 1)
         r.ok("the engine answered", r.dry or not silent, silent)
-        r.ok("a state from the engine", r.dry or not d_shows(ctx, L("Stato non disponibile"), 1))
-        r.changed(*("moved to Fornitori › Arc (the local models' page), with the model's facts and file", "SettingsWindow.swift", "private func modelsPage"))
+        r.changed(("moved to Fornitori › Arc, a card of «Arc oggi usa»", "SettingsWindow.swift", "private func levelCard"))
         return r.verdict()
     return run
 
 
-d074 = _local_model("Arc Light", "Risposte rapide in chat.")
-d075 = _local_model("Arc Medium", "Ragiona di più: lavori lunghi e progetti.")
+d074 = _local_model("Arc Light", "risposte rapide")
+d075 = _local_model("Arc Medium", "ragiona di più")
 d076 = not_run("lo fa Giuseppe: «Scarica e configura» downloads a model (shown only when a download is paused, missing or failed)")
 
 
 def d077(ctx):
+    status, evidence = _local_model("Arc Heavy", "codice e progetti")(ctx)
     r, d, L = DRun(ctx), ctx.d, ctx.L
-    W = d_open(ctx, "Fornitori", "Arc")
-    d_shows(ctx, L("Risposte rapide in chat."), 6)
+    W = d_settings_window(ctx)
     r.ok("no «Scarica Arc Heavy…» button", d.dry or not d.find("AXButton", "^" + L("Scarica Arc Heavy"), window=W, limit=1))
-    r.ok("no «Arc Heavy…» button", d.dry or not d.find("AXButton", "=" + L("Arc Heavy…"), window=W, limit=1))
-    r.ok("Arc Heavy is a row of the page", d_shows(ctx, L("Il più capace: scrive e rivede il codice."), 2))
-    r.changed(*("«Scarica Arc Heavy…» and its window are gone: Heavy is a row of Fornitori › Arc like Light and Medium", "SettingsSections.swift", "(\"heavy\", \"Arc Heavy\""))
-    return r.verdict()
+    r.ok("no «Arc Heavy…» window button", d.dry or not d.find("AXButton", "=" + L("Arc Heavy…"), window=W, limit=1))
+    r.changed(("Heavy has no window of its own: it is a card of «Arc oggi usa» like Light and Medium, «Cambia» picks its model",
+               "SettingsSections.swift", "(\"heavy\", \"Arc Heavy\""))
+    status2, evidence2 = r.verdict()
+    return ("FAIL" if "FAIL" in (status, status2) else status), evidence + "; " + evidence2
 
 
 def d078(ctx):
@@ -1555,9 +1608,24 @@ def d098(ctx):
     return r.verdict()
 
 
-d099 = switch_round("Sicurezza", "Segreti", "Oscura i segreti", "arc", "redact_secrets",
+_d099_switch = switch_round("Sicurezza", "Segreti", "Oscura i segreti", "arc", "redact_secrets",
                     note="«[segreto]» in a cloud request needs a cloud chat (spends from the budget, part F)",
                     change=("on by default (founder decision 2026-11-02); the file keeps only an «off»", "ArcSettings.swift", "founder decision 2026-11-02"))
+
+
+def d099(ctx):
+    """On by default: with no «redact_secrets» in arc-settings.json the switch is on."""
+    r = DRun(ctx)
+    d_open(ctx, "Sicurezza", "Segreti")
+    stored, shown = d_store("arc", "redact_secrets"), d_switch(ctx, ctx.L("Oscura i segreti"))
+    if stored is None:
+        r.ok("unset in arc-settings.json → on", r.dry or shown == "1", shown)
+    else:
+        r.note(f"Giuseppe's file holds redact_secrets={stored!r}: the default is not what is shown")
+        r.ok("the switch follows the file", r.dry or shown == ("1" if stored else "0"), shown)
+    status, evidence = _d099_switch(ctx)
+    status2, evidence2 = r.verdict()
+    return ("FAIL" if "FAIL" in (status, status2) else status), evidence2 + "; " + evidence
 
 
 # --- D.11 Connessioni --------------------------------------------------------------------------------
