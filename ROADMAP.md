@@ -103,6 +103,10 @@ rerun on final28r. Ceiling without the founder ≈ 80 %: 165 NOT_RUN need him, a
 downloads. **Next:** the rerun's real percentage; triage of the 31 FAIL / 19 BLOCKED (H: view_image,
 table routing by rule, cloud write_file card, memory proposal); live check of personality and of the
 composer Stop on final28r; then one `check.sh`, notarize, Gatekeeper, hand-over.
+**Founder request 2026-11-05 (`todo`):** a job's choice for the person (`ask_person`, and the same card
+for approvals) must appear as an interactive card inside the chat, under the turn that asked it, with
+its options as buttons, not as a native macOS window/panel (today `packaging/ArcActivity.swift:356-394`).
+The answer still goes through `/earendel/questions`; H-047 and the approval rows then check it in the chat.
 
 **final27 live A-to-Z test, 2026-11-02/03** (`ai/final27`, builds final27d → final28a, results in
 `output/final27-esiti.md`): CSV totals, long documents, Heavy-first memory without swap growth,
