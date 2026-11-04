@@ -261,6 +261,15 @@ enum RoutinesCheck {
         expect(previewed == .daily(minute: 450), "the preview follows the typed time: \(String(describing: previewed))")
         // The list is never an earlier, cached answer (final17: not updated after Metti in pausa).
         expect(!RoutinesClient().cachesAnswers, "the routines client keeps no cache")
+        // Live pass 4: after an action the cards changed only once /earendel/projects had answered. The
+        // routines are asked for at once; the project names follow when they come.
+        let controller = RoutinesController()
+        var waiting: (([(id: String, name: String)]) -> Void)?
+        controller.loadProjects = { done in waiting = done }
+        controller.reload()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        expect(controller.view.statusText == "Accedi alla chat per vedere le routine.", "the list is asked for before the projects answer: «\(controller.view.statusText)»")
+        expect(waiting != nil, "the projects are still asked for")
         // The request is sent as typed: no smart substitutions (final20: "--" became "—").
         let field = RoutineEditorView(frame: .zero).request
         expect(!field.isAutomaticQuoteSubstitutionEnabled && !field.isAutomaticDashSubstitutionEnabled

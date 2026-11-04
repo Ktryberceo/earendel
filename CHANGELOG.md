@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Routine: cards follow an action at once
+- After Esegui ora, Metti in pausa or Salva the cards changed only once the list of projects had answered, so a
+  card lagged or showed its old state. The routines are now read at once; the project names follow when they come.
+
 ### Recording a shortcut no longer opens Quick Entry
 - While Impostazioni › Scorciatoie (or the Quick Entry setting) waited for a new combination, the global Quick
   Entry key still answered and opened its panel. It is now off while a combination is recorded and back right
