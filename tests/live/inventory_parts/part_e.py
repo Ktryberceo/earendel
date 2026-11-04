@@ -224,13 +224,26 @@ def press(ctx, title: str, required: bool = True) -> bool:
     return ctx.d.press("*", "=" + L(ctx, title), window=WORK, required=required)
 
 
+GROUP = "=Presentazione di Arc"
+# The presentation's fields have only a placeholder (AXPlaceholderValue), no title or description to
+# match (live run 2026-11-04): each is the n-th text field of the step shown, inside the presentation.
+FIELD_NTH = {"Il tuo nome": 1, "Come vuoi che ti chiami (facoltativo)": 2, "Cerca un servizio": 1,
+             "Per esempio: sviluppo app per il Mac e voglio un aiuto con i test.": 1}
+
+
+def fields(ctx) -> list[dict]:
+    return ctx.d.find("AXTextField", "*", window=WORK, within="=" + L(ctx, "Presentazione di Arc"))
+
+
 def field_value(ctx, label: str) -> str:
-    return ctx.d.value("AXTextField", "=" + L(ctx, label), window=WORK) or ctx.d.value("AXTextArea", "=" + L(ctx, label), window=WORK)
+    rows = fields(ctx)
+    n = FIELD_NTH[label]
+    return (rows[n - 1].get("value") or "") if len(rows) >= n else ""
 
 
 def type_field(ctx, label: str, text: str) -> str:
     """Replaces a field's text with key events (so the page sees each change), checked on screen."""
-    focus = lambda: ctx.d.focus("*", "=" + L(ctx, label), window=WORK)
+    focus = lambda: ctx.d.focus("AXTextField", "*", window=WORK, within="=" + L(ctx, "Presentazione di Arc"), nth=FIELD_NTH[label])
     focus()
     ctx.d.key(0, "cmd")
     ctx.d.key(51)
@@ -240,11 +253,17 @@ def type_field(ctx, label: str, text: str) -> str:
 
 
 def ob_texts(ctx) -> list[str]:
-    return ctx.d.texts(window=WORK)
+    """The presentation's own texts (not the sidebar's or the panel's behind it)."""
+    return ctx.d.texts(window=WORK, within="=" + L(ctx, "Presentazione di Arc")) or ctx.d.texts(window=WORK)
+
+
+def tile_labels(ctx) -> list[str]:
+    """The App step's service tiles, spoken as «Collega <servizio>, <stato>» (OnboardingApps.swift:189)."""
+    return [r["desc"] for r in ctx.d.find("AXButton", "^" + L(ctx, "Collega "), window=WORK, within="=" + L(ctx, "Presentazione di Arc"))]
 
 
 SAVED = ("EarendelPersonName", "EarendelCallName", "EarendelAbout", "EarendelProjectsFolder", "EarendelAccent", "EarendelAppearance",
-         "chatLocale", "EarendelVoiceReadAloud", "EarendelVoiceDictation", "EarendelOnboardingMemory")
+         "appLanguage", "chatLocale", "EarendelVoiceReadAloud", "EarendelVoiceDictation", "EarendelOnboardingMemory")
 
 
 def saved_now() -> dict:
@@ -270,11 +289,11 @@ def onboarding_row(fn):
 def e021(ctx):
     W = L(ctx, "Impostazioni")
     at = goto(ctx, "Generale", "Presentazione")
-    press(ctx, "Rifai…")
+    ctx.d.press("AXButton", "=" + L(ctx, "Rifai…"), window=W)
     up = wait(ctx, lambda: ob_up(ctx), 6)
     still = W in ctx.d.windows()
     name = field_value(ctx, "Il tuo nome")
-    press(ctx, "Rifai…", required=False)
+    ctx.d.press("AXButton", "=" + L(ctx, "Rifai…"), window=W, required=False)
     once = len(ctx.d.find("*", "=" + L(ctx, "Presentazione di Arc"), window=WORK)) <= 1
     close_onboarding(ctx)
     close_settings(ctx)
@@ -450,34 +469,36 @@ STATES = ("Collegato", "Da collegare", "Spento", "Non disponibile")
 def e035(ctx):
     seen = apps_step(ctx, "No, mostrami tutto")
     all_ = any(t.lower() == L(ctx, "Tutte").lower() for t in seen)
-    states = sorted({s for s in (L(ctx, x) for x in STATES) if any(s in t for t in seen)})
+    tiles = tile_labels(ctx)
+    states = sorted({t.rsplit(", ", 1)[-1] for t in tiles if ", " in t})
     down = L(ctx, "Il modulo locale non risponde ancora: puoi collegare le app più tardi da Impostazioni › Connessioni.") in seen
-    return verdict(ctx, all_ and states, f"«Tutte» {all_}; tile states {states}; host down note {down}")
+    return verdict(ctx, all_ and states, f"«Tutte» {all_}; {len(tiles)} tiles, states {states}; host down note {down}")
 
 
 @onboarding_row
 def e036(ctx):
     apps_step(ctx, "No, mostrami tutto")
     label = "Cerca un servizio"
+    every = tile_labels(ctx)
     type_field(ctx, label, "git")
     time.sleep(0.8)
-    some = [t for t in ob_texts(ctx) if "git" in t.lower() and t != "git"]
+    some = tile_labels(ctx)
     kept = field_value(ctx, label) == "git"
     type_field(ctx, label, "zzqx")
     time.sleep(0.8)
     none = L(ctx, "Nessun servizio con questo nome.") in ob_texts(ctx)
     type_field(ctx, label, "")
-    return verdict(ctx, some and kept and none, f"«git» keeps {some[:4]}, field kept every key {kept}; «zzqx»: «Nessun servizio…» {none}")
+    ok = some and len(some) < len(every) and kept and none
+    return verdict(ctx, ok, f"«git» keeps {len(some)} of {len(every)} tiles {some[:4]}, field kept every key {kept}; «zzqx»: «Nessun servizio…» {none}")
 
 
 @onboarding_row
 def e038(ctx):
     apps_step(ctx, "No, mostrami tutto")
-    tiles = [r for r in ctx.d.find("*", "*", window=WORK) if any(L(ctx, s) in (r.get("desc") or "") for s in STATES)
-             and r.get("role") != "AXStaticText"]
+    tiles = tile_labels(ctx)
     if not tiles and not ctx.d.dry:
         raise Blocked("no service tile on the App step")
-    name = tiles[0]["desc"] if tiles else "GitHub"
+    name = tiles[0] if tiles else "GitHub"
     base = len(ctx.d.find("AXStaticText", "v=" + L(ctx, "Connettori"), window=WORK))
     ctx.d.press("*", "=" + name, window=WORK)
     page = wait(ctx, lambda: len(ctx.d.find("AXStaticText", "v=" + L(ctx, "Connettori"), window=WORK)) > base, 6)
@@ -524,13 +545,23 @@ def e041(ctx):
 @onboarding_row
 def e042(ctx):
     to_step(ctx, 8)
-    label = [t for t in ob_texts(ctx) if t.startswith(("~", "/")) or t == L(ctx, "Nessuna cartella scelta")]
+    shown = [t for t in ob_texts(ctx) if t.startswith(("~", "/")) or t == L(ctx, "Nessuna cartella scelta")]
+    before = set(ctx.d.windows())
     press(ctx, "Scegli…")
-    sheet = wait(ctx, lambda: ctx.d.find("AXButton", "=" + L(ctx, "Usa questa cartella"), window=WORK, sheet=True, limit=1), 6)
-    ctx.d.press("AXButton", "=" + L(ctx, "Annulla"), window=WORK, sheet=True, required=False)
-    closed = wait(ctx, lambda: not ctx.d.find("AXButton", "=" + L(ctx, "Usa questa cartella"), window=WORK, sheet=True, limit=1), 4)
-    return verdict(ctx, sheet and closed, f"folder shown {label}; panel with «Usa questa cartella» {bool(sheet)}; Annulla closed it {bool(closed)} "
-                   "(choosing a folder would save it at Salva: not done)")
+    # NSOpenPanel.begin (OnboardingView.swift:47): a window of its own, «Apri», not a sheet.
+    panel = wait(ctx, lambda: [w for w in ctx.d.windows() if w not in before and ctx.d.find("AXButton", "=" + L(ctx, "Usa questa cartella"), window=w, limit=1)], 6)
+    title = (panel or [""])[0]
+    message = bool(title) and L(ctx, "La cartella dove tieni i tuoi progetti. Earendel non la modifica.") in " ".join(ctx.d.texts(window=title))
+    if title:
+        ctx.d.press("AXButton", "=" + L(ctx, "Annulla"), window=title, required=False)
+    closed = wait(ctx, lambda: title not in ctx.d.windows(), 4) or not title
+    if title and not closed:
+        ctx.d.raise_window(title)
+        ctx.d.key(53)
+        closed = wait(ctx, lambda: title not in ctx.d.windows(), 3)
+    folder = default("EarendelProjectsFolder")
+    return verdict(ctx, panel and closed, f"folder line {shown}; panel «{title}» with «Usa questa cartella» {bool(panel)}, its message {message}; "
+                   f"Annulla closed it {bool(closed)}; EarendelProjectsFolder still {folder!r} (choosing one would save it at Salva: not done)")
 
 
 @onboarding_row
@@ -576,10 +607,19 @@ def e045(ctx):
     ctx.d.press("*", "=" + L(ctx, "Modifica") + " " + L(ctx, "Nome"), window=WORK, required=False) or \
         ctx.d.press("*", "^" + L(ctx, "Modifica"), window=WORK)
     at_one = wait(ctx, lambda: step_number(ctx) == 1, 3)
-    no_back = not ctx.d.find("*", "=" + L(ctx, "Indietro"), window=WORK, limit=1)
+    back = bool(ctx.d.find("*", "=" + L(ctx, "Indietro"), window=WORK, limit=1))
     press(ctx, "Continua")
     summary = wait(ctx, lambda: ob_header(ctx) == L(ctx, "Riepilogo"), 3)
-    return verdict(ctx, at_one and no_back and summary, f"Modifica → step 1 {bool(at_one)}, no Indietro {no_back}; Continua → Riepilogo {bool(summary)}")
+    # Indietro during a Modifica: the summary with the answer as it was (Onboarding.swift:167-175,
+    # OnboardingView.swift:480; commit 7ed58d28, final27): no longer hidden as final26 had it.
+    ctx.d.press("*", "=" + L(ctx, "Modifica") + " " + L(ctx, "Nome"), window=WORK, required=False)
+    wait(ctx, lambda: step_number(ctx) == 1, 3)
+    if back:
+        press(ctx, "Indietro", required=False)
+    back_to_summary = wait(ctx, lambda: ob_header(ctx) == L(ctx, "Riepilogo"), 3)
+    return changed(ctx, at_one and summary and back and back_to_summary,
+                   f"Modifica → step 1 {bool(at_one)}; Continua → Riepilogo {bool(summary)}; Indietro shown during the Modifica {back} "
+                   f"and it returns to Riepilogo {bool(back_to_summary)} (by design since 7ed58d28)")
 
 
 def save_unchanged(ctx) -> dict:
@@ -595,25 +635,57 @@ def save_unchanged(ctx) -> dict:
             "no_skip": not ctx.d.find("*", "=" + L(ctx, "Salta"), window=WORK, limit=1)}
 
 
-def finish(ctx, layout_before: dict) -> None:
+BOOL_KEYS = ("EarendelVoiceReadAloud", "EarendelVoiceDictation")
+
+
+def finish(ctx, layout_before: dict, before: dict | None = None) -> str:
+    """Inizia, then the person's settings back as they were: the layout through the app, any key
+    Salva rewrote through `defaults` (read where they are used: Quick Entry's microphone, the chat's
+    locale at its next load). Returns what was put back."""
     press(ctx, "Inizia", required=False)
     wait(ctx, lambda: not ob_up(ctx), 4)
     close_onboarding(ctx)
     if layout_now() != layout_before and not ctx.d.dry:
         restore_layout(ctx, layout_before)
+    put_back = []
+    for k, old in (before or {}).items():
+        if ctx.d.dry or k == "EarendelOnboardingMemory" or default(k) == old:
+            continue
+        if old is None:
+            cmd = ["defaults", "delete", "com.formray.earendel", k]
+        elif k in BOOL_KEYS:
+            cmd = ["defaults", "write", "com.formray.earendel", k, "-bool", "true" if old in ("1", "true") else "false"]
+        else:
+            cmd = ["defaults", "write", "com.formray.earendel", k, "-string", old]
+        subprocess.run(cmd, capture_output=True)
+        put_back.append(k)
+    return f"; put back {put_back}" if put_back else ""
+
+
+def expected_change(k: str, old, new) -> bool:
+    """chatLocale follows the app's language at Salva (L10n.save writes both): a stale chatLocale
+    brought in line with appLanguage is by design."""
+    if k == "chatLocale":
+        lang = default("appLanguage")
+        return lang in ("it", "en") and new == ("en-US" if lang == "en" else "it-IT")
+    return False
 
 
 @row
 def e046(ctx):
     got = save_unchanged(ctx)
+    restored = ""
     try:
         diff = {k: (got["before"][k], got["after"][k]) for k in SAVED if got["before"][k] != got["after"][k]}
-        return verdict(ctx, got["done"] and not diff and got["no_skip"] and got["layout"][0] == got["layout"][1],
-                       f"«Presentazione completata» {got['done']}; Salta gone {got['no_skip']}; changed keys {diff or 'none'} "
-                       f"(memory ids kept: {got['before']['EarendelOnboardingMemory'] == got['after']['EarendelOnboardingMemory']}); "
-                       f"layout kept {got['layout'][0] == got['layout'][1]}")
+        unexpected = {k: v for k, v in diff.items() if not expected_change(k, *v)}
+        status = verdict(ctx, got["done"] and not unexpected and got["no_skip"] and got["layout"][0] == got["layout"][1],
+                         f"«Presentazione completata» {got['done']}; Salta gone {got['no_skip']}; changed keys {unexpected or 'none'} "
+                         f"(by design: {[k for k in diff if k not in unexpected]}; memory ids kept: "
+                         f"{got['before']['EarendelOnboardingMemory'] == got['after']['EarendelOnboardingMemory']}); "
+                         f"layout {got['layout'][0]} → {got['layout'][1]}")
     finally:
-        finish(ctx, got["layout"][0])
+        restored = finish(ctx, got["layout"][0], got["before"])
+    return status[0], status[1] + restored
 
 
 @row
@@ -622,9 +694,10 @@ def e047(ctx):
     try:
         name = (default("EarendelCallName") or default("EarendelPersonName") or "").strip()
         greet = [t for t in got["seen"] if (name and name in t and len(t) <= 200) or t.startswith((L(ctx, "Piacere")[:7], "Nice to meet"))]
-        return verdict(ctx, got["done"] and greet, f"greeting {greet[:2]} (fixed line, or the model's when Light answers within 12 s)")
+        status = verdict(ctx, got["done"] and greet, f"greeting {greet[:2]} (fixed line, or the model's when Light answers within 12 s)")
     finally:
-        finish(ctx, got["layout"][0])
+        restored = finish(ctx, got["layout"][0], got["before"])
+    return status[0], status[1] + restored
 
 
 @row
@@ -633,8 +706,8 @@ def e049(ctx):
     press(ctx, "Inizia", required=False)
     closed = wait(ctx, lambda: not ob_up(ctx), 4)
     focus = ctx.d.focused("AXTextArea", "#chat-input", window=WORK, web=True)
-    finish(ctx, got["layout"][0])
-    return verdict(ctx, got["done"] and closed and focus, f"Inizia closes the presentation {bool(closed)}; the chat field has the focus {focus}")
+    restored = finish(ctx, got["layout"][0], got["before"])
+    return verdict(ctx, got["done"] and closed and focus, f"Inizia closes the presentation {bool(closed)}; the chat field has the focus {focus}{restored}")
 
 
 CHECKS = [
