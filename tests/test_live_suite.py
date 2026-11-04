@@ -165,6 +165,38 @@ class InventoryPartD(unittest.TestCase):
         self.assertEqual(ids, [f"D-{n:03d}" for n in range(1, 131)])
         self.assertTrue(all(row.title and callable(row.run) for row in part_d.CHECKS))
 
+    def test_an_alert_button_is_never_a_pages_own(self):
+        from inventory_parts import common_d
+
+        class Fake:
+            dry = False
+            def find(self, role, match, **kw):
+                return [{"window": "Impostazioni", "sheet": "0", "title": "Elimina"},  # a memory row's
+                        {"window": "", "sheet": "0", "title": "Elimina"}]  # the alert's
+            def wait(self, check, timeout):
+                return check()
+        ctx = mock.Mock(d=Fake(), L=lambda x: x)
+        self.assertEqual(common_d._alert_button(ctx, "Elimina", None), 2)
+
+    def test_every_row_closes_what_it_left_open_even_when_it_fails(self):
+        from inventory_parts import part_d
+        self.assertTrue(all(row.run.__name__ == "checked" for row in part_d.CHECKS))
+
+        def broken(ctx):
+            raise livekit.Blocked("press failed (-25204)")
+        with mock.patch.object(part_d, "d_dismiss", return_value=["alert in «»"]) as dismiss:
+            with self.assertRaises(livekit.Blocked):
+                part_d.guarded(broken)(mock.Mock())
+            self.assertEqual(dismiss.call_count, 1)
+            self.assertIn("closed after the row: alert", part_d.guarded(lambda ctx: ("PASS", "ok"))(mock.Mock())[1])
+
+    def test_quick_entry_keys_follow_giuseppes_combination(self):
+        from inventory_parts import part_d
+        with mock.patch.object(part_d, "d_default", return_value="control+option+40"):
+            self.assertEqual(part_d._quick_entry_keys(), (40, "ctrl,opt"))
+        with mock.patch.object(part_d, "d_default", return_value=None):
+            self.assertEqual(part_d._quick_entry_keys(), (49, "ctrl,opt"))
+
     def test_part_d_follows_the_inventory_file_when_present(self):
         # The inventory lives in output/ of the main checkout (not tracked); a worktree has none.
         if not self.INVENTORY.exists():
