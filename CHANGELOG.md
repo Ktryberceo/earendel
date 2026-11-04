@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Chat: a «/» command works as the first message of a new session
+- /learn, /guide, /approva, /dimentica and the other commands failed at once («Server connection failed») when
+  they opened a new session: a new chat has no id until Open WebUI handles the message, and the host answers
+  these commands itself, so it refused a chat it could not find. The host now creates the chat first, with the
+  message and the place of its answer, then answers as in an existing chat.
+
 ### Terminals: a tab not shown is not read aloud
 - A terminal in a tab that was not shown still offered its screen to accessibility, so VoiceOver could read
   another shell than the one on screen. Only the shown terminal is an accessibility element now.

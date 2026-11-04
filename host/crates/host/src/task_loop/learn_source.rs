@@ -14,7 +14,7 @@ use super::state::{turn_busy, Host, TraceRef};
 use super::view::{auth_from, dumps, header, ids_of, is_dict, Headers};
 use super::{Fail, Res};
 use earendel_core::developer_skill_learning::{self as dsl, sources};
-use earendel_core::py::get;
+use earendel_core::py::{get, truthy};
 use earendel_job::skill_sources::{self as ss, Command};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -77,6 +77,41 @@ async fn owns_chat(host: &Host, headers: &Headers, chat_id: &str) -> Res<bool> {
     Ok(ex.status == 200)
 }
 
+/// The chat Open WebUI would create for a new chat's first message (`is_new_chat` in its
+/// main.py: `parent_id` null, no `chat_id`): the person's message and the reply's empty place,
+/// so `declare_message` can write the answer. None for any other request.
+pub fn new_chat_form(body: &Value, message_id: &str) -> Option<Value> {
+    let new = body.get("parent_id").is_some_and(Value::is_null) && !truthy(get(body, "chat_id"));
+    let user = get(body, "user_message");
+    let user_id = get(user, "id").as_str().filter(|id| !id.is_empty())?;
+    if !new || message_id.is_empty() {
+        return None;
+    }
+    let model = get(body, "model").clone();
+    let mut user = user.clone();
+    user["childrenIds"] = json!([message_id]);
+    let reply = json!({"id": message_id, "parentId": user_id, "childrenIds": [], "role": "assistant", "content": "",
+                       "done": false, "model": model, "timestamp": get(&user, "timestamp")});
+    let content = get(&user, "content").clone();
+    Some(json!({"chat": {
+        "title": "New Chat",
+        "models": [model],
+        "history": {"currentId": message_id, "messages": {user_id: user, message_id: reply}},
+        "messages": [{"role": "user", "content": content}],
+        "tags": [],
+    }}))
+}
+
+/// `POST /api/v1/chats/new` with `form`: the new chat's id, or empty when Open WebUI refused it.
+async fn create_chat(host: &Host, headers: &Headers, form: &Value) -> Res<String> {
+    let ex = host.exchange("POST", "/api/v1/chats/new", &auth_from(headers), Some(&dumps(form)), super::CHAT_TIMEOUT).await?;
+    if ex.status != 200 {
+        return Ok(String::new());
+    }
+    let created = super::view::loads_bytes(&ex.payload).unwrap_or(Value::Null);
+    Ok(get(&created, "id").as_str().unwrap_or("").to_string())
+}
+
 fn failed(reason: &str) -> String {
     crate::language::trf!("Non ci sono riuscito: {}.", reason)
 }
@@ -134,15 +169,20 @@ fn start_drain(host: &Arc<Host>) {
 
 /// Answer the request when its message is one of the three commands; `false` otherwise.
 pub async fn handle(host: &Arc<Host>, writer: &Writer, headers: &Headers, raw: &[u8], trace: &TraceRef) -> Res<bool> {
-    let (message_id, chat_id, body) = ids_of(raw);
+    let (message_id, mut chat_id, body) = ids_of(raw);
     let Some(body) = body else { return Ok(false) };
     let request = user_text(&body);
     let Some(command) = ss::command(&request) else { return Ok(false) };
-    let refused = match refusal(headers) {
-        Some(reason) => Some(reason),
-        None if !owns_chat(host, headers, &chat_id).await? => Some("authentication_required"),
-        None => None,
-    };
+    let mut refused = refusal(headers);
+    // The first message of a new chat has no chat yet: the host makes it (F-031…F-038).
+    if refused.is_none() && chat_id.is_empty() {
+        if let Some(form) = new_chat_form(&body, &message_id) {
+            chat_id = create_chat(host, headers, &form).await?;
+        }
+    }
+    if refused.is_none() && !owns_chat(host, headers, &chat_id).await? {
+        refused = Some("authentication_required");
+    }
     if let Some(reason) = refused {
         trace.finish("failed");
         writer.write(&reply_json(403, &String::from_utf8(dumps(&json!({"reason": reason}))).unwrap_or_default())).await?;
@@ -238,6 +278,33 @@ mod tests {
         assert_eq!(refusal(&h(&[json_type, ("sec-fetch-site", "same-site")])), Some("cross_site"), "another port's page");
         assert_eq!(refusal(&h(&[("content-type", "text/plain")])), Some("json_required"), "a form a page can send");
         assert_eq!(refusal(&h(&[])), Some("json_required"));
+    }
+
+    /// Live F-031…F-038: a «/» command as the first message of a new session failed in the same
+    /// second. A new chat has no id yet (Open WebUI creates it while it handles the completion, which
+    /// the command never reaches), so the host creates it: the person's message and the reply's place.
+    #[test]
+    fn a_command_opening_a_new_chat_gets_its_chat() {
+        let user = json!({"id": "u1", "parentId": null, "childrenIds": [], "role": "user", "content": "/guide", "timestamp": 5});
+        let body = json!({"model": "qwen3.5:9b", "parent_id": null, "id": "a1", "user_message": user.clone(),
+                          "messages": [{"role": "user", "content": "/guide"}]});
+        let form = new_chat_form(&body, "a1").expect("a new chat");
+        let chat = &form["chat"];
+        assert_eq!(chat["history"]["currentId"], json!("a1"));
+        assert_eq!(chat["history"]["messages"]["u1"]["childrenIds"], json!(["a1"]));
+        assert_eq!(chat["history"]["messages"]["u1"]["content"], json!("/guide"));
+        let reply = &chat["history"]["messages"]["a1"];
+        assert_eq!((reply["role"].clone(), reply["parentId"].clone(), reply["model"].clone()), (json!("assistant"), json!("u1"), json!("qwen3.5:9b")));
+        assert_eq!(chat["messages"], json!([{"role": "user", "content": "/guide"}]));
+        assert_eq!(chat["models"], json!(["qwen3.5:9b"]));
+        // An existing chat, a reply without its id, or a follow-up turn is not a new chat.
+        let mut existing = body.clone();
+        existing["chat_id"] = json!("c1");
+        assert!(new_chat_form(&existing, "a1").is_none());
+        assert!(new_chat_form(&body, "").is_none());
+        let mut later = body.clone();
+        later["parent_id"] = json!("u0");
+        assert!(new_chat_form(&later, "a1").is_none());
     }
 
     #[test]
