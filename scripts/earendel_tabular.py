@@ -470,6 +470,11 @@ def table_turn(chat_id, on):
         _chat(chat_id)['active'] = bool(on)
 
 
+def is_table_turn(chat_id):
+    """Whether the inlet marked this turn of `chat_id` as one on an attached table."""
+    return bool(chat_id) and bool(TABLE_CHATS.get(chat_id, {}).get('active'))
+
+
 CURRENCY_CODES = {'EUR', 'USD', 'GBP', 'CHF', 'JPY', 'CNY', 'CAD', 'AUD', 'SEK', 'NOK', 'DKK', 'PLN'}
 SYMBOLS = {'€': 'EUR', 'eur': 'EUR', 'euro': 'EUR', '$': 'USD', 'usd': 'USD', 'dollari': 'USD', 'dollaro': 'USD',
            '£': 'GBP', 'gbp': 'GBP', 'sterline': 'GBP', 'chf': 'CHF', 'franchi': 'CHF'}

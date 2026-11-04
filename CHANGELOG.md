@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Chat: a table that cannot be read says why, also for a calculation question
+- A sum asked on a damaged .xlsx answered «Non ho un calcolo verificato…»: the calculator's refusal replaced the
+  table's own answer, «Non riesco a preparare la tabella: …». A turn on an attached table now keeps that answer.
+
 ### Impostazioni › Chat › Personalità changes the answers
 - Concisa, Calorosa, Didattica and Tecnica gave practically the same answer as «Come sempre» (80-83 words, the
   same text): one «Tono: …» line among the system message's first lines was ignored. Each personality is now

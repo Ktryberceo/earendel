@@ -359,3 +359,20 @@ class RowGuard(unittest.TestCase):
         self.assertTrue(cb.OPEN_QUESTION.search('Dammi tre insight concreti su questo scadenziario'))
         self.assertFalse(cb.OPEN_QUESTION.search('Qual è il residuo totale in euro?'))
         self.assertIn('GROUP BY', cb.OPEN_REMINDER)
+
+
+class TableTurnIsNotACalculation(unittest.TestCase):
+    """Live H-008: a sum asked on a broken .xlsx got «Non ho un calcolo verificato…»: the calculation
+    override replaced the table's own answer («Non riesco a preparare la tabella: …»)."""
+
+    def test_a_table_turn_keeps_its_answer_on_a_calculation_question(self):
+        question = 'Calcola la somma della colonna importo'
+        self.assertEqual(cb.choose(question).kind, 'calculation')
+        answer = f'{cb.UNPREPARED_LINE}: il file non si apre come foglio di calcolo.'
+        tabular.table_turn('broken-xlsx', True)
+        body = {'chat_id': 'broken-xlsx', 'messages': [{'role': 'user', 'content': question}, {'role': 'assistant', 'content': answer}]}
+        asyncio.run(cb.Filter().outlet(body, __user__={'id': 'u1'}))
+        self.assertEqual(body['messages'][1]['content'], answer)
+        plain = {'chat_id': 'no-table', 'messages': [{'role': 'user', 'content': question}, {'role': 'assistant', 'content': 'Sono 40.'}]}
+        asyncio.run(cb.Filter().outlet(plain, __user__={'id': 'u1'}))
+        self.assertIn('Non ho un calcolo verificato', plain['messages'][1]['content'], 'without a table the override stays')
