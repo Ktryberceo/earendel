@@ -314,3 +314,37 @@ def b_escape(ctx, times: int = 1) -> None:
 
 def b_return(ctx) -> None:
     ctx.d.key(KEY_RETURN)
+
+
+def b_app_windows(ctx) -> dict[str, list[str]]:
+    """Every GUI app's on-screen windows (the driver's `cgwindows` per pid): name → window titles
+    («?» when macOS hides the title). To see that an action opened a window in another app even
+    when macOS does not bring that app to the front (cooperative activation, B-016 on 2026-11-04)."""
+    if ctx.d.dry:
+        return {}
+    out = subprocess.run(["ps", "-axo", "pid=,comm="], capture_output=True, text=True).stdout
+    apps: dict[str, list[str]] = {}
+    for line in out.splitlines():
+        pid, _, comm = line.strip().partition(" ")
+        if ".app/Contents/MacOS/" not in comm or not pid.isdigit():
+            continue
+        code, rows = ctx.d.run("cgwindows", pid, pid=False, quiet=True)
+        titles = [(l.split("\t") + ["", ""])[1] or "?" for l in rows.splitlines() if l.endswith("onscreen=true")] if code == 0 else []
+        if titles:
+            apps.setdefault(Path(comm.split(".app/")[0]).name, []).extend(titles)
+    return apps
+
+
+def b_new_windows(before: dict[str, list[str]], after: dict[str, list[str]], skip: str = "Earendel") -> list[str]:
+    """«App: title» for windows `after` has beyond `before` (by count per title), other apps only."""
+    new = []
+    for app, titles in after.items():
+        if app == skip:
+            continue
+        rest = list(before.get(app, []))
+        for t in titles:
+            if t in rest:
+                rest.remove(t)
+            else:
+                new.append(f"{app}: {t}")
+    return new

@@ -26,7 +26,7 @@ from inventory import Row
 from livekit import KEY_A, KEY_ESCAPE, KEY_RETURN, SUPPORT, TEST_PREFIX, Blocked, follow_request
 from inventory_parts.common_b import (B_AGENTS, B_DESKTOP, B_PROJECTS, B_VERIFY, B_WORK, BCheck, b_back,
                                     b_choose, b_choose_in_panel, b_close_settings, b_defaults, b_dev_settings, b_first, b_front_app,
-                                    b_leave_page, b_log_since, b_menu_items, b_memory_entries, b_memory_file, b_need,
+                                    b_leave_page, b_log_since, b_menu_items, b_app_windows, b_new_windows, b_memory_entries, b_memory_file, b_need,
                                     b_page, b_page_shown, b_popup_value, b_reads, b_routine_names, b_settings, b_short, b_test_name,
                                     b_text, b_to_trash, b_type, b_wait_reads, b_window_close)
 
@@ -264,6 +264,7 @@ def _confirm_stop_sheet(ctx, window) -> str:
 
 def b005(ctx):
     c = BCheck(ctx)
+    _quiet(ctx)
     job = _start_job(ctx, JOB_FILES)
     _state(ctx).setdefault("sessions", []).append(job["text"])
     _open_agents(ctx)
@@ -274,9 +275,15 @@ def b005(ctx):
     sheet = _confirm_stop_sheet(ctx, B_AGENTS)
     c.ok("asks first: «Fermare questo lavoro di Arc?» (G-104)", "Fermare" in sheet, b_short(sheet, 120))
     c.ok("the job stops", _job_end(ctx, job, 60) in ("stopped", "cancelled", "failed", "succeeded", "ended"), job.get("outcome") or "")
-    c.ok("its row shows stopped, no Ferma", ctx.d.wait(lambda: not ctx.d.find("AXButton", "^" + ctx.L("Ferma"), window=B_AGENTS, limit=1), 8))
+    left = ctx.d.wait(lambda: not ctx.d.find("AXButton", "^" + ctx.L("Ferma"), window=B_AGENTS, limit=1), 20)
+    rows = [b_short(r.get("desc", ""), 70) for r in ctx.d.find("AXGroup", "*", window=B_AGENTS, limit=6)]
+    c.ok("its row shows stopped, no Ferma (20 s)", left, "; ".join(rows[:3]))
     b_window_close(ctx, B_AGENTS)
     return c.done(changed="Ferma asks first with a sheet (AgentsPanel.swift:367-371, G-104)" if "Fermare" in sheet else "")
+
+
+JOB_SLOW = ("Nel progetto esegui nel terminale il comando python3 -c \"import time; time.sleep(120)\" e aspetta che finisca, "
+            "poi crea conti.py con una funzione media(numeri).")
 
 
 def b006(ctx):
@@ -331,7 +338,8 @@ def _art_open(ctx) -> bool:
 def _art_with_preview(ctx, kinds=("image", "document", "file", "web")) -> str:
     """Opens the preview of the first row that has one, chip by chip: «Anteprima» buttons are taken
     in turn (--nth), a disabled one (tooltip «… non disponibile …») skipped, a press that the app
-    refused (-25200 on 2026-11-04, B-014) tried as a real click in --foreground. The row's name."""
+    refused (-25200 on 2026-11-04, B-014) tried as a real click in --foreground; a row with no
+    «Anteprima» found (the web page on 2026-11-04) gets a real click on the row itself."""
     titles = {"image": "Immagini", "document": "Documenti", "file": "File", "web": "Pagine web"}
     seen = []
     for kind in kinds:
@@ -348,6 +356,11 @@ def _art_with_preview(ctx, kinds=("image", "document", "file", "web")) -> str:
                 ctx.d.click_element("AXButton", "=" + ctx.L("Anteprima"), window=W, nth=nth)
             if ctx.d.wait(lambda: _preview_shown(ctx), 10) or ctx.d.dry:
                 return rows[nth - 1]["desc"].split(", ")[0] if len(rows) >= nth else f"{titles[kind]} row {nth}"
+        if not buttons and rows and ctx.d.foreground:
+            ctx.d.click_element("AXGroup", "=" + rows[0]["desc"], window=W, fx=0.3)
+            if ctx.d.wait(lambda: _preview_shown(ctx), 10):
+                return rows[0]["desc"].split(", ")[0]
+            seen[-1] += " (a click on the row showed no preview either)"
     _state(ctx)["art_seen"] = "; ".join(seen)
     return ""
 
@@ -442,11 +455,14 @@ def b013(ctx):
     _art_open(ctx)
     row = _non_program_row(ctx)
     b_need(ctx, row, "no file artifact (programs are not run by this check)")
+    name = (row or {}).get("desc", "x").split(", ")[0]
+    before = b_app_windows(ctx)
     if row and not ctx.d.dry:
         ctx.d.double_click_element("AXGroup", "=" + row["desc"], fx=0.3, window=W)
-    app = ctx.d.wait(lambda: (a := b_front_app(ctx)) not in ("Earendel", "") and a, 8)
+    opened = _opened_elsewhere(ctx, before, name)
     status = b_text(ctx)
-    c.ok("the file opens with its macOS app", app or "non è più dove" in status or "Nessuna app apre" in status, app or b_short(status[-120:]))
+    c.ok(f"{name} opens with its macOS app (a new window there)", opened or "non è più dove" in status or "Nessuna app apre" in status,
+         opened or b_short(status[-120:]))
     ctx.d.activate()
     b_leave_page(ctx)
     return c.done()
@@ -476,22 +492,28 @@ def b015(ctx):
     _art_open(ctx)
     row = _non_program_row(ctx)
     b_need(ctx, row, "no file artifact (programs are not run by this check)")
+    name = (row or {}).get("desc", "x").split(", ")[0]
+    before = b_app_windows(ctx)
     ctx.d.press("AXButton", "=" + ctx.L("Apri"), window=W, within="=" + (row or {}).get("desc", "*"))
-    moved = ctx.d.wait(lambda: (a := b_front_app(ctx)) and a != "Earendel" and a, 8)
+    opened = _opened_elsewhere(ctx, before, name)
     status = b_text(ctx)
-    c.ok("the file opens in its macOS app", moved or "non è più dove" in status or "Nessuna app apre" in status, moved or b_short(status, 120))
+    c.ok(f"{name} opens in its macOS app (a new window there)", opened or "non è più dove" in status or "Nessuna app apre" in status,
+         opened or b_short(status[-120:]))
     ctx.d.activate()
     b_leave_page(ctx)
     return c.done()
 
 
 def b016(ctx):
-    _foreground(ctx, "«Mostra nel Finder» brings the Finder to the front")
+    _foreground(ctx, "«Mostra nel Finder» opens a Finder window")
     c = BCheck(ctx)
     _art_open(ctx)
     b_need(ctx, _art_rows(ctx), "no artifact")
+    before = b_app_windows(ctx)
     ctx.d.press("AXButton", "=" + ctx.L("Mostra nel Finder"), window=W)
-    c.ok("the Finder comes to the front", ctx.d.wait(lambda: b_front_app(ctx) == "Finder", 8), b_front_app(ctx))
+    finder = ctx.d.wait(lambda: [w for w in b_new_windows(before, b_app_windows(ctx)) if w.startswith("Finder:")]
+                        or (b_front_app(ctx) == "Finder" and ["Finder in front"]), 10)
+    c.ok("a Finder window shows the file (macOS may leave Earendel in front)", finder, "; ".join(finder or []) or b_front_app(ctx))
     ctx.d.activate()
     b_leave_page(ctx)
     return c.done()
@@ -707,9 +729,22 @@ def _rt_open(ctx) -> bool:
 
 
 def _rt_new(ctx) -> bool:
+    """«Nuova routine», once the page has its projects: an editor opened before the projects
+    arrived offered only «Nessun progetto…» (B-044…B-057 on 2026-11-04, while B-045 between them
+    had one); then it is closed and opened again, up to three times."""
     _rt_open(ctx)
-    ctx.d.press("AXButton", "=" + ctx.L("Nuova routine"), window=W)
-    return b_wait_reads(ctx, ctx.L("Frequenza"), 5)
+    for attempt in range(3):
+        ctx.d.press("AXButton", "=" + ctx.L("Nuova routine"), window=W)
+        if not b_wait_reads(ctx, ctx.L("Frequenza"), 5):
+            continue
+        has = lambda: (v := b_popup_value(ctx, "=" + ctx.L("Progetto"))) and not v.startswith(ctx.L("Nessun progetto"))
+        if ctx.d.dry or ctx.d.wait(has, 6):
+            if attempt:
+                _state(ctx)["rt_retries"] = _state(ctx).get("rt_retries", 0) + attempt
+            return True
+        _rt_cancel(ctx)
+        time.sleep(2)
+    return b_wait_reads(ctx, ctx.L("Frequenza"), 1)
 
 
 def _rt_cancel(ctx) -> None:
@@ -765,20 +800,23 @@ def _rt_make(ctx, c: BCheck, label: str) -> str:
 
 
 def _rt_delete(ctx, c: BCheck, name: str) -> bool:
-    """Elimina on a «[prova]» card, confirmed on the sheet; true once it left routines.json."""
+    """Elimina on a «[prova]» card, confirmed on the sheet once it names that routine (twice if
+    the sheet's text was not there yet); true once it left routines.json."""
     if TEST_PREFIX not in name:
         return False
-    ctx.d.press("AXButton", "=" + ctx.L("Elimina"), window=W, within="=" + name, required=False)
-    sheet = ctx.d.wait(lambda: b_text(ctx, sheet=True), 5) or ""
-    if name[:30] not in sheet and not ctx.d.dry:
+    for _ in range(2):
+        ctx.d.press("AXButton", "=" + ctx.L("Elimina"), window=W, within="=" + name, required=False)
+        sheet = ctx.d.wait(lambda: (t := b_text(ctx, sheet=True)) and "Eliminare" in t and t, 6) or ""
+        if name[:30] in sheet or ctx.d.dry:
+            ctx.d.press("AXButton", "=" + ctx.L("Elimina"), window=W, sheet=True, required=False)
+            gone = ctx.d.wait(lambda: not _rt_card(ctx, name) and name not in b_routine_names(), 8)
+            if gone and name in _state(ctx).get("routines", []):
+                _state(ctx)["routines"].remove(name)
+            return bool(gone)
         ctx.d.press("AXButton", "=" + ctx.L("Annulla"), window=W, sheet=True, required=False)
-        c.note(f"delete refused: the sheet named «{b_short(sheet, 80)}»")
-        return False
-    ctx.d.press("AXButton", "=" + ctx.L("Elimina"), window=W, sheet=True)
-    gone = ctx.d.wait(lambda: not _rt_card(ctx, name) and name not in b_routine_names(), 8)
-    if gone and name in _state(ctx).get("routines", []):
-        _state(ctx)["routines"].remove(name)
-    return bool(gone)
+        c.note(f"delete not confirmed: the sheet read «{b_short(sheet, 80)}»")
+        time.sleep(1)
+    return False
 
 
 def b032(ctx):
@@ -962,13 +1000,20 @@ def b043(ctx):
     _rt_new(ctx)
     first = _freq(ctx, c, "Ogni tot ore", ("Ogni",), ("Ora", "Giorno"))
     field = _hours_field(ctx)
-    ctx.d.press("AXIncrementor", "*", window=W, required=False)  # the stepper: AXPress increments
+    # AXPress does nothing on the stepper (4 → 4 on 2026-11-04): its upper half is clicked (--foreground).
+    if ctx.d.foreground:
+        ctx.d.click_element("AXIncrementor", "*", window=W, fy=0.25)
+    else:
+        ctx.d.press("AXIncrementor", "*", window=W, required=False)
+        c.note("the stepper is clicked only with --foreground; AXPress does not move it")
     up = ctx.d.wait(lambda: (p := _rt_preview(ctx)) != first and p, 4)
     c.ok("the arrows change the number and the preview", up and _hours_field(ctx) != field, f"{field[2:]} → {_hours_field(ctx)[2:]}; {first} → {up}")
     b_type(ctx, "AXTextField", _hours_field(ctx), "200")
     ctx.d.key(KEY_RETURN)
-    clamped = ctx.d.wait(lambda: ctx.d.find("AXTextField", "v=168", window=W, limit=1), 4)
-    c.ok("200 + Invio is brought back to 168", clamped, f"field {_hours_field(ctx)[2:]}; {_rt_preview(ctx)}")
+    preview = ctx.d.wait(lambda: "168" in _rt_preview(ctx) and _rt_preview(ctx), 4) or _rt_preview(ctx)
+    c.ok("200 + Invio: the schedule uses 168", "168" in preview, preview)
+    c.ok("and the field shows 168 again", ctx.d.find("AXTextField", "v=168", window=W, limit=1),
+         f"field {_hours_field(ctx)[2:]}: RoutinesView.swift:695-698 clamps the stepper, not the field's text")
     _rt_cancel(ctx)
     b_leave_page(ctx)
     return c.done()
@@ -1265,8 +1310,8 @@ def b059(ctx):
 def b060(ctx):
     c = BCheck(ctx)
     _mem_open(ctx)
-    count = len(ctx.d.find("AXButton", "=" + ctx.L("Torna alla conversazione"), window=W, limit=8))
-    c.ok("«Torna alla conversazione» hides the page", b_back(ctx, "Memoria"), f"{count} such buttons in the window")
+    hidden, how = _back_with_evidence(ctx, "Memoria")
+    c.ok("«Torna alla conversazione» hides the page", hidden, how)
     return c.done()
 
 
@@ -1367,29 +1412,36 @@ def b065(ctx):
 
 
 def b066(ctx):
-    """Edits through the keyboard focus Modifica gives the field (MemoryPage.swift:150-160), not by
-    looking the field up by its old value (it changes as one types)."""
+    """Edits through the keyboard focus Modifica gives the field (MemoryPage.swift:150-160); with
+    --foreground the field is clicked first. Each step records the file's entries for this run."""
     c = BCheck(ctx)
+    _mem_open(ctx)
+    _mem_sweep(ctx, c)
     text = _mem_with_entry(ctx, c, "prima")
+    mine = lambda: "; ".join(e.get("text", "")[:44] for e in b_memory_entries() if ctx.run_id in e.get("text", ""))
     edit = "=" + ctx.L("Modifica: ") + text
     ctx.d.press("AXButton", edit, window=W)
-    ctx.d.wait(lambda: ctx.d.find("AXTextField", "v=" + text, window=W, limit=1), 4)
-    ctx.d.press("AXButton", "=" + ctx.L("Salva"), window=W)
-    closed = ctx.d.wait(lambda: not ctx.d.find("AXTextField", "v=" + text, window=W, limit=1)
-                        and not ctx.d.find("AXButton", "=" + ctx.L("Salva"), window=W, limit=1), 4)
-    c.ok("same text: Salva closes the edit, nothing sent", closed and any(e.get("text") == text for e in b_memory_entries()))
+    editing = ctx.d.wait(lambda: ctx.d.find("AXTextField", "v=" + text, window=W, limit=1), 4)
+    c.ok("Modifica turns the entry into a field", editing, mine())
+    ctx.d.press("AXButton", "=" + ctx.L("Salva"), window=W, required=False)
+    closed = ctx.d.wait(lambda: not ctx.d.find("AXTextField", "v=" + text, window=W, limit=1), 4)
+    c.ok("same text: Salva closes the edit, nothing sent", closed and any(e.get("text") == text for e in b_memory_entries()), mine())
     new = text.replace("prima", "dopo")
     ctx.d.press("AXButton", edit, window=W)
     ctx.d.wait(lambda: ctx.d.find("AXTextField", "v=" + text, window=W, limit=1), 4)
+    if ctx.d.foreground:
+        ctx.d.click_element("AXTextField", "v=" + text, window=W)
     ctx.d.key(KEY_A, "cmd")
     ctx.d.type(new)
-    ctx.d.wait(lambda: ctx.d.find("AXTextField", "v=" + new, window=W, limit=1), 4)
+    typed = ctx.d.wait(lambda: ctx.d.find("AXTextField", "v=" + new, window=W, limit=1), 4)
+    c.ok("the new text is in the field", typed, mine())
     ctx.d.key(KEY_RETURN)
-    c.ok("Invio saves the new text (file)", ctx.d.wait(lambda: any(e.get("text") == new for e in b_memory_entries()), 8),
-         "; ".join(e.get("text", "")[:40] for e in b_memory_entries() if TEST_PREFIX in e.get("text", "")))
+    c.ok("Invio saves the new text (file)", ctx.d.wait(lambda: any(e.get("text") == new for e in b_memory_entries()), 8), mine())
     c.ok("the row shows it", b_wait_reads(ctx, new[:40], 4))
-    gone = _mem_delete(ctx, c, new) if any(e.get("text") == new for e in b_memory_entries()) else _mem_delete(ctx, c, text)
-    c.ok("cleanup: deleted", gone)
+    for t in (new, text):
+        if any(e.get("text") == t for e in b_memory_entries()):
+            _mem_delete(ctx, c, t)
+    c.ok("cleanup: deleted", not any(e.get("text") in (new, text) for e in b_memory_entries()), mine())
     b_back(ctx, "Memoria")
     return c.done()
 
@@ -1440,6 +1492,7 @@ def b069(ctx):
 def b070(ctx):
     c = BCheck(ctx)
     _mem_open(ctx)
+    _mem_sweep(ctx, c)
     used, limit = _mem_usage(ctx)
     b_need(ctx, limit, "no «N di 1500 caratteri usati» line")
     added, refused = [], ""
@@ -1456,7 +1509,7 @@ def b070(ctx):
     for text in added:
         _mem_delete(ctx, c, text)
     c.ok("cleanup: every test entry deleted", not any(e.get("text") in added for e in b_memory_entries()))
-    c.notes = [n for n in c.notes if not n.startswith("delete asked")]
+    c.notes = [n for n in c.notes if not n.startswith(("delete asked", "no confirmation"))]
     c.note("«Ci sono già 10 proposte» (11 chat proposals) and a damaged file are not provoked: real memory is not damaged")
     b_back(ctx, "Memoria")
     return c.done()
@@ -1530,24 +1583,33 @@ def b072(ctx):
 def b073(ctx):
     c = BCheck(ctx)
     _act_open(ctx)
-    count = len(ctx.d.find("AXButton", "=" + ctx.L("Torna alla conversazione"), window=W, limit=8))
-    c.ok("«Torna alla conversazione» hides the page", b_back(ctx, "Attività di Arc"), f"{count} such buttons in the window")
+    hidden, how = _back_with_evidence(ctx, "Attività di Arc")
+    c.ok("«Torna alla conversazione» hides the page", hidden, how)
     c.note("the refresh stopping is not observable from outside")
     return c.done()
 
 
 def b074(ctx):
+    """Each state, chosen up to three times: the page redraws every second and rebuilds both menus
+    (TerminalPage.swift:207, 266-276); a choice that does not hold is reported, not retried forever."""
     c = BCheck(ctx)
     _act_open(ctx)
     words = {"In corso": "In corso", "Finiti": "Finito", "Fermati": "Fermato", "Non riusciti": "Non riuscito", "Annullati": "Annullato"}
     for name in ("In corso", "Finiti", "Fermati", "Non riusciti", "Annullati", "Tutti gli stati"):
-        b_choose(ctx, "=" + ctx.L("Filtra per stato"), ctx.L(name))
-        time.sleep(1.2)  # the page redraws every second
-        cards = _act_cards(ctx)
         word = words.get(name)
+        held, tries = False, 0
+        for tries in range(1, 4):
+            b_choose(ctx, "=" + ctx.L("Filtra per stato"), ctx.L(name))
+            time.sleep(1.5)
+            cards = _act_cards(ctx)
+            held = b_popup_value(ctx, "=" + ctx.L("Filtra per stato")) == ctx.L(name) and \
+                not [r for r in cards if word and _act_state(r["desc"]) != word]
+            if held or ctx.d.dry:
+                break
+        cards = _act_cards(ctx)
         wrong = [r["desc"] for r in cards if word and _act_state(r["desc"]) != word]
-        empty = b_reads(ctx, "Nessun lavoro con questi filtri")
-        c.ok(f"«{name}»: only those jobs ({len(cards)})", not wrong and (cards or empty or not word), b_short("; ".join(wrong), 160))
+        c.ok(f"«{name}»: only those jobs ({len(cards)}, {tries} tries)", held, f"pop-up «{b_popup_value(ctx, '=' + ctx.L('Filtra per stato'))}»; "
+             + f"{len(wrong)} others: " + b_short("; ".join(wrong), 120))
         shown = name in ("In corso", "Tutti gli stati")
         c.ok(f"«{name}»: «IN CORSO» {'shown' if shown else 'hidden'}", _act_in_corso(ctx) == shown)
     b_back(ctx, "Attività di Arc")
@@ -1560,10 +1622,15 @@ def b075(ctx):
     projects = _act_projects(ctx)
     b_need(ctx, projects, "no project in the filter")
     pick = projects[0] if projects else ""
-    b_choose(ctx, "=" + ctx.L("Filtra per progetto"), pick)
-    time.sleep(1.2)
-    heads = _act_heads(ctx, projects)
-    c.ok(f"only «{pick}»'s jobs", heads and all(h.split(" · ")[0] == pick.upper() for h in heads), "; ".join(heads[:3]))
+    ok, heads, tries = False, [], 0
+    for tries in range(1, 4):
+        b_choose(ctx, "=" + ctx.L("Filtra per progetto"), pick)
+        time.sleep(1.5)
+        heads = _act_heads(ctx, projects)
+        ok = bool(heads) and all(h.split(" · ")[0] == pick.upper() for h in heads)
+        if ok or ctx.d.dry:
+            break
+    c.ok(f"only «{pick}»'s jobs ({tries} tries)", ok, f"pop-up «{b_popup_value(ctx, '=' + ctx.L('Filtra per progetto'))}»; " + "; ".join(heads[:3]))
     b_choose(ctx, "=" + ctx.L("Filtra per progetto"), ctx.L("Tutti i progetti"))
     b_back(ctx, "Attività di Arc")
     return c.done()
@@ -1600,20 +1667,22 @@ def b077(ctx):
 
 def _activity_stop(ctx, c: BCheck, step_level: bool) -> str:
     """Ferma on the running job: IN CORSO's card («Ferma Arc…») or a running command's step (any
-    other «Ferma …»). A stopped job may read «In corso» up to 2 minutes when its journal has no
-    outcome yet (WorkspaceLocal.swift:280-282)."""
-    job = _start_job(ctx, JOB_FILES)
+    other «Ferma …»; the step row's job runs a 2-minute command so its Ferma stays long enough).
+    A stopped job may read «In corso» up to 2 minutes when its journal has no outcome yet
+    (WorkspaceLocal.swift:280-282)."""
+    _quiet(ctx)
+    job = _start_job(ctx, JOB_SLOW if step_level else JOB_FILES)
     _state(ctx).setdefault("sessions", []).append(job["text"])
     _act_open(ctx)
     card_stop = lambda r: r.get("desc", "").startswith(ctx.L("Ferma ") + "Arc")
     stop = ctx.d.wait(lambda: [r for r in ctx.d.find("AXButton", "^" + ctx.L("Ferma "), window=W, limit=10)
-                               if card_stop(r) != step_level], 240, every=1)
+                               if card_stop(r) != step_level], 300, every=1)
     b_need(ctx, stop, "no «Ferma» on the running job" + (" step (no command ran while watched)" if step_level else ""))
     c.ok("tooltip «Ferma il lavoro di Arc che esegue questo comando»", "esegue questo comando" in (stop or [{}])[0].get("help", ""))
     ctx.d.press("AXButton", "=" + b_first(stop or []), window=W, required=False)
     sheet = _confirm_stop_sheet(ctx, W)
     c.ok("asks first (G-105)", "Fermare" in sheet, b_short(sheet, 100))
-    c.ok("the job stops", _job_end(ctx, job, 120), job.get("outcome") or "still running after 120 s")
+    c.ok("the job stops", _job_end(ctx, job, 120), job.get("outcome") or f"still running 120 s after «{b_first(stop or [])}»")
     c.ok("the card turns «Fermato»", ctx.d.wait(lambda: any(_act_state(r["desc"]) == "Fermato" for r in _act_cards(ctx)), 150, every=3),
          "; ".join(b_short(r["desc"], 60) for r in _act_cards(ctx)[:2]))
     if job.get("outcome") is None and not ctx.d.dry:
@@ -1848,8 +1917,10 @@ def _qe_open(ctx) -> str:
     window = ctx.d.wait(lambda: _qe_window(ctx), 6)
     if window is None and not ctx.d.dry:
         logged = b_log_since(20, "Quick Entry panel opened")
-        raise Blocked("the shortcut did not show the Quick Entry panel in the accessibility tree"
-                      + (f"; the app logged «{b_short(logged[-1], 80)}»" if logged else "; the app logged no opening"))
+        code, mods = _qe_combo()
+        raise Blocked(f"the shortcut (HID key {code} with {mods}) did not show the Quick Entry panel"
+                      + (f"; the app logged «{b_short(logged[-1], 80)}»" if logged else "; the app logged no opening")
+                      + f"; Impostazioni says «{b_short(_qe_problem(ctx), 120)}»")
     return window or ""
 
 
@@ -2096,7 +2167,13 @@ def _snapshot(folder: Path | None) -> dict[str, str]:
 
 
 def _undo_sheet(ctx, timeout: float = 15) -> str:
-    return ctx.d.wait(lambda: b_text(ctx, sheet=True) or " ".join(r.get("title", "") for r in ctx.d.find("AXButton", "*", window=W, sheet=True, limit=6)), timeout) or ""
+    """The undo sheet's text: its title and message (static texts), waited for; the buttons' titles
+    only when no text came (on 2026-11-04 the buttons were read before the message, B-114/B-116)."""
+    text = ctx.d.wait(lambda: (t := b_text(ctx, sheet=True)) and len(t) > 30 and t, timeout)
+    if text:
+        time.sleep(0.5)
+        return b_text(ctx, sheet=True)
+    return " ".join(r.get("title", "") for r in ctx.d.find("AXButton", "*", window=W, sheet=True, limit=6))
 
 
 def _sheet_press(ctx, title: str) -> bool:
@@ -2360,14 +2437,22 @@ def b123(ctx):
 
 
 def b124(ctx):
+    """Arc at work on the project: the flow still opens on the last finished job; its restore is
+    refused with «Arc sta lavorando su questo progetto…» (409 project_busy, UndoJob.swift:157-158)."""
     c = BCheck(ctx)
     job = _state(ctx).get("done") or _finished_job(ctx)
     _show_session(ctx, job["text"])
-    more = _start_job(ctx, JOB_MORE, new=False)
-    time.sleep(5)
+    folder = _job_project(job)
+    before = _snapshot(folder)
+    more = _start_job(ctx, JOB_SLOW, new=False)
+    ctx.d.wait(lambda: _running(ctx, more) and ctx.d.find("AXButton", "^" + ctx.L("Ferma"), limit=1), 60)
     sheet = _open_undo(ctx)
-    c.ok("with Arc at work: «Arc sta lavorando su questo progetto…» or a «non si può annullare da qui» reason",
+    if "Annullare questo lavoro" in sheet:
+        _sheet_press(ctx, "Annulla questo lavoro")
+        sheet = ctx.d.wait(lambda: (t := b_text(ctx, sheet=True)) and "Annullare questo lavoro?" not in t and t, 20) or sheet
+    c.ok("with Arc at work: «Arc sta lavorando su questo progetto…» (or «non si può annullare da qui»)",
          any(k in sheet for k in ("Arc sta lavorando", "non si può annullare", "Nessun lavoro da annullare")), b_short(sheet, 160))
+    c.ok("no file touched", _snapshot(folder) == before or not _running(ctx, more), f"{len(before)} → {len(_snapshot(folder))} files")
     _close_flow(ctx)
     _open_agents(ctx)
     ctx.d.press("AXButton", "^" + ctx.L("Ferma"), window=B_AGENTS, required=False)
@@ -2608,9 +2693,10 @@ def b135(ctx):
 def _start_preview(ctx, c: BCheck) -> None:
     _proj_open(ctx)
     _proj_select_test(ctx)
+    before = _proj_status(ctx)
     ctx.d.press("AXButton", "=" + ctx.L("Avvia anteprima"), window=P)
-    loaded = ctx.d.wait(lambda: "Anteprima caricata" in _proj_status(ctx) and _proj_status(ctx), 90) or ""
-    c.ok("«Anteprima caricata. … (durata massima 5 minuti).»", loaded, b_short(loaded[-140:]))
+    loaded = ctx.d.wait(lambda: "Anteprima caricata" in _proj_status(ctx) and _proj_status(ctx), 120) or ""
+    c.ok("«Anteprima caricata. … (durata massima 5 minuti).»", loaded, b_short((loaded or _proj_status(ctx) or before)[-160:]))
     c.ok("the page in the pane", ctx.d.find("*", "=" + ctx.L("Anteprima isolata del progetto"), window=P, limit=1))
 
 
@@ -2633,12 +2719,17 @@ def b137(ctx):
 
 
 def b138(ctx):
+    """The console's count and Pulisci read from its static texts («Console», «nessun messaggio»
+    or «N messaggi»): its «Console: …» label is not an element of its own (B-138, 2026-11-04)."""
     c = BCheck(ctx)
     _start_preview(ctx, c)
-    console = ctx.d.find("*", "^" + ctx.L("Console:"), window=P, limit=1)
-    c.ok("the console counts messages", console, b_first(console))
+    texts = ctx.d.texts(window=P)
+    count = next((t for t in texts if re.fullmatch(r"(nessun messaggio|\d+ messagg\w+.*)", t)), "")
+    c.ok("the console shows its count", ctx.L("Console") in texts and count, count)
     ctx.d.press("AXButton", "=" + ctx.L("Pulisci"), window=P)
-    c.ok("Pulisci: «nessun messaggio»", ctx.d.wait(lambda: ctx.d.find("*", "~nessun messaggio", window=P, limit=1), 4))
+    c.ok("Pulisci: «nessun messaggio»", ctx.d.wait(lambda: "nessun messaggio" in ctx.d.texts(window=P), 4))
+    if count == "nessun messaggio":
+        c.note("the page logged nothing, so Pulisci had nothing to clear")
     ctx.d.press("AXButton", "=" + ctx.L("Stop anteprima"), window=P, required=False)
     ctx.d.wait(lambda: "Anteprima arrestata" in _proj_status(ctx), 20)
     b_window_close(ctx, P)
@@ -3132,6 +3223,76 @@ def _import_test_project(ctx, c: BCheck | None = None) -> str:
     if done or ctx.d.dry:
         _state(ctx)["imported"] = folder.name
     return done
+
+
+def _opened_elsewhere(ctx, before: dict, name: str = "") -> str:
+    """A window another app opened since `before` (preferring one titled with `name`), or ""."""
+    def seen():
+        new = b_new_windows(before, b_app_windows(ctx))
+        named = [w for w in new if name and name.rsplit(".", 1)[0] in w]
+        return (named or new)[:2]
+    got = ctx.d.wait(seen, 10)
+    return "; ".join(got or [])
+
+
+def _quiet(ctx) -> None:
+    """Before a stop row: no other job runs. This run's own leftovers are stopped through Agenti
+    (B-078 on 2026-11-04 pressed the Ferma of an earlier row's job, not its own); a request this
+    run did not make means someone else is working: BLOCKED."""
+    if ctx.d.dry:
+        return
+    from livekit import open_requests
+    other = [r for r in open_requests(ctx.events, 900, after=ctx.started_at - 600) if r not in ctx.claimed]
+    b_need(ctx, not other, f"a request this run did not make is running ({other[0][:8] if other else ''})")
+    mine = [r for r in open_requests(ctx.events, 3600) if r in ctx.claimed]
+    if mine:
+        _open_agents(ctx)
+        for _ in range(4):
+            if not ctx.d.find("AXButton", "^" + ctx.L("Ferma"), window=B_AGENTS, limit=1):
+                break
+            ctx.d.press("AXButton", "^" + ctx.L("Ferma"), window=B_AGENTS, required=False)
+            _confirm_stop_sheet(ctx, B_AGENTS)
+            time.sleep(3)
+        ctx.d.wait(lambda: not [r for r in open_requests(ctx.events, 3600) if r in ctx.claimed], 90, every=3)
+        b_window_close(ctx, B_AGENTS)
+
+
+def _qe_problem(ctx) -> str:
+    """Impostazioni › Generale › Quick Entry's line under the combination (the hot key's
+    registration problem, QuickEntry.swift:642), read when the shortcut did nothing."""
+    W2 = b_settings(ctx, "Generale", "Quick Entry")
+    text = b_text(ctx, window=W2)
+    b_close_settings(ctx)
+    return next((t for t in text.split(" ⏎ ") if any(k in t for k in ("Un pannello sopra ogni app", "già", "non ha accettato", "Usa almeno"))), "")
+
+
+def _back_with_evidence(ctx, row: str) -> tuple[bool, str]:
+    """«Torna alla conversazione»: AXPress, then (--foreground) a real click, so the evidence says
+    whether the page ignores only the accessibility press or the button itself (B-060/B-073 failed
+    twice with one such button, while the same code hid Capacità and Connettori)."""
+    d = ctx.d
+    match = "=" + ctx.L("Torna alla conversazione")
+    count = len(d.find("AXButton", match, window=W, limit=8))
+    pressed = d.act("press", "AXButton", match, window=W, required=False)
+    if d.wait(lambda: not b_page_shown(ctx, row), 3) or d.dry:
+        return True, f"{count} button(s); AXPress hid it"
+    if d.foreground:
+        d.click_element("AXButton", match, window=W)
+        if d.wait(lambda: not b_page_shown(ctx, row), 3):
+            return True, f"{count} button(s); AXPress {'returned ok' if pressed else 'failed'} but did not hide it; a real click did"
+    still = d.find("AXButton", match, window=W, limit=1)
+    return False, (f"{count} button(s); AXPress {'returned ok' if pressed else 'failed'}"
+                   + ("; a real click did not hide it either" if d.foreground else "") + f"; button still there: {bool(still)}")
+
+
+def _mem_sweep(ctx, c: BCheck) -> None:
+    """Deletes part B's own leftover entries («[prova] … ib<hhmm>») an earlier stopped run left."""
+    left = [e.get("text", "") for e in b_memory_entries() if re.match(r"^\[prova\] .* ib\d{4}", e.get("text", ""))]
+    for text in left:
+        _mem_delete(ctx, c, text)
+    if left:
+        c.notes = [n for n in c.notes if not n.startswith(("delete asked", "no confirmation"))]
+        c.note(f"{len(left)} leftover part-B entries of earlier runs deleted")
 
 
 # --- the rows ------------------------------------------------------------------------------------
