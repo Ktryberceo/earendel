@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Aiuto opens with its shortcut on an Italian keyboard
+- ⇧⌘/ did not open Aiuto on the Italian layout, where that key types «-» and «_». Aiuto now answers ⌘? by the
+  character (⇧⌘' on an Italian keyboard, ⇧⌘/ on a US one) and the ⇧⌘ «/» key position on any layout.
+
 ### Finestra lists Agenti, Aiuto, Progetti and Verifica
 - The Finestra menu listed only Impostazioni: the other windows are panels, which macOS leaves out of the Window
   menu. A shown panel now lists itself by its title and leaves when hidden or closed.

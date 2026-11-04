@@ -149,6 +149,9 @@ enum AppShortcuts {
     /// position (a key code), so the localization stays on for it. Each must be typed without ⌥ on
     /// Italian - Pro (ShortcutKeysCheck): ⌃` could not (final27c).
     static let literalDefaults: Set<String> = ["zoomIn", "zoomOut", "zoomReset"]
+    /// Defaults matched by the character they type, the way macOS does it: Aiuto is ⌘?, typed as ⇧⌘/ on a
+    /// US keyboard and ⇧⌘' on an Italian one (G-009).
+    static let characterDefaults: [String: String] = ["help": "?"]
 
     /// Ingrandisci's second key, ⌘+: hidden, so the View menu shows one Ingrandisci (final26 #13), and
     /// answering while hidden. ⌘+ is ⌘⇧= on a US keyboard and a key of its own on an Italian one.
@@ -175,7 +178,15 @@ enum AppShortcuts {
             }
             // ⇧Tab arrives as backtab.
             if character == "\t" && shortcut.modifiers.contains(.shift) { character = "\u{19}" }
-            item.allowsAutomaticKeyEquivalentLocalization = !(literalDefaults.contains(id) && shortcut == self.item(id)?.standard)
+            let standard = shortcut == self.item(id)?.standard
+            if standard, let shown = characterDefaults[id] {
+                // ⌘? on every layout (the character); ⇧⌘ on the «/» key position answers too (byPosition).
+                item.allowsAutomaticKeyEquivalentLocalization = false
+                item.keyEquivalent = shown
+                item.keyEquivalentModifierMask = shortcut.modifiers.subtracting(.shift)
+                continue
+            }
+            item.allowsAutomaticKeyEquivalentLocalization = !(literalDefaults.contains(id) && standard)
             item.keyEquivalent = character
             item.keyEquivalentModifierMask = shortcut.modifiers
         }
@@ -195,7 +206,24 @@ enum AppShortcuts {
     static func menuFirst(_ event: NSEvent, menus: [NSMenu]) -> Bool {
         guard event.type == .keyDown else { return false }
         guard !event.modifierFlags.intersection([.command, .control]).isEmpty else { return false }
-        return menus.contains { $0.performKeyEquivalent(with: event) }
+        return menus.contains { $0.performKeyEquivalent(with: event) } || byPosition(event, menus: menus)
+    }
+
+    /// A shortcut is a key position: when no item took the event's characters, the item whose shortcut
+    /// is this key code with these modifiers answers (G-009: ⇧⌘ on the «/» key types «_» on the Italian
+    /// layout, so Aiuto's «?» never matched).
+    static func byPosition(_ event: NSEvent, menus: [NSMenu], _ defaults: UserDefaults = .standard) -> Bool {
+        let pressed = QuickEntryShortcut(event: event)
+        guard let id = all.first(where: { current($0.id, defaults) == pressed })?.id else { return false }
+        func find(_ menu: NSMenu) -> NSMenuItem? {
+            for item in menu.items {
+                if item.identifier?.rawValue == id { return item }
+                if let sub = item.submenu, let found = find(sub) { return found }
+            }
+            return nil
+        }
+        guard let item = menus.lazy.compactMap(find).first, item.isEnabled, let action = item.action else { return false }
+        return NSApp.sendAction(action, to: item.target, from: item)
     }
 
     /// Live on final26 (Italian - Pro, focus in the chat): the web view takes keys before the menu, so
