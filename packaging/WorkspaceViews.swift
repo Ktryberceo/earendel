@@ -415,13 +415,13 @@ private final class FlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
-private final class SessionRowView: NSView {
+final class SessionRowView: NSView {
     let row: SessionRow
     var onClick: ((SessionRow, Bool) -> Void)?
     /// Right click: Fissa, Archivia… (SessionsSidebarView.rowMenu).
     var onMenu: ((SessionRow) -> NSMenu?)?
     var selected = false { didSet { needsDisplay = true } }
-    private var hovered = false { didSet { needsDisplay = true } }
+    private(set) var hovered = false { didSet { needsDisplay = true } }
 
     init(row: SessionRow, mode: ViewMode, now: Date) {
         self.row = row
@@ -493,8 +493,42 @@ private final class SessionRowView: NSView {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
     }
 
-    override func mouseEntered(with event: NSEvent) { hovered = true }
-    override func mouseExited(with event: NSEvent) { hovered = false }
+    /// The one row showing hover. Scrolling under a still pointer can bring a row its enter and never
+    /// its exit (final28n: five rows lit at once); a new hover clears the old one, and a scroll checks
+    /// where the pointer really is.
+    private static weak var hoveredRow: SessionRowView?
+    private var scrollObserver: NSObjectProtocol?
+
+    override func mouseEntered(with event: NSEvent) {
+        if let other = Self.hoveredRow, other !== self { other.hovered = false }
+        Self.hoveredRow = self
+        hovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) { clearHover() }
+
+    private func clearHover() {
+        if Self.hoveredRow === self { Self.hoveredRow = nil }
+        hovered = false
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
+        scrollObserver = nil
+        if window == nil { clearHover() }
+        guard let clip = enclosingScrollView?.contentView else { return }
+        clip.postsBoundsChangedNotifications = true
+        scrollObserver = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+            guard let self, self.hovered, let window = self.window else { return }
+            let pointer = self.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            if !self.bounds.contains(pointer) { self.clearHover() }
+        }
+    }
+
+    deinit {
+        if let scrollObserver { NotificationCenter.default.removeObserver(scrollObserver) }
+    }
 
     override func mouseDown(with event: NSEvent) {
         onClick?(row, event.modifierFlags.contains(.shift))

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Sidebar: one session row lights up at a time
+- Scrolling the session list under a still pointer left several rows highlighted at once: a row got the
+  pointer's arrival and never its departure. A new hover now clears the previous one, and a scroll checks where
+  the pointer is, so at most one row shows hover beside the selected one.
+
 ### Chat: a «/» command works as the first message of a new session
 - /learn, /guide, /approva, /dimentica and the other commands failed at once («Server connection failed») when
   they opened a new session: a new chat has no id until Open WebUI handles the message, and the host answers
