@@ -694,7 +694,10 @@ final class RoutineEditorView: NSView, NSTextFieldDelegate {
     }
 
     @objc private func changed(_ sender: Any?) {
-        hoursStepper.integerValue = min(168, max(1, hours.integerValue))
+        // The field shows what the schedule uses (B-043: 200 read 200 and ran every 168 hours).
+        let kept = min(168, max(1, hours.integerValue))
+        if hours.integerValue != kept { hours.integerValue = kept }
+        hoursStepper.integerValue = kept
         refresh()
     }
 

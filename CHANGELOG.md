@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Terminals: a tab not shown is not read aloud
+- A terminal in a tab that was not shown still offered its screen to accessibility, so VoiceOver could read
+  another shell than the one on screen. Only the shown terminal is an accessibility element now.
+
+### Attività di Arc: the state and project filters hold
+- While a job ran, the page redrew every second and rebuilt both «Mostra» menus each time, so a choice made in
+  an open menu was lost: «In corso» listed jobs of every state, a project kept the others' headings. The menus
+  now change only when their items do, and the filter bar stays in place across refreshes.
+
+### Routine: «Ogni N ore» shows the hours it will use
+- Typing 200 and Invio scheduled the routine every 168 hours while the field still read 200. The field now
+  shows the value the schedule uses (1 to 168).
+
 ### Chat: a turn still calling tools is not stopped at 45 s
 - A question in a project session ended «scaduta dopo 45 s: Arc aveva usato 1 strumenti»: the 45 s limit of a
   short answer was renewed only while the visible answer grew, so a turn busy with tools ran out. Each new tool
