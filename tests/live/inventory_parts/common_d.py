@@ -50,8 +50,21 @@ class DRun:
     def note(self, text: str) -> None:
         self.notes.append(text)
 
-    def changed(self, text: str) -> None:
-        self.change.append(text)
+    def changed(self, text, file: str | None = None, needle: str | None = None) -> None:
+        """Why the row no longer matches the app. With `file` and `needle` (or `text` given as such a
+        triple) the reason cites the source line that makes it so by design, found at run time; a
+        reason whose line is gone is a FAIL, never a CHANGED (second night pass 2026-11-04: cited
+        lines had drifted and D-001 named a size the app no longer has)."""
+        if isinstance(text, tuple):
+            text, file, needle = text
+        if file is None:
+            self.change.append(text)
+            return
+        at = d_source_line(file, needle)
+        if at:
+            self.change.append(f"{text} ({at})")
+        else:
+            self.fails.append(f"NO: the design reason is gone from {file} («{needle}»): {text}")
 
     def verdict(self) -> tuple[str, str]:
         if self.dry:
@@ -272,9 +285,9 @@ def d_dialog_text(ctx, text: str, timeout: float = 4) -> str:
     """A line holding `text` in a sheet of Impostazioni or in any window of the app (an alert)."""
     d = ctx.d
     def hit():
-        lines = d.texts(window=d_settings_window(ctx), sheet=True)
-        for w in d.windows():
-            lines += d.texts(window=w)
+        # An alert of runModal is a window without a title: «--window ""» does not reach it, the
+        # all-windows listing does (second night pass 2026-11-04: D-107, D-120, D-123).
+        lines = d.texts(window=d_settings_window(ctx), sheet=True) + d.texts()
         return next((l for l in lines if text in l), "")
     return d.wait(hit, timeout) or ""
 
@@ -419,3 +432,29 @@ def d_dismiss(ctx) -> list[str]:
     panels = [w for w in d.windows() if w in {ctx.L("Apri"), "Apri", "Open", ctx.L("Salva"), "Salva", "Save"}]
     d_close_panels(ctx)
     return closed + [f"panel «{w}»" for w in panels]
+
+
+def d_press_row(ctx, row_title: str, button_title: str, window: str | None = None) -> bool:
+    """Presses the button titled `button_title` of the row `row_title` (its accessibility label):
+    a sidebar entry may carry the same words («Cartella di lavoro» is a subsection and the row of
+    «Scegli…», second night pass 2026-11-04: D-089 pressed the sidebar)."""
+    d, W = ctx.d, window or d_settings_window(ctx)
+    rows = d.find("AXButton", "=" + row_title, window=W)
+    nth = next((i for i, x in enumerate(rows, start=1) if x.get("title") == button_title), 0)
+    if d.dry:
+        return d.press("AXButton", "=" + row_title, window=W, required=False)
+    return bool(nth) and d.press("AXButton", "=" + row_title, window=W, nth=nth, required=False)
+
+
+D_PACKAGING = Path(__file__).resolve().parents[3] / "packaging"
+
+
+def d_source_line(file: str, needle: str) -> str:
+    """"File.swift:N" of the first line of packaging/File.swift holding `needle`, "" when none does."""
+    try:
+        for n, line in enumerate((D_PACKAGING / file).read_text().splitlines(), start=1):
+            if needle in line:
+                return f"{file}:{n}"
+    except OSError:
+        pass
+    return ""
