@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Chat: an attached video is read again
+- A .mov attached to a chat was uploaded but never read, and Arc said it could not open videos. The chat's
+  database had kept an empty list of transcribed uploads from its first start, and a saved value wins over the
+  app's setting, so videos were stored without being read. The host now writes the list (recordings and
+  videos) into that database at every start, with or without the voice package.
+
 ### Chat: a mean from a table's verified figures is no longer refused
 - Monthly means on a small CSV ended «Non sono riuscito a interrogare la tabella»: no query had run and the means
   were not among the exact figures. A mean that is a verified sum over its verified row count (in the exact
