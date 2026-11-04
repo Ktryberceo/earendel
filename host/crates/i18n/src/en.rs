@@ -8,6 +8,8 @@ pub static EN: &[(&str, &str)] = &[
      "Incomplete answer: time ran out after {seconds} s, before the end. The text above is not complete."),
     ("Questa richiesta è scaduta dopo {seconds} s: Arc stava ancora ragionando e non aveva scritto una risposta. Non uso un ragionamento interrotto come risposta. Prova con una domanda più circoscritta; se ti serve un programma, usa Progetto.",
      "This request expired after {seconds} s: Arc was still thinking and had not written an answer. I do not use interrupted reasoning as an answer. Try a narrower question; if you need a program, use Project."),
+    ("Questa richiesta è scaduta dopo {seconds} s: Arc aveva usato 1 strumento ma non aveva ancora scritto una risposta. Non uso una risposta parziale.",
+     "This request expired after {seconds} s: Arc had used 1 tool but had not written an answer yet. I am not using a partial answer."),
     ("Questa richiesta è scaduta dopo {seconds} s: Arc aveva usato {tools} strumenti ma non aveva ancora scritto una risposta. Non uso una risposta parziale.",
      "This request expired after {seconds} s: Arc had used {tools} tools but had not written an answer yet. I am not using a partial answer."),
     ("Arc ha terminato senza scrivere una risposta{after}. Non invento un risultato: riprova la domanda.",
