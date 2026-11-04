@@ -1086,7 +1086,7 @@ def d072(ctx):
     """Archives a «[prova]» chat of its own from the sidebar (right click › Archivia), then restores
     it from Sessioni › Archiviate; Giuseppe's archived chats are never touched."""
     r, d, L = DRun(ctx), ctx.d, ctx.L
-    if not d.foreground and not r.dry:
+    if not d.foreground:
         return "NOT_RUN", "needs --foreground: «Archivia» is in the session row's context menu (a real right click)"
     name = f"{TEST_PREFIX} archivio {ctx.run_id}"
     ctx.new_session()
