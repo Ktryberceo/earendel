@@ -89,6 +89,20 @@ enum SidebarCheck {
         expect(new.accessibilityRole() == .button && new.accessibilityLabel() == "Nuova sessione"
                && new.toolTip == "Nuova sessione (⌘N)", "VoiceOver and help")
         expect(new.accessibilityPerformPress() && newChats == 1, "press opens a new conversation")
+        // Giuseppe, final28n: scrolling the list under a still pointer left five rows lit at once; a row
+        // got its enter and never its exit. One row shows hover at a time, whatever events arrive.
+        let sessionRows = descendants(sidebar).compactMap { $0 as? SessionRowView }
+        expect(sessionRows.count >= 3, "session rows: \(sessionRows.count)")
+        let event = NSEvent.enterExitEvent(with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                           context: nil, eventNumber: 0, trackingNumber: 0, userData: nil)!
+        sessionRows[0].mouseEntered(with: event)
+        sessionRows[1].mouseEntered(with: event)
+        sessionRows[2].mouseEntered(with: event)
+        expect(sessionRows.filter(\.hovered).map(\.row.chatID) == [sessionRows[2].row.chatID],
+               "one hovered row: \(sessionRows.filter(\.hovered).map(\.row.chatID))")
+        sessionRows[2].mouseExited(with: event)
+        expect(!sessionRows.contains(where: \.hovered), "none once the pointer left")
+        expect(sessionRows.filter(\.selected).count == 1, "one selected row")
         new.showHover(true)
         expect(new.hovered, "hover look")
         new.showHover(false)
