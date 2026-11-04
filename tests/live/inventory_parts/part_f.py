@@ -601,34 +601,48 @@ def _new_entries(since: float) -> list[dict]:
     return [e for e in _memory_entries() if e.get("added_at", 0) >= since - 2]
 
 
+def _memory_turn(ctx, text: str):
+    """The person's own words, unprefixed: with «[prova]» in front the message is no longer the
+    explicit form the host acts on (job-speed, host test 27c11888). A new session; the session is
+    renamed «[prova] …» and deleted afterwards as every other."""
+    ctx.new_session()
+    return cm.send_raw(ctx, text, timeout=240)
+
+
+def _ours(made: list[dict], tag: str) -> list[dict]:
+    """The entries this row made: the ones carrying its tag (the host may reword the rest of the
+    sentence), else every entry added during the row."""
+    tagged = [e for e in made if tag.lower() in e.get("text", "").lower()]
+    return tagged or made
+
+
 def f039(ctx):
     t0 = time.time()
+    tag = f"Q{cm.nonce(ctx)}"
     word = ctx.rng.choice(["tre righe", "elenchi puntati", "esempi in Rust", "unità metriche"])
-    turn = asked(ctx, f"Salva in memoria che preferisco risposte con {word}.", "memoria")
-    # The host may reword the entry («Preferisce risposte con …», rerun F-039): the entries added
-    # during this row are the ones it made.
-    made = ctx.d.wait(lambda: _new_entries(t0), 15) or []
-    entry = next((e for e in made if word.split()[-1] in e.get("text", "")), made[0] if made else {})
+    turn = _memory_turn(ctx, f"Salva in memoria che preferisco risposte con {word} (codice {tag}).")
+    made = _ours(ctx.d.wait(lambda: _new_entries(t0), 15) or [], tag)
+    entry = made[0] if made else {}
     confirmed = entry.get("confirmed") is True
     done(ctx, turn, "memoria")
-    cleanup = [_forget(ctx, e["text"][:40]) for e in made]
+    cleanup = [_forget(ctx, tag if tag in e.get("text", "") else e["text"][:40]) for e in made]
     return verdict(ctx, confirmed, f"entry «{short(entry.get('text', ''), 80)}» confirmed {confirmed}, source {entry.get('source')} "
                                    f"(expected confirmed at once, «Dalla chat»); {cleanup or 'nothing to delete'}")
 
 
 def f040(ctx):
     t0 = time.time()
-    n = cm.nonce(ctx)
+    tag = f"Q{cm.nonce(ctx)}"
     editor = ctx.rng.choice(["Zed", "Helix", "Kakoune", "Lapce"])
-    turn = asked(ctx, f"Ricorda che il mio editor è {editor} (nota {n}).", "ricorda")
-    made = ctx.d.wait(lambda: _new_entries(t0), 15) or []
-    entry = next((e for e in made if editor in e.get("text", "")), made[0] if made else {})
+    turn = _memory_turn(ctx, f"Ricorda che il mio editor è {editor} (codice {tag}).")
+    made = _ours(ctx.d.wait(lambda: _new_entries(t0), 15) or [], tag)
+    entry = made[0] if made else {}
     pending = bool(entry) and entry.get("confirmed") is False
     says = ctx.L("L'ho proposto: confermalo nella pagina Memoria.")[:20] in turn.answer
     never_saved = "ho salvato" not in turn.answer.lower()
     line = cm.page_find(ctx, ctx.L("Ricordo in attesa di conferma"))
     done(ctx, turn, "ricorda")
-    cleanup = [_forget(ctx, e["text"][:40]) for e in made]
+    cleanup = [_forget(ctx, tag if tag in e.get("text", "") else e["text"][:40]) for e in made]
     return verdict(ctx, pending and never_saved, f"proposal «{short(entry.get('text', ''), 60)}» unconfirmed {pending}; answer «{short(turn.answer, 100)}» "
                                                  f"(says «L'ho proposto» {says}); fixed line in the chat {bool(line)}; {cleanup or 'nothing to delete'}")
 
