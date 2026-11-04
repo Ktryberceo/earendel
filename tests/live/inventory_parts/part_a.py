@@ -392,6 +392,12 @@ def restore_scale(ctx, want: int) -> None:
         press_menu(ctx, "Vista", "Ingrandisci" if now < want else "Rimpicciolisci")
 
 
+def reset_scale(ctx) -> None:
+    """Vista › Dimensione reale, which is disabled at 100 % (live rerun 2026-11-04)."""
+    if scale() != 100:
+        press_menu(ctx, "Vista", "Dimensione reale")
+
+
 def zoom_item(ctx, title: str) -> bool | None:
     return items(ctx, "Vista").get(L(ctx, title))
 
@@ -424,13 +430,13 @@ def zoom_key(ctx, which: str) -> str | None:
 @row
 def a031(ctx):
     start = scale()
-    press_menu(ctx, "Vista", "Dimensione reale")
+    reset_scale(ctx)
     steps = [scale()]
     for _ in range(4):
         press_menu(ctx, "Vista", "Ingrandisci")
         steps.append(scale())
     top_off = zoom_item(ctx, "Ingrandisci") is False
-    press_menu(ctx, "Vista", "Dimensione reale")
+    reset_scale(ctx)
     by_key = zoom_key(ctx, "in")
     restore_scale(ctx, start)
     ok = steps == [100, 110, 125, 150, 175] and top_off and by_key
@@ -441,11 +447,11 @@ def a031(ctx):
 @row
 def a032(ctx):
     start = scale()
-    press_menu(ctx, "Vista", "Dimensione reale")
+    reset_scale(ctx)
     press_menu(ctx, "Vista", "Rimpicciolisci")
     steps = [scale()]
     off = zoom_item(ctx, "Rimpicciolisci") is False
-    press_menu(ctx, "Vista", "Dimensione reale")
+    reset_scale(ctx)
     by_key = zoom_key(ctx, "out")
     restore_scale(ctx, start)
     return verdict(ctx, steps == [90] and off and by_key, f"menu Rimpicciolisci from 100: {steps}; at 90 % disabled {off}; "

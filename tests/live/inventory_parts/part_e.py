@@ -56,6 +56,10 @@ def observe_setup(ctx) -> dict:
     ctx.d.menu(L(ctx, "Esci da Earendel"), bar="Earendel")
     if not gone(ctx, 60):
         raise Blocked("Earendel did not quit, so its setup screen could not be watched")
+    from inventory_parts.common import keep_language
+    wrote = keep_language(ctx.d.language)
+    if wrote:
+        obs["language"] = wrote
     time.sleep(12)
     ctx.d.mark_own()
     subprocess.run(["open", "-g", path])
@@ -81,6 +85,9 @@ def observe_setup(ctx) -> dict:
     ok = wait(ctx, lambda: len(ctx.d.app_pids()) == 1 and ctx.ready(), 240, 1.0)
     ctx.d.reset()
     ctx.events.mark()
+    from inventory_parts.common import running_language
+    if running_language(ctx) != ctx.d.language:
+        raise Blocked(f"Earendel came back in {running_language(ctx)} after the setup watch, not {ctx.d.language}")
     # The sky choice is saved by the screen; this run's switch is undone.
     before = obs["sky_before"]
     if default("EarendelSetupSky") != before:

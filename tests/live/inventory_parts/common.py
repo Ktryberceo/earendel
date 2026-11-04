@@ -118,8 +118,12 @@ def open_popup(ctx, role: str, match: str, **where) -> list[tuple[str, bool, boo
     inside the action), so its timeout is expected. Blocked when no menu shows."""
     ctx.d.press(role, match, required=False, **where)
     got = wait(ctx, lambda: popup_items(ctx), 5)
+    if not got and ctx.d.foreground and not ctx.d.dry:
+        # AXPress does not pop the funnel's menu up (live rerun 2026-11-04): a real click does.
+        ctx.d.click_element(role, match, **where)
+        got = wait(ctx, lambda: popup_items(ctx), 5)
     if not got and not ctx.d.dry:
-        raise Blocked(f"pressing {match!r} showed no menu")
+        raise Blocked(f"pressing {match!r} showed no menu" + ("" if ctx.d.foreground else " (a real click needs --foreground)"))
     return got or []
 
 
@@ -239,9 +243,40 @@ def quit_app(ctx, timeout: float = 60) -> bool:
     return gone(ctx, timeout)
 
 
-def launch(ctx, path: str, timeout: float = 240) -> tuple[bool, float]:
-    """Opens the app in the background (no activation) and waits until it is ready again."""
-    t0 = time.monotonic()
+def running_language(ctx) -> str:
+    """"en" when the app's menus are English («Settings…»), else "it"."""
+    return "en" if not ctx.d.dry and "Settings…" in ctx.d.menu_items("Earendel") else "it"
+
+
+def keep_language(language: str) -> list[str]:
+    """Before a relaunch: the saved language made the same as the one the app was running in, so a
+    choice left pending by another row (live rerun 2026-11-04: A-035's reopening came back in English
+    and 37 rows after it looked for Italian titles) does not take effect mid-run. Returns what it wrote."""
+    from livekit import SUPPORT
+    code = "en" if language == "en" else "it"
+    wrote = []
+    if default("appLanguage") != code:
+        subprocess.run(["defaults", "write", BUNDLE, "appLanguage", "-string", code], capture_output=True)
+        wrote.append(f"appLanguage={code}")
+    locale = "en-US" if code == "en" else "it-IT"
+    if default("chatLocale") != locale:
+        subprocess.run(["defaults", "write", BUNDLE, "chatLocale", "-string", locale], capture_output=True)
+        wrote.append(f"chatLocale={locale}")
+    apple = default("AppleLanguages") or ""
+    if code not in apple or ("en" in apple and code == "it") or ("it" in apple and code == "en"):
+        subprocess.run(["defaults", "write", BUNDLE, "AppleLanguages", "-array", code], capture_output=True)
+        wrote.append(f"AppleLanguages=({code})")
+    host_file = SUPPORT / "language"
+    try:
+        if host_file.read_text().strip() != code:
+            host_file.write_text(code)
+            wrote.append(f"language file={code}")
+    except OSError:
+        pass
+    return wrote
+
+
+def _open(ctx, path: str, timeout: float) -> bool:
     if not ctx.d.dry:
         time.sleep(12)  # the engine's resident hold outlives the last window by ~10 s (scenarios.start)
         ctx.d.mark_own()
@@ -250,7 +285,37 @@ def launch(ctx, path: str, timeout: float = 240) -> tuple[bool, float]:
     ok = wait(ctx, lambda: len(ctx.d.app_pids()) == 1 and ctx.ready(), timeout, 1.0)
     ctx.d.reset()
     ctx.events.mark()
-    return bool(ok), time.monotonic() - t0
+    return bool(ok)
+
+
+def launch(ctx, path: str, timeout: float = 240) -> tuple[bool, float]:
+    """Opens the app in the background (no activation), waits until it is ready, and checks it came
+    back in the language it was running in; if not, quits, sets it again and opens it once more.
+    False (the row fails) when the language still differs."""
+    t0 = time.monotonic()
+    language = ctx.d.language
+    wrote = [] if ctx.d.dry else keep_language(language)
+    ok = _open(ctx, path, timeout)
+    now = running_language(ctx)
+    if ok and now != language and not ctx.d.dry:
+        quit_app_any(ctx)
+        wrote += keep_language(language)
+        ok = _open(ctx, path, timeout)
+        now = running_language(ctx)
+    if wrote:
+        ctx.note("language", f"before reopening, set {wrote}")
+    if now != language and not ctx.d.dry:
+        ctx.note("language", f"the app came back in {now}, not {language}")
+        return False, time.monotonic() - t0
+    return ok, time.monotonic() - t0
+
+
+def quit_app_any(ctx, timeout: float = 60) -> bool:
+    """Quits by the menu item in whichever language the app shows."""
+    if not ctx.d.dry:
+        title = "Quit Earendel" if running_language(ctx) == "en" else "Esci da Earendel"
+        ctx.d.menu(title, bar="Earendel")
+    return gone(ctx, timeout)
 
 
 def ensure_running(ctx, path: str) -> None:
