@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Chat: a mean from a table's verified figures is no longer refused
+- Monthly means on a small CSV ended «Non sono riuscito a interrogare la tabella»: no query had run and the means
+  were not among the exact figures. A mean that is a verified sum over its verified row count (in the exact
+  figures or in a query's row) now passes, and the exact figures tell the model to call query_table for an
+  average or a monthly figure they do not list.
+
 ### Chat: a table that cannot be read says why, also for a calculation question
 - A sum asked on a damaged .xlsx answered «Non ho un calcolo verificato…»: the calculator's refusal replaced the
   table's own answer, «Non riesco a preparare la tabella: …». A turn on an attached table now keeps that answer.

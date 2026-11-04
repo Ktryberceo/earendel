@@ -389,7 +389,8 @@ def figures_note(tables):
              "search_document, and do not add up rows yourself; quote each figure exactly as listed, never as "
              "more or less than it. For a total not listed here (rows over a number, before a date, with a "
              "value), call search_document once per total with the numeric column's name as text and `where` "
-             "holding the conditions, and answer from its exact totals."]
+             "holding the conditions, and answer from its exact totals. For an average, a monthly figure or any "
+             "other figure not listed here, call query_table with a SELECT over every row and answer from its result."]
     for number, table in enumerate(tables, 1):
         names = {c: _label(c, f"column {i}") for i, c in enumerate(table["columns"], 1)}
         def amounts(sums):

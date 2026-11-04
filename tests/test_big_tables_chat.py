@@ -376,3 +376,28 @@ class TableTurnIsNotACalculation(unittest.TestCase):
         plain = {'chat_id': 'no-table', 'messages': [{'role': 'user', 'content': question}, {'role': 'assistant', 'content': 'Sono 40.'}]}
         asyncio.run(cb.Filter().outlet(plain, __user__={'id': 'u1'}))
         self.assertIn('Non ho un calcolo verificato', plain['messages'][1]['content'], 'without a table the override stays')
+
+
+class MeansFromVerifiedFigures(unittest.TestCase):
+    """Live H-009: monthly means on a small CSV ended «Non sono riuscito a interrogare la tabella» with no
+    query run. A mean is a verified sum over its verified row count; the figures note leads to query_table
+    for a mean or a monthly figure it does not list."""
+
+    def test_a_mean_from_a_listed_sum_and_its_rows_passes(self):
+        tabular.table_turn('means-note', True)
+        tabular.remember_figures('means-note', '- by year of Data: 2025: Importo 1234.50 (10 rows); 2026: Importo 300 (4 rows)')
+        self.assertEqual(tabular.guarded_answer('means-note', 'Nel 2025 la media è 123,45 € per riga.'), 'Nel 2025 la media è 123,45 € per riga.')
+        self.assertEqual(tabular.guarded_answer('means-note', 'Nel 2026 la media è 75 €.'), 'Nel 2026 la media è 75 €.')
+        self.assertEqual(tabular.guarded_answer('means-note', 'La media è 999,99 €.'), tabular.REFUSAL, 'an invented mean is still refused')
+
+    def test_a_mean_from_a_query_rows_sum_and_count_passes(self):
+        tabular.table_turn('means-query', True)
+        tabular.remember_figures('means-query', json.dumps([['2026-01', '1500.00', 12], ['2026-02', '900', 9]]), result=True)
+        self.assertEqual(tabular.guarded_answer('means-query', 'A gennaio la media è 125,00 €, a febbraio 100,00 €.'),
+                         'A gennaio la media è 125,00 €, a febbraio 100,00 €.')
+
+    def test_the_figures_note_sends_means_and_months_to_query_table(self):
+        note = cb.figures_note([{'columns': ['Importo'], 'rows': 3, 'totals': {'Importo': {'sum': '10'}}, 'groups': []}])
+        self.assertIn('query_table', note)
+        self.assertRegex(note, r'(?i)average|mean')
+        self.assertRegex(note, r'(?i)month')
