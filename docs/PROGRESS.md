@@ -801,7 +801,7 @@ cambiato, risultato misurato, prossimo passo.
 
 - `tests/live/inventory.py` prova dal vivo ogni riga dell'inventario (A–G di final26 più H, gli strumenti nuovi); sessioni per parte, correzioni dell'app tra un giro e l'altro (final28m → final28r).
 - Cinque giri: PASS dal 36,6 % al 63,8 % (521/817). 22 difetti veri corretti, tra cui comandi «/» come primo messaggio, personalità che conta, menu Finestra, ⇧⌘/ su tastiera italiana, scorciatoia globale durante la registrazione, microfono che resta aperto, xlsx rotto, video non letto.
-- 81 righe «cambiate» (l'app è cambiata apposta) riscritte il 5/11 per controllare il comportamento di oggi; nessun difetto nascosto. Rigiro su final28r in corso.
+- 81 righe «cambiate» (l'app è cambiata apposta) riscritte il 5/11 per controllare il comportamento di oggi; nessun difetto nascosto. Rigiro su final28r: **PASS 595/817 (72,8 %)**, FAIL 33, BLOCKED 20.
 - Il pulsante rosso sospeso «Arresta il lavoro di Arc» è sostituito dallo Stop del composer (richiesta di Giuseppe).
 - Massimo raggiungibile senza Giuseppe ≈ 80 %: 165 righe hanno bisogno di lui, di account, chiavi o download.
 - Prossimo: percentuale vera dopo il rigiro, triage dei 31 FAIL e 19 BLOCKED, poi `check.sh`, notarizzazione, consegna.

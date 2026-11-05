@@ -98,13 +98,13 @@ Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 768, plus part H, 49, for the tools added since) driven live by `tests/live/inventory.py`. Five passes,
 fixes between them: PASS 36.6 % → 47.5 % → 55 % → 60.6 % → 63.8 % (521). 81 rows were CHANGED (the app
 moved on by design: Arc Heavy into Fornitori › Arc, Ferma asks first, …); on 2026-11-05 every one
-was rewritten to check today's behaviour strictly (all judged intended, none a defect) and is being
-rerun on final28r. Ceiling without the founder ≈ 80 %: 165 NOT_RUN need him, accounts, keys or
+was rewritten to check today's behaviour strictly (all judged intended, none a defect) and was rerun on final28r: **PASS 595/817 (72.8 %)**, FAIL 33, BLOCKED 20, NOT_RUN 169. Ceiling without the founder ≈ 80 %: 165 NOT_RUN need him, accounts, keys or
 downloads. **Next:** the rerun's real percentage; triage of the 31 FAIL / 19 BLOCKED (H: view_image,
 table routing by rule, cloud write_file card, memory proposal); live check of personality and of the
 composer Stop on final28r; then one `check.sh`, notarize, Gatekeeper, hand-over.
-**First next (founder 2026-11-05):** the cloud model switches do not save on final28r (D-078 «Accesi»
-switch, D-079 Anthropic «Attivo», D-084 budget; G-036 message): fix them before anything else.
+**Checked 2026-11-05 01:48:** the cloud model switches and budget (D-078, D-079, D-084) PASS on final28r once
+the engine was stable: their failures came from the engine restarting mid-run. Real failures left among
+the rewritten rows: B-006 (a helper's Ferma), F-015 (no «Sforzo» section), B-064 blocked.
 **Founder request 2026-11-05 (`todo`):** a job's choice for the person (`ask_person`, and the same card
 for approvals) must appear as an interactive card inside the chat, under the turn that asked it, with
 its options as buttons, not as a native macOS window/panel (today `packaging/ArcActivity.swift:356-394`).
