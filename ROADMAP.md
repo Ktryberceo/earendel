@@ -103,6 +103,8 @@ rerun on final28r. Ceiling without the founder ≈ 80 %: 165 NOT_RUN need him, a
 downloads. **Next:** the rerun's real percentage; triage of the 31 FAIL / 19 BLOCKED (H: view_image,
 table routing by rule, cloud write_file card, memory proposal); live check of personality and of the
 composer Stop on final28r; then one `check.sh`, notarize, Gatekeeper, hand-over.
+**First next (founder 2026-11-05):** the cloud model switches do not save on final28r (D-078 «Accesi»
+switch, D-079 Anthropic «Attivo», D-084 budget; G-036 message): fix them before anything else.
 **Founder request 2026-11-05 (`todo`):** a job's choice for the person (`ask_person`, and the same card
 for approvals) must appear as an interactive card inside the chat, under the turn that asked it, with
 its options as buttons, not as a native macOS window/panel (today `packaging/ArcActivity.swift:356-394`).
