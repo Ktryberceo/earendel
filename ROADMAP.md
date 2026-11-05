@@ -102,6 +102,10 @@ was rewritten to check today's behaviour strictly (all judged intended, none a d
 downloads. **Next:** the rerun's real percentage; triage of the 31 FAIL / 19 BLOCKED (H: view_image,
 table routing by rule, cloud write_file card, memory proposal); live check of personality and of the
 composer Stop on final28r; then one `check.sh`, notarize, Gatekeeper, hand-over.
+**Released locally 2026-11-05:** `scripts/check.sh` green on the final tree (1935 Python, 1714 Rust, Node,
+SDK), `ai/final27` fast-forwarded into `main`, final28r (0.3.1-rc1, `output/dist-031-final28r` in the
+integration worktree) notarized and stapled, Gatekeeper «accepted, Notarized Developer ID». Not installed
+in /Applications (founder's call), nothing pushed.
 **Checked 2026-11-05 01:48:** the cloud model switches and budget (D-078, D-079, D-084) PASS on final28r once
 the engine was stable: their failures came from the engine restarting mid-run. Real failures left among
 the rewritten rows: B-006 (a helper's Ferma), F-015 (no «Sforzo» section), B-064 blocked.
