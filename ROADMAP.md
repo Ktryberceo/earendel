@@ -107,6 +107,10 @@ composer Stop on final28r; then one `check.sh`, notarize, Gatekeeper, hand-over.
 for approvals) must appear as an interactive card inside the chat, under the turn that asked it, with
 its options as buttons, not as a native macOS window/panel (today `packaging/ArcActivity.swift:356-394`).
 The answer still goes through `/earendel/questions`; H-047 and the approval rows then check it in the chat.
+**Founder request 2026-11-05 (`todo`, next sessions):** take inspiration from t3code
+(https://github.com/pingdotgg/t3code, study its UI first) for the interface, above all the provider and model
+configuration (Impostazioni › Fornitori, Modelli, the model selector): provider icons, clear menus, fewer
+words. Propose the design to the founder before changing it.
 
 **final27 live A-to-Z test, 2026-11-02/03** (`ai/final27`, builds final27d → final28a, results in
 `output/final27-esiti.md`): CSV totals, long documents, Heavy-first memory without swap growth,
