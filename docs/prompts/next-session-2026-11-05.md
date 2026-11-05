@@ -10,19 +10,19 @@ Earendel is a local, offline-first macOS workshop (native Swift app, Open WebUI 
 `earendel-host`, embedded llama.cpp engine). From 2026-11-03 to 2026-11-05 every control of the app
 (817 rows: the final26 inventory A–G plus part H for the tools added since) was driven live on the
 real app by `tests/live/inventory.py`, five passes with fixes in between. Final result on build
-`output/dist-031-final28r` (branch `ai/final27` at 012d6fb6 or later): **PASS 595/817 (72.8 %)**,
+final28r (0.3.1-rc1, the code now on `main`): **PASS 595/817 (72.8 %)**,
 FAIL 33, BLOCKED 20, NOT_RUN 169. The NOT_RUN rows need Giuseppe (voice, accounts, keys, downloads),
-so about 80 % is the ceiling without him. Everything is local: the repository has no remote, and
-`ai/final27` is not merged into `main` yet.
+so about 80 % is the ceiling without him. Everything is local: the repository has no remote.
+`ai/final27` was fast-forwarded into `main` on 2026-11-05: start from `main` on a fresh `ai/<task>` branch.
 </context>
 
 <read_first>
 1. AGENTS.md (the operating manual; its §1 start-of-session steps apply).
 2. ROADMAP.md › Now: the "final28 live inventory" paragraph and the two founder requests under it.
 3. docs/LEARNINGS.md, the entry "2026-11-05 — Live inventory: what five passes over 817 controls taught".
-4. `output/live/inventory/<A–H>.md` in the worktree `.claude/worktrees/031-integration-73fe8f`
-   (the last line per ID in `<part>.jsonl` is the current result) and `output/final27-esiti.md` in
-   the main checkout.
+4. The live results (ignored by git, so copied into the main checkout's `output/live/inventory/`):
+   `<A–H>.md`, and `<part>.jsonl` where the last line per ID is the current result; plus
+   `output/final27-esiti.md`.
 </read_first>
 
 <tasks>
@@ -40,8 +40,8 @@ Do them in this order. Each one ends with its live row passing on a new build, n
 3. Founder request: the provider and model configuration (Impostazioni › Fornitori, Modelli, the model
    selector) takes inspiration from t3code (https://github.com/pingdotgg/t3code): provider icons,
    clear menus, fewer words. Study t3code's UI first; propose to Giuseppe before changing anything.
-4. Hand-over: merge `ai/final27` into `main` (fast-forward or merge, `scripts/check.sh` green on the
-   final tree, run once), build, notarize, Gatekeeper.
+4. Hand-over of the next release: `scripts/check.sh` green once on the final tree, merge into `main`,
+   build, notarize, Gatekeeper. (final28r was notarized from `main` on 2026-11-05, see ROADMAP.)
 </tasks>
 
 <how_to_work>
