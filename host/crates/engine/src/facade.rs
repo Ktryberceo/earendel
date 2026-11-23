@@ -68,6 +68,9 @@ pub struct FacadeConfig {
     pub memory_budget_gb: Option<f64>,
     /// The Mac's memory in bytes (`hw.memsize`), for Impostazioni › Fornitori › Arc's «Questo Mac».
     pub memory_bytes: Option<u64>,
+    /// One model in memory ([`crate::plan::MemoryMode`], resolved at start): no Light resident, the
+    /// classifier's requests go to the loaded level, «Usa per» measures without Light.
+    pub one_model: bool,
     /// model-engine.json, where «Usa per» saves a level's file (role_files.rs).
     pub settings_file: Option<std::path::PathBuf>,
     /// The levels before model-engine.json's `roles` were applied: what «Torna al modello di Arc»
@@ -76,6 +79,9 @@ pub struct FacadeConfig {
     /// Called after «Usa per» changed a level, with the catalog as it is now: the preset is
     /// rewritten from it and the router reloads it.
     pub on_catalog: Option<Arc<dyn Fn(&Catalog) + Send + Sync>>,
+    /// llama-server's own measure of a file for «Usa per» and the inspection of a file on this Mac
+    /// ([`crate::role_files::measure_with_server`]); `None` estimates from the file's shape.
+    pub measure: Option<Arc<dyn Fn(&crate::role_files::RoleFile, &str, &[(u32, u32)]) -> Result<Vec<crate::role_files::Measured>, String> + Send + Sync>>,
     /// Where the catalog's files come from (Hugging Face; a fake in tests).
     pub offers_base: String,
     /// GB macOS has available now ([`crate::memory::available_gb`]): Heavy's slots are chosen from
@@ -156,9 +162,11 @@ impl FacadeConfig {
             cloud: None,
             memory_budget_gb: None,
             memory_bytes: None,
+            one_model: false,
             settings_file: None,
             catalog_base: None,
             on_catalog: None,
+            measure: None,
             offers_base: crate::offer_downloads::HUGGING_FACE.to_string(),
             available_memory: None,
             macos_available: None,
@@ -273,6 +281,7 @@ impl Facade {
         let port = listener.local_addr()?.port();
         let interval = cfg.reaper_interval;
         let light_return_after = cfg.light_return_after;
+        let one_model = cfg.one_model;
         let (room_window, engine_settle) = (cfg.room_window, cfg.engine_settle);
         // The slot cache knows how many slots each chat model has (`parallel` in the preset).
         if let Some(cache) = &cfg.slots {
@@ -306,7 +315,7 @@ impl Facade {
             meta: Mutex::new(HashMap::new()),
             mlock_dropped: Mutex::new(std::collections::HashSet::new()),
             swap_seen: Mutex::new(std::collections::VecDeque::new()),
-            policy: Mutex::new(crate::policy::Policy::new(light_return_after)),
+            policy: Mutex::new(crate::policy::Policy::with_mode(light_return_after, one_model)),
             settle: Mutex::new(crate::policy::Settle::new(room_window, engine_settle)),
             warming: Default::default(),
             reading: Default::default(),
@@ -696,7 +705,7 @@ fn loading(inner: &Inner) {
 
 /// The memory plan for the catalog as it is now; `None` without a fixed budget.
 fn plan(inner: &Inner) -> Option<crate::plan::Plan> {
-    inner.cfg.memory_budget_gb.map(|budget| crate::plan::Plan::new(budget, &catalog_now(inner).entries))
+    inner.cfg.memory_budget_gb.map(|budget| crate::plan::Plan::with_mode(budget, &catalog_now(inner).entries, inner.cfg.one_model))
 }
 
 /// What the memory policy decides from ([`crate::policy::View`]): the catalog's models on disk as the
@@ -1318,7 +1327,8 @@ fn tags(inner: &Inner) -> Response {
                             "parameter_size": "", "quantization_level": "", "label": label}}));
         }
     }
-    Response::json(200, &json!({"models": models}))
+    // The host reads the memory mode here: with one model the classifier never thinks (chat_agent).
+    Response::json(200, &json!({"models": models, "memory_mode": if inner.cfg.one_model { "one" } else { "two" }}))
 }
 
 fn ps(inner: &Inner) -> Response {
@@ -2404,9 +2414,10 @@ fn use_for(inner: &Inner, body: &Value) -> Result<Value, String> {
         .into_iter().next().map(|(_, f)| f).ok_or(tr("serve il percorso completo di un file .gguf"))?;
     let mut e = inner.base.entries.iter().find(|e| e.role == role).cloned().ok_or(tr("questo livello non c'è"))?;
     let kv = e.kv_cache.clone().unwrap_or_else(|| "f16".into());
-    let checked = crate::role_files::check(&file, &kv, e.slots, crate::catalog::NATIVE_CTX)?;
+    let room = inner.cfg.memory_bytes.map(|m| crate::role_files::room_gb_for(role, m, inner.cfg.one_model));
+    let checked = crate::role_files::check_measured(&file, &kv, e.ctx, room, inner.cfg.measure.as_deref().map(|m| m as &crate::role_files::Measure))?;
     if let Some(memory) = inner.cfg.memory_bytes {
-        if !crate::role_files::fits(role, checked.gb, memory) {
+        if !crate::role_files::fits_for(role, checked.gb, memory, inner.cfg.one_model) {
             return Err(trf!("serve {:.1} GB di memoria: è più di quanto questo Mac lascia ai modelli", checked.gb));
         }
     }
@@ -2885,7 +2896,7 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         }
         ("GET", "/earendel/models/catalog") => {
             let own = |role: Role| catalog_now(inner).entries.iter().find(|e| e.role == role).and_then(|e| inner.cfg.store.resolve(e).ok()).map(|r| r.size);
-            let mut v = crate::offers::catalog(inner.cfg.memory_budget_gb, &own);
+            let mut v = crate::offers::catalog_for(inner.cfg.memory_budget_gb, &own, inner.cfg.one_model);
             // Each offer's download and, once its bytes are verified, its files for «Usa per».
             if let Some(rows) = v["offers"].as_array_mut() {
                 for row in rows {
@@ -2932,7 +2943,7 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             if !inner.cfg.cloud.as_ref().is_some_and(|c| c.admin(req.header(crate::cloud::ADMIN_HEADER))) {
                 return Response::error(403, "forbidden: Earendel's settings only");
             }
-            match crate::model_search::inspect(&body, crate::settings::DEFAULT_KV_CACHE, inner.cfg.memory_bytes) {
+            match crate::model_search::inspect_for(&body, crate::settings::DEFAULT_KV_CACHE, inner.cfg.memory_bytes, inner.cfg.one_model, inner.cfg.measure.as_deref().map(|m| m as &crate::role_files::Measure)) {
                 Ok(v) => Response::json(200, &v),
                 Err(e) => Response::error(400, &e),
             }

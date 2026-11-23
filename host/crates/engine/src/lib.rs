@@ -47,9 +47,9 @@ pub mod tts;
 pub mod voice;
 
 /// The bundled llama.cpp release (MIT). `scripts/bundle-llama-cpp.sh` pins the same archive.
-pub const LLAMA_CPP_RELEASE: &str = "b11960";
-pub const LLAMA_CPP_COMMIT: &str = "8642541b255bfb5dc39cd351a178be09013a55d6";
-pub const LLAMA_CPP_ARCHIVE_SHA256: &str = "58e5a5e1d7c2bf66cedd9c29e0323f3e570660a70a1e2156d32eed08f4cc1e3c";
+pub const LLAMA_CPP_RELEASE: &str = "b12649";
+pub const LLAMA_CPP_COMMIT: &str = "1f8baae28d096624bd47d33d2d179ec479d47720";
+pub const LLAMA_CPP_ARCHIVE_SHA256: &str = "04db8281b11189b91b159c7890688b7dc3bc62a95fe81ec5c8078067be5bb4ad";
 
 /// Ollama's port: every caller already uses it.
 pub const OLLAMA_PORT: u16 = 11434;

@@ -108,3 +108,74 @@ fn the_choice_is_saved_beside_the_engines_other_settings_and_read_back() {
     assert!(role_files::read(&json!({"roles": {"heavy": {"gguf": "m.gguf"}, "light": {"gguf": "/x/m.bin"}}})).is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Inkling 2 Mini (2026-11-23): its KV heads are a per-layer array, so the formula has no shape, and
+/// llama-server's own measure found 27.3 GB of compute buffers at 256K with ubatch 512 beside 17.1 GB of
+/// weights and 4.7 GB of cache (49 GB; the formula's guess would have been about 23). The buffers grow
+/// with ubatch × context: at ubatch 128 it takes 28.6 GB and keeps 256K. With a measure, the level gets
+/// the largest context that fits its room, at the largest ubatch that fits there.
+#[test]
+fn a_measured_file_keeps_the_full_context_with_a_smaller_ubatch() {
+    let dir = scratch("measured");
+    let file = RoleFile { gguf: dir.join("m.gguf"), mmproj: None };
+    gguf(&file.gguf, &[("general.architecture", json!("inkling2_loop")), ("inkling2_loop.context_length", json!(1_048_576))], 4096);
+    let asked = std::sync::Mutex::new(Vec::new());
+    // The measures of 2026-11-23: weights 17.12 GB, cache 4.7 GB at 256K, compute 27.3 GB at 256K and ubatch 512.
+    let measure = |_: &RoleFile, kv: &str, tried: &[(u32, u32)]| -> Result<Vec<role_files::Measured>, String> {
+        asked.lock().unwrap().push((kv.to_string(), tried.to_vec()));
+        Ok(tried.iter().map(|&(ctx, ubatch)| {
+            let share = f64::from(ctx) / 262_144.0;
+            let context_gb = 4.7 * share;
+            role_files::Measured { ctx, ubatch, gb: 17.12 + context_gb + 27.3 * f64::from(ubatch) / 512.0 * share, context_gb }
+        }).collect())
+    };
+    let room = 41.2 - 11.09;
+    let checked = role_files::check_measured(&file, "q8_0", 262_144, Some(room), Some(&measure)).unwrap();
+    assert_eq!(asked.lock().unwrap().clone(), vec![("q8_0".to_string(), vec![(262_144, 512), (262_144, 256), (262_144, 128)])],
+               "the full context first, at each ubatch; nothing smaller once one fits");
+    assert_eq!((checked.ctx, checked.ubatch), (262_144, Some(128)), "256K beside Light, with ubatch 128");
+    assert!((checked.gb - 28.645).abs() < 0.01 && role_files::fits(Role::Heavy, checked.gb, 64 << 30), "{checked:?}");
+    // Applied to the level: the router's preset gets its ubatch.
+    let mut catalog = Catalog::pinned();
+    let heavy = catalog.entries.iter_mut().find(|e| e.role == Role::Heavy).unwrap();
+    role_files::apply(heavy, &file, &checked);
+    assert_eq!((heavy.ctx, heavy.ubatch), (262_144, Some(128)));
+    // Room for the preset's ubatch: none is set (the router's 512).
+    assert_eq!(role_files::check_measured(&file, "q8_0", 262_144, None, Some(&measure)).unwrap().ubatch, None);
+    // Less room: a smaller context, at the largest ubatch that fits there.
+    let tight = role_files::check_measured(&file, "q8_0", 262_144, Some(25.0), Some(&measure)).unwrap();
+    assert_eq!((tight.ctx, tight.ubatch), (131_072, Some(128)), "{tight:?}");
+    // The level's own context setting bounds the file: Heavy set to 64K measures 64K and less.
+    let set = role_files::check_measured(&file, "q8_0", 65_536, Some(room), Some(&measure)).unwrap();
+    assert_eq!((set.ctx, set.ubatch), (65_536, None));
+    // Nothing fits: the smallest measure, which the level's own check then refuses.
+    let none = role_files::check_measured(&file, "q8_0", 262_144, Some(10.0), Some(&measure)).unwrap();
+    assert!(none.ctx == 32_768 && none.ubatch == Some(128) && none.gb > 10.0, "{none:?}");
+    // A model trained for less is measured at its own context first.
+    let small = RoleFile { gguf: dir.join("s.gguf"), mmproj: None };
+    model(&small.gguf, 40_960);
+    asked.lock().unwrap().clear();
+    assert_eq!(role_files::check_measured(&small, "q8_0", 262_144, Some(room), Some(&measure)).unwrap().ctx, 40_960);
+    assert_eq!(asked.lock().unwrap()[0].1, vec![(40_960, 512), (40_960, 256), (40_960, 128)]);
+    // Without a measure (no llama-server): the formula, which has no shape for this file.
+    assert!(role_files::check_measured(&file, "q8_0", 262_144, Some(room), None).unwrap_err().contains("attenzione"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Live: `EARENDEL_LIVE_MEASURE=<llama-server>|<model.gguf>[|<mmproj.gguf>] cargo test -p earendel-engine
+/// --test role_files live_measure -- --ignored --nocapture`. Prints llama-server's own measure.
+#[test]
+#[ignore]
+fn live_measure() {
+    let Ok(spec) = std::env::var("EARENDEL_LIVE_MEASURE") else { return };
+    let parts: Vec<&str> = spec.split('|').collect();
+    let file = RoleFile { gguf: PathBuf::from(parts[1]), mmproj: parts.get(2).map(PathBuf::from) };
+    let tried: Vec<(u32, u32)> = role_files::CONTEXTS.iter().flat_map(|&c| role_files::UBATCHES.iter().map(move |&u| (c, u))).collect();
+    let measured = role_files::measure_with_server(Path::new(parts[0]), &file, "q8_0", &tried).unwrap();
+    for m in &measured {
+        println!("{m:?}");
+    }
+    let measure = |f: &RoleFile, kv: &str, c: &[(u32, u32)]| role_files::measure_with_server(Path::new(parts[0]), f, kv, c);
+    let checked = role_files::check_measured(&file, "q8_0", 262_144, Some(role_files::room_gb(Role::Heavy, 64 << 30)), Some(&measure)).unwrap();
+    println!("chosen for Heavy on 64 GiB: {checked:?}");
+}

@@ -253,9 +253,10 @@ fn live_routing_sets() {
                 .map(|(i, name)| json!({"type": "file", "id": format!("eval-{i}"), "name": name})).collect();
             let mut messages: Vec<Value> = row["history"].as_array().cloned().unwrap_or_default();
             messages.push(json!({"role": "user", "content": text}));
-            let mut body = json!({"model": "qwen3.6:35b-coding", "messages": messages, "files": files});
+            let chat = std::env::var("EARENDEL_LIVE_ROUTING_CHAT").unwrap_or_else(|_| "qwen3.6:35b-coding".into());
+            let mut body = json!({"model": chat, "messages": messages, "files": files});
             let mut routes = Routes::new();
-            let mut stream = OllamaHttp::new("http://127.0.0.1:11434");
+            let mut stream = OllamaHttp::new(&std::env::var("EARENDEL_LIVE_ROUTING_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into()));
             let started = monotonic();
             let route = route_request(&mut body, false, None, None, &mut routes, None, &mut stream);
             let seconds = monotonic() - started;
@@ -265,7 +266,7 @@ fn live_routing_sets() {
                 Err(e) => (json!(format!("error: {e:?}")), Value::Null, Value::Null),
             };
             let expected = if row["expected"].is_string() { json!({"route": row["expected"]}) } else { row["expected"].clone() };
-            let line = json!({"set": set, "id": row["id"], "expected": expected, "route": chosen, "runtime": runtime, "source": source, "seconds": (seconds * 100.0).round() / 100.0});
+            let line = json!({"set": set, "id": row["id"], "expected": expected, "route": chosen, "runtime": runtime, "source": source, "router": agent_model(&body), "seconds": (seconds * 100.0).round() / 100.0});
             println!("{line}");
             lines.push(line.to_string());
         }
@@ -902,4 +903,118 @@ fn a_command_on_attached_tables_becomes_the_chat() {
         assert!(route.get("command").is_none());
     }
     assert_eq!(command("Taglia i primi dieci secondi", "clip.mp4")["route"], json!("command"));
+}
+
+/// The live measure of the first word in a chat (output/memoria-modelli): each turn of one scripted
+/// conversation is routed by this host's router, then the chat model answers through the engine
+/// without thinking; one JSON line per turn with the route, its time, the first word's time from the
+/// start of the turn and the answer's speed. The third turn carries a ~20K-token document, so the
+/// fourth and fifth show whether the classifier sent the chat's cached context away (one model in
+/// memory routes in the chat's own slot). `EARENDEL_LIVE_TURNS=<out.jsonl>
+/// EARENDEL_LIVE_ROUTING_URL=… EARENDEL_LIVE_ROUTING_CHAT=<chat model> cargo test -p earendel-host
+/// --lib live_turns -- --ignored`, with no other model job.
+#[test]
+#[ignore]
+fn live_turns() {
+    let Ok(out) = std::env::var("EARENDEL_LIVE_TURNS") else { return };
+    let url = std::env::var("EARENDEL_LIVE_ROUTING_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+    let chat = std::env::var("EARENDEL_LIVE_ROUTING_CHAT").unwrap_or_else(|_| "qwen3.6:35b-coding".into());
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let doc: String = ["docs/LEARNINGS.md", "CHANGELOG.md"].iter().map(|f| std::fs::read_to_string(root.join(f)).unwrap_or_default()).collect::<String>().chars().take(70_000).collect();
+    let turns = [
+        "Ciao! In una frase: che cos'è un file system?".to_string(),
+        "Quanto fa 17 per 23?".to_string(),
+        format!("Ti incollo degli appunti del mio progetto, leggili.\n\n{doc}\n\nIn tre righe: di che cosa parlano?"),
+        "E qual è la lezione più importante, in una riga?".to_string(),
+        "Grazie. Un consiglio veloce per concentrarmi meglio quando lavoro?".to_string(),
+        "Che differenza c'è tra RAM e disco, in breve?".to_string(),
+    ];
+    let mut messages: Vec<Value> = Vec::new();
+    let mut lines = Vec::new();
+    let mut routes = Routes::new();
+    for (i, text) in turns.iter().enumerate() {
+        messages.push(json!({"role": "user", "content": text}));
+        let mut body = json!({"model": chat, "messages": messages, "files": []});
+        let mut stream = OllamaHttp::new(&url);
+        let started = monotonic();
+        let route = route_request(&mut body, false, None, None, &mut routes, None, &mut stream);
+        let routed = monotonic() - started;
+        let (chosen, source) = match &route {
+            Ok(Some(r)) => (r["route"].clone(), r["source"].clone()),
+            Ok(None) => (json!("none"), Value::Null),
+            Err(e) => (json!(format!("error: {e:?}")), Value::Null),
+        };
+        let payload = json!({"model": chat, "messages": messages, "stream": true, "think": false, "keep_alive": -1,
+                             "options": {"temperature": 0, "num_predict": 200}});
+        let mut answer = OllamaHttp::new(&url);
+        let mut first = None;
+        let mut content = String::new();
+        let mut eval = (Value::Null, Value::Null);
+        if answer.start(&payload, 600.0).is_ok() {
+            while let Ok(Some(chunk)) = answer.next_chunk() {
+                if let Some(c) = chunk["message"]["content"].as_str().filter(|c| !c.trim().is_empty()) {
+                    first.get_or_insert(monotonic() - started);
+                    content.push_str(c);
+                }
+                if chunk["done"] == json!(true) {
+                    eval = (chunk["eval_count"].clone(), chunk["eval_duration"].clone());
+                    break;
+                }
+            }
+        }
+        let round = |s: f64| (s * 100.0).round() / 100.0;
+        let line = json!({"turn": i + 1, "chars": text.chars().count(), "route": chosen, "source": source, "router": agent_model(&body),
+                          "route_s": round(routed), "first_word_s": first.map(round), "eval_count": eval.0, "eval_duration_ns": eval.1,
+                          "answer": content.chars().take(160).collect::<String>()});
+        println!("{line}");
+        lines.push(line.to_string());
+        messages.push(json!({"role": "assistant", "content": content}));
+    }
+    std::fs::write(&out, lines.join("\n") + "\n").unwrap();
+}
+
+/// One model in memory (`memory_mode` «one», output/memoria-modelli): the engine says so in `/api/ps`
+/// and the classifier is the loaded level, so its quick choice stands without a thinking call
+/// (Inkling 2 Mini Q8 thinks for minutes; Light's 10-14 s confirmation would become far more).
+struct OneModel {
+    inner: Answers,
+}
+
+impl ModelStream for OneModel {
+    fn start(&mut self, payload: &Value, timeout: f64) -> Result<(), StreamError> {
+        self.inner.start(payload, timeout)
+    }
+    fn next_chunk(&mut self) -> Result<Option<Value>, StreamError> {
+        self.inner.next_chunk()
+    }
+    fn one_model(&mut self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn with_one_model_in_memory_the_quick_choice_stands_without_thinking() {
+    if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
+        return;
+    }
+    let develop = json!({"name": "start_project", "arguments": {"runtime": "python", "graphical": false, "desktop": false}});
+    let answer = json!({"name": "reply", "arguments": {"kind": "answer"}});
+    // Two models: a quick «project» is checked again with thinking.
+    let mut two = Answers { replies: vec![develop.clone(), develop.clone()], thinks: Vec::new() };
+    let mut body = user("Costruiscimi un programma che rinomina le foto per data");
+    route_request(&mut body, false, None, None, &mut Routes::new(), None, &mut two).unwrap();
+    assert_eq!(two.thinks, vec![false, true]);
+    // One model: one call, no thinking, the route is the quick one.
+    let mut one = OneModel { inner: Answers { replies: vec![develop, answer], thinks: Vec::new() } };
+    let mut body = user("Costruiscimi un programma che rinomina le foto per data");
+    let route = route_request(&mut body, false, None, None, &mut Routes::new(), None, &mut one).unwrap().unwrap();
+    assert_eq!(one.inner.thinks, vec![false]);
+    assert_eq!(route["route"], json!("develop"));
+}
+
+#[test]
+fn the_engine_s_ps_reply_says_whether_one_model_is_in_memory() {
+    assert!(one_model_in_ps(br#"{"models": [], "memory_mode": "one"}"#));
+    assert!(!one_model_in_ps(br#"{"models": [], "memory_mode": "two"}"#));
+    assert!(!one_model_in_ps(br#"{"models": []}"#), "Ollama or an older engine: two");
 }

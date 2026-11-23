@@ -193,6 +193,24 @@ fn preset_sets_the_kv_cache_type_per_model() {
     assert!(ini.contains("cache-type-k = q8_0\ncache-type-v = q8_0\n"), "{ini}");
 }
 
+/// A level's own file may need a smaller ubatch to keep its context (role_files::check_measured):
+/// only its section says so; the others keep the global 512.
+#[test]
+fn preset_sets_a_model_s_own_ubatch_only_where_it_has_one() {
+    let dir = scratch("preset-ubatch");
+    let ollama = FakeOllama::new(&dir.join("ollama"));
+    let light = ollama.model_v2("qwen3.5", "9b", b"L", None, json!({}));
+    let heavy = ollama.model_v2("qwen3.6", "35b", b"H", None, json!({}));
+    let store = Store::new(dir.join("own"), Some(dir.join("ollama")));
+    let l = entry("qwen3.5:9b", Role::Light, "qwen3.5", "9b", &light.manifest);
+    let mut h = entry("qwen3.6:35b-coding", Role::Heavy, "qwen3.6", "35b", &heavy.manifest);
+    h.ubatch = Some(128);
+    let ini = preset_ini(&[store.resolve(&l).unwrap(), store.resolve(&h).unwrap()]);
+    let (light_part, heavy_part) = ini.split_at(ini.find("[qwen3.6").unwrap());
+    assert!(heavy_part.contains("ubatch-size = 128\n"), "{ini}");
+    assert_eq!(light_part.matches("ubatch-size").count(), 1, "only the global 512 before Heavy:\n{ini}");
+}
+
 #[test]
 fn preset_gives_every_qwen_vl_projector_at_least_1024_image_tokens() {
     // llama.cpp b11960 (tools/mtmd/clip.cpp) warns that Qwen-VL projectors need at least 1024

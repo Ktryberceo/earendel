@@ -313,16 +313,24 @@ pub struct Policy {
     told_long: HashSet<String>,
     /// Lines for engine.log, taken by the caller ([`Policy::take_log`]).
     log: Vec<String>,
+    /// One model in memory ([`crate::plan::MemoryMode`]): Light yields for good.
+    one_model: bool,
 }
 
 impl Policy {
     pub fn new(light_return_after: Duration) -> Policy {
-        Policy { wait_max: WAIT_MAX, light_return_after, yields_since: None, waiting: HashMap::new(), told_long: HashSet::new(), log: Vec::new() }
+        Policy::with_mode(light_return_after, false)
+    }
+
+    /// [`Policy::new`]; with `one_model` Light never loads for the classifier and never comes back
+    /// beside the working level: its requests go to the level loaded in its place.
+    pub fn with_mode(light_return_after: Duration, one_model: bool) -> Policy {
+        Policy { wait_max: WAIT_MAX, light_return_after, yields_since: None, waiting: HashMap::new(), told_long: HashSet::new(), log: Vec::new(), one_model }
     }
 
     /// Whether Light has yielded its room to Heavy: its requests go to Heavy.
     pub fn light_yields(&self) -> bool {
-        self.yields_since.is_some()
+        self.one_model || self.yields_since.is_some()
     }
 
     pub fn take_log(&mut self) -> Vec<String> {

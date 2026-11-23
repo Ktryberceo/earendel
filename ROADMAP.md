@@ -93,6 +93,13 @@ may be re-based once, with the reason written here, after their first baseline r
 
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
+**Inkling 2 Mini, 2026-11-23** (branch `ai/inkling-2-mini`, not merged; report `output/inkling-2-mini/RAPPORTO.md`,
+note [docs/research/inkling-2-mini.md](docs/research/inkling-2-mini.md)): llama.cpp b12649 keeps Light, Medium, Heavy
+as they were; Inkling 2 Mini (IQ4_NL) is in the Heavy catalog, not recommended: one-shot Arc Bench 7/8 vs Heavy 3/8,
+2.5–4× slower, 96K max beside Light. **Founder decides** any default change. `todo`: a Rust runner for Arc Bench's
+developer job (bench/run.py drives the frozen Python job), then the quick tier Heavy vs Inkling with the same reviewer;
+the five chat requests with the Mac free (`output/inkling-2-mini/evidence/tools/chat5.py --foreground`).
+
 **final28 live inventory, 2026-11-03/05** (`ai/final27`, builds final28m → final28r, results in
 `output/live/inventory/<part>.md` and `output/final27-esiti.md`): 817 controls (final26 inventory A–G,
 768, plus part H, 49, for the tools added since) driven live by `tests/live/inventory.py`. Five passes,

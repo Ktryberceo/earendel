@@ -46,6 +46,51 @@ pub struct Resident {
     pub gb: f64,
 }
 
+/// How many models stay in memory (`memory_mode` in model-engine.json; output/memoria-modelli,
+/// 2026-11-23). Two: Light (the classifier) beside the level that works, each in Q4 on 64 GB. One:
+/// only the level that works, with the whole budget, so a lighter compression fits at 256K (Inkling
+/// 2 Mini Q8_0, 38.82 GB, passed 7 of 8 one-shot Arc Bench tasks where IQ4_NL passed 4); the classifier
+/// is that model, without thinking, after the fixed rules. Auto: one when Light does not fit beside
+/// the largest level, two otherwise (64 GB with a Q8 level: one; 128 GB: two).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryMode {
+    Two,
+    One,
+    Auto,
+}
+
+impl MemoryMode {
+    pub fn parse(s: &str) -> Option<MemoryMode> {
+        match s {
+            "two" => Some(MemoryMode::Two),
+            "one" => Some(MemoryMode::One),
+            "auto" => Some(MemoryMode::Auto),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MemoryMode::Two => "two",
+            MemoryMode::One => "one",
+            MemoryMode::Auto => "auto",
+        }
+    }
+
+    /// Whether only the working level stays in memory with `entries` (their measured memory at one
+    /// slot) and `budget_gb`.
+    pub fn one_model(self, budget_gb: f64, entries: &[Entry]) -> bool {
+        match self {
+            MemoryMode::Two => false,
+            MemoryMode::One => true,
+            MemoryMode::Auto => {
+                let gb = |r: Role| entries.iter().find(|e| e.role == r && !e.embedding).map(|e| entry_memory_gb(e, 1)).unwrap_or(0.0);
+                gb(Role::Light) + gb(Role::Medium).max(gb(Role::Heavy)) > budget_gb + 1e-9
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
     pub budget_gb: f64,
@@ -56,8 +101,14 @@ impl Plan {
     /// Residents in this order while they fit: Light with one slot (every chat message and every
     /// routing call uses it), Heavy with the most slots up to its cap, the documents model.
     pub fn new(budget_gb: f64, entries: &[Entry]) -> Plan {
+        Plan::with_mode(budget_gb, entries, false)
+    }
+
+    /// [`Plan::new`]; with `one_model` Light is left out ([`MemoryMode`]).
+    pub fn with_mode(budget_gb: f64, entries: &[Entry], one_model: bool) -> Plan {
         let mut plan = Plan { budget_gb, resident: Vec::new() };
-        for role in [Role::Light, Role::Heavy, Role::Embedding] {
+        let roles: &[Role] = if one_model { &[Role::Heavy, Role::Embedding] } else { &[Role::Light, Role::Heavy, Role::Embedding] };
+        for &role in roles {
             let Some(e) = entries.iter().find(|e| e.role == role) else { continue };
             let room = budget_gb - plan.resident_gb();
             let cap = if role == Role::Heavy { e.slots.max(1) } else { 1 };

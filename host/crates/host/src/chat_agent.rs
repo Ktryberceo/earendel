@@ -217,6 +217,11 @@ pub trait ModelStream {
     fn router_away(&mut self) -> bool {
         false
     }
+    /// One model in memory (the engine's `memory_mode`): the classifier is the loaded level and its
+    /// quick choice stands without a thinking call ([`one_model_in_ps`]).
+    fn one_model(&mut self) -> bool {
+        false
+    }
 }
 
 /// `hashlib.sha256((text or '').encode('utf-8')).hexdigest()`.
@@ -514,12 +519,21 @@ pub fn router_may_prime(reply: &[u8]) -> bool {
         || models.iter().filter(|e| CHAT_MODELS.contains(&name(e).as_str())).all(|e| kept_forever(&e["expires_at"]))
 }
 
-/// [`ROUTER_MODEL`] is among the models of an `/api/ps` reply.
+/// The classifier ([`agent_model`]) is among the models of an `/api/ps` reply.
 pub fn router_in_ps(reply: &[u8]) -> bool {
     serde_json::from_slice::<Value>(reply)
         .ok()
-        .and_then(|v| v["models"].as_array().map(|m| m.iter().any(|e| e["name"] == json!(ROUTER_MODEL) || e["model"] == json!(ROUTER_MODEL))))
+        .and_then(|v| {
+            let router = json!(agent_model(&Value::Null));
+            v["models"].as_array().map(|m| m.iter().any(|e| e["name"] == router || e["model"] == router))
+        })
         .unwrap_or(false)
+}
+
+/// An `/api/ps` reply of the embedded engine with `memory_mode` «one» (output/memoria-modelli): only
+/// the working level is in memory. Ollama and older engines say nothing: two.
+pub fn one_model_in_ps(reply: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(reply).ok().is_some_and(|v| v["memory_mode"] == json!("one"))
 }
 
 /// An `/api/ps` reply where [`ROUTER_MODEL`] is not loaded and a chat model is: Light yielded its room
@@ -991,9 +1005,19 @@ pub fn chat_model(body: &Value) -> &str {
     }
 }
 
-/// The classifier for this body's chat: [`ROUTER_MODEL`] for every chat model.
+/// The classifier for this body's chat: [`ROUTER_MODEL`] for every chat model, or the model named
+/// by `EARENDEL_ROUTER_MODEL` (the memory-configuration measure, output/memoria-modelli).
 pub fn agent_model(_body: &Value) -> &'static str {
-    ROUTER_MODEL
+    static OVERRIDE: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+    OVERRIDE
+        .get_or_init(|| std::env::var("EARENDEL_ROUTER_MODEL").ok().filter(|m| !m.is_empty()).map(|m| &*Box::leak(m.into_boxed_str())))
+        .unwrap_or(ROUTER_MODEL)
+}
+
+/// `EARENDEL_ROUTER_QUICK_ONLY=1`: the quick choice (no thinking) always stands; the measure of a
+/// classifier that never reasons (one model in memory, output/memoria-modelli).
+fn quick_only() -> bool {
+    std::env::var("EARENDEL_ROUTER_QUICK_ONLY").as_deref() == Ok("1")
 }
 
 /// What `route_request` did to its caller's state, also when it raised.
@@ -1088,7 +1112,7 @@ pub fn route_request(
         None => {
             let quick = first_action_with(&messages, &json!(model), project_mode, agent_timeout_s(), stream, false);
             // A cloud turn never waits for the thinking confirmation (10-14 s on Light).
-            if cloud || quick_choice_stands(&quick, body, &current, history, routes)? {
+            if cloud || quick_only() || quick_choice_stands(&quick, body, &current, history, routes)? || stream.one_model() {
                 quick
             } else {
                 first_action_with(&messages, &json!(model), project_mode, agent_timeout_s(), stream, true)
@@ -1120,7 +1144,9 @@ pub fn route_request(
     route.insert("source".into(), json!(source));
     route.insert("model".into(), json!(model));
     route.insert("text_sha256".into(), json!(text_sha256(Some(&current))));
-    route.insert("elapsed_ms".into(), json!(((monotonic() - started) * 1000.0) as i64));
+    let elapsed_ms = ((monotonic() - started) * 1000.0) as i64;
+    route.insert("elapsed_ms".into(), json!(elapsed_ms));
+    eprintln!("[earendel-host] route {} by {model} ({source}) in {elapsed_ms} ms", route.get("route").and_then(Value::as_str).unwrap_or(""));
     route.insert("keyword".into(), json!(keyword_opinion(body, routes)?));
     if !reason.is_empty() {
         route.insert("unavailable_reason".into(), json!(reason));

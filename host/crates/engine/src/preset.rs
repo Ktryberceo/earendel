@@ -77,6 +77,10 @@ pub fn preset_ini(models: &[Resolved]) -> String {
             // A quantized V cache needs flash attention, which `auto` turns on with Metal.
             let _ = writeln!(out, "cache-type-k = {t}\ncache-type-v = {t}");
         }
+        if let Some(u) = e.ubatch {
+            // Compute buffers grow with ubatch × context; a smaller ubatch keeps the context.
+            let _ = writeln!(out, "ubatch-size = {u}");
+        }
         if e.mlock {
             let _ = writeln!(out, "load-mode = mmap+mlock");
         }

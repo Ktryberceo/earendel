@@ -62,6 +62,22 @@ before the chat server starts; with `EARENDEL_WEB=off` no key is made. The chat 
 process, passes it to Open WebUI as `EXTERNAL_WEB_SEARCH_API_KEY`. All three endpoints also require a `Host` header naming this Mac
 (127.0.0.1, localhost, [::1], host.docker.internal) and refuse requests with a browser `Origin` or a
 `Sec-Fetch-Site` other than `none`. `EARENDEL_WEB=off` turns the web off (the POST then answers `[]`).
+## Models in memory: two or one (`memory_mode`)
+
+`model-engine.json` › `memory_mode` decides how many chat models stay loaded (engine `plan::MemoryMode`):
+
+- `two` (default): Light (the classifier) stays beside the level that works; on 64 GB each in Q4, and
+  «Usa per» gives a level the budget less Light's 11.1 GB.
+- `one`: only the working level stays loaded and has the whole budget (41.2 GB on 64 GB), so a lighter
+  compression fits at 256K (Inkling 2 Mini Q8_0: 38.8 GB). Light is never resident: its requests,
+  the classifier's among them, go to the loaded level (`policy::Policy::with_mode`). The engine says
+  `"memory_mode": "one"` in `/api/ps`; the host then keeps the classifier's quick choice (the fixed
+  rules first, then the loaded level without thinking) and never asks again with thinking
+  (`chat_agent::one_model_in_ps`). Every route is logged with its time (`route … in … ms`).
+- `auto`: `one` when Light does not fit beside the largest level, `two` otherwise.
+
+Measurements behind the choice: `output/memoria-modelli/` (one-shot Arc Bench, memory, reading speed).
+
 ## Workspace panels (native app)
 
 ### Capacità page

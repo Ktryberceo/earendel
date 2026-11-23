@@ -160,12 +160,18 @@ fn common(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, Val
     // worked out, and the prompt would stop matching the cached one at the first answer.
     let mut kwargs = Map::new();
     kwargs.insert("preserve_thinking".into(), json!(true));
+    // Templates that read the effort instead (Inkling 2: `reasoning_effort`, default 0.9, "none"
+    // off) get it as a template variable too; Qwen's ignore it.
     match &body["think"] {
         Value::Bool(b) => {
             kwargs.insert("enable_thinking".into(), json!(b));
+            if !b {
+                kwargs.insert("reasoning_effort".into(), json!("none"));
+            }
         }
         Value::String(level) => {
             kwargs.insert("enable_thinking".into(), json!(true));
+            kwargs.insert("reasoning_effort".into(), json!(level));
             out.insert("reasoning_effort".into(), json!(level));
         }
         _ => {}

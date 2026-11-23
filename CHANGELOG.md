@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Model engine: one model in memory (`memory_mode`)
+- `model-engine.json` takes `memory_mode`: `two` (today's default, Light beside the working level), `one` (only
+  the working level, with the whole memory budget, so it fits at 256K in Q8) or `auto`. With one model the
+  classifier is the loaded level without thinking, after the fixed rules; each route's time is in the log.
+  No settings page yet.
+
+### Model engine: llama.cpp b12649, Inkling 2 Mini as a Heavy choice
+- The app carries llama.cpp b12649 (was b11960; MIT, checksum pinned): it runs Thinking Machines' Inkling 2 Mini.
+- «Usa per» measures a file with llama-server itself and gives it the largest context that fits; it no longer
+  guesses a new model's memory from its shape. A level's context setting bounds its file too.
+- Inkling 2 Mini is in Impostazioni › Fornitori › Arc as a Heavy alternative (not recommended): more often right
+  on single programs, 2.5–4 times slower, 96K of context at most on 64 GB.
+- «Pensa: no» now also turns reasoning off for models whose template reads `reasoning_effort`.
+
 ### Live inventory: every control of the app checked on the real app
 - `tests/live/inventory.py` runs one live check per row of the control inventory (817 rows, parts A–H), records
   PASS/FAIL/NOT_RUN/CHANGED/BLOCKED with evidence, cancels what a row leaves open, and resumes where a person
