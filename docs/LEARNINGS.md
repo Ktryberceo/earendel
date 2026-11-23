@@ -5,6 +5,25 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-23 — A new model's memory and speed are llama-server's to measure, not ours to estimate;
+  and a quant's name does not say what Metal runs.** Inkling 2 Mini (looped MoE) on llama.cpp b12649:
+  Unsloth's «UD-Q4_K_M» keeps all 40 expert tensors (20.4B of 26B parameters) in NVFP4, which the Metal
+  backend refuses (`ggml_metal_supports_mul_mat_op`), so they ran on the CPU with 90 graph splits:
+  0.24 tok/s generating (llama-bench). ggml-org's IQ4_NL runs on Metal: 26 tok/s, 190 tok/s reading
+  23K. Its memory at 256K is 49.1 GB by the router's dry measure, 27.3 of them compute buffers that grow
+  with ubatch × context (6.8 GB at ubatch 128); `role_files::check`'s shape formula could not even read
+  its per-layer KV head array, and would have guessed about 23 GB. Fix: «Usa per» and the file
+  inspection ask llama-server itself (`role_files::check_measured`, ~9 s, the largest context that fits
+  the level's room, bounded by the level's `ctx` setting). Read tensor types before downloading
+  (`output/inkling-2-mini/evidence/tools/gguf_types.py`). Also: Inkling's template reads
+  `reasoning_effort`, not `enable_thinking`; the engine now passes both. Tests:
+  `role_files::a_measured_file_gets_the_largest_context_that_fits`,
+  `translate::think_reaches_templates_that_read_reasoning_effort`. Evidence: docs/research/inkling-2-mini.md.
+
+- **2026-11-23 — Speed measured while other sessions build is not a measure.** Light b11960 gave 26 tok/s
+  at load 124–168 (cargo and clang of three sessions) and 46 tok/s at load 5. Wait for load < 8 for two
+  minutes with no cargo/rustc/clang, and write the load beside each figure.
+
 - **2026-11-03 — Swap grew ~4 GB per live suite because llama-server kept chats in RAM outside the
   plan.** final28b–28l «Memory: no swap growth» +3.0/+5.1/+4.0/+4.0/+4.2 GB, mostly after the long
   document and the CSV. 21:53, final28l still running: `vmmap --summary` of Heavy's llama-server showed

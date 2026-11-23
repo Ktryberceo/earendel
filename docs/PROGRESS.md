@@ -3,6 +3,15 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-23 — Inkling 2 Mini e llama.cpp b12649 (Claude, sessione laterale, ai/inkling-2-mini)
+
+- llama.cpp b11960 → b12649 (SHA-256 fissato): Light, Medium, Heavy danno le stesse risposte e la stessa velocità (Heavy 65,8 → 67,3 tok/s, Mac quieto).
+- Inkling 2 Mini (ggml-org IQ4_NL; il UD-Q4_K_M di Unsloth gira sulla CPU per gli esperti NVFP4): 26 tok/s, lettura 190 tok/s; 49 GB a 256K, 96K al massimo accanto a Light.
+- Arc Bench a colpo singolo, 8 compiti con verificatori nascosti: Inkling 7/8, Heavy 3/8, ma 2,5–4 volte più lento.
+- Motore: «Usa per» misura il file con llama-server (la stima ignorava 27 GB di buffer); `reasoning_effort` al template; Inkling nel catalogo di Heavy, non consigliato.
+- Non fatto: lavoro di sviluppo completo (manca un runner Rust di Arc Bench) e le 5 richieste in chat (testo non arriva in background, Mac mai inattivo 10 min).
+- Prossimo: runner Rust di Arc Bench, poi quick tier Heavy contro Inkling; decide Giuseppe. Rapporto: `output/inkling-2-mini/RAPPORTO.md`.
+
 ## 2026-11-02 — Suite dal vivo ripetibile (Claude, sessione laterale, claude/live-e2e-suite-e79bb2)
 
 - `tests/live/`: driver Swift (`tools/live.swift`, dagli strumenti del coordinatore senza quelli del puntatore), scenari Python e `run.sh [--quick]`; rapporto datato in `output/live/` con tempi e prove, uscita ≠ 0 a ogni FAIL o BLOCKED.
