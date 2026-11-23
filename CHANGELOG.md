@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Fornitori, Modelli and the model selector (t3code-inspired, founder approval 2026-11-23)
+- Impostazioni › Fornitori is one page of cards: Questo Mac, ChatGPT (plan), Anthropic, OpenAI, xAI (key), a
+  compatible endpoint, then the cloud switch and budget. Account, Chiavi API and Endpoint personalizzati are
+  gone as pages; their rows live in the cards.
+- Impostazioni › Modelli: Sul Mac (Arc's models, the old Fornitori › Arc), Nel cloud (the chosen cloud
+  models), Sotto-agenti, Riserva. «Modelli di Arc…» opens Modelli › Sul Mac, «Modelli cloud…» Fornitori.
+- The chat's selector: short model names, an icon per provider (generic monograms; a small cloud marks the
+  models whose messages leave the Mac), provider tags; around Open WebUI's menu a rail of providers, ⌘1…⌘9
+  while it is open and the cloud's spend today. Open WebUI's search and keys are unchanged.
+- No provider logo: none of the brand pages read (OpenAI, Anthropic, xAI, Mistral, Qwen, IBM, Z.ai) allows
+  it without asking (output/t3code-design/proposta.md §4).
+
 ### Live inventory: every control of the app checked on the real app
 - `tests/live/inventory.py` runs one live check per row of the control inventory (817 rows, parts A–H), records
   PASS/FAIL/NOT_RUN/CHANGED/BLOCKED with evidence, cancels what a row leaves open, and resumes where a person

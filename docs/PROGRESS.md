@@ -805,3 +805,11 @@ cambiato, risultato misurato, prossimo passo.
 - Il pulsante rosso sospeso «Arresta il lavoro di Arc» è sostituito dallo Stop del composer (richiesta di Giuseppe).
 - Massimo raggiungibile senza Giuseppe ≈ 80 %: 165 righe hanno bisogno di lui, di account, chiavi o download.
 - Prossimo: percentuale vera dopo il rigiro, triage dei 31 FAIL e 19 BLOCKED, poi `check.sh`, notarizzazione, consegna.
+
+## 2026-11-23 — Fornitori, Modelli e selettore ispirati a t3code (ramo ai/t3code-fornitori)
+- Proposta approvata da Giuseppe; studio di t3code (MIT) e delle regole dei marchi: nessun fornitore permette il logo senza chiedere, quindi monogrammi generici.
+- Fornitori diventa una pagina a schede (Questo Mac, ChatGPT, Anthropic, OpenAI, xAI, endpoint) con cloud e budget; Modelli ha Sul Mac, Nel cloud, Sotto-agenti, Riserva.
+- Selettore: nomi corti, icona per fornitore con nuvoletta per il cloud, tag del fornitore; barra dei fornitori, ⌘1…⌘9 e spesa di oggi attorno al menu di Open WebUI, che resta il suo.
+- Test: Rust (provider_icons, selector, pin_chat_models), SettingsCheck con rendering chiaro/scuro, test_model_picker.cjs, i18n, suite dal vivo (dry). Righe I-001…I-008 nuove, non ancora eseguite dal vivo.
+- Prossimo: prova dal vivo quando Giuseppe dà l'app, poi merge.
+

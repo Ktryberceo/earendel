@@ -27,7 +27,12 @@ section never sets a font, a colour or a spacing of its own. `SettingsCheck.swif
 
 ## Groups and rows
 
-- **List groups** (Fornitori › Arc and Account, the catalog pages): `SettingsGroup(style: .list)`,
+- **Provider cards** (Fornitori, t3code proposal 2026-11-23): `SettingsProviderCard` in a card group,
+  one per provider: its icon (`ProviderIcon`, generic monograms, never a provider's logo), its name, a
+  chip for how it is reached (piano, chiave API), one line of state and one action (a switch or a
+  button) beside a chevron; the chevron opens the provider's rows under its name. `SettingsRow`
+  takes `image:` for such an icon.
+- **List groups** (Modelli › Sul Mac and Nel cloud, the catalog pages): `SettingsGroup(style: .list)`,
   a symbol and a title (14 pt semibold, text colour), an optional tag (a count, a version) and one
   action at the right of the title, the note under the title; the rows have no card and no
   hairlines and their words line up with the group's symbol. A row may carry a badge beside its

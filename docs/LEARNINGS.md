@@ -2994,3 +2994,14 @@ the worktree it must not touch. Evidence: `git reflog --date=iso` of `031-integr
   28q's, but `earendel-engine serve`, its llama-servers and `earendel-host resident hold` still ran from
   28p's bundle (2026-11-05, `pgrep -fl dist-031-final28p`). Before trashing an old build, check
   `pgrep -f <its path>`; for an engine change, stop the engine too, not only the app.
+
+## 2026-11-23 — Open WebUI serves a model's data: image only as a raster type; an empty slice replaces everywhere
+
+Open WebUI 0.11.4 `routers/models.py` (`profile/image`) answers a `data:` profile image only for PNG, JPEG,
+GIF or WebP; an SVG falls back to the favicon (it could run script on the chat's origin). The selector's
+provider icons are therefore PNG made from SVG sources (scripts/make-provider-icons.sh). Second lesson, from
+this session's own mistake: a Python `text.replace(text[i:j], new)` where the end marker came *before* the
+start one made the slice empty, and `replace("", new)` inserts between every character; the file was
+restored from git at once. Assert a slice is non-empty (or `count == 1`) before replacing. Evidence:
+`provider_icons::tests`, commit 6e214854.
+
