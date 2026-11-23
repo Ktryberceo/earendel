@@ -533,7 +533,7 @@ mod arc_tools_tests {
             assert_eq!(record["params"]["function_calling"], "native", "tools travel in the request");
         }
         assert_eq!(updates[0].1["meta"]["description"], "Nel cloud: i messaggi di questa chat vanno a xAI.", "the notice stays");
-        assert_eq!(updates[1].1["meta"]["tags"], json!([{"name": "Nel cloud · ChatGPT"}]));
+        assert_eq!(updates[1].1["meta"]["tags"], json!([{"name": "Nel cloud · ChatGPT"}, {"name": "ChatGPT"}]), "its group, then its provider");
     }
 
     /// Security review 2026-11-02 (S1): a cloud record carried `server:mcp:earendel-sessioni`, so a
