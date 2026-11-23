@@ -132,6 +132,8 @@ fn a_measured_file_gets_the_largest_context_that_fits() {
     assert_eq!(asked.lock().unwrap()[0], ("q8_0".to_string(), role_files::CONTEXTS.to_vec()), "every context up to Earendel's, one measure");
     assert_eq!((checked.ctx, checked.gb, checked.gb_per_slot), (98_304, 29.4, 1.8), "the largest that fits beside Light");
     assert!(role_files::fits(Role::Heavy, checked.gb, 64 << 30));
+    // The level's own context setting bounds the file: Heavy set to 64K measures 64K and less.
+    assert_eq!(role_files::check_measured(&file, "q8_0", 65_536, Some(room), Some(&measure)).unwrap().ctx, 65_536);
     // Without a room every context fits: the largest.
     assert_eq!(role_files::check_measured(&file, "q8_0", 262_144, None, Some(&measure)).unwrap().ctx, 262_144);
     // Nothing fits: the smallest, which the level's own check then refuses.

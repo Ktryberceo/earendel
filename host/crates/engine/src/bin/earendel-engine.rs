@@ -50,7 +50,8 @@ fn catalog(s: &Settings) -> Catalog {
         let measure = |f: &earendel_engine::role_files::RoleFile, kv: &str, c: &[u32]| earendel_engine::role_files::measure_with_server(&server, f, kv, c);
         let measured: Option<&earendel_engine::role_files::Measure> = if server.is_file() { Some(&measure) } else { None };
         let room = (memory_bytes() > 0).then(|| earendel_engine::role_files::room_gb(*role, memory_bytes()));
-        match earendel_engine::role_files::check_measured(file, &kv, earendel_engine::catalog::NATIVE_CTX, room, measured) {
+        // The level's context setting (`ctx` in model-engine.json) bounds its file too.
+        match earendel_engine::role_files::check_measured(file, &kv, e.ctx, room, measured) {
             Ok(checked) if memory_bytes() == 0 || earendel_engine::role_files::fits(*role, checked.gb, memory_bytes()) => {
                 earendel_engine::role_files::apply(e, file, &checked);
                 log(&format!("{} uses {} ({}, {:.1} GB, ctx {})", e.name, file.gguf.display(), checked.architecture, checked.gb, checked.ctx));

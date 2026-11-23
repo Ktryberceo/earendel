@@ -2409,7 +2409,7 @@ fn use_for(inner: &Inner, body: &Value) -> Result<Value, String> {
     let mut e = inner.base.entries.iter().find(|e| e.role == role).cloned().ok_or(tr("questo livello non c'è"))?;
     let kv = e.kv_cache.clone().unwrap_or_else(|| "f16".into());
     let room = inner.cfg.memory_bytes.map(|m| crate::role_files::room_gb(role, m));
-    let checked = crate::role_files::check_measured(&file, &kv, crate::catalog::NATIVE_CTX, room, inner.cfg.measure.as_deref().map(|m| m as &crate::role_files::Measure))?;
+    let checked = crate::role_files::check_measured(&file, &kv, e.ctx, room, inner.cfg.measure.as_deref().map(|m| m as &crate::role_files::Measure))?;
     if let Some(memory) = inner.cfg.memory_bytes {
         if !crate::role_files::fits(role, checked.gb, memory) {
             return Err(trf!("serve {:.1} GB di memoria: è più di quanto questo Mac lascia ai modelli", checked.gb));
