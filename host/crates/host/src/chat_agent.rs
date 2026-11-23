@@ -1172,8 +1172,9 @@ const QUESTION_STARTS: [&str; 31] = [
     "do", "did",
 ];
 /// Prepositions a question may open with before its question word ("in che anno…?", "da quale città…?").
-const QUESTION_PREPOSITIONS: [&str; 18] = ["in", "a", "ad", "da", "di", "per", "con", "su", "tra", "fra",
-                                          "by", "on", "at", "for", "from", "to", "of", "with"];
+/// «ogni quanti secondi…?», «every how many…?» (live final28r H-071) open the same way.
+const QUESTION_PREPOSITIONS: [&str; 21] = ["in", "a", "ad", "da", "di", "per", "con", "su", "tra", "fra",
+                                          "by", "on", "at", "for", "from", "to", "of", "with", "ogni", "every", "each"];
 /// Words a follow-up question may start with before its question word ("e quale conviene?").
 const QUESTION_LEADS: [&str; 8] = ["e", "ma", "and", "but", "allora", "ok", "okay", "so"];
 /// Phrases that ask Arc to make or do something, also inside a question ("mi fai un'app?").
@@ -1246,9 +1247,20 @@ pub fn clear_chat_text(text: &str) -> bool {
     question_form(trimmed)
 }
 
+/// The message without a short leading tag in brackets («[prova] Chi…?», «[urgente] Quando…?»): the
+/// tag labels the message, it is not its first word (live final28r H-070/H-071: «[prova]» hid the
+/// question word and the turn waited 15-19 s for the classifier).
+fn without_tag(trimmed: &str) -> &str {
+    match trimmed.strip_prefix('[').and_then(|rest| rest.split_once(']')) {
+        Some((tag, rest)) if text::len(tag) <= 24 && !tag.contains('[') && !rest.trim().is_empty() => rest.trim_start(),
+        _ => trimmed,
+    }
+}
+
 /// One question after an optional short lead-in that asks for no work ("In tre righe: …?"): a single
 /// sentence ending in '?' whose first word (after "e", "ma"…) is a question word.
 fn question_form(trimmed: &str) -> bool {
+    let trimmed = without_tag(trimmed);
     let question = match trimmed.rsplit_once(':') {
         Some((lead, rest)) => {
             let lead = plain_words(lead);
@@ -1463,6 +1475,13 @@ const DETERMINERS: [&str; 12] = ["questo", "quest", "l", "lo", "il", "un", "dell
 /// («nel file Excel allegato», «del foglio Fatture», «l'XML») asks for nothing; a verb that saves,
 /// downloads or exports a result still does.
 fn asks_for_work_on_tables(text: &str) -> bool {
+    // «Mi fai vedere…», «fammi sapere…» ask to be shown the table's figures, not for work (live
+    // final28r H-072: «Mi fai vedere com'è andata con le bollette anno per anno?» went to the classifier).
+    let mut plain = format!(" {} ", plain_words(text).join(" "));
+    for show in ["mi fai vedere", "fammi vedere", "mi fai sapere", "fammi sapere", "mi fai capire", "fammi capire"] {
+        plain = plain.replace(&format!(" {show} "), " mostrami ");
+    }
+    let text = plain.trim();
     let words = plain_words(text);
     let noun = |i: usize| i > 0 && DETERMINERS.contains(&words[i - 1].as_str());
     words.iter().enumerate().any(|(i, w)| (WORK_VERBS.contains(&w.as_str()) && !(w == "export" && noun(i)))
@@ -1481,6 +1500,7 @@ const SHAPE_VERBS: [&str; 4] = ["rispondi", "rispondimi", "answer", "reply"];
 /// Live final28d (2026-11-03): three questions on a 120 KB text and «Rispondi in tre righe.» waited
 /// 14.3 s for the classifier, quick and thinking, under 25 GB of swap.
 fn questions_only(trimmed: &str) -> bool {
+    let trimmed = without_tag(trimmed);
     if question_form(trimmed) {
         return true;
     }

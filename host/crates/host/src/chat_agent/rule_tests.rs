@@ -903,3 +903,18 @@ fn a_command_on_attached_tables_becomes_the_chat() {
     }
     assert_eq!(command("Taglia i primi dieci secondi", "clip.mp4")["route"], json!("command"));
 }
+
+/// Live final28r H-070…H-072 (2026-11-05 01:13-01:16): the live suite's own words, «[prova]» mark
+/// included, on an attached text or table went to the classifier (chat/model 14.7-20.1 s).
+#[test]
+fn the_live_suites_questions_on_attached_files_route_by_rule() {
+    for (text, name) in [
+        ("[prova] Chi diresse il restauro della torre?", "diario-84904.txt"),
+        ("[prova] Quante navi avvistate risultano in tutto nel registro del faro? In che anno fu acceso per la prima volta il faro di Isola Bersaglio? Ogni quanti secondi la lanterna di Isola Bersaglio compie un giro completo? Rispondi in tre righe.", "cronaca-16904.txt"),
+        ("[prova] Mi fai vedere com'è andata con le bollette anno per anno?", "utenze-casa-82404.csv"),
+    ] {
+        let (route, asked) = routed(&mut live_attached(text, name), false, &mut Routes::new());
+        let route = route.unwrap();
+        assert_eq!((route["source"].clone(), route["route"].clone(), asked), (json!("rule"), json!("chat"), 0), "{text}");
+    }
+}
