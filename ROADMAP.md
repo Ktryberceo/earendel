@@ -93,6 +93,31 @@ may be re-based once, with the reason written here, after their first baseline r
 
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
+**final29, 2026-11-24** (`ai/integrazione-29` → `main`; next-session prompt
+[docs/prompts/next-session-2026-11-24.md](docs/prompts/next-session-2026-11-24.md)): one build with the five
+branches of 2026-11-23 — `ai/inkling-2-mini` (llama.cpp b12649, Inkling 2 Mini in the catalog, «Usa per» measured
+by llama-server, ubatch per level), `ai/memoria-modelli` (`memory_mode`, same commit 36891ffc), `ai/final28-difetti`,
+`ai/chat-schede`, `ai/t3code-fornitori` (`in_progress`, stopped 2026-11-24 ~00:20, see
+`output/STATO-integrazione-29.md` in worktree `laughing-bhabha-ec4ae4`). `scripts/check.sh` on the merged tree:
+everything green except two earendel-i18n tests, fixed in 4e934d75 (i18n and cloud_gate tests green); a full rerun,
+the final29 build (`output/dist-031-final29`), notarization, Gatekeeper and moving `main` forward are still to do.
+Not installed in /Applications, nothing pushed.
+**Not yet tried live on final29:** chat cards (H-047, H-094, F-070, G-093, G-096…G-098), Fornitori/Modelli/selector
+(I-001…I-008), the final28-difetti rows (H-046, H-076, A-106, H-060, H-082/G-143, Concisa in chat, 5+2 new routing
+requests), `memory_mode` one/auto in the app (first word, routing, long document).
+
+**High-priority defects (`todo`):**
+- A single HTML page asked in chat takes ~36 min with Inkling 2 Mini Q8 (23:30→00:06 on 2026-11-23,
+  progetto-4f59f4c0eefc): the model writes a generator `main.js` instead of the HTML, one write_file was refused
+  with restricted_file, long reasoning before every step. Target: under 10 min. Analysis in progress:
+  `output/inkling-2-mini/turbina-volo.md` in worktree suspicious-almeida-074e67.
+
+**Model decisions of 2026-11-23 (founder):** every level at 256K; the lightest compression that fits, Q8 where it
+fits (Inkling 2 Mini: IQ4_NL ran into the token cap without code on 4 of 8 one-shot tasks, Q8_0 passed 7/8);
+`memory_mode` one/two/auto, the default (today `two`) decided after the per-level ranking
+(`output/memoria-modelli/RAPPORTO.md`, worktree suspicious-mirzakhani-d662b4); Inkling 2 Mini is a candidate for
+Medium and Heavy; chat cards and the t3code-style Fornitori approved and shipped in final29.
+
 **Inkling 2 Mini, 2026-11-23** (branch `ai/inkling-2-mini`, not merged; report `output/inkling-2-mini/RAPPORTO.md`,
 note [docs/research/inkling-2-mini.md](docs/research/inkling-2-mini.md)): llama.cpp b12649 keeps Light, Medium, Heavy
 as they were; Inkling 2 Mini (IQ4_NL) is in the Heavy catalog, not recommended: one-shot Arc Bench 7/8 vs Heavy 3/8,
@@ -286,6 +311,10 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
 Switch = S1 ≥ 90 %, S2 and S3 passed, S4 5/5, S5 100 %.
 
 ## Founder decisions (newest first)
+
+- 2026-11-23: every level at 256K, Q8 where it fits; `memory_mode` one/two/auto with the default chosen after the
+  per-level ranking; Inkling 2 Mini a candidate for Medium and Heavy; chat cards for questions/approvals and the
+  t3code-style Fornitori/Modelli/selector approved; one build with everything (final29) instead of separate builds.
 
 - 2026-10-29: go for the Rust switch ("Sì, procedi"), S4 judged by the rule that only Rust-caused failures block; S1 counted by the rule recorded on 10-26 (native proofs count for rust_test rows), all three readings published.
 

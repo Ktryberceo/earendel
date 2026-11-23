@@ -3052,3 +3052,22 @@ start one made the slice empty, and `replace("", new)` inserts between every cha
 restored from git at once. Assert a slice is non-empty (or `count == 1`) before replacing. Evidence:
 `provider_icons::tests`, commit 6e214854.
 
+
+## 2026-11-24 — A Q4 compression can make the reasoning run in circles
+
+- Inkling 2 Mini, eight one-shot Arc Bench tasks with hidden verifiers, same llama.cpp b12649, 256K, q8_0 KV,
+  recommended sampling, 24,576-token cap: IQ4_NL passed 4/8 and hit the cap without writing code on the other
+  4; Q8_0 passed 7/8 with no cap hit (1 cap in 10 runs counting a second try). The Q4 model did not answer
+  wrongly: it kept reasoning until the cap. A model that loops at a cap is a compression suspect before it is
+  a prompt suspect: measure the lightest compression that fits (Q8_0 at 38.82 GB needs `memory_mode` «one» on
+  64 GB). Evidence: `output/memoria-modelli/RAPPORTO.md` (worktree suspicious-mirzakhani-d662b4, branch
+  `ai/memoria-modelli`); single attempts per task, so each verdict has margin.
+
+## 2026-11-24 — Screen-driven checks: stop for the person only while the prompt is sent
+
+- The five chat requests of the Inkling session sent nothing in a whole day: the foreground mode waited for
+  10 idle minutes before starting and stopped at the first input, and background typing does not reach the
+  chat after an `open`. Only the step that types and sends the prompt needs the screen and keyboard to
+  itself; waiting for the answer, reading the logs and the database need neither. Founder rule
+  (relayed by the coordinator, 2026-11-24): pause a screen check only while the prompt is being sent, not for the whole run. Evidence:
+  `output/inkling-2-mini/RAPPORTO.md` lines 39-42 (worktree suspicious-almeida-074e67).
