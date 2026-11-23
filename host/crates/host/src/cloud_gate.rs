@@ -359,24 +359,27 @@ pub fn drop_cloud_tools(body: &mut Value) -> bool {
 }
 
 /// The selector's record of a cloud model, as earendel-setup's pinning writes it at start
-/// (pin_chat_models.rs `cloud_model_body`): active, in «Nel cloud», named with the provider and
-/// the warning that the messages leave the Mac, with Arc's tools ([`arc_tools`]).
+/// (pin_chat_models.rs `cloud_model_body`): active, its short name, its provider's icon with the
+/// small cloud (the messages leave the Mac), tagged with its group and its provider, with Arc's
+/// tools ([`arc_tools`]). The warning is in the icon and the group, not the name (t3code proposal).
 pub fn selector_record(name: &str, label: &str, provider: &str, arc: &Value) -> Value {
+    use crate::provider_icons::{cloud_tags, family_of, icon_data_url};
+    let family = family_of(name);
     // A model of the person's ChatGPT plan (ai/chatgpt-signin) has its own group, as at start.
-    let plan = name.starts_with("cloud/chatgpt/");
-    let (title, group, about) = if plan {
-        (crate::language::trf!("{} · con il tuo piano ChatGPT · esce dal Mac", label), crate::language::tr("Nel cloud · ChatGPT"), crate::language::tr("Nel cloud, con il tuo piano ChatGPT: i messaggi di questa chat vanno a OpenAI.").to_string())
+    let about = if family == "chatgpt" {
+        crate::language::tr("Nel cloud, con il tuo piano ChatGPT: i messaggi di questa chat vanno a OpenAI.").to_string()
     } else {
-        (crate::language::trf!("{} · {} · esce dal Mac", label, provider), crate::language::tr("Nel cloud"), crate::language::trf!("Nel cloud: i messaggi di questa chat vanno a {}.", provider))
+        crate::language::trf!("Nel cloud: i messaggi di questa chat vanno a {}.", provider)
     };
-    let mut meta = json!({"tags": [{"name": group}], "description": about, "profile_image_url": "/static/favicon.png"});
+    let [group, tag] = cloud_tags(family);
+    let mut meta = json!({"tags": [{"name": crate::language::tr(group)}, {"name": tag}], "description": about, "profile_image_url": icon_data_url(family)});
     for key in ["toolIds", "defaultFeatureIds", "capabilities", "builtinTools"] {
         meta[key] = arc[key].clone();
     }
     meta["toolIds"] = cloud_tool_ids(&arc["toolIds"]);
     json!({
         "id": name,
-        "name": title,
+        "name": label,
         "base_model_id": null,
         "meta": meta,
         "params": {"function_calling": "native"},
@@ -459,7 +462,7 @@ mod selector_tests {
         assert!(selector_due_in(&plan, &seen));
         let created = selector_updates(&plan, &json!([]));
         assert!(created.iter().any(|(path, r)| *path == "/api/v1/models/create" && r["id"] == "cloud/chatgpt/gpt-6.1-terra"
-            && r["name"] == "GPT-6.1 Terra · con il tuo piano ChatGPT · esce dal Mac"));
+            && r["name"] == "GPT-6.1 Terra"));
         assert!(!selector_due_in(&json!({"providers": {}}), &seen), "no model list: nothing to decide");
     }
 
@@ -483,11 +486,13 @@ mod selector_tests {
         assert_eq!(summary, vec![("/api/v1/models/create", "cloud/anthropic/claude-opus-5-5", true), ("/api/v1/models/model/update", "cloud/xai/grok-4.7", true),
                                  ("/api/v1/models/model/update", "cloud/openai/gpt-6-luna", false)], "Arc's own models are never touched");
         let opus = &updates[0].1;
-        assert_eq!(opus["name"], "Claude Opus 5.5 · Anthropic · esce dal Mac");
-        assert_eq!(opus["meta"]["tags"], json!([{"name": "Nel cloud"}]));
+        assert_eq!(opus["name"], "Claude Opus 5.5", "short: the icon and the group say where it goes");
+        assert_eq!(opus["meta"]["tags"], json!([{"name": "Nel cloud"}, {"name": "Anthropic"}]));
+        assert_eq!(opus["meta"]["profile_image_url"], crate::provider_icons::icon_data_url("anthropic"));
         assert!(selector_updates(&json!({"models": []}), &json!([])).is_empty());
         let plan = selector_record("cloud/chatgpt/gpt-test", "GPT Test", "ChatGPT", &arc_tools(&json!([])));
-        assert_eq!((plan["meta"]["tags"].clone(), plan["name"].clone()), (json!([{"name": "Nel cloud · ChatGPT"}]), json!("GPT Test · con il tuo piano ChatGPT · esce dal Mac")));
+        assert_eq!((plan["meta"]["tags"].clone(), plan["name"].clone()), (json!([{"name": "Nel cloud · ChatGPT"}, {"name": "ChatGPT"}]), json!("GPT Test")));
+        assert_eq!(plan["meta"]["profile_image_url"], crate::provider_icons::icon_data_url("openai"), "the plan is OpenAI's");
     }
 }
 

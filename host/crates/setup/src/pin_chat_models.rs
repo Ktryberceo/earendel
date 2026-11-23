@@ -18,9 +18,7 @@ use std::path::{Path, PathBuf};
 pub const CHAT_MODELS: [&str; 3] = ["qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-coding"];
 /// Menu labels. The id stays the Ollama model, so the weights stay recognizable.
 /// The two groups of the chat's model selector (Open WebUI shows a model's `meta.tags`).
-pub const LOCAL_GROUP: &str = "Sul Mac";
-pub const CLOUD_GROUP: &str = "Nel cloud";
-pub const CLOUD_PLAN_GROUP: &str = "Nel cloud · ChatGPT";
+pub use earendel_host::provider_icons::{CLOUD_GROUP, CLOUD_PLAN_GROUP, LOCAL_GROUP};
 /// The engine's name of a cloud model: `cloud/<provider>/<id>` (engine cloud/mod.rs PREFIX).
 pub const CLOUD_PREFIX: &str = "cloud/";
 
@@ -471,22 +469,19 @@ impl Pins<'_> {
         Ok(found)
     }
 
-    /// A cloud model's record: active, in the «Nel cloud» group, named so that the person sees the
-    /// provider and that the messages leave the Mac (final26 point 26).
+    /// A cloud model's record: active, its short name, its provider's icon with the small cloud (the
+    /// messages leave the Mac: final26 point 26, now in the icon and the group, t3code proposal),
+    /// tagged with its group and its provider, as the host's `cloud_gate::selector_record`.
     pub fn cloud_model_body(&self, model_id: &str, label: &str, family: &str, with_files: bool) -> Val {
+        use earendel_host::provider_icons::{cloud_tags, icon_data_url, provider_label};
         let mut body = self.model_body(&s(model_id), true, with_files);
-        let provider = match family {
-            "anthropic" => "Anthropic",
-            "openai" => "OpenAI",
-            "xai" => "xAI",
-            "chatgpt" => "ChatGPT",
-            other => other,
-        };
+        let provider = provider_label(family);
         // A model of the person's ChatGPT plan (ai/chatgpt-signin) has its own group.
         let plan = family == "chatgpt";
-        body.set("name", s(&if plan { format!("{label} · con il tuo piano ChatGPT · esce dal Mac") } else { format!("{label} · {provider} · esce dal Mac") }));
+        body.set("name", s(label));
         let mut meta = body.get("meta").cloned().unwrap_or(Val::Dict(vec![]));
-        meta.set("tags", Val::List(vec![dict(vec![("name", s(if plan { CLOUD_PLAN_GROUP } else { CLOUD_GROUP }))])]));
+        meta.set("tags", Val::List(cloud_tags(family).iter().map(|tag| dict(vec![("name", s(tag))])).collect()));
+        meta.set("profile_image_url", s(&icon_data_url(family)));
         meta.set("description", s(&if plan { "Nel cloud, con il tuo piano ChatGPT: i messaggi di questa chat vanno a OpenAI.".to_string() } else { format!("Nel cloud: i messaggi di questa chat vanno a {provider}.") }));
         // Never the sessions search: its results (other chats, journals of projects without cloud
         // consent) would leave the Mac (security review 2026-11-02, S1; cloud_gate::cloud_tool_ids).
@@ -511,7 +506,8 @@ impl Pins<'_> {
             meta.set("defaultFeatureIds", Val::List(vec![s("web_search")]));
             // The chat only uses these. The others are large schemas the model
             // reread on every message.
-            meta.set("profile_image_url", s("/static/favicon.png"));
+            // Arc's star (earendel_host::provider_icons): the selector shows each model's provider.
+            meta.set("profile_image_url", s(&earendel_host::provider_icons::icon_data_url("arc")));
             let tools: Vec<(&str, Val)> = [
                 ("web_search", true),
                 // Open WebUI's add_memory: off, Earendel's `ricorda` proposes on the Memoria page.
@@ -1138,8 +1134,9 @@ mod tests {
             .collect();
         assert_eq!(written.len(), 1);
         assert_eq!(written[0]["is_active"], true);
-        assert_eq!(written[0]["name"], "Claude Haiku 5.5 · Anthropic · esce dal Mac");
-        assert_eq!(written[0]["meta"]["tags"], serde_json::json!([{"name": "Nel cloud"}]));
+        assert_eq!(written[0]["name"], "Claude Haiku 5.5");
+        assert_eq!(written[0]["meta"]["tags"], serde_json::json!([{"name": "Nel cloud"}, {"name": "Anthropic"}]));
+        assert_eq!(written[0]["meta"]["profile_image_url"], earendel_host::provider_icons::icon_data_url("anthropic"));
     }
 
     /// A cloud model's record after «Collega» (the host's `cloud_gate::selector_record`) carries the
@@ -1503,17 +1500,21 @@ mod tests {
             py::dumps(&body, true, None),
             "{\"id\": \"qwen3.5:4b\", \"name\": \"qwen3.5:4b\", \"base_model_id\": null, \"meta\": {}, \"params\": {}, \"is_active\": false, \"access_grants\": []}"
         );
-        // final26 point 26: Arc's own models in «Sul Mac», a cloud one in «Nel cloud», named with its
-        // provider and the warning that the messages leave the Mac; an inactive one has no group.
+        // Arc's own models in «Sul Mac», a cloud one in «Nel cloud» and under its provider, named
+        // short, with its provider's icon (the cloud on it: the messages leave the Mac); an inactive
+        // one has no group.
         let tag = |body: &Val| py::dumps(&get(&get(body, "meta").unwrap().unwrap(), "tags").unwrap().unwrap_or(Val::Null), true, None);
         assert_eq!(tag(&pins.model_body(&s("qwen3.6:35b-coding"), true, true)), "[{\"name\": \"Sul Mac\"}]");
         let cloud = pins.cloud_model_body("cloud/anthropic/claude-opus-5-5", "Claude Opus 5.5", "anthropic", true);
-        assert_eq!(tag(&cloud), "[{\"name\": \"Nel cloud\"}]");
-        assert_eq!(cloud.get("name").and_then(Val::as_str), Some("Claude Opus 5.5 · Anthropic · esce dal Mac"));
+        assert_eq!(tag(&cloud), "[{\"name\": \"Nel cloud\"}, {\"name\": \"Anthropic\"}]");
+        assert_eq!(cloud.get("name").and_then(Val::as_str), Some("Claude Opus 5.5"));
+        let image = |body: &Val| get(&get(body, "meta").unwrap().unwrap(), "profile_image_url").unwrap().and_then(|v| v.as_str().map(str::to_string));
+        assert_eq!(image(&cloud), Some(earendel_host::provider_icons::icon_data_url("anthropic")));
+        assert_eq!(image(&pins.model_body(&s("qwen3.5:9b"), true, true)), Some(earendel_host::provider_icons::icon_data_url("arc")));
         assert!(matches!(cloud.get("is_active"), Some(Val::Bool(true))));
         let plan = pins.cloud_model_body("cloud/chatgpt/gpt-test", "GPT Test", "chatgpt", true);
         assert!(tag(&plan).contains("ChatGPT"), "{}", tag(&plan));
-        assert_eq!(plan.get("name").and_then(Val::as_str), Some("GPT Test · con il tuo piano ChatGPT · esce dal Mac"));
+        assert_eq!(plan.get("name").and_then(Val::as_str), Some("GPT Test"));
         // An Arc model has the session search, with or without the file tool.
         let tools = |with_files: bool| {
             let body = pins.model_body(&s("qwen3.5:9b"), true, with_files);
