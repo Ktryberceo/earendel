@@ -145,7 +145,9 @@ class SettingsFromTheSource(unittest.TestCase):
 
     def test_menu_entries_land_on_their_page(self):
         menu = dict(settings_pages.menu_pages())
-        self.assertEqual(menu["Modelli cloud…"], ["Fornitori", "Chiavi API"])
+        # One Fornitori page since the t3code proposal (2026-11-23); Arc's models are Modelli › Sul Mac.
+        self.assertEqual(menu["Modelli cloud…"], ["Fornitori"])
+        self.assertEqual(menu["Modelli di Arc…"], ["Modelli", "Sul Mac"])
         self.assertEqual(menu["Progetti locali…"], ["Progetti"])
         self.assertFalse(any(k.startswith(("Esporta", "Verifica")) for k in menu))
 

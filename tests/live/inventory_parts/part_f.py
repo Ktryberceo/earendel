@@ -364,7 +364,9 @@ def f021(ctx):
     ctx.d.key(KEY_ESCAPE)
     arc = [a for a in ("Arc Light", "Arc Medium", "Arc Heavy") if any(i.startswith(a) for i in items)]
     choice = sc.selector_choice(ctx)
-    openai = [i for i in items if "gpt" in i.lower() and "esce dal Mac" not in i]
+    # A local OpenAI model would be lowercase «gpt-…»; the cloud ones are «GPT-…» with the cloud icon
+    # (short names since the t3code proposal, part I).
+    openai = [i for i in items if "gpt" in i.lower() and not i.startswith("GPT-")]
     return verdict(ctx, len(arc) == 3 and not openai,
                    f"items {items[:8]}; Arc models {arc}; chosen now «{choice}»; groups «Sul Mac»/«Nel cloud» per G-120")
 

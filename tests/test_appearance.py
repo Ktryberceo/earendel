@@ -16,7 +16,7 @@ PACKAGING = ROOT / 'packaging'
 SOURCES = ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift',
            'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'SettingsControls.swift', 'AgentsPanel.swift', 'Avatars.swift',
            'WorkspaceLocal.swift', 'MemoryPage.swift', 'ConnectorsPage.swift', 'ConnectedApps.swift', 'ConnectedAppsView.swift',
-           'CloudSettingsView.swift', 'ProviderAccounts.swift', 'SettingsSections.swift', 'AppearanceSettings.swift', 'SettingsKit.swift', 'SettingsList.swift', 'QuickEntry.swift',
+           'CloudSettingsView.swift', 'ProviderAccounts.swift', 'ProvidersPage.swift', 'SettingsSections.swift', 'AppearanceSettings.swift', 'SettingsKit.swift', 'SettingsList.swift', 'QuickEntry.swift',
            'LayoutPresets.swift', 'AppShortcuts.swift', 'ArcSettings.swift', 'ArcActivity.swift', 'TerminalFont.swift', 'SettingsArcPages.swift', 'VoicePreview.swift', 'ModelSearch.swift', 'SettingsWindow.swift', 'L10n.swift', 'AppearanceCheck.swift')
 
 

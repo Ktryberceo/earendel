@@ -80,7 +80,7 @@ final class SettingsRow: NSView {
     let accessory: NSView?
 
     init(title: String, detail: String, control: NSView?, item: SettingsItem? = nil, icon: String? = nil, tint: NSColor? = nil,
-         below: NSView? = nil, accessory: NSView? = nil) {
+         below: NSView? = nil, accessory: NSView? = nil, image: NSImage? = nil) {
         self.item = item
         self.below = below
         self.accessory = accessory
@@ -112,7 +112,20 @@ final class SettingsRow: NSView {
         }
         var leading = leadingAnchor
         var leadingGap = SettingsStyle.rowInset.left
-        if let icon {
+        if let image {
+            // A picture of its own (a provider's icon, ProvidersPage.swift), at its size.
+            let mark = NSImageView(image: image)
+            mark.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(mark)
+            NSLayoutConstraint.activate([
+                mark.leadingAnchor.constraint(equalTo: leadingAnchor, constant: SettingsStyle.rowInset.left),
+                mark.centerYAnchor.constraint(equalTo: centerYAnchor),
+                mark.widthAnchor.constraint(equalToConstant: image.size.width),
+                mark.heightAnchor.constraint(equalToConstant: image.size.height),
+            ])
+            leading = mark.trailingAnchor
+            leadingGap = 10
+        } else if let icon {
             let mark = NSImageView(image: NSImage(systemSymbolName: icon, accessibilityDescription: nil) ?? NSImage())
             mark.symbolConfiguration = .init(pointSize: 14, weight: .regular)
             mark.contentTintColor = tint ?? SettingsPalette.quiet

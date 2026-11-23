@@ -61,10 +61,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
 
     // Modelli
     let cloud: CloudSettingsView
-    /// Fornitori › Account (ProviderAccounts.swift, ai/chatgpt-signin).
-    let accounts: ProviderAccountsView
-    /// Fornitori › Endpoint personalizzati: the cloud page for a server of one's own.
+    /// Fornitori › Endpoint compatibile: the cloud rows for a server of one's own.
     let customCloud: CloudSettingsView
+    /// Fornitori: one card per provider (ProvidersPage.swift), holding the rows of `cloud`,
+    /// `customCloud` and the ChatGPT account (t3code-inspired proposal, 2026-11-23).
+    let providers: ProvidersPage
+    /// Modelli › Nel cloud: the cloud models the chats can choose.
+    let cloudModels = CloudModelsPage()
     private let localGroupSlot = NSStackView()
     /// Fornitori › Arc's «Motore locale»: llama.cpp inside the app, its version from the engine.
     private let runtimeSlot = NSStackView()
@@ -210,8 +213,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         self.prefs = prefs
         self.defaults = defaults
         cloud = CloudSettingsView(client: client)
-        accounts = ProviderAccountsView(client: client)
         customCloud = CloudSettingsView(client: client, custom: true)
+        providers = ProvidersPage(client: client, cloud: cloud, custom: customCloud)
         arc = ArcSettingsPages(defaults: defaults)
         let window = WindowChrome.window(NSRect(origin: .zero, size: SettingsStyle.windowSize),
                                          style: [.titled, .closable, .miniaturizable, .fullSizeContentView])
@@ -276,14 +279,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         if !(section == .connections && sub == 0) { connectors.hide() }
         if !(section == .memory && sub == 0) { memory.hide() }
         switch (section, sub) {
-        case (.providers, 0): accounts.reload()
-        case (.providers, 2): customCloud.reload()
-        case (.providers, 3): refreshModels()
-        case (.providers, 1): cloud.reload()
+        case (.providers, _): providers.reload()
+        case (.models, 0): refreshModels()
+        case (.models, 1): cloud.reload()
         case (.connections, 0): connectors.show(over: connectorsSlot)
         case (.connections, 1): connectedApps.reload(token: token())
         case (.memory, 0): memory.show(over: memorySlot)
-        case (.models, 1): arc.loadFallback()
+        case (.models, 3): arc.loadFallback()
         case (.sessions, _): arc.refreshArchived()
         default: break
         }
@@ -421,8 +423,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         add(.workspace, [arc.workspacePage()])
         add(.security, [arc.securityPage()])
         add(.voice, [arc.voicePage()])
-        add(.providers, [embedded(accounts), embedded(cloud), embedded(customCloud), modelsPage()])
-        add(.models, [arc.helpersPage(), arc.reservePage()])
+        add(.providers, [embedded(providers)])
+        add(.models, [modelsPage(), embedded(cloudModels), arc.helpersPage(), arc.reservePage()])
         add(.projects, [projectsPage()])
         add(.connections, [embedded(connectorsSlot), embedded(connectedApps, inset: true)])
         add(.memory, [embedded(memorySlot), backupPage()])
@@ -433,8 +435,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         detail.addSubview(close, positioned: .above, relativeTo: nil)
         NSLayoutConstraint.activate([close.topAnchor.constraint(equalTo: detail.topAnchor, constant: 12),
                                      close.trailingAnchor.constraint(equalTo: detail.trailingAnchor, constant: -14)])
-        accounts.onLocal = { [weak self] in self?.select(.providers, pane: 3) }
-        accounts.onAPIKeys = { [weak self] in self?.select(.providers, pane: 1) }
+        providers.onModels = { [weak self] in self?.select(.models, pane: 0) }
+        cloudModels.onProviders = { [weak self] in self?.select(.providers, pane: 0) }
+        let shown = cloud.onRender
+        cloud.onRender = { [weak self] in
+            shown?()
+            self?.cloudModels.show(self?.cloud.state)
+        }
         connectors.view.close.isHidden = true
         connectors.view.close.keyEquivalent = ""
         memory.view.close.isHidden = true
@@ -681,7 +688,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// Fornitori › Arc, one column as in a catalog: Motore locale, Questo Mac, the three levels,
     /// Modelli with badges and one action each, Trova altri modelli.
     private func modelsPage() -> NSView {
-        let page = SettingsPageView(title: L("Arc"), summary: L("I modelli che usa Arc sul Mac, senza internet, e quanto ne regge questo Mac."), groups: [])
+        let page = SettingsPageView(title: L("Sul Mac"), summary: L("I modelli che usa Arc sul Mac, senza internet, e quanto ne regge questo Mac."), groups: [])
         // The breadcrumb names the page; the groups start under it.
         page.stack.arrangedSubviews.first?.isHidden = true
         page.stack.spacing = 32

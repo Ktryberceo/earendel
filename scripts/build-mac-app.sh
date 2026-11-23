@@ -101,6 +101,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/CloudModels.swift \
   packaging/CloudSettingsView.swift \
   packaging/ProviderAccounts.swift \
+  packaging/ProvidersPage.swift \
   packaging/Downloads.swift \
   packaging/SidebarControls.swift \
   packaging/CapabilitiesPage.swift \
