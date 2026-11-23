@@ -514,11 +514,14 @@ pub fn router_may_prime(reply: &[u8]) -> bool {
         || models.iter().filter(|e| CHAT_MODELS.contains(&name(e).as_str())).all(|e| kept_forever(&e["expires_at"]))
 }
 
-/// [`ROUTER_MODEL`] is among the models of an `/api/ps` reply.
+/// The classifier ([`agent_model`]) is among the models of an `/api/ps` reply.
 pub fn router_in_ps(reply: &[u8]) -> bool {
     serde_json::from_slice::<Value>(reply)
         .ok()
-        .and_then(|v| v["models"].as_array().map(|m| m.iter().any(|e| e["name"] == json!(ROUTER_MODEL) || e["model"] == json!(ROUTER_MODEL))))
+        .and_then(|v| {
+            let router = json!(agent_model(&Value::Null));
+            v["models"].as_array().map(|m| m.iter().any(|e| e["name"] == router || e["model"] == router))
+        })
         .unwrap_or(false)
 }
 
@@ -991,9 +994,19 @@ pub fn chat_model(body: &Value) -> &str {
     }
 }
 
-/// The classifier for this body's chat: [`ROUTER_MODEL`] for every chat model.
+/// The classifier for this body's chat: [`ROUTER_MODEL`] for every chat model, or the model named
+/// by `EARENDEL_ROUTER_MODEL` (the memory-configuration measure, output/memoria-modelli).
 pub fn agent_model(_body: &Value) -> &'static str {
-    ROUTER_MODEL
+    static OVERRIDE: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+    OVERRIDE
+        .get_or_init(|| std::env::var("EARENDEL_ROUTER_MODEL").ok().filter(|m| !m.is_empty()).map(|m| &*Box::leak(m.into_boxed_str())))
+        .unwrap_or(ROUTER_MODEL)
+}
+
+/// `EARENDEL_ROUTER_QUICK_ONLY=1`: the quick choice (no thinking) always stands; the measure of a
+/// classifier that never reasons (one model in memory, output/memoria-modelli).
+fn quick_only() -> bool {
+    std::env::var("EARENDEL_ROUTER_QUICK_ONLY").as_deref() == Ok("1")
 }
 
 /// What `route_request` did to its caller's state, also when it raised.
@@ -1088,7 +1101,7 @@ pub fn route_request(
         None => {
             let quick = first_action_with(&messages, &json!(model), project_mode, agent_timeout_s(), stream, false);
             // A cloud turn never waits for the thinking confirmation (10-14 s on Light).
-            if cloud || quick_choice_stands(&quick, body, &current, history, routes)? {
+            if cloud || quick_only() || quick_choice_stands(&quick, body, &current, history, routes)? {
                 quick
             } else {
                 first_action_with(&messages, &json!(model), project_mode, agent_timeout_s(), stream, true)
