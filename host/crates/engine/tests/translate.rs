@@ -73,6 +73,20 @@ fn think_false_and_json_format_and_unlimited_predict() {
     assert_eq!(out["seed"].as_i64(), Some(7));
 }
 
+/// Inkling 2's template ignores `enable_thinking` and reads the effort from `reasoning_effort`
+/// (default 0.9, "none" is off): without it, `think: false` still reasoned.
+#[test]
+fn think_reaches_templates_that_read_reasoning_effort() {
+    let msg = json!([{"role": "user", "content": "hi"}]);
+    let off = chat_request(&json!({"model": "m", "messages": msg, "think": false}), &Map::new(), "m").unwrap();
+    assert_eq!(off["chat_template_kwargs"]["reasoning_effort"], "none");
+    let low = chat_request(&json!({"model": "m", "messages": msg, "think": "low"}), &Map::new(), "m").unwrap();
+    assert_eq!(low["chat_template_kwargs"]["reasoning_effort"], "low");
+    assert_eq!(low["chat_template_kwargs"]["enable_thinking"], true);
+    let on = chat_request(&json!({"model": "m", "messages": msg, "think": true}), &Map::new(), "m").unwrap();
+    assert!(on["chat_template_kwargs"].get("reasoning_effort").is_none(), "on: the template's own default effort");
+}
+
 #[test]
 fn think_absent_leaves_the_template_default() {
     let body = json!({"model": "m", "messages": [{"role": "user", "content": "hi"}]});
