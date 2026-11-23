@@ -140,7 +140,7 @@ enum ArcSettingsCheck {
                                       connectors: ["pending": [["id": "p1", "tool": "create_issue", "connector_title": "GitHub", "arguments": "{\"title\": \"x\"}", "chat_id": "c-2", "seconds_left": 120],
                                                                ["id": "p2", "tool": "x", "chat_id": "not a chat id!"]]])
         expect(cards.map(\.id) == ["cmd-1", "p1", "p2"] && cards.map(\.chatID) == ["c-1", "c-2", nil], "cards: \(cards.map(\.chatID))")
-        expect(cards[0].buttons == ["Nega", "Consenti", "Consenti sempre questo comando"] && cards[1].buttons == ["Nega", "Consenti"], "buttons")
+        expect(cards[0].buttons == ["Nega", "Consenti una volta", "Consenti sempre questo comando"] && cards[1].buttons == ["Nega", "Consenti una volta"], "buttons")
         expect(cards[1].title.contains("GitHub") && cards[1].text.contains("create_issue") && cards[1].text.contains("2 min"), "connector card: \(cards[1].text)")
         expect(cards[0].answer(.allowAlways).path == "/earendel/commands/cmd-1" && cards[0].answer(.allowAlways).body["always"] as? Bool == true, "command answer")
         expect(cards[1].answer(.allow).path == "/earendel/connectors/pending/p1" && cards[1].answer(.allow).body["allow"] as? Bool == true

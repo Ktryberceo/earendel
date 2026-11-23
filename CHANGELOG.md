@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Chat: Arc's questions and approvals are cards inside the chat
+- A job's question (`ask_person`), a command waiting for approval and a write to a connected service no
+  longer open a native sheet: the card is drawn in the chat, under the last turn, with its options or
+  Nega / Consenti una volta / Consenti sempre as buttons. A question also has a free field: the person's own
+  words reach the job (`POST /earendel/questions/<id>` with `{"text"}`). Once answered, the card leaves one
+  line («Hai scelto …», «Negato …», «Tempo scaduto», «Troppo tardi»). A card for another chat shows as a line
+  above the composer with Apri; the chat on screen never changes by itself.
+- The card runs in its own JavaScript world and closed shadow root, answers only real clicks, and the app
+  sends the answer with its own token: the host's routes stay closed to web pages.
+- The journal keeps the person's answer to `ask_person` (H-047 could not see it).
+
 ### Live inventory: every control of the app checked on the real app
 - `tests/live/inventory.py` runs one live check per row of the control inventory (817 rows, parts A–H), records
   PASS/FAIL/NOT_RUN/CHANGED/BLOCKED with evidence, cancels what a row leaves open, and resumes where a person

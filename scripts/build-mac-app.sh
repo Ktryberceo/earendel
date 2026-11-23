@@ -48,6 +48,7 @@ cp scripts/restore.sh "${APP}/Contents/Resources/restore.sh"
 cp scripts/install-ollama-limits.sh "${APP}/Contents/Resources/install-ollama-limits.sh"
 cp searxng/settings.yml.template "${APP}/Contents/Resources/searxng-settings.yml"
 cp packaging/loader.js "${APP}/Contents/Resources/loader.js"
+cp packaging/chat-cards.js "${APP}/Contents/Resources/chat-cards.js"
 # English (docs/i18n.md): texts keyed by their Italian; Italian is the development region, its
 # folder only marks the app as Italian for macOS.
 mkdir -p "${APP}/Contents/Resources/en.lproj" "${APP}/Contents/Resources/it.lproj"
@@ -86,6 +87,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/QuickEntryDictation.swift \
   packaging/VoiceLog.swift \
   packaging/ArcActivity.swift \
+  packaging/ChatCards.swift \
   packaging/ConnectedApps.swift \
   packaging/ConnectedAppsView.swift \
   packaging/WindowChrome.swift \
@@ -223,6 +225,7 @@ required=(
   write_file_tool.py
   see_image_filter.py
   loader.js
+  chat-cards.js
   SetupSymbol.png
   python/bin/python3
   open-webui/serve.py

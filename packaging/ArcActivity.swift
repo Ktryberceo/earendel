@@ -253,6 +253,8 @@ enum CommandAnswer: Equatable {
     case allow, deny, allowAlways
     /// A job's question (`/earendel/questions`): the option chosen, nil for «Decidi tu».
     case choice(Int?)
+    /// A job's question answered in the card's free field, in the person's own words.
+    case text(String)
 
     var body: [String: Any] {
         switch self {
@@ -260,6 +262,7 @@ enum CommandAnswer: Equatable {
         case .deny: return ["allow": false]
         case .allowAlways: return ["allow": true, "always": true]
         case .choice(let index): return ["choice": index.map { $0 as Any } ?? NSNull()]
+        case .text(let words): return ["text": words]
         }
     }
 }
@@ -310,18 +313,27 @@ func testNoticeBlocker(status: Int, alertStyle: Int, alerts: Int) -> TestNoticeR
     return nil
 }
 
-// MARK: - One confirmation card for commands and connectors (final26 points 33 and 40)
+// MARK: - One confirmation card for commands, connectors and questions (final26 points 33 and 40)
 
-/// Something Arc waits on the person for: a command (`GET /earendel/commands`) or a write to a
-/// connected service (`GET /earendel/connectors` → pending). One card for both, in the chat that
-/// asked when the host says which.
+/// Something Arc waits on the person for: a command (`GET /earendel/commands`), a write to a
+/// connected service (`GET /earendel/connectors` → pending) or a job's question
+/// (`GET /earendel/questions`). One card for all, drawn inside the chat that asked (ChatCards.swift).
 struct Confirmation: Equatable {
     enum Kind: String { case command, connector, question }
     let kind: Kind
     let id: String
     let chatID: String?
+    /// The card's title and whole text, as the notification shows them.
     let title: String
     let text: String
+    /// What is asked (the question, the command, the tool and its data) and why, apart, as the
+    /// chat's card shows them; all already through cardSafe.
+    var body: String = ""
+    var note: String = ""
+    /// The card in a few words, for the line it leaves in the chat once it is closed.
+    var subject: String = ""
+    /// Seconds before the host's own wait ends the request; nil when the host did not say.
+    var secondsLeft: Int?
     let canAlways: Bool
     /// Too long to show whole: it can only be denied.
     let denyOnly: Bool
@@ -332,6 +344,13 @@ struct Confirmation: Equatable {
         self.chatID = chatID.flatMap { validChatID($0) ? $0 : nil }
         title = command.card.title
         text = command.card.text
+        body = command.shownCommand + (command.tooLong ? "…" : "")
+        let place = command.origin == "chat" ? "in chat" : L("nel lavoro")
+        note = command.tooLong
+            ? L("Sono \(command.command.count) caratteri: si può solo negare. Arc è fermo \(place) finché rispondi.")
+            : L("Perché te lo chiedo: \(cardSafe(command.reason)). Arc è fermo \(place) finché rispondi.")
+        subject = String(command.shownCommand.prefix(120))
+        secondsLeft = command.secondsLeft > 0 ? command.secondsLeft : nil
         canAlways = command.canAlways && !command.tooLong
         denyOnly = command.tooLong
     }
@@ -349,6 +368,12 @@ struct Confirmation: Equatable {
         let shown = arguments.count > CommandRequest.shownLimit ? String(arguments.prefix(CommandRequest.shownLimit)) + "…" : arguments
         let minutes = (value["seconds_left"] as? Int).map { L(" Tra \(max(1, ($0 + 59) / 60)) min vale come Nega.") } ?? ""
         text = L("Strumento «\(tool)».") + (shown.isEmpty ? "" : L("\nDati: \(shown)")) + L("\n\nArc è fermo finché rispondi.") + minutes
+        body = shown.isEmpty ? tool : "\(tool) · \(shown)"
+        subject = L("\(tool) su \(service)")
+        note = arguments.count > CommandRequest.shownLimit
+            ? L("Dati troppo lunghi da mostrare: si può solo negare. Arc è fermo finché rispondi.")
+            : L("Arc è fermo finché rispondi.")
+        secondsLeft = value["seconds_left"] as? Int
         canAlways = false
         denyOnly = arguments.count > CommandRequest.shownLimit
     }
@@ -365,6 +390,10 @@ struct Confirmation: Equatable {
         title = L("Arc ti chiede di scegliere")
         let minutes = (value["seconds_left"] as? Int).map { L(" Tra \(max(1, ($0 + 59) / 60)) min decide Arc.") } ?? ""
         text = String(cardSafe(question).prefix(CommandRequest.shownLimit)) + L("\n\nIl lavoro aspetta la tua risposta.") + minutes
+        body = String(cardSafe(question).prefix(CommandRequest.shownLimit))
+        subject = String(body.prefix(120))
+        note = L("Il lavoro è fermo finché rispondi.")
+        secondsLeft = value["seconds_left"] as? Int
         self.options = options.map { String(cardSafe($0).prefix(80)) }
         canAlways = false
         denyOnly = false
@@ -372,6 +401,9 @@ struct Confirmation: Equatable {
 
     /// A question's options, in order (empty for commands and writes).
     var options: [String] = []
+
+    /// Only a question takes the person's own words (the card's free field).
+    var free: Bool { kind == .question }
 
     /// Where the answer goes, and its body.
     func answer(_ answer: CommandAnswer) -> (path: String, body: [String: Any]) {
@@ -393,7 +425,7 @@ struct Confirmation: Equatable {
     var buttons: [String] {
         if kind == .question { return [L("Decidi tu")] + options }
         if denyOnly { return [L("Nega")] }
-        return [L("Nega"), L("Consenti")] + (canAlways ? [L("Consenti sempre questo comando")] : [])
+        return [L("Nega"), L("Consenti una volta")] + (canAlways ? [L("Consenti sempre questo comando")] : [])
     }
 
     /// Commands from `/earendel/commands`, writes from `/earendel/connectors`, a job's questions

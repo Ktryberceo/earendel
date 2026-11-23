@@ -28,7 +28,7 @@ tells the parts' authors). «→» names the G rows that replace them.
   B-076, C-073  «Apri la chat» opens the job's own session (B anomaly 3 solved)   → G-106
   B-078, B-079, C-062, C-067  Ferma asks for confirmation                         → G-105
   B-087, D-104  Scollega asks for confirmation                                    → G-107
-  B-091, D-108  service writes also come as a card on the main window             → G-095, G-098
+  B-091, D-108  service writes also come as a card inside the chat               → G-095, G-098
   B-159…B-166   the «Arc Heavy» window is gone                                     → G-051, G-052, G-064
   B (anomaly 4) Verifica's timer stops when the window closes                     → G-110
   C-005, D-052  new description of Sviluppo                                       → G-076
@@ -42,13 +42,14 @@ tells the parts' authors). «→» names the G rows that replace them.
   D-011         Ripristina has two actions with always-allowed commands (D anomaly 1 solved) → G-022
   D-038, D-039  Sistema/Chiaro/Scuro pills, the gallery of 11 themes, «Del tema»  → G-071, G-072, G-075
   D-049, F-052  Prodotto names the tools in words («Ha usato: …»)                 → G-119
-  D-054, D-055  Prova notifica's new texts; Approvazione richiesta brings the card back → G-077…G-080, G-099, G-100
+  D-054, D-055  Prova notifica's new texts; Approvazione richiesta opens the card's chat → G-077…G-080, G-099, G-100
   D-074…D-077   the local models moved to Fornitori › Arc; no «Scarica Arc Heavy…» → G-051, G-052, G-053
   D-078…D-085   the cloud page moved to Fornitori › Chiavi API; prices from the table after
                 Collega; no hand-written model; budget menu 1/5/20 $ + Altro…     → G-035…G-045
   D-086, D-087  Modelli › Riserva and Modelli › Aiutanti pages                    → G-065…G-070
   D-094         the Terminale group has «Carattere del terminale» and a new field → G-081, G-085
-  D-096, F-070  one card for commands and services, its chat in front             → G-093…G-098
+  D-096, F-070  one card for commands, services and questions, inside the chat;
+                another chat shows the line «Apri» (2026-11-23, no native sheet) → G-093…G-098
   D-100…D-107   Impostazioni's own controls on the Connettori page                → G-109
   E-020, E-023, E-032, E-033, E-046  la presentazione: chat hidden, Salta restores the layout,
                 Sì/No stay, Salva no longer applies the layout                    → G-125, G-127, G-129, G-131
@@ -1713,22 +1714,30 @@ def g093(ctx):
         project_on(ctx, False)
         g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Approvazione dei comandi", mode or "Mai")
     text = card.get("card", "")
-    need = ["Arc vuole eseguire un comando", f"prova-{nonce}.txt", "Perché te lo chiedo:", "finché rispondi; tra", "vale come Nega."]
+    need = ["Arc vuole eseguire un comando", f"prova-{nonce}.txt", "Perché te lo chiedo:", "finché rispondi", "vale come Nega"]
     miss = g_missing(text, need)
-    return g_ok(ctx, not miss and card.get("buttons", [])[:2] == ["Nega", "Consenti"] and answered and kept,
-                f"card «{g_short(text, 200)}»; buttons {card.get('buttons')}; missing {miss or 'none'}; Nega closed it {answered}; "
-                f"the file was kept {kept}; {turn.summary()}; approval mode back to «{mode or 'Mai'}»")
+    line = answered and g_closed_line(ctx, "Negato")
+    return g_ok(ctx, not miss and card.get("buttons", [])[:2] == ["Nega", "Consenti una volta"] and answered and line and kept and not card.get("native"),
+                f"card in the chat «{g_short(text, 200)}»; buttons {card.get('buttons')}; missing {miss or 'none'}; native sheet {card.get('native')}; "
+                f"Nega closed it {answered}, line «Negato» {line}; the file was kept {kept}; {turn.summary()}; approval mode back to «{mode or 'Mai'}»")
 not_run("G-094", "Carta: comando troppo lungo", "no reliable way to make Arc propose a command over 1500 characters (the model writes the command)")
 not_run("G-095", "Carta per una scrittura su un servizio collegato", f"{FOUNDER}: needs a connected service (account)")
-@row("G-096", "Carta: la chat che ha chiesto torna davanti")
+@row("G-096", "Carta: in un'altra chat, la riga «Apri» porta alla scheda")
 def g096(ctx):
+    # Founder's choice 2026-11-23: the chat on screen is never changed by itself; a line above its
+    # composer says a card waits elsewhere, and «Apri» shows that chat with the card.
     nonce = f"{ctx.rng.randint(10000, 99999)}"
     mode = g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Approvazione dei comandi", "Solo rischiosi (consigliato)")
-    card = {}
+    card, stayed, opened, cards = {}, "", "", 0
     try:
         card = g_approval_card(ctx, nonce, other_session=True)
-        cards = len(ctx.d.find("*", "~Arc vuole", window=WORK, sheet=True))
-        g_card_answer(ctx, "Nega") if card["card"] else None
+        stayed = ctx.selected_tab()
+        if card.get("banner"):
+            ctx.d.press("AXButton", "=Apri", window=WORK, web=True, required=False)
+            card["card"] = ctx.d.wait(lambda: g_card_shown(ctx), 30, every=1) or ""
+            opened = ctx.selected_tab()
+            cards = len(ctx.d.find("AXButton", "=Nega", window=WORK, web=True))
+        g_card_answer(ctx, "Nega") if card.get("card") else None
         turn = g_job_end(ctx, card["since"])
     finally:
         if card.get("card") and g_card_shown(ctx):
@@ -1739,10 +1748,12 @@ def g096(ctx):
             ctx.d.press("AXRadioButton", "=" + ctx.L("Nuova sessione"), window=WORK, within=within, required=False)
             ctx.d.key(KEY_W, "cmd")
         g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Approvazione dei comandi", mode or "Mai")
-    back = card.get("tab", "").startswith(card.get("session", "?")[:30])
-    return g_ok(ctx, bool(card.get("card")) and back and cards == 1,
-                f"a new session was shown after sending; when the card came the shown tab was «{card.get('tab')}» (the project's «{card.get('session')}»: {back}); "
-                f"cards on screen {cards}; {turn.summary()}")
+    session = card.get("session", "?")[:30]
+    kept = bool(card.get("banner")) and not stayed.startswith(session)
+    back = opened.startswith(session)
+    return g_ok(ctx, kept and bool(card.get("card")) and back and cards == 1 and not card.get("native"),
+                f"a new session was shown after sending; the line «{g_short(card.get('banner', ''), 120)}» came and the shown tab stayed «{stayed}» ({kept}); "
+                f"Apri showed «{opened}» (the project's «{card.get('session')}»: {back}) with the card; cards on screen {cards}; native sheet {card.get('native')}; {turn.summary()}")
 @row("G-097", "Carta: scadenza")
 def g097(ctx):
     nonce = f"{ctx.rng.randint(10000, 99999)}"
@@ -1762,18 +1773,20 @@ def g097(ctx):
         project_on(ctx, False)
         g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Attesa dell’approvazione", wait or "30 minuti")
         g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Approvazione dei comandi", mode or "Mai")
-    ok = bool(card.get("card")) and "tra 2 min" in card.get("card", "") and gone_after is not None and 100 <= gone_after <= 170 and kept
-    return g_ok(ctx, ok, f"card «{g_short(card.get('card', ''), 120)}»; unanswered, it went after {gone_after and round(gone_after)} s; file kept {kept}; "
-                         f"{turn.summary()}; settings back to «{mode}», «{wait}»")
-@row("G-098", "Carta: Nega / Consenti / Consenti sempre")
+    expired = gone_after is not None and g_closed_line(ctx, "Tempo scaduto")
+    ok = bool(card.get("card")) and "tra 2 min" in card.get("card", "") and gone_after is not None and 100 <= gone_after <= 170 and expired and kept
+    return g_ok(ctx, ok, f"card «{g_short(card.get('card', ''), 120)}»; unanswered, it went after {gone_after and round(gone_after)} s, line «Tempo scaduto» {expired}; "
+                         f"file kept {kept}; {turn.summary()}; settings back to «{mode}», «{wait}»")
+@row("G-098", "Carta: Nega / Consenti una volta / Consenti sempre")
 def g098(ctx):
     nonce = f"{ctx.rng.randint(10000, 99999)}"
     allowed0 = list(g_json("arc-settings.json").get("allow_commands") or [])
     mode = g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Approvazione dei comandi", "Solo rischiosi (consigliato)")
-    card = {}
+    card, line = {}, False
     try:
         card = g_approval_card(ctx, nonce)
-        answered = g_card_answer(ctx, "Consenti") if card["card"] else False
+        answered = g_card_answer(ctx, "Consenti una volta") if card["card"] else False
+        line = answered and g_closed_line(ctx, "Consentito una volta")
         turn = g_job_end(ctx, card["since"])
         removed = not Path(card["file"]).exists()
     finally:
@@ -1782,8 +1795,8 @@ def g098(ctx):
         project_on(ctx, False)
         g_popup_set(ctx, "Sicurezza", "Comandi di Arc", "Approvazione dei comandi", mode or "Mai")
     same = list(g_json("arc-settings.json").get("allow_commands") or []) == allowed0
-    return g_ok(ctx, answered and removed and same,
-                f"Consenti: the rm ran, prova-{nonce}.txt removed {removed}; {turn.summary()}; Nega is G-093; «Consenti sempre» not pressed: it adds to "
+    return g_ok(ctx, answered and line and removed and same,
+                f"Consenti una volta: line «Consentito una volta» {line}; the rm ran, prova-{nonce}.txt removed {removed}; {turn.summary()}; Nega is G-093; «Consenti sempre» not pressed: it adds to "
                 f"the person's own list (allowed commands unchanged {same})")
 not_run("G-099", "Notifica della carta con «Apri»", "the card's notification is macOS's banner: the suite can neither read the Notification Centre nor find the banner to click")
 not_run("G-100", "Notifica della carta: Apri", "needs a click on macOS's notification banner (G-099)")
