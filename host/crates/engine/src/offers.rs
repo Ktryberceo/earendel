@@ -86,17 +86,17 @@ pub const OFFERS: &[Offer] = &[
             revision: "27b350a791e81d9a4d1ddca1c49282e9ec533768", file: "granite-4.2-30b-Q4_K_M.gguf", size_bytes: 17_721_455_328,
             sha256: "f299dace85d77ee0e24ca0b6720bd211b1f4cd1f65b9c0a2111e79692e29c9be", mmproj: None,
             license: "apache-2.0", params: "29,3 miliardi", context: 131_072, recommended: false, arc: None, measured_gb: None, ubatch: None },
-    // Verified 2026-11-23 (docs/research/inkling-2-mini.md): ggml-org's IQ4_NL keeps the experts in a
-    // type Metal runs (Unsloth's «UD-Q4_K_M» keeps them in NVFP4, which b12649 runs on the CPU at
-    // 0.2 tok/s). Its own context is 1M; at 256K llama-server measures 49.1 GB with ubatch 512 (27.3 of
-    // compute buffers, which grow with ubatch × context) and 28.63 GB with ubatch 128, which fits
-    // beside Light on 64 GB. Needs llama.cpp >= b12611 (Inkling loop fix). Licence: Apache-2.0 on
-    // thinkingmachines/Inkling-2-Mini.
+    // Verified 2026-11-23 (docs/research/inkling-2-mini.md): ggml-org's Q8_0. In IQ4_NL (17.6 GB) Inkling
+    // reasoned in circles on 4 of 8 Arc Bench tasks until the output limit; in Q8_0 those 4 passed (memoria-
+    // modelli session, 2026-11-23). Unsloth's «UD-Q4_K_M» keeps the experts in NVFP4, which b12649's Metal
+    // does not run. Memory by llama-server's own measure at 256K: 53.9 GB with ubatch 512, 38.82 with 128
+    // (compute buffers grow with ubatch × context): on 64 GB it fits the models' budget alone, not beside
+    // Light (30.1 GB of room). Needs llama.cpp >= b12611. Licence: Apache-2.0 on thinkingmachines/Inkling-2-Mini.
     Offer { role: H, name: "Inkling 2 Mini", about: "Di Thinking Machines: esperti misti a ciclo, vede le immagini; più preciso nel codice, più lento.", repo: "ggml-org/Inkling-2-Mini-GGUF",
-            revision: "e8a2cecf0e78914f07cc27b9be711a9b2c7561d9", file: "Inkling-2-Mini-IQ4_NL.gguf", size_bytes: 17_627_940_768,
-            sha256: "cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4",
+            revision: "e8a2cecf0e78914f07cc27b9be711a9b2c7561d9", file: "Inkling-2-Mini-Q8_0.gguf", size_bytes: 27_820_099_264,
+            sha256: "d57542f8aea5d7639beba5fc4ae7f584754916f63ac5d5a69328c27f652f45da",
             mmproj: Some(("mmproj-Inkling-2-Mini-Q8_0.gguf", 345_910_944, "233287272ec5ac39b4168677aba54a4c024f202410f5629fac1830e1059f8abb")),
-            license: "apache-2.0", params: "26,4 miliardi, 3,4 attivi", context: 262_144, recommended: false, arc: None, measured_gb: Some(28.63), ubatch: Some(128) },
+            license: "apache-2.0", params: "26,4 miliardi, 3,4 attivi", context: 262_144, recommended: false, arc: None, measured_gb: Some(38.82), ubatch: Some(128) },
 ];
 
 /// GB beside the file a level's model takes at the full context: the engine's measure of Arc's own
@@ -199,10 +199,11 @@ mod tests {
         assert!(overhead_gb(Role::Light, None) >= overhead_gb(Role::Light, Some(5_198_911_904)), "without the file, never a smaller margin");
         // Inkling 2 Mini: llama-server's own measure, not the estimate; its context is what fits here.
         let inkling = OFFERS.iter().find(|o| o.name == "Inkling 2 Mini").unwrap();
-        assert_eq!(inkling.need_gb(None), 28.63);
+        assert_eq!(inkling.need_gb(None), 38.82);
         let row = inkling.row(Some(crate::catalog::models_budget_gb(64 * 1024 * 1024 * 1024)), None);
-        assert_eq!(row["badges"], json!(["Ci sta sul tuo Mac", "Contesto 256K pieno", "Vede le immagini"]));
-        assert_eq!(row["ubatch"], json!(128), "256K needs ubatch 128 on this Mac");
+        assert_eq!(row["badges"], json!(["Troppo grande per questo Mac", "Contesto 256K pieno", "Vede le immagini"]),
+                   "Q8 at 256K: 38.82 GB, beside Light Heavy's room on 64 GiB is 30.1");
+        assert_eq!(row["ubatch"], json!(128));
         assert_eq!(inkling.row(Some(small), None)["fits"], json!(false), "32 GiB: too big");
     }
 }
