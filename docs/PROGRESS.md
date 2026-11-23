@@ -12,6 +12,14 @@ cambiato, risultato misurato, prossimo passo.
 - Non fatto: lavoro di sviluppo completo (manca un runner Rust di Arc Bench) e le 5 richieste in chat (testo non arriva in background, Mac mai inattivo 10 min).
 - Prossimo: runner Rust di Arc Bench, poi quick tier Heavy contro Inkling; decide Giuseppe. Rapporto: `output/inkling-2-mini/RAPPORTO.md`.
 
+## 2026-11-23 — Schede di scelta e approvazione nella chat (Claude, sessione laterale, ai/chat-schede)
+
+- Proposta con disegni (output/chat-schede/) approvata da Giuseppe: «Nega» solo per questa volta, campo libero sì, riga «Apri» senza cambio automatico di chat.
+- Causa di H-047: il giornale teneva del risultato solo ok/reason/exit_code/output, quindi la risposta ad ask_person non c'era mai. Ora la tiene (52fcac74), e l'host accetta anche `{"text"}`.
+- Il foglio nativo NSAlert è sparito: ChatCards.swift con chat-cards.js (mondo JS isolato, shadow root chiuso, solo clic veri) disegnano la scheda sotto l'ultimo turno, con la riga di chiusura e la riga «Apri» per le altre chat (2b4def94).
+- Verificato: test Rust job e host, 161 test Swift, test JS, i18n, inventario H. NON provato dal vivo: si prova su final29 (H-047, H-094, F-070, G-093, G-096…G-098).
+- Prossimo: prova dal vivo su final29; da confermare la posizione sotto l'ultimo messaggio e che l'AXPress del driver conti come clic vero.
+
 ## 2026-11-02 — Suite dal vivo ripetibile (Claude, sessione laterale, claude/live-e2e-suite-e79bb2)
 
 - `tests/live/`: driver Swift (`tools/live.swift`, dagli strumenti del coordinatore senza quelli del puntatore), scenari Python e `run.sh [--quick]`; rapporto datato in `output/live/` con tempi e prove, uscita ≠ 0 a ogni FAIL o BLOCKED.

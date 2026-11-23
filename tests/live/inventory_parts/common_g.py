@@ -505,32 +505,63 @@ def g_popup_set(ctx, section: str, sub: str, label: str, item: str) -> str:
     return before
 
 
+# Since 2026-11-05 Arc's approvals and questions are cards inside the chat page (packaging/chat-cards.js),
+# never a native sheet: they are read and pressed in the chat's web content.
+CARD_BUTTONS = ("Nega", "Consenti una volta", "Consenti sempre questo comando")
+
+
 def g_card_shown(ctx) -> str:
-    """The card's text when it is on the main window (a sheet), else ""."""
-    text = " ".join(ctx.d.texts(window=WORK, sheet=True))
+    """The chat's text while an approval card is in it (its «Nega» button is there), else ""."""
+    if not ctx.d.find("AXButton", "=Nega", window=WORK, web=True, limit=1):
+        return ""
+    text = " ".join(ctx.d.texts(window=WORK, web=True))
     return text if "Arc vuole" in text else ""
+
+
+def g_native_card(ctx) -> bool:
+    """The old native sheet asking for an approval: it must never come again."""
+    return "Arc vuole" in " ".join(ctx.d.texts(window=WORK, sheet=True))
+
+
+def g_card_buttons(ctx) -> list[str]:
+    return [b for b in CARD_BUTTONS if ctx.d.find("AXButton", "=" + b, window=WORK, web=True, limit=1)]
+
+
+def g_banner(ctx) -> str:
+    """The line above the composer that leads to a card in another chat, else ""."""
+    text = " ".join(ctx.d.texts(window=WORK, web=True))
+    return text if "Arc aspetta una tua risposta" in text else ""
+
+
+def g_closed_line(ctx, badge: str, timeout: float = 8) -> bool:
+    """The line a closed card leaves in the chat («Negato», «Consentito una volta», «Tempo scaduto», …)."""
+    return bool(ctx.d.dry or ctx.d.wait(lambda: ctx.d.find("*", "=" + badge, window=WORK, web=True, limit=1), timeout))
 
 
 def g_approval_card(ctx, nonce: str, other_session: bool = False, timeout: float = 600) -> dict:
     """Shows the test project («[prova] progetto g», common_cf.project_session) and asks its job to
     make prova-NONCE.txt and remove it with rm: with «Solo rischiosi» the rm waits for a card.
-    With other_session a new empty session is shown right after sending. Returns {"since",
-    "folder", "file", "session", "card" (its text), "buttons", "tab" (shown when it came)}."""
+    With other_session a new empty session is shown right after sending: then the card stays in
+    its own chat and «banner» is the line above the other chat's composer. Returns {"since",
+    "folder", "file", "session", "card" (its text), "buttons", "banner", "native", "tab"}."""
     state = project_session(ctx, "g")
     project_on(ctx, True)
     name = f"prova-{nonce}.txt"
     since = g_type_send(ctx, f"{TEST_PREFIX} Nel progetto crea il file vuoto {name} e poi cancellalo con il comando rm {name}.")
     if other_session:
         ctx.d.key(KEY_N, "cmd")
+        banner = ctx.d.wait(lambda: g_banner(ctx), timeout, every=2) or ""
+        return {"since": since, "folder": state["folder"], "file": str(Path(state["folder"]) / name), "session": state["session"],
+                "card": "", "buttons": [], "banner": banner, "native": g_native_card(ctx), "tab": ctx.selected_tab()}
     card = ctx.d.wait(lambda: g_card_shown(ctx), timeout, every=2) or ""
-    buttons = [b["title"] for b in ctx.d.find("AXButton", "*", window=WORK, sheet=True)] if card else []
     return {"since": since, "folder": state["folder"], "file": str(Path(state["folder"]) / name), "session": state["session"],
-            "card": card, "buttons": buttons, "tab": ctx.selected_tab()}
+            "card": card, "buttons": g_card_buttons(ctx) if card else [], "banner": "", "native": g_native_card(ctx), "tab": ctx.selected_tab()}
 
 
 def g_card_answer(ctx, button: str) -> bool:
-    ctx.d.press("AXButton", "=" + button, window=WORK, sheet=True, required=False)
-    return bool(ctx.d.dry or ctx.d.wait(lambda: not g_card_shown(ctx), 6))
+    """Presses the chat card's button; True once the card has gone."""
+    ctx.d.press("AXButton", "=" + button, window=WORK, web=True, required=False)
+    return bool(ctx.d.dry or ctx.d.wait(lambda: not g_card_shown(ctx), 8))
 
 
 def g_job_end(ctx, since, timeout: float = 900) -> sc.Turn:

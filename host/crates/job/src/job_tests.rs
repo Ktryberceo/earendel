@@ -1443,7 +1443,7 @@ fn connector_write_waits_for_the_persons_yes_and_reports_a_no() {
 /// The app's question cards as a job sees them: records each question, answers from a script.
 struct AskFake {
     asked: Mutex<Vec<(String, Vec<String>, String)>>,
-    answers: Mutex<VecDeque<Option<usize>>>,
+    answers: Mutex<VecDeque<crate::person_questions::Answer>>,
 }
 
 impl crate::person_questions::Questions for AskFake {
@@ -1451,8 +1451,8 @@ impl crate::person_questions::Questions for AskFake {
         self.asked.lock().unwrap().push((question.to_string(), options.to_vec(), chat.to_string()));
         format!("ask-{}", self.asked.lock().unwrap().len())
     }
-    fn answer(&self, _id: &str) -> Option<Option<usize>> {
-        Some(self.answers.lock().unwrap().pop_front().unwrap_or(None))
+    fn answer(&self, _id: &str) -> Option<crate::person_questions::Answer> {
+        Some(self.answers.lock().unwrap().pop_front().unwrap_or(crate::person_questions::Answer::Arc))
     }
     fn withdraw(&self, _id: &str) {}
 }
@@ -1466,7 +1466,8 @@ fn ask_person_waits_for_a_choice_and_leaves_it_to_arc_otherwise() {
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(80);
     job.st().tl.chat_id = "chat-7".into();
-    let gate = AskFake { asked: Mutex::new(vec![]), answers: Mutex::new(VecDeque::from([Some(1), None])) };
+    use crate::person_questions::Answer;
+    let gate = AskFake { asked: Mutex::new(vec![]), answers: Mutex::new(VecDeque::from([Answer::Choice(1), Answer::Arc, Answer::Text("Kelvin, poi Celsius".into())])) };
     let ask = |arguments: Value| {
         let arguments = job.tool_arguments("ask_person", &arguments).unwrap();
         block(job.ask_person_with(&gate, &h, &arguments, 1)).unwrap()
@@ -1479,7 +1480,10 @@ fn ask_person_waits_for_a_choice_and_leaves_it_to_arc_otherwise() {
     // Refusals cost no question; the third question is the last.
     assert_eq!(ask(json!({"question": "?", "options": ["solo"]}))["reason"], json!("two_or_three_options"));
     assert_eq!(ask(json!({"question": "", "options": ["a", "b"]}))["reason"], json!("invalid_question"));
-    ask(json!({"question": "Terza?", "options": ["a", "b"]}));
+    // The card's free field: the person's own words reach the model as the answer.
+    let written = ask(json!({"question": "Che scala?", "options": ["Celsius", "Fahrenheit"]}));
+    assert_eq!((written["answer"].clone(), written["written"].clone()), (json!("Kelvin, poi Celsius"), json!(true)), "{written}");
+    assert!(written["detail"].as_str().unwrap().contains("own words"), "{written}");
     assert_eq!(ask(json!({"question": "Quarta?", "options": ["a", "b"]}))["reason"], json!("too_many_questions"));
     assert_eq!(gate.asked.lock().unwrap().len(), 3);
     // Without the app's gate (bench, bridge, tests) the tool is not there.

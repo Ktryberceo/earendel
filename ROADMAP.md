@@ -122,7 +122,7 @@ in /Applications (founder's call), nothing pushed.
 **Checked 2026-11-05 01:48:** the cloud model switches and budget (D-078, D-079, D-084) PASS on final28r once
 the engine was stable: their failures came from the engine restarting mid-run. Real failures left among
 the rewritten rows: B-006 (a helper's Ferma), F-015 (no «Sforzo» section), B-064 blocked.
-**Founder request 2026-11-05 (`todo`):** a job's choice for the person (`ask_person`, and the same card
+**Founder request 2026-11-05 (`in_progress`, built on `ai/chat-schede` 2026-11-23, into final29; live rows H-047, H-094, F-070, G-093, G-096…G-098 still to run):** a job's choice for the person (`ask_person`, and the same card
 for approvals) must appear as an interactive card inside the chat, under the turn that asked it, with
 its options as buttons, not as a native macOS window/panel (today `packaging/ArcActivity.swift:356-394`).
 The answer still goes through `/earendel/questions`; H-047 and the approval rows then check it in the chat.

@@ -69,9 +69,9 @@ class Wiring(unittest.TestCase):
     def test_arcs_commands_wait_for_the_card(self):
         # final26 points 33 and 40: read at every poll, one card for commands and connectors, in its chat.
         self.assertIn('if running != nil { readConfirmations() }', self.window)
-        self.assertIn('arcActivity.presentConfirmation = { [weak self] card, done in self?.showConfirmation(card, done) }', self.window)
-        self.assertIn('alert.addButton(withTitle: title).keyEquivalent = index == 0 ? "\\r" : ""', self.window)
-        self.assertIn('if let chat = card.chatID, chat != shownChat { openChat(chat) }', self.window)
+        # Since 2026-11-05 the card is in the chat (tests/test_chat_cards.py), never a native window.
+        self.assertIn('arcActivity.onConfirmations = { [weak self] cards in self?.chatCards.update(cards) }', self.window)
+        self.assertIn('chatCards.onOpen = { [weak self] chat in self?.openChat(chat) }', self.window)
         self.assertIn('("/earendel/commands", 0), ("/earendel/connectors", 1)', self.window)
         self.assertIn('earendel_host::command_approval::install();', (ROOT / 'host/crates/host/src/bin/earendel-host.rs').read_text())
         self.assertIn('crate::command_approval::installed()', (ROOT / 'host/crates/job/src/tool_loop.rs').read_text())

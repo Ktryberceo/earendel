@@ -1991,11 +1991,21 @@ impl Job {
         if h.cancel.is_set() {
             return Err(JobError::cancelled());
         }
-        let answer = chosen.map(|i| options[i].clone());
+        let answer = match &chosen {
+            pq::Answer::Choice(i) => Some(options[*i].clone()),
+            pq::Answer::Text(text) => Some(text.clone()),
+            pq::Answer::Arc => None,
+        };
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("question")), ("question", s(text::head(&question, 200))), ("answer", answer.clone().map_or(Value::Null, |a| s(&a)))]));
-        Ok(match answer {
-            Some(answer) => dict(vec![("ok", json!(true)), ("answer", s(&answer))]),
-            None => dict(vec![
+        Ok(match (chosen, answer) {
+            (pq::Answer::Text(_), Some(answer)) => dict(vec![
+                ("ok", json!(true)),
+                ("answer", s(&answer)),
+                ("written", json!(true)),
+                ("detail", s("The person wrote this answer in their own words instead of choosing an option: follow it.")),
+            ]),
+            (_, Some(answer)) => dict(vec![("ok", json!(true)), ("answer", s(&answer))]),
+            (_, None) => dict(vec![
                 ("ok", json!(true)),
                 ("answer", Value::Null),
                 ("detail", s("The person left the choice to you or did not answer in time: choose, and say which and why in finish.")),

@@ -32,7 +32,7 @@ from inventory import Row
 from inventory_parts import common as cmn
 from inventory_parts import common_cf as cm
 from inventory_parts import common_g as cg
-from livekit import EGRESS, KEY_ESCAPE, KEY_N, SUPPORT, TEST_PREFIX, Blocked, Skipped, Tail
+from livekit import EGRESS, KEY_ESCAPE, KEY_N, KEY_RETURN, SUPPORT, TEST_PREFIX, Blocked, Skipped, Tail
 
 WORK = sc.WORK
 HOST_LOG = SUPPORT / "task-loop.log"
@@ -743,7 +743,7 @@ def h046(ctx):
     tool_used(ctx, job, "view_image")
 
 
-@row("H-047", "Job: ask_person shows a card; the chosen option reaches the job")
+@row("H-047", "Job: ask_person shows a card in the chat; the chosen option reaches the job")
 def h047(ctx):
     n = nonce(ctx)
     request = (f"Crea un progetto «convertitore-{n}» con uno script che converte temperature. Prima di scrivere il codice "
@@ -762,16 +762,23 @@ def h047(ctx):
         finish(ctx, turn.question, "domanda")
         raise NotRun(f"the model did not call ask_person (used {dict(tools_of(job))})")
     options = (asked[0].get("args") or {}).get("options") or ["Fahrenheit"] if asked else ["Fahrenheit"]
-    card = ctx.d.wait(lambda: ctx.d.find("AXButton", "=" + ctx.L("Decidi tu"), limit=1), 30)
-    ctx.check("the card shows «Decidi tu» and the options", card or ctx.d.dry, f"options {options}")
+    # The card is in the chat page (chat-cards.js), never a native sheet (founder request 2026-11-05).
+    card = ctx.d.wait(lambda: ctx.d.find("AXButton", "=" + ctx.L("Decidi tu"), window=WORK, web=True, limit=1), 30)
+    shown = [o for o in options if ctx.d.find("AXButton", "=" + o, window=WORK, web=True, limit=1)]
+    native = "Decidi tu" in " ".join(ctx.d.texts(window=WORK, sheet=True))
+    ctx.check("the card in the chat shows «Decidi tu» and the options", (card and shown == options and not native) or ctx.d.dry,
+              f"options {options}, shown {shown}, native sheet {native}")
     choice = options[-1]
-    gone = cg.g_card_answer(ctx, choice)
-    ctx.check(f"pressing «{choice}» closes the card", gone or ctx.d.dry, "")
+    ctx.d.press("AXButton", "=" + choice, window=WORK, web=True, required=False)
+    gone = ctx.d.dry or ctx.d.wait(lambda: not ctx.d.find("AXButton", "=" + ctx.L("Decidi tu"), window=WORK, web=True, limit=1), 8)
+    ctx.check(f"pressing «{choice}» closes the card", gone, "")
+    line = ctx.d.dry or ctx.d.wait(lambda: ctx.d.find("*", "=" + ctx.L("Hai scelto"), window=WORK, web=True, limit=1), 8)
+    ctx.check("the card leaves the line «Hai scelto»", line, "")
     job = job_for(ctx, request[:60], since)
     call = asked[0].get("call_id") if asked else None
     answered = [r for r in (job or {}).get("recs", []) if r.get("kind") == "result" and r.get("call_id") == call
-                and choice[:20] in json.dumps(r, ensure_ascii=False)]
-    ctx.check(f"the job got «{choice}»", answered or ctx.d.dry, short(json.dumps(answered[:1], ensure_ascii=False), 160))
+                and (r.get("summary") or {}).get("answer") == choice]
+    ctx.check(f"the job got «{choice}» (its journal's result)", answered or ctx.d.dry, short(json.dumps(answered[:1], ensure_ascii=False), 160))
     ctx.check("job delivered", end_of(job).get("outcome") == "delivered" or ctx.d.dry, json.dumps(end_of(job).get("outcome")))
     finish(ctx, turn.question, "domanda")
 
@@ -1234,3 +1241,39 @@ def h093(ctx):
             ctx.d.key(KEY_ESCAPE)
         finish(ctx, turn.question, "en-cloud")
     in_english(ctx, body)
+
+
+@row("H-094", "Job: ask_person's free field: the person's own words reach the job")
+def h094(ctx):
+    n = nonce(ctx)
+    words = f"Kelvin, con il nome scala-{n}"
+    request = (f"Crea un progetto «scale-{n}» con uno script che converte temperature. Prima di scrivere il codice "
+               "chiedimi in quale scala deve convertire, proponendomi Celsius o Fahrenheit.")
+    since = time.time() - 2
+    new_session(ctx)
+    cm.project_on(ctx, True)
+    try:
+        turn = send(ctx, request, timeout=600)
+    finally:
+        cm.project_on(ctx, False)
+    asked = ctx.d.wait(lambda: next((intents({"recs": read_journal(p)}, "ask_person") for p in journals(since)
+                                     if intents({"recs": read_journal(p)}, "ask_person")), None), 15 * 60, every=5)
+    if not asked and not ctx.d.dry:
+        job = job_for(ctx, request[:60], since, timeout=JOB_LIMIT_S)
+        finish(ctx, turn.question, "domanda")
+        raise NotRun(f"the model did not call ask_person (used {dict(tools_of(job))})")
+    field = ctx.L("Oppure scrivi la tua risposta…")
+    card = ctx.d.wait(lambda: ctx.d.find("AXTextField", "=" + field, window=WORK, web=True, limit=1), 30)
+    ctx.check("the card has the free field", card or ctx.d.dry, field)
+    ctx.d.focus("AXTextField", "=" + field, window=WORK, web=True, required=False)
+    ctx.d.type(words)
+    ctx.d.key(KEY_RETURN)
+    line = ctx.d.dry or ctx.d.wait(lambda: ctx.d.find("*", "=" + ctx.L("Hai risposto"), window=WORK, web=True, limit=1), 10)
+    ctx.check("the card leaves the line «Hai risposto»", line, "")
+    job = job_for(ctx, request[:60], since)
+    call = asked[0].get("call_id") if asked else None
+    answered = [r for r in (job or {}).get("recs", []) if r.get("kind") == "result" and r.get("call_id") == call
+                and (r.get("summary") or {}).get("answer") == words and (r.get("summary") or {}).get("written") is True]
+    ctx.check(f"the job got «{words}» as written words", answered or ctx.d.dry, short(json.dumps(answered[:1], ensure_ascii=False), 160))
+    ctx.check("job delivered", end_of(job).get("outcome") == "delivered" or ctx.d.dry, json.dumps(end_of(job).get("outcome")))
+    finish(ctx, turn.question, "domanda")

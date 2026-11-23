@@ -1032,24 +1032,29 @@ def f070(ctx):
     before = cm.approval_snapshot()
     mode = before.get("approval_mode", "never")
     titles = {"never": "Mai", "risky": "Solo rischiosi (consigliato)", "always": "Sempre"}
-    card, why, outcome = None, False, None
+    card, why, outcome, native, buttons, line = None, False, None, False, [], False
     restored = ""
     try:
         if not cm.settings_popup(ctx, "Sicurezza", "Comandi di Arc", titles.get(mode, "Mai"), "Sempre") and not ctx.d.dry:
             raise Blocked(f"Approvazione dei comandi did not take «Sempre» (was {mode}): no job started")
         project(ctx)
         rid, _ = cm.start_project_job(ctx, "Esegui i test del progetto con pytest e dimmi quanti passano.")
-        card = ctx.d.wait(lambda: ctx.d.find("AXStaticText", "v~" + ctx.L("Arc vuole eseguire un comando"), limit=1), 600)
-        texts = " ".join(ctx.d.texts(sheet=True) or ctx.d.texts())
+        # The card is in the chat page (chat-cards.js), never a native sheet (founder request 2026-11-05).
+        card = ctx.d.wait(lambda: cm.web(ctx, "~" + ctx.L("Arc vuole eseguire un comando"), limit=1), 600)
+        texts = " ".join(cm.web_texts(ctx))
         why = ctx.L("Perché te lo chiedo") in texts
+        native = ctx.L("Arc vuole") in " ".join(ctx.d.texts(window=cm.WORK, sheet=True))
+        buttons = [b for b in ("Nega", "Consenti una volta", "Consenti sempre questo comando") if cm.web(ctx, "=" + ctx.L(b), role="AXButton", limit=1)]
         # Only Nega: «Consenti sempre» would add to allow_commands, which this row never does.
-        ctx.d.press("AXButton", "=" + ctx.L("Nega"), required=False)
+        ctx.d.press("AXButton", "=" + ctx.L("Nega"), window=cm.WORK, web=True, required=False)
+        line = ctx.d.dry or bool(ctx.d.wait(lambda: cm.web(ctx, "=" + ctx.L("Negato"), limit=1), 10))
         outcome = cm.wait_job(ctx, rid, 900)
     finally:
         cm.settings_popup(ctx, "Sicurezza", "Comandi di Arc", "Sempre", titles.get(mode, "Mai"))
         restored = cm.approval_restore(before) if not ctx.d.dry else "dry run"
-    return verdict(ctx, card and why, f"card «{ctx.L('Arc vuole eseguire un comando')}» {bool(card)}, «Perché te lo chiedo» {why}; Nega pressed; "
-                                      f"job {outcome}; {restored}")
+    return verdict(ctx, card and why and not native and buttons[:2] == ["Nega", "Consenti una volta"] and line,
+                   f"card «{ctx.L('Arc vuole eseguire un comando')}» in the chat {bool(card)}, «Perché te lo chiedo» {why}; native sheet {native}; "
+                   f"buttons {buttons}; Nega pressed, line «Negato» {line}; job {outcome}; {restored}")
 
 
 def f071(ctx):
@@ -1195,7 +1200,7 @@ CHECKS = [
     Row("F-067", "«Rivedi o annulla»", f067),
     Row("F-068", "«Aiutanti: …»", f068),
     Row("F-069", "«Se vuoi una copia, usa Scarica.»", f069),
-    Row("F-070", "Carta di approvazione (Nega, Consenti, Consenti sempre)", f070),
+    Row("F-070", "Carta di approvazione nella chat (Nega, Consenti una volta, Consenti sempre)", f070),
     Row("F-071", "Avviso «Il progetto sta lavorando»", f071),
     Row("F-072", "Richiesta scaduta e varianti", f072),
     Row("F-073", "Suggerimenti della pagina vuota", f073),

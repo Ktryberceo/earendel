@@ -266,8 +266,8 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var navigationFailures = 0
     private var setupProcess: Process?
     private var heavyToken = ""
-    /// The confirmation cards on screen now (showConfirmation).
-    private var confirmationsOnScreen: Set<String> = []
+    /// Arc's questions and approvals as cards inside the chat (ChatCards.swift): no native window.
+    let chatCards = ChatCardsBridge()
     /// The local account's token, once the chat has opened; empty before.
     var localToken: String { heavyToken }
 
@@ -425,34 +425,6 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         }
     }
 
-    /// The one confirmation card (commands and connector writes, final26 points 33 and 40): the chat
-    /// that asked comes in front, then the card on the work window. Nega is the default (Invio); the
-    /// host's own wait ends an unanswered card as Nega.
-    func showConfirmation(_ card: Confirmation, _ done: @escaping (CommandAnswer) -> Void) {
-        // One card per request on screen, however many times it is asked for (Apri, the poll).
-        guard !confirmationsOnScreen.contains(card.id) else { return }
-        confirmationsOnScreen.insert(card.id)
-        let done: (CommandAnswer) -> Void = { [weak self] answer in
-            self?.confirmationsOnScreen.remove(card.id)
-            done(answer)
-        }
-        if let chat = card.chatID, chat != shownChat { openChat(chat) }
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.messageText = card.title
-        alert.informativeText = card.text
-        for (index, title) in card.buttons.enumerated() {
-            alert.addButton(withTitle: title).keyEquivalent = index == 0 ? "\r" : ""
-        }
-        let answer: (NSApplication.ModalResponse) -> Void = { response in done(card.answerFor(response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue)) }
-        if window.attachedSheet == nil {
-            alert.beginSheetModal(for: window, completionHandler: answer)
-        } else {
-            answer(alert.runModal())
-        }
-    }
-
     /// Impostazioni › Spazio di lavoro › Importa: a copy of that repository among Arc's projects.
     func importProject(_ folder: URL) {
         guard setupProcess?.isRunning != true else { return }
@@ -530,7 +502,9 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         ChatWindow.current = self
         ArcWorkSettings.register()
         arcActivity.openChat = { [weak self] id in self?.openChat(id) }
-        arcActivity.presentConfirmation = { [weak self] card, done in self?.showConfirmation(card, done) }
+        arcActivity.onConfirmations = { [weak self] cards in self?.chatCards.update(cards) }
+        chatCards.onAnswer = { [weak self] card, answer, done in self?.arcActivity.send(card, answer, done) }
+        chatCards.onOpen = { [weak self] chat in self?.openChat(chat) }
         UNUserNotificationCenter.current().delegate = arcActivity
         ArcActivityWatcher.registerCategories()
         let look = AppearanceSettings(.standard)
@@ -673,11 +647,13 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         configuration.userContentController.addUserScript(workspaceScript())
         // The voice call's numbers (loader.js) go to Application Support/Earendel/voice.log.
         configuration.userContentController.add(VoiceLog(), name: VoiceLog.name)
+        chatCards.attach(to: configuration.userContentController)
         if let url = Bundle.main.url(forResource: "heavy-discovery", withExtension: "js"),
            let script = try? String(contentsOf: url, encoding: .utf8) {
             configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
         let view = WKWebView(frame: root.bounds, configuration: configuration)
+        chatCards.webView = view
         // Behind and around the page (overscroll, before the first paint): the page's own colour.
         view.underPageBackgroundColor = EarendelPalette.page
         view.pageZoom = CGFloat(AppearanceSettings(.standard).interfaceScale) / 100
@@ -1320,15 +1296,15 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
-    /// What Arc waits on the person for (commands, connector writes): each shown once as a card in
-    /// its chat, with the notification «Approvazione richiesta» (Apri brings the card back).
+    /// What Arc waits on the person for (commands, connector writes, a job's questions): all of it
+    /// to the chat's cards at every read, and the notification «Approvazione richiesta» once per
+    /// request (Apri opens its chat, where the card is).
     private var confirmationsShown: Set<String> = []
-    private var confirmationsPending: [String: Confirmation] = [:]
     private var confirmationsReading = false
-    /// Shows the card and calls back with the answer; the work window sets it.
-    var presentConfirmation: ((Confirmation, @escaping (CommandAnswer) -> Void) -> Void)?
+    /// The requests now pending, at every read; the work window gives them to the chat's cards.
+    var onConfirmations: (([Confirmation]) -> Void)?
     private func readConfirmations() {
-        guard !token.isEmpty, presentConfirmation != nil, !confirmationsReading else { return }
+        guard !token.isEmpty, onConfirmations != nil, !confirmationsReading else { return }
         confirmationsReading = true
         let group = DispatchGroup()
         var commands: [String: Any]?
@@ -1354,23 +1330,22 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
         group.notify(queue: .main) { [weak self] in
             guard let self else { return }
             self.confirmationsReading = false
+            // A list that could not be read is skipped, not taken as «nothing pending».
+            guard commands != nil, connectors != nil, questions != nil else { return }
             let cards = Confirmation.list(commands: commands, connectors: connectors, questions: questions)
-            self.confirmationsPending = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             for card in cards where !self.confirmationsShown.contains(card.id) {
                 self.confirmationsShown.insert(card.id)
                 if ArcNotice.approval.allowed(.standard) {
                     self.post((card.title, String(card.text.prefix(240))), id: "arc-confirm-\(card.id)", chat: card.chatID, confirmation: card.id)
                 }
-                self.present(card)
             }
+            self.onConfirmations?(cards)
         }
     }
 
-    private func present(_ card: Confirmation) {
-        presentConfirmation?(card) { [weak self] answer in self?.answerConfirmation(card, answer) }
-    }
-
-    private func answerConfirmation(_ card: Confirmation, _ answer: CommandAnswer) {
+    /// The person's answer from a chat card, sent with the app's token; `done` gets the host's
+    /// status (0 when it did not answer).
+    func send(_ card: Confirmation, _ answer: CommandAnswer, _ done: @escaping (Int) -> Void) {
         let (path, body) = card.answer(answer)
         var request = URLRequest(url: URL(string: "http://127.0.0.1:47321" + path)!)
         request.httpMethod = "POST"
@@ -1378,8 +1353,10 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        URLSession.shared.dataTask(with: request).resume()
-        confirmationsPending[card.id] = nil
+        URLSession.shared.dataTask(with: request) { _, response, _ in
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            DispatchQueue.main.async { done(status) }
+        }.resume()
     }
 
     /// A chat now waiting for the person (a question, an approval): one notification each time.
@@ -1462,12 +1439,10 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let chat = response.notification.request.content.userInfo["chat_id"] as? String ?? ""
-        let confirmation = response.notification.request.content.userInfo["confirmation"] as? String
         DispatchQueue.main.async {
             NSApp.activate(ignoringOtherApps: true)
             if validChatID(chat) { self.openChat?(chat) }
-            // «Apri» on a confirmation: its card again, if it still waits and none is on screen.
-            if let id = confirmation, let card = self.confirmationsPending[id] { self.present(card) }
+            // «Apri» on a confirmation opens its chat too: the card is there (ChatCards.swift).
             completionHandler()
         }
     }
@@ -1763,6 +1738,7 @@ extension ChatWindow: NSMenuItemValidation {
             if code == 200, let list = value?["sessions"] as? [[String: Any]] {
                 let rows = list.compactMap(SessionRow.init)
                 self.arcActivity.sessionsChanged(rows)
+                self.chatCards.titles = Dictionary(rows.map { ($0.chatID, $0.title) }, uniquingKeysWith: { a, _ in a })
                 self.autoArchive(rows)
                 self.sidebar.show(rows: rows)
             } else if code == 404 {

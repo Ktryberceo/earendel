@@ -354,6 +354,17 @@ impl Journal {
                 summary.insert(key.into(), v.clone());
             }
         }
+        // What the person answered a job's question (H-047, final28r: it was dropped, so nobody could
+        // tell afterwards what the job was told), cut to the longest answer the card takes.
+        if call.tool == crate::person_questions::NAME {
+            if let Some(answer) = result.get("answer") {
+                let cut = answer.as_str().map_or(Value::Null, |a| json!(a.chars().take(crate::person_questions::ANSWER_CHARS).collect::<String>()));
+                summary.insert("answer".into(), cut);
+            }
+            if let Some(written) = result.get("written") {
+                summary.insert("written".into(), written.clone());
+            }
+        }
         let row = obj(vec![
             ("call_id", json!(call.call_id)),
             ("ok", json!(ok)),

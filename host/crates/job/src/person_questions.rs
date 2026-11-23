@@ -3,7 +3,8 @@
 //! start (earendel-host's person_questions.rs, a card in the app like a command approval); without
 //! it (bench runner, bridge, tests) the tool is not offered and the tools stay as they were.
 //!
-//! The answer is one of the options or «Decidi tu»; a question nobody answers in time is «Decidi tu».
+//! The answer is one of the options, the person's own words (the card's free field) or «Decidi tu»;
+//! a question nobody answers in time is «Decidi tu».
 //! At most [`PER_JOB`] questions a job: a model that asks instead of working is stopped.
 
 use serde_json::{json, Value};
@@ -16,12 +17,25 @@ pub const PER_JOB: usize = 3;
 pub const MAX_OPTIONS: usize = 3;
 pub const QUESTION_CHARS: usize = 500;
 pub const OPTION_CHARS: usize = 80;
+/// The longest answer the person may write in the card's free field.
+pub const ANSWER_CHARS: usize = 500;
+
+/// The person's answer to a question.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// The option at this index.
+    Choice(usize),
+    /// The person's own words, from the card's free field.
+    Text(String),
+    /// «Decidi tu», no answer in time, or the question withdrawn.
+    Arc,
+}
 
 pub trait Questions: Send + Sync {
     /// A new question for the person; its id. `chat` is the chat the job belongs to, when known.
     fn ask(&self, question: &str, options: &[String], chat: &str) -> String;
-    /// None while waiting; Some(Some(i)) option i; Some(None) left to Arc or expired.
-    fn answer(&self, id: &str) -> Option<Option<usize>>;
+    /// None while waiting, then the person's answer ([`Answer::Arc`] when left to Arc or expired).
+    fn answer(&self, id: &str) -> Option<Answer>;
     /// The asker stopped waiting (cancelled, deadline): the card goes.
     fn withdraw(&self, id: &str);
 }
@@ -74,18 +88,23 @@ pub fn options(value: &Value) -> Result<Vec<String>, &'static str> {
     Ok(out)
 }
 
-/// Waits for `gate`'s answer: the chosen option, or None (left to Arc, expired, withdrawn).
-/// `left` is the seconds the job may wait; `cancelled` is checked every second.
-pub async fn wait(gate: &dyn Questions, question: &str, options: &[String], chat: &str, left: f64, cancelled: &dyn Fn() -> bool) -> Option<usize> {
+/// Waits for `gate`'s answer: an option within `options`, the person's words, or [`Answer::Arc`]
+/// (left to Arc, expired, withdrawn). `left` is the seconds the job may wait; `cancelled` is
+/// checked every second.
+pub async fn wait(gate: &dyn Questions, question: &str, options: &[String], chat: &str, left: f64, cancelled: &dyn Fn() -> bool) -> Answer {
     let id = gate.ask(question, options, chat);
     let started = std::time::Instant::now();
     loop {
         if let Some(answer) = gate.answer(&id) {
-            return answer.filter(|i| *i < options.len());
+            return match answer {
+                Answer::Choice(i) if i < options.len() => Answer::Choice(i),
+                Answer::Text(text) if !text.trim().is_empty() => Answer::Text(text.trim().chars().take(ANSWER_CHARS).collect()),
+                _ => Answer::Arc,
+            };
         }
         if cancelled() || started.elapsed().as_secs_f64() >= left {
             gate.withdraw(&id);
-            return None;
+            return Answer::Arc;
         }
         tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
     }

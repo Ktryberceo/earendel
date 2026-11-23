@@ -475,6 +475,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-11-23 — H-047's «the job did not get the choice» was a journal that drops the answer.** final28r,
+  journals `20261104T143458791Z-0a659969` and `20261105T000101211Z-00a51310`: the `result` record of the
+  `ask_person` call was `{"summary": {"ok": true}}` because `Journal::result` kept only ok, reason,
+  exit_code and output. No log records the POST to `/earendel/questions`, so whether the job got the
+  option could not be told either way; the check looked for the option's text in that record and could
+  never pass. Fix: the summary keeps `answer` (null for «Decidi tu», cut to 500) and `written` for
+  `ask_person` only. A tool whose result carries the person's input needs it in the journal, or no
+  check and no later reader can see it. Test: `journal_tests::an_ask_person_result_keeps_the_persons_answer`.
+
 - **2026-11-03 — A stop the sandbox gives one command is not the job's cancel.** final28d job «somma-web»
   (request f5a4b6b3, journal `20261103T101736370Z-94b77cdc`, seq 63-69) ended `cancelled` at 283 s with
   nobody pressing Stop. It was first blamed on a chat page reload, but the page did not reload: no `GET /` after
