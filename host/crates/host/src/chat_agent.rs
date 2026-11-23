@@ -1172,7 +1172,7 @@ const QUESTION_STARTS: [&str; 31] = [
     "do", "did",
 ];
 /// Prepositions a question may open with before its question word ("in che anno…?", "da quale città…?").
-/// «ogni quanti secondi…?», «every how many…?» (live final28r H-071) open the same way.
+/// A frequency question («ogni quanti giorni…?», «every how many…?») opens the same way.
 const QUESTION_PREPOSITIONS: [&str; 21] = ["in", "a", "ad", "da", "di", "per", "con", "su", "tra", "fra",
                                           "by", "on", "at", "for", "from", "to", "of", "with", "ogni", "every", "each"];
 /// Words a follow-up question may start with before its question word ("e quale conviene?").
@@ -1247,9 +1247,9 @@ pub fn clear_chat_text(text: &str) -> bool {
     question_form(trimmed)
 }
 
-/// The message without a short leading tag in brackets («[prova] Chi…?», «[urgente] Quando…?»): the
-/// tag labels the message, it is not its first word (live final28r H-070/H-071: «[prova]» hid the
-/// question word and the turn waited 15-19 s for the classifier).
+/// The message without a short leading tag in brackets («[urgente] Quando…?», «[nota] Chi…?»): the
+/// tag labels the message, it is not its first word (live final28r: a tag hid the question word and
+/// the turn waited 15-19 s for the classifier).
 fn without_tag(trimmed: &str) -> &str {
     match trimmed.strip_prefix('[').and_then(|rest| rest.split_once(']')) {
         Some((tag, rest)) if text::len(tag) <= 24 && !tag.contains('[') && !rest.trim().is_empty() => rest.trim_start(),
@@ -1476,7 +1476,7 @@ const DETERMINERS: [&str; 12] = ["questo", "quest", "l", "lo", "il", "un", "dell
 /// downloads or exports a result still does.
 fn asks_for_work_on_tables(text: &str) -> bool {
     // «Mi fai vedere…», «fammi sapere…» ask to be shown the table's figures, not for work (live
-    // final28r H-072: «Mi fai vedere com'è andata con le bollette anno per anno?» went to the classifier).
+    // final28r: such a request went to the classifier, 20 s).
     let mut plain = format!(" {} ", plain_words(text).join(" "));
     for show in ["mi fai vedere", "fammi vedere", "mi fai sapere", "fammi sapere", "mi fai capire", "fammi capire"] {
         plain = plain.replace(&format!(" {show} "), " mostrami ");

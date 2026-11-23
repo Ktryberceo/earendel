@@ -904,17 +904,31 @@ fn a_command_on_attached_tables_becomes_the_chat() {
     assert_eq!(command("Taglia i primi dieci secondi", "clip.mp4")["route"], json!("command"));
 }
 
-/// Live final28r H-070…H-072 (2026-11-05 01:13-01:16): the live suite's own words, «[prova]» mark
-/// included, on an attached text or table went to the classifier (chat/model 14.7-20.1 s).
+/// Live final28r H-070…H-072 (2026-11-05): questions on attached files went to the classifier
+/// (14.7-20.1 s) for three generic reasons, checked here on requests never used by the inventory:
+/// a short tag in brackets before the question, a question opening with «ogni / every / each»
+/// before its question word, and «mi fai vedere / fammi sapere…» on a table, which asks to be shown
+/// the figures, not for work. Work keeps going to the classifier.
 #[test]
-fn the_live_suites_questions_on_attached_files_route_by_rule() {
+fn tags_frequency_questions_and_show_me_on_attachments_route_by_rule() {
     for (text, name) in [
-        ("[prova] Chi diresse il restauro della torre?", "diario-84904.txt"),
-        ("[prova] Quante navi avvistate risultano in tutto nel registro del faro? In che anno fu acceso per la prima volta il faro di Isola Bersaglio? Ogni quanti secondi la lanterna di Isola Bersaglio compie un giro completo? Rispondi in tre righe.", "cronaca-16904.txt"),
-        ("[prova] Mi fai vedere com'è andata con le bollette anno per anno?", "utenze-casa-82404.csv"),
+        ("[urgente] Quando scade il contratto?", "contratto.pdf"),
+        ("[nota] Chi ha firmato il verbale?", "verbale.docx"),
+        ("Ogni quanti giorni va cambiato il filtro? Chi produce la caldaia? Rispondi in due righe.", "manuale-caldaia.txt"),
+        ("Every how many hours should the pump be checked?", "maintenance.md"),
+        ("Fammi vedere quanto ho incassato mese per mese", "incassi.xlsx"),
+        ("Mi fai sapere qual è stata la spesa più alta?", "spese-auto.csv"),
     ] {
         let (route, asked) = routed(&mut live_attached(text, name), false, &mut Routes::new());
         let route = route.unwrap();
         assert_eq!((route["source"].clone(), route["route"].clone(), asked), (json!("rule"), json!("chat"), 0), "{text}");
+    }
+    for (text, name) in [
+        ("[urgente] Scrivi uno script che conta le righe del file", "registro.txt"),
+        ("Mi fai un programma che somma gli importi?", "spese-auto.csv"),
+        ("Fammi vedere i totali e salvali in un file Excel", "incassi.xlsx"),
+        ("[nota] Correggi gli errori nel documento", "lettera.docx"),
+    ] {
+        assert_eq!(routed(&mut live_attached(text, name), false, &mut Routes::new()).1, 1, "{text}: still the classifier");
     }
 }
