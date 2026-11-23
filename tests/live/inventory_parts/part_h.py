@@ -1028,7 +1028,10 @@ def h076(ctx):
     ctx.d.wait(lambda: any(r.get("event") == "first_content" for r in ctx.events.records(since)), 60)
     bar = ctx.d.find("AXStaticText", "v~" + ctx.L("Arc al lavoro"), window=WORK, limit=1)
     cm.open_activity(ctx)
-    listed = ctx.d.wait(lambda: ctx.d.find("*", "~" + ctx.L("Risponde in chat"), limit=1), 8)
+    # The card's detail is a static text: its words are its value, not its title (final28s showed
+    # «IN CORSO | Arc | … | Risponde in chat · In attesa della risposta.» while find("~…") found nothing).
+    listed = ctx.d.wait(lambda: ctx.d.find("*", "~" + ctx.L("Risponde in chat"), limit=1)
+                        or any(ctx.L("Risponde in chat") in t for t in cm.jobs_text(ctx)), 8)
     ended = any(r.get("event") == "terminal" for r in ctx.events.records(since))
     texts = cm.jobs_text(ctx)
     at = next((i for i, t in enumerate(texts) if t == ctx.L("IN CORSO")), 0)
