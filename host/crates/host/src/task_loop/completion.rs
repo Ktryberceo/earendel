@@ -394,7 +394,12 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
                     // Only proposed: the answer must say it waits for confirmation.
                     Ok(Some(entry)) if !entry.confirmed => crate::personal_memory::add_proposed_note(&mut body, &entry.text),
                     Ok(_) => {}
-                    Err(error) => eprintln!("[earendel-host] memoria: {error}"),
+                    Err(error) => {
+                        eprintln!("[earendel-host] memoria: {error}");
+                        if let Some(note) = crate::personal_memory::refused_note(&error) {
+                            crate::personal_memory::add_system_note(&mut body, &note);
+                        }
+                    }
                 }
             }
         }

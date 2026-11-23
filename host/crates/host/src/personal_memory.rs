@@ -449,6 +449,14 @@ pub fn proposed_note(text: &str) -> String {
 
 /// `body` with [`proposed_note`] at the end of its first system message (one at the top when there
 /// is none): the chat templates refuse a system message anywhere but first.
+/// What the chat says when a «ricorda che …» could not be proposed: only a full list of proposals
+/// is the person's to fix (live final28r H-082); other errors stay in the log.
+pub fn refused_note(error: &str) -> Option<String> {
+    (error == "too_many_pending").then(|| format!(
+        "<memoria>The person asked to remember something, but nothing was proposed: the Memoria page already holds {MAX_PENDING} proposals waiting for the person. Say exactly that in one short sentence in the person's language (Italian: «Non l'ho proposto: ci sono già {MAX_PENDING} proposte da confermare nella pagina Memoria; conferma o elimina quelle, poi ripetimelo.»). Never write that you added, saved, stored, recorded or will remember it. Do not call the ricorda tool.</memoria>"
+    ))
+}
+
 pub fn add_proposed_note(body: &mut Value, text: &str) {
     add_system_note(body, &proposed_note(text));
 }
@@ -543,6 +551,28 @@ pub fn answer(path: &Path, method: &str, route: &str, body: &[u8], now: i64) -> 
 
 #[cfg(test)]
 mod tests {
+
+    /// Live final28r H-082: with ten proposals waiting, «Tieni a mente che …» added nothing, the error
+    /// went only to the log, and the answer said «Memoria non aggiornata» then «Ho registrato…». The
+    /// chat is told why nothing was proposed, in words the person can act on.
+    #[test]
+    fn a_full_list_of_proposals_is_said_in_the_chat() {
+        let dir = std::env::temp_dir().join(format!("memoria-piena-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("u.json");
+        let mut full = Memory::default();
+        for n in 0..MAX_PENDING {
+            full.add(&format!("proposta {n}"), "proposal", false, 1).unwrap();
+        }
+        save(&file, &full).unwrap();
+        let refused = keep_explicit(&file, "Tieni a mente che preferisco i grafici a barre", 2, Some("c1")).unwrap_err();
+        let note = refused_note(&refused).expect("a note for a full list");
+        assert!(note.contains(&format!("{MAX_PENDING} proposte")) && note.contains("pagina Memoria"), "{note}");
+        assert!(note.contains("Never write that you added"), "{note}");
+        assert_eq!(refused_note("disk on fire"), None, "other errors stay in the log");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {

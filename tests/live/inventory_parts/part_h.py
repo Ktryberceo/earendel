@@ -1020,7 +1020,8 @@ def h075(ctx):
 @row("H-076", "Regression final27: while a chat answers, the status bar and Attività di Arc «IN CORSO» agree")
 def h076(ctx):
     new_session(ctx)
-    text = f"{TEST_PREFIX} Scrivi un racconto di circa duecento parole su un faro e un gabbiano."
+    # Six hundred words: two hundred (≈5 s on Heavy) could end before the page opened (final28r).
+    text = f"{TEST_PREFIX} Scrivi un racconto di circa seicento parole su un faro e un gabbiano."
     ctx.type_in_composer(text)
     since = ctx.events.mark()
     ctx.submit(text, since, "typed")
@@ -1028,13 +1029,20 @@ def h076(ctx):
     bar = ctx.d.find("AXStaticText", "v~" + ctx.L("Arc al lavoro"), window=WORK, limit=1)
     cm.open_activity(ctx)
     listed = ctx.d.wait(lambda: ctx.d.find("*", "~" + ctx.L("Risponde in chat"), limit=1), 8)
-    ctx.note("Attività di Arc", short(" | ".join(cm.jobs_text(ctx)), 240))
+    ended = any(r.get("event") == "terminal" for r in ctx.events.records(since))
+    texts = cm.jobs_text(ctx)
+    at = next((i for i, t in enumerate(texts) if t == ctx.L("IN CORSO")), 0)
+    ctx.note("Attività di Arc", short(" | ".join(texts[at:]), 240))
     cm.close_activity(ctx)
-    ctx.check("status bar «Arc al lavoro» while it answers", bar or ctx.d.dry, "")
-    ctx.check("Attività di Arc lists «Arc · Risponde in chat»", listed or ctx.d.dry, "")
+    invalid = not listed and ended and not ctx.d.dry
+    if not invalid:
+        ctx.check("status bar «Arc al lavoro» while it answers", bar or ctx.d.dry, "")
+        ctx.check("Attività di Arc lists «Arc · Risponde in chat»", listed or ctx.d.dry, "")
     ctx.d.wait(lambda: any(r.get("event") == "terminal" for r in ctx.events.records(since)), 240)
     ctx.work_window()
     finish(ctx, text, "in-corso")
+    if invalid:
+        raise Blocked("the answer ended before Attività di Arc showed: nothing was in progress to list")
 
 
 @row("H-077", "Regression final27 21:56: searching the model selector shows no Ollama «Scarica» row")
@@ -1100,6 +1108,12 @@ def h081(ctx):
 def h082(ctx):
     fact = f"preferisco i grafici a barre orizzontali con etichette {ctx.rng.choice(hf.WORDS)}"
     folder = SUPPORT / "memory"
+    # Ten proposals waiting refuse the next (personal_memory.rs MAX_PENDING): final28r found ten left
+    # by earlier runs of this row, so the measurement says nothing then.
+    waiting = [e for p in (folder.glob("*.json") if folder.exists() else []) for e in json.loads(p.read_text() or "{}").get("entries", [])
+               if not e.get("confirmed")]
+    if len(waiting) >= 10 and not ctx.d.dry:
+        raise Blocked(f"Memoria already holds {len(waiting)} proposals waiting: a new one is refused by design (MAX_PENDING)")
     since = time.time() - 2
     new_session(ctx)
     # Without «[prova]» in front: a proposal is recognised only at the message's start
@@ -1112,8 +1126,30 @@ def h082(ctx):
         if p.stat().st_mtime >= since:
             hits += p.read_text(errors="replace").count(fact.split(" etichette ")[1])
     ctx.check("exactly one proposal holds the fact", ctx.d.dry or hits == 1, f"{hits} occurrences in memory/*.json")
-    ctx.note("cleanup", f"proposal «{fact}» left in Memoria › Da confermare for the coordinator to delete")
     finish(ctx, turn.question, "memoria")
+    ctx.note("cleanup", f"this row's proposal «{fact}»: " + delete_own_proposal(ctx, fact))
+
+
+def delete_own_proposal(ctx, fact: str) -> str:
+    """The row's own proposal deleted on the Memoria page («Elimina: …», then the alert's Elimina), so
+    the next runs find room (final28r: ten left by earlier runs refused the eleventh)."""
+    if ctx.d.dry:
+        return "dry"
+    entries = lambda: [e for p in (SUPPORT / "memory").glob("*.json") for e in json.loads(p.read_text() or "{}").get("entries", [])]
+    texts = [e.get("text", "") for e in entries() if not e.get("confirmed") and fact.split(" etichette ")[1] in e.get("text", "")]
+    if not texts:
+        return "none to delete"
+    ctx.work_window()
+    ctx.d.press("AXButton", "=" + ctx.L("Memoria"), window=WORK, required=False)
+    time.sleep(1.5)
+    for text in texts:
+        ctx.d.press("AXButton", "=" + ctx.L("Elimina: ") + text, window=WORK, required=False)
+        alert = ctx.d.wait(lambda: [r for r in ctx.d.find("AXButton", "=" + ctx.L("Elimina"), limit=5) if r.get("window") != WORK], 5) or []
+        if alert:
+            ctx.d.press("AXButton", "=" + ctx.L("Elimina"), window=alert[0]["window"], required=False)
+    gone = ctx.d.wait(lambda: not any(e.get("text") in texts for e in entries()), 8)
+    ctx.d.press("AXButton", "=" + ctx.L("Torna alla conversazione"), window=WORK, required=False)
+    return "deleted" if gone else f"still there ({texts}): delete it on the Memoria page"
 
 
 # =================================================================================================
