@@ -76,6 +76,9 @@ pub struct FacadeConfig {
     /// Called after «Usa per» changed a level, with the catalog as it is now: the preset is
     /// rewritten from it and the router reloads it.
     pub on_catalog: Option<Arc<dyn Fn(&Catalog) + Send + Sync>>,
+    /// llama-server's own measure of a file for «Usa per» and the inspection of a file on this Mac
+    /// ([`crate::role_files::measure_with_server`]); `None` estimates from the file's shape.
+    pub measure: Option<Arc<dyn Fn(&crate::role_files::RoleFile, &str, &[u32]) -> Result<Vec<crate::role_files::Measured>, String> + Send + Sync>>,
     /// Where the catalog's files come from (Hugging Face; a fake in tests).
     pub offers_base: String,
     /// GB macOS has available now ([`crate::memory::available_gb`]): Heavy's slots are chosen from
@@ -159,6 +162,7 @@ impl FacadeConfig {
             settings_file: None,
             catalog_base: None,
             on_catalog: None,
+            measure: None,
             offers_base: crate::offer_downloads::HUGGING_FACE.to_string(),
             available_memory: None,
             macos_available: None,
@@ -2404,7 +2408,8 @@ fn use_for(inner: &Inner, body: &Value) -> Result<Value, String> {
         .into_iter().next().map(|(_, f)| f).ok_or(tr("serve il percorso completo di un file .gguf"))?;
     let mut e = inner.base.entries.iter().find(|e| e.role == role).cloned().ok_or(tr("questo livello non c'è"))?;
     let kv = e.kv_cache.clone().unwrap_or_else(|| "f16".into());
-    let checked = crate::role_files::check(&file, &kv, e.slots, crate::catalog::NATIVE_CTX)?;
+    let room = inner.cfg.memory_bytes.map(|m| crate::role_files::room_gb(role, m));
+    let checked = crate::role_files::check_measured(&file, &kv, crate::catalog::NATIVE_CTX, room, inner.cfg.measure.as_deref().map(|m| m as &crate::role_files::Measure))?;
     if let Some(memory) = inner.cfg.memory_bytes {
         if !crate::role_files::fits(role, checked.gb, memory) {
             return Err(trf!("serve {:.1} GB di memoria: è più di quanto questo Mac lascia ai modelli", checked.gb));
@@ -2932,7 +2937,7 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             if !inner.cfg.cloud.as_ref().is_some_and(|c| c.admin(req.header(crate::cloud::ADMIN_HEADER))) {
                 return Response::error(403, "forbidden: Earendel's settings only");
             }
-            match crate::model_search::inspect(&body, crate::settings::DEFAULT_KV_CACHE, inner.cfg.memory_bytes) {
+            match crate::model_search::inspect(&body, crate::settings::DEFAULT_KV_CACHE, inner.cfg.memory_bytes, inner.cfg.measure.as_deref().map(|m| m as &crate::role_files::Measure)) {
                 Ok(v) => Response::json(200, &v),
                 Err(e) => Response::error(400, &e),
             }

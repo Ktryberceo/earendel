@@ -239,7 +239,7 @@ fn version_and_tags() {
     assert_eq!(status, 200);
     let v: Value = serde_json::from_slice(&body).unwrap();
     assert!(v["version"].as_str().is_some());
-    assert_eq!(v["engine"], "llama.cpp b11960");
+    assert_eq!(v["engine"], format!("llama.cpp {}", earendel_engine::LLAMA_CPP_RELEASE));
     let (_, body) = request(w.port, "GET", "/api/tags", None);
     let tags: Value = serde_json::from_slice(&body).unwrap();
     let names: Vec<&str> = tags["models"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap()).collect();

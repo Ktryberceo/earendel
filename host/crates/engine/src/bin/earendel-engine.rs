@@ -46,7 +46,11 @@ fn catalog(s: &Settings) -> Catalog {
     for (role, file) in &s.roles {
         let Some(e) = c.entries.iter_mut().find(|e| e.role == *role && !e.embedding) else { continue };
         let kv = e.kv_cache.clone().unwrap_or_else(|| "f16".into());
-        match earendel_engine::role_files::check(file, &kv, e.slots, earendel_engine::catalog::NATIVE_CTX) {
+        let server = llama_server();
+        let measure = |f: &earendel_engine::role_files::RoleFile, kv: &str, c: &[u32]| earendel_engine::role_files::measure_with_server(&server, f, kv, c);
+        let measured: Option<&earendel_engine::role_files::Measure> = if server.is_file() { Some(&measure) } else { None };
+        let room = (memory_bytes() > 0).then(|| earendel_engine::role_files::room_gb(*role, memory_bytes()));
+        match earendel_engine::role_files::check_measured(file, &kv, earendel_engine::catalog::NATIVE_CTX, room, measured) {
             Ok(checked) if memory_bytes() == 0 || earendel_engine::role_files::fits(*role, checked.gb, memory_bytes()) => {
                 earendel_engine::role_files::apply(e, file, &checked);
                 log(&format!("{} uses {} ({}, {:.1} GB, ctx {})", e.name, file.gguf.display(), checked.architecture, checked.gb, checked.ctx));
@@ -211,6 +215,11 @@ fn serve() -> i32 {
     log(&format!("memory plan: {:.1} GB for the models, resident {}", models_budget(&s), earendel_engine::plan::Plan::new(models_budget(&s), &c.entries).resident.iter().map(|r| format!("{} ({} slot{}, {:.1} GB)", r.id, r.slots, if r.slots == 1 { "" } else { "s" }, r.gb)).collect::<Vec<_>>().join(", ")));
     cfg.memory_bytes = Some(memory_bytes()).filter(|b| *b > 0);
     cfg.settings_file = Some(settings_file());
+    // «Usa per» and a file's inspection measured by llama-server itself (role_files.rs).
+    let server = llama_server();
+    if server.is_file() {
+        cfg.measure = Some(Arc::new(move |f: &earendel_engine::role_files::RoleFile, kv: &str, c: &[u32]| earendel_engine::role_files::measure_with_server(&server, f, kv, c)));
+    }
     if !s.allow_pull {
         cfg.registry = String::new();
     } else {

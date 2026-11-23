@@ -56,9 +56,141 @@ pub fn check(file: &RoleFile, kv_cache: &str, slots: u32, max_ctx: u32) -> Resul
 
 /// Whether `need_gb` fits a level beside what it keeps loaded on a Mac of `memory_bytes`.
 pub fn fits(role: Role, need_gb: f64, memory_bytes: u64) -> bool {
+    need_gb <= room_gb(role, memory_bytes)
+}
+
+/// GB a level may take on a Mac of `memory_bytes`: the models' budget, less Light kept loaded beside
+/// Medium or Heavy.
+pub fn room_gb(role: Role, memory_bytes: u64) -> f64 {
     let budget = models_budget_gb(memory_bytes);
-    let room = if role == Role::Light { budget } else { budget - crate::catalog::memory_gb(Role::Light, 1) };
-    need_gb <= room
+    if role == Role::Light { budget } else { budget - crate::catalog::memory_gb(Role::Light, 1) }
+}
+
+/// llama-server's own measure of a file at one context (its router's dry measure, no weights
+/// loaded): GB on the GPU for weights, cache and compute buffers together, and the cache alone.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Measured {
+    pub ctx: u32,
+    pub gb: f64,
+    pub context_gb: f64,
+}
+
+/// Measures `file` with KV cache `kv` at each context of the list.
+pub type Measure<'a> = dyn Fn(&RoleFile, &str, &[u32]) -> Result<Vec<Measured>, String> + 'a;
+
+/// The contexts a measured file is tried at, largest first: 256K, then less when it does not fit.
+pub const CONTEXTS: [u32; 6] = [262_144, 196_608, 131_072, 98_304, 65_536, 32_768];
+
+/// [`check`] with llama-server's own measure when there is one: the formula there counts weights,
+/// cache and a fixed 1.2 GB of buffers, and misses what a new architecture adds (Inkling 2 Mini,
+/// 2026-11-23: 27.3 GB of compute buffers at 256K, 49 GB in all where the formula said about 23).
+/// The file gets the largest of [`CONTEXTS`], at most what it was trained for and `max_ctx`, whose
+/// measure fits `room_gb` (`None`: the largest); when none fits, the smallest, which the level's own
+/// [`fits`] then refuses.
+pub fn check_measured(file: &RoleFile, kv_cache: &str, max_ctx: u32, room_gb: Option<f64>, measure: Option<&Measure>) -> Result<Checked, String> {
+    let Some(measure) = measure else { return check(file, kv_cache, 1, max_ctx) };
+    let meta = crate::gguf::metadata(&file.gguf).map_err(|e| format!("{}: non si legge come GGUF ({e})", file.gguf.display()))?;
+    let architecture = meta.get("general.architecture").and_then(Value::as_str).ok_or("il file GGUF non dice la sua architettura")?.to_string();
+    let trained = meta.get(&format!("{architecture}.context_length")).and_then(Value::as_u64).unwrap_or(u64::from(max_ctx));
+    let top = u32::try_from(trained.min(u64::from(max_ctx))).unwrap_or(max_ctx);
+    let mut contexts: Vec<u32> = vec![top];
+    contexts.extend(CONTEXTS.iter().copied().filter(|&c| c < top));
+    let mut bytes = std::fs::metadata(&file.gguf).map_err(|e| e.to_string())?.len();
+    if let Some(p) = &file.mmproj {
+        bytes += std::fs::metadata(p).map_err(|e| e.to_string())?.len();
+    }
+    let measured = measure(file, kv_cache, &contexts)?;
+    let fitting = measured.iter().filter(|m| room_gb.is_none_or(|r| m.gb <= r)).max_by_key(|m| m.ctx);
+    let chosen = fitting.or_else(|| measured.iter().min_by_key(|m| m.ctx)).ok_or("llama-server non ha misurato il file")?;
+    Ok(Checked { architecture, ctx: chosen.ctx, bytes, gb: chosen.gb, gb_per_slot: chosen.context_gb })
+}
+
+/// [`Measure`] by llama-server itself: a router on a free loopback port with one preset section per
+/// context, whose dry measure (no weights loaded, seconds per model) is read from `GET /models`;
+/// then stopped. The sum of the GPU's weights, cache and compute is the figure the catalog's own
+/// models use ([`crate::catalog::memory_gb`]: Light 5.05 + 4.62 + 1.43 = 11.09 GB).
+pub fn measure_with_server(server: &Path, file: &RoleFile, kv_cache: &str, contexts: &[u32]) -> Result<Vec<Measured>, String> {
+    use std::fmt::Write;
+    let path_ok = |p: &Path| {
+        let s = p.display().to_string();
+        (!s.contains('\n') && !s.contains(" ;") && !s.contains(" #")).then_some(s)
+    };
+    let model = path_ok(&file.gguf).ok_or("percorso non utilizzabile")?;
+    let dir = std::env::temp_dir().join(format!("earendel-measure-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut ini = String::from("version = 1\n\n[*]\nparallel = 1\nbatch-size = 512\nubatch-size = 512\nflash-attn = auto\nload-on-startup = false\n");
+    for ctx in contexts {
+        let _ = write!(ini, "\n[m-{ctx}]\nmodel = {model}\nctx-size = {ctx}\n");
+        if let Some(p) = file.mmproj.as_deref().and_then(path_ok) {
+            let _ = writeln!(ini, "mmproj = {p}");
+        }
+        if kv_cache != "f16" {
+            let _ = writeln!(ini, "cache-type-k = {kv_cache}\ncache-type-v = {kv_cache}");
+        }
+    }
+    let preset = dir.join("measure.ini");
+    std::fs::write(&preset, ini).map_err(|e| e.to_string())?;
+    let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(|e| e.to_string())?.port();
+    let mut child = {
+        use std::os::unix::process::CommandExt;
+        std::process::Command::new(server)
+            // The router measures only with a memory margin set (b12649); its value does not change the measure.
+            .args(["--host", "127.0.0.1", "--port", &port.to_string(), "--models-max", "0", "--models-memory-margin", "1024", "--no-webui", "--offline", "--models-preset"])
+            .arg(&preset)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .process_group(0)
+            .spawn()
+            .map_err(|e| format!("llama-server non parte: {e}"))?
+    };
+    let started = std::time::Instant::now();
+    let mut out: Vec<Measured> = Vec::new();
+    let mut failed = None;
+    while started.elapsed() < std::time::Duration::from_secs(120) && out.len() < contexts.len() && failed.is_none() {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let Some(listed) = crate::http::call(port, "GET", "/models", None, Some(std::time::Duration::from_secs(2)))
+            .ok()
+            .filter(|r| r.status == 200)
+            .and_then(|r| r.read_all().ok())
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        else {
+            continue;
+        };
+        out.clear();
+        for m in listed["data"].as_array().into_iter().flatten() {
+            let Some(ctx) = m["id"].as_str().and_then(|id| id.strip_prefix("m-")).and_then(|c| c.parse::<u32>().ok()) else { continue };
+            match m["memory"]["status"].as_str() {
+                Some("measured") => {
+                    let gpu: Vec<&Value> = m["memory"]["max"]["devices"].as_array().into_iter().flatten().filter(|d| d["kind"] == "device").collect();
+                    let sum = |k: &str| gpu.iter().filter_map(|d| d[k].as_f64()).sum::<f64>() / 1e9;
+                    out.push(Measured { ctx, gb: sum("model") + sum("context") + sum("compute"), context_gb: sum("context") });
+                }
+                Some(s) if s.contains("fail") || s.contains("error") => failed = Some(format!("llama-server non ha misurato il file ({s})")),
+                _ => {}
+            }
+        }
+        if child.try_wait().ok().flatten().is_some() {
+            failed.get_or_insert_with(|| "llama-server si è fermato durante la misura".into());
+        }
+    }
+    let pgid = child.id() as i32;
+    unsafe { libc::kill(-pgid, libc::SIGTERM) };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while child.try_wait().ok().flatten().is_none() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    unsafe { libc::kill(-pgid, libc::SIGKILL) };
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    if let Some(why) = failed {
+        return Err(why);
+    }
+    if out.len() < contexts.len() {
+        return Err("llama-server non ha misurato il file in tempo".into());
+    }
+    out.sort_by_key(|m| std::cmp::Reverse(m.ctx));
+    Ok(out)
 }
 
 /// The choices in `model-engine.json` (`roles`), level by level.
