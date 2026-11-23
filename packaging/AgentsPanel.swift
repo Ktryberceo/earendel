@@ -172,7 +172,8 @@ final class AgentRowView: NSView {
             stop.controlSize = .small
             stop.target = self
             stop.action = #selector(stopPressed(_:))
-            stop.setAccessibilityLabel(L("Ferma \(model.roleText)"))
+            // A helper's Ferma names its goal: builder parts share one role (final28r B-006).
+            stop.setAccessibilityLabel(child && !model.goal.isEmpty ? L("Ferma \(model.roleText): \(model.goal)") : L("Ferma \(model.roleText)"))
             stop.toolTip = child ? L("Ferma solo questo aiuto: Arc continua il suo lavoro") : L("Ferma tutto il lavoro di Arc")
             stop.translatesAutoresizingMaskIntoConstraints = false
             stop.setContentHuggingPriority(.required, for: .horizontal)

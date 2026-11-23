@@ -1058,6 +1058,7 @@
 "Nessun agente al lavoro" = "No agents at work";
 "%@ min %@ s" = "%@ min %@ s";
 "Ferma %@" = "Stop %@";
+"Ferma %@: %@" = "Stop %@: %@";
 "Ferma solo questo aiuto: Arc continua il suo lavoro" = "Stop only this subagent: Arc goes on with its job";
 "Ferma tutto il lavoro di Arc" = "Stop all of Arc’s work";
 "Quando Arc affida una parte del lavoro a un aiuto, lo vedi qui e puoi fermarlo." = "When Arc hands part of the work to a subagent, you see it here and can stop it.";

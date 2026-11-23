@@ -292,7 +292,12 @@ def f015(ctx):
     has = cm.thinking_menu_texts(ctx)
     old = bool(ctx.d.find("AXStaticText", "v=" + ctx.L("SFORZO"), window=WORK, web=True, limit=1))
     texts = " ".join(cm.web_texts(ctx))
-    levels = [n for n, h in LEVELS_NOW if ctx.L(n) in texts and ctx.L(h) in texts]
+    # A level is a menu item (a button whose name holds the hint span): final28r read no static
+    # text for any of them while F-017…F-020 chose each by its row, so the rows are read too.
+    def row_names(name):
+        return " ".join((r.get("desc") or "") + " " + (r.get("title") or "") for r in ctx.d.find("*", "^" + ctx.L(name), window=WORK, web=True, limit=6)
+                        if r.get("role") != "AXPopUpButton" and not (r.get("desc") or r.get("title") or "").startswith(ctx.L("Ragionamento") + ":"))
+    levels = [n for n, h in LEVELS_NOW if (ctx.L(n) in texts and ctx.L(h) in texts) or ctx.L(h) in row_names(n)]
     ctx.d.key(KEY_ESCAPE)
     closed = ctx.d.wait(lambda: not cm.thinking_menu_texts(ctx), 3)
     ok = opened and has == [ctx.L("OPZIONI"), "QUANTO RAGIONA"] and not old and len(levels) == len(LEVELS_NOW) and closed
