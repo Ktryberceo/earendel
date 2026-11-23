@@ -2,13 +2,14 @@
 //! as a card like a command approval: the options, and «Decidi tu» first (the default).
 //!
 //! - `GET /earendel/questions` → `{"pending": [{id, question, options, chat_id, seconds_left}]}`
-//! - `POST /earendel/questions/<id>` with `{"choice": n}` (0-based option) or `{"choice": null}`
-//!   («Decidi tu»)
+//! - `POST /earendel/questions/<id>` with `{"choice": n}` (0-based option), `{"choice": null}`
+//!   («Decidi tu») or `{"text": "…"}` (the card's free field, at most [`ANSWER_CHARS`])
 //!
 //! A question waits at most the approval wait (Impostazioni › Sicurezza, 2 to 30 minutes); then it
 //! counts as «Decidi tu». The signed-in person only, as the command route.
 
 use crate::arc_settings::ArcSettings;
+pub use earendel_job::person_questions::{Answer, ANSWER_CHARS};
 use earendel_job::person_questions::Questions;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -25,8 +26,8 @@ struct Pending {
     options: Vec<String>,
     chat: String,
     at: Instant,
-    /// None waiting; Some(None) «Decidi tu» or expired; Some(Some(i)) option i.
-    answer: Option<Option<usize>>,
+    /// None waiting, then the answer (Arc for «Decidi tu», expired or withdrawn).
+    answer: Option<Answer>,
 }
 
 pub struct Store {
@@ -52,7 +53,7 @@ impl Store {
     fn expire(&self, list: &mut [Pending]) {
         let wait = self.wait();
         for p in list.iter_mut().filter(|p| p.answer.is_none() && p.at.elapsed() >= wait) {
-            p.answer = Some(None);
+            p.answer = Some(Answer::Arc);
         }
     }
 
@@ -74,22 +75,32 @@ impl Store {
             ("GET", "") => (200, self.listing()),
             ("POST", rest) if rest.len() > 1 && rest.starts_with('/') => {
                 let v = serde_json::from_slice::<Value>(body).unwrap_or(Value::Null);
-                let choice = match v.get("choice") {
-                    Some(Value::Null) => None,
-                    Some(n) => match n.as_u64() {
-                        Some(n) => Some(n as usize),
+                let answer = match (v.get("choice"), v.get("text")) {
+                    (_, Some(text)) => match text.as_str().map(str::trim) {
+                        Some("") | None => return (400, json!({"reason": "text_required"})),
+                        Some(text) if text.chars().count() > ANSWER_CHARS => return (400, json!({"reason": "text_too_long"})),
+                        Some(text) => Answer::Text(text.to_string()),
+                    },
+                    (Some(Value::Null), None) => Answer::Arc,
+                    (Some(n), None) => match n.as_u64() {
+                        Some(n) => Answer::Choice(n as usize),
                         None => return (400, json!({"reason": "choice_required"})),
                     },
-                    None => return (400, json!({"reason": "choice_required"})),
+                    (None, None) => return (400, json!({"reason": "choice_required"})),
                 };
                 let mut list = self.lock();
                 self.expire(&mut list);
                 let Some(p) = list.iter_mut().find(|p| p.id == rest[1..] && p.answer.is_none()) else { return (404, json!({"reason": "not_found"})) };
-                if choice.is_some_and(|i| i >= p.options.len()) {
+                if matches!(answer, Answer::Choice(i) if i >= p.options.len()) {
                     return (400, json!({"reason": "no_such_option"}));
                 }
-                p.answer = Some(choice);
-                (200, json!({"id": p.id, "choice": choice}))
+                let row = match &answer {
+                    Answer::Choice(i) => json!({"id": p.id, "choice": i}),
+                    Answer::Text(text) => json!({"id": p.id, "choice": null, "text": text}),
+                    Answer::Arc => json!({"id": p.id, "choice": null}),
+                };
+                p.answer = Some(answer);
+                (200, row)
             }
             _ => (404, json!({})),
         }
@@ -111,21 +122,21 @@ impl Questions for Store {
             options: options.to_vec(),
             chat: chat.to_string(),
             at: Instant::now(),
-            answer: if full { Some(None) } else { None },
+            answer: if full { Some(Answer::Arc) } else { None },
         });
         id
     }
 
-    fn answer(&self, id: &str) -> Option<Option<usize>> {
+    fn answer(&self, id: &str) -> Option<Answer> {
         let mut list = self.lock();
         self.expire(&mut list);
-        list.iter().find(|p| p.id == id).map(|p| p.answer).unwrap_or(Some(None))
+        list.iter().find(|p| p.id == id).map(|p| p.answer.clone()).unwrap_or(Some(Answer::Arc))
     }
 
     fn withdraw(&self, id: &str) {
         let mut list = self.lock();
         if let Some(p) = list.iter_mut().find(|p| p.id == id && p.answer.is_none()) {
-            p.answer = Some(None);
+            p.answer = Some(Answer::Arc);
         }
     }
 }
@@ -160,9 +171,23 @@ mod tests {
         assert_eq!(store.answer_route("POST", &format!("{ROUTE}/{id}"), br#"{"choice": 5}"#).0, 400, "no such option");
         assert_eq!(store.answer_route("POST", &format!("{ROUTE}/{id}"), br#"{}"#).0, 400);
         assert_eq!(store.answer_route("POST", &format!("{ROUTE}/{id}"), br#"{"choice": 1}"#).0, 200);
-        assert_eq!(Questions::answer(&store, &id), Some(Some(1)));
+        assert_eq!(Questions::answer(&store, &id), Some(Answer::Choice(1)));
         assert_eq!(store.answer_route("POST", &format!("{ROUTE}/{id}"), br#"{"choice": 0}"#).0, 404, "answered once");
         assert_eq!(store.listing()["pending"], json!([]));
+    }
+
+    #[test]
+    fn the_cards_free_field_answers_with_the_persons_words() {
+        let store = Store::new(None);
+        let id = store.ask("Che scala?", &options(&["Celsius", "Fahrenheit"]), "chat-2");
+        let post = |body: &str| store.answer_route("POST", &format!("{ROUTE}/{id}"), body.as_bytes());
+        assert_eq!(post(r#"{"text": "   "}"#).0, 400, "an empty answer is no answer");
+        assert_eq!(post(&json!({"text": "x".repeat(ANSWER_CHARS + 1)}).to_string()).0, 400, "too long");
+        assert_eq!(post(r#"{"text": 5}"#).0, 400);
+        let (code, row) = post(r#"{"text": "  Kelvin, poi Celsius "}"#);
+        assert_eq!((code, row["text"].clone()), (200, json!("Kelvin, poi Celsius")));
+        assert_eq!(Questions::answer(&store, &id), Some(Answer::Text("Kelvin, poi Celsius".into())));
+        assert_eq!(post(r#"{"choice": 0}"#).0, 404, "answered once");
     }
 
     #[test]
@@ -170,13 +195,13 @@ mod tests {
         let store = Store::new(None);
         let id = store.ask("q", &options(&["a", "b"]), "");
         assert_eq!(store.answer_route("POST", &format!("{ROUTE}/{id}"), br#"{"choice": null}"#).0, 200);
-        assert_eq!(Questions::answer(&store, &id), Some(None));
+        assert_eq!(Questions::answer(&store, &id), Some(Answer::Arc));
         let late = store.ask("q", &options(&["a", "b"]), "");
         store.lock().iter_mut().for_each(|p| p.at -= Duration::from_secs(31 * 60));
-        assert_eq!(Questions::answer(&store, &late), Some(None), "expired");
+        assert_eq!(Questions::answer(&store, &late), Some(Answer::Arc), "expired");
         let gone = store.ask("q", &options(&["a", "b"]), "");
         store.withdraw(&gone);
-        assert_eq!(Questions::answer(&store, &gone), Some(None));
-        assert_eq!(Questions::answer(&store, "ask-unknown"), Some(None));
+        assert_eq!(Questions::answer(&store, &gone), Some(Answer::Arc));
+        assert_eq!(Questions::answer(&store, "ask-unknown"), Some(Answer::Arc));
     }
 }

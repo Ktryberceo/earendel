@@ -238,6 +238,29 @@ fn a_background_command_gets_its_own_stream_under_the_call_that_started_it() {
     }
 }
 
+/// H-047 (final28r): the person's answer to ask_person never reached the journal, so nobody could
+/// tell afterwards what the job was told. The answer (or «left to Arc») is kept, cut short.
+#[test]
+fn an_ask_person_result_keeps_the_persons_answer() {
+    let t = Temp::new("ask-person");
+    let opened = Journal::start(&t.0, &journal::new_job_id(), json!({}), &Default::default()).unwrap();
+    let chosen = opened.intent(1, "ask_person", &json!({"question": "Verso?", "options": ["C a F", "F a C"]}));
+    opened.result(&chosen, &json!({"ok": true, "answer": "F a C"}), None, None);
+    let written = opened.intent(2, "ask_person", &json!({"question": "Nome?", "options": ["a", "b"]}));
+    opened.result(&written, &json!({"ok": true, "answer": "x".repeat(900), "written": true}), None, None);
+    let left = opened.intent(3, "ask_person", &json!({"question": "Separatore?", "options": [";", ","]}));
+    opened.result(&left, &json!({"ok": true, "answer": null}), None, None);
+    let other = opened.intent(4, "list_files", &json!({}));
+    opened.result(&other, &json!({"ok": true, "answer": "not a question"}), None, None);
+    let rows = journal::read(opened.path()).unwrap().records;
+    let summary = |call: &str| rows.iter().find(|r| r["kind"] == "result" && r["call_id"] == json!(call)).unwrap()["summary"].clone();
+    assert_eq!(summary(&chosen.call_id)["answer"], json!("F a C"));
+    let long = summary(&written.call_id);
+    assert_eq!((long["written"].clone(), long["answer"].as_str().unwrap().chars().count()), (json!(true), 500), "{long}");
+    assert!(summary(&left.call_id).get("answer").is_some_and(Value::is_null), "«left to Arc» is recorded as null");
+    assert!(summary(&other.call_id).get("answer").is_none(), "only ask_person keeps an answer");
+}
+
 #[test]
 fn a_torn_last_line_is_ignored_and_never_repaired() {
     let t = Temp::new("torn");
