@@ -34,6 +34,9 @@ pub struct Offer {
     /// GB llama-server itself measured at `context` (weights, cache, compute; router dry measure on
     /// the M2 Max), for a model whose memory the shape estimate misses. `None`: the estimate.
     pub measured_gb: Option<f64>,
+    /// llama-server's `ubatch-size` it needs to keep `context` in `measured_gb` (`None`: the preset's
+    /// 512). «Usa per» finds it again by measuring the file (role_files::check_measured).
+    pub ubatch: Option<u32>,
 }
 
 use Role::{Heavy as H, Light as L, Medium as M};
@@ -43,56 +46,57 @@ pub const OFFERS: &[Offer] = &[
             revision: "0102285ad796bd99af90f58de616092e5630e970", file: "Ministral-3-8B-Instruct-2512-Q4_K_M.gguf", size_bytes: 5_198_911_904,
             sha256: "33e7a72cf5e6e2cfc2f2847075acc013d68bba023e35310cef86b5cf8fdca761",
             mmproj: Some(("Ministral-3-8B-Instruct-2512-BF16-mmproj.gguf", 858_283_168, "e799380f596d152ff4026a72d409ecc89c96cd437676804bc3f2ab3bd6b486ec")),
-            license: "apache-2.0", params: "8,9 miliardi", context: 262_144, recommended: true, arc: None, measured_gb: None },
+            license: "apache-2.0", params: "8,9 miliardi", context: 262_144, recommended: true, arc: None, measured_gb: None, ubatch: None },
     Offer { role: L, name: "Qwen3 8B", about: "Di Qwen: generazione precedente, testo soltanto.", repo: "Qwen/Qwen3-8B-GGUF",
             revision: "7c41481f57cb95916b40956ab2f0b139b296d974", file: "Qwen3-8B-Q4_K_M.gguf", size_bytes: 5_027_783_488,
             sha256: "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785", mmproj: None,
-            license: "apache-2.0", params: "8,2 miliardi", context: 40_960, recommended: false, arc: None, measured_gb: None },
+            license: "apache-2.0", params: "8,2 miliardi", context: 40_960, recommended: false, arc: None, measured_gb: None, ubatch: None },
     Offer { role: L, name: "Granite 4.2 8B", about: "Di IBM: testo soltanto, contesto fino a 128K.", repo: "ibm-granite/granite-4.2-8b-GGUF",
             revision: "93f3f6a8938ee922b784cf4e5b4203cd3428df8f", file: "granite-4.2-8b-Q4_K_M.gguf", size_bytes: 5_347_917_952,
             sha256: "16a9369d0805f80b7377d25d87f937a90c05dc04ad79173a52001e42c9aab311", mmproj: None,
-            license: "apache-2.0", params: "8,8 miliardi", context: 131_072, recommended: false, arc: None, measured_gb: None },
+            license: "apache-2.0", params: "8,8 miliardi", context: 131_072, recommended: false, arc: None, measured_gb: None, ubatch: None },
     Offer { role: M, name: "Qwen3.8 27B", about: "Il modello di Arc Medium: ragiona, vede le immagini.", repo: "ggml-org/Qwen3.8-27B-GGUF",
             revision: "a316ea527fde32c12487be7574e2db5ac2ad2a7e", file: "Qwen3.8-27B-Q4_K_M.gguf", size_bytes: 18_973_870_528,
             sha256: "c600de0300ae8a0eb3a6c0b8b5561b8b96f16bd2c863c2a66c42de29d391a747",
             mmproj: Some(("mmproj-Qwen3.8-27B-Q8_0.gguf", 629_247_008, "2e968a6af97ce35d8971890b257b9b7edabf20ad91450501fa53162a19ee33eb")),
-            license: "apache-2.0", params: "27,8 miliardi", context: 262_144, recommended: true, arc: Some("qwen3.8:27b"), measured_gb: None },
+            license: "apache-2.0", params: "27,8 miliardi", context: 262_144, recommended: true, arc: Some("qwen3.8:27b"), measured_gb: None, ubatch: None },
     Offer { role: M, name: "Qwen3.6 27B", about: "Generazione precedente del Medium, stessa architettura.", repo: "ggml-org/Qwen3.6-27B-GGUF",
             revision: "1132d03976d88e30a09ab0ddbf1531d5e1b46e7c", file: "Qwen3.6-27B-Q4_K_M.gguf", size_bytes: 19_095_766_304,
             sha256: "65b753ea835627f7b511143c6ceb976525c7f21f5df8c664bc0a9c23d1c49921",
             mmproj: Some(("mmproj-Qwen3.6-27B-Q8_0.gguf", 629_247_104, "dd184a692287f0d7e8fa56c8744df20c46667818efc04e6d48996d18d9521a4e")),
-            license: "apache-2.0", params: "27,8 miliardi", context: 262_144, recommended: false, arc: None, measured_gb: None },
+            license: "apache-2.0", params: "27,8 miliardi", context: 262_144, recommended: false, arc: None, measured_gb: None, ubatch: None },
     Offer { role: M, name: "Magistral Small 2509", about: "Di Mistral: ragionamento, testo soltanto in GGUF.", repo: "mistralai/Magistral-Small-2509-GGUF",
             revision: "429b90d8a8f0037241db6fab46a20b0f90859b03", file: "Magistral-Small-2509-Q4_K_M.gguf", size_bytes: 14_334_432_256,
             sha256: "d3a024d29e0e8f35d9353f5d4f08fc3715406835c8ae1328ce2f3bd212a43434", mmproj: None,
-            license: "apache-2.0", params: "24 miliardi", context: 131_072, recommended: false, arc: None, measured_gb: None },
+            license: "apache-2.0", params: "24 miliardi", context: 131_072, recommended: false, arc: None, measured_gb: None, ubatch: None },
     Offer { role: H, name: "Qwen3.6 35B-A3B", about: "La base di Arc Heavy: esperti misti, veloce, vede le immagini.", repo: "ggml-org/Qwen3.6-35B-A3B-GGUF",
             revision: "7878dc9a905c7c9379e5e8d6a1aa9affdd6839c5", file: "Qwen3.6-35B-A3B-Q4_K_M.gguf", size_bytes: 20_419_565_568,
             sha256: "671e47e0ec53c665d048b98c3ecbfd5236b5ca9c3e02ed19fc8f81f7b85140c7",
             mmproj: Some(("mmproj-Qwen3.6-35B-A3B-Q8_0.gguf", 614_194_304, "904cbf8c8e876220066ab3bf676c7efa40f3da372276fdaf8b01d2fb2a37a51d")),
-            license: "apache-2.0", params: "36 miliardi, 3 attivi", context: 262_144, recommended: true, arc: None, measured_gb: None },
+            license: "apache-2.0", params: "36 miliardi, 3 attivi", context: 262_144, recommended: true, arc: None, measured_gb: None, ubatch: None },
     Offer { role: H, name: "Qwen3-Coder 30B-A3B", about: "Di Qwen, fatto per il codice; testo soltanto.", repo: "ggml-org/Qwen3-Coder-30B-A3B-Instruct-GGUF",
             revision: "0ca51122012fe4a20dc82988ee58780b008ce4e3", file: "Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf", size_bytes: 17_988_419_552,
             sha256: "f6050b4da22869aa3fb9d94bb3314e9fc5a027d4741c1f97761c387d6b2b2335", mmproj: None,
-            license: "apache-2.0", params: "30,5 miliardi, 3 attivi", context: 262_144, recommended: false, arc: None, measured_gb: None },
+            license: "apache-2.0", params: "30,5 miliardi, 3 attivi", context: 262_144, recommended: false, arc: None, measured_gb: None, ubatch: None },
     Offer { role: H, name: "GLM-4.7-Flash", about: "Di Z.ai: esperti misti, testo soltanto, contesto fino a 198K.", repo: "ggml-org/GLM-4.7-Flash-GGUF",
             revision: "7559e96b7e324ab405897dc2b91492b0f376ad4a", file: "GLM-4.7-Flash-Q4_K.gguf", size_bytes: 18_244_193_920,
             sha256: "b6019edc5fbe37d3660d2e994d16c839a7855a6f03362c5dcf8142ba479cd0d2", mmproj: None,
-            license: "mit", params: "31,2 miliardi, esperti misti", context: 202_752, recommended: false, arc: None, measured_gb: None },
+            license: "mit", params: "31,2 miliardi, esperti misti", context: 202_752, recommended: false, arc: None, measured_gb: None, ubatch: None },
     Offer { role: H, name: "Granite 4.2 30B", about: "Di IBM: denso, quindi più lento per parola delle versioni a esperti.", repo: "ibm-granite/granite-4.2-30b-GGUF",
             revision: "27b350a791e81d9a4d1ddca1c49282e9ec533768", file: "granite-4.2-30b-Q4_K_M.gguf", size_bytes: 17_721_455_328,
             sha256: "f299dace85d77ee0e24ca0b6720bd211b1f4cd1f65b9c0a2111e79692e29c9be", mmproj: None,
-            license: "apache-2.0", params: "29,3 miliardi", context: 131_072, recommended: false, arc: None, measured_gb: None },
+            license: "apache-2.0", params: "29,3 miliardi", context: 131_072, recommended: false, arc: None, measured_gb: None, ubatch: None },
     // Verified 2026-11-23 (docs/research/inkling-2-mini.md): ggml-org's IQ4_NL keeps the experts in a
     // type Metal runs (Unsloth's «UD-Q4_K_M» keeps them in NVFP4, which b12649 runs on the CPU at
-    // 0.2 tok/s). Its own context is 1M; at 256K llama-server measures 49.1 GB (27.3 of compute
-    // buffers), so on 64 GB beside Light the largest that fits is 96K (29.3 GB). Needs llama.cpp
-    // >= b12611 (Inkling loop fix). Licence: Apache-2.0 on thinkingmachines/Inkling-2-Mini.
+    // 0.2 tok/s). Its own context is 1M; at 256K llama-server measures 49.1 GB with ubatch 512 (27.3 of
+    // compute buffers, which grow with ubatch × context) and 28.63 GB with ubatch 128, which fits
+    // beside Light on 64 GB. Needs llama.cpp >= b12611 (Inkling loop fix). Licence: Apache-2.0 on
+    // thinkingmachines/Inkling-2-Mini.
     Offer { role: H, name: "Inkling 2 Mini", about: "Di Thinking Machines: esperti misti a ciclo, vede le immagini; più preciso nel codice, più lento.", repo: "ggml-org/Inkling-2-Mini-GGUF",
             revision: "e8a2cecf0e78914f07cc27b9be711a9b2c7561d9", file: "Inkling-2-Mini-IQ4_NL.gguf", size_bytes: 17_627_940_768,
             sha256: "cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4",
             mmproj: Some(("mmproj-Inkling-2-Mini-Q8_0.gguf", 345_910_944, "233287272ec5ac39b4168677aba54a4c024f202410f5629fac1830e1059f8abb")),
-            license: "apache-2.0", params: "26,4 miliardi, 3,4 attivi", context: 98_304, recommended: false, arc: None, measured_gb: Some(29.34) },
+            license: "apache-2.0", params: "26,4 miliardi, 3,4 attivi", context: 262_144, recommended: false, arc: None, measured_gb: Some(28.63), ubatch: Some(128) },
 ];
 
 /// GB beside the file a level's model takes at the full context: the engine's measure of Arc's own
@@ -142,7 +146,7 @@ impl Offer {
         json!({
             "role": self.role.as_str(), "name": self.name, "about": self.about, "repo": self.repo, "revision": self.revision,
             "file": self.file, "size_bytes": self.total_bytes(), "sha256": self.sha256, "license": self.license, "params": self.params,
-            "context": self.context, "vision": self.mmproj.is_some(), "recommended": self.recommended, "need_gb": (need * 10.0).round() / 10.0,
+            "context": self.context, "ubatch": self.ubatch, "vision": self.mmproj.is_some(), "recommended": self.recommended, "need_gb": (need * 10.0).round() / 10.0,
             "fits": fits, "badges": badges,
             "source": format!("https://huggingface.co/{}/blob/{}/{}", self.repo, self.revision, self.file),
         })
@@ -195,9 +199,10 @@ mod tests {
         assert!(overhead_gb(Role::Light, None) >= overhead_gb(Role::Light, Some(5_198_911_904)), "without the file, never a smaller margin");
         // Inkling 2 Mini: llama-server's own measure, not the estimate; its context is what fits here.
         let inkling = OFFERS.iter().find(|o| o.name == "Inkling 2 Mini").unwrap();
-        assert_eq!(inkling.need_gb(None), 29.34);
-        assert_eq!(inkling.row(Some(crate::catalog::models_budget_gb(64 * 1024 * 1024 * 1024)), None)["badges"],
-                   json!(["Ci sta sul tuo Mac", "Contesto fino a 96K", "Vede le immagini"]));
+        assert_eq!(inkling.need_gb(None), 28.63);
+        let row = inkling.row(Some(crate::catalog::models_budget_gb(64 * 1024 * 1024 * 1024)), None);
+        assert_eq!(row["badges"], json!(["Ci sta sul tuo Mac", "Contesto 256K pieno", "Vede le immagini"]));
+        assert_eq!(row["ubatch"], json!(128), "256K needs ubatch 128 on this Mac");
         assert_eq!(inkling.row(Some(small), None)["fits"], json!(false), "32 GiB: too big");
     }
 }

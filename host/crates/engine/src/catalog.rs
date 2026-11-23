@@ -147,6 +147,9 @@ pub struct Entry {
     pub memory_gb: Option<(f64, f64)>,
     /// Weights locked in memory (`load-mode = mmap+mlock`): Light, so macOS never pages it out.
     pub mlock: bool,
+    /// `ubatch-size` when not the preset's 512: a file whose compute buffers at the full context need
+    /// a smaller one to fit («Usa per», role_files::check_measured).
+    pub ubatch: Option<u32>,
 }
 
 impl Entry {
@@ -167,6 +170,7 @@ impl Entry {
             file: None,
             memory_gb: None,
             mlock: false,
+            ubatch: None,
         }
     }
 

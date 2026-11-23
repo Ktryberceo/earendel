@@ -78,7 +78,7 @@ pub struct FacadeConfig {
     pub on_catalog: Option<Arc<dyn Fn(&Catalog) + Send + Sync>>,
     /// llama-server's own measure of a file for «Usa per» and the inspection of a file on this Mac
     /// ([`crate::role_files::measure_with_server`]); `None` estimates from the file's shape.
-    pub measure: Option<Arc<dyn Fn(&crate::role_files::RoleFile, &str, &[u32]) -> Result<Vec<crate::role_files::Measured>, String> + Send + Sync>>,
+    pub measure: Option<Arc<dyn Fn(&crate::role_files::RoleFile, &str, &[(u32, u32)]) -> Result<Vec<crate::role_files::Measured>, String> + Send + Sync>>,
     /// Where the catalog's files come from (Hugging Face; a fake in tests).
     pub offers_base: String,
     /// GB macOS has available now ([`crate::memory::available_gb`]): Heavy's slots are chosen from

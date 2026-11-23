@@ -47,7 +47,7 @@ fn catalog(s: &Settings) -> Catalog {
         let Some(e) = c.entries.iter_mut().find(|e| e.role == *role && !e.embedding) else { continue };
         let kv = e.kv_cache.clone().unwrap_or_else(|| "f16".into());
         let server = llama_server();
-        let measure = |f: &earendel_engine::role_files::RoleFile, kv: &str, c: &[u32]| earendel_engine::role_files::measure_with_server(&server, f, kv, c);
+        let measure = |f: &earendel_engine::role_files::RoleFile, kv: &str, c: &[(u32, u32)]| earendel_engine::role_files::measure_with_server(&server, f, kv, c);
         let measured: Option<&earendel_engine::role_files::Measure> = if server.is_file() { Some(&measure) } else { None };
         let room = (memory_bytes() > 0).then(|| earendel_engine::role_files::room_gb(*role, memory_bytes()));
         // The level's context setting (`ctx` in model-engine.json) bounds its file too.
@@ -219,7 +219,7 @@ fn serve() -> i32 {
     // «Usa per» and a file's inspection measured by llama-server itself (role_files.rs).
     let server = llama_server();
     if server.is_file() {
-        cfg.measure = Some(Arc::new(move |f: &earendel_engine::role_files::RoleFile, kv: &str, c: &[u32]| earendel_engine::role_files::measure_with_server(&server, f, kv, c)));
+        cfg.measure = Some(Arc::new(move |f: &earendel_engine::role_files::RoleFile, kv: &str, c: &[(u32, u32)]| earendel_engine::role_files::measure_with_server(&server, f, kv, c)));
     }
     if !s.allow_pull {
         cfg.registry = String::new();

@@ -27,6 +27,10 @@ pub struct Checked {
     /// GB it takes loaded with one slot at `ctx` with the level's KV cache type, and per more slot.
     pub gb: f64,
     pub gb_per_slot: f64,
+    /// llama-server's `ubatch-size` for this file when it is not the preset's 512: a smaller one
+    /// shrinks the compute buffers that grow with ubatch × context (Inkling 2 Mini at 256K: 27.3 GB
+    /// at 512, 6.8 at 128).
+    pub ubatch: Option<u32>,
 }
 
 /// GB of compute buffers beside the weights and the cache (llama-server, Metal), from the
@@ -51,7 +55,7 @@ pub fn check(file: &RoleFile, kv_cache: &str, slots: u32, max_ctx: u32) -> Resul
     let _ = slots;
     let gb_per_slot = kv as f64 / 1e9;
     let gb = bytes as f64 / 1e9 + gb_per_slot + BUFFERS_GB;
-    Ok(Checked { architecture, ctx, bytes, gb, gb_per_slot })
+    Ok(Checked { architecture, ctx, bytes, gb, gb_per_slot, ubatch: None })
 }
 
 /// Whether `need_gb` fits a level beside what it keeps loaded on a Mac of `memory_bytes`.
@@ -71,15 +75,20 @@ pub fn room_gb(role: Role, memory_bytes: u64) -> f64 {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Measured {
     pub ctx: u32,
+    pub ubatch: u32,
     pub gb: f64,
     pub context_gb: f64,
 }
 
-/// Measures `file` with KV cache `kv` at each context of the list.
-pub type Measure<'a> = dyn Fn(&RoleFile, &str, &[u32]) -> Result<Vec<Measured>, String> + 'a;
+/// Measures `file` with KV cache `kv` at each (context, ubatch) of the list.
+pub type Measure<'a> = dyn Fn(&RoleFile, &str, &[(u32, u32)]) -> Result<Vec<Measured>, String> + 'a;
 
 /// The contexts a measured file is tried at, largest first: 256K, then less when it does not fit.
 pub const CONTEXTS: [u32; 6] = [262_144, 196_608, 131_072, 98_304, 65_536, 32_768];
+
+/// The ubatch sizes tried at each context, the preset's first: a smaller one keeps the context and
+/// costs reading speed, so it comes before a smaller context.
+pub const UBATCHES: [u32; 3] = [512, 256, 128];
 
 /// [`check`] with llama-server's own measure when there is one: the formula there counts weights,
 /// cache and a fixed 1.2 GB of buffers, and misses what a new architecture adds (Inkling 2 Mini,
@@ -99,17 +108,26 @@ pub fn check_measured(file: &RoleFile, kv_cache: &str, max_ctx: u32, room_gb: Op
     if let Some(p) = &file.mmproj {
         bytes += std::fs::metadata(p).map_err(|e| e.to_string())?.len();
     }
-    let measured = measure(file, kv_cache, &contexts)?;
-    let fitting = measured.iter().filter(|m| room_gb.is_none_or(|r| m.gb <= r)).max_by_key(|m| m.ctx);
-    let chosen = fitting.or_else(|| measured.iter().min_by_key(|m| m.ctx)).ok_or("llama-server non ha misurato il file")?;
-    Ok(Checked { architecture, ctx: chosen.ctx, bytes, gb: chosen.gb, gb_per_slot: chosen.context_gb })
+    // One context at a time, largest first, each at every ubatch: the first that fits is taken, so
+    // a model that fits at 256K with the preset's ubatch is measured once per ubatch and no more.
+    let mut smallest: Option<Measured> = None;
+    for ctx in contexts {
+        let tried: Vec<(u32, u32)> = UBATCHES.iter().map(|&u| (ctx, u)).collect();
+        let measured = measure(file, kv_cache, &tried)?;
+        if let Some(m) = UBATCHES.iter().find_map(|&u| measured.iter().find(|m| m.ubatch == u && room_gb.is_none_or(|r| m.gb <= r))) {
+            return Ok(Checked { architecture, ctx: m.ctx, bytes, gb: m.gb, gb_per_slot: m.context_gb, ubatch: (m.ubatch != 512).then_some(m.ubatch) });
+        }
+        smallest = measured.iter().min_by(|a, b| a.gb.total_cmp(&b.gb)).copied().or(smallest);
+    }
+    let m = smallest.ok_or("llama-server non ha misurato il file")?;
+    Ok(Checked { architecture, ctx: m.ctx, bytes, gb: m.gb, gb_per_slot: m.context_gb, ubatch: (m.ubatch != 512).then_some(m.ubatch) })
 }
 
 /// [`Measure`] by llama-server itself: a router on a free loopback port with one preset section per
 /// context, whose dry measure (no weights loaded, seconds per model) is read from `GET /models`;
 /// then stopped. The sum of the GPU's weights, cache and compute is the figure the catalog's own
 /// models use ([`crate::catalog::memory_gb`]: Light 5.05 + 4.62 + 1.43 = 11.09 GB).
-pub fn measure_with_server(server: &Path, file: &RoleFile, kv_cache: &str, contexts: &[u32]) -> Result<Vec<Measured>, String> {
+pub fn measure_with_server(server: &Path, file: &RoleFile, kv_cache: &str, contexts: &[(u32, u32)]) -> Result<Vec<Measured>, String> {
     use std::fmt::Write;
     let path_ok = |p: &Path| {
         let s = p.display().to_string();
@@ -119,8 +137,8 @@ pub fn measure_with_server(server: &Path, file: &RoleFile, kv_cache: &str, conte
     let dir = std::env::temp_dir().join(format!("earendel-measure-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut ini = String::from("version = 1\n\n[*]\nparallel = 1\nbatch-size = 512\nubatch-size = 512\nflash-attn = auto\nload-on-startup = false\n");
-    for ctx in contexts {
-        let _ = write!(ini, "\n[m-{ctx}]\nmodel = {model}\nctx-size = {ctx}\n");
+    for (ctx, ub) in contexts {
+        let _ = write!(ini, "\n[m-{ctx}-{ub}]\nmodel = {model}\nctx-size = {ctx}\nbatch-size = {ub}\nubatch-size = {ub}\n");
         if let Some(p) = file.mmproj.as_deref().and_then(path_ok) {
             let _ = writeln!(ini, "mmproj = {p}");
         }
@@ -159,12 +177,12 @@ pub fn measure_with_server(server: &Path, file: &RoleFile, kv_cache: &str, conte
         };
         out.clear();
         for m in listed["data"].as_array().into_iter().flatten() {
-            let Some(ctx) = m["id"].as_str().and_then(|id| id.strip_prefix("m-")).and_then(|c| c.parse::<u32>().ok()) else { continue };
+            let Some((ctx, ubatch)) = m["id"].as_str().and_then(|id| id.strip_prefix("m-")).and_then(|c| c.split_once('-')).and_then(|(c, u)| Some((c.parse::<u32>().ok()?, u.parse::<u32>().ok()?))) else { continue };
             match m["memory"]["status"].as_str() {
                 Some("measured") => {
                     let gpu: Vec<&Value> = m["memory"]["max"]["devices"].as_array().into_iter().flatten().filter(|d| d["kind"] == "device").collect();
                     let sum = |k: &str| gpu.iter().filter_map(|d| d[k].as_f64()).sum::<f64>() / 1e9;
-                    out.push(Measured { ctx, gb: sum("model") + sum("context") + sum("compute"), context_gb: sum("context") });
+                    out.push(Measured { ctx, ubatch, gb: sum("model") + sum("context") + sum("compute"), context_gb: sum("context") });
                 }
                 Some(s) if s.contains("fail") || s.contains("error") => failed = Some(format!("llama-server non ha misurato il file ({s})")),
                 _ => {}
@@ -189,7 +207,7 @@ pub fn measure_with_server(server: &Path, file: &RoleFile, kv_cache: &str, conte
     if out.len() < contexts.len() {
         return Err("llama-server non ha misurato il file in tempo".into());
     }
-    out.sort_by_key(|m| std::cmp::Reverse(m.ctx));
+    out.sort_by_key(|m| (std::cmp::Reverse(m.ctx), std::cmp::Reverse(m.ubatch)));
     Ok(out)
 }
 
@@ -215,6 +233,7 @@ pub fn apply(e: &mut Entry, file: &RoleFile, checked: &Checked) {
     e.needs_projector = file.mmproj.is_some();
     e.ctx = checked.ctx;
     e.memory_gb = Some((checked.gb, checked.gb_per_slot));
+    e.ubatch = checked.ubatch;
 }
 
 /// Writes the choice for `role` into `model-engine.json` (`file`), keeping every other key; `None`
