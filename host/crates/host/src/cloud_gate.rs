@@ -363,7 +363,7 @@ pub fn drop_cloud_tools(body: &mut Value) -> bool {
 /// small cloud (the messages leave the Mac), tagged with its group and its provider, with Arc's
 /// tools ([`arc_tools`]). The warning is in the icon and the group, not the name (t3code proposal).
 pub fn selector_record(name: &str, label: &str, provider: &str, arc: &Value) -> Value {
-    use crate::provider_icons::{cloud_tags, family_of, icon_data_url};
+    use crate::provider_icons::{cloud_tags, family_of, icon_data_url, CLOUD_GROUP, CLOUD_PLAN_GROUP};
     let family = family_of(name);
     // A model of the person's ChatGPT plan (ai/chatgpt-signin) has its own group, as at start.
     let about = if family == "chatgpt" {
@@ -371,8 +371,10 @@ pub fn selector_record(name: &str, label: &str, provider: &str, arc: &Value) -> 
     } else {
         crate::language::trf!("Nel cloud: i messaggi di questa chat vanno a {}.", provider)
     };
-    let [group, tag] = cloud_tags(family);
-    let mut meta = json!({"tags": [{"name": crate::language::tr(group)}, {"name": tag}], "description": about, "profile_image_url": icon_data_url(family)});
+    let [_, tag] = cloud_tags(family);
+    // Literal consts, so the i18n table check sees which texts are used.
+    let group = if family == "chatgpt" { crate::language::tr(CLOUD_PLAN_GROUP) } else { crate::language::tr(CLOUD_GROUP) };
+    let mut meta = json!({"tags": [{"name": group}, {"name": tag}], "description": about, "profile_image_url": icon_data_url(family)});
     for key in ["toolIds", "defaultFeatureIds", "capabilities", "builtinTools"] {
         meta[key] = arc[key].clone();
     }
