@@ -814,3 +814,14 @@ cambiato, risultato misurato, prossimo passo.
 - Il pulsante rosso sospeso «Arresta il lavoro di Arc» è sostituito dallo Stop del composer (richiesta di Giuseppe).
 - Massimo raggiungibile senza Giuseppe ≈ 80 %: 165 righe hanno bisogno di lui, di account, chiavi o download.
 - Prossimo: percentuale vera dopo il rigiro, triage dei 31 FAIL e 19 BLOCKED, poi `check.sh`, notarizzazione, consegna.
+
+## 2026-11-23 — final28-difetti: correzioni dei FAIL di final28r (Claude, sessione laterale)
+- Ramo `ai/final28-difetti`; build final28s (cf4cd591). Ogni correzione con un test che prima falliva.
+- Corretti: Concisa (al massimo 40 parole), Ferma di un aiutante col suo obiettivo (B-006: lo stop funzionava,
+  la prova confondeva due pulsanti uguali), nota della sandbox per i file binari e verificatore che inventava un
+  programma (H-046), tre regole d'instradamento generiche (H-070…072), Memoria piena detta in chat (H-082).
+- Dal vivo su final28s (14:01-14:34, poi una persona al Mac): PASS F-015, H-070, H-071, H-072, B-006. Inventario
+  PASS 595 → 600 su 817 (72,8 % → 73,4 %). Su modello (L2): Concisa 36-41 parole contro 48-58; verificatore 0/2
+  programmi inventati contro 2/2.
+- Prossimo: su final29 rifare H-076, A-106, H-046, H-060, H-082/G-143 (dopo il sì diretto di Giuseppe per le 10
+  proposte di prova), Concisa in chat e le 5+2 richieste nuove; poi le altre FAIL/BLOCKED.

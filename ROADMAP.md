@@ -100,6 +100,12 @@ as they were; Inkling 2 Mini (IQ4_NL) is in the Heavy catalog, not recommended: 
 developer job (bench/run.py drives the frozen Python job), then the quick tier Heavy vs Inkling with the same reviewer;
 the five chat requests with the Mac free (`output/inkling-2-mini/evidence/tools/chat5.py --foreground`).
 
+**final28-difetti, 2026-11-23** (`ai/final28-difetti`, build final28s, goes into final29): fixes for Concisa, B-006,
+F-015, H-046 (sandbox note + checker that invented a program), H-070…072 (generic rules), H-076, H-082, A-106, each
+with a failing test first. Live on final28s: PASS 600/817 (73.4 %). **Next on final29:** H-076, A-106, H-046, H-060,
+H-082/G-143 (needs Giuseppe's direct yes to delete 10 test proposals), Concisa in chat, 5+2 new routing requests.
+Evidence: `output/live/inventory/final28s-note.md`.
+
 **final28 live inventory, 2026-11-03/05** (`ai/final27`, builds final28m → final28r, results in
 `output/live/inventory/<part>.md` and `output/final27-esiti.md`): 817 controls (final26 inventory A–G,
 768, plus part H, 49, for the tools added since) driven live by `tests/live/inventory.py`. Five passes,
