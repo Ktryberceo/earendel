@@ -2802,11 +2802,12 @@ impl Job {
         }
         if let Some(note) = self.stray_note(h)? {
             py::set(&mut feedback, "host_note", s(&note));
-        } else if is_shell
-            && get(&result, "reason").as_str() != Some("command_not_allowed")
+        } else if get(&result, "reason").as_str() != Some("command_not_allowed")
             && py::str_or_empty(get(&result, "stderr")).to_lowercase().contains("operation not permitted")
         {
-            py::set(&mut feedback, "host_note", s("The sandbox refused that: commands read the project, write only in build/ and reach only the loopback ports in $EARENDEL_TEST_PORTS. Create or change project files and folders with write_file or apply_edit."));
+            // A plain command too (final28r H-046: `mkdir -p x` alone), and the way for a binary
+            // file, which write_file cannot hold: the job had base64-encoded a picture for 29 minutes.
+            py::set(&mut feedback, "host_note", s("The sandbox refused that: commands read the project, write only in build/ and reach only the loopback ports in $EARENDEL_TEST_PORTS. Create or change project text files and folders with write_file or apply_edit. A binary file (an image, an archive) is copied inside build/ with cp, for example cp build/in/photo.png build/1234.png; say in your answer where it is."));
         }
         for key in ["reason", "commands"] {
             if py::truthy(get(&result, key)) {

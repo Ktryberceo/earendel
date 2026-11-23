@@ -1493,7 +1493,9 @@ def a106(ctx):
     if on_mac:
         popup(ctx, on_mac)
     else:
-        ctx.d.key(125)
+        # The menu opens on the chosen cloud model and its arrows wrap (final28r: ↓ stayed in the
+        # cloud; final28s: 12 × ↑ ended on Grok): type the item's name, as type-select in any menu.
+        ctx.d.type(L(ctx, "Sul Mac"))
         ctx.d.key(36)
     back = wait(ctx, lambda: chip().startswith(L(ctx, "Sul Mac")), 6)
     return verdict(ctx, to_cloud and back, f"chip «{short(start, 50)}» → after «{short(cloud, 60)}» «{short(during, 60)}» → «{short(chip(), 50)}»")

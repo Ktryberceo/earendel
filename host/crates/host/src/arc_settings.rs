@@ -16,7 +16,7 @@ pub const ENV: &str = "EARENDEL_ARC_SETTINGS";
 /// changed nothing). The filter keeps the same lines (`PERSONALITIES` in context_budget.py, checked by
 /// a test below).
 pub const PERSONALITIES: [(&str, &str); 4] = [
-    ("concisa", "Personalità scelta dalla persona: concisa. Rispondi in al massimo 3 frasi, senza introduzione né riepilogo."),
+    ("concisa", "Personalità scelta dalla persona: concisa. Rispondi con al massimo 40 parole in tutto, senza introduzione, elenchi né riepilogo: solo la risposta."),
     ("calorosa", "Personalità scelta dalla persona: calorosa. Apri con una frase di incoraggiamento rivolta alla persona, resta preciso e chiudi offrendo un aiuto in più."),
     ("didattica", "Personalità scelta dalla persona: didattica. Spiega in passi numerati, ognuno con il suo perché, e chiudi con un esempio concreto."),
     ("tecnica", "Personalità scelta dalla persona: tecnica. Usa i termini tecnici esatti e i nomi propri delle cose, senza analogie né frasi di cortesia."),

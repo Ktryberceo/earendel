@@ -102,7 +102,19 @@ enum AgentsPanelCheck {
         expect(view.rowViews.count == 3 && view.rowViews.map(\.child) == [false, true, true], "job then its two subagents")
         expect(view.rowViews.allSatisfy { $0.stopButton != nil }, "Ferma on every running row")
         let second = view.rowViews[2]
-        expect(second.stopButton?.accessibilityLabel() == "Ferma Controllo", "Stop named for VoiceOver")
+        // final28r B-006: builder parts share one role, so «Ferma Costruttore» named three buttons in a row and
+        // the next helper's looked like the stopped one's. Each Ferma names its own helper's goal.
+        expect(second.stopButton?.accessibilityLabel() == "Ferma Controllo: Perché il test del totale fallisce con le virgole decimali?",
+               "Stop named for VoiceOver, with its goal: \(second.stopButton?.accessibilityLabel() ?? "")")
+        let twins = AgentsView(frame: .zero)
+        var pair = working
+        var pairJob = (pair["jobs"] as! [[String: Any]])[0]
+        pairJob["agents"] = [row("b1", "Costruttore", "working", "Al lavoro", goal: "Crea testo.py e i suoi test.", ms: 3_000, stoppable: true),
+                             row("b2", "Costruttore", "working", "Al lavoro", goal: "Crea numeri.py e i suoi test.", ms: 1_000, stoppable: true)]
+        pair["jobs"] = [pairJob]
+        twins.show(AgentsState.parse(pair)!)
+        let names = twins.rowViews.dropFirst().compactMap { $0.stopButton?.accessibilityLabel() }
+        expect(names.count == 2 && Set(names).count == 2, "two helpers of one role: two different Ferma names \(names)")
         expect(second.frame.minX == view.rowViews[0].frame.minX && second.frame.width == view.rowViews[0].frame.width, "rows share the width")
         let column = second.convert(second.bounds, to: view)
         expect(column.maxX <= view.bounds.width, "row inside the window")

@@ -1018,3 +1018,32 @@ fn the_engine_s_ps_reply_says_whether_one_model_is_in_memory() {
     assert!(!one_model_in_ps(br#"{"models": [], "memory_mode": "two"}"#));
     assert!(!one_model_in_ps(br#"{"models": []}"#), "Ollama or an older engine: two");
 }
+
+/// Live final28r H-070…H-072 (2026-11-05): questions on attached files went to the classifier
+/// (14.7-20.1 s) for three generic reasons, checked here on requests never used by the inventory:
+/// a short tag in brackets before the question, a question opening with «ogni / every / each»
+/// before its question word, and «mi fai vedere / fammi sapere…» on a table, which asks to be shown
+/// the figures, not for work. Work keeps going to the classifier.
+#[test]
+fn tags_frequency_questions_and_show_me_on_attachments_route_by_rule() {
+    for (text, name) in [
+        ("[urgente] Quando scade il contratto?", "contratto.pdf"),
+        ("[nota] Chi ha firmato il verbale?", "verbale.docx"),
+        ("Ogni quanti giorni va cambiato il filtro? Chi produce la caldaia? Rispondi in due righe.", "manuale-caldaia.txt"),
+        ("Every how many hours should the pump be checked?", "maintenance.md"),
+        ("Fammi vedere quanto ho incassato mese per mese", "incassi.xlsx"),
+        ("Mi fai sapere qual è stata la spesa più alta?", "spese-auto.csv"),
+    ] {
+        let (route, asked) = routed(&mut live_attached(text, name), false, &mut Routes::new());
+        let route = route.unwrap();
+        assert_eq!((route["source"].clone(), route["route"].clone(), asked), (json!("rule"), json!("chat"), 0), "{text}");
+    }
+    for (text, name) in [
+        ("[urgente] Scrivi uno script che conta le righe del file", "registro.txt"),
+        ("Mi fai un programma che somma gli importi?", "spese-auto.csv"),
+        ("Fammi vedere i totali e salvali in un file Excel", "incassi.xlsx"),
+        ("[nota] Correggi gli errori nel documento", "lettera.docx"),
+    ] {
+        assert_eq!(routed(&mut live_attached(text, name), false, &mut Routes::new()).1, 1, "{text}: still the classifier");
+    }
+}

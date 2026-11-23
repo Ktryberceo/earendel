@@ -3013,3 +3013,22 @@ the worktree it must not touch. Evidence: `git reflog --date=iso` of `031-integr
   28q's, but `earendel-engine serve`, its llama-servers and `earendel-host resident hold` still ran from
   28p's bundle (2026-11-05, `pgrep -fl dist-031-final28p`). Before trashing an old build, check
   `pgrep -f <its path>`; for an engine change, stop the engine too, not only the app.
+
+## 2026-11-23 — final28r failures: read the journal and the diagnostics before blaming the product
+
+- **A stop that «did not work» had worked.** B-006: the job journal showed `stopped_by_person` on the helper 3 s
+  after the press; the next builder part started at once with the same «Ferma Costruttore» button, and the check
+  took it for the stopped one. Identical labels for distinct things fool checks and VoiceOver alike.
+- **A rule obeyed can still miss the intent.** «At most 3 sentences» was respected with 66 words. Instruct in the
+  unit the person notices and a check can count (words).
+- **A hint that names an impossible way out makes the model loop.** The sandbox refusal said «use write_file»;
+  write_file holds text only, so an image could not reach the project and the job base64-encoded it for 29 minutes.
+  A refusal must name a way that works for that kind of file.
+- **Tests leave state that breaks later rows.** H-082 left its memory proposal every run; after ten (MAX_PENDING)
+  every «ricorda che…» was refused (H-082, G-143). Rows clean what they create, and are BLOCKED, not FAIL, when the
+  starting state makes the measurement meaningless. The refusal itself reached only the log: errors the person
+  can fix must reach the chat.
+- **A routing rule fixed on a failing row stops being an unseen test of itself.** Rules must be generic and checked
+  on new requests (coordinator, 2026-11-23); the row that showed the gap no longer counts as unseen for them.
+- **Evidence for chat turns:** `RuntimeDiagnostics/events.jsonl` (route, tool start/complete, stop, terminal, with
+  timestamps) answers «what happened in this turn» when the chat was deleted by the row's cleanup.

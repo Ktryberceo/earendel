@@ -2681,3 +2681,28 @@ fn the_tool_table_stays_within_its_prompt_budget() {
     println!("tool table: {size} bytes");
     assert!(size <= 12 * 1024, "the job's tool table is {size} bytes");
 }
+
+#[test]
+fn a_write_the_sandbox_refused_says_where_commands_write_and_how_to_copy_a_binary_file() {
+    // final28r H-046: `mkdir -p targhette` and `cp picture.png targhette/7099.png` were refused
+    // («Operation not permitted»); the note said only «use write_file», which cannot hold an image's
+    // bytes, and the job spent 29 minutes base64-encoding the picture. Plain commands get the note
+    // too, and it says that a binary file is copied inside build/, where commands may write.
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "mkdir: targhette: Operation not permitted\n"}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |name: &str, arguments: Value| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
+    };
+    for command in ["mkdir -p targhette", "mkdir -p targhette && cp build/in/a.png targhette/1.png"] {
+        let refused = call("run_command", json!({"command": command}));
+        let note = refused["host_note"].as_str().unwrap_or_else(|| panic!("no note for «{command}»: {refused}"));
+        assert!(note.contains("write only in build/"), "{note}");
+        assert!(note.contains("cp ") && note.contains("build/") && note.to_lowercase().contains("binary"), "{note}");
+    }
+}

@@ -16,6 +16,17 @@
   on single programs, 2.5–4 times slower, 96K of context at most on 64 GB.
 - «Pensa: no» now also turns reasoning off for models whose template reads `reasoning_effort`.
 
+### Fixes from the final28r live inventory (live check on final28s pending)
+- «Concisa» asks for at most 40 words: «at most 3 sentences» gave three long ones (66 words against 72).
+- Agenti: a helper's Ferma names its goal, so helpers of one role (builder parts) are told apart, also by VoiceOver.
+- A command the sandbox refuses («Operation not permitted») says, also for a plain command, that commands write only
+  in build/ and that a binary file (an image) is copied inside build/: a job had spent 29 minutes re-encoding a
+  picture to put it in the project.
+- Chat routing: a short tag in brackets before a question, a frequency question («ogni quanti…?») and «mi fai
+  vedere / fammi sapere…» on an attached table go to the chat by rule, without the 15-20 s of the classifier.
+- Memoria: with ten proposals already waiting, «ricorda che…» now says in the chat why nothing was proposed (it
+  went only to the log, and the answer claimed it had been recorded).
+
 ### Live inventory: every control of the app checked on the real app
 - `tests/live/inventory.py` runs one live check per row of the control inventory (817 rows, parts A–H), records
   PASS/FAIL/NOT_RUN/CHANGED/BLOCKED with evidence, cancels what a row leaves open, and resumes where a person

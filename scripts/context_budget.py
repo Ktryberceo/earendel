@@ -451,7 +451,7 @@ MONTHS = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio"
 # line in the system head changed nothing (live final28p: 80, 83 and 82 words, the same text).
 ARC_SETTINGS_ENV = "EARENDEL_ARC_SETTINGS"
 PERSONALITIES = {
-    "concisa": "Personalità scelta dalla persona: concisa. Rispondi in al massimo 3 frasi, senza introduzione né riepilogo.",
+    "concisa": "Personalità scelta dalla persona: concisa. Rispondi con al massimo 40 parole in tutto, senza introduzione, elenchi né riepilogo: solo la risposta.",
     "calorosa": "Personalità scelta dalla persona: calorosa. Apri con una frase di incoraggiamento rivolta alla persona, resta preciso e chiudi offrendo un aiuto in più.",
     "didattica": "Personalità scelta dalla persona: didattica. Spiega in passi numerati, ognuno con il suo perché, e chiudi con un esempio concreto.",
     "tecnica": "Personalità scelta dalla persona: tecnica. Usa i termini tecnici esatti e i nomi propri delle cose, senza analogie né frasi di cortesia.",

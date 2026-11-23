@@ -62,7 +62,10 @@ class ChatChoices(unittest.TestCase):
         self.assertEqual(body['messages'][-1]['content'].count(budget.PERSONALITIES['concisa']), 1)
 
     def test_each_personality_asks_for_something_checkable(self):
-        self.assertIn('al massimo 3 frasi', budget.PERSONALITIES['concisa'])
+        # final28q: «al massimo 3 frasi» gave 66 words against 72 (three long sentences obey it); a word
+        # count is what the person notices and what a check can count.
+        self.assertIn('al massimo 40 parole', budget.PERSONALITIES['concisa'])
+        self.assertNotIn('3 frasi', budget.PERSONALITIES['concisa'])
         self.assertIn('incoraggiamento', budget.PERSONALITIES['calorosa'])
         self.assertIn('passi numerati', budget.PERSONALITIES['didattica'])
         self.assertIn('termini tecnici esatti', budget.PERSONALITIES['tecnica'])
