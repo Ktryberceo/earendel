@@ -5,7 +5,6 @@
 //! A file already on the Mac is read as GGUF and measured for each level before it can be used.
 
 use crate::catalog::Role;
-use crate::role_files::fits;
 use serde_json::{json, Value};
 
 fn get(url: &str) -> Result<Value, String> {
@@ -83,11 +82,16 @@ pub fn files_of_tree(repo: &str, revision: &str, tree: &Value) -> Value {
 /// `POST /earendel/models/inspect {gguf, mmproj?}`: a GGUF on this Mac, measured for each level.
 /// With llama-server's measure, the context is the largest that fits Medium and Heavy's room.
 pub fn inspect(body: &Value, kv_cache: &str, memory_bytes: Option<u64>, measure: Option<&crate::role_files::Measure>) -> Result<Value, String> {
+    inspect_for(body, kv_cache, memory_bytes, false, measure)
+}
+
+/// [`inspect`] for the memory mode in use: with one model, Medium and Heavy have the whole budget.
+pub fn inspect_for(body: &Value, kv_cache: &str, memory_bytes: Option<u64>, one_model: bool, measure: Option<&crate::role_files::Measure>) -> Result<Value, String> {
     let file = crate::role_files::read(&json!({"roles": {"heavy": {"gguf": body["gguf"], "mmproj": body["mmproj"]}}}))
         .into_iter().next().map(|(_, f)| f).ok_or("serve il percorso completo di un file .gguf")?;
-    let room = memory_bytes.map(|m| crate::role_files::room_gb(Role::Heavy, m));
+    let room = memory_bytes.map(|m| crate::role_files::room_gb_for(Role::Heavy, m, one_model));
     let checked = crate::role_files::check_measured(&file, kv_cache, crate::catalog::NATIVE_CTX, room, measure)?;
-    let fit = |r: Role| memory_bytes.map(|m| fits(r, checked.gb, m));
+    let fit = |r: Role| memory_bytes.map(|m| crate::role_files::fits_for(r, checked.gb, m, one_model));
     Ok(json!({"gguf": file.gguf, "mmproj": file.mmproj, "architecture": checked.architecture, "ctx": checked.ctx, "gb": (checked.gb * 10.0).round() / 10.0,
               "fits": {"light": fit(Role::Light), "medium": fit(Role::Medium), "heavy": fit(Role::Heavy)}}))
 }

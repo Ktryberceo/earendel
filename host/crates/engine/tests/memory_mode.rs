@@ -1,0 +1,101 @@
+//! `memory_mode` in model-engine.json (output/memoria-modelli, 2026-11-23): «two» keeps Light loaded beside
+//! the level that works (today's default); «one» keeps only that level, so it gets the whole budget and
+//! a lighter compression (Inkling 2 Mini Q8_0: 38.82 GB at 256K, llama-server's measure); «auto» is
+//! «one» when Light does not fit beside the largest level.
+
+use std::time::{Duration, Instant};
+
+use earendel_engine::catalog::{memory_gb, Catalog, Role};
+use earendel_engine::plan::{budget_gb, MemoryMode, Plan};
+use earendel_engine::policy::{Action, Decision, Model, Policy, Reading, View};
+use earendel_engine::role_files;
+use earendel_engine::settings::Settings;
+
+fn gib(n: u64) -> u64 {
+    n * 1024 * 1024 * 1024
+}
+
+#[test]
+fn the_setting_reads_two_one_and_auto_and_defaults_to_two() {
+    let dir = std::env::temp_dir().join(format!("earendel-memory-mode-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("model-engine.json");
+    for (text, mode) in [(r#"{"memory_mode": "one"}"#, MemoryMode::One), (r#"{"memory_mode": "auto"}"#, MemoryMode::Auto),
+                         (r#"{"memory_mode": "two"}"#, MemoryMode::Two), (r#"{"memory_mode": "tre"}"#, MemoryMode::Two), ("{}", MemoryMode::Two)] {
+        std::fs::write(&file, text).unwrap();
+        assert_eq!(Settings::read(&file).memory_mode, mode, "{text}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn auto_is_one_only_when_light_does_not_fit_beside_the_largest_level() {
+    let budget = budget_gb(gib(64), None);
+    let mut c = Catalog::pinned();
+    // Arc's own models: Light 11.09 + Medium 26.56 = 37.65 GB fit in 41.23.
+    assert!(!MemoryMode::Auto.one_model(budget, &c.entries));
+    // Inkling 2 Mini Q8_0 as Heavy: 38.82 + 11.09 do not fit.
+    c.entries.iter_mut().find(|e| e.role == Role::Heavy).unwrap().memory_gb = Some((38.82, 0.0));
+    assert!(MemoryMode::Auto.one_model(budget, &c.entries));
+    assert!(MemoryMode::One.one_model(budget, &Catalog::pinned().entries));
+    assert!(!MemoryMode::Two.one_model(budget, &c.entries));
+    // 128 GB: everything fits beside Light.
+    assert!(!MemoryMode::Auto.one_model(budget_gb(gib(128), None), &c.entries));
+}
+
+#[test]
+fn with_one_model_light_is_not_resident_and_heavy_has_the_whole_budget() {
+    let budget = budget_gb(gib(64), None);
+    let mut c = Catalog::pinned();
+    c.entries.iter_mut().find(|e| e.role == Role::Heavy).unwrap().memory_gb = Some((38.82, 0.0));
+    let plan = Plan::with_mode(budget, &c.entries, true);
+    let roles: Vec<Role> = plan.resident.iter().map(|r| r.role).collect();
+    assert_eq!(roles, vec![Role::Heavy], "no Light; the documents model does not fit beside 38.8 GB");
+    let two = Plan::with_mode(budget, &c.entries, false);
+    assert_eq!(two.resident.first().map(|r| r.role), Some(Role::Light), "two keeps today's plan");
+}
+
+#[test]
+fn use_for_measures_a_level_without_light_in_one_model_mode() {
+    let m = gib(64);
+    assert!((role_files::room_gb_for(Role::Heavy, m, true) - budget_gb(m, None)).abs() < 1e-9);
+    assert!((role_files::room_gb_for(Role::Heavy, m, false) - (budget_gb(m, None) - memory_gb(Role::Light, 1))).abs() < 1e-9);
+    assert!(role_files::fits_for(Role::Heavy, 38.82, m, true) && !role_files::fits_for(Role::Heavy, 38.82, m, false));
+}
+
+fn model(id: &str, role: Role, gb: f64, loaded: bool, resident: bool) -> Model {
+    Model { id: id.into(), role, gb, cpu_gb: 0.0, loaded, busy: false, resident, kept: resident, projector: false, last_used: None }
+}
+
+fn view(light_loaded: bool, heavy_loaded: bool) -> View {
+    View {
+        budget_gb: Some(41.23),
+        models: vec![model("light", Role::Light, 11.09, light_loaded, false), model("heavy", Role::Heavy, 38.82, heavy_loaded, true)],
+        reading: Reading { strict_gb: Some(60.0), macos_gb: Some(60.0), swap_growth_gb: None },
+        light_held: false,
+    }
+}
+
+#[test]
+fn with_one_model_light_s_requests_go_to_the_loaded_level_and_light_never_comes_back() {
+    let now = Instant::now();
+    let mut p = Policy::with_mode(Duration::from_secs(300), true);
+    assert!(p.light_yields(), "Light yields from the start");
+    // The classifier asks Light: the loaded Heavy answers, nothing loads or leaves.
+    match p.admit(&view(false, true), "light", false, false, now) {
+        Decision::Use { id, unload, .. } => assert_eq!((id.as_str(), unload.len()), ("heavy", 0)),
+        d => panic!("{d:?}"),
+    }
+    // Nothing loaded yet: Heavy loads for it, not Light.
+    match p.admit(&view(false, false), "light", false, false, now) {
+        Decision::Use { id, .. } => assert_eq!(id, "heavy"),
+        d => panic!("{d:?}"),
+    }
+    // A preload of Light waits for ever, and the reaper never brings Light back beside Heavy.
+    assert!(matches!(p.admit(&view(false, true), "light", true, true, now), Decision::Defer(None)));
+    let later = now + Duration::from_secs(3600);
+    assert_eq!(p.tick(&view(false, true), later), None);
+    assert!(!matches!(p.tick(&view(false, false), later), Some(Action::Load { ref id, .. }) if id == "light"));
+    // Two keeps today's behaviour: Light is not yielding before anything happened.
+    assert!(!Policy::with_mode(Duration::from_secs(300), false).light_yields());
+}

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Model engine: one model in memory (`memory_mode`)
+- `model-engine.json` takes `memory_mode`: `two` (today's default, Light beside the working level), `one` (only
+  the working level, with the whole memory budget, so it fits at 256K in Q8) or `auto`. With one model the
+  classifier is the loaded level without thinking, after the fixed rules; each route's time is in the log.
+  No settings page yet.
+
 ### Model engine: llama.cpp b12649, Inkling 2 Mini as a Heavy choice
 - The app carries llama.cpp b12649 (was b11960; MIT, checksum pinned): it runs Thinking Machines' Inkling 2 Mini.
 - «Usa per» measures a file with llama-server itself and gives it the largest context that fits; it no longer

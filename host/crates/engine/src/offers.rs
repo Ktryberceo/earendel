@@ -123,13 +123,23 @@ impl Offer {
 
     /// The room this level has: the models' budget, less Light kept loaded beside Medium or Heavy.
     pub fn room_gb(role: Role, budget_gb: f64) -> f64 {
-        if role == Role::Light { budget_gb } else { budget_gb - memory_gb(Role::Light, 1) }
+        Self::room_gb_for(role, budget_gb, false)
+    }
+
+    /// [`Offer::room_gb`]; with one model in memory the level has the whole budget.
+    pub fn room_gb_for(role: Role, budget_gb: f64, one_model: bool) -> f64 {
+        if role == Role::Light || one_model { budget_gb } else { budget_gb - memory_gb(Role::Light, 1) }
     }
 
     /// The row the page shows, with its badges.
     pub fn row(&self, budget_gb: Option<f64>, own_bytes: Option<u64>) -> Value {
+        self.row_for(budget_gb, own_bytes, false)
+    }
+
+    /// [`Offer::row`] for the memory mode in use.
+    pub fn row_for(&self, budget_gb: Option<f64>, own_bytes: Option<u64>, one_model: bool) -> Value {
         let need = self.need_gb(own_bytes);
-        let fits = budget_gb.map(|b| need <= Self::room_gb(self.role, b));
+        let fits = budget_gb.map(|b| need <= Self::room_gb_for(self.role, b, one_model));
         let mut badges: Vec<String> = Vec::new();
         match fits {
             Some(true) => badges.push("Ci sta sul tuo Mac".into()),
@@ -156,7 +166,12 @@ impl Offer {
 /// `GET /earendel/models/catalog`: every offer with its badges for this Mac's budget; `own` is
 /// the size of Arc's own file for each level, when on disk.
 pub fn catalog(budget_gb: Option<f64>, own: &dyn Fn(Role) -> Option<u64>) -> Value {
-    json!({"verified_on": VERIFIED_ON, "budget_gb": budget_gb, "offers": OFFERS.iter().map(|o| o.row(budget_gb, own(o.role))).collect::<Vec<_>>()})
+    catalog_for(budget_gb, own, false)
+}
+
+/// [`catalog`] for the memory mode in use.
+pub fn catalog_for(budget_gb: Option<f64>, own: &dyn Fn(Role) -> Option<u64>, one_model: bool) -> Value {
+    json!({"verified_on": VERIFIED_ON, "budget_gb": budget_gb, "offers": OFFERS.iter().map(|o| o.row_for(budget_gb, own(o.role), one_model)).collect::<Vec<_>>()})
 }
 
 #[cfg(test)]

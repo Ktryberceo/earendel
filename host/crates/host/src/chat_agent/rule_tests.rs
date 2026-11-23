@@ -972,3 +972,49 @@ fn live_turns() {
     }
     std::fs::write(&out, lines.join("\n") + "\n").unwrap();
 }
+
+/// One model in memory (`memory_mode` «one», output/memoria-modelli): the engine says so in `/api/ps`
+/// and the classifier is the loaded level, so its quick choice stands without a thinking call
+/// (Inkling 2 Mini Q8 thinks for minutes; Light's 10-14 s confirmation would become far more).
+struct OneModel {
+    inner: Answers,
+}
+
+impl ModelStream for OneModel {
+    fn start(&mut self, payload: &Value, timeout: f64) -> Result<(), StreamError> {
+        self.inner.start(payload, timeout)
+    }
+    fn next_chunk(&mut self) -> Result<Option<Value>, StreamError> {
+        self.inner.next_chunk()
+    }
+    fn one_model(&mut self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn with_one_model_in_memory_the_quick_choice_stands_without_thinking() {
+    if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
+        return;
+    }
+    let develop = json!({"name": "start_project", "arguments": {"runtime": "python", "graphical": false, "desktop": false}});
+    let answer = json!({"name": "reply", "arguments": {"kind": "answer"}});
+    // Two models: a quick «project» is checked again with thinking.
+    let mut two = Answers { replies: vec![develop.clone(), develop.clone()], thinks: Vec::new() };
+    let mut body = user("Costruiscimi un programma che rinomina le foto per data");
+    route_request(&mut body, false, None, None, &mut Routes::new(), None, &mut two).unwrap();
+    assert_eq!(two.thinks, vec![false, true]);
+    // One model: one call, no thinking, the route is the quick one.
+    let mut one = OneModel { inner: Answers { replies: vec![develop, answer], thinks: Vec::new() } };
+    let mut body = user("Costruiscimi un programma che rinomina le foto per data");
+    let route = route_request(&mut body, false, None, None, &mut Routes::new(), None, &mut one).unwrap().unwrap();
+    assert_eq!(one.inner.thinks, vec![false]);
+    assert_eq!(route["route"], json!("develop"));
+}
+
+#[test]
+fn the_engine_s_ps_reply_says_whether_one_model_is_in_memory() {
+    assert!(one_model_in_ps(br#"{"models": [], "memory_mode": "one"}"#));
+    assert!(!one_model_in_ps(br#"{"models": [], "memory_mode": "two"}"#));
+    assert!(!one_model_in_ps(br#"{"models": []}"#), "Ollama or an older engine: two");
+}

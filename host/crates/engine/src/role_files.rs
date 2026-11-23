@@ -60,14 +60,24 @@ pub fn check(file: &RoleFile, kv_cache: &str, slots: u32, max_ctx: u32) -> Resul
 
 /// Whether `need_gb` fits a level beside what it keeps loaded on a Mac of `memory_bytes`.
 pub fn fits(role: Role, need_gb: f64, memory_bytes: u64) -> bool {
-    need_gb <= room_gb(role, memory_bytes)
+    fits_for(role, need_gb, memory_bytes, false)
+}
+
+/// [`fits`] with `one_model` ([`crate::plan::MemoryMode`]): no Light beside the level.
+pub fn fits_for(role: Role, need_gb: f64, memory_bytes: u64, one_model: bool) -> bool {
+    need_gb <= room_gb_for(role, memory_bytes, one_model)
 }
 
 /// GB a level may take on a Mac of `memory_bytes`: the models' budget, less Light kept loaded beside
 /// Medium or Heavy.
 pub fn room_gb(role: Role, memory_bytes: u64) -> f64 {
+    room_gb_for(role, memory_bytes, false)
+}
+
+/// [`room_gb`]; with `one_model` the level has the whole budget.
+pub fn room_gb_for(role: Role, memory_bytes: u64, one_model: bool) -> f64 {
     let budget = models_budget_gb(memory_bytes);
-    if role == Role::Light { budget } else { budget - crate::catalog::memory_gb(Role::Light, 1) }
+    if role == Role::Light || one_model { budget } else { budget - crate::catalog::memory_gb(Role::Light, 1) }
 }
 
 /// llama-server's own measure of a file at one context (its router's dry measure, no weights

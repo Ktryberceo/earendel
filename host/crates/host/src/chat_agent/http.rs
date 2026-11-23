@@ -301,6 +301,12 @@ impl ModelStream for OllamaHttp {
         self.open(payload, timeout)
     }
 
+    /// The engine's `/api/ps` within a second says one model is in memory; no answer is two.
+    fn one_model(&mut self) -> bool {
+        let request = crate::resident_model::io::HttpRequest::get(format!("{}/api/ps", self.base), 1.0);
+        crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).is_ok_and(|r| super::one_model_in_ps(&r))
+    }
+
     /// No answer from `/api/ps` within a second: the classifier is asked, as before.
     fn router_away(&mut self) -> bool {
         if !self.probe_router {

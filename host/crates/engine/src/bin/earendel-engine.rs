@@ -49,10 +49,12 @@ fn catalog(s: &Settings) -> Catalog {
         let server = llama_server();
         let measure = |f: &earendel_engine::role_files::RoleFile, kv: &str, c: &[(u32, u32)]| earendel_engine::role_files::measure_with_server(&server, f, kv, c);
         let measured: Option<&earendel_engine::role_files::Measure> = if server.is_file() { Some(&measure) } else { None };
-        let room = (memory_bytes() > 0).then(|| earendel_engine::role_files::room_gb(*role, memory_bytes()));
+        // With one model or auto the file may take the whole budget; auto then decides by what fits.
+        let one = s.memory_mode != earendel_engine::plan::MemoryMode::Two;
+        let room = (memory_bytes() > 0).then(|| earendel_engine::role_files::room_gb_for(*role, memory_bytes(), one));
         // The level's context setting (`ctx` in model-engine.json) bounds its file too.
         match earendel_engine::role_files::check_measured(file, &kv, e.ctx, room, measured) {
-            Ok(checked) if memory_bytes() == 0 || earendel_engine::role_files::fits(*role, checked.gb, memory_bytes()) => {
+            Ok(checked) if memory_bytes() == 0 || earendel_engine::role_files::fits_for(*role, checked.gb, memory_bytes(), one) => {
                 earendel_engine::role_files::apply(e, file, &checked);
                 log(&format!("{} uses {} ({}, {:.1} GB, ctx {})", e.name, file.gguf.display(), checked.architecture, checked.gb, checked.ctx));
             }
@@ -213,8 +215,10 @@ fn serve() -> i32 {
     cfg.keep_alive_default = keep_default;
     // One budget for every model loaded at the same time (Light and Heavy kept side by side).
     cfg.memory_budget_gb = Some(memory_bytes()).filter(|b| *b > 0).map(|_| models_budget(&s));
-    log(&format!("memory plan: {:.1} GB for the models, resident {}", models_budget(&s), earendel_engine::plan::Plan::new(models_budget(&s), &c.entries).resident.iter().map(|r| format!("{} ({} slot{}, {:.1} GB)", r.id, r.slots, if r.slots == 1 { "" } else { "s" }, r.gb)).collect::<Vec<_>>().join(", ")));
+    log(&format!("memory plan: {:.1} GB for the models, resident {}", models_budget(&s), earendel_engine::plan::Plan::with_mode(models_budget(&s), &c.entries, s.memory_mode.one_model(models_budget(&s), &c.entries)).resident.iter().map(|r| format!("{} ({} slot{}, {:.1} GB)", r.id, r.slots, if r.slots == 1 { "" } else { "s" }, r.gb)).collect::<Vec<_>>().join(", ")));
     cfg.memory_bytes = Some(memory_bytes()).filter(|b| *b > 0);
+    cfg.one_model = s.memory_mode.one_model(models_budget(&s), &c.entries);
+    log(&format!("memory mode: {} ({})", s.memory_mode.as_str(), if cfg.one_model { "one model: no Light, the classifier is the loaded level" } else { "two models: Light beside the level" }));
     cfg.settings_file = Some(settings_file());
     // «Usa per» and a file's inspection measured by llama-server itself (role_files.rs).
     let server = llama_server();
