@@ -1493,7 +1493,10 @@ def a106(ctx):
     if on_mac:
         popup(ctx, on_mac)
     else:
-        ctx.d.key(125)
+        # The menu opens on the chosen cloud model; «Sul Mac» is its first item (final28r: ↓ stayed
+        # in the cloud models), so ↑ to the top.
+        for _ in range(12):
+            ctx.d.key(126)
         ctx.d.key(36)
     back = wait(ctx, lambda: chip().startswith(L(ctx, "Sul Mac")), 6)
     return verdict(ctx, to_cloud and back, f"chip «{short(start, 50)}» → after «{short(cloud, 60)}» «{short(during, 60)}» → «{short(chip(), 50)}»")
