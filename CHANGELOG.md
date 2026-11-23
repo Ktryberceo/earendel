@@ -10,6 +10,8 @@
   picture to put it in the project.
 - Chat routing: a short tag in brackets before a question, a frequency question («ogni quanti…?») and «mi fai
   vedere / fammi sapere…» on an attached table go to the chat by rule, without the 15-20 s of the classifier.
+- The acceptance checker no longer invents a program (`python3 main.py`) for a request that asks for none (copy,
+  rename or arrange files): such a request is kind none, and its job can finish.
 - Memoria: with ten proposals already waiting, «ricorda che…» now says in the chat why nothing was proposed (it
   went only to the log, and the answer claimed it had been recorded).
 
