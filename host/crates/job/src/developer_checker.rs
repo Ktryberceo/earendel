@@ -2218,6 +2218,22 @@ mod tests {
         assert_ne!(verdict["reason"], json!("input_ignored"));
     }
 
+    /// Live final28s H-046 (2026-11-23): «create a project and put a copy of the attached picture in it,
+    /// named by its number» got a cli contract with an invented `python3 main.py`, which refused every
+    /// finish (missing_command, then not_matched) for 25 minutes. A request that asks for no program is
+    /// kind none, and the instruction says so in words the contract writer can apply.
+    #[test]
+    fn a_request_for_no_program_is_kind_none() {
+        let none = CONTRACT_INSTRUCTION.lines().find(|l| l.contains("none (")).unwrap_or("");
+        assert!(CONTRACT_INSTRUCTION.contains("asks for no program"), "{CONTRACT_INSTRUCTION}");
+        assert!(CONTRACT_INSTRUCTION.contains("copy, rename, arrange"), "{none}");
+        assert!(CONTRACT_INSTRUCTION.contains("never invent a program"), "{CONTRACT_INSTRUCTION}");
+        // kind none reserves without blocking the finish (the delivery says nobody ran it).
+        let verdict = verdict(&json!({"kind": "none", "command": [], "checks": []}), &[], &Map::new(), &Value::Null);
+        assert_eq!(verdict["reason"], json!("not_runnable"), "{verdict}");
+        assert!(!blocking("not_runnable"));
+    }
+
     #[test]
     fn a_contract_on_the_planned_programs_runs_each_tool_by_its_file() {
         let planned = vec!["fiscal_code_validator.py".to_string(), "temp_converter.py".to_string()];

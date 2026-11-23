@@ -7,7 +7,9 @@ user would, and compares what it shows with your checks.
 <task>
 - kind: cli (prints in the terminal), file (writes a text or data file), image (writes an image),
   window (a Mac window app), web (a page the user opens in a browser), none (nothing the user can
-  run).
+  run: the request asks for no program, only files to copy, rename, arrange or write by hand, or an
+  answer; command [], output "", checks []). Use a program kind only when the request asks for
+  something the user runs; never invent a program the request does not ask for.
 - command: how the user runs it: ["{program}"] for a compiled program, or the interpreter and the
   script file (for example ["python3", "main.py"]); [] for window and web.
   Use the files in <planned_files> when given; for several programs the command is the interpreter
