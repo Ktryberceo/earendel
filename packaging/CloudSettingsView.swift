@@ -15,14 +15,17 @@ let cloudKeyPages: [String: URL] = [
 /// The view reads and writes only `/earendel/cloud…` on the host; SettingsWindow.swift hosts it.
 final class CloudSettingsView: NSView {
     private let client: WorkspaceClient
-    private var state: CloudState?
+    private(set) var state: CloudState?
+    /// After each state drawn: Fornitori updates its cards' lines (ProvidersPage.swift).
+    var onRender: (() -> Void)?
 
     let master = SettingsControl.toggle(nil, nil)
     let budget = SettingsControl.popup(cloudBudgetChoices.map { L("\(dollarsText($0)) al giorno") } + [L("Altro…")], nil, nil)
     private let budgetField = SettingsControl.field("2,00", short: true)
     private let budgetSave = SettingsControl.button(L("Salva"), role: .primary)
     private let budgetBar = NSProgressIndicator()
-    private var masterRow: SettingsRow!
+    private(set) var masterRow: SettingsRow!
+    private(set) var spentRow: SettingsRow?
     private(set) var budgetRow: SettingsRow!
     private(set) var sections: [String: ProviderSection] = [:]
     /// Opens a provider's page in the default browser; the check replaces it.
@@ -151,8 +154,9 @@ final class CloudSettingsView: NSView {
         budgetField.isHidden = true
         budgetSave.isHidden = true
         budgetRow = SettingsRow(title: L("Budget giornaliero"), detail: "", control: line([budget, budgetField, budgetSave]))
+        spentRow = SettingsRow(title: L("Speso oggi"), detail: "", control: budgetBar)
         let budgetGroup = SettingsGroup("Budget", footnote: L("I fornitori fatturano in dollari. Arrivato al budget, le chat cloud rispondono con Arc sul Mac fino a domani."), [
-            budgetRow, SettingsRow(title: L("Speso oggi"), detail: "", control: budgetBar),
+            budgetRow, spentRow!,
         ])
         page.stack.addArrangedSubview(budgetGroup)
         budgetGroup.widthAnchor.constraint(equalTo: page.stack.widthAnchor).isActive = true
@@ -229,6 +233,7 @@ final class CloudSettingsView: NSView {
             budgetRow.say(L("\(cloudBudgetText(s)) · \(s.calls) richieste"))
             budgetBar.doubleValue = cloudBudgetFraction(s)
         }
+        onRender?()
     }
 
     /// The offers after «Collega»: one switch per model, its name, a line about it and its price.

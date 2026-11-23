@@ -907,6 +907,200 @@
   else document.addEventListener("DOMContentLoaded", start);
 })();
 
+// The model selector, t3code-inspired (output/t3code-design/proposta.md, approved 2026-11-23). Open WebUI
+// 0.11.4's own menu stays (Selector.svelte: its search, arrows, Enter and the virtual list are untouched);
+// around it: a rail of providers that fills its search (Fuse searches id, tags and name; the host tags
+// each cloud model with its provider, provider_icons.rs), ⌘1…⌘9 beside the first nine models while the
+// menu is open (they type the model's id and press Enter, the menu's own path), and a last line with the
+// cloud's spend today. The icons are the models' own images (generic monograms, the cloud mark on the
+// ones whose messages leave the Mac); Open WebUI draws them round, the rail and the rows keep them square.
+(function () {
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function" || typeof document === "undefined" ||
+      typeof MutationObserver === "undefined") return;
+  var t = window.__earendelText || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
+  var MARK = "data-earendel-picker";
+  var models = [];
+  var budget = null;
+  var loadedAt = 0;
+
+  function token() { try { return localStorage.getItem("token") || ""; } catch (e) { return ""; } }
+  function family(id) {
+    var m = /^cloud\/([^\/]+)\//.exec(id || "");
+    return m ? m[1] : "arc";
+  }
+  var LABELS = { arc: "Sul Mac", anthropic: "Anthropic", openai: "OpenAI", chatgpt: "ChatGPT", xai: "xAI" };
+  function label(f) { return LABELS[f] || "Endpoint"; }
+  function image(id) { return "/api/v1/models/model/profile/image?id=" + encodeURIComponent(id); }
+
+  // The chat's models in the selector's order (its list comes from the same /api/models), and the budget.
+  function load(done) {
+    if (Date.now() - loadedAt < 15000) return done();
+    loadedAt = Date.now();
+    var headers = { Authorization: "Bearer " + token() };
+    fetch("/api/models", { headers: headers, credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : { data: [] }; }).then(function (body) {
+      models = (body.data || []).filter(function (m) { return m && m.id && !(m.info && m.info.meta && m.info.meta.hidden); }).map(function (m) { return m.id; });
+      return fetch("/earendel/cloud", { headers: headers, credentials: "same-origin" });
+    }).then(function (r) { return r && r.ok ? r.json() : null; }).then(function (cloud) {
+      budget = cloud && cloud.enabled ? { spent: Number((cloud.today || {}).spent_usd || 0), limit: Number(cloud.daily_budget_usd || 0) } : null;
+      done();
+    }).catch(function () { done(); });
+  }
+
+  function dollars(n) { return n.toFixed(2).replace(".", ",") + " $"; }
+
+  // Svelte's bind:value listens for input: set the value as a person's typing would.
+  function search(input, text) {
+    var setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value");
+    if (setter && setter.set) setter.set.call(input, text); else input.value = text;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.focus();
+  }
+
+  function enter(input) {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+  }
+
+  function style() {
+    if (document.getElementById("earendel-picker-style")) return;
+    var s = document.createElement("style");
+    s.id = "earendel-picker-style";
+    s.textContent =
+      "[" + MARK + "]{position:relative;padding-left:44px!important;min-width:22rem}" +
+      ".earendel-rail{position:absolute;left:0;top:0;bottom:0;width:40px;display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px 0;border-right:1px solid rgba(128,128,128,.18)}" +
+      ".earendel-rail button{width:28px;height:28px;border-radius:7px;display:flex;align-items:center;justify-content:center;opacity:.75}" +
+      ".earendel-rail button:hover,.earendel-rail button[aria-pressed=true]{opacity:1;background:rgba(128,128,128,.16)}" +
+      ".earendel-rail img{width:18px;height:18px;border-radius:5px}" +
+      ".earendel-rail .all{font-size:13px;line-height:1}" +
+      "[" + MARK + "] button[role=option] img{border-radius:4px!important}" +
+      ".earendel-jump{margin-left:6px;font-size:10.5px;line-height:1;padding:2px 4px;border-radius:4px;border:1px solid rgba(128,128,128,.3);opacity:.7}" +
+      ".earendel-foot{display:flex;align-items:center;gap:8px;padding:6px 8px 4px;font-size:11px;opacity:.75}" +
+      ".earendel-foot i{display:block;width:70px;height:4px;border-radius:2px;background:rgba(128,128,128,.25);overflow:hidden}" +
+      ".earendel-foot i b{display:block;height:100%;background:currentColor}";
+    document.head.appendChild(s);
+  }
+
+  function rail(box, input) {
+    var bar = document.createElement("div");
+    bar.className = "earendel-rail";
+    bar.setAttribute("role", "toolbar");
+    bar.setAttribute("aria-label", t("Fornitori"));
+    var all = document.createElement("button");
+    all.type = "button";
+    all.className = "all";
+    all.textContent = "∗";
+    all.setAttribute("data-term", "");
+    all.setAttribute("aria-label", t("Tutti i modelli"));
+    all.title = t("Tutti i modelli");
+    bar.appendChild(all);
+    var seen = {};
+    models.forEach(function (id) {
+      var f = family(id);
+      if (seen[f]) return;
+      seen[f] = true;
+      var b = document.createElement("button");
+      b.type = "button";
+      b.setAttribute("data-term", f === "arc" ? "Sul Mac" : label(f));
+      b.setAttribute("aria-label", t(label(f)));
+      b.title = t(label(f));
+      var img = document.createElement("img");
+      img.src = image(id);
+      img.alt = "";
+      b.appendChild(img);
+      bar.appendChild(b);
+    });
+    bar.addEventListener("mousedown", function (e) { e.preventDefault(); });
+    bar.addEventListener("click", function (e) {
+      var b = e.target.closest ? e.target.closest("button[data-term]") : null;
+      if (!b) return;
+      search(input, b.getAttribute("data-term"));
+      paint(box, input);
+    });
+    box.appendChild(bar);
+  }
+
+  function foot(box) {
+    var line = document.createElement("div");
+    line.className = "earendel-foot";
+    var text = "☁ " + t("= i messaggi escono dal Mac");
+    if (budget && budget.limit > 0) {
+      var share = Math.min(1, budget.spent / budget.limit);
+      var name = document.createElement("span");
+      name.textContent = t("Cloud oggi");
+      var bar = document.createElement("i");
+      var fill = document.createElement("b");
+      fill.style.width = Math.round(share * 100) + "%";
+      bar.appendChild(fill);
+      var amount = document.createElement("span");
+      amount.textContent = t("{{spent}} di {{limit}}", { spent: dollars(budget.spent), limit: dollars(budget.limit) }) + " · " + text;
+      line.appendChild(name);
+      line.appendChild(bar);
+      line.appendChild(amount);
+    } else {
+      line.textContent = text;
+    }
+    box.appendChild(line);
+  }
+
+  // The rail's pressed button follows the search; the first nine models show their key.
+  function paint(box, input) {
+    var term = (input.value || "").trim().toLowerCase();
+    Array.prototype.forEach.call(box.querySelectorAll(".earendel-rail button"), function (b) {
+      b.setAttribute("aria-pressed", (b.getAttribute("data-term") || "").toLowerCase() === term ? "true" : "false");
+    });
+    Array.prototype.forEach.call(box.querySelectorAll("button[role=option][data-value]"), function (row) {
+      var n = models.indexOf(row.getAttribute("data-value"));
+      var hint = row.querySelector(".earendel-jump");
+      if (n < 0 || n > 8) { if (hint) hint.remove(); return; }
+      if (!hint) {
+        hint = document.createElement("span");
+        hint.className = "earendel-jump";
+        var name = row.querySelector(".line-clamp-1");
+        (name && name.parentNode ? name.parentNode : row).appendChild(hint);
+      }
+      hint.textContent = "⌘" + (n + 1);
+    });
+  }
+
+  function current() {
+    var input = document.getElementById("model-search-input");
+    if (!input) return null;
+    var box = input.closest ? input.closest("div.z-40") : null;
+    return box ? { box: box, input: input } : null;
+  }
+
+  function ensure() {
+    var open = current();
+    if (!open) return;
+    style();
+    if (!open.box.hasAttribute(MARK)) {
+      open.box.setAttribute(MARK, "");
+      load(function () {
+        if (!document.body.contains(open.box) || open.box.querySelector(".earendel-rail")) return;
+        rail(open.box, open.input);
+        foot(open.box);
+        paint(open.box, open.input);
+      });
+    }
+    paint(open.box, open.input);
+  }
+
+  // ⌘1…⌘9 while the menu is open: the model is searched by its id and chosen with the menu's Enter.
+  window.addEventListener("keydown", function (e) {
+    if (!e.metaKey || e.altKey || e.ctrlKey || !/^[1-9]$/.test(e.key || "")) return;
+    var open = current();
+    if (!open) return;
+    var id = models[Number(e.key) - 1];
+    if (!id) return;
+    e.preventDefault();
+    e.stopPropagation();
+    search(open.input, id);
+    setTimeout(function () { enter(open.input); }, 30);
+  }, true);
+
+  new MutationObserver(ensure).observe(document.documentElement, { childList: true, subtree: true });
+  window.__earendelPicker = { ensure: ensure, family: family, models: function () { return models; }, reload: function () { loadedAt = 0; } };
+})();
+
 // No model pulls through Ollama. Open WebUI 0.11.4's model selector offers «Scarica "…"» labelled
 // «Ollama» for any search when GET /ollama/api/version answers (live final27o), and Earendel's engine
 // answers it. Earendel never downloads through Ollama (it stays closed): the page gets no version,

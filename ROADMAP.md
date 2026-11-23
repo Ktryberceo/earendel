@@ -126,7 +126,12 @@ the rewritten rows: B-006 (a helper's Ferma), F-015 (no «Sforzo» section), B-0
 for approvals) must appear as an interactive card inside the chat, under the turn that asked it, with
 its options as buttons, not as a native macOS window/panel (today `packaging/ArcActivity.swift:356-394`).
 The answer still goes through `/earendel/questions`; H-047 and the approval rows then check it in the chat.
-**Founder request 2026-11-05 (`todo`, next sessions):** take inspiration from t3code
+**t3code Fornitori/Modelli/selettore (`in_progress`, branch `ai/t3code-fornitori`, 2026-11-23):** proposal
+approved (output/t3code-design/proposta.md); built with tests and renders (output/t3code-fornitori-render/):
+Fornitori as cards, Modelli › Sul Mac / Nel cloud, selector icons, short names, rail, ⌘1…⌘9, spend line.
+Generic monograms: no provider allows its logo without asking. **Next:** live rows I-001…I-008
+(tests/live/inventory_parts/part_i.py) when the founder gives the app; then merge.
+**Founder request 2026-11-05 (done above):** take inspiration from t3code
 (https://github.com/pingdotgg/t3code, study its UI first) for the interface, above all the provider and model
 configuration (Impostazioni › Fornitori, Modelli, the model selector): provider icons, clear menus, fewer
 words. Propose the design to the founder before changing it.

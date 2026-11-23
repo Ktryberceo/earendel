@@ -39,9 +39,9 @@ enum SettingsCheck {
         // The menu keeps its entries, in the old order; each lands on the section that holds it.
         let landing = Dictionary(uniqueKeysWithValues: settingsMenuEntries.map { ($0.italian, $0) })
         let expected: [(String, SettingsSection, Int)] = [
-            ("Lingua", .general, 0), ("Copia di sicurezza", .memory, 1), ("Modelli di Arc…", .providers, 3),
+            ("Lingua", .general, 0), ("Copia di sicurezza", .memory, 1), ("Modelli di Arc…", .models, 0),
             ("Esporta diagnostica runtime (24 ore)…", .diagnostics, 1), ("Verifica Earendel…", .diagnostics, 0),
-            ("Modelli cloud…", .providers, 1), ("Progetti locali…", .projects, 0), ("App collegate…", .connections, 1),
+            ("Modelli cloud…", .providers, 0), ("Progetti locali…", .projects, 0), ("App collegate…", .connections, 1),
             ("Sviluppo con un piano per giro…", .advanced, 0), ("Avvisa quando Arc finisce un lavoro…", .notifications, 0),
             ("Tieni sveglio il Mac mentre Arc lavora…", .general, 1),
         ]
@@ -97,8 +97,8 @@ enum SettingsCheck {
             if entry.section != .connections { expect(!settings.connectors.isShown, "\(entry.italian): Connettori stops polling") }
         }
         expect(settings.breadcrumb.text == "Impostazioni › Generale › Lavoro di Arc", "breadcrumb: \(settings.breadcrumb.text)")
-        settings.show(.providers, pane: 1)
-        expect(settings.breadcrumb.text == "Impostazioni › Fornitori › Chiavi API", "breadcrumb: \(settings.breadcrumb.text)")
+        settings.show(.providers, pane: 0)
+        expect(settings.breadcrumb.text == "Impostazioni › Fornitori", "breadcrumb: \(settings.breadcrumb.text)")
         settings.show(.projects)
         expect(settings.breadcrumb.text == "Impostazioni › Progetti" && settings.subRows.isEmpty, "one subsection: no children, no third part")
         settings.show(.connections, pane: 0)
@@ -118,7 +118,7 @@ enum SettingsCheck {
 
         // Modelli di Arc: the three local models as the engine describes them; Heavy like the others.
         asked = []
-        settings.show(.providers, pane: 3)
+        settings.show(.models, pane: 0)
         expect(asked == ["/earendel/status", "/earendel/machine", "/earendel/models/catalog"], "asked: \(asked)")
         expect(settings.offers.map(\.name) == ["Qwen3.6 35B-A3B", "Granite 4.2 8B"] && settings.offers[0].detail.contains("Ci sta sul tuo Mac · Contesto 256K pieno")
                && settings.offers[0].detail.contains("Apache 2.0") && settings.row("offer-granite-4.2-8b-Q4_K_M.gguf") != nil, "catalog: \(settings.offers.map(\.detail))")
@@ -130,7 +130,7 @@ enum SettingsCheck {
         // «Arc oggi usa» (approved mockup, 2026-11-04): a card per level with the model's name, size
         // and context, its state and «Cambia». final26 point 7 holds: no path, tag or quantization in
         // sight; they are a hover away.
-        let card = { (role: String) in all(settings.pages[.providers]![3]).first { $0.identifier?.rawValue == "model-" + role } }
+        let card = { (role: String) in all(settings.pages[.models]![0]).first { $0.identifier?.rawValue == "model-" + role } }
         let cardTexts = { (role: String) in card(role).map { all($0).compactMap { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSButton)?.title } } ?? [] }
         expect(cardTexts("light") == ["Arc Light", "risposte rapide", "qwen3.5:9b", "5,7 GB · 256K", "in memoria", "Cambia"], "Arc Light's card: \(cardTexts("light"))")
         expect(cardTexts("medium").contains("scaricato") && cardTexts("heavy").contains("da scaricare") && cardTexts("heavy").contains("Scarica e configura")
@@ -166,7 +166,7 @@ enum SettingsCheck {
         fixtures["/earendel/machine"] = (200, ["memory_gb": 68.72, "available_gb": 3.9, "used_gb": 36.4, "loaded": [], "roles": [],
                                                "swap_used_gb": 37.74, "swap_total_gb": 38.66, "swap_almost_full": true])
         settings.refreshModels()
-        let machineTexts = all(settings.pages[.providers]![3]).compactMap { ($0 as? NSTextField)?.stringValue }
+        let machineTexts = all(settings.pages[.models]![0]).compactMap { ($0 as? NSTextField)?.stringValue }
         expect(machineTexts.contains { $0.hasPrefix("Swap quasi pieno") } && machineTexts.contains { $0.contains("stessi contatori di macOS") },
                "Questo Mac shows the swap warning and says where «Libera adesso» comes from")
         // final27 (2026-11-02, live at 1100 pt): «Libera adesso 5,8» without «GB»: the one-line facts
@@ -175,10 +175,10 @@ enum SettingsCheck {
                                                "loaded": [["label": "Arc Medium", "gb": 25.3], ["label": "Arc Light", "gb": 11.1]], "roles": []])
         settings.refreshModels()
         // With a mouse, macOS shows the scroll bar beside the page (15 pt less for the column).
-        (settings.pages[.providers]![3] as? NSScrollView)?.scrollerStyle = .legacy
+        (settings.pages[.models]![0] as? NSScrollView)?.scrollerStyle = .legacy
         settings.window?.layoutIfNeeded()
         expect(settings.window?.contentView?.frame.width == 1100, "the least width: \(String(describing: settings.window?.contentView?.frame.width))")
-        let factLabels = all(settings.pages[.providers]![3]).first { $0.identifier?.rawValue == "machine-facts" }.map { all($0).compactMap { $0 as? NSTextField } } ?? []
+        let factLabels = all(settings.pages[.models]![0]).first { $0.identifier?.rawValue == "machine-facts" }.map { all($0).compactMap { $0 as? NSTextField } } ?? []
         expect(factLabels.map(\.stringValue) == ["68,7 GB di memoria", "In uso dai modelli 36,4 GB", "Libera adesso 5,8 GB", "Disco libero 166,2 GB", "Memoria unificata"],
                "Questo Mac's facts: \(factLabels.map(\.stringValue))")
         for label in factLabels {
@@ -194,7 +194,7 @@ enum SettingsCheck {
              "installed": false, "in_use": true, "arc_level": "medium"],
         ]])
         settings.refreshModels()
-        let ownButtons = all(settings.pages[.providers]![3]).compactMap { $0 as? NSButton }.filter { ["q38.gguf", "q38-used.gguf"].contains($0.identifier?.rawValue ?? "") }
+        let ownButtons = all(settings.pages[.models]![0]).compactMap { $0 as? NSButton }.filter { ["q38.gguf", "q38-used.gguf"].contains($0.identifier?.rawValue ?? "") }
         expect(ownButtons.map(\.title) == ["Usa come Medium"] && settings.offers.map(\.stateText) == ["Già sul Mac · Arc Medium", "In uso come Medium"],
                "Arc's own model is never downloaded again; when another file has its level, «Usa come Medium» takes it back: \(ownButtons.map(\.title)), \(settings.offers.map(\.stateText))")
         expect(all(settings.row("offer-q38-used.gguf")!).compactMap { $0 as? SettingsBadge }.map(\.text).contains("In uso come Medium")
@@ -481,7 +481,7 @@ enum SettingsCheck {
 
         // Modelli › Riserva: the engine's cloud configuration.
         // Modelli › Sotto-agenti: steps, minutes and thinking in arc-settings.json, today's shown first.
-        settings.show(.models, pane: 0)
+        settings.show(.models, pane: 2)
         expect(arc.limitPopups["helper_turns"]?.titleOfSelectedItem == "10 (predefinito)" && arc.limitPopups["helper_minutes"]?.titleOfSelectedItem == "15 (predefinito)"
                && arc.helperEffort.indexOfSelectedItem == 0, "helpers as today")
         let helperTurns = arc.limitPopups["helper_turns"]!
@@ -491,7 +491,7 @@ enum SettingsCheck {
         arc.hostChanged(arc.helperEffort)
         let helpersFile = try! JSONSerialization.jsonObject(with: Data(contentsOf: host)) as! [String: Any]
         expect(helpersFile["helper_turns"] as? Int == 20 && helpersFile["helper_effort"] as? String == "off" && helpersFile["helper_minutes"] == nil, "helpers file: \(helpersFile)")
-        settings.show(.models, pane: 1)
+        settings.show(.models, pane: 3)
         expect(arc.fallbackModel.indexOfSelectedItem == 1, "the engine's reserve shown")
         arc.fallbackModel.selectItem(at: 0)
         arc.fallbackChanged(nil)
@@ -507,9 +507,9 @@ enum SettingsCheck {
                 ["name": "qwen3.8:27b", "label": "Arc Medium", "role": "medium", "state": "paused", "usable": false, "percent": 40],
             ]]] : nil)
         }
-        settings.show(.providers, pane: 3)
+        settings.show(.models, pane: 0)
         expect(settings.localRows.map(\.canDownload) == [false, true, false], "only the stopped Medium: \(settings.localRows.map(\.canDownload))")
-        let download = all(settings.pages[.providers]![3]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-medium" }
+        let download = all(settings.pages[.models]![0]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-medium" }
         download?.performClick(nil)
         expect(sent.contains { $0.0 == "POST" && $0.1 == "/earendel/downloads/resume" }, "download resumed: \(sent.map(\.1))")
 
@@ -533,7 +533,7 @@ enum SettingsCheck {
             default: done(200, cloudState)
             }
         }
-        settings.show(.providers, pane: 1)
+        settings.show(.providers, pane: 0)
         // final27d: «Attivo» was greyed with nothing saying why. The page's «Usa i modelli cloud»
         // stays the one gate (founder decision); while it is off, each provider's row says to turn
         // it on first. With it on, a saved key's «Attivo» works; a provider without a key says so.
@@ -636,8 +636,8 @@ enum SettingsCheck {
             default: done(0, nil)
             }
         }
-        settings.show(.providers, pane: 3)
-        let page2 = settings.pages[.providers]![3]
+        settings.show(.models, pane: 0)
+        let page2 = settings.pages[.models]![0]
         let button = { (file: String) in all(page2).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == file } }
         expect(settings.offers.map(\.stateText) == ["Ci sta", "Troppo grande", "Scarico… 50%", "Scaricato e verificato", "In uso come Light"], "states: \(settings.offers.map(\.stateText))")
         expect(button("coder.gguf")?.title == "Scarica e usa come Heavy" && button("glm.gguf")?.title == "Annulla · 50 %" && button("q27.gguf")?.title == "Usa come Medium"
@@ -711,7 +711,7 @@ enum SettingsCheck {
         // «Rimuovi»: a trash beside each downloaded model, never on Arc's own levels; it asks with the
         // name and the GB freed; a model in use waits for the work in progress, which the row says.
         settings.useOffer("g8.gguf", role: "light")
-        settings.show(.providers, pane: 3)
+        settings.show(.models, pane: 0)
         let trash = { (file: String) in all(page2).compactMap { $0 as? SettingsButton }.first { $0.identifier?.rawValue == "remove-" + file } }
         expect(trash("q27.gguf")?.symbol == "trash" && trash("g8.gguf") != nil && trash("coder.gguf") == nil && trash("glm.gguf") == nil, "a trash on downloaded models only")
         expect(["light", "medium", "heavy"].allSatisfy { role in all(all(page2).first { $0.identifier?.rawValue == "model-" + role }!).compactMap { $0 as? SettingsButton }.allSatisfy { $0.symbol != "trash" } },
@@ -728,26 +728,43 @@ enum SettingsCheck {
         expect(settings.row("offer-q27.gguf")?.detailLabel.stringValue == "Rimosso: liberati 19,0 GB.", "removed: \(settings.row("offer-q27.gguf")?.detailLabel.stringValue ?? "")")
         SettingsConfirm.answer = nil
 
-        // Fornitori › Account in the same grammar: Collega un account with Esegui i modelli in locale
-        // and «Hai una chiave API?», Collegati, then Altri fornitori behind «Collega un altro fornitore».
+        // Fornitori (t3code proposal, 2026-11-23): one card per provider, each with its icon, a line of
+        // state and its action; the chevron opens its rows. Questo Mac opens Modelli › Sul Mac.
         settings.select(.providers, pane: 0)
-        let accountGroups = { all(settings.accounts).compactMap { $0 as? SettingsGroup }.filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.title) }
-        expect(accountGroups() == ["Collega un account", "Collegati"] && settings.accounts.apiKeys.role == .link, "Account: \(accountGroups())")
-        settings.accounts.more.performClick(nil)
-        expect(accountGroups() == ["Collega un account", "Collegati", "Altri fornitori"] && settings.accounts.more.title == "Chiudi", "the other providers open: \(accountGroups())")
-        // The ChatGPT plan's note goes with the ChatGPT row (final27l: it showed under Altri fornitori
-        // while ChatGPT was in Collegati).
-        let planNote = { (title: String) in all(settings.accounts).compactMap { $0 as? SettingsGroup }.first { $0.title == title }?.footnote?.stringValue.hasPrefix("Con ChatGPT") == true }
-        expect(!planNote("Collegati") && planNote("Altri fornitori"), "ChatGPT not connected: the note under Altri fornitori, beside its row")
-        if let state = CloudState(["enabled": true, "daily_budget_usd": 2.0, "providers": [:], "chatgpt": ["state": "connected", "email": "persona@example.com", "plan_usage": true]]) {
-            settings.accounts.accounts.render(state)
+        let providers = settings.providers
+        expect(Array(providers.cards.keys).sorted() == ["anthropic", "chatgpt", "custom", "mac", "openai", "xai"], "cards: \(providers.cards.keys.sorted())")
+        let order = all(providers).compactMap { ($0 as? SettingsProviderCard)?.id }
+        expect(order == ["mac", "chatgpt", "anthropic", "openai", "xai", "custom"], "order: \(order)")
+        expect(providers.cards.values.allSatisfy { !$0.isOpen }, "cards start closed")
+        let anthropicCard = providers.cards["anthropic"]!
+        anthropicCard.chevron.performClick(nil)
+        expect(anthropicCard.isOpen && all(anthropicCard.body).contains { $0 === settings.cloud.sections["anthropic"]?.keyRow }, "Anthropic opens on its key row")
+        expect(all(anthropicCard.body).contains { ($0 as? NSTextField)?.stringValue.contains("qui serve la chiave") == true }, "the Claude subscription note sits in Anthropic's card")
+        anthropicCard.chevron.performClick(nil)
+        expect(!anthropicCard.isOpen, "and closes")
+        if let state = CloudState(["enabled": true, "daily_budget_usd": 2.0, "providers": ["anthropic": ["label": "Anthropic", "enabled": true, "has_key": true,
+            "models": [["id": "claude-opus-5-5", "label": "Claude Opus 5.5"], ["id": "claude-sonnet-5-5", "label": "Claude Sonnet 5.5"]]],
+            "openai": ["label": "OpenAI", "enabled": false, "has_key": false, "models": []]],
+            "chatgpt": ["state": "connected", "email": "persona@example.com", "plan_usage": true]]) {
+            settings.cloud.request = { _, _, _, done in done(200, ["enabled": true, "daily_budget_usd": 2.0, "providers": ["anthropic": ["label": "Anthropic", "enabled": true, "has_key": true,
+                "models": [["id": "claude-opus-5-5", "label": "Claude Opus 5.5"], ["id": "claude-sonnet-5-5", "label": "Claude Sonnet 5.5"]]], "openai": ["label": "OpenAI", "enabled": false, "has_key": false, "models": []]]]) }
+            settings.cloud.reload()
+            providers.accounts.render(state)
         }
-        expect(settings.accounts.accounts.connected && planNote("Collegati") && !planNote("Altri fornitori"), "ChatGPT connected: the note under Collegati")
-        settings.accounts.accounts.render(nil)
-        settings.accounts.apiKeys.performClick(nil)
-        expect(settings.current == .providers && settings.sub == 1, "«Hai una chiave API?» opens Chiavi API")
-        settings.accounts.local.performClick(nil)
-        expect(settings.current == .providers && settings.sub == 3, "Esegui i modelli in locale opens Arc")
+        expect(anthropicCard.header.detailLabel.stringValue == "2 modelli scelti" && anthropicCard.actions.arrangedSubviews.first === settings.cloud.sections["anthropic"]?.enabled,
+               "a provider with a key: its models and its switch: \(anthropicCard.header.detailLabel.stringValue)")
+        let openaiCard = providers.cards["openai"]!
+        expect(openaiCard.header.detailLabel.stringValue == "Nessuna chiave" && (openaiCard.actions.arrangedSubviews.first as? NSButton)?.title == "Collega", "no key: Collega")
+        (openaiCard.actions.arrangedSubviews.first as? NSButton)?.performClick(nil)
+        expect(openaiCard.isOpen, "Collega opens the card on its key")
+        openaiCard.open(false)
+        expect(providers.cards["chatgpt"]!.header.detailLabel.stringValue == "Collegato · persona@example.com", "ChatGPT: \(providers.cards["chatgpt"]!.header.detailLabel.stringValue)")
+        expect(settings.cloudModels.page.row("cloud-model-anthropic/claude-opus-5-5") != nil, "Modelli › Nel cloud lists the chosen models")
+        providers.accounts.render(nil)
+        providers.cards["mac"]!.chevron.performClick(nil)
+        expect(settings.current == .models && settings.sub == 0, "Questo Mac opens Modelli › Sul Mac")
+        settings.cloudModels.manage.performClick(nil)
+        expect(settings.current == .providers, "Nel cloud › Fornitori opens Fornitori")
 
         // Trova altri modelli and I tuoi modelli (ModelSearch.swift): search, a repository's files,
         // Scarica with its size and SHA-256, a file added from the Mac measured, Usa per where it fits.
@@ -804,7 +821,7 @@ enum SettingsCheck {
             }
             done(200, path == "/earendel/cloud/connect" ? ["models": [["id": "local-q4", "label": "local-q4", "input_per_mtok": 0, "output_per_mtok": 0, "price_known": false]]] : customState)
         }
-        settings.show(.providers, pane: 2)
+        settings.show(.providers, pane: 0)
         custom.reload()
         let endpoint = custom.sections["custom"]!
         expect(!endpoint.connect.isEnabled && custom.addressRow != nil && custom.budgetRow == nil, "the address first, no budget here")
@@ -904,25 +921,28 @@ enum SettingsCheck {
         }
         let cloud: [String: Any] = ["enabled": true, "daily_budget_usd": 2.0, "providers": ["anthropic": ["label": "Anthropic", "enabled": false, "has_key": false, "models": []]],
                                     "chatgpt": ["state": "connected", "email": "persona@example.com", "plan_usage": true, "usage_url": "https://chatgpt.com/settings/usage"]]
-        settings.show(.providers, pane: 3)
+        settings.show(.models, pane: 0)
         let window = settings.window!
         expect(window.contentView!.frame.size == NSSize(width: 1500, height: 900), "rendered at the work window's size less the margins: \(window.contentView!.frame.size)")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         for (look, suffix) in [(NSAppearance(named: .darkAqua)!, "scuro"), (NSAppearance(named: .aqua)!, "chiaro")] {
             window.appearance = look
-            settings.select(.providers, pane: 3)
-            render(window.contentView!, folder.appendingPathComponent("fornitori-arc-\(suffix).png"))
-            if let page = settings.pages[.providers]?[3] as? SettingsPageView {
+            settings.select(.models, pane: 0)
+            render(window.contentView!, folder.appendingPathComponent("modelli-sul-mac-\(suffix).png"))
+            if let page = settings.pages[.models]?[0] as? SettingsPageView {
                 page.reveal(settings.modelSearch.view)
-                render(window.contentView!, folder.appendingPathComponent("fornitori-arc-fondo-\(suffix).png"))
+                render(window.contentView!, folder.appendingPathComponent("modelli-sul-mac-fondo-\(suffix).png"))
                 page.reveal(page.stack)
             }
+            settings.select(.models, pane: 1)
+            render(window.contentView!, folder.appendingPathComponent("modelli-cloud-\(suffix).png"))
             settings.select(.providers, pane: 0)
-            if let state = CloudState(cloud) { settings.accounts.accounts.render(state) }
-            render(window.contentView!, folder.appendingPathComponent("fornitori-account-\(suffix).png"))
-            settings.accounts.morePressed(nil)
-            render(window.contentView!, folder.appendingPathComponent("fornitori-account-espanso-\(suffix).png"))
-            settings.accounts.morePressed(nil)
+            if let state = CloudState(cloud) { settings.providers.accounts.render(state) }
+            settings.providers.refresh()
+            render(window.contentView!, folder.appendingPathComponent("fornitori-\(suffix).png"))
+            settings.providers.cards["anthropic"]?.open(true)
+            render(window.contentView!, folder.appendingPathComponent("fornitori-anthropic-\(suffix).png"))
+            settings.providers.cards["anthropic"]?.open(false)
         }
     }
 
@@ -999,18 +1019,12 @@ enum SettingsCheck {
         expect(searchSettings("lingua").first?.id == "language" && searchSettings("   ").isEmpty, "lingua")
         expect(searchSettings("perche").isEmpty, "no match")
         expect(settingsFold("Attività") == "attivita", "fold")
-        expect(settingsItem("cloud").place == "Fornitori › Chiavi API" && settingsItem("projects").place == "Progetti", "place")
+        expect(settingsItem("cloud").place == "Fornitori" && settingsItem("projects").place == "Progetti", "place")
         // final26: «Ripristina i predefiniti» said «Generale › Lingua», but it (with Esporta and
         // Importa) sits at the bottom of the left column, under the sections, on every page.
         for id in ["settingsExport", "settingsImport", "settingsReset"] {
             expect(settingsItem(id).place == "In basso a sinistra, sotto le sezioni", "\(id) place: \(settingsItem(id).place)")
         }
-        // final26: Fornitori › Account said «una chiave API, qui sotto»; the keys are on Chiavi API.
-        let accountTexts = all(settings.accounts).compactMap { ($0 as? NSTextField)?.stringValue }
-        let keysPlace = settingsBreadcrumb(.providers, sub: 1).dropFirst().joined(separator: " › ")
-        expect(keysPlace == "Fornitori › Chiavi API" && !accountTexts.contains { $0.contains("chiave API") && $0.contains("qui sotto") }
-               && accountTexts.filter { $0.contains("chiave API") && $0.contains("nella pagina \(keysPlace)") }.count == 2
-               && accountTexts.contains { $0.contains("budget in dollari della pagina Chiavi API") }, "Account points to Chiavi API: \(accountTexts)")
         // In the window: typing replaces the sections with results; a result opens its row, which flashes.
         settings.select(.advanced)
         settings.search.stringValue = "iniziali"
@@ -1027,7 +1041,7 @@ enum SettingsCheck {
         settings.search.stringValue = "budget"
         settings.searchChanged("budget")
         settings.openFirstResult()
-        expect(settings.current == .providers && settings.sub == 1, "an embedded page opens")
+        expect(settings.current == .providers && settings.sub == 0, "an embedded page opens")
         // ⌘F and ⌘K reach the field.
         settings.focusSearch()
         // Export: the listed keys only, never anything else in the defaults.

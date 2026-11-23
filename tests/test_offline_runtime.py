@@ -36,8 +36,8 @@ class Window(unittest.TestCase):
         # Impostazioni › Modelli di Arc offers «Scarica e configura» where it stopped.
         for gone in ('installHeavy', 'refreshHeavy', 'heavyActionPressed', '--install-heavy', 'Apri chat Heavy', 'heavyTimer', 'scheduledTimer(withTimeInterval: 3'):
             self.assertNotIn(gone, WINDOW)
-        # Modelli di Arc lives under Fornitori › Arc since the Fornitori rework (test_settings_window).
-        self.assertIn('settings.show(.providers, pane: 3)', WINDOW)
+        # Modelli di Arc lives under Modelli › Sul Mac since the t3code proposal (test_settings_window).
+        self.assertIn('settings.show(.models, pane: 0)', WINDOW)
 
     def test_the_backup_runs_earendel_setup_without_docker_or_gpg(self):
         body = function('runBackup')

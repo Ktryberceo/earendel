@@ -905,7 +905,6 @@
 "Come si dispone la finestra: sessioni, chat e pannello con file e terminale. Le larghezze restano quelle che hai trascinato." = "How the window is laid out: sessions, chat and the panel with files and terminal. The widths stay as you dragged them.";
 "Del tema" = "From the theme";
 "Riduci movimento è acceso sul Mac: le animazioni sono già ridotte." = "Reduce motion is on on the Mac: animations are already reduced.";
-"Arc" = "Arc";
 "I modelli che usa Arc sul Mac, senza internet, e quanto ne regge questo Mac." = "The models Arc uses on the Mac, without internet, and how much this Mac can hold.";
 "Progetti" = "Projects";
 "Si aprono in una finestra a parte, più grande." = "They open in a separate, larger window.";
@@ -1451,7 +1450,6 @@
 "1 richiesta alla volta" = "1 request at a time";
 "1 impostazione importata." = "1 setting imported.";
 "1 sotto-agente" = "1 subagent";
-"Come lavorano i modelli di Arc: i sotto-agenti e la riserva." = "How Arc’s models work: the subagents and the fallback.";
 "Accendi prima «Usa i modelli cloud», in cima alla pagina: poi accendi %@ da qui." = "First turn on “Use cloud models” at the top of the page, then turn on %@ here.";
 "Salva prima l’indirizzo: poi lo accendi da qui." = "Save the address first, then turn it on here.";
 "Salva prima la chiave: poi lo accendi da qui." = "Save the key first, then turn it on here.";
@@ -1633,3 +1631,33 @@
 "Consentito una volta" = "Allowed once";
 "Consentito sempre" = "Always allowed";
 "Negato" = "Denied";
+
+
+/* Fornitori and Modelli, t3code proposal (2026-11-23) */
+"%@, nel cloud" = "%@, in the cloud";
+"Apri %@" = "Open %@";
+"incluso" = "included";
+"Apri i modelli di Arc" = "Open Arc's models";
+"Arc Light, Medium e Heavy, senza internet." = "Arc Light, Medium and Heavy, without internet.";
+"piano Plus/Pro" = "Plus/Pro plan";
+"Abbonamento Claude" = "Claude subscription";
+"Anthropic non consente di usarlo in altre app: qui serve la chiave." = "Anthropic doesn't allow it in other apps: a key is needed here.";
+"chiave API" = "API key";
+"Endpoint compatibile" = "Compatible endpoint";
+"Imposta" = "Set up";
+"Fornitori" = "Providers";
+"Cloud" = "Cloud";
+"Finito il budget, le chat cloud rispondono con Arc sul Mac fino a domani." = "Once the budget is spent, cloud chats answer with Arc on the Mac until tomorrow.";
+"Da dove arrivano i modelli di Arc." = "Where Arc's models come from.";
+"Collegamento nel browser…" = "Connecting in the browser…";
+"Non collegato" = "Not connected";
+"LM Studio, un proxy… · non impostato" = "LM Studio, a proxy… · not set up";
+"Pronto · accendi «Usa i modelli cloud» qui sotto" = "Ready · turn on “Use cloud models” below";
+"Premi Collega e scegli i modelli" = "Press Connect and choose the models";
+"1 modello scelto" = "1 model chosen";
+"%@ modelli scelti" = "%@ models chosen";
+" · spento" = " · off";
+"Nel cloud" = "In the cloud";
+"Con questi modelli i messaggi della chat escono dal Mac. Chiavi, account e scelta dei modelli: in Fornitori." = "With these models the chat's messages leave the Mac. Keys, accounts and the choice of models: in Providers.";
+"Nessun modello cloud: collega un fornitore in Fornitori." = "No cloud model: connect a provider in Providers.";
+"I modelli di Arc, sul Mac e nel cloud, i sotto-agenti e la riserva." = "Arc's models, on the Mac and in the cloud, the helpers and the fallback.";

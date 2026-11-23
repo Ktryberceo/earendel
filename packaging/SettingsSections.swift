@@ -38,7 +38,7 @@ enum SettingsSection: String, CaseIterable {
         switch self {
         case .general: return "La lingua, il lavoro di Arc e come vi vedete in chat."
         case .appearance: return "Tema, colore, caratteri e spazi: valgono subito per l’app e per la chat."
-        case .models: return L("Come lavorano i modelli di Arc: i sotto-agenti e la riserva.")
+        case .models: return L("I modelli di Arc, sul Mac e nel cloud, i sotto-agenti e la riserva.")
         case .projects: return "Le cartelle di questo Mac su cui Arc lavora."
         case .connections: return "I servizi da cui Arc legge e le app che possono usare Arc."
         case .memory: return "Cosa Arc ricorda di te e la copia di sicurezza di tutto."
@@ -54,7 +54,7 @@ enum SettingsSection: String, CaseIterable {
         switch self {
         case .general: return ["Lingua", "Lavoro di Arc", "Il tuo avatar", "Avatar di Arc", "Quick Entry", "Presentazione"]
         case .appearance: return ["Anteprima", "Tema e colore", "Testo", "Codice", "Densità", "Chat", "Movimento", "Finestra"]
-        case .models: return [L("Sotto-agenti"), L("Riserva")]
+        case .models: return [L("Sul Mac"), L("Nel cloud"), L("Sotto-agenti"), L("Riserva")]
         case .projects: return ["Progetti locali"]
         case .connections: return ["Connettori", "App collegate"]
         case .memory: return ["Memoria", "Copia di sicurezza"]
@@ -87,10 +87,10 @@ struct SettingsMenuEntry: Equatable {
 let settingsMenuEntries: [SettingsMenuEntry] = [
     SettingsMenuEntry(italian: "Lingua", english: "Language", section: .general),
     SettingsMenuEntry(italian: L("Copia di sicurezza"), english: "Backup", section: .memory, pane: 1),
-    SettingsMenuEntry(italian: L("Modelli di Arc…"), english: L("Arc's models…"), section: .providers, pane: 3),
+    SettingsMenuEntry(italian: L("Modelli di Arc…"), english: L("Arc's models…"), section: .models, pane: 0),
     SettingsMenuEntry(italian: L("Esporta diagnostica runtime (24 ore)…"), english: L("Export runtime diagnostics (24 hours)…"), section: .diagnostics, pane: 1),
     SettingsMenuEntry(italian: L("Verifica Earendel…"), english: L("Verify Earendel…"), section: .diagnostics),
-    SettingsMenuEntry(italian: L("Modelli cloud…"), english: L("Cloud models…"), section: .providers, pane: 1),
+    SettingsMenuEntry(italian: L("Modelli cloud…"), english: L("Cloud models…"), section: .providers, pane: 0),
     SettingsMenuEntry(italian: L("Progetti locali…"), english: L("Local projects…"), section: .projects),
     SettingsMenuEntry(italian: L("App collegate…"), english: L("Connected apps…"), section: .connections, pane: 1),
     SettingsMenuEntry(italian: L("Sviluppo con un piano per giro…"), english: L("One-plan-per-round development…"), section: .advanced),
@@ -269,8 +269,8 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "diffView", title: L("Diff dei file"), detail: L("Le schede dei file cambiati da Arc: aperte, chiuse sul nome o nascoste."), keywords: L("diff modifiche file cambiati schede righe codice nascondi mostra"), section: .appearance, sub: 5),
     SettingsItem(id: "reduceMotion", title: L("Riduci le animazioni"), detail: L("Anche quando è acceso Riduci movimento sul Mac."), keywords: L("animazioni movimento riduci accessibilità transizioni"), section: .appearance, sub: 6),
     SettingsItem(id: "layoutPreset", title: L("Disposizione della finestra"), detail: L("Semplice, Sviluppo o Concentrato: sessioni, chat e pannello con file e terminale. Anche nella presentazione."), keywords: "disposizione layout finestra colonne pannello terminale sessioni barra laterale semplice sviluppo concentrato", section: .appearance, sub: 7),
-    SettingsItem(id: "localModels", title: L("Modelli di Arc"), detail: L("Arc Light, Medium e Heavy rispondono senza internet: modello, file, contesto e stato."), keywords: L("light medium heavy locale offline qwen modello quantizzazione contesto slot percorso scarica"), section: .providers, sub: 3),
-    SettingsItem(id: "cloud", title: L("Modelli cloud"), detail: L("Chiavi, budget giornaliero e registro di ciò che esce dal Mac."), keywords: "cloud anthropic openai xai grok claude gpt chiave budget", section: .providers, sub: 1),
+    SettingsItem(id: "localModels", title: L("Modelli di Arc"), detail: L("Arc Light, Medium e Heavy rispondono senza internet: modello, file, contesto e stato."), keywords: L("light medium heavy locale offline qwen modello quantizzazione contesto slot percorso scarica"), section: .models, sub: 0),
+    SettingsItem(id: "cloud", title: L("Modelli cloud"), detail: L("Chiavi, budget giornaliero e registro di ciò che esce dal Mac."), keywords: "cloud anthropic openai xai grok claude gpt chiave budget", section: .providers, sub: 0),
     SettingsItem(id: "projects", title: L("Progetti locali"), detail: "Stato, controlli e anteprima delle cartelle su cui lavora Arc.", keywords: "progetti cartelle anteprima", section: .projects, sub: 0),
     SettingsItem(id: "connectors", title: L("Connettori"), detail: L("I servizi da cui Arc legge."), keywords: "connettori servizi github google calendario posta", section: .connections, sub: 0),
     SettingsItem(id: "apps", title: L("App collegate"), detail: L("Le app e gli editor che possono usare Arc."), keywords: "mcp acp editor app collegate zed", section: .connections, sub: 1),
@@ -413,8 +413,8 @@ struct ArcSectionInfo {
 
 func arcSection(_ section: SettingsSection) -> ArcSectionInfo {
     switch section {
-    case .providers: return ArcSectionInfo(title: "Fornitori", symbol: "server.rack", summary: "Chi dà ad Arc i suoi modelli: il Mac, oppure il tuo account o la tua chiave di un fornitore.",
-                                           subsections: ["Account", "Chiavi API", L("Endpoint personalizzati"), "Arc"])
+    case .providers: return ArcSectionInfo(title: "Fornitori", symbol: "server.rack", summary: "Da dove arrivano i modelli di Arc.",
+                                           subsections: ["Fornitori"])
     case .notifications: return ArcSectionInfo(title: "Notifiche", symbol: "bell", summary: "Quando macOS ti avvisa di cosa fa Arc, una scelta per tipo.", subsections: ["Notifiche di macOS", "Per tipo"])
     case .shortcuts: return ArcSectionInfo(title: "Scorciatoie", symbol: "keyboard", summary: "Tutte le scorciatoie da tastiera di Earendel. Fai clic su una e premi la nuova combinazione.", subsections: ["Scorciatoie"])
     case .chat: return ArcSectionInfo(title: "Chat", symbol: "bubble.left.and.bubble.right", summary: "Come risponde Arc e che ora è per lui.", subsections: ["Personalità", "Fuso orario"])
@@ -452,11 +452,11 @@ let arcSettingsItems: [SettingsItem] = [
     SettingsItem(id: "allowedCommands", title: L("Comandi sempre permessi"), detail: L("Quelli per cui hai scelto «Consenti sempre». Togline uno per farlo chiedere di nuovo."), keywords: "permessi sempre consenti allowlist comandi", section: .security, sub: 0),
     SettingsItem(id: "approvalTimeout", title: L("Attesa dell’approvazione"), detail: L("Quanto aspetta un comando o una modifica a un servizio collegato prima di valere come no."), keywords: "approvazione attesa timeout scadenza conferma", section: .security, sub: 0),
     SettingsItem(id: "redactSecrets", title: L("Oscura i segreti"), detail: L("Chiavi, token e password nei testi diventano [segreto] prima di arrivare al modello cloud."), keywords: "segreti oscura chiavi token password privacy", section: .security, sub: 1),
-    SettingsItem(id: "customEndpoint", title: L("Endpoint personalizzati"), detail: L("Un server compatibile con OpenAI: LM Studio sul Mac o un proxy della tua azienda."), keywords: "endpoint personalizzato openai compatibile lm studio server proxy indirizzo", section: .providers, sub: 2),
+    SettingsItem(id: "customEndpoint", title: L("Endpoint personalizzati"), detail: L("Un server compatibile con OpenAI: LM Studio sul Mac o un proxy della tua azienda."), keywords: "endpoint personalizzato openai compatibile lm studio server proxy indirizzo", section: .providers, sub: 0),
     SettingsItem(id: "accounts", title: L("Account con abbonamento"), detail: L("ChatGPT con il tuo piano; Anthropic e xAI solo con la chiave API, con il motivo."), keywords: "account abbonamento chatgpt openai plus pro accedi anthropic claude xai grok", section: .providers, sub: 0),
-    SettingsItem(id: "fallbackModel", title: L("Modello di riserva"), detail: L("Risponde quando un modello cloud non può: senza rete, budget finito, servizio fermo."), keywords: L("riserva fallback modello principale non risponde"), section: .models, sub: 1),
-    SettingsItem(id: "maxHelpers", title: L("Sotto-agenti in parallelo"), detail: L("Quanti sotto-agenti di Arc lavorano insieme. La memoria del Mac può permetterne meno."), keywords: "sotto-agenti sottoagenti subagenti paralleli delega", section: .models, sub: 0),
-    SettingsItem(id: "helperEffort", title: L("Quanto pensa un sotto-agente"), detail: L("Quanto pensa un sotto-agente prima di agire. Profondo è più lento."), keywords: "sotto-agenti sottoagenti ragionamento sforzo pensiero subagenti", section: .models, sub: 0),
+    SettingsItem(id: "fallbackModel", title: L("Modello di riserva"), detail: L("Risponde quando un modello cloud non può: senza rete, budget finito, servizio fermo."), keywords: L("riserva fallback modello principale non risponde"), section: .models, sub: 3),
+    SettingsItem(id: "maxHelpers", title: L("Sotto-agenti in parallelo"), detail: L("Quanti sotto-agenti di Arc lavorano insieme. La memoria del Mac può permetterne meno."), keywords: "sotto-agenti sottoagenti subagenti paralleli delega", section: .models, sub: 2),
+    SettingsItem(id: "helperEffort", title: L("Quanto pensa un sotto-agente"), detail: L("Quanto pensa un sotto-agente prima di agire. Profondo è più lento."), keywords: "sotto-agenti sottoagenti ragionamento sforzo pensiero subagenti", section: .models, sub: 2),
     SettingsItem(id: "dictationShortcut", title: L("Scorciatoia della dettatura"), detail: L("In Quick Entry: avvia e ferma la dettatura."), keywords: "dettatura scorciatoia microfono", section: .voice, sub: 0),
     SettingsItem(id: "voiceLanguage", title: L("Lingua della dettatura"), detail: L("Automatica riconosce da sola italiano e inglese."), keywords: "lingua dettatura whisper italiano inglese", section: .voice, sub: 0),
     SettingsItem(id: "voiceMax", title: L("Durata massima della registrazione"), detail: L("Poi la dettatura si ferma da sola."), keywords: "durata registrazione massima secondi", section: .voice, sub: 0),
@@ -465,7 +465,7 @@ let arcSettingsItems: [SettingsItem] = [
 ] + ArcHostSettings.limits.map { limit in
     SettingsItem(id: "limit." + limit.key, title: limit.title, detail: L("Da \(limit.range.lowerBound) a \(limit.range.upperBound). Di solito \(limit.standard)."),
                  keywords: ArcHostSettings.helperKeys.contains(limit.key) ? "sotto-agenti sottoagenti subagenti passi tempo minuti" : "limiti passi tentativi lettura comandi",
-                 section: ArcHostSettings.helperKeys.contains(limit.key) ? .models : .advanced, sub: ArcHostSettings.helperKeys.contains(limit.key) ? 0 : 1)
+                 section: ArcHostSettings.helperKeys.contains(limit.key) ? .models : .advanced, sub: ArcHostSettings.helperKeys.contains(limit.key) ? 2 : 1)
 }.filter { $0.id != "limit.max_helpers" }
 
 // MARK: - «Questo Mac» (Fornitori › Arc, final26 point 46)

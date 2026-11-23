@@ -16,7 +16,7 @@ PACKAGING = ROOT / 'packaging'
 SOURCES = ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Workspace.swift', 'Downloads.swift',
            'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'SettingsControls.swift', 'AgentsPanel.swift', 'Avatars.swift',
            'WorkspaceLocal.swift', 'MemoryPage.swift', 'ConnectorsPage.swift', 'ConnectedApps.swift', 'ConnectedAppsView.swift',
-           'CloudSettingsView.swift', 'ProviderAccounts.swift', 'SettingsSections.swift', 'AppearanceSettings.swift', 'SettingsKit.swift', 'SettingsList.swift', 'QuickEntry.swift', 'LayoutPresets.swift', 'AppShortcuts.swift', 'ArcSettings.swift', 'ArcActivity.swift',
+           'CloudSettingsView.swift', 'ProviderAccounts.swift', 'ProvidersPage.swift', 'SettingsSections.swift', 'AppearanceSettings.swift', 'SettingsKit.swift', 'SettingsList.swift', 'QuickEntry.swift', 'LayoutPresets.swift', 'AppShortcuts.swift', 'ArcSettings.swift', 'ArcActivity.swift',
            'TerminalFont.swift', 'SettingsArcPages.swift', 'VoicePreview.swift', 'ModelSearch.swift', 'SettingsWindow.swift', 'L10n.swift', 'SettingsCheck.swift')
 
 
@@ -58,8 +58,8 @@ class Wiring(unittest.TestCase):
             self.assertNotIn(gone, self.window)
 
     def test_the_chats_heavy_link_opens_where_the_menus_arc_models_goes(self):
-        """final26 inventory: the chat's /earendel/open-heavy link opened Modelli, page 0, which after
-        the Fornitori rework is Sotto-agenti; it must open Arc's models, as the menu item does."""
+        """final26 inventory: the chat's /earendel/open-heavy link must open Arc's models, as the menu
+        item does (Modelli › Sul Mac since the t3code proposal)."""
         block = self.window.split('url?.path == "/earendel/open-heavy"', 1)[1][:600]
         shown = re.search(r'settings\.show\(\.(\w+), pane: (\d+)\)', block)
         self.assertIsNotNone(shown, block)
@@ -67,9 +67,10 @@ class Wiring(unittest.TestCase):
         entry = re.search(r'SettingsMenuEntry\(italian: L\("Modelli di Arc…"\)[^\n]*section: \.(\w+), pane: (\d+)\)', sections)
         self.assertEqual(shown.groups(), entry.groups(), "the link and the menu item open the same page")
         section, pane = shown.group(1), int(shown.group(2))
-        pages = re.search(rf'case \.{section}: return ArcSectionInfo\(.*?subsections: \[([^\]]*)\]', sections, re.S)
-        names = [n.strip().strip('"') for n in pages.group(1).split(',')]
-        self.assertEqual(names[pane], "Arc", names)
+        # Since the t3code proposal (2026-11-23) Arc's models are Modelli › Sul Mac.
+        pages = re.search(rf'case \.{section}: return \[([^\]]*)\]', sections)
+        names = [re.sub(r'^L\("|"\)$', '', n.strip()).strip('"') for n in pages.group(1).split(',')]
+        self.assertEqual((section, names[pane]), ("models", "Sul Mac"), names)
 
     def test_no_label_says_come_oggi(self):
         # Founder decision 2026-11-02: «(come oggi)» leaves the labels; the default is just the default.
