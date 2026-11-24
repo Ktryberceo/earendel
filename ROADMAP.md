@@ -93,7 +93,15 @@ may be re-based once, with the reason written here, after their first baseline r
 
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
-Local branch `ai/lavori-veloci` packages Three.js r128 for standalone HTML export. Branch qualification and the two original pages are tracked in the [static-page handoff](docs/prompts/consegna-claude-pagine-statiche-2026-11-24.md). Next release check: exercise Save from native Swift chat on a clean Mac profile.
+**`ai/lavori-veloci`, session `lavori-veloci` (Claude, 2026-11-24, `in_progress`)** — state for resuming:
+done and committed with tests: main merged (49644175); defect 1 — the host's browser ran 0 animation frames
+(window never on screen), now frames run (e88607dd), hold/drag/wait and per-step page text (b2661bf9), the checker
+compares a watched value's direction and refuses pages nobody used (81662575); defect 2 — internet scripts,
+modules and stylesheets named and refused offline (9deea803); defect 5 — the thinking switch broke the prompt
+start for Inkling 2 and Qwen3.8, now stable, reuse journaled as `model` records (531e4ae4). Qwen3.8 27B Q8_0
+downloaded and verified (offers/ggml-org--Qwen3.8-27B-GGUF, SHA-256 6bc9e722…). Next: release build
+`output/dist-lavori-veloci-1`, then the live table (spinning top + one unseen request × Qwen3.8 27B Q8_0 and
+Inkling 2 Mini Q8_0) under `output/lavori-veloci-live/`, one live «not verified» job, `check.sh`.
 
 **Codex, night and morning of 2026-11-24** (handoff [docs/prompts/handoff-codex-2026-11-24.md](docs/prompts/handoff-codex-2026-11-24.md),
 next-session prompt [docs/prompts/next-session-2026-11-24b.md](docs/prompts/next-session-2026-11-24b.md), evidence on
