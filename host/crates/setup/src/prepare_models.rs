@@ -350,14 +350,14 @@ pub trait Prepare {
             return Err(runtime("Arc Light non è disponibile dopo il download. Premi Riprova."));
         }
         let order: Vec<&str> = [HEAVY, LIGHT].into_iter().filter(|m| present(m)).collect();
-        let mut heavy_error = false;
+        let mut heavy_error: Option<String> = None;
         for model in &order {
             let name = label(model).unwrap_or(model);
             self.report("loading", &format!("Carico {name} in memoria…"), "Lo carico e controllo che risponda a una domanda breve.", Val::Null);
             let outcome = self.warm(model).and_then(|()| self.touch(model).map(|_| ()));
             match outcome {
                 Ok(()) => {}
-                Err(error) if error.is("Exception") && *model == HEAVY => heavy_error = true,
+                Err(error) if error.is("Exception") && *model == HEAVY => heavy_error = Some(ollama_reason(&error)),
                 Err(error) if error.is("Exception") => return Err(runtime(not_loaded(name, &ollama_reason(&error)))),
                 Err(error) => return Err(error),
             }
@@ -378,15 +378,17 @@ pub trait Prepare {
             }
             return Err(runtime("Arc Light si è caricato ma il motore non lo tiene in memoria. Premi Riprova."));
         }
-        if present(HEAVY) && !heavy_error && has(HEAVY) {
+        if present(HEAVY) && heavy_error.is_none() && has(HEAVY) {
             self.report("ready", "Arc Heavy e Arc Light pronti.", "Entrambi sono caricati in memoria con contesto da 262144 token.", Val::int(100));
         } else {
-            let detail = if present(HEAVY) {
-                "Arc Heavy non è pronto in questo avvio: rispondo con Arc Light."
-            } else {
-                "Gli altri modelli si scaricano in background: Arc Heavy risponderà appena pronto, intanto rispondo con Arc Light."
+            // The engine's own reason, when it gave one (2026-11-24: «non è pronto» alone told the
+            // person neither why nor that Heavy loads by itself once memory frees).
+            let detail = match (present(HEAVY), heavy_error.as_deref().map(str::trim).filter(|r| !r.is_empty())) {
+                (true, Some(reason)) => format!("Arc Heavy non è pronto in questo avvio: {}. Intanto rispondo con Arc Light.", reason.trim_end_matches('.')),
+                (true, None) => "Arc Heavy non è pronto in questo avvio: rispondo con Arc Light.".to_string(),
+                (false, _) => "Gli altri modelli si scaricano in background: Arc Heavy risponderà appena pronto, intanto rispondo con Arc Light.".to_string(),
             };
-            self.report("ready", "Arc Light pronto.", detail, Val::int(100));
+            self.report("ready", "Arc Light pronto.", &detail, Val::int(100));
         }
         Ok(())
     }

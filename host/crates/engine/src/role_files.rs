@@ -79,10 +79,21 @@ pub fn room_gb(role: Role, memory_bytes: u64) -> f64 {
     room_gb_for(role, memory_bytes, false)
 }
 
-/// [`room_gb`]; with `one_model` the level has the whole budget.
+/// [`room_gb`]; with `one_model` the level has the whole budget. The default reserve: a caller that
+/// knows `memory_reserve_gb` uses [`room_gb_in`].
 pub fn room_gb_for(role: Role, memory_bytes: u64, one_model: bool) -> f64 {
-    let budget = models_budget_gb(memory_bytes);
-    if role == Role::Light || one_model { budget } else { budget - crate::catalog::memory_gb(Role::Light, 1) }
+    room_gb_in(role, models_budget_gb(memory_bytes), one_model)
+}
+
+/// GB a level may take within the models' budget `budget_gb` (the engine's, with this Mac's
+/// `memory_reserve_gb`: 2026-11-24, a 45 GB budget refused a 42.1 GB Heavy file by the default 41.2).
+pub fn room_gb_in(role: Role, budget_gb: f64, one_model: bool) -> f64 {
+    if role == Role::Light || one_model { budget_gb } else { budget_gb - crate::catalog::memory_gb(Role::Light, 1) }
+}
+
+/// [`fits_for`] within the models' budget `budget_gb` ([`room_gb_in`]).
+pub fn fits_in(role: Role, need_gb: f64, budget_gb: f64, one_model: bool) -> bool {
+    need_gb <= room_gb_in(role, budget_gb, one_model)
 }
 
 /// llama-server's own measure of a file at one context (its router's dry measure, no weights

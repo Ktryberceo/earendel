@@ -51,10 +51,11 @@ fn catalog(s: &Settings) -> Catalog {
         let measured: Option<&earendel_engine::role_files::Measure> = if server.is_file() { Some(&measure) } else { None };
         // With one model or auto the file may take the whole budget; auto then decides by what fits.
         let one = s.memory_mode != earendel_engine::plan::MemoryMode::Two;
-        let room = (memory_bytes() > 0).then(|| earendel_engine::role_files::room_gb_for(*role, memory_bytes(), one));
+        // The budget with this Mac's `memory_reserve_gb`, as every other memory decision.
+        let room = (memory_bytes() > 0).then(|| earendel_engine::role_files::room_gb_in(*role, models_budget(s), one));
         // The level's context setting (`ctx` in model-engine.json) bounds its file too.
         match earendel_engine::role_files::check_measured(file, &kv, e.ctx, room, measured) {
-            Ok(checked) if memory_bytes() == 0 || earendel_engine::role_files::fits_for(*role, checked.gb, memory_bytes(), one) => {
+            Ok(checked) if memory_bytes() == 0 || earendel_engine::role_files::fits_in(*role, checked.gb, models_budget(s), one) => {
                 earendel_engine::role_files::apply(e, file, &checked);
                 log(&format!("{} uses {} ({}, {:.1} GB, ctx {})", e.name, file.gguf.display(), checked.architecture, checked.gb, checked.ctx));
             }

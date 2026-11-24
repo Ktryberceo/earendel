@@ -30,6 +30,31 @@ cambiato, risultato misurato, prossimo passo.
 - Qwen3.5 9B Q4 ha prodotto tre programmi corretti in due casi CLI ma zero ZIP. La turbina con Qwen3.6 35B coding Q4 resta senza consegna dopo 23 tentativi di chiusura; il file locale risponde ai controlli, ma la figura è irriconoscibile.
 - Riprodotto il controllo desktop Rust imposto alla pagina HTML e corretto il contratto in 4b21910c (88/88 test core). Restano il replay in chat e la consegna dei CLI dopo un giudizio inconcludente.
 
+## 2026-11-24 — motore-difetti 2: in «one» Qwen3.6 rispondeva al posto del 27B chiesto (Claude)
+- Ramo `ai/motore-difetti-memoria-slot`. Trottola con Qwen3.8 27B Q8: Qwen3.6 35B (residente, 3 slot, 32,6 GB) ha
+  risposto ai turni 1-8. Causa letta nel log: non il residente (contava già come uscente) ma la lettura di macOS,
+  10,3 + 32,6 − 5 = 37,9 GB contro i 38,0 del 27B. Ogni risposta però portava il nome chiesto: il giornale del
+  lavoro registrava il 27B.
+- Ora: la risposta di un sostituto porta il nome del modello che risponde; in «one» il livello chiesto sostituisce
+  quello inattivo (anche se tenuto); un sostituto con più slot esce appena libero e torna con uno.
+- Quattro test che fallivano prima, ora verdi; tutti i test del motore verdi. Prova dal vivo: vedi ROADMAP/report.
+- Prossimo: il job deve leggere `model` dalla risposta (sessione lavori-veloci); decidere cosa fare in «one» quando
+  il livello chiesto non entra nemmeno da solo.
+
+## 2026-11-24 — motore-difetti: attesa infinita di Heavy in «one» e «Unable to restore slot» (Claude)
+- Ramo `ai/motore-difetti-memoria-slot`. Difetto 3: gli slot di Heavy erano scelti con le misure del Heavy di Arc
+  (2 slot), poi il file Inkling Q8 a 2 slot (43,5 GB) superava il budget di 41,2: attesa senza fine. Ora le misure
+  sono quelle del file; se la memoria manca davvero, la preparazione dice il motivo.
+- Difetto 4: i file di slot di Qwen3.6 venivano ripristinati in Inkling (stesso nome del router). Ora le marks
+  registrano file, contesto e cache KV; un file di un altro modello non viene più provato.
+- Test che fallivano prima e passano ora (engine + setup). Dal vivo, «one» + Inkling Q8 su porte di prova: il
+  motore di final29 con 22 GB letti carica, con 40-41 GB letti rimanda («48,5 … 46,2»: più memoria libera, peggio)
+  e ripristina un'ancora di Qwen in Inkling con HTTP 400; il motore del ramo carica (1 slot) e non prova il file.
+  Evidenze: `output/motore-difetti/` nel worktree laughing-bhabha-ec4ae4.
+- Poi: «Usa per», l'ispezione di un file e il controllo all'avvio usavano il budget predefinito (41,2 GB), non
+  quello di `memory_reserve_gb` (45 GB su questo Mac): un Heavy da 42,1 GB era rifiutato. Ora tutti lo stesso.
+- Prossimo: integrazione nella build e check.sh completo dal coordinatore.
+
 ## 2026-11-24 — Notte e mattina con Codex: classifica Heavy e consegna veloce delle pagine HTML
 - final29 notarizzata e su main (3398f6c2). Consegna di Codex in `docs/prompts/handoff-codex-2026-11-24.md`.
 - Candidati Heavy a 256K (8 compiti): Inkling 2 Mini Q8 7/8 (~13 min a compito), Qwen3.6 35B Q8 + MTP 6/8

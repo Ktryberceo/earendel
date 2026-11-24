@@ -28,6 +28,49 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 - **2026-11-24 — Record the dependencies supplied by the host when comparing offline 3D work.** In the [Thinking Machines demo at 0:23](https://thinkingmachines.ai/_astro/planebench-demo3.FdsHOEHH.mp4#t=23), the agent copies an existing Three.js installation into the project. The [published simulator](https://thinkingmachines.ai/art/inkling-2-mini/flight-simulator/) imports that local ES module. Our first spinning tops used pinned classic scripts from CDNs. Record first authored HTML, exported HTML, and browser verification separately. A missing library and an undefined application function require different fixes.
 
+- **2026-11-24 — A template that renders the reasoning switch early needs its own slot cache per switch.** Defect 5:
+  with Inkling 2 Mini and Qwen3.8 27B a job turn without reasoning, and the turn after it with reasoning again,
+  each read the whole prompt again (7,567 and 10,469 tokens). Stopping reasoning in the sampler, which keeps
+  the template variables the same, does not work on every model: `thinking_budget_tokens` 0, 8 and 16 never
+  answered on Inkling (`output/lavori-veloci-live/think-probe-inkling.txt`). The engine now asks llama-server
+  (`/apply-template`, once per load) whether a probe chat with reasoning on and off differs before its last
+  question. If it does, the template variables become part of the chat's key and its first mark: the turn
+  without reasoning is another chat, the one with reasoning is saved before it and restored when reasoning
+  comes back, so only the new tail is read. A late switch (Qwen3.6) or a failed probe changes nothing. The first
+  turn without reasoning still reads everything; avoiding that needs a way to stop reasoning without changing
+  the variables that works on every model.
+
+- **2026-11-24 — In «one» the reading, not the resident, kept the asked level out; and a stand-in answered under the
+  asked name.** The trottola (`output/lavori-veloci-live/qwen38-trottola-engine.log`, lines 7-34): budget 45 GB,
+  Qwen3.6 35B resident with 3 slots (32.6 GB), the job named Qwen3.8 27B Q8 (38.0 GB). «Arc Medium does not fit …
+  beside the models that stay loaded (needs 38.0, 37.9 of the 45.0 left)» reads like the resident blocked it, but
+  37.9 = macOS's 10.3 + Heavy's 32.6 − the 5 GB margin: Heavy was already counted as leaving, and the 27B was 0.1
+  GB short (37.2 at one slot: 17.2 + 25.4 − 5). When the `left` number is below the budget, check which term of
+  `fit` bound before blaming the plan. What was wrong in the engine: every answer carried the name asked, so the
+  job's journal recorded `model: qwen3.8:27b` for Qwen3.6's turns 1-8; a kept level never left for a smaller
+  level asked in «one» (Medium would answer as Heavy); the stand-in kept its 3 slots. Now a stand-in's answer names
+  itself, in «one» an idle level leaves for the level asked, and a stand-in with more slots leaves once idle and
+  comes back with one. Not fixed here: the job reads `model` from its own request (`host/crates/job`, another
+  session's), and in «one» a job that names two levels reloads 38 + 25 GB at every switch (lines 54-80).
+  Tests: `with_one_model_the_asked_level_replaces_an_idle_kept_level`, `with_one_model_an_idle_resident_level_leaves_for_the_asked_one`,
+  `an_answer_from_a_stand_in_names_the_model_that_answered`, `with_one_model_a_stand_in_level_does_not_keep_its_slots`.
+- **2026-11-24 — A «Usa per» file must be sized by its own numbers everywhere; a slot file belongs to the
+  model that wrote it.** Two defects of the first live «one» (Inkling 2 Mini Q8_0 as Heavy). (1) engine.log at
+  both starts: «preload deferred: … it needs 48.5 GB including the margin, macOS has 46.2 free». Heavy's slot
+  count is chosen before each load from Arc's own Heavy sizes (`memory_gb(Role::Heavy, n)`: 2 slots = 29.0 GB fit
+  in 41.2), then the policy judged the file at that count (38.8 + 4.7 = 43.5 GB > 41.2): a wait no reading could
+  end; Heavy only loaded through the role swap after Light, and in «one» Light loaded at all. 46.2 is the budget
+  plus the 5 GB margin, the same at every start: a figure that never changes in a «waiting for memory» line is a
+  rule, not the Mac. (2) Every «Unable to restore slot» (engine.log lines 5379, 5380, 5483, 5485, 5608) restored a
+  file saved by the other architecture under the same router id (`qwen3.6-35b-coding`: Qwen3.6 ↔ Inkling across
+  restarts); Inkling IQ4_NL anchors restored fine into Inkling Q8_0. llama-server says only «No available space in
+  KV cache or invalid slot save file», and its own log of that night had already rotated (six files kept). The
+  marks now record the load (file or manifest, ctx, KV type) and other loads are skipped — stricter than needed
+  (same-architecture reuse is given up). Live A/B on test ports (`output/motore-difetti/`): final29's engine loaded
+  Inkling with 22 GB read but deferred with 40-41 GB read (more room → two slots → never fits), then restored a
+  Qwen anchor into Inkling with HTTP 400; this branch's engine loaded with one slot and tried no file. Tests: `a_heavy_file_loads_at_the_start_with_the_slots_its_own_size_allows`,
+  `a_file_is_restored_only_into_the_load_of_the_model_that_saved_it`. Branch `ai/motore-difetti-memoria-slot`.
+
 - **2026-11-24 — Q4 can make a reasoning model loop; Q8 fixed it, and MTP buys speed but costs the margin.**
   Inkling 2 Mini at 256K, 8 one-shot Arc Bench tasks, hidden verifiers: IQ4_NL hit the 24,576-token cap without
   code on 4/8; Q8_0 passed 7/8 with 0 caps on the first attempt (1 cap in 10 runs overall). Qwen3.6 35B Q8 with

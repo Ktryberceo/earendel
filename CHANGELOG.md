@@ -15,6 +15,21 @@
 - Final review shares a time limit and an output-token budget across its steps. When the budget runs out, the project keeps its sources and reports an incomplete review.
 
 - Explicit HTML pages skip the native desktop observation step. CLI jobs that request JSON output accept equivalent object key orders. The chat model picker now finishes updating its keyboard shortcuts after a selection.
+### Model engine: two fixes from the first live «one»
+- Prompt cache when a job turns reasoning off and on again: with models whose template writes that switch
+  before the messages (Inkling 2 Mini, Qwen3.8 27B), the turn with reasoning is restored from disk, not read
+  again from the start.
+- A level using another file («Usa per») gets the slots its own size allows: Inkling 2 Mini Q8_0 as Heavy no
+  longer waits for good at the start («needs 48.5 GB including the margin, macOS has 46.2 free»).
+- When Heavy is not ready at the start, the preparation screen says why and that it loads by itself.
+- A saved chat cache is restored only into the model that saved it: no more «Unable to restore slot» after
+  Heavy's file changed.
+- «Usa per» and the inspection of a file measure the room with this Mac's models' budget (`memory_reserve_gb`),
+  as the plan and Impostazioni already did: a 42.1 GB Heavy file fits a 45 GB budget.
+- An answer given by another model than the one asked (with its «rispondo con …» note) names the model that
+  gave it, so a job's record can tell who answered.
+- With one model in memory, the level asked replaces an idle level that is loaded, and a level that answered in
+  another's place does not keep its extra slots once idle.
 
 ### final29 · 0.3.1-rc1
 - The macOS candidate brings the chat approval cards, provider settings and model picker together with the final28r fixes, the updated llama.cpp engine and model memory modes in one build.
