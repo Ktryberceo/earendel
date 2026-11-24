@@ -490,6 +490,9 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   with a real SQLite store, including reopening the chat and downloading the ZIP. See
   `output/lavori-veloci/live-candidato/CONFRONTO.md` in the feature worktree.
 
+- **2026-11-24 — A web page can respond to controls and still depict the wrong object.**
+  Qwen3.6 35B coding Q4 produced an offline HTML page that painted different pixels on drag, zoom and reset. Independent screenshots showed a thin hook in place of a recognizable turbine. A count of moving pixels and an empty browser error log were insufficient acceptance criteria. The native job also selected a Rust desktop observation gate for its HTML contract and attempted to finish 23 times. The regression for the gate uses a different static visualization. Evidence in the external benchmark directory under `chat-nativa/turbina-63a906a1`.
+  
 - **2026-11-23 — H-047's «the job did not get the choice» was a journal that drops the answer.** final28r,
   journals `20261104T143458791Z-0a659969` and `20261105T000101211Z-00a51310`: the `result` record of the
   `ask_person` call was `{"summary": {"ok": true}}` because `Journal::result` kept only ok, reason,

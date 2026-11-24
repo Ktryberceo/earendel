@@ -10,6 +10,9 @@ cambiato, risultato misurato, prossimo passo.
 - Dopo la revisione a chiamata singola, la richiesta inedita arriva in chat con riserva in 166,9 s. Nel replay il file corretto resta fuori dalla chat per una riga assistant mancante nella cronologia.
 - Sul candidato 8d05e182 Scarica funziona per entrambi i progetti. I file salvati dalla chat superano 7/7 prove offline; sosta 145,7 s e banco 123,3 s. La chat conserva una riserva. Corretta in seguito la frase per aprire la pagina.
 
+- Qwen3.5 9B Q4 ha prodotto tre programmi corretti in due casi CLI ma zero ZIP. La turbina con Qwen3.6 35B coding Q4 resta senza consegna dopo 23 tentativi di chiusura; il file locale risponde ai controlli, ma la figura è irriconoscibile.
+- Riprodotto il controllo desktop Rust imposto alla pagina HTML e corretto il contratto in 4b21910c (88/88 test core). Restano il replay in chat e la consegna dei CLI dopo un giudizio inconcludente.
+
 ## 2026-11-24 — Integrazione final29 e cinque richieste nella chat nativa
 - Build 0.3.1-rc1 firmata e notarizzata da Apple, ticket convalidato, Gatekeeper accepted. Check.sh completo verde a 282f6df0, tutti i 1.732 test dell’host passati al primo giro.
 - Qwen3.6 35B coding Q4: cinque richieste nuove dall’app, cinque risposte corrette in 2,02–13,18 s, inclusi un CSV e un verbale allegati.
